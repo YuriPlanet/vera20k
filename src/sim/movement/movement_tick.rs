@@ -51,7 +51,8 @@ pub(super) fn snapshot_mover(
     entity_id: u64,
     playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
 ) -> Option<MoverSnapshot> {
-    let e = entities.get(entity_id)?;
+    let (slot, e) = entities.get_in_hot_slot(entity_id)?;
+    let mover_facts = entities.mover_facts_at(slot);
     Some(MoverSnapshot {
         category: e.category(),
         speed_type: e.locomotor.as_ref().map(|l| l.speed_type()),
@@ -60,8 +61,8 @@ pub(super) fn snapshot_mover(
             .as_ref()
             .map(|l| l.movement_zone())
             .unwrap_or(MovementZone::Normal),
-        omni_crusher: e.mover_facts.omni_crusher(),
-        regular_crusher: e.mover_facts.regular_crusher(),
+        omni_crusher: mover_facts.omni_crusher(),
+        regular_crusher: mover_facts.regular_crusher(),
         locomotor_kind: e.locomotor.as_ref().map(|l| l.active_kind()),
         allow_zone_hierarchy: playfield_bounds.is_none() || e.in_playfield(),
     })

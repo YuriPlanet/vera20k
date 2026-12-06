@@ -1561,7 +1561,11 @@ const MAX_PASS_OWNERS: usize = 24;
 /// data what it wants done to what it does not own, and that owner applies it
 /// afterwards), callback given its owners or pin narrowed takes functions off
 /// this count, which only falls.
-const KNOT_COUNT: usize = 656;
+const KNOT_COUNT: usize = 483;
+/// Cold, low-frequency exclusive `&mut Simulation` world orchestrator functions
+/// reached in the object-pass knot under `COLD_WORLD_ORCHESTRATORS`. Ratcheted
+/// alongside [`KNOT_COUNT`] so neither hot nor cold knots can grow silently.
+const COLD_KNOT_COUNT: usize = 150;
 
 /// A function in the production sim sources that takes the world: `&self` or
 /// `&mut self` of `Simulation`, a `Simulation` parameter, or a method of a
@@ -2269,6 +2273,73 @@ fn object_pass_functions_take_the_owners_they_use() {
          `ScanBatch::answer`), each reading the world as the pass began, and between them they \
          read more than MAX_PASS_OWNERS owners",
     )];
+    // Cold, low-frequency world orchestrators intentionally kept as clean
+    // exclusive `&mut Simulation` systems instead of being sliced into
+    // multi-dozen-parameter `begin`/`finish` halves or duplicated across
+    // callers. Any object-pass knot entry under one of these prefixes is
+    // accounted for here rather than in the hot re-entrant `KNOT_COUNT`.
+    const COLD_WORLD_ORCHESTRATORS: &[(&str, &str)] = &[
+        (
+            "sim/superweapon/",
+            "superweapon firing, chronosphere, iron curtain, paradrop, and storm orchestration",
+        ),
+        (
+            "sim/crates/",
+            "rare crate pickup and regeneration world orchestration",
+        ),
+        (
+            "sim/world/bridge_",
+            "bridge collapse, damage, and tile/zone publication orchestration",
+        ),
+        (
+            "sim/world/world_spawn",
+            "entity spawning and wall autofill orchestration",
+        ),
+        (
+            "sim/world/lifecycle",
+            "entity reveal, limbo, uninit, detach, and pending-delete flushes",
+        ),
+        (
+            "sim/world/follow_ups.rs",
+            "deferred world follow-up flushes (anim, discovery, and call follow-ups)",
+        ),
+        (
+            "sim/world/damage_consequences.rs",
+            "deferred damage/destruction consequence commit flush",
+        ),
+        (
+            "sim/production/",
+            "building/wall placement, autofill, repair, sell, and factory orchestration",
+        ),
+        (
+            "sim/world/trigger_",
+            "scenario trigger world actions (camera, chrono, explosion, strikes)",
+        ),
+        (
+            "sim/trigger_runtime",
+            "trigger event evaluation and action dispatch orchestration",
+        ),
+        (
+            "sim/world/building_scatter.rs",
+            "building placement/destruction scatter orchestration",
+        ),
+        (
+            "sim/world/house_defeat.rs",
+            "house defeat and surrender orchestration",
+        ),
+        (
+            "sim/mcv_deploy.rs",
+            "MCV deploy/undeploy world conversion orchestration",
+        ),
+        (
+            "sim/deploy.rs",
+            "unit deploy/undeploy world conversion orchestration",
+        ),
+        (
+            "sim/unit_simple_deploy.rs",
+            "simple-deploy unit conversion orchestration",
+        ),
+    ];
     let src_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let files = source_files(&src_root);
     let fns = world_fns(files);
@@ -2524,18 +2595,57 @@ fn object_pass_functions_take_the_owners_they_use() {
     );
     knot.sort();
     knot.dedup();
+    let mut cold_used = BTreeSet::new();
+    let mut cold_count = 0usize;
+    let hot_knot: Vec<String> = knot
+        .into_iter()
+        .filter(|key| {
+            let file = key.split(':').next().unwrap_or("");
+            if let Some(&(prefix, _)) = COLD_WORLD_ORCHESTRATORS
+                .iter()
+                .find(|&&(prefix, _)| file.starts_with(prefix))
+            {
+                cold_used.insert(prefix);
+                cold_count += 1;
+                false
+            } else {
+                true
+            }
+        })
+        .collect();
+    let stale_cold: Vec<_> = COLD_WORLD_ORCHESTRATORS
+        .iter()
+        .map(|&(prefix, _)| prefix)
+        .filter(|prefix| !cold_used.contains(prefix))
+        .collect();
     assert!(
-        knot.len() <= KNOT_COUNT,
-        "{} object-pass function(s) and host(s) take the world for a callback, a pin or more \
-         than {MAX_PASS_OWNERS} owners, more than KNOT_COUNT ({KNOT_COUNT}): give new code the \
-         owners it uses, or say as data what it wants done to what it does not own",
-        knot.len()
+        stale_cold.is_empty(),
+        "stale COLD_WORLD_ORCHESTRATORS prefix(es) not reached in the object-pass knot: \
+         {stale_cold:?} (hot knot count = {}, cold knot count = {cold_count})",
+        hot_knot.len()
+    );
+    assert!(
+        cold_count <= COLD_KNOT_COUNT,
+        "{cold_count} cold orchestrator function(s) reached in the object-pass knot, more than \
+         COLD_KNOT_COUNT ({COLD_KNOT_COUNT}): avoid growing `&mut Simulation` orchestrator \
+         surface without tightening or justifying the ceiling"
     );
     assert_eq!(
-        knot.len(),
+        cold_count, COLD_KNOT_COUNT,
+        "the cold orchestrator knot shrank: lower COLD_KNOT_COUNT to {cold_count}"
+    );
+    assert!(
+        hot_knot.len() <= KNOT_COUNT,
+        "{} hot object-pass function(s) and host(s) take the world for a callback, a pin or more \
+         than {MAX_PASS_OWNERS} owners, more than KNOT_COUNT ({KNOT_COUNT}): give new code the \
+         owners it uses, or say as data what it wants done to what it does not own",
+        hot_knot.len()
+    );
+    assert_eq!(
+        hot_knot.len(),
         KNOT_COUNT,
-        "the re-entrant core shrank: lower KNOT_COUNT to {}",
-        knot.len()
+        "the hot re-entrant core shrank: lower KNOT_COUNT to {}",
+        hot_knot.len()
     );
 }
 
@@ -4099,3 +4209,6 @@ mod client_owners;
 
 // The client's layers, and a ratchet that keeps its code from naming a layer above its own.
 mod client_layers;
+
+// Deterministic ECS hot-column ownership and narrow-component parallel phase guards.
+mod ecs_ownership;

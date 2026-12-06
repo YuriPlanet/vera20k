@@ -346,12 +346,6 @@ fn whole_unit_fixture(
                     signed(&foot["dispatch"][1]),
                 ),
             });
-            entity
-                .passive_scan
-                .set_passive_scan_timer_for_test(MissionTimer::armed(
-                    signed(&foot["targeting_timer"][0]) as u32,
-                    signed(&foot["targeting_timer"][2]) as u32,
-                ));
             entity.set_on_bridge(foot["on_bridge"] != 0);
             entity.body_facing.snap(
                 signed(&foot["body_facing_words"][0]) as u16,
@@ -374,6 +368,19 @@ fn whole_unit_fixture(
             entity.infantry = Some(InfantryRuntime::new());
         }
         fixture.sim.substrate.entities.insert(entity);
+        if before["limbo"] == 0 {
+            let foot = &first["before"];
+            fixture
+                .sim
+                .substrate
+                .entities
+                .passive_scan_mut_for_test(id)
+                .unwrap()
+                .set_passive_scan_timer_for_test(MissionTimer::armed(
+                    signed(&foot["targeting_timer"][0]) as u32,
+                    signed(&foot["targeting_timer"][2]) as u32,
+                ));
+        }
         if before["limbo"] == 0 {
             fixture.sim.substrate.occupancy.add(
                 rx,

@@ -18,9 +18,11 @@ fn signed_actual_and_estimated_health_survive_save_restore_independently() {
         entity.set_type_ref_for_test(sim.intern("SIGNED"));
         entity.set_owner_for_test(sim.intern("Americans"));
         entity.health.set_for_test(actual);
-        entity.estimated_health =
-            crate::sim::estimated_health::EstimatedHealth::from_raw(estimated);
         sim.substrate.entities.insert(entity);
+        *sim.substrate
+            .entities
+            .estimated_health_mut_for_test(1)
+            .unwrap() = crate::sim::estimated_health::EstimatedHealth::from_raw(estimated);
         // Native load resets Scenario RNG to seed zero; isolate the health
         // roundtrip from that intentional load transition.
         *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
@@ -34,7 +36,15 @@ fn signed_actual_and_estimated_health_survive_save_restore_independently() {
             .expect("restore signed health");
         let entity = restored.substrate.entities.get(1).unwrap();
         assert_eq!(
-            (entity.health.current(), entity.estimated_health.get()),
+            (
+                entity.health.current(),
+                restored
+                    .substrate
+                    .entities
+                    .estimated_health(1)
+                    .unwrap()
+                    .get()
+            ),
             (actual, estimated)
         );
         assert_eq!(restored.state_hash(), before);
@@ -53,12 +63,11 @@ fn signed_actual_and_estimated_health_survive_save_restore_independently() {
             .unwrap()
             .health
             .set_for_test(actual);
-        restored
+        *restored
             .substrate
             .entities
-            .get_mut(1)
-            .unwrap()
-            .estimated_health =
+            .estimated_health_mut_for_test(1)
+            .unwrap() =
             crate::sim::estimated_health::EstimatedHealth::from_raw(estimated.wrapping_add(1));
         assert_ne!(restored.state_hash(), before);
     }
@@ -1038,17 +1047,15 @@ fn gsi_13_06_body_frame_counter_roundtrips_and_changes_hash() {
     let zero_counter_hash = sim.state_hash();
     sim.substrate
         .entities
-        .get_mut(1)
+        .body_frame_counter_mut_for_test(1)
         .expect("Terror Drone")
-        .body_frame_counter
         .set_for_test(u32::MAX);
     let populated_counter_hash = sim.state_hash();
     assert_ne!(populated_counter_hash, zero_counter_hash);
     sim.substrate
         .entities
-        .get_mut(1)
+        .unit_firing_counter_mut_for_test(1)
         .unwrap()
-        .unit_firing_counter
         .set_for_test(7);
     assert_ne!(sim.state_hash(), populated_counter_hash);
 
@@ -1106,21 +1113,12 @@ fn gsi_13_06_body_frame_counter_roundtrips_and_changes_hash() {
         restored
             .substrate
             .entities
-            .get(1)
+            .body_frame_counter(1)
             .expect("restored Terror Drone")
-            .body_frame_counter
             .get(),
         u32::MAX
     );
-    assert_eq!(
-        restored
-            .entities()
-            .get(1)
-            .unwrap()
-            .unit_firing_counter
-            .get(),
-        7
-    );
+    assert_eq!(restored.entities().unit_firing_counter(1).unwrap().get(), 7);
     let restored_ship = restored
         .substrate
         .entities

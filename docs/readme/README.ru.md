@@ -13,9 +13,8 @@
 
 # VERA20K
 
-VERA20K — новая реализация оригинального движка `gamemd.exe`, которую развивает сообщество.
-Чтобы разрабатывать или играть, понадобится собственная копия
-Red Alert 2: Yuri's Revenge.
+VERA20K — открытая реализация движка Red Alert 2: Yuri's Revenge на Rust, которую развивает
+сообщество. Чтобы разрабатывать или играть, понадобится собственная копия игры.
 
 VERA20K делают игроки для игроков, и последнее слово в том, куда движется проект, остаётся за
 игроками.
@@ -44,7 +43,7 @@ VERA20K делают игроки для игроков, и последнее �
 вносить изменения, которые двигают VERA20K вперёд.
 
 Мейнтейнеры помогут с ревью, интеграцией и слиянием. Авторство вклада полностью остаётся
-за тобой.
+за тобой. Условия участия см. в [CONTRIBUTING.md](../../CONTRIBUTING.md).
 
 Администраторы: [Halvor Nikolai Rusten](https://github.com/hrusten), [风雨声](https://github.com/996666925), [Kironix](https://github.com/EncoreAlpha), [Randerion(HaoJun0823)](https://github.com/HaoJun0823), [libi](https://github.com/libi), [zzzzzzh123](https://github.com/zzzzzzh123), [八音盒](https://github.com/1372704087)
 
@@ -91,8 +90,9 @@ cargo run --release --bin vera20k
 
 ## Как мы работаем
 
-Большую часть кода пишут ИИ-агенты для программирования. Они изучают оригинальный движок в
-Ghidra, затем переносят его поведение на Rust и проверяют его
+Участники разрабатывают и поддерживают VERA20K с помощью ИИ-агентов для программирования под
+руководством и контролем людей. Мы изучаем, как ведёт себя оригинальная игра, заново реализуем
+совместимые механики и форматы файлов на Rust и проверяем совместимость
 [инструментами сравнения](../../tools/native_oracle.md) и игровыми тестами. Агенты следуют
 [AGENTS.md](../../AGENTS.md).
 
@@ -173,16 +173,27 @@ Command & Conquer и Red Alert под GPL, World-Altering Editor, Final Alert, Y
 Phobos и многим другим.
 
 © 2026 Halvor Nikolai Rusten и участники проекта VERA20K.
-Проект распространяется под лицензией [GPLv3](../../LICENSE-GPL) с [дополнительными условиями](../../LEGAL.md#additional-terms).
-Для игры нужны файлы из собственной копии
-Red Alert 2: Yuri's Revenge.
-Command & Conquer и Red Alert — товарные знаки Electronic Arts Inc., а на скриншотах и значке
-приложения (красной звезде из Red Alert 2) показана игровая графика, принадлежащая Electronic Arts.
-VERA20K не связан с Electronic Arts и не одобрен компанией.
+VERA20K — независимая реализация на Rust, созданная для совместимости с файлами оригинальной
+Red Alert 2: Yuri's Revenge. Проект не распространяет `gamemd.exe` или другие файлы оригинальной
+Yuri's Revenge. Исходный код VERA20K распространяется под лицензией [GPLv3](../../LICENSE-GPL) с
+[дополнительными условиями](../../LEGAL.md#additional-terms), где они применимы (см. [LEGAL.md](../../LEGAL.md)).
+Проект также включает сторонние компоненты с открытым исходным кодом под их собственными
+лицензиями, включая указанные ниже. Все права на отдельные фирменные графические материалы VERA20K
+защищены (All Rights Reserved), они не распространяются под лицензией GPLv3, а сама GPLv3 не
+предоставляет прав на товарные знаки или фирменную символику (см.
+[LEGAL.md](../../LEGAL.md#vera20k-branding)).
+
+Для игры нужны файлы из собственной копии Red Alert 2: Yuri's Revenge. Command & Conquer,
+Red Alert и Yuri's Revenge — товарные знаки Electronic Arts Inc. Файлы оригинальной игры остаются собственностью
+Electronic Arts, а на скриншотах и значке приложения (красной звезде из Red Alert 2) показана
+игровая графика, принадлежащая Electronic Arts. VERA20K не связан с Electronic Arts и не одобрен
+компанией.
 
 This product includes software developed by the [Ares Contributors](../../LICENSES/Ares.txt).
 
 This product includes software developed by the [Phobos Developers](../en/phobos.md#original-project-and-authors).
+
+This product includes software developed by the [Kratos Authors](../en/kratos.md#original-project-and-authors).
 
 **Прочитай [юридическое уведомление](../../LEGAL.md), прежде чем распространять, продавать или форкать VERA20K.**
 
@@ -192,11 +203,10 @@ This product includes software developed by the [Phobos Developers](../en/phobos
 - [Предварительная версия на WebAssembly](../en/wasm.md): необязательная однопользовательская сборка, которая работает в браузере.
 - [Руководство по созданию модов](../en/modding.md): что моды могут и чего не могут и чем VERA20K отличается от оригинальной игры.
 - [Профили INI](../en/ini-roots.md): выбор файлов правил, графики и ИИ.
-- [Ares](../en/ares.md), [Phobos](../en/phobos.md) и [NPatch](../en/npatch.md): поддержка расширений и её ограничения.
+- [Ares](../en/ares.md), [Phobos](../en/phobos.md), [Kratos](../en/kratos.md), [NPatch](../en/npatch.md) и [VeraX](../en/verax.md): поддержка расширений и её ограничения.
 - [Обзор движка](../en/index.md): структура кода и то, как части движка работают вместе.
 - [Инструменты разработчика](../../tools/README.md): сборки, тесты и изучение игровых ресурсов.
 - [Тестирование карт](../../tools/map_observation.md): сценарии на скриптах, скриншоты и наблюдения за матчами.
 - [Сравнение с оригиналом](../../tools/native_oracle.md): сравнение поведения с оригинальной игрой.
-- [Работа с Ghidra](../en/ghidra-workflow.md): исследование оригинального движка.
 
 Перевод [README.md](../../README.md); поддерживайте его в соответствии с английской версией.

@@ -2085,8 +2085,8 @@ impl Simulation {
             let Some(counter) = sim
                 .substrate
                 .entities
-                .get(stable_id)
-                .map(|entity| entity.body_frame_counter.get())
+                .body_frame_counter(stable_id)
+                .map(|counter| counter.get())
             else {
                 return Ok(outcome);
             };
@@ -2130,24 +2130,35 @@ impl Simulation {
             body_frame_before_process = sim
                 .substrate
                 .entities
-                .get(stable_id)
-                .map(|entity| entity.body_frame_counter.get());
+                .body_frame_counter(stable_id)
+                .map(|counter| counter.get());
         }
         if process.admitted
             && foot_body_counter_admitted(tube_active_at_entry)
             && body_frame_before_process.is_some()
         {
-            let foot_body_cadence = sim.substrate.entities.get(stable_id).and_then(|entity| {
+            let frame = sim.session.binary_frame();
+            let speed_rules =
+                crate::sim::movement::SpeedRules::new(rules, &sim.interner, &sim.houses);
+            let due = sim.substrate.entities.get(stable_id).is_some_and(|entity| {
                 if !entity.category().is_foot() {
-                    return None;
+                    return false;
                 }
-                let object = sim.interner.object_type(entity.type_ref(), rules)?;
+                let Some(object) = sim.interner.object_type(entity.type_ref(), rules) else {
+                    return false;
+                };
                 let air_rate = if rules.ares() {
                     object.techno_combat().movement().air_rate()
                 } else {
                     0
                 };
-                Some((
+                // The predicate is pure: it reads this entity, this frame and
+                // this state, and nothing changes between the admission and
+                // the counter it admits. Ask it once and advance on its
+                // answer, so a foot is asked one time per frame.
+                crate::sim::animation::foot_body_frame_due(
+                    entity,
+                    speed_rules,
                     crate::sim::animation::FootBodyCadence {
                         walk_rate: object.walk_rate,
                         idle_rate: object.idle_rate,
@@ -2155,33 +2166,14 @@ impl Simulation {
                     object.hover_attack,
                     object.deploy_to_land,
                     air_rate,
-                ))
+                    sim.map.resolved_terrain.as_ref(),
+                    frame,
+                )
             });
-            let frame = sim.session.binary_frame();
-            if let Some((cadence, hover_attack, deploy_to_land, air_rate)) = foot_body_cadence {
-                // The predicate is pure: it reads this entity, this frame and
-                // this state, and nothing changes between the admission and
-                // the counter it admits. Ask it once and advance on its
-                // answer, so a foot is asked one time per frame.
-                let speed_rules =
-                    crate::sim::movement::SpeedRules::new(rules, &sim.interner, &sim.houses);
-                let due = sim.substrate.entities.get(stable_id).is_some_and(|entity| {
-                    crate::sim::animation::foot_body_frame_due(
-                        entity,
-                        speed_rules,
-                        cadence,
-                        hover_attack,
-                        deploy_to_land,
-                        air_rate,
-                        sim.map.resolved_terrain.as_ref(),
-                        frame,
-                    )
-                });
-                // Only a due foot is handed out, so a foot that is not due
-                // stays out of the touch logs as before.
-                if let Some(entity) = sim.substrate.entities.get_mut_if(stable_id, |_| due) {
-                    crate::sim::animation::tick_foot_body_frame_counter(entity, due);
-                }
+            // Only a due foot is handed out, so a foot that is not due
+            // stays out of the touch logs as before.
+            if due && let Some(counter) = sim.substrate.entities.body_frame_counter_mut(stable_id) {
+                crate::sim::animation::tick_foot_body_frame_counter(counter, due);
             }
         }
 

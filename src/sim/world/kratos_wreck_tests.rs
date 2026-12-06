@@ -41,8 +41,12 @@ fn scene(wreck_ini: &str) -> (Simulation, RuleSet, u64) {
     let id = sim
         .spawn_object("WRCK", "Americans", 10, 10, 0, &rules)
         .expect("wreck");
+    sim.substrate
+        .entities
+        .mover_facts_mut_for_test(id)
+        .expect("spawned")
+        .set_drive_accelerates_for_test(false);
     let entity = sim.substrate.entities.get_mut(id).expect("spawned");
-    entity.mover_facts.set_drive_accelerates_for_test(false);
     entity.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
     assert!(
         entity

@@ -215,7 +215,7 @@ pub(crate) fn create<'w>(
                 &super::fire_coord::FireSource::of_entity(source),
                 object,
                 weapon_index,
-                (source.seldom.weapon_burst.index() & 1) as u8,
+                source.seldom.weapon_burst.index(),
                 Default::default(),
             )
             .coord;
@@ -399,7 +399,7 @@ pub(crate) fn support_source(
             &super::fire_coord::FireSource::of_entity(source),
             obj,
             0,
-            (source.seldom.weapon_burst.index() & 1) as u8,
+            source.seldom.weapon_burst.index(),
             Default::default(),
         )
         .coord,

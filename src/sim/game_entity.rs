@@ -39,9 +39,11 @@ mod emp;
 mod foot_air;
 mod pip_fill;
 mod type_conversion;
+mod wire;
 pub(crate) use distributed_fire::DistributedFireCandidate;
 pub use pip_fill::rounded_pip_quantity;
 pub(in crate::sim) use type_conversion::LiveTypeStore;
+pub(in crate::sim) use wire::{GameEntityWire, GameEntityWireRef};
 
 use crate::sim::object_fall::ObjectFallState;
 
@@ -216,20 +218,6 @@ pub struct GameEntity {
     /// that key only on `[HIND]`, a VehicleType, so the copy is dormant and not
     /// ported.
     pub body_facing: crate::sim::movement::FacingClass,
-    /// The body-animation counter (`FootClass+0x538`), a
-    /// [`BodyFrameCounter`] that `sim::animation` owns.
-    ///
-    /// [`BodyFrameCounter`]: crate::sim::animation::BodyFrameCounter
-    #[serde(default)]
-    pub body_frame_counter: crate::sim::animation::BodyFrameCounter,
-    /// UnitClass+6C0, owned by sim::animation. FireAt seeds it even when
-    /// LimboLaunch has removed this Unit from Logic; Unlimbo preserves it.
-    #[serde(default)]
-    pub unit_firing_counter: crate::sim::animation::UnitFiringCounter,
-    /// UnitClass+6D8, owned by sim::animation: the art `DeathFrames=` count
-    /// a lethal hit starts and Unit AI ends.
-    #[serde(default)]
-    pub unit_death_counter: crate::sim::animation::UnitDeathCounter,
     /// The owning house (`TechnoClass+0x21C`), interned.
     /// `TechnoClass::ChangeOwner @ 0x007014A0` moves it; here only the store's
     /// owner-change path does ([`Self::set_owner_from_store`]).
@@ -237,9 +225,6 @@ pub struct GameEntity {
     /// The object's health (`ObjectClass+0x6C`), a [`Health`] that
     /// `combat::object_health` owns.
     pub health: Health,
-    /// Object+70: signed damage reservations/recovery, not an actual-HP cache.
-    /// Native constructors and map admission seed this from admitted health.
-    pub estimated_health: crate::sim::estimated_health::EstimatedHealth,
     /// rules.ini section name (e.g., "HTNK", "E1", "GAPOWR") — interned for zero-cost clones.
     type_ref: InternedId,
     /// The concrete class (`AbstractClass::What_Am_I`): Unit, Infantry,
@@ -328,24 +313,6 @@ pub struct GameEntity {
     ///
     /// [`FacingClass`]: crate::sim::movement::FacingClass
     pub barrel_facing: Option<crate::sim::movement::FacingClass>,
-    /// The turret rotation latch (`UnitClass+0x6AF`), a
-    /// [`TurretRotationLatch`] that `world::unit_post` owns.
-    ///
-    /// [`TurretRotationLatch`]: crate::sim::world::unit_post::TurretRotationLatch
-    #[serde(default)]
-    pub(crate) turret_rotation_latch: crate::sim::world::unit_post::TurretRotationLatch,
-    /// The frame of the object's own last shot (`TechnoClass+0x120`), a
-    /// [`LastFireFrame`] that FireAt (`combat::world_fire`) writes.
-    ///
-    /// [`LastFireFrame`]: crate::sim::combat::world_fire::LastFireFrame
-    #[serde(default)]
-    pub last_fire_frame: crate::sim::combat::world_fire::LastFireFrame,
-    /// The turret rotation-sound latch (`TechnoClass+0x49C`), a
-    /// [`TurretRotateLatch`] that `world::turret_rotate_sound` owns.
-    ///
-    /// [`TurretRotateLatch`]: crate::sim::world::TurretRotateLatch
-    #[serde(default)]
-    pub(crate) turret_rotate_latch: crate::sim::world::TurretRotateLatch,
     /// Gattling stage, value and report latch (`TechnoClass+0x140`,
     /// `+0x144`, `+0x4B8`), owned by `combat::gattling`.
     #[serde(default)]
@@ -462,9 +429,6 @@ pub struct GameEntity {
     /// [`is_invulnerable`]: crate::sim::superweapon::invulnerability::is_invulnerable
     #[serde(default)]
     pub invulnerability: Option<InvulnerabilityState>,
-    /// Techno+1A8/+1B4/+1C0: outer timer and independent tint phase.
-    #[serde(default)]
-    pub airstrike_tint: crate::sim::superweapon::airstrike_tint::AirstrikeTintState,
     /// TemporalClass state (`TechnoClass+0x274` TemporalImUsing and `+0x278`
     /// TemporalTargetingMe), written only by `temporal`.
     #[serde(default)]
@@ -497,11 +461,6 @@ pub struct GameEntity {
     ///
     /// [`PendingEntry`]: crate::sim::docking::building_dock::PendingEntry
     pub(crate) pending_entry: crate::sim::docking::building_dock::PendingEntry,
-    /// `OmniCrusher=`, `Crusher=`, `Accelerates=`, `OmniCrushResistant=` and
-    /// `ImmuneToRadiation=`, a [`MoverFacts`] that construction stamps.
-    ///
-    /// [`MoverFacts`]: crate::sim::world::MoverFacts
-    pub(crate) mover_facts: crate::sim::world::MoverFacts,
     /// The dying mark, a [`TerminalLifetime`] that `world::lifecycle` owns.
     /// Products derived from the entities (the movement pass's blocker plane
     /// and block sets) follow it through the store's touch log, like any
@@ -509,10 +468,6 @@ pub struct GameEntity {
     ///
     /// [`TerminalLifetime`]: crate::sim::world::TerminalLifetime
     pub death: crate::sim::world::TerminalLifetime,
-    /// Foot+53C/+540 latch and countdown. The shared Foot sound owner alone
-    /// writes these; the process-local audio handle is not simulation state.
-    #[serde(default)]
-    pub move_sound: crate::sim::world::MoveSoundState,
     /// The crash latch (`FootClass+0x425`/`+0x426`), a [`CrashLatch`] that
     /// `world::crash` owns.
     #[serde(default)]
@@ -552,18 +507,8 @@ pub struct GameEntity {
     /// pass through a named legacy compatibility adapter or the dormant
     /// exact-authority surface.
     pub mission: MissionCom,
-    /// The passive target scan's timer, last frame and acquisition mark
-    /// (`TechnoClass+0x180`/`+0x188`, `+0x4FC`, `+0x50C`), a [`PassiveScan`]
-    /// that `techno_ai::target_scan` owns.
-    ///
-    /// [`PassiveScan`]: crate::sim::world::PassiveScan
-    #[serde(default)]
-    pub passive_scan: crate::sim::world::PassiveScan,
     /// Category-specific bytes read by Mission readiness and Aircraft policy.
     pub mission_leaf: MissionLeafState,
-    /// Oil derricks' ProduceCash timer ([`credit_income`](crate::sim::credit_income)).
-    #[serde(default)]
-    pub(crate) produce_cash: crate::sim::credit_income::ProduceCash,
     /// The Floating Disc drain link pair ([`credit_income`](crate::sim::credit_income)).
     #[serde(default)]
     pub drain: Sparse<crate::sim::credit_income::Drain>,
@@ -571,17 +516,6 @@ pub struct GameEntity {
     /// attached to a victim, paralysis ([`parasite`](crate::sim::combat::parasite)).
     #[serde(default)]
     pub parasite: crate::sim::combat::parasite::FootParasite,
-    /// The voxel turret's animation counter (`TechnoClass+0x148`), a
-    /// [`TurretAnimCounter`] that `combat::gattling` owns.
-    ///
-    /// [`TurretAnimCounter`]: crate::sim::combat::gattling::TurretAnimCounter
-    #[serde(default)]
-    pub turret_anim_frame: crate::sim::combat::gattling::TurretAnimCounter,
-    /// Techno `+0x508`, a [`SpatialThreat`] that `sim::house_threat` owns.
-    ///
-    /// [`SpatialThreat`]: crate::sim::house_threat::SpatialThreat
-    #[serde(default)]
-    pub(crate) cached_spatial_threat: crate::sim::house_threat::SpatialThreat,
     /// VERA-only: the entity may name other objects in the fields
     /// `Simulation::entity_expiry_holds` reads than when the pointer-expiry
     /// index last read it ([`NameNote`]). Here, not in `Seldom`: the index
@@ -1848,12 +1782,12 @@ impl GameEntity {
         }
     }
 
-    /// Techno `+0x508`; see [`SpatialThreat`].
-    ///
-    /// [`SpatialThreat`]: crate::sim::house_threat::SpatialThreat
-    pub(crate) fn cached_spatial_threat(&self) -> Option<i32> {
-        self.cached_spatial_threat.get()
+    /// The frame this entity was constructed at, used by [`EntityStore::insert`]
+    /// when seeding default SoA hot columns for fixture-constructed entities.
+    pub(in crate::sim) fn construction_frame_hint(&self) -> u32 {
+        self.seldom.radar_combat_flash.start_frame().max(0) as u32
     }
+
     pub fn native_stage(&self) -> &crate::sim::stage::StageClass {
         &self.stage
     }
@@ -2754,16 +2688,8 @@ impl GameEntity {
             position: Position::new(rx, ry, z, None, init_sub_x, init_sub_y),
             // The Unlimbo direction; the class constructor supplies the rate.
             body_facing: crate::sim::movement::FacingClass::new(u16::from(facing) << 8, 0),
-            // Unlimbo's type-derived initialization arms the turret loop latch.
-            turret_rotate_latch: Default::default(),
-            body_frame_counter: Default::default(),
-            unit_firing_counter: Default::default(),
-            unit_death_counter: Default::default(),
             owner,
             health,
-            estimated_health: crate::sim::estimated_health::EstimatedHealth::from_raw(
-                health.current(),
-            ),
             type_ref,
             category,
             veterancy: crate::sim::combat::veterancy::Veterancy::new(veterancy),
@@ -2783,8 +2709,6 @@ impl GameEntity {
             lift: Default::default(),
             attack_target: TarCom::default(),
             barrel_facing: None,
-            turret_rotation_latch: Default::default(),
-            last_fire_frame: Default::default(),
             gattling: Default::default(),
             voxel_recoil: None,
             building: {
@@ -2810,15 +2734,12 @@ impl GameEntity {
             spawn_manager: None,
             fall: ObjectFallState::default(),
             invulnerability: None,
-            airstrike_tint: Default::default(),
             temporal: Default::default(),
             being_warped_out: Some(false), // Techno constructor 0x006F2DB4
             legacy_bomb_wire: legacy_bomb_wire::Slot,
             berserk: Default::default(),
             pending_entry: Default::default(),
-            mover_facts: Default::default(),
             death: crate::sim::world::TerminalLifetime::default(),
-            move_sound: crate::sim::world::MoveSoundState::default(),
             crash: crate::sim::world::CrashLatch::default(),
             sinking: crate::sim::world::SinkingState::default(),
             passenger_role: Sparse::default(),
@@ -2832,13 +2753,9 @@ impl GameEntity {
             },
             rocking: None,
             mission: MissionCom::at_frame(construction_frame),
-            passive_scan: crate::sim::world::PassiveScan::new(construction_frame),
             mission_leaf: MissionLeafState::constructed(category, construction_frame as i32),
-            produce_cash: crate::sim::credit_income::ProduceCash::new(construction_frame),
             drain: Sparse::default(),
             parasite: crate::sim::combat::parasite::FootParasite::new(construction_frame),
-            cached_spatial_threat: Default::default(),
-            turret_anim_frame: Default::default(),
             names_unread: NamesUnread::default(),
             seldom: Box::new(Seldom {
                 tracking_facts: Default::default(),
@@ -3807,7 +3724,7 @@ mod legacy_manager_cache {
 
     use crate::util::save_codec;
 
-    pub(super) fn absent<T>(_value: &Option<Box<T>>) -> bool {
+    pub(super) fn absent<T>(_value: &T) -> bool {
         !save_codec::historical_layout()
     }
 

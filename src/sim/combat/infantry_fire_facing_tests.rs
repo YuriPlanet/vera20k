@@ -500,11 +500,12 @@ fn production_attack_during_paid_walk_step_case(boosted: bool) {
     );
     assert_eq!(entity.foot_speed.applied_fraction(), SimFixed::ONE);
     assert!(rules.object("E1").unwrap().move_sound.is_empty());
-    assert!(!entity.move_sound.is_active());
-    assert_eq!(entity.move_sound.countdown(), 3);
+    let sound = sim.substrate.entities.move_sound(firer).unwrap();
+    assert!(!sound.is_active());
+    assert_eq!(sound.countdown(), 3);
     let mut resumed = restore_production_pair(&sim, &rules);
     *sim.scenario_rng = SimRng::new(0); // Native Scenario load reseeds this stream.
-    let loaded_sound = resumed.substrate.entities.get(firer).unwrap().move_sound;
+    let loaded_sound = resumed.substrate.entities.move_sound(firer).unwrap();
     assert!(!loaded_sound.is_active());
     assert_eq!(loaded_sound.countdown(), 0);
     // Foot4DAA87 refreshes +540 even with an empty MoveSound vector;

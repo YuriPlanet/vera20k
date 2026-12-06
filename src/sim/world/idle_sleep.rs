@@ -109,6 +109,8 @@ pub(super) struct SleepCheck {
     what: &'static str,
     /// The object the turn must leave.
     expected: GameEntity,
+    /// The object's hot SoA components the turn must leave.
+    expected_hot: crate::sim::entity_store::HotRow,
     /// The state hash's parts with the visit counted, if asked.
     hash: Option<super::world_hash::StateHashOwners>,
     scenario_rng: u64,
@@ -289,8 +291,19 @@ impl Simulation {
                 .get(id)
                 .expect("a sleeper is stored")
                 .clone();
+            let expected_hot = self
+                .substrate
+                .entities
+                .hot_of(id)
+                .expect("a sleeper is stored");
             expected.settle_sleep(1);
-            return SleepVisit::Check(Box::new(self.sleep_check("idle sleep", id, expected, true)));
+            return SleepVisit::Check(Box::new(self.sleep_check(
+                "idle sleep",
+                id,
+                expected,
+                expected_hot,
+                true,
+            )));
         }
         self.substrate.entities.owe_visit(id);
         // What every turn ends with for the world, at this slot as before:
@@ -310,6 +323,7 @@ impl Simulation {
         what: &'static str,
         id: u64,
         expected: GameEntity,
+        expected_hot: crate::sim::entity_store::HotRow,
         hash: bool,
     ) -> SleepCheck {
         let hash = hash.then(|| {
@@ -321,6 +335,7 @@ impl Simulation {
         SleepCheck {
             what,
             expected,
+            expected_hot,
             hash,
             scenario_rng: self.scenario_rng.state(),
             main_rng: self.main_rng.state(),
@@ -345,11 +360,14 @@ pub(super) fn finish_sleep_check(
     hash_after: Option<super::world_hash::StateHashOwners>,
 ) {
     let what = check.what;
-    let after = substrate.entities.get(id).map(|entity| {
-        let mut entity = entity.clone();
-        entity.settle_sleep(substrate.entities.owed_visits(id));
-        entity
-    });
+    let after = substrate
+        .entities
+        .get_in_hot_slot(id)
+        .map(|(slot, entity)| {
+            let mut entity = entity.clone();
+            entity.settle_sleep(substrate.entities.owed_visits(id));
+            (entity, substrate.entities.hot_at(slot))
+        });
     let name = substrate
         .entities
         .get(id)
@@ -370,15 +388,29 @@ pub(super) fn finish_sleep_check(
         (check.logic_len, check.entities),
         "{what}: {name:?} {id} changed the object lists on frame {frame}"
     );
-    let saved = |entity: &GameEntity| serde_json::to_vec(entity).expect("an entity serializes");
+    let saved = |entity: &GameEntity, hot: crate::sim::entity_store::HotRow| {
+        serde_json::to_vec(&crate::sim::game_entity::GameEntityWireRef::from_parts(
+            entity, hot, 0,
+        ))
+        .expect("an entity serializes")
+    };
     // The bytes answer most checks; a map in the record may serialize in
     // another order, so a difference is settled by value.
-    let value = |entity: &GameEntity| serde_json::to_value(entity).expect("an entity serializes");
-    let same = after.as_ref().is_some_and(|after| {
-        saved(after) == saved(&check.expected) || value(after) == value(&check.expected)
+    let value = |entity: &GameEntity, hot: crate::sim::entity_store::HotRow| {
+        serde_json::to_value(crate::sim::game_entity::GameEntityWireRef::from_parts(
+            entity, hot, 0,
+        ))
+        .expect("an entity serializes")
+    };
+    let same = after.as_ref().is_some_and(|(after, hot)| {
+        saved(after, *hot) == saved(&check.expected, check.expected_hot)
+            || value(after, *hot) == value(&check.expected, check.expected_hot)
     });
     if !same {
-        let differing: Vec<String> = match (after.as_ref().map(value), value(&check.expected)) {
+        let differing: Vec<String> = match (
+            after.as_ref().map(|(after, hot)| value(after, *hot)),
+            value(&check.expected, check.expected_hot),
+        ) {
             (Some(serde_json::Value::Object(after)), serde_json::Value::Object(before)) => before
                 .iter()
                 .filter(|(key, value)| after.get(*key) != Some(value))
@@ -519,7 +551,7 @@ fn building_sleep(
     {
         return None;
     }
-    let entity = entities.get(id)?;
+    let (slot, entity) = entities.get_in_hot_slot(id)?;
     let object = interner.object_type(entity.type_ref(), rules)?;
     // The type: every step its visit runs returns on the building's own
     // state or on the owner's power.
@@ -549,12 +581,13 @@ fn building_sleep(
         return None;
     }
     // The state: nothing in progress.
+    let airstrike_tint = entities.airstrike_tint_at(slot);
     let health = entity.health.current();
     let idle = entity.lifecycle.object_alive()
         && !entity.lifecycle.in_limbo()
         && !entity.death.is_dying()
         && health == object.strength
-        && entity.estimated_health
+        && entities.estimated_health_at(slot)
             == crate::sim::estimated_health::EstimatedHealth::from_raw(health)
         && entity.mission.current().known() == Some(MissionType::Guard)
         && entity.mission.queued() == MissionId::NONE
@@ -569,13 +602,13 @@ fn building_sleep(
         && entity.building_power_health_sample() == Some(health)
         && !entity.damage_fires.is_active()
         && entity.damage_fires.anim_ids().iter().all(Option::is_none)
-        && entity.airstrike_tint == Default::default()
+        && airstrike_tint == Default::default()
         // Its building's airstrike flag reads `airstrike_link`, empty
         // below.
         && entity.building_art.tint_sample_is_current(
             entity.flashing.flashed(),
             entity.invulnerability.as_ref(),
-            &entity.airstrike_tint,
+            &airstrike_tint,
             false,
         )
         && entity.native_stage().rate() == 0
@@ -705,19 +738,19 @@ fn infantry_sleep(
     {
         return None;
     }
-    let entity = entities.get(id)?;
-    let object = interner.object_type(entity.type_ref(), rules)?;
-    let now = session.binary_frame();
+    let (slot, entity) = entities.get_in_hot_slot(id)?;
     let infantry = entity.infantry.as_ref()?;
     let leaf = entity.mission_leaf.as_infantry()?;
+    let object = interner.object_type(entity.type_ref(), rules)?;
+    let now = session.binary_frame();
     let health = entity.health.current();
-    let idle = infantry_rests(entity, object, bombs.has_bomb(id))
+    let idle = infantry_rests(entity, entities, slot, object, bombs.has_bomb(id))
         && matches!(
             entity.mission.current().known(),
             Some(MissionType::Guard | MissionType::AreaGuard)
         )
         && entity.mission.queued() == MissionId::NONE
-        && entity.estimated_health
+        && entities.estimated_health_at(slot)
             == crate::sim::estimated_health::EstimatedHealth::from_raw(health)
         // Standing ready, not lying down, firing, fidgeting or afraid
         // (InfantryClass::AI's fear and sequencer, `0x0051BF0B`,
@@ -774,7 +807,7 @@ fn infantry_sleep(
         id,
         rules,
     ) {
-        let timer = entity.passive_scan.timer();
+        let timer = entities.passive_scan_at(slot).timer();
         if timer.due(now) {
             return None;
         }
@@ -795,6 +828,8 @@ fn infantry_sleep(
 /// idle frames, at Strength, nothing attached, no clock running.
 fn infantry_rests(
     entity: &crate::sim::game_entity::GameEntity,
+    entities: &EntityStore,
+    slot: crate::sim::entity_store::EntitySlot,
     object: &ObjectType,
     bombed: bool,
 ) -> bool {
@@ -803,7 +838,7 @@ fn infantry_rests(
         && entity.navigation.nav_com().is_none()
         && !entity.navigation.destination_setter_owed()
         && entity.health.current() == object.strength
-        && !entity.move_sound.is_active()
+        && !entities.move_sound_at(slot).is_active()
         && entity.lifecycle.object_alive()
         && !entity.lifecycle.in_limbo()
         && !entity.death.is_dying()

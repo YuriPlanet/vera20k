@@ -3729,7 +3729,7 @@ pub(crate) fn present_saved_game_loading(
     renderer
         .gpu
         .encode_color_vision(&mut encoder, &output.texture);
-    renderer
+    let _ = renderer
         .gpu
         .queue()
         .submit(std::iter::once(encoder.finish()));

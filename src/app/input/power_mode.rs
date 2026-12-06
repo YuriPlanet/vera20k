@@ -100,7 +100,7 @@ pub(crate) fn admits(sim: &Simulation, rules: &RuleSet, stable_id: u64) -> bool 
         && control.can_manage_from(building.owner(), player)
         && sim.object_is_selectable(stable_id, rules)
         && !object.is_1x1_with_undeploy()
-        && !(rules.ares() && (building.is_warped_out() || building.is_under_emp()))
+        && !(rules.ares() && (building.is_warped_out() || sim.entities().is_under_emp(stable_id)))
         && object.can_toggle_power()
 }
 

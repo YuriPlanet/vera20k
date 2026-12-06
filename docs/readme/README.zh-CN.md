@@ -13,7 +13,7 @@
 
 # VERA20K
 
-VERA20K 是一个由社区主导、对原版引擎 `gamemd.exe` 进行重写的项目。无论是开发还是游玩，都请自行准备一份《红色警戒2：尤里的复仇》。
+VERA20K 是一个由社区主导、使用 Rust 重新实现的《红色警戒2：尤里的复仇》开源引擎。无论是开发还是游玩，都请自行准备一份该游戏。
 
 VERA20K 由玩家打造、为玩家而做，项目的方向由玩家说了算。
 
@@ -39,7 +39,7 @@ VERA20K 由玩家打造、为玩家而做，项目的方向由玩家说了算。
 
 贡献者可以负责引擎的某些部分，并有很大的自由度去做推动 VERA20K 发展的改动。
 
-维护者会协助审查、集成和合并。你的贡献会完整保留你的署名。
+维护者会协助审查、集成和合并。你的贡献会完整保留你的署名。贡献条款请参阅 [CONTRIBUTING.md](../../CONTRIBUTING.md)。
 
 管理员：[Halvor Nikolai Rusten](https://github.com/hrusten)、[风雨声](https://github.com/996666925)、[Kironix](https://github.com/EncoreAlpha)、[Randerion(HaoJun0823)](https://github.com/HaoJun0823)、[libi](https://github.com/libi)、[zzzzzzh123](https://github.com/zzzzzzh123)、[八音盒](https://github.com/1372704087)
 
@@ -85,8 +85,7 @@ cargo run --release --bin vera20k
 
 ## 我们如何开发
 
-大部分代码由 AI 编程助手编写。它们用 Ghidra 研究原版引擎，再将其行为移植到 Rust，
-通过[对比工具](../../tools/native_oracle.md)和实际游玩进行检查。AI 助手遵循 [AGENTS.md](../../AGENTS.md)。
+贡献者在人工指导和审查下，借助 AI 编程助手构建和维护 VERA20K。我们研究原版游戏的行为，在 Rust 中重新实现兼容的游戏机制和文件格式，并通过[对比工具](../../tools/native_oracle.md)和实际游玩验证兼容性。AI 助手遵循 [AGENTS.md](../../AGENTS.md)。
 
 <!-- Chinese-only section: intentionally absent from README.md and the other translations. -->
 ## 致中国玩家和开发者
@@ -166,10 +165,10 @@ VERA20K 默认使用《尤里的复仇》原版规则。你可以在 **Options**
 《命令与征服》和《红色警戒》源码、World-Altering Editor、Final Alert、YRpp、Ares、Phobos，
 以及其他为此做出贡献的项目和社区。
 
-版权所有 © 2026 Halvor Nikolai Rusten 及 VERA20K 贡献者。本项目采用 [GPLv3](../../LICENSE-GPL) 许可证，并附有[附加条款](../../LEGAL.md#additional-terms)。
-玩家需自行提供《红色警戒2：尤里的复仇》的游戏文件。
-Command & Conquer 和 Red Alert 是 Electronic Arts Inc. 的商标，截图和应用图标（《红色警戒2》的红星）中的游戏美术资源归 Electronic Arts 所有。
-VERA20K 与 Electronic Arts 无隶属关系，也未获其认可。
+版权所有 © 2026 Halvor Nikolai Rusten 及 VERA20K 贡献者。
+VERA20K 是一个使用 Rust 编写的独立重新实现，旨在兼容零售版《红色警戒2：尤里的复仇》的游戏文件。本项目不分发 `gamemd.exe` 或其他零售版《尤里的复仇》文件。VERA20K 的源代码采用 [GPLv3](../../LICENSE-GPL) 许可证，并在适用范围内附带[附加条款](../../LEGAL.md#additional-terms)（参见 [LEGAL.md](../../LEGAL.md)）。本项目还包含各自遵循其对应许可证的第三方开源组件，包括下方署名的项目。VERA20K 的独立品牌美术资源保留所有权利（All Rights Reserved），不采用 GPLv3 授权，且 GPLv3 不授予任何商标或品牌使用权（参见 [LEGAL.md](../../LEGAL.md#vera20k-branding)）。
+
+玩家需自行提供《红色警戒2：尤里的复仇》的游戏文件。Command & Conquer、Red Alert 和 Yuri's Revenge 是 Electronic Arts Inc. 的商标。零售版游戏文件仍归 Electronic Arts 所有，截图和应用图标（《红色警戒2》的红星）中展示了 Electronic Arts 所有的游戏美术资源。VERA20K 与 Electronic Arts 无隶属关系，也未获其认可。
 
 This product includes software developed by the [Ares Contributors](../../LICENSES/Ares.txt).
 
@@ -185,11 +184,10 @@ This product includes software developed by the [Kratos Authors](../zh-CN/kratos
 - [WebAssembly 预览版](../zh-CN/wasm.md)：在浏览器中运行的可选单人版本。
 - [模组制作指南](../en/modding.md)：模组能做什么、不能做什么，以及 VERA20K 与原版游戏的区别。
 - [INI 配置方案](../en/ini-roots.md)：选择规则、美术和 AI 文件。
-- [Ares](../en/ares.md)、[Phobos](../en/phobos.md)、[Kratos](../zh-CN/kratos.md) 和 [NPatch](../en/npatch.md)：扩展的支持情况与限制。
+- [Ares](../en/ares.md)、[Phobos](../en/phobos.md)、[Kratos](../zh-CN/kratos.md)、[NPatch](../en/npatch.md) 和 [VeraX](../zh-CN/verax.md)：扩展的支持情况与限制。
 - [引擎概览](../en/index.md)：代码结构以及引擎各部分如何协同工作。
 - [开发者工具](../../tools/README.md)：构建、测试和资源检查。
 - [地图测试](../../tools/map_observation.md)：脚本化场景、截图和对局观察。
 - [原版对比](../../tools/native_oracle.md)：将行为与原版游戏进行对比。
-- [Ghidra 工作流程](../en/ghidra-workflow.md)：分析原版引擎。
 
 本文件译自 [README.md](../../README.md)，请与英文版保持同步。

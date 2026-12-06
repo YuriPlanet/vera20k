@@ -311,6 +311,7 @@ const HUNT_FRESH: u32 = 300;
 const HUNT_GUARD: i32 = 10;
 const HUNT_ARMY: i32 = 20;
 const HUNT_RANGE: i32 = 80;
+const HUNT_RANGE_MULTI: i32 = 95;
 /// A hunt lasts at most `HUNT_FRAMES`; after its prey it takes the next
 /// within `HUNT_NEAR` cells of the hunters; it looks for prey every
 /// `HUNT_LOOK_FRAMES`.
@@ -623,6 +624,22 @@ pub(crate) fn hunt(
         }
         if let Some(prey) = view.contact(hunt.target) {
             orders.attack(state, &hunters, prey);
+        } else if tuning.multi_tactics
+            && distance_sq(center, hunt.cell) > 12 * 12
+            && let Some(dangers) = dangers
+            && let Some(step) = super::route::find(
+                sim,
+                dangers,
+                &dangers.defense_fire_at(profiles, &force),
+                force.hp,
+                super::army::reach_of(sim, profiles, hunters[0]),
+                center,
+                hunt.cell,
+                &[],
+            )
+            .and_then(|way| way.next_from(center, tuning.leash))
+        {
+            orders.attack_move(state, &hunters, step);
         } else {
             orders.attack_move(state, &hunters, hunt.cell);
         }
@@ -663,9 +680,14 @@ pub(crate) fn hunt(
     });
     let most = force_of(&able, profiles).value.min(budget.max(1));
     let mut best: Option<(i64, Prey, Vec<&Own>, Force)> = None;
+    let hunt_range = if tuning.multi_tactics {
+        HUNT_RANGE_MULTI
+    } else {
+        HUNT_RANGE
+    };
     for prey in exposed_prey(view, memory, profiles, dangers, &state.groups, most) {
         let distance = isqrt(distance_sq(prey.cell, view.base_center));
-        if distance > HUNT_RANGE {
+        if distance > hunt_range {
             continue;
         }
         let Some(their) = profiles.get(prey.type_id) else {
@@ -729,7 +751,27 @@ pub(crate) fn hunt(
         prey.worth,
         prey.guard.value
     ));
-    orders.attack_move(state, &chosen, prey.cell);
+    let launch_goal = if tuning.multi_tactics
+        && let Some(dangers) = dangers
+        && let Some(from) = super::army::centroid(&chosen)
+        && distance_sq(from, prey.cell) > 12 * 12
+        && let Some(step) = super::route::find(
+            sim,
+            dangers,
+            &dangers.defense_fire_at(profiles, &force),
+            force.hp,
+            super::army::reach_of(sim, profiles, chosen[0]),
+            from,
+            prey.cell,
+            &[],
+        )
+        .and_then(|way| way.next_from(from, tuning.leash))
+    {
+        step
+    } else {
+        prey.cell
+    };
+    orders.attack_move(state, &chosen, launch_goal);
     let ids: Vec<u64> = chosen.iter().map(|unit| unit.id).collect();
     state.hunt = Some(Hunt {
         units: ids.clone(),

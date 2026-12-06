@@ -55,7 +55,6 @@ fn fixture(selector: i32) -> Simulation {
         .set_sub_y_for_test(SimFixed::from_num(y % 256));
     entity.position.set_exact_z_leptons_for_test(Some(0));
     entity.body_facing.snap(u16::from(facing) << 8, 0);
-    entity.mover_facts.set_drive_accelerates_for_test(false);
     entity.set_is_voxel_for_test(false);
     entity.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
     assert!(
@@ -65,7 +64,13 @@ fn fixture(selector: i32) -> Simulation {
             .unwrap()
             .install_drive_state_for_test(Some(DriveLocomotionRuntime::default()))
     );
+    let id = entity.stable_id();
     sim.substrate.entities.insert(entity);
+    sim.substrate
+        .entities
+        .mover_facts_mut_for_test(id)
+        .unwrap()
+        .set_drive_accelerates_for_test(false);
     set_next_stable_object_id_for_test(&mut sim.substrate.next_stable_object_id, 2);
     assert!(matches!(
         sim.reveal(1),
@@ -159,13 +164,13 @@ fn every_bunker_selector_restores_before_first_point_midcurve_and_paid_sentinel(
             // raw marks, at each of the three persisted execution boundaries.
             if !observed[stage] {
                 observed[stage] = true;
-                let sound = sim.substrate.entities.get(1).unwrap().move_sound;
+                let sound = sim.substrate.entities.move_sound(1).unwrap();
                 assert!(!sound.is_active());
                 assert_eq!(sound.countdown(), if stage == 0 { 0 } else { 3 });
                 let bytes = GameSnapshot::save(&sim, 0, 0, "forced-track", 0);
                 let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
                 restored.restore_after_snapshot_load().unwrap();
-                let loaded_sound = restored.substrate.entities.get(1).unwrap().move_sound;
+                let loaded_sound = restored.substrate.entities.move_sound(1).unwrap();
                 assert!(!loaded_sound.is_active());
                 assert_eq!(loaded_sound.countdown(), 0);
                 // FootLoad4DB60D..4DB624 clears +540 even for an inactive
@@ -177,15 +182,7 @@ fn every_bunker_selector_restores_before_first_point_midcurve_and_paid_sentinel(
                 sim.substrate.restore_move_sound_state_after_load(1);
                 *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
                 for (_, probe) in &mut restored_probes {
-                    assert!(
-                        !probe
-                            .substrate
-                            .entities
-                            .get(1)
-                            .unwrap()
-                            .move_sound
-                            .is_active()
-                    );
+                    assert!(!probe.substrate.entities.move_sound(1).unwrap().is_active());
                     probe.substrate.restore_move_sound_state_after_load(1);
                     *probe.scenario_rng = crate::sim::rng::SimRng::new(0);
                 }
@@ -289,7 +286,7 @@ fn forced_object_turn_queries_live_speed_and_advances_shp_once() {
         .unwrap()
         .track()
         .cursor();
-    let before_body = entity.body_frame_counter.get();
+    let before_body = sim.substrate.entities.body_frame_counter(1).unwrap().get();
     let outcome = tick(&mut sim, &rules(6), 1);
     let entity = sim.substrate.entities.get(1).unwrap();
     assert!(
@@ -304,7 +301,10 @@ fn forced_object_turn_queries_live_speed_and_advances_shp_once() {
             > before + 1
     );
     assert!(outcome.moved_steps > 1);
-    assert_eq!(entity.body_frame_counter.get(), before_body + 1);
+    assert_eq!(
+        sim.substrate.entities.body_frame_counter(1).unwrap().get(),
+        before_body + 1
+    );
 }
 
 /// The Foot body counter advances once per due frame. `0x004DA81A` asks
@@ -316,13 +316,7 @@ fn forced_object_turn_queries_live_speed_and_advances_shp_once() {
 fn foot_body_counter_advances_once_per_due_frame() {
     let rules = rules_with_cadence(6, 4, 0);
     let mut sim = fixture(0x43);
-    let mut before = sim
-        .substrate
-        .entities
-        .get(1)
-        .unwrap()
-        .body_frame_counter
-        .get();
+    let mut before = sim.substrate.entities.body_frame_counter(1).unwrap().get();
     let mut due_frames = 0;
     for frame in 0..12 {
         let walking = {
@@ -334,13 +328,7 @@ fn foot_body_counter_advances_once_per_due_frame() {
             )
         };
         tick(&mut sim, &rules, frame);
-        let after = sim
-            .substrate
-            .entities
-            .get(1)
-            .unwrap()
-            .body_frame_counter
-            .get();
+        let after = sim.substrate.entities.body_frame_counter(1).unwrap().get();
         let due = walking && frame % 4 == 0;
         assert_eq!(
             after,

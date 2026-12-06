@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
 #[path = "src/app/shell_network_setup/network_build.rs"]
 mod network_build;
 #[path = "src/ice_build.rs"]

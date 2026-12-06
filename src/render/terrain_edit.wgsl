@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
 // Terrain DrawIt 0071C304/0071C34E and Bullet DrawIt 00468090. Shared palette,
 // native row walker and SHP projection precede this source. Terrain stores Z;
 // Bullet uses the same signed admission with pipeline depth writes disabled.

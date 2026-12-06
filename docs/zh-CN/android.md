@@ -157,6 +157,8 @@ adb shell am start -n org.vera20k/org.vera20k.VeraActivity `
 - `res/mipmap-*/ic_launcher_vera*.png`：来自 macOS 标题栏标志的 VERA 徽标（`src/app/title_bar_logo@2x.png` 左侧 40 x 44 像素），衬在安静的雷达上。它是默认值，因为 `[VERA] VeraIcon` 仅在 Android 上默认开启，它也是设置里与固定 mod 快捷方式上的应用图标。
 - `res/mipmap-*/ic_launcher_retail*.png`：来自 `.github/release/icon.png`，即发布包已带的红星，取消勾选 VERA Icon 框时选用。
 
+生成的 `ic_launcher_vera*.png` 文件与 `res/drawable-nodpi/splash_hero.jpg` 属于独立的 VERA20K 品牌美术资源，保留所有权利（All Rights Reserved），不采用 GPLv3 授权（参见 [`LEGAL.md`](../../LEGAL.md#vera20k-branding)）。
+
 红星是游戏美术，不是我们的：Command & Conquer、Red Alert 与 Yuri's Revenge 是 Electronic Arts Inc. 的商标，程序图标是 Red Alert 2 的红星，归 Electronic Arts 所有。VERA20k 与 Electronic Arts 无隶属关系，也未获其背书。`.github/release/README.txt.in` 与 Windows 版本资源对发布包作同样声明。
 
 每个密度还有自适应图标 108 dp 画布上的 `*_foreground.png`，`res/mipmap-anydpi-v26/ic_launcher_<name>.xml` 把它与背景配对，任何启动器遮罩都能正确裁切。红星完整落在中间 72 dp 内、衬在其中位色上，该颜色由 `res/values/ic_launcher_backgrounds.xml` 保存。VERA 图标有两层绘制：暗色光晕上的徽标，以及覆盖整个 108 dp 的雷达（`ic_launcher_vera_background.png`），使启动器的动效在边缘也能找到雷达。

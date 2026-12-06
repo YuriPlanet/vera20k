@@ -70,12 +70,14 @@ pub(super) fn quiet_candidate(
         return None;
     }
     let frame = binary_frame;
-    let entity = entities.get(id)?;
+    let (slot, entity) = entities.get_in_hot_slot(id)?;
     interner
         .object_type(entity.type_ref(), rules)
         .is_some_and(|object| {
             rests(
                 entity,
+                entities,
+                slot,
                 object,
                 speed,
                 frame,
@@ -101,7 +103,9 @@ pub(super) fn check_quiet(
         return;
     }
     let frame = binary_frame;
-    let entity = entities.get(id).expect("a quiet unit is stored");
+    let (slot, entity) = entities
+        .get_in_hot_slot(id)
+        .expect("a quiet unit is stored");
     let object = interner
         .object_type(entity.type_ref(), rules)
         .expect("a quiet unit has its type");
@@ -109,6 +113,8 @@ pub(super) fn check_quiet(
     assert!(
         rests(
             entity,
+            entities,
+            slot,
             object,
             speed,
             frame,
@@ -129,6 +135,8 @@ pub(super) fn check_quiet(
 /// term only reads, so the order changes no answer).
 pub(crate) fn rests(
     entity: &GameEntity,
+    entities: &EntityStore,
+    slot: crate::sim::entity_store::EntitySlot,
     object: &ObjectType,
     speed: SpeedRules<'_>,
     frame: u32,
@@ -152,7 +160,7 @@ pub(crate) fn rests(
         // The body counter again: the unit does not walk, so the move sound
         // sees no change, and it holds no move sound to count down.
         && !crate::sim::movement::motion_query::is_moving_now(entity, speed, frame)
-        && !entity.move_sound.is_active()
+        && !entities.move_sound_at(slot).is_active()
         && entity.lifecycle.object_alive()
         && !entity.lifecycle.in_limbo()
         && !entity.death.is_dying()
@@ -161,7 +169,7 @@ pub(crate) fn rests(
         // The tube tests (`UnitClass::AI @ 0x007360C0`) and the death count
         // (`0x0073635B`).
         && entity.active_tube().is_none()
-        && !entity.unit_death_counter.running()
+        && !entities.unit_death_counter_at(slot).running()
         // Both drain steps.
         && entity.drain.is_idle()
         // The tint step: no curtain, or a spent one at stage 0.
@@ -199,5 +207,10 @@ pub(crate) fn rests(
         // UnitClass::AI's harvesting clear.
         && entity.miner().is_none_or(|miner| !miner.harvesting())
         // The fire visit's Facing slot has nothing to do.
-        && super::unit_post::facing_rests(entity, object.turret_rot, frame)
+        && super::unit_post::facing_rests(
+            entity,
+            entities.turret_rotation_latch_at(slot),
+            object.turret_rot,
+            frame,
+        )
 }

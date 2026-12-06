@@ -15,7 +15,7 @@
 
 # VERA20K
 
-يعيد VERA20K، وهو مشروع يقوده المجتمع، كتابة المحرك الأصلي، `gamemd.exe`. أحضر نسختك الخاصة من Red Alert 2: Yuri's Revenge للتطوير أو اللعب.
+VERA20K هو إعادة تنفيذ مفتوحة المصدر بلغة Rust لمحرك Red Alert 2: Yuri's Revenge، يقودها المجتمع. أحضر نسختك الخاصة من اللعبة للتطوير أو اللعب.
 
 مشروع VERA20K من صنع اللاعبين ومن أجلهم، وللاعبين الكلمة الأخيرة في تحديد مساره.
 
@@ -41,7 +41,7 @@
 
 يمكن للمساهمين تولي مسؤولية أجزاء من المحرك، مع حرية واسعة لإجراء تغييرات تدفع VERA20K إلى الأمام.
 
-سيساعد القائمون على المشروع في المراجعة والتكامل والدمج، وسيُنسب إليك الفضل كاملًا في مساهمتك.
+سيساعد القائمون على المشروع في المراجعة والتكامل والدمج، وسيُنسب إليك الفضل كاملًا في مساهمتك. راجع [CONTRIBUTING.md](../../CONTRIBUTING.md) لمعرفة شروط المساهمة.
 
 المشرفون: [Halvor Nikolai Rusten](https://github.com/hrusten)، [风雨声](https://github.com/996666925)، [Kironix](https://github.com/EncoreAlpha)، [Randerion(HaoJun0823)](https://github.com/HaoJun0823)، [libi](https://github.com/libi)، [zzzzzzh123](https://github.com/zzzzzzh123)، [八音盒](https://github.com/1372704087)
 
@@ -90,9 +90,9 @@ cargo run --release --bin vera20k
 
 ## كيف نعمل
 
-يكتب معظم الكود وكلاء برمجة بالذكاء الاصطناعي، يستخدمون Ghidra لدراسة المحرك الأصلي،
-ثم ينقلون سلوكه إلى Rust ويتحققون منه باستخدام [أدوات المقارنة](../../tools/native_oracle.md) واختبارات اللعب.
-يتبع الوكلاء [AGENTS.md](../../AGENTS.md).
+يبني المساهمون VERA20K ويقومون بصيانته بمساعدة وكلاء برمجة بالذكاء الاصطناعي تحت توجيه بشري ومراجعة بشرية.
+ندرس كيفية عمل اللعبة الأصلية، ونعيد تنفيذ الآليات وصيغ الملفات المتوافقة بلغة Rust، ونتحقق من
+التوافق باستخدام [أدوات المقارنة](../../tools/native_oracle.md) واختبارات اللعب. يتبع الوكلاء [AGENTS.md](../../AGENTS.md).
 
 ## التخصيص
 
@@ -170,15 +170,26 @@ cargo run --release --bin vera20k
 وYRpp وAres وPhobos وكثيرين غيرهم.
 
 حقوق النشر © 2026 Halvor Nikolai Rusten والمساهمون في VERA20K.
-المشروع مرخّص بموجب [GPLv3](../../LICENSE-GPL) مع [شروط إضافية](../../LEGAL.md#additional-terms).
+يُعد VERA20K إعادة تنفيذ مستقلة بلغة Rust صُممت للتوافق مع ملفات النسخة التجارية من
+Red Alert 2: Yuri's Revenge. لا يوزّع المشروع ملف `gamemd.exe` أو أي ملفات أخرى من النسخة
+التجارية لـ Yuri's Revenge. الكود المصدري الخاص بـ VERA20K مرخّص بموجب [GPLv3](../../LICENSE-GPL) مع
+[شروط إضافية](../../LEGAL.md#additional-terms) حيثما تنطبق (راجع [LEGAL.md](../../LEGAL.md)). يضم المشروع
+أيضًا مكونات مفتوحة المصدر تابعة لأطراف ثالثة بموجب تراخيصها الخاصة، بما في ذلك المذكورة أدناه.
+تخضع الأعمال الفنية المستقلة الخاصة بالهوية البصرية لـ VERA20K لنظام جميع الحقوق محفوظة
+(All Rights Reserved) وليست مرخّصة بموجب GPLv3، كما لا يمنح ترخيص GPLv3 أي حقوق للعلامة
+التجارية أو الهوية البصرية (راجع [LEGAL.md](../../LEGAL.md#vera20k-branding)).
+
 على اللاعبين توفير ملفات اللعبة من نسختهم الخاصة من Red Alert 2: Yuri's Revenge. تُعد
-Command & Conquer وRed Alert علامتين تجاريتين لشركة Electronic Arts Inc.، وتعرض لقطات الشاشة
-وأيقونة التطبيق، أي النجمة الحمراء من Red Alert 2، رسومات من اللعبة تملكها Electronic Arts.
-لا يتبع VERA20K شركة Electronic Arts ولا يحظى بتأييدها.
+Command & Conquer وRed Alert وYuri's Revenge علامات تجارية لشركة Electronic Arts Inc. تبقى ملفات النسخة
+التجارية للعبة ملكًا لشركة Electronic Arts، وتعرض لقطات الشاشة وأيقونة التطبيق (النجمة الحمراء
+من Red Alert 2) رسومات من اللعبة تملكها Electronic Arts. لا يتبع VERA20K شركة Electronic Arts
+ولا يحظى بتأييدها.
 
 This product includes software developed by the [Ares Contributors](../../LICENSES/Ares.txt).
 
 This product includes software developed by the [Phobos Developers](../en/phobos.md#original-project-and-authors).
+
+This product includes software developed by the [Kratos Authors](../en/kratos.md#original-project-and-authors).
 
 **اقرأ [الإشعار القانوني](../../LEGAL.md) قبل أن تشارك VERA20K أو تبيعه أو تنشئ نسخة متفرعة منه.**
 
@@ -188,12 +199,11 @@ This product includes software developed by the [Phobos Developers](../en/phobos
 - [معاينة WebAssembly](../en/wasm.md): بنية اختيارية للعب الفردي تعمل في المتصفح.
 - [دليل التعديلات](../en/modding.md): ما تستطيع التعديلات فعله وما لا تستطيعه، وكيف يختلف VERA20K عن اللعبة الأصلية.
 - [ملفات تعريف INI](../en/ini-roots.md): اختيار ملفات القواعد والرسوم والذكاء الاصطناعي.
-- [Ares](../en/ares.md) و[Phobos](../en/phobos.md) و[NPatch](../en/npatch.md): دعم الإضافات وحدوده.
+- [Ares](../en/ares.md) و[Phobos](../en/phobos.md) و[Kratos](../en/kratos.md) و[NPatch](../en/npatch.md) و[VeraX](../en/verax.md): دعم الإضافات وحدوده.
 - [نظرة عامة على المحرك](../en/index.md): تنظيم الشيفرة وكيف تترابط أجزاء المحرك.
 - [أدوات المطورين](../../tools/README.md): البناء والاختبارات وفحص موارد اللعبة.
 - [اختبار الخرائط](../../tools/map_observation.md): سيناريوهات مبرمجة ولقطات شاشة وملاحظات عن المباريات.
 - [المقارنة مع الأصل](../../tools/native_oracle.md): مقارنة السلوك مع اللعبة الأصلية.
-- [سير العمل في Ghidra](../en/ghidra-workflow.md): فحص المحرك الأصلي.
 
 ترجمة لـ [README.md](../../README.md)؛ يُرجى تحديثها مع النسخة الإنجليزية.
 

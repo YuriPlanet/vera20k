@@ -97,6 +97,9 @@ pub mod client_event {
     /// The local building placement ended (0.3.0): `id` its TechnoType ID,
     /// `value` 1 when a cell was clicked for it, 0 when it was cancelled.
     pub const PLACEMENT_ENDED: i32 = 8;
+    /// An image or a button playing its picture file's animation once
+    /// showed its last frame for its time (0.4.0): `reference` the node.
+    pub const ART_ENDED: i32 = 9;
 }
 
 /// Client node kinds (appendix 7.10 `NodeKind`).

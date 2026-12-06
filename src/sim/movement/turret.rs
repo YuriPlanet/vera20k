@@ -200,7 +200,10 @@ pub(crate) fn facing_update(
     // --- A. AIM ---------------------------------------------------------
     // The latch is tested before DirectionToTarget, a pure read, so a held
     // arc asks none (VERA-only order, results unchanged).
-    let target_facing: Option<u16> = if entity.turret_rotation_latch.is_set() {
+    let target_facing: Option<u16> = if entity_store
+        .turret_rotation_latch(entity.stable_id())
+        .is_some_and(|latch| latch.is_set())
+    {
         None
     } else {
         entity.attack_target.target().and_then(|attack| {
@@ -263,7 +266,11 @@ pub(crate) fn facing_update(
         if !committed_to_an_arc && entity.attack_target.target().is_none() {
             let dwell =
                 i64::from(rules.general.guard_area_targeting_delay) + NATIVE_IDLE_TURRET_DWELL_BIAS;
-            let dwell_elapsed = i64::from(binary_frame) - entity.last_fire_frame.frame() >= dwell;
+            let last_fire = entity_store
+                .last_fire_frame(entity.stable_id())
+                .unwrap_or_default()
+                .frame();
+            let dwell_elapsed = i64::from(binary_frame) - last_fire >= dwell;
             // `+0x2E4` — a tank riding a Battle Bunker holds its aim forever,
             // as does a deployed simple deployer (`0x00736B60..0x00736B78`).
             let bunkered = entity.bunker.link().installed_in().is_some();

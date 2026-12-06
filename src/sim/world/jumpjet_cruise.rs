@@ -49,6 +49,7 @@ use crate::sim::movement::jumpjet_movement::{
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::RawCellKey;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::sensor_lifecycle::refresh_airborne_sensor_at_cell_change;
 use crate::sim::vision::FogState;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::lifecycle::discover_techno;
@@ -299,11 +300,21 @@ impl JumpjetFlightHost for CruiseHost<'_> {
         // Magnetron lifts keeps gamemd's. No other PerCell work runs
         // here.
         if cell_changed {
-            self.sim.refresh_airborne_sensor_at_cell_change(
+            refresh_airborne_sensor_at_cell_change(
+                &self.sim.substrate.occupancy,
+                &mut self.sim.substrate.entities,
+                &mut self.sim.substrate.call_follow_ups,
+                &self.sim.interner,
+                &self.sim.session,
+                &mut self.sim.fog,
+                &mut self.sim.lifecycle_outputs,
+                &self.sim.houses,
                 self.stable_id,
                 self.rules,
                 Some(self.rules.overlay_registry()),
             );
+            self.sim
+                .apply_call_follow_ups(self.rules, &mut FrameEffects::default());
         }
     }
     fn set_z(&mut self, z: i32) {
@@ -1456,9 +1467,13 @@ mod tests {
             entity.set_foot_occupation_enabled(true);
             entity.lifecycle.set_in_limbo_for_test(false);
             entity.lifecycle.set_cell_marked_for_test(true);
-            // Unlimbo's threat publication, which ChangeOwner withdraws.
-            entity.cached_spatial_threat.publish(0);
         }
+        // Unlimbo's threat publication, which ChangeOwner withdraws.
+        sim.substrate
+            .entities
+            .cached_spatial_threat_mut_for_test(1)
+            .expect("jumpjet")
+            .publish(0);
         Simulation::set_object_height_unmarked(
             &mut sim.substrate,
             &sim.map.resolved_terrain,

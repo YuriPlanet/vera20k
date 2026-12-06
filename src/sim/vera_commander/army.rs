@@ -40,6 +40,11 @@ use transports::{air_drops, ferry};
 mod strikes;
 use strikes::{hold_drones, hunt_with_drones, lead_navy, strike_air};
 mod bridges;
+pub(crate) mod expand;
+mod scouting;
+mod superweapons;
+pub(super) mod tactics;
+use scouting::{ore_fields, scout};
 pub(crate) use bridges::{blew, hut_given_up};
 #[cfg(all(test, tests_sim_t_z))]
 use bridges::{HUT_SHUN_FRAMES, HUT_STALL_FRAMES, follow_hut_trips};
@@ -100,6 +105,10 @@ const CAPTURE: u8 = 4;
 const ENTER: u8 = 5;
 const DEPLOY: u8 = 6;
 const FIRE_CELL: u8 = 7;
+const DEPLOY_MCV: u8 = 8;
+const UNDEPLOY_BUILDING: u8 = 9;
+const PLANT_C4: u8 = 10;
+pub(super) const SIEGE_IDLE: u8 = 11;
 
 /// A leg of a transport's trip.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -395,9 +404,11 @@ const SCOUT_STALE_MOST: u32 = 9000;
 const SCOUT_TRIES: usize = 4;
 /// Cells past the enemy base's farthest known building its watch places lie.
 const SCOUT_BASE_MARGIN: i32 = 10;
+const SCOUT_BASE_MARGIN_SAFE: i32 = 16;
 /// The dearest unit that watches the map, and the fewest units the army has
 /// before one does.
 const WATCH_COST: i32 = 700;
+const WATCH_CHEAP_COST: i32 = 300;
 const WATCH_ARMY: usize = 6;
 /// Gates: the most ways in it finds, how much longer than the shortest a
 /// way in may be, how wide a gate shuts its way for the next search, the
@@ -506,6 +517,7 @@ pub(crate) struct Orders {
     owner: InternedId,
     tick: u64,
     frame: u32,
+    commander_control: bool,
     pub groups: Vec<Vec<CommandEnvelope>>,
     /// Units that hold where they stand this think: deployed infantry with
     /// an enemy in reach. Other orders pass them by.
@@ -518,9 +530,15 @@ impl Orders {
             owner,
             tick,
             frame,
+            commander_control: true,
             groups: Vec::new(),
             hold: BTreeSet::new(),
         }
+    }
+
+    pub(crate) fn with_commander_control(mut self, enabled: bool) -> Self {
+        self.commander_control = enabled;
+        self
     }
 
     /// The units of `units` that need the order (`kind`, `target`): it is
@@ -552,7 +570,7 @@ impl Orders {
                 continue;
             }
             let idle = !unit.deployed
-                && matches!(
+                && (matches!(
                     unit.mission,
                     None | Some(
                         MissionType::Guard
@@ -561,7 +579,11 @@ impl Orders {
                             | MissionType::Stop
                             | MissionType::None
                     )
-                );
+                ) || (self.commander_control
+                    && matches!(
+                        unit.mission,
+                        Some(MissionType::Rescue | MissionType::Hunt)
+                    )));
             let away = destination.is_none_or(|cell| distance_sq(cell, unit.cell) > 9);
             let fresh = state
                 .orders
@@ -666,6 +688,51 @@ impl Orders {
         self.push(vec![Command::ToggleInfantryDeploy { entity_id: unit.id }]);
     }
 
+    /// MCV `unit` deploys into a Construction Yard (throttled per cell so an
+    /// active deploy animation is not spammed every think).
+    pub(crate) fn deploy_mcv(&mut self, state: &mut ArmyState, unit: &Own) {
+        let key = cell_key(unit.cell);
+        if state.orders.get(&unit.id).is_some_and(|last| {
+            last.kind == DEPLOY_MCV
+                && last.target == key
+                && self.frame.saturating_sub(last.frame) < 90
+        }) {
+            return;
+        }
+        state.orders.insert(
+            unit.id,
+            LastOrder {
+                kind: DEPLOY_MCV,
+                target: key,
+                frame: self.frame,
+            },
+        );
+        self.push(vec![Command::DeployMcv { entity_id: unit.id }]);
+    }
+
+    /// Construction Yard `building` packs up into an MCV (throttled per
+    /// building so an active pack-up animation is not re-issued every think).
+    pub(crate) fn undeploy_building(&mut self, state: &mut ArmyState, building: &Own) {
+        if state.orders.get(&building.id).is_some_and(|last| {
+            last.kind == UNDEPLOY_BUILDING
+                && last.target == building.id
+                && self.frame.saturating_sub(last.frame) < 90
+        }) {
+            return;
+        }
+        state.orders.insert(
+            building.id,
+            LastOrder {
+                kind: UNDEPLOY_BUILDING,
+                target: building.id,
+                frame: self.frame,
+            },
+        );
+        self.push(vec![Command::UndeployBuilding {
+            entity_id: building.id,
+        }]);
+    }
+
     pub(crate) fn capture(&mut self, state: &mut ArmyState, unit: &Own, target: u64) {
         let ids = self.needing(state, &[unit], CAPTURE, target, None);
         self.push(
@@ -676,6 +743,51 @@ impl Orders {
                 })
                 .collect(),
         );
+    }
+
+    pub(crate) fn plant_c4(&mut self, state: &mut ArmyState, unit: &Own, target: u64) -> bool {
+        let ids = self.needing(state, &[unit], PLANT_C4, target, None);
+        self.hold(unit.id);
+        let issued = !ids.is_empty();
+        self.push(
+            ids.into_iter()
+                .map(|attacker_id| Command::PlantC4 {
+                    attacker_id,
+                    target_building_id: target,
+                })
+                .collect(),
+        );
+        issued
+    }
+
+    pub(crate) fn toggle_simple_deploy(&mut self, state: &mut ArmyState, unit: &Own) -> bool {
+        if state.orders.get(&unit.id).is_some_and(|last| {
+            last.kind == DEPLOY_MCV
+                && last.target == unit.id
+                && self.frame.saturating_sub(last.frame) < 90
+        }) {
+            self.hold(unit.id);
+            return false;
+        }
+        state.orders.insert(
+            unit.id,
+            LastOrder {
+                kind: DEPLOY_MCV,
+                target: unit.id,
+                frame: self.frame,
+            },
+        );
+        self.hold(unit.id);
+        self.push(vec![Command::DeployMcv { entity_id: unit.id }]);
+        true
+    }
+
+    pub(crate) fn launch_super_weapon(&mut self, sw_type_id: InternedId, cell: (u16, u16)) {
+        self.push(vec![Command::LaunchSuperWeapon {
+            sw_type_id,
+            target_rx: cell.0,
+            target_ry: cell.1,
+        }]);
     }
 
     /// `units` fire on `cell`, as a player's force-fire there, and hold to
@@ -858,6 +970,12 @@ pub(crate) fn reachable_near(
         None if zone == MovementZone::Fly => Some(around),
         None => None,
     }
+}
+
+/// Infantry reach from a valid infantry cell near `around`.
+pub(crate) fn infantry_reach_near(sim: &Simulation, around: (u16, u16)) -> Option<Reach> {
+    let cell = zone_cell(sim, MovementZone::Infantry, around)?;
+    reach_at(sim, MovementZone::Infantry, cell)
 }
 
 /// A cell of `zone` near `around`, for a unit of that zone to start from.
@@ -1262,7 +1380,40 @@ pub(crate) fn hidden_enemy(
         .get(&view.owner)
         .map_or(0, |house| i64::from(house.economy().spent_credits().max(0)));
     let enemies = view.enemies.len().max(1) as i64;
-    let hidden = if tuning.hidden_army {
+    let hidden = if tuning.smart_macro {
+        let known: i64 = memory
+            .objects
+            .values()
+            .filter_map(|object| profiles.get(object.type_id))
+            .map(|profile| i64::from(profile.cost))
+            .sum::<i64>()
+            + memory.destroyed;
+        let spent_hidden = (spent * i64::from(tuning.enemy_spend_percent) / 100 - known / enemies)
+            .max(0)
+            * HIDDEN_FIGHT_PERCENT
+            / 100;
+        // Early in a match, spotting the enemy's free starting Construction
+        // Yard shouldn't erase their unseen starting army and trigger a blind
+        // rush into their full home force.
+        let opening_floor = if view.frame < 4500
+            && start_army > 0
+            && enemy_units.value * 2 < start_army
+            && memory.destroyed_units * 2 < start_army
+        {
+            ((start_army - enemy_units.value - memory.destroyed_units) / 2).max(0)
+        } else {
+            0
+        };
+        let own_army = super::production::own_force(view, profiles).value;
+        let seen_base = memory.objects.values().any(|object| object.building);
+        let max_hidden = if seen_base {
+            (own_army * 35 / 100).min(4000)
+        } else {
+            own_army * i64::from(tuning.enemy_spend_percent) / 100
+        };
+        let cap = (max_hidden - enemy_units.value).max(0);
+        spent_hidden.max(opening_floor).min(cap)
+    } else if tuning.hidden_army {
         // Its own buildings bar the construction yard it may have started
         // with: what it spent on other than units.
         let buildings: i64 = view
@@ -1583,6 +1734,7 @@ pub(crate) fn think(
     if tuning.deploy_infantry {
         deploy_infantry(sim, view, profiles, state, orders, log);
     }
+    tactics::manage_siege_choppers(sim, view, profiles, tuning, state, orders, log);
     // The enemy fire its units go around (`Routes=`).
     if tuning.repulses {
         state
@@ -1934,7 +2086,7 @@ pub(crate) fn think(
     // Pickets keep watch at the ways in the army does not watch; they leave
     // the army meanwhile.
     let pickets = if tuning.guard {
-        post_pickets(sim, view, profiles, state, orders, &land, home_radius, log)
+        post_pickets(sim, view, profiles, tuning, state, orders, &land, home_radius, log)
     } else {
         state.pickets.clear();
         Vec::new()
@@ -2041,12 +2193,26 @@ pub(crate) fn think(
             let cell = alarm.cell;
             let mut static_defense = Force::default();
             for object in &own_buildings {
-                if distance_sq(object.cell, cell) <= 100
-                    && let Some(profile) = profiles.get(object.type_id)
+                if let Some(profile) = profiles.get(object.type_id)
                     && (object.kind == Kind::Defense
                         || (profile.occupy_fire && !object.cargo.is_empty()))
                 {
-                    static_defense.add_loaded(profiles, object.type_id, object.hp, &object.cargo);
+                    let reach_sq = if tuning.group_forces {
+                        let cargo_range = object
+                            .cargo
+                            .iter()
+                            .filter_map(|&id| profiles.get(id))
+                            .map(|p| p.range)
+                            .max()
+                            .unwrap_or(0);
+                        let reach = profile.range.max(cargo_range) + 1;
+                        reach * reach
+                    } else {
+                        100
+                    };
+                    if distance_sq(object.cell, cell) <= reach_sq {
+                        static_defense.add_loaded(profiles, object.type_id, object.hp, &object.cargo);
+                    }
                 }
             }
             let mut home_force = home_value.clone();
@@ -2092,12 +2258,20 @@ pub(crate) fn think(
             pool.sort_by_key(|unit| (distance_sq(unit.cell, cell), unit.id));
             let mut sent = static_defense.clone();
             let mut chosen: Vec<&Own> = Vec::new();
-            for unit in pool {
+            for &unit in &pool {
                 if ratio(&sent, &alarm.force, profiles) >= i64::from(tuning.defend_percent) {
                     break;
                 }
                 sent.add_loaded(profiles, unit.type_id, unit.hp, &unit.cargo);
                 chosen.push(unit);
+            }
+            if tuning.group_forces
+                && chosen.len() == 1
+                && (alarm.approach.is_some() || alarm.enemies.len() > 1)
+                && let Some(&extra) = pool.get(1)
+            {
+                sent.add_loaded(profiles, extra.type_id, extra.hp, &extra.cargo);
+                chosen.push(extra);
             }
             let noted = frame % 300 < tuning.think_frames.max(1) as u32;
             if let Some((asset, at)) = alarm.approach {
@@ -2106,7 +2280,8 @@ pub(crate) fn think(
                 // it at home.
                 let odds = ratio(&sent, &alarm.force, profiles);
                 let covered = dangers.is_some_and(|dangers| dangers.defended(cell));
-                if odds < i64::from(tuning.defend_percent) || covered {
+                let solo_intercept = tuning.group_forces && chosen.len() == 1;
+                if odds < i64::from(tuning.defend_percent) || covered || solo_intercept {
                     if noted {
                         log.push(format!(
                             "enemy group of {} worth {} heads for its {} at {:?}: not met on its way ({}), its units wait for it",
@@ -2159,7 +2334,7 @@ pub(crate) fn think(
         .filter(|unit| Some(unit.id) != state.scout)
         .collect();
     let hunting = hunt_with_drones(
-        sim, view, memory, profiles, dangers, state, orders, &drones, log,
+        sim, view, memory, profiles, tuning, dangers, state, orders, &drones, log,
     );
     defenders.extend(
         drones
@@ -2176,8 +2351,24 @@ pub(crate) fn think(
         .filter(|unit| Some(unit.id) != state.scout)
         .collect();
     // Its fast vehicles hunt the enemy caught far from its army and
-    // defenses (`HuntExposed=`); they leave the army meanwhile.
-    let hunting = if tuning.hunt_exposed && !tuning.turtle {
+    // defenses (`HuntExposed=`); they leave the army meanwhile. Under
+    // `MultiTactics=yes`, `manage_flank_wing` owns `state.hunt` during
+    // `Mode::Advance` and `Mode::Retreat`; drop any hunt started before the
+    // latest transition into `Mode::Gather` or `Mode::Advance` so neither
+    // phase inherits the other's detachment.
+    if tuning.multi_tactics
+        && state
+            .hunt
+            .as_ref()
+            .is_some_and(|h| h.frame < state.mode_frame)
+        && matches!(state.mode, Mode::Gather | Mode::Advance)
+    {
+        state.hunt = None;
+    }
+    let hunting = if tuning.hunt_exposed
+        && !tuning.turtle
+        && !(tuning.multi_tactics && state.mode != Mode::Gather)
+    {
         groups::hunt(
             sim,
             view,
@@ -2192,8 +2383,10 @@ pub(crate) fn think(
             alarms.is_empty(),
             log,
         )
-    } else {
+    } else if !tuning.multi_tactics || tuning.turtle || state.mode == Mode::Gather {
         state.hunt = None;
+        Vec::new()
+    } else {
         Vec::new()
     };
     let free: Vec<&Own> = free
@@ -2275,7 +2468,7 @@ pub(crate) fn think(
         .iter()
         .copied()
         .filter(|unit| !defenders.iter().any(|defender| defender.id == unit.id))
-        .filter(|unit| Some(unit.id) != state.scout)
+        .filter(|unit| tuning.cheap_scout || Some(unit.id) != state.scout)
         .filter(|unit| !boarding.contains(&unit.id))
         .filter(|unit| !dropping.contains(&unit.id))
         .filter(|unit| !crewing.contains(&unit.id))
@@ -2288,37 +2481,155 @@ pub(crate) fn think(
         .filter(|unit| !repairers.contains(&unit.id))
         .collect();
     // Terror drones that hunt nothing keep behind the army (`HoldDrones=`).
-    let (held, main): (Vec<&Own>, Vec<&Own>) = main.into_iter().partition(|unit| {
+    let (held, mut main): (Vec<&Own>, Vec<&Own>) = main.into_iter().partition(|unit| {
         tuning.hold_drones
             && profiles
                 .get(unit.type_id)
                 .is_some_and(|p| p.parasite && !p.naval)
     });
     hold_drones(memory, profiles, state, orders, &held, &main);
-    // Units called away leave the attack.
-    state
-        .wave
-        .retain(|id| main.iter().any(|unit| unit.id == *id));
-    state
-        .relief
-        .retain(|id| main.iter().any(|unit| unit.id == *id));
 
-    // Scouting while no enemy building is known.
-    scout(
+    if tuning.cheap_scout {
+        // Pick and direct the scout from free units, then remove it from the
+        // main army on the same tick.
+        scout(
+            sim,
+            view,
+            memory,
+            profiles,
+            tuning,
+            state,
+            orders,
+            &main,
+            &enemy_buildings,
+            &unexplored,
+            enemy_home,
+            dangers,
+            log,
+        );
+        main.retain(|unit| Some(unit.id) != state.scout);
+        // Units called away leave the attack.
+        state
+            .wave
+            .retain(|id| main.iter().any(|unit| unit.id == *id));
+        state
+            .relief
+            .retain(|id| main.iter().any(|unit| unit.id == *id));
+    } else {
+        // Units called away leave the attack.
+        state
+            .wave
+            .retain(|id| main.iter().any(|unit| unit.id == *id));
+        state
+            .relief
+            .retain(|id| main.iter().any(|unit| unit.id == *id));
+
+        // Scouting while no enemy building is known.
+        scout(
+            sim,
+            view,
+            memory,
+            profiles,
+            tuning,
+            state,
+            orders,
+            &land,
+            &enemy_buildings,
+            &unexplored,
+            enemy_home,
+            dangers,
+            log,
+        );
+    }
+
+    // MCV deployment, coastal Naval Yard relocation, and remote ore expansion.
+    expand::manage_mcv(
         sim,
+        view,
+        memory,
+        profiles,
+        rules,
+        tuning,
+        dangers,
+        state,
+        orders,
+        enemy_home,
+        raided,
+        alarms.is_empty(),
+        log,
+    );
+
+    // Multi-tactic coordination: superweapons (Iron Curtain / Chronosphere),
+    // Floating Disc power drains, two-prong flank wings, Spies, and C4 ops.
+    let chrono_taken = superweapons::manage_superweapons(
+        sim,
+        rules,
         view,
         memory,
         profiles,
         tuning,
         state,
         orders,
-        &land,
+        &main,
         &enemy_buildings,
-        &unexplored,
-        enemy_home,
-        dangers,
         log,
     );
+    if !chrono_taken.is_empty() {
+        main.retain(|unit| !chrono_taken.contains(&unit.id));
+        state.wave.retain(|id| !chrono_taken.contains(id));
+        state.relief.retain(|id| !chrono_taken.contains(id));
+    }
+    let drain_taken = tactics::manage_drain_fliers(
+        sim,
+        view,
+        memory,
+        profiles,
+        tuning,
+        dangers,
+        state,
+        orders,
+        &main,
+        &enemy_buildings,
+        raided,
+        log,
+    );
+    if !drain_taken.is_empty() {
+        main.retain(|unit| !drain_taken.contains(&unit.id));
+        state.wave.retain(|id| !drain_taken.contains(id));
+        state.relief.retain(|id| !drain_taken.contains(id));
+    }
+    let flank_taken = tactics::manage_flank_wing(
+        sim,
+        rules,
+        view,
+        memory,
+        profiles,
+        tuning,
+        dangers,
+        state,
+        orders,
+        &main,
+        &enemy_buildings,
+        log,
+    );
+    if !flank_taken.is_empty() {
+        main.retain(|unit| !flank_taken.contains(&unit.id));
+        state.wave.retain(|id| !flank_taken.contains(id));
+        state.relief.retain(|id| !flank_taken.contains(id));
+    }
+    tactics::manage_spies(
+        sim,
+        rules,
+        view,
+        memory,
+        profiles,
+        tuning,
+        state,
+        orders,
+        &enemy_buildings,
+        log,
+    );
+    tactics::manage_c4(sim, rules, view, profiles, tuning, state, orders, &main, log);
 
     // The land army.
     let main_walkers: Vec<&Own> = main
@@ -2454,7 +2765,7 @@ pub(crate) fn think(
         );
     }
     engineers(
-        sim, profiles, view, tuning, state, orders, dangers, home_reach, log,
+        sim, rules, profiles, view, tuning, state, orders, dangers, home_reach, log,
     );
 }
 
@@ -2685,8 +2996,21 @@ fn gather(
         let center = centroid(&group).unwrap_or(state.rally);
         // The way around the defenses it knows (`Routes=`) and those it
         // meets on it, else those along the straight way.
-        let way = dangers
-            .and_then(|dangers| army_way(sim, profiles, dangers, &group, center, target.cell));
+        let way = dangers.and_then(|dangers| {
+            let direct = army_way(sim, profiles, dangers, &group, center, target.cell)?;
+            Some(tactics::maybe_flank_way(
+                sim,
+                memory,
+                profiles,
+                tuning,
+                dangers,
+                state.lean,
+                &group,
+                center,
+                target.cell,
+                direct,
+            ))
+        });
         let mut defense = match (dangers, &way) {
             (Some(dangers), Some(way)) => defenses_met(
                 memory,
@@ -2753,6 +3077,11 @@ fn gather(
                 && odds >= need(i64::from(tuning.attack_percent)))
                 || (force.value >= i64::from(tuning.full_attack_value)
                     && odds >= need(i64::from(tuning.full_attack_percent)))
+                || (tuning.group_forces
+                    && gathered >= gather_frames
+                    && force.value >= i64::from(tuning.full_attack_value)
+                    && force.value >= enemy_units.value * 2
+                    && raw_odds >= 50)
                 || (gathered >= gather_frames
                     && odds >= need(100)
                     && force.value >= i64::from(tuning.min_attack_value) / 2));
@@ -3375,7 +3704,15 @@ fn advance(
         if tuning.repulses {
             remember_repulse(sim, state, center, frame, met, log);
         }
-        set_mode(state, Mode::Gather, frame);
+        if tuning.group_forces {
+            set_mode(state, Mode::Retreat, frame);
+            state.retreat_frame = frame;
+            let (back, away) = split_by_rally(sim, profiles, state, &group);
+            orders.move_to(state, &back, state.rally);
+            hold_elsewhere(sim, profiles, state, orders, &away, tuning);
+        } else {
+            set_mode(state, Mode::Gather, frame);
+        }
         return;
     }
     // An attack that breaks nothing near it and comes no closer leaves its
@@ -3436,6 +3773,9 @@ fn advance(
             missions(&group)
         ));
     }
+    // Long-range ground siege units focus visible defenses/power plants at
+    // standoff range while the main screen advances in front.
+    let _ = tactics::focus_siege_standoff(view, profiles, tuning, state, orders, &group);
     // Close to the target: break it, defenses first, fighting what comes.
     if distance_sq(center, target_cell) <= tuning.step_cells * tuning.step_cells {
         let enemies_close = view
@@ -3516,10 +3856,15 @@ fn advance(
     }
     // Stragglers far behind catch up with the middle; the rest step on.
     let step = state.step;
+    let catchup_sq = if tuning.group_forces {
+        16 * 16
+    } else {
+        25 * 25
+    };
     let (behind, ahead): (Vec<&Own>, Vec<&Own>) = group
         .iter()
         .copied()
-        .partition(|unit| distance_sq(unit.cell, center) > 25 * 25);
+        .partition(|unit| distance_sq(unit.cell, center) > catchup_sq);
     orders.attack_move(state, &behind, center);
     orders.attack_move(state, &ahead, step);
 }
@@ -3722,10 +4067,15 @@ fn find_gates(
 /// Pickets: a cheap armed unit from home keeps watch at each gate the rally
 /// point does not watch, one more each `PICKET_FRAMES`. Returns the units
 /// on watch.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the think's inputs, kept explicit"
+)]
 fn post_pickets(
     sim: &Simulation,
     view: &View,
     profiles: &Profiles,
+    tuning: &BrainTuning,
     state: &mut ArmyState,
     orders: &mut Orders,
     land: &[&Own],
@@ -3735,6 +4085,16 @@ fn post_pickets(
     let frame = view.frame;
     let gates = state.gates.clone();
     let rally = state.rally;
+    let picket_cost = if tuning.group_forces {
+        WATCH_CHEAP_COST
+    } else {
+        PICKET_COST
+    };
+    let picket_frames = if tuning.group_forces {
+        PICKET_FRAMES * 2
+    } else {
+        PICKET_FRAMES
+    };
     let watched = |gate: (u16, u16)| distance_sq(gate, rally) <= PICKET_SKIP * PICKET_SKIP;
     state.pickets.retain(|(id, gate)| {
         land.iter().any(|unit| unit.id == *id) && gates.contains(gate) && !watched(*gate)
@@ -3743,7 +4103,7 @@ fn post_pickets(
         if watched(gate) || state.pickets.iter().any(|&(_, other)| other == gate) {
             continue;
         }
-        if state.picket_frame != 0 && frame.saturating_sub(state.picket_frame) < PICKET_FRAMES {
+        if state.picket_frame != 0 && frame.saturating_sub(state.picket_frame) < picket_frames {
             break;
         }
         let pick = land
@@ -3758,7 +4118,7 @@ fn post_pickets(
             .filter(|unit| {
                 profiles
                     .get(unit.type_id)
-                    .is_some_and(|p| p.cost <= PICKET_COST && !p.parasite && p.hits_ground())
+                    .is_some_and(|p| p.cost <= picket_cost && !p.parasite && p.hits_ground())
             })
             .filter(|unit| unit_reaches(sim, profiles, unit, gate, 3))
             .min_by_key(|unit| {
@@ -3785,7 +4145,11 @@ fn post_pickets(
                 .and_then(|reach| reach_cell(sim, reach, *gate, 3))
                 .unwrap_or(*gate);
             if distance_sq(unit.cell, cell) > 9 {
-                orders.move_to(state, &[*unit], cell);
+                if tuning.group_forces {
+                    orders.attack_move(state, &[*unit], cell);
+                } else {
+                    orders.move_to(state, &[*unit], cell);
+                }
             }
         }
     }
@@ -3810,7 +4174,25 @@ fn keep_guard(
         return Vec::new();
     }
     let most = force_of(group, profiles).value * GUARD_MOST_PERCENT / 100;
-    let want = (state.raid * i64::from(tuning.guard_percent) / 100).min(most);
+    let effective_raid = if tuning.group_forces {
+        let defense_radius = tuning.base_radius * 3;
+        let home_defenses: Vec<&Own> = view
+            .own
+            .iter()
+            .filter(|object| {
+                object.kind == Kind::Defense
+                    && distance_sq(object.cell, view.base_center)
+                        <= defense_radius * defense_radius
+            })
+            .collect();
+        (state.raid - force_of(&home_defenses, profiles).value / 2).max(0)
+    } else {
+        state.raid
+    };
+    let want = (effective_raid * i64::from(tuning.guard_percent) / 100).min(most);
+    if want <= 0 {
+        return Vec::new();
+    }
     let mut home: Vec<&Own> = group
         .iter()
         .copied()
@@ -3827,305 +4209,6 @@ fn keep_guard(
         kept.push(unit.id);
     }
     kept
-}
-
-/// The scout's way to `cell` around the fire it knows, if it lives through
-/// it; without `Routes=`, the straight way.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the think's inputs, kept explicit"
-)]
-fn scout_way(
-    sim: &Simulation,
-    profiles: &Profiles,
-    dangers: Option<&Dangers>,
-    fire: &[i64],
-    scout: &Own,
-    cell: (u16, u16),
-) -> Option<Option<Way>> {
-    let Some(dangers) = dangers else {
-        return Some(None);
-    };
-    let reach = reach_of(sim, profiles, scout);
-    let way = route::find(
-        sim,
-        dangers,
-        fire,
-        i64::from(scout.hp),
-        reach,
-        scout.cell,
-        cell,
-        &[],
-    )?;
-    (way.lost < SCOUT_LOSS).then_some(Some(way))
-}
-
-/// The places a scout watches once the enemy is found, each with its
-/// weight: the ways in to the base and halfway to the enemy, where an
-/// attack comes by; the ore fields, where the enemy may spread; the start
-/// places; and the ground around the enemy base.
-fn watch_places(
-    view: &View,
-    state: &ArmyState,
-    buildings: &[(u64, (u16, u16), InternedId)],
-    enemy_home: Option<(u16, u16)>,
-) -> Vec<((u16, u16), i64)> {
-    let mut places: Vec<((u16, u16), i64)> = Vec::new();
-    for &gate in &state.gates {
-        places.push((gate, 3));
-    }
-    if let Some(home) = enemy_home {
-        let half = isqrt(distance_sq(view.base_center, home)) / 2;
-        places.push((toward(view.base_center, home, half), 3));
-    }
-    for &ore in &state.ore {
-        places.push((ore, 2));
-    }
-    for &start in view.starts.iter().skip(1) {
-        places.push((start, 1));
-    }
-    if !buildings.is_empty() {
-        let n = buildings.len() as i64;
-        let x = buildings
-            .iter()
-            .map(|(_, cell, _)| i64::from(cell.0))
-            .sum::<i64>()
-            / n;
-        let y = buildings
-            .iter()
-            .map(|(_, cell, _)| i64::from(cell.1))
-            .sum::<i64>()
-            / n;
-        let middle = (x as u16, y as u16);
-        let extent = buildings
-            .iter()
-            .map(|(_, cell, _)| isqrt(distance_sq(*cell, middle)))
-            .max()
-            .unwrap_or(0)
-            .min(30)
-            + SCOUT_BASE_MARGIN;
-        for (dx, dy) in [
-            (10, 0),
-            (7, 7),
-            (0, 10),
-            (-7, 7),
-            (-10, 0),
-            (-7, -7),
-            (0, -10),
-            (7, -7),
-        ] {
-            let cx = (x as i32 + dx * extent / 10).clamp(0, i32::from(u16::MAX));
-            let cy = (y as i32 + dy * extent / 10).clamp(0, i32::from(u16::MAX));
-            places.push(((cx as u16, cy as u16), 2));
-        }
-    }
-    places
-}
-
-/// The ore fields of the map away from the base: a cell of each block of
-/// `BLOCK` cells that holds at least `ORE_CELLS` cells of ore or gems, the
-/// richest first, none within `ORE_APART` cells of a richer one.
-fn ore_fields(
-    view: &View,
-    previous: &[(u16, u16)],
-    is_ore: impl Fn((u16, u16)) -> bool,
-) -> Vec<(u16, u16)> {
-    let block = super::view::BLOCK;
-    let (width, height) = view.map_size;
-    let columns = usize::from(width / block + 1);
-    let mut counts = vec![0u16; columns * usize::from(height / block + 1)];
-    for y in 0..height {
-        for x in 0..width {
-            if view.sight.sees((x, y)) && is_ore((x, y)) {
-                counts[usize::from(y / block) * columns + usize::from(x / block)] += 1;
-            }
-        }
-    }
-    let mut blocks: Vec<(u16, (u16, u16))> = counts
-        .iter()
-        .enumerate()
-        .filter(|&(_, &count)| count >= ORE_CELLS)
-        .map(|(index, &count)| {
-            let (bx, by) = ((index % columns) as u16, (index / columns) as u16);
-            (count, (bx * block + block / 2, by * block + block / 2))
-        })
-        .filter(|&(_, cell)| distance_sq(cell, view.base_center) > ORE_APART * ORE_APART)
-        .collect();
-    blocks.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-    // Keep an old field until its block is in view again. Mining under fog
-    // must not change the scout's waypoints.
-    let mut fields: Vec<_> = previous
-        .iter()
-        .copied()
-        .filter(|&(x, y)| {
-            let (left, top) = (x / block * block, y / block * block);
-            (top..top.saturating_add(block).min(height)).any(|ry| {
-                (left..left.saturating_add(block).min(width)).any(|rx| !view.sight.sees((rx, ry)))
-            })
-        })
-        .collect();
-    for (_, cell) in blocks {
-        if fields
-            .iter()
-            .all(|&field| distance_sq(field, cell) > ORE_APART * ORE_APART)
-        {
-            fields.push(cell);
-        }
-    }
-    fields
-}
-
-/// Scouting. While a start place is not yet seen and no enemy building is
-/// known, the scout looks at the nearest such start place. After that
-/// (`KeepScouting=`) a cheap unit keeps watching all match: the place it
-/// has seen least lately for its weight, near before far ([`watch_places`]),
-/// by a way around the fire it knows that it lives through. A scout that
-/// dies is replaced `ScoutFrames=` after it set out.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the think's inputs, kept explicit"
-)]
-fn scout(
-    sim: &Simulation,
-    view: &View,
-    memory: &Memory,
-    profiles: &Profiles,
-    tuning: &BrainTuning,
-    state: &mut ArmyState,
-    orders: &mut Orders,
-    land: &[&Own],
-    buildings: &[(u64, (u16, u16), InternedId)],
-    unexplored: &[(u16, u16)],
-    enemy_home: Option<(u16, u16)>,
-    dangers: Option<&Dangers>,
-    log: &mut Vec<String>,
-) {
-    let frame = view.frame;
-    let finding = buildings.is_empty() && !unexplored.is_empty();
-    if !finding && (!tuning.keep_scouting || land.len() < WATCH_ARMY) {
-        state.scout = None;
-        return;
-    }
-    if tuning.keep_scouting
-        && (state.ore_frame == 0 || frame.saturating_sub(state.ore_frame) >= ORE_FRAMES)
-    {
-        if let Some(terrain) = sim.map.resolved_terrain.as_ref() {
-            let ore = crate::rules::terrain_rules::LandType::Tiberium.as_index();
-            state.ore = ore_fields(view, &state.ore, |(x, y)| {
-                terrain.cell(x, y).is_some_and(|cell| cell.land_type == ore)
-            });
-        }
-        state.ore_frame = frame.max(1);
-    }
-    let alive = state
-        .scout
-        .is_some_and(|id| land.iter().any(|unit| unit.id == id));
-    if !alive {
-        if frame.saturating_sub(state.scout_frame) < tuning.scout_frames as u32
-            && state.scout.is_some()
-        {
-            return;
-        }
-        // The fastest cheap unit: one that reaches a start place not yet
-        // seen while it looks for the enemy, else a cheap one at home that
-        // hunts nothing.
-        let pick = land
-            .iter()
-            .filter(|unit| {
-                !unit.deployed && !state.wave.contains(&unit.id) && unit.cargo.is_empty()
-            })
-            .filter(|unit| {
-                if finding {
-                    unexplored
-                        .iter()
-                        .any(|&cell| unit_reaches(sim, profiles, unit, cell, 5))
-                } else {
-                    profiles
-                        .get(unit.type_id)
-                        .is_some_and(|p| p.cost <= WATCH_COST && !p.parasite)
-                }
-            })
-            .max_by_key(|unit| {
-                let profile = profiles.get(unit.type_id);
-                let speed = profile.map_or(0, |p| p.speed);
-                let cost = profile.map_or(1000, |p| p.cost);
-                (speed * 100 - cost / 10, std::cmp::Reverse(unit.id))
-            });
-        state.scout = pick.map(|unit| unit.id);
-        state.scout_frame = frame;
-        if let Some(unit) = pick {
-            log.push(format!(
-                "scout {} sent to {}",
-                sim.interner.resolve(unit.type_id),
-                if finding {
-                    "find the enemy"
-                } else {
-                    "watch the map"
-                }
-            ));
-        }
-    }
-    let Some(scout) = state
-        .scout
-        .and_then(|id| land.iter().find(|unit| unit.id == id))
-    else {
-        return;
-    };
-    let fire = match (dangers, profiles.get(scout.type_id)) {
-        (Some(dangers), Some(own)) => dangers.fire_at(profiles, own),
-        _ => Vec::new(),
-    };
-    let (cell, way) = if finding {
-        let cell = unexplored
-            .iter()
-            .copied()
-            .filter(|&cell| unit_reaches(sim, profiles, scout, cell, 5))
-            .min_by_key(|&cell| distance_sq(cell, scout.cell))
-            .unwrap_or(state.scout_cell);
-        (
-            cell,
-            scout_way(sim, profiles, dangers, &fire, scout, cell).flatten(),
-        )
-    } else {
-        let mut scored: Vec<(i64, (u16, u16))> = watch_places(view, state, buildings, enemy_home)
-            .into_iter()
-            .filter(|&(cell, _)| unit_reaches(sim, profiles, scout, cell, 4))
-            .filter_map(|(cell, weight)| {
-                let seen = memory.seen_frame(cell);
-                let stale = i64::from(frame.saturating_sub(seen).min(SCOUT_STALE_MOST));
-                if seen > 0 && stale < i64::from(SCOUT_FRESH) {
-                    return None;
-                }
-                let distance = i64::from(isqrt(distance_sq(scout.cell, cell)));
-                let keep = if cell == state.scout_cell { 2 } else { 1 };
-                Some((weight * stale * keep / (distance + 20), cell))
-            })
-            .collect();
-        scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-        let chosen = scored.iter().take(SCOUT_TRIES).find_map(|&(_, cell)| {
-            Some((cell, scout_way(sim, profiles, dangers, &fire, scout, cell)?))
-        });
-        let Some((cell, way)) = chosen else {
-            // Nothing to watch it lives to see: it waits at the rally point.
-            orders.move_to(state, &[scout], state.rally);
-            return;
-        };
-        if cell != state.scout_cell {
-            log.push(format!(
-                "scout {} watches {:?}, not seen for {} frames",
-                sim.interner.resolve(scout.type_id),
-                cell,
-                frame.saturating_sub(memory.seen_frame(cell))
-            ));
-        }
-        (cell, way)
-    };
-    let _ = tuning;
-    state.scout_cell = cell;
-    let to = way
-        .and_then(|way| way.next_from(scout.cell, ROUTE_NEAR))
-        .unwrap_or(cell);
-    orders.move_to(state, &[scout], to);
 }
 
 /// Frames infantry sent into a carrier has to get in.
@@ -4368,20 +4451,19 @@ fn fill_carriers(
         state.crew_wait.clear();
         return Vec::new();
     }
-    // Engineers that no building waits for: none sent to capture or mend
-    // one, nor on their way there ([`bridges::engineer_goes`] leads them turn by
-    // turn).
+    // Engineers that no building waits for: none currently on a hut/tech trip
+    // nor actively capturing/repairing a building.
     let engineers: Vec<&Own> = view
         .own
         .iter()
         .filter(|unit| unit.kind == Kind::Engineer && !unit.in_team && !unit.docked)
         .filter(|unit| {
             state.boarding.contains_key(&unit.id)
-                || state.orders.get(&unit.id).is_none_or(|last| {
-                    last.kind != CAPTURE
-                        && !(last.kind == MOVE
+                || (!state.hut_trips.contains_key(&unit.id)
+                    && state.orders.get(&unit.id).is_none_or(|last| {
+                        !(last.kind == CAPTURE
                             && frame.saturating_sub(last.frame) < ENGINEER_TRIP_FRAMES)
-                })
+                    }))
         })
         .collect();
     let pool: Vec<&Own> = free

@@ -1269,8 +1269,8 @@ pub(crate) fn ares_fire_at_firestorm(
         })
         .unwrap_or(ProjectileTarget::None);
     projectiles.ares_firestorm_retarget(bullet, content);
-    if let Some(entity) = entities.get_mut(firer) {
-        entity.passive_scan.ares_lose_target_now();
+    if let Some(passive_scan) = entities.passive_scan_mut(firer) {
+        passive_scan.ares_lose_target_now();
     }
 }
 

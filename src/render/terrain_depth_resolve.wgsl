@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
 // Shadow halves after a depth-tested interval (terrain_depth.wgsl).
 // Bodies already stored their colour and, outside read-only intervals, every
 // admitted piece its Z; per pixel, the shadows admitted after its last admitted

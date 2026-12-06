@@ -356,6 +356,7 @@ fn create_targets(
         depth_or_array_layers: 1,
     };
     let source_texture = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("Stock shell sRGB composition surface"),
         size: extent,
         mip_level_count: 1,
@@ -381,6 +382,7 @@ fn create_targets(
         ..Default::default()
     });
     let presented_texture = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("Stock shell quantized presentation surface"),
         size: extent,
         mip_level_count: 1,

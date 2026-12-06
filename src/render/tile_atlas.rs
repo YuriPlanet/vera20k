@@ -256,6 +256,7 @@ fn create_r8_texture(
     let texture = device.create_texture_with_data(
         queue,
         &wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("Tile Depth Atlas R8"),
             size: wgpu::Extent3d {
                 width,

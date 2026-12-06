@@ -2,7 +2,7 @@
 
 [简体中文](../../zh-CN/rfcs/0001-wasm-extension-modules-api.md)
 
-Reference appendix to [RFC 0001](0001-wasm-extension-modules.md), version 0.3.1, revised in the same commit as the main text, which takes precedence. Rules are stated only in the main text. Version 1 contents are in [section 9](#9-version-1-inventory) and the tier columns.
+Reference appendix to [RFC 0001](0001-wasm-extension-modules.md), version 0.4.0, revised in the same commit as the main text, which takes precedence. Rules are stated only in the main text. Version 1 contents are in [section 9](#9-version-1-inventory) and the tier columns.
 
 ## Contents
 
@@ -720,7 +720,7 @@ Require a trigger with a decision handler. These events have no delivered form.
 
 ### 4.6 Client event kinds
 
-Delivered in render-frame batches to `client_on_events` (`ClientEventRecord`). All are `v1` (phase 2), `PlacementEnded` preview (0.3.0).
+Delivered in render-frame batches to `client_on_events` (`ClientEventRecord`). All are `v1` (phase 2), `PlacementEnded` preview (0.3.0), `ArtEnded` preview (0.4.0).
 
 | # | Kind | Fields | When | Condition |
 | --- | --- | --- | --- | --- |
@@ -733,6 +733,7 @@ Delivered in render-frame batches to `client_on_events` (`ClientEventRecord`). A
 | 6 | `Notify` | `source`, `id` notification ID, `data`, `data_len` | Notification addressed to this machine arrives ([RFC 10](0001-wasm-extension-modules.md#10-client-modules)) | Always |
 | 7 | `SimEvent` | `data`, `data_len`: one `EventRecord` in the delivery area | `Commanded`, `OrderRefused`, `TakeDamage`, `Killed`, `Birth` and `AttackedBy` whose subject is the player's own object, and house events addressed to the player's house. `other` the local player cannot see is 0. Not delivered while catching up frames ([RFC 10](0001-wasm-extension-modules.md#10-client-modules)) | Always |
 | 8 | `PlacementEnded` | `id` the building's TechnoType ID, `value` 1 when a cell was clicked for it (the command went to the simulation), 0 when cancelled | The local building placement ended, however it was armed (0.3.0); a retry arms it again and ends it again | Always |
+| 9 | `ArtEnded` | `ref` node | An `Image` or `Button` playing its picture file's animation once (`ArtLoop` 0) showed its last frame for its time (0.4.0). Once per play: writing `ArtFrame` or `Art`, or `ArtLoop` after it ended, plays it again from that frame or the first | Always |
 
 ### 4.7 Scenario-start delivery records
 
@@ -1109,6 +1110,7 @@ Properties are grouped by reference kind. A property's ID is its position in the
 | 229 | 7.10 Client nodes (0.0.25) | 229 `Backdrop` |
 | 230 | 7.1 Objects (0.2.0) | 230 `ImageOverride` |
 | 231..234 | 0.3.0: 7.2 modifiable, 7.5 houses, 7.7 types | 231 `BuildTimeMultiplier`, 232 `IgnorePrerequisites`, 233 `InstantProduction`, 234 `ProductionQueued` |
+| 235..238 | 0.4.0: 7.10 client nodes | 235 `ArtFrame`, 236 `ArtFrames`, 237 `ArtSpeed`, 238 `ArtLoop` |
 
 `TargetArmor` (7.2, preview) has no ID: it is not implemented in 0.1.0.
 
@@ -1432,7 +1434,7 @@ Client-only references, writable with `client_set` and `client_set_bytes`. They 
 | --- | --- | --- | --- |
 | `Name` | string | All | Name for `client_node_find`. For a `veraui.ini` node, the part name after the layout prefix in the section name, read-only. A module names a node it created once with `client_set_bytes`, unique among its source's nodes. Naming again, a taken name or another's node returns `Refused` |
 | `Label` | string | `Text`, `Button`, `Decoration` | CSF entry name or literal. Display the CSF entry if it exists, otherwise the literal text |
-| `Art` | string | `Button`, `Image`, `Decoration` | Image name, resolved by name; the engine decides the format. Drawn unscaled from the node's top left. A module node's or map part's button draws its `Label` over the picture (one pixel down and right while held); the picture dims while disabled (the label greys), brightens under the pointer and darkens while held. A `veraui.ini` layout's own picture button draws the picture alone |
+| `Art` | string | `Button`, `Image`, `Decoration` | Image name, resolved by name; the engine decides the format. Drawn unscaled from the node's top left. A module node's or map part's button draws its `Label` over the picture (one pixel down and right while held); the picture dims while disabled (the label greys), brightens under the pointer and darkens while held. A `veraui.ini` layout's own picture button draws the picture alone. **Picture files** (0.4.0, a module node's, a map part's, a decoration's, a marker's and a status template's): a name ending `.png` or `.webp` is a PNG, APNG or WebP found as interface art is (the mod's files first, then the game's; a `.png` that is not there is looked for as `.webp`; no bytes from the module). It is drawn as the file shows it: its straight RGBA, no palette, light or house colour, partly covered pixels kept. In the panels and the overlay a picture file is drawn on the stored colour bytes, so its partly covered pixels blend as an image editor's normal layer does (the layer's other nodes blend as before), and at a whole UI scale each picture pixel is a whole block of screen pixels; between (150%) each screen pixel takes the picture pixels under it by how much of it they cover. The WebGL fallback, and the decorations, markers and status templates zoomed with the battlefield, blend on linear light and sample the nearest pixel; over the battlefield the picture files draw after the SHP and PCX pictures. A button picture `NAME.png` may have `NAME.hover.png`, `NAME.pressed.png` and `NAME.disabled.png` beside it, its size: in that look the button shows it as it is instead of its picture brightened, darkened or dimmed. An APNG or animated WebP plays as a browser plays it (each frame its file's time, 10 ms or less 100 ms; looped), at most 1,024 frames; a node controls it with `ArtFrame`, `ArtSpeed` and `ArtLoop`, anything else plays it looped from the match's start. The pictures take 128 MiB of sheets at most and an animation's frames 64 MiB decoded (past that it plays the frames within); a picture past the sheets, or larger than 4,096 pixels on a side, draws nothing, and an animation whose frames do not all fit shows its first. A picture is decoded on the frame that first names it: name large animations early (`client_on_start`) |
 | `X`, `Y`, `Width`, `Height` | int | All | Pixels |
 | `Hold` | enum `Hold` | All | |
 | `Gap` | int | `Row`, `Column` | Gap between parts in pixels |
@@ -1445,6 +1447,10 @@ Client-only references, writable with `client_set` and `client_set_bytes`. They 
 | `ItemProgress` | bytes | `CameoGrid` | `later`. One `i32` per entry in `Items` order: 0..100, −1 for none |
 | `ItemTooltips` | string | `CameoGrid` | One `typeName=extra text` per line, appended to the type's tooltip. Also writable on native grids |
 | `Fill` | int | `Bar` | 0..100 |
+| `ArtFrame` | int | `Image`, `Button` | 0.4.0. The frame of its picture file's animation shown now, 0 for a still picture. Writing a frame the picture has plays on from it; another returns `Refused` |
+| `ArtFrames` | int | `Image`, `Button` | 0.4.0, read only. The picture file's frames: 1 for a still picture, 0 while it is not found (it is found on the frame that first draws it) |
+| `ArtSpeed` | int | `Image`, `Button` | 0.4.0. Percent of the file's own speed, 100 by default, 0 holds the frame, at most 1000 |
+| `ArtLoop` | bool | `Image`, `Button` | 0.4.0. 1 (default) plays from the first frame again after the last; 0 holds the last and emits `ArtEnded`, finishing the round under way. Written after an `ArtEnded`, it plays from the first frame again. Writing `Art` plays the new picture from its first frame, looped as set |
 | `Backdrop` | bool | `Text` | Whether a text over the battlefield stands on black, 1 by default; 0 for a text on the module's own picture |
 | `Anchor` | ref | `Decoration`, `MapMarker` | A decoration's object; a marker's cell, or object. A house or other reference returns `Refused`. Hide the decoration when the object is invisible |
 | `Palette` | string | `Decoration` | `later`: answers `Unsupported` |

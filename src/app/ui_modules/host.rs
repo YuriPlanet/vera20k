@@ -113,6 +113,9 @@ pub(crate) struct FrameHost<'a, 'v> {
     pub inputs: &'a LocalInputs,
     pub gui: &'a mut Gui,
     pub tree: &'a mut UiTree,
+    /// The picture files the nodes name, whose animations `ArtFrame`,
+    /// `ArtFrames` and `ArtLoop` read (`render::ui_pictures`).
+    pub pictures: &'a crate::render::ui_pictures::UiPictures,
     pub status: &'a mut super::status::ModuleStatus,
     pub local: &'a mut LocalState,
     pub storage: &'a mut Storage,
@@ -170,7 +173,9 @@ impl ClientHost for FrameHost<'_, '_> {
 
     fn get(&mut self, reference: i64, prop: i32) -> Result<(i64, Status), Invalid> {
         match ref_route(reference) {
-            RefRoute::Tree => self.tree.get(self.gui, reference, prop),
+            RefRoute::Tree => self
+                .tree
+                .get_with(self.gui, reference, prop, Some(self.pictures)),
             RefRoute::LocalGlobal => {
                 self.local
                     .global_get(self.inputs, self.view.viewer, reference, prop)
@@ -190,10 +195,15 @@ impl ClientHost for FrameHost<'_, '_> {
 
     fn set(&mut self, reference: i64, prop: i32, value: i64) -> Result<Status, Invalid> {
         match ref_route(reference) {
-            RefRoute::Tree => {
-                self.tree
-                    .set(self.gui, self.source, self.map_ui, reference, prop, value)
-            }
+            RefRoute::Tree => self.tree.set_with(
+                self.gui,
+                self.source,
+                self.map_ui,
+                reference,
+                prop,
+                value,
+                Some(self.pictures),
+            ),
             RefRoute::LocalGlobal => self.local.global_set(self.effects, reference, prop, value),
             RefRoute::UnknownClientGlobal => Ok(Status::NotFound),
             // Clients never write simulation state (RFC 10, "Client reads").

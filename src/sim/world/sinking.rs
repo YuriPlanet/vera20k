@@ -220,7 +220,11 @@ impl Simulation {
                     },
                 });
             }
-        } else if !entity.move_sound.is_active() {
+        } else if !substrate
+            .entities
+            .move_sound(id)
+            .is_some_and(super::MoveSoundState::is_active)
+        {
             sound_events.emit(SimSoundEvent::ObjectSoundReleased { owner: id });
         }
         if let Some(entity) = substrate.entities.get_mut(id) {

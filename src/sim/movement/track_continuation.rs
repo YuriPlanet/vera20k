@@ -229,10 +229,11 @@ pub(super) fn crush_pursuit_coordinate(
     rules: &RuleSet,
 ) -> crate::sim::components::DriveCoord {
     let own_cell = (mover.position.rx(), mover.position.ry());
+    let mover_facts = entities.mover_facts(mover.stable_id()).unwrap_or_default();
     if (predicted.x / 256, predicted.y / 256) != (i32::from(own_cell.0), i32::from(own_cell.1))
         || mover.category() != EntityCategory::Unit
         || mover.mission.effective().known() != Some(crate::sim::mission::MissionType::Move)
-        || !(mover.mover_facts.regular_crusher() || mover.mover_facts.omni_crusher())
+        || !(mover_facts.regular_crusher() || mover_facts.omni_crusher())
     {
         return predicted;
     }

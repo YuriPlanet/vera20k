@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
 //! Build script of `vera20k-core`: test group cfgs and identities for installed ice resources.
 
 #[path = "test_group_cfgs.rs"]

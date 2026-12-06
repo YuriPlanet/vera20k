@@ -70,7 +70,7 @@ fn headless_device() -> (wgpu::Device, wgpu::Queue) {
 
 /// Block until every queued upload has executed, so a timing includes it.
 fn settle(device: &wgpu::Device, queue: &wgpu::Queue) {
-    queue.submit(std::iter::empty());
+    let _ = queue.submit(std::iter::empty());
     device
         .poll(wgpu::PollType::wait_indefinitely())
         .expect("device poll");

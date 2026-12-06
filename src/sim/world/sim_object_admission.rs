@@ -18,19 +18,19 @@ use super::ObjectSubstrate;
 use super::Simulation;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
-#[cfg(any(debug_assertions, test))]
+#[cfg(any(debug_assertions, test, feature = "test-support"))]
 use crate::sim::anim_class::AnimStore;
 use crate::sim::ares_firestorm::ares_inviso_firestorm;
 use crate::sim::combat::ares_inviso_obstacle;
 use crate::sim::combat::ares_shrapnel_flak_placement;
-#[cfg(any(debug_assertions, test))]
+#[cfg(any(debug_assertions, test, feature = "test-support"))]
 use crate::sim::entity_store::EntityStore;
 #[cfg(debug_assertions)]
 use crate::sim::movement::foot_mark::foot_mark_cell;
 use crate::sim::native_identity::next_native_runtime_id;
 #[cfg(debug_assertions)]
 use crate::sim::occupancy::OccupancyGrid;
-#[cfg(any(debug_assertions, test))]
+#[cfg(any(debug_assertions, test, feature = "test-support"))]
 use crate::sim::particles::ParticleSystemStore;
 use crate::sim::particles::spawn::spawn_particle_system;
 #[cfg(debug_assertions)]
@@ -38,14 +38,14 @@ use crate::sim::production::ProductionState;
 use crate::sim::rng::SimRng;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
-#[cfg(any(debug_assertions, test))]
+#[cfg(any(debug_assertions, test, feature = "test-support"))]
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 #[cfg(debug_assertions)]
 use crate::sim::world::DeferredDeleteQueue;
 use crate::sim::world::FrameChannel;
-#[cfg(any(debug_assertions, test))]
+#[cfg(any(debug_assertions, test, feature = "test-support"))]
 use crate::sim::world::LogicVector;
 use crate::sim::world::alpha_shape::unlimbo_alpha_shape;
 use crate::sim::world::gated::LifecycleTestEvents;
@@ -61,7 +61,7 @@ use crate::sim::world::lifecycle::reveal_voxel_anim;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::lifecycle::trace_lifecycle_for_test;
 use crate::sim::world::sim_state_access::effective_shared_cell_dummy;
-#[cfg(any(debug_assertions, test))]
+#[cfg(any(debug_assertions, test, feature = "test-support"))]
 use crate::sim::world::spotlight::SpotlightStore;
 
 /// How many Logic slots ahead of the turn it runs the live object walk asks
@@ -554,9 +554,10 @@ pub(crate) fn debug_assert_logic_membership_consistent(
     );
 }
 
-/// Release test builds have no debug assertions, so the check is a no-op
-/// there, like the `debug_assert!`s it holds. Tests call it without a cfg.
-#[cfg(all(test, not(debug_assertions)))]
+/// Release test and test-support builds have no debug assertions, so the
+/// check is a no-op there, like the `debug_assert!`s it holds. The lifecycle
+/// fixtures are also compiled into the core dependency with test-support.
+#[cfg(all(any(test, feature = "test-support"), not(debug_assertions)))]
 pub(crate) fn debug_assert_logic_membership_consistent(
     _logic: &LogicVector,
     _entities: &EntityStore,

@@ -1027,18 +1027,20 @@ fn building_animation_retains_the_pre_techno_airstrike_sample() {
         EntityCategory::Structure,
     );
     let mut rng = SimRng::new(7);
-    building.airstrike_tint.start(1000, 100000);
+    let mut tint = crate::sim::superweapon::airstrike_tint::AirstrikeTintState::default();
+    tint.start(1000, 100000);
     for frame in 1000..1010 {
-        building.airstrike_tint.update_tint(frame, true, &mut rng);
+        tint.update_tint(frame, true, &mut rng);
     }
     building
         .building_art
-        .capture_tint_sample(1010, false, None, &building.airstrike_tint, true);
-    building.airstrike_tint.update_tint(1010, true, &mut rng);
+        .capture_tint_sample(1010, false, None, &tint, true);
+    tint.update_tint(1010, true, &mut rng);
     let mut sim = Simulation::new();
     sim.session_mut_for_test().set_binary_frame_for_test(1011);
     let input = PaletteLight::color_scheme([1000; 3], 500);
-    let record = ObjectRecord::of_test(&building);
+    let mut record = ObjectRecord::of_test(&building);
+    record.airstrike_tint = tint;
     let (_, retained) = building_anim_light(&record, TINT, input, &sim, None);
     let (_, body) =
         techno_effect_light_at(&record, TINT, input, 1010, true, 0, 0, TechnoDraw::Shape);

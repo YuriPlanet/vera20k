@@ -3056,10 +3056,14 @@ impl App {
                 // The GPU read is destructive and windowed (lags a few frames);
                 // in a perf build it steals the panel's sample if both show.
                 let gpu_ms = state.renderer.gpu.timer().take_frame_ms();
+                let render_stats = game_render_output
+                    .as_ref()
+                    .map(|output| output.perf_stats)
+                    .unwrap_or_default();
                 state
                     .diag
                     .perf_recorder
-                    .record_frame(wall_ms, phases, gpu_ms);
+                    .record_frame(wall_ms, phases, render_stats, gpu_ms);
             }
         }
         let battlefield = state.frontend.screen == GameScreen::InGame;

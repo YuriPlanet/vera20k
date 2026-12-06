@@ -2,6 +2,7 @@
 name = "vera20k-wasm-ext"
 version = "0.1.0"
 edition = "2024"
+license.workspace = true
 description = "Sandbox for VERA20k Wasm extension modules (RFC 0001): load checks, metering and the vera:sim host boundary"
 publish = false
 

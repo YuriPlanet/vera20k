@@ -16,6 +16,7 @@ use crate::util::native_x87::NativeF64Bits;
 
 #[cfg(feature = "phobos")]
 use super::PhobosOreGathering;
+use super::SelfHealGainType;
 use super::{AbilityFlags, BarrelVoxelOffsets, BuildCategory, BuildingHiddenOccupancyProfile};
 use super::{DEBRIS_LIMIT, DEFAULT_LEPTON_MIND_CONTROL_OFFSET, DEFAULT_TECH_LEVEL, HouseMasks};
 use super::{InfantryPips, ObjectCategory, ObjectType};
@@ -49,6 +50,13 @@ impl ObjectType {
     /// `RuleSet::from_processed_rules` publishes that owner's retained result.
     pub fn from_ini_section(id: &str, section: &IniSection, category: ObjectCategory) -> Self {
         let armor = section.read_string("Armor", "none", 0x80);
+        // `TechnoTypeClass::ReadINI` reads `Organic=` into `+0xD97`; the
+        // InfantryType constructor stores 1 and the other classes 0.
+        let organic = section.read_bool("Organic", category == ObjectCategory::Infantry);
+        // Phobos `TechnoTypeExt::SelfHealGainType`, a Nullable enum. Resolve
+        // its unset default only at use: `SelfHealGainType::NoHeal` must stay
+        // distinct from an absent key.
+        let self_heal_gain_type = phobos_read(|| SelfHealGainType::read_ini(section, None));
         // BuildingType45FE50: Hospital, Armory460B03, then the three
         // barracks readers460B1D/37/51. Each starts at constructor0 and folds
         // reached layer values with the live byte as the next pass's default.
@@ -1033,7 +1041,8 @@ impl ObjectType {
             naval_targeting: section.read_int("NavalTargeting", 0),
             land_targeting: section.read_int("LandTargeting", 0),
             underwater: section.read_bool("Underwater", false),
-            organic: section.read_bool("Organic", category == ObjectCategory::Infantry),
+            organic,
+            self_heal_gain_type,
             parasiteable: section.read_bool(
                 "Parasiteable",
                 matches!(

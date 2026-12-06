@@ -83,21 +83,39 @@ impl WeaponBurst {
     }
 }
 
-/// NPatch bug-fix item 43 (#2949): a Unit's `Burst=1` direct shot consumes a
-/// two-slot parity, so the FLH lateral mirror alternates launch sides. Native
-/// wrapped the single-slot burst to 0 and the Aegis fired from one side
-/// forever. Other classes keep the native remainder — the DESO and SHK are
-/// infantry — and a multi-slot burst is unchanged.
+/// VERA improvement (`[General] AlternateSingleBurstUnitSides=`, default true)
+/// and NPatch bug-fix item 43 (#2949): a Unit's `Burst=1` direct shot consumes
+/// a two-slot parity, so the FLH lateral mirror alternates launch sides. Native
+/// wrapped the single-slot burst to 0 and fired from one side forever. Under
+/// NPatch every Unit `Burst=1` shot alternates; under VERA's default switch
+/// only shots with a non-zero lateral FLH alternate (so single-barrel units
+/// like `MTNK` keep native `index == 0`). Other classes keep the native
+/// remainder — the DESO and SHK are infantry — and a multi-slot burst is
+/// unchanged.
+pub(crate) fn burst_slots_for_shot(
+    burst: i32,
+    category: crate::map::entities::EntityCategory,
+    npatch_fixes: bool,
+    alternate_single_burst: bool,
+) -> i32 {
+    if (npatch_fixes || alternate_single_burst)
+        && category == crate::map::entities::EntityCategory::Unit
+        && burst == 1
+    {
+        2
+    } else {
+        burst.max(1)
+    }
+}
+
+/// NPatch bug-fix item 43 (#2949) entry point retained for existing unit tests.
+#[cfg(all(test, tests_sim_combat_a_c))]
 pub(crate) fn npatch_burst_slots(
     burst: i32,
     category: crate::map::entities::EntityCategory,
     npatch_fixes: bool,
 ) -> i32 {
-    if npatch_fixes && category == crate::map::entities::EntityCategory::Unit && burst == 1 {
-        2
-    } else {
-        burst.max(1)
-    }
+    burst_slots_for_shot(burst, category, npatch_fixes, false)
 }
 
 #[cfg(all(test, tests_sim_combat_a_c))]
@@ -180,9 +198,14 @@ mod tests {
         let id = sim
             .spawn_object("TANK", "Americans", 4, 4, 64, &rules)
             .unwrap();
-        let entity = sim.substrate.entities.get_mut(id).unwrap();
+        let (entity, passive_scan) = sim
+            .substrate
+            .entities
+            .get_mut_with_passive_scan(id)
+            .unwrap();
         represented_assign_target(
             entity,
+            passive_scan,
             Some(TargetKind::Cell(5, 4)),
             rules.ares_form(),
             rules.npatch_fixes(),
@@ -224,12 +247,24 @@ mod tests {
         // so each native row runs both ways.
         for (row, ares) in rows.iter().flat_map(|row| [(row, false), (row, true)]) {
             let mut entity = GameEntity::test_default(1, "MTNK", "Americans", 4, 4);
-            represented_assign_target(&mut entity, target(&row["previous"]), ares, false);
+            let mut passive_scan = crate::sim::world::PassiveScan::default();
+            represented_assign_target(
+                &mut entity,
+                &mut passive_scan,
+                target(&row["previous"]),
+                ares,
+                false,
+            );
             entity.seldom.weapon_burst.index = row["index"].as_i64().unwrap() as i32;
-            entity
-                .passive_scan
+            passive_scan
                 .set_passively_acquired_target_for_test(row["passive"].as_u64().unwrap() != 0);
-            represented_assign_target(&mut entity, target(&row["requested"]), ares, false);
+            represented_assign_target(
+                &mut entity,
+                &mut passive_scan,
+                target(&row["requested"]),
+                ares,
+                false,
+            );
             // Ares 0x6FCF53 (1005D320) keeps the index on every assignment.
             let next_index = if ares {
                 &row["index"]
@@ -242,7 +277,7 @@ mod tests {
                 "{row} ares={ares}"
             );
             assert_eq!(
-                entity.passive_scan.acquired(),
+                passive_scan.acquired(),
                 row["next_passive"].as_u64().unwrap() != 0,
                 "{row}"
             );
@@ -283,5 +318,28 @@ mod npatch_burst_tests {
                 "{category:?} burst {burst} fixes {fixes}"
             );
         }
+    }
+
+    #[test]
+    fn vera_burst_slots_for_shot_alternates_only_when_enabled_for_unit_burst_one() {
+        use crate::map::entities::EntityCategory;
+        assert_eq!(burst_slots_for_shot(1, EntityCategory::Unit, false, true), 2);
+        assert_eq!(
+            burst_slots_for_shot(1, EntityCategory::Unit, false, false),
+            1
+        );
+        assert_eq!(burst_slots_for_shot(1, EntityCategory::Unit, true, false), 2);
+        assert_eq!(
+            burst_slots_for_shot(2, EntityCategory::Unit, false, true),
+            2
+        );
+        assert_eq!(
+            burst_slots_for_shot(1, EntityCategory::Infantry, false, true),
+            1
+        );
+        assert_eq!(
+            burst_slots_for_shot(1, EntityCategory::Structure, false, true),
+            1
+        );
     }
 }

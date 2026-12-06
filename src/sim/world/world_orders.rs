@@ -12,6 +12,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::aircraft::carryall::carryall_tote_action;
 use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::ares_tunnel::ares_tunnel_type;
+use crate::sim::building_power::set_building_online;
 use crate::sim::c4_plant::infantry_per_cell_sabotage;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat;
@@ -2189,7 +2190,7 @@ fn techno_controllable_for(
     control: Option<&ControlProjection<'_>>,
     player_actor: impl FnOnce(InternedId) -> bool,
 ) -> bool {
-    let Some(actor) = entities.get(id) else {
+    let Some((slot, actor)) = entities.get_in_hot_slot(id) else {
         return false;
     };
     let Some(object) = interner.object_type(actor.type_ref(), rules) else {
@@ -2222,7 +2223,10 @@ fn techno_controllable_for(
         || actor.deactivated.is_offline()
         // Firestorm 2.0 `Can_Player_Move` 0x00631E40 asks Is_Immobilized,
         // which also holds a webbed infantryman (`0x004D5B10`).
-        || actor.is_immobilized(session.binary_frame() as i32)
+        || actor.is_immobilized(
+            session.binary_frame() as i32,
+            entities.unit_death_counter_at(slot),
+        )
     {
         return false;
     }
@@ -2328,13 +2332,13 @@ fn techno_active_for(
     rules: &RuleSet,
     player_actor: impl FnOnce(InternedId) -> bool,
 ) -> bool {
-    let Some(actor) = entities.get(id) else {
+    let Some((slot, actor)) = entities.get_in_hot_slot(id) else {
         return false;
     };
     // Firestorm 2.0 `Can_Player_Fire` 0x00632160 asks Is_Immobilized,
     // which also refuses a webbed infantryman (`0x004D5B10`).
     !actor.deactivated.is_offline()
-        && !actor.is_immobilized(binary_frame as i32)
+        && !actor.is_immobilized(binary_frame as i32, entities.unit_death_counter_at(slot))
         && player_actor(actor.owner())
         && interner
             .object_type(actor.type_ref(), rules)
@@ -3357,8 +3361,22 @@ impl Simulation {
                             .entities
                             .get(building_id)
                             .is_some_and(|building| building.owner() == capture_owner)
+                        && set_building_online(
+                            &mut self.substrate,
+                            &self.interner,
+                            &self.session,
+                            &mut self.fog,
+                            &self.house_alliances,
+                            &mut self.lifecycle_outputs,
+                            &mut self.lighting_sources,
+                            &mut self.houses,
+                            &self.map,
+                            &mut self.power_states,
+                            building_id,
+                            rules,
+                        )
                     {
-                        self.go_building_online(building_id, rules, context.effects());
+                        self.apply_call_follow_ups(rules, context.effects());
                     }
                 }
                 if let Some(building) = self.substrate.entities.get_mut(building_id) {

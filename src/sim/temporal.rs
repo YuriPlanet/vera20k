@@ -409,9 +409,11 @@ impl Simulation {
                             requested,
                             Some((rules, &self.interner)),
                         );
-                        if let Some(firer_entity) = self.substrate.entities.get_mut(firer)
+                        if let Some((firer_entity, passive_scan)) =
+                            self.substrate.entities.get_mut_with_passive_scan(firer)
                             && crate::sim::mission::concrete_effects::represented_assign_target_admitted(
                                 firer_entity,
+                                passive_scan,
                                 requested,
                                 stored,
                                 rules.ares_form(),
