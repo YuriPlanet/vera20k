@@ -529,9 +529,9 @@ impl UnitAtlas {
     /// VERA's HD voxels, VERA-only, experimental: whether the pictures drawn
     /// from now on (this frame's first draws included) also make their
     /// [`vxl_raster::VxlHd`] picture. `render_game` sets it before each
-    /// frame's first draws, on once the camera has zoomed in during this run
-    /// (it is not part of the HD art switch), so they show at once when it
-    /// zooms in again; pictures drawn before it was on stay native.
+    /// frame's first draws, on once the camera has zoomed in or HD art has
+    /// been on during this run, so they show at once when it zooms in;
+    /// pictures drawn before it was on stay native.
     pub(crate) fn set_hd_voxels(&mut self, on: bool) {
         self.hd_voxels = on;
     }

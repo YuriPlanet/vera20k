@@ -1,15 +1,15 @@
 //! VERA's HD art terrain: 2x upscaled theater tiles, overlays, smudges and
 //! terrain objects, sampled by the tile and overlay blitters while the camera
-//! zooms in.
+//! is at zoom 1 or in (`hd_art::HD_MIN_ZOOM`).
 //!
 //! VERA-only presentation extension, part of HD art (`[VERA] HdArt=`,
 //! `render::hd_switch`, off by default), experimental
 //! (`docs/en/zoom-one-pass.md`, phase 2). The tile atlas and the overlay atlas
 //! each keep an [`RgbaTwin`]: a copy of their page at twice the resolution in
 //! the same layout, each picture the pack's where it has one and the 1x one
-//! doubled where not, with the 1x picture's coverage. While the camera zooms
-//! in with HD art on (`render::hd_art::bind_hd_twins`), the atlas binds the
-//! twin in place of its page, and the same draws read it
+//! doubled where not, with the 1x picture's coverage. While the camera is at
+//! 100% or zoomed in with HD art on (`render::hd_art::bind_hd_twins`), the
+//! atlas binds the twin in place of its page, and the same draws read it
 //! (`zdepth_shader.wgsl`, `sprite_source.wgsl`); light, Z and palette
 //! handling stay the draw's own. Nothing reaches `sim/`, a save, a replay or
 //! the network.
