@@ -1715,6 +1715,9 @@ impl Simulation {
                 .copied()
                 .filter(|&house| owner_is_human(&self.session, &self.houses, house))
                 .chain([current])
+                // A module seat's map answers its module's decisions during
+                // the pass (`Visible`, `Revealed`).
+                .chain(self.houses.module_seats().iter().copied())
                 .collect();
             self.fog.defer_plane_writes(kept);
         }

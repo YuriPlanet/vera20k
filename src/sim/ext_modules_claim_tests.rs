@@ -164,10 +164,10 @@ fn a_mod_ai_seat_starts_claimed_only_under_a_controller() {
         wat::parse_str(r#"(module (memory (export "memory") 1))"#).expect("test module parses");
     install(&mut scene, ModuleSource::Mod, &module);
     let sim = &mut scene.runtime.simulation;
-    seat_mod_ai_houses(&sim.interner, &sim.houses, &mut sim.ext_modules, &seats);
+    seat_mod_ai_houses(&sim.interner, &mut sim.houses, &mut sim.ext_modules, &seats);
     assert_eq!(sim.ext_modules().claimed_seats(ModuleSource::Mod), 0);
     sim.ext_modules.controller = true;
-    seat_mod_ai_houses(&sim.interner, &sim.houses, &mut sim.ext_modules, &seats);
+    seat_mod_ai_houses(&sim.interner, &mut sim.houses, &mut sim.ext_modules, &seats);
     assert_eq!(sim.ext_modules().claimed_seats(ModuleSource::Mod), 1);
     assert_eq!(sim.ext_modules.claims.mask(computer), DOMAIN_ALL);
 }

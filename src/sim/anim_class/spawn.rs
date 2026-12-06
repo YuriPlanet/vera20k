@@ -1280,7 +1280,9 @@ pub(super) fn reveal_drop_zone_from_anim(
     rules: &RuleSet,
     world: AnimWorldCoord,
 ) {
-    let owners = represented_player_maps(session, &*houses);
+    let mut owners = represented_player_maps(session, &*houses);
+    // VERA-only: a Wasm module seat's map reveals it as a player's does.
+    crate::sim::world::add_module_seats(&mut owners, &*houses);
     // Preserve large positive inputs through the narrower Rust parameter;
     // Map567A3E/the shared reveal owner still applies the native cap10.
     let radius = (rules.general.drop_zone_radius / 256).min(i32::from(u16::MAX));

@@ -515,6 +515,16 @@ pub(super) fn walk_map_sight(
                 ),
             )
         });
+        // VERA-only: a Wasm module seat is the player of its own map
+        // (`fog_viewers`), so its own object takes the Human arm there; a
+        // house knows its own objects.
+        let human_viewer = human_viewer.or_else(|| {
+            houses
+                .is_module_seat(owner)
+                .then(|| viewers.iter().position(|&viewer| viewer == owner))
+                .flatten()
+                .map(|index| (index, true))
+        });
         if structure {
             let mut reveal_to_all = None;
             for (index, &viewer) in viewers.iter().enumerate() {
@@ -707,6 +717,45 @@ pub(super) fn walk_map_sight(
                 ),
             }
         }
+    }
+}
+
+impl Simulation {
+    /// A House that just became a Wasm module seat (RFC 0001 6i,
+    /// `ext_modules::claims`) takes on its new map what a player's map
+    /// holds: the same `Map4ADCD0` walk a whole-map transition runs
+    /// ([`walk_map_sight`] on that map alone), so its own objects, allies'
+    /// buildings under `AllyReveal=`, `RevealToAll=` buildings and hostile
+    /// gaps reach it. Sources the map already holds take no part. Its cell
+    /// changes notify nothing ([`reveal_notifies_viewer`]).
+    ///
+    /// [`reveal_notifies_viewer`]: crate::sim::world::reveal_notifies_viewer
+    pub(crate) fn admit_module_seat_sight(&mut self, seat: InternedId, rules: &RuleSet) {
+        if self.fog.width() == 0 || self.fog.height() == 0 {
+            // No map yet: the objects placed later reveal as they unlimbo.
+            return;
+        }
+        walk_map_sight(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &self.interner,
+            &self.session,
+            &mut self.fog,
+            &self.house_alliances,
+            &mut self.houses,
+            &self.reveal_viewers,
+            &self.map.path_grid,
+            &self.map.resolved_terrain,
+            &mut self.dirty_cells,
+            &mut self.power_states,
+            &self.trigger_runtime,
+            UninitContext::new(rules),
+            false,
+            Some(&[seat]),
+            false,
+        );
     }
 }
 

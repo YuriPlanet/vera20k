@@ -1072,7 +1072,7 @@ fn commander_and_module_keep_their_own_building_delivery_across_a_claim() {
                 &f.sim.substrate.occupancy,
                 &mut f.sim.substrate.entities,
                 &f.sim.interner,
-                &f.sim.houses,
+                &mut f.sim.houses,
                 f.sim.map.resolved_terrain.as_ref(),
                 &mut f.sim.ext_modules,
                 f.sim.session.binary_frame(),

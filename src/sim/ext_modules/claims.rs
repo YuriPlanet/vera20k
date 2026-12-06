@@ -28,6 +28,14 @@
 //! `[VeraWasm] Controller=yes` and its module runs. Otherwise the seat keeps
 //! the native AI and the log says so.
 //!
+//! Sight: each house with a claim is a "seat" (RFC 6i) and keeps a sight
+//! map as a player's, under the same rules (`Houses::module_seats`, read by
+//! `shroud_refresh::fog_viewers`), so `Visible` and `Revealed` answer for it
+//! what that player's screen would show. [`sync_module_seats`] derives the
+//! seats from the claims after every claim write and release and after a
+//! load; a house that becomes a seat during a match first takes every
+//! source's sight on its map (`Simulation::admit_module_seat_sight`).
+//!
 //! Where the native AI yields (each gate asks [`Simulation::module_claims`]
 //! at the decision's entry; what the units do on their own is untouched):
 //! - `Production`:
@@ -208,6 +216,11 @@ impl DomainClaims {
         self.houses.retain(|_, claim| claim.mask() != 0);
     }
 
+    /// The house indices with a claim, ascending: registration order.
+    fn seat_indices(&self) -> impl Iterator<Item = usize> + '_ {
+        self.houses.keys().map(|&index| index as usize)
+    }
+
     /// The store as checksum bytes, in house order.
     pub(crate) fn state_bytes(&self) -> impl Iterator<Item = u8> + '_ {
         self.houses.iter().flat_map(|(index, claim)| {
@@ -261,7 +274,7 @@ fn write_claim(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
     interner: &StringInterner,
-    houses: &Houses,
+    houses: &mut Houses,
     terrain: Option<&ResolvedTerrainGrid>,
     ext_modules: &mut crate::sim::ext_modules::ExtModules,
     binary_frame: u32,
@@ -274,6 +287,7 @@ fn write_claim(
     let claims = &mut ext_modules.claims;
     let had_production = claims.mask(index as usize) & DOMAIN_PRODUCTION != 0;
     let status = claims.write(index, source, bits);
+    sync_module_seats(houses, claims);
     if !had_production && claims.mask(index as usize) & DOMAIN_PRODUCTION != 0 {
         crate::sim::mcv_deploy::yield_base_hunts(
             occupancy,
@@ -296,7 +310,7 @@ pub(crate) fn claim_for_test(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
     interner: &StringInterner,
-    houses: &Houses,
+    houses: &mut Houses,
     terrain: Option<&ResolvedTerrainGrid>,
     ext_modules: &mut crate::sim::ext_modules::ExtModules,
     binary_frame: u32,
@@ -328,7 +342,7 @@ pub(crate) fn claim_for_test(
 /// the log says so.
 pub fn seat_mod_ai_houses(
     interner: &StringInterner,
-    houses_owner: &Houses,
+    houses_owner: &mut Houses,
     ext_modules: &mut crate::sim::ext_modules::ExtModules,
     houses: &[String],
 ) {
@@ -362,6 +376,24 @@ pub fn seat_mod_ai_houses(
         log::warn!(target: "ext_module", "{notice}");
         ext_modules.keep_log(notice);
     }
+    sync_module_seats(houses_owner, &ext_modules.claims);
+}
+
+/// Derive [`Houses::module_seats`] from `claims`: the houses with a claim,
+/// in registration order. Every claim writer and release calls it, and so
+/// does a load (`Simulation::restore_module_seats`), so the seats always
+/// follow the saved claims.
+pub(crate) fn sync_module_seats(houses: &mut Houses, claims: &DomainClaims) {
+    if claims.is_empty() && houses.module_seats().is_empty() {
+        return;
+    }
+    let seats: Vec<InternedId> = claims
+        .seat_indices()
+        .filter_map(|index| houses.order().get(index).copied())
+        .collect();
+    if seats.as_slice() != houses.module_seats() {
+        houses.set_module_seats(seats);
+    }
 }
 
 impl Host<'_, '_> {
@@ -391,11 +423,12 @@ impl Host<'_, '_> {
         let Ok(index) = u32::try_from(index) else {
             return Ok(Status::Gone);
         };
-        Ok(write_claim(
+        let was_seat = self.sim.houses.is_module_seat(owner);
+        let status = write_claim(
             &self.sim.substrate.occupancy,
             &mut self.sim.substrate.entities,
             &self.sim.interner,
-            &self.sim.houses,
+            &mut self.sim.houses,
             self.sim.map.resolved_terrain.as_ref(),
             &mut self.sim.ext_modules,
             self.sim.session.binary_frame(),
@@ -404,6 +437,10 @@ impl Host<'_, '_> {
             self.source,
             value as u8,
             self.rules,
-        ))
+        );
+        if !was_seat && self.sim.houses.is_module_seat(owner) {
+            self.sim.admit_module_seat_sight(owner, self.rules);
+        }
+        Ok(status)
     }
 }

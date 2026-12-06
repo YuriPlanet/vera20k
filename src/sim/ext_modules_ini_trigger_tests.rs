@@ -197,6 +197,7 @@ fn an_e1_tag_trigger_runs_its_stock_action_and_delivers_a_filtered_hit() {
     disable_ext_module(
         &mut scene.runtime.simulation.trigger_effects,
         &mut scene.runtime.simulation.trigger_runtime,
+        &mut scene.runtime.simulation.houses,
         &mut scene.runtime.simulation.ext_modules,
         0,
         Export::Frame,

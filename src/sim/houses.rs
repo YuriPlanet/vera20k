@@ -25,6 +25,14 @@ pub struct Houses {
     states: BTreeMap<InternedId, HouseState>,
     /// Registration order. Holds each key of `states` exactly once.
     order: Vec<InternedId>,
+    /// The Houses in which a Wasm module claims a domain (RFC 0001 6i
+    /// "seats"), in registration order: each keeps a sight map as a player's
+    /// (`shroud_refresh::fog_viewers`). Derived from the module claims
+    /// (`ext_modules::claims::sync_module_seats`, which every claim writer
+    /// and the load call), so it is not saved; a match without a claim
+    /// holds none.
+    #[serde(skip)]
+    module_seats: Vec<InternedId>,
 }
 
 impl Houses {
@@ -117,6 +125,7 @@ impl Houses {
             cell_grid: self.cell_grid,
             states: keys.into_iter().zip(cloned).collect(),
             order: self.order.clone(),
+            module_seats: self.module_seats.clone(),
         }
     }
 
@@ -142,6 +151,23 @@ impl Houses {
     ) -> Option<(&mut HouseState, &[InternedId])> {
         let house = self.states.get_mut(name)?;
         Some((house, &self.order))
+    }
+
+    /// The Houses a Wasm module plays a seat in ([`Self::module_seats`]
+    /// field docs), in registration order.
+    pub fn module_seats(&self) -> &[InternedId] {
+        &self.module_seats
+    }
+
+    /// Whether a Wasm module plays a seat in `name` ([`Self::module_seats`]).
+    pub fn is_module_seat(&self, name: InternedId) -> bool {
+        self.module_seats.contains(&name)
+    }
+
+    /// Replace the module seats; `ext_modules::claims::sync_module_seats`
+    /// derives them from the claims.
+    pub(crate) fn set_module_seats(&mut self, seats: Vec<InternedId>) {
+        self.module_seats = seats;
     }
 
     /// The native House id: the House's index in registration order.
@@ -259,6 +285,7 @@ impl TryFrom<SavedHouses> for Houses {
             states: saved.states,
             order: saved.order,
             cell_grid: Default::default(),
+            module_seats: Vec::new(),
         })
     }
 }
