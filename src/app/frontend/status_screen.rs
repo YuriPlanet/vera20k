@@ -996,7 +996,7 @@ pub(crate) fn render(
             instances: text,
         },
     ];
-    let targets = (view, renderer.depth_target.view());
+    let targets = (view, renderer.depth_target.surface_view());
     encode_sprite_pass(gpu, batch, encoder, targets, "Utility status card", &draws);
 }
 

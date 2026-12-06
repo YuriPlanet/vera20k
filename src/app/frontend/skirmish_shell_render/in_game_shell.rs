@@ -732,8 +732,6 @@ pub(super) fn render_shell_frame<R>(
     overlay: ShellFrameOverlay,
     cursor_policy: ShellFrameCursor,
 ) -> anyhow::Result<()> {
-    let width = renderer.render_width(&frontend.screen);
-    let height = renderer.render_height(&frontend.screen);
     let window_raster = Some(renderer.bit_font.raster())
         .filter(|raster| *raster != crate::render::bit_font::TextRaster::NATIVE);
     let sidebar_frame = matches!(art, ShellFrameArt::Sidebar).then(|| {
@@ -745,6 +743,22 @@ pub(super) fn render_shell_frame<R>(
             &match_state.match_presentation.sidebar_layout_spec,
         )
     });
+    // A sidebar-art frame paints the in-game shell surface at the frame's own
+    // pixels (the presenter then puts it over the match); the other art paints
+    // the window-sized shell source, so its pass is in window pixels. A
+    // whole-map spectator frame is larger than the window, and only the
+    // sidebar surface follows it.
+    let (width, height) = if sidebar_frame.is_some() {
+        (
+            renderer.render_width(&frontend.screen),
+            renderer.render_height(&frontend.screen),
+        )
+    } else {
+        (
+            renderer.window_chrome_width(&frontend.screen),
+            renderer.window_chrome_height(&frontend.screen),
+        )
+    };
     let (shell_width, shell_height) =
         sidebar_frame.map_or((width, height), |frame| frame.layout_size());
     if let Some(frame) = sidebar_frame {
@@ -947,7 +961,7 @@ pub(super) fn render_shell_frame<R>(
     let shell_surface = sidebar_frame.and(renderer.in_game_shell_surface.as_ref());
     let (color, depth) = match shell_surface {
         Some(surface) => (surface.color_view(), surface.depth_view()),
-        None => (&source, renderer.depth_target.view()),
+        None => (&source, renderer.depth_target.surface_view()),
     };
     let color_load = match art {
         ShellFrameArt::Retained => wgpu::LoadOp::Load,
@@ -1030,17 +1044,26 @@ pub(super) fn render_shell_frame<R>(
         super::preview::draw_zoom(&mut pass, renderer, shell_art.map_preview(), atlas, buffers);
     }
     drop(pass);
+    // The shell surface is frame-sized (`width`, `height`); this pass draws it
+    // into the window-sized shell source, which the presenter then puts over
+    // the match. Its viewport and scissor are the source's pixels, so a
+    // whole-map spectator frame, larger than the window, is clipped to it
+    // rather than overhanging.
+    let (window_width, window_height) = (
+        renderer.window_chrome_width(&frontend.screen),
+        renderer.window_chrome_height(&frontend.screen),
+    );
     if let Some(surface) = shell_surface {
         let mut pass = begin_shell_pass(
             encoder,
             label,
             &source,
-            renderer.depth_target.view(),
+            renderer.depth_target.surface_view(),
             wgpu::LoadOp::Clear(wgpu::Color::BLACK),
             CLEAR_DEPTH,
         );
-        pass.set_viewport(0.0, 0.0, width as f32, height as f32, 0.0, 1.0);
-        surface.draw(&mut pass, None, [0, 0, width, height]);
+        pass.set_viewport(0.0, 0.0, window_width as f32, window_height as f32, 0.0, 1.0);
+        surface.draw(&mut pass, None, [0, 0, window_width, window_height]);
     }
     let presenter = &renderer.shell_surface_presenter;
     if matches!(art, ShellFrameArt::Sidebar | ShellFrameArt::Launcher) {
@@ -1048,7 +1071,7 @@ pub(super) fn render_shell_frame<R>(
             &renderer.retail_screenshot_frame_cache,
             gpu.device(),
             encoder,
-            (width, height),
+            (window_width, window_height),
         );
     }
     if let (Some((buffer, count)), Some(texture), None) =
@@ -1058,11 +1081,11 @@ pub(super) fn render_shell_frame<R>(
             encoder,
             "Shell cursor after retained composition",
             &source,
-            renderer.depth_target.view(),
+            renderer.depth_target.surface_view(),
             wgpu::LoadOp::Load,
             wgpu::LoadOp::Load,
         );
-        pass.set_viewport(0.0, 0.0, width as f32, height as f32, 0.0, 1.0);
+        pass.set_viewport(0.0, 0.0, window_width as f32, window_height as f32, 0.0, 1.0);
         batch.draw_with_buffer_passthrough(&mut pass, texture, buffer, *count);
     }
     match renderer.match_zoom_pass(&frontend.screen) {

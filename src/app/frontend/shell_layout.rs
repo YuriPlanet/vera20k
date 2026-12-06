@@ -186,8 +186,8 @@ fn pick_render<L: ScaledRects>(
     retail: impl FnOnce(u32, u32) -> L,
 ) -> L {
     let size = (
-        renderer.render_width(screen),
-        renderer.render_height(screen),
+        renderer.window_chrome_width(screen),
+        renderer.window_chrome_height(screen),
     );
     pick_at(fills_window(&renderer.gpu), size, retail)
 }
@@ -276,8 +276,8 @@ pub(crate) fn skirmish_layout(
 ) -> SkirmishShellLayout {
     use skirmish::{SKIRMISH_ROW_COUNT, compute_layout_for_rows, selected_player_rows};
     let (width, height) = (
-        renderer.render_width(&frontend.screen),
-        renderer.render_height(&frontend.screen),
+        renderer.window_chrome_width(&frontend.screen),
+        renderer.window_chrome_height(&frontend.screen),
     );
     let state = &frontend.skirmish_shell_state;
     // Every page that covers `0x102` is wide with it.
@@ -321,8 +321,8 @@ pub(crate) fn sync_skirmish_wide(
     let wide = options_profile.wide_main_menu()
         && shows_skirmish_pages(frontend.shell_route)
         && skirmish::compute_wide_layout(
-            renderer.render_width(&frontend.screen),
-            renderer.render_height(&frontend.screen),
+            renderer.window_chrome_width(&frontend.screen),
+            renderer.window_chrome_height(&frontend.screen),
         )
         .is_some();
     let entries = maps.catalog().shell_maps();
@@ -361,8 +361,8 @@ fn skirmish_page<L: ScaledRects>(
     retail: impl FnOnce(u32, u32) -> L,
 ) -> L {
     let (width, height) = (
-        renderer.render_width(&frontend.screen),
-        renderer.render_height(&frontend.screen),
+        renderer.window_chrome_width(&frontend.screen),
+        renderer.window_chrome_height(&frontend.screen),
     );
     let goes_wide = frontend.skirmish_shell_state.is_wide()
         && shows_skirmish_pages(frontend.shell_route);
@@ -535,8 +535,8 @@ pub(crate) fn launcher_options_layout(
 ) -> crate::ui::main_menu_dialogs::options::shell::LauncherOptionsLayout {
     use crate::ui::main_menu_dialogs::options::shell::LauncherOptionsLayout;
     let (width, height) = (
-        renderer.render_width(screen) as i32,
-        renderer.render_height(screen) as i32,
+        renderer.window_chrome_width(screen) as i32,
+        renderer.window_chrome_height(screen) as i32,
     );
     let wide = options_profile
         .wide_main_menu()
