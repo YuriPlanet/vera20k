@@ -1219,7 +1219,7 @@ impl BatchRenderer {
         // A pass on the composition's encoded (unorm) view: no depth, its
         // own target format, the stored bytes blended as they are.
         let ui_encoded_pipelines =
-            (surface_format.is_srgb() && !super::gpu::webgl_fallback(device)).then(|| {
+            (surface_format.has_srgb_suffix() && !super::gpu::webgl_fallback(device)).then(|| {
                 let encoded = |label, fragment| {
                     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                         label: Some(label),
@@ -2708,6 +2708,7 @@ impl BatchRenderer {
         filter: wgpu::FilterMode,
     ) -> (wgpu::Texture, BatchTexture) {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("Updatable Batch Texture"),
             size: wgpu::Extent3d {
                 width,
