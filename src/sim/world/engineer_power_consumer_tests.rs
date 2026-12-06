@@ -75,7 +75,6 @@ fn building(sim: &mut Simulation, id: u64, owner: InternedId, kind: &str, health
         5,
         false,
     );
-    entity.estimated_health = EstimatedHealth::from_raw(health);
     entity.lifecycle.set_object_alive_for_test(true);
     entity.lifecycle.set_in_limbo_for_test(false);
     entity.lifecycle.set_cell_marked_for_test(true);
@@ -90,6 +89,10 @@ fn building(sim: &mut Simulation, id: u64, owner: InternedId, kind: &str, health
     entity.finish_building_construction_for_test();
     mission(&mut entity, MissionType::Guard as i32, -1);
     sim.substrate.entities.insert(entity);
+    *sim.substrate
+        .entities
+        .estimated_health_mut_for_test(id)
+        .unwrap() = EstimatedHealth::from_raw(health);
     append_house_base_building_for_test(&sim.substrate, &mut sim.houses, id);
     Simulation::sample_building_health_for_house_update(
         &mut sim.substrate,

@@ -466,12 +466,16 @@ fn ordinary_fresh_turn_and_drive_refusal_reach_entry_without_running_speed() {
             for residual in [14, -2] {
                 let mut sim = fixture(kind);
                 let grid = crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+                sim.substrate
+                    .entities
+                    .mover_facts_mut_for_test(1)
+                    .unwrap()
+                    .set_drive_accelerates_for_test(false);
                 let entity = sim.substrate.entities.get_mut(1).unwrap();
                 entity.set_category_for_test(crate::map::entities::EntityCategory::Unit);
                 // Facing the path's east octant, the refused mover reaches
                 // Can_Enter_Cell; facing north, the other turns first.
                 entity.body_facing = FacingClass::new(if refused { 0x4000 } else { 0 }, 0);
-                entity.mover_facts.set_drive_accelerates_for_test(false);
                 entity.foot_speed.set_speed_fraction(SimFixed::lit("0.25"));
                 let speed_before = entity.foot_speed.clone();
                 entity
@@ -643,7 +647,6 @@ fn live_rotation_returns_before_fresh_selection_with_a_queued_path_and_no_displa
             .active_slope_transition_mut()
             .unwrap()
             .snap(2, 100);
-        entity.mover_facts.set_drive_accelerates_for_test(false);
         entity
             .navigation
             .set_nav_com_for_test(Some(NavTargetRef::cell(8, 7)));
@@ -654,6 +657,11 @@ fn live_rotation_returns_before_fresh_selection_with_a_queued_path_and_no_displa
         let before_facing = serde_json::to_value(entity.body_facing).unwrap();
         let before_queue = entity.navigation.path_replay().clone();
         let before_track = retained(entity, kind).2;
+        sim.substrate
+            .entities
+            .mover_facts_mut_for_test(1)
+            .unwrap()
+            .set_drive_accelerates_for_test(false);
         let stats = sim
             .process_ground_locomotor_for_test(1, Some(&rules), Some(&grid), None)
             .unwrap();

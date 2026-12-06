@@ -136,7 +136,12 @@ impl Simulation {
                 digest(|h| {
                     let entities: Vec<_> = self.substrate.entities.values().collect();
                     Self::hash_entities(
-                        &entity_digests(&self.substrate.entities, &self.session, &entities),
+                        &entity_digests(
+                            &self.substrate.entities,
+                            &self.bombs,
+                            &self.session,
+                            &entities,
+                        ),
                         h,
                     )
                 }),
@@ -367,8 +372,12 @@ impl Simulation {
         let mut cells_or_entities_retain_dummy = false;
         parallel::alongside(
             || {
-                entity_digests =
-                    self::entity_digests(&self.substrate.entities, &self.session, &entities);
+                entity_digests = self::entity_digests(
+                    &self.substrate.entities,
+                    &self.bombs,
+                    &self.session,
+                    &entities,
+                );
                 cells_or_entities_retain_dummy =
                     cells_anchor_dummy(self.map.resolved_terrain.as_ref())
                         || entities_target_dummy(self.map.resolved_terrain.as_ref(), &entities);
@@ -891,9 +900,16 @@ fn hash_projectiles(
             b"bullet-firer-scheme-v1".hash(hasher);
             house.index().hash(hasher);
         }
-        #[cfg(feature = "phobos")]
         if let Some(house) = projectile.phobos_firer_house() {
             b"phobos-bullet-firer-house-v1".hash(hasher);
+            house.index().hash(hasher);
+        }
+        // A simulated detonation's retained source house still decides a
+        // radiation site's `RadHasOwner` attribution after the source entity
+        // is gone, so it is future-relevant state even when no live projectile
+        // carries it.
+        if let Some(house) = projectile.payload().source_house() {
+            b"phobos-bullet-source-house-v1".hash(hasher);
             house.index().hash(hasher);
         }
         if let Some(sw_type) = projectile.ares_nuke_sw() {
@@ -1061,6 +1077,9 @@ fn hash_houses(session: &ScenarioSession, houses: &Houses, hasher: &mut impl Has
         // with Brutal VERA seats is caught by the startup hash check.
         if let Some(commander) = house.vera_commander() {
             b"house-vera-commander-v1".hash(hasher);
+            if house.commander_uses_player_rules(session.rule_policy()) {
+                b"vera-commander-player-rules-v1".hash(hasher);
+            }
             commander.hash(hasher);
         }
         // A sim-bench handicap (docs/en/vera-ai.md): no game a player starts
@@ -1405,6 +1424,10 @@ fn hash_radiation(radiation: &RadiationState, hasher: &mut impl Hasher) {
         ry.hash(hasher);
         level.to_bits().hash(hasher);
     }
+    // `iter_cells` is the rendered/damage total; the site attribution and the
+    // allocator's retired-ID position are separate future state.
+    radiation.hash_site_cells(hasher);
+    radiation.next_site_id().hash(hasher);
     for site in radiation.sites_in_update_order() {
         site.hash_into(hasher);
     }
@@ -1484,6 +1507,7 @@ fn hash_super_weapons(
 /// spread over threads in large worlds.
 fn entity_digests(
     entity_store: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     session: &ScenarioSession,
     entities: &[&GameEntity],
 ) -> Vec<u64> {
@@ -1494,18 +1518,37 @@ fn entity_digests(
     // one up instead.
     let store = entity_store;
     let mut owed = store.owed_in_value_order();
+    let mut hot_rows = if owed.len() == entities.len() {
+        store.hot_in_value_order()
+    } else {
+        Vec::new()
+    };
     if owed.len() != entities.len() {
         owed = entities
             .iter()
             .map(|entity| store.owed_visits(entity.stable_id()))
             .collect();
+        hot_rows = entities
+            .iter()
+            .map(|entity| {
+                store
+                    .hot_of(entity.stable_id())
+                    .expect("hashed entity is stored")
+            })
+            .collect();
     }
-    let entities: Vec<(&GameEntity, u32)> = entities.iter().copied().zip(owed).collect();
+    let entities: Vec<(&GameEntity, crate::sim::entity_store::HotRow, u32)> = entities
+        .iter()
+        .copied()
+        .zip(hot_rows)
+        .zip(owed)
+        .map(|((entity, hot), owed)| (entity, hot, owed))
+        .collect();
     digests(
         &entities,
         entities.len() >= 4096,
-        |&(entity, owed), hasher| {
-            hash_entity_owed(entity, frame, owed, hasher);
+        |&(entity, hot, owed), hasher| {
+            hash_entity_owed(entity, hot, bombs, frame, owed, hasher);
             if network {
                 entity.seldom.discovery.hash_network(hasher);
             }

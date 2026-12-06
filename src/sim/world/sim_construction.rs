@@ -451,6 +451,21 @@ impl Simulation {
         &self.substrate.entities
     }
 
+    /// The authoritative bomb records. Read access for systems above sim/.
+    pub fn bombs(&self) -> &crate::sim::bomb::BombList {
+        &self.bombs
+    }
+
+    /// Whether `carrier` holds a planted bomb.
+    pub fn has_bomb(&self, carrier: u64) -> bool {
+        self.bombs.has_bomb(carrier)
+    }
+
+    /// The planted bomb on `carrier`, if any.
+    pub fn bomb_record(&self, carrier: u64) -> Option<&crate::sim::bomb::Bomb> {
+        self.bombs.record(carrier)
+    }
+
     /// The objects that may draw differently since the last take, leaving
     /// none: for the presentation's atlas check, which then checks only
     /// those. The simulation never reads these logs.

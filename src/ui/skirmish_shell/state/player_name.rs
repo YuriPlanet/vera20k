@@ -412,8 +412,12 @@ impl SkirmishShellState {
     }
 }
 
+/// The Team a computer row takes from the mode: gamemd's mode default
+/// (`0x005D5DD0`: Team D where `AlliesAllowed=`), else none. RA2 Mode's rows
+/// start on none: game.exe's lobby has no Team lists, so its computers turn
+/// on the human together (`house_diplomacy::computer_paranoid`).
 pub(super) fn inactive_ai_team_default(state: &SkirmishShellState) -> i32 {
-    if state.selected_mode_allies_allowed {
+    if state.selected_mode_allies_allowed && !crate::util::ra2_launch::enabled() {
         3
     } else {
         -2

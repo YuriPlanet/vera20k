@@ -153,7 +153,7 @@ lang: zh-CN
 - **线程是 Web Worker**（`web::sim_worker`）：共享引擎内存的模块 worker，以 wasm-bindgen-rayon 启动池 worker 的方式启动，但使用主线程的 8 MiB 栈。池 worker 拿到 wasm-bindgen 的 2 MiB，以及一个溢出时会写到堆上的 Wasm 栈。场景的第一次传递才启动它，且仅当页面跨源隔离并且 `initThreadPool` 启动了池：没有池时，rayon 在主线程上跑自己的工作，worker 的并行工作会白等。worker 运行之前，帧内联 tick。它是实验性的，页面不打开就关闭：`set_simulation_thread` 取 `1` 打开，`always` 借出它能接的每一帧，或 `0`。此后借出遵循桌面规则。
 - **没有任何东西唤醒循环。** 下一个动画帧询问 tick 是否结束。tick 在外时，每个窗口事件都等待，指针移动也是；没有路由覆盖的写入（调试工具、拆卸）会自旋直到 tick 结束，并算作提前返回。其他路由不碰借出的 tick：离场、EXIT 检查与雷达排空；网络帧把 Queue_AI 交还主线程，因此 WebSocket 会话从不离开主线程。
 
-绘制与 tick 都可能取用的东西，都不在主线程上等待（`util::sync`）。区域网格的预检查备忘与应用的主 RNG 单元用 `wasm_sync` 的互斥锁加锁，该锁在此自旋。双方都能到达的 once-cell（静态表，例如 `adjust_for_z_standard` 的）从不等待：两个线程同时填充同一个时会各自计算，最终保留一个值。（`wasm_sync` 自己的 once-cell 读取标准库私有状态，在构建所用的 nightly 上会永远自旋。）宿主与 worker 通过同一互斥锁上的单槽邮箱互相传递运行时，因为标准通道的发送者可能等待自己的锁。panic 会中止 Wasm worker，因此它的 tick 永不返回：panic 钩子保留消息，主线程在下一次传递时带着它 panic，并向宿主报告 `engine-error`。钩子看不到的陷阱（例如分配失败）会经由 worker 的脚本到达同一处。
+绘制与 tick 都可能取用的东西，都不在主线程上等待（`util::sync`）。区域网格的预检查备忘用 `wasm_sync` 的读写锁加锁，应用的主 RNG 单元用它的互斥锁加锁，两者都在此自旋。双方都能到达的 once-cell（静态表，例如 `adjust_for_z_standard` 的）从不等待：两个线程同时填充同一个时会各自计算，最终保留一个值。（`wasm_sync` 自己的 once-cell 读取标准库私有状态，在构建所用的 nightly 上会永远自旋。）宿主与 worker 通过同一互斥锁上的单槽邮箱互相传递运行时，因为标准通道的发送者可能等待自己的锁。panic 会中止 Wasm worker，因此它的 tick 永不返回：panic 钩子保留消息，主线程在下一次传递时带着它 panic，并向宿主报告 `engine-error`。钩子看不到的陷阱（例如分配失败）会经由 worker 的脚本到达同一处。
 
 残留：
 

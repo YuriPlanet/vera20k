@@ -283,6 +283,12 @@ impl SkirmishShellOpponent {
 /// VERA: the rows go on past the retail seven to 29, for maps with up to
 /// thirty starts; each opens as None, as rows 2-7 do.
 fn default_opponents(first_country: LaunchCountry) -> Vec<SkirmishShellOpponent> {
+    // The Battle mode's computer Team ([`inactive_ai_team_default`]).
+    let team = if crate::util::ra2_launch::enabled() {
+        -2
+    } else {
+        3
+    };
     let countries = [
         first_country,
         LaunchCountry::Cuba,
@@ -309,11 +315,11 @@ fn default_opponents(first_country: LaunchCountry) -> Vec<SkirmishShellOpponent>
                 color_index: (idx + 1) % HOUSE_COLOR_COUNT,
                 color_claimed: row_type.is_active(),
                 start_position: LaunchStartPosition::Auto,
-                team: 3,
+                team,
                 difficulty: AiDifficulty::Easy,
             };
             if !row_type.is_active() {
-                opponent.apply_inactive_combo_defaults(3);
+                opponent.apply_inactive_combo_defaults(team);
             }
             opponent
         })

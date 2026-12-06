@@ -285,9 +285,10 @@ AllowsManualAlliances=Yes
 
     let sim = scene.sim();
     assert!(
-        sim.entities()
-            .values()
-            .any(|entity| entity.move_sound.countdown() != 0),
+        sim.entities().values().any(|entity| sim
+            .entities()
+            .move_sound(entity.stable_id())
+            .is_some_and(|s| s.countdown() != 0)),
         "snapshot exercises live Foot move-sound state"
     );
     let rules = &scene.runtime.resources.rules;
@@ -473,6 +474,93 @@ impl AuthoredReplay {
             self.scene.sim().terminal_score_snapshot(),
         );
     }
+}
+
+#[test]
+#[ignore = "retail YR match recorded and reconstructed offline against two installations"]
+fn room_replay_restores_official_prices_and_historical_replays_keep_local_sources() {
+    crate::test_fixture::on_game_stack(|| {
+        use crate::rules::room_inis::{OfficialRuleset, RecordedRoomRules};
+        use crate::util::{base64::base64_encode, sha256::sha256_hex};
+        let (retail, assets) =
+            crate::rules::retail_ini_fixture::retail_assets().expect("retail RA2_DIR");
+        let archive = crate::rules::retail_sources::ShippedInis::new(&assets);
+        let names = [
+            "rulesmd.ini",
+            "artmd.ini",
+            "aimd.ini",
+            "mpbattlemd.ini",
+            "langrule.ini",
+        ];
+        let mut files = Vec::new();
+        let mut roots = Vec::new();
+        for name in names {
+            if name == "langrule.ini" {
+                files.push(serde_json::Value::Null);
+                roots.push(serde_json::Value::Null);
+            } else {
+                let (_, bytes) = archive.shipped(name).unwrap();
+                files.push(serde_json::json!({"name":name,"source_sha256":sha256_hex(bytes),"byte_length":bytes.len()}));
+                roots.push(serde_json::json!({"file":base64_encode(bytes)}));
+            }
+        }
+        let bytes = serde_json::to_vec(&serde_json::json!({"version":1,"names":names,"roots":roots,"includes":{},"mod_rules":false})).unwrap();
+        let official: OfficialRuleset = serde_json::from_value(serde_json::json!({"version":"replay-test","source_sha256":sha256_hex(&bytes),"byte_length":bytes.len(),"files":files})).unwrap();
+        let pack = official.verify_download(&bytes, "MPBattleMD.ini").unwrap();
+        let directory = TestDirectory::new("official-replay-match");
+        let map_name = "PriceTest.MAP";
+        directory.write(map_name, assets.resolve_ref("XMP03T4.MAP").unwrap().bytes);
+        let map_path = directory.path().join(map_name);
+        let map = map_path.to_str().unwrap();
+        let descriptor = MatchLaunchDescriptor::from_resolved(battle_session(
+            map_name,
+            &[(LaunchCountry::Russia, AiDifficulty::Normal)],
+        ))
+        .unwrap();
+        let mut recording = AuthoredReplay::begin(
+            &retail,
+            map,
+            descriptor,
+            ScenarioGameMode::Wol,
+            ReplayStartOptions::default(),
+        );
+        recording.frame(&[]);
+        let historical = recording.roundtrip();
+        assert!(historical.standalone_startup().unwrap().room_inis.is_none());
+        recording.verify(&retail, map, &historical);
+        recording.log.startup.as_mut().unwrap().room_inis =
+            Some(RecordedRoomRules::capture(&pack, "MPBattleMD.ini", Some(&official)).unwrap());
+        let recorded = recording.roundtrip();
+
+        let personal = TestDirectory::new("official-replay-personal");
+        for entry in std::fs::read_dir(&retail).unwrap().flatten() {
+            let path = entry.path();
+            if path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("mix"))
+                && path.is_file()
+            {
+                let target = personal.path().join(entry.file_name());
+                std::fs::hard_link(&path, &target)
+                    .or_else(|_| std::fs::copy(&path, &target).map(|_| ()))
+                    .unwrap();
+            }
+        }
+        let mut edited = archive.shipped("rulesmd.ini").unwrap().1.to_vec();
+        let section = edited.windows(6).position(|w| w == b"[HTNK]").unwrap();
+        let at = edited[section..]
+            .windows(8)
+            .position(|w| w == b"Cost=900")
+            .unwrap();
+        edited[section + at + 5] = b'4';
+        personal.write("rulesmd.ini", &edited);
+        assert!(ReplayRunner::verify(personal.path(), &historical, Some(map)).is_err());
+        recording.verify(personal.path(), map, &recorded);
+        assert_eq!(
+            std::fs::read(personal.path().join("rulesmd.ini")).unwrap(),
+            edited
+        );
+    });
 }
 
 fn add_partner(launch: &mut SkirmishLaunchSession) {

@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "unicorn_binding": "2.1.4",
+  "unicorn_core": [
+    2,
+    1,
+    33621247
+  ],
+  "scope": "RA2 game.exe war factory exit Cell: Mission_Unload non-Drive arm and Unit Assign_Destination WeaponsFactory arm, factory Location at three cell centres",
+  "assumptions": [
+    "interior blocks entered with the factory in EBP (unload) or the Unit in EBP, its destination Cell in EDI (arm); the Unit is on Move (mission 2)",
+    "GetCell vt+0x1A0 is the original 0x0041B320"
+  ],
+  "substitutions": [
+    "MapClass::operator[] 0x00548070 answers an encoded Cell pointer",
+    "the building's What_Am_I (vt+0x2C) answers Building (6)",
+    "the product's Assign_Destination (vt+0x410) records its Cell"
+  ],
+  "entry_points": {
+    "Mission_Unload non-Drive arm": "0x00449515",
+    "Assign_Destination WeaponsFactory arm": "0x00706601"
+  },
+  "replay_command": "python -m tools.ra2_ai_oracle.war_factory_exit",
+  "payload_sha256": "d963e208daead23ef9a5e7ef4ccdb1faa28eab01acbe465192bf5d8be50127a9"
+}

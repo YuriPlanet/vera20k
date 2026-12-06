@@ -57,8 +57,8 @@ android {
     // directory is generated and git-ignored. Every application that embeds this
     // library packages them.
     sourceSets.getByName("main").jniLibs.srcDir("src/main/jniLibs")
-    // The packaged map and terrain live in the engine checkout, two levels up:
+    // The packaged map and terrain live in the engine checkout's data/, two levels up:
     // relative to this module, not to the Gradle root, which an embedding
     // project makes its own.
-    sourceSets.getByName("main").assets.srcDirs(file("../../maps"), file("../../Terrain"))
+    sourceSets.getByName("main").assets.srcDirs(file("../../data/Maps"), file("../../data/Terrain"))
 }

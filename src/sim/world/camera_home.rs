@@ -56,7 +56,7 @@ pub(crate) fn opening_view_on_player_technos(
         count += 1;
     }
     let coord = if count == 0 {
-        let [x, y, _] = house_base_coordinate(houses, owner, cells);
+        let [x, y, _] = house_base_coordinate(houses, owner, cells, false);
         if (x, y) == (0, 0) {
             return None;
         }
@@ -174,7 +174,7 @@ pub fn home_camera_coordinate(
     }
     // Native always executes this query, even with a preferred Building.
     // In particular, preserve its canonical Map/Dummy side effects.
-    let base = house_base_coordinate(houses, owner, cells);
+    let base = house_base_coordinate(houses, owner, cells, false);
     if base != NO_COORD && base != [128, 128, 0] {
         fallback = base;
     }

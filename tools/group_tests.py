@@ -178,7 +178,7 @@ def test_modules(root: Path, crates: dict[str, Crate]) -> list[TestMod]:
             package, base = owner[top].package, module_path(relative)
         else:
             continue
-        text = path.read_text(encoding='utf-8')
+        text = path.read_bytes().decode('utf-8')
         for match in _ATTRIBUTE.finditer(text):
             start = match.end(1)
             end = _attribute_end(text, start)
@@ -188,7 +188,7 @@ def test_modules(root: Path, crates: dict[str, Crate]) -> list[TestMod]:
             # The item follows on this line or after further attributes and comments.
             rest = text[end:]
             line_end = rest.find('\n')
-            trailer = rest if line_end < 0 else rest[:line_end]
+            trailer = (rest if line_end < 0 else rest[:line_end]).rstrip('\r')
             position = 0
             while True:
                 skipped = re.compile(r'\s*(?://[^\n]*|#\[)').match(rest, position)

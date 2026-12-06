@@ -296,14 +296,14 @@ jobs:
           # The files the platform's installer takes from this folder.
           cp "dist/pgo-optimized/${{ matrix.program }}" config.toml.example LICENSE-GPL \
             dist/THIRD_PARTY_LICENSES.html "dist/$name/"
-          cp maps/Arctic_Circle_16_Ice_Passages.map "dist/$name/Maps/"
-          cp Terrain/vera_ice.mix Terrain/vera_ice_tiles.ini "dist/$name/Terrain/"
+          cp data/Maps/Arctic_Circle_16_Ice_Passages.map "dist/$name/Maps/"
+          cp data/Terrain/vera_ice.mix data/Terrain/vera_ice_tiles.ini "dist/$name/Terrain/"
           python - "dist/$name/${{ matrix.program }}" <<'PYTHON'
           from pathlib import Path
           import sys
           program = Path(sys.argv[1]).read_bytes()
           for name in ('vera_ice.mix', 'vera_ice_tiles.ini'):
-              if (Path('Terrain') / name).read_bytes() in program:
+              if (Path('data/Terrain') / name).read_bytes() in program:
                   sys.exit(f'{name} is still embedded in the game executable')
           PYTHON
           bash .github/release/languages.sh "dist/$name"
@@ -456,7 +456,7 @@ jobs:
           }
           foreach ($file in 'vera_ice.mix', 'vera_ice_tiles.ini') {
             $path = "Terrain\$file"
-            if ((Get-FileHash (Join-Path $app $path)).Hash -ne (Get-FileHash $path).Hash) {
+            if ((Get-FileHash (Join-Path $app $path)).Hash -ne (Get-FileHash "data\$path").Hash) {
               throw "setup did not install the release's $path"
             }
           }
@@ -464,7 +464,7 @@ jobs:
           $map = Join-Path $app "Maps\$mapFile"
           $receipt = Join-Path $app 'Maps\.Arctic_Circle_16_Ice_Passages.installed'
           if (-not (Test-Path $receipt -PathType Leaf)) { throw 'setup did not record the installed map' }
-          if ((Get-FileHash $map).Hash -ne (Get-FileHash "maps\$mapFile").Hash) {
+          if ((Get-FileHash $map).Hash -ne (Get-FileHash "data\Maps\$mapFile").Hash) {
             throw 'setup did not install the release skirmish map'
           }
           $config = Read-Config
@@ -494,7 +494,7 @@ jobs:
           $code = Install $second
           if ($code -ne 0) { Get-Content $log; throw "upgrade failed with exit code $code" }
           if ((Get-Content $map) -ne 'player edits') { throw 'upgrade overwrote an edited map' }
-          if ((Get-FileHash $tileIni).Hash -ne (Get-FileHash 'Terrain\vera_ice_tiles.ini').Hash) {
+          if ((Get-FileHash $tileIni).Hash -ne (Get-FileHash 'data\Terrain\vera_ice_tiles.ini').Hash) {
             throw 'upgrade left the previous terrain definition in place'
           }
           if (Test-Path $droppedLanguage) { throw 'upgrade kept a language the release dropped' }
@@ -618,9 +618,9 @@ jobs:
           test -f "$mount/.background.tiff"
           test -f "$mount/.DS_Store"
           map=Arctic_Circle_16_Ice_Passages.map
-          cmp "maps/$map" "$app/Contents/Resources/Maps/$map"
+          cmp "data/Maps/$map" "$app/Contents/Resources/Maps/$map"
           for file in vera_ice.mix vera_ice_tiles.ini; do
-            cmp "Terrain/$file" "$app/Contents/Resources/Terrain/$file"
+            cmp "data/Terrain/$file" "$app/Contents/Resources/Terrain/$file"
           done
           test -f "$app/Contents/Resources/README.txt"
           test -f "$app/Contents/Resources/VERA20K.icns"
@@ -678,9 +678,9 @@ jobs:
           test "$(readlink "$root/AppRun")" = usr/bin/vera20k
           cmp "$root/usr/bin/vera20k" dist/pgo-optimized/vera20k
           map=Arctic_Circle_16_Ice_Passages.map
-          cmp "maps/$map" "$root/usr/share/vera20k/Maps/$map"
+          cmp "data/Maps/$map" "$root/usr/share/vera20k/Maps/$map"
           for file in vera_ice.mix vera_ice_tiles.ini; do
-            cmp "Terrain/$file" "$root/usr/share/vera20k/Terrain/$file"
+            cmp "data/Terrain/$file" "$root/usr/share/vera20k/Terrain/$file"
           done
           test -f "$root/usr/share/doc/vera20k/README.txt"
           test -f "$root/vera20k.png"

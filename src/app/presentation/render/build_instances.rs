@@ -75,6 +75,9 @@ pub(super) struct WorldInstances {
     /// performance panel's Most CPU row (`RenderPhases::terrain`,
     /// `RenderPhases::objects`).
     pub spans: WorldSpans,
+    /// Per-frame particle presentation build counters (populated in `perf` builds).
+    #[cfg(feature = "perf")]
+    pub particle_build: instances::ParticleBuildStats,
 }
 
 /// Two parts of phase 1's time, measured inside `build_world_instances`.
@@ -541,6 +544,8 @@ pub(super) fn build_world_instances(
                 .is_some(),
             }
         });
+    #[cfg(feature = "perf")]
+    let mut particle_build = instances::ParticleBuildStats::default();
     if let Some(input) = display_inputs.as_ref() {
         // Prepare slot binding/light pieces without querying the shared FPS
         // latch. Each Anim's retained Display encounter admits and appends its
@@ -559,11 +564,16 @@ pub(super) fn build_world_instances(
             &mut prepared_building_anims,
             display_order,
         );
-        particle_draws = instances::build_display_effect_instances(
+        #[cfg(feature = "perf")]
+        let stats = Some(&mut particle_build);
+        #[cfg(not(feature = "perf"))]
+        let stats = None;
+        particle_draws = instances::build_display_effect_instances_with_stats(
             input,
             &mut planned_objects,
             display_order,
             prepared_building_anims,
+            stats,
         );
     }
 
@@ -809,9 +819,19 @@ pub(super) fn build_world_instances(
         let sim = &rt.simulation;
         if let Some(viewer) = instances::translucent_fog_viewer(config, match_state, sim) {
             let rules = &rt.resources.rules;
-            let fog_of_war = sim.session().game_options().fog_of_war;
+            let fog_of_war = sim.session().game_options().fog_of_war
+                && !sim
+                    .houses()
+                    .get(&viewer)
+                    .is_some_and(|house| house.is_defeated());
             let concealed = |entity: &crate::app::presentation::frame::ObjectRecord| {
-                instances::translucent_fog_conceals(sim, viewer, &entity.position, entity.owner())
+                instances::translucent_fog_conceals(
+                    sim,
+                    viewer,
+                    entity.stable_id(),
+                    &entity.position,
+                    entity.owner(),
+                )
             };
             let members = frame.display_members(sim);
             let trace = match_state
@@ -1011,6 +1031,8 @@ pub(super) fn build_world_instances(
             terrain: terrain_span,
             objects: objects_span,
         },
+        #[cfg(feature = "perf")]
+        particle_build,
     }
 }
 
@@ -1304,11 +1326,13 @@ pub(super) fn prepare_minimap(
 
 /// Compose the minimap after the sidebar has marked its old viewport border.
 pub(super) fn update_minimap(
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     match_state: &mut MatchState,
     local_owner: Option<&str>,
 ) {
     let full_visibility = match_state.sandbox_full_visibility;
+    let translucent_fog = config.translucent_fog_enabled();
     let beacon_draws = crate::app::match_runtime::beacons::draws(match_state);
     let presentation = &mut match_state.match_presentation;
     if let (Some(minimap), Some(runtime), Some(frame)) = (
@@ -1321,6 +1345,11 @@ pub(super) fn update_minimap(
             // production transaction includes composition, queue upload, and
             // only then the acknowledgement of the minimap's own backlog.
             let view = runtime.view();
+            let viewer = local_owner.and_then(|owner| view.interner().get(owner));
+            let viewer_defeated = viewer
+                .or_else(|| view.session().current_house())
+                .and_then(|house| view.houses().get(&house))
+                .is_some_and(|house| house.is_defeated());
             Ok::<_, std::convert::Infallible>(
                 minimap.update_unit_dots(
                     renderer.gpu.device(),
@@ -1334,7 +1363,7 @@ pub(super) fn update_minimap(
                         .unwrap_or(&presentation.house_color_map),
                     view.session().tick(),
                     view.session().binary_frame(),
-                    local_owner.and_then(|owner| view.interner().get(owner)),
+                    viewer,
                     view.fog(),
                     view.house_alliances(),
                     full_visibility,
@@ -1349,6 +1378,7 @@ pub(super) fn update_minimap(
                         .as_ref()
                         .map(|art| (art, beacon_draws.as_slice())),
                     presentation.relation_color_generation,
+                    translucent_fog && view.session().game_options().fog_of_war && !viewer_defeated,
                 ),
             )
         });
@@ -1448,12 +1478,11 @@ pub(super) fn build_ui_instances(
         // to the airstrike check at `0x006D47FB`).
         for entity in frame.line_sources() {
             if let Some(designation) = entity.place.airstrike_designation {
-                let _ = runtime;
+                let rules = &runtime.resources.rules;
                 let style = crate::app::presentation::airstrike_lines::FlareStyle {
-                    #[cfg(feature = "phobos")]
                     color: designation.color,
-                    #[cfg(feature = "phobos")]
-                    z_adjust: runtime.resources.rules.general.airstrike_line_z_adjust,
+                    z_adjust: rules.general.airstrike_line_z_adjust,
+                    phobos: rules.phobos(),
                 };
                 designations.insert(entity.stable_id(), (designation.coords, style));
             }

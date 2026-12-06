@@ -38,6 +38,8 @@ use crate::sim::world::lifecycle::reveal::trace_lifecycle_for_test;
 use crate::sim::world::object_sound::object_sound_conceal;
 use crate::sim::world::shroud_refresh::release_object_sight_with_context;
 use crate::sim::world::shroud_refresh::rereveal_sight_to_current_house;
+use crate::sim::world::sim_house_ownership::begin_house_removed_from_game;
+use crate::sim::world::sim_house_ownership::finish_house_removed_from_game;
 use crate::sim::world::sim_house_ownership::remove_house_self_heal;
 use crate::sim::world::turret_rotate_sound::turret_rotate_sound_limbo;
 use crate::sim::world::world_commands::object_deselect;
@@ -209,12 +211,49 @@ impl Simulation {
             .get(stable_id)
             .is_some_and(|entity| entity.category() == EntityCategory::Structure)
         {
-            crate::sim::production::detach_building_production(
-                self,
+            crate::sim::production::detach_building_factory(
+                &mut self.substrate.call_follow_ups,
+                &self.production,
+                stable_id,
+            );
+            self.apply_call_follow_ups(context.rules(), context.effects());
+            if let Some(plan) = crate::sim::production::plan_building_production_detach(
+                &self.substrate.entities,
+                &self.interner,
                 context.rules(),
                 stable_id,
-                context.effects(),
-            );
+            ) {
+                for &category in plan.categories() {
+                    if let Some((prior, cancelled)) =
+                        crate::sim::production::detach_building_category_cancel(
+                            &mut self.substrate.entities,
+                            &mut self.substrate.call_follow_ups,
+                            &mut self.interner,
+                            &self.type_tech_levels,
+                            &mut self.production,
+                            &self.session,
+                            &self.debug_tools,
+                            &mut self.lifecycle_outputs,
+                            &mut self.houses,
+                            &self.trigger_runtime,
+                            &self.ext_modules,
+                            context.rules(),
+                            stable_id,
+                            &plan,
+                            category,
+                        )
+                    {
+                        if cancelled {
+                            self.apply_call_follow_ups(context.rules(), context.effects());
+                        }
+                        restore_factory_building_limbo(
+                            &mut self.substrate.entities,
+                            stable_id,
+                            prior,
+                        );
+                    }
+                }
+            }
             //44EED0 repeats OVER_OUT after production, independently of
             //RadioLimbo65AA91's earlier contact pass. Repeated Conceal
             //returns before this BuildingDetach arm.
@@ -443,6 +482,8 @@ impl Simulation {
         stable_id: u64,
         mut context: UninitContext<'_>,
     ) -> ConcealOutcome {
+        // Only this limbo visit inherits UnInit's GameActive argument.
+        let game_active = std::mem::replace(&mut context.limbo_game_active, true);
         if !self.substrate.entities.contains(stable_id) {
             return ConcealOutcome::MissingOrDead;
         }
@@ -889,7 +930,25 @@ impl Simulation {
                 &mut self.houses,
                 stable_id,
             );
-            self.house_removed_from_game(stable_id, context.rules(), context.effects());
+            if let Some((owner, structure)) = begin_house_removed_from_game(
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                &mut self.houses,
+                stable_id,
+                context.rules(),
+            ) {
+                self.apply_call_follow_ups(context.rules(), context.effects());
+                finish_house_removed_from_game(
+                    &mut self.substrate.entities,
+                    &mut self.houses,
+                    &mut self.power_states,
+                    stable_id,
+                    owner,
+                    structure,
+                    context.rules(),
+                );
+            }
             // Ares BuildingClass_Remove_Academy (hook 0x00445905 ->
             // 10023690) precedes them: a marked academy leaves its owner's list.
             if context.rules.ares() {
@@ -965,6 +1024,17 @@ impl Simulation {
             stable_id,
             context.reborrow(),
         );
+        // 445AC6 tests GameActive before wall cleanup. The departing building
+        // is still on the ground list here, with its current health.
+        if game_active
+            && self
+                .substrate
+                .entities
+                .get(stable_id)
+                .is_some_and(|e| !e.lifecycle.in_limbo)
+        {
+            self.refresh_building_walls(stable_id, context.rules(), true);
+        }
         // The same TechnoClass::Limbo sound cleanup releases the turret
         // rotation loop's `+0x488` handle before the gattling report handle,
         // and re-arms its latch.
@@ -1113,13 +1183,23 @@ impl Simulation {
                 ))
             })
         {
-            crate::sim::production::update_factory_queue(
-                self,
+            crate::sim::production::queue_factory_update(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                &self.type_tech_levels,
+                &mut self.production,
+                &self.session,
+                &self.debug_tools,
+                &mut self.houses,
+                &self.power_states,
+                &self.trigger_runtime,
+                &self.ext_modules,
                 rules,
                 owner,
                 category,
-                context.effects(),
             );
+            self.apply_call_follow_ups(rules, context.effects());
         }
         outcome
     }

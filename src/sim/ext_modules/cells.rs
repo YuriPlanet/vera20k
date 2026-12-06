@@ -5,6 +5,8 @@
 //! | --- | --- |
 //! | `Passable.<SpeedType>` | the land row's cost for that SpeedType (`ResolvedTerrainGrid::land_speed_costs`, the 89EA40 table CheckCellPassability reads): passable when not zero. Terrain only; objects and overlays standing there are not asked |
 //! | `Revealed` | the viewpoint house's revealed map (`FogState::is_cell_revealed`) |
+//! | `Waypoint` | the lowest waypoint the map sets on the cell (`ScenarioSession::waypoint_at`, an index of the Scenario waypoint table), -1 for none |
+//! | `Cell` | the cell's own reference; read through a waypoint reference, the waypoint's cell |
 //! | `Placeable` | `production::is_within_build_area` (Display4A8EB0's proximity) and `build_site::can_place_building_at` (BuildingTypeClass::CanPlaceAt `0x00464AC0`) for the viewpoint house and the query's TechnoType at this cell as the foundation's top left; 0 for a type that is not a building. Only in `find` with a type, else `Unsupported` |
 //! | `Difficulty` | the trigger difficulty (`Simulation::trigger_difficulty`), the index the `TriggerDef.difficulty` mask uses |
 //! | `MissionTimer`, `MissionTimerRunning` | the scenario countdown (TAction 23..27): frames left, also while stopped, and whether it runs |
@@ -101,12 +103,13 @@ impl Reader<'_> {
                 )
                 .map_or(0, i64::from)
             }
-            "Waypoint" => (0..crate::map::waypoints::WAYPOINT_SLOT_COUNT as i32)
-                .find(|&n| {
-                    self.session.waypoint_is_valid(n)
-                        && self.session.waypoint_cell(n) == Some((x as i16, y as i16))
-                })
+            // One lookup in the session's index of the waypoint table.
+            "Waypoint" => self
+                .session
+                .waypoint_at((x as i16, y as i16))
                 .map_or(-1, i64::from),
+            // The cell's own reference: for a waypoint reference, its cell.
+            "Cell" => cell_ref(x, y),
             "CellTag" => {
                 let identity = terrain.native_cell_identity((x as i16, y as i16));
                 if self.triggers.cell_tag(identity).is_some() {
@@ -269,7 +272,9 @@ impl Reader<'_> {
         let (centre, x0, y0, x1, y1) = match query.area {
             Area::Map => (None, 0, 0, width, height),
             Area::Circle { cell, radius } => {
-                let (cx, cy) = area_cell(cell)?;
+                let Some((cx, cy)) = self.area_cell(cell)? else {
+                    return Ok((FindPage::default(), Status::NotFound));
+                };
                 let cells = i64::from(radius) / 256 + 1;
                 (
                     Some((cx, cy)),
@@ -284,7 +289,9 @@ impl Reader<'_> {
                 width: w,
                 height: h,
             } => {
-                let (cx, cy) = area_cell(cell)?;
+                let Some((cx, cy)) = self.area_cell(cell)? else {
+                    return Ok((FindPage::default(), Status::NotFound));
+                };
                 (None, cx, cy, cx + i64::from(w), cy + i64::from(h))
             }
         };
@@ -332,10 +339,17 @@ impl Reader<'_> {
     }
 }
 
-/// An area's cell, which must be a cell reference.
-fn area_cell(cell: i64) -> Result<(i64, i64), Invalid> {
-    match decode_ref(cell)? {
-        Some(Ref::Cell { x, y }) => Ok((i64::from(x), i64::from(y))),
-        _ => Err(Invalid(format!("{cell:#x} is not a cell reference"))),
+impl Reader<'_> {
+    /// A `find` area's cell (appendix "References"): a cell reference, or
+    /// a waypoint reference's cell, `None` for a waypoint the map does not
+    /// set (the search answers `NotFound`). Anything else is invalid.
+    pub(super) fn area_cell(&self, cell: i64) -> Result<Option<(i64, i64)>, Invalid> {
+        Ok(match decode_ref(cell)? {
+            Some(Ref::Cell { x, y }) => Some((i64::from(x), i64::from(y))),
+            Some(Ref::Waypoint(number)) => self
+                .waypoint_cell(number)
+                .map(|(x, y)| (i64::from(x), i64::from(y))),
+            _ => return Err(Invalid(format!("{cell:#x} is not a cell reference"))),
+        })
     }
 }

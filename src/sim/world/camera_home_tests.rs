@@ -207,6 +207,28 @@ fn home_base_units_use_retained_count_rule_membership_and_existing_human_player_
     assert_eq!(query(&empty_owner, &rules), None);
 }
 
+/// Original RA2 reads its centre coordinate (`HouseClass+0x53BC`) itself:
+/// the centre cell's centre at height 0, with no alternate centre, and cell
+/// (0,0)'s centre is not the empty coordinate (Which_Zone `0x004EAD40`,
+/// PickRandomCellInZone `0x004ECA50`).
+#[test]
+fn ra2_base_coordinate_is_the_centre_at_height_zero() {
+    let (mut sim, _, _, houses) = fixture();
+    let house = sim.houses.get_mut(&houses[0]).unwrap();
+    house.set_base_center((18, 19));
+    house.set_alternate_base_center_for_test((19, 20));
+    assert_eq!(
+        house_base_coordinate(&sim.houses, houses[0], None, true),
+        [18 * 256 + 128, 19 * 256 + 128, 0]
+    );
+    let house = sim.houses.get_mut(&houses[0]).unwrap();
+    house.set_base_center((0, 0));
+    assert_eq!(
+        house_base_coordinate(&sim.houses, houses[0], None, true),
+        [128, 128, 0]
+    );
+}
+
 #[test]
 fn home_base_fallback_is_shared_and_local_input_cannot_write_simulation_dummy() {
     let (mut sim, rules, _, houses) = fixture();
@@ -221,7 +243,7 @@ fn home_base_fallback_is_shared_and_local_input_cannot_write_simulation_dummy() 
         .resolved_terrain
         .as_ref()
         .map(NativeCellQuery::canonical);
-    let base = house_base_coordinate(&sim.houses, houses[0], cells.as_ref());
+    let base = house_base_coordinate(&sim.houses, houses[0], cells.as_ref(), false);
     assert_eq!(
         query(&sim, &rules),
         Some(base),
@@ -237,7 +259,7 @@ fn home_base_fallback_is_shared_and_local_input_cannot_write_simulation_dummy() 
         .resolved_terrain
         .as_ref()
         .map(NativeCellQuery::canonical);
-    let alternate = house_base_coordinate(&sim.houses, houses[0], cells.as_ref());
+    let alternate = house_base_coordinate(&sim.houses, houses[0], cells.as_ref(), false);
     assert_ne!(alternate, base);
     assert_eq!(query(&sim, &rules), Some(alternate));
     let yard = spawn(&mut sim, &rules, "YARD", "Local", 17, 15);
@@ -289,6 +311,7 @@ fn home_base_fallback_is_shared_and_local_input_cannot_write_simulation_dummy() 
         sim.map.resolved_terrain.as_ref(),
         houses[0],
         [100, 100, 0],
+        false,
     );
     assert_eq!(
         dummy.snapshot().coord,
@@ -383,7 +406,7 @@ fn opening_view_averages_player_technos_else_takes_the_base() {
         .get_mut(&houses[0])
         .unwrap()
         .set_base_center((18, 19));
-    let [x, y, _] = house_base_coordinate(&sim.houses, houses[0], None);
+    let [x, y, _] = house_base_coordinate(&sim.houses, houses[0], None, false);
     assert_eq!(
         opening_view_on_player_technos(&sim.substrate.entities, &sim.session, &sim.houses, None),
         Some(([x, y, 0], (18, 19)))

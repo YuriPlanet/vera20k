@@ -527,6 +527,8 @@ class VeraActivity : GameActivity() {
         val dir = if (explicit) RunDir.validate(raw, filesDir) else null
         if (dir == null) {
             android.util.Log.w("Vera20k", "refused the SPAWN launch: explicit=$explicit dir=$raw")
+            // `android_main` handles `RunDir.REJECTED` immediately via `finishWithExitCode`,
+            // which sets `RESULT_OK` + `EXTRA_EXIT_CODE=2` and removes a stale task from recents.
             return RunDir.REJECTED
         }
         return "dir:${dir.path}"
@@ -534,16 +536,19 @@ class VeraActivity : GameActivity() {
 
     /**
      * Ends a launcher-started match: the result is [RESULT_OK] with
-     * [RunDir.EXTRA_EXIT_CODE], then the activity finishes. Called from the
-     * game thread just before the process ends; it waits for the UI thread to
-     * post the result, because the process is gone right after this returns.
+     * [RunDir.EXTRA_EXIT_CODE], then the activity finishes (and removes its own
+     * task from recents when it is the task root). Called from the game thread
+     * just before the process ends; it waits for the UI thread to post the
+     * result, because the process is gone right after this returns.
      */
     fun finishWithExitCode(code: Int) {
         val posted = CountDownLatch(1)
         runOnUiThread {
             try {
                 setResult(RESULT_OK, Intent().putExtra(RunDir.EXTRA_EXIT_CODE, code))
-                finish()
+                // The task goes with the match: a plain finish() leaves its card in the recents, and tapping it
+                // makes Android start the engine again from the old SPAWN intent, whose run folder is gone.
+                if (isTaskRoot) finishAndRemoveTask() else finish()
             } finally {
                 posted.countDown()
             }

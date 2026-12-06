@@ -227,9 +227,6 @@ pub(super) fn dress_cmin(s: &mut Scene, input: &Value) {
     entity
         .lift
         .set_swap_active_for_test(input["swap_6ad"] == true);
-    if let Some(counter) = input["deploy_6d8"].as_i64() {
-        entity.unit_death_counter.set_for_test(counter as i32);
-    }
     if input["locked"] == true {
         entity
             .parasite
@@ -265,6 +262,15 @@ pub(super) fn dress_cmin(s: &mut Scene, input: &Value) {
             10,
             30,
         )));
+    }
+    let id = entity.stable_id();
+    if let Some(counter) = input["deploy_6d8"].as_i64() {
+        s.sim
+            .substrate
+            .entities
+            .unit_death_counter_mut_for_test(id)
+            .unwrap()
+            .set_for_test(counter as i32);
     }
 }
 

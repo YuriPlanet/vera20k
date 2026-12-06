@@ -459,6 +459,7 @@ const TRACK_STOP_TARGET_FRACTION: crate::util::native_x87::NativeF64Bits =
 /// See walk_head_occupation.json destination rows, including actual Cell+4C.
 pub(crate) fn set_walk_destination_coord(
     entity: &mut GameEntity,
+    unit_death_counter: crate::sim::animation::UnitDeathCounter,
     coord: DriveCoord,
     terrain: Option<&ResolvedTerrainGrid>,
     binary_frame: u32,
@@ -470,7 +471,7 @@ pub(crate) fn set_walk_destination_coord(
     };
     // Both Move_To slots (Walk 75ACBD, Mech 5B008A) check EMP and the
     // two warp bytes. Only Mech checks the Foot's paralysis timer at 5B0099.
-    if entity.is_under_emp()
+    if entity.is_under_emp(unit_death_counter)
         || super::locomotor_owner::owner_is_warping(entity)
         || (kind == LocomotorKind::Mech && entity.parasite.is_paralyzed(binary_frame))
     {
@@ -830,6 +831,7 @@ pub(crate) fn set_destination_internal_cell(
     );
     set_destination_internal_coord(
         entity,
+        crate::sim::animation::UnitDeathCounter::default(),
         NavTargetRef::cell(target.0, target.1),
         coord,
         resolved_terrain,
@@ -843,6 +845,7 @@ pub(crate) fn set_destination_internal_cell(
 /// Move_To still owes `Simulation::hover_move_to_path_step`.
 pub(crate) fn set_destination_internal_coord(
     entity: &mut GameEntity,
+    unit_death_counter: crate::sim::animation::UnitDeathCounter,
     target: NavTargetRef,
     coord: DriveCoord,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
@@ -876,9 +879,13 @@ pub(crate) fn set_destination_internal_coord(
         match super::hover::hover_move_to(entity, coord, resolved_terrain, binary_frame) {
             HoverMoveTo::PathStepOwed => return true,
             HoverMoveTo::Done => {}
-            HoverMoveTo::NotHover => {
-                set_walk_destination_coord(entity, coord, resolved_terrain, binary_frame)
-            }
+            HoverMoveTo::NotHover => set_walk_destination_coord(
+                entity,
+                unit_death_counter,
+                coord,
+                resolved_terrain,
+                binary_frame,
+            ),
         }
     }
     false
@@ -1063,11 +1070,13 @@ pub(super) fn ground_foot_move_to(
     requested: NavTargetRef,
     coord: DriveCoord,
 ) -> bool {
+    let unit_death_counter = entities.unit_death_counter(id).unwrap_or_default();
     let Some(actor) = entities.get_mut(id) else {
         return false;
     };
     set_destination_internal_coord(
         actor,
+        unit_death_counter,
         requested,
         coord,
         map.resolved_terrain.as_ref(),

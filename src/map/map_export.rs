@@ -88,6 +88,9 @@ fn write_map_text(
     )?;
 
     for section_name in map.ini.section_names() {
+        if section_name.eq_ignore_ascii_case("VeraDerelicts") {
+            continue; // Rebuilt below using the exported structure indices.
+        }
         let Some(section) = map.ini.section(section_name) else {
             continue;
         };
@@ -172,6 +175,21 @@ fn write_map_text(
         writeln!(out, "[{section}]")?;
         for (index, entity) in lines.enumerate() {
             writeln!(out, "{index}={}", object_line(entity))?;
+        }
+        out.push('\n');
+    }
+
+    let mut derelicts = map
+        .entities
+        .iter()
+        .filter(|entity| entity.category == EntityCategory::Structure)
+        .enumerate()
+        .filter(|(_, entity)| entity.structure_columns.derelict)
+        .peekable();
+    if derelicts.peek().is_some() {
+        out.push_str("[VeraDerelicts]\n");
+        for (index, _) in derelicts {
+            writeln!(out, "{index}=yes")?;
         }
         out.push('\n');
     }
@@ -313,9 +331,12 @@ mod tests {
               1=Neutral,CAPOWR,256,1,0,0,None,1,0,1,0,0,None,None,None,1,0\n",
         )
         .unwrap();
+        map.entities[0].structure_columns.derelict = true;
         map.ini = crate::rules::ini_parser::IniFile::from_str("");
         let text = multiplayer_map_text(&map, "Derelicts", 2, 2, None, None);
         let read = MapFile::from_bytes(text.as_bytes()).unwrap();
+        assert!(read.entities[0].structure_columns.derelict);
+        assert!(!read.entities[1].structure_columns.derelict);
         let powers: Vec<_> = read
             .entities
             .iter()

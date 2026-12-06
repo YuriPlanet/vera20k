@@ -96,7 +96,13 @@ fn retail_ifv_retargets_its_turret_during_an_unfinished_turn() {
         actor.barrel_facing.as_ref().unwrap().destination(),
         first_aim
     );
-    assert!(actor.turret_rotation_latch.is_set());
+    assert!(
+        sim.substrate
+            .entities
+            .turret_rotation_latch(ifv)
+            .unwrap()
+            .is_set()
+    );
     assert!(
         actor
             .barrel_facing
@@ -118,7 +124,11 @@ fn retail_ifv_retargets_its_turret_during_an_unfinished_turn() {
         Some(TargetKind::Entity(second))
     );
     assert!(
-        actor.turret_rotation_latch.is_set(),
+        sim.substrate
+            .entities
+            .turret_rotation_latch(ifv)
+            .unwrap()
+            .is_set(),
         "retargeting did not clear the live latch"
     );
     assert!(
@@ -141,6 +151,7 @@ fn retail_ifv_retargets_its_turret_during_an_unfinished_turn() {
         super::fire_error_world::FireSubject {
             occupancy: &sim.substrate.occupancy,
             entities: &sim.substrate.entities,
+            bombs: &sim.bombs,
             voxel_anims: &sim.substrate.voxel_anims,
             interner: &sim.interner,
             terrain_objects: &sim.terrain_objects,
@@ -632,9 +643,6 @@ fn turret_cadence_matches_the_original() {
         let hull_init = int("hull_init") as u16;
         unit.body_facing = FacingClass::new(hull_init, rot);
         unit.barrel_facing = Some(FacingClass::new(int("turret_init") as u16, rot));
-        unit.last_fire_frame.set_for_test(int("last_fire"));
-        unit.turret_rotation_latch
-            .set_for_test(int("latch_init") != 0);
         unit.set_unit_simple_deploy_for_test(int("deployed") != 0, false, false);
         unit.lift.set_swap_active_for_test(int("magnetron") != 0);
         let mut navcom = GameEntity::test_default(3, "MTNK", "Americans", 0, 0);
@@ -649,6 +657,16 @@ fn turret_cadence_matches_the_original() {
             unit.attack_target.set_for_test(Some(TargetKind::Entity(2)));
         }
         sim.substrate.entities.insert(unit);
+        sim.substrate
+            .entities
+            .last_fire_frame_mut_for_test(1)
+            .unwrap()
+            .set_for_test(int("last_fire"));
+        sim.substrate
+            .entities
+            .turret_rotation_latch_mut_for_test(1)
+            .unwrap()
+            .set_for_test(int("latch_init") != 0);
         sim.substrate.entities.insert(target);
         sim.substrate.entities.insert(navcom);
         use_test_interner(&mut sim);
@@ -698,9 +716,8 @@ fn turret_cadence_matches_the_original() {
                     "last_fire" => {
                         sim.substrate
                             .entities
-                            .get_mut(1)
+                            .last_fire_frame_mut_for_test(1)
                             .unwrap()
-                            .last_fire_frame
                             .set_for_test(value.as_i64().unwrap());
                     }
                     "hull_set" => {
@@ -733,7 +750,11 @@ fn turret_cadence_matches_the_original() {
             let actual = (
                 barrel.current(frame),
                 barrel.destination(),
-                unit.turret_rotation_latch.is_set(),
+                sim.substrate
+                    .entities
+                    .turret_rotation_latch(1)
+                    .unwrap()
+                    .is_set(),
             );
             let turret = native["turret"].as_array().unwrap();
             let expected = (

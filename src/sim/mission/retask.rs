@@ -272,6 +272,92 @@ pub(crate) fn reset_orders_to_guard(
     let _ = substrate.mission_assign_exact(id, MissionId::from_known(MissionType::Guard), now);
 }
 
+/// game.exe's capture (`CaptureManagerClass::Capture @ 0x00467FF0`,
+/// RA2 Mode) orders its victim as [`reset_orders_to_guard`] does
+/// (`vt+0x410(0, 1)`, `vt+0x370(0)`, ArchiveTarget cleared at
+/// `0x006D6E50`) but queues Guard and commences it (`vt+0x1D0(5, 1)`,
+/// Queue_Mission) in place of Assign_Mission. Leaves the null destination,
+/// target clear, archive clear and Guard queue-and-commence notes in
+/// order so `Ready_To_Commence` reads the cleared target when the caller
+/// applies them, matching game.exe (`0x004680D1..0x004680F5`).
+pub(crate) fn queue_guard_orders(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    map: &WorldMap,
+    ares_firestorm: &FirestormHouses,
+    ares_tunnels: &AresTunnels,
+    triggers: &TriggerRuntime,
+    id: u64,
+    rules: &crate::rules::ruleset::RuleSet,
+) {
+    assign_null_destination(
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope.depth(),
+        substrate,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        rng,
+        fog,
+        alliances,
+        lifecycle_test_events,
+        sounds,
+        teams,
+        houses,
+        map.zone_grid.as_ref(),
+        &map.path_grid,
+        &map.resolved_terrain,
+        &map.shared_cell_dummy,
+        map.overlay_grid.as_ref(),
+        ares_firestorm,
+        ares_tunnels,
+        triggers,
+        id,
+        rules,
+    );
+    let _ = crate::sim::mission::authority::leave_target_represented(
+        &substrate.entities,
+        &mut substrate.call_follow_ups,
+        &substrate.voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
+        id,
+        None,
+        rules,
+        false,
+    );
+    substrate
+        .call_follow_ups
+        .push(crate::sim::world::CallFollowUp::ArchiveTarget { id, target: None });
+    substrate
+        .call_follow_ups
+        .push(crate::sim::world::CallFollowUp::QueueMission {
+            id,
+            mission: MissionType::Guard,
+            commence: true,
+        });
+}
+
 impl Simulation {
     /// Retask `id` onto a fresh `mission`: queue the mission through the
     /// exact authority with `commence_now = 0` — the

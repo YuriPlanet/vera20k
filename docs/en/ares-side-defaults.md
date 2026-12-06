@@ -1,14 +1,18 @@
-# Ares fourth-side defaults
+# Ares extra-side defaults
 
 A game that ships `ares.mix` reads these keys in every build ([Ares](ares.md)).
-Other games keep their three-side behavior.
+The extra-side defaults below do not require Ares: a game read the stock way
+gives sides 3 and later the same initialized `SideExt` fallbacks, while sides
+0-2 keep their existing stock paths. NPatch without Ares reads the same
+per-Side sections for sides 3 and later ([NPatch](npatch.md)); Ares-only keys
+still require Ares.
 
 `[Sides]` already registers any number of Side identities; a Country's
 `Side=` selects one. Ares 3.0 attaches a `SideExt` to every allocated Side.
 For a fourth or later side, the getters fall back to the Allied stock values,
 while a side's own section can replace them:
 
-| Key | Fourth-side default (Ares 3.0) | Consumer |
+| Key | Extra-side default (Ares 3.0) | Consumer |
 | --- | --- | --- |
 | `Crew` | `[General] AlliedCrew` | `sim::crew_survival` |
 | `Engineer` | `[General] Engineer` | building survivor engineer |
@@ -113,7 +117,7 @@ same build as `tools/rules_oracle/ares_side_sidebar.py`):
 - With Ares playing and NPatch compiled in, `Parachute.Anim` takes precedence
   over NPSE `VehicleParachute=` and the stock canopy. The installed DLL's
   hook order at the shared `0x5F5ADD` site is not separately proven.
-- The fourth side's sidebar geometry uses the existing nonzero (Soviet)
+- The extra side's sidebar geometry uses the existing nonzero (Soviet)
   layout while its files come from `Sidebar.MixFileIndex` /
   `Sidebar.YuriFileNames`. Ares does not add a fourth geometry family.
 - A side without a retained sidebar configuration (a game Ares plays in by its

@@ -189,6 +189,11 @@ pub(crate) fn mission_unload(
     // B 0x0073DF56: the hull must sit in the 8-bit East window
     // (raw 0x3F80..=0x407F); otherwise turn (unless the turret is mid-swing).
     let raw = entity.body_facing_current(now);
+    let turret_latched = sim
+        .substrate
+        .entities
+        .turret_rotation_latch(id)
+        .is_some_and(|latch| latch.is_set());
     if rules.ares_form() {
         // Ares 3.0 10014910 (hook 0x0073DF66): the hull must face the dock's
         // DockUnloadFacing exactly, and a mid-swing turret counts as facing it.
@@ -198,16 +203,14 @@ pub(crate) fn mission_unload(
             id,
             rules,
         );
-        if raw != facing && !entity.turret_rotation_latch.is_set() {
+        if raw != facing && !turret_latched {
             if let Some(entity) = sim.substrate.entities.get_mut(id) {
                 crate::sim::movement::drive_do_turn(entity, facing, now);
             }
             return 5;
         }
     } else if (((u32::from(raw) >> 7) + 1) & 0x1FE) != 0x80 {
-        if !entity.turret_rotation_latch.is_set()
-            && let Some(entity) = sim.substrate.entities.get_mut(id)
-        {
+        if !turret_latched && let Some(entity) = sim.substrate.entities.get_mut(id) {
             crate::sim::movement::drive_do_turn(entity, UNLOAD_FACING, now);
         }
         return 5;

@@ -175,7 +175,7 @@ fn compare_native_phase(scene: &TerrorScene, phase: &serde_json::Value) {
         "sequence": {"start":stage.timer().start_frame(), "duration":stage.timer().duration(), "rate":stage.rate()},
         "rearm": {"start":source.seldom.rearm_timer.start_frame(), "duration":source.seldom.rearm_timer.duration()},
         "burst": source.seldom.weapon_burst.index(),
-        "last_fire": source.last_fire_frame.frame(),
+        "last_fire": sim.substrate.entities.last_fire_frame(source.stable_id()).unwrap().frame(),
         "target_health": target.health.current(),
         "target_alive": u8::from(target.lifecycle.object_alive()),
     });
@@ -424,7 +424,12 @@ fn ordinary_terror_attack_finishes_die2_and_retires_its_source() {
     let source = scene.sim.substrate.entities.get(scene.source).unwrap();
     let owner = source.owner();
     let rearm = source.seldom.rearm_timer;
-    let last_fire = source.last_fire_frame;
+    let last_fire = scene
+        .sim
+        .substrate
+        .entities
+        .last_fire_frame(scene.source)
+        .unwrap();
     queue_command(
         &scene.sim.session,
         &mut scene.sim.pending_commands,
@@ -473,7 +478,16 @@ fn ordinary_terror_attack_finishes_die2_and_retires_its_source() {
                 assert!(!source.death.is_dying() && source.lifecycle.object_alive());
                 assert_eq!(source.mission_leaf.as_infantry().unwrap().doing(), 12);
                 assert_eq!(source.seldom.rearm_timer, rearm);
-                assert_eq!(source.last_fire_frame.frame(), last_fire.frame());
+                assert_eq!(
+                    scene
+                        .sim
+                        .substrate
+                        .entities
+                        .last_fire_frame(scene.source)
+                        .unwrap()
+                        .frame(),
+                    last_fire.frame()
+                );
                 assert!(source.attack_target.target().is_none());
             }
             Some(source) => assert_eq!(source.health.current(), 75),

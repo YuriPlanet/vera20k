@@ -187,7 +187,7 @@ impl Simulation {
     /// - the queued mission commenced when ready, unless it lands or takes
     ///   off (`0x004CCB84..0x004CCBAD`: vt+0x200, vt+0x1EC);
     /// - the spin step (`0x004CCBB8`, [`Self::fly_spin_step`]);
-    /// - UpdateFlightMotion ([`Self::fly_update_flight_motion`]), whose dead
+    /// - UpdateFlightMotion ([`fly_update_flight_motion`]), whose dead
     ///   fall may end in the impact the object turn commits;
     /// - nothing more unpowered or no longer alive (`0x004CCBC4..0x004CCBE6`);
     /// - Horizontal_Step toward the destination while it lives, holds a
@@ -258,10 +258,33 @@ impl Simulation {
             self.session.binary_frame(),
             id,
         );
-        if self.fly_update_flight_motion(id, rules, registry, frame_effects) {
+        if fly_update_flight_motion(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &mut self.substrate,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.object_placement_scope,
+            &mut self.scenario_rng,
+            &self.fog,
+            &mut self.lifecycle_test_events,
+            &self.team_script_vm,
+            &mut self.houses,
+            &mut self.map,
+            &mut self.power_states,
+            &mut self.planning,
+            &self.trigger_runtime,
+            id,
+            rules,
+            registry,
+            frame_effects,
+        ) {
             stats.impact = true;
             return stats;
         }
+        // A landing's idle entry, then the rest of the step.
+        self.apply_call_follow_ups(rules, frame_effects);
         let Some(entity) = self.substrate.entities.get(id) else {
             return stats;
         };
@@ -358,115 +381,132 @@ fn fly_spin_step(entities: &mut EntityStore, binary_frame: u32, id: u64) {
     entity.body_facing.snap(current.wrapping_add(turn), frame);
 }
 
-impl Simulation {
-    /// `0x004CD600`, the flight itself:
-    /// - the AircraftTracker follows a cell change while the current speed is
-    ///   not zero (`0x004CD60E..0x004CD65F`: vt+0x1B8 against `+0x560`,
-    ///   Is_Moving_Now, `0x004138C0`);
-    /// - Enter drops cruise mode (`0x004CD664..0x004CD67B`);
-    /// - a dead Fly above the ground falls ([`fly_crash_fall`]); its impact
-    ///   returns true;
-    /// - a living one guarding with a NavCom and nothing queued, not
-    ///   AirportBound (Fly `+0x18`), queues Move (`0x004CD9C8..0x004CDA02`);
-    /// - past Is_Moving (`0x004CDA08`, `0x004CCA90`) the step
-    ///   ([`fly_flight_step`]).
-    fn fly_update_flight_motion(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return false;
-        };
-        let cell = coord_cell(ground_pose::object_location(
-            entity,
-            self.map.resolved_terrain.as_ref(),
-        ));
-        let moving_now = entity
-            .locomotor
-            .as_ref()
-            .and_then(|locomotor| locomotor.fly_runtime())
-            .is_some_and(crate::sim::movement::fly_height::FlyRuntime::is_moving_now);
-        if cell != entity.air_tracker_cell() && moving_now {
-            Self::aircraft_tracker_update_cell(&self.session, &mut self.substrate, id, cell);
-        }
-        let entity = self.substrate.entities.get_mut(id).unwrap();
-        let mission = entity.mission.effective();
-        if let Some(state) = entity
-            .locomotor
-            .as_mut()
-            .and_then(|locomotor| locomotor.fly_runtime_mut())
-        {
-            state.prepare_process(mission);
-        }
-        if fly_crash_fall(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            &mut self.substrate,
-            &self.interner,
-            &self.session,
-            &self.object_placement_scope,
-            &self.fog,
-            &mut self.lifecycle_test_events,
-            &mut self.houses,
-            &mut self.map,
-            &mut self.power_states,
-            &self.trigger_runtime,
+/// `0x004CD600`, the flight itself:
+/// - the AircraftTracker follows a cell change while the current speed is
+///   not zero (`0x004CD60E..0x004CD65F`: vt+0x1B8 against `+0x560`,
+///   Is_Moving_Now, `0x004138C0`);
+/// - Enter drops cruise mode (`0x004CD664..0x004CD67B`);
+/// - a dead Fly above the ground falls ([`fly_crash_fall`]); its impact
+///   returns true;
+/// - a living one guarding with a NavCom and nothing queued, not
+///   AirportBound (Fly `+0x18`), queues Move (`0x004CD9C8..0x004CDA02`);
+/// - past Is_Moving (`0x004CDA08`, `0x004CCA90`) the step
+///   ([`fly_flight_step`]).
+fn fly_update_flight_motion(
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut SimRng,
+    fog: &FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    teams: &TeamScriptVm,
+    houses: &mut Houses,
+    map: &mut WorldMap,
+    power_states: &mut PowerStates,
+    planning: &mut crate::sim::world::PlanningState,
+    triggers: &TriggerRuntime,
+    id: u64,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+    frame_effects: &mut FrameEffects<'_>,
+) -> bool {
+    let Some(entity) = substrate.entities.get(id) else {
+        return false;
+    };
+    let cell = coord_cell(ground_pose::object_location(
+        entity,
+        map.resolved_terrain.as_ref(),
+    ));
+    let moving_now = entity
+        .locomotor
+        .as_ref()
+        .and_then(|locomotor| locomotor.fly_runtime())
+        .is_some_and(crate::sim::movement::fly_height::FlyRuntime::is_moving_now);
+    if cell != entity.air_tracker_cell() && moving_now {
+        crate::sim::world::Simulation::aircraft_tracker_update_cell(
+            session,
+            substrate,
             id,
-            rules,
-            frame_effects,
-        ) {
-            return true;
-        }
-        // Ares 3.0 FlyLocomotionClass_sub_4CD600_HunterSeeker_UpdateTarget
-        // (1004DA90, hook 0x4CD9C8).
-        if rules.ares() {
-            ares_hunter_seeker_update_target(
-                &mut self.substrate.entities,
-                &self.substrate.voxel_anims,
-                &self.interner,
-                &self.terrain_objects,
-                self.map.resolved_terrain.as_ref(),
-                &self.map.shared_cell_dummy,
-                self.session.binary_frame(),
-                id,
-                rules,
-            );
-        }
-        self.substrate.fly_guard_to_move(id);
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return false;
-        };
-        if crate::sim::movement::motion_query::is_moving(entity) != Some(true) {
-            return false;
-        }
-        fly_flight_step(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            &mut self.substrate,
-            &self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.object_placement_scope,
-            &mut self.scenario_rng,
-            &self.fog,
-            &mut self.lifecycle_test_events,
-            &self.team_script_vm,
-            &mut self.houses,
-            &mut self.map,
-            &mut self.power_states,
-            &mut self.planning,
-            &self.trigger_runtime,
-            id,
-            rules,
-            registry,
+            cell,
         );
-        // A landing's idle entry, then the rest of the step.
-        self.apply_call_follow_ups(rules, frame_effects);
-        false
     }
+    let entity = substrate.entities.get_mut(id).unwrap();
+    let mission = entity.mission.effective();
+    if let Some(state) = entity
+        .locomotor
+        .as_mut()
+        .and_then(|locomotor| locomotor.fly_runtime_mut())
+    {
+        state.prepare_process(mission);
+    }
+    if fly_crash_fall(
+        playfield_bounds,
+        playfield_size_height,
+        substrate,
+        interner,
+        session,
+        object_placement_scope,
+        fog,
+        lifecycle_test_events,
+        houses,
+        map,
+        power_states,
+        triggers,
+        id,
+        rules,
+        frame_effects,
+    ) {
+        return true;
+    }
+    // Ares 3.0 FlyLocomotionClass_sub_4CD600_HunterSeeker_UpdateTarget
+    // (1004DA90, hook 0x4CD9C8).
+    if rules.ares() {
+        ares_hunter_seeker_update_target(
+            &mut substrate.entities,
+            &substrate.voxel_anims,
+            interner,
+            terrain_objects,
+            map.resolved_terrain.as_ref(),
+            &map.shared_cell_dummy,
+            session.binary_frame(),
+            id,
+            rules,
+        );
+    }
+    substrate.fly_guard_to_move(id);
+    let Some(entity) = substrate.entities.get(id) else {
+        return false;
+    };
+    if crate::sim::movement::motion_query::is_moving(entity) != Some(true) {
+        return false;
+    }
+    fly_flight_step(
+        playfield_bounds,
+        playfield_size_height,
+        substrate,
+        interner,
+        terrain_objects,
+        session,
+        object_placement_scope,
+        rng,
+        fog,
+        lifecycle_test_events,
+        teams,
+        houses,
+        map,
+        power_states,
+        planning,
+        triggers,
+        id,
+        rules,
+        registry,
+    );
+    // A landing's idle entry and the rest of the step wait for `fly_process`.
+    false
 }
 
 /// UpdateFlightMotion past its Is_Moving gate (`0x004CDA16..0x004CE4A2`),

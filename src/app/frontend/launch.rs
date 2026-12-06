@@ -402,7 +402,11 @@ pub struct ReplayVideoRequest {
 /// The replay's own folder, then the one above it. A `-SPAWN` launch keeps
 /// its map beside `spawn.ini` in the folder it runs in (`resolve_client_map`),
 /// and the game writes its replays to `replays/` there.
-fn map_beside_replay(replay: &Path, map_name: &str, map_sha256: &str) -> Result<Option<String>> {
+pub(crate) fn map_beside_replay(
+    replay: &Path,
+    map_name: &str,
+    map_sha256: &str,
+) -> Result<Option<String>> {
     // A rooted path's scenario name is only its file name, so a logical
     // name with a directory must keep resolving through the game folder.
     if map_name.contains(['/', '\\']) {

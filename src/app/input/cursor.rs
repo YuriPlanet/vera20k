@@ -548,7 +548,7 @@ fn find_cursor_feedback_kind(
         let hover = hover_object.and_then(HoverObject::techno).filter(|hover| {
             sim.entities().get(hover.stable_id).is_some_and(|entity| {
                 !crate::app::input::entity_pick::no_selection_refuses_select(entity, fog, player)
-            })
+            }) && rules.is_none_or(|rules| sim.object_is_selectable(hover.stable_id, rules))
         });
         return no_selection_cursor(hover.as_ref());
     }
@@ -1228,7 +1228,7 @@ pub(super) fn capability_cursor_for_hover(
         && rules
             .and_then(|rules| sim.interner().object_type(actor.type_ref(), rules))
             .is_some_and(|object| object.engineer)
-        && hovered_entity.is_some_and(|target| target.bomb().is_some())
+        && hovered_entity.is_some_and(|_| sim.has_bomb(hover.stable_id))
         // Ares hook 0x51E488 (10056C00): an undetachable bomb is skipped.
         && rules.is_some_and(|rules| sim.bomb_detachable(hover.stable_id, rules))
         && sim.bomb_seen_by(hover.stable_id, actor.owner())
@@ -1473,7 +1473,11 @@ pub(super) fn capability_cursor_for_hover(
                     .unwrap_or_else(|| {
                         ivan_attack_feedback(kind, best_is_ivan, || {
                             !hovered_entity.is_some_and(|target| {
-                                !super::context_order::ivan_bomb_refused(target, hovered_obj)
+                                !super::context_order::ivan_bomb_refused(
+                                    target,
+                                    hovered_obj,
+                                    sim.has_bomb(target.stable_id()),
+                                )
                             })
                         })
                     });
@@ -1557,7 +1561,11 @@ pub(super) fn capability_cursor_for_hover(
                 .unwrap_or_else(|| {
                     ivan_attack_feedback(kind, best_is_ivan, || {
                         !hovered_entity.is_some_and(|target| {
-                            !super::context_order::ivan_bomb_refused(target, hovered_obj)
+                            !super::context_order::ivan_bomb_refused(
+                                target,
+                                hovered_obj,
+                                sim.has_bomb(target.stable_id()),
+                            )
                         })
                     })
                 });
@@ -1658,7 +1666,11 @@ pub(super) fn capability_cursor_for_hover(
                 .unwrap_or_else(|| {
                     ivan_attack_feedback(kind, best_is_ivan, || {
                         !hovered_entity.is_some_and(|target| {
-                            !super::context_order::ivan_bomb_refused(target, hovered_obj)
+                            !super::context_order::ivan_bomb_refused(
+                                target,
+                                hovered_obj,
+                                sim.has_bomb(target.stable_id()),
+                            )
                         })
                     })
                 })
@@ -2025,7 +2037,10 @@ pub(crate) fn select_best_for_action(
         let obj = rules.and_then(|r| sim.interner().object_type(entity.type_ref(), r));
         let priority = if entity.berserk.is_active() {
             0
-        } else if entity.is_immobilized(sim.session().binary_frame() as i32) {
+        } else if sim
+            .entities()
+            .is_immobilized(sid, sim.session().binary_frame() as i32)
+        {
             // Firestorm 2.0's ranker `0x004E86F0` asks Is_Immobilized, which
             // also ranks a webbed infantryman 1 (`0x004D5B10`).
             1
@@ -2502,6 +2517,12 @@ pub(crate) fn super_weapon_cursor_id(action: &str) -> Option<CursorId> {
         "ChronoSphere" => Some(CursorId::Chronosphere),
         "ChronoWarp" => Some(CursorId::Chronosphere),
         "IronCurtain" => Some(CursorId::IronCurtain),
+        // NPatch's patched ReadAction accepts these names for its own animated
+        // superweapon cursors. VERA has YR's stock frames only, so it aims with
+        // the stock cursor the action replaces.
+        // RESIDUAL: NPatch's animated frames need a cursor atlas owner.
+        "NewIronCurtain" => Some(CursorId::IronCurtain),
+        "NewChronoSphere" | "NewChronoWarp" => Some(CursorId::Chronosphere),
         "LightningStorm" => Some(CursorId::LightningStorm),
         "ParaDrop" => Some(CursorId::Paradrop),
         "AmerParaDrop" => Some(CursorId::Paradrop),
@@ -2652,6 +2673,17 @@ mod tests {
             .as_deref()
             .unwrap();
         assert_eq!(super_weapon_cursor_id(action), Some(CursorId::Paradrop));
+    }
+
+    #[test]
+    fn npatch_superweapon_action_names_use_the_stock_cursor_they_replace() {
+        assert_eq!(
+            super_weapon_cursor_id("NewIronCurtain"),
+            Some(CursorId::IronCurtain)
+        );
+        for action in ["NewChronoSphere", "NewChronoWarp"] {
+            assert_eq!(super_weapon_cursor_id(action), Some(CursorId::Chronosphere));
+        }
     }
 
     /// Rules for the cell-action and best-object contracts: one plain armed

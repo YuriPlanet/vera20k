@@ -228,6 +228,7 @@ pub mod house_state;
 pub(crate) mod house_strategy;
 pub mod house_tracking;
 pub mod houses;
+pub mod self_heal; // Phobos GainedSelfHeal shared house counts
 
 // --- Trigger runtime (map trigger evaluation during gameplay) ---
 pub mod team_script_vm;

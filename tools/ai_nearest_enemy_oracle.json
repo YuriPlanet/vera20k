@@ -1,0 +1,25 @@
+{
+ "cases": [
+  {"distances":[[1,18101],[2,2862],[3,7684]],"enemy":2,"ground":[],"houses":[[[10,10],null,false,false],[[60,60],null,false,false],[[20,15],null,false,false],[[11,40],null,false,false]],"name":"nearest_flat","own":0},
+  {"distances":[[0,3620],[2,3620]],"enemy":0,"ground":[],"houses":[[[30,30],null,false,false],[[40,40],null,false,false],[[50,50],null,false,false]],"name":"ally_not_excluded_by_native_first_on_tie","own":1},
+  {"distances":[[3,28963]],"enemy":3,"ground":[],"houses":[[[10,10],null,false,false],[[11,10],null,true,false],[[12,10],null,false,true],[[90,90],null,false,false]],"name":"passive_defeated_skipped","own":0},
+  {"distances":[[1,25342],[2,7680]],"enemy":2,"ground":[],"houses":[[[10,10],null,false,false],[[12,10],[80,80],false,false],[[40,10],null,false,false]],"name":"alternate_wins_over_primary","own":0},
+  {"distances":[[1,21363],[2,512]],"enemy":2,"ground":[],"houses":[[[10,10],[70,70],false,false],[[12,10],null,false,false],[[72,70],null,false,false]],"name":"own_alternate_used","own":0},
+  {"distances":[[1,1448],[2,1991]],"enemy":1,"ground":[],"houses":[[[5,5],null,false,false],[[9,9],null,false,false],[null,null,false,false]],"name":"peer_without_centre_empty_coord","own":0},
+  {"distances":[],"enemy":null,"ground":[],"houses":[[null,null,false,false],[[6,6],null,false,false]],"name":"own_without_centre_no_search","own":0},
+  {"distances":[[1,2593],[2,2560]],"enemy":2,"ground":[[60,50,4,0]],"houses":[[[50,50],null,false,false],[[60,50],null,false,false],[[50,60],null,false,false]],"name":"height_breaks_planar_tie","own":0},
+  {"distances":[[1,1330],[2,1296]],"enemy":2,"ground":[[50,50,2,0],[53,54,5,3],[54,53,0,0]],"houses":[[[50,50],null,false,false],[[53,54],null,false,false],[[54,53],null,false,false]],"name":"height_and_slope","own":0},
+  {"distances":[[1,976],[2,512]],"enemy":2,"ground":[[50,50,8,0],[50,52,8,0]],"houses":[[[50,50],null,false,false],[[52,50],null,false,false],[[50,52],null,false,false]],"name":"own_height","own":0},
+  {"distances":[[1,5120],[2,5120],[3,5120]],"enemy":1,"ground":[],"houses":[[[50,50],null,false,false],[[70,50],null,false,false],[[30,50],null,false,false],[[50,70],null,false,false]],"name":"mirror_tie_first_index","own":0},
+  {"distances":[[1,54305],[2,54305],[3,54272]],"enemy":3,"ground":[],"houses":[[[0,1],null,false,false],[[150,151],null,false,false],[[151,150],null,false,false],[[212,2],null,false,false]],"name":"truncation_tie","own":0}
+ ],
+ "cell_10_10_heights": [
+  [0,0,0],
+  [0,1,52],
+  [0,5,0],
+  [0,9,104],
+  [0,17,52],
+  [1,0,104],
+  [4,9,520]
+ ]
+}

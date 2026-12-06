@@ -232,6 +232,22 @@ impl TryFrom<SkirmishLaunchModeInput> for SkirmishLaunchMode {
 }
 
 impl SkirmishLaunchMode {
+    /// The lobby selects a rules package by mode number, class and override INI.
+    pub fn same_rules_entry(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.class == other.class
+            && self
+                .override_file
+                .eq_ignore_ascii_case(&other.override_file)
+    }
+
+    pub fn apply_official_settings(&mut self, published: &Self) {
+        self.allies_allowed = published.allies_allowed;
+        self.must_ally = published.must_ally;
+        self.map_filter.clone_from(&published.map_filter);
+        self.random_maps_allowed = published.random_maps_allowed;
+    }
+
     pub fn from_game_mode(mode: &SkirmishGameMode) -> Self {
         Self {
             class: mode.class,
@@ -265,6 +281,36 @@ impl SkirmishLaunchMode {
             7 => (ManBattle, "MeatGrind", "MPMeatMD.ini", "meatgrind", false, true, false),
             8 => (ManBattle, "NavalWar", "MPNavalMD.ini", "navalwar", false, true, false),
             9 => (Battle, "TeamGame", "MPTeamMD.ini", "teamgame", false, true, true),
+            _ => return None,
+        };
+        Some(Self {
+            class,
+            id,
+            ui_name_key: format!("GUI:{name}"),
+            tooltip_key: format!("STT:Mode{name}"),
+            override_file: override_file.to_owned(),
+            map_filter: map_filter.to_owned(),
+            random_maps_allowed: random_maps,
+            allies_allowed: allies,
+            must_ally,
+        })
+    }
+
+    /// Stock classic Red Alert 2 `MPModes.ini` row `id` after its override INI.
+    pub fn stock_ra2(id: i32) -> Option<Self> {
+        use crate::skirmish_modes::MpModeClass::{
+            Battle, Cooperative, FreeForAll, ManBattle, Unholy,
+        };
+        #[rustfmt::skip]
+        let (class, name, override_file, map_filter, random_maps, allies, must_ally) = match id {
+            1 => (Battle, "Battle", "MPBattle.ini", "standard", true, true, false),
+            2 => (FreeForAll, "FreeForAll", "MPFreeForAll.ini", "standard", true, true, false),
+            3 => (Cooperative, "Cooperative", "MPCoop.ini", "cooperative", false, false, false),
+            4 => (Unholy, "UnholyAlliance", "MPUnholy.ini", "standard", false, true, false),
+            5 => (ManBattle, "Megawealth", "MPMW.ini", "megawealth", false, true, false),
+            6 => (ManBattle, "Duel", "MPDuel.ini", "duel", false, true, false),
+            7 => (ManBattle, "MeatGrind", "MPMeat.ini", "meatgrind", false, true, false),
+            8 => (ManBattle, "NavalWar", "MPNaval.ini", "navalwar", false, true, false),
             _ => return None,
         };
         Some(Self {

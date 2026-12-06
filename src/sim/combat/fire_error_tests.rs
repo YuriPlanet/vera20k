@@ -216,6 +216,7 @@ fn facts(input: &Value, ares: bool) -> FireFacts {
         ares,
         npatch: false,
         kratos: flag(&input["kratos"]),
+        phobos: false,
         class,
         frame,
         weapon_index: int(&input["weapon_index"]),

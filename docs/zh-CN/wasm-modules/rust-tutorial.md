@@ -63,39 +63,42 @@ lang: zh-CN
 rustup target add wasm32-unknown-unknown
 ```
 
-### 2.2 获取 VERA20K 源码
+### 2.2 获取 SDK
 
-SDK 和示例都在 VERA20K 源码里：
+SDK 和示例都在 wasm-sdk 仓库里：
 
 ```sh
-git clone https://github.com/YuriPlanet/vera20k.git
-cd vera20k
+git clone https://github.com/YuriPlanet/wasm-sdk.git
 ```
 
 这里面你会用到：
 
 | 路径 | 是什么 |
 | --- | --- |
-| `sdk/rust/vera20k-sdk` | Rust SDK |
-| `sdk/examples/` | 示例模块，本教程的完整代码在 `tutorial-bounty` |
+| `rust/vera20k-sdk` | Rust SDK |
+| `examples/rust/` | 示例模块，本教程的完整代码在 `tutorial-bounty` |
 
 ### 2.3 编译 `asset` 工具
 
-`asset` 工具用来检查模块，以及把模块嵌进地图。它的 Wasm 相关命令不需要安装游戏：
+`asset` 工具用来检查模块，以及把模块嵌进地图。它的 Wasm 相关命令不需要安装游戏。它从 VERA20K 源码编译：
 
 ```sh
+git clone https://github.com/YuriPlanet/vera20k.git
+cd vera20k
 cargo build --release --bin asset
-# 编译好的程序在 target/release/asset（Windows 上是 asset.exe）
+# 编译好的程序在 vera20k/target/release/asset（Windows 上是 asset.exe）
+cd ..
 ```
 
 ## 3. 第一个模块：在聊天栏说一句话
 
 ### 3.1 建项目
 
-最省事的办法是复制一个示例。下面在 `sdk/examples` 旁边新建一个 `my-bounty`：
+最省事的办法是复制一个示例。下面在 wasm-sdk 文件夹里、`examples/rust` 的其他示例旁边新建一个 `my-bounty`：
 
 ```sh
-cp -R sdk/examples/tutorial-bounty sdk/examples/my-bounty
+cd wasm-sdk
+cp -R examples/rust/tutorial-bounty examples/rust/my-bounty
 ```
 
 项目里有三个文件，作用如下：
@@ -107,11 +110,11 @@ my-bounty/
 └── src/lib.rs           模块代码
 ```
 
-在 `Cargo.toml` 里把 `name` 改成你自己的名字。如果项目不在 `sdk/examples` 下，还要改依赖路径，让它指向 SDK：
+在 `Cargo.toml` 里把 `name` 改成你自己的名字。如果项目不在 `examples/rust` 下，还要改依赖路径，让它指向 SDK：
 
 ```toml
 [dependencies]
-vera20k-sdk = { path = "../../rust/vera20k-sdk" }
+vera20k-sdk = { path = "../../../rust/vera20k-sdk" }
 ```
 
 `.cargo/config.toml` 一定要保留。它让编译器只生成游戏接受的 WebAssembly 特性，去掉了游戏会拒绝的引用类型和 SIMD 等（RFC 第 3 节）。少了它，`wasm-check` 会报“不支持的特性”。
@@ -138,7 +141,7 @@ vera20k_sdk::on_scenario_start!(start);
 ### 3.3 编译和检查
 
 ```sh
-cd sdk/examples/my-bounty
+cd examples/rust/my-bounty
 cargo build --release
 ```
 
@@ -193,7 +196,7 @@ About=Credits for every infantry kill.
 
 ## 5. 做一个真正的玩法：击杀悬赏
 
-目标：谁打死美国大兵（`E1`）或动员兵（`E2`），谁就得到 200 块。完整代码在 `sdk/examples/tutorial-bounty/src/lib.rs`：
+目标：谁打死美国大兵（`E1`）或动员兵（`E2`），谁就得到 200 块。完整代码在 `wasm-sdk/examples/rust/tutorial-bounty/src/lib.rs`：
 
 ```rust
 #![no_std]
@@ -249,7 +252,7 @@ vera20k_sdk::on_events!(ON_KILL => on_kill);
 
 ### 想再加点什么？
 
-- **每 30 秒发一次工资**：写个函数 `pay()`，用 `vera20k_sdk::on_frame!(every = 450, pay);` 注册。游戏每秒 15 帧，450 帧就是 30 秒。可以参考 `sdk/examples/playtest`。
+- **每 30 秒发一次工资**：写个函数 `pay()`，用 `vera20k_sdk::on_frame!(every = 450, pay);` 注册。游戏每秒 15 帧，450 帧就是 30 秒。可以参考 `wasm-sdk/examples/rust/playtest`。
 - **只奖励人类玩家**：在 `on_kill` 里先读所属方的 `IsHuman` 属性：`vera20k_sdk::get(house, Prop::IsHuman) == Ok(1)`。
 - **被打残的单位受伤减半**：用“可决定事件”，见下一节。
 
@@ -533,7 +536,7 @@ MapBudget=100000  ; 地图模块每帧可用的运算量（默认 100000，最�
 - [客户端模块教程](rust-ui-tutorial.md)：做一个界面按钮（`ui.wasm`）
 - [RFC 0001](../rfcs/0001-wasm-extension-modules.md)：设计说明，[附录](../rfcs/0001-wasm-extension-modules-api.md)：全部接口、事件、动作、属性
 - [开发进度](status.md)：当前版本实现了哪些、还缺什么
-- 示例模块（`sdk/examples/`）：
+- 示例模块（wasm-sdk 仓库的 `examples/rust/`）：
 
   | 示例 | 演示 |
   | --- | --- |

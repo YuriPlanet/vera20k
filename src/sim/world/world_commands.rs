@@ -19,6 +19,8 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::spawn_move_flash;
 use crate::sim::ares_garrison::ares_respond_to_trench_redirect;
 use crate::sim::ares_tunnel::ares_tunnel_offers_unload;
+use crate::sim::building_power::set_building_offline;
+use crate::sim::building_power::set_building_online;
 use crate::sim::combat;
 #[cfg(test)]
 use crate::sim::command::COMMAND_RECORD_LEN;
@@ -320,15 +322,25 @@ impl Simulation {
                         category,
                     ))
                 }
-                ProductionEvent::Abandon | ProductionEvent::AbandonAll => CommandRefusal::Other
-                    .unless(production::cancel_production_for_owner(
-                        self,
+                ProductionEvent::Abandon | ProductionEvent::AbandonAll => {
+                    let cancelled = production::cancel_production_notes(
+                        &self.substrate.entities,
+                        &mut self.substrate.call_follow_ups,
+                        &mut self.interner,
+                        &mut self.production,
+                        &self.session,
+                        &mut self.lifecycle_outputs,
+                        &mut self.houses,
                         rules,
                         owner,
                         production::ProductionCancellation::Selected(selection),
                         event.event == ProductionEvent::AbandonAll,
-                        effects,
-                    )),
+                    );
+                    if cancelled {
+                        self.apply_call_follow_ups(rules, effects);
+                    }
+                    CommandRefusal::Other.unless(cancelled)
+                }
             };
         }
         if let Some(event) = PlaceRecord::decode(record) {
@@ -472,6 +484,7 @@ impl Simulation {
                 self.playfield_bounds(),
                 self.playfield_size_height(),
                 &self.substrate.entities,
+                &self.bombs,
                 &self.interner,
                 &self.session,
                 &self.houses,
@@ -489,6 +502,7 @@ impl Simulation {
                 self.playfield_size_height(),
                 &self.substrate.occupancy,
                 &self.substrate.entities,
+                &self.bombs,
                 &self.interner,
                 &self.session,
                 &self.houses,
@@ -681,6 +695,7 @@ impl Simulation {
                     };
                     let armed = prepare_detonate_event(
                         &self.substrate.entities,
+                        &self.bombs,
                         &self.session,
                         &self.houses,
                         &mut self.planning,
@@ -722,10 +737,29 @@ impl Simulation {
                 ))
             }
             Command::Select { entity_ids, .. } => {
-                CommandRefusal::Other.unless(self.apply_selection_snapshot(
+                selection::deselect_omitted_snapshot_members(
+                    &mut self.substrate.entities,
                     entity_ids,
-                    super::UninitContext::new(rules).with_effects(frame_effects),
-                ))
+                );
+                // Iterate the original payload, not a set: source order is
+                // authoritative even though this sim layer stores only selected bits.
+                let mut context = super::UninitContext::new(rules).with_effects(frame_effects);
+                for &stable_id in entity_ids {
+                    selection::try_select_object(
+                        &mut self.substrate.entities,
+                        &mut self.substrate.call_follow_ups,
+                        &self.interner,
+                        &self.session,
+                        &self.fog,
+                        &self.house_alliances,
+                        &mut self.lifecycle_outputs,
+                        &self.houses,
+                        stable_id,
+                        context.reborrow(),
+                    );
+                    self.apply_call_follow_ups(context.rules(), context.effects());
+                }
+                Ok(())
             }
             Command::Scatter { entity_id } => {
                 // Event7 4C7859..4C78D5: clear planning tokens, then Foot,
@@ -1346,20 +1380,30 @@ impl Simulation {
                 )
             }
             Command::CancelProductionByType { type_id, all } => {
-                CommandRefusal::Other.unless(production::cancel_production_for_owner(
-                    self,
+                let naval = self
+                    .interner
+                    .object_type(*type_id, rules)
+                    .is_some_and(|object| object.naval);
+                let cancelled = production::cancel_production_notes(
+                    &self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &mut self.interner,
+                    &mut self.production,
+                    &self.session,
+                    &mut self.lifecycle_outputs,
+                    &mut self.houses,
                     rules,
                     command_owner,
                     crate::sim::production::ProductionCancellation::Type {
                         type_id: (*type_id).into(),
-                        naval: self
-                            .interner
-                            .object_type(*type_id, rules)
-                            .is_some_and(|object| object.naval),
+                        naval,
                     },
                     *all,
-                    frame_effects,
-                ))
+                );
+                if cancelled {
+                    self.apply_call_follow_ups(rules, frame_effects);
+                }
+                CommandRefusal::Other.unless(cancelled)
             }
             // EventClass::Execute @ 0x004C6CB0, SELL arm 0x004C6F12:
             // the prefix above detaches Planning (4C6F20), then +90/alive
@@ -1473,6 +1517,7 @@ impl Simulation {
                 let sale = begin_wall_sale(
                     self.playfield_bounds(),
                     self.playfield_size_height(),
+                    &self.substrate,
                     &self.interner,
                     &self.session,
                     &mut self.sound_events,
@@ -1540,11 +1585,41 @@ impl Simulation {
                 {
                     return Err(CommandRefusal::Other);
                 }
-                CommandRefusal::Other.unless(if *on {
-                    self.go_building_online(*entity_id, rules, frame_effects)
+                let turned = if *on {
+                    set_building_online(
+                        &mut self.substrate,
+                        &self.interner,
+                        &self.session,
+                        &mut self.fog,
+                        &self.house_alliances,
+                        &mut self.lifecycle_outputs,
+                        &mut self.lighting_sources,
+                        &mut self.houses,
+                        &self.map,
+                        &mut self.power_states,
+                        *entity_id,
+                        rules,
+                    )
                 } else {
-                    self.go_building_offline(*entity_id, rules, frame_effects)
-                })
+                    set_building_offline(
+                        &mut self.substrate,
+                        &self.interner,
+                        &self.session,
+                        &mut self.fog,
+                        &self.house_alliances,
+                        &mut self.lifecycle_outputs,
+                        &mut self.lighting_sources,
+                        &mut self.houses,
+                        &self.map,
+                        &mut self.power_states,
+                        *entity_id,
+                        rules,
+                    )
+                };
+                if turned {
+                    self.apply_call_follow_ups(rules, frame_effects);
+                }
+                CommandRefusal::Other.unless(turned)
             }
             // Offline game-speed transitions are consumed at master-frame
             // ingress so early authoritative animation work sees the new rate.
@@ -2377,6 +2452,7 @@ fn set_rally_point_for_producers(
 /// bomb.
 fn prepare_detonate_event(
     entities: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     session: &ScenarioSession,
     houses: &Houses,
     planning: &mut PlanningState,
@@ -2386,7 +2462,7 @@ fn prepare_detonate_event(
     let Some(entity) = entities.get(carrier) else {
         return false;
     };
-    let armed = entity.bomb().is_some();
+    let armed = bombs.has_bomb(carrier);
     planning_detach_actor(entities, session, houses, planning, carrier);
     armed
 }

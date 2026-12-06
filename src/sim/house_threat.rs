@@ -322,9 +322,11 @@ fn add_spatial_threat_at(
     let Some(value) = live_spatial_threat(&*entities, interner, id, rules) else {
         return;
     };
-    let actor = entities.get_mut(id).unwrap();
-    let owner = actor.owner();
-    actor.cached_spatial_threat.publish(value);
+    let owner = entities.get(id).unwrap().owner();
+    entities
+        .cached_spatial_threat_mut(id)
+        .unwrap()
+        .publish(value);
     Simulation::cell_update_spatial_threat(
         interner,
         alliances,
@@ -346,10 +348,10 @@ impl Simulation {
         cell: (i16, i16),
         ares: bool,
     ) {
-        let actor = substrate.entities.get(id).unwrap();
-        let owner = actor.owner();
-        let value = actor
-            .cached_spatial_threat()
+        let owner = substrate.entities.get(id).unwrap().owner();
+        let value = substrate
+            .entities
+            .cached_spatial_threat(id)
             .expect("required native Techno+508 read before an admitted threat publication");
         Self::cell_update_spatial_threat(
             interner,
@@ -362,9 +364,8 @@ impl Simulation {
         );
         substrate
             .entities
-            .get_mut(id)
+            .cached_spatial_threat_mut(id)
             .unwrap()
-            .cached_spatial_threat
             .withdraw();
     }
 }

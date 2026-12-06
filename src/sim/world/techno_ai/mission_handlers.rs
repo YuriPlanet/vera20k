@@ -579,6 +579,7 @@ pub(crate) fn dispatch_foot_mission(
                     sim.playfield_bounds(),
                     sim.playfield_size_height(),
                     &mut sim.substrate,
+                    &sim.bombs,
                     &sim.interner,
                     &sim.type_tech_levels,
                     &sim.terrain_objects,
@@ -792,10 +793,23 @@ pub(crate) fn dispatch_foot_mission(
                 ) else {
                     return Ok(bridge_changed);
                 };
-                let below = sim.radiation.site_at(at).is_none_or(|site| {
-                    crate::sim::radiation::RadiationState::current_site_level(site)
-                        < weapon.weapon.rad_level / 3
-                });
+                let below = {
+                    let spread = weapon
+                        .weapon
+                        .warhead
+                        .as_deref()
+                        .and_then(|id| rules.warhead(id))
+                        .map_or(0, |warhead| {
+                            crate::sim::combat::cell_spread::whole_cells(warhead.cell_spread_f64)
+                        });
+                    let level = sim.radiation.deployment_site_level(
+                        at,
+                        spread,
+                        weapon.weapon.rad_type.as_deref(),
+                        rules,
+                    );
+                    level < weapon.weapon.rad_level / 3
+                };
                 let mut fired = false;
                 if below {
                     //521411 setter precedes521426's fixed-index legality.
@@ -806,6 +820,7 @@ pub(crate) fn dispatch_foot_mission(
                     let error = crate::sim::combat::fire_error_world::FireSubject {
                         occupancy: &sim.substrate.occupancy,
                         entities: &sim.substrate.entities,
+                        bombs: &sim.bombs,
                         voxel_anims: &sim.substrate.voxel_anims,
                         interner: &sim.interner,
                         terrain_objects: &sim.terrain_objects,
@@ -2659,6 +2674,7 @@ fn area_guard_post_off_building(
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
     ext_modules: &ExtModules,
+    rules: &RuleSet,
     id: u64,
 ) {
     use crate::rules::locomotor_type::{MovementZone, SpeedType};
@@ -2690,6 +2706,9 @@ fn area_guard_post_off_building(
     ) || owner_is_human(session, houses, owner)
         // A house whose `Forces` a Wasm module claims (RFC 0001 6i).
         || module_claims(houses, ext_modules, owner, vera20k_wasm_ext::DOMAIN_FORCES)
+        || houses
+            .get(&owner)
+            .is_some_and(|house| house.commander_controls_units(rules))
         || (entity.category() == EntityCategory::Unit && entity.is_harvester())
     {
         return;
@@ -2762,8 +2781,8 @@ fn area_guard_scan_point(
     post: Option<crate::sim::combat::TargetKind>,
 ) -> Option<[i32; 3]> {
     let timer_due = entities
-        .get(id)
-        .is_some_and(|entity| entity.passive_scan.timer().due(session.binary_frame()));
+        .passive_scan(id)
+        .is_some_and(|scan| scan.timer().due(session.binary_frame()));
     if !(can_acquire_target(entities, interner, session, houses, id, rules) && timer_due) {
         return None;
     }
@@ -2926,6 +2945,7 @@ pub(super) fn evaluate_foot_area_guard(
         sim.map.resolved_terrain.as_ref(),
         sim.map.overlay_grid.as_ref(),
         &sim.ext_modules,
+        rules,
         id,
     );
     if sim
@@ -3895,6 +3915,7 @@ fn infantry_deployed_attack_reacquire(
         super::target_scan::can_fire_at(
             &sim.substrate.occupancy,
             &sim.substrate.entities,
+            &sim.bombs,
             &sim.substrate.voxel_anims,
             &sim.interner,
             &sim.terrain_objects,

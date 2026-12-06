@@ -198,6 +198,7 @@ fn a_destroyed_refinery_frees_its_slaves_to_the_killer() {
         s.scene.sim.playfield_size_height(),
         &s.scene.sim.substrate.occupancy,
         &s.scene.sim.substrate.entities,
+        &s.scene.sim.bombs,
         &s.scene.sim.interner,
         &s.scene.sim.session,
         &s.scene.sim.houses,
@@ -213,6 +214,7 @@ fn a_destroyed_refinery_frees_its_slaves_to_the_killer() {
         s.scene.sim.playfield_size_height(),
         &s.scene.sim.substrate.occupancy,
         &s.scene.sim.substrate.entities,
+        &s.scene.sim.bombs,
         &s.scene.sim.interner,
         &s.scene.sim.session,
         &s.scene.sim.houses,
@@ -568,8 +570,13 @@ fn an_attacker_of_a_packing_refinery_takes_the_slave_miner() {
     attacker
         .attack_target
         .set_for_test(Some(TargetKind::Entity(refinery)));
-    attacker.passive_scan.timer_mut_for_test().arm(frame, 100);
-    let scan_timer = attacker.passive_scan.timer();
+    let scan = sim
+        .substrate
+        .entities
+        .passive_scan_mut_for_test(tank)
+        .unwrap();
+    scan.timer_mut_for_test().arm(frame, 100);
+    let scan_timer = scan.timer();
     sim.substrate
         .entities
         .get_mut(refinery)
@@ -624,7 +631,10 @@ fn an_attacker_of_a_packing_refinery_takes_the_slave_miner() {
     let delay = expected.next_range_u32_inclusive(4, 8);
     let mut rearmed = scan_timer;
     rearmed.arm(frame, delay);
-    assert_eq!(attacker.passive_scan.timer(), rearmed);
+    assert_eq!(
+        sim.substrate.entities.passive_scan(tank).unwrap().timer(),
+        rearmed
+    );
     assert_eq!(sim.scenario_rng.logical_state(), expected.logical_state());
 }
 

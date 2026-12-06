@@ -6,7 +6,7 @@ This tutorial builds a button on the match screen: "Reinforcements: Rhino tank, 
 A click buys one Rhino tank, once per player; the button then disappears and EVA says
 the reinforcements have arrived. It takes two modules that work together, a client
 module (`ui.wasm`) for the button and a simulation module (`rules.wasm`) for the tank.
-The complete code is `sdk/typescript/examples/ui-reinforcements` in the VERA20K source.
+The complete code is `examples/typescript/ui-reinforcements` in the [wasm-sdk](https://github.com/YuriPlanet/wasm-sdk) repository.
 
 - Who it is for: you have done the [simulation module tutorial](ts-tutorial.md)
   and have Node.js and the SDK set up as in its section 2.
@@ -44,11 +44,11 @@ Three ways connect the two:
 
 ## 2. Set up the projects
 
-Make one project per module. From the VERA20K folder:
+Make one project per module. From the wasm-sdk folder:
 
 ```sh
-node sdk/typescript/bin/vera20k.js init my-reinforcements/rules
-node sdk/typescript/bin/vera20k.js init my-reinforcements/ui --ui
+node typescript/bin/vera20k.js init my-reinforcements/rules
+node typescript/bin/vera20k.js init my-reinforcements/ui --ui
 cd my-reinforcements/rules
 npm install
 cd ../ui
@@ -492,6 +492,6 @@ simulation does.
 
 Limits, debugging and the other events are in the [guide](guide.md#limits) and
 the [SDK reference](ts-sdk.md#client-modules).
-`sdk/typescript/examples/ui-ping` is the smallest pair of modules;
-`sdk/typescript/examples/muster-field/ui` a full interface with panels, cards and
+`wasm-sdk/examples/typescript/ui-ping` is the smallest pair of modules;
+`wasm-sdk/examples/typescript/muster-field/ui` a full interface with panels, cards and
 pictures.

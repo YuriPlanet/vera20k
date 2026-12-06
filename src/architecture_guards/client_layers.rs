@@ -826,7 +826,7 @@ const LAYER_PINS: &[(&str, Layer, usize)] = &[
     ("app/shell_wol/buddy.rs", Layer::Navigation, 2),
     ("app/shell_wol/leaf.rs", Layer::Entry, 3),
     ("app/shell_wol/live_service.rs", Layer::Entry, 7),
-    ("app/shell_wol/live_service.rs", Layer::Pages, 23),
+    ("app/shell_wol/live_service.rs", Layer::Pages, 22),
     ("app/shell_wol/live_service/events.rs", Layer::Entry, 3),
     ("app/shell_wol/live_service/events.rs", Layer::Pages, 10),
     ("app/shell_wol/live_service/http.rs", Layer::Pages, 8),

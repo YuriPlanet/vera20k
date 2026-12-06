@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
 //! Render a PNG contact sheet of the shipped movie subtitles through the
 //! game's own text pipeline, for reviewing issue 5381 (clipped CJK tops and
 //! the optional dark outline) over dark and light movie frames.

@@ -97,11 +97,7 @@ fn live_avoid_threats_membership_reads_admitted_house_grid_through_search_and_sn
         .spawn_object("MTNK", "Russians", 16, 19, 0, &rules)
         .unwrap();
     assert_eq!(
-        sim.substrate
-            .entities
-            .get(enemy)
-            .unwrap()
-            .cached_spatial_threat(),
+        sim.substrate.entities.cached_spatial_threat(enemy),
         Some(100)
     );
     assert!(

@@ -68,7 +68,7 @@ pub fn log_resident(stage: &str) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_util))]
 mod tests {
     use super::parse_status;
 

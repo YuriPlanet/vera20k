@@ -15,6 +15,8 @@ use vera20k_wasm_ext::{Invalid, Status};
 use super::Host;
 use crate::map::entities::EntityCategory;
 use crate::rules::mission_data::MissionType;
+use crate::sim::building_power::set_building_offline;
+use crate::sim::building_power::set_building_online;
 use crate::sim::combat::TargetKind;
 use crate::sim::command::Command;
 use crate::sim::world::entity_object_type;
@@ -104,12 +106,42 @@ impl Host<'_, '_> {
             return Status::Ok;
         }
         let turned = if online {
-            self.sim
-                .go_building_online(id, self.rules, self.frame_effects)
+            set_building_online(
+                &mut self.sim.substrate,
+                &self.sim.interner,
+                &self.sim.session,
+                &mut self.sim.fog,
+                &self.sim.house_alliances,
+                &mut self.sim.lifecycle_outputs,
+                &mut self.sim.lighting_sources,
+                &mut self.sim.houses,
+                &self.sim.map,
+                &mut self.sim.power_states,
+                id,
+                self.rules,
+            )
         } else {
-            self.sim
-                .go_building_offline(id, self.rules, self.frame_effects)
+            set_building_offline(
+                &mut self.sim.substrate,
+                &self.sim.interner,
+                &self.sim.session,
+                &mut self.sim.fog,
+                &self.sim.house_alliances,
+                &mut self.sim.lifecycle_outputs,
+                &mut self.sim.lighting_sources,
+                &mut self.sim.houses,
+                &self.sim.map,
+                &mut self.sim.power_states,
+                id,
+                self.rules,
+            )
         };
-        if turned { Status::Ok } else { Status::Refused }
+        if turned {
+            self.sim
+                .apply_call_follow_ups(self.rules, self.frame_effects);
+            Status::Ok
+        } else {
+            Status::Refused
+        }
     }
 }

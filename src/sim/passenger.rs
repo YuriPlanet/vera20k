@@ -2186,13 +2186,13 @@ fn is_at_or_below_red_hp(current: i32, strength: i32, condition_red: f64) -> boo
 
 /// Map buildings that pass between the civilian house and their first occupant's house.
 pub(crate) fn uses_civilian_garrison_ownership(
-    sim: &Simulation,
+    levels: &crate::sim::world::TypeTechLevels,
     building: &GameEntity,
     object: &ObjectType,
 ) -> bool {
     building.category() == EntityCategory::Structure
         && object.can_be_occupied
-        && sim.object_tech_level(object) == -1
+        && levels.get(object) == -1
 }
 
 /// Building AI4401A3 and CheckAutoSellOrCivilian458200. Only map garrisons
@@ -2212,7 +2212,7 @@ pub(crate) fn reconcile_civilian_garrison_owner_for_building(
     let Some(object) = sim.object_type(building.type_ref(), rules) else {
         return false;
     };
-    if !uses_civilian_garrison_ownership(sim, building, object) {
+    if !uses_civilian_garrison_ownership(&sim.type_tech_levels, building, object) {
         return false;
     }
     if is_at_or_below_red_hp(
@@ -2513,9 +2513,7 @@ ConditionYellow=50%
             assert!(
                 sim.substrate
                     .entities
-                    .get(stable_id)
-                    .unwrap()
-                    .cached_spatial_threat()
+                    .cached_spatial_threat(stable_id)
                     .is_some(),
                 "admitted fixture Unlimbo publishes Techno+508"
             );
@@ -2573,9 +2571,7 @@ ConditionYellow=50%
             assert!(
                 sim.substrate
                     .entities
-                    .get(stable_id)
-                    .unwrap()
-                    .cached_spatial_threat()
+                    .cached_spatial_threat(stable_id)
                     .is_some(),
                 "admitted fixture Unlimbo publishes Techno+508"
             );

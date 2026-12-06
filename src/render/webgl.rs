@@ -10,8 +10,8 @@
 //! - Compute and independent blending become ordered render-target passes in
 //!   the owning renderer.
 //!
-//! wgpu-hal 30 GLES reports no VIEW_FORMATS, storage or compute on WebGL:
-//! https://docs.rs/crate/wgpu-hal/30.0.1/source/src/gles/adapter.rs
+//! wgpu-hal 31 GLES reports no VIEW_FORMATS, storage or compute on WebGL:
+//! https://docs.rs/crate/wgpu-hal/31.0.1/source/src/gles/adapter.rs
 
 use super::gpu::webgl_fallback;
 
@@ -192,6 +192,7 @@ pub(crate) fn empty_table(
         wgpu::TextureFormat::R32Float | wgpu::TextureFormat::R32Uint
     ));
     device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some(label),
         size: wgpu::Extent3d {
             width: TABLE_WIDTH,

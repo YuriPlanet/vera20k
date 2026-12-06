@@ -86,10 +86,10 @@ fn mission_state(actor: &crate::sim::game_entity::GameEntity) -> Value {
         "rearm":[actor.seldom.rearm_timer.start_frame(),actor.seldom.rearm_timer.duration()]})
 }
 
-fn passive_scan_state(actor: &crate::sim::game_entity::GameEntity) -> Value {
-    json!({"timer":[actor.passive_scan.timer().start_frame(),actor.passive_scan.timer().duration()],
-        "last_frame":actor.passive_scan.last_scan_frame(),
-        "acquired":actor.passive_scan.acquired()})
+fn passive_scan_state(passive_scan: crate::sim::world::PassiveScan) -> Value {
+    json!({"timer":[passive_scan.timer().start_frame(),passive_scan.timer().duration()],
+        "last_frame":passive_scan.last_scan_frame(),
+        "acquired":passive_scan.acquired()})
 }
 
 fn paid_diagnostic(
@@ -105,7 +105,7 @@ fn paid_diagnostic(
         "native_id":actor.native_unique_id(),
         "next_native_id":sim.native_unique_ids.as_ref().unwrap().current_raw(),
         "mission":mission_state(actor),
-        "passive_scan":passive_scan_state(actor),
+        "passive_scan":passive_scan_state(sim.substrate.entities.passive_scan(id).unwrap()),
         "bullets":sim.projectiles.iter().filter(|(_,b)|b.source_id() == id)
             .map(|(_,b)|b).collect::<Vec<_>>(),
         "anims":sim.substrate.anims.iter().filter(|(id, _)| !ambient_anims.contains(id))
@@ -191,7 +191,7 @@ fn paid_snapshot(
         "native_id":actor.native_unique_id(),
         "next_native_id":sim.native_unique_ids.as_ref().unwrap().current_raw(),
         "mission":mission_state(actor),
-        "passive_scan":passive_scan_state(actor),
+        "passive_scan":passive_scan_state(sim.substrate.entities.passive_scan(id).unwrap()),
         "actor": {"position":[position.x,position.y,position.z],
             "health":actor.health.current(),"mission":actor.mission.current().raw(),
             "queued":actor.mission.queued().raw(),

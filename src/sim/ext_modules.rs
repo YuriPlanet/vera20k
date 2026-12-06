@@ -507,6 +507,10 @@ pub struct ExtModules {
     /// (frame, lines shown) for [`MAX_SHOWN_LOG_LINES`]; not saved, it
     /// only limits what the players see.
     shown_log: (u32, u32),
+    /// The last line a module logged since [`Simulation::init_ext_slot`]
+    /// cleared it, for the stop reason when that `vera_init` faults; not
+    /// saved.
+    last_log: Option<String>,
     /// How deep the module trigger chain on the stack is and how many
     /// chained firings this frame ran ([`chains`]). Zero between frames;
     /// not saved.
@@ -1042,6 +1046,7 @@ impl Host<'_, '_> {
             occupancy: &self.sim.substrate.occupancy,
             raw_occupation: &self.sim.substrate.raw_cell_occupation,
             entities: &self.sim.substrate.entities,
+            bombs: &self.sim.bombs,
             voxel_anims: &self.sim.substrate.voxel_anims,
             interner: &self.sim.interner,
             type_tech_levels: &self.sim.type_tech_levels,
@@ -1080,6 +1085,7 @@ pub(crate) struct Reader<'a> {
     pub(crate) occupancy: &'a OccupancyGrid,
     pub(crate) raw_occupation: &'a RawCellOccupationGrid,
     pub(crate) entities: &'a EntityStore,
+    pub(crate) bombs: &'a crate::sim::bomb::BombList,
     pub(crate) voxel_anims: &'a VoxelAnimStore,
     pub(crate) interner: &'a StringInterner,
     pub(crate) type_tech_levels: &'a TypeTechLevels,
@@ -1336,6 +1342,7 @@ impl SimHost for Host<'_, '_> {
     fn log(&mut self, line: &str) {
         log::info!(target: "ext_module", "{:?}: {line}", self.source);
         self.sim.ext_modules.keep_log(line.to_owned());
+        self.sim.ext_modules.last_log = Some(line.to_owned());
         let frame = self.sim.session.binary_frame();
         let shown = &mut self.sim.ext_modules.shown_log;
         if shown.0 != frame {
@@ -1786,6 +1793,7 @@ const READABLE: &[&str] = &[
     "Destination",
     "WeaponReady",
     "Deployed",
+    "OnMap",
     "UnderConstruction",
     "Parasite",
     // Objects past the first set (props.rs).
@@ -2206,9 +2214,9 @@ impl Reader<'_> {
         };
         let centre = match query.area {
             Area::Map => None,
-            Area::Circle { cell, .. } | Area::Rect { cell, .. } => match decode_ref(cell)? {
-                Some(Ref::Cell { x, y }) => Some((x, y)),
-                _ => return Err(Invalid(format!("{cell:#x} is not a cell reference"))),
+            Area::Circle { cell, .. } | Area::Rect { cell, .. } => match self.area_cell(cell)? {
+                Some((x, y)) => Some((x as u16, y as u16)),
+                None => return Ok((FindPage::default(), Status::NotFound)),
             },
         };
         let after = u64::try_from(query.after).unwrap_or(0);
@@ -2640,6 +2648,7 @@ fn insert_ext_slot(
 impl Simulation {
     /// Runs a new slot's `vera_init`; a fault removes the slot.
     fn init_ext_slot(&mut self, rules: &RuleSet, position: usize) -> Result<(), String> {
+        self.ext_modules.last_log = None;
         let result = self.call_ext_module(
             rules,
             Some(rules.overlay_registry()),
@@ -2648,12 +2657,16 @@ impl Simulation {
             Export::Init,
             ONCE_BUDGET,
         );
+        let last_log = self.ext_modules.last_log.take();
         match result {
             Ok(_) => Ok(()),
             Err(fault) => {
                 self.ext_modules.slots.remove(position);
                 self.ext_modules.declare_vars();
-                Err(format!("vera_init {fault}"))
+                Err(stop_reason(
+                    format!("vera_init {fault}"),
+                    last_log.as_deref(),
+                ))
             }
         }
     }
@@ -2774,6 +2787,8 @@ pub(crate) fn restore_ext_modules(
     ext_modules
         .modifiers
         .refresh_all(&mut *entities, &mut *houses);
+    // The seats follow the saved claims; their sight maps are in the fog.
+    claims::sync_module_seats(houses, &ext_modules.claims);
     if !ext_modules.slots.is_empty() {
         triggers.set_client_forwarding(true);
     }
@@ -3083,6 +3098,27 @@ impl Simulation {
     }
 }
 
+/// Why a module stopped before the match started, with `last_log`, the last
+/// line it logged in the call that stopped. The TypeScript SDK logs
+/// `abort: <message> at <file>:<line>:<column>` just before it traps, and
+/// this text is all the players see: no log line reaches their message list
+/// before the match starts. The line is quoted with its control characters
+/// escaped, at most [`SHOWN_LOG_CHARS`] characters once escaped.
+fn stop_reason(reason: String, last_log: Option<&str>) -> String {
+    let Some(line) = last_log else {
+        return reason;
+    };
+    let mut width = 0;
+    let cut: String = line
+        .chars()
+        .take_while(|c| {
+            width += c.escape_debug().len();
+            width <= SHOWN_LOG_CHARS
+        })
+        .collect();
+    format!("{reason}; its last log line: {cut:?}")
+}
+
 /// Stops a module for good. Its completed effects stay (RFC section 3).
 fn disable_ext_module(
     trigger_effects: &mut FrameChannel<crate::sim::trigger_runtime::TriggerEffect>,
@@ -3105,6 +3141,9 @@ fn disable_ext_module(
     slot.orders.clear();
     let source = slot.source;
     // Its house domain claims; the native AI takes them back (RFC 6i).
+    // The seats stay seats (`claims::SEAT_SIGHT`), so the seat list does
+    // not change here; a house claimed earlier in this object pass is
+    // seated, with its sight, at the pass's end (`settle_module_seats`).
     ext_modules.claims.release(source);
     // Its waiting client messages.
     ext_modules.messages.clear(source);
@@ -3133,6 +3172,15 @@ mod ini_trigger_tests;
 #[cfg(all(test, tests_sim_c_g))]
 #[path = "ext_modules_decide_tests.rs"]
 mod decide_tests;
+
+#[cfg(all(test, tests_sim_c_g, tests_sim_production))]
+pub(crate) fn veto_queued_type_for_test(handle: u32) -> Vec<u8> {
+    decide_tests::module(
+        vera20k_wasm_ext::decide::EVENT_PRODUCTION_QUEUED,
+        decide_tests::REFUSE,
+        type_ref(vera20k_wasm_ext::NAME_TECHNO_TYPE, handle),
+    )
+}
 
 #[cfg(all(test, tests_sim_c_g))]
 #[path = "ext_modules_flight_tests.rs"]
@@ -3163,8 +3211,16 @@ mod claim_tests;
 mod drive_tests;
 
 #[cfg(all(test, tests_sim_c_g))]
+#[path = "ext_modules_waypoint_tests.rs"]
+mod waypoint_tests;
+
+#[cfg(all(test, tests_sim_c_g))]
 #[path = "ext_modules_order_tests.rs"]
 mod order_tests;
+
+#[cfg(all(test, tests_sim_c_g))]
+#[path = "ext_modules_on_map_tests.rs"]
+mod on_map_tests;
 
 #[cfg(all(test, tests_sim_c_g))]
 #[path = "ext_modules_control_tests.rs"]

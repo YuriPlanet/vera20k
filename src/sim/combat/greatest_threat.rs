@@ -796,6 +796,7 @@ pub(crate) struct ScanWorld<'a> {
     pub(crate) occupancy: &'a OccupancyGrid,
     pub(crate) raw_occupation: &'a RawCellOccupationGrid,
     pub(crate) entities: &'a EntityStore,
+    pub(crate) bombs: &'a crate::sim::bomb::BombList,
     pub(crate) voxel_anims: &'a VoxelAnimStore,
     pub(crate) interner: &'a StringInterner,
     pub(crate) type_tech_levels: &'a TypeTechLevels,
@@ -865,6 +866,7 @@ impl<'a> ScanWorld<'a> {
         ScannerStanding {
             house,
             human: house.is_none_or(|house| house.is_controlled_by_human(policy)),
+            player_disguise_rules: house.is_none_or(|house| house.uses_player_rules(policy)),
             requires_player_discovery: campaign_discovery
                 && !self.session.execution_topology().is_lockstep(),
             respects_passive_houses: !campaign_discovery,
@@ -972,6 +974,7 @@ impl<'a> ScanWorld<'a> {
             state,
             self.occupancy,
             self.entities,
+            self.bombs,
             self.voxel_anims,
             self.interner,
             self.terrain_objects,
@@ -1333,6 +1336,8 @@ struct ScannerStanding<'a> {
     house: Option<&'a crate::sim::house_state::HouseState>,
     /// `HouseClass::IsControlledByHuman @ 0x0050B730` of the owner.
     human: bool,
+    /// Whose units use the player's disguise detection, including Brutal VERA.
+    player_disguise_rules: bool,
     /// The local player's discovery bytes may filter acquisition.
     requires_player_discovery: bool,
     /// Native passive-owner restrictions and their building exception.
@@ -1350,6 +1355,7 @@ impl<'a> ScannerStanding<'a> {
             return Self {
                 house: None,
                 human: true,
+                player_disguise_rules: true,
                 requires_player_discovery: false,
                 respects_passive_houses: true,
                 team: None,
@@ -2722,8 +2728,14 @@ fn evaluate_candidate(
     }
 
     // G3 sits between the fire-error probe and the verses gate.
-    if rejects_vhp_candidate(ctx.attacker_obj.vhp_scan, candidate.estimated_health.get()) {
-        return None;
+    if ctx.attacker_obj.vhp_scan == VhpScan::Strong {
+        let candidate_estimated_health = ctx
+            .entities
+            .estimated_health(candidate.stable_id())
+            .map_or(candidate.health.current(), |est| est.get());
+        if rejects_vhp_candidate(ctx.attacker_obj.vhp_scan, candidate_estimated_health) {
+            return None;
+        }
     }
     // G4 `0x006F7D19..0x006F7D4F`: a scanner with no weapon in the selected
     // slot skips the floor test (`test ebp,ebp ; je 0x6f7d55 @ 0x006F7D1B`).
@@ -3117,7 +3129,7 @@ fn evaluate_candidate(
         candidate_disguised_to_attacker,
         ctx.attacker_obj.detect_disguise,
         blink,
-        ctx.standing.human,
+        ctx.standing.player_disguise_rules,
     ) {
         crate::sim::cloak_disguise::DisguiseGateOutcome::Accept => {}
         crate::sim::cloak_disguise::DisguiseGateOutcome::Reject => {
@@ -3126,7 +3138,7 @@ fn evaluate_candidate(
             if candidate_disguised_to_attacker
                 && !ctx.attacker_obj.detect_disguise
                 && blink == 0
-                && !ctx.standing.human
+                && !ctx.standing.player_disguise_rules
             {
                 state.met_idle_disguise = true;
             }
@@ -3314,12 +3326,20 @@ fn evaluate_candidate(
     );
     let score = score?;
     let score = truncate_score(score);
-    let score = adjust_vhp_score(
-        ctx.attacker_obj.vhp_scan,
-        candidate.estimated_health.get(),
-        candidate_obj.strength,
-        score,
-    );
+    let score = if ctx.attacker_obj.vhp_scan == VhpScan::Normal {
+        let candidate_estimated_health = ctx
+            .entities
+            .estimated_health(candidate.stable_id())
+            .map_or(candidate.health.current(), |est| est.get());
+        adjust_vhp_score(
+            ctx.attacker_obj.vhp_scan,
+            candidate_estimated_health,
+            candidate_obj.strength,
+            score,
+        )
+    } else {
+        score
+    };
     let all_to_hunt = ctx.standing.house.is_some_and(|house| {
         crate::sim::house_strategy::all_to_hunt_score_override(house, candidate.owner()).is_some()
     });
@@ -3538,6 +3558,7 @@ fn probe_is_illegal(
     state: &mut ScanState,
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -3557,6 +3578,7 @@ fn probe_is_illegal(
     let subject = super::fire_error_world::FireSubject {
         occupancy,
         entities,
+        bombs,
         voxel_anims,
         interner,
         terrain_objects,
@@ -3917,6 +3939,7 @@ mod tests {
                 sim.playfield_bounds(),
                 sim.playfield_size_height(),
                 &mut sim.substrate,
+                &sim.bombs,
                 &sim.interner,
                 &sim.type_tech_levels,
                 &sim.terrain_objects,
