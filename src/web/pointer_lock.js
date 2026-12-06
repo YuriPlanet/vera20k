@@ -1,0 +1,50 @@
+// The Lock Cursor option in the browser: the Pointer Lock API takes the whole pointer,
+// and the game moves its own cursor from the mouse's motion (`OsPointer::locked`).
+// The YuriNET web launcher locks the RA2 recompiled engine's pointer the same way.
+
+// iPhone and iPad are left out. iOS WebKit has no `document.exitPointerLock`, so
+// releasing threw on every frame and the page stayed black. An iPad says it is
+// a Mac but has touch points.
+function isAppleTouch(navigator) {
+    const platform = navigator.userAgentData?.platform || navigator.platform || '';
+    return /^(iphone|ipad|ipod)/i.test(platform)
+        || (/^mac/i.test(platform) && navigator.maxTouchPoints > 1);
+}
+
+export function pointerLockSupported(canvas) {
+    const document = canvas.ownerDocument;
+    const navigator = document.defaultView.navigator;
+    return typeof canvas.requestPointerLock === 'function'
+        && typeof document.exitPointerLock === 'function'
+        && !isAppleTouch(navigator);
+}
+
+export function pointerLocked(canvas) {
+    return canvas.ownerDocument.pointerLockElement === canvas;
+}
+
+// `unadjustedMovement` asks for raw mouse counts, so a fast flick into a screen
+// edge does not arrive as one large jump. macOS keeps its acceleration, without
+// which the cursor moves several times slower than the player is used to. A
+// browser that refuses the option for any reason but a missing click locks
+// the plain way; a missing click is retried by the next click in the game.
+export function requestPointerLock(canvas) {
+    if (pointerLocked(canvas)) return;
+    const navigator = canvas.ownerDocument.defaultView.navigator;
+    const plain = () => {
+        try { canvas.requestPointerLock()?.catch?.(() => {}); } catch {}
+    };
+    try {
+        const mac = /^mac/i.test(navigator.userAgentData?.platform || navigator.platform || '');
+        const result = mac ? canvas.requestPointerLock() : canvas.requestPointerLock({ unadjustedMovement: true });
+        result?.catch?.(error => {
+            if (error?.name !== 'NotAllowedError' && !pointerLocked(canvas)) plain();
+        });
+    } catch (error) {
+        if (error?.name !== 'NotAllowedError') plain();
+    }
+}
+
+export function exitPointerLock(canvas) {
+    if (pointerLocked(canvas)) canvas.ownerDocument.exitPointerLock();
+}

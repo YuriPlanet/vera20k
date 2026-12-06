@@ -3,6 +3,7 @@ pub(crate) mod graphics_loss;
 pub(crate) mod ime;
 pub(crate) mod loop_wake;
 pub(crate) mod mobile_hud;
+pub(crate) mod pointer_lock;
 pub(crate) mod retail_reader;
 #[cfg(feature = "wasm-threads")]
 pub(crate) mod sim_worker;
@@ -793,6 +794,10 @@ fn run(
     }
     let event_loop =
         winit::event_loop::EventLoop::new().map_err(|e| JsValue::from_str(&e.to_string()))?;
+    // The Lock Cursor option moves the game's cursor from the mouse's motion while the
+    // page holds the pointer (`PlatformState::move_locked_cursor`), also while the chat
+    // box rather than the canvas has the focus.
+    event_loop.listen_device_events(winit::event_loop::DeviceEvents::Always);
     LIFECYCLE
         .with(|slot| slot.borrow_mut().start(external))
         .map_err(|error| JsValue::from_str(&error))?;

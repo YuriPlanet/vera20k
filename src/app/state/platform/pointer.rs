@@ -40,6 +40,16 @@ pub(crate) struct OsPointer {
     /// exactly one unhide (`set_arrow_hidden`).
     #[cfg(target_os = "macos")]
     arrow_hidden: bool,
+    /// The browser's lock (`web::pointer_lock`) takes the whole pointer: its
+    /// position stops where the lock began, and the game's cursor follows the
+    /// mouse's motion instead. The last position the pointer reported,
+    /// unlocked, in window pixels: where the game's cursor starts under a lock.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    window_position: (f64, f64),
+    /// The game's cursor while the page holds the pointer, in window pixels;
+    /// `None` while it does not.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    locked_position: Option<(f64, f64)>,
 }
 
 impl Default for OsPointer {
@@ -51,6 +61,10 @@ impl Default for OsPointer {
             os_cursor_visible: None,
             #[cfg(target_os = "macos")]
             arrow_hidden: false,
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            window_position: (0.0, 0.0),
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            locked_position: None,
         }
     }
 }
@@ -299,13 +313,29 @@ impl PlatformState {
             self.pointer.held =
                 cursor_clip_wanted(self.pointer.confined, self.focus.window_active());
         }
-        // The browser holds no pointer: winit cannot confine one there, and its
-        // release calls `document.exitPointerLock`, which iOS WebKit lacks, so the
-        // call threw through every frame and the page stayed black.
+        // The browser cannot confine the pointer, only take it whole (Pointer
+        // Lock); the game then moves its own cursor (`move_locked_cursor`). The
+        // lock takes only inside a click or key press, so the per-frame re-assert
+        // never asks for it: an explicit choice, a focus regain or a click in the
+        // game does (`relock_cursor_on_click`). The browser lets go on its own
+        // (Escape, another tab), so `held` is read back from the page each time.
+        // Off on iPhone and iPad (`web::pointer_lock::supported`) and under the
+        // touch overlay.
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         {
-            let _ = verbose;
-            self.pointer.held = false;
+            use crate::web::pointer_lock;
+            let wanted = cursor_clip_wanted(self.pointer.confined, self.focus.window_active())
+                && !crate::app::mobile_hud::active()
+                && pointer_lock::supported();
+            let locked = pointer_lock::locked();
+            if !wanted {
+                if locked {
+                    pointer_lock::release();
+                }
+            } else if !locked && verbose {
+                pointer_lock::request();
+            }
+            self.pointer.held = wanted && locked;
         }
         // Other platforms: use winit's Confined grab. On X11 this confines the
         // pointer to the window; on pure Wayland cursor confinement is unsupported
@@ -373,7 +403,8 @@ impl PlatformState {
                 ClipCursor(std::ptr::null());
             }
         }
-        // The browser holds none (`apply_cursor_confinement_impl`).
+        // The browser lets go of a locked pointer itself when the page loses
+        // the focus (`apply_cursor_confinement_impl`).
         #[cfg(not(any(
             target_os = "windows",
             all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
@@ -396,6 +427,59 @@ impl PlatformState {
             self.pointer.confined = true;
             self.apply_cursor_confinement();
         }
+        // The browser lets go of a locked pointer by itself (Escape, another
+        // tab) while the lock stays chosen; a click in the game, which the
+        // browser accepts a lock from, asks again. No click, no recapture.
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        if self.pointer.confined && !self.pointer.held && self.owns_pointer() {
+            self.apply_cursor_confinement();
+        }
+    }
+
+    /// A pointer position from the browser, in window pixels. While the page
+    /// holds the pointer the browser keeps reporting where the lock began, so
+    /// the game's cursor stays where the mouse's motion took it
+    /// (`move_locked_cursor`); unlocked, the position is the pointer's own.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    pub(crate) fn browser_cursor_position(
+        &mut self,
+        position: winit::dpi::PhysicalPosition<f64>,
+    ) -> winit::dpi::PhysicalPosition<f64> {
+        if crate::web::pointer_lock::locked() {
+            let (x, y) = *self
+                .pointer
+                .locked_position
+                .get_or_insert(self.pointer.window_position);
+            winit::dpi::PhysicalPosition::new(x, y)
+        } else {
+            self.pointer.locked_position = None;
+            self.pointer.window_position = (position.x, position.y);
+            position
+        }
+    }
+
+    /// The mouse's motion while the page holds the pointer, in physical
+    /// pixels: move the game's cursor, kept inside the window as a confined
+    /// pointer is. `None` while the page does not hold it.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    pub(crate) fn move_locked_cursor(
+        &mut self,
+        (dx, dy): (f64, f64),
+    ) -> Option<winit::dpi::PhysicalPosition<f64>> {
+        if !crate::web::pointer_lock::locked() {
+            return None;
+        }
+        let size = self.window.inner_size();
+        let (x, y) = self
+            .pointer
+            .locked_position
+            .unwrap_or(self.pointer.window_position);
+        let moved = (
+            (x + dx).clamp(0.0, f64::from(size.width.saturating_sub(1))),
+            (y + dy).clamp(0.0, f64::from(size.height.saturating_sub(1))),
+        );
+        self.pointer.locked_position = Some(moved);
+        Some(winit::dpi::PhysicalPosition::new(moved.0, moved.1))
     }
 
     /// Flip the window cursor lock  and re-apply it immediately.
@@ -453,8 +537,7 @@ fn current_cursor_clip() -> Option<(i32, i32, i32, i32)> {
 /// Whether the player's lock should hold the OS pointer right now. The clip is
 /// a system-wide setting, so it may only stand while the game window owns the
 /// foreground; a window launched behind the caller must leave the pointer free.
-/// The browser holds no pointer.
-#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+/// The browser's lock follows the same rule.
 fn cursor_clip_wanted(cursor_confined: bool, window_foreground: bool) -> bool {
     cursor_confined && window_foreground
 }

@@ -2749,6 +2749,19 @@ impl ApplicationHandler for App {
         {
             return;
         }
+        // The Lock Cursor option in the browser: while the page holds the
+        // pointer, the game's cursor is where the mouse's motion took it
+        // (`PlatformState::browser_cursor_position`).
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let event = match (event, self.state.as_mut()) {
+            (WindowEvent::CursorMoved { device_id, position }, Some(state)) => {
+                WindowEvent::CursorMoved {
+                    device_id,
+                    position: state.platform.browser_cursor_position(position),
+                }
+            }
+            (event, _) => event,
+        };
         // Any event but a redraw may change the next picture; pointer motion
         // alone has a limit of its own.
         if let Some(state) = self.state.as_mut() {
@@ -3739,6 +3752,35 @@ impl ApplicationHandler for App {
             }
             _ => {}
         }
+    }
+
+    /// The mouse's motion while the page holds the pointer (the Lock Cursor
+    /// option in the browser) moves the game's cursor as a pointer move would.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    fn device_event(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        device_id: winit::event::DeviceId,
+        event: winit::event::DeviceEvent,
+    ) {
+        let winit::event::DeviceEvent::MouseMotion { delta } = event else {
+            return;
+        };
+        let Some(state) = self.state.as_mut() else {
+            return;
+        };
+        let Some(position) = state.platform.move_locked_cursor(delta) else {
+            return;
+        };
+        let window_id = state.platform.window.id();
+        self.window_event(
+            event_loop,
+            window_id,
+            WindowEvent::CursorMoved {
+                device_id,
+                position,
+            },
+        );
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
