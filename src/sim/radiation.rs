@@ -427,7 +427,6 @@ pub struct RadiationState {
     next_site_id: u64,
     /// VERA-only monotonic counter bumped whenever a detonation creates or
     /// merges a radiation site. Never serialized or hashed.
-    #[serde(skip)]
     generation: u64,
 }
 
