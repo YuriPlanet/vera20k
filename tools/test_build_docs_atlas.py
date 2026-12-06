@@ -198,5 +198,47 @@ class BuildDocsAtlasTest(unittest.TestCase):
             self.assertFalse(chinese["human"])
 
 
+    def test_page_order_and_sizes_do_not_depend_on_the_host(self):
+        """The Atlas numbers its documents by path, so the order may not follow
+        the host: Windows compares paths case-folded, POSIX compares them byte
+        by byte, and a CRLF checkout must not change a page's published size."""
+        with tempfile.TemporaryDirectory() as tmp:
+            docs = Path(tmp) / "docs"
+            (docs / "en").mkdir(parents=True)
+            (docs / "index.md").write_text("# Docs\n", encoding="utf-8")
+            (docs / "en" / "Networking.md").write_text(
+                "# Networking\n\nText.\n", encoding="utf-8"
+            )
+            (docs / "en" / "aarch64-linux.md").write_text(
+                "# arm64\n\nText.\n", encoding="utf-8"
+            )
+            page = "# Windows\n\nOne paragraph.\n\nAnother paragraph.\n"
+            (docs / "en" / "crlf.md").write_bytes(
+                page.replace("\n", "\r\n").encode("utf-8")
+            )
+            (docs / "en" / "lf.md").write_bytes(page.encode("utf-8"))
+            env = os.environ.copy()
+            env["VERA_DOCS_ROOT"] = str(docs)
+            subprocess.run(
+                [sys.executable, "-m", "tools.build_docs_atlas"],
+                cwd=ROOT,
+                env=env,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            data = json.loads(
+                (docs / "atlas" / "atlas-data.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(
+                [d["path"] for d in data["docs"]],
+                ["en/Networking.md", "en/aarch64-linux.md", "en/crlf.md", "en/lf.md"],
+            )
+            crlf = next(d for d in data["docs"] if d["path"] == "en/crlf.md")
+            lf = next(d for d in data["docs"] if d["path"] == "en/lf.md")
+            self.assertEqual(crlf["bytes"], lf["bytes"])
+            self.assertEqual(lf["bytes"], len(page.encode("utf-8")))
+
+
 if __name__ == "__main__":
     unittest.main()
