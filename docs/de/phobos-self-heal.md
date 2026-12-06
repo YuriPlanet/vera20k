@@ -163,8 +163,8 @@ Zeichenzustand.
   Zwei-Arm-Fallback und beide Gebäude-Art-Rückgabepfade.
 - `sim/particles/spawn.rs` — `self_heal_tail_applies`, gemeinsam genutzt vom
   Rauchabschluss und vom Gebäude-Art-Abschluss.
-- `sim/building_art.rs` — `toggle_building_damaged_anims`, der explizite
-  `0x00451EE0`-Arm.
+- `sim/building_art.rs` — `set_building_damage_state(..., false, ...)`, der
+  explizite `0x00451EE0`-Arm.
 - `app/presentation/ui_overlays.rs` — Phobos-Pip-Frame, Offset, Blink-Selektor
   und die Fundament-/Höhenposition des Gebäudes.
 - `rules/ruleset/config_hash.rs` — Limits, Teilen-Schalter und per-Typ
@@ -183,7 +183,7 @@ Gesundheits-/Höhenprüfung:
   `SelfHealing=yes`-Gebäude um, das den Abschluss pro Objekt erreicht; er hat
   keine Vorher-beschädigt-Prüfung, wie der Hook.
 
-VERA ruft nach beiden Pulsen `toggle_building_damaged_anims(false)` auf dem
+VERA ruft nach beiden Pulsen `set_building_damage_state(..., false, ...)` auf dem
 `0x00451EE0`-Zuständigen auf; dadurch wird ein belegter Beschädigungsarm auch
 dann durch die normale Animation ersetzt, wenn der Höhenarm die Gesundheitsanzeige
 im beschädigten Bereich lässt. Der Renderer liest `building_art` in jedem Frame,

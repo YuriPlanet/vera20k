@@ -146,8 +146,8 @@ period (`CurrentFrame % period <= 5`), using ordinary draw state otherwise.
   fallback and both building-art return paths.
 - `sim/particles/spawn.rs` — `self_heal_tail_applies`, shared by the smoke
   retirement and the building art tail.
-- `sim/building_art.rs` — `toggle_building_damaged_anims`, the explicit
-  `0x00451EE0` arm.
+- `sim/building_art.rs` — `set_building_damage_state(..., false, ...)`, the
+  explicit `0x00451EE0` arm.
 - `app/presentation/ui_overlays.rs` — the Phobos pip frame, offset, blinking
   selector and the building foundation/height position.
 - `rules/ruleset/config_hash.rs` — the caps, sharing switches and per-type
@@ -165,9 +165,9 @@ Phobos building-art tails share that health/height gate:
   reaches the stock per-object tail; it has no pre-heal damage gate, matching
   the hook.
 
-VERA calls `toggle_building_damaged_anims(false)` on the `0x00451EE0` owner
-after either pulse, so an occupied damage arm is replaced even when the height
-arm keeps the health reading damaged. The renderer reads `building_art` every
+VERA calls `set_building_damage_state(..., false, ...)` on the `0x00451EE0`
+owner after either pulse, so an occupied damage arm is replaced even when the
+height arm keeps the health reading damaged. The renderer reads `building_art` every
 frame, so the native `Mark(Change)` needs no separate VERA operation. The
 earlier `ApplyGainedSelfHeal` residual is closed, and the stock
 `SelfHealing=yes` path is covered too.

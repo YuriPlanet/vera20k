@@ -132,7 +132,7 @@ y = offset.Y - 30/2 * foundationHeight - ArtHeight * 30/2
   两条建筑美术返回路径。
 - `sim/particles/spawn.rs` — `self_heal_tail_applies`，由烟雾停用和建筑
   美术尾部共用。
-- `sim/building_art.rs` — `toggle_building_damaged_anims`，显式的
+- `sim/building_art.rs` — `set_building_damage_state(..., false, ...)`，显式的
   `0x00451EE0` 臂。
 - `app/presentation/ui_overlays.rs` — Phobos pip 帧、偏移、闪烁 selector
   和建筑地基/高度位置。
@@ -150,7 +150,7 @@ y = offset.Y - 30/2 * foundationHeight - ArtHeight * 30/2
   切换；它没有治疗前受损门，与 hook 一致。
 
 VERA 在任一脉冲后对 `0x00451EE0` 的归属者调用
-`toggle_building_damaged_anims(false)`，因此即使高度臂让生命值仍停在受损
+`set_building_damage_state(..., false, ...)`，因此即使高度臂让生命值仍停在受损
 区间，也会将已占用的受损动画替换回普通动画。渲染每帧读取 `building_art`，
 所以原版的 `Mark(Change)` 不需要单独的 VERA 操作。此前记录的
 `ApplyGainedSelfHeal` 残留已关闭，原版 `SelfHealing=yes` 路径也已覆盖。
