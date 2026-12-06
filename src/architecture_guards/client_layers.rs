@@ -871,6 +871,8 @@ const LAYER_PINS: &[(&str, Layer, usize)] = &[
     ("app/startup.rs", Layer::Entry, 1),
     ("app/startup.rs", Layer::Pages, 1),
     ("app/state/platform.rs", Layer::Input, 2),
+    ("app/telemetry_map_view.rs", Layer::Entry, 1),
+    ("app/telemetry_map_view.rs", Layer::Input, 2),
     ("app/telemetry_server.rs", Layer::Input, 3),
     ("app/types.rs", Layer::Input, 1),
     ("app/ui_modules/local.rs", Layer::Entry, 1),
