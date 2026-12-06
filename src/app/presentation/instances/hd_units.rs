@@ -62,12 +62,12 @@ fn still(part: &VoxelPart) -> Option<SmolStr> {
 /// single-frame HD picture.
 ///
 /// Ordinary types resolve through `rules.loaded_voxel_model(type_id)`. A
-/// `NoSpawnAlt=yes` unit with its spawns away draws `<type>WO`, which has no
-/// rules section of its own: stock YR stores `<Image>WO` in the base type's
-/// `auxiliary` slot (when `Turret=no`), while Ares and `Turret=yes` `WO`
-/// variants load `<Image>WO` by name (`unit_atlas`). Ares `WaterImage=`
-/// variants without a rules section of their own also resolve by name when
-/// single-frame (`body_frames <= 1`).
+/// `NoSpawnAlt=yes` unit with its spawns away draws `<ID>WO`, which has no
+/// rules section of its own: the unit atlas loads that VXL by name, whatever
+/// the base type's `Image=` (`voxel_frame_catalog::unit_atlas_variants`), and
+/// so does its picture. Ares `WaterImage=` variants without a rules section of
+/// their own also resolve by name. Either only when single-frame
+/// (`body_frames <= 1`).
 fn body_image_for(
     rules: &crate::rules::ruleset::RuleSet,
     type_id: &str,
@@ -85,27 +85,13 @@ fn body_image_for(
                 .eq_ignore_ascii_case(NO_SPAWN_ALT_SUFFIX)
                 .then_some(base)
         })
-        && let Some(object) = rules.object(base).filter(|object| object.no_spawn_alt())
+        && rules
+            .object(base)
+            .is_some_and(|object| object.no_spawn_alt())
     {
-        if !rules.ares()
-            && !object.has_turret
-            && let Some(part) = rules
-                .loaded_voxel_model(base)
-                .and_then(LoadedVoxelModel::auxiliary)
-                .filter(|part| {
-                    part.identity()
-                        .0
-                        .to_ascii_uppercase()
-                        .ends_with(NO_SPAWN_ALT_SUFFIX)
-                })
-        {
-            return still(part);
-        }
-        if body_frames <= 1 {
-            let image = crate::rules::voxel_frame_catalog::voxel_image_id(base, Some(rules));
-            return Some(SmolStr::from(format!("{image}{NO_SPAWN_ALT_SUFFIX}")));
-        }
-        return None;
+        return (body_frames <= 1).then(|| {
+            crate::rules::voxel_frame_catalog::voxel_image_id(type_id, Some(rules)).into()
+        });
     }
     (rules.ares() && body_frames <= 1).then(|| SmolStr::from(type_id.trim().to_ascii_uppercase()))
 }
@@ -288,9 +274,10 @@ Turret=yes
         assert_eq!(body_image_for(&rules, "V3WO", 1).as_deref(), Some("V3WO"));
         assert_eq!(body_image_for(&rules, "v3wo", 1).as_deref(), Some("V3WO"));
         assert_eq!(body_image_for(&rules, "V3WO", 2), None);
+        // The atlas draws VLADWO.VXL whatever VLAD's `Image=`; so does HD art.
         assert_eq!(
             body_image_for(&rules, "VLADWO", 1).as_deref(),
-            Some("DREDWO")
+            Some("VLADWO")
         );
         assert_eq!(
             body_image_for(&rules, "DESTWO", 1).as_deref(),
