@@ -390,6 +390,8 @@ export interface SessionContext {
   build_stamp: string;
   /** Loaded but waiting for this console to release the start. */
   held: boolean;
+  /** Paused by this console (`vera-match.pause`), not by the game's menu. */
+  paused: boolean;
 }
 
 export interface TelemetrySnapshot {

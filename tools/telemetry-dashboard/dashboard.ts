@@ -66,6 +66,9 @@ const AUDIO_OFF = "vera-audio.off";
  *  is not held ignores it, so the button that sends it is also the plain
  *  "record" button. */
 const MATCH_START = "vera-match.start";
+/** The same pause the game's own menu takes; the stream keeps flowing. */
+const MATCH_PAUSE = "vera-match.pause";
+const MATCH_RESUME = "vera-match.resume";
 /** Playback lead over the audio clock. Absorbs a block that arrives late
  *  without letting sound drift away from the picture. */
 const AUDIO_LEAD_SECONDS = 0.12;
@@ -105,12 +108,21 @@ let audioLevel = AUDIO_DEFAULT_VOLUME;
 
 /** One whole match, recorded from the visible canvas plus the live mix. */
 let recorder: MediaRecorder | null = null;
-let recordedChunks: BlobPart[] = [];
+/** Where the recorder's chunks go. A match is minutes long and 12 Mbit/s
+ *  video is about 90 MB a minute, so the file goes to disk as it plays and
+ *  only a browser without the File System Access API keeps it in memory. */
+let recordSink: RecordSink | null = null;
+/** The sink an arm click opened, waiting for the match's first frame. */
+let armedSink: RecordSink | null = null;
 let recordStartedAt = 0;
 let recordTimer: number | null = null;
 /** When this page last asked for the start, so a snapshot published before
  *  the request cannot re-arm the button and undo the click. */
 let startRequestedAt = 0;
+/** The same window for the pause button: the label flips on the click and
+ *  only then on the snapshot, which is what the engine actually accepted. */
+let pauseRequestedAt = 0;
+let pauseShown = false;
 /** The engine reports a loaded-but-waiting match; the bar says so instead of
  *  leaving a still picture with no explanation. */
 let matchHeld = false;
@@ -293,11 +305,16 @@ function updateHeader(snapshot: TelemetrySnapshot): void {
   matchHeld = session?.held === true;
   if (wasHeld && !matchHeld && recordArmed) {
     // The held match just started, so this frame is the match's first: open
-    // the file here rather than minutes earlier on a frozen picture.
+    // the file here rather than minutes earlier on a frozen picture. The file
+    // itself was picked on the arm click, which is the only place a browser
+    // lets the page open a picker.
     recordArmed = false;
-    startRecording();
+    const sink = armedSink ?? memorySink();
+    armedSink = null;
+    startRecording(sink);
   }
   updateStartButton(session ? session.held : null);
+  updatePauseButton(session ? session.held : null, session ? session.paused : null);
   updateScreenMeta();
   const meta = document.getElementById("session-meta");
   if (meta) meta.hidden = session === null;
@@ -2612,11 +2629,14 @@ function setScreenSubscription(on: boolean): void {
     }, 1000);
     // A fresh view may be attached to a match that is still held at tick zero.
     updateStartButton(matchHeld);
+    updatePauseButton(matchHeld, lastSnapshot?.session?.paused ?? null);
   } else {
     // A capture needs both live streams; leaving the view would record a frozen
     // canvas and a silent track, so finish and save the file here.
     if (recordArmed) {
       recordArmed = false;
+      armedSink?.discard();
+      armedSink = null;
       updateRecordUi();
     }
     if (recorder) stopRecording();
@@ -2740,12 +2760,147 @@ function recordMimeType(): string {
   return "";
 }
 
+/** Where a running recording's chunks go. */
+interface RecordSink {
+  /** `true` when the browser writes straight to a file the operator picked. */
+  readonly toDisk: boolean;
+  /** Bytes handed to the sink so far. */
+  readonly bytes: number;
+  write(chunk: Blob): void;
+  /** Finish the file; resolves once every queued chunk has landed. The
+   *  container type is the recorder's, which is gone by the time `stop`
+   *  returns, so the caller passes the copy it took. */
+  finish(mimeType: string): Promise<void>;
+  /** Give up without producing a file (an arm the operator cancelled). */
+  discard(): void;
+}
+
+/** A browser without the File System Access API can only keep the file in
+ *  memory, and a long match would end in an out-of-memory tab. Cap the
+ *  fallback: at 12 Mbit/s this is about five and a half minutes of match. */
+const RECORD_MEMORY_LIMIT = 512 * 1024 * 1024;
+
+export interface FileWritable {
+  write(data: Blob): Promise<void>;
+  close(): Promise<void>;
+  abort?(): Promise<void>;
+}
+
+/** The shape of what Chromium's picker returns, declared here so the page
+ *  compiles against any TypeScript lib and any browser. */
+interface SaveFilePicker {
+  (options: {
+    suggestedName?: string;
+    types?: { description: string; accept: Record<string, string[]> }[];
+  }): Promise<{ createWritable(): Promise<FileWritable> }>;
+}
+
+function recordFileName(startedAt: number): string {
+  const stamp = new Date(startedAt || Date.now())
+    .toISOString()
+    .replace(/[:.]/g, "-")
+    .slice(0, 19);
+  return `vera-spectate-${stamp}.webm`;
+}
+
+/** The whole file, in the tab's memory. Used when the browser has no file
+ *  picker; stops the recording at the cap instead of letting the tab die. */
+function memorySink(): RecordSink {
+  const chunks: BlobPart[] = [];
+  let bytes = 0;
+  let over = false;
+  return {
+    toDisk: false,
+    get bytes() {
+      return bytes;
+    },
+    write(chunk: Blob) {
+      if (over) return;
+      chunks.push(chunk);
+      bytes += chunk.size;
+      if (bytes >= RECORD_MEMORY_LIMIT) {
+        over = true;
+        recordNotice = t("screen.capped");
+        console.warn("vera dashboard: recording hit the in-memory cap");
+        stopRecording();
+      }
+    },
+    async finish(mimeType: string) {
+      if (chunks.length > 0) saveRecording(new Blob(chunks, { type: mimeType }));
+    },
+    discard() {
+      chunks.length = 0;
+    },
+  };
+}
+
+/** Ask for a file and stream into it; falls back to memory when the browser
+ *  has no picker, and reports a cancelled picker so the click does nothing
+ *  instead of silently starting a recording somewhere else. Must be called
+ *  from a click: browsers refuse a picker without a user gesture. */
+async function chooseRecordSink(): Promise<
+  { kind: "disk"; sink: RecordSink } | { kind: "memory"; sink: RecordSink } | { kind: "cancelled" }
+> {
+  const picker = (window as unknown as { showSaveFilePicker?: SaveFilePicker })
+    .showSaveFilePicker;
+  if (typeof picker !== "function") {
+    recordNotice = t("screen.memory");
+    return { kind: "memory", sink: memorySink() };
+  }
+  let writable: FileWritable;
+  try {
+    const handle = await picker.call(window, {
+      suggestedName: recordFileName(Date.now()),
+      types: [{ description: "WebM video", accept: { "video/webm": [".webm"] } }],
+    });
+    writable = await handle.createWritable();
+  } catch (error) {
+    // A cancelled picker is the operator's decision; anything else (a denied
+    // permission, a full disk) still leaves the match recordable in memory.
+    if ((error as DOMException | undefined)?.name === "AbortError") {
+      return { kind: "cancelled" };
+    }
+    recordNotice = t("screen.memory");
+    return { kind: "memory", sink: memorySink() };
+  }
+  let bytes = 0;
+  // One write at a time, in recorder order: the file is a stream, not a set.
+  let chain: Promise<void> = Promise.resolve();
+  return {
+    kind: "disk",
+    sink: {
+      toDisk: true,
+      get bytes() {
+        return bytes;
+      },
+      write(chunk: Blob) {
+        bytes += chunk.size;
+        chain = chain.then(() => writable.write(chunk)).catch((error: unknown) => {
+          console.warn("vera dashboard: writing the recording failed", error);
+        });
+      },
+      finish(mimeType: string) {
+        void mimeType;
+        return chain.then(() => writable.close()).catch((error: unknown) => {
+          console.warn("vera dashboard: closing the recording failed", error);
+        });
+      },
+      discard() {
+        chain = chain.then(() => writable.abort?.()).catch(() => {});
+      },
+    },
+  };
+}
+
 /** Record the match the way it is being watched: the composited canvas plus
  *  the same mix the speakers get, so the file needs no post-processing. */
-function startRecording(): void {
+function startRecording(sink: RecordSink): void {
   if (recorder) return;
   const canvas = document.getElementById("screen-canvas") as HTMLCanvasElement | null;
-  if (!canvas || typeof canvas.captureStream !== "function") return;
+  if (!canvas || typeof canvas.captureStream !== "function") {
+    sink.discard();
+    return;
+  }
   const ctx = ensureAudio();
   if (!audioCapture) {
     audioCapture = ctx.createMediaStreamDestination();
@@ -2763,22 +2918,24 @@ function startRecording(): void {
     });
   } catch {
     recorder = null;
+    sink.discard();
     return;
   }
-  recordedChunks = [];
+  recordSink = sink;
+  recordNotice = "";
   recorder.ondataavailable = (event: BlobEvent) => {
-    if (event.data.size > 0) recordedChunks.push(event.data);
+    if (event.data.size > 0) recordSink?.write(event.data);
   };
   recorder.onstop = () => {
+    const finished = recordSink;
     const type = recorder?.mimeType || "video/webm";
-    const blob = new Blob(recordedChunks, { type });
-    recordedChunks = [];
+    recordSink = null;
     recorder = null;
-    saveRecording(blob);
     updateRecordUi();
+    void finished?.finish(type);
   };
-  // A timeslice keeps the chunks small, so a long match never holds the whole
-  // recording in one blob while it runs.
+  // A timeslice keeps each chunk small, so the file grows as the match plays
+  // instead of the whole recording arriving at the end.
   recorder.start(2000);
   recordStartedAt = Date.now();
   if (recordTimer !== null) window.clearInterval(recordTimer);
@@ -2791,16 +2948,21 @@ function startRecording(): void {
  *  filming a frozen picture. */
 let recordArmed = false;
 
+/** Why the current file is smaller than asked for, shown on the button. */
+let recordNotice = "";
+
 function stopRecording(): void {
   if (recorder && recorder.state !== "inactive") recorder.stop();
 }
 
 /** One button, three states: idle, armed (waiting for a held match), and
- *  recording. Pressing it while armed cancels; pressing it while held arms
- *  it, so the match's start opens the file. */
-function toggleRecording(): void {
+ *  recording. Pressing it while armed cancels; pressing it while held picks
+ *  the file now and arms it, so the match's start opens that file. */
+async function toggleRecording(): Promise<void> {
   if (recordArmed) {
     recordArmed = false;
+    armedSink?.discard();
+    armedSink = null;
     updateRecordUi();
     return;
   }
@@ -2808,12 +2970,15 @@ function toggleRecording(): void {
     stopRecording();
     return;
   }
+  const choice = await chooseRecordSink();
+  if (choice.kind === "cancelled") return;
   if (matchHeld) {
     recordArmed = true;
+    armedSink = choice.sink;
     updateRecordUi();
     return;
   }
-  startRecording();
+  startRecording(choice.sink);
 }
 
 /** Ask the engine to release its pre-match hold. Recording is a separate
@@ -2827,7 +2992,9 @@ function startMatch(): void {
   // asked: no snapshot round trip stands between frame zero and the file.
   if (recordArmed && !recorder) {
     recordArmed = false;
-    startRecording();
+    const sink = armedSink ?? memorySink();
+    armedSink = null;
+    startRecording(sink);
   }
   if (socket?.readyState === WebSocket.OPEN) socket.send(MATCH_START);
   updateStartButton(matchHeld);
@@ -2843,17 +3010,38 @@ function updateStartButton(held: boolean | null): void {
   button.hidden = held === false || pending;
 }
 
+/** Ask the engine to pause the running match and repaint once so the frozen
+ *  frame is the one the stream carries. The engine reports the result in the
+ *  next snapshot, and the button follows that rather than the click: a request
+ *  can land while the match is still held and be dropped. */
+function togglePause(paused: boolean): void {
+  if (socket?.readyState !== WebSocket.OPEN) return;
+  socket.send(paused ? MATCH_RESUME : MATCH_PAUSE);
+  pauseRequestedAt = Date.now();
+  pauseShown = !paused;
+  updatePauseButton(matchHeld, !paused);
+}
+
+/** The pause button follows the snapshot's own `paused`, with a short window
+ *  after a click in which the click wins, so the label flips on the press
+ *  instead of up to a second later. */
+function updatePauseButton(held: boolean | null, paused: boolean | null): void {
+  const button = document.getElementById("screen-pause") as HTMLButtonElement | null;
+  if (!button) return;
+  const pending = Date.now() - pauseRequestedAt < 1500;
+  const shown = pending ? pauseShown : paused === true;
+  button.hidden = held !== false;
+  button.classList.toggle("paused", shown);
+  button.textContent = shown ? t("screen.resume") : t("screen.pause");
+}
+
 function saveRecording(blob: Blob): void {
-  const stamp = new Date(recordStartedAt || Date.now())
-    .toISOString()
-    .replace(/[:.]/g, "-")
-    .slice(0, 19);
+  // The download owns the blob once the click returns.
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = `vera-spectate-${stamp}.webm`;
+  link.download = recordFileName(recordStartedAt);
   link.click();
-  // The download owns the blob once the click returns.
   window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
@@ -2876,12 +3064,24 @@ function updateRecordUi(): void {
       recordTimer = null;
     }
     button.textContent = t("screen.record");
+    button.title = recordNotice || t("screen.recordHint");
     return;
   }
   const seconds = Math.floor((Date.now() - recordStartedAt) / 1000);
   const mm = String(Math.floor(seconds / 60)).padStart(2, "0");
   const ss = String(seconds % 60).padStart(2, "0");
   button.textContent = t("screen.recording", { time: `${mm}:${ss}` });
+  // Where the bytes are going, and how many so far: the difference between a
+  // file that grows on disk and a tab that is filling with video.
+  const size = formatBytes(recordSink?.bytes ?? 0);
+  button.title = t(recordSink?.toDisk ? "screen.toDisk" : "screen.toMemory", { size });
+}
+
+/** Bytes as `840 MB`, the way a file manager writes them. */
+function formatBytes(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} kB`;
+  if (bytes < 1024 * 1024 * 1024) return `${Math.round(bytes / (1024 * 1024))} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
 }
 
 function updateScreenMeta(): void {
@@ -2994,6 +3194,10 @@ function setupViews(): void {
   document.getElementById("screen-back")?.addEventListener("click", () => show("wall"));
   document.getElementById("screen-record")?.addEventListener("click", toggleRecording);
   document.getElementById("screen-start")?.addEventListener("click", startMatch);
+  document.getElementById("screen-pause")?.addEventListener("click", () => {
+    const paused = lastSnapshot?.session?.paused === true;
+    togglePause(paused);
+  });
   document.getElementById("screen-audio-on")?.addEventListener("change", (event) => {
     const enabled = (event.target as HTMLInputElement).checked;
     setAudioLevel(enabled ? AUDIO_DEFAULT_VOLUME : 0);

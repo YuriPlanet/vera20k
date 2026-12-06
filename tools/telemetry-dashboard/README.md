@@ -102,9 +102,27 @@ the match starts, stop it when the match ends, and the file needs no
 post-processing. MediaRecorder runs in the page, so no video encoder ships with
 the engine; the cost is that the tab must stay open for the whole capture.
 
-The engine does none of this work when no viewer is attached. The mode starts
-only during an in-game match without an Options zoom pass. It changes
-presentation state only: it does not pause, step, or mutate the world.
+The file is not held in the page. Chromium's file picker (`showSaveFilePicker`)
+opens on the button, and every two-second chunk is written to that file as the
+match plays, so a long match costs disk instead of tab memory — at 12 Mbit/s
+roughly 90 MB a minute, and the button's tooltip reports the bytes written so
+far. A browser without the picker (Firefox, Safari) keeps the chunks in memory
+instead, tells the operator so, and stops the recording at 512 MB rather than
+letting the tab die. Pressing the button while a match waits at its first frame
+picks the file first and arms it, so the file still opens on frame zero.
+
+The **pause match** button (`vera-match.pause` / `vera-match.resume`) takes the
+same pause the game's own menu takes: the world, the credit clock and the audio
+pump stop, the picture keeps streaming, and the button follows the engine's own
+`session.paused` report. It is separate from the pre-match hold, so the console
+can always tell "waiting to start" from "paused while running"; a request
+against a match that is still held is ignored.
+
+The whole-map picture mode does none of this work when no viewer is attached.
+The mode starts only during an in-game match without an Options zoom pass. It
+changes presentation state only: the picture mode itself never pauses, steps or
+mutates the world, and the pause button above is the one explicit request that
+stops it.
 
 Collecting world
 instances for the entire map in a single frame raises `render.world_ms` from
@@ -181,7 +199,7 @@ This fixture animates artificial entities. Its timing is not a gameplay benchmar
 | `RA2_QUICKPLAY` | map name or path (`.map`/`.mpr`/`.mmx`), or a `.sed` seed | Load straight into that map through the authored-map sandbox: one local house, no generated opponents and no starting forces. |
 | `RA2_DEBUG_SPAWN_UNITS` | `TYPE[:COUNT],...`, or `1` | Spawn units at load on the nearest free cells. A bare type is one unit; `=1` keeps the default list `HTNK,MTNK,E1`. |
 | `RA2_DEBUG_SPAWN_MARCH` | `1` or `rx,ry` | Order every spawned object to attack-move across the map (`1`) or to one cell. |
-| `VERA_TELEMETRY_ADDR` | `127.0.0.1:9741` | Start the read-only dashboard server on that loopback address. A match loaded in this launch then waits at its first frame until the dashboard asks it to start (its 开始 button, `vera-match.start`), so a recording opens with the match's own first frame. `RA2_HOLD_MATCH_START=0` starts matches as they load (an explicit `1`/`0` decides; `RA2_QUICKPLAY_HOLD` is the older name and still decides). Save loads and netgames never wait. |
+| `VERA_TELEMETRY_ADDR` | `127.0.0.1:9741` | Start the read-only dashboard server on that loopback address. A match loaded in this launch then waits at its first frame until the dashboard asks it to start (its 开始 button, `vera-match.start`), so a recording opens with the match's own first frame; the page can also pause and resume it (`vera-match.pause`, `vera-match.resume`). `RA2_HOLD_MATCH_START=0` starts matches as they load (an explicit `1`/`0` decides; `RA2_QUICKPLAY_HOLD` is the older name and still decides). Save loads and netgames never wait. |
 | `VERA_TELEMETRY_WEB` | directory | Dashboard asset root when running outside the checkout. |
 | `RA2_DEBUG_DEPTH_VIEW`, `RA2_DEBUG_BRIDGE_RENDER_BUCKETS`, `RA2_DEBUG_CAMEO_PALETTES`, `RA2_DEBUG_MOUSE_CURSOR_SHEET`, `RA2_FORCE_TIB3_TO_TIB01`, `RA2_TIB_ID_OFFSET`, `RA2_FORCE_TIB_IMAGE`, `RA2_NORMALS`, `RA2_NORMAL_COUNT`, `RA2_QUEUE_FRAME_MS`, `RA2_DUMP_SHROUD`, `RA2_ENABLE_LAT`, `RA2_DISABLE_LAT` | — | Render and diagnostic toggles; not needed for ordinary runs. |
 

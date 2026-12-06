@@ -663,6 +663,10 @@ pub struct SessionContext {
     /// start button only while this is true; a match already running reports
     /// `false` and the button stays out of the way.
     pub held: bool,
+    /// The match is paused by a dashboard (`vera-match.pause`). The console
+    /// shows "resume" while this is true and "pause" otherwise; a pause taken
+    /// in the game's own menu is not reported here.
+    pub paused: bool,
 }
 
 /// One dashboard sample: the whole wire payload per snapshot.
