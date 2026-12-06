@@ -48,6 +48,10 @@ struct NamedArchive {
 /// The size from which [`LooseAsset::shared`] maps a loose file rather than
 /// reading it: pictures, not the small INIs profile and editor owners
 /// rewrite while the game runs.
+#[cfg(not(any(
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
+    target_os = "wasi"
+)))]
 const MAPPED_LOOSE_BYTES: u64 = 1 << 20;
 
 #[cfg_attr(any(test, feature = "test-support"), derive(Clone))]
@@ -3067,6 +3071,10 @@ mod tests {
             Some(&b"small"[..])
         );
         let kept = |name| manager.loose_asset(name).unwrap().bytes.get().is_some();
+        #[cfg(not(any(
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
+            target_os = "wasi"
+        )))]
         assert!(!kept("big.png"));
         assert!(kept("small.png"));
         std::fs::write(dir.path().join("small.png"), b"other").unwrap();
