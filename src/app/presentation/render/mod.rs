@@ -1171,6 +1171,7 @@ pub(crate) fn render_game(
             viewport_rect: &sidebar.viewport_rect,
             smooth_chrome: sidebar.smooth_chrome,
             smooth_command_bar: sidebar.smooth_command_bar,
+            module_field_sheets: &world.module_field.sheet_runs,
         },
     );
     let finished = render_started.map(|_| Instant::now());
@@ -1729,6 +1730,7 @@ fn upload_to_gpu(
     pool.upload("cell_sparkles", &world.cell_sparkles);
     pool.upload("module_field_fill", &world.module_field.fills);
     pool.upload("module_field_art", &world.module_field.pictures);
+    pool.upload("module_field_sheets", &world.module_field.sheet_pictures);
     pool.upload("module_field_text", &world.module_field.text);
     // The parts' pictures come from the sidebar's atlas and zoom with the frame.
     pool.upload(
