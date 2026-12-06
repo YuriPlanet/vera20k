@@ -143,6 +143,12 @@ def file_sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
 
 
+def text_bytes(path: Path) -> int:
+    """A page's size with line endings normalized, for the same reason as
+    ``file_sha``: a CRLF checkout publishes the lengths an LF checkout does."""
+    return len(path.read_bytes().replace(b"\r\n", b"\n"))
+
+
 def digest_json(value) -> str:
     """A stable cache key for one JSON payload, independent of build order."""
     payload = json.dumps(
@@ -383,7 +389,7 @@ def analyse(path: Path):
         "title": title or path.stem,
         "summary": summary,
         "content": content.strip("\n"),
-        "bytes": len(path.read_bytes()),
+        "bytes": text_bytes(path),
         "lines": len(text.splitlines()),
         "words": len(body.split()),
         "headings": len(HEAD.findall(body)),
@@ -422,9 +428,19 @@ def check_links(path: Path, text: str, base: Path):
 
 def main():
     global BUILD_ID
-    files = sorted(p for p in ROOT.rglob("*.md")
-                   if not ({"images", "examples", "readme", "atlas"} & set(p.relative_to(ROOT).parts))
-                   and p.relative_to(ROOT).as_posix() != "index.md")
+    # Number the documents by their POSIX path string. Sorting Path objects
+    # compares case-folded on Windows and case-sensitively on POSIX, so the
+    # same tree would get different ids, shard cut-offs and cache keys on
+    # each host.
+    files = sorted(
+        (
+            p
+            for p in ROOT.rglob("*.md")
+            if not ({"images", "examples", "readme", "atlas"} & set(p.relative_to(ROOT).parts))
+            and p.relative_to(ROOT).as_posix() != "index.md"
+        ),
+        key=lambda p: p.relative_to(ROOT).as_posix(),
+    )
 
     # A content digest keeps unchanged rebuilds byte-identical, while a docs or
     # generator change gets a new cache key for every served asset.
