@@ -130,6 +130,13 @@ against `[AAGattling3]`'s 40).
 - `[MGTK]` has `EliteSecondary=MirageGunE` but no `ElitePrimary=` (its weapon moved from
   `Secondary=` to `Primary=`), so a veteran Mirage Tank keeps firing `MirageGun`. Not fixed on
   purpose: an elite Mirage Tank is strong enough already.
+- The Gattling Cannon (`[YAGGUN]`) fires its own anti-air stages, `[AAGattCann]`,
+  `[AAGattCann2]` and `[AAGattCann3]` (Damage 30 and Range 12 at every stage, ROF 16, 8 and 4),
+  but its `EliteWeapon2=`, `EliteWeapon4=` and `EliteWeapon6=` name the Gattling Tank's elite
+  set, `[AAGattlingE]`, `[AAGattling2E]` and `[AAGattling3E]` (Damage 25, Range 8), so an elite
+  Gattling Cannon would reach 4 cells less far and hit 5 less hard. Left as it is: a building
+  never gains veterancy (`Trainable=` defaults to no for buildings, and `[YAGGUN]` does not set
+  it), so this never plays.
 - `[ASWLauncher] Range=-2 ; infinite` is intended, as its comment says.
 - The veterancy rate bonus (`ROF` in `VeteranAbilities=`) does not reach a sonic weapon, such as
   the Dolphin's, or a weapon with a live spark, fire or railgun particle system:
