@@ -1,7 +1,7 @@
 {
   "version": 2,
   "description": "Reviewed pages for the docs Atlas (docs/atlas/index.html). Keys are paths relative to docs/; status is todo, ok, issue, or fixed; ai and human record who reviewed the page and may both be true. hash is the file hash at review time. Replace this file with the atlas Save review file output.",
-  "generated": "2026-12-05",
+  "generated": "2026-12-06",
   "files": {
     "en/npatch.md": {
       "status": "ok",
@@ -56,6 +56,22 @@
       "note": "AI review after NPatch split and main merge",
       "hash": "d6db9988831a316ed8df2e30b5aa31d27a4a676f8973b6311ed5ddcdc61fb7c6",
       "updated": "2026-12-05T04:31:39Z",
+      "ai": true,
+      "human": false
+    },
+    "en/phobos-airstrike-flare.md": {
+      "status": "ok",
+      "note": "AI review after Phobos airstrike implementation",
+      "hash": "74ed20ae9258cf1cee51285a5029a361e30fe2f2100a8915cb582aa99d393804",
+      "updated": "2026-12-06T15:33:21Z",
+      "ai": true,
+      "human": false
+    },
+    "en/phobos-airstrike-targets.md": {
+      "status": "ok",
+      "note": "AI review after Phobos airstrike implementation",
+      "hash": "cda929192c2b317e2f4267977372ba26f56322dc22ff2fc664abe5867c9c0165",
+      "updated": "2026-12-06T15:33:21Z",
       "ai": true,
       "human": false
     },
