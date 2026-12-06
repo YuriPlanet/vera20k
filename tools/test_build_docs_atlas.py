@@ -64,6 +64,9 @@ class BuildDocsAtlasTest(unittest.TestCase):
             self.assertIn("function supportTagHtml", html)
             self.assertIn("data-sup-ext", html)
             self.assertIn("s-implemented", html)
+            self.assertIn("sup-ext-phobos", html)
+            self.assertIn("sup-ext-ares", html)
+            self.assertIn("--violet:#6f4f8f", html)
 
     def test_index_and_bodies_are_split_and_stable(self):
         with tempfile.TemporaryDirectory() as tmp:
