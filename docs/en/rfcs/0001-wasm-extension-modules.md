@@ -4,7 +4,7 @@
 
 | | |
 | --- | --- |
-| RFC version | 0.4.0 |
+| RFC version | 0.4.1 |
 | Status | Preview: implemented, not frozen |
 | Created | 2026-11-16 |
 | APIs | `vera:sim@1.0`, `vera:client@1.0` (preview) |
@@ -556,7 +556,7 @@ Validation:
 - Search the whole map, a cell plus radius, or a rectangle. Filter by type or house and optional clauses in trigger layout, with the candidate as `Subject`.
 - Results follow creation serial independently of engine storage order. Cells use cell index, houses use house array order, modifiers use insertion order and types use type ID.
 - SDK `.first()` takes the first match. `.page(buffer, after)` fills an existing buffer with one host call per page. Continue from the previous page's last sort position even if that object was deleted. Each page reads the world at call time, so newly added matches after the cursor may appear in later pages.
-- Map and cell queries use cell reference properties: terrain type, height, overlay, ore, passability by movement type, revealed state, placement and CellTag.
+- Map and cell queries use cell reference properties: terrain type, height, overlay, ore, passability by movement type, revealed state, placement, CellTag and waypoint. An area's centre may be a cell or a waypoint reference.
 - Earlier probes for firing on the current target, primary weapon range and placement become derived or viewpoint properties: `TargetInRange`, `CanFireAtTarget`, `Placeable`. Probes for arbitrary weapons and targets are deferred. Use `find` with `Placeable=1` and module code to locate the nearest legal cell.
 
 See the [property tables](0001-wasm-extension-modules-api.md#7-properties) and [search scopes](0001-wasm-extension-modules-api.md#82-search-scopes-find). Client reads expose only what the local player's own interface can show (section 10).
@@ -1140,6 +1140,7 @@ Question numbers are unchanged so earlier discussion still resolves. **Decided**
 
 ## Revision history
 
+- **0.4.1** (2026-12-06): Waypoints as places. A `find` area may centre on a waypoint reference, as functions taking cells already did (a waypoint the map does not set answers `NotFound`). New cell property `Cell` (the shared ID of the object property): a cell's own reference, so reading it on a waypoint reference gives the waypoint's cell, such as a multiplayer start. The cell property `Waypoint` reads an index of the waypoint table instead of trying every waypoint slot, so a search over the map with a `Waypoint` clause costs what its candidates are charged.
 - **0.4.0** (2026-12-05): Picture files on client nodes. An `Art` naming a `.png` or `.webp` (a module node's, a map part's, a decoration's, a marker's or a status template's) shows that PNG, APNG or WebP as the file shows it: found as interface art is (the mod's files first, then the game's, a `.png` that is not there looked for as `.webp`; never bytes from the module), its straight RGBA with no palette, light or house colour, partly covered pixels blended on the stored colour bytes as an image editor's layer is, whole UI scales exact and the steps between area-weighted. Button pictures may have `NAME.hover.png`, `NAME.pressed.png` and `NAME.disabled.png` looks. Animations play by their own frame times; new node properties `ArtFrame` (235), `ArtFrames` (236), `ArtSpeed` (237) and `ArtLoop` (238) and client event `ArtEnded` (9) control them.
 - **0.3.1** (2026-12-03): Client module budgets. The mod's `ui.wasm` gets 500,000 operations per render frame by default and at most; a map's keeps 100,000. The mod's `rulesmd.ini` sets them with `[VeraWasm] UIBudget=` and `MapUIBudget=`, read like `Budget=` and `MapBudget=` (below 20,000 refuses the match).
 - **0.3.0** (2026-11-30): House production control. A house takes modifiers: `BuildTimeMultiplier` (231) scales its build times. New house properties `IgnorePrerequisites` (232), which lifts the tech level, country and prerequisite gates for that house, and `InstantProduction` (233), a mask of factory kinds whose builds finish at once. `ProductionAllowed` answers 2 to grant one type past those gates. New viewpoint property `ProductionQueued` (234) on TechnoTypes. `rules_set` writes `[General] BuildSpeed=` and `BuildTimeMultiplier=` during a match. A client module may send one order per input event without `AutomationAllowed`. New local action `BeginPlacement` (9) and client event `PlacementEnded` (8). The developer trainer's Instant Build and Tech All use the same completion and CanBuild paths; that shared code is in every build, while the trainer itself stays a `debug-tools` tool. Example `wasm-sdk/examples/rust/house-control`.

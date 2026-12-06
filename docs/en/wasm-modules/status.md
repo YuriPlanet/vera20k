@@ -250,11 +250,16 @@ module (merge timers into one function).
   `HealthPercent`, `X`, `Y`, `Z`, `Cell`, `Rank`, the three wired multipliers; houses
   `Index`, `Money`, `PowerOutput`, `PowerDrain`, `LowPower`, `IsDefeated`, `IsHuman`;
   TechnoType `Strength`, `Cost`; cells (by cell or waypoint reference) `LandType`,
-  `Height`, `Overlay`, `Ore` (Get_Tiberium_Value `0x00485020`), `Waypoint`, `CellTag`;
-  global `Frame`, `PlayerCount`, `GameSpeed`.
+  `Height`, `Overlay`, `Ore` (Get_Tiberium_Value `0x00485020`), `Waypoint` (the
+  lowest waypoint on the cell, from `ScenarioSession::waypoint_at`'s index of the
+  waypoint table, one lookup a read), `Cell` (the cell's own reference, so a
+  waypoint reference reads its cell), `CellTag`; global `Frame`, `PlayerCount`,
+  `GameSpeed`.
 - `lookup`/`name_of`: TechnoType, Weapon, Warhead, SuperWeapon, Country, TeamType,
   Variable, ModuleAction, Property, ActionKind. `find`: Objects, Houses, Cells (cell
-  index order, map, circle or rectangle), Modifiers.
+  index order, map, circle or rectangle), Modifiers. An area's centre may be a cell
+  or a waypoint reference (`Reader::area_cell`; `NotFound` for a waypoint the map
+  does not set).
 - One reference decoder (`decode_ref`): waypoints (kind 3) and the global reference
   (kind 4, payload 0) decode there; `run_action` uses it too.
 - Rust SDK: raw bindings for every import, wrappers for the above (`Order` and

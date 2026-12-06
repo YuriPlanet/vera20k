@@ -173,7 +173,7 @@ struct Clause {           // 16 bytes
 struct Query {            // 64 bytes followed by clause_count Clause records
     scope: i32,           // 0   Search scope (8.2)
     area: i32,            // 4   0 whole map, 1 cell and radius, 2 rectangle
-    cell: i64,            // 8   Area 1 center or area 2 top left (cell reference)
+    cell: i64,            // 8   Area 1 center or area 2 top left (cell or waypoint reference)
     radius: i32,          // 16  Area 1 radius in leptons, area 2 width in cells
     height: i32,          // 20  Area 2 height in cells
     type: i64,            // 24  Type reference. Types requires a kind wildcard or concrete type (8.2). For other scopes 0 allows any type
@@ -1297,7 +1297,8 @@ All are `preview`. A projectile reference is an object handle (kind 0) sharing t
 | `Revealed` | bool | R (viewpoint) | own | v1 | Whether the viewpoint house has revealed the cell |
 | `Placeable` | bool | R (viewpoint) | own | v1 | Whether the viewpoint house can place the query's `type` here. Valid in `find` and `client_find`. Elsewhere returns `Unsupported` |
 | `CellTag` | ref (tag) | R | sim | v1 | 0 if absent |
-| `Waypoint` | int | R | all | v1 | Waypoint number at this cell, or −1 if absent |
+| `Waypoint` | int | R | all | v1 | Waypoint number at this cell (the lowest, when several share it), or −1 if absent. One table lookup per read |
+| `Cell` | ref (cell) | R | all | v1 | The cell's own reference. Read through a waypoint reference, the waypoint's cell (`NotFound` when the map does not set it): a multiplayer map's start positions are waypoints 0 to 7 |
 | `Zone.<MovementZone>` | int | R | all | v1 | Connected-area number for this movement zone: two cells with equal numbers are mutually reachable. One per `MovementZone` |
 | `Obstructed` | bool | R | seen | v1 | Occupied by a building, wall or impassable overlay |
 
