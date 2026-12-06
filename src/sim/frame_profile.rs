@@ -156,13 +156,14 @@ impl Drop for Area {
 }
 
 /// Count the time until the guard drops toward `slot`. It costs one
-/// thread-local check when nothing is measuring.
+/// thread-local check when nothing is measuring, and no clock read inside
+/// an area of the same slot, whose time it already counts.
 pub(crate) fn area(slot: usize) -> Area {
     Area {
         outer: AREAS.with_borrow_mut(|areas| {
             areas
                 .as_mut()
-                .filter(|areas| areas.in_object_pass)
+                .filter(|areas| areas.in_object_pass && areas.current != slot)
                 .map(|areas| areas.switch_to(slot))
         }),
     }

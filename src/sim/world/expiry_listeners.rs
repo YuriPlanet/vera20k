@@ -18,6 +18,7 @@
 //! from the simulation hash.
 
 use std::collections::BTreeSet;
+use std::collections::hash_map::Entry;
 
 use super::Simulation;
 use super::substrate::ObjectKind;
@@ -30,6 +31,7 @@ use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::touch_log::Touched;
 use crate::sim::wave::WaveStore;
 use crate::util::lookup_hash::LookupMap;
+use crate::util::small_ids::SmallIds;
 
 /// The fewest re-read entities a refresh hands to the worker pool.
 const PARALLEL_FROM: usize = 256;
@@ -97,10 +99,10 @@ struct StoreIndex {
     /// What each listener holding anything held when last read. Only looked
     /// up; the one walk over it sorts what it finds.
     holds: LookupMap<u64, Holds>,
-    /// (named id, listener naming it): an id's namers are one ascending range,
-    /// and a listener that stops naming it leaves in one step, however many
-    /// others name it too.
-    named_by: BTreeSet<(u64, u64)>,
+    /// The listeners naming each id, in no order: most ids are named by one
+    /// or two, and a listener that stops naming one leaves in one step. Only
+    /// looked up; [`Self::reaching`] sorts what it finds.
+    named_by: LookupMap<u64, SmallIds<2>>,
     /// The listeners an expiry of anything reaches.
     every: BTreeSet<u64>,
     /// Whether every listener has been read.
@@ -205,7 +207,7 @@ impl ExpiryListeners {
         // A clear takes no note, so the index may still hold a name an entity
         // dropped: each entity it finds is asked, and one that no longer acts
         // is re-read, so the index forgets what it no longer holds.
-        let mut found: Vec<u64> = self.entities.reaching(expired).collect();
+        let mut found = self.entities.reaching(expired);
         found.sort_unstable();
         found.dedup();
         let mut reached: Vec<(u64, ObjectKind)> = Vec::with_capacity(found.len() + 1);
@@ -234,7 +236,7 @@ impl ExpiryListeners {
             (&self.waves, ObjectKind::Wave),
             (&self.terrain, ObjectKind::Terrain),
         ] {
-            reached.extend(index.reaching(expired).map(|id| (id, kind)));
+            reached.extend(index.reaching(expired).into_iter().map(|id| (id, kind)));
         }
         // Object ids are unique across stores; an entity can be reached more
         // than one way.
@@ -339,7 +341,7 @@ impl ExpiryListeners {
     ) -> Vec<u64> {
         self.check_attached();
         self.refresh_projectiles(projectiles);
-        self.projectiles.reaching(expired).collect()
+        self.projectiles.reaching(expired)
     }
 
     fn refresh_projectiles(&mut self, projectiles: &mut ProjectileStore) {
@@ -472,13 +474,25 @@ impl StoreIndex {
     }
 
     /// The listeners an expiry of `expired` reaches: those any expiry
-    /// reaches, then those naming it.
-    fn reaching(&self, expired: u64) -> impl Iterator<Item = u64> + '_ {
-        self.every.iter().copied().chain(
-            self.named_by
-                .range((expired, 0)..=(expired, u64::MAX))
-                .map(|&(_, listener)| listener),
-        )
+    /// reaches, then those naming it, each part ascending.
+    fn reaching(&self, expired: u64) -> Vec<u64> {
+        let mut reaching: Vec<u64> = self.every.iter().copied().collect();
+        let every = reaching.len();
+        if let Some(named) = self.named_by.get(&expired) {
+            reaching.extend(named.iter());
+        }
+        reaching[every..].sort_unstable();
+        reaching
+    }
+
+    /// Listener `listener` no longer names `named` in `named_by`.
+    fn unname(named_by: &mut LookupMap<u64, SmallIds<2>>, named: u64, listener: u64) {
+        if let Entry::Occupied(mut by) = named_by.entry(named) {
+            by.get_mut().remove(listener);
+            if by.get().is_empty() {
+                by.remove();
+            }
+        }
     }
 
     /// Record that listener `id` holds `now`, changing only the names and
@@ -500,15 +514,15 @@ impl StoreIndex {
                     came = &came[1..];
                 }
                 (Some(&was), Some(&is)) if was < is => {
-                    self.named_by.remove(&(was, id));
+                    Self::unname(&mut self.named_by, was, id);
                     left = &left[1..];
                 }
                 (Some(&was), None) => {
-                    self.named_by.remove(&(was, id));
+                    Self::unname(&mut self.named_by, was, id);
                     left = &left[1..];
                 }
                 (_, Some(&is)) => {
-                    self.named_by.insert((is, id));
+                    self.named_by.entry(is).or_default().add(id);
                     came = &came[1..];
                 }
             }
@@ -714,14 +728,7 @@ mod tests {
         // and forgets it.
         stores.entities.get_mut(1).unwrap().navigation.stop_moving();
         assert!(reach(&mut index, &mut stores, 20).is_empty());
-        assert_eq!(
-            index
-                .entities
-                .named_by
-                .range((20, 0)..=(20, u64::MAX))
-                .count(),
-            0
-        );
+        assert!(index.entities.named_by.get(&20).is_none());
     }
 
     #[test]
@@ -795,7 +802,15 @@ mod tests {
                 every,
             })
         };
-        let pairs = |index: &StoreIndex| index.named_by.iter().copied().collect::<Vec<_>>();
+        let pairs = |index: &StoreIndex| {
+            let mut pairs: Vec<(u64, u64)> = index
+                .named_by
+                .iter()
+                .flat_map(|(&named, by)| by.iter().map(move |listener| (named, listener)))
+                .collect();
+            pairs.sort_unstable();
+            pairs
+        };
         index.replace(5, holds(&[10, 20, 30], false));
         index.replace(6, holds(&[20], true));
         assert_eq!(pairs(&index), [(10, 5), (20, 5), (20, 6), (30, 5)]);
@@ -803,7 +818,7 @@ mod tests {
         // pair on 20 is not touched.
         index.replace(5, holds(&[15, 20, 40], true));
         assert_eq!(pairs(&index), [(15, 5), (20, 5), (20, 6), (40, 5)]);
-        assert_eq!(index.reaching(20).collect::<Vec<_>>(), [5, 6, 5, 6]);
+        assert_eq!(index.reaching(20), [5, 6, 5, 6]);
         // The flag alone, then everything.
         index.replace(6, holds(&[20], false));
         assert_eq!(index.every.iter().copied().collect::<Vec<_>>(), [5]);
