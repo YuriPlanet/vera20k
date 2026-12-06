@@ -139,8 +139,9 @@ place of the voxel pictures. Off, or zoomed out below 100%, the voxels draw.
   multiple of 32 for multi-frame HVA animations (such as spinning Gattling
   barrels or helicopter rotors). Within each 32-frame animation bank, frame 0
   points straight up the screen and each next frame is turned 11.25 degrees
-  clockwise (North is frame 4). A 32-frame picture reuses its single pose for
-  all HVA frames.
+  clockwise (North is frame 4). The body's picture takes the bank of the
+  body's HVA frame, the turret-and-barrel picture the turret's. A 32-frame
+  picture reuses its single pose for all HVA frames.
 - 4 pixels per game pixel: both sides are multiples of 4, up to 1024. The
   middle of the picture is the point the voxel draws from (its model's
   origin): for a turret, its pivot, which the game places by `TurretOffset=`.
@@ -157,7 +158,7 @@ place of the voxel pictures. Off, or zoomed out below 100%, the voxels draw.
 - The draw blends the 4x picture and a 2x copy of it, so the zooms just above
   100% stay sharp.
 
-It draws a level vehicle (including parts with multi-frame HVA animations). On a slope,
+It draws a level vehicle, multi-frame HVA animations included. On a slope,
 rocking, crashing or otherwise tilted the vehicle keeps its voxels, and so
 does every vehicle until all its pictures are read, off the render thread: a
 turret picture without the body's, or the reverse, is not drawn. A vehicle
