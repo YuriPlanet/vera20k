@@ -136,6 +136,15 @@ impl TouchSidebar {
         self.rows = rows;
     }
 
+    /// Forget every finger and close the menu: a touch stream can end
+    /// without an `Ended` when the window loses focus, and Android reuses the
+    /// lost finger's id for the next touch.
+    pub(crate) fn reset(&mut self) {
+        self.finger = None;
+        self.passed.clear();
+        self.menu = None;
+    }
+
     /// Nothing drawn: the menu closes and the buttons take no touch.
     pub(crate) fn clear_drawn(&mut self) {
         self.menu = None;
@@ -173,6 +182,14 @@ pub(crate) fn playing(state: &AppState) -> bool {
 pub(crate) fn touch(state: &mut AppState, touch: &Touch) -> Option<Vec<WindowEvent>> {
     let ended = matches!(touch.phase, TouchPhase::Ended | TouchPhase::Cancelled);
     let controls = &mut state.match_state.input.touch_sidebar;
+    if touch.phase == TouchPhase::Started {
+        // A new touch under a lost finger's id (its `Ended` never came) is a
+        // new finger, not that one's continuation.
+        if controls.finger.as_ref().is_some_and(|f| f.id == touch.id) {
+            controls.finger = None;
+        }
+        controls.passed.retain(|id| *id != touch.id);
+    }
     if controls.finger.as_ref().is_none_or(|f| f.id != touch.id) {
         if touch.phase == TouchPhase::Started {
             let first = controls.passed.is_empty() && controls.finger.is_none();
@@ -198,6 +215,11 @@ pub(crate) fn touch(state: &mut AppState, touch: &Touch) -> Option<Vec<WindowEve
         return None;
     }
     if touch.phase == TouchPhase::Moved {
+        // A menu or another screen over the match: the finger does nothing
+        // until it lifts.
+        if !playing(state) {
+            return Some(Vec::new());
+        }
         return Some(moved(state, touch));
     }
     if !ended {
@@ -369,7 +391,7 @@ fn lifted(state: &mut AppState, finger: Finger, touch: &Touch) -> Vec<WindowEven
         Kind::Menu(row) => {
             let menu = state.match_state.input.touch_sidebar.menu.take();
             if let (Some(action), Some(menu)) = (row, menu)
-                && cameo_menu::offers(menu.category, action)
+                && cameo_menu::offers(menu.category, action, state.settings.shift_queue())
             {
                 cameo_menu::apply(state, &menu.type_id, action);
             }

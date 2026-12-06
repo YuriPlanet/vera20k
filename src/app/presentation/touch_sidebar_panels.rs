@@ -258,7 +258,7 @@ fn quantity_menu(
         .is_repeating(&menu.type_id);
     for (i, action) in ACTIONS.into_iter().enumerate() {
         let rect = [x, y + i as f32 * (row_h + gap), menu_w, row_h];
-        let offered = cameo_menu::offers(menu.category, action);
+        let offered = cameo_menu::offers(menu.category, action, state.settings.shift_queue());
         let rgba = if action == CameoMenuAction::Endless && endless {
             [0.2, 0.45, 0.2, 0.92]
         } else {

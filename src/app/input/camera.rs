@@ -1922,6 +1922,8 @@ pub(crate) fn wheel_zoom(input: &mut MatchInputState, lines: f32) {
 /// map points they put down on until a zoom limit or the map edge stops the
 /// view. Continuous, unlike the wheel's notches, and on whatever the wheel
 /// setting says: a touchscreen has no other way to zoom.
+// Its caller is the touch handler, which Linux builds without.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 pub(crate) fn apply_touch_pinch(
     state: &mut crate::app::state::AppState,
     pinch: crate::app::input::touch::Pinch,
@@ -1944,6 +1946,8 @@ pub(crate) fn apply_touch_pinch(
 /// [`apply_touch_pinch`] on the camera alone. The fingers are in window
 /// pixels; the Options zoom (`zoom`) scales the match frame the camera's
 /// pixels are counted in, so they go into frame pixels first.
+// Its caller is the touch handler, which Linux builds without.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 fn pinch_view(
     input: &mut MatchInputState,
     zoom: Option<crate::ui::main_menu_dialogs::options::ZoomGeometry>,

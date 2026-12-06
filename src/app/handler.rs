@@ -170,6 +170,8 @@ impl App {
         // inhibit, so it dies on the same edge as the rest of the pointer
         // state.
         match_state.input.touch_mapper.reset();
+        #[cfg(target_os = "android")]
+        match_state.input.touch_sidebar.reset();
         crate::app::input::chrome_input::cancel(&mut match_state.match_presentation);
         let presentation = &mut match_state.match_presentation;
         presentation.dialog_ui.gui_mut().cancel_pointer();
@@ -2903,8 +2905,14 @@ impl ApplicationHandler for App {
                 if let Some(pinch) = output.pinch
                     && in_game
                 {
-                    // The map follows the fingers and their spread zooms it;
-                    // the camera clamp keeps the view on the playable area.
+                    // The map follows the fingers and, on Android, their
+                    // spread zooms it; the camera clamp keeps the view on the
+                    // playable area. Other touchscreens keep the plain pan.
+                    #[cfg(not(target_os = "android"))]
+                    let pinch = crate::app::input::touch::Pinch {
+                        scale: 1.0,
+                        ..pinch
+                    };
                     crate::app::input::camera::apply_touch_pinch(state, pinch);
                 }
                 // The browser touch HUD aims a building or a superweapon
