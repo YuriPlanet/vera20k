@@ -1,5 +1,8 @@
 //! Original-executable observations, never regenerated from the Rust port.
-use super::{RightDragPoll, TacticalMouseState, right_drag_pan_step, right_drag_travel_step};
+use super::{
+    RightDragPoll, TacticalMouseState, right_drag_displacement, right_drag_pan_step,
+    right_drag_travel_step,
+};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -119,11 +122,13 @@ fn stock_right_drag_matches_original_executable() {
 /// every step that moves, so the pointer's offset is its travel since the last
 /// put-back: VERA's travel step must move the same distance, and VERA must put
 /// the pointer back whenever it travelled, onto the anchor. A put-back VERA
-/// skips because the pointer has not left the anchor moves nothing.
+/// skips because the pointer has not left the anchor moves nothing. Where
+/// gamemd's border rules change the travel, its step must be exactly theirs
+/// under the Drag scale: VERA's one deliberate difference, which it skips.
 #[test]
 fn drag_methods_match_original_executable() {
     let cases: Vec<DragCase> = serde_json::from_value(vectors()["cases"].clone()).unwrap();
-    let mut checked = 0;
+    let (mut checked, mut border_rows) = (0, 0);
     for case in cases {
         if !matches!(case.scroll_method, 1 | 2) {
             continue;
@@ -144,17 +149,20 @@ fn drag_methods_match_original_executable() {
             (case.cursor[0] - case.anchor[0]) as i32,
             (case.cursor[1] - case.anchor[1]) as i32,
         );
-        let motion = if poll == RightDragPoll::Pan {
-            right_drag_travel_step(
-                case.scroll_method == 2,
-                mouse.right_anchor,
-                travel,
-                case.viewport[0],
-                case.viewport[1],
-                case.scroll_rate,
-            )
-        } else {
+        let inverted = case.scroll_method == 2;
+        let border = right_drag_displacement(
+            mouse.right_anchor,
+            travel,
+            case.viewport[0],
+            case.viewport[1],
+        );
+        let motion = if poll != RightDragPoll::Pan {
             (0.0, 0.0)
+        } else if border == travel {
+            right_drag_travel_step(inverted, travel, case.scroll_rate)
+        } else {
+            border_rows += 1;
+            right_drag_travel_step(inverted, border, case.scroll_rate)
         };
         let expected = &case.expected;
         assert_eq!(
@@ -192,8 +200,9 @@ fn drag_methods_match_original_executable() {
         );
         checked += 1;
     }
-    // The 18 characterization rows and 198 `travel_*` rows.
-    assert_eq!(checked, 216);
+    // The 18 characterization rows and 18 `travel_*` rows; the border rows
+    // are `method{1,2}_edge` and `travel_m{1,2}_left_near9_out`.
+    assert_eq!((checked, border_rows), (36, 4));
 }
 
 #[test]

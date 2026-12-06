@@ -19,7 +19,7 @@ No retail executable is included. Help does not require retail configuration.
 
 | JSON collection | Coverage |
 | --- | --- |
-| `cases` | 958 full `Tactical_RightDrag_Pan` calls at `0x00693440`: 742 method-0 cases and 216 method-1/2 cases, 198 of them `travel_*` rows |
+| `cases` | 778 full `Tactical_RightDrag_Pan` calls at `0x00693440`: 742 method-0 cases and 36 method-1/2 cases, 18 of them `travel_*` rows |
 | `sequences` | Six successive original calls retaining only the same fixture's state: threshold crossing, a held stationary displaced pointer, return to anchor and a tiny reversed displacement |
 | `update_cases` | 11 full `ScrollClass__UpdateMouseScrolling` calls at `0x00692F30`, including the original call into right-drag, logical-button priority, capture, input lock, planning-handler consumption and edge-scroll routing |
 | `message_cases` | 18 full tactical receiver calls at `0x006930A0`: right press/release, admission gates, capture change and inert middle-button messages; original cleanup `0x004AEAD0` and band-rectangle clearing `0x006DA160` execute |
@@ -47,12 +47,12 @@ their two neighbors, in both signs. These include synthetic pointer
 displacements outside the supplied viewport to characterize arithmetic, not
 desktop cursor reach.
 
-The 198 `travel_*` rows run methods 1 and 2 as VERA's Right-Drag Scroll list
+The 18 `travel_*` rows run methods 1 and 2 as VERA's Right-Drag Scroll list
 does: a crossed drag whose pointer offset is its travel since the last warp.
-They cover every divisor with travel 1, 5, 7 and 35 (35 on both axes), in both
-signs, where 5, 7 and 35 are exact multiples of the chopped 12/5 and 12/7
-reciprocals; the threshold crossing that carries the whole offset; and the
-border substitutions and edge boost, which precede method 2's reversal.
+They take the default divisor 4 and the boundaries of the chopped 12/5 and
+12/7 reciprocals (exact multiples 5, 7 and 35 one short, their neighbours not)
+on both axes and in both signs, a drag under the threshold, and one edge-boost
+row per method; the `method1/2_rate*` rows cross the threshold at every rate.
 
 ## Radar click and Cell camera target
 
@@ -131,8 +131,13 @@ stationary edge tests are asymmetric: X compares against `width - 1`; Y compares
 against `height`. Method 0 uses original double `1.0` at `0x007E1718`; methods
 1/2 use double `12.0` at `0x007ED8D8`, warp to the anchor and, for method 2,
 reverse signs. VERA's Right-Drag Scroll list runs them as Drag and Drag,
-Inverted: each step moves by the pointer's travel since VERA last put it back
-on the anchor.
+Inverted: each pass moves by the pointer's travel since VERA last put it back
+on the anchor. Deliberately, VERA's Drag skips the border substitutions and
+edge boost, which gamemd applies before every method's scale: with the pointer
+put back each step, an anchor on the left or top edge pixel would scroll 60
+pixels a step with the hand still (`method1_edge`), and one pixel toward a
+near border would move 60 (`travel_m1_left_near9_out`). The test checks that
+those four rows are exactly the stock rules under the Drag scale.
 
 A release whose threshold was crossed skips the cancel/deselect callback;
 an ordinary captured right-click release reaches it. Both run the original
@@ -349,15 +354,16 @@ from being discarded before an opposing inward request arrives. The private
 `PendingCameraScroll` stores only uncommitted displacement; the existing camera
 point remains the sole committed view.
 
-`src/app/input/fast_scroll_tests.rs` compares 738 active stock drag cases, 216
-method-1/2 steps and their warps, the six-call retained gesture, right-release cancellation, capture/button priority,
-offline throttle admission and all 10 camera sequences against the original
-outputs. The camera sequence test enters the production request commit and
-clamp with bounds from the production playfield-geometry owner. It converts the
-native center to VERA's top-left frame using the verified viewport half-extents
-and the existing shared world-row bias. `camera_cadence_tests.rs` also drives the
-real local frame pacer to ensure extra redraws cannot add input polls or latch a
-drag between admitted polls, and that scroll steps do not follow the game speed.
+`src/app/input/fast_scroll_tests.rs` compares 738 active stock drag cases, 36
+method-1/2 steps and their warps, the six-call retained gesture, right-release
+cancellation, capture/button priority, offline throttle admission and all 10
+camera sequences against the original outputs. The camera sequence test enters
+the production request commit and clamp with bounds from the production
+playfield-geometry owner. It converts the native center to VERA's top-left frame
+using the verified viewport half-extents and the existing shared world-row bias.
+`camera_cadence_tests.rs` also drives the real local frame pacer to ensure extra
+redraws cannot add input polls or latch a drag between admitted polls, and that
+scroll steps do not follow the game speed.
 
 Validation on macOS, 2026-10-01:
 

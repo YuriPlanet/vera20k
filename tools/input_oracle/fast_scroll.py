@@ -458,45 +458,22 @@ def input_cases() -> list[dict]:
 
     # Methods 1/2 as VERA's Right-Drag Scroll runs them: once crossed, the
     # pointer's offset from the anchor is its travel since the last warp.
-    # Travel 1 is the plain factor; 5, 7 and 35 are exact multiples of the
-    # chopped 12/5 and 12/7 reciprocals, which the other divisors also see.
-    for method in (1, 2):
-        for divisor in range(1, 8):
-            for travel in (1, 5, 7, 35):
-                for sign in (-1, 1):
-                    for axis in range(1 + (travel == 35)):
-                        cursor = [400, 300]
-                        cursor[axis] += sign * travel
-                        cases.append(inputs(
-                            f"travel_m{method}_d{divisor}_t{travel}_s{sign}_axis{axis}",
-                            scroll_method=method, scroll_rate=divisor - 1, cursor=cursor,
-                            crossed_before=True))
-        # The first step after the threshold carries the whole offset.
-        for name, cursor in (("under", [408, 300]), ("cross", [409, 300]),
-                             ("cross_diagonal", [391, 309]), ("cross_up", [400, 291])):
-            cases.append(inputs(f"travel_m{method}_{name}", scroll_method=method, cursor=cursor))
-        # Border substitutions and the edge boost precede the inversion.
-        for edge, anchor, delta in (
-            ("left", [0, 300], [-1, 0]), ("right", [799, 300], [1, 0]),
-            ("top", [400, 0], [0, -1]), ("bottom", [400, 599], [0, 1]),
-        ):
-            for scale in (0, 1, 5, 6):
-                cursor = [anchor[i] + scale * delta[i] for i in range(2)]
-                cases.append(inputs(f"travel_m{method}_{edge}_{scale}", scroll_method=method,
-                                    anchor=anchor, cursor=cursor, crossed_before=True))
-        for name, anchor, cursor in (
-            ("left_near9_out", [9, 300], [8, 300]),
-            ("left_near10_out", [10, 300], [9, 300]),
-            ("left_near9_in", [9, 300], [10, 300]),
-            ("right_near790_out", [790, 300], [791, 300]),
-            ("right_near791_out", [791, 300], [792, 300]),
-            ("top_near9_out", [400, 9], [400, 8]),
-            ("bottom_near591_out", [400, 591], [400, 592]),
-            ("left_anchor_cursor_far_inside", [0, 300], [40, 300]),
-            ("inside_anchor_cursor_left_edge", [40, 300], [0, 300]),
-        ):
-            cases.append(inputs(f"travel_m{method}_{name}", scroll_method=method,
-                                anchor=anchor, cursor=cursor, crossed_before=True))
+    # Divisor 4 is the default rate. Exact multiples of the chopped 12/5 and
+    # 12/7 land one short and their neighbours do not; 35 is a multiple of
+    # both. The method1/2 rate rows above cross the threshold at every rate.
+    for method, rows in (
+        (1, ((4, 1, 0), (4, 0, -1), (5, 4, 0), (5, 5, 0), (5, 6, 0), (5, -5, 0),
+             (7, 6, 0), (7, 7, 0), (7, 8, 0), (7, 0, -7), (5, 35, -35), (7, -35, 35))),
+        (2, ((4, 1, 0), (5, 5, 0), (7, 0, -7))),
+    ):
+        for divisor, dx, dy in rows:
+            cases.append(inputs(f"travel_m{method}_d{divisor}_{dx}_{dy}", scroll_method=method,
+                                scroll_rate=divisor - 1, cursor=[400 + dx, 300 + dy],
+                                crossed_before=True))
+        # The edge boost VERA's Drag skips; method 2 reverses it.
+        cases.append(inputs(f"travel_m{method}_left_near9_out", scroll_method=method,
+                            anchor=[9, 300], cursor=[8, 300], crossed_before=True))
+    cases.append(inputs("travel_m1_under", scroll_method=1, cursor=[408, 300]))
     return cases
 
 
