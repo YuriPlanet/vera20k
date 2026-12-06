@@ -2,9 +2,9 @@
 //!
 //! `[Relay] Room` names a file beside spawn.ini that holds the room's options
 //! as the lobby sent them (`{"official_ruleset": …, "options": …}`,
-//! docs/en/lobby-protocol.md). The game then plays what the room plays and
-//! spawn.ini cannot say: the official ruleset the lobby pinned, the host's
-//! rules, the bans and No Harvester Auto-Attack, under the room's map name.
+//! docs/en/lobby-protocol.md). The game then plays the official ruleset the
+//! lobby pinned and the room's options whole, whatever spawn.ini's option
+//! keys say, under the room's map name.
 //! Its world and its agreement are then an in-game player's, and the probe
 //! reports that agreement (`spawn_probe`), so a launcher's players and the
 //! in-game lobby's play in one room.
@@ -93,9 +93,12 @@ impl SpawnRoom {
             .filter(|file| !crate::map::rmg::is_seed_selection(file))
     }
 
-    /// Play the room's rules in `launch`, the session spawn.ini describes:
-    /// the room's mode settings, host rules, bans and No Harvester
-    /// Auto-Attack, which spawn.ini has no keys for.
+    /// Play the room in `launch`, the session spawn.ini describes: its mode
+    /// settings, and its options whole, as an in-game player's game takes
+    /// them (`MatchSession::accept_network_host_setup`). Every player's world
+    /// hashes the options. spawn.ini has no keys for some (the host's rules,
+    /// the bans, No Harvester Auto-Attack, Teams), and a launcher may leave
+    /// out others whose default is not the room's, such as AIDifficulty.
     pub(crate) fn apply(&self, launch: &mut SkirmishLaunchSession) -> Result<()> {
         ensure!(
             self.launch.mode.id == launch.mode.id,
@@ -103,13 +106,17 @@ impl SpawnRoom {
             self.launch.mode.id,
             launch.mode.id
         );
+        // `launch` runs the clock of the relay's certificate.
+        ensure!(
+            self.launch.options.game_speed == launch.options.game_speed,
+            "[Relay] Room plays GameSpeed={}, not the relay clock's GameSpeed={}",
+            self.launch.options.game_speed,
+            launch.options.game_speed
+        );
         self.official_ruleset.validate(&launch.mode.override_file)?;
         // An in-game player takes them as `MatchSession::apply_published_mode`.
         launch.mode.apply_official_settings(&self.launch.mode);
-        let options = &self.launch.options;
-        launch.options.host_rules = options.host_rules.clone();
-        launch.options.no_harvester_auto_attack = options.no_harvester_auto_attack;
-        launch.options.bans = options.bans;
+        launch.options = self.launch.options.clone();
         Ok(())
     }
 }
@@ -320,7 +327,7 @@ mod tests {
     }
 
     #[test]
-    fn a_room_file_carries_the_rules_spawn_ini_cannot_say() {
+    fn a_room_file_plays_the_rooms_options_whole() {
         let room = SpawnRoom::parse(room_json().to_string().as_bytes()).unwrap();
         assert_eq!(room.official_ruleset.version, "test-yr-1");
         assert_eq!(room.map_name(), Some("XMP03T4.MAP"));
@@ -328,18 +335,30 @@ mod tests {
         launch.options.host_rules = Default::default();
         launch.options.no_harvester_auto_attack = false;
         launch.options.bans = Default::default();
+        // spawn.ini's default when a launcher writes no AIDifficulty.
+        launch.options.default_ai_difficulty = 1;
         launch.mode.must_ally = true;
         room.apply(&mut launch).unwrap();
         assert!(launch.options.host_rules.terrain_deformation);
         assert_eq!(launch.options.host_rules.superweapon_limit, 2);
         assert!(launch.options.no_harvester_auto_attack);
         assert!(launch.options.bans.yuri && launch.options.bans.spy);
+        assert_eq!(launch.options.default_ai_difficulty, 0);
+        assert_eq!(launch.options, room.launch.options);
         assert!(!launch.mode.must_ally, "the room's mode settings play");
 
         let mut other_mode = room.launch.clone();
         other_mode.mode = crate::skirmish_launch::SkirmishLaunchMode::stock(6).unwrap();
         let error = room.apply(&mut other_mode).unwrap_err().to_string();
         assert!(error.contains("GameMode=1, not GameMode=6"), "{error}");
+
+        let mut other_clock = room.launch.clone();
+        other_clock.options.game_speed = 3;
+        let error = room.apply(&mut other_clock).unwrap_err().to_string();
+        assert!(
+            error.contains("GameSpeed=1, not the relay clock's GameSpeed=3"),
+            "{error}"
+        );
     }
 
     #[test]

@@ -265,8 +265,11 @@ With the file the game:
 
 - plays the room's `GameMode` with the room's mode settings, and refuses a `spawn.ini` that names
   another mode;
-- plays the room's [host rules](Networking.md#room-rules), bans and No Harvester Auto-Attack,
-  which `spawn.ini` has no keys for, in place of the player's own;
+- plays the room's options whole, as in-game players' games do, whatever `spawn.ini`'s option keys
+  say, since every player's world hashes them. They include the room's
+  [host rules](Networking.md#room-rules), bans, No Harvester Auto-Attack and Teams, which
+  `spawn.ini` has no keys for, in place of the player's own rules. The room's Game Speed must be
+  the relay clock's;
 - names the map as the room does (`selected_map_file`), since every player's world hashes that
   name, except in a random-map room (below);
 - loads the [official ruleset](lobby-protocol.md#official-online-rulesets) the lobby pinned: from

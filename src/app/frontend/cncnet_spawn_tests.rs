@@ -323,8 +323,8 @@ fn a_launch_reads_the_session_events_after_the_launchers_cursor() {
 }
 
 /// docs/en/spawn.md "Online rooms": `[Relay] Room` names the room's options
-/// beside the launch file, and the launch plays the room's rules that
-/// spawn.ini has no keys for, under the room's map name.
+/// beside the launch file, and the launch plays them whole, the rules
+/// spawn.ini has no keys for among them, under the room's map name.
 #[test]
 fn a_room_file_puts_the_rooms_rules_in_the_launch() {
     use crate::map::source::test_support::TestDirectory;
@@ -362,10 +362,14 @@ fn a_room_file_puts_the_rooms_rules_in_the_launch() {
         panic!("network spawn")
     };
     assert!(network.plays_room());
-    let options = &network.session.options;
+    let options = network.session.options.clone();
     assert!(options.host_rules.terrain_deformation);
     assert!(options.no_harvester_auto_attack);
     assert!(options.bans.yuri && options.bans.stolen_tech);
+    // Over spawn.ini's own defaults (no AIDifficulty, Credits or ShortGame).
+    assert_eq!(options.default_ai_difficulty, 0);
+    assert_eq!(options.starting_credits, 5000);
+    assert!(options.short_game);
     // The launch's own map file, under the room's name.
     assert!(
         network
@@ -380,6 +384,7 @@ fn a_room_file_puts_the_rooms_rules_in_the_launch() {
     let room = relay.room.expect("the room was read");
     assert_eq!(room.map_name(), Some("Room Map.map"));
     assert_eq!(room.official_ruleset.version, "test-yr-1");
+    assert_eq!(options, room.launch.options);
 
     // Its text alone cannot play the room.
     assert!(
