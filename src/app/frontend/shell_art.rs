@@ -50,6 +50,7 @@ pub(crate) struct SkirmishPreviewTexture {
     /// The size the preview box fits: the texture's own, or for VERA's
     /// picture of the map, and the black awaiting it, the size of the map's
     /// own preview whose place it shows, so all fill the same rectangle.
+    /// Without an own preview the black takes the picture's coming shape.
     width: u32,
     height: u32,
     /// Set when the texture holds a random-map setup preview rather than a
@@ -320,23 +321,24 @@ impl ShellArt {
             });
     }
 
-    /// Black where `map`'s own preview, `own` large, would show, while VERA's
-    /// picture of the map is drawn with HD Map Previews on: the start markers
-    /// stand where both pictures put them. Nothing without an own preview.
+    /// Black in the shape the picture of `map` will fill, `shape` (the map's
+    /// own preview's size where it has one), while VERA's picture of the map
+    /// is drawn with HD Map Previews on: the start markers stand where the
+    /// picture puts them. Nothing without a shape.
     pub(crate) fn show_map_awaiting_picture(
         &mut self,
         renderer: &RendererState,
         map: usize,
-        own: Option<(u32, u32)>,
+        shape: Option<(u32, u32)>,
     ) {
-        // One black texel, which the box stretches over the own preview's
-        // rectangle as it would that preview.
+        // One black texel, which the box stretches over that shape's
+        // rectangle as it would a picture.
         let black = DecodedPreview {
             width: 1,
             height: 1,
             rgba: vec![0, 0, 0, 255],
         };
-        self.map_preview = own
+        self.map_preview = shape
             .filter(|&(width, height)| width != 0 && height != 0)
             .and_then(|(width, height)| {
                 let texture = SkirmishPreviewTexture::upload(renderer, black)?;

@@ -448,6 +448,7 @@ pub(super) fn ensure_map_preview_texture(
         return;
     }
     let hd_setting = settings.shows_hd_map_previews(platform.capture.choices());
+    let menus_draw = crate::app::shell_maps::menus_draw_pictures(frontend);
     let ra2_dir = crate::app::state::ra2_dir(config, process_assets);
     let decoded = selected_entry
         .as_ref()
@@ -460,8 +461,13 @@ pub(super) fn ensure_map_preview_texture(
     if hd_setting
         && selected_entry.is_some()
         && !selected_is_random_sentinel
-        && let Some(picture) =
-            maps.picture_for_map(config, &frontend.mods, process_assets, selected_map_idx)
+        && let Some(picture) = maps.picture_for_map(
+            config,
+            &frontend.mods,
+            process_assets,
+            selected_map_idx,
+            menus_draw,
+        )
         && crate::app::frontend::shell_art::picture_fits(renderer, &picture)
     {
         // The picture shows the place of the map's own preview in that
@@ -491,11 +497,28 @@ pub(super) fn ensure_map_preview_texture(
     // drawn. A co-op score page, where no picture is drawn, shows the preview.
     if hd_setting
         && !selected_is_random_sentinel
-        && crate::app::shell_maps::menus_draw_pictures(frontend)
+        && menus_draw
         && drawing_picture(maps, selected_map_idx)
     {
-        let own = decoded.as_ref().map(|own| (own.width, own.height));
-        shell_art.show_map_awaiting_picture(renderer, selected_map_idx, own);
+        // A map without a preview of its own is drawn over `[Header]`'s
+        // preview rectangle, or without one as far as the camera shows: the
+        // black takes that rectangle's shape, or the whole box.
+        let header = || {
+            let bounds = selected_entry.as_ref()?.preview_source_bounds.as_ref()?;
+            let area = crate::app::map_picture::canvas::WorldRect::of_preview_bounds(bounds)?;
+            Some((area.w, area.h))
+        };
+        let whole_box = || {
+            Some((
+                u32::try_from(preview_box.w).ok()?,
+                u32::try_from(preview_box.h).ok()?,
+            ))
+        };
+        let shape = (decoded.as_ref())
+            .map(|own| (own.width, own.height))
+            .or_else(header)
+            .or_else(whole_box);
+        shell_art.show_map_awaiting_picture(renderer, selected_map_idx, shape);
         return;
     }
 

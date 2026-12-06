@@ -60,8 +60,6 @@ struct Identity {
 
 #[cfg(not(target_os = "android"))]
 struct Running {
-    /// The map as the menus name it ([`drawing_map`]).
-    map: String,
     sha256: String,
     child: std::process::Child,
     started: Instant,
@@ -69,8 +67,9 @@ struct Running {
 
 impl MapPictures {
     /// The kept picture of `catalog`'s map `map_index`, or None while it has
-    /// none. A local map without one gets a run that draws it; a library map
-    /// without a file shows a picture only when one is kept.
+    /// none. A local map without one gets a run that draws it when the screen
+    /// showing it draws pictures (`draw`); a library map without a file shows
+    /// a picture only when one is kept.
     pub(crate) fn picture_for_map(
         &mut self,
         config: &crate::app::config::Config,
@@ -78,6 +77,7 @@ impl MapPictures {
         process_assets: &crate::app::process_assets::ProcessAssets,
         catalog: &ScenarioCatalog,
         map_index: usize,
+        draw: bool,
     ) -> Option<DecodedPreview> {
         let folder = match &self.folder {
             Some(folder) => folder.clone(),
@@ -111,7 +111,7 @@ impl MapPictures {
         if let Some(picture) = super::read_png(&output) {
             return Some(picture);
         }
-        if let Some(map) = map {
+        if let Some(map) = map.filter(|_| draw) {
             let mut request = MapPictureRequest::for_menus(map, sha256, output);
             request.prepared_mod = mods.active.as_ref().and_then(|active| {
                 active
@@ -165,7 +165,8 @@ impl MapPictures {
 
     /// Take a finished run and start the next while the menus show
     /// (`menus_shown`). The next poll, and whether a run drew a new picture,
-    /// which replaces the map's own preview on the screen showing it.
+    /// which replaces the black, or the map's own preview, on the screen
+    /// showing it.
     #[cfg(not(target_os = "android"))]
     pub(crate) fn poll(
         &mut self,
@@ -348,7 +349,6 @@ fn start_wanted(pictures: &mut MapPictures) {
         Ok(child) => {
             log::info!("Drawing the picture of {}", request.map);
             pictures.running = Some(Running {
-                map: request.map,
                 sha256: request.sha256,
                 child,
                 started: Instant::now(),
@@ -398,15 +398,20 @@ fn end(mut child: std::process::Child) {
 }
 
 /// Whether the picture of `file_name` is being drawn, by the helper process on
-/// Android or the child run on the desktop, or waits for its turn. The menus'
-/// preview box shows black while it does, not the map's own smaller preview.
+/// Android or the child run on the desktop, or waits for its turn: the
+/// picture of its bytes as [`MapPictures::picture_for_map`] last read them,
+/// which a copy under another name shares. The menus' preview box shows
+/// black while it is, not the map's own smaller preview.
 pub(crate) fn drawing_map(pictures: &MapPictures, file_name: &str) -> bool {
-    let named = |map: &str| map.eq_ignore_ascii_case(file_name);
+    let Some(identity) = pictures.identities.get(&file_name.to_ascii_lowercase()) else {
+        return false;
+    };
+    let its = |sha256: &str| sha256 == identity.sha256;
     #[cfg(target_os = "android")]
-    let drawing = (pictures.pending.as_ref()).is_some_and(|(request, _)| named(&request.map));
+    let drawing = (pictures.pending.as_ref()).is_some_and(|(request, _)| its(&request.sha256));
     #[cfg(not(target_os = "android"))]
-    let drawing = (pictures.running.as_ref()).is_some_and(|running| named(&running.map));
-    drawing || (pictures.wanted.as_ref()).is_some_and(|request| named(&request.map))
+    let drawing = (pictures.running.as_ref()).is_some_and(|running| its(&running.sha256));
+    drawing || (pictures.wanted.as_ref()).is_some_and(|request| its(&request.sha256))
 }
 
 /// Stop the run as the game quits; dropping it would leave it running. An
@@ -435,17 +440,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_map_whose_picture_waits_its_turn_counts_as_drawn_on_every_platform() {
+    fn a_map_whose_picture_waits_its_turn_counts_as_drawn_under_every_name_of_its_bytes() {
         let mut pictures = MapPictures::default();
+        // The names `picture_for_map` keeps, in lower case, and their bytes.
+        for (name, digest) in [
+            ("tour of egypt.map", "a"),
+            ("egypt copy.map", "a"),
+            ("little big lake.map", "b"),
+        ] {
+            let identity = Identity {
+                file: None,
+                sha256: digest.repeat(64),
+            };
+            pictures.identities.insert(name.into(), identity);
+        }
         assert!(!drawing_map(&pictures, "Tour of Egypt.map"));
         pictures.wanted = Some(MapPictureRequest::for_menus(
             "Tour of Egypt.map".into(),
             "a".repeat(64),
             PathBuf::from("MapPreviews").join("x.png"),
         ));
-        // The preview box asks by its record's name, in any case.
+        // The preview box asks by its record's name, in any case; a copy of
+        // the same bytes waits for the same picture.
         assert!(drawing_map(&pictures, "TOUR OF EGYPT.MAP"));
+        assert!(drawing_map(&pictures, "Egypt Copy.map"));
         assert!(!drawing_map(&pictures, "Little Big Lake.map"));
+        assert!(!drawing_map(&pictures, "Never Shown.map"));
         pictures.wanted = None;
         assert!(!drawing_map(&pictures, "Tour of Egypt.map"));
     }

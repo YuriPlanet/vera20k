@@ -73,7 +73,8 @@ pub(crate) fn menus_draw_pictures(frontend: &FrontendState) -> bool {
 }
 
 /// Takes a finished picture run and starts the next while the menus show.
-/// A new picture replaces the map's own preview on the screen showing it.
+/// A new picture replaces the black, or the map's own preview, on the screen
+/// showing it.
 pub(crate) fn poll_pictures(
     platform: &crate::app::PlatformState,
     shell_art: &mut ShellArt,
