@@ -4,7 +4,7 @@
 
 | | |
 | --- | --- |
-| RFC version | 0.4.1 |
+| RFC version | 0.4.2 |
 | Status | Preview: implemented, not frozen |
 | Created | 2026-11-16 |
 | APIs | `vera:sim@1.0`, `vera:client@1.0` (preview) |
@@ -1141,7 +1141,7 @@ Question numbers are unchanged so earlier discussion still resolves. **Decided**
 
 ## Revision history
 
-- **0.4.1** (2026-12-06): Waypoints as places. A `find` area may centre on a waypoint reference, as functions taking cells already did (a waypoint the map does not set answers `NotFound`). New cell property `Cell` (the shared ID of the object property): a cell's own reference, so reading it on a waypoint reference gives the waypoint's cell, such as a multiplayer start. The cell property `Waypoint` reads an index of the waypoint table instead of trying every waypoint slot, so a search over the map with a `Waypoint` clause costs what its candidates are charged.
+- **0.4.2** (2026-12-06): Waypoints as places. A `find` area may centre on a waypoint reference, as functions taking cells already did (a waypoint the map does not set answers `NotFound`). New cell property `Cell` (the shared ID of the object property): a cell's own reference, so reading it on a waypoint reference gives the waypoint's cell, such as a multiplayer start. The cell property `Waypoint` reads an index of the waypoint table instead of trying every waypoint slot, so a search over the map with a `Waypoint` clause costs what its candidates are charged.
 - **0.4.1** (2026-12-06): Seat sight (section 6i). A house in which a module claims a domain keeps a sight map as a player does, to the end of the match, so `Visible` and `Revealed` answer for it what that player would see. Before, no map followed a computer house's sight: `Revealed` and `Visible` did not tell what it saw (a computer house's `Revealed` read 0 around its own base).
 - **0.4.0** (2026-12-05): Picture files on client nodes. An `Art` naming a `.png` or `.webp` (a module node's, a map part's, a decoration's, a marker's or a status template's) shows that PNG, APNG or WebP as the file shows it: found as interface art is (the mod's files first, then the game's, a `.png` that is not there looked for as `.webp`; never bytes from the module), its straight RGBA with no palette, light or house colour, partly covered pixels blended on the stored colour bytes as an image editor's layer is, whole UI scales exact and the steps between area-weighted. Button pictures may have `NAME.hover.png`, `NAME.pressed.png` and `NAME.disabled.png` looks. Animations play by their own frame times; new node properties `ArtFrame` (235), `ArtFrames` (236), `ArtSpeed` (237) and `ArtLoop` (238) and client event `ArtEnded` (9) control them.
 - **0.3.1** (2026-12-03): Client module budgets. The mod's `ui.wasm` gets 500,000 operations per render frame by default and at most; a map's keeps 100,000. The mod's `rulesmd.ini` sets them with `[VeraWasm] UIBudget=` and `MapUIBudget=`, read like `Budget=` and `MapBudget=` (below 20,000 refuses the match).

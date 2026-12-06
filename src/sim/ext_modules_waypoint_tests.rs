@@ -1,4 +1,4 @@
-//! Waypoints as places (RFC 0001 0.4.1) on the retail Battle against one
+//! Waypoints as places (RFC 0001 0.4.2) on the retail Battle against one
 //! computer house: a waypoint reference reads its cell through `Cell` and
 //! centres a `find` area, and the cell property `Waypoint` reads one index
 //! of the waypoint table instead of trying every waypoint slot.
