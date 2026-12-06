@@ -145,12 +145,12 @@ impl PictureBatch {
                 result.empty.extend(file.frames);
                 continue;
             };
-            // The browser build draws a frame again from its file once the
-            // picture budget emptied its page (`sprite_atlas_budget.rs`), and
-            // streams none at its own resolution.
-            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            // The picture budget's builds draw a frame again from its file
+            // once the budget emptied its page (`sprite_atlas_budget.rs`);
+            // the browser's streams none at its own resolution.
+            #[cfg(picture_budget)]
             result.redraw.push((
-                (file.file, size),
+                (file.file.clone(), size),
                 file.bytes,
                 file.source.decl.size.map(|s| s.map(i32::unsigned_abs)),
             ));

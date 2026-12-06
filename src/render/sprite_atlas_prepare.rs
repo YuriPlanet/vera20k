@@ -1161,6 +1161,8 @@ pub(crate) fn prepare_sprite_atlas(
             // VERA-only, experimental (docs/en/zoom-one-pass.md): what streams each
             // new frame's file at its own resolution, for a camera zoomed in.
             let mut hd_by_file = HashMap::new();
+            #[cfg(picture_budget)]
+            let mut redraw_by_file = HashMap::new();
             for range in &chunks {
                 let files = &file_order[range.clone()];
                 let mut indices: Vec<usize> = files
@@ -1191,6 +1193,10 @@ pub(crate) fn prepare_sprite_atlas(
                     if let Some(hd) = pictures.hd_source(new_frames[first].1) {
                         hd_by_file.insert(file.clone(), hd);
                     }
+                    #[cfg(picture_budget)]
+                    if let Some(redraw) = pictures.redraw_source(new_frames[first].1) {
+                        redraw_by_file.insert(file.clone(), redraw);
+                    }
                 }
                 if chunks.len() > 1 {
                     pictures.release(
@@ -1202,9 +1208,18 @@ pub(crate) fn prepare_sprite_atlas(
             let mut hd_files = HashSet::new();
             for (frame, _) in &new_frames {
                 let file = (frame.file.clone(), frame.size);
-                if hd_files.insert(file.clone())
-                    && let Some(hd) = hd_by_file.remove(&file)
-                {
+                if !hd_files.insert(file.clone()) {
+                    continue;
+                }
+                // The picture budget draws a frame again from its file once
+                // it emptied the frame's page (`sprite_atlas_budget.rs`).
+                #[cfg(picture_budget)]
+                if let Some((bytes, canvas)) = redraw_by_file.remove(&file) {
+                    prepared_pictures
+                        .redraw
+                        .push((file.clone(), bytes, canvas));
+                }
+                if let Some(hd) = hd_by_file.remove(&file) {
                     prepared_pictures.hd_sources.push((file, hd));
                 }
             }

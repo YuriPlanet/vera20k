@@ -30,6 +30,17 @@ fn main() {
     if target_os == "windows" {
         embed_windows_resources();
     }
+    // The sprite atlas's picture pages within a byte budget, frames read
+    // again when drawn (`render/sprite_atlas_budget.rs`): a browser tab and
+    // a phone end the game near a memory limit, and a match keeps showing
+    // new types whose pictures would otherwise stay on the GPU for good.
+    println!("cargo::rustc-check-cfg=cfg(picture_budget)");
+    let browser = std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32")
+        && target_os == "unknown"
+        && std::env::var_os("CARGO_FEATURE_WASM").is_some();
+    if browser || target_os == "android" {
+        println!("cargo::rustc-cfg=picture_budget");
+    }
 }
 
 /// `VERA20K_NETWORK_BUILD`, which decides with the package version which

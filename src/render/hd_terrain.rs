@@ -35,8 +35,11 @@ use crate::util::time::{Duration, Instant};
 
 /// Pictures asked of the pack readers (`render::hd_loader`) and not yet
 /// back: the whole map's ground arrives over a few frames instead of
-/// stalling one.
+/// stalling one. A phone holds fewer read pictures at once.
+#[cfg(not(target_os = "android"))]
 const MAX_IN_FLIGHT: usize = 512;
+#[cfg(target_os = "android")]
+const MAX_IN_FLIGHT: usize = 64;
 
 /// RGBA bytes of finished pictures put on the twin in one frame, so a burst
 /// of arrivals spreads over a few frames.

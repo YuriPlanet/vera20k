@@ -534,10 +534,9 @@ native build, with byte-identical results; the rest is Android only):
 
 | change | estimated saving |
 |---|---|
-| Pages are composed one at a time and their sprites freed with them (`pack_picture_pages` returns an iterator) | about one copy of all picture texels (the composed pages held next to the sprites) |
+| Desktop: pages are composed one at a time and their sprites freed with them (`pack_picture_pages` returns an iterator) | about one copy of all picture texels (the composed pages held next to the sprites) |
 | `mip_chain` reads each level from the chain it builds instead of copying level 0 twice | two page-sized transient copies per page |
-| Android: picture pages are at most 4096 texels a side (`ANDROID_PICTURE_PAGE_SIDE`) | bounds each page's copy, chain and staging to about 100 MiB instead of up to 2 GiB |
-| Android: each page is submitted and waited for, then its CPU copy is dropped and the allocator purged (`retire_page_upload`) | the staging copies, about one more copy of all picture texels |
+| Android: picture frames go onto the browser build's picture budget (`render/sprite_atlas_budget.rs`, 512 MiB of 2048-texel pages) instead of packed pages; the pages drawn longest ago are emptied and their frames read again from their files when drawn; the uploads' staging copies are retired every 32 MiB (`retire_page_upload`) | the picture pages no longer grow with every type and house colour a match shows |
 | Android: picture files decode and draw in groups of at most 192 MiB of decoded frames, each group's decoded pictures released before the next (`PICTURE_DECODE_CHUNK_BYTES`) | the decoded canvases of all but one group |
 | Android: `mallopt(M_PURGE)` after the draw stage, after each page and at the end | resident size follows what is live |
 
