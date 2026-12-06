@@ -90,6 +90,7 @@ mod movement_commands;
 mod movement_path;
 mod movement_step;
 pub(crate) mod movement_tick;
+pub(crate) mod parallel_pass;
 mod nav_list;
 pub(crate) mod navcom;
 #[cfg(any(test, feature = "test-support"))]

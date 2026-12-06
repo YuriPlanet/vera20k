@@ -595,7 +595,7 @@ fn building_sleep(
         // UpdateAnimation sets `+0x6DD` every visit until a Commence
         // clears it (`0x0043FE4D`): set is its resting value.
         && entity.building_ready_latch() == 1
-        && entity.flashing.frames() == 0
+        && entities.flashing_at(slot).frames() == 0
         // Each per-visit sampler holds what a fresh sample would give:
         // the power health sample (`0x00440042`), the damage fire
         // cache (`0x0043FC92`) and the relight sample (`0x00450A47`).
@@ -606,7 +606,7 @@ fn building_sleep(
         // Its building's airstrike flag reads `airstrike_link`, empty
         // below.
         && entity.building_art.tint_sample_is_current(
-            entity.flashing.flashed(),
+            entities.flashing_at(slot).flashed(),
             entity.invulnerability.as_ref(),
             &airstrike_tint,
             false,
@@ -767,8 +767,8 @@ fn infantry_sleep(
             crate::sim::movement::SpeedRules::new(rules, interner, houses),
             now,
         )
-        && entity.ion_blast_lift_pixels() == 0
-        && entity.flashing.frames() == 0
+        && entities.ion_blast_lift_pixels_at(slot) == 0
+        && entities.flashing_at(slot).frames() == 0
         && entity.emp_remaining() == 0
         && !entity.temporal.is_warping_someone()
         && !entity.berserk.is_active()

@@ -284,8 +284,10 @@ fn accepted_chain_preserves_call_budget_and_reloads_callback_queue_once() {
 fn apply_one_marks_handoff_and_full_head_without_foot_enable() {
     for family in [TrackFamily::Drive, TrackFamily::Ship] {
         let (mut sim, _, _) = fixture(family, 0);
+        sim.substrate
+            .entities
+            .set_foot_occupation_enabled_for_test(1, false);
         let entity = sim.substrate.entities.get_mut(1).unwrap();
-        entity.set_foot_occupation_enabled(false);
         assert!(
             entity
                 .locomotor
@@ -330,13 +332,7 @@ fn apply_one_marks_handoff_and_full_head_without_foot_enable() {
                 & 0x20,
             0x20
         );
-        assert!(
-            !sim.substrate
-                .entities
-                .get(1)
-                .unwrap()
-                .foot_occupation_enabled()
-        );
+        assert!(!sim.substrate.entities.foot_occupation_enabled(1));
     }
 }
 

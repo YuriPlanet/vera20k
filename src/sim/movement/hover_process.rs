@@ -574,8 +574,8 @@ impl Simulation {
         out: &mut HoverProcessOutcome,
         effects: &mut FrameEffects<'_>,
     ) -> Result<Arrival, FrameAdvanceError> {
+        self.substrate.entities.resume_foot_occupation(id);
         if let Some(entity) = self.substrate.entities.get_mut(id) {
-            entity.foot_occupation_enabled.resume();
             entity.navigation.path_runtime_mut().clear_blockage();
             if let Some(hover) = runtime_mut(entity) {
                 hover.pushed = false;
@@ -735,9 +735,13 @@ fn hover_step(
     };
     //514775..5147DF: the first moving frame releases the Location's
     //claim; +6B6 then keeps AddContent from marking until arrival.
-    let release = substrate.entities.get(id).is_some_and(|entity| {
-        entity.foot_occupation_enabled() && runtime(entity).is_some_and(|h| h.head.is_some())
-    });
+    let release = substrate
+        .entities
+        .get_in_hot_slot(id)
+        .is_some_and(|(slot, entity)| {
+            substrate.entities.foot_occupation_enabled_at(slot)
+                && runtime(entity).is_some_and(|h| h.head.is_some())
+        });
     if release {
         Simulation::track_raw_mark_at(
             &mut *substrate,
@@ -748,8 +752,8 @@ fn hover_step(
             false,
             rules.ares_form(),
         );
+        substrate.entities.suspend_foot_occupation(id);
         if let Some(entity) = substrate.entities.get_mut(id) {
-            entity.foot_occupation_enabled.suspend();
             entity.navigation.path_runtime_mut().clear_blockage();
         }
     }

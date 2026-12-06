@@ -143,7 +143,7 @@ fn the_object_record_stays_under_its_ceiling() {
         std::mem::size_of::<LocomotorState>(),
     );
     assert!(
-        main <= 1048 && seldom <= 680 && loco <= 96,
+        main <= 912 && seldom <= 680 && loco <= 96,
         "GameEntity is {main} bytes, Seldom {seldom}, LocomotorState {loco}"
     );
 }

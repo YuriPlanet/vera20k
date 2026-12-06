@@ -106,7 +106,7 @@ fn assert_retail_embedded_shadow(expected_type: &str, expected_frame_count: u16)
                 hot.unit_firing_counter().get(),
                 hot.unit_death_counter().get(),
                 crate::sim::movement::motion_query::is_moving(entity) == Some(true),
-                entity.foot_occupation_enabled(),
+                hot.foot_occupation_enabled_flag(),
             )
             .expect("admitted retail Unit body frame"),
         )

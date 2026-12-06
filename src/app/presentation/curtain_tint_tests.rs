@@ -50,7 +50,6 @@ fn curtained(row: &Value) -> GameEntity {
     };
     let mut entity =
         GameEntity::test_default_of_category(1, "GAPOWR", "Americans", 10, 10, category);
-    entity.flashing.start(int(&row["flash"]));
     entity.invulnerability = Some(InvulnerabilityState::with_tint(
         timer(&row["curtain"]),
         InvulnKind::ForceShield,
@@ -123,7 +122,8 @@ fn building_voxel_shield_intensity_precedes_the_curtain_without_changing_shp() {
     let original = row(1000);
     let with_custom = row(1500);
     let custom = int(&with_custom["intensity"]) - int(&original["intensity"]);
-    let building = ObjectRecord::of_test(&curtained(original));
+    let building = ObjectRecord::of_test(&curtained(original))
+        .with_flashing_frames_for_test(int(&original["flash"]));
     let draw = |kind| {
         techno_effect_light_at(
             &building,
@@ -156,7 +156,8 @@ fn assert_curtain_arm_matches(section: &str) {
         sim.session_mut_for_test()
             .set_binary_frame_for_test(int(&row["frame"]) as u32);
         let (tint, light) = techno_effect_light_at(
-            &ObjectRecord::of_test(&curtained(row)),
+            &ObjectRecord::of_test(&curtained(row))
+                .with_flashing_frames_for_test(int(&row["flash"])),
             TINT,
             PaletteLight::color_scheme([1000; 3], intensity),
             sim.session().binary_frame(),

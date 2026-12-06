@@ -126,7 +126,6 @@ fn add_blocker(sim: &mut Simulation, moving: bool) {
                         .with_destination_for_test(Some(DriveCoord::cell(20, 9, 0)))
                 ))
         );
-        blocker.set_foot_occupation_enabled(true);
     }
     sim.substrate.entities.insert(blocker);
     *sim.interner = test_interner();

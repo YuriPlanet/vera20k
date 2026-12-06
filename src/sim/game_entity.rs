@@ -164,6 +164,27 @@ impl Clone for NamesUnread {
     }
 }
 
+/// Rare attached superweapon and Behind-indicator links kept out of line so
+/// common units carry a single nullable pointer instead of ~40 bytes.
+#[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct RareEntityLinks {
+    ares_super_weapon: Option<crate::sim::hunter_seeker::AttachedSuper>,
+    ares_super_target: Option<(u16, u16)>,
+    behind_anim: Option<crate::sim::anim_class::AnimId>,
+}
+
+const DEFAULT_RARE_ENTITY_LINKS: RareEntityLinks = RareEntityLinks {
+    ares_super_weapon: None,
+    ares_super_target: None,
+    behind_anim: None,
+};
+
+impl crate::util::sparse::SparseDefault for RareEntityLinks {
+    fn sparse_default() -> &'static Self {
+        &DEFAULT_RARE_ENTITY_LINKS
+    }
+}
+
 /// Every game object (unit, infantry, building, aircraft) is one `GameEntity`.
 /// Core fields are always present; optional subsystems use `Option<T>`. A
 /// mechanism's own state is a record its module defines and alone writes
@@ -194,7 +215,7 @@ pub struct GameEntity {
     /// Techno+504 and Ares held sparkle. One private counter owner; stock
     /// constructor remains zero and only the Ares EMP producer writes it.
     #[serde(default)]
-    emp: emp::EmpState,
+    emp: Sparse<emp::EmpState>,
     /// One native Techno stage clock. Class receivers mutate through this
     /// owner; animation, miner and buildup components carry no competing copy.
     stage: crate::sim::stage::StageClass,
@@ -234,11 +255,6 @@ pub struct GameEntity {
     /// from, and the rank last announced. `combat::veterancy` owns it.
     #[serde(default)]
     pub veterancy: crate::sim::combat::veterancy::Veterancy,
-    /// The flash countdown (`TechnoClass+0xF0`) the elite promotion, vt+0x148
-    /// Flash and team script action 50 seed. `sim::flashing` owns
-    /// it.
-    #[serde(default)]
-    pub flashing: crate::sim::flashing::Flashing,
 
     // --- Render model (mutually exclusive) ---
     /// Whether this actor uses a VXL/HVA model. Construction and live type
@@ -263,8 +279,9 @@ pub struct GameEntity {
     pub(crate) in_playfield: crate::sim::world::PlayfieldMembership,
     /// Foot's independent tracker Cell, slot-notification Cell and retained
     /// airborne-vector membership. Only the shared Foot air owner writes them.
+    /// `None` represents `FootAirState::new(self.stable_id)`.
     #[serde(default)]
-    foot_air: foot_air::FootAirState,
+    foot_air: Option<Box<foot_air::FootAirState>>,
     // --- Optional subsystem components ---
     /// Locomotor state — present on every Foot whose type the rules resolve
     /// (Infantry, Unit and Aircraft, whatever its `Speed=`), never on a
@@ -284,16 +301,6 @@ pub struct GameEntity {
     /// and of the active/suspended locomotor. Deterministic fixed radians.
     #[serde(default)]
     pub(crate) flight_attitude: crate::sim::movement::fly_height::FlightAttitude,
-    /// Foot+6B4, ctor4D343E zero; IonBlast53CF7F writes a signed pixel
-    /// lift. FootAI4DAECA clears it; Foot save4DBD7C retains it.
-    #[serde(default)]
-    ion_blast_lift: i8,
-    /// The Foot occupation enable (`Foot+0x6B6`), an [`OccupationEnable`]
-    /// that `movement::foot_mark` owns. Unit's constructor (`0x007353CE`)
-    /// runs the Foot one that sets it.
-    ///
-    /// [`OccupationEnable`]: crate::sim::movement::foot_mark::OccupationEnable
-    pub(crate) foot_occupation_enabled: crate::sim::movement::foot_mark::OccupationEnable,
     /// The Magnetron lift's latches and links (Foot `+0x6AD`/`+0x6AE`,
     /// Techno `+0x2AC`/`+0x2B0`), a [`LocomotorLift`] that `locomotor_lift`
     /// owns.
@@ -318,7 +325,7 @@ pub struct GameEntity {
     #[serde(default)]
     pub gattling: crate::sim::combat::gattling::GattlingState,
     /// Optional presentation-only native recoil, owned by voxel_recoil.
-    voxel_recoil: Option<voxel_recoil::VoxelRecoil>,
+    voxel_recoil: Option<Box<voxel_recoil::VoxelRecoil>>,
     /// The state only a Building has, a [`BuildingPart`] kept out of line
     /// and only once written: by a Building, or by an Ares spotlight carrier.
     #[serde(default)]
@@ -332,17 +339,9 @@ pub struct GameEntity {
     /// Per-instance Deliver.BaseNormal override, not a mutation of its type.
     #[serde(default)]
     unit_delivery_no_base: bool,
-    /// Ares TechnoExt::SuperWeapon (+0xA0), the Super attached to this
-    /// Techno: SW_HunterSeeker::Activate's launch source on its seeker and
-    /// SW_EMPulse::Activate's firing Super on each cannon. The entity owns
-    /// its lifetime and save state.
+    /// Rare Ares attached superweapon / target and Behind indicator Anim links.
     #[serde(default)]
-    ares_super_weapon: Option<crate::sim::hunter_seeker::AttachedSuper>,
-    /// Ares TechnoExt::SuperTarget (+0xA4): the cell SW_EMPulse::Activate
-    /// (10071200) aims its cannon at, `TryGetCellAt`'s null for a cell off
-    /// the grid. Only written with [`Self::ares_super_weapon`].
-    #[serde(default)]
-    ares_super_target: Option<(u16, u16)>,
+    rare_links: Sparse<RareEntityLinks>,
     /// The damage-fire transition cache and its eight AnimClass slots
     /// (`BuildingClass+0x5E8`, `+0x5C8..+0x5E4`), a [`DamageFires`] that
     /// `sim::anim_class` owns. Out of line, and kept only once written,
@@ -419,7 +418,7 @@ pub struct GameEntity {
     spawn_manager: Option<Box<crate::sim::spawn_manager::SpawnManagerState>>,
     /// Object-level fall state, shared by Paradrop and DropAsBomb.
     #[serde(default)]
-    fall: ObjectFallState,
+    fall: Sparse<ObjectFallState>,
     /// The IronCurtain or ForceShield state: the curtain's timer and its tint
     /// stage. `None` until the first curtain; `Some` after it, nullifying all
     /// damage (except healing) while the timer runs ([`is_invulnerable`]).
@@ -492,9 +491,6 @@ pub struct GameEntity {
     /// through this entity's DoorClass operations.
     #[serde(default)]
     door: crate::sim::door::DoorClass,
-    /// The Behind indicator Anim (`TechnoClass+0x12C`) that
-    /// `game_entity::behind_indicator` owns.
-    behind_anim: Option<crate::sim::anim_class::AnimId>,
     /// Infantry fear/prone runtime. `None` for non-infantry entities.
     #[serde(default)]
     pub(crate) infantry: Option<crate::sim::infantry::InfantryRuntime>,
@@ -1366,18 +1362,18 @@ impl GameEntity {
     }
 
     pub(crate) fn ares_super_weapon(&self) -> Option<crate::sim::hunter_seeker::AttachedSuper> {
-        self.ares_super_weapon
+        self.rare_links.ares_super_weapon
     }
 
     pub(crate) fn set_ares_super_weapon(
         &mut self,
         origin: crate::sim::hunter_seeker::AttachedSuper,
     ) {
-        self.ares_super_weapon = Some(origin);
+        self.rare_links.ares_super_weapon = Some(origin);
     }
 
     pub(crate) fn ares_super_target(&self) -> Option<(u16, u16)> {
-        self.ares_super_target
+        self.rare_links.ares_super_target
     }
 
     /// SW_EMPulse::Activate's two stores (10071245..1007126C).
@@ -1386,8 +1382,8 @@ impl GameEntity {
         origin: crate::sim::hunter_seeker::AttachedSuper,
         target: Option<(u16, u16)>,
     ) {
-        self.ares_super_weapon = Some(origin);
-        self.ares_super_target = target;
+        self.rare_links.ares_super_weapon = Some(origin);
+        self.rare_links.ares_super_target = target;
     }
 
     /// Saved extension effects must be admitted by the game that resumes
@@ -1399,7 +1395,10 @@ impl GameEntity {
         if !ares && self.unit_delivery_no_base {
             return Err("delivery base overrides require a game Ares plays in");
         }
-        if !ares && (self.ares_super_weapon.is_some() || self.ares_super_target.is_some()) {
+        if !ares
+            && (self.rare_links.ares_super_weapon.is_some()
+                || self.rare_links.ares_super_target.is_some())
+        {
             return Err("attached superweapons require a game Ares plays in");
         }
         Ok(())
@@ -1407,21 +1406,6 @@ impl GameEntity {
 
     pub(crate) fn unit_delivery_provides_base_space(&self) -> bool {
         !self.unit_delivery_no_base
-    }
-
-    /// Infantry519524/51958A and Unit73CEF3 subtract Foot+6B4 in DrawIt.
-    pub fn ion_blast_lift_pixels(&self) -> i8 {
-        self.ion_blast_lift
-    }
-
-    /// IonBlast (`0x0053CF7F`) stores the ripple's signed pixel lift.
-    pub(crate) fn lift_by_ion_blast(&mut self, pixels: i8) {
-        self.ion_blast_lift = pixels;
-    }
-
-    /// FootAI (`0x004DAECA`) clears the transient draw lift.
-    pub(crate) fn clear_ion_blast_lift(&mut self) {
-        self.ion_blast_lift = 0;
     }
 
     /// Retained scoring and house-count inputs for this actor's type.
@@ -1904,21 +1888,6 @@ impl GameEntity {
         match sub_cell {
             Some(spot) => self.seldom.sub_cell.hold(spot),
             None => self.seldom.sub_cell.release(),
-        }
-    }
-
-    /// `Foot+0x6B6`, the occupation enable; see the field.
-    pub fn foot_occupation_enabled(&self) -> bool {
-        self.foot_occupation_enabled.get()
-    }
-
-    /// A fixture's occupation enable.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_foot_occupation_enabled(&mut self, enabled: bool) {
-        if enabled {
-            self.foot_occupation_enabled.resume();
-        } else {
-            self.foot_occupation_enabled.suspend();
         }
     }
 
@@ -2542,25 +2511,6 @@ impl GameEntity {
             .set(unlimbo_barrel_target(fire_angle), frame);
     }
 
-    /// vt+0x148 `Flash(frames)` for a building or aircraft, whose
-    /// IsDisguisedTo (vt+0xC8, `0x0041C020`) answers the object's own
-    /// disguise flag (`+0x1D8`) and GetDisguiseHouse (vt+0xD0, `0x0041BE70`)
-    /// none, whoever asks. `TechnoClass::Flash @ 0x006F9DD0` then starts the
-    /// flash countdown (`+0xF0`) unless that flag is up. A building's
-    /// `0x00456E00` adds the redraw flag (`+0x80`) and relights its slot
-    /// anims ([`crate::sim::world::ObjectSubstrate::flash_building`]). Foot
-    /// objects go through [`crate::sim::world::Simulation::flash_object`].
-    pub(crate) fn flash_base(&mut self, frames: i32) {
-        if !self
-            .seldom
-            .disguise
-            .as_ref()
-            .is_some_and(|disguise| disguise.is_disguised())
-        {
-            self.flashing.start(frames);
-        }
-    }
-
     /// The class constructor's one rate write on `+0x388` (`Set_ROT @
     /// 0x004C9680`): the constant 127 for infantry (`0x00517BC5`), `ROT=`
     /// (`Type+0x71C`) for a unit (`0x00735579`), an aircraft (`0x00413FE7`)
@@ -2693,19 +2643,15 @@ impl GameEntity {
             type_ref,
             category,
             veterancy: crate::sim::combat::veterancy::Veterancy::new(veterancy),
-            flashing: Default::default(),
             is_voxel,
             deactivated: Default::default(),
             lifecycle: ObjectLifecycle::default(),
             in_playfield: Default::default(),
-            foot_air: foot_air::FootAirState::new(stable_id),
+            foot_air: None,
             locomotor: None,
             navigation: NavigationState::at_frame(construction_frame),
             foot_speed: crate::sim::components::FootSpeedState::default(),
             flight_attitude: Default::default(),
-            ion_blast_lift: 0,
-            foot_occupation_enabled: crate::sim::movement::foot_mark::OccupationEnable::constructed(
-            ),
             lift: Default::default(),
             attack_target: TarCom::default(),
             barrel_facing: None,
@@ -2720,8 +2666,7 @@ impl GameEntity {
             },
             building_art: Default::default(),
             unit_delivery_no_base: false,
-            ares_super_weapon: None,
-            ares_super_target: None,
+            rare_links: Sparse::default(),
             damage_fires: Default::default(),
             on_bridge: Default::default(),
             animation: None,
@@ -2732,7 +2677,7 @@ impl GameEntity {
             low_bridge_tube_state: None,
             capture_manager: None,
             spawn_manager: None,
-            fall: ObjectFallState::default(),
+            fall: Sparse::default(),
             invulnerability: None,
             temporal: Default::default(),
             being_warped_out: Some(false), // Techno constructor 0x006F2DB4
@@ -2745,7 +2690,6 @@ impl GameEntity {
             passenger_role: Sparse::default(),
             bunker: Default::default(),
             door: crate::sim::door::DoorClass::at_frame(construction_frame),
-            behind_anim: None,
             infantry: if category == EntityCategory::Infantry {
                 Some(crate::sim::infantry::InfantryRuntime::new())
             } else {
@@ -2952,7 +2896,9 @@ impl GameEntity {
     }
 
     pub(crate) fn set_attached_anim_flag(&mut self, attached: bool) {
-        self.fall.set_attached_anim_flag(attached);
+        if self.fall.parachuted() != attached {
+            self.fall.set_attached_anim_flag(attached);
+        }
     }
 
     /// Object+88, the held canopy identity published by Paradrop5F5AF1.
@@ -2973,11 +2919,15 @@ impl GameEntity {
 
     /// Paradrop without a constructed canopy leaves Object+88 empty.
     pub(crate) fn clear_parachute_animation(&mut self) {
-        self.fall.set_parachute_animation(None);
+        if self.fall.parachute_animation().is_some() {
+            self.fall.set_parachute_animation(None);
+        }
     }
 
     pub(crate) fn parachute_animation_expired(&mut self, animation: u64) {
-        self.fall.parachute_animation_expired(animation);
+        if self.fall.parachute_animation() == Some(animation) {
+            self.fall.parachute_animation_expired(animation);
+        }
     }
 
     /// Note that this entity may come to name another object in a field
@@ -3051,11 +3001,16 @@ impl GameEntity {
     }
 
     pub(crate) fn finish_fall(&mut self) {
-        self.fall.finish();
+        if self.fall.falling() {
+            self.fall.finish();
+        }
     }
 
     /// FootClass::AI's +8D/+8E edge; true as a DropAsBomb fall starts.
     pub(crate) fn observe_falling_edge(&mut self) -> bool {
+        if !self.fall.falling_edge_pending() {
+            return false;
+        }
         self.fall.observe_falling_edge()
     }
 

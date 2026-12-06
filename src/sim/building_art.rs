@@ -333,12 +333,10 @@ impl crate::sim::world::ObjectSubstrate {
     }
 
     /// Building vt+0x148 `Flash` (`0x00456E00`): the Techno body
-    /// ([`GameEntity::flash_base`]), then the slot-anim relight. Its redraw
+    /// ([`EntityStore::flash_base`]), then the slot-anim relight. Its redraw
     /// flag (`+0x80`) is presentation.
     pub(crate) fn flash_building(&mut self, id: u64, frames: i32, frame: u32) {
-        if let Some(entity) = self.entities.get_mut(id) {
-            entity.flash_base(frames);
-        }
+        self.entities.flash_base(id, frames);
         self.relight_building_anims(id, frame);
     }
 }

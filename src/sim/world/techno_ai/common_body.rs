@@ -100,12 +100,17 @@ fn veterancy_promotion_step(
     id: u64,
     rules: &RuleSet,
 ) -> Option<crate::sim::combat::veterancy::Promotion> {
-    let entity = substrate
+    if !substrate
         .entities
-        .get_mut_if(id, |entity| entity.veterancy.rank_changed())?;
+        .get(id)
+        .is_some_and(|entity| entity.veterancy.rank_changed())
+    {
+        return None;
+    }
+    let (entity, flashing) = substrate.entities.get_mut_with_flashing(id)?;
     let promotion = entity
         .veterancy
-        .sample_promotion(&mut entity.flashing, rules.general.elite_flash_timer)?;
+        .sample_promotion(flashing, rules.general.elite_flash_timer)?;
     let owner = entity.owner();
     // The promoted object's type is already interned on the entity; carry it
     // out so the accessibility line can name the game's own object without a
@@ -2438,18 +2443,19 @@ pub(in crate::sim::world) fn stage_step(entities: &mut EntityStore, binary_frame
 /// A building whose countdown ran and flipped its flash phase relights its
 /// slot anims (`0x006FAC62..0x006FACC8`).
 fn flash_step(substrate: &mut ObjectSubstrate, id: u64, frame: u32) {
-    if !ai_alive(substrate, id) {
-        return;
-    }
-    let Some(entity) = substrate
-        .entities
-        .get_mut_if(id, |entity| entity.flashing.counting())
-    else {
+    let Some((slot, entity)) = substrate.entities.get_in_hot_slot(id) else {
         return;
     };
-    let was_flashed = entity.flashing.flashed();
-    let flipped = entity.flashing.tick() && entity.flashing.flashed() != was_flashed;
-    if flipped && entity.category() == EntityCategory::Structure {
+    if !entity.is_object_alive() || !substrate.entities.flashing_at(slot).counting() {
+        return;
+    }
+    let category = entity.category();
+    let Some(flashing) = substrate.entities.flashing_mut(id) else {
+        return;
+    };
+    let was_flashed = flashing.flashed();
+    let flipped = flashing.tick() && flashing.flashed() != was_flashed;
+    if flipped && category == EntityCategory::Structure {
         substrate.relight_building_anims(id, frame);
     }
 }

@@ -558,9 +558,7 @@ impl Simulation {
                 rules.ares_form(),
             );
         }
-        if let Some(entity) = self.substrate.entities.get_mut(target) {
-            entity.foot_occupation_enabled.resume();
-        }
+        self.substrate.entities.resume_foot_occupation(target);
         reset_orders_to_guard(
             self.playfield_bounds(),
             self.playfield_size_height(),

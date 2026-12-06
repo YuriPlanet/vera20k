@@ -208,6 +208,29 @@ impl LogicVector {
         self.order.len()
     }
 
+    /// Whether `id` is currently listed in the active order.
+    #[inline]
+    pub(crate) fn contains(&self, id: u64) -> bool {
+        self.slots.first.contains_key(&id)
+    }
+
+    /// Monotonic watermark of the next append slot number (`SlotIndex::next`).
+    /// Passing it to [`Self::next_appended_since`] walks objects appended after
+    /// this point in exact append order, even as earlier slots are removed.
+    #[inline]
+    pub(crate) fn append_watermark(&self) -> u64 {
+        self.slots.next
+    }
+
+    /// Next surviving id whose append number is at least `*mark`, advancing
+    /// `*mark` past it.
+    pub(crate) fn next_appended_since(&self, mark: &mut u64) -> Option<u64> {
+        let index = self.slots.appended.partition_point(|&num| num < *mark);
+        let &num = self.slots.appended.get(index)?;
+        *mark = num.wrapping_add(1);
+        Some(self.order[index])
+    }
+
     /// Test-only: force a specific order (e.g. opposite stable-id order).
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_order_for_test(&mut self, order: Vec<u64>) {

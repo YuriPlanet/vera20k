@@ -308,7 +308,7 @@ fn toggle_repair_matches_the_original() {
             .find(|event| event[0] == "flash")
             .map_or(0, |event| event[1].as_i64().unwrap());
         assert_eq!(
-            i64::from(sim.substrate.entities.get(1).unwrap().flashing.frames()),
+            i64::from(sim.substrate.entities.flashing(1).unwrap().frames()),
             native_flash,
             "{name}: Building456E00 Flash request"
         );

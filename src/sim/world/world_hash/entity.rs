@@ -650,7 +650,7 @@ pub(super) fn hash_entity_owed(
         entity.flight_attitude.hash(hasher);
     }
     entity.foot_speed.crate_multiplier().hash(hasher);
-    entity.foot_occupation_enabled().hash(hasher);
+    hot.foot_occupation_enabled().get().hash(hasher);
     entity.lift.swap_active().hash(hasher);
     // The Magnetron's links and drop (Techno+2AC/+2B0/+427/+428) and
     // the warp or drop credit house (Techno+42C) are clear outside a

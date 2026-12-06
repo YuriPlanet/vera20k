@@ -470,13 +470,19 @@ impl SimRng {
     /// come from its own generator, started at `key ^ object`, until
     /// [`Self::leave_turn`]. Without a key it draws from the table as ever.
     pub(crate) fn enter_turn(&mut self, object: u64) {
+        self.enter_turn_phase(object, 0);
+    }
+
+    /// Start `object`'s turn stream salted with `phase` so distinct ECS phases
+    /// for the same object draw independent deterministic streams.
+    pub(crate) fn enter_turn_phase(&mut self, object: u64, phase: u64) {
         let Some(key) = self.turns.key else {
             return;
         };
         self.turns.turn = Some(TurnStream {
             #[cfg(any(debug_assertions, test, feature = "test-support"))]
             object,
-            state: key ^ object,
+            state: key ^ object ^ phase,
             #[cfg(debug_assertions)]
             table_at_entry: self.table_state(),
         });

@@ -240,7 +240,10 @@ impl TacticalCaptureSession {
                     "health": entity.health.current(), "active": entity.is_active(),
                     "veterancy_raw_bits": entity.veterancy.raw().bits(),
                     "veterancy_rank_cache": entity.veterancy.rank_cache(),
-                    "elite_flash_frames": entity.flashing.frames(),
+                    "elite_flash_frames": sim
+                        .entities()
+                        .flashing(id)
+                        .map_or(0, |flashing| flashing.frames()),
                     "object_alive": entity.is_object_alive(),
                     "in_limbo": entity.lifecycle.in_limbo(), "dying": entity.death.is_dying(),
                     // Techno +0x1C8, the offline latch (`sim::powered_unit`).

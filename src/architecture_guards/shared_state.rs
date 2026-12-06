@@ -92,6 +92,12 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
     ),
     ("sim/mod.rs", 1, "declares the `parallel` module"),
     (
+        "sim/movement/parallel_pass.rs",
+        2,
+        "detached: movement compute wraps every task in `detached_stamps` and defers \
+         any task that stamped; post-movement cadence/sound evaluation runs inside `detached`",
+    ),
+    (
         "sim/movement/path_batch.rs",
         1,
         "detached: each batched search runs inside `detached`; outside it a task \
