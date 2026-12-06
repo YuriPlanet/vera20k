@@ -93,7 +93,7 @@ The same values stand in YR's `rulesmd.ini` and RA2's `rules.ini`; both are corr
 | --- | --- | --- | --- | --- |
 | `[FlakGuyAAGunE]` (elite Flak Trooper, anti-air) | `Damage` | 8 (rulesmd.ini 24744, rules.ini 17724) | 16 | With `Burst=2` an elite trooper does less anti-air damage than a veteran (table below), although veterancy only ever makes a unit stronger. Retail's 8 looks like 16 with its × 2 left out (a guess: nothing in the data says so). |
 | `[FlakTrackAAGunE]` (elite Flak Track, anti-air) | `Range` | 8 (24713, 17693) | 10 | A rookie's `[FlakTrackAAGun]` reaches 10, so an elite Flak Track's anti-air gun reached 2 cells less than a rookie's. |
-| `[FlakWeaponE]` (elite Flak Cannon) | `Range` | 10 (24702, 17682) | 12 | The rookie `[FlakWeapon]` reaches 12, so the elite reached less far than the rookie, the Flak Track's slip. The Flak Cannon is a building, which seldom gains veterancy. |
+| `[FlakWeaponE]` (elite Sea Scorpion, anti-air) | `Range` | 10 (24702, 17682) | 12 | A rookie Sea Scorpion's `[FlakWeapon]` reaches 12, so an elite one's anti-air gun reached 2 cells less than a rookie's, the Flak Track's slip. Its comment says it belongs to the Flak Cannon, but only the Sea Scorpion fires it (`[HYD] EliteSecondary=`, rulesmd.ini 7997, rules.ini 5652): the Flak Cannon (`[NAFLAK]`) names no elite weapon and, as a building without `Trainable=yes`, never gains veterancy. |
 | `[SquidPunchE]` (elite Giant Squid) | `Projectile` | `InvisibleAll` (25275, 18121) | `InvisibleLow` | `[SquidPunch]` says why it was changed for the rookie: `Projectile=InvisibleLow ;gs ! Dude! This gives the squid an anti-air weapon! --> was InvisibleAll`. The elite copy was missed, so a veteran squid chased aircraft. |
 
 The Flak values are slips, not balance: in each, a weapon's elite form is weaker than the
@@ -134,9 +134,9 @@ against `[AAGattling3]`'s 40).
   `[AAGattCann2]` and `[AAGattCann3]` (Damage 30 and Range 12 at every stage, ROF 16, 8 and 4),
   but its `EliteWeapon2=`, `EliteWeapon4=` and `EliteWeapon6=` name the Gattling Tank's elite
   set, `[AAGattlingE]`, `[AAGattling2E]` and `[AAGattling3E]` (Damage 25, Range 8), so an elite
-  Gattling Cannon would reach 4 cells less far and hit 5 less hard. Left as it is: a building
-  never gains veterancy (`Trainable=` defaults to no for buildings, and `[YAGGUN]` does not set
-  it), so this never plays.
+  Gattling Cannon would reach 4 cells less far and hit 5 less hard. Left as it is: in retail the
+  Gattling Cannon never gains veterancy (`Trainable=` defaults to no for buildings, and `[YAGGUN]`
+  does not set it), so this matters only when a mod makes it trainable (`Trainable=yes`).
 - `[ASWLauncher] Range=-2 ; infinite` is intended, as its comment says.
 - The veterancy rate bonus (`ROF` in `VeteranAbilities=`) does not reach a sonic weapon, such as
   the Dolphin's, or a weapon with a live spark, fire or railgun particle system:

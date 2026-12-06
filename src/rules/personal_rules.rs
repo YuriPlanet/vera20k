@@ -256,9 +256,10 @@ fn terrain_deformation(root: &IniFile) -> String {
 ///   × 2 left out, a guess), so the elite trooper also modestly outdoes a
 ///   veteran once the burst's gap, the random reload frames and the rounded
 ///   firepower bonus count; `[FlakTrackAAGunE]` Range 8 to 10 and
-///   `[FlakWeaponE]` Range 10 to 12 (the rookie's; the Flak Cannon seldom
-///   gains veterancy). The others
-///   keep their Damage; all keep `Burst=2`.
+///   `[FlakWeaponE]` Range 10 to 12 (the rookie's). Despite its comment,
+///   `[FlakWeaponE]` is the elite Sea Scorpion's anti-air gun
+///   (`[HYD] EliteSecondary=`): the Flak Cannon names no elite weapon. The
+///   others keep their Damage; all keep `Burst=2`.
 /// - `[SquidPunchE]`, whose `Projectile=InvisibleAll` lets an elite Giant
 ///   Squid attack aircraft, which `[SquidPunch]`'s comment fixed for the
 ///   rookie ("This gives the squid an anti-air weapon! --> was
@@ -541,13 +542,13 @@ mod tests {
 
     /// Retail's anti-air elite weapons, Mirage Tank and Giant Squid, as YR's
     /// `rulesmd.ini` and RA2's `rules.ini` both write them (comments kept).
-    const RETAIL_SLIPS: &str = "[InfantryTypes]\n0=FLAKT\n[VehicleTypes]\n0=HTK\n1=MGTK\n2=SQD\n\
-        [BuildingTypes]\n0=NAFLAK\n\
+    const RETAIL_SLIPS: &str = "[InfantryTypes]\n0=FLAKT\n[VehicleTypes]\n0=HTK\n1=MGTK\n2=SQD\n3=HYD\n\
         [FLAKT]\nPrimary=FlakGuyGun\nSecondary=FlakGuyAAGun\nElitePrimary=FlakGuyGunE\n\
         EliteSecondary=FlakGuyAAGunE\n\
         [HTK]\nPrimary=FlakTrackGun\nSecondary=FlakTrackAAGun\nElitePrimary=FlakTrackGunE\n\
         EliteSecondary=FlakTrackAAGunE\n\
-        [NAFLAK]\nPrimary=FlakWeapon\nElitePrimary=FlakWeaponE\n\
+        [HYD]\nPrimary=FlakTrackGun\nSecondary=FlakWeapon\nElitePrimary=FlakTrackGunE\n\
+        EliteSecondary=FlakWeaponE\n\
         [MGTK]\nPrimary=MirageGun\n;Primary=TankMakeupKit\n;Secondary=MirageGun\n\
         EliteSecondary=MirageGunE\n\
         [SQD]\nPrimary=SquidPunch\nElitePrimary=SquidPunchE\n\
