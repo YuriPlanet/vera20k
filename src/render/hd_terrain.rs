@@ -31,12 +31,20 @@ use super::hd_loader::HdLoader;
 
 /// Pictures asked of the pack readers (`render::hd_loader`) and not yet
 /// back: the whole map's ground arrives over a few frames instead of
-/// stalling one.
+/// stalling one. A phone holds fewer read pictures at once.
+#[cfg(not(target_os = "android"))]
 const MAX_IN_FLIGHT: usize = 512;
+#[cfg(target_os = "android")]
+const MAX_IN_FLIGHT: usize = 64;
 
 /// RGBA bytes of finished pictures put on the twin in one frame, so a burst
 /// of arrivals spreads over a few frames.
 const UPLOAD_BYTES_PER_FRAME: usize = 16 << 20;
+
+/// The twin's texels written before a phone hands their staging copies to
+/// the GPU and frees them.
+#[cfg(target_os = "android")]
+const STAGED_BYTES_PER_RETIRE: usize = 64 << 20;
 
 /// FNV-1a 64 of a tile: width and height (u16 little-endian), then its RGBA.
 pub(crate) fn tile_hash(width: u32, height: u32, rgba: &[u8]) -> u64 {
@@ -233,6 +241,11 @@ impl RgbaTwin {
                 self.rgba = Vec::new();
             } else {
                 let texture = create_twin_texture(device, self.label, size);
+                // Each write stages a copy of its texels until a submission
+                // carries it: on a phone the twin's staging goes a slice at a
+                // time, not all at once beside the twin itself.
+                #[cfg(target_os = "android")]
+                let mut staged = 0usize;
                 for &(origin, size) in &self.pictures {
                     let native = self.picture(origin, size);
                     let texels = compose_rgba_twin(&native, size, None, self.debug);
@@ -243,6 +256,19 @@ impl RgbaTwin {
                         size.map(|v| v * 2),
                         &texels,
                     );
+                    #[cfg(target_os = "android")]
+                    {
+                        staged += texels.len();
+                        if staged >= STAGED_BYTES_PER_RETIRE {
+                            crate::render::picture_zoom::retire_page_upload(device, queue);
+                            staged = 0;
+                        }
+                    }
+                }
+                #[cfg(target_os = "android")]
+                {
+                    crate::render::picture_zoom::retire_page_upload(device, queue);
+                    crate::util::android_memory::log_resident(&format!("the {} twin", self.label));
                 }
                 self.binding = Some(make(&texture.create_view(&Default::default())));
                 self.texture = Some(texture);

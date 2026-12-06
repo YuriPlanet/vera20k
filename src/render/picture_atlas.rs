@@ -33,7 +33,7 @@ use crate::assets::picture_file::{FrameStream, PictureError, check_picture_stora
 
 #[path = "picture_batches.rs"]
 mod batches;
-#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+#[cfg(picture_budget)]
 pub(crate) use batches::BROWSER_PAGE_SIDE;
 pub(crate) use batches::{BufferedPictureFrames, PictureBatch};
 
@@ -543,7 +543,7 @@ pub(crate) fn hd_page_sprite(
 /// last frame wanted, and only the wanted frames are shrunk: the picture
 /// budget draws frames again this way once their page was emptied
 /// (`sprite_atlas_budget.rs`).
-#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+#[cfg(picture_budget)]
 pub(crate) fn redraw_page_sprites(
     bytes: &PictureBytes,
     canvas: Option<[u32; 2]>,
@@ -852,7 +852,7 @@ pub(crate) struct PreparedPictures {
     /// shrunk to (`PictureSize=`), which [`redraw_page_sprites`] draws
     /// frames from again once the picture budget emptied their page
     /// (`sprite_atlas_budget.rs`).
-    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    #[cfg(picture_budget)]
     pub redraw: Vec<(PictureFile, PictureBytes, Option<[u32; 2]>)>,
 }
 
@@ -1142,6 +1142,22 @@ fn picture_bytes(
     PictureBytes { picture, mask }
 }
 
+/// What the picture budget draws `file`'s frames again from once their page
+/// is emptied (`sprite_atlas_budget.rs`): its bytes and mask, and its canvas.
+#[cfg(picture_budget)]
+pub(crate) fn redraw_source(
+    file: &PictureFile,
+    source: &PictureSource,
+    asset_manager: &crate::assets::asset_manager::AssetManager,
+) -> Option<(PictureFile, PictureBytes, Option<[u32; 2]>)> {
+    let bytes = asset_manager.get_shared(&file.0)?;
+    Some((
+        file.clone(),
+        picture_bytes(&file.0, bytes, asset_manager),
+        source.decl.size.map(|s| s.map(i32::unsigned_abs)),
+    ))
+}
+
 /// Log `source`'s picture `file` as decoded, or why it cannot be drawn, as
 /// an art problem told in the match.
 fn report_decoded(
@@ -1409,10 +1425,7 @@ impl PicturePage {
 /// one (`BatchRenderer::create_picture_hd_binding`): `sprite_source.wgsl`
 /// adds the owner's colour only where the layer's coverage is above 0, and a
 /// house-colour texel's coverage is 255.
-#[cfg(any(
-    all(test, tests_render_a_r),
-    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
-))]
+#[cfg(any(all(test, tests_render_a_r), picture_budget))]
 pub(crate) fn drop_empty_house_layer(sprite: &mut PageSprite) {
     if sprite
         .house
@@ -1426,14 +1439,14 @@ pub(crate) fn drop_empty_house_layer(sprite: &mut PageSprite) {
 /// A packed picture page and the frames on it, each at its game-pixel
 /// corner. The browser build packs no pages: its frames go onto the picture
 /// budget's pages one at a time (`sprite_atlas_budget.rs`).
-#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+#[cfg(not(picture_budget))]
 pub(crate) struct PackedPicturePage {
     pub page: PicturePage,
     pub frames: Vec<(PagedFrame, [u32; 2])>,
 }
 
 /// A frame on a page: what an atlas entry drawn from it needs.
-#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+#[cfg(not(picture_budget))]
 pub(crate) struct PagedFrame {
     pub id: PictureFrameId,
     pub canvas: [u32; 2],
@@ -1484,7 +1497,7 @@ fn mip_chain(level0: &[u8], size: [u32; 2], channels: usize, levels: u32) -> Vec
 /// iterator reaches it, and its frames' texels are freed with it: a caller
 /// that uploads each page before asking for the next holds one page's copy
 /// of the texels, not all of them twice.
-#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+#[cfg(not(picture_budget))]
 pub(crate) fn pack_picture_pages(
     frames: Vec<(PictureFrameId, PictureFrame)>,
     max_side: u32,
@@ -1509,11 +1522,6 @@ pub(crate) fn pack_picture_pages(
     } else {
         max_side
     };
-    // A page's CPU copy, its mip chain and the upload's staging copy are
-    // each page-sized: on a phone the bound is the page, so keep it small
-    // (docs/en/android.md, "Memory at match start").
-    #[cfg(target_os = "android")]
-    let max_side = max_side.min(ANDROID_PICTURE_PAGE_SIDE);
     let mut by_scale: std::collections::BTreeMap<u32, Vec<(PictureFrameId, PictureFrame)>> =
         Default::default();
     for frame in frames {
@@ -1527,14 +1535,8 @@ pub(crate) fn pack_picture_pages(
         .flat_map(move |(scale, group)| pack_scale(group, max_side, scale))
 }
 
-/// The side of the largest picture page on Android, in texels. A 4096 page
-/// is 64 MiB of colour, 16 MiB of indices and 32 MiB of house layer, against
-/// 1 GiB, 256 MiB and 512 MiB at the 16384 a GPU may advertise.
-#[cfg(target_os = "android")]
-const ANDROID_PICTURE_PAGE_SIDE: u32 = 4096;
-
 /// [`pack_picture_pages`] for frames of one page `scale`.
-#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+#[cfg(not(picture_budget))]
 fn pack_scale(
     mut frames: Vec<(PictureFrameId, PictureFrame)>,
     max_side: u32,

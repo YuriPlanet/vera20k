@@ -551,7 +551,7 @@ pub(crate) fn render_game(
     );
     // VERA-only, experimental (docs/en/zoom-one-pass.md): picture frames of art
     // above 1x stream in at their own resolution while the camera zooms in.
-    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    #[cfg(picture_budget)]
     if let Some(sprites) = presentation.sprite_atlas.as_ref()
         && let Some(runtime) = state.match_state.sim_runtime.presentation()
     {
@@ -1821,7 +1821,7 @@ fn upload_to_gpu(
 /// stays invisible until they are read again. A building's build-up
 /// (`{type}_MAKE`) is warmed with it. Reads the simulation only; a few
 /// factories, each a map lookup or two.
-#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+#[cfg(picture_budget)]
 fn warm_factory_products(
     sprites: &crate::render::sprite_atlas::SpriteAtlas,
     sim: &crate::sim::world::Simulation,
