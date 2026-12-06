@@ -200,6 +200,10 @@ pub(crate) struct RetailOptionsProfile {
     /// that started the game, turns it on (`lock_cursor_default`), so a new
     /// install leaves the pointer free.
     lock_cursor: bool,
+    /// Whether the profile read held the player's Lock Cursor choice. Without
+    /// one, a save writes the key only when the box differs from the default,
+    /// so the default of the program that starts the game keeps applying.
+    lock_cursor_saved: bool,
     /// `[VERA] VeraIcon=`: the window, taskbar and Dock show VERA's artwork
     /// instead of Red Alert 2's red star. Off by default on the desktop, where
     /// the installed program's own icon stays the red star either way. On
@@ -521,6 +525,7 @@ impl Default for RetailOptionsProfile {
             touch_controls: true,
             right_click_orders: false,
             lock_cursor: lock_cursor_default(),
+            lock_cursor_saved: false,
             vera_icon: cfg!(target_os = "android"),
             graphics_api: GraphicsApi::Auto,
             hd_radar: false,
@@ -827,8 +832,12 @@ impl RetailOptionsProfile {
             // was the player's choice; its `no` was what every save wrote.
             if vera.read_bool("LockCursor", false) {
                 self.lock_cursor = true;
+                self.lock_cursor_saved = true;
             }
-            self.lock_cursor = vera.read_bool(LOCK_CURSOR_KEY, self.lock_cursor);
+            if let Some(on) = vera.read_bool_value(LOCK_CURSOR_KEY) {
+                self.lock_cursor = on;
+                self.lock_cursor_saved = true;
+            }
             self.vera_icon = vera.read_bool("VeraIcon", self.vera_icon);
             if let Some(value) = vera.read_name("GraphicsAPI", 32) {
                 self.graphics_api = GraphicsApi::from_ini_value(value);
@@ -1215,6 +1224,19 @@ impl RetailOptionsProfile {
         let output =
             crate::util::ini_writer::set_ini_byte_values(&output, NETWORK_SECTION, &network);
         let output = apply_formatted_section(&output, VERA_SECTION, &formatted.vera);
+        // A Lock Cursor box the player never moved off the default stays
+        // unwritten, so a later default from the starting program applies.
+        let lock_cursor_unchosen =
+            !self.lock_cursor_saved && self.lock_cursor == lock_cursor_default();
+        let output = crate::util::ini_writer::remove_ini_keys(
+            &output,
+            VERA_SECTION,
+            if lock_cursor_unchosen {
+                &[LOCK_CURSOR_KEY]
+            } else {
+                &[]
+            },
+        );
         // Keys earlier builds wrote: a windowed launch now always opens
         // centred, at gamemd's startup size, and only shell captures select
         // the offline WOL test service.
@@ -2532,6 +2554,10 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         assert!(read(
             &profile.transform_settings(b"[VERA]\nLockCursor=no\n")
         ));
+        // A box left at the default is not a choice: a save leaves the key out,
+        // so a launcher's later default still applies.
+        let untouched = RetailOptionsProfile::default().transform_settings(b"[VERA]\n");
+        assert!(!String::from_utf8_lossy(&untouched).contains(LOCK_CURSOR_KEY));
     }
 
     #[test]

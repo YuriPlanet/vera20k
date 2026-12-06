@@ -1,14 +1,17 @@
 // The Lock Cursor option in the browser: the Pointer Lock API takes the whole pointer,
-// and the game moves its own cursor from the mouse's motion (`OsPointer::locked`).
+// and the game moves its own cursor from the mouse's motion
+// (`PlatformState::move_locked_cursor`).
 // The YuriNET web launcher locks the RA2 recompiled engine's pointer the same way.
 
 // iPhone and iPad are left out. iOS WebKit has no `document.exitPointerLock`, so
 // releasing threw on every frame and the page stayed black. An iPad says it is
 // a Mac but has touch points.
+const platformOf = navigator => navigator.userAgentData?.platform || navigator.platform || '';
+const isMac = navigator => /^mac/i.test(platformOf(navigator));
+
 function isAppleTouch(navigator) {
-    const platform = navigator.userAgentData?.platform || navigator.platform || '';
-    return /^(iphone|ipad|ipod)/i.test(platform)
-        || (/^mac/i.test(platform) && navigator.maxTouchPoints > 1);
+    return /^(iphone|ipad|ipod)/i.test(platformOf(navigator))
+        || (isMac(navigator) && navigator.maxTouchPoints > 1);
 }
 
 export function pointerLockSupported(canvas) {
@@ -35,8 +38,7 @@ export function requestPointerLock(canvas) {
         try { canvas.requestPointerLock()?.catch?.(() => {}); } catch {}
     };
     try {
-        const mac = /^mac/i.test(navigator.userAgentData?.platform || navigator.platform || '');
-        const result = mac ? canvas.requestPointerLock() : canvas.requestPointerLock({ unadjustedMovement: true });
+        const result = isMac(navigator) ? canvas.requestPointerLock() : canvas.requestPointerLock({ unadjustedMovement: true });
         result?.catch?.(error => {
             if (error?.name !== 'NotAllowedError' && !pointerLocked(canvas)) plain();
         });

@@ -44,9 +44,9 @@ thread_local! {
     static LOCK_CURSOR_DEFAULT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Make the Lock Cursor option (`[VERA] LockCursor=`) on for a profile that
+/// Make the Lock Cursor option (`[VERA] LockCursorInMatch=`) on for a profile that
 /// has not chosen: a page or launcher that wants the pointer held during a
-/// match by default. A saved `LockCursor=` still wins. Call before starting.
+/// match by default. The player's saved choice still wins. Call before starting.
 #[wasm_bindgen]
 pub fn set_lock_cursor_default(on: bool) {
     LOCK_CURSOR_DEFAULT.with(|slot| slot.set(on));
