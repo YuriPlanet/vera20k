@@ -169,6 +169,21 @@ pub(crate) fn read_client_png(path: &Path) -> Option<image::RgbaImage> {
             bytes.len() <= MAX_UI_ART_BYTES,
             "UI picture file is too large"
         );
+        if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+            // A WebP twin (`picture_file::find_picture`): its first frame.
+            let mut stream = crate::assets::picture_file::FrameStream::new(&bytes)?;
+            let [width, height] = stream.size();
+            anyhow::ensure!(
+                width.max(height) <= MAX_UI_ART_DIMENSION,
+                "UI picture dimensions are too large"
+            );
+            let rgba = stream
+                .next_frame()
+                .ok_or_else(|| anyhow::anyhow!("WebP has no frame"))??
+                .to_vec();
+            return image::RgbaImage::from_raw(width, height, rgba)
+                .ok_or_else(|| anyhow::anyhow!("WebP frame size mismatch"));
+        }
         let mut reader =
             image::ImageReader::with_format(Cursor::new(bytes), image::ImageFormat::Png);
         let mut limits = image::Limits::default();

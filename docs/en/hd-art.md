@@ -33,6 +33,13 @@ Mods/
         voxels/<hash>.png ...
 ```
 
+Any `<name>.png` of a pack may ship as `<name>.webp` instead (a still or
+animated WebP, the same size and frames), the rule every picture follows
+(`picture_file::find_picture`); the PNG wins where both are.
+`python3 -m tools.webp_twins <pack> <new pack>` converts a pack: each frame
+takes the lowest lossy quality whose SSIMULACRA2 score against the PNG is at
+least 90 at 1:1, else lossless; house-colour masks are lossless.
+
 Pick it in the Mods menu, or import its ZIP with Add Mod. A gameplay mod can
 ship its own `hd_art/pack` the same way, for its own art. The selected mod's
 pack is the one drawn; `VERA20K_HD_ART_PACK=<folder>` replaces it for one
