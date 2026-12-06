@@ -391,9 +391,11 @@ impl App {
         let keep_mixing = crate::audio::tap_output::device_output_live();
         crate::audio::tap_output::set_window_active(active);
         let audible = active || keep_mixing;
-        if let Some(player) = audio.music_player.as_mut() {
-            player.set_focus_output_active(audible);
-        }
+        // The score's gate is the audio runtime's
+        // ([`AppAudioRuntime::apply_score_output_gate`]): it also answers the
+        // dashboard's subscription, which no activation edge reports. This edge
+        // still applies it now so the regain is audible on the spot.
+        audio.apply_score_output_gate();
         if let Some(player) = audio.sfx_player.as_mut() {
             player.set_focus_output_active(audible);
         }
