@@ -172,18 +172,17 @@ class TestPrFastPlan(unittest.TestCase):
     def test_release_save_filter_reaches_the_frozen_save_tests(self):
         # A filter that misses the module path selects no test, and the
         # step passes without running the frozen player save checks.
-        persistence = REPO_ROOT / 'src/app/persistence'
-        self.assertIn('\nmod resource_load;\n', (persistence / 'mod.rs').read_text(encoding='utf-8'))
-        self.assertIn(
-            '#[path = "release_save_tests.rs"]\nmod release_save_tests;\n',
-            (persistence / 'resource_load.rs').read_text(encoding='utf-8'),
-        )
-        self.assertEqual(
-            pr_fast_plan.RELEASE_SAVE_TESTS_FILTER,
-            'app::persistence::resource_load::release_save_tests::',
-        )
+        crates = group_tests.load(REPO_ROOT)
+        modules = [
+            f'{mod.module}::'
+            for mod in group_tests.test_modules(REPO_ROOT, crates)
+            if mod.package == 'vera20k' and mod.module.rsplit('::', 1)[-1] == 'release_save_tests'
+        ]
+        self.assertEqual(modules, [pr_fast_plan.RELEASE_SAVE_TESTS_FILTER])
+        tests = (REPO_ROOT / 'src/app/persistence/release_save_tests.rs').read_text(encoding='utf-8')
         workflow = (REPO_ROOT / '.github/workflows/pr-fast.yml').read_text(encoding='utf-8')
         for test in ('every_frozen_save_has_a_load_case', 'current_writer_has_a_frozen_player_save'):
+            self.assertIn(f'\nfn {test}() {{', tests)
             self.assertIn(f' {pr_fast_plan.RELEASE_SAVE_TESTS_FILTER}{test}', workflow)
 
     def test_python_tool_only_edit_runs_python_tests_without_rust(self):

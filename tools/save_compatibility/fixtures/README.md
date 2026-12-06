@@ -124,8 +124,9 @@ snapshot layout. The Phobos AlternateFLH writer `a91ae1cbb3` adds the sixth
 `AlternateFLH5` port, UnitType extra-turret fields and `AlternateFLH` ART gates
 to `WeaponOffsets` (PR #5731), layout `0x9F613D16`. The Phobos custom radiation
 writer `9b32d6cbd2` keys active radiation sites by identity and records each
-site's cells (`RadiationStateWire` and `RadSite.id`, PR #5764), layout
-`0x914E4CE9`.
+site's cells (`RadiationStateWire` and `RadSite.id`), and stores Phobos'
+fallback Houses in every build (`Projectile.phobos_firer_house` and
+`ProjectilePayload.source_house`), PR #5764, layout `0x914E4CE9`.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.

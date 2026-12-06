@@ -1480,6 +1480,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
                 | DERELICT_MANAGER_STORES
                 | RA2_BASE_DEFENSE_AND_MANAGER_STORES
                 | PHOBOS_AIRSTRIKE_MARKER
+                | PHOBOS_ALTERNATE_FLH
         ) {
             validate_old_power_latches(&decoded)?;
         }
@@ -1493,6 +1494,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
                 | DERELICT_MANAGER_STORES
                 | RA2_BASE_DEFENSE_AND_MANAGER_STORES
                 | PHOBOS_AIRSTRIKE_MARKER
+                | PHOBOS_ALTERNATE_FLH
         ) && decoded
             .sim
             .production
@@ -1652,7 +1654,7 @@ mod tests {
     }
 
     #[test]
-    fn the_previous_airstrike_marker_writer_needs_only_alternate_flh() {
+    fn the_previous_airstrike_marker_writer_lacks_only_later_phobos_fields() {
         let previous = previous_layout(PHOBOS_AIRSTRIKE_MARKER).unwrap();
         assert_eq!(
             previous.absent_fields,
@@ -1686,9 +1688,10 @@ mod tests {
     }
 
     /// The AlternateFLH writer already kept the managers in the envelope and
-    /// had `WeaponSlot::BunkerAir`: only the radiation identities are new.
+    /// had `WeaponSlot::BunkerAir`: only the radiation identities and the
+    /// projectiles' fallback Houses are new.
     #[test]
-    fn the_previous_alternate_flh_writer_needs_only_the_radiation_ids() {
+    fn the_previous_alternate_flh_writer_lacks_only_the_radiation_writer_fields() {
         let previous = previous_layout(PHOBOS_ALTERNATE_FLH).unwrap();
         assert_eq!(
             previous.absent_fields,
@@ -1709,6 +1712,84 @@ mod tests {
         );
         assert!(previous.removed_fields.is_empty());
         assert!(previous.absent_variants.is_empty());
+    }
+
+    /// v0.4.7 writes the AlternateFLH layout, and its games hold random-map
+    /// derelicts and Brutal VERA commander orders. A world holding either,
+    /// stored as that writer stored it, converts and loads with it intact.
+    #[test]
+    fn alternate_flh_saves_with_derelicts_and_commander_orders_convert() {
+        use crate::map::entities::EntityCategory;
+
+        fn holds_commander_order(snapshot: &GameSnapshot) -> bool {
+            snapshot
+                .sim
+                .production
+                .factories()
+                .holders_insertion_ordered()
+                .any(|(_, factory)| {
+                    factory
+                        .object()
+                        .is_some_and(|object| object.commander_order)
+                })
+        }
+        fn holds_derelict(snapshot: &GameSnapshot) -> bool {
+            snapshot
+                .sim
+                .substrate
+                .entities
+                .iter_sorted()
+                .any(|(_, entity)| entity.building.building_online.is_derelict())
+        }
+        fn keep(_: &mut GameSnapshot) {}
+        // The commander world's one building, its war factory, left derelict
+        // as a random map leaves an offline building.
+        fn make_derelict(snapshot: &mut GameSnapshot) {
+            let entities = &mut snapshot.sim.substrate.entities;
+            let id = entities
+                .iter_sorted()
+                .find(|(_, entity)| entity.category() == EntityCategory::Structure)
+                .map(|(id, _)| id)
+                .expect("the commander world's WEAP");
+            let factory = entities.get_mut_for_test(id).unwrap();
+            factory.set_building_online_for_test(false);
+            factory.building.building_online.mark_derelict_if_offline();
+        }
+        type Check = fn(&GameSnapshot) -> bool;
+        type Edit = fn(&mut GameSnapshot);
+        crate::test_fixture::on_game_stack(|| {
+            for (fixture, edit, holds) in [
+                (
+                    "tools/save_compatibility/fixtures/brutal-queues-a4464d4c8.sav",
+                    keep as Edit,
+                    holds_commander_order as Check,
+                ),
+                (
+                    "tools/save_compatibility/fixtures/brutal-queues-a4464d4c8.sav",
+                    make_derelict,
+                    holds_derelict,
+                ),
+            ] {
+                let mut current =
+                    super::super::storage::decode(crate::test_fixture::bytes(fixture)).unwrap();
+                migrate(&mut current).unwrap();
+                let mut snapshot: GameSnapshot = save_codec::deserialize(&current).unwrap();
+                edit(&mut snapshot);
+                assert!(holds(&snapshot), "{fixture}");
+                let previous = previous_layout(PHOBOS_ALTERNATE_FLH).unwrap();
+                let mut old = save_codec::serialize_previous(&snapshot, &previous).unwrap();
+                let preamble = save_codec::serialize(&GameSnapshotPreamble {
+                    product_magic: SNAPSHOT_PRODUCT_MAGIC,
+                    envelope_version: SNAPSHOT_ENVELOPE_VERSION,
+                    layout: PHOBOS_ALTERNATE_FLH,
+                })
+                .unwrap();
+                old[..preamble.len()].copy_from_slice(&preamble);
+                migrate(&mut old).unwrap_or_else(|error| panic!("{fixture}: {error}"));
+                let converted = GameSnapshot::load_with_resources(&old).unwrap();
+                assert!(holds(&converted), "{fixture}");
+            }
+        });
     }
 
     #[test]
