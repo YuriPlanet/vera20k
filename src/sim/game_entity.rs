@@ -2939,6 +2939,12 @@ impl GameEntity {
     }
 
     /// Whether the entity was noted ([`Self::note_names`]) since the store
+    /// last asked, without forgetting it.
+    pub(crate) fn names_unread(&self) -> bool {
+        self.names_unread.0
+    }
+
+    /// Whether the entity was noted ([`Self::note_names`]) since the store
     /// last asked, which forgets it.
     pub(crate) fn take_names_unread(
         &mut self,

@@ -84,8 +84,14 @@ impl Clone for EntryFacts {
 
 /// One bit per table entry, set when an ask fills it, so a reset empties only
 /// the filled entries. Searches on several threads may set one bit at once.
+/// A second level holds a bit per word that has any set, so a reset visits
+/// only those words: a search asks about a few hundred of the map's cells.
 #[derive(Default)]
-struct KeptBits(Vec<AtomicU64>);
+struct KeptBits {
+    words: Vec<AtomicU64>,
+    /// Bit `w % 64` of entry `w / 64` is set once word `w` has a bit set.
+    marked_words: Vec<AtomicU64>,
+}
 
 impl KeptBits {
     fn mark(&self, index: usize) {
@@ -93,23 +99,50 @@ impl KeptBits {
     }
 
     /// Set `index`'s bit, answering whether this call set it: of several
-    /// searches claiming one entry at once, exactly one does.
+    /// searches claiming one entry at once, exactly one does. Of several
+    /// setting the first bits of one word at once, exactly one finds it
+    /// empty and marks the word.
     fn claim(&self, index: usize) -> bool {
-        let (word, bit) = (&self.0[index / 64], 1u64 << (index % 64));
-        word.load(Ordering::Relaxed) & bit == 0 && word.fetch_or(bit, Ordering::Relaxed) & bit == 0
+        let word_index = index / 64;
+        let (word, bit) = (&self.words[word_index], 1u64 << (index % 64));
+        if word.load(Ordering::Relaxed) & bit != 0 {
+            return false;
+        }
+        let before = word.fetch_or(bit, Ordering::Relaxed);
+        if before == 0 {
+            self.marked_words[word_index / 64]
+                .fetch_or(1u64 << (word_index % 64), Ordering::Relaxed);
+        }
+        before & bit == 0
     }
 
     /// `empty` every marked entry and clear the marks, then fit them to `len`
     /// entries.
     fn empty_marked(&mut self, len: usize, mut empty: impl FnMut(usize)) {
-        for (word_index, word) in self.0.iter_mut().enumerate() {
-            let mut bits = std::mem::take(word.get_mut());
-            while bits != 0 {
-                empty(word_index * 64 + bits.trailing_zeros() as usize);
-                bits &= bits - 1;
+        for (summary_index, summary) in self.marked_words.iter_mut().enumerate() {
+            let mut marked = std::mem::take(summary.get_mut());
+            while marked != 0 {
+                let word_index = summary_index * 64 + marked.trailing_zeros() as usize;
+                let mut bits = std::mem::take(self.words[word_index].get_mut());
+                while bits != 0 {
+                    empty(word_index * 64 + bits.trailing_zeros() as usize);
+                    bits &= bits - 1;
+                }
+                marked &= marked - 1;
             }
         }
-        self.0.resize_with(len.div_ceil(64), AtomicU64::default);
+        debug_assert!(
+            !crate::sim::touch_log::live_read_check_enabled()
+                || self
+                    .words
+                    .iter()
+                    .all(|word| word.load(Ordering::Relaxed) == 0),
+            "a kept bit's word was not marked"
+        );
+        let words = len.div_ceil(64);
+        self.words.resize_with(words, AtomicU64::default);
+        self.marked_words
+            .resize_with(words.div_ceil(64), AtomicU64::default);
     }
 }
 
@@ -639,6 +672,43 @@ mod tests {
         }
         assert_eq!(facts.blocker(69, || blocker(2, 9)).rx, 9);
         assert_eq!(facts.blockers[69].get(), Some(&blocker(2, 9)));
+    }
+
+    /// A reset visits exactly the marked entries, ascending, across words
+    /// and the words' own marks, and leaves none marked; claims made on
+    /// several threads at once mark every word they fill.
+    #[test]
+    fn a_reset_empties_exactly_the_marked_entries() {
+        let len = 64 * 64 * 3 + 10;
+        let mut bits = KeptBits::default();
+        bits.empty_marked(len, |_| unreachable!("nothing is marked"));
+        let marked = [0, 1, 63, 64, 4095, 4096, 4097, 8191, 12_000, len - 1];
+        for &index in &marked {
+            assert!(bits.claim(index));
+            assert!(!bits.claim(index));
+        }
+        let mut emptied = Vec::new();
+        bits.empty_marked(len, |index| emptied.push(index));
+        assert_eq!(emptied, marked);
+        bits.empty_marked(len, |_| unreachable!("the reset cleared every mark"));
+        std::thread::scope(|scope| {
+            for thread in 0..4 {
+                let bits = &bits;
+                scope.spawn(move || {
+                    for index in (thread..len).step_by(97) {
+                        bits.mark(index);
+                    }
+                });
+            }
+        });
+        let mut emptied = Vec::new();
+        bits.empty_marked(len, |index| emptied.push(index));
+        let mut expected: Vec<usize> = (0..4)
+            .flat_map(|thread| (thread..len).step_by(97))
+            .collect();
+        expected.sort_unstable();
+        expected.dedup();
+        assert_eq!(emptied, expected);
     }
 
     /// A search asking while another holds an entry's claim but has not kept
