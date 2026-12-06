@@ -371,7 +371,11 @@ impl GameConfig {
             #[cfg(target_os = "android")]
             let root = {
                 let root = default_settings_dir()?.join("ra2");
-                log::info!("No {}; using the app's data folder: {}", CONFIG_FILE_NAME, root.display());
+                log::info!(
+                    "No {}; using the app's data folder: {}",
+                    CONFIG_FILE_NAME,
+                    root.display()
+                );
                 root
             };
             #[cfg(not(target_os = "android"))]
@@ -739,25 +743,32 @@ impl std::fmt::Display for ConfigFileError {
 }
 
 /// Where [`GameConfig::load_from`] looks for config.toml, in order: the
-/// working directory, then beside the executable. Android adds the app's own
-/// data directory between them: a launcher's run directory is the working
-/// directory for one match and its config.toml wins, and a run directory
-/// without one plays the app's own imported game folder.
+/// working directory, then beside the executable. Android looks in the app's
+/// own data directory in place of the executable's: a launcher's run
+/// directory is the working directory for one match and its config.toml wins,
+/// and a run directory without one plays the app's own imported game folder.
 fn config_candidates(working_dir: &Path, executable: &Path) -> Result<Vec<PathBuf>> {
-    let root = retail_asset_root_from_executable(executable)?;
     let mut candidates = vec![working_dir.join(CONFIG_FILE_NAME)];
+    // Android's executable is the system's app_process, in a folder an app
+    // may not read: an error other than "not found" there would stop the
+    // start before the app's own folder is tried (`load_from`).
     #[cfg(target_os = "android")]
-    if let Some(data_dir) = crate::util::platform_dir::get() {
-        let own = data_dir.join(CONFIG_FILE_NAME);
-        if !candidates.contains(&own) {
-            candidates.push(own);
+    {
+        let _ = executable;
+        if let Some(data_dir) = crate::util::platform_dir::get() {
+            let own = data_dir.join(CONFIG_FILE_NAME);
+            if !candidates.contains(&own) {
+                candidates.push(own);
+            }
         }
     }
-    candidates.push(root.join(CONFIG_FILE_NAME));
+    #[cfg(not(target_os = "android"))]
+    candidates.push(retail_asset_root_from_executable(executable)?.join(CONFIG_FILE_NAME));
     Ok(candidates)
 }
 
 /// Return the directory that retail `WinMain` makes its file-search root.
+#[cfg(any(not(target_os = "android"), test))]
 fn retail_asset_root_from_executable(executable: &Path) -> Result<PathBuf> {
     executable
         .parent()
