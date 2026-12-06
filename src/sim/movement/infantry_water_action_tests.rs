@@ -519,14 +519,7 @@ fn physical_wet_death_advances_in_logic_and_uninitializes_without_animation() {
             sim.reveal_entity_with_rules(id, &rules),
             crate::sim::world::RevealOutcome::Revealed { .. }
         ));
-        assert!(
-            sim.substrate
-                .entities
-                .get(id)
-                .unwrap()
-                .cached_spatial_threat()
-                .is_some()
-        );
+        assert!(sim.substrate.entities.cached_spatial_threat(id).is_some());
         set_logic_order_for_test(
             &mut sim.substrate,
             &mut sim.terrain_objects,

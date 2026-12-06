@@ -51,6 +51,7 @@ use crate::sim::bridge_state::{Axis, BridgeDamageEvent, DispatchPath};
 use crate::sim::bridge_state::{ordinary, rim};
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::dirty_cells::DirtyCells;
+#[cfg(test)]
 use crate::sim::entity_store::EntityStore;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
@@ -78,7 +79,6 @@ use crate::sim::world::WorldMap;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::lifecycle::drop_as_bomb;
-use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
 use crate::sim::world::trigger_camera::trigger_waypoint_location;
 use crate::sim::{intern::InternedId, rng::SimRng};
 use crate::util::lepton::{BRIDGE_DECK_HEIGHT_LEPTONS, LEPTONS_PER_LEVEL};
@@ -299,25 +299,7 @@ pub(crate) fn dispatch_bridge_collapse_from_hut_with_overlay_registry(
         run_hut_fallback(&mut host, family, hut_center)
     };
     let collapsed = host.collapsed;
-    // The fallback's rim refresh precedes its zone rebuild.
-    let rim_collapsed = fallback.rim_cell.is_some_and(|ramp| {
-        live_publication::update_adjacent_bridges(
-            sim,
-            rules,
-            ramp,
-            HutBridgeFamily::High,
-            frame_effects,
-        )
-    });
-    let changed = finish_hut_fallback(
-        sim.playfield_bounds(),
-        &sim.substrate.entities,
-        &sim.interner,
-        &mut sim.map,
-        rules,
-        fallback,
-        rim_collapsed,
-    ) || collapsed;
+    let changed = host.publication().finish_hut_fallback(fallback) || collapsed;
     if changed {
         sim.navigation_requests.bridge_changed();
     }
@@ -412,38 +394,6 @@ fn canonicalize_hut_destroy_seed(
     }
 }
 
-/// The end of the CABHUT fallback's own cascade after its damage retries:
-/// the unconditional 56C510 (0x005745CC). Its caller first runs the ramp's
-/// rim refresh through the concrete 576770 (0x005745B4, 0x005751D0,
-/// [`live_publication::update_adjacent_bridges`]) and passes whether that
-/// collapsed a cell as `rim_collapsed`. Returns whether the fallback asked
-/// for either.
-fn finish_hut_fallback(
-    playfield_bounds: Option<PlayfieldBounds>,
-    entities: &EntityStore,
-    interner: &StringInterner,
-    map: &mut WorldMap,
-    rules: &RuleSet,
-    extra: HutFallbackExecution,
-    rim_collapsed: bool,
-) -> bool {
-    if extra.zones_dirty {
-        publish_bridge_navigation(
-            playfield_bounds,
-            entities,
-            interner,
-            &mut map.zone_grid,
-            &mut map.path_grid,
-            &mut map.structure_navigation_cells,
-            map.resolved_terrain.as_ref(),
-            map.bridge_state.as_ref(),
-            map.overlay_grid.as_ref(),
-            rules,
-        );
-    }
-    extra.zones_dirty || rim_collapsed
-}
-
 // Hard cap of the bounded walker: gamemd's `CollapseBridge_*_*` uses
 // `local_2c = 4`. See `BRIDGE_COLLAPSE_CHAIN_MECHANISM_GHIDRA_REPORT.md` §4.
 const MAX_HUT_SWEEP_STEPS: usize = 4;
@@ -530,8 +480,7 @@ fn bridge_overlay_at(
 ///    cell one step back toward the ramp. Leaving the rectangle skips this.
 /// 4. UpdateAdjacentBridges_High (576770) at the ramp (0x005745B4), then the
 ///    zone rebuild (0x005745CC): the caller runs both after this returns, the
-///    rim refresh ([`live_publication::update_adjacent_bridges`]) and then
-///    [`finish_hut_fallback`].
+///    rim refresh and base connectivity run in [`live_publication::finish_hut_fallback`].
 fn run_hut_fallback(
     host: &mut BridgeDamageDrivers<'_>,
     family: HutBridgeFamily,
@@ -1049,59 +998,6 @@ pub(super) fn kill_ground_occupants_at(
     frame_effects: &mut FrameEffects<'_>,
 ) {
     ground_fallout::apply(sim, rules, overlay_registry, rx, ry, frame_effects);
-}
-
-/// MapClass::InvalidateBridgeZones (`0x0056DAE0`) on the live record owner.
-/// Returns whether a record deactivated (the native RebuildZoneConnectivity
-/// `0x0056C510` request).
-pub(crate) fn invalidate_bridge_zones(
-    resolved_terrain: &Option<ResolvedTerrainGrid>,
-    bridge_state: &mut Option<BridgeRuntimeState>,
-    query: (i16, i16),
-) -> bool {
-    let (Some(bridges), Some(terrain)) = (bridge_state.as_mut(), resolved_terrain.as_ref()) else {
-        return false;
-    };
-    bridges.invalidate_bridge_zones(terrain, query)
-}
-
-/// Zone graph refresh after a collapse or CABHUT fallback. The endpoint
-/// records' active bytes are already current: collapses cleared theirs through
-/// [`invalidate_bridge_zones`], repairs set theirs through56DB70.
-///
-/// VERA-internal projection ownership, gamemd equivalent UNCHECKED. It stands
-/// in for the native per-cell Recalc, RemoveBridgeZoneEdges (`0x00584E50`) and
-/// RebuildZoneConnectivity (`0x0056C510`), and runs even when no record
-/// changed. It publishes the canonical path as well as zones through the
-/// shared structure/terrain projection, so unrelated foundations survive
-/// bridge changes before the next reader. Native zone-tail ordering:
-/// BRIDGE_COLLAPSE_FALLOUT_ORDERING_GHIDRA_REPORT.md in
-/// docs/research/bridges/05-damage-collapse-repair-cabhut/, section
-/// "Zone/path invalidation".
-pub(crate) fn publish_bridge_navigation(
-    playfield_bounds: Option<PlayfieldBounds>,
-    entities: &EntityStore,
-    interner: &StringInterner,
-    zone_grid_slot: &mut Option<ZoneGrid>,
-    path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
-    structure_navigation_cells: &mut crate::sim::world::StructureNavigationCells,
-    terrain: Option<&ResolvedTerrainGrid>,
-    bridge_state: Option<&BridgeRuntimeState>,
-    overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
-    rules: &RuleSet,
-) {
-    let _ = rebuild_dynamic_navigation(
-        playfield_bounds,
-        entities,
-        interner,
-        zone_grid_slot,
-        path_grid_slot,
-        structure_navigation_cells,
-        terrain,
-        bridge_state,
-        overlays,
-        rules,
-    );
 }
 
 /// CellClass::BlowUpBridge47DD70 after its ground/deck receiver passes.

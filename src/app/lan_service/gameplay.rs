@@ -248,7 +248,7 @@ pub(crate) fn install_gameplay(
         &multiplayer.rules_digest,
     )?;
     // The lobby keeps a report of at most 64 start parts (`start_hash` in
-    // docs/lobby-protocol.md) and drops a longer one whole.
+    // docs/en/lobby-protocol.md) and drops a longer one whole.
     const _: () = {
         const fn parts<T, const N: usize>(_: fn(&T) -> [(&'static str, u64); N]) -> usize {
             N

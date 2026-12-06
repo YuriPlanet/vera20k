@@ -238,7 +238,7 @@ pub struct UnitAtlas {
     vpl: Option<VplFile>,
     /// The device's 2D texture limit, which bounds pages and pictures.
     max_texture_dim: u32,
-    /// VERA-only, experimental (`docs/zoom-one-pass.md`): each page's
+    /// VERA-only, experimental (`docs/en/zoom-one-pass.md`): each page's
     /// pictures at twice the resolution ([`vxl_raster::VxlHd`]), made with
     /// the first HD picture placed on it and bound beside the page, which
     /// the voxel blitters read while the camera zooms in.
@@ -331,7 +331,7 @@ enum VoxelModel<'a> {
     Air(&'a str),
     Turret(&'a str),
     /// A voxel type drawn from its declared model
-    /// (`docs/picture-model-art.md`): it has no picture here, but the unit
+    /// (`docs/en/picture-model-art.md`): it has no picture here, but the unit
     /// draw visits objects only while an atlas exists, so it asks for one.
     Declared,
 }
@@ -359,7 +359,7 @@ fn voxel_models<'a>(
             return None;
         }
         let type_str = interner.map_or("", |i| i.resolve(entity.type_ref()));
-        // A type drawn from a declared model (`docs/picture-model-art.md`)
+        // A type drawn from a declared model (`docs/en/picture-model-art.md`)
         // never draws its VXL; retail art declares none. A building's
         // declared guns draw without the atlas.
         if rules.is_some_and(|rules| rules.draws_declared_model(type_str)) {
@@ -593,6 +593,7 @@ impl UnitAtlas {
                 };
                 let view = device
                     .create_texture(&wgpu::TextureDescriptor {
+                        texture_binding_view_dimension: None,
                         label: Some("HD unit atlas page"),
                         size: wgpu::Extent3d {
                             width,
@@ -1241,7 +1242,7 @@ pub(crate) fn admit_world_and_image_models<'i>(
     }
     // No atlas yet is made even with nothing to read: the unit draw visits
     // objects only while an atlas exists, and a world whose voxel units all
-    // draw declared models (`docs/picture-model-art.md`) demands no VXL.
+    // draw declared models (`docs/en/picture-model-art.md`) demands no VXL.
     if atlas
         .as_ref()
         .is_some_and(|atlas| demand.without(&atlas.covered).is_empty())
@@ -1367,7 +1368,7 @@ pub(crate) struct UnitModel {
     use_buffer: bool,
 }
 
-/// VERA-only, experimental (`docs/picture-model-art.md`): whether
+/// VERA-only, experimental (`docs/en/picture-model-art.md`): whether
 /// `type_id` draws a voxel shadow at all ([`ShadowModel::for_type`]), and if
 /// so whether its viewer is halved (`ConsideredAircraft=`), for a declared
 /// model's shadow.

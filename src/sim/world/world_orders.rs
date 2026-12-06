@@ -12,6 +12,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::aircraft::carryall::carryall_tote_action;
 use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::ares_tunnel::ares_tunnel_type;
+use crate::sim::building_power::set_building_online;
 use crate::sim::c4_plant::infantry_per_cell_sabotage;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat;
@@ -2211,7 +2212,7 @@ fn techno_controllable_for(
     control: Option<&ControlProjection<'_>>,
     player_actor: impl FnOnce(InternedId) -> bool,
 ) -> bool {
-    let Some(actor) = entities.get(id) else {
+    let Some((slot, actor)) = entities.get_in_hot_slot(id) else {
         return false;
     };
     let Some(object) = interner.object_type(actor.type_ref(), rules) else {
@@ -2244,7 +2245,10 @@ fn techno_controllable_for(
         || actor.deactivated.is_offline()
         // Firestorm 2.0 `Can_Player_Move` 0x00631E40 asks Is_Immobilized,
         // which also holds a webbed infantryman (`0x004D5B10`).
-        || actor.is_immobilized(session.binary_frame() as i32)
+        || actor.is_immobilized(
+            session.binary_frame() as i32,
+            entities.unit_death_counter_at(slot),
+        )
     {
         return false;
     }
@@ -2350,13 +2354,13 @@ fn techno_active_for(
     rules: &RuleSet,
     player_actor: impl FnOnce(InternedId) -> bool,
 ) -> bool {
-    let Some(actor) = entities.get(id) else {
+    let Some((slot, actor)) = entities.get_in_hot_slot(id) else {
         return false;
     };
     // Firestorm 2.0 `Can_Player_Fire` 0x00632160 asks Is_Immobilized,
     // which also refuses a webbed infantryman (`0x004D5B10`).
     !actor.deactivated.is_offline()
-        && !actor.is_immobilized(binary_frame as i32)
+        && !actor.is_immobilized(binary_frame as i32, entities.unit_death_counter_at(slot))
         && player_actor(actor.owner())
         && interner
             .object_type(actor.type_ref(), rules)
@@ -3324,14 +3328,22 @@ impl Simulation {
                     None,
                     context.reborrow(),
                 );
-                if let Some(old_owner) = self
-                    .substrate
-                    .entities
-                    .get(building_id)
-                    .map(|building| building.owner())
-                    && let Some(old_house) = self.houses.get_mut(&old_owner)
+                // VERA's skirmish derelicts start offline. An Engineer taking
+                // a passive house's barracks must be able to use it as Primary.
+                let mut restore_barracks_power = false;
+                if let Some(building) = self.substrate.entities.get(building_id)
+                    && let Some(old_house) = self.houses.get_mut(&building.owner())
                 {
                     old_house.notify_building_capture();
+                    restore_barracks_power = self
+                        .session
+                        .rule_policy()
+                        .bootstrap()
+                        .uses_multiplayer_rules()
+                        && old_house.multiplay_passive()
+                        && building.building.building_online.is_derelict()
+                        && object.factory_type()
+                            == Some(crate::rules::object_type::FactoryType::InfantryType);
                 }
                 self.trigger_runtime
                     .transfer_object_tag(engineer_id, building_id);
@@ -3361,6 +3373,33 @@ impl Simulation {
                         registry,
                         context.effects(),
                     );
+                    if restore_barracks_power
+                        && self
+                            .houses
+                            .get(&capture_owner)
+                            .is_some_and(|house| !house.multiplay_passive())
+                        && self
+                            .substrate
+                            .entities
+                            .get(building_id)
+                            .is_some_and(|building| building.owner() == capture_owner)
+                        && set_building_online(
+                            &mut self.substrate,
+                            &self.interner,
+                            &self.session,
+                            &mut self.fog,
+                            &self.house_alliances,
+                            &mut self.lifecycle_outputs,
+                            &mut self.lighting_sources,
+                            &mut self.houses,
+                            &self.map,
+                            &mut self.power_states,
+                            building_id,
+                            rules,
+                        )
+                    {
+                        self.apply_call_follow_ups(rules, context.effects());
+                    }
                 }
                 if let Some(building) = self.substrate.entities.get_mut(building_id) {
                     // Techno+0x338 (`0x00519F94`).

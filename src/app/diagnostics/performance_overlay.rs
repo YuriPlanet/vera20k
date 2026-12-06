@@ -483,7 +483,8 @@ impl PerformanceOverlay {
                     | Material::Column
                     | Material::Icons
                     | Material::PageArt
-                    | Material::Popup => continue,
+                    | Material::Popup
+                    | Material::Sheet(_) => continue,
                 };
                 batch.draw_passthrough_range_bound(
                     &mut pass,

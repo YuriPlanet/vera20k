@@ -405,11 +405,12 @@ impl BuildingOccupants {
         self.ids.push(id);
     }
 
-    /// FireAt6FF065..6FF085: INC DWORD, then signed IDIV by live count.
-    pub(crate) fn advance_fire_index(&mut self) {
+    /// FireAt6FF065..6FF085 advances the port modulo the live count. An air
+    /// shot can supply the port of the soldier who actually fired.
+    pub(crate) fn advance_fire_index(&mut self, fired_from: Option<i32>) {
         let count = self.count();
         if count > 0 {
-            self.fire_index = self.fire_index.wrapping_add(1) % count;
+            self.fire_index = fired_from.unwrap_or(self.fire_index).wrapping_add(1) % count;
         }
     }
     /// SellBuilding457DEB and KillOccupants4585CA clear the cursor first.
@@ -2183,6 +2184,17 @@ fn is_at_or_below_red_hp(current: i32, strength: i32, condition_red: f64) -> boo
         )
 }
 
+/// Map buildings that pass between the civilian house and their first occupant's house.
+pub(crate) fn uses_civilian_garrison_ownership(
+    levels: &crate::sim::world::TypeTechLevels,
+    building: &GameEntity,
+    object: &ObjectType,
+) -> bool {
+    building.category() == EntityCategory::Structure
+        && object.can_be_occupied
+        && levels.get(object) == -1
+}
+
 /// Building AI4401A3 and CheckAutoSellOrCivilian458200. Only map garrisons
 /// (CanBeOccupied and TechLevel=-1) take this path. The existing house-array
 /// owner resolves SideClass::FindIndex("Civilian"); no house name is special.
@@ -2200,10 +2212,7 @@ pub(crate) fn reconcile_civilian_garrison_owner_for_building(
     let Some(object) = sim.object_type(building.type_ref(), rules) else {
         return false;
     };
-    if building.category() != EntityCategory::Structure
-        || !object.can_be_occupied
-        || sim.object_tech_level(object) != -1
-    {
+    if !uses_civilian_garrison_ownership(&sim.type_tech_levels, building, object) {
         return false;
     }
     if is_at_or_below_red_hp(
@@ -2504,9 +2513,7 @@ ConditionYellow=50%
             assert!(
                 sim.substrate
                     .entities
-                    .get(stable_id)
-                    .unwrap()
-                    .cached_spatial_threat()
+                    .cached_spatial_threat(stable_id)
                     .is_some(),
                 "admitted fixture Unlimbo publishes Techno+508"
             );
@@ -2564,9 +2571,7 @@ ConditionYellow=50%
             assert!(
                 sim.substrate
                     .entities
-                    .get(stable_id)
-                    .unwrap()
-                    .cached_spatial_threat()
+                    .cached_spatial_threat(stable_id)
                     .is_some(),
                 "admitted fixture Unlimbo publishes Techno+508"
             );

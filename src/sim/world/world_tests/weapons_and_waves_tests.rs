@@ -187,6 +187,7 @@ fn target_coord_offset_moves_initial_wave_endpoint_but_not_tracking() {
         wave_update_context(
             &sim.substrate.occupancy,
             &sim.substrate.entities,
+            &sim.bombs,
             &sim.substrate.voxel_anims,
             &sim.interner,
             &sim.terrain_objects,
@@ -401,6 +402,7 @@ fn sonic_cell_target_uses_persistent_dummy_gettargetcoords_on_create_and_refresh
     let context = wave_update_context(
         &sim.substrate.occupancy,
         &sim.substrate.entities,
+        &sim.bombs,
         &sim.substrate.voxel_anims,
         &sim.interner,
         &sim.terrain_objects,
@@ -518,7 +520,12 @@ fn sonic_fire_registers_immediately_but_later_techno_fires_before_wave_tail_ai()
     for id in [sonic_endpoint_id, wave_receiver_id, later_target_id] {
         let target = sim.substrate.entities.get_mut(id).unwrap();
         target.mission.write_dispatch_epilogue(0, 1000);
-        target.passive_scan.timer_mut_for_test().arm(0, 1000);
+        sim.substrate
+            .entities
+            .passive_scan_mut_for_test(id)
+            .unwrap()
+            .timer_mut_for_test()
+            .arm(0, 1000);
     }
     assert!(crate::sim::combat::install_entity_attack_target_for_test(
         &mut sim.substrate.entities,

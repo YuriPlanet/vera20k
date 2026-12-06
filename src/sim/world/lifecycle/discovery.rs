@@ -109,7 +109,7 @@ fn network_discovery_view_bit(
 }
 
 impl Simulation {
-    /// VERA watching (docs/Networking.md "Watching"): this world plays a
+    /// VERA watching (docs/en/Networking.md "Watching"): this world plays a
     /// match its game watches. It stands in the followed player's seat for
     /// that player's view, sidebar and sounds, or shows the observer's
     /// sidebar there, but sends nothing, so every command record is another
@@ -120,7 +120,7 @@ impl Simulation {
     }
 }
 
-/// VERA watching (docs/Networking.md "Watching"): this world plays a
+/// VERA watching (docs/en/Networking.md "Watching"): this world plays a
 /// match its game watches. It stands in the followed player's seat for
 /// that player's view, sidebar and sounds, or shows the observer's
 /// sidebar there, but sends nothing, so every command record is another
@@ -201,6 +201,16 @@ impl Simulation {
     /// shows it and when the view may not change.
     pub fn observe(&mut self) -> bool {
         observe(&mut self.session, &self.frame_continuation)
+    }
+
+    /// Set the replay's local observer view while keeping its recorded House
+    /// and command stream.
+    pub fn set_replay_observer(&mut self, shown: bool) {
+        if shown {
+            self.session.enter_replay_observer_view();
+        } else {
+            self.session.leave_replay_observer_view();
+        }
     }
 }
 

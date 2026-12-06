@@ -114,7 +114,7 @@ pub(crate) const PAGE: MenuPageSpec = MenuPageSpec {
 
 /// Vera Online's sign-in form and its right-side actions.
 /// Play signs in with the page's form, then Create Account, Forgot Password
-/// and Delete Account, each opening its popup (docs/lobby-protocol.md
+/// and Delete Account, each opening its popup (docs/en/lobby-protocol.md
 /// "Accounts"). Back returns to the main menu. The page's
 /// left side holds the sign-in form (`[0x10F.Online]`).
 const ONLINE_PAGE: MenuPageSpec = MenuPageSpec {
@@ -567,7 +567,11 @@ impl WolLoginState {
             globals.nickname = name.to_owned();
         }
         build(cx.ui, LoginPolicy::Account);
+        crate::util::android_autofill::cancel();
         let form = WolAccountForm::sign_in(cx.ui, &cx.globals.nickname, remembered);
+        if remembered.is_none() {
+            crate::util::android_credentials::request();
+        }
         let state = Self {
             policy: LoginPolicy::Account,
             rows: Vec::new(),
@@ -651,6 +655,7 @@ impl WolLoginState {
             }
             AccountFormAction::Send(request) => Some(WolLoginAction::Send(request)),
             AccountFormAction::Close => {
+                crate::util::android_autofill::cancel();
                 self.close_account(cx.ui);
                 None
             }
@@ -739,6 +744,8 @@ impl WolLoginState {
         };
         let form = match control {
             PLAY_AS_GUEST => {
+                crate::util::android_credentials::cancel();
+                crate::util::android_autofill::cancel();
                 let globals = &mut *cx.globals;
                 globals.nickname = crate::ui::wol_account::guest_nickname();
                 globals.password.clear();
@@ -746,19 +753,34 @@ impl WolLoginState {
                 globals.generated_guest = true;
                 return Some(WolLoginAction::Close(LOGIN));
             }
+            BACK => {
+                crate::util::android_credentials::cancel();
+                return Some(WolLoginAction::Close(2));
+            }
             PLAY => {
                 let action = self.form.as_mut()?.activate(cx.ui, FORM_OK);
                 return self.form_action(cx, action);
             }
             LOGIN => return Some(WolLoginAction::Close(LOGIN)),
-            BACK => return Some(WolLoginAction::Close(2)),
             MANAGE => return Some(WolLoginAction::Manage),
             FORGET => return self.forget(cx),
-            CREATE_ACCOUNT => WolAccountForm::register(cx.ui, &last),
-            FORGOT_PASSWORD => WolAccountForm::forgot(cx.ui, &last),
-            DELETE_ACCOUNT => WolAccountForm::delete(cx.ui, &last),
+            CREATE_ACCOUNT => {
+                crate::util::android_credentials::cancel();
+                // Android's password provider starts a new registration dataset.
+                let name = if cfg!(target_os = "android") { "" } else { &last };
+                WolAccountForm::register(cx.ui, name)
+            }
+            FORGOT_PASSWORD => {
+                crate::util::android_credentials::cancel();
+                WolAccountForm::forgot(cx.ui, &last)
+            }
+            DELETE_ACCOUNT => {
+                crate::util::android_credentials::cancel();
+                WolAccountForm::delete(cx.ui, &last)
+            }
             _ => return None,
         };
+        crate::util::android_autofill::cancel();
         self.account = Some(form);
         None
     }
@@ -798,6 +820,8 @@ impl WolLoginState {
         sign_in: AccountSignIn,
         remember: bool,
     ) -> WolLoginAction {
+        crate::util::android_credentials::cancel();
+        crate::util::android_autofill::await_authentication();
         self.close_account(cx.ui);
         cx.globals.generated_guest = false;
         cx.globals.nickname = sign_in.name;

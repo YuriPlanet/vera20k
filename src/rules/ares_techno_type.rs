@@ -293,7 +293,7 @@ pub(crate) struct HunterSeekerClimb {
 }
 
 /// TechnoTypeExt keys whose consumer mechanisms VERA does not have yet
-/// (docs/ares-techno-types.md, "Not covered"). They are read in the DLL's
+/// (docs/en/ares-techno-types.md, "Not covered"). They are read in the DLL's
 /// order with the constructor's defaults (1003C710, Initialize 1003DEC0)
 /// and nothing consumes them.
 #[derive(Debug, Clone, Hash, serde::Serialize, serde::Deserialize)]

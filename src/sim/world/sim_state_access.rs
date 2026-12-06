@@ -603,6 +603,12 @@ impl Simulation {
         &self.psychic_dominator
     }
 
+    /// `PsyDom::Active @ 0x0053B400`: any status but idle, the fade back
+    /// included. Presentation reads this for the Phobos aircraft level light.
+    pub fn psychic_dominator_active(&self) -> bool {
+        crate::sim::superweapon::psychic_dominator::active(&self.psychic_dominator)
+    }
+
     pub fn terrain_speed_config(&self) -> &terrain_speed::TerrainSpeedConfig {
         &self.terrain_speed_config
     }
@@ -955,6 +961,24 @@ impl Simulation {
     /// ([`HouseState::make_multiplay_passive`]); false when it is unknown.
     pub fn make_house_multiplay_passive(&mut self, house: InternedId) -> bool {
         make_house_multiplay_passive(&mut self.houses, house)
+    }
+}
+
+impl Simulation {
+    /// Test only: puts sim-bench's `handicap` on `house` for VERA AI's
+    /// head-to-head runs ([`crate::sim::house_state::BenchHandicap`]);
+    /// false when it is unknown.
+    pub fn handicap_house_for_bench(
+        &mut self,
+        house: InternedId,
+        handicap: crate::sim::house_state::BenchHandicap,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) -> bool {
+        let Some(state) = self.houses.get_mut(&house) else {
+            return false;
+        };
+        state.set_bench_handicap(handicap, rules);
+        true
     }
 }
 
@@ -1907,7 +1931,7 @@ impl Simulation {
     /// simulation continues from that same cursor in its own generator.
     /// App orchestration must first cancel the outgoing playback callbacks.
     ///
-    /// Residual (sim-scale deviation, docs/sim-thread.md): gamemd's one Main
+    /// Residual (sim-scale deviation, docs/en/sim-thread.md): gamemd's one Main
     /// RNG serves the logic's sounds and the interface alike; here the
     /// simulation thread and the app each draw their own copy from the
     /// install on. Main is outside saves and the state hash, so only which
@@ -1922,7 +1946,7 @@ impl Simulation {
 /// simulation continues from that same cursor in its own generator.
 /// App orchestration must first cancel the outgoing playback callbacks.
 ///
-/// Residual (sim-scale deviation, docs/sim-thread.md): gamemd's one Main
+/// Residual (sim-scale deviation, docs/en/sim-thread.md): gamemd's one Main
 /// RNG serves the logic's sounds and the interface alike; here the
 /// simulation thread and the app each draw their own copy from the
 /// install on. Main is outside saves and the state hash, so only which

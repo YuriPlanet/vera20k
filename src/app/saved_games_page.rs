@@ -22,6 +22,9 @@ pub(crate) struct SavedGamesPage {
     /// The loading box `0xF0`'s widgets: it takes no input, so no other
     /// controller holds it.
     loading_box: DialogController,
+    /// Changes whenever the browser or its rows are replaced, so a still
+    /// picture can tell a new list from the one on screen.
+    rows_revision: u64,
 }
 
 impl SavedGamesPage {
@@ -30,15 +33,23 @@ impl SavedGamesPage {
         self.browser.as_ref()
     }
 
+    /// The rows revision, raised by [`Self::show_rows`], [`Self::close`] and
+    /// [`Self::remove_save`].
+    pub(crate) fn rows_revision(&self) -> u64 {
+        self.rows_revision
+    }
+
     /// The page shows `browser`'s rows: as it opens, and when the saved-game
     /// loop replaces them (a conversion's slots, and the list it returns to).
     pub(crate) fn show_rows(&mut self, browser: SavedSeedBrowserState<PathBuf>) {
         self.browser = Some(browser);
+        self.rows_revision = self.rows_revision.wrapping_add(1);
     }
 
     /// The browser goes: Back's teardown, or a load that succeeded.
     pub(crate) fn close(&mut self) {
         self.browser = None;
+        self.rows_revision = self.rows_revision.wrapping_add(1);
     }
 
     /// One pointer message at `pointer` on `layout` in `extent` (`down`:
@@ -105,6 +116,7 @@ impl SavedGamesPage {
     pub(crate) fn remove_save(&mut self, file_name: &PathBuf, visible_rows: usize) {
         if let Some(browser) = self.browser.as_mut() {
             browser.remove_entry(file_name, visible_rows);
+            self.rows_revision = self.rows_revision.wrapping_add(1);
         }
     }
 

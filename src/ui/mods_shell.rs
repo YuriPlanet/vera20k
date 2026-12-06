@@ -2,7 +2,7 @@
 //! A family page shaped like the movie list `0x129`: the mods in the `Mods`
 //! folder with the original game first, what the selected one says of itself,
 //! and Use This Mod, Check Files, New Mod, Add Mod, Open Mods Folder and Back
-//! (docs/modding.md).
+//! (docs/en/modding.md).
 //!
 //! The rows and the choice belong to `app::mods`; this is the page's shape.
 
@@ -150,7 +150,7 @@ fn name_dialog_nodes() -> [NodeSpec; 3] {
 /// Android has no file manager path into the app's storage: Add Mod picks
 /// through the system file manager, Open Folder becomes Export Mod through
 /// its folder picker, and Rename, Delete and Add Desktop Entry join the
-/// column (`docs/android.md`).
+/// column (`docs/en/android.md`).
 #[cfg(target_os = "android")]
 pub(crate) const ACTIONS: &[MenuPageButtonSpec] = &[
     MenuPageButtonSpec::new(USE, 122, "VERA:ModUse", "VERA:ModUseHelp"),

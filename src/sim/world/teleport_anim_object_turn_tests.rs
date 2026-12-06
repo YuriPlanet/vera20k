@@ -558,9 +558,6 @@ fn the_warp_restores_its_attackers_suspended_missions() {
     attacker
         .attack_target
         .set_for_test(Some(crate::sim::combat::TargetKind::Entity(1)));
-    attacker
-        .passive_scan
-        .set_passively_acquired_target_for_test(true);
     attacker.mission.apply_test_fixture(MissionTestFixture {
         current: MissionId::from_known(MissionType::Attack),
         suspended: MissionId::from_known(MissionType::Guard),
@@ -572,13 +569,18 @@ fn the_warp_restores_its_attackers_suspended_missions() {
         dispatch_timer: MissionDispatchTimer::at_frame(0),
     });
     sim.substrate.entities.insert(attacker);
+    sim.substrate
+        .entities
+        .passive_scan_mut_for_test(2)
+        .unwrap()
+        .set_passively_acquired_target_for_test(true);
 
     sim.advance_live_object_turn(1, &rules, &mut techno_ai::ObjectAiCtx::default())
         .unwrap();
 
     let attacker = sim.substrate.entities.get(2).unwrap();
     assert!(attacker.attack_target.target().is_none());
-    assert!(!attacker.passive_scan.acquired());
+    assert!(!sim.substrate.entities.passive_scan(2).unwrap().acquired());
     assert_eq!(
         attacker.mission.current(),
         MissionId::from_known(MissionType::Guard)

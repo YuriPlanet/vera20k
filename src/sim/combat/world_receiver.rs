@@ -31,6 +31,10 @@ mod receiver_radiation;
 
 #[path = "receiver_death.rs"]
 mod receiver_death;
+
+#[path = "receiver_fixture_gates.rs"]
+mod receiver_fixture_gates;
+
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::anim_class::EffectAnims;
@@ -116,9 +120,16 @@ use crate::sim::world::remove_exploding_overlay;
 use crate::sim::world::roll_terrain_deformation;
 use crate::sim::world::submit_under_attack_warning;
 pub(crate) use receiver_death::handle_death;
+#[cfg(test)]
+use receiver_fixture_gates::append_fixture_tiberium;
+use receiver_fixture_gates::receiver_tick;
+pub(super) use receiver_fixture_gates::{
+    callbacks_enabled, fog_enabled_in, radiation_enabled, sound_enabled_in,
+};
 #[cfg(feature = "phobos")]
 pub(crate) use receiver_radiation::apply_building_radiation;
 pub(crate) use receiver_radiation::apply_foot_radiation;
+pub(crate) use receiver_radiation::foot_radiation_could_apply;
 #[cfg(not(feature = "phobos"))]
 pub(crate) use receiver_radiation::radiation_reaches_foot;
 
@@ -128,7 +139,7 @@ impl Simulation {
     /// would widen `commit_entity`'s frame, which the 2 MB Tag chain test
     /// bounds in unoptimized builds.
     #[inline(never)]
-    fn respond_to_base_attack(
+    pub(crate) fn respond_to_base_attack(
         &mut self,
         rules: &RuleSet,
         site: BaseDefenseResponseCallSite,
@@ -140,6 +151,7 @@ impl Simulation {
             self.playfield_size_height(),
             &self.substrate.occupancy,
             &mut self.substrate.entities,
+            &self.bombs,
             &mut self.substrate.call_follow_ups,
             &self.substrate.voxel_anims,
             &self.interner,
@@ -169,6 +181,7 @@ fn respond_to_base_attack(
     playfield_size_height: Option<i32>,
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     call_follow_ups: &mut CallFollowUps,
     voxel_anims: &VoxelAnimStore,
     interner: &crate::sim::intern::StringInterner,
@@ -216,6 +229,7 @@ fn respond_to_base_attack(
         playfield_size_height,
         occupancy,
         entities,
+        bombs,
         call_follow_ups,
         voxel_anims,
         interner,
@@ -395,8 +409,15 @@ pub(crate) fn collect_area(
                 air_impact,
                 impact_z,
             };
-            let spread_cell =
-                collector.prepare_cell(dx, dy, warhead, &mut context, &mut Some(prelude));
+            let buildings = world.substrate.wall_buildings(&world.interner, rules);
+            let spread_cell = collector.prepare_cell(
+                dx,
+                dy,
+                warhead,
+                Some(buildings),
+                &mut context,
+                &mut Some(prelude),
+            );
             let detached_cell = spread_cell.detached_cell(&context);
             (spread_cell, detached_cell)
         };
@@ -2132,6 +2153,7 @@ fn commit_entity(
                 let native = combat_targeting::should_retaliate(
                     &world.substrate.occupancy,
                     &world.substrate.entities,
+                    &world.bombs,
                     &world.substrate.voxel_anims,
                     &world.interner,
                     &world.terrain_objects,
@@ -2165,6 +2187,7 @@ fn commit_entity(
                 && retaliation_reaches(
                     &world.substrate.occupancy,
                     &world.substrate.entities,
+                    &world.bombs,
                     &world.substrate.voxel_anims,
                     &world.interner,
                     &world.terrain_objects,
@@ -3164,7 +3187,7 @@ pub(crate) fn area_routes_to_wall(
     };
     overlay_id
         .and_then(|id| registry.flags(id))
-        .is_some_and(|flags| flags.wall && warhead_damages_wall(warhead, flags))
+        .is_some_and(|flags| flags.wall && super::combat_aoe::warhead_damages_wall(warhead, flags))
 }
 
 /// Apply_area_damage489B49..48A479 (original gamemd.exe). After synchronous
@@ -3448,7 +3471,7 @@ fn continue_area_damage(
         );
     }
     // Firestorm ice: TS Explosion_Damage cracked ice after its particle
-    // system (Firestorm 2.0 0x4601b4..0x46024f, docs/ts-ice.md). Break_Ice's
+    // system (Firestorm 2.0 0x4601b4..0x46024f, docs/en/ts-ice.md). Break_Ice's
     // occupant passes go before Recalc_Ice.
     let ice = explosion_ice(
         &world.substrate.entities,
@@ -4781,7 +4804,24 @@ pub(crate) fn commit_projectile_detonations_inline(
                 #[cfg(feature = "phobos")]
                 super::phobos_airburst::emit(world, rules, &live_tail);
                 #[cfg(not(feature = "phobos"))]
-                super::airburst::emit(world, rules, &live_tail);
+                {
+                    super::airburst::emit(
+                        &mut world.substrate,
+                        &mut world.interner,
+                        &world.terrain_objects,
+                        &mut world.scenario_rng,
+                        &mut world.native_unique_ids,
+                        &world.house_alliances,
+                        &world.projectiles,
+                        &world.map,
+                        rules,
+                        &live_tail,
+                    );
+                    world.apply_call_follow_ups(
+                        rules,
+                        &mut crate::sim::world::FrameEffects::empty(),
+                    );
+                }
             }
             if cluster_draws {
                 coordinate = projectile_next_cluster_coord(
@@ -4835,28 +4875,6 @@ pub(crate) fn commit_projectiles(
     }
 }
 
-#[inline]
-pub(super) fn callbacks_enabled(receiver_fixture: &ReceiverFixture) -> bool {
-    #[cfg(not(test))]
-    let _ = receiver_fixture;
-    #[cfg(test)]
-    if receiver_fixture.is_some() {
-        return false;
-    }
-    true
-}
-
-#[inline]
-fn receiver_tick(receiver_fixture: &ReceiverFixture, binary_frame: u32) -> u64 {
-    #[cfg(not(test))]
-    let _ = receiver_fixture;
-    #[cfg(test)]
-    if let Some(fixture) = receiver_fixture.as_ref() {
-        return fixture.current_tick;
-    }
-    u64::from(binary_frame)
-}
-
 /// One `StartUncloaking(0)` for a damage receiver: `TechnoClass::ReceiveDamage
 /// @ 0x0070281D`'s virtual `+0xFC` (`0x00703850`) and Phobos
 /// `ShieldClass::ReceiveDamage` (`ShieldClass.cpp:249..255`) share it.
@@ -4888,39 +4906,6 @@ fn start_uncloaking_for_damage(
     if surfaced.is_some_and(|result| result.play_sound) && sound_enabled {
         emit_configured_cloak_sound(&*substrate, &mut *sounds, target_id, rules, object, true);
     }
-}
-
-#[inline]
-pub(super) fn sound_enabled_in(receiver_fixture: &ReceiverFixture) -> bool {
-    #[cfg(not(test))]
-    let _ = receiver_fixture;
-    #[cfg(test)]
-    if let Some(fixture) = receiver_fixture.as_ref() {
-        return fixture.sound_enabled;
-    }
-    true
-}
-
-#[inline]
-pub(super) fn fog_enabled_in(receiver_fixture: &ReceiverFixture) -> bool {
-    #[cfg(not(test))]
-    let _ = receiver_fixture;
-    #[cfg(test)]
-    if let Some(fixture) = receiver_fixture.as_ref() {
-        return fixture.fog_enabled;
-    }
-    true
-}
-
-#[inline]
-pub(super) fn radiation_enabled(receiver_fixture: &ReceiverFixture) -> bool {
-    #[cfg(not(test))]
-    let _ = receiver_fixture;
-    #[cfg(test)]
-    if let Some(fixture) = receiver_fixture.as_ref() {
-        return fixture.radiation_enabled;
-    }
-    true
 }
 
 /// Phobos `BulletExt::FirerHouse` fallback: the House a bullet retained at
@@ -4955,16 +4940,6 @@ fn detonation_source_house(
         })
 }
 
-#[cfg(test)]
-fn append_fixture_tiberium(
-    receiver_fixture: &mut ReceiverFixture,
-    out: &mut Vec<TiberiumReductionRequest>,
-) {
-    if let Some(fixture) = receiver_fixture.as_mut() {
-        out.append(&mut fixture.deferred_tiberium);
-    }
-}
-
 #[cfg(all(test, tests_sim_combat_d_z))]
 #[path = "ifv_area_receipt_tests.rs"]
 mod ifv_area_receipt_tests;
@@ -4980,10 +4955,3 @@ mod building_hit_fire_tests;
 #[cfg(all(test, tests_sim_combat_d_z, feature = "phobos"))]
 #[path = "phobos_bullet_init_tests.rs"]
 mod phobos_bullet_init_tests;
-
-fn warhead_damages_wall(
-    warhead: &WarheadType,
-    wall_flags: &crate::rules::overlay_types::OverlayTypeFlags,
-) -> bool {
-    warhead.wall || warhead.wall_absolute_destroyer || (warhead.wood && wall_flags.armor_is_wood)
-}

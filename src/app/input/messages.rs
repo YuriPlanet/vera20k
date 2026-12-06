@@ -1922,7 +1922,7 @@ pub(crate) fn post_layout_problem(
 const ART_PROBLEM_ROWS: usize = 3;
 
 /// VERA: declared `Picture=` or `Model=` art that this load could not use as
-/// written (`rules::art_problems`, docs/picture-model-art.md), said once when
+/// written (`rules::art_problems`, docs/en/picture-model-art.md), said once when
 /// the match has loaded: the first few problems, then how many more the log
 /// lists. The lines name sections, keys and files, so they stay in English.
 /// Art that declares neither key reports nothing, and nothing is shown.

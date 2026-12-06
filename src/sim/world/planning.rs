@@ -61,7 +61,6 @@ use crate::sim::world::world_commands::local_grant_source;
 use crate::sim::world::world_commands::planning_command_actor_allowed;
 use crate::sim::world::world_commands::resolve_command_grant_source;
 use crate::sim::world::world_commands::resolve_event_token;
-use crate::sim::world::world_commands::techno_select;
 use crate::sim::world::world_commands::techno_select_admits;
 use crate::sim::world::world_orders::control_projection;
 use crate::sim::world::world_orders::house_is_human_player;
@@ -89,7 +88,7 @@ pub(crate) struct PlanningState {
     // Retail has 24 slots; extend the same owner to VERA's 30 players plus
     // Neutral/Special, matching its 32-bit House masks.
     house_charges: [i32; 32],
-    /// `0x00AC4CF6`: set while [`Simulation::planning_select_tail_node`]
+    /// `0x00AC4CF6`: set while [`PlanningState::begin_select_expansion`]
     /// Selects partners, so their Selects (and any Select their tag events
     /// start) do not expand. Clear between calls; neither saved nor hashed.
     #[serde(skip)]
@@ -2039,9 +2038,31 @@ fn planning_tail_node(
     planning.nodes.get(id)
 }
 
+impl PlanningState {
+    /// Enter `0x00637840`'s expansion guard (`0x00AC4CF6`) and collect the
+    /// members a Select of `actor` pulls in; returns `None` when already
+    /// expanding. Pair with [`Self::end_select_expansion`].
+    pub(super) fn begin_select_expansion(
+        &mut self,
+        actor: u64,
+        planning_mode: bool,
+    ) -> Option<Vec<u64>> {
+        if self.select_expanding {
+            return None;
+        }
+        self.select_expanding = true;
+        Some(planning_select_partners(self, actor, planning_mode))
+    }
+
+    /// Clear `0x00637840`'s expansion guard (`0x00AC4CF6`) at loop exit.
+    pub(super) fn end_select_expansion(&mut self) {
+        self.select_expanding = false;
+    }
+}
+
 impl Simulation {
     /// The members a Select of `actor` pulls in through the planning-node add
-    /// (`0x00637840`, [`Self::planning_select_tail_node`]) in Planning Mode
+    /// (`0x00637840`, [`PlanningState::begin_select_expansion`]) in Planning Mode
     /// (`0x00AC4CF4`): the members of `actor`'s tail node (token `+0x514` via
     /// `0x00705D20`, node vector `+0x8` at count-1 `+0x14`) in encounter
     /// order (node `+0x4`, `+0x10`), whatever their owner, `actor` included.
@@ -2056,7 +2077,7 @@ impl Simulation {
 }
 
 /// The members a Select of `actor` pulls in through the planning-node add
-/// (`0x00637840`, [`Simulation::planning_select_tail_node`]) in Planning Mode
+/// (`0x00637840`, [`PlanningState::begin_select_expansion`]) in Planning Mode
 /// (`0x00AC4CF4`): the members of `actor`'s tail node (token `+0x514` via
 /// `0x00705D20`, node vector `+0x8` at count-1 `+0x14`) in encounter
 /// order (node `+0x4`, `+0x10`), whatever their owner, `actor` included.
@@ -2079,56 +2100,6 @@ pub fn planning_select_partners(
 }
 
 impl Simulation {
-    /// `0x00637840` (Ghidra's "PlayPlanningSelectionVoices"), the last call of
-    /// every successful `TechnoClass::Select` (`0x006FC020`, its only caller),
-    /// for the game's own Selects ([`Self::techno_select`]). With the guard
-    /// `0x00AC4CF6` clear (`0x00637840..0x00637847`) it sets it
-    /// (`0x00637853`, Planning Mode or not), Selects (vt+0x14C) each
-    /// [`Self::planning_select_partners`] member not yet selected (`+0x83`,
-    /// read as the loop reaches it) in the local player's Planning Mode, read
-    /// through the frame's [`super::LocalPlanningBoundary`], and clears it
-    /// (`0x0063789F`). The guard spans the whole loop, so neither the
-    /// partners' Selects nor a Select one of their Selected tag events
-    /// starts expands again. The voices come from the members' own Selects.
-    /// Native reads the member count once and each member from the live
-    /// vector; this reads the members once, which differs only if a
-    /// partner's tag event changes the node's membership mid-loop.
-    pub(super) fn planning_select_tail_node(
-        &mut self,
-        actor: u64,
-        mut context: super::UninitContext<'_>,
-    ) {
-        if self.planning.select_expanding {
-            return;
-        }
-        self.planning.select_expanding = true;
-        let planning_mode = context.effects().local_planning_active();
-        for member in planning_select_partners(&self.planning, actor, planning_mode) {
-            let selected = self
-                .substrate
-                .entities
-                .get(member)
-                .is_some_and(|entity| entity.seldom.selection.is_selected());
-            if !selected {
-                techno_select(
-                    &mut self.substrate.entities,
-                    &mut self.substrate.call_follow_ups,
-                    &self.interner,
-                    &self.session,
-                    &self.fog,
-                    &self.house_alliances,
-                    &mut self.lifecycle_outputs,
-                    &self.houses,
-                    member,
-                    context.reborrow(),
-                );
-                // Its Tag event and the rest of its Select, inside the guard.
-                self.apply_call_follow_ups(context.rules(), context.effects());
-            }
-        }
-        self.planning.select_expanding = false;
-    }
-
     /// `0x0063AD50` expands each selected Techno's tail group (token via
     /// `0x00705D20`, node vector at count-1) in encounter order, whatever its
     /// owner (`0x0063ADB0..0x0063AEBC`); a selected actor without a path or

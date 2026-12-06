@@ -279,6 +279,7 @@ pub(crate) fn create_unorm_texture_view_on_device(
     let texture: wgpu::Texture = device.create_texture_with_data(
         queue,
         &wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some(label),
             size: wgpu::Extent3d {
                 width,
@@ -309,6 +310,7 @@ fn page_texture_on_device(
     device.create_texture_with_data(
         queue,
         &wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("Batch Texture"),
             size: wgpu::Extent3d {
                 width,
@@ -339,6 +341,7 @@ fn source_index_texture_on_device(
         .create_texture_with_data(
             queue,
             &wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
                 label: Some("SHP source palette indices"),
                 size: wgpu::Extent3d {
                     width,
@@ -370,7 +373,7 @@ pub struct BatchTexture {
     /// texture: this is its R8Uint index view.
     pub view: wgpu::TextureView,
     /// The palette-index plane bound beside `view` (a 1x1 placeholder for a
-    /// page without one). VERA-only, experimental (docs/picture-model-art.md):
+    /// page without one). VERA-only, experimental (docs/en/picture-model-art.md):
     /// the zoomed picture draw reads a page's own pixels through it.
     pub source_indices: wgpu::TextureView,
     /// Texture width in pixels.
@@ -809,12 +812,17 @@ pub struct BatchRenderer {
     frame_passthrough_pipeline: wgpu::RenderPipeline,
     /// The same direct store through VERA's smooth client (`fs_shell_smooth`).
     smooth_chrome_pipeline: wgpu::RenderPipeline,
+    /// VERA (`render::ui_pictures`): the client modules' layers through the
+    /// composition's encoded view, `[fs_ui_encoded, fs_ui_picture]`; `None`
+    /// on the WebGL fallback, which cannot reinterpret an sRGB target, and
+    /// for a target that is not sRGB.
+    ui_encoded_pipelines: Option<[wgpu::RenderPipeline; 2]>,
     surface_store_pipeline: wgpu::RenderPipeline,
     /// [`SurfaceStroke`] points (`surface_strokes.wgsl`): depth compare
     /// Always, no write, the live A for gated strokes.
     stroke_pipeline: wgpu::RenderPipeline,
     /// The same strokes as `zoom`-sized quads, one per walked pixel, for a
-    /// world camera whose zoom is not 1 (`docs/zoom-one-pass.md`).
+    /// world camera whose zoom is not 1 (`docs/en/zoom-one-pass.md`).
     stroke_block_pipeline: wgpu::RenderPipeline,
     /// Depth-only pipeline: colour target fully masked, depth write ON, Less
     /// compare. Stamps a sprite's opaque silhouette so a later depth-testing
@@ -829,13 +837,13 @@ pub struct BatchRenderer {
     /// Layout for texture bind groups (group 1).
     texture_bind_group_layout: wgpu::BindGroupLayout,
     default_source_indices: wgpu::TextureView,
-    /// VERA-only, experimental (`docs/zoom-one-pass.md`): what a page's
+    /// VERA-only, experimental (`docs/en/zoom-one-pass.md`): what a page's
     /// bind group holds at bindings 4 and 5 unless it is an RGBA HD page's
     /// binding (`sprite_source.wgsl`): no house layer, and a 1x1 placeholder
     /// for the house ramps, which tells the shader the page is not one.
     default_source_house: wgpu::TextureView,
     default_source_ramps: wgpu::TextureView,
-    /// VERA-only, experimental (`docs/picture-model-art.md`): the house ramps
+    /// VERA-only, experimental (`docs/en/picture-model-art.md`): the house ramps
     /// every RGBA HD page binds at binding 5 (`picture_atlas::RAMP_STRIP`),
     /// written by the sprite atlas when it adds pictures
     /// ([`Self::write_picture_ramps`]); zero until then.
@@ -979,7 +987,7 @@ impl BatchRenderer {
                         },
                         count: None,
                     },
-                    // VERA-only, experimental (`docs/zoom-one-pass.md`): an
+                    // VERA-only, experimental (`docs/en/zoom-one-pass.md`): an
                     // RGBA HD page's binding adds its house layer and the
                     // house ramps; every other page binds 1x1 placeholders
                     // (`sprite_source.wgsl`).
@@ -1029,6 +1037,7 @@ impl BatchRenderer {
         let picture_ramps = device.create_texture_with_data(
             queue,
             &wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
                 label: Some("Picture house ramps"),
                 size: wgpu::Extent3d {
                     width: ramps_width,
@@ -1207,6 +1216,49 @@ impl BatchRenderer {
             "vs_main",
             "fs_shell_smooth",
         );
+        // A pass on the composition's encoded (unorm) view: no depth, its
+        // own target format, the stored bytes blended as they are.
+        let ui_encoded_pipelines =
+            (surface_format.has_srgb_suffix() && !super::gpu::webgl_fallback(device)).then(|| {
+                let encoded = |label, fragment| {
+                    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                        label: Some(label),
+                        layout: Some(&pipeline_layout),
+                        vertex: wgpu::VertexState {
+                            module: &shader,
+                            entry_point: Some("vs_main"),
+                            buffers: &[Some(wgpu::VertexBufferLayout {
+                                array_stride: INSTANCE_STRIDE,
+                                step_mode: wgpu::VertexStepMode::Instance,
+                                attributes: &instance_attrs,
+                            })],
+                            compilation_options: Default::default(),
+                        },
+                        fragment: Some(wgpu::FragmentState {
+                            module: &shader,
+                            entry_point: Some(fragment),
+                            targets: &[Some(wgpu::ColorTargetState {
+                                format: surface_format.remove_srgb_suffix(),
+                                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                                write_mask: wgpu::ColorWrites::ALL,
+                            })],
+                            compilation_options: Default::default(),
+                        }),
+                        primitive: wgpu::PrimitiveState {
+                            topology: wgpu::PrimitiveTopology::TriangleList,
+                            ..Default::default()
+                        },
+                        depth_stencil: None,
+                        multisample: wgpu::MultisampleState::default(),
+                        multiview_mask: None,
+                        cache: None,
+                    })
+                };
+                [
+                    encoded("Batch Pipeline (UI Encoded)", "fs_ui_encoded"),
+                    encoded("Batch Pipeline (UI Picture)", "fs_ui_picture"),
+                ]
+            });
         // Surface stores at neutral A (the ground marks).
         let surface_store_pipeline = passthrough(
             "Batch Pipeline (Surface Stores)",
@@ -1435,6 +1487,7 @@ impl BatchRenderer {
                 ],
             });
         let zshape_skips: wgpu::Texture = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("ZShape skip table"),
             size: wgpu::Extent3d {
                 width: super::zshape_skips::SKIP_TABLE_ROWS,
@@ -1714,6 +1767,7 @@ impl BatchRenderer {
             overlay_passthrough_pipeline,
             frame_passthrough_pipeline,
             smooth_chrome_pipeline,
+            ui_encoded_pipelines,
             surface_store_pipeline,
             stroke_pipeline,
             stroke_block_pipeline,
@@ -1762,6 +1816,7 @@ impl BatchRenderer {
         format: wgpu::TextureFormat,
     ) -> BatchTexture {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("Batch Render Target"),
             size: wgpu::Extent3d {
                 width,
@@ -1855,6 +1910,7 @@ impl BatchRenderer {
         usage: wgpu::TextureUsages,
     ) -> BatchTexture {
         let texture: wgpu::Texture = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("unit_atlas_r8uint"),
             size: wgpu::Extent3d {
                 width,
@@ -1903,7 +1959,7 @@ impl BatchRenderer {
         })
     }
 
-    /// VERA-only, experimental (`docs/zoom-one-pass.md`): bind `hd`, a unit
+    /// VERA-only, experimental (`docs/en/zoom-one-pass.md`): bind `hd`, a unit
     /// page's pictures at twice the resolution (`vxl_raster::VxlHd`), beside
     /// `page`, so the voxel blitters read it while the camera zooms in
     /// (`sprite_voxel_shader.wgsl` `voxel_byte_at`).
@@ -1965,7 +2021,7 @@ impl BatchRenderer {
         self.batch_texture(device, &texture, source_indices, width, height)
     }
 
-    /// VERA-only, experimental (`docs/picture-model-art.md`): an RGBA source
+    /// VERA-only, experimental (`docs/en/picture-model-art.md`): an RGBA source
     /// page with its palette-index plane, both of which a render pass can draw
     /// into (`render::model_draw`), for the SHP blitters' RGBA source mode.
     /// Returns the page and its colour and index textures.
@@ -1977,6 +2033,7 @@ impl BatchRenderer {
     ) -> (BatchTexture, wgpu::Texture, wgpu::Texture) {
         let target = |label, format| {
             device.create_texture(&wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
                 label: Some(label),
                 size: wgpu::Extent3d {
                     width,
@@ -2040,6 +2097,7 @@ impl BatchRenderer {
         palette: &wgpu::TextureView,
     ) -> (BatchTexture, wgpu::Texture) {
         let indices = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("SHP atlas palette indices"),
             size: wgpu::Extent3d {
                 width,
@@ -2139,7 +2197,7 @@ impl BatchRenderer {
         })
     }
 
-    /// VERA-only, experimental (`docs/zoom-one-pass.md`): an RGBA HD page's
+    /// VERA-only, experimental (`docs/en/zoom-one-pass.md`): an RGBA HD page's
     /// binding: a picture page's (`picture_zoom::PictureHdPage`), its only
     /// one, or the overlay atlas's HD art twin (`hd_terrain::RgbaTwin`). Its
     /// premultiplied encoded `color` with its mipmaps, sampled linearly
@@ -2164,7 +2222,7 @@ impl BatchRenderer {
         )
     }
 
-    /// VERA-only, experimental (`docs/picture-model-art.md`): store `strip`,
+    /// VERA-only, experimental (`docs/en/picture-model-art.md`): store `strip`,
     /// every house colour's ramp ([`crate::render::picture_atlas::ramp_strip`]),
     /// as the house ramps every picture page's binding reads.
     pub(crate) fn write_picture_ramps(&self, queue: &wgpu::Queue, strip: &[u8]) {
@@ -2185,7 +2243,7 @@ impl BatchRenderer {
         );
     }
 
-    /// VERA-only, experimental (`docs/zoom-one-pass.md`): an indexed SHP HD
+    /// VERA-only, experimental (`docs/en/zoom-one-pass.md`): an indexed SHP HD
     /// page's binding (`hd_art::ShpHd`): the atlas's `palette_rows` and the
     /// page's 1x `indices` as an ordinary indexed page binds them, and its
     /// premultiplied mipmapped 2x `twin` in the house layer's place, sampled
@@ -2319,7 +2377,7 @@ impl BatchRenderer {
     }
 
     /// [`Self::update_camera`] for a match frame drawn at the window's pixels
-    /// (`docs/zoom-one-pass.md`): `screen` is the composition, the frame's
+    /// (`docs/en/zoom-one-pass.md`): `screen` is the composition, the frame's
     /// rect in the window; `zoom` is the wheel zoom times the Options scale
     /// `frame_scale`, and the UI camera scales frame pixels by `frame_scale`
     /// (whole frame pixels, as the world camera snaps world pixels). With no
@@ -2432,7 +2490,7 @@ impl BatchRenderer {
     }
 
     /// A world projection at `zoom` (the world camera's) for the zoomed
-    /// frame's health strips (`docs/zoom-one-pass.md`), already placed on the
+    /// frame's health strips (`docs/en/zoom-one-pass.md`), already placed on the
     /// frame's pixel lattice; they draw through `vs_frame`, unsnapped.
     /// Separate bindings keep E00's live A lookup and 600's neutral A; queue
     /// writes must not change the camera used by already encoded passes. Bind
@@ -2617,6 +2675,7 @@ impl BatchRenderer {
         let texture: wgpu::Texture = device.create_texture_with_data(
             queue,
             &wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
                 label: Some("Updatable Batch Texture"),
                 size: wgpu::Extent3d {
                     width,
@@ -2633,7 +2692,49 @@ impl BatchRenderer {
             wgpu::util::TextureDataOrder::LayerMajor,
             rgba_data,
         );
+        let batch_tex = self.updatable_batch_texture(device, &texture, width, height, filter);
+        (texture, batch_tex)
+    }
 
+    /// [`Self::create_updatable_texture`] with every texel transparent black
+    /// (wgpu clears a new texture), for a host that writes its parts as they
+    /// come (`render::ui_pictures`) and would otherwise allocate the whole
+    /// picture only to upload zeros.
+    pub(crate) fn create_blank_updatable_texture(
+        &self,
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+        filter: wgpu::FilterMode,
+    ) -> (wgpu::Texture, BatchTexture) {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
+            label: Some("Updatable Batch Texture"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let batch_tex = self.updatable_batch_texture(device, &texture, width, height, filter);
+        (texture, batch_tex)
+    }
+
+    /// The draw binding of an updatable RGBA `texture`, sampled by `filter`.
+    fn updatable_batch_texture(
+        &self,
+        device: &wgpu::Device,
+        texture: &wgpu::Texture,
+        width: u32,
+        height: u32,
+        filter: wgpu::FilterMode,
+    ) -> BatchTexture {
         let view: wgpu::TextureView = texture.create_view(&Default::default());
         let sampler: wgpu::Sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("Updatable Batch Sampler"),
@@ -2669,14 +2770,13 @@ impl BatchRenderer {
             ],
         });
 
-        let batch_tex = BatchTexture {
+        BatchTexture {
             bind_group,
             view,
             source_indices: self.default_source_indices.clone(),
             width,
             height,
-        };
-        (texture, batch_tex)
+        }
     }
 
     /// Draw instances using the overlay pipeline (LessEqual, depth write ON).
@@ -2736,7 +2836,7 @@ impl BatchRenderer {
         })
     }
 
-    /// VERA-only, experimental (`docs/zoom-one-pass.md`): the tile atlas's
+    /// VERA-only, experimental (`docs/en/zoom-one-pass.md`): the tile atlas's
     /// HD binding (`hd_terrain::RgbaTwin`): its premultiplied mipmapped 2x
     /// `twin`, sampled linearly between levels, beside the 1x `depth_view`,
     /// which `zdepth_shader.wgsl` reads by texel and tells the twin by.
@@ -2890,7 +2990,7 @@ impl BatchRenderer {
         }
         render_pass.set_bind_group(0, &self.camera_bind_group, &[]);
         render_pass.set_vertex_buffer(0, buffer.slice(..));
-        // A zoomed world camera (`docs/zoom-one-pass.md`) draws each walked
+        // A zoomed world camera (`docs/en/zoom-one-pass.md`) draws each walked
         // pixel as its `zoom`-sized block; zoom 1 keeps the point draw.
         if self.camera_uniform().zoom == 1.0 {
             render_pass.set_pipeline(&self.stroke_pipeline);
@@ -3166,6 +3266,39 @@ impl BatchRenderer {
         );
     }
 
+    /// Whether a client module layer can be drawn through the composition's
+    /// encoded view ([`Self::draw_ui_encoded`]): not on the WebGL fallback.
+    pub(crate) fn draws_ui_encoded(&self) -> bool {
+        self.ui_encoded_pipelines.is_some()
+    }
+
+    /// Draws `count` of `buffer`'s instances from `start`, with the UI
+    /// camera, into a pass on the composition's encoded view, where they
+    /// blend on the stored bytes as an image editor's layers do
+    /// (`render::ui_pictures`): a picture file's (`picture`) area-weighted
+    /// between whole scales (`fs_ui_picture`), anything else nearest
+    /// (`fs_ui_encoded`). Nothing without [`Self::draws_ui_encoded`].
+    pub(crate) fn draw_ui_encoded(
+        &self,
+        render_pass: &mut wgpu::RenderPass<'_>,
+        texture: &BatchTexture,
+        buffer: &wgpu::Buffer,
+        instances: std::ops::Range<u32>,
+        picture: bool,
+    ) {
+        let Some(pipelines) = &self.ui_encoded_pipelines else {
+            return;
+        };
+        if instances.is_empty() {
+            return;
+        }
+        render_pass.set_pipeline(&pipelines[usize::from(picture)]);
+        render_pass.set_bind_group(0, &self.ui_camera_bind_group, &[]);
+        render_pass.set_bind_group(1, &texture.bind_group, &[]);
+        render_pass.set_vertex_buffer(0, buffer.slice(..));
+        render_pass.draw(0..6, instances);
+    }
+
     /// [`Self::draw_passthrough_range_bound`] with a texture's bind group.
     pub(crate) fn draw_passthrough_group(
         &self,
@@ -3187,7 +3320,7 @@ impl BatchRenderer {
 }
 
 /// The UI camera for a world camera: zoom 1, and never the debug depth view.
-/// The sampler of an HD twin (`docs/zoom-one-pass.md`): linear within and
+/// The sampler of an HD twin (`docs/en/zoom-one-pass.md`): linear within and
 /// between its levels, clamped at its edges.
 fn hd_sampler(device: &wgpu::Device) -> wgpu::Sampler {
     device.create_sampler(&wgpu::SamplerDescriptor {

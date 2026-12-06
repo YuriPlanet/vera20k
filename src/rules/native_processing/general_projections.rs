@@ -162,8 +162,43 @@ impl ProcessedRulesLayers {
 
     /// ReadAudioVisual6693AC/6693F6/66AA93 fixed Voc bindings. RulesClass
     /// keeps these scalars through type reset, RMG and Save674730/Load675210.
-    pub(crate) fn ui_sounds(&self) -> [Option<&str>; 3] {
+    pub(crate) fn ui_sounds(&self) -> [Option<&str>; 4] {
         self.native_registry_state().rules_global_sounds.ui_sounds()
+    }
+
+    pub(crate) fn building_drop(
+        &self,
+        sounds: &crate::rules::sound_ini::SoundRegistry,
+    ) -> Option<String> {
+        self.native_registry_state()
+            .rules_global_sounds
+            .building_drop
+            .clone()
+            .or_else(|| {
+                // Converted saves predate the retained Voc. Recover the last
+                // registered value that their saved AudioVisual layers name.
+                self.ini
+                    .section("AudioVisual")
+                    .and_then(|section| sounds.read_rules_reference(section, "BuildingDrop", None))
+            })
+    }
+
+    pub(crate) fn restore_building_drop(
+        &mut self,
+        sounds: &crate::rules::sound_ini::SoundRegistry,
+    ) {
+        if crate::util::ra2_launch::enabled()
+            && self
+                .native_registry_state()
+                .rules_global_sounds
+                .building_drop
+                .is_none()
+        {
+            self.native_type_construction_trace
+                .registry_state
+                .rules_global_sounds
+                .building_drop = self.building_drop(sounds);
+        }
     }
 
     /// ReadAudioVisual669AE3/669FFC/66A0C1 retains these fixed Voc IDs.

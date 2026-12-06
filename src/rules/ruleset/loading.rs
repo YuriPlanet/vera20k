@@ -8,6 +8,7 @@ use crate::rules::combat_damage::CombatDamageDefaults;
 use crate::rules::crate_rules::CrateRules;
 use crate::rules::error::RulesError;
 use crate::rules::ini_parser::IniFile;
+use crate::rules::ini_value::NPATCH_ACTION_NAMES;
 use crate::rules::mission_data::MissionControl;
 use crate::rules::native_processing::{
     CountryProjection, ProcessedRulesLayers, RulesLayerStack, SideProjection,
@@ -51,17 +52,51 @@ impl RuleSet {
         );
         let (rules, reads) = crate::rules::ares_switch::record(|| Self::project(processed));
         let mut rules = rules?;
-        rules.ares = processed.ares_inputs().decide(&reads);
-        rules.ares_kept_off = processed.ares_inputs().kept_off(&reads);
-        rules.phobos = crate::rules::phobos_switch::decide(&reads);
-        rules.kratos = processed.kratos_inputs().decide(&reads);
+        // A save from before this PR's master switches has an empty
+        // `phobos_inputs` and no marker. It must keep the answer it was saved
+        // with: its keys still decide, but the new `[General] Ares/Kratos/
+        // Phobos` keys must not turn an extension on behind its back.
+        let has_master_switches = processed.phobos_inputs().saved_with_switches();
+        let ares_global = has_master_switches
+            .then_some(rules.general.ares_enabled)
+            .flatten();
+        let kratos_global = has_master_switches
+            .then_some(rules.general.kratos_enabled)
+            .flatten();
+        let phobos_global = has_master_switches
+            .then_some(rules.general.phobos_enabled)
+            .flatten();
+        rules.ares = processed.ares_inputs().decide(ares_global, &reads);
+        rules.ares_kept_off = processed.ares_inputs().kept_off(ares_global, &reads);
+        rules.phobos = processed.phobos_inputs().decide(phobos_global, &reads);
+        rules.kratos = processed.kratos_inputs().decide(kratos_global, &reads);
         let npatch_inputs = processed.npatch_inputs();
         let npatch_global = rules.general.npatch_enabled;
         rules.npatch = npatch_inputs.decide(npatch_global, &reads);
         rules.npatch_fixes = npatch_inputs.fixes(npatch_global);
+        rules.clear_npatch_superweapon_actions();
         rules.reads_ares_way = processed.native_registry_state().reads_ares_way();
         rules.apply_ra2(crate::util::ra2_launch::enabled());
         Ok(rules)
+    }
+
+    /// A patch action name that survives in a game where NPatch does not play
+    /// would make a stock `Action=` launch where gamemd keeps None. The parser
+    /// keeps the name verbatim for the switch decision; only this owner may
+    /// drop it.
+    fn clear_npatch_superweapon_actions(&mut self) {
+        if self.npatch {
+            return;
+        }
+        for super_weapon in self.super_weapons.values_mut() {
+            if super_weapon.action.as_deref().is_some_and(|action| {
+                NPATCH_ACTION_NAMES
+                    .iter()
+                    .any(|name| name.eq_ignore_ascii_case(action))
+            }) {
+                super_weapon.action = None;
+            }
+        }
     }
 
     /// Record whether this game plays RA2 Mode, with what each type keeps of
@@ -138,6 +173,21 @@ impl RuleSet {
                 object.weapon_list = slots.base();
                 object.elite_weapon_list = slots.elite();
                 object.bind_weapon_offsets(slots.offsets());
+            }
+        }
+        // Original RA2 reads no `Anti*Value=` key: each BuildingType holds
+        // what `0x0045EAA0` derived over the Rules passes (0 for every type
+        // it never reached).
+        if crate::util::ra2_launch::enabled() {
+            for (name, values) in processed.ra2_base_defense_states() {
+                if let Some(handle) = rules.object_handle_by_id(ObjectCategory::Building, name) {
+                    let object = &mut rules.object_list[handle.0 as usize];
+                    [
+                        object.anti_air_value,
+                        object.anti_armor_value,
+                        object.anti_infantry_value,
+                    ] = values;
+                }
             }
         }
         // Phobos TechnoTypeExt reads insignia keys on every reached pass, so
@@ -985,6 +1035,15 @@ impl RuleSet {
         self.general.building_abandoned_sound = ini.section("AudioVisual").and_then(|section| {
             sounds.read_rules_reference(section, "BuildingAbandonedSound", None)
         });
+        if self.ra2() {
+            self.general.building_drop = match source {
+                SoundReferenceSource::Processed(processed) => processed.building_drop(sounds),
+                #[cfg(any(test, feature = "test-support"))]
+                SoundReferenceSource::Fixture(ini) => ini
+                    .section("AudioVisual")
+                    .and_then(|section| sounds.read_rules_reference(section, "BuildingDrop", None)),
+            };
+        }
         self.general.building_damage_sound = ini
             .section("AudioVisual")
             .and_then(|section| sounds.read_rules_reference(section, "BuildingDamageSound", None));
@@ -1389,10 +1448,11 @@ impl RuleSet {
         general.bomb_attach_sound = processed.bomb_attach_sound().map(str::to_owned);
         general.psychic_reveal_activate_sound =
             processed.psychic_reveal_activate_sound().map(str::to_owned);
-        let [gui_build, gui_tab, building_slam] = processed.ui_sounds();
+        let [gui_build, gui_tab, building_slam, building_drop] = processed.ui_sounds();
         general.gui_build_sound = gui_build.map(str::to_owned);
         general.gui_tab_sound = gui_tab.map(str::to_owned);
         general.building_slam = building_slam.map(str::to_owned);
+        general.building_drop = building_drop.map(str::to_owned);
         let (_, color_indexes) = processed.color_add_state();
         general.laser_target_color = color_indexes.laser_target_color();
         general.iron_curtain_color = color_indexes.iron_curtain_color();
@@ -1405,10 +1465,24 @@ impl RuleSet {
             .read_int("AIBaseSpacing", 1)
             .clamp(-AI_BASE_SPACING_LIMIT, AI_BASE_SPACING_LIMIT);
         // Original-RA2 `[AI]` ore-scan radii (game.exe 0x0064D005/0x0064D025,
-        // ReadInt into RulesClass+0x13E0/+0x13E4; constructor default 0). YR
-        // has no such keys, so it reads the 0 default with no behavior change.
-        let tiberium_near_scan = ini.section_or_empty("AI").read_int("TiberiumNearScan", 0);
-        let tiberium_far_scan = ini.section_or_empty("AI").read_int("TiberiumFarScan", 0);
+        // ReadLepton 0x00469AE0 into RulesClass+0x13E0/+0x13E4 over the
+        // constructor's 0x600/0x2000). Only RA2 Mode reads them.
+        let tiberium_near_scan = ini
+            .section_or_empty("AI")
+            .read_range("TiberiumNearScan", 0x600);
+        let tiberium_far_scan = ini
+            .section_or_empty("AI")
+            .read_range("TiberiumFarScan", 0x2000);
+        // Original-RA2 `[General] HarvestersPerRefinery=`: game.exe's
+        // ReadGeneral reads one int (`0x0064B08D..0x0064B0A6`) into
+        // RulesClass+0x1414 (constructor 2), where gamemd reads a difficulty
+        // list. Read in RA2 Mode only.
+        let ra2_harvesters_per_refinery = if crate::util::ra2_launch::enabled() {
+            ini.section_or_empty("General")
+                .read_int("HarvestersPerRefinery", 2)
+        } else {
+            2
+        };
         // `DifficultyClass::ReadINI_IntVector @ 0x00475D70`, reached by
         // `RulesClass::ReadGeneral` for AISlaveMinerNumber
         // `0x00670585..0x006705B7`, AIExtraRefineries `0x006705F9..0x0067062A`
@@ -1991,6 +2065,7 @@ impl RuleSet {
             third_base_defense_counts,
             tiberium_near_scan,
             tiberium_far_scan,
+            ra2_harvesters_per_refinery,
             ai_naval_yard_adjacency,
             initial_veteran,
             infantry_ids,
@@ -2173,12 +2248,30 @@ fn project_country_side_registry<'a>(
     let sides = sides.collect::<Vec<_>>();
     let side_ids: Vec<String> = sides.iter().map(|(id, _)| (*id).to_owned()).collect();
     // Every allocated Side owns its Ares extension when the Rules were read
-    // the Ares way, and none does when they were read the stock way.
-    let side_extensions = sides
-        .iter()
-        .map(|(_, extension)| extension.cloned())
-        .collect::<Option<Vec<_>>>()
-        .unwrap_or_default();
+    // the Ares way. A game read the stock way still needs an extra Side's
+    // initialized defaults, so sides 3 and later get one here; the first
+    // three stay empty so their stock getters are unchanged. A stock
+    // three-side game keeps the vector empty, as before.
+    let side_extensions =
+        if sides.iter().any(|(_, extension)| extension.is_some()) || sides.len() > 3 {
+            sides
+                .iter()
+                .enumerate()
+                .map(|(index, (_, extension))| {
+                    extension.cloned().unwrap_or_else(|| {
+                    if index >= 3 {
+                        crate::rules::ares_side_extension::AresSideExtension::extra_side_defaults(
+                            index,
+                        )
+                    } else {
+                        crate::rules::ares_side_extension::AresSideExtension::default()
+                    }
+                })
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
     let mut side_indices = HashMap::with_capacity(side_ids.len());
     for (index, id) in side_ids.iter().enumerate() {
         side_indices
@@ -2305,6 +2398,111 @@ mod tests {
     use super::*;
     use crate::rules::foundation::Foundation;
 
+    /// game.exe derives the values after each Rules pass and writes only the
+    /// arms it reaches (`0x0045EAA0`): a later layer that turns
+    /// `IsBaseDefense=` or `AG=` off keeps the earlier pass's values, and a
+    /// new AA-only Primary rewrites only AntiAir
+    /// (`tools/ra2_ai_oracle/base_defense_values.json`, `passes`).
+    #[test]
+    fn ra2_base_defense_values_keep_what_earlier_passes_wrote() {
+        let Some(bytes) = crate::rules::retail_ini_fixture::retail_archive_bytes("rules.ini")
+        else {
+            return;
+        };
+        let oracle = crate::test_fixture::json("tools/ra2_ai_oracle/base_defense_values.json");
+        let mut layers =
+            RulesLayerStack::new(IniFile::from_bytes(&bytes).expect("RA2 rules.ini parses"));
+        layers.push(
+            crate::rules::native_processing::RulesLayerKind::Scenario,
+            IniFile::from_str(oracle["layer"].as_str().unwrap()),
+        );
+        crate::util::ra2_launch::set_override(true);
+        let rules = RuleSet::from_rules_layers(&layers);
+        crate::util::ra2_launch::clear_override();
+        let rules = rules.expect("the rules read");
+        let passes = oracle["passes"].as_array().unwrap();
+        assert_eq!(passes.len(), 3);
+        for row in passes {
+            let id = row[0].as_str().unwrap();
+            let ty = rules
+                .object_in_category(ObjectCategory::Building, id)
+                .unwrap_or_else(|| panic!("{id} reads"));
+            assert_eq!(
+                [
+                    ty.anti_air_value,
+                    ty.anti_armor_value,
+                    ty.anti_infantry_value
+                ]
+                .to_vec(),
+                row[1]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|value| value.as_i64().unwrap() as i32)
+                    .collect::<Vec<_>>(),
+                "{id}"
+            );
+        }
+    }
+
+    /// game.exe's `0x0045EAA0` executed under its own x87 mode (53-bit chop,
+    /// which `_ftol @ 0x0077F110` leaves set;
+    /// `tools/ra2_ai_oracle/base_defense_values.json`, `synthetic`):
+    /// `ftol(50 / (40 * 0.025))` is 49, so 60% gives 29 where nearest
+    /// rounding gives 30; a negative damage stays negative; an
+    /// `IsBaseDefense=no` type keeps 0 and its `AntiAirValue=`, a key
+    /// game.exe never reads.
+    #[test]
+    fn ra2_base_defense_values_match_native_execution() {
+        let oracle = crate::test_fixture::json("tools/ra2_ai_oracle/base_defense_values.json");
+        let rows = oracle["synthetic"].as_array().unwrap();
+        assert_eq!(rows.len(), 16);
+        for row in rows {
+            let id = row["id"].as_str().unwrap();
+            let yes_no = |key: &str| {
+                if row[key].as_bool().unwrap() {
+                    "yes"
+                } else {
+                    "no"
+                }
+            };
+            let text = format!(
+                "[AI]\nMaximumBaseDefenseValue={cap}\n[BuildingTypes]\n0={id}\n\
+                 [{id}]\nIsBaseDefense={base_defense}\nAntiAirValue=40\nPrimary={id}W\n\
+                 [{id}W]\nDamage={damage}\nROF={rof}\nProjectile={id}P\nWarhead={id}H\n\
+                 [{id}P]\nAA={aa}\nAG={ag}\n[{id}H]\nVerses={verses}\n",
+                cap = row["cap"],
+                base_defense = yes_no("base_defense"),
+                damage = row["damage"],
+                rof = row["rof"],
+                aa = yes_no("aa"),
+                ag = yes_no("ag"),
+                verses = row["verses"].as_str().unwrap(),
+            );
+            crate::util::ra2_launch::set_override(true);
+            let rules = RuleSet::from_ini(&IniFile::from_str(&text));
+            crate::util::ra2_launch::clear_override();
+            let rules = rules.expect("the rules read");
+            let ty = rules.object(id).unwrap_or_else(|| panic!("{id} reads"));
+            let native: Vec<i32> = row["values"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|value| value.as_i64().unwrap() as i32)
+                .collect();
+            assert_eq!(
+                vec![
+                    ty.anti_air_value,
+                    ty.anti_armor_value,
+                    ty.anti_infantry_value
+                ],
+                native,
+                "{id} at cap {}",
+                row["cap"]
+            );
+        }
+    }
+
     #[test]
     fn a_shared_name_keeps_building_foundation_in_its_own_category() {
         let ini = IniFile::from_str(
@@ -2322,6 +2520,27 @@ mod tests {
         assert_eq!(rules.object_count(), 2);
         assert_eq!(vehicle.foundation, Foundation::default());
         assert_eq!(building.foundation, Foundation::from("2x2"));
+    }
+
+    /// game.exe reads `[AI] TiberiumNearScan=` and `TiberiumFarScan=` as
+    /// leptons (ReadLepton at `0x0064D00D`, `0x0064D02D`), the radii its
+    /// harvesters scan in place of the `[General]` keys, which retail RA2
+    /// does not set: 6 and 48 cells.
+    #[test]
+    fn ra2_reads_the_ai_sections_ore_radii_in_leptons() {
+        let Some(bytes) = crate::rules::retail_ini_fixture::retail_archive_bytes("rules.ini")
+        else {
+            return;
+        };
+        let ini = IniFile::from_bytes(&bytes).expect("RA2 rules.ini parses");
+        crate::util::ra2_launch::set_override(true);
+        let rules = RuleSet::from_ini(&ini);
+        crate::util::ra2_launch::clear_override();
+        let rules = rules.expect("the rules read");
+        assert_eq!(
+            (rules.tiberium_near_scan, rules.tiberium_far_scan),
+            (6 * 256, 48 * 256)
+        );
     }
 
     #[test]
@@ -2344,6 +2563,26 @@ mod tests {
             assert_eq!(first_handle, second_handle, "{name} across loads");
             assert_eq!(first_handle.0 as usize, index, "{name} in registry order");
         }
+    }
+
+    /// game.exe's MovementZone reader (`0x0046A300`) knows no `CrusherAll`:
+    /// its twelve names stop at WaterBeach, and an unknown name reads -1.
+    #[test]
+    fn ra2_reads_crusher_all_as_the_invalid_zone() {
+        use crate::rules::locomotor_type::MovementZone;
+        let ini = IniFile::from_str("[VehicleTypes]\n0=TANK\n[TANK]\nMovementZone=CrusherAll\n");
+        let zone = |ra2| {
+            crate::util::ra2_launch::set_override(ra2);
+            let rules = RuleSet::from_ini(&ini);
+            crate::util::ra2_launch::clear_override();
+            rules
+                .expect("the rules read")
+                .object("TANK")
+                .unwrap()
+                .movement_zone
+        };
+        assert_eq!(zone(false), MovementZone::CrusherAll);
+        assert_eq!(zone(true), MovementZone::Invalid);
     }
 
     #[test]

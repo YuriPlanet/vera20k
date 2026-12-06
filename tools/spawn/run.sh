@@ -29,7 +29,7 @@
 #   STARTS=A,B,...   each source's start (-2 none); humans on one start share its House
 #   ALONE=on         relay, PLAYERS=1: a certificate the relay orders alone
 #   WATCHERS=N       relay: N watchers (OUT/w0..), started WATCH_AFTER seconds
-#                    (default 0) after p0's match appears (docs/spawn.md "Watching")
+#                    (default 0) after p0's match appears (docs/en/spawn.md "Watching")
 #   RELAY_PORT=P     relay: loopback UDP port (default 5000)
 #   SERVICE_PORT=P   relay: the mock match API's port (default 8787)
 #   GATEWAY_PORT=P   browser: the WebSocket gateway's port (default 8788)

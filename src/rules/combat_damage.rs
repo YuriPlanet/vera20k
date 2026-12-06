@@ -45,7 +45,7 @@ pub struct CombatDamageDefaults {
     /// Scenario RandomRanged(0,99) draw. Native constructor default is 100.
     pub collapse_chance: i32,
     /// VERA's `TerrainDeformation=`: warheads with `Deform=` may lower the
-    /// ground they explode on (see `docs/terrain-deformation.md`). gamemd
+    /// ground they explode on (see `docs/en/terrain-deformation.md`). gamemd
     /// still reads `Deform=` and `DeformThreshhold=` but nothing uses them,
     /// so retail warheads that set them stay inert unless this is on.
     /// Default no; the skirmish Game Options' Terrain Deformation box switches it on

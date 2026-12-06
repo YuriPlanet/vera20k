@@ -1,0 +1,80 @@
+[
+ {
+  "case": "capture_plain",
+  "controlled": true,
+  "draws": 0,
+  "held": true,
+  "in_team_after": false,
+  "previous": false,
+  "previous_owner": null,
+  "queued_mission": 5,
+  "release": {"controlled":false,"draws":0,"victim_owner":"H_victim"},
+  "ret": 1,
+  "victim_owner": "H_ctl"
+ },
+ {
+  "case": "capture_team_member",
+  "controlled": true,
+  "draws": 0,
+  "held": true,
+  "in_team_after": false,
+  "previous": false,
+  "previous_owner": null,
+  "queued_mission": 5,
+  "release": {"controlled":false,"draws":0,"victim_owner":"H_victim"},
+  "ret": 1,
+  "victim_owner": "H_ctl"
+ },
+ {
+  "case": "capture_with_previous_victim",
+  "controlled": true,
+  "draws": 0,
+  "held": true,
+  "in_team_after": false,
+  "previous": true,
+  "previous_owner": "H_prev",
+  "queued_mission": 5,
+  "release": {"controlled":false,"draws":0,"victim_owner":"H_victim"},
+  "ret": 1,
+  "victim_owner": "H_ctl"
+ },
+ {
+  "case": "capture_fails_immune_but_previous_released",
+  "controlled": false,
+  "draws": 0,
+  "held": false,
+  "in_team_after": false,
+  "previous": true,
+  "previous_owner": "H_prev",
+  "queued_mission": null,
+  "release": {"controlled":false,"draws":0,"victim_owner":"H_victim"},
+  "ret": 0,
+  "victim_owner": "H_victim"
+ },
+ {
+  "case": "capture_fails_same_house",
+  "controlled": false,
+  "draws": 0,
+  "held": false,
+  "in_team_after": false,
+  "previous": false,
+  "previous_owner": null,
+  "queued_mission": null,
+  "release": {"controlled":false,"draws":0,"victim_owner":"H_ctl"},
+  "ret": 0,
+  "victim_owner": "H_ctl"
+ },
+ {
+  "case": "capture_fails_already_controlled",
+  "controlled": true,
+  "draws": 0,
+  "held": false,
+  "in_team_after": false,
+  "previous": false,
+  "previous_owner": null,
+  "queued_mission": null,
+  "release": {"controlled":true,"draws":0,"victim_owner":"H_victim"},
+  "ret": 0,
+  "victim_owner": "H_victim"
+ }
+]

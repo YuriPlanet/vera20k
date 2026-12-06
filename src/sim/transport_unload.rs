@@ -1529,7 +1529,12 @@ pub(crate) fn unit_mission_unload(
             // hull still turns; state 3 uses that current hull heading.
             // The clear-latch return precedes the epilogue RNG draw.
             // Executed controls: tools/spatial_oracle/transport_unload.py.
-            if !entity.turret_rotation_latch.is_set() {
+            if !sim
+                .substrate
+                .entities
+                .turret_rotation_latch(id)
+                .is_some_and(|latch| latch.is_set())
+            {
                 if let Some(entity) = sim.substrate.entities.get_mut(id) {
                     entity.mission.set_handler_state(STATE_EJECT);
                 }

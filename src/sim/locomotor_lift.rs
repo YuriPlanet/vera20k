@@ -138,6 +138,19 @@ pub struct LocomotorLift {
     source: Option<u64>,
 }
 
+const DEFAULT_LOCOMOTOR_LIFT: LocomotorLift = LocomotorLift {
+    swap_active: false,
+    may_end: false,
+    target: None,
+    source: None,
+};
+
+impl crate::util::sparse::SparseDefault for LocomotorLift {
+    fn sparse_default() -> &'static Self {
+        &DEFAULT_LOCOMOTOR_LIFT
+    }
+}
+
 impl LocomotorLift {
     /// `+0x6AD`: a Magnetron lifted this object.
     pub(crate) const fn swap_active(self) -> bool {
@@ -558,9 +571,7 @@ impl Simulation {
                 rules.ares_form(),
             );
         }
-        if let Some(entity) = self.substrate.entities.get_mut(target) {
-            entity.foot_occupation_enabled.resume();
-        }
+        self.substrate.entities.resume_foot_occupation(target);
         reset_orders_to_guard(
             self.playfield_bounds(),
             self.playfield_size_height(),

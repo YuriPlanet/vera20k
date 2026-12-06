@@ -373,6 +373,14 @@ impl CombatLightRenderer {
         self.targets.render_view.clone()
     }
 
+    /// The composition's encoded (unorm) view, through which a pass stores
+    /// and blends its bytes as they are (`BatchRenderer::draw_ui_encoded`).
+    /// On the WebGL fallback it is the sRGB view itself
+    /// (`webgl::encoded_format`), where nothing draws through it.
+    pub(crate) fn encoded_composition_view(&self) -> wgpu::TextureView {
+        self.targets.encoded_view.clone()
+    }
+
     /// Live world composition behind [`Self::composition_view`]. Wheel zoom
     /// resolves this into a separate frame before screen-fixed UI is added.
     pub(crate) fn composition_texture(&self) -> &wgpu::Texture {
@@ -499,7 +507,7 @@ fn intersects(a: [u32; 4], b: [u32; 4]) -> bool {
 
 /// Bounds of combat_light.wgsl's light surface, after its existing integer
 /// world projection. Zoom moves the centre and scales the 256x128 world-pixel
-/// mask by `zoom` target pixels per mask texel (`docs/zoom-one-pass.md`).
+/// mask by `zoom` target pixels per mask texel (`docs/en/zoom-one-pass.md`).
 fn light_copy_bounds(center: [i32; 2], camera: &CameraUniform, target: [u32; 2]) -> [u32; 4] {
     let full = [0, 0, target[0], target[1]];
     // Restrict this optimisation to normal finite presentation inputs. The
@@ -599,6 +607,7 @@ fn create_composition_targets(
         depth_or_array_layers: 1,
     };
     let texture = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("Combat Light Tactical Composition Surface"),
         size: extent,
         mip_level_count: 1,
@@ -624,6 +633,7 @@ fn create_composition_targets(
         ..Default::default()
     });
     let scratch_texture = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("Combat Light Destination Snapshot"),
         size: extent,
         mip_level_count: 1,
@@ -661,6 +671,7 @@ fn create_composition_targets(
 
 fn create_native_mask_texture(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::Texture {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: Some(wgpu::TextureViewDimension::D2Array),
         label: Some("Combat Light Native 64-Surface Mask Array"),
         size: wgpu::Extent3d {
             width: MASK_WIDTH,
@@ -764,6 +775,41 @@ fn draw_span(surface: &mut [u8], y: i32, x0: i32, x1: i32, intensity: u8) {
 #[cfg(all(test, tests_render_a_r))]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires an OpenGL adapter and VERA20K_TEST_WEBGL_FALLBACK=1"]
+    fn fallback_composition_keeps_2d_and_array_bindings_distinct() {
+        let gpu = crate::render::gpu::GpuContext::new_offscreen((4, 4), wgpu::Backends::GL)
+            .expect("the regression requires an OpenGL adapter");
+        assert!(crate::render::gpu::webgl_fallback(gpu.device()));
+        let renderer = CombatLightRenderer::new(&gpu);
+        // The native mask is bound as D2Array by the constructor. The scene
+        // remains a D2 texture when another pass samples the composition.
+        let view = renderer.targets.texture.create_view(&Default::default());
+        let layout = gpu
+            .device()
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("Downlevel composition sampling layout"),
+                entries: &[wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                }],
+            });
+        let _binding = gpu.device().create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Downlevel composition sampling"),
+            layout: &layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&view),
+            }],
+        });
+    }
 
     #[test]
     fn welding_reached_masks_match_original_construction() {

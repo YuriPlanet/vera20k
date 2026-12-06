@@ -44,6 +44,7 @@ pub(crate) fn launcher_values_from_profile(
         ares: profile.ares(),
         kratos: profile.kratos(),
         npatch: profile.npatch(),
+        phobos: profile.phobos(),
         graphics_api: profile.graphics_api(),
         color_vision: profile.color_vision(),
         // Without an HD art pack the list shows Off whatever was saved.
@@ -138,6 +139,7 @@ pub(crate) fn dispatch_launcher_preview_event(
         // opened its files with.
         E::AresSelected(setting) => settings.choose_ares(setting),
         E::KratosSelected(setting) => settings.choose_kratos(setting),
+        E::PhobosSelected(setting) => settings.choose_phobos(setting),
         E::NpatchSelected(setting) => settings.choose_npatch(setting),
         // Read at the next start (`startup_backend`): this launch keeps the
         // API it draws through.
@@ -282,7 +284,7 @@ fn apply_box(
         // scenario's rules read it, so a running match keeps what it started
         // with and every peer, save and replay plays the same rules.
         C::BuildingProductionQueue => process_assets.set_building_production_queue(on),
-        // VERA improvement (docs/vera-ai.md): a rule switch as the Building
+        // VERA improvement (docs/en/vera-ai.md): a rule switch as the Building
         // Production Queue is; the next offline scenario reads it.
         C::OriginalAi => process_assets.set_original_ai(on),
         _ => {}
@@ -511,6 +513,25 @@ mod tests {
             let mut profile = RetailOptionsProfile::default();
             profile.choose_health_bars(mode);
             assert_eq!(launcher_values_from_profile(&profile).health_bars, mode);
+        }
+    }
+
+    /// The Extensions page starts on the retained profile's Phobos value, so
+    /// opening Options never shows Auto for a game whose next start reads On
+    /// or Off.
+    #[test]
+    fn phobos_setting_reaches_the_dialog_from_the_profile() {
+        use crate::util::extension_setting::ExtensionSetting;
+
+        let mut profile = RetailOptionsProfile::default();
+        for setting in [ExtensionSetting::On, ExtensionSetting::Off] {
+            profile.choose_phobos(setting);
+            assert_eq!(
+                launcher_values_from_profile(&profile).phobos,
+                setting,
+                "Phobos={}",
+                setting.ini_value()
+            );
         }
     }
 

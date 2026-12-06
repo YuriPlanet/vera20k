@@ -152,6 +152,7 @@ fn raster(
         renderer.render_height(screen),
     ];
     let texture = gpu.device().create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("Aircraft production-depth diagnostic"),
         size: wgpu::Extent3d {
             width,

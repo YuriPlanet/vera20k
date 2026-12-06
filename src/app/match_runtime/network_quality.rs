@@ -452,7 +452,7 @@ mod tests {
     }
 
     /// The lobby reads `finish`'s report by these names
-    /// (docs/lobby-protocol.md) and drops one it cannot read; its tests read
+    /// (docs/en/lobby-protocol.md) and drops one it cannot read; its tests read
     /// this report, every field filled.
     #[test]
     fn a_full_report_sends_the_pinned_names() {
@@ -507,7 +507,7 @@ mod tests {
             "tests/fixtures/lobby/network_quality.json",
             &serde_json::json!({
                 "about": "A report as a game sends it with `finish` (`network_quality`, \
-                    docs/lobby-protocol.md), every field filled. The game's test in \
+                    docs/en/lobby-protocol.md), every field filled. The game's test in \
                     src/app/match_runtime/network_quality.rs writes this file; a lobby \
                     keeps the report.",
                 "report": stats.summarize(),

@@ -142,6 +142,41 @@ impl TargetZoneScanType {
     }
 }
 
+/// Phobos `SelfHealGainType=` (`TechnoTypeExt`, `Nullable` enum): which
+/// stock house self-heal arm a techno receives. Unset keeps the original
+/// category/organic default; `NoHeal` explicitly refuses both arms.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SelfHealGainType {
+    NoHeal,
+    Infantry,
+    Units,
+}
+
+impl SelfHealGainType {
+    /// Phobos' `Nullable<SelfHealGainType>::Read` (`TemplateDef.h`): a present
+    /// `<default>`, `none` or `<none>` clears the field; an empty `Key=` keeps
+    /// the current value because Phobos' `ReadString` never sees it. Other
+    /// text matches `noheal`, `infantry` or `units` case-insensitively, and
+    /// unknown text keeps the prior value.
+    fn read_ini(section: &IniSection, current: Option<Self>) -> Option<Self> {
+        section.read_phobos_nullable_with("SelfHealGainType", current, |value| {
+            if value.eq_ignore_ascii_case("noheal") {
+                Some(Self::NoHeal)
+            } else if value.eq_ignore_ascii_case("infantry") {
+                Some(Self::Infantry)
+            } else if value.eq_ignore_ascii_case("units") {
+                Some(Self::Units)
+            } else {
+                log::warn!(
+                    "[{}] SelfHealGainType={value}: expected noheal, infantry or units",
+                    section.name
+                );
+                None
+            }
+        })
+    }
+}
+
 /// Sidebar/build-queue classification for buildable buildings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BuildCategory {
@@ -790,15 +825,13 @@ pub struct ObjectType {
     #[cfg(feature = "phobos")]
     pub(crate) fly_no_wobbles: Option<bool>,
     /// Phobos `TechnoTypeExt::LaserTargetColor` (`Nullable<int>`): the
-    /// `[ColorAdd]` index whose word tints a building this type's airstrike
+    /// `[ColorAdd]` index whose word tints a Techno this type's airstrike
     /// targets. Unset takes `[AudioVisual] LaserTargetColor`
-    /// (`Simulation::airstrike_laser_target_color`).
-    #[cfg(feature = "phobos")]
+    /// (`Simulation::airstrike_laser_target_color_for_owner`).
     pub(crate) laser_target_color: Option<i32>,
     /// Phobos `TechnoTypeExt::AirstrikeLineColor` (`Nullable<ColorStruct>`):
     /// the RGB this type's airstrike beam and target dot use. Unset takes
     /// `[AudioVisual] AirstrikeLineColor` (`Simulation::airstrike_line_color`).
-    #[cfg(feature = "phobos")]
     pub(crate) airstrike_line_color: Option<[u8; 3]>,
     /// TechnoType+7FC, read from the current Image section of fixed ARTMD.
     /// The ordered processor owns its retained default (constructor0).
@@ -1412,7 +1445,7 @@ pub struct ObjectType {
     pub super_weapon: Option<String>,
     /// Secondary superweapon type ID, typically from an upgrade (SuperWeapon2= in rules.ini).
     pub super_weapon2: Option<String>,
-    /// VERA's `SuperWeaponPerBuilding=` (default no; `docs/superweapon-limit.md`):
+    /// VERA's `SuperWeaponPerBuilding=` (default no; `docs/en/superweapon-limit.md`):
     /// each building of this type charges its own shot of the Supers it
     /// provides, rather than the house's one charge alone. gamemd has no such
     /// key; the Superweapon Limit sets it.
@@ -1719,14 +1752,14 @@ pub struct ObjectType {
     /// The Jumpjet cruise reads it on a Unit owner at arrival
     /// (`State3_Translate 0x0054C1FE`).
     pub is_simple_deployer: bool,
-    /// Tiberian Sun's `IsLimpetMine=` (docs/ts-limpets.md), a BuildingType
+    /// Tiberian Sun's `IsLimpetMine=` (docs/en/ts-limpets.md), a BuildingType
     /// key: Firestorm 2.0 `BuildingTypeClass::Read_INI @ 0x00440A40` reads it
     /// into BuildingType+0x890 with ReadBool over the current value
     /// (`0x00440C27..0x00440C3B`); the constructor zeroes it (`0x0043F666`).
     /// A limpet mine cannot be ordered to attack, and vehicles drive into
     /// its cell (`sim::limpet`).
     pub is_limpet_mine: bool,
-    /// Tiberian Sun's `IsLimpetDrone=` (docs/ts-limpets.md), a VehicleType
+    /// Tiberian Sun's `IsLimpetDrone=` (docs/en/ts-limpets.md), a VehicleType
     /// key: Firestorm 2.0 `UnitTypeClass::Read_INI @ 0x0065BBA0` reads it into
     /// UnitType+0x4A2 with ReadBool over the current value
     /// (`0x0065BE44..0x0065BE67`); the constructor zeroes it (`0x0065B764`).
@@ -2294,6 +2327,10 @@ pub struct ObjectType {
     /// Building constructors leave 0.
     pub organic: bool,
 
+    /// Phobos `SelfHealGainType=` (`TechnoTypeExt`). `None` keeps the stock
+    /// category/organic default; [`Self::self_heal_gain_type`] resolves it.
+    pub self_heal_gain_type: Option<SelfHealGainType>,
+
     /// `Parasiteable=` (`TechnoTypeClass+0xD38`, ReadINI `0x00714F9A`),
     /// read by ParasiteClass CanInfect `0x0062A8E0`. Infantry (`0x0052390A`),
     /// Unit (`0x00747297`) and Aircraft (`0x0041C997`) constructors store 1;
@@ -2428,8 +2465,8 @@ pub struct ObjectType {
 
     /// Phobos `AllowAirstrike=`: whether an `Airstrike=` warhead may designate
     /// this type. Unset keeps the vanilla rule at each call site — buildings
-    /// follow `CanC4`, every other kind is targetable.
-    #[cfg(feature = "phobos")]
+    /// follow `CanC4`, every other kind is targetable. The value is retained
+    /// even when Phobos is off; `RuleSet::phobos()` decides whether it acts.
     pub allow_airstrike: Option<bool>,
 
     /// BuildingTypeClass `EligibleForDelayKill` (`+0x1551`). Native default
@@ -2678,7 +2715,7 @@ pub struct ObjectType {
     /// Tiberian Sun Firestorm's InfantryType `IsWebImmune=` (`+0x4B7`, read
     /// with the current value as default by `InfantryTypeClass::Read_INI`
     /// `0x004DA8E0` at `0x004DAB40`; constructor false, `0x004DA229`): a web
-    /// leaves this infantryman alone (`docs/ts-webs.md`). gamemd has no
+    /// leaves this infantryman alone (`docs/en/ts-webs.md`). gamemd has no
     /// such key.
     pub is_web_immune: bool,
     /// TechnoType `+0xC8F`, projected from the Rules passes: see

@@ -548,7 +548,7 @@ fn find_cursor_feedback_kind(
         let hover = hover_object.and_then(HoverObject::techno).filter(|hover| {
             sim.entities().get(hover.stable_id).is_some_and(|entity| {
                 !crate::app::input::entity_pick::no_selection_refuses_select(entity, fog, player)
-            })
+            }) && rules.is_none_or(|rules| sim.object_is_selectable(hover.stable_id, rules))
         });
         return no_selection_cursor(hover.as_ref());
     }
@@ -1228,7 +1228,7 @@ pub(super) fn capability_cursor_for_hover(
         && rules
             .and_then(|rules| sim.interner().object_type(actor.type_ref(), rules))
             .is_some_and(|object| object.engineer)
-        && hovered_entity.is_some_and(|target| target.bomb().is_some())
+        && hovered_entity.is_some_and(|_| sim.has_bomb(hover.stable_id))
         // Ares hook 0x51E488 (10056C00): an undetachable bomb is skipped.
         && rules.is_some_and(|rules| sim.bomb_detachable(hover.stable_id, rules))
         && sim.bomb_seen_by(hover.stable_id, actor.owner())
@@ -1473,7 +1473,11 @@ pub(super) fn capability_cursor_for_hover(
                     .unwrap_or_else(|| {
                         ivan_attack_feedback(kind, best_is_ivan, || {
                             !hovered_entity.is_some_and(|target| {
-                                !super::context_order::ivan_bomb_refused(target, hovered_obj)
+                                !super::context_order::ivan_bomb_refused(
+                                    target,
+                                    hovered_obj,
+                                    sim.has_bomb(target.stable_id()),
+                                )
                             })
                         })
                     });
@@ -1557,7 +1561,11 @@ pub(super) fn capability_cursor_for_hover(
                 .unwrap_or_else(|| {
                     ivan_attack_feedback(kind, best_is_ivan, || {
                         !hovered_entity.is_some_and(|target| {
-                            !super::context_order::ivan_bomb_refused(target, hovered_obj)
+                            !super::context_order::ivan_bomb_refused(
+                                target,
+                                hovered_obj,
+                                sim.has_bomb(target.stable_id()),
+                            )
                         })
                     })
                 });
@@ -1658,7 +1666,11 @@ pub(super) fn capability_cursor_for_hover(
                 .unwrap_or_else(|| {
                     ivan_attack_feedback(kind, best_is_ivan, || {
                         !hovered_entity.is_some_and(|target| {
-                            !super::context_order::ivan_bomb_refused(target, hovered_obj)
+                            !super::context_order::ivan_bomb_refused(
+                                target,
+                                hovered_obj,
+                                sim.has_bomb(target.stable_id()),
+                            )
                         })
                     })
                 })
@@ -2025,7 +2037,10 @@ pub(crate) fn select_best_for_action(
         let obj = rules.and_then(|r| sim.interner().object_type(entity.type_ref(), r));
         let priority = if entity.berserk.is_active() {
             0
-        } else if entity.is_immobilized(sim.session().binary_frame() as i32) {
+        } else if sim
+            .entities()
+            .is_immobilized(sid, sim.session().binary_frame() as i32)
+        {
             // Firestorm 2.0's ranker `0x004E86F0` asks Is_Immobilized, which
             // also ranks a webbed infantryman 1 (`0x004D5B10`).
             1
@@ -2423,17 +2438,42 @@ pub(crate) fn current_sidebar_view_hit(
     match_state: &MatchState,
     settings: &RetailOptionsProfile,
 ) -> bool {
-    sidebar_view_hit(
-        crate::app::state::sidebar_frame(
-            platform,
-            settings,
-            renderer,
-            screen,
-            &match_state.match_presentation.sidebar_layout_spec,
-        ),
-        match_state.input.cursor_x,
-        match_state.input.cursor_y,
-    )
+    let frame = crate::app::state::sidebar_frame(
+        platform,
+        settings,
+        renderer,
+        screen,
+        &match_state.match_presentation.sidebar_layout_spec,
+    );
+    let (cursor_x, cursor_y) = (match_state.input.cursor_x, match_state.input.cursor_y);
+    // While the touch HUD is active, its floating left column shows only the
+    // radar aperture (`column_copy_area`); the rest of the column is live
+    // battlefield and must not swallow tactical cursors or superweapon fires.
+    #[cfg(any(
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    ))]
+    if crate::touch_hud::active() {
+        return touch_hud_sidebar_view_hit(
+            match_state.match_presentation.radar_aperture(frame),
+            cursor_x,
+            cursor_y,
+        );
+    }
+    sidebar_view_hit(frame, cursor_x, cursor_y)
+}
+
+#[cfg(any(
+    test,
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+fn touch_hud_sidebar_view_hit(
+    radar_area: Option<crate::ui::sidebar::Rect>,
+    cursor_x: f32,
+    cursor_y: f32,
+) -> bool {
+    radar_area.is_some_and(|rect| rect.contains(cursor_x, cursor_y))
 }
 
 fn sidebar_view_hit(frame: crate::ui::sidebar::SidebarFrame, cursor_x: f32, cursor_y: f32) -> bool {
@@ -2477,6 +2517,12 @@ pub(crate) fn super_weapon_cursor_id(action: &str) -> Option<CursorId> {
         "ChronoSphere" => Some(CursorId::Chronosphere),
         "ChronoWarp" => Some(CursorId::Chronosphere),
         "IronCurtain" => Some(CursorId::IronCurtain),
+        // NPatch's patched ReadAction accepts these names for its own animated
+        // superweapon cursors. VERA has YR's stock frames only, so it aims with
+        // the stock cursor the action replaces.
+        // RESIDUAL: NPatch's animated frames need a cursor atlas owner.
+        "NewIronCurtain" => Some(CursorId::IronCurtain),
+        "NewChronoSphere" | "NewChronoWarp" => Some(CursorId::Chronosphere),
         "LightningStorm" => Some(CursorId::LightningStorm),
         "ParaDrop" => Some(CursorId::Paradrop),
         "AmerParaDrop" => Some(CursorId::Paradrop),
@@ -2577,6 +2623,26 @@ mod tests {
         assert!(!super::sidebar_view_hit(frame, 300.0, 720.0));
     }
 
+    #[test]
+    fn touch_hud_sidebar_view_hit_blocks_only_radar_not_battlefield_below_it() {
+        let radar_area = Some(crate::ui::sidebar::Rect {
+            x: 33.0,
+            y: 10.5,
+            w: 210.0,
+            h: 162.0,
+        });
+        // Inside the visible radar aperture still hits the sidebar.
+        assert!(super::touch_hud_sidebar_view_hit(radar_area, 120.0, 90.0));
+        // The battlefield directly below the minimap in the floating left
+        // column must not hit the sidebar (superweapon cursor & launch stay live).
+        assert!(!super::touch_hud_sidebar_view_hit(radar_area, 120.0, 300.0));
+        assert!(!super::touch_hud_sidebar_view_hit(radar_area, 120.0, 900.0));
+        // Live battlefield margins around the radar box do not hit either.
+        assert!(!super::touch_hud_sidebar_view_hit(radar_area, 15.0, 90.0));
+        assert!(!super::touch_hud_sidebar_view_hit(radar_area, 250.0, 90.0));
+        assert!(!super::touch_hud_sidebar_view_hit(None, 120.0, 90.0));
+    }
+
     /// NoIvanBomb (0x36) draws NoMove's row 19 but stays its own action,
     /// which the radar's keep table drops ([`crate::app::input::radar`]).
     #[test]
@@ -2607,6 +2673,17 @@ mod tests {
             .as_deref()
             .unwrap();
         assert_eq!(super_weapon_cursor_id(action), Some(CursorId::Paradrop));
+    }
+
+    #[test]
+    fn npatch_superweapon_action_names_use_the_stock_cursor_they_replace() {
+        assert_eq!(
+            super_weapon_cursor_id("NewIronCurtain"),
+            Some(CursorId::IronCurtain)
+        );
+        for action in ["NewChronoSphere", "NewChronoWarp"] {
+            assert_eq!(super_weapon_cursor_id(action), Some(CursorId::Chronosphere));
+        }
     }
 
     /// Rules for the cell-action and best-object contracts: one plain armed

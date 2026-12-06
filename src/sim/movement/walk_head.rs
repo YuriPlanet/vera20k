@@ -47,7 +47,7 @@ pub(crate) fn selected_head(
     )
 }
 
-fn head_at_surface(input: DriveCoord, slot: u8, z: i32) -> DriveCoord {
+pub(super) fn head_at_surface(input: DriveCoord, slot: u8, z: i32) -> DriveCoord {
     let (x, y) = crate::util::lepton::subcell_offset(slot);
     DriveCoord {
         x: (input.x & !255).wrapping_add(x),

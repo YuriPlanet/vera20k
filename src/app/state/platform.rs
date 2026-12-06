@@ -1,7 +1,8 @@
 //! Process-local platform lifecycle and frame-pacing state.
 
 use winit::dpi::PhysicalSize;
-use winit::keyboard::{KeyCode, ModifiersState};
+use winit::event::ElementState;
+use winit::keyboard::{Key, KeyCode, ModifiersState, PhysicalKey};
 
 use super::PlatformWindow;
 
@@ -150,12 +151,15 @@ impl KeyboardModifiers {
 
     /// Record one keyboard edge into the held modifier keys and refresh the
     /// two modifier views, this live set and gameplay's admission snapshot
-    /// `gameplay` (`hotkeys::record_modifier_key`). False, changing nothing,
-    /// when the key is not a modifier.
+    /// `gameplay` (`hotkeys::record_modifier_key`). `logical` is the edge's
+    /// logical key, which is how a layout-remapped modifier is seen; a
+    /// synthetic edge passes `None`. False, changing nothing, when the edge is
+    /// not a modifier.
     pub(crate) fn record_key(
         &mut self,
         gameplay: &mut ModifiersState,
         code: KeyCode,
+        logical: Option<&Key>,
         pressed: bool,
         paused: bool,
     ) -> bool {
@@ -164,9 +168,27 @@ impl KeyboardModifiers {
             &mut self.live,
             gameplay,
             code,
+            logical,
             pressed,
             paused,
         )
+    }
+
+    /// Record the platform's keyboard event through the same owner as
+    /// [`Self::record_key`]. The handler passes the event's physical and logical
+    /// keys here, so a layout-remapped modifier reaches the game.
+    pub(crate) fn record_key_event(
+        &mut self,
+        gameplay: &mut ModifiersState,
+        physical: PhysicalKey,
+        logical: &Key,
+        state: ElementState,
+        paused: bool,
+    ) -> bool {
+        let PhysicalKey::Code(code) = physical else {
+            return false;
+        };
+        self.record_key(gameplay, code, Some(logical), state.is_pressed(), paused)
     }
 
     /// A focus edge: every held key goes up, since the modifier that
@@ -318,5 +340,44 @@ impl PlatformState {
                 winit::dpi::LogicalSize::new(size.width, size.height),
             );
         }
+    }
+}
+
+#[cfg(all(test, tests_app))]
+mod modifier_event_tests {
+    use super::KeyboardModifiers;
+    use winit::event::ElementState;
+    use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
+
+    /// The production event adapter the handler calls must pass a layout
+    /// remap's logical identity through to both live and gameplay modifiers.
+    #[test]
+    fn handler_keyboard_event_records_a_layout_remapped_control() {
+        let mut modifiers = KeyboardModifiers {
+            live: ModifiersState::empty(),
+            held: Default::default(),
+        };
+        let mut gameplay = ModifiersState::empty();
+        let control = Key::Named(NamedKey::Control);
+
+        assert!(modifiers.record_key_event(
+            &mut gameplay,
+            PhysicalKey::Code(KeyCode::CapsLock),
+            &control,
+            ElementState::Pressed,
+            false,
+        ));
+        assert_eq!(modifiers.live(), ModifiersState::CONTROL);
+        assert_eq!(gameplay, ModifiersState::CONTROL);
+
+        assert!(modifiers.record_key_event(
+            &mut gameplay,
+            PhysicalKey::Code(KeyCode::CapsLock),
+            &control,
+            ElementState::Released,
+            false,
+        ));
+        assert!(modifiers.live().is_empty());
+        assert!(gameplay.is_empty());
     }
 }

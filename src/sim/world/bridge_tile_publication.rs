@@ -37,20 +37,7 @@ impl LivePublication<'_> {
             );
         }
         self.retain_real_write(cell);
-        let sim = &mut self.sim;
-        crate::sim::world::navigation::NavigationCaches {
-            zones: &mut sim.map.zone_grid,
-            path: &mut sim.map.path_grid,
-            overlays: sim.map.overlay_grid.as_ref(),
-            playfield_bounds: *sim.playfield_bounds,
-        }
-        .publish_current_path_cell(
-            sim.map.resolved_terrain.as_ref().unwrap(),
-            &sim.substrate.entities,
-            &sim.interner,
-            self.rules,
-            coord,
-        )
+        self.publish_current_bridge_path(cell)
     }
 
     /// Shared47D2B0 entry for tile replacement and OverlayClass's common tail.

@@ -288,6 +288,10 @@ impl Simulation {
             .rule_policy()
             .unfilled_team_timeout(rules.general.dissolve_unfilled_team_delay);
         let teams: Vec<u64> = self.team_script_vm.teams.keys().copied().collect();
+        let dummy = crate::sim::world::effective_shared_cell_dummy(
+            self.map.resolved_terrain.as_ref(),
+            &self.map.shared_cell_dummy,
+        );
         if self.target_scans_batched() {
             let leaders = due_patrol_leaders(
                 self.object_placement_scope_depth(),
@@ -305,6 +309,7 @@ impl Simulation {
                 &self.substrate.occupancy,
                 &self.substrate.raw_cell_occupation,
                 &self.substrate.entities,
+                &self.bombs,
                 &self.substrate.voxel_anims,
                 &self.interner,
                 &self.type_tech_levels,
@@ -328,6 +333,33 @@ impl Simulation {
                 registry,
             );
         }
+        let mut prep = {
+            let prep_view = super::parallel_team::TeamPrepView {
+                playfield_bounds: self.playfield_bounds(),
+                object_placement_scope_depth: self.object_placement_scope_depth(),
+                occupancy: &self.substrate.occupancy,
+                raw_occupation: &self.substrate.raw_cell_occupation,
+                entities: &self.substrate.entities,
+                voxel_anims: &self.substrate.voxel_anims,
+                interner: &self.interner,
+                type_tech_levels: &self.type_tech_levels,
+                terrain_objects: &self.terrain_objects,
+                session: &self.session,
+                debug_tools: &self.debug_tools,
+                fog: &self.fog,
+                alliances: &self.house_alliances,
+                teams: &self.team_script_vm,
+                houses: &self.houses,
+                ext_modules: &self.ext_modules,
+                scan_batch: &self.scan_batch,
+                resolved_terrain: self.map.resolved_terrain.as_ref(),
+                overlays: self.map.overlay_grid.as_ref(),
+                ares_firestorm: &self.ares_firestorm,
+                rules,
+                dummy: &dummy,
+            };
+            super::parallel_team::prepare_team_pass(&prep_view, &teams)
+        };
         for team_id in teams {
             let Some(team) = self.team_script_vm.teams.get(&team_id) else {
                 continue;
@@ -341,6 +373,7 @@ impl Simulation {
                     registry,
                     frame_effects,
                     unfilled_team_timeout,
+                    &mut prep,
                 );
             }
         }
@@ -402,7 +435,7 @@ pub(super) fn team_own_turn(
 ///   attacker can, the mission target is taken up again on the next
 ///   frame. Action 11 orders its members by their state and never
 ///   finishes, and action 2 does nothing; both wait.
-fn team_update_can_wait(
+pub(super) fn team_update_can_wait(
     session: &ScenarioSession,
     teams: &crate::sim::team_script_vm::TeamScriptVm,
     houses: &Houses,
@@ -480,6 +513,7 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
         unfilled_team_timeout: Option<i32>,
+        prep: &mut super::parallel_team::TeamPassPrep,
     ) {
         let current_frame = self.session.binary_frame() as i32;
         // VERA: the teams of a house whose `Forces` a Wasm module claimed
@@ -503,9 +537,13 @@ impl Simulation {
             return;
         }
         team.suspended = false;
+        let center_eligible = !team.altered
+            && !(team.formed && team.under_strength)
+            && !(!team.formed && (team.full_strength || team.forced_active));
         // `0x006E917B`: a changed membership is recounted; an emptied team
         // that has been full is destroyed there.
         if team.altered && !self.team_recalc(team_id, rules, registry, frame_effects) {
+            prep.invalidate();
             return;
         }
         let Some(team) = self.team_script_vm.teams.get(&team_id) else {
@@ -513,6 +551,7 @@ impl Simulation {
         };
         if team.formed && team.under_strength {
             self.team_under_strength_retreat(team_id, rules, registry, frame_effects);
+            prep.invalidate();
         }
         let vm = &mut self.team_script_vm;
         let Some(team) = vm.teams.get_mut(&team_id) else {
@@ -533,30 +572,50 @@ impl Simulation {
             team.advance_pending = true;
         }
         if team.reforming || team.formed || team.zone.is_none() || team.closest_member.is_none() {
-            team_calc_center(
-                self.playfield_bounds(),
-                self.object_placement_scope_depth(),
-                &self.substrate.occupancy,
-                &self.substrate.raw_cell_occupation,
-                &self.substrate.entities,
-                &self.substrate.voxel_anims,
-                &self.interner,
-                &self.type_tech_levels,
-                &self.terrain_objects,
-                &self.session,
-                &self.debug_tools,
-                &self.fog,
-                &self.house_alliances,
-                &mut self.team_script_vm,
-                &self.houses,
-                self.map.resolved_terrain.as_ref(),
-                self.map.overlay_grid.as_ref(),
-                &self.ares_firestorm,
-                team_id,
-                rules,
-            );
+            let is_action_10 = self
+                .team_script_vm
+                .teams
+                .get(&team_id)
+                .is_some_and(|team| team.current_action(&self.team_script_vm) == 10);
+            if center_eligible
+                && let Some((zone, closest)) = prep.take_precomputed_center(
+                    team_id,
+                    is_action_10,
+                    &self.substrate.entities,
+                    &self.substrate.occupancy,
+                    &self.substrate.raw_cell_occupation,
+                )
+            {
+                if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
+                    team.zone = zone;
+                    team.closest_member = closest;
+                }
+            } else {
+                team_calc_center(
+                    self.playfield_bounds(),
+                    self.object_placement_scope_depth(),
+                    &self.substrate.occupancy,
+                    &self.substrate.raw_cell_occupation,
+                    &self.substrate.entities,
+                    &self.substrate.voxel_anims,
+                    &self.interner,
+                    &self.type_tech_levels,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.team_script_vm,
+                    &self.houses,
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.overlay_grid.as_ref(),
+                    &self.ares_firestorm,
+                    team_id,
+                    rules,
+                );
+            }
         }
-        self.team_recruit_short_entries(team_id, rules, frame_effects);
+        self.team_recruit_short_entries(team_id, rules, frame_effects, prep);
 
         let Some(team) = self.team_script_vm.teams.get(&team_id) else {
             return;
@@ -586,6 +645,7 @@ impl Simulation {
                 rules,
             );
             self.apply_call_follow_ups(rules, frame_effects);
+            prep.invalidate();
             return;
         }
         // The head member's warp-in (`vt+0x1D8`, Techno `+0x271`).
@@ -605,7 +665,9 @@ impl Simulation {
             }
             return;
         }
-        self.team_step_script(team_id, rules, registry, frame_effects);
+        if self.team_step_script(team_id, rules, registry, frame_effects) {
+            prep.invalidate();
+        }
     }
 }
 
@@ -634,6 +696,7 @@ impl Simulation {
         team_id: u64,
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
+        prep: &mut super::parallel_team::TeamPassPrep,
     ) {
         if !self.team_script_vm.teams.get(&team_id).is_some_and(|team| {
             team_recruits(&self.session, &self.team_script_vm, &self.houses, team)
@@ -652,7 +715,7 @@ impl Simulation {
                 return;
             };
             if super::membership::entry_short(entry.count, team.slot_counts[slot]) {
-                team_recruit(
+                let recruited = team_recruit(
                     self.playfield_bounds(),
                     &self.substrate.occupancy,
                     &self.substrate.raw_cell_occupation,
@@ -675,9 +738,24 @@ impl Simulation {
                     team_id,
                     slot,
                     &mut walks,
+                    Some(prep),
                     rules,
                 );
                 self.apply_call_follow_ups(rules, frame_effects);
+                // Read the member's post-`TeamJoin` `object_group` AFTER
+                // `apply_call_follow_ups` finishes any stolen-member transfer.
+                if let Some(winner) = recruited {
+                    if let Some(new_group) = self
+                        .substrate
+                        .entities
+                        .get(winner)
+                        .map(GameEntity::object_group)
+                    {
+                        prep.note_recruited(winner, new_group);
+                    } else {
+                        prep.invalidate();
+                    }
+                }
             }
             slot += 1;
         }
@@ -774,7 +852,7 @@ impl Simulation {
 /// list order while there is none; a naval transport never counts; the
 /// head when none does) cannot enter it (`vt+0x1AC`), when the centre is
 /// that member. Without such members both are cleared.
-pub(crate) fn team_calc_center(
+pub(super) fn compute_team_center_readonly(
     playfield_bounds: Option<PlayfieldBounds>,
     object_placement_scope_depth: u32,
     occupancy: &OccupancyGrid,
@@ -788,38 +866,33 @@ pub(crate) fn team_calc_center(
     debug_tools: &DebugTools,
     fog: &crate::sim::vision::FogState,
     alliances: &HouseAlliances,
-    teams: &mut crate::sim::team_script_vm::TeamScriptVm,
+    teams: &crate::sim::team_script_vm::TeamScriptVm,
     houses: &Houses,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
     ares_firestorm: &FirestormHouses,
     team_id: u64,
     rules: &RuleSet,
-) {
-    let vm = &*teams;
+) -> (Option<TeamTarget>, Option<u64>) {
+    let vm = teams;
     let Some(team) = vm.teams.get(&team_id) else {
-        return;
+        return (None, None);
     };
     // Calc_Center6EAF13 branches before the ordinary member mean. This
     // also applies to callers outside the action handler (formation,
     // regroup and the team's ordinary AI pass).
     if team.current_action(vm) == 10 {
-        let (zone, closest) = team_follow_friendly_center(
+        return team_follow_friendly_center(
             object_placement_scope_depth,
             entities,
             voxel_anims,
             interner,
             terrain_objects,
             alliances,
-            &*teams,
+            teams,
             resolved_terrain,
             team_id,
         );
-        if let Some(team) = teams.teams.get_mut(&team_id) {
-            team.zone = zone;
-            team.closest_member = closest;
-        }
-        return;
     }
     let guard_slower = team
         .team_type_id
@@ -848,7 +921,7 @@ pub(crate) fn team_calc_center(
         )
     });
     let head = team.members.first().map(|member| member.id);
-    let (zone, closest) = match center_of(
+    match center_of(
         samples,
         focus,
         rules.ares(),
@@ -865,10 +938,6 @@ pub(crate) fn team_calc_center(
                 },
             );
             let cell = TeamTarget::Cell { x, y };
-            //6EB33C publishes the pointer before CanEnter's map queries.
-            if let Some(team) = teams.teams.get_mut(&team_id) {
-                team.zone = Some(cell);
-            }
             let closest = closest.or(head);
             let zone = match closest {
                 Some(member)
@@ -884,7 +953,7 @@ pub(crate) fn team_calc_center(
                         debug_tools,
                         fog,
                         alliances,
-                        &*teams,
+                        teams,
                         houses,
                         resolved_terrain,
                         overlays,
@@ -900,7 +969,56 @@ pub(crate) fn team_calc_center(
             };
             (Some(zone), closest)
         }
-    };
+    }
+}
+
+pub(crate) fn team_calc_center(
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    fog: &crate::sim::vision::FogState,
+    alliances: &HouseAlliances,
+    teams: &mut crate::sim::team_script_vm::TeamScriptVm,
+    houses: &Houses,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    team_id: u64,
+    rules: &RuleSet,
+) {
+    if !teams.teams.contains_key(&team_id) {
+        return;
+    }
+    let (zone, closest) = compute_team_center_readonly(
+        playfield_bounds,
+        object_placement_scope_depth,
+        occupancy,
+        raw_occupation,
+        entities,
+        voxel_anims,
+        interner,
+        type_tech_levels,
+        terrain_objects,
+        session,
+        debug_tools,
+        fog,
+        alliances,
+        &*teams,
+        houses,
+        resolved_terrain,
+        overlays,
+        ares_firestorm,
+        team_id,
+        rules,
+    );
     if let Some(team) = teams.teams.get_mut(&team_id) {
         team.zone = zone;
         team.closest_member = closest;

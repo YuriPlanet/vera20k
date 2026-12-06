@@ -232,9 +232,11 @@ fn aircraft_drop_landing_uses_original_wheel_controls() {
         );
         sim.remove_entity_occupancy(falling);
         let frame = sim.session.binary_frame();
+        sim.substrate
+            .entities
+            .set_foot_occupation_enabled_for_test(falling, false);
         let entity = sim.substrate.entities.get_mut(falling).unwrap();
         entity.position.set_exact_z_leptons_for_test(Some(5));
-        entity.set_foot_occupation_enabled(false);
         entity.lift.set_swap_active_for_test(true);
         entity
             .seldom

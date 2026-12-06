@@ -140,8 +140,8 @@ jobs:
           mkdir -p dist/package/Maps dist/package/Terrain
           cp target/shipping/vera20k.exe config.toml.example LICENSE-GPL \
             dist/THIRD_PARTY_LICENSES.html dist/package/
-          cp maps/Arctic_Circle_16_Ice_Passages.map dist/package/Maps/
-          cp Terrain/vera_ice.mix Terrain/vera_ice_tiles.ini dist/package/Terrain/
+          cp data/Maps/Arctic_Circle_16_Ice_Passages.map dist/package/Maps/
+          cp data/Terrain/vera_ice.mix data/Terrain/vera_ice_tiles.ini dist/package/Terrain/
           bash .github/release/languages.sh dist/package
           pwsh -File .github/release/windows/fetch-dxc.ps1 -Package dist/package
           sed -e "s/@VERSION@/${version}/" -e "s/@BUILD@/${stamp}/" -e "s/@COMMIT@/${GITHUB_SHA}/" \

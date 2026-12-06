@@ -13,7 +13,7 @@
 //! replays it.
 //! Action 56 adapts the author's ra2-mono QueryTeamSuperweaponProgress and
 //! primary-House/building-selector regression under VERA's GPLv3, reusing the
-//! existing shared owners. See `docs/script-action-56.md` for source mapping;
+//! existing shared owners. See `docs/en/script-action-56.md` for source mapping;
 //! the added authored regressions are not native-execution goldens.
 //!
 //! RESIDUALS:
@@ -226,6 +226,7 @@ impl Simulation {
                         self.playfield_bounds(),
                         self.playfield_size_height(),
                         &mut self.substrate,
+                        &self.bombs,
                         &self.interner,
                         &self.type_tech_levels,
                         &self.terrain_objects,
@@ -316,7 +317,9 @@ impl Simulation {
 /// (`0x006EFD46..0x006EFE4F`, `0x006EFF3A..0x006F011B`, `0x006F01ED..0x006F020A` and
 /// `0x006F032B..0x006F039C`): charged (`+0x6F`) with the house's power
 /// ratio (`GetPowerRatio @ 0x004FCE30`, `FCOMP` with 1.0) not below one
-/// fires; otherwise a Super that is [`super_nearly_ready`] waits.
+/// fires; otherwise a Super that is [`super_nearly_ready`] waits. game.exe's
+/// actions (`0x006BE0E6..0x006BE0EB` in action 55 `0x006BE010`, likewise
+/// `0x006BE1C0` and `0x006BE440`) fire a charged Super whatever the power.
 fn team_super_step(
     interner: &StringInterner,
     power_states: &PowerStates,
@@ -331,9 +334,10 @@ fn team_super_step(
         .and_then(|type_id| super_weapons.get(&owner)?.get(&type_id))
         .is_some_and(|instance| instance.is_ready());
     // A house without a power state has produced 0 of 0 drained: ratio 1.
-    let full_power = power_states
-        .get(&owner)
-        .is_none_or(|power| power.has_full_power());
+    let full_power = rules.ra2()
+        || power_states
+            .get(&owner)
+            .is_none_or(|power| power.has_full_power());
     if charged && full_power {
         SuperStep::Fire
     } else if super_nearly_ready(

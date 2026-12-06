@@ -597,6 +597,11 @@ impl OwnerVisibility {
         }
     }
 
+    /// Borrow the published row-major flags for presentation.
+    pub fn cell_flags(&self) -> &[u8] {
+        &self.cells
+    }
+
     /// The raw cell flags in row-major order.
     pub fn cells_raw(&self) -> Vec<u8> {
         self.cells.to_vec()
@@ -833,6 +838,13 @@ pub struct FogState {
     /// hashed, so it restarts at 0 after a load.
     #[serde(skip)]
     view_generation: u64,
+    /// A native regrowth writer ran during this scenario. The radar now
+    /// needs its retained pixel visibility instead of the current plane.
+    #[serde(skip)]
+    radar_regrowth: bool,
+    /// Full RefreshRadar requests issued by map and gap visibility writers.
+    #[serde(skip)]
+    radar_refreshes: std::collections::BTreeSet<InternedId>,
     /// Native CellClass::FoggedObjects vectors, keyed by viewer and cell. IDs
     /// may be shared across every cell in one building footprint.
     #[serde(default)]
@@ -1001,6 +1013,8 @@ impl FogState {
                 .filter(mine)
                 .collect(),
             view_generation: self.view_generation,
+            radar_regrowth: self.radar_regrowth,
+            radar_refreshes: Default::default(),
             fogged_object_cells: self
                 .fogged_object_cells
                 .iter()
@@ -2016,6 +2030,22 @@ impl FogState {
     /// on every load.
     pub fn view_generation(&self) -> u64 {
         self.view_generation
+    }
+
+    pub fn radar_regrowth(&self) -> bool {
+        self.radar_regrowth
+    }
+
+    pub(crate) fn refresh_radar(&mut self, viewer: InternedId) {
+        self.radar_refreshes.insert(viewer);
+    }
+
+    pub(crate) fn has_radar_refreshes(&self) -> bool {
+        !self.radar_refreshes.is_empty()
+    }
+
+    pub(crate) fn take_radar_refreshes(&mut self) -> std::collections::BTreeSet<InternedId> {
+        std::mem::take(&mut self.radar_refreshes)
     }
 
     /// Store a recorded native `Cell+0x12C` ground byte for `owner`: its
@@ -3535,6 +3565,15 @@ pub(crate) fn apply_gap_generator_sources_with_spy_sat(
     }
 }
 
+impl GapGeneratorSource {
+    pub(crate) fn covers(self, x: i32, y: i32) -> bool {
+        let dx = i64::from(x) - i64::from(self.rx as i16);
+        let dy = i64::from(y) - i64::from(self.ry as i16);
+        let edge = i64::from(self.radius) + 1;
+        self.radius > 0 && dx * dx + dy * dy < edge * edge
+    }
+}
+
 fn gap_footprint(generator: GapGeneratorSource, width: usize, height: usize) -> Vec<usize> {
     let (cx, cy, radius) = (
         i32::from(generator.rx as i16),
@@ -3544,11 +3583,10 @@ fn gap_footprint(generator: GapGeneratorSource, width: usize, height: usize) -> 
     if radius <= 0 {
         return Vec::new();
     }
-    let threshold = (radius + 1) * (radius + 1);
     let mut cells = Vec::new();
-    for y in (cy - radius).max(0)..=(cy + radius).min(height as i32 - 1) {
-        for x in (cx - radius).max(0)..=(cx + radius).min(width as i32 - 1) {
-            if (x - cx) * (x - cx) + (y - cy) * (y - cy) < threshold {
+    for y in cy.saturating_sub(radius).max(0)..=cy.saturating_add(radius).min(height as i32 - 1) {
+        for x in cx.saturating_sub(radius).max(0)..=cx.saturating_add(radius).min(width as i32 - 1) {
+            if generator.covers(x, y) {
                 cells.push(y as usize * width + x as usize);
             }
         }
@@ -3595,6 +3633,8 @@ pub(crate) fn publish_gap_generator_event(
     // admitted269 transition, including friendly events with no hostile cells.
     fog.note_map(viewer);
     fog.whole_map_revealed_owners.remove(&viewer);
+    // Both tails issue the full RefreshRadar (6FB44B/6FB728).
+    fog.refresh_radar(viewer);
     let width = usize::from(fog.width);
     let height = usize::from(fog.height);
     if let Some(vis) = fog.by_owner.get_mut(&viewer) {

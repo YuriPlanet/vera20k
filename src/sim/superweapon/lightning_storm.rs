@@ -29,7 +29,7 @@
 //! raises that limit: the globals above are the first instance and each extra
 //! storm is another in [`LightningStorm::more`], with its own duration, cell,
 //! house, clouds and radar outage, processed in order; lighting stays shared
-//! (docs/lightning-storm-concurrency.md).
+//! (docs/en/lightning-storm-concurrency.md).
 //!
 //! When Ares plays, `Type=LightningStorm` goes to SW_LightningStorm, whose
 //! Activate and hooks rewrite Start, Process, CreateCloudBolt and

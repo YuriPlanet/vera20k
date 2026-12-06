@@ -1,5 +1,5 @@
 //! `asset export-picture <NAME>`: an SHP as picture art
-//! (`docs/picture-model-art.md`): `<NAME>.png`, an APNG with one whole-canvas
+//! (`docs/en/picture-model-art.md`): `<NAME>.png`, an APNG with one whole-canvas
 //! frame per SHP frame, and `<NAME>.mask.png` beside it when the SHP has
 //! house-colour or unlit pixels.
 //!

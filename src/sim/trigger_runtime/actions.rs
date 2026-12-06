@@ -8,7 +8,7 @@ use super::{
     ACTION_END_SCENARIO, ACTION_FORCE_TRIGGER, ACTION_JUMP_CAMERA, ACTION_PLAY_SOUND,
     ACTION_PLAY_SOUND_AT_WAYPOINT, ACTION_SET_ALTERNATE_BASE, ACTION_SET_GLOBAL, ACTION_SET_LOCAL,
     ACTION_SET_SUPER_CHARGE_PERCENTAGE, DefinitionReference, RuntimeAction, TagAttachment,
-    TagEventInput, ThemeRequest, TriggerActionContext, TriggerEffect, parse_visible_map_area,
+    ThemeRequest, TriggerActionContext, TriggerEffect, parse_visible_map_area,
 };
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
@@ -294,31 +294,16 @@ impl Simulation {
         // Force22 must stay outside Execute's large nonrecursive action frame.
         // Even a finite authored chain otherwise multiplies that frame until a
         // client with a smaller thread stack aborts before the depth guard.
-        // Execute6DF0E7..6DF134 (original instructions) iterates the live registry in order and ignores Spring's
-        // result. Re-read its live length after every synchronous callback.
-        // 6DF112..6DF119 passes Spring7265C0 a NULL object and the empty
-        // Cell [B0E680], never this Spring's own object or Cell.
         if action.entry.kind == ACTION_FORCE_TRIGGER {
             if let Some(DefinitionReference::Trigger(target)) = action.reference {
-                let mut ordinal = 0;
-                while ordinal < self.trigger_runtime.trigger_order.len() {
-                    let live = self.trigger_runtime.trigger_order[ordinal];
-                    if self
-                        .trigger_runtime
-                        .trigger(live)
-                        .is_some_and(|trigger| trigger.type_index == target)
-                    {
-                        self.spring_live_trigger(
-                            live,
-                            TagEventInput::default(),
-                            effects,
-                            rules,
-                            overlay_registry,
-                            frame_effects,
-                        );
-                    }
-                    ordinal += 1;
+                super::dispatch::TriggerDispatch {
+                    world: self,
+                    effects,
+                    rules,
+                    overlay_registry,
+                    frame_effects,
                 }
+                .run_forced_triggers(target, 0);
             }
             return true;
         }
@@ -634,6 +619,12 @@ impl Simulation {
                 //with the existing input/display/audio service boundaries.
                 //Movie admission belongs to that shared app owner; Execute
                 //still returns AL1 even for an absent movie name.
+                if frame_effects.holds_for_trigger_movie()
+                    && self.session.can_suspend_for_campaign_movie()
+                    && self.trigger_runtime.spring_depth != 0
+                {
+                    self.trigger_runtime.movie.waiting = true;
+                }
                 effects.push(TriggerEffect::FullscreenMovie {
                     index: value.unwrap_or(0),
                 });
@@ -820,10 +811,39 @@ impl Simulation {
                             live,
                         )
                     {
-                        if online {
-                            self.go_building_online(id, rules, frame_effects);
+                        let turned = if online {
+                            set_building_online(
+                                &mut self.substrate,
+                                &self.interner,
+                                &self.session,
+                                &mut self.fog,
+                                &self.house_alliances,
+                                &mut self.lifecycle_outputs,
+                                &mut self.lighting_sources,
+                                &mut self.houses,
+                                &self.map,
+                                &mut self.power_states,
+                                id,
+                                rules,
+                            )
                         } else {
-                            self.go_building_offline(id, rules, frame_effects);
+                            set_building_offline(
+                                &mut self.substrate,
+                                &self.interner,
+                                &self.session,
+                                &mut self.fog,
+                                &self.house_alliances,
+                                &mut self.lifecycle_outputs,
+                                &mut self.lighting_sources,
+                                &mut self.houses,
+                                &self.map,
+                                &mut self.power_states,
+                                id,
+                                rules,
+                            )
+                        };
+                        if turned {
+                            self.apply_call_follow_ups(rules, frame_effects);
                         }
                         matched = true;
                     }
@@ -1679,8 +1699,8 @@ impl Simulation {
                     let matches = self.substrate.entities.get(id).is_some_and(|entity| {
                         self.resolve(entity.type_ref()) == action.inline_type_name()
                     });
-                    if matches && let Some(entity) = self.substrate.entities.get_mut(id) {
-                        entity.flashing.start(value.unwrap_or(0));
+                    if matches && let Some(flashing) = self.substrate.entities.flashing_mut(id) {
+                        flashing.start(value.unwrap_or(0));
                     }
                 }
             }
@@ -2622,6 +2642,11 @@ impl Simulation {
         true
     }
 }
+
+#[cfg(test)]
+use super::TagEventInput;
+use crate::sim::building_power::set_building_offline;
+use crate::sim::building_power::set_building_online;
 
 #[cfg(test)]
 impl Simulation {

@@ -75,13 +75,12 @@ mod tests;
 pub(crate) use allocated_order::{AllocatedCellOrder, ROW_NEIGHBORS};
 pub(crate) use bridge_flags::RealCellBridgeFlags0x1180;
 pub use build::OverlayLoadSource;
-pub(crate) use build::cliff_back_normal_reclass_applies;
 pub use build::map_tiles_exist;
 pub use build::{AuthoredTerrainFill, RadarColorMetadata, current_tile_permissions};
 use build::{presentation_tile_parts, wheel_speed_at_or_below_one_percent};
 pub(crate) use cell_recalc::{
     AutomaticTubeAllocation, AutomaticTubeRequest, LoadCellRecalcEffects, LoadCellRecalcError,
-    LoadCellRecalcOutcome, LoadCellRecalcState, is_behind_cliff,
+    LoadCellRecalcOutcome, LoadCellRecalcState, is_behind_cliff, recalc_land_decision,
 };
 use cliffs::DestroyableCliffCatalog;
 pub(crate) use ice::IceTiles;
@@ -1178,7 +1177,7 @@ impl ResolvedTerrainGrid {
     }
 
     /// Bring `mirror`, the presentation copy of the live grid, up to this
-    /// one (docs/sim-thread.md): the cell chunks and per-cell tables written
+    /// one (docs/en/sim-thread.md): the cell chunks and per-cell tables written
     /// since the last sync, and the rest whole. The copy keeps a Dummy of
     /// its own, a copy of this grid's, which the simulation stamps.
     pub(crate) fn sync_into(&mut self, mirror: &mut Self) {

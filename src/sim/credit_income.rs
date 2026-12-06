@@ -62,7 +62,7 @@ use crate::sim::world::building_operational_state;
 use crate::sim::world::gated::LifecycleTestEvents;
 
 /// `BuildingClass+0x6D0`/`+0x6D8` ProduceCash timer (oil derricks).
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ProduceCash {
     /// Seeded to the constructor's dead state (`start = construction frame`,
     /// `duration = 0`, `BuildingClass::Constructor @ 0x0043B92B..0x0043B937`);
@@ -92,18 +92,24 @@ impl ProduceCash {
     fn arm(&mut self, frame: u32, delay: i32) {
         self.timer = CdTimer::started(frame as i32, delay);
     }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn arm_for_test(&mut self, frame: u32, delay: i32) {
+        self.arm(frame, delay);
+    }
 }
 
 /// The type's timer (slot 0, `+0x6D0`) or upgrade slot `slot - 1`'s Ares
 /// BuildingExt timer (`AresPart::cash_upgrade_timers`), in the order Ares'
 /// ProduceCash hooks walk them. The upgrade timers sit in the object's Ares
 /// part, so a game without them adds nothing to an object's record.
-fn ares_cash_timer_mut(
-    entity: &mut crate::sim::game_entity::GameEntity,
+fn ares_cash_timer_mut<'a>(
+    entity: &'a mut crate::sim::game_entity::GameEntity,
+    produce_cash: &'a mut ProduceCash,
     slot: usize,
-) -> &mut CdTimer {
+) -> &'a mut CdTimer {
     match slot {
-        0 => &mut entity.produce_cash.timer,
+        0 => &mut produce_cash.timer,
         upgrade => &mut entity.seldom.ares.cash_upgrade_timers[upgrade - 1],
     }
 }
@@ -292,8 +298,8 @@ fn stock_produce_cash_on_owner_change(
     let delay = obj.produce_cash_delay;
     let frame = session.binary_frame();
     add_credits(houses, new_owner, startup);
-    if let Some(entity) = substrate.entities.get_mut(stable_id) {
-        entity.produce_cash.arm(frame, delay);
+    if let Some(cash) = substrate.entities.produce_cash_mut(stable_id) {
+        cash.arm(frame, delay);
     }
 }
 
@@ -367,7 +373,8 @@ fn ares_produce_cash_on_owner_change(
     let types = ares_cash_types(interner, entity, rules);
     let frame = session.binary_frame() as i32;
     let mut amount = 0_i32;
-    let Some(entity) = substrate.entities.get_mut(stable_id) else {
+    let Some((entity, produce_cash)) = substrate.entities.get_mut_with_produce_cash(stable_id)
+    else {
         return;
     };
     for (slot, kind) in types.into_iter().enumerate() {
@@ -379,7 +386,8 @@ fn ares_produce_cash_on_owner_change(
         }
         amount = amount.wrapping_add(kind.produce_cash_startup);
         if kind.produce_cash_delay != 0 {
-            ares_cash_timer_mut(entity, slot).start(frame, kind.produce_cash_delay.wrapping_add(1));
+            ares_cash_timer_mut(entity, produce_cash, slot)
+                .start(frame, kind.produce_cash_delay.wrapping_add(1));
         }
     }
     if amount == 0
@@ -412,9 +420,9 @@ pub(crate) fn produce_cash_on_grand_opening(
         .and_then(|entity| interner.object_type(entity.type_ref(), rules))
         .map_or(0, |object| object.produce_cash_delay);
     if delay != 0
-        && let Some(entity) = substrate.entities.get_mut(id)
+        && let Some(cash) = substrate.entities.produce_cash_mut(id)
     {
-        entity.produce_cash.arm(session.binary_frame(), delay);
+        cash.arm(session.binary_frame(), delay);
     }
 }
 
@@ -433,14 +441,15 @@ pub(crate) fn ares_produce_cash_on_put(
     if delay == 0 {
         return;
     }
-    let Some(host) = substrate.entities.get_mut(host_id) else {
+    let Some((host, produce_cash)) = substrate.entities.get_mut_with_produce_cash(host_id) else {
         return;
     };
     let Ok(slot) = usize::try_from(host.building_upgrades().count()) else {
         return;
     };
     if (1..=host.seldom.ares.cash_upgrade_timers.len()).contains(&slot) {
-        *ares_cash_timer_mut(host, slot) = CdTimer::started(session.binary_frame() as i32, delay);
+        *ares_cash_timer_mut(host, produce_cash, slot) =
+            CdTimer::started(session.binary_frame() as i32, delay);
     }
 }
 
@@ -508,7 +517,13 @@ fn stock_produce_cash_step(
         return;
     }
     let frame = binary_frame;
-    if !produce_cash_fires(entity.produce_cash.timer(), frame) {
+    if !produce_cash_fires(
+        entities
+            .produce_cash(stable_id)
+            .expect("live entity has produce_cash")
+            .timer(),
+        frame,
+    ) {
         return;
     }
     let owner = entity.owner();
@@ -517,8 +532,8 @@ fn stock_produce_cash_step(
     };
     let amount = obj.produce_cash_amount;
     let delay = obj.produce_cash_delay;
-    if let Some(entity) = entities.get_mut(stable_id) {
-        entity.produce_cash.arm(frame, delay);
+    if let Some(cash) = entities.produce_cash_mut(stable_id) {
+        cash.arm(frame, delay);
     }
     if houses
         .get(&owner)
@@ -573,14 +588,15 @@ fn ares_produce_cash_step(
     let types = ares_cash_types(interner, entity, rules);
     let frame = binary_frame as i32;
     let mut amount = 0_i32;
-    let Some(entity) = substrate.entities.get_mut(stable_id) else {
+    let Some((entity, produce_cash)) = substrate.entities.get_mut_with_produce_cash(stable_id)
+    else {
         return;
     };
     for (slot, kind) in types.into_iter().enumerate() {
         let Some(kind) = kind.filter(|kind| kind.produce_cash_delay > 0) else {
             continue;
         };
-        let timer = ares_cash_timer_mut(entity, slot);
+        let timer = ares_cash_timer_mut(entity, produce_cash, slot);
         let left = timer.remaining(frame);
         if left < 2 {
             timer.start(frame, kind.produce_cash_delay.wrapping_add(1));
@@ -1500,8 +1516,12 @@ mod tests {
                 .entry(owner)
                 .or_default()
                 .start_blackout(0, if outage { 1000 } else { 0 });
-            let entity = sim.substrate.entities.get_mut(id).unwrap();
-            entity.produce_cash.timer = CdTimer::started(0, 100);
+            let (entity, produce_cash) = sim
+                .substrate
+                .entities
+                .get_mut_with_produce_cash(id)
+                .unwrap();
+            produce_cash.timer = CdTimer::started(0, 100);
             entity.mission.apply_test_fixture(MissionTestFixture {
                 current: MissionId::from_raw(current),
                 queued: MissionId::from_raw(queued),
@@ -1528,12 +1548,7 @@ mod tests {
                 if pays { 20 } else { 0 }
             );
             assert_eq!(
-                sim.entities()
-                    .get(id)
-                    .unwrap()
-                    .produce_cash
-                    .timer
-                    .start_frame(),
+                sim.entities().produce_cash(id).unwrap().timer.start_frame(),
                 99
             );
         }
@@ -1610,7 +1625,13 @@ mod tests {
             disc.attack_target.target().is_none(),
             "Assign_Target(NULL) at 0x006FDF97 leaves no Target on the same tick (tick {linked_at})"
         );
-        assert!(!disc.passive_scan.acquired());
+        assert!(
+            !sim.substrate
+                .entities
+                .passive_scan(disk)
+                .unwrap()
+                .acquired()
+        );
         assert_eq!(
             sim.substrate
                 .entities

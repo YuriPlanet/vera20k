@@ -645,7 +645,26 @@ fn fallback_for_virtual_key(virtual_key: u16) -> Option<HotkeyFallback> {
     })
 }
 
-/// The physical modifier keys currently held, one flag per side.
+/// The three modifiers the game reads, as a key edge names them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ModifierKind {
+    Shift,
+    Control,
+    Alt,
+}
+
+/// A non-modifier key the layout maps to a modifier.
+///
+/// Keyed by the physical code: one code can be held once, while another code
+/// may map to the same modifier at the same time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RemappedModifier {
+    code: KeyCode,
+    kind: ModifierKind,
+}
+
+/// The modifier keys currently held, one flag per side, plus the non-modifier
+/// keys the layout maps to a modifier.
 ///
 /// Modifier state is derived from the key press/release edges and never from
 /// `WindowEvent::ModifiersChanged`. winit re-derives that event from the
@@ -657,62 +676,118 @@ fn fallback_for_virtual_key(virtual_key: u16) -> Option<HotkeyFallback> {
 /// edges makes the game's view of Ctrl/Shift/Alt independent of what the
 /// platform attaches to mouse events; a release that never arrives (Alt+Tab)
 /// is already covered by the focus-edge reset.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+///
+/// An edge carries both the physical key and its logical identity (issue
+/// #5380). A key the layout remaps to a modifier — Caps Lock under XKB's
+/// `ctrl:nocaps`, or a key a layout maps to Control — keeps its non-modifier
+/// code, and Wayland sends the raw hardware code whatever the compositor
+/// remapped, so only the logical identity says the key is Control now. Such a
+/// key sets the modifier's side-agnostic bit, which stands beside the sides so
+/// that a physical Control held at the same time keeps Control down. A key
+/// whose code is the modifier keeps its side even when its logical identity is
+/// not one: AltRight reports AltGraph on some European layouts.
+///
+/// Remapped keys are tracked per physical code rather than as one bit, so two
+/// layout keys mapped to the same modifier release independently.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct HeldModifierKeys {
-    bits: u8,
+    bits: u16,
+    remapped: Vec<RemappedModifier>,
 }
 
 impl HeldModifierKeys {
-    const LSHIFT: u8 = 1 << 0;
-    const RSHIFT: u8 = 1 << 1;
-    const LCONTROL: u8 = 1 << 2;
-    const RCONTROL: u8 = 1 << 3;
-    const LALT: u8 = 1 << 4;
-    const RALT: u8 = 1 << 5;
+    const LSHIFT: u16 = 1 << 0;
+    const RSHIFT: u16 = 1 << 1;
+    const LCONTROL: u16 = 1 << 2;
+    const RCONTROL: u16 = 1 << 3;
+    const LALT: u16 = 1 << 4;
+    const RALT: u16 = 1 << 5;
 
-    fn flag(code: KeyCode) -> Option<u8> {
+    /// The kind and side bit of a physical modifier code.
+    fn physical(code: KeyCode) -> Option<(ModifierKind, u16)> {
+        use ModifierKind::{Alt, Control, Shift};
         Some(match code {
-            KeyCode::ShiftLeft => Self::LSHIFT,
-            KeyCode::ShiftRight => Self::RSHIFT,
-            KeyCode::ControlLeft => Self::LCONTROL,
-            KeyCode::ControlRight => Self::RCONTROL,
-            KeyCode::AltLeft => Self::LALT,
-            KeyCode::AltRight => Self::RALT,
+            KeyCode::ShiftLeft => (Shift, Self::LSHIFT),
+            KeyCode::ShiftRight => (Shift, Self::RSHIFT),
+            KeyCode::ControlLeft => (Control, Self::LCONTROL),
+            KeyCode::ControlRight => (Control, Self::RCONTROL),
+            KeyCode::AltLeft => (Alt, Self::LALT),
+            KeyCode::AltRight => (Alt, Self::RALT),
             _ => return None,
         })
     }
 
-    /// Apply one key edge. Returns false when `code` is not a modifier key.
-    fn record(&mut self, code: KeyCode, pressed: bool) -> bool {
-        let Some(flag) = Self::flag(code) else {
+    /// The modifier a logical key names, when it names one.
+    fn logical(key: &Key) -> Option<ModifierKind> {
+        match key {
+            Key::Named(NamedKey::Shift) => Some(ModifierKind::Shift),
+            Key::Named(NamedKey::Control) => Some(ModifierKind::Control),
+            Key::Named(NamedKey::Alt) => Some(ModifierKind::Alt),
+            _ => None,
+        }
+    }
+
+    /// Remember a key the layout maps to a modifier, one entry per held code.
+    fn remember_remapped(&mut self, code: KeyCode, kind: ModifierKind) {
+        if let Some(entry) = self.remapped.iter_mut().find(|entry| entry.code == code) {
+            entry.kind = kind;
+        } else {
+            self.remapped.push(RemappedModifier { code, kind });
+        }
+    }
+
+    /// Apply one key edge. Returns false when the edge is not a modifier.
+    fn record(&mut self, code: KeyCode, logical: Option<&Key>, pressed: bool) -> bool {
+        // A release must remove the key that was held, even if the layout
+        // names it differently now.
+        if !pressed && let Some(index) = self.remapped.iter().position(|entry| entry.code == code) {
+            self.remapped.remove(index);
+            return true;
+        }
+        let named = logical.and_then(Self::logical);
+        if let Some((kind, bit)) = Self::physical(code) {
+            if !pressed {
+                self.bits &= !bit;
+                return true;
+            }
+            if let Some(named) = named.filter(|&named| named != kind) {
+                self.remember_remapped(code, named);
+            } else {
+                self.bits |= bit;
+            }
+            return true;
+        }
+        let Some(named) = named else {
             return false;
         };
         if pressed {
-            self.bits |= flag;
-        } else {
-            self.bits &= !flag;
+            self.remember_remapped(code, named);
         }
-        true
+        // A non-modifier release that was never recorded changes nothing.
+        pressed
     }
 
     pub(crate) fn clear(&mut self) {
         self.bits = 0;
+        self.remapped.clear();
     }
 
-    /// The modifier set the held keys produce: a side-agnostic bit per modifier.
-    pub(crate) fn state(self) -> ModifiersState {
+    /// The modifier set the held keys produce: physical sides plus the layout
+    /// keys that name a modifier.
+    pub(crate) fn state(&self) -> ModifiersState {
+        let remapped = |kind| self.remapped.iter().any(|entry| entry.kind == kind);
         let mut state = ModifiersState::empty();
         state.set(
             ModifiersState::SHIFT,
-            self.bits & (Self::LSHIFT | Self::RSHIFT) != 0,
+            self.bits & (Self::LSHIFT | Self::RSHIFT) != 0 || remapped(ModifierKind::Shift),
         );
         state.set(
             ModifiersState::CONTROL,
-            self.bits & (Self::LCONTROL | Self::RCONTROL) != 0,
+            self.bits & (Self::LCONTROL | Self::RCONTROL) != 0 || remapped(ModifierKind::Control),
         );
         state.set(
             ModifiersState::ALT,
-            self.bits & (Self::LALT | Self::RALT) != 0,
+            self.bits & (Self::LALT | Self::RALT) != 0 || remapped(ModifierKind::Alt),
         );
         state
     }
@@ -725,15 +800,20 @@ impl HeldModifierKeys {
 /// Shell controls observe the live message pump while gameplay retains its
 /// paused admission snapshot. A3 capture must not latch a modifier into gameplay
 /// when its key-up occurs later in the paused parent.
+///
+/// `logical` is the edge's logical key, which is how a key the layout remaps to
+/// a modifier is seen (see [`HeldModifierKeys`]); a synthetic edge passes
+/// `None`.
 pub(crate) fn record_modifier_key(
     held: &mut HeldModifierKeys,
     live: &mut ModifiersState,
     gameplay: &mut ModifiersState,
     code: KeyCode,
+    logical: Option<&Key>,
     pressed: bool,
     paused: bool,
 ) -> bool {
-    if !held.record(code, pressed) {
+    if !held.record(code, logical, pressed) {
         return false;
     }
     *live = held.state();
@@ -1158,11 +1238,22 @@ mod modifier_owner_tests {
 
     impl Views {
         fn edge(&mut self, code: KeyCode, pressed: bool, paused: bool) -> bool {
+            self.edge_with_logical(code, None, pressed, paused)
+        }
+
+        fn edge_with_logical(
+            &mut self,
+            code: KeyCode,
+            logical: Option<&Key>,
+            pressed: bool,
+            paused: bool,
+        ) -> bool {
             record_modifier_key(
                 &mut self.held,
                 &mut self.live,
                 &mut self.gameplay,
                 code,
+                logical,
                 pressed,
                 paused,
             )
@@ -1198,6 +1289,70 @@ mod modifier_owner_tests {
         assert!(views.edge(KeyCode::ControlLeft, false, false));
         assert_eq!(views.gameplay, ModifiersState::CONTROL);
         assert!(views.edge(KeyCode::ControlRight, false, false));
+        assert!(views.gameplay.is_empty());
+    }
+
+    /// XKB's `ctrl:nocaps` leaves Caps Lock's hardware code in place and names
+    /// the key Control, and Wayland sends that code whatever the compositor
+    /// remapped: the logical identity has to count (issue #5380). The bit is
+    /// side-agnostic, so a physical Control beside it stays held.
+    #[test]
+    fn a_key_the_layout_maps_to_control_counts_as_control() {
+        let mut views = Views::default();
+        let control = Key::Named(NamedKey::Control);
+        assert!(views.edge_with_logical(KeyCode::CapsLock, Some(&control), true, false));
+        assert_eq!(views.gameplay, ModifiersState::CONTROL);
+        assert!(views.edge(KeyCode::ControlLeft, true, false));
+        assert!(views.edge_with_logical(KeyCode::CapsLock, Some(&control), false, false));
+        assert_eq!(
+            views.gameplay,
+            ModifiersState::CONTROL,
+            "the physical Control is still down"
+        );
+        assert!(views.edge(KeyCode::ControlLeft, false, false));
+        assert!(views.gameplay.is_empty());
+        // Unmodified Caps Lock names itself: no modifier, as before.
+        let caps_lock = Key::Named(NamedKey::CapsLock);
+        assert!(!views.edge_with_logical(KeyCode::CapsLock, Some(&caps_lock), true, false));
+        // A key the layout maps to Control has no modifier code of its own.
+        assert!(views.edge_with_logical(KeyCode::SuperLeft, Some(&control), true, false));
+        assert_eq!(views.gameplay, ModifiersState::CONTROL);
+        assert!(views.edge_with_logical(KeyCode::SuperLeft, Some(&control), false, false));
+        assert!(views.gameplay.is_empty());
+    }
+
+    /// Two non-modifier keys can be mapped to the same modifier at once.
+    /// Releasing one must not clear the other's held contribution.
+    #[test]
+    fn two_layout_keys_mapped_to_control_release_independently() {
+        let mut views = Views::default();
+        let control = Key::Named(NamedKey::Control);
+        assert!(views.edge_with_logical(KeyCode::CapsLock, Some(&control), true, false));
+        assert!(views.edge_with_logical(KeyCode::SuperLeft, Some(&control), true, false));
+        assert_eq!(views.gameplay, ModifiersState::CONTROL);
+
+        assert!(views.edge_with_logical(KeyCode::CapsLock, Some(&control), false, false));
+        assert_eq!(
+            views.gameplay,
+            ModifiersState::CONTROL,
+            "SuperLeft still contributes Control"
+        );
+
+        assert!(views.edge_with_logical(KeyCode::SuperLeft, Some(&control), false, false));
+        assert!(views.gameplay.is_empty());
+    }
+
+    /// AltRight reports AltGraph on some European layouts; its code still makes
+    /// the key Alt, so a layout's label does not take the modifier away.
+    #[test]
+    fn a_modifier_code_keeps_its_side_when_its_logical_key_is_not_one() {
+        let mut views = Views::default();
+        let alt_graph = Key::Named(NamedKey::AltGraph);
+        assert!(views.edge_with_logical(KeyCode::AltRight, Some(&alt_graph), true, false));
+        assert_eq!(views.gameplay, ModifiersState::ALT);
+        assert!(!views.edge(KeyCode::KeyA, true, false));
+        assert_eq!(views.gameplay, ModifiersState::ALT);
+        assert!(views.edge_with_logical(KeyCode::AltRight, Some(&alt_graph), false, false));
         assert!(views.gameplay.is_empty());
     }
 }

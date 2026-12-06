@@ -231,13 +231,17 @@ impl Fixture {
             entity.finish_building_construction_for_test();
             entity.position.put_location(coord(&before["position"]));
             entity.health.set_for_test(int(&before["actual_hp"]));
-            entity.estimated_health.reset(int(&before["estimated_hp"]));
             entity
                 .building
                 .repairing
                 .set_for_test(before["paid_repair"] == 1);
             entity.sample_building_health_for_power();
         }
+        sim.substrate
+            .entities
+            .estimated_health_mut_for_test(building)
+            .unwrap()
+            .reset(int(&before["estimated_hp"]));
         set_building_anim_slot(
             sim.object_placement_scope_depth(),
             &mut sim.substrate,
@@ -490,7 +494,12 @@ impl Fixture {
             "{boundary}: actual HP"
         );
         assert_eq!(
-            entity.estimated_health.get(),
+            self.sim
+                .substrate
+                .entities
+                .estimated_health(entity.stable_id())
+                .unwrap()
+                .get(),
             int(&native["estimated_hp"]),
             "{boundary}: estimated HP"
         );

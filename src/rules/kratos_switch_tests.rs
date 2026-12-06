@@ -10,7 +10,7 @@ use crate::rules::kratos_switch;
 /// read of its own.
 fn decides(ini: &IniFile, read: impl FnOnce(&IniSection)) -> bool {
     let (_, reads) = ares_switch::record(|| read(ini.section("General").unwrap()));
-    kratos_switch::KratosInputs::default().decide(&reads)
+    kratos_switch::KratosInputs::default().decide(None, &reads)
 }
 
 /// A key only a Kratos reader found turns Kratos on. The same key read by a
@@ -111,13 +111,20 @@ fn the_player_setting_overrides_the_key_answer() {
         });
     });
     let empty = KeyReads::default();
-    assert!(kratos_switch::KratosInputs::from_passes(&reads, KratosSetting::Auto).decide(&empty));
-    assert!(kratos_switch::KratosInputs::from_passes(&reads, KratosSetting::On).decide(&empty));
-    assert!(!kratos_switch::KratosInputs::from_passes(&reads, KratosSetting::Off).decide(&empty));
     assert!(
-        kratos_switch::KratosInputs::from_passes(&empty_reads(), KratosSetting::On).decide(&empty)
+        kratos_switch::KratosInputs::from_passes(&reads, KratosSetting::Auto).decide(None, &empty)
     );
-    assert!(!kratos_switch::KratosInputs::default().decide(&empty));
+    assert!(
+        kratos_switch::KratosInputs::from_passes(&reads, KratosSetting::On).decide(None, &empty)
+    );
+    assert!(
+        !kratos_switch::KratosInputs::from_passes(&reads, KratosSetting::Off).decide(None, &empty)
+    );
+    assert!(
+        kratos_switch::KratosInputs::from_passes(&empty_reads(), KratosSetting::On)
+            .decide(None, &empty)
+    );
+    assert!(!kratos_switch::KratosInputs::default().decide(None, &empty));
 }
 
 /// The reads of a projection that found no key.
@@ -130,7 +137,9 @@ fn empty_reads() -> crate::rules::ares_switch::KeyReads {
 fn replay_identity_covers_effective_kratos_and_its_firing_offsets() {
     use crate::rules::native_processing::RulesLayerStack;
     use crate::rules::ruleset::RuleSet;
-    use crate::util::kratos_launch::KratosSetting::{Auto, Off, On};
+    // `KratosSetting` is an alias of the shared `ExtensionSetting`, which a
+    // `use` path has to name itself.
+    use crate::util::extension_setting::ExtensionSetting::{Auto, Off, On};
 
     let source = IniFile::from_str("[InfantryTypes]\n0=GI\n[GI]\nPrimary=GUN\nFearless=no\n");
     let hash = |setting, art: &str| {

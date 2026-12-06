@@ -1,3 +1,6 @@
 title: VERA20k
 description: Red Alert 2 Yuri's Revenge — rebuilt from scratch in Rust
 theme: jekyll-theme-minimal
+# The translated READMEs link into the repository, which the site does not serve.
+exclude:
+  - readme

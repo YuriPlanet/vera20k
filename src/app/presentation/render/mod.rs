@@ -179,6 +179,9 @@ impl RenderPhases {
     }
 }
 
+#[cfg(feature = "perf")]
+use crate::app::diagnostics::perf_recorder::RenderPerfStats;
+
 /// Output retained from one production game render.
 ///
 /// The counts are observation-only evidence derived from the same vectors
@@ -193,6 +196,9 @@ pub(crate) struct GameRenderOutput {
     pub particle_draws: Option<Vec<crate::app::presentation::instances::ParticleDrawObservation>>,
     /// Phase spans of this render, for the dashboard's meter and the performance panel.
     pub phases: Option<RenderPhases>,
+    /// Particle build and GPU pass/packed counters for the `perf` CSV.
+    #[cfg(feature = "perf")]
+    pub perf_stats: RenderPerfStats,
     /// The frame of this render's software cursor sprite, for a zoomed
     /// match's window pass (`window_ui::draw_battlefield`).
     pub software_cursor: Option<crate::app::presentation::ui_overlays::SoftwareCursorDraw>,
@@ -425,7 +431,7 @@ pub(crate) fn render_game(
     // palette sampling must use this frame's clamped camera and zoom.
     //
     // One camera draws the battlefield at the window's pixels at every zoom
-    // (`docs/zoom-one-pass.md`): the composition is the frame's rect in the
+    // (`docs/en/zoom-one-pass.md`): the composition is the frame's rect in the
     // window, the world camera's zoom is the wheel zoom times the Options
     // scale `frame_scale`, and the UI camera scales the frame's pixels by
     // `frame_scale`. World pixels stay `frame / z`: what the instances, the
@@ -543,7 +549,7 @@ pub(crate) fn render_game(
         world_camera.zoom,
         hd_art_on,
     );
-    // VERA-only, experimental (docs/zoom-one-pass.md): picture frames of art
+    // VERA-only, experimental (docs/en/zoom-one-pass.md): picture frames of art
     // above 1x stream in at their own resolution while the camera zooms in.
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
     if let Some(sprites) = presentation.sprite_atlas.as_ref()
@@ -705,12 +711,12 @@ pub(crate) fn render_game(
         }
     }
 
-    // Phase 4: Update minimap + build UI instances (selection, health, placement).
+    // Phase 4: Prepare the minimap and build UI instances (selection, health, placement).
     let rules_source = crate::app::shell_rules::RulesSource::of(
         state.frontend.shell_route,
         &state.frontend.screen,
     );
-    build_instances::update_minimap(
+    build_instances::prepare_minimap(
         &state.platform,
         &state.renderer,
         &state.frontend,
@@ -718,7 +724,6 @@ pub(crate) fn render_game(
         rules_source,
         &state.shell_rules,
         &state.settings,
-        &local_owner,
     );
     let rules_source = crate::app::shell_rules::RulesSource::of(
         state.frontend.shell_route,
@@ -768,6 +773,12 @@ pub(crate) fn render_game(
         &state.shell_rules,
         &state.strings,
         &state.settings,
+    );
+    build_instances::update_minimap(
+        &state.config,
+        &state.renderer,
+        &mut state.match_state,
+        local_owner.as_deref(),
     );
     let after_sidebar = render_started.map(|_| Instant::now());
 
@@ -955,6 +966,11 @@ pub(crate) fn render_game(
     // with the action stores (6D48F1), then LineTrail556D40 (6D4673) and the
     // radiation beams. A draw that owes no composite steps none of them.
     let frame_rate = presentation.detail.borrow().frame_rate();
+    let phobos = state
+        .match_state
+        .sim_runtime
+        .presentation()
+        .is_some_and(|runtime| runtime.resources.rules.phobos());
     for _ in 0..steps {
         presentation.lasers.composite(&mut main);
         presentation
@@ -964,7 +980,7 @@ pub(crate) fn render_game(
             });
         presentation
             .airstrike_shades
-            .step(&ui.tactical_line_calls, &main);
+            .step(&ui.tactical_line_calls, &main, phobos);
         presentation.line_trails.composite(
             |id| Some(sim?.projectiles().get(id)?.position()),
             |owner, coord| {
@@ -1155,6 +1171,7 @@ pub(crate) fn render_game(
             viewport_rect: &sidebar.viewport_rect,
             smooth_chrome: sidebar.smooth_chrome,
             smooth_command_bar: sidebar.smooth_command_bar,
+            module_field_sheets: &world.module_field.sheet_runs,
         },
     );
     let finished = render_started.map(|_| Instant::now());
@@ -1202,6 +1219,21 @@ pub(crate) fn render_game(
                 .unwrap()
                 .duration_since(after_lights.unwrap()),
     });
+    #[cfg(feature = "perf")]
+    let perf_stats = {
+        let packed = state.renderer.terrain_draw_renderer.packed_frame_stats();
+        RenderPerfStats {
+            render_particles: world.particle_build.build_time,
+            particles_drawn: world.particle_build.particles_drawn,
+            translucent_particles_drawn: world.particle_build.translucent_particles_drawn,
+            render_passes: state.renderer.terrain_draw_renderer.closed_passes(),
+            render_submissions: state.renderer.terrain_draw_renderer.submissions() + 1,
+            packed_stages: packed.stages,
+            packed_waves: packed.waves,
+            packed_passes: packed.passes,
+            packed_pieces: packed.pieces,
+        }
+    };
     state
         .match_state
         .match_presentation
@@ -1213,6 +1245,8 @@ pub(crate) fn render_game(
         times,
         particle_draws: world.particle_draws,
         phases,
+        #[cfg(feature = "perf")]
+        perf_stats,
         software_cursor: ui.software_cursor_draw,
     })
 }
@@ -1267,7 +1301,7 @@ fn update_native_z_origin(
 ///
 /// The logical pixels are world pixels, the frame's divided by the wheel
 /// zoom. The battlefield is drawn at the window's pixels
-/// (`docs/zoom-one-pass.md`), each logical pixel a block of the world
+/// (`docs/en/zoom-one-pass.md`), each logical pixel a block of the world
 /// camera's zoom (the wheel zoom times the Options scale), so the viewport
 /// takes the camera's zoom (the stores' zoom mode, 1 at the original's).
 pub(crate) fn tactical_surface_line_viewport(
@@ -1696,6 +1730,7 @@ fn upload_to_gpu(
     pool.upload("cell_sparkles", &world.cell_sparkles);
     pool.upload("module_field_fill", &world.module_field.fills);
     pool.upload("module_field_art", &world.module_field.pictures);
+    pool.upload("module_field_sheets", &world.module_field.sheet_pictures);
     pool.upload("module_field_text", &world.module_field.text);
     // The parts' pictures come from the sidebar's atlas and zoom with the frame.
     pool.upload(

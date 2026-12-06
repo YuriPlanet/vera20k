@@ -47,7 +47,7 @@ proxied requests is the gateway's. To give each browser player its own limits,
 set `VERA_GATEWAY_KEY` to the lobby Worker's `GATEWAY_KEY` secret, a random string
 of at least 32 characters (`openssl rand -hex 32`). The gateway then names each
 player's address (the socket peer, or `VERA_CLIENT_IP_HEADER`) with the headers
-[the lobby protocol](../../../docs/lobby-protocol.md) defines for it. Unset, every
+[the lobby protocol](../../../docs/en/lobby-protocol.md) defines for it. Unset, every
 browser player shares the gateway's address and limits.
 
 The browser's `WS_PROXY_URL` is compiled into its `wasm-net` build, defaulting to

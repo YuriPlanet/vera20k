@@ -265,8 +265,8 @@ pub struct WarheadType {
     /// read by `TechnoClass::What_Weapon_Should_I_Use @ 0x006F3481`.
     pub airstrike: bool,
     /// Phobos `AirstrikeTargets=`: which target kinds an `Airstrike=` warhead
-    /// may designate. Default `buildings`.
-    #[cfg(feature = "phobos")]
+    /// may designate. Default `buildings`. The value is retained even when
+    /// Phobos is off; `RuleSet::phobos()` decides whether it acts.
     pub airstrike_targets: crate::rules::airstrike_targets::AirstrikeTargets,
     /// Radiation contamination. `WarheadTypeClass+0x177`, written by
     /// `WarheadTypeClass::ReadINI` @ `0x0075d9c7` from the key string at
@@ -310,7 +310,7 @@ pub struct WarheadType {
     /// for it (`0x00468E9F`). The one stock `EMEffect=yes`, `[EMPuls]`, is
     /// mounted by no stock weapon.
     pub em_effect: bool,
-    /// Tiberian Sun's `LimpetFactor=` (docs/ts-limpets.md): the speed a
+    /// Tiberian Sun's `LimpetFactor=` (docs/en/ts-limpets.md): the speed a
     /// limpeted vehicle loses, in percent. Firestorm 2.0
     /// `WarheadTypeClass::Read_INI @ 0x0066EE30` reads it on every pass
     /// (`0x0066F15B..0x0066F19F`) through `INIClass::Get_Double @ 0x004DD970`
@@ -320,7 +320,7 @@ pub struct WarheadType {
     /// into a limpet attach (`sim::limpet`), so `35%` truncates to 0 and
     /// fires as an ordinary bullet.
     pub limpet_factor: i32,
-    /// Tiberian Sun Firestorm's web keys (`docs/ts-webs.md`), projected from
+    /// Tiberian Sun Firestorm's web keys (`docs/en/ts-webs.md`), projected from
     /// the Rules passes. `None` is the constructor's: not `Webby=`.
     pub web: Option<WarheadWeb>,
 
@@ -430,7 +430,7 @@ pub struct WarheadType {
     pub phobos_anim: crate::rules::phobos_warhead_anim::PhobosWarheadAnimRules,
 }
 
-/// Tiberian Sun Firestorm's web keys of one warhead (`docs/ts-webs.md`).
+/// Tiberian Sun Firestorm's web keys of one warhead (`docs/en/ts-webs.md`).
 /// gamemd reads none of them; Firestorm 2.0 `WarheadTypeClass::Read_INI`
 /// `0x0066EE30` reads them through `INIClass::Get_Bool` `0x004DE0C0` and
 /// `Get_Int` `0x004DD0C0`, the same readers as gamemd's `ReadBool` and
@@ -775,12 +775,11 @@ impl WarheadType {
             mind_control: section.read_bool("MindControl", false),
             poison: section.read_bool("Poison", false),
             airstrike: section.read_bool("Airstrike", false),
-            #[cfg(feature = "phobos")]
-            airstrike_targets: {
+            airstrike_targets: crate::rules::phobos_switch::phobos_read(|| {
                 let raw = section.read_string("AirstrikeTargets", "", 0x100);
                 crate::rules::airstrike_targets::AirstrikeTargets::parse(&raw)
                     .unwrap_or(crate::rules::airstrike_targets::AirstrikeTargets::DEFAULT)
-            },
+            }),
             radiation: section.read_bool("Radiation", false),
             culling: section.read_bool("Culling", false),
             paralyzes: section.read_int("Paralyzes", 0),

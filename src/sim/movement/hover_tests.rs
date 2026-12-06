@@ -52,16 +52,17 @@ fn mark_all_occupation_bits_matches_original_head_and_raw_plane_controls() {
             .position
             .set_exact_z_leptons_for_test(Some(int(&input["location"][2])));
         entity.lifecycle.set_in_limbo_for_test(false);
-        entity.set_foot_occupation_enabled(false);
         entity.set_on_bridge(input["on_bridge"].as_bool().unwrap());
         let mut loco =
             LocomotorState::for_test_kind(crate::rules::locomotor_type::LocomotorKind::Hover);
         loco.set_runtime_payload_for_test(
-            super::super::locomotion::piggyback::LocomotorRuntimePayload::Hover(HoverRuntime {
-                destination: slot(&input["destination"]),
-                head: slot(&input["head"]),
-                ..HoverRuntime::default()
-            }),
+            super::super::locomotion::piggyback::LocomotorRuntimePayload::Hover(Box::new(
+                HoverRuntime {
+                    destination: slot(&input["destination"]),
+                    head: slot(&input["head"]),
+                    ..HoverRuntime::default()
+                },
+            )),
         );
         entity.locomotor = Some(loco);
         entity
@@ -79,6 +80,9 @@ fn mark_all_occupation_bits_matches_original_head_and_raw_plane_controls() {
             .unwrap()
             .clone();
         sim.substrate.entities.insert(entity);
+        sim.substrate
+            .entities
+            .set_foot_occupation_enabled_for_test(1, false);
         for cell in row["before_mark"]["raw_cells"].as_array().unwrap() {
             let rx = int(&cell["cell"][0]) as u16;
             let ry = int(&cell["cell"][1]) as u16;
@@ -127,7 +131,7 @@ fn mark_all_occupation_bits_matches_original_head_and_raw_plane_controls() {
         let actual = serde_json::json!({
             "head": unslot(hover.head), "destination": unslot(hover.destination),
             "location": [location.x, location.y, location.z],
-            "occupation_enabled": entity.foot_occupation_enabled(),
+            "occupation_enabled": sim.substrate.entities.foot_occupation_enabled(1),
             "path_head": entity.navigation.path_replay().remaining_directions().first().map_or(-1, |&word| i32::from(word)),
             "raw_cells": raw_cells,
         });
@@ -297,13 +301,15 @@ fn power_off_matches_original_execution() {
         );
         locomotor.set_powered_for_test(row["powered"].as_bool().unwrap());
         locomotor.set_runtime_payload_for_test(
-            super::super::locomotion::piggyback::LocomotorRuntimePayload::Hover(HoverRuntime {
-                destination: slot(&row["destination"]),
-                head: slot(&row["head"]),
-                shove_turning: row["shove"][0].as_bool().unwrap(),
-                shove_steps: int(&row["shove"][1]),
-                ..HoverRuntime::default()
-            }),
+            super::super::locomotion::piggyback::LocomotorRuntimePayload::Hover(Box::new(
+                HoverRuntime {
+                    destination: slot(&row["destination"]),
+                    head: slot(&row["head"]),
+                    shove_turning: row["shove"][0].as_bool().unwrap(),
+                    shove_steps: int(&row["shove"][1]),
+                    ..HoverRuntime::default()
+                },
+            )),
         );
         entity.locomotor = Some(locomotor);
         entity

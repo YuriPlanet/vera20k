@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
 // The radar's primary surface (RadarClass::Update 0x00656EC0): each aperture
 // pixel's generated terrain under its cell's shroud and fog (RenderCellPixel
 // 0x00655C50), then the object, radar-event and beacon stores in update
@@ -13,7 +17,7 @@ struct Params {
     hd_size: vec2i,
     plane_size: vec2u,
     hd_scale: u32,
-    // 0: every cell revealed; 1: the viewer's cell flags; 2: no plane.
+    // 0: revealed, 1: viewer's cell flags, 2: shrouded, 3: cached pixel flags.
     visibility: u32,
     // The plane's flag bits (sim::vision), and the flags of the map's
     // fallback Cell.
@@ -30,6 +34,7 @@ struct Params {
 @group(0) @binding(3) var plane: texture_2d<u32>;
 @group(0) @binding(4) var hd_terrain: texture_2d<u32>;
 @group(0) @binding(5) var hd_cells: texture_2d<u32>;
+@group(0) @binding(6) var hd_flags: texture_2d<u32>;
 @group(1) @binding(0) var composite: texture_2d<u32>;
 
 // COLOR_SHROUD, opaque black.
@@ -64,9 +69,23 @@ fn cell_flags(cell: u32) -> u32 {
 // IsShrouded, else the terrain. Both test the pixel's Cell raised by its
 // ground height; an odd level tests two Cells, fogged only when both are and
 // shrouded only when neither is open. Half-bright halves each R5G6B5 channel.
-fn cell_pixel(word: u32, cells: vec2u) -> u32 {
+fn shade_pixel(word: u32, fogged: bool, open: bool) -> u32 {
+    if fogged {
+        return rgb565_bytes((word >> 1u) & 0x7befu);
+    }
+    if open {
+        return rgb565_bytes(word);
+    }
+    return SHROUD;
+}
+
+fn cell_pixel(word: u32, cells: vec2u, cached: texture_2d<u32>, pixel: vec2i) -> u32 {
     if params.visibility == 0u {
         return rgb565_bytes(word);
+    }
+    if params.visibility == 3u {
+        let flags = textureLoad(cached, pixel, 0).r;
+        return shade_pixel(word, (flags & params.gap_fog) != 0u, (flags & params.revealed) != 0u);
     }
     if params.visibility != 1u {
         return SHROUD;
@@ -79,13 +98,7 @@ fn cell_pixel(word: u32, cells: vec2u) -> u32 {
         fogged = fogged && (next & params.gap_fog) != 0u;
         open = open || (next & params.revealed) != 0u;
     }
-    if fogged {
-        return rgb565_bytes((word >> 1u) & 0x7befu);
-    }
-    if open {
-        return rgb565_bytes(word);
-    }
-    return SHROUD;
+    return shade_pixel(word, fogged, open);
 }
 
 // A native aperture pixel before the stores: the shroud fill around the
@@ -95,7 +108,7 @@ fn native_terrain(pixel: vec2i) -> u32 {
     if any(local < vec2i(0)) || any(local >= params.size) {
         return SHROUD;
     }
-    return cell_pixel(textureLoad(terrain, local, 0).r, textureLoad(cells, local, 0).rg);
+    return cell_pixel(textureLoad(terrain, local, 0).r, textureLoad(cells, local, 0).rg, plane, local);
 }
 
 // One triangle over the whole target.
@@ -142,9 +155,7 @@ fn fs_present(@builtin(position) position: vec4f) -> @location(0) vec4f {
     return presented(textureLoad(composite, vec2i(position.xy), 0).r);
 }
 
-// VERA's HD radar: a native pixel a store changed covers its whole block;
-// elsewhere each HD pixel shows the HD terrain under its own cell's shroud
-// and fog, with the shroud fill around the HD surface.
+// A native store covers its whole HD block. Terrain retains each fine texel separately.
 @fragment
 fn fs_hd(@builtin(position) position: vec4f) -> @location(0) vec4f {
     let pixel = vec2i(position.xy);
@@ -158,5 +169,5 @@ fn fs_hd(@builtin(position) position: vec4f) -> @location(0) vec4f {
         return presented(SHROUD);
     }
     return presented(cell_pixel(textureLoad(hd_terrain, local, 0).r,
-                                textureLoad(hd_cells, local, 0).rg));
+                                textureLoad(hd_cells, local, 0).rg, hd_flags, local));
 }

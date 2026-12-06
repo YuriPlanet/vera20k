@@ -1,4 +1,4 @@
-//! VERA-only, experimental model art (`Model=`, `docs/picture-model-art.md`),
+//! VERA-only, experimental model art (`Model=`, `docs/en/picture-model-art.md`),
 //! chain 5: the voxel art that is not a unit body. A building's voxel guns, a
 //! `Voxel=yes` projectile and a debris piece whose art section declares
 //! `Model=` draw the model in place of their VXL, through the same model
@@ -110,8 +110,8 @@ pub(super) struct BuildingGunDraw {
     pub barrel_elevation: u16,
     /// The turret's and the barrel's recoil translations.
     pub recoil: [f32; 2],
-    /// `TurretOffset=` of the building's art, in leptons.
-    pub turret_offset: i32,
+    /// `TurretOffset=` of the building's art, in leptons, one value per axis.
+    pub turret_offset: [i32; 3],
     /// The building's draw point plus `TurretAnimX=`/`TurretAnimY=`.
     pub anchor: [f32; 2],
     pub lift_px: i32,

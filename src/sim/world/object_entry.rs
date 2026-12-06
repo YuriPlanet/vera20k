@@ -158,11 +158,23 @@ impl<'a> EntryReadContext<'a> {
     /// Blocker `id`'s facts, kept by a search or read where they are asked
     /// ([`Blocker`]), with its entity for the rare reads they leave out.
     fn blocker(&self, id: u64) -> Option<(Blocker<'a>, &'a GameEntity)> {
-        let (slot, entity) = self.entities.get_in_slot(id)?;
+        let (slot, entity) = self.entities.get_in_hot_slot(id)?;
         let frame = self.session.binary_frame();
         let blocker = match self.facts {
-            Some(facts) => Blocker::Kept(facts.blocker(slot, || BlockerFacts::of(entity, frame))),
-            None => Blocker::Live(entity, frame),
+            Some(facts) => Blocker::Kept(facts.blocker(slot.index(), || {
+                BlockerFacts::of(
+                    entity,
+                    self.entities.mover_facts_at(slot),
+                    self.entities.foot_occupation_enabled_at(slot),
+                    frame,
+                )
+            })),
+            None => Blocker::Live(
+                entity,
+                self.entities.mover_facts_at(slot),
+                self.entities.foot_occupation_enabled_at(slot),
+                frame,
+            ),
         };
         Some((blocker, entity))
     }
@@ -612,6 +624,56 @@ pub(crate) fn foot_can_enter(
     args: crate::sim::movement::infantry_entry::InfantryEntryArgs,
     rules: &RuleSet,
 ) -> Result<u8, String> {
+    foot_can_enter_with_facts(
+        playfield_bounds,
+        object_placement_scope_depth,
+        occupancy,
+        raw_occupation,
+        entities,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        fog,
+        alliances,
+        teams,
+        houses,
+        resolved_terrain,
+        overlays,
+        ares_firestorm,
+        id,
+        cell,
+        args,
+        rules,
+        None,
+    )
+}
+
+/// [`foot_can_enter`] reading kept [`EntryFacts`] when a parallel batch shares
+/// one unchanged world snapshot.
+pub(crate) fn foot_can_enter_with_facts(
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    id: u64,
+    cell: Cell,
+    args: crate::sim::movement::infantry_entry::InfantryEntryArgs,
+    rules: &RuleSet,
+    facts: Option<&EntryFacts>,
+) -> Result<u8, String> {
     if entities.get(id).is_none_or(|e| {
         !matches!(
             e.category(),
@@ -651,7 +713,7 @@ pub(crate) fn foot_can_enter(
         ares_firestorm,
         id,
         rules,
-        None,
+        facts,
     )?
     .can_enter(cell, args)
 }

@@ -172,9 +172,6 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
             entity
                 .attack_target
                 .set_for_test(Some(TargetKind::Cell(0, 0)));
-            entity
-                .passive_scan
-                .set_passively_acquired_target_for_test(true);
         }
         entity.locomotor = Some(LocomotorState::for_test_kind(match category {
             EntityCategory::Unit => LocomotorKind::Drive,
@@ -206,7 +203,15 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
                 z: 17,
             },
         ));
+        let entity_id = entity.stable_id();
         sim.substrate.entities.insert(entity);
+        if category != EntityCategory::Unit {
+            sim.substrate
+                .entities
+                .passive_scan_mut_for_test(entity_id)
+                .unwrap()
+                .set_passively_acquired_target_for_test(true);
+        }
         let original_building_owner = sim.interner.intern("Russians");
         // Keep the later combat/capture target adjacent to the Tube exit.
         // A marked building on the exit itself correctly blocks finalization.
@@ -275,7 +280,13 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
             );
             if category == EntityCategory::Unit {
                 assert!(entity.attack_target.target().is_none());
-                assert!(!entity.passive_scan.acquired());
+                assert!(
+                    !sim.substrate
+                        .entities
+                        .passive_scan(entity.stable_id())
+                        .unwrap()
+                        .acquired()
+                );
                 assert!(crate::sim::movement::motion_query::is_moving(&entity) != Some(true));
                 assert_eq!(
                     entity.seldom.mega_mission.destination(),
@@ -283,7 +294,13 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
                 );
                 assert!(entity.seldom.mega_mission.is_attack_move());
             } else {
-                assert!(entity.passive_scan.acquired());
+                assert!(
+                    sim.substrate
+                        .entities
+                        .passive_scan(entity.stable_id())
+                        .unwrap()
+                        .acquired()
+                );
                 assert!(matches!(
                     entity.attack_target.target(),
                     Some(crate::sim::combat::TargetKind::Cell(0, 0))

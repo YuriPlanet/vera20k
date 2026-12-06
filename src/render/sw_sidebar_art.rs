@@ -95,7 +95,7 @@ pub fn build_sw_sidebar_art(
     Some(SwSidebarArt { texture, entries })
 }
 
-/// The PCX, or VERA's `NAME.png` beside it (docs/picture-model-art.md,
+/// The PCX, or VERA's `NAME.png` beside it (docs/en/picture-model-art.md,
 /// "Interface art").
 fn load_pcx(asset_manager: &AssetManager, rules: &RuleSet, name: &str) -> Option<NativePcxImage> {
     let image = crate::render::sidebar_cameo_atlas::load_interface_pcx(

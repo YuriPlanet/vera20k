@@ -109,10 +109,8 @@ oracles, scripts) until steps 1 and 2 are clean.
      `git checkout --detach <PR head SHA>`, then merge `origin/main`.
    - Push a slot merge to the contributor's branch, and confirm the PR head
      equals the SHA you pushed.
-   - Complete the [independent critic review](../_shared/review.md) of the
-     proposed change before merging. An earlier review under those rules
-     counts. Fix confirmed in-scope issues and verify the fixes. Confirm the
-     PR head after pushing any fixes.
+   - Complete the [critic review](../../../AGENTS.md#critic-review) for the
+     proposed change. Confirm the PR head after pushing any fixes.
    - Squash-merge as [Contributor attribution](#contributor-attribution) says:
      `gh pr merge <N> --squash` with an explicit `--subject`, `--body-file` and
      `--match-head-commit <actual head SHA>`. Write "Part of #N" unless the PR

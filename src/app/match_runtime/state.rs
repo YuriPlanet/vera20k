@@ -257,9 +257,14 @@ impl MatchState {
             return;
         };
         let sim = &runtime.simulation;
+        let local = if sim.session().replay_observer() {
+            None
+        } else {
+            scenario_local_owner(sim)
+        };
         let map = self.match_presentation.colour_override(
             sim,
-            scenario_local_owner(sim),
+            local,
             self.match_presentation.team_by_owner.as_ref(),
             &runtime.resources.rules.enemy_team_palette,
         );

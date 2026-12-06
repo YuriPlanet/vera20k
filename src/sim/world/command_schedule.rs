@@ -2364,28 +2364,19 @@ impl Simulation {
             .expect("component command dispatch must succeed")
     }
 
-    /// Wasm modules' house orders (RFC 0001 section 6g), after the frame's
-    /// player commands: each order is the player commands its house's player
-    /// would send, spread as a player's group order is and executed by the
-    /// same receiver. Returns whether one spawned an object.
-    pub(super) fn run_ext_module_orders(
+    /// VERA improvement: a computer house's own orders (VERA AI's commander,
+    /// `sim::vera_commander`), executed as the Wasm modules' house orders
+    /// are: each group is the player commands its house's player would send,
+    /// spread as a player's group order is and executed by the same receiver.
+    /// Returns whether one spawned an object.
+    pub(crate) fn apply_house_order_groups(
         &mut self,
+        groups: Vec<Vec<CommandEnvelope>>,
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
-        if self.ext_modules.is_empty() {
-            return false;
-        }
         let mut spawned = false;
-        for mut order in crate::sim::ext_modules::take_due_orders(
-            &self.substrate.entities,
-            &self.interner,
-            &mut self.houses,
-            &mut self.ext_modules,
-            self.session.binary_frame(),
-            self.session.tick(),
-            rules,
-        ) {
+        for mut order in groups {
             adjust_staged_megamission_destinations(
                 self.playfield_bounds(),
                 self.object_placement_scope_depth(),
@@ -2408,7 +2399,6 @@ impl Simulation {
                 rules,
                 None,
             );
-            // One order is one `Commanded` serial.
             self.ext_modules.begin_command_group();
             for command in &order {
                 spawned |= self
@@ -2423,6 +2413,30 @@ impl Simulation {
             }
         }
         spawned
+    }
+
+    /// Wasm modules' house orders (RFC 0001 section 6g), after the frame's
+    /// player commands: each order is the player commands its house's player
+    /// would send, spread as a player's group order is and executed by the
+    /// same receiver. Returns whether one spawned an object.
+    pub(super) fn run_ext_module_orders(
+        &mut self,
+        rules: &RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> bool {
+        if self.ext_modules.is_empty() {
+            return false;
+        }
+        let groups = crate::sim::ext_modules::take_due_orders(
+            &self.substrate.entities,
+            &self.interner,
+            &mut self.houses,
+            &mut self.ext_modules,
+            self.session.binary_frame(),
+            self.session.tick(),
+            rules,
+        );
+        self.apply_house_order_groups(groups, rules, frame_effects)
     }
 }
 

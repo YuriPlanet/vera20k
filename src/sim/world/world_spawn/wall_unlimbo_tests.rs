@@ -37,14 +37,246 @@ fn arena() -> (Simulation, RuleSet, OverlayTypeRegistry) {
 }
 
 fn arena_from(rules: &str) -> (Simulation, RuleSet, OverlayTypeRegistry) {
+    arena_with_art(rules, ART)
+}
+
+fn arena_with_art(rules: &str, art: &str) -> (Simulation, RuleSet, OverlayTypeRegistry) {
     let ini = IniFile::from_str(rules);
-    let art = IniFile::from_str(ART);
+    let art = IniFile::from_str(art);
     let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).expect("fixture rules");
     rules.install_art_data(ArtRegistry::from_ini(&art));
     let registry = OverlayTypeRegistry::from_ini(&ini, None);
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
     *sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
     (sim, rules, registry)
+}
+
+/// Overlay identities are their physical list positions. Supply all slots up
+/// to the Soviet wall (26) and let an ordinary building occupy one rules role.
+fn connection_arena(role: &str, foundation: &str) -> (Simulation, RuleSet, OverlayTypeRegistry) {
+    use std::fmt::Write;
+    let mut overlays = String::from("3=MODWALL\n");
+    for index in 4..26 {
+        writeln!(overlays, "{index}=FILL{index}").unwrap();
+    }
+    overlays.push_str("26=NAWALL\n");
+    let rules = RULES
+        .replace("3=MODWALL\n", &overlays)
+        .replace("WallTower=TOWER\nGDIGateOne=GATE", &format!("{role}=GATE"))
+        + "[NAWALL]\nWall=yes\nStrength=100\nDamageLevels=3\n\
+           [Warheads]\n0=DEMOLITION\n[DEMOLITION]\nWallAbsoluteDestroyer=yes\nCellSpread=0\n";
+    let art = ART.replace(
+        "[GATE]\nFoundation=1x1",
+        &format!("[GATE]\nFoundation={foundation}"),
+    );
+    arena_with_art(&rules, &art)
+}
+
+#[test]
+fn placed_gates_and_towers_connect_existing_walls_on_the_retail_sides() {
+    // Executing gamemd 480510 for N/E/S/W gives masks A/5 for gate one/two,
+    // F for the GDI tower, and zero for the other wall family.
+    for (role, foundation, width, height, allied, soviet) in [
+        ("GDIGateOne", "3x1", 3, 1, 0xA, 0),
+        ("GDIGateTwo", "1x3", 1, 3, 0x5, 0),
+        ("NodGateOne", "3x1", 3, 1, 0, 0xA),
+        ("NodGateTwo", "1x3", 1, 3, 0, 0x5),
+        ("WallTower", "1x1", 1, 1, 0xF, 0),
+        ("GDIPowerPlant", "1x1", 1, 1, 0, 0),
+    ] {
+        for (wall, mask) in [(0, allied), (GAWALL, allied), (26, soviet)] {
+            let (mut sim, rules, registry) = connection_arena(role, foundation);
+            let sides = [
+                ((10, 9), 4),
+                ((10 + width, 10), 8),
+                ((10, 10 + height), 1),
+                ((9, 10), 2),
+            ];
+            let grid = sim.map.overlay_grid.as_mut().unwrap();
+            for ((x, y), _) in sides {
+                grid.place_overlay(x, y, wall, 0);
+            }
+            sim.spawn_object_with_overlay_registry(
+                "GATE",
+                "Americans",
+                10,
+                10,
+                0,
+                &rules,
+                &registry,
+            )
+            .expect("gate or tower placed");
+            let grid = sim.map.overlay_grid.as_ref().unwrap();
+            for ((x, y), bit) in sides {
+                let cell = grid.cell(x, y);
+                assert_eq!(
+                    (cell.overlay_id, cell.overlay_data),
+                    (Some(wall), mask & bit),
+                    "{role}, wall {wall}, cell ({x},{y})"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn damaged_wall_keeps_its_gate_connection_until_the_gate_is_destroyed() {
+    use crate::map::overlay_mark::OverlayMarkOutcome;
+    use crate::sim::combat::{RAD_NO_ATTACKER, world_receiver::apply_area_damage};
+    use crate::sim::projectile::ProjectileCoord;
+
+    let (mut sim, rules, registry) = connection_arena("GDIGateOne", "3x1");
+    let gate = sim
+        .spawn_object_with_overlay_registry("GATE", "Americans", 10, 10, 0, &rules, &registry)
+        .unwrap();
+    for cell in [(9, 10), (8, 10), (9, 9)] {
+        assert_eq!(
+            sim.mark_overlay_for_test(&rules, &registry, cell, GAWALL),
+            OverlayMarkOutcome::Marked
+        );
+    }
+    let grid = sim.map.overlay_grid.as_mut().unwrap();
+    assert_eq!(grid.cell(9, 10).overlay_data, 0xB);
+    grid.set_overlay_data(9, 10, 0x2B);
+    let owner = sim.interner.get("Americans").unwrap();
+    grid.set_wall_owner(9, 9, owner);
+    assert!(sim.sell_wall_at_cell(
+        owner.into(),
+        None,
+        9,
+        9,
+        false,
+        &rules,
+        &registry,
+        &mut crate::sim::world::FrameEffects::empty()
+    ));
+    assert_eq!(
+        sim.map
+            .overlay_grid
+            .as_ref()
+            .unwrap()
+            .cell(9, 10)
+            .overlay_data,
+        0x2A
+    );
+    let demolition = sim.interner.intern("DEMOLITION");
+    apply_area_damage(
+        &mut sim,
+        &rules,
+        Some(&registry),
+        ProjectileCoord::new(8 * 256 + 128, 10 * 256 + 128, 0),
+        200,
+        rules.warhead("DEMOLITION").unwrap(),
+        false,
+        (RAD_NO_ATTACKER, None, demolition),
+        &mut crate::sim::world::FrameEffects::empty(),
+    );
+    assert_eq!(
+        sim.map
+            .overlay_grid
+            .as_ref()
+            .unwrap()
+            .cell(8, 10)
+            .overlay_id,
+        None
+    );
+    let end = sim.map.overlay_grid.as_ref().unwrap().cell(9, 10);
+    assert_eq!((end.overlay_id, end.overlay_data), (Some(GAWALL), 0x22));
+
+    sim.substrate
+        .entities
+        .get_mut(gate)
+        .unwrap()
+        .health
+        .set_for_test(0);
+    sim.techno_limbo_with_rules(gate, &rules);
+    assert_eq!(
+        sim.map
+            .overlay_grid
+            .as_ref()
+            .unwrap()
+            .cell(9, 10)
+            .overlay_id,
+        None
+    );
+}
+
+#[test]
+fn wall_connections_walk_past_dead_buildings_and_skip_the_bridge_deck() {
+    use crate::sim::cell_kernel::WallFamily;
+    use crate::sim::occupancy::CellListInsertion::AppendBuilding;
+
+    let (mut sim, rules, registry) = connection_arena("GDIGateOne", "1x1");
+    let mut spawn = |x| {
+        sim.spawn_object_with_overlay_registry("GATE", "Russians", x, 12, 0, &rules, &registry)
+            .unwrap()
+    };
+    let (dead, deck, live) = (spawn(10), spawn(12), spawn(14));
+    sim.substrate
+        .entities
+        .get_mut(dead)
+        .unwrap()
+        .health
+        .set_for_test(0);
+    let at = (17, 12);
+    let connects = |sim: &Simulation| {
+        sim.substrate
+            .wall_buildings(&sim.interner, &rules)
+            .connects(at, WallFamily::Gdi, true)
+    };
+    sim.substrate.occupancy.add(
+        at.0,
+        at.1,
+        dead,
+        MovementLayer::Ground,
+        None,
+        AppendBuilding,
+    );
+    sim.substrate.occupancy.add(
+        at.0,
+        at.1,
+        deck,
+        MovementLayer::Bridge,
+        None,
+        AppendBuilding,
+    );
+    assert!(!connects(&sim));
+    sim.substrate.occupancy.add(
+        at.0,
+        at.1,
+        live,
+        MovementLayer::Ground,
+        None,
+        AppendBuilding,
+    );
+    assert!(connects(&sim));
+}
+
+#[test]
+fn destroying_the_only_supporting_tower_disconnects_a_damaged_wall() {
+    let (mut sim, rules, registry) = connection_arena("WallTower", "1x1");
+    let tower = sim
+        .spawn_object_with_overlay_registry("GATE", "Russians", 10, 10, 0, &rules, &registry)
+        .unwrap();
+    let owner = sim.interner.get("Americans").unwrap();
+    let grid = sim.map.overlay_grid.as_mut().unwrap();
+    grid.place_owned_wall(9, 10, GAWALL, 0x22, owner);
+    sim.substrate
+        .entities
+        .get_mut(tower)
+        .unwrap()
+        .health
+        .set_for_test(0);
+    sim.techno_limbo_with_rules(tower, &rules);
+    assert_eq!(
+        sim.map
+            .overlay_grid
+            .as_ref()
+            .unwrap()
+            .cell(9, 10)
+            .overlay_id,
+        None
+    );
 }
 
 /// Places `ty` for the human house on its own GAWALL at (10, 10), beside a

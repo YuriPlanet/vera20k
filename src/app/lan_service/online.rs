@@ -82,7 +82,7 @@ pub(crate) fn install_online_transport(
 }
 
 /// The admission every participant of a direct spawn derives from the same
-/// launch (docs/spawn.md), in place of discovery and join/confirm: a shared
+/// launch (docs/en/spawn.md), in place of discovery and join/confirm: a shared
 /// setup scope, one join/admission nonce pair per source, and the bound
 /// remote sources. Only the local index differs between participants.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -223,7 +223,7 @@ impl LanService {
     }
 }
 
-/// Enter a direct multiplayer spawn (docs/spawn.md): the launcher's session
+/// Enter a direct multiplayer spawn (docs/en/spawn.md): the launcher's session
 /// as a LAN setup without a dialog, every endpoint bound from the launch
 /// file, then the ordinary LAN GO handshake (host source 0), loading and
 /// gameplay. Desktop only.

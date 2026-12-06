@@ -703,6 +703,20 @@ pub(crate) fn place_ready_building_at_cell(
         );
         return;
     }
+    // LeftUp4ABC09 writes the release Cell before SetPendingFoundation4ABC41.
+    // The queued order and pending grid share the resolved foundation origin.
+    let pending_preview = match_state.sim_runtime.runtime().and_then(|runtime| {
+        let rules = &runtime.resources.rules;
+        crate::sim::production::placement_preview_for_owner_with_overlays(
+            &runtime.simulation,
+            rules,
+            &owner,
+            type_id,
+            rx,
+            ry,
+            Some(rules.overlay_registry()),
+        )
+    });
     let type_interned = intern_in_sim(&mut match_state.sim_runtime, type_id);
     schedule_command(
         platform,
@@ -724,9 +738,10 @@ pub(crate) fn place_ready_building_at_cell(
     );
     // Clear placement mode immediately so the foundation preview stops following
     // the cursor after the order is issued.
-    match_state
-        .input
-        .submit_building_placement(&mut match_state.match_presentation.sidebar_projection.model);
+    match_state.input.submit_building_placement(
+        &mut match_state.match_presentation.sidebar_projection.model,
+        pending_preview,
+    );
     log::info!(
         "Ready building placement queued: owner={} type={} cell=({}, {}) execute_tick=current",
         owner,
@@ -1353,7 +1368,7 @@ const EXECUTE_MARGIN: u64 = 90;
 
 /// The frame by which a command scheduled at frame `now` has surely executed.
 /// Offline it executes at the next frame. Online it joins the relay's next
-/// unsealed frame (`docs/Networking.md`), past the relay's head this game
+/// unsealed frame (`docs/en/Networking.md`), past the relay's head this game
 /// last heard of, which is far ahead while the game catches up; a direct
 /// match's lockstep puts it up to MaxAhead frames past now. A VERA helper
 /// that sends a toggle waits for this before it sends another.

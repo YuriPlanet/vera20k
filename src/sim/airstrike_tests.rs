@@ -27,6 +27,40 @@ fn sparse_airstrike_state_avoids_default_storage_and_roundtrips() {
     );
 }
 
+#[test]
+fn previous_layout_reads_the_marker_as_none_and_keeps_the_manager() {
+    let mut state = AirstrikeState::default();
+    state.set_test_link(Some(7));
+    state.set_test_marker(Some(8));
+    state.manager = Some(Box::new(AirstrikeManager {
+        settings: AirstrikeSettings::default(),
+        aircraft: vec![9],
+        remaining: 1,
+        busy: true,
+        active: true,
+        target: Some(10),
+        returned_at: Some(11),
+    }));
+    let previous = crate::util::save_codec::PreviousLayout {
+        absent_fields: &[("AirstrikeState", &["marker_owner"])],
+        removed_fields: &[],
+        absent_variants: &[],
+    };
+    let old = crate::util::save_codec::serialize_previous(&state, &previous).unwrap();
+    let mut missing = Vec::new();
+    let (loaded, rest) = crate::util::save_codec::deserialize_previous::<AirstrikeState>(
+        &old,
+        previous,
+        &mut missing,
+    )
+    .unwrap();
+    assert!(rest.is_empty());
+    assert_eq!(loaded.link, Some(7));
+    assert_eq!(loaded.marker_owner, None);
+    assert_eq!(loaded.manager, state.manager);
+    assert_eq!(missing.len(), 1);
+}
+
 struct Fixture {
     sim: Simulation,
     rules: RuleSet,
@@ -88,7 +122,6 @@ impl Fixture {
 /// `Parser<BYTE,3>` rejects (two channels, or one above 255), like an unknown
 /// techno, leaves `[AudioVisual]`'s value. `AirstrikeLineZAdjust` is read from
 /// `[AudioVisual]` too.
-#[cfg(feature = "phobos")]
 #[test]
 fn airstrike_line_color_resolves_from_the_owner_type_then_the_global() {
     use crate::rules::ini_parser::IniFile;
@@ -119,6 +152,38 @@ fn airstrike_line_color_resolves_from_the_owner_type_then_the_global() {
         );
     }
     assert_eq!(rules.general.airstrike_line_z_adjust, -5);
+}
+
+#[test]
+fn airstrike_laser_target_color_resolves_from_the_strike_owner_type_then_the_global() {
+    use crate::rules::ini_parser::IniFile;
+
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[AudioVisual]\nLaserTargetColor=0\n\
+         [InfantryTypes]\n0=RED\n1=GREEN\n\
+         [RED]\nLaserTargetColor=1\n[GREEN]\nLaserTargetColor=2\n",
+    ))
+    .unwrap();
+    assert!(rules.phobos(), "the per-type key turns Phobos on");
+    let mut sim = Simulation::new();
+    for (id, name) in [(1, "RED"), (2, "GREEN")] {
+        let ty = sim.interner_mut_for_test().intern(name);
+        let mut techno = GameEntity::test_default(id, name, "Americans", 10, 10);
+        techno.set_type_ref_for_test(ty);
+        sim.entities_mut_for_test().insert(techno);
+    }
+    let mut marker = GameEntity::test_default(3, "MARKER", "Americans", 10, 10);
+    marker.seldom.airstrike.set_test_marker(Some(1));
+    sim.entities_mut_for_test().insert(marker);
+    assert_eq!(
+        airstrike_laser_target_color(&sim.substrate.entities, &sim.interner, 3, &rules),
+        1
+    );
+    assert_eq!(
+        airstrike_laser_target_color(&sim.substrate.entities, &sim.interner, 2, &rules),
+        0,
+        "a target with no strike owner uses [AudioVisual]"
+    );
 }
 
 #[test]
@@ -223,6 +288,52 @@ fn retail_boris_building_attack_enters_designation_pose_and_starts_sortie() {
             &f.rules
         )
         .is_none()
+    );
+}
+
+#[test]
+fn phobos_draws_the_designation_line_to_a_non_building_target() {
+    let Some(mut f) = Fixture::new() else { return };
+    let unit = f
+        .sim
+        .spawn_object_limbo_at_height("MTNK", "Russians", 15, 13, 0, 0, &f.rules)
+        .unwrap();
+    f.sim
+        .substrate
+        .airstrike_manager_mut(f.boris)
+        .unwrap()
+        .target = Some(unit);
+
+    f.rules.set_phobos_for_test(false);
+    assert!(
+        airstrike_designation_coordinates(
+            &f.sim.substrate.entities,
+            &f.sim.interner,
+            &f.sim.terrain_objects,
+            f.sim.map.resolved_terrain.as_ref(),
+            &f.sim.map.shared_cell_dummy,
+            f.sim.session.binary_frame(),
+            f.boris,
+            &f.rules
+        )
+        .is_none(),
+        "without Phobos the designation line still requires a building"
+    );
+
+    f.rules.set_phobos_for_test(true);
+    assert!(
+        airstrike_designation_coordinates(
+            &f.sim.substrate.entities,
+            &f.sim.interner,
+            &f.sim.terrain_objects,
+            f.sim.map.resolved_terrain.as_ref(),
+            &f.sim.map.shared_cell_dummy,
+            f.sim.session.binary_frame(),
+            f.boris,
+            &f.rules
+        )
+        .is_some(),
+        "Phobos lets the line reach a moving unit"
     );
 }
 
@@ -406,6 +517,202 @@ fn marker_restoration_uses_last_other_manager_even_after_its_sortie_finished() {
             .airstrike_link(),
         Some(f.boris)
     );
+}
+
+#[test]
+#[ignore = "slow; run when changing what it covers"]
+fn a_non_building_marker_is_one_pointer_not_a_manager_target_set() {
+    let Some(mut f) = Fixture::new() else { return };
+    f.rules.set_phobos_for_test(true);
+    let unit = f
+        .sim
+        .spawn_object_limbo_at_height("MTNK", "Russians", 15, 13, 0, 0, &f.rules)
+        .unwrap();
+    let second = f
+        .sim
+        .spawn_object("BORIS", "Americans", 12, 14, 0, &f.rules)
+        .unwrap();
+    f.hit(f.boris, unit);
+    f.hit(second, unit);
+    assert_eq!(
+        f.sim
+            .substrate
+            .entities
+            .get(unit)
+            .unwrap()
+            .airstrike_marker(),
+        Some(second),
+        "the later manager overwrites Phobos' single marker pointer"
+    );
+    let next = f
+        .sim
+        .spawn_object("GAPOWR", "Russians", 18, 12, 0, &f.rules)
+        .unwrap();
+    f.hit(second, next);
+    assert_eq!(
+        f.sim
+            .substrate
+            .entities
+            .get(unit)
+            .unwrap()
+            .airstrike_marker(),
+        None,
+        "ResetTarget clears the old target's marker even while the first manager still targets it"
+    );
+    assert_eq!(
+        f.sim.substrate.airstrike_manager(f.boris).unwrap().target,
+        Some(unit),
+        "the first manager still designates the unit; it does not restore a derived marker"
+    );
+}
+
+#[test]
+#[ignore = "slow; run when changing what it covers"]
+fn a_non_building_marker_restores_the_last_other_manager_on_stop() {
+    let Some(mut f) = Fixture::new() else { return };
+    f.rules.set_phobos_for_test(true);
+    let unit = f
+        .sim
+        .spawn_object_limbo_at_height("MTNK", "Russians", 15, 13, 0, 0, &f.rules)
+        .unwrap();
+    let second = f
+        .sim
+        .spawn_object("BORIS", "Americans", 12, 14, 0, &f.rules)
+        .unwrap();
+    f.hit(f.boris, unit);
+    f.hit(second, unit);
+    airstrike_clear_target(
+        &mut f.sim.substrate,
+        &f.sim.interner,
+        &f.sim.terrain_objects,
+        &f.sim.session,
+        &f.sim.house_alliances,
+        &f.sim.houses,
+        &f.sim.map,
+        second,
+        &f.rules,
+    );
+    f.sim.apply_call_follow_ups_for_test(&f.rules);
+    assert_eq!(
+        f.sim
+            .substrate
+            .entities
+            .get(unit)
+            .unwrap()
+            .airstrike_marker(),
+        Some(f.boris),
+        "Stop_ResetForTarget restores the last other manager that still targets the unit"
+    );
+}
+
+#[test]
+#[ignore = "slow; run when changing what it covers"]
+fn a_dead_non_building_target_cancels_the_sortie() {
+    let Some(mut f) = Fixture::new() else { return };
+    f.rules.set_phobos_for_test(true);
+    let unit = f
+        .sim
+        .spawn_object_limbo_at_height("MTNK", "Russians", 15, 13, 0, 0, &f.rules)
+        .unwrap();
+    f.hit(f.boris, unit);
+    let m = f.sim.substrate.airstrike_manager(f.boris).unwrap();
+    assert!(m.busy && m.active);
+    assert_eq!(m.target, Some(unit));
+    assert_eq!(m.aircraft.len(), 2);
+    assert_eq!(
+        airstrike_target_owner(&f.sim.substrate.entities, unit),
+        Some(f.boris),
+        "a non-building target keeps the manager marker"
+    );
+    assert!(
+        f.sim
+            .substrate
+            .entities
+            .get(unit)
+            .unwrap()
+            .airstrike_marker()
+            == Some(f.boris),
+        "the non-building target stores Phobos' single manager marker"
+    );
+    assert_eq!(
+        f.sim.substrate.entities.get(unit).unwrap().airstrike_link(),
+        None,
+        "the marker is not a Techno+294 aircraft/designator link"
+    );
+    assert_ne!(
+        f.sim.substrate.entities.airstrike_tint(unit).unwrap(),
+        Default::default(),
+        "Phobos StartAirstrikeTimer runs on the non-building target"
+    );
+    assert_eq!(
+        f.sim.substrate.entities.get(unit).unwrap().airstrike_link(),
+        None,
+        "the marker is not a Techno+294 aircraft/designator link"
+    );
+
+    f.sim
+        .substrate
+        .entities
+        .get_mut(unit)
+        .unwrap()
+        .health
+        .set(0);
+    airstrike_pointer_expired(
+        &mut f.sim.substrate,
+        &f.sim.interner,
+        &f.sim.terrain_objects,
+        &f.sim.session,
+        &f.sim.fog,
+        &f.sim.house_alliances,
+        &mut f.sim.sound_events,
+        &f.sim.houses,
+        &f.sim.map,
+        &f.sim.super_weapons,
+        f.boris,
+        unit,
+        &f.rules,
+        &mut FrameEffects::default(),
+    );
+    f.sim.apply_call_follow_ups_for_test(&f.rules);
+    let m = f.sim.substrate.airstrike_manager(f.boris).unwrap();
+    assert_eq!(m.target, None);
+    assert!(!m.active);
+    assert!(m.busy, "the aircraft still have to retreat and be removed");
+    assert_eq!(
+        airstrike_target_owner(&f.sim.substrate.entities, unit),
+        None,
+        "clearing the manager removes the single non-building marker"
+    );
+    assert_eq!(
+        f.sim
+            .substrate
+            .entities
+            .get(unit)
+            .unwrap()
+            .airstrike_marker(),
+        None,
+        "the marker field itself is cleared"
+    );
+    let house = f.sim.substrate.entities.get(f.boris).unwrap().owner();
+    assert!(
+        f.sim.sound_events.iter().any(|event| matches!(event,
+            SimSoundEvent::VocAt { sound_id, audible_to: Some(houses), .. }
+                if sound_id.name_in(&f.rules) == "MIGMissionAborted" && *houses == [house, house]
+        )),
+        "a target death plays the abort voice"
+    );
+    for &plane in &m.aircraft {
+        assert_eq!(
+            f.sim
+                .substrate
+                .entities
+                .get(plane)
+                .unwrap()
+                .attack_target
+                .target(),
+            None
+        );
+    }
 }
 
 #[test]
@@ -650,6 +957,43 @@ fn snapshot_preserves_cancelled_sortie_and_rejects_unresolved_manager_references
     let bytes = GameSnapshot::save(&f.sim, 0, 0, "invalid", 0);
     let mut invalid = GameSnapshot::load(&bytes).unwrap().sim;
     assert!(invalid.restore_after_snapshot_load().is_err());
+}
+
+#[test]
+#[ignore = "slow; run when changing what it covers"]
+fn snapshot_preserves_a_non_building_marker_owner() {
+    use crate::sim::snapshot::GameSnapshot;
+
+    let Some(mut f) = Fixture::new() else { return };
+    f.rules.set_phobos_for_test(true);
+    let unit = f
+        .sim
+        .spawn_object_limbo_at_height("MTNK", "Russians", 15, 13, 0, 0, &f.rules)
+        .unwrap();
+    f.hit(f.boris, unit);
+    let bytes = GameSnapshot::save(&f.sim, 0, 0, "airstrike-marker", 0);
+    let mut loaded = GameSnapshot::load(&bytes).unwrap().sim;
+    loaded.restore_after_snapshot_load().unwrap();
+    assert_eq!(
+        loaded
+            .substrate
+            .entities
+            .get(unit)
+            .unwrap()
+            .airstrike_marker(),
+        Some(f.boris),
+        "the saved Techno keeps its single Phobos marker owner"
+    );
+    assert_eq!(
+        loaded
+            .substrate
+            .entities
+            .get(unit)
+            .unwrap()
+            .airstrike_link(),
+        None,
+        "a non-building marker never becomes a Techno+294 link"
+    );
 }
 
 #[test]

@@ -342,6 +342,9 @@ pub(crate) fn is_clear_to_build(
         if let Some(overlay) = overlays.map(|grid| *grid.cell(rx, ry))
             && let Some(overlay_id) = overlay.overlay_id
         {
+            let house_side = house
+                .and_then(|id| houses.get(&id))
+                .map(|house| house.side_index());
             return overlay_admits(
                 rules,
                 registry,
@@ -350,6 +353,7 @@ pub(crate) fn is_clear_to_build(
                 overlay.wall_owner,
                 ty,
                 house,
+                house_side,
                 flags,
                 slope,
             );
@@ -621,10 +625,23 @@ fn overlay_admits(
     wall_owner: Option<InternedId>,
     ty: Option<&ObjectType>,
     house: Option<InternedId>,
+    house_side: Option<i32>,
     flags: u32,
     slope: u8,
 ) -> bool {
     let ares = rules.ares_form();
+    if npatch_gate_on_wall(
+        rules,
+        registry,
+        overlay_id,
+        overlay_data,
+        wall_owner,
+        ty,
+        house,
+        house_side,
+    ) {
+        return true;
+    }
     if ares
         && ares_gate_on_wall(
             rules,
@@ -692,6 +709,40 @@ fn own_damaged_wall(
             .as_deref()
             .and_then(|name| registry?.id_for_name(name))
             == Some(overlay_id)
+}
+
+/// NPatch `OverlayWalls=` side arms: the same house's wall overlay accepts
+/// that Side's `SideGateOne/Two=` types, and a damaged wall of the matching
+/// overlay may be rebuilt. `OverlayWalls` entries index the Side, so a fifth
+/// and later Side uses its own entry.
+fn npatch_gate_on_wall(
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+    overlay_id: u8,
+    overlay_data: u8,
+    wall_owner: Option<InternedId>,
+    ty: Option<&ObjectType>,
+    house: Option<InternedId>,
+    house_side: Option<i32>,
+) -> bool {
+    if !rules.npatch() || house != wall_owner {
+        return false;
+    }
+    let Some(ty) = ty else {
+        return false;
+    };
+    let Some(side) = house_side
+        .filter(|side| *side >= 2)
+        .and_then(|side| usize::try_from(side).ok())
+    else {
+        return false;
+    };
+    let gates = &rules.general.building_types;
+    if overlay_id != gates.wall_overlay_for_side(side) {
+        return false;
+    }
+    own_damaged_wall(registry, ty, overlay_id, overlay_data)
+        || gates.stands_on_side_wall(side, &ty.id)
 }
 
 /// Ares 3.0 CellClass_CanThisExistHere_GateOnWall `10015780` (hook

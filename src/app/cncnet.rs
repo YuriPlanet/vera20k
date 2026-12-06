@@ -1,7 +1,7 @@
 //! CnCNet/spawn.ini admission. This adapter never constructs gameplay state:
 //! normalized requests enter the same campaign/skirmish owners as the shell,
 //! and relay multiplayer enters the online lobby's start owners
-//! (docs/spawn.md).
+//! (docs/en/spawn.md).
 
 use anyhow::{Context, Result, ensure};
 
@@ -16,10 +16,10 @@ use crate::app::match_bootstrap::{MatchSeedClock, MatchSeedSource, OrdinaryMatch
 /// The exit status of a launch that failed, as before (anyhow's error exit).
 pub(crate) const FAILED_LAUNCH_EXIT_CODE: i32 = 1;
 
-/// The result file the desktop writes beside spawn.ini (docs/spawn.md).
+/// The result file the desktop writes beside spawn.ini (docs/en/spawn.md).
 pub(crate) const SPAWN_RESULT_FILE: &str = "spawn_result.json";
 
-/// `spawn_result.json` / the `spawn:finished:` payload (docs/spawn.md).
+/// `spawn_result.json` / the `spawn:finished:` payload (docs/en/spawn.md).
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub(crate) struct ExternalLaunchReport {
     /// `won`, `lost`, `draw`, `disconnected`, `quit` or `failed`.
@@ -30,7 +30,7 @@ pub(crate) struct ExternalLaunchReport {
     pub(crate) match_id: Option<String>,
     /// Multiplayer launches only: the local SourceIndex; none for a watcher.
     pub(crate) source_index: Option<usize>,
-    /// `true` for a watcher's launch (docs/spawn.md "Watching"), whose
+    /// `true` for a watcher's launch (docs/en/spawn.md "Watching"), whose
     /// result is always `quit`; absent otherwise.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) watch: bool,
@@ -52,7 +52,7 @@ pub(crate) struct ExternalLaunchReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) failure: Option<&'static str>,
     /// With that failure: this game's rules parts for the launched mode
-    /// (docs/spawn.md, "Rules parts").
+    /// (docs/en/spawn.md, "Rules parts").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) rules_parts: Option<crate::app::rules_parts::RulesParts>,
 }
@@ -170,7 +170,7 @@ fn running_match_result(
     Some((result, match_winners(session, sim)))
 }
 
-/// docs/spawn.md "Opponent departure": true when the local player plays,
+/// docs/en/spawn.md "Opponent departure": true when the local player plays,
 /// at least one opposing human exists, no opposing AI exists, and every
 /// opposing human is no longer connected. Opposing means not on the local
 /// player's team (no team opposes everyone). Like native LAN/online, a
@@ -536,7 +536,7 @@ impl App {
                     progress.mode = ExternalLaunchMode::Relay;
                     progress.match_id = Some(relay.match_id.clone());
                     // A watcher stands in source 0's seat but is not that
-                    // player (docs/spawn.md "Watching").
+                    // player (docs/en/spawn.md "Watching").
                     if relay.watch {
                         progress.watch = true;
                         progress.source_index = None;
@@ -632,7 +632,7 @@ impl App {
         Ok(())
     }
 
-    /// `[Settings] Expected*` (docs/spawn.md): reject the launch before it
+    /// `[Settings] Expected*` (docs/en/spawn.md): reject the launch before it
     /// starts when this build, its rules or the client map differ from what
     /// the launcher probed.
     fn check_spawn_expectations(
@@ -691,7 +691,7 @@ impl App {
         })
     }
 
-    /// Sample the running match for the launch report (docs/spawn.md):
+    /// Sample the running match for the launch report (docs/en/spawn.md):
     /// frames, time on screen and opponent departure. External launches only.
     pub(super) fn poll_external_launch_progress(
         external_launch: &mut ExternalLaunch,
@@ -788,7 +788,7 @@ impl App {
         state.exit.begin_browser_exit();
     }
 
-    /// docs/spawn.md "Scripted leave and resign": run the external
+    /// docs/en/spawn.md "Scripted leave and resign": run the external
     /// multiplayer launch's requested actions as the abort box presses a
     /// player makes. Requests come from the desktop test switches
     /// `VERA20K_SPAWN_LEAVE_AFTER_SECONDS` / `VERA20K_SPAWN_RESIGN_AFTER_SECONDS`
@@ -1156,7 +1156,7 @@ mod tests {
         );
         assert_eq!((failed.result, failed.exit_code), ("failed", 1));
         assert_eq!(failed.reason.as_deref(), Some("boom"));
-        // docs/spawn.md "Watching": a watcher's report names no source and
+        // docs/en/spawn.md "Watching": a watcher's report names no source and
         // says it watched.
         let watched = ExternalLaunchProgress {
             source_index: None,

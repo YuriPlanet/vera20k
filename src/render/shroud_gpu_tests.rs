@@ -233,6 +233,7 @@ fn production_a_blitters_preserve_raw_surface_pixels_through_holes_and_depth_rej
         let shape = gpu.device.create_texture_with_data(
             &gpu.queue,
             &wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
                 label: Some("Native zero signed BUILDNGZ source"),
                 size: super::terrain_draw_gpu_tests::extent(size),
                 mip_level_count: 1,
@@ -377,6 +378,7 @@ fn production_world_a_sampling_matches_cpu_source_at_fractional_scroll_and_zoom(
     let zero = gpu.device.create_texture_with_data(
         &gpu.queue,
         &wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("Native zero Z source"),
             size: wgpu::Extent3d {
                 width: 1,
@@ -414,7 +416,7 @@ fn production_world_a_sampling_matches_cpu_source_at_fractional_scroll_and_zoom(
     let cv = color.create_view(&Default::default());
     let depth = gpu.target(size, wgpu::TextureFormat::Depth32Float);
     let dv = depth.create_view(&Default::default());
-    for zoom in [0.75, 1.0, 1.5, 2.0] {
+    for zoom in [0.5, 0.75, 1.0, 1.25, 1.5, 2.0] {
         for scroll in [[13.25_f32, -7.25_f32], [13.75, -7.75]] {
             batch.update_camera_on_queue(
                 &gpu.queue,
@@ -526,14 +528,18 @@ fn production_world_a_sampling_matches_cpu_source_at_fractional_scroll_and_zoom(
                     let output = gpu.finish(encoder, &reads, size);
                     for y in 0..size[1] {
                         for x in 0..size[0] {
-                            // Read the authoritative CPU lattice at the world
-                            // point represented by this fragment center.
+                            // Invert the production world-block transform:
+                            // tactical_a.wgsl shifts non-1x blocks by 1/64 of
+                            // a target pixel to keep edges off sample centers.
+                            // Ignoring the shift picks the adjacent A texel at
+                            // exact boundaries (e.g. x=4 at zoom 0.75).
+                            let block_shift = if zoom == 1.0 { 0.0 } else { 1.0 / 64.0 };
                             let a = if disabled {
                                 127
                             } else {
                                 cpu_a([
-                                    (x as f32 + 0.5) / zoom + cam.camera_pos[0],
-                                    (y as f32 + 0.5) / zoom + cam.camera_pos[1],
+                                    (x as f32 + 0.5 - block_shift) / zoom + cam.camera_pos[0],
+                                    (y as f32 + 0.5 - block_shift) / zoom + cam.camera_pos[1],
                                 ])
                             };
                             let offset = ((y * size[0] + x) * 4) as usize;

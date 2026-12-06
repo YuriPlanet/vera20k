@@ -630,7 +630,7 @@ impl VoxelModelPlan {
     /// Every library request `slots` can resolve to or depend on: their
     /// allocations in every alternative, and the presence, validity and
     /// retirement conditions that choose among them. VERA-only, experimental
-    /// (`docs/picture-model-art.md`): asset binding leaves unopened the VXL and
+    /// (`docs/en/picture-model-art.md`): asset binding leaves unopened the VXL and
     /// HVA files only a declared `Model=` type would read.
     pub(crate) fn slot_requests<'a>(
         &self,

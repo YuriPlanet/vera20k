@@ -162,83 +162,97 @@ impl Deactivation {
     }
 }
 
-impl Simulation {
-    /// The `PowersUnit=` arms of the operational-edge dispatcher
-    /// (`0x004549B0`), which run before the rest of it: coming online, an
-    /// uncounted building counts and calls RobotTanksBackOnline
-    /// (`0x004549D1..0x004549F3`); going offline, a counted one stops
-    /// counting and calls LostPoweredCenter (`0x00454B16..0x00454B38`).
-    pub(crate) fn powered_center_edge(
-        &mut self,
-        id: u64,
-        operational: bool,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        let Some(building) = self.substrate.entities.get(id) else {
-            return;
-        };
-        let Some(powers_unit) = self
-            .object_type(building.type_ref(), rules)
-            .and_then(|object| object.powers_unit.as_deref())
-        else {
-            return;
-        };
-        if building.building.building_powered_center.is_counted() == operational {
-            return;
-        }
-        let owner = building.owner();
-        self.substrate
-            .entities
-            .get_mut(id)
-            .expect("same building")
-            .building
-            .building_powered_center
-            .counted = operational;
-        if operational {
-            let reactivated = house_gained_powered_center(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                &mut self.substrate,
-                &mut self.interner,
-                &self.terrain_objects,
-                &self.session,
-                &self.debug_tools,
-                &self.object_placement_scope,
-                &mut self.scenario_rng,
-                &self.fog,
-                &self.house_alliances,
-                &mut self.lifecycle_test_events,
-                &mut self.sound_events,
-                &self.team_script_vm,
-                &mut self.houses,
-                &self.map,
-                &self.ares_firestorm,
-                &self.ares_tunnels,
-                &self.trigger_runtime,
+/// The `PowersUnit=` arms of the operational-edge dispatcher
+/// (`0x004549B0`), which run before the rest of it: coming online, an
+/// uncounted building counts and calls RobotTanksBackOnline
+/// (`0x004549D1..0x004549F3`); going offline, a counted one stops
+/// counting and calls LostPoweredCenter (`0x00454B16..0x00454B38`).
+/// Leaves the follow-ups (and EVA line behind them) for the caller.
+pub(crate) fn powered_center_edge(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    teams: &TeamScriptVm,
+    houses: &mut Houses,
+    map: &WorldMap,
+    ares_firestorm: &FirestormHouses,
+    ares_tunnels: &AresTunnels,
+    triggers: &TriggerRuntime,
+    id: u64,
+    operational: bool,
+    rules: &RuleSet,
+) {
+    let Some(building) = substrate.entities.get(id) else {
+        return;
+    };
+    let Some(powers_unit) = interner
+        .object_type(building.type_ref(), rules)
+        .and_then(|object| object.powers_unit.as_deref())
+    else {
+        return;
+    };
+    if building.building.building_powered_center.is_counted() == operational {
+        return;
+    }
+    let owner = building.owner();
+    substrate
+        .entities
+        .get_mut(id)
+        .expect("same building")
+        .building
+        .building_powered_center
+        .counted = operational;
+    if operational {
+        let reactivated = house_gained_powered_center(
+            playfield_bounds,
+            playfield_size_height,
+            substrate,
+            interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            object_placement_scope,
+            rng,
+            fog,
+            alliances,
+            lifecycle_test_events,
+            sounds,
+            teams,
+            houses,
+            map,
+            ares_firestorm,
+            ares_tunnels,
+            triggers,
+            owner,
+            powers_unit,
+            rules,
+        );
+        // RobotTanksBackOnline's line, behind the last Reactivate.
+        if reactivated {
+            substrate.call_follow_ups.push(CallFollowUp::HouseEva {
                 owner,
-                powers_unit,
-                rules,
-            );
-            self.apply_call_follow_ups(rules, effects);
-            // RobotTanksBackOnline's line, after the last Reactivate.
-            if reactivated {
-                self.sound_events.emit(SimSoundEvent::HouseEva {
-                    owner,
-                    event: EVA_ROBOT_TANKS_BACK_ONLINE,
-                });
-            }
-        } else {
-            house_lost_powered_center(
-                &self.substrate.entities,
-                &mut self.substrate.call_follow_ups,
-                &self.interner,
-                &mut self.houses,
-                owner,
-                Some(powers_unit),
-            );
-            self.apply_call_follow_ups(rules, effects);
+                event: EVA_ROBOT_TANKS_BACK_ONLINE,
+            });
         }
+    } else {
+        house_lost_powered_center(
+            &substrate.entities,
+            &mut substrate.call_follow_ups,
+            interner,
+            houses,
+            owner,
+            Some(powers_unit),
+        );
     }
 }
 
@@ -786,7 +800,12 @@ pub(crate) fn techno_reactivate(
     if rules.ares_form() {
         // vt+0x37C: Techno70EFD0 tests signed +504 > 0, Unit746C90 also
         // a running DeathFrames= counter.
-        if entity.is_under_emp() {
+        if entity.is_under_emp(
+            substrate
+                .entities
+                .unit_death_counter(id)
+                .unwrap_or_default(),
+        ) {
             return;
         }
         //100454F0: a PoweredUnit= center or the PoweredBy source.

@@ -208,10 +208,16 @@ fn move_sound_test_sim() -> Simulation {
 }
 
 fn trigger_move_sound_tail(sim: &mut Simulation, rules: &RuleSet) {
-    let entity = sim.substrate.entities.get_mut(1).expect("test Foot exists");
-    let before = entity.body_frame_counter.get();
-    entity
-        .body_frame_counter
+    let before = sim
+        .substrate
+        .entities
+        .body_frame_counter(1)
+        .expect("test Foot exists")
+        .get();
+    sim.substrate
+        .entities
+        .body_frame_counter_mut_for_test(1)
+        .expect("test Foot exists")
         .set_for_test(before.wrapping_add(1));
     Simulation::tick_move_sound_after_process(
         &sim.interner,
@@ -241,23 +247,8 @@ fn move_sound_start_consumes_exactly_one_main_draw() {
     assert_eq!(sim.main_rng.state(), expected_main.state());
     assert_eq!(sim.scenario_rng.state(), scenario_before);
     assert_eq!(sim.mapgen_rng.state(), mapgen_before);
-    assert!(
-        sim.substrate
-            .entities
-            .get(1)
-            .unwrap()
-            .move_sound
-            .is_active()
-    );
-    assert_eq!(
-        sim.substrate
-            .entities
-            .get(1)
-            .unwrap()
-            .move_sound
-            .countdown(),
-        3
-    );
+    assert!(sim.substrate.entities.move_sound(1).unwrap().is_active());
+    assert_eq!(sim.substrate.entities.move_sound(1).unwrap().countdown(), 3);
     assert!(matches!(
         sim.sound_events.last(),
         Some(SimSoundEvent::AnimationStarted { anim_id: 1, .. })
@@ -271,7 +262,7 @@ fn move_sound_start_consumes_exactly_one_main_draw() {
     // A fresh start after stop chooses again and therefore draws once again.
     let entity = sim.substrate.entities.get_mut(1).unwrap();
     entity.set_falling_down_for_test(true);
-    let before = entity.body_frame_counter.get();
+    let before = sim.substrate.entities.body_frame_counter(1).unwrap().get();
     Simulation::tick_move_sound_after_process(
         &sim.interner,
         &sim.session,
@@ -304,15 +295,7 @@ fn move_sound_start_consumes_exactly_one_main_draw() {
     assert_eq!(silent.scenario_rng.state(), silent_scenario);
     assert_eq!(silent.main_rng.state(), silent_main);
     assert_eq!(silent.mapgen_rng.state(), silent_mapgen);
-    assert!(
-        !silent
-            .substrate
-            .entities
-            .get(1)
-            .unwrap()
-            .move_sound
-            .is_active()
-    );
+    assert!(!silent.substrate.entities.move_sound(1).unwrap().is_active());
 }
 
 /// VoxelAnim ctor `0x00749864..0x007498BD` builds the type's AttachedSystem

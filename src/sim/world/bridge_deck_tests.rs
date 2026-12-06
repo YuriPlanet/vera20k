@@ -202,9 +202,7 @@ fn structural_drop_in_owns_order_footprints_and_restore_without_teardown_side_ef
         save_codec::serialize(drive.selected_drive_runtime().unwrap().retained().unwrap()).unwrap();
     sim.substrate
         .entities
-        .get_mut(newer)
-        .unwrap()
-        .set_foot_occupation_enabled(false);
+        .set_foot_occupation_enabled_for_test(newer, false);
     let next_order = sim.substrate.next_air_tracker_order.current();
     let raw_before = (*sim.substrate.raw_cell_occupation).clone();
     let mut smudge = crate::sim::smudge_grid::SmudgeGrid::new(10, 10);
@@ -275,13 +273,7 @@ fn structural_drop_in_owns_order_footprints_and_restore_without_teardown_side_ef
         "relayer is not a building placement"
     );
 
-    assert!(
-        !sim.substrate
-            .entities
-            .get(newer)
-            .unwrap()
-            .foot_occupation_enabled()
-    );
+    assert!(!sim.substrate.entities.foot_occupation_enabled(newer));
     let bytes = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "bridge-deck", 0);
     let mut restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
         .unwrap()
@@ -305,14 +297,7 @@ fn structural_drop_in_owns_order_footprints_and_restore_without_teardown_side_ef
             .snapshot_layer(MovementLayer::Ground),
         vec![building]
     );
-    assert!(
-        !restored
-            .substrate
-            .entities
-            .get(newer)
-            .unwrap()
-            .foot_occupation_enabled()
-    );
+    assert!(!restored.substrate.entities.foot_occupation_enabled(newer));
     assert_eq!(*restored.substrate.raw_cell_occupation, raw_after);
     assert_eq!(
         restored.substrate.next_air_tracker_order.current(),
@@ -466,13 +451,9 @@ fn a_detonated_bridge_huts_collapse_reaches_the_frames_end() {
     use crate::sim::command::{Command, CommandEnvelope};
     let (mut sim, rules, registry, hut) = bridge_hut_scene(true);
     let russians = sim.interner.get("Russians").unwrap();
-    let record = crate::sim::world::encode_detonate_record(
-        &sim.substrate.entities,
-        &sim.session,
-        &sim.houses,
-        hut,
-    )
-    .unwrap();
+    let record =
+        crate::sim::world::encode_detonate_record(&sim.bombs, &sim.session, &sim.houses, hut)
+            .unwrap();
     sim.queue_command(CommandEnvelope::new(
         russians,
         sim.session.tick() + 1,

@@ -33,6 +33,84 @@ fn fixture_with_sound(
         .unwrap();
     (sim, rules, id)
 }
+#[test]
+fn mcv_conversion_uses_the_editions_positional_sound_only_on_success() {
+    use crate::rules::native_processing::RulesLayerStack;
+    use crate::rules::sound_ini::SoundRegistry;
+    use crate::sim::world::SimSoundEvent;
+
+    let sounds = SoundRegistry::from_ini(&IniFile::from_str("[SoundList]\n0=DropCue\n1=SlamCue\n"));
+    for (ra2, key, facing, expected) in [
+        (true, "DropCue", 128, Some("DropCue")),
+        (true, "Unknown", 128, None),
+        (true, "DropCue", 0, None),
+        (false, "DropCue", 128, Some("VehicleCue")),
+    ] {
+        crate::util::ra2_launch::set_override(ra2);
+        let (mut sim, mut rules, id) = fixture_with_sound("AMCV", facing, 5, 4, Some("VehicleCue"));
+        let mut layers = RulesLayerStack::new(IniFile::from_str(&format!(
+            "[AudioVisual]\nBuildingDrop={key}\nBuildingSlam=SlamCue\n"
+        )));
+        layers.push(
+            crate::rules::native_processing::RulesLayerKind::Scenario,
+            IniFile::from_str("[AudioVisual]\nBuildingDrop=Unregistered\n"),
+        );
+        let processed = layers
+            .process_with_fixed_art_and_sounds(&IniFile::empty(), &sounds)
+            .unwrap();
+        rules.bind_type_sound_references(&processed, &sounds);
+        let unit = sim.entities().get(id).unwrap();
+        let owner = unit.owner();
+        let location = crate::sim::movement::ground_pose::object_location(
+            unit,
+            sim.map.resolved_terrain.as_ref(),
+        );
+        assert!(sim.deploy_mcv(id, &rules, None, &mut FrameEffects::default()));
+        assert_eq!(yards(&sim), usize::from(facing == 128));
+        let cues: Vec<_> = sim
+            .sound_events()
+            .iter()
+            .filter_map(|event| match event {
+                SimSoundEvent::VocAt {
+                    sound_id,
+                    audible_to,
+                    rx,
+                    ry,
+                    sub_x,
+                    sub_y,
+                    world_z_leptons,
+                } => {
+                    assert!(ra2);
+                    assert_eq!(*audible_to, Some([owner; 2]));
+                    let coord = crate::sim::anim_class::AnimWorldCoord::from_cell_sub_z(
+                        *rx, *ry, *sub_x, *sub_y, 0,
+                    );
+                    assert_eq!(
+                        [coord.x, coord.y, *world_z_leptons],
+                        [location.x, location.y, location.z]
+                    );
+                    Some(sound_id.name_in(&rules))
+                }
+                SimSoundEvent::EntityDeployed {
+                    deploy_sound_id,
+                    world,
+                } => {
+                    assert!(!ra2);
+                    assert_eq!(*world, location.into());
+                    Some(sim.interner.resolve(*deploy_sound_id))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            cues,
+            expected.as_slice(),
+            "ra2={ra2} key={key} facing={facing}"
+        );
+    }
+    crate::util::ra2_launch::clear_override();
+}
+
 fn tick(sim: &mut Simulation, rules: &RuleSet, command: Option<Command>) -> TickResult {
     let cmds: Vec<_> = command
         .into_iter()
@@ -213,7 +291,7 @@ fn pending_turn_roundtrips_through_save_and_hashes_its_latches() {
         .mcv_deploy_pending
         .set_for_test(true);
     assert!(rules.object("AMCV").unwrap().move_sound.is_empty());
-    let sound = sim.substrate.entities.get(id).unwrap().move_sound;
+    let sound = sim.substrate.entities.move_sound(id).unwrap();
     assert!(!sound.is_active());
     assert_eq!(sound.countdown(), 3);
     let data = crate::sim::snapshot::GameSnapshot::save_validated(&sim, 1, 2, "pending MCV", 0);
@@ -224,7 +302,7 @@ fn pending_turn_roundtrips_through_save_and_hashes_its_latches() {
     // Retail's save reader deliberately reinitializes Scenario RNG. Align the
     // control run to that documented load contract before comparing continuation.
     *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
-    let loaded_sound = restored.substrate.entities.get(id).unwrap().move_sound;
+    let loaded_sound = restored.substrate.entities.move_sound(id).unwrap();
     assert!(!loaded_sound.is_active());
     assert_eq!(loaded_sound.countdown(), 0);
     // The turn refreshed Foot+540 despite the empty MoveSound vector.
@@ -356,7 +434,10 @@ fn deploy_admission_matches_the_original_rows() {
         let (mut sim, rules, id) = fixture("AMCV", 64, 5, 4);
         let unit = sim.substrate.entities.get_mut(id).unwrap();
         unit.set_emp_remaining_for_test(int(&row["emp_counter"]));
-        unit.unit_death_counter
+        sim.substrate
+            .entities
+            .unit_death_counter_mut_for_test(id)
+            .unwrap()
             .set_for_test(int(&row["death_frame"]));
         let allowed = row["result"]["allowed"].as_bool().unwrap();
         assert_eq!(
