@@ -950,6 +950,12 @@ impl ResolvedTerrainGrid {
         self.shared_cell_dummy.clone()
     }
 
+    /// A [`SharedCellDummy::detach`] run on this grid's Dummy, without
+    /// cloning its handle.
+    pub(crate) fn detach_cell_dummy(&self) -> DetachedRun {
+        self.shared_cell_dummy.detach()
+    }
+
     /// Give this grid its own Dummy, a copy of the one it shared: a
     /// presentation copy of the world (`Simulation::presentation_copy`) must
     /// not read the live Dummy the simulation stamps while it ticks.
