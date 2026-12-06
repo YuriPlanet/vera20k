@@ -353,17 +353,23 @@ impl<'a> NativeCellQuery<'a> {
     }
 
     pub fn lookup_world(&self, x: i32, y: i32) -> NativeCellIdentity {
-        let (x, y) = (x / 256, y / 256);
-        let grid = self.terrain.cell_grid();
-        let index = y.wrapping_shl(grid.shift()).wrapping_add(x);
-        if let Some((rx, ry)) = grid.coord_from_index(i64::from(index))
-            && let Some(real) = self.terrain.native_fixed_cell_index(rx as i16, ry as i16)
-        {
+        if let Some(real) = self.find_world(x, y) {
             return NativeCellIdentity::Real(real);
         }
         self.dummy
-            .stamp_coord(i32::from(x as i16), i32::from(y as i16));
+            .stamp_coord(i32::from((x / 256) as i16), i32::from((y / 256) as i16));
         NativeCellIdentity::Dummy
+    }
+
+    /// The real cell [`Self::lookup_world`] answers at `(x, y)`, without the
+    /// stamp its miss leaves: `None` where it would answer the Dummy. A
+    /// caller learns here whether a lookup it repeats would stamp anything.
+    pub(crate) fn find_world(&self, x: i32, y: i32) -> Option<usize> {
+        let (x, y) = (x / 256, y / 256);
+        let grid = self.terrain.cell_grid();
+        let index = y.wrapping_shl(grid.shift()).wrapping_add(x);
+        let (rx, ry) = grid.coord_from_index(i64::from(index))?;
+        self.terrain.native_fixed_cell_index(rx as i16, ry as i16)
     }
 
     pub fn coord(&self, cell: NativeCellIdentity) -> (i16, i16) {

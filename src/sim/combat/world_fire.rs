@@ -281,6 +281,15 @@ fn admit_attacker_fire<'r>(
     // its firing occupant's weapon (`0x004526F0`).
     let firer = world.substrate.entities.get(snap.stable_id)?;
     let is_garrison = snap.garrison.is_some();
+    let infantry_fire = snap.category == EntityCategory::Infantry;
+    // Only the infantry arms read the sequences.
+    let sequences = if infantry_fire {
+        world
+            .interner
+            .animation_sequence_in_category(snap.type_id, snap.category.into(), rules)
+    } else {
+        None
+    };
     let (mut weapon_index, mut selected) = if let Some(saved_slot) = delayed_building_slot {
         let index = saved_slot.index();
         let selected = combat_weapon::resolve_weapon_index_against(
@@ -307,6 +316,26 @@ fn admit_attacker_fire<'r>(
             ),
         )
     } else {
+        // A latched infantryman goes on only on its weapon's fire frame
+        // (below), which reads of the choice only whether it is the primary.
+        // On a frame neither slot fires, the choice is skipped when it can
+        // neither fail nor stamp the shared Dummy, so the turn ends as it
+        // would after it (VERA-only order).
+        if infantry_fire
+            && firer.mission_leaf.foot_firing_sequence_latch() != 0
+            && {
+                let prone = firer
+                    .infantry
+                    .as_ref()
+                    .is_some_and(|infantry| infantry.is_prone());
+                let stage = firer.native_stage().value();
+                stage != infantry_fire_frame(obj, sequences, 0, prone)
+                    && stage != infantry_fire_frame(obj, sequences, 1, prone)
+            }
+            && selection_is_quiet(world, rules, snap.target)
+        {
+            return None;
+        }
         let Some((index, selected)) = combat_weapon::select_weapon_against(
             rules,
             firer,
@@ -327,15 +356,6 @@ fn admit_attacker_fire<'r>(
         (index, selected)
     };
 
-    let infantry_fire = snap.category == EntityCategory::Infantry;
-    // Only the infantry arms read the sequences.
-    let sequences = if infantry_fire {
-        world
-            .interner
-            .animation_sequence_in_category(snap.type_id, snap.category.into(), rules)
-    } else {
-        None
-    };
     let firing_at_entry = infantry_fire
         && world
             .substrate
@@ -4748,6 +4768,34 @@ fn infantry_fire_action(
         }
     }
     if is_prone { 8 } else { 4 }
+}
+
+/// Whether SelectWeapon against `target` ([`combat_weapon::select_weapon_against`])
+/// finds it and stamps nothing: an object's type resolves, and its flight
+/// height, the only lookup the ladder may make, reads a real cell or none. A
+/// cell or a Terrain object needs no lookup.
+fn selection_is_quiet(world: &Simulation, rules: &RuleSet, target: TargetKind) -> bool {
+    match target {
+        TargetKind::Cell(..) => true,
+        TargetKind::Entity(id) => match world.substrate.entities.get(id) {
+            Some(target) => {
+                world
+                    .interner
+                    .object_type(target.type_ref(), rules)
+                    .is_some()
+                    && super::in_range::flight_height_is_quiet(
+                        target,
+                        world
+                            .map
+                            .resolved_terrain
+                            .as_ref()
+                            .map(crate::map::resolved_terrain::NativeCellQuery::canonical)
+                            .as_ref(),
+                    )
+            }
+            None => world.terrain_objects.objects().get(&id).is_some(),
+        },
+    }
 }
 
 /// Infantry52094C..5209A0: signed live type fields; a deployed action does
