@@ -138,6 +138,19 @@ pub struct LocomotorLift {
     source: Option<u64>,
 }
 
+const DEFAULT_LOCOMOTOR_LIFT: LocomotorLift = LocomotorLift {
+    swap_active: false,
+    may_end: false,
+    target: None,
+    source: None,
+};
+
+impl crate::util::sparse::SparseDefault for LocomotorLift {
+    fn sparse_default() -> &'static Self {
+        &DEFAULT_LOCOMOTOR_LIFT
+    }
+}
+
 impl LocomotorLift {
     /// `+0x6AD`: a Magnetron lifted this object.
     pub(crate) const fn swap_active(self) -> bool {

@@ -340,6 +340,10 @@ pub struct RadiationState {
     /// visits it backwards. A merge retains its slot, and dtor65B36A removes
     /// it without reordering survivors. This order affects rounded subtraction.
     creation_order: Vec<(u16, u16)>,
+    /// VERA-only monotonic counter bumped whenever a detonation creates or
+    /// merges a radiation site. Never serialized or hashed.
+    #[serde(skip)]
+    generation: u64,
 }
 
 /// A weapon detonation that emits radiation, recorded by the Bullet transaction and
@@ -470,6 +474,7 @@ impl RadiationState {
             creation_order: vec![site.center],
             sites: BTreeMap::from([(site.center, site)]),
             cells: BTreeMap::new(),
+            generation: 0,
         }
     }
 
@@ -559,9 +564,16 @@ impl RadiationState {
     }
 
     /// True when nothing is irradiated and no site is alive.
-    #[cfg(any(test, feature = "test-support"))]
     pub fn is_empty(&self) -> bool {
         self.cells.is_empty() && self.sites.is_empty()
+    }
+
+    /// Monotonic counter bumped whenever a radiation detonation adds or merges
+    /// a site. Used by the parallel pre-movement pass to invalidate precomputed
+    /// sleep/steady plans even when other radiation sites already existed.
+    #[inline]
+    pub(crate) const fn generation(&self) -> u64 {
+        self.generation
     }
 
     /// RadSite65B510, used by deployed Guard5213E7: signed wrapping integer
@@ -772,6 +784,7 @@ impl RadiationState {
         }
         let light_changed = self.activate_site(center, frame, theater, &effective, rules.ares());
         self.spread_site(center, terrain);
+        self.generation = self.generation.wrapping_add(1);
         // RadSite activation65B7CA/65B7E8 publishes source changes in this
         // interval, even if another change later returns to the same inputs.
         let source = self.sites.get(&center).and_then(RadSite::light_source);

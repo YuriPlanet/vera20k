@@ -1562,8 +1562,7 @@ pub(super) fn target_reach_step(
 }
 
 /// Whether [`target_reach_step`] asks about the target `entity` (`id`)
-/// holds: a Unit or Infantry outside a team with no NavCom. A steady
-/// object's visit asks it too (`world::steady_ai`).
+/// holds: a Unit or Infantry outside a team with no NavCom.
 pub(in crate::sim::world) fn target_reach_asks(
     teams: &TeamScriptVm,
     id: u64,
@@ -1574,6 +1573,58 @@ pub(in crate::sim::world) fn target_reach_asks(
         EntityCategory::Unit | EntityCategory::Infantry
     ) && teams.team_of(id).is_none()
         && entity.navigation.nav_com().is_none()
+}
+
+/// Whether [`target_reach_step`] would act past its read-only reachability
+/// check (`0x006FAB48`): returns `false` when the target is reachable by a
+/// non-rider Foot, so steady fighters on open ground stay on the fast path.
+pub(in crate::sim::world) fn target_reach_acts(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    teams: &TeamScriptVm,
+    zone_grid: Option<&crate::sim::pathfinding::zone_map::ZoneGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    entity: &GameEntity,
+    rules: &RuleSet,
+) -> bool {
+    use crate::sim::combat::TargetKind;
+    let Some(target) = entity.attack_target.target() else {
+        return false;
+    };
+    if !target_reach_asks(teams, id, entity) {
+        return false;
+    }
+    if matches!(target, TargetKind::Entity(_))
+        && crate::sim::combat::resolve_target_coords(&target, entities, terrain_objects, terrain)
+            .is_none()
+    {
+        return false;
+    }
+    if entity.passenger_role().in_open_transport() {
+        return true;
+    }
+    !foot_is_in_same_zone_as(
+        playfield_bounds,
+        playfield_size_height,
+        entities,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        teams,
+        zone_grid,
+        terrain,
+        id,
+        target,
+        rules,
+    )
+    .unwrap_or(true)
 }
 
 /// `TechnoClass::AI_Update @ 0x006FA30C..0x006FA46C`, every frame after the

@@ -307,7 +307,7 @@ pub struct GameEntity {
     ///
     /// [`LocomotorLift`]: crate::sim::locomotor_lift::LocomotorLift
     #[serde(default)]
-    pub lift: crate::sim::locomotor_lift::LocomotorLift,
+    pub lift: Sparse<crate::sim::locomotor_lift::LocomotorLift>,
     /// The object's target (`TechnoClass+0x2B4`), a [`TarCom`] that the class
     /// target setter (`mission::concrete_effects`) writes.
     pub attack_target: TarCom,
@@ -323,7 +323,7 @@ pub struct GameEntity {
     /// Gattling stage, value and report latch (`TechnoClass+0x140`,
     /// `+0x144`, `+0x4B8`), owned by `combat::gattling`.
     #[serde(default)]
-    pub gattling: crate::sim::combat::gattling::GattlingState,
+    pub gattling: Sparse<crate::sim::combat::gattling::GattlingState>,
     /// Optional presentation-only native recoil, owned by voxel_recoil.
     voxel_recoil: Option<Box<voxel_recoil::VoxelRecoil>>,
     /// The state only a Building has, a [`BuildingPart`] kept out of line
@@ -431,7 +431,7 @@ pub struct GameEntity {
     /// TemporalClass state (`TechnoClass+0x274` TemporalImUsing and `+0x278`
     /// TemporalTargetingMe), written only by `temporal`.
     #[serde(default)]
-    pub temporal: crate::sim::temporal::TemporalState,
+    pub temporal: Sparse<crate::sim::temporal::TemporalState>,
     /// Techno+270, shared by Temporal, Teleport and Ares building chronoshift.
     /// Historical saves lack this field. EntityStore restores their old value
     /// before publishing an object; all live objects hold Some(false/true).
@@ -486,7 +486,7 @@ pub struct GameEntity {
     ///
     /// [`BunkerLinks`]: crate::sim::docking::bunker_link::BunkerLinks
     #[serde(default)]
-    pub bunker: crate::sim::docking::bunker_link::BunkerLinks,
+    pub bunker: Sparse<crate::sim::docking::bunker_link::BunkerLinks>,
     /// Shared Techno+350 door. Gate/factory/Unit consumers mutate it only
     /// through this entity's DoorClass operations.
     #[serde(default)]

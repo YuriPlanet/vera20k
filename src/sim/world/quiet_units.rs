@@ -33,6 +33,7 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
 #[cfg(debug_assertions)]
 use crate::sim::houses::Houses;
+#[cfg(debug_assertions)]
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::SpeedRules;
 use crate::sim::world::idle_sleep::IdleSleep;
@@ -54,8 +55,10 @@ impl Simulation {
 /// every object side by side before it publishes the marks.
 pub(super) fn quiet_candidate(
     entities: &EntityStore,
+    slot: crate::sim::entity_store::EntitySlot,
+    entity: &GameEntity,
+    object: &ObjectType,
     bombs: &crate::sim::bomb::BombList,
-    interner: &StringInterner,
     idle_sleep: &IdleSleep,
     binary_frame: u32,
     id: u64,
@@ -64,28 +67,23 @@ pub(super) fn quiet_candidate(
 ) -> Option<bool> {
     if extension_steps_unsorted(rules)
         || !idle_sleep.is_on()
-        || entities.category_of(id) != Some(EntityCategory::Unit)
-        || entities.is_quiet(id)
+        || entities.category_at(slot) != EntityCategory::Unit
+        || entities.is_quiet_at(slot)
     {
         return None;
     }
     let frame = binary_frame;
-    let (slot, entity) = entities.get_in_hot_slot(id)?;
-    interner
-        .object_type(entity.type_ref(), rules)
-        .is_some_and(|object| {
-            rests(
-                entity,
-                entities,
-                slot,
-                object,
-                speed,
-                frame,
-                rules.ares(),
-                bombs.has_bomb(id),
-            )
-        })
-        .then(|| crate::sim::movement::motion_query::ground_process_rests(entity, frame))
+    rests(
+        entity,
+        entities,
+        slot,
+        object,
+        speed,
+        frame,
+        rules.ares(),
+        bombs.has_bomb(id),
+    )
+    .then(|| crate::sim::movement::motion_query::ground_process_rests(entity, frame))
 }
 
 /// Debug builds: a quiet unit still rests as [`rests`] asks.

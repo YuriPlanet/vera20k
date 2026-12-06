@@ -35,12 +35,6 @@ mod receiver_death;
 #[path = "receiver_fixture_gates.rs"]
 mod receiver_fixture_gates;
 
-#[cfg(test)]
-use receiver_fixture_gates::append_fixture_tiberium;
-use receiver_fixture_gates::receiver_tick;
-pub(super) use receiver_fixture_gates::{
-    callbacks_enabled, fog_enabled_in, radiation_enabled, sound_enabled_in,
-};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::anim_class::EffectAnims;
@@ -126,9 +120,16 @@ use crate::sim::world::remove_exploding_overlay;
 use crate::sim::world::roll_terrain_deformation;
 use crate::sim::world::submit_under_attack_warning;
 pub(crate) use receiver_death::handle_death;
+#[cfg(test)]
+use receiver_fixture_gates::append_fixture_tiberium;
+use receiver_fixture_gates::receiver_tick;
+pub(super) use receiver_fixture_gates::{
+    callbacks_enabled, fog_enabled_in, radiation_enabled, sound_enabled_in,
+};
 #[cfg(feature = "phobos")]
 pub(crate) use receiver_radiation::apply_building_radiation;
 pub(crate) use receiver_radiation::apply_foot_radiation;
+pub(crate) use receiver_radiation::foot_radiation_could_apply;
 #[cfg(not(feature = "phobos"))]
 pub(crate) use receiver_radiation::radiation_reaches_foot;
 

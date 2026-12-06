@@ -98,6 +98,71 @@ pub(crate) fn apply_unit_facing(
     }
 }
 
+/// Computed facing delta for a pure Unit post-movement turn, applied in one
+/// direct-slot write without repeating facing math.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PureFacingWrite {
+    hull: crate::sim::movement::FacingClass,
+    barrel: Option<crate::sim::movement::FacingClass>,
+    facing_changed: bool,
+    latch: bool,
+    latch_changed: bool,
+}
+
+impl PureFacingWrite {
+    pub(crate) const fn hull(self) -> crate::sim::movement::FacingClass {
+        self.hull
+    }
+
+    pub(crate) const fn barrel(self) -> Option<crate::sim::movement::FacingClass> {
+        self.barrel
+    }
+
+    pub(crate) const fn facing_changed(self) -> bool {
+        self.facing_changed
+    }
+
+    pub(crate) const fn latch(self) -> bool {
+        self.latch
+    }
+
+    pub(crate) const fn latch_changed(self) -> bool {
+        self.latch_changed
+    }
+}
+
+/// Pure computation of [`apply_unit_facing`] for a single Unit, optionally
+/// preceded by `UnitClass::Fire_At_Target` case 2's direct turret `Set_Desired`
+/// (`0x00736FAC`, which retains the barrel's ROT and `+0x6AF` latch).
+/// Returns `None` when the facing slot writes nothing.
+pub(crate) fn compute_pure_unit_facing(
+    entity: &GameEntity,
+    initial_latch: TurretRotationLatch,
+    pre_barrel_destination: Option<u16>,
+    update: &crate::sim::combat::UnitFacingUpdate,
+    rot: i32,
+    binary_frame: u32,
+) -> Option<PureFacingWrite> {
+    let before = UnitFacing::of(entity, initial_latch);
+    let mut after = before;
+    if let Some(desired) = pre_barrel_destination
+        && let Some(barrel) = after.barrel.as_mut()
+    {
+        barrel.set(desired, binary_frame);
+    }
+    after.apply(update, rot, binary_frame);
+    if after == before {
+        return None;
+    }
+    Some(PureFacingWrite {
+        hull: after.hull,
+        barrel: after.barrel,
+        facing_changed: after.hull != before.hull || after.barrel != before.barrel,
+        latch: after.latch,
+        latch_changed: after.latch != before.latch,
+    })
+}
+
 /// Whether the Facing slot leaves a Unit with no target and no NavCom, whose
 /// turret does not spin (`TurretSpins=`), as it is at `binary_frame` and at
 /// every later frame while its state stays: hull and turret stand still, the
@@ -158,6 +223,11 @@ impl TurretRotationLatch {
     /// Set: the turret is finishing the arc it started.
     pub(crate) const fn is_set(self) -> bool {
         self.rotating
+    }
+
+    /// Record the post-aim `+0x6AF` arc latch (`0x00736B16`).
+    pub(crate) fn record_arc_latch(&mut self, rotating: bool) {
+        self.rotating = rotating;
     }
 
     /// Install a fixture's latch.

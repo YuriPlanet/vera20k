@@ -58,13 +58,13 @@ pub(in crate::sim) struct GameEntityWireRef<'a> {
     flight_attitude: &'a crate::sim::movement::fly_height::FlightAttitude,
     ion_blast_lift: i8,
     foot_occupation_enabled: crate::sim::movement::foot_mark::OccupationEnable,
-    lift: &'a crate::sim::locomotor_lift::LocomotorLift,
+    lift: &'a Sparse<crate::sim::locomotor_lift::LocomotorLift>,
     attack_target: &'a TarCom,
     barrel_facing: &'a Option<crate::sim::movement::FacingClass>,
     turret_rotation_latch: crate::sim::world::unit_post::TurretRotationLatch,
     last_fire_frame: crate::sim::combat::world_fire::LastFireFrame,
     turret_rotate_latch: crate::sim::world::TurretRotateLatch,
-    gattling: &'a crate::sim::combat::gattling::GattlingState,
+    gattling: &'a Sparse<crate::sim::combat::gattling::GattlingState>,
     voxel_recoil: Option<&'a voxel_recoil::VoxelRecoil>,
     building: &'a Sparse<BuildingPart>,
     building_art: &'a Sparse<crate::sim::building_art::BuildingArt>,
@@ -89,7 +89,7 @@ pub(in crate::sim) struct GameEntityWireRef<'a> {
     fall: &'a Sparse<ObjectFallState>,
     invulnerability: &'a Option<InvulnerabilityState>,
     airstrike_tint: crate::sim::superweapon::airstrike_tint::AirstrikeTintState,
-    temporal: &'a crate::sim::temporal::TemporalState,
+    temporal: &'a Sparse<crate::sim::temporal::TemporalState>,
     being_warped_out: Option<bool>,
     #[serde(
         rename = "bomb",
@@ -105,7 +105,7 @@ pub(in crate::sim) struct GameEntityWireRef<'a> {
     crash: &'a crate::sim::world::CrashLatch,
     sinking: &'a crate::sim::world::SinkingState,
     passenger_role: &'a Sparse<PassengerRole>,
-    bunker: &'a crate::sim::docking::bunker_link::BunkerLinks,
+    bunker: &'a Sparse<crate::sim::docking::bunker_link::BunkerLinks>,
     door: &'a crate::sim::door::DoorClass,
     behind_anim: Option<crate::sim::anim_class::AnimId>,
     infantry: &'a Option<crate::sim::infantry::InfantryRuntime>,
@@ -264,7 +264,7 @@ pub(in crate::sim) struct GameEntityWire {
     ion_blast_lift: i8,
     foot_occupation_enabled: crate::sim::movement::foot_mark::OccupationEnable,
     #[serde(default)]
-    lift: crate::sim::locomotor_lift::LocomotorLift,
+    lift: Sparse<crate::sim::locomotor_lift::LocomotorLift>,
     attack_target: TarCom,
     barrel_facing: Option<crate::sim::movement::FacingClass>,
     #[serde(default)]
@@ -274,7 +274,7 @@ pub(in crate::sim) struct GameEntityWire {
     #[serde(default)]
     turret_rotate_latch: crate::sim::world::TurretRotateLatch,
     #[serde(default)]
-    gattling: crate::sim::combat::gattling::GattlingState,
+    gattling: Sparse<crate::sim::combat::gattling::GattlingState>,
     voxel_recoil: Option<Box<voxel_recoil::VoxelRecoil>>,
     #[serde(default)]
     building: Sparse<BuildingPart>,
@@ -312,7 +312,7 @@ pub(in crate::sim) struct GameEntityWire {
     #[serde(default)]
     airstrike_tint: crate::sim::superweapon::airstrike_tint::AirstrikeTintState,
     #[serde(default)]
-    temporal: crate::sim::temporal::TemporalState,
+    temporal: Sparse<crate::sim::temporal::TemporalState>,
     #[serde(default)]
     being_warped_out: Option<bool>,
     #[serde(
@@ -334,7 +334,7 @@ pub(in crate::sim) struct GameEntityWire {
     sinking: crate::sim::world::SinkingState,
     passenger_role: Sparse<PassengerRole>,
     #[serde(default)]
-    bunker: crate::sim::docking::bunker_link::BunkerLinks,
+    bunker: Sparse<crate::sim::docking::bunker_link::BunkerLinks>,
     #[serde(default)]
     door: crate::sim::door::DoorClass,
     behind_anim: Option<crate::sim::anim_class::AnimId>,

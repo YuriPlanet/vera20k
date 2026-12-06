@@ -34,6 +34,14 @@ impl<T> Sparse<T> {
     }
 }
 
+impl<T: SparseDefault> Sparse<T> {
+    /// Store `value` out of line only when it differs from the sparse default.
+    #[inline]
+    pub fn from_value(value: T) -> Self {
+        Self((value != *T::sparse_default()).then(|| Box::new(value)))
+    }
+}
+
 impl<T> Default for Sparse<T> {
     fn default() -> Self {
         Self(None)

@@ -74,6 +74,9 @@ struct SlotIndex {
     repeats: usize,
     /// The next append's number.
     next: u64,
+    /// Monotonic count of removals from this vector, allowing callers to skip
+    /// membership hash probes when no removal occurred since a snapshot.
+    removals: u64,
 }
 
 /// An id's first slot, and the kind its registration named.
@@ -149,6 +152,7 @@ impl LogicVector {
         );
         self.order.remove(index);
         self.slots.appended.remove(index);
+        self.slots.removals = self.slots.removals.wrapping_add(1);
         if self.slots.repeats > 0
             && let Some(offset) = self.order[index..].iter().position(|&other| other == id)
         {
@@ -208,10 +212,19 @@ impl LogicVector {
         self.order.len()
     }
 
-    /// Whether `id` is currently listed in the active order.
+    /// Append number of `id`'s first currently-stored slot, or `None` if absent.
+    /// Used with [`Self::append_watermark`] to distinguish a surviving pre-pass
+    /// slot from an id that was removed and re-appended during the same pass.
     #[inline]
-    pub(crate) fn contains(&self, id: u64) -> bool {
-        self.slots.first.contains_key(&id)
+    pub(crate) fn first_append_number(&self, id: u64) -> Option<u64> {
+        self.slots.first.get(&id).map(|first| first.number)
+    }
+
+    /// Monotonic removal counter for skipping membership probes when no
+    /// object was removed since a snapshot of [`Self::as_slice`].
+    #[inline]
+    pub(crate) fn removals(&self) -> u64 {
+        self.slots.removals
     }
 
     /// Monotonic watermark of the next append slot number (`SlotIndex::next`).

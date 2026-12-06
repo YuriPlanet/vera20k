@@ -89,6 +89,17 @@ pub struct BunkerLinks {
     link: BunkerLink,
 }
 
+const DEFAULT_BUNKER_LINKS: BunkerLinks = BunkerLinks {
+    occupant: None,
+    link: BunkerLink::None,
+};
+
+impl crate::util::sparse::SparseDefault for BunkerLinks {
+    fn sparse_default() -> &'static Self {
+        &DEFAULT_BUNKER_LINKS
+    }
+}
+
 impl BunkerLinks {
     /// The unit installed in this bunker.
     pub const fn occupant(self) -> Option<u64> {

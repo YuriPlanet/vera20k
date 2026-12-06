@@ -877,6 +877,15 @@ pub struct OccupancyGrid {
     /// empty; only its capacity is kept. Never saved, hashed or read.
     #[serde(skip)]
     spare_list: Vec<CellOccupant>,
+    /// Monotonic counter bumped whenever a building enters cell occupancy
+    /// (`CellListInsertion::AppendBuilding`), allowing Phase 1 parallel sleep
+    /// and steady-AI commits to detect newly placed buildings in O(1). Never
+    /// serialized or hashed.
+    #[serde(skip)]
+    building_entries: u64,
+    /// A fork's `building_entries` at its making or last take or reset.
+    #[serde(skip)]
+    fork_building_entries: u64,
     /// Monotonic counter bumped on every cell-membership mutation, so tests can
     /// tell whether membership changed between two points. Never serialized,
     /// never part of the state hash.
@@ -1082,11 +1091,19 @@ impl OccupancyGrid {
         Self {
             cells: CellMap::new(),
             spare_list: Vec::new(),
+            building_entries: 0,
+            fork_building_entries: 0,
             #[cfg(any(test, feature = "test-support"))]
             generation: 0,
             #[cfg(any(test, feature = "test-support"))]
             fork_generation: 0,
         }
+    }
+
+    /// Monotonic counter bumped whenever a building enters cell occupancy.
+    #[inline]
+    pub(crate) const fn building_entries(&self) -> u64 {
+        self.building_entries
     }
 
     /// Current mutation generation. Bumped on every `add`/`remove`/`remove_on_layer`
@@ -1138,6 +1155,7 @@ impl OccupancyGrid {
                 occ.occupants.insert(index, new_occupant);
             }
             CellListInsertion::AppendBuilding => {
+                self.building_entries = self.building_entries.wrapping_add(1);
                 let index = occ
                     .occupants
                     .iter()
@@ -1347,6 +1365,8 @@ impl OccupancyGrid {
         let Self {
             cells,
             spare_list: _,
+            building_entries: _,
+            fork_building_entries: _,
             #[cfg(any(test, feature = "test-support"))]
             generation,
             #[cfg(any(test, feature = "test-support"))]
@@ -1378,6 +1398,7 @@ impl RawCellOccupationGrid {
 #[derive(Debug)]
 pub(crate) struct OccupancyWrites {
     cells: CellWrites<CellOccupancy>,
+    building_entries: u64,
     /// The membership changes the turn made, which the test-support
     /// generation counts.
     #[cfg(any(test, feature = "test-support"))]
@@ -1424,6 +1445,8 @@ impl OccupancyGrid {
         Self {
             cells: self.cells.fork(),
             spare_list: Vec::new(),
+            building_entries: self.building_entries,
+            fork_building_entries: self.building_entries,
             #[cfg(any(test, feature = "test-support"))]
             generation: self.generation,
             #[cfg(any(test, feature = "test-support"))]
@@ -1436,6 +1459,9 @@ impl OccupancyGrid {
     pub(crate) fn take_fork_writes(&mut self) -> OccupancyWrites {
         let writes = OccupancyWrites {
             cells: self.cells.take_fork_writes(),
+            building_entries: self
+                .building_entries
+                .wrapping_sub(self.fork_building_entries),
             #[cfg(any(test, feature = "test-support"))]
             bumps: self.generation.wrapping_sub(self.fork_generation),
         };
@@ -1451,6 +1477,7 @@ impl OccupancyGrid {
 
     /// A fork's generation goes back to its base's.
     fn reset_generation(&mut self) {
+        self.building_entries = self.fork_building_entries;
         #[cfg(any(test, feature = "test-support"))]
         {
             self.generation = self.fork_generation;
@@ -1465,9 +1492,13 @@ impl OccupancyGrid {
     pub(crate) fn commit_writes(&mut self, writes: OccupancyWrites) {
         let OccupancyWrites {
             cells,
+            building_entries,
             #[cfg(any(test, feature = "test-support"))]
             bumps,
         } = writes;
+        if !cells.structural() {
+            self.building_entries = self.building_entries.wrapping_add(building_entries);
+        }
         #[cfg(any(test, feature = "test-support"))]
         {
             if !cells.structural() {

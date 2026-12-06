@@ -264,7 +264,7 @@ fn prepare(sim: &mut Simulation, id: u64, input: &Value) {
         dispatch_timer: MissionDispatchTimer::from_raw(FRAME as i32, 0),
     });
     entity.mission_leaf.set_building_ready_latch(0);
-    entity.gattling = GattlingState::from_fields(
+    *entity.gattling = GattlingState::from_fields(
         int("stage", 0) as i32,
         int("value", 0) as i32,
         int("latch", 0) == 1,

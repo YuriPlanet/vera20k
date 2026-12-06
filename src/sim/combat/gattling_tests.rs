@@ -373,7 +373,7 @@ fn original_unit_fire_update_rows() {
             .expect("spawn GTNK");
         {
             let entity = sim.substrate.entities.get_mut(id).unwrap();
-            entity.gattling = GattlingState::from_fields(
+            *entity.gattling = GattlingState::from_fields(
                 i32_of(&field("unit", "stage")),
                 i32_of(&field("unit", "value")),
                 int(&field("unit", "latch")) != 0,
@@ -568,7 +568,7 @@ fn a_gattling_tank_boards_with_its_spin_reset() {
     );
     {
         let tank = spin.sim.substrate.entities.get_mut(spin.tank).unwrap();
-        tank.gattling = GattlingState::from_fields(2, 600, true);
+        *tank.gattling = GattlingState::from_fields(2, 600, true);
         tank.navigation
             .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::object(hover)));
         tank.mission.set_current_for_test(
@@ -617,7 +617,8 @@ fn a_gattling_tank_boards_with_its_spin_reset() {
 #[test]
 fn gattling_state_round_trips_and_is_hashed() {
     let mut spin = Spin::new();
-    spin.sim
+    *spin
+        .sim
         .substrate
         .entities
         .get_mut(spin.tank)
@@ -634,7 +635,7 @@ fn gattling_state_round_trips_and_is_hashed() {
     assert_eq!((tank.gattling.stage(), tank.gattling.value()), (1, 321));
     assert!(!tank.gattling.report_latch());
     let hashed = restored.state_hash();
-    restored
+    *restored
         .substrate
         .entities
         .get_mut(spin.tank)
@@ -687,7 +688,8 @@ fn npatch_sale_stops_a_looping_gattling_report() {
     let id = sim
         .spawn_object("GTNK", "Americans", 10, 10, 0, &rules)
         .expect("spawn GTNK");
-    sim.substrate.entities.get_mut(id).unwrap().gattling = GattlingState::from_fields(1, 600, true);
+    *sim.substrate.entities.get_mut(id).unwrap().gattling =
+        GattlingState::from_fields(1, 600, true);
     gattling_stop_sale_loop(&mut sim.substrate.entities, &mut sim.sound_events, id);
     assert!(
         !sim.substrate
@@ -736,7 +738,7 @@ fn gattling_sale_switch_controls_immediate_report_loop_release() {
         let id = sim
             .spawn_object("YAGNTC", "Americans", 10, 10, 0, &rules)
             .expect("spawn YAGNTC");
-        sim.substrate.entities.get_mut(id).unwrap().gattling =
+        *sim.substrate.entities.get_mut(id).unwrap().gattling =
             GattlingState::from_fields(1, 600, true);
         sim.sound_events.clear_for_test();
         begin_selling(

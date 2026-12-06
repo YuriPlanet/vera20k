@@ -210,6 +210,17 @@ pub struct TemporalState {
     head: Option<u64>,
 }
 
+const DEFAULT_TEMPORAL_STATE: TemporalState = TemporalState {
+    link: None,
+    head: None,
+};
+
+impl crate::util::sparse::SparseDefault for TemporalState {
+    fn sparse_default() -> &'static Self {
+        &DEFAULT_TEMPORAL_STATE
+    }
+}
+
 impl TemporalState {
     /// Whether an erase chain currently targets this object (`Techno+278`).
     pub fn is_warped(&self) -> bool {
@@ -268,7 +279,7 @@ impl GameEntity {
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_temporal_for_test(&mut self, state: TemporalState) {
         let _ = self.note_names();
-        self.temporal = state;
+        self.temporal = crate::util::sparse::Sparse::from_value(state);
         self.set_warped_out(self.temporal.is_warped());
         self.set_building_online_for_test(!self.temporal.is_warped());
     }
