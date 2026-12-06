@@ -1,4 +1,4 @@
-//! A smoothed vehicle's Foot depth (`FootClass::Get_Z_Adjust @ 0x004DAFC0`)
+//! A smoothed vehicle's Foot depth (`FootClass::GetZAdjustment @ 0x004DAFC0`)
 //! follows the body it draws. Render (`0x005F4B10`) draws a unit at vt+0xAC,
 //! its Location, and the cliff score (`0x00704240`) reads that Location's
 //! cell through vt+0x1B8, so in gamemd the two never part.
