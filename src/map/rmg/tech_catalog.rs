@@ -40,7 +40,10 @@ pub fn resolve(names: &[String], art: &IniFile) -> Vec<TechType> {
 /// apart from the blocks they line. On a theater `urban_survey.ini` lists,
 /// only the buildings authored maps of that theater put in their towns are
 /// kept: the rest draw Westwood's placeholder cube or another theater's
-/// style there. A survey of 2,576 authored towns found
+/// style there. The theater's `.EXCLUDE` row then takes out the surveyed
+/// types whose art there is not a whole building — that cube, or a facade
+/// drawn on one face — from the towns, the props and the named farms and
+/// landmarks alike. A survey of 2,576 authored towns found
 /// each mostly of one style family (the name without its number), so the list
 /// is a main family drawn from `seed` by family size, then a second one; the
 /// main family leads, inside the eighteen entries the pass may reuse.
@@ -88,6 +91,7 @@ pub fn resolve_vera_urban(
 
     let surveyed = surveyed_urban_names(theater_name);
     let surveyed_props = surveyed_urban_names(&format!("{theater_name}.PROPS")).unwrap_or_default();
+    let excluded = excluded_urban_names(theater_name);
     let mut props = Vec::new();
     let registry = rules.art();
     let mut families: Vec<(String, Vec<UrbanStructure>)> = Vec::new();
@@ -96,6 +100,9 @@ pub fn resolve_vera_urban(
             continue;
         };
         let upper = id.to_ascii_uppercase();
+        if excluded.contains(&upper.as_str()) {
+            continue;
+        }
         if surveyed_props.contains(&upper.as_str()) {
             // One-cell furniture; a letter after the number is a piece of a
             // composite landmark, as below.
@@ -229,10 +236,12 @@ pub fn resolve_vera_urban(
     };
     // The farm buildings and monuments of the Countryside and Landmark
     // Extras: the named types the Rules define whose body art exists on this
-    // theater, the test the town buildings above pass.
+    // theater, the test the town buildings above pass; the theater's
+    // placeholder types never.
     let named = |names: &[String]| -> Vec<UrbanStructure> {
         names
             .iter()
+            .filter(|name| !excluded.contains(&name.to_ascii_uppercase().as_str()))
             .filter_map(|name| {
                 let id = rules
                     .building_ids
@@ -482,6 +491,15 @@ fn surveyed_urban_names(theater_name: &str) -> Option<Vec<&'static str>> {
     )
 }
 
+/// The `[THEATER.EXCLUDE]` row of `urban_survey.ini`: surveyed types whose art
+/// on that theater is not a whole building — Westwood's placeholder cube, or a
+/// facade drawn on one face — though the type has real art on other theaters.
+/// Body art exists for them, so only this row keeps them out of the theater's
+/// towns.
+fn excluded_urban_names(theater_name: &str) -> Vec<&'static str> {
+    surveyed_urban_names(&format!("{theater_name}.EXCLUDE")).unwrap_or_default()
+}
+
 /// Resolve the Ares `[Urban]` lists of `settings` against the processed Rules
 /// type arrays and the art foundations: a structure that is no BuildingType
 /// has no footprint, a foot that is no type is unknown. Used when Ares.dll is
@@ -724,5 +742,73 @@ mod tests {
                 .collect::<Vec<_>>(),
             "selected retail neutral-tech list and every footprint cell"
         );
+    }
+
+    /// The names of a catalog list.
+    fn names(list: &[crate::map::rmg::phases::urban_areas::UrbanStructure]) -> Vec<&str> {
+        list.iter()
+            .map(|structure| structure.name.as_str())
+            .collect()
+    }
+
+    /// The catalog `resolve_vera_urban` builds for `theater` from `CALA01`,
+    /// `CALA04` and `CANWY05`, the first two also named as landmarks, with
+    /// body art present for every file name.
+    fn urban_catalog(
+        theater_ext: &str,
+        theater_name: &str,
+    ) -> crate::map::rmg::phases::urban_areas::UrbanCatalog {
+        let rules_ini = "[BuildingTypes]\n0=CALA01\n1=CALA04\n2=CANWY05\n\
+                         [CALA01]\nName=LA Keegan Produce\n\
+                         [CALA04]\nName=LA Apartments\n\
+                         [CANWY05]\nName=LA Big Apple\n";
+        let art = IniFile::from_str(
+            "[CALA01]\nFoundation=3x3\nNewTheater=yes\n\
+             [CALA04]\nFoundation=4x4\nNewTheater=yes\n\
+             [CANWY05]\nFoundation=4x4\nNewTheater=yes\n",
+        );
+        let mut rules = RuleSet::from_ini(&IniFile::from_str(rules_ini)).unwrap();
+        rules.install_art_fixture(crate::rules::art_data::ArtRegistry::from_ini(&art));
+        let extras = crate::map::rmg::extras::ExtrasSettings {
+            landmarks: vec!["CALA01".to_string(), "CALA04".to_string()],
+            ..Default::default()
+        };
+        resolve_vera_urban(
+            &rules,
+            &art,
+            &[],
+            &extras,
+            theater_ext,
+            theater_name,
+            0,
+            |_| true,
+        )
+    }
+
+    /// `CALA01`'s URBAN body art is Westwood's placeholder cube and
+    /// `CANWY05`'s is a facade drawn on one face (#5657): each theater that
+    /// excludes them leaves them out of its towns, while `CALA01` stays where
+    /// its art is whole.
+    #[test]
+    fn urban_excluded_types_stay_out_of_that_theater_only() {
+        let urban = urban_catalog("urb", "URBAN");
+        assert_eq!(names(&urban.structures), ["CALA04"]);
+        assert_eq!(names(&urban.landmarks), ["CALA04"]);
+        let temperate = urban_catalog("tem", "TEMPERATE");
+        assert!(names(&temperate.structures).contains(&"CALA01"));
+        assert!(!names(&temperate.structures).contains(&"CANWY05"));
+        assert!(names(&temperate.landmarks).contains(&"CALA01"));
+    }
+
+    /// Every exclude entry is a type the theater's survey row lists, so the row
+    /// never names a type the pass could not pick anyway.
+    #[test]
+    fn urban_exclude_rows_name_surveyed_types() {
+        for theater in ["TEMPERATE", "SNOW", "URBAN", "DESERT"] {
+            let surveyed = surveyed_urban_names(theater).unwrap_or_default();
+            for name in excluded_urban_names(theater) {
+                assert!(surveyed.contains(&name), "{theater}: {name}");
+            }
+        }
     }
 }

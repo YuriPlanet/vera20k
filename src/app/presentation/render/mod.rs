@@ -378,35 +378,24 @@ pub(crate) fn render_game(
     // can leave the view outside, until the player scrolls. VERA moves it at once.
     // HD voxels (`render::vxl_raster::VxlHd`): pictures the unit atlas
     // rasterizes from here on (this frame's first draws included) also make
-    // their 2x picture once the camera has zoomed in during this run, so they
-    // show at once when it zooms in again (`UnitAtlas::set_hd_voxels`).
+    // their 2x picture once the camera has zoomed in or HD art has been on
+    // during this run, so they show at once when it zooms in
+    // (`UnitAtlas::set_hd_voxels`). A match starts at 100% with HD art on too.
     let hd_art_on = crate::app::state::hd_art_on(&state.settings).0;
     // The camera's zoom: the wheel's times the Options zoom's.
     let zooms_in = state.match_state.input.zoom_level
         * state.renderer.frame_scale(&state.frontend.screen)
         > 1.0;
-    let hd_voxels = state.renderer.hd_art_zoom.note_camera_zoom(zooms_in);
+    let hd_voxels = state
+        .renderer
+        .hd_art_zoom
+        .note_camera_zoom(zooms_in || hd_art_on);
     if let Some(atlas) = state.match_state.match_presentation.unit_atlas.as_mut() {
         atlas.set_hd_voxels(hd_voxels);
     }
     if let Some(zoom) = crate::render::hd_switch::capture_zoom() {
         state.match_state.input.zoom_level = zoom;
         state.match_state.input.zoom_target = zoom;
-    } else if state.renderer.hd_art_zoom.take_first_frame_ease()
-        && hd_art_on
-        && crate::app::input::camera::player_zooms(&state.settings)
-        && state.match_state.input.zoom_target < crate::render::hd_switch::EASE_BELOW
-    {
-        // A match's first frame with HD art on starts zoomed in, so the HD
-        // art shows; the wheel or the pinch zooms out as ever.
-        crate::app::input::camera::ease_zoom_to_centre(
-            &state.platform,
-            &state.renderer,
-            &state.frontend.screen,
-            &mut state.match_state,
-            &state.settings,
-            crate::render::hd_switch::DEFAULT_ZOOM,
-        );
     }
     // Posed voxels are drawn afresh each frame: make their HD picture only
     // while the camera zooms in (`VxlPoseFrameCache::set_hd_switches`).
@@ -538,7 +527,7 @@ pub(crate) fn render_game(
     let presentation = &mut state.match_state.match_presentation;
     let (device, batch) = (state.renderer.gpu.device(), &state.renderer.batch_renderer);
     // VERA's HD art (`render::hd_switch`) is sampled inside the ordinary
-    // blitters while the camera zooms in with it on.
+    // blitters while the camera is at 100% or zoomed in with it on.
     crate::render::hd_art::bind_hd_twins(
         device,
         state.renderer.gpu.queue(),
@@ -1573,12 +1562,21 @@ fn upload_to_gpu(
     }
 
     // GScreenClass_DrawText's Phobos build description, the tactical view's
-    // top-right identity box; empty outside Phobos builds.
+    // top-right identity box; empty when Phobos does not play in this game.
+    let build_rules = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        ),
+        &state.shell_rules,
+        &state.match_state.sim_runtime,
+    );
     let (build_text_fill, build_text_text) = crate::app::presentation::build_text::build_instances(
         &state.platform,
         &state.renderer,
         &state.frontend.screen,
         &state.match_state,
+        build_rules,
         &state.settings,
     );
     state.renderer.bit_font.set_raster(frame_raster);

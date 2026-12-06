@@ -900,9 +900,16 @@ fn hash_projectiles(
             b"bullet-firer-scheme-v1".hash(hasher);
             house.index().hash(hasher);
         }
-        #[cfg(feature = "phobos")]
         if let Some(house) = projectile.phobos_firer_house() {
             b"phobos-bullet-firer-house-v1".hash(hasher);
+            house.index().hash(hasher);
+        }
+        // A simulated detonation's retained source house still decides a
+        // radiation site's `RadHasOwner` attribution after the source entity
+        // is gone, so it is future-relevant state even when no live projectile
+        // carries it.
+        if let Some(house) = projectile.payload().source_house() {
+            b"phobos-bullet-source-house-v1".hash(hasher);
             house.index().hash(hasher);
         }
         if let Some(sw_type) = projectile.ares_nuke_sw() {
@@ -1417,6 +1424,10 @@ fn hash_radiation(radiation: &RadiationState, hasher: &mut impl Hasher) {
         ry.hash(hasher);
         level.to_bits().hash(hasher);
     }
+    // `iter_cells` is the rendered/damage total; the site attribution and the
+    // allocator's retired-ID position are separate future state.
+    radiation.hash_site_cells(hasher);
+    radiation.next_site_id().hash(hasher);
     for site in radiation.sites_in_update_order() {
         site.hash_into(hasher);
     }
