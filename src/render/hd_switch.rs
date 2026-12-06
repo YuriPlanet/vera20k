@@ -1,25 +1,17 @@
 //! VERA's HD art switch: the original picture, or the HD art pack while the
-//! camera zooms in.
+//! camera is at 100% or zoomed in.
 //!
 //! VERA-only presentation extension, `[VERA] HdArt=` (off by default), the
 //! Options page's HD art list and the HD art key (Page Up), which flip the same
-//! setting. On, every zoom above 1 draws buildings, infantry, effects,
-//! terrain and overlays from the 2x HD art pack, sampled by the ordinary
-//! world blitters at the level the zoom needs (`render::hd_art`,
+//! setting. On, every zoom from 1 up (`hd_art::HD_MIN_ZOOM`) draws buildings,
+//! infantry, effects, terrain and overlays from the 2x HD art pack, sampled by
+//! the ordinary world blitters at the level the zoom needs (`render::hd_art`,
 //! `hd_terrain`; `docs/en/zoom-one-pass.md`), and the smooth sidebar its HD
 //! pictures (`render::sidebar_smoothing`). Voxels show their 2x pictures at
 //! any zoom above 1 whatever the switch (`vxl_raster::VxlHd`). Off, nothing
 //! is encoded and the picture is the original, byte for byte. Nothing here
 //! reaches `sim/`, the network, a save or a replay, so clients may differ
 //! without a desync.
-
-/// The wheel zoom a match starts at with HD art on, from below
-/// [`EASE_BELOW`]: the 2x art shows all its pixels there. The HD art key
-/// leaves the zoom as it is.
-pub(crate) const DEFAULT_ZOOM: f32 = 2.0;
-
-/// The wheel zoom below which a match's start eases in to [`DEFAULT_ZOOM`].
-pub(crate) const EASE_BELOW: f32 = 1.5;
 
 /// `VERA20K_HD_ART=0|1|debug` replaces the profile's switch for this process,
 /// so a tactical capture (which runs with a private settings folder) can take

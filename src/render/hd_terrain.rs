@@ -1,15 +1,15 @@
 //! VERA's HD art terrain: 2x upscaled theater tiles, overlays, smudges and
 //! terrain objects, sampled by the tile and overlay blitters while the camera
-//! zooms in.
+//! is at zoom 1 or in (`hd_art::HD_MIN_ZOOM`).
 //!
 //! VERA-only presentation extension, part of HD art (`[VERA] HdArt=`,
 //! `render::hd_switch`, off by default), experimental
 //! (`docs/en/zoom-one-pass.md`, phase 2). The tile atlas and the overlay atlas
 //! each keep an [`RgbaTwin`]: a copy of their page at twice the resolution in
 //! the same layout, each picture the pack's where it has one and the 1x one
-//! doubled where not, with the 1x picture's coverage. While the camera zooms
-//! in with HD art on (`render::hd_art::bind_hd_twins`), the atlas binds the
-//! twin in place of its page, and the same draws read it
+//! doubled where not, with the 1x picture's coverage. While the camera is at
+//! 100% or zoomed in with HD art on (`render::hd_art::bind_hd_twins`), the
+//! atlas binds the twin in place of its page, and the same draws read it
 //! (`zdepth_shader.wgsl`, `sprite_source.wgsl`); light, Z and palette
 //! handling stay the draw's own. Nothing reaches `sim/`, a save, a replay or
 //! the network.
@@ -26,8 +26,12 @@
 
 use std::path::PathBuf;
 
-use super::hd_art::{TwinSwap, compose_rgba_twin, create_twin_texture, write_twin};
+use super::hd_art::{
+    TwinSwap, compose_rgba_twin, create_twin_texture, with_half_level, write_twin,
+    write_twin_levels,
+};
 use super::hd_loader::HdLoader;
+use crate::util::time::{Duration, Instant};
 
 /// Pictures asked of the pack readers (`render::hd_loader`) and not yet
 /// back: the whole map's ground arrives over a few frames instead of
@@ -37,6 +41,11 @@ const MAX_IN_FLIGHT: usize = 512;
 /// RGBA bytes of finished pictures put on the twin in one frame, so a burst
 /// of arrivals spreads over a few frames.
 const UPLOAD_BYTES_PER_FRAME: usize = 16 << 20;
+
+/// Render-thread time a twin spends putting finished pictures up in one
+/// frame: past it the rest wait for the next frame, so the arrivals never
+/// stretch a frame (the readers already composed them, `put_prepared`).
+const UPLOAD_TIME_PER_FRAME: Duration = Duration::from_millis(3);
 
 /// FNV-1a 64 of a tile: width and height (u16 little-endian), then its RGBA.
 pub(crate) fn tile_hash(width: u32, height: u32, rgba: &[u8]) -> u64 {
@@ -67,10 +76,7 @@ pub(crate) fn dump_rgba<'a>(
     pictures: impl IntoIterator<Item = (u32, u32, &'a [u8])>,
     extension: &str,
 ) {
-    let Some(dump) = std::env::var("VERA20K_HD_DUMP_TERRAIN")
-        .ok()
-        .map(PathBuf::from)
-    else {
+    let Some(dump) = std::env::var_os("VERA20K_HD_DUMP_TERRAIN").map(PathBuf::from) else {
         return;
     };
     let pack = pack_dir();
@@ -104,13 +110,118 @@ pub(crate) fn dump_rgba<'a>(
     );
 }
 
+/// Where a dumped sprite was decoded from: its SHP file, frame index and
+/// palette file, as the sprite's renderer read them.
+pub(crate) struct SpriteSource {
+    pub(crate) file: String,
+    pub(crate) frame: usize,
+    pub(crate) palette: &'static str,
+}
+
+/// One dumped sprite and its origin, for [`dump_manifest`].
+pub(crate) struct ManifestRow<'a> {
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) rgba: &'a [u8],
+    pub(crate) source: &'a SpriteSource,
+    /// `overlay`, `terrain`, `rubble` or `smudge`.
+    pub(crate) category: &'a str,
+}
+
+/// The manifest's file name in the `VERA20K_HD_DUMP_TERRAIN` folder.
+const MANIFEST: &str = "manifest.tsv";
+
+/// The manifest's header line.
+const MANIFEST_HEADER: &str = "hash\tfile\tframe\tpalette\tcategory\ttheater";
+
+/// Append a line to `manifest.tsv` in the `VERA20K_HD_DUMP_TERRAIN` folder
+/// for each of `rows` whose hash it lacks, whether or not the pack has its
+/// picture: the hash of [`dump_rgba`]'s `<hash>.srgba`, then the SHP file,
+/// frame, palette, category and `theater`, tab-separated. Nothing when the
+/// variable is unset.
+pub(crate) fn dump_manifest<'a>(theater: &str, rows: impl IntoIterator<Item = ManifestRow<'a>>) {
+    let Some(dump) = std::env::var_os("VERA20K_HD_DUMP_TERRAIN").map(PathBuf::from) else {
+        return;
+    };
+    let _ = std::fs::create_dir_all(&dump);
+    let path = dump.join(MANIFEST);
+    let existing = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => {
+            log::warn!("HD art dump: {} not read: {error}", path.display());
+            return;
+        }
+    };
+    let mut text = String::new();
+    let added = manifest_lines(&existing, theater, rows, &mut text);
+    if existing.is_empty() {
+        text.insert_str(0, &format!("{MANIFEST_HEADER}\n"));
+    } else if text.is_empty() {
+        return;
+    } else if !existing.ends_with('\n') {
+        text.insert(0, '\n');
+    }
+    use std::io::Write as _;
+    let written = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .and_then(|mut file| file.write_all(text.as_bytes()));
+    match written {
+        Ok(()) => log::info!(
+            "HD art dump: {added} new manifest lines in {}",
+            path.display()
+        ),
+        Err(error) => log::warn!("HD art dump: {} not written: {error}", path.display()),
+    }
+}
+
+/// The lines [`dump_manifest`] appends to a manifest holding `existing`, into
+/// `out`: one per row whose hash neither `existing` nor an earlier row has.
+/// Returns how many.
+fn manifest_lines<'a>(
+    existing: &str,
+    theater: &str,
+    rows: impl IntoIterator<Item = ManifestRow<'a>>,
+    out: &mut String,
+) -> usize {
+    let mut seen: std::collections::HashSet<String> = existing
+        .lines()
+        .skip(1)
+        .filter_map(|line| line.split('\t').next())
+        .map(str::to_owned)
+        .collect();
+    let mut added = 0;
+    for row in rows {
+        if row.width == 0
+            || row.height == 0
+            || row.rgba.len() != (row.width * row.height * 4) as usize
+        {
+            continue;
+        }
+        let hash = format!("{:016x}", tile_hash(row.width, row.height, row.rgba));
+        if !seen.insert(hash.clone()) {
+            continue;
+        }
+        out.push_str(&format!(
+            "{hash}\t{}\t{}\t{}\t{}\t{theater}\n",
+            row.source.file, row.source.frame, row.source.palette, row.category
+        ));
+        added += 1;
+    }
+    added
+}
+
 /// VERA-only, experimental (`docs/en/zoom-one-pass.md`): an RGBA atlas page's
-/// HD twin, the tile atlas's or the overlay atlas's. Made the first frame it
-/// is asked for, from the 1x page (each picture doubled, nearest); then the
-/// pack readers (`render::hd_loader`, at most [`MAX_IN_FLIGHT`] at a time)
-/// read every picture's art, which takes its place on the twin when it is
-/// back ([`UPLOAD_BYTES_PER_FRAME`] a frame). A twin the device cannot hold is
-/// left out, and the page stays 1x.
+/// HD twin, the tile atlas's or the overlay atlas's. Made empty the first
+/// frame it is asked for; the pack readers (`render::hd_loader`, at most
+/// [`MAX_IN_FLIGHT`] at a time) then read every picture's art and compose
+/// its texels, which go up when they are back ([`UPLOAD_BYTES_PER_FRAME`]
+/// and [`UPLOAD_TIME_PER_FRAME`] a frame); a picture the pack lacks takes
+/// its 1x pixels doubled (nearest). The page draws 1x until every picture
+/// is on the twin, then swaps to it, so no frame puts the whole page up.
+/// A twin the device cannot hold is left out, and the page stays 1x.
 pub(crate) struct RgbaTwin {
     dir: PathBuf,
     /// The 1x page's encoded RGBA, until every picture's art is back.
@@ -132,6 +243,8 @@ pub(crate) struct RgbaTwin {
     loader: Option<HdLoader>,
     /// Too big for the device: no twin.
     left_out: bool,
+    /// Every picture is on the twin: the page may draw it.
+    complete: bool,
     swap: TwinSwap,
 }
 
@@ -159,6 +272,7 @@ impl RgbaTwin {
             asked: 0,
             loader: None,
             left_out: false,
+            complete: false,
             swap: TwinSwap::default(),
         })
     }
@@ -173,24 +287,54 @@ impl RgbaTwin {
         rgba
     }
 
-    /// Where picture `index`'s art is in the pack, and its size there.
-    fn art_path(&self, index: usize) -> (PathBuf, [u32; 2]) {
+    /// Where picture `index`'s art is in the pack, its size there, and the
+    /// picture's own 1x RGBA.
+    fn art_path(&self, index: usize) -> (PathBuf, [u32; 2], Vec<u8>) {
         let (origin, size) = self.pictures[index];
         let native = self.picture(origin, size);
         let hash = tile_hash(size[0], size[1], &native);
         (
             self.dir.join(format!("{hash:016x}.png")),
             size.map(|v| v * 2),
+            native,
         )
     }
 
-    /// Put `art`, the pack's picture of picture `index`, on the twin.
-    fn put_art(&self, queue: &wgpu::Queue, texture: &wgpu::Texture, index: usize, art: &[u8]) {
+    /// Put picture `index`'s twin texels, composed and with their level 1 on
+    /// a reader (`compose_rgba_twin`, `with_half_level`), on the twin.
+    fn put_prepared(
+        &self,
+        queue: &wgpu::Queue,
+        texture: &wgpu::Texture,
+        index: usize,
+        levels: &[u8],
+    ) {
+        let Some(&(origin, size)) = self.pictures.get(index) else {
+            return;
+        };
+        write_twin_levels(
+            queue,
+            texture,
+            origin.map(|v| v * 2),
+            size.map(|v| v * 2),
+            levels,
+        );
+    }
+
+    /// Put `art`, the pack's picture of picture `index`, on the twin; with
+    /// None, its 1x pixels doubled.
+    fn put_art(
+        &self,
+        queue: &wgpu::Queue,
+        texture: &wgpu::Texture,
+        index: usize,
+        art: Option<&[u8]>,
+    ) {
         let Some(&(origin, size)) = self.pictures.get(index) else {
             return;
         };
         let native = self.picture(origin, size);
-        let texels = compose_rgba_twin(&native, size, Some(art), self.debug);
+        let texels = compose_rgba_twin(&native, size, art, self.debug);
         write_twin(
             queue,
             texture,
@@ -201,10 +345,10 @@ impl RgbaTwin {
     }
 
     /// A number that changes whenever the twin's texels change under its
-    /// binding: the pack's art lands on it a few pictures a frame
-    /// ([`Self::bind`]).
+    /// binding. The page binds the twin only once every picture is on it
+    /// ([`Self::bind`]), so until then nothing drawn changes: 0.
     pub(crate) fn generation(&self) -> u64 {
-        self.generation
+        if self.complete { self.generation } else { 0 }
     }
 
     /// Put the twin's binding (`make` makes it from the twin's view) in
@@ -232,17 +376,6 @@ impl RgbaTwin {
                 self.rgba = Vec::new();
             } else {
                 let texture = create_twin_texture(device, self.label, size);
-                for &(origin, size) in &self.pictures {
-                    let native = self.picture(origin, size);
-                    let texels = compose_rgba_twin(&native, size, None, self.debug);
-                    write_twin(
-                        queue,
-                        &texture,
-                        origin.map(|v| v * 2),
-                        size.map(|v| v * 2),
-                        &texels,
-                    );
-                }
                 self.binding = Some(make(&texture.create_view(&Default::default())));
                 self.texture = Some(texture);
                 log::info!(
@@ -255,25 +388,27 @@ impl RgbaTwin {
             }
         }
         if let Some(texture) = &self.texture {
-            let mut uploaded = 0;
-            while uploaded < UPLOAD_BYTES_PER_FRAME {
+            let (mut uploaded, started) = (0, Instant::now());
+            while uploaded < UPLOAD_BYTES_PER_FRAME && started.elapsed() < UPLOAD_TIME_PER_FRAME {
                 let Some(loaded) = self.loader.as_mut().and_then(HdLoader::take) else {
                     break;
                 };
-                if let Some(art) = loaded.rgba {
-                    uploaded += art.len();
-                    self.put_art(queue, texture, loaded.key as usize, &art);
-                    self.generation += 1;
+                match loaded.rgba {
+                    Some(levels) => {
+                        uploaded += levels.len();
+                        self.put_prepared(queue, texture, loaded.key as usize, &levels);
+                    }
+                    None => self.put_art(queue, texture, loaded.key as usize, None),
                 }
+                self.generation += 1;
             }
             if on && self.asked < self.pictures.len() {
                 if super::hd_art::read_at_once() {
                     for index in self.asked..self.pictures.len() {
-                        let (path, size) = self.art_path(index);
-                        if let Some(art) = super::hd_loader::read_picture(&path, size) {
-                            self.put_art(queue, texture, index, &art);
-                            self.generation += 1;
-                        }
+                        let (path, size, _) = self.art_path(index);
+                        let art = super::hd_loader::read_picture(&path, size);
+                        self.put_art(queue, texture, index, art.as_deref());
+                        self.generation += 1;
                     }
                     self.asked = self.pictures.len();
                 } else {
@@ -284,10 +419,21 @@ impl RgbaTwin {
                             .is_none_or(|loader| loader.in_flight() < MAX_IN_FLIGHT)
                     {
                         let index = self.asked;
-                        let (path, size) = self.art_path(index);
+                        let (path, size, native) = self.art_path(index);
+                        let (native_size, debug) = (self.pictures[index].1, self.debug);
                         self.loader
                             .get_or_insert_with(|| HdLoader::new("HD terrain reader"))
-                            .request(index as u64, path, size);
+                            .request_prepared(
+                                index as u64,
+                                path,
+                                size,
+                                Box::new(move |art| {
+                                    with_half_level(
+                                        compose_rgba_twin(&native, native_size, Some(&art), debug),
+                                        size,
+                                    )
+                                }),
+                            );
                         self.asked += 1;
                     }
                 }
@@ -298,18 +444,51 @@ impl RgbaTwin {
                     .as_ref()
                     .is_none_or(|loader| loader.in_flight() == 0)
             {
-                // Every picture's art is in: the 1x copy and the readers go.
+                // Every picture's art is in: the 1x copy and the readers go,
+                // and the page draws the twin.
                 self.rgba = Vec::new();
                 self.loader = None;
+                self.complete = true;
             }
         }
-        self.swap.set(slot, self.binding.as_ref(), on);
+        let binding = self.binding.as_ref().filter(|_| self.complete);
+        self.swap.set(slot, binding, on);
     }
 }
 
 #[cfg(all(test, tests_render_a_r))]
 mod tests {
     use super::*;
+
+    /// A manifest line names the `.srgba` hash and the sprite's origin; a hash
+    /// already there, or twice in one dump, gets no second line.
+    #[test]
+    fn manifest_lines_name_each_hash_once() {
+        let source = |file: &str| SpriteSource {
+            file: file.to_owned(),
+            frame: 7,
+            palette: "isolun.pal",
+        };
+        let (a, b) = (source("a.shp"), source("b.shp"));
+        let row = |source| ManifestRow {
+            width: 1,
+            height: 1,
+            rgba: &[1, 2, 3, 4],
+            source,
+            category: "rubble",
+        };
+        let mut out = String::new();
+        let added = manifest_lines("", "LUNAR", [row(&a), row(&b)], &mut out);
+        assert_eq!(added, 1);
+        assert_eq!(
+            out,
+            "d7b87d53beb41a45\ta.shp\t7\tisolun.pal\trubble\tLUNAR\n"
+        );
+        let existing = format!("{MANIFEST_HEADER}\n{out}");
+        let mut again = String::new();
+        assert_eq!(manifest_lines(&existing, "LUNAR", [row(&a)], &mut again), 0);
+        assert!(again.is_empty());
+    }
 
     /// A tile without art doubles into its twin with its own coverage; with
     /// art, the art's colour shows where the tile covers, and nowhere else.

@@ -242,16 +242,16 @@ impl Simulation {
             .flatten()
             .map(|owner| owner.owner());
         projectiles.set_firer_house(bullet, house);
+        // `BulletExt::InitializeState` retains the Owner's House for every
+        // bullet, not only a `FirersPalette=` one. A re-Construct with no live
+        // owner keeps the saved value (native only writes inside
+        // `if (pThis->Owner)`).
+        let retained = substrate.entities.get(source_id).map(|owner| owner.owner());
+        if retained.is_some() {
+            projectiles.set_phobos_firer_house(bullet, retained);
+        }
         #[cfg(feature = "phobos")]
         {
-            // `BulletExt::InitializeState` retains the Owner's House for
-            // every bullet, not only a `FirersPalette=` one. A re-Construct
-            // with no live owner keeps the saved value (native only writes
-            // inside `if (pThis->Owner)`).
-            let retained = substrate.entities.get(source_id).map(|owner| owner.owner());
-            if retained.is_some() {
-                projectiles.set_phobos_firer_house(bullet, retained);
-            }
             if let Some(multiplier) =
                 crate::sim::combat::world_fire::bullet_init_firepower_multiplier(
                     interner, substrate, houses, rules, source_id,

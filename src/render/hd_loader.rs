@@ -18,17 +18,35 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 #[cfg(not(target_arch = "wasm32"))]
 const WORKERS: usize = 3;
 
-/// A finished read: the picture's RGBA, or `None` when the pack has no
-/// picture of the expected size.
+/// A finished read: the picture's RGBA (or what the request's [`Prepare`]
+/// made of it), or `None` when the pack has no picture of the expected size.
 pub(crate) struct Loaded {
     pub key: u64,
     pub rgba: Option<Vec<u8>>,
 }
 
+/// Work a request does on the reader thread with the picture's RGBA once it
+/// is read, so the render thread only uploads the result.
+pub(crate) type Prepare = Box<dyn FnOnce(Vec<u8>) -> Vec<u8> + Send>;
+
 struct Job {
     key: u64,
     path: PathBuf,
     size: [u32; 2],
+    prepare: Option<Prepare>,
+}
+
+impl Job {
+    fn run(self) -> Loaded {
+        let rgba = read_picture(&self.path, self.size);
+        Loaded {
+            key: self.key,
+            rgba: match self.prepare {
+                Some(prepare) => rgba.map(prepare),
+                None => rgba,
+            },
+        }
+    }
 }
 
 /// The file of the pack picture named `path` (`<dir>/<stem>.png`): that PNG,
@@ -92,8 +110,32 @@ impl HdLoader {
 
     /// Read `path` (expected `size` pixels) for `key`.
     pub(crate) fn request(&mut self, key: u64, path: PathBuf, size: [u32; 2]) {
+        self.send(Job {
+            key,
+            path,
+            size,
+            prepare: None,
+        });
+    }
+
+    /// [`Self::request`], handing the picture to `prepare` on the reader.
+    pub(crate) fn request_prepared(
+        &mut self,
+        key: u64,
+        path: PathBuf,
+        size: [u32; 2],
+        prepare: Prepare,
+    ) {
+        self.send(Job {
+            key,
+            path,
+            size,
+            prepare: Some(prepare),
+        });
+    }
+
+    fn send(&mut self, job: Job) {
         self.in_flight += 1;
-        let job = Job { key, path, size };
         let job = match &self.jobs {
             Some(jobs) => match jobs.send(job) {
                 Ok(()) => return,
@@ -101,8 +143,7 @@ impl HdLoader {
             },
             None => job,
         };
-        let rgba = read_picture(&job.path, job.size);
-        let _ = self.finished_tx.send(Loaded { key: job.key, rgba });
+        let _ = self.finished_tx.send(job.run());
     }
 
     /// A finished picture, if one is ready.
@@ -133,8 +174,7 @@ fn spawn_workers(name: &str, finished: &Sender<Loaded>) -> Option<Sender<Job>> {
                     let Ok(job) = job else {
                         return;
                     };
-                    let rgba = read_picture(&job.path, job.size);
-                    if finished.send(Loaded { key: job.key, rgba }).is_err() {
+                    if finished.send(job.run()).is_err() {
                         return;
                     }
                 }
@@ -213,5 +253,29 @@ mod tests {
         );
         assert!(super::resolve(&dir.path().join("00000000000000cc.png")).is_none());
         assert!(super::read_picture(&dir.path().join("00000000000000cc.png"), [2, 1]).is_none());
+    }
+
+    #[test]
+    fn a_prepared_request_comes_back_prepared_and_a_missing_one_empty() {
+        let dir = std::env::temp_dir().join("vera20k-hd-loader-test-prepared");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("picture.png");
+        image::RgbaImage::from_pixel(4, 2, image::Rgba([1, 2, 3, 4]))
+            .save(&path)
+            .unwrap();
+        let mut loader = HdLoader::new("HD test");
+        let prepare = || -> super::Prepare { Box::new(|rgba| vec![rgba[0]; rgba.len() / 2]) };
+        loader.request_prepared(1, path, [4, 2], prepare());
+        loader.request_prepared(2, dir.join("missing.png"), [4, 2], prepare());
+        let mut back = Vec::new();
+        while back.len() < 2 {
+            match loader.take() {
+                Some(loaded) => back.push((loaded.key, loaded.rgba)),
+                None => std::thread::yield_now(),
+            }
+        }
+        back.sort_by_key(|(key, _)| *key);
+        assert_eq!(back, vec![(1, Some(vec![1; 16])), (2, None)]);
+        assert_eq!(loader.in_flight(), 0);
     }
 }
