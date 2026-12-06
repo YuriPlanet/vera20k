@@ -62,6 +62,11 @@ pub(crate) struct NetworkQualityReport {
     pub(crate) performance: PerformanceReport,
     pub(crate) pacing: PacingReport,
     pub(crate) outcome: OutcomeReport,
+    /// Coarse OS and CPU architecture tag (e.g. `windows-x64`, `macos-arm64`,
+    /// `wasm`); optional for older lobbies.
+    pub(crate) platform: Option<&'static str>,
+    /// Active simulation tick rate in frames per second.
+    pub(crate) game_speed: Option<u16>,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
@@ -161,6 +166,9 @@ pub(crate) struct OutcomeReport {
     /// match has not started: two games' reports of one match differ in the
     /// part that differs.
     pub(crate) start_hash: Option<BTreeMap<&'static str, String>>,
+    /// Subsystem digests captured at the deterministic desync barrier frame
+    /// when a mid-match desync halts the game.
+    pub(crate) desync_hash: Option<BTreeMap<&'static str, String>>,
 }
 
 /// Live values for the telemetry dashboard.
@@ -201,10 +209,87 @@ pub(crate) struct NetworkQualityStats {
     slowed_by: Vec<i8>,
     delivery: DeliveryCounters,
     start_parts: Vec<(&'static str, u64)>,
+    desync_parts: Vec<(&'static str, u64)>,
+    platform: Option<&'static str>,
+    game_speed: Option<u16>,
     tick_ms: MsHistogram,
     frame_ms: MsHistogram,
     last_present: Option<Instant>,
     closed: Option<NetworkQualityReport>,
+}
+
+/// Coarse OS + CPU architecture tag matching the lobby's `platformTag` rule
+/// (`^[a-z0-9_-]{1,24}$`).
+pub(crate) const fn current_platform() -> &'static str {
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    {
+        "wasm"
+    }
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    {
+        "windows-x64"
+    }
+    #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
+    {
+        "windows-arm64"
+    }
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        "macos-arm64"
+    }
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    {
+        "macos-x64"
+    }
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        "linux-x64"
+    }
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    {
+        "linux-arm64"
+    }
+    #[cfg(all(target_os = "android", target_arch = "aarch64"))]
+    {
+        "android-arm64"
+    }
+    #[cfg(all(target_os = "android", target_arch = "x86_64"))]
+    {
+        "android-x64"
+    }
+    #[cfg(not(any(
+        all(target_arch = "wasm32", target_os = "unknown"),
+        all(target_os = "windows", target_arch = "x86_64"),
+        all(target_os = "windows", target_arch = "aarch64"),
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(target_os = "macos", target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "aarch64"),
+        all(target_os = "android", target_arch = "aarch64"),
+        all(target_os = "android", target_arch = "x86_64"),
+    )))]
+    {
+        "other"
+    }
+}
+
+/// Capture the simulation's halted barrier frame, total world digest, and all
+/// 34 subsystem digests for `outcome.desync_hash`.
+pub(crate) fn desync_parts_for(
+    sim: &crate::sim::world::Simulation,
+) -> Vec<(&'static str, u64)> {
+    // The lobby caps `desync_hash` at 64 entries (same bound as `start_hash`).
+    const _: () = {
+        const fn parts<T, const N: usize>(_: fn(&T) -> [(&'static str, u64); N]) -> usize {
+            N
+        }
+        assert!(2 + parts(crate::sim::world::Simulation::state_hash_owners) <= 64);
+    };
+    let mut parts = Vec::with_capacity(36);
+    parts.push(("barrier_frame", u64::from(sim.session().binary_frame())));
+    parts.push(("world", sim.state_hash()));
+    parts.extend(sim.state_hash_owners());
+    parts
 }
 
 impl NetworkQualityStats {
@@ -212,6 +297,7 @@ impl NetworkQualityStats {
     pub(crate) fn reset(&mut self, render_deferrals: u64) {
         *self = Self {
             deferrals_at_start: render_deferrals,
+            platform: Some(current_platform()),
             ..Self::default()
         };
     }
@@ -219,6 +305,17 @@ impl NetworkQualityStats {
     /// The parts of the start a relay-sequenced match is about to offer.
     pub(crate) fn record_start_parts(&mut self, parts: Vec<(&'static str, u64)>) {
         self.start_parts = parts;
+    }
+
+    /// Subsystem digests captured once at the deterministic desync barrier frame.
+    pub(crate) fn record_desync_parts(&mut self, parts: Vec<(&'static str, u64)>) {
+        if self.desync_parts.is_empty() {
+            self.desync_parts = parts;
+        }
+    }
+
+    pub(crate) fn needs_desync_parts(&self) -> bool {
+        self.desync_parts.is_empty()
     }
 
     pub(crate) fn record_tick(&mut self, tick_ms: f32) {
@@ -316,7 +413,16 @@ impl NetworkQualityStats {
                         .map(|&(part, digest)| (part, format!("{digest:016x}")))
                         .collect()
                 }),
+                desync_hash: (delivery.desync_frame.is_some() && !self.desync_parts.is_empty())
+                    .then(|| {
+                        self.desync_parts
+                            .iter()
+                            .map(|&(part, digest)| (part, format!("{digest:016x}")))
+                            .collect()
+                    }),
             },
+            platform: self.platform,
+            game_speed: self.game_speed,
         }
     }
 }
@@ -329,6 +435,7 @@ pub(crate) fn observe_pass(
 ) {
     let now = Instant::now();
     let in_game = *screen == crate::app::GameScreen::InGame;
+    let needs_desync = match_state.network_quality.needs_desync_parts();
     let sample = match_state
         .live_network
         .as_ref()
@@ -340,22 +447,44 @@ pub(crate) fn observe_pass(
                 crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32,
                 frame,
             ) == Some(NetworkRecoveryStatus::Reconnecting);
+            let delivery = live.delivery_counters().unwrap_or_default();
+            let game_speed = live
+                .relay_frames_per_second()
+                .or_else(|| {
+                    runtime
+                        .simulation
+                        .session()
+                        .network_command_timing()
+                        .map(|timing| timing.frames_per_second())
+                })
+                .filter(|&speed| (1..=240).contains(&speed));
+            let desync_parts = (needs_desync && delivery.desync_frame.is_some())
+                .then(|| desync_parts_for(&runtime.simulation));
             (
                 live.relay_head_frame().unwrap_or(0).saturating_sub(frame),
                 live.relay_slowed(),
-                live.delivery_counters().unwrap_or_default(),
+                delivery,
                 reconnecting,
+                game_speed,
+                desync_parts,
             )
         });
     let pacing = platform.frame_pacer.online_pacing_status();
     let deferrals = platform.frame_pacer.total_render_deferrals();
     let focused = platform.focus.window_active();
     let stats = &mut match_state.network_quality;
-    let Some((backlog, slowed, delivery, reconnecting)) = sample else {
+    let Some((backlog, slowed, delivery, reconnecting, game_speed, desync_parts)) = sample else {
         stats.last_pass = None;
         return;
     };
     stats.active = true;
+    stats.platform.get_or_insert_with(current_platform);
+    if let Some(speed) = game_speed {
+        stats.game_speed = Some(speed);
+    }
+    if let Some(parts) = desync_parts {
+        stats.record_desync_parts(parts);
+    }
     let elapsed = stats
         .last_pass
         .replace(now)
@@ -392,6 +521,53 @@ pub(crate) fn observe_pass(
         skipped_draws: deferrals.saturating_sub(stats.deferrals_at_start),
         relay_slowed: slowed,
     };
+}
+
+/// Belt-and-suspenders capture on teardown if a desync arrived after the last
+/// `observe_pass` before the transport returned.
+pub(crate) fn capture_pending_desync(
+    match_state: &mut crate::app::match_runtime::state::MatchState,
+) {
+    if !match_state.network_quality.active || match_state.network_quality.closed.is_some() {
+        return;
+    }
+    let Some(live) = match_state
+        .live_network
+        .as_ref()
+        .filter(|live| live.uses_sequenced_lockstep())
+    else {
+        return;
+    };
+    let Some(delivery) = live.delivery_counters() else {
+        return;
+    };
+    let speed = live
+        .relay_frames_per_second()
+        .or_else(|| {
+            match_state
+                .sim_runtime
+                .runtime()
+                .and_then(|runtime| runtime.simulation.session().network_command_timing())
+                .map(|timing| timing.frames_per_second())
+        })
+        .filter(|&speed| (1..=240).contains(&speed));
+    let parts = (delivery.desync_frame.is_some() && match_state.network_quality.needs_desync_parts())
+        .then(|| {
+            match_state
+                .sim_runtime
+                .runtime()
+                .map(|runtime| desync_parts_for(&runtime.simulation))
+        })
+        .flatten();
+    let stats = &mut match_state.network_quality;
+    stats.delivery = delivery;
+    stats.platform.get_or_insert_with(current_platform);
+    if let Some(speed) = speed {
+        stats.game_speed = Some(speed);
+    }
+    if let Some(parts) = parts {
+        stats.record_desync_parts(parts);
+    }
 }
 
 /// Close the record as the online match returns its transport: the report it
@@ -489,6 +665,8 @@ mod tests {
                 started: false,
                 failure: Some("agreement_mismatch"),
             },
+            platform: Some("linux-x64"),
+            game_speed: Some(30),
             ..NetworkQualityStats::default()
         };
         stats.live.skipped_draws = 17;
@@ -500,6 +678,11 @@ mod tests {
         }
         stats.record_start_parts(vec![
             ("setup_seed", 7),
+            ("houses", 0x0123_4567_89ab_cdef),
+            ("world", u64::MAX),
+        ]);
+        stats.record_desync_parts(vec![
+            ("barrier_frame", 9_030),
             ("houses", 0x0123_4567_89ab_cdef),
             ("world", u64::MAX),
         ]);
@@ -529,6 +712,47 @@ mod tests {
         );
         stats.delivery.started = true;
         assert_eq!(start_hash(&stats), serde_json::Value::Null);
+    }
+
+    /// A mid-game desync reports its subsystem digests at the barrier frame
+    /// while leaving `start_hash` null; a normal match omits `desync_hash`.
+    #[test]
+    fn a_mid_game_desync_reports_its_desync_hash() {
+        let mut stats = NetworkQualityStats::default();
+        stats.delivery.started = true;
+        stats.record_start_parts(vec![("setup_seed", 7)]);
+        stats.record_desync_parts(vec![
+            ("barrier_frame", 26_310),
+            ("entities", 0x0123_4567_89ab_cdef),
+            ("world", u64::MAX),
+        ]);
+        let before = serde_json::to_value(stats.summarize()).unwrap();
+        assert_eq!(before["outcome"]["start_hash"], serde_json::Value::Null);
+        assert_eq!(before["outcome"]["desync_hash"], serde_json::Value::Null);
+
+        stats.delivery.desync_frame = Some(26_280);
+        stats.delivery.failure = Some("desync");
+        let after = serde_json::to_value(stats.summarize()).unwrap();
+        assert_eq!(after["outcome"]["start_hash"], serde_json::Value::Null);
+        assert_eq!(
+            after["outcome"]["desync_hash"],
+            serde_json::json!({
+                "barrier_frame": "00000000000066c6",
+                "entities": "0123456789abcdef",
+                "world": "ffffffffffffffff"
+            })
+        );
+    }
+
+    /// The compiled platform tag always matches the lobby's `platformTag` rule.
+    #[test]
+    fn current_platform_matches_lobby_tag_rule() {
+        let tag = current_platform();
+        assert!(!tag.is_empty() && tag.len() <= 24);
+        assert!(
+            tag.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+        );
     }
 
     /// The relay hop's report reads the uplink's time by state, and the gap
