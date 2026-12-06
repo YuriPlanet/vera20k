@@ -1597,6 +1597,23 @@ impl Simulation {
     ) -> Option<CommandRecord> {
         encode_module_message_record(&self.session, &self.houses, command_owner, source, data)
     }
+
+    /// Encode one loadout event with this player's authenticated sender.
+    pub fn encode_dropship_loadout_record(
+        &self,
+        command_owner: InternedId,
+        picks: &[u8],
+    ) -> Option<CommandRecord> {
+        if !self.houses.contains_key(&command_owner) {
+            return None;
+        }
+        crate::sim::command::DropshipLoadoutRecord {
+            house_id: command_sender(&self.session, &self.houses, command_owner)?,
+            frame: self.session.binary_frame() as i32,
+            picks: picks.to_vec(),
+        }
+        .encode()
+    }
 }
 
 /// VERA extension: a Wasm client module's message (RFC 0001 section
@@ -2027,6 +2044,11 @@ pub fn decode_native_command_record(
             source: typed.source,
             data: typed.data,
         });
+    }
+
+    if record.opcode() == crate::sim::command::VERA_DROPSHIP_LOADOUT_OPCODE {
+        let typed = crate::sim::command::DropshipLoadoutRecord::decode(record)?;
+        return envelope(Command::DropshipLoadout { picks: typed.picks });
     }
 
     // Native opcode 0x0D (EventClass::Execute type-13 @ 0x004C794B): the

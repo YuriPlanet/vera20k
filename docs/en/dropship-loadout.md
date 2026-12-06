@@ -172,9 +172,10 @@ unlimited. Each player sees only the units their country owns.
 
 ## Multiplayer
 
-- The screen opens in campaign and skirmish games. Online games do not open
-  it yet; a map with `StartingDropships` plays there as if the key were 0
-  for the human players, so dropship teams of those houses bring nothing.
+- The screen opens in campaign, skirmish and online games. Online, it shows a
+  60-second countdown and continues automatically with the picks made so far.
+  Each player's picks travel as one command event. The existing online start
+  gate waits for everyone before the screen opens.
 - Computer players never buy a loadout, so a computer house's dropship teams
   bring nothing.
 - The loadout is part of the saved game and of the match's sync check.

@@ -1,17 +1,16 @@
 //! TS `Dropship_Screen` (gamemd 0x004B6C30) presentation and local draft.
 //!
-//! The screen holds the player's picks as a [`LoadoutDraft`] and hands them
-//! to the simulation once, on Space, Enter or Continue
-//! ([`crate::sim::world::Simulation::commit_dropship_loadout`]). The layout
+//! The screen holds the player's picks as a [`LoadoutDraft`] and sends one
+//! command on Space, Enter, Continue or the online timeout. The layout
 //! is native data ([`DropshipScreenLayout`]); the PILOTLIT/DGREEN light
 //! animations and the cross-dissolves are not drawn.
 
-use crate::app::match_runtime::sim_host::SimWrite;
 use crate::render::batch::{BatchTexture, SpriteInstance};
 use crate::render::chrome_atlas::{
     ChromeAtlasEntry, load_palette, pack_chrome_atlas, shp_file_piece, solid_piece,
 };
 use crate::render::shell_paint::{push_entry_native, quad};
+use crate::sim::command::Command;
 use crate::sim::dropship_loadout::{LoadoutDraft, LoadoutType};
 use crate::sim::intern::InternedId;
 
@@ -44,6 +43,7 @@ pub(crate) struct DropshipScreenLayout {
     pub info_line_height: i32,
     pub continue_button: [i32; 4],
     pub hint: [i32; 2],
+    pub auto_continue_seconds: u32,
 }
 
 impl Default for DropshipScreenLayout {
@@ -64,6 +64,7 @@ impl Default for DropshipScreenLayout {
             info_line_height: 15,
             continue_button: [500, 410, 110, 20],
             hint: [450, 435],
+            auto_continue_seconds: 60,
         }
     }
 }
@@ -162,6 +163,7 @@ pub(crate) struct DropshipScreen {
     pressed: Option<Hit>,
     pub(crate) layout: DropshipScreenLayout,
     art: Option<Art>,
+    opened_at_ms: u64,
 }
 
 impl DropshipScreen {
@@ -225,6 +227,7 @@ impl DropshipScreen {
             pressed: None,
             layout: DropshipScreenLayout::default(),
             art,
+            opened_at_ms: crate::app::match_runtime::frame_pacer::wall_clock_ms(),
         }
     }
 
@@ -240,6 +243,11 @@ impl DropshipScreen {
     fn origin(&self, size: [i32; 2]) -> [i32; 2] {
         let bg = self.size();
         [(size[0] - bg[0]) / 2, (size[1] - bg[1]) / 2]
+    }
+
+    fn starting_in(&self, now_ms: u64) -> u32 {
+        let elapsed = (now_ms as u32).wrapping_sub(self.opened_at_ms as u32) / 1000;
+        self.layout.auto_continue_seconds.saturating_sub(elapsed)
     }
 
     /// The native screen consumes a release on the button that was pressed.
@@ -292,17 +300,37 @@ impl DropshipScreen {
 }
 
 /// Space/Enter and Continue accept the same picks (`Dropship_Screen` 0x004B6C30).
-pub(crate) fn commit(match_state: &mut crate::app::match_runtime::state::MatchState) {
-    let Some(screen) = match_state.match_presentation.dropship_screen.take() else {
-        return;
+pub(crate) fn commit(match_state: &mut crate::app::match_runtime::state::MatchState) -> bool {
+    let Some(screen) = match_state.match_presentation.dropship_screen.as_ref() else {
+        return false;
     };
-    if let Some(runtime) = match_state.sim_runtime.write_sim(SimWrite::Command) {
-        runtime.simulation.commit_dropship_loadout(
-            screen.house,
-            screen.draft.picks(),
-            &runtime.resources.rules,
-        );
+    let Some(runtime) = match_state.sim_runtime.runtime() else {
+        return false;
+    };
+    let owner = runtime
+        .simulation
+        .interner()
+        .resolve(screen.house)
+        .to_owned();
+    let picks = screen
+        .draft
+        .picks()
+        .iter()
+        .filter_map(|pick| {
+            screen
+                .candidates
+                .iter()
+                .position(|candidate| candidate == pick)
+        })
+        .filter_map(|index| u8::try_from(index).ok())
+        .collect();
+    let issued = match_state
+        .try_schedule_command(&owner, Command::DropshipLoadout { picks })
+        .is_some();
+    if issued {
+        match_state.match_presentation.dropship_screen = None;
     }
+    issued
 }
 
 fn filled(out: &mut Vec<SpriteInstance>, r: [i32; 4], tint: [f32; 3], alpha: f32) {
@@ -583,6 +611,21 @@ pub(crate) fn render(
         origin[1] + layout.hint[1],
         [1.0, 1.0, 0.0],
     );
+    let starting_in = state
+        .match_state
+        .session_mode()
+        .is_network()
+        .then(|| screen.starting_in(crate::app::match_runtime::frame_pacer::wall_clock_ms()));
+    if let Some(seconds) = starting_in {
+        text(
+            &mut texts,
+            renderer,
+            &format!("Starting in {seconds}"),
+            origin[0] + layout.hint[0] - 140,
+            origin[1] + layout.hint[1],
+            [1.0, 1.0, 0.0],
+        );
+    }
     let mut draws = Vec::new();
     draws.push(TexturedDraw {
         texture: renderer.status_screen_fill(),
@@ -656,6 +699,30 @@ pub(crate) fn render(
         "Dropship loadout",
         &draws,
     );
+    if starting_in == Some(0) && commit(&mut state.match_state) {
+        let source = crate::app::shell_rules::RulesSource::of(
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
+        );
+        crate::app::App::enter_in_game_menu_state(
+            &mut state.platform,
+            &state.config,
+            &state.renderer,
+            &mut state.shell_art,
+            &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
+            &mut state.match_state,
+            source,
+            &state.shell_rules,
+            &state.process_assets,
+            &state.strings,
+            &mut state.audio,
+            &state.persistence,
+            &mut state.settings,
+            crate::ui::pause_menu::InGameMenuState::Closed,
+        );
+    }
 }
 
 fn text(

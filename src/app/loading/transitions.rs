@@ -1260,17 +1260,18 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
                 (state.config.game_config()).map(|config| config.paths.settings_dir()),
             );
             // Start_Scenario -> Dropship_Screen (0x004B6C30), before the first
-            // simulation frame. Lockstep selection needs a later synced route.
+            // simulation frame. The picks enter the synchronized command path.
             if !state.frontend.replays.playing() {
                 let opening = state.match_state.sim_runtime.runtime().and_then(|runtime| {
                     let sim = &runtime.simulation;
                     let session = sim.session();
-                    let house = session.current_house()?;
+                    let house = if session.execution_topology().is_lockstep() {
+                        sim.control_projection().local_command_house()?
+                    } else {
+                        session.current_house()?
+                    };
                     let loadouts = session.dropship_loadouts();
-                    (loadouts.opens_at_start()
-                        && !session.execution_topology().is_lockstep()
-                        && !loadouts.has_committed(house))
-                    .then_some(house)
+                    (loadouts.opens_at_start() && !loadouts.has_committed(house)).then_some(house)
                 });
                 if let Some(house) = opening {
                     let screen = state.match_state.sim_runtime.runtime().map(|runtime| {

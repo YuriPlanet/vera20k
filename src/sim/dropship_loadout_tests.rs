@@ -1,6 +1,7 @@
 use super::*;
 use crate::map::basic::parse_basic_section;
 use crate::rules::ini_parser::IniFile;
+use crate::sim::command::{Command, CommandRefusal};
 use crate::sim::house_state::HouseState;
 use crate::sim::world::Simulation;
 use crate::util::save_codec;
@@ -119,6 +120,43 @@ fn commit_spends_the_house_money_once() {
     );
     assert_eq!(credit_income::available_money(&sim.houses, house), 600);
     assert_eq!(sim.commit_dropship_loadout(house, &picks, &rules), 0);
+    assert_eq!(credit_income::available_money(&sim.houses, house), 600);
+}
+
+#[test]
+fn loadout_record_applies_to_its_issuing_house_once() {
+    let (mut sim, rules, house) = world(
+        "StartingDropships=1
+",
+        1000,
+    );
+    // The record the screen sends, through its wire form and decoder.
+    let record = sim
+        .encode_dropship_loadout_record(house, &[0, 255, 0])
+        .expect("an encodable record");
+    let decoded = crate::sim::command::DropshipLoadoutRecord::decode(&record).unwrap();
+    let command = Command::DropshipLoadout {
+        picks: decoded.picks,
+    };
+    let apply = |sim: &mut Simulation| {
+        let mut effects = crate::sim::world::FrameEffects::default();
+        sim.apply_command_with_overlays(
+            crate::sim::command::CommandSender::Player(None),
+            house,
+            &command,
+            &rules,
+            None,
+            &mut effects,
+        )
+    };
+    assert_eq!(apply(&mut sim), Ok(()));
+    // Index 255 names no candidate and drops out.
+    assert_eq!(
+        sim.session().dropship_loadouts().loadout(house, 0),
+        &[e1(), e1()]
+    );
+    assert_eq!(credit_income::available_money(&sim.houses, house), 600);
+    assert_eq!(apply(&mut sim), Err(CommandRefusal::Other));
     assert_eq!(credit_income::available_money(&sim.houses, house), 600);
 }
 

@@ -1839,6 +1839,25 @@ impl Simulation {
                 };
                 self.receive_ext_module_message(owner, *source, data)
             }
+            Command::DropshipLoadout { picks } => {
+                let Some(owner) = self.interner.key_id(command_owner) else {
+                    return Err(CommandRefusal::Other);
+                };
+                if !self.houses.contains_key(&owner)
+                    || self.session.dropship_loadouts().starting_dropships() == 0
+                    || self.session.dropship_loadouts().has_committed(owner)
+                    || picks.len() > 15
+                {
+                    return Err(CommandRefusal::Other);
+                }
+                let candidates = self.dropship_candidates(rules, owner);
+                let selected: Vec<_> = picks
+                    .iter()
+                    .filter_map(|&index| candidates.get(usize::from(index)).cloned())
+                    .collect();
+                self.commit_dropship_loadout(owner, &selected, rules);
+                Ok(())
+            }
             Command::Destruct => {
                 let Some(owner) = self.interner.key_id(command_owner) else {
                     return Err(CommandRefusal::Other);

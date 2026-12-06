@@ -93,8 +93,7 @@ pub(crate) fn in_game_pointer(
                         })
                 })
                 .unwrap_or(false);
-            if finish {
-                crate::app::dropship_screen::commit(match_state);
+            if finish && crate::app::dropship_screen::commit(match_state) {
                 App::enter_in_game_menu_state(
                     platform,
                     config,

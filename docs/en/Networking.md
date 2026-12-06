@@ -1580,12 +1580,23 @@ command stream above is an intentional adaptation.
   `sim::command`: 0x30 paid superweapon, 0x31 bunker eject (still decoded so older
   recordings play; no input sends it), 0x32 producer cycle, and 0x33 explicit
   target-House economic order. Record 0x34 carries a client module message with
-  a source byte, a length byte and a 96-byte data field. The 0x33 body is a native House slot byte, an
+  a source byte, a length byte and a 96-byte data field. Record 0x35 carries a
+  per-building superweapon launch. Record 0x36 carries one
+  player's dropship loadout as a count and up to fifteen candidate indices in
+  a 16-byte body. The 0x33 body is a native House slot byte, an
   inner economic opcode byte, and 21 bytes of inner payload with zero padding.
   The event header still authenticates the issuing source. The simulation
   requires FullControl over the target. Ordinary production, placement and
   superweapon records continue to use the source's primary House. The build
   check refuses peers with older codecs before play.
+
+### Dropship loadout compatibility
+
+A released game sends one 0x36 record per player when that player continues or
+the online countdown expires. The existing build check refuses a mixed room
+before play, so an older peer never receives 0x36. Rolling back the feature
+removes the online loadout screen again; dropship teams for human houses then
+bring nothing.
 - `649CA0` mirrors the local OutList before broadcasting it. Send failures do not
   undo that mirror; the reached native wait and recovery paths decide what
   happens next. Transport queues retain bytes, not gameplay decisions.
