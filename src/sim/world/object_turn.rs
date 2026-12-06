@@ -1715,6 +1715,9 @@ impl Simulation {
                 .copied()
                 .filter(|&house| owner_is_human(&self.session, &self.houses, house))
                 .chain([current])
+                // A module seat's map answers its module's decisions during
+                // the pass (`Visible`, `Revealed`).
+                .chain(self.houses.module_seats().iter().copied())
                 .collect();
             self.fog.defer_plane_writes(kept);
         }
@@ -2564,6 +2567,9 @@ impl Simulation {
         }
         self.fog.settle_plane_writes();
         self.reveal_viewers.end();
+        // A module that claimed a house during the pass seats it now, with
+        // its sight (`ext_modules::claims`).
+        self.settle_module_seats(rules);
         self.civilian_house_memo.end();
         finish_batched_path_searches(&mut self.path_batch);
         finish_batched_scans(&mut self.scan_batch);

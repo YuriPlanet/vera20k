@@ -1767,7 +1767,7 @@ fn multi_tactics_siege_chopper_transition_occupancy_and_wasm_domain() {
             &sim.substrate.occupancy,
             &mut sim.substrate.entities,
             &sim.interner,
-            &sim.houses,
+            &mut sim.houses,
             sim.map.resolved_terrain.as_ref(),
             &mut sim.ext_modules,
             sim.session.binary_frame(),

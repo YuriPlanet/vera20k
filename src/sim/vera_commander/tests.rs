@@ -1280,7 +1280,7 @@ fn check_civilian_garrison_orders(rules: &RuleSet, abilities_claimed: bool) {
                 &sim.substrate.occupancy,
                 &mut sim.substrate.entities,
                 &sim.interner,
-                &sim.houses,
+                &mut sim.houses,
                 sim.map.resolved_terrain.as_ref(),
                 &mut sim.ext_modules,
                 sim.session.binary_frame(),
@@ -2540,7 +2540,7 @@ fn multi_tactics_iron_curtain_shields_armor_and_spares_friendly_infantry() {
             &sim.substrate.occupancy,
             &mut sim.substrate.entities,
             &sim.interner,
-            &sim.houses,
+            &mut sim.houses,
             sim.map.resolved_terrain.as_ref(),
             &mut sim.ext_modules,
             sim.session.binary_frame(),
@@ -3908,5 +3908,213 @@ fn siege_pressure_boosts_draining_flier_and_damps_non_building_support() {
     assert!(
         !plan_legacy.infantry.is_empty(),
         "SmartMacro=no preserves legacy RichInfantryCredits bypass"
+    );
+}
+
+/// `witnesses_with_sight`'s one walk answers each witness as a walk of the
+/// objects for that witness alone did: a live object of its own outside
+/// limbo whose `Sight=` reaches the death cell, and nothing else.
+#[test]
+fn witnesses_with_sight_matches_a_walk_per_witness() {
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [VehicleTypes]\n0=MTNK\n1=BLND\n\
+         [MTNK]\nStrength=300\nCost=700\nSpeed=7\nSight=8\nOwner=Americans,Russians\n\
+         [BLND]\nStrength=300\nCost=700\nSpeed=7\nSight=0\nOwner=Americans,Russians\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 91, 64);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let russians = sim.interner.get("Russians").unwrap();
+    let americans = sim.interner.get("Americans").unwrap();
+
+    // Russians: a tank eight cells north of (30, 30), its Sight= reaching it
+    // exactly, and a blind tank beside it. Americans: a dead tank and a tank
+    // in limbo beside (30, 30), a blind tank on it, and a live tank nine
+    // cells east.
+    let _ = sim
+        .spawn_object("MTNK", "Russians", 30, 22, 0, &rules)
+        .unwrap();
+    let _ = sim
+        .spawn_object("BLND", "Russians", 31, 30, 0, &rules)
+        .unwrap();
+    let dead = sim
+        .spawn_object("MTNK", "Americans", 29, 30, 0, &rules)
+        .unwrap();
+    let limbo = sim
+        .spawn_object("MTNK", "Americans", 30, 31, 0, &rules)
+        .unwrap();
+    let _ = sim
+        .spawn_object("BLND", "Americans", 30, 30, 0, &rules)
+        .unwrap();
+    let far = sim
+        .spawn_object("MTNK", "Americans", 39, 30, 0, &rules)
+        .unwrap();
+    sim.substrate
+        .entities
+        .get_mut(dead)
+        .unwrap()
+        .health
+        .set_for_test(0);
+    sim.substrate
+        .entities
+        .get_mut(limbo)
+        .unwrap()
+        .lifecycle
+        .set_in_limbo_for_test(true);
+
+    let sees_alone = |sim: &Simulation, owner: InternedId, cell: (u16, u16)| {
+        sim.substrate.entities.values().any(|entity| {
+            if !entity.is_alive() || entity.in_limbo() || entity.owner() != owner {
+                return false;
+            }
+            let sight = sim
+                .interner
+                .object_type(entity.type_ref(), &rules)
+                .map_or(0, |ty| ty.sight.max(0));
+            sight > 0
+                && model::distance_sq((entity.position.rx(), entity.position.ry()), cell)
+                    <= sight * sight
+        })
+    };
+    let check = |sim: &Simulation| {
+        for cell in [(30, 30), (39, 30), (47, 30), (30, 22), (5, 5)] {
+            for witnesses in [
+                vec![russians, americans],
+                vec![americans, russians],
+                vec![americans],
+            ] {
+                let sees = witnesses_with_sight(
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &rules,
+                    &witnesses,
+                    cell,
+                );
+                let alone: Vec<bool> = witnesses
+                    .iter()
+                    .map(|&owner| sees_alone(sim, owner, cell))
+                    .collect();
+                assert_eq!(sees, alone, "cell {cell:?}, witnesses {witnesses:?}");
+            }
+        }
+    };
+    let both = |sim: &Simulation, cell| {
+        witnesses_with_sight(
+            &sim.substrate.entities,
+            &sim.interner,
+            &rules,
+            &[americans, russians],
+            cell,
+        )
+    };
+    check(&sim);
+    // The cases are the ones meant: only the far tank sees for the
+    // Americans, at its own cell and eight cells east, and the Russians'
+    // tank sees (30, 30) at its Sight='s edge.
+    assert_eq!(both(&sim, (39, 30)), vec![true, false]);
+    assert_eq!(both(&sim, (47, 30)), vec![true, false]);
+    assert_eq!(both(&sim, (30, 30)), vec![false, true]);
+    sim.substrate
+        .entities
+        .get_mut(far)
+        .unwrap()
+        .health
+        .set_for_test(0);
+    check(&sim);
+    assert_eq!(both(&sim, (39, 30)), vec![false, false]);
+    assert_eq!(both(&sim, (30, 30)), vec![false, true]);
+}
+
+/// Three commanders witness the same deaths, each by its own lights: one by an
+/// object of its own in sight, one by its spy satellite unless an enemy's gap
+/// covers the cell, and one with neither not at all.
+#[test]
+fn witness_kill_answers_each_commander_by_its_own_sight() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::combat::{KillCallback, KillSource};
+    use crate::sim::house_state::{HouseDifficulty, HouseState};
+    use crate::sim::world::UninitContext;
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n2=Confederation\n3=Africans\n\
+         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [Confederation]\nSide=Nod\n[Africans]\nSide=Nod\n\
+         [VehicleTypes]\n0=MTNK\n\
+         [MTNK]\nStrength=300\nCost=700\nSpeed=7\nSight=8\n\
+         Owner=Americans,Russians,Confederation,Africans\n\
+         [BuildingTypes]\n0=GAGAP\n\
+         [GAGAP]\nStrength=600\nCost=1000\nSight=5\nPower=-100\nOwner=Americans\n\
+         GapGenerator=yes\nGapRadiusInCells=8\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 73, 64);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    for name in ["Confederation", "Africans"] {
+        let id = sim.interner.intern(name);
+        sim.houses
+            .register(HouseState::new(id, 1, None, false, 0, 10));
+    }
+    let [sighted, satellite, blind] =
+        ["Russians", "Confederation", "Africans"].map(|name| sim.interner.get(name).unwrap());
+    for owner in [sighted, satellite, blind] {
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+        assert!(house.plays_commander());
+    }
+    sim.houses
+        .get_mut(&satellite)
+        .unwrap()
+        .set_spy_sat_active_for_test(true);
+    // The Russians' tank sees (52, 50) at its Sight='s edge, inside the
+    // Americans' gap; (10, 55) is far from it and from the gap.
+    let _ = sim
+        .spawn_object("MTNK", "Russians", 52, 42, 0, &rules)
+        .unwrap();
+    let _ = sim
+        .spawn_object("GAGAP", "Americans", 50, 50, 0, &rules)
+        .unwrap();
+    let destroyed = |sim: &Simulation| {
+        [sighted, satellite, blind].map(|owner| {
+            sim.houses[&owner]
+                .vera_commander()
+                .unwrap()
+                .memory
+                .destroyed
+        })
+    };
+    let kill = |sim: &mut Simulation, cell: (u16, u16), frame: u32| {
+        let tank = sim
+            .spawn_object("MTNK", "Americans", cell.0, cell.1, 0, &rules)
+            .unwrap();
+        sim.session.set_binary_frame_for_test(frame);
+        sim.record_the_kill_by_warhead(
+            tank,
+            KillSource::Techno(None),
+            KillCallback::Terminal,
+            -1,
+            UninitContext::new(&rules),
+        );
+        sim.substrate.entities.remove(tank);
+    };
+
+    kill(&mut sim, (52, 50), 100);
+    assert_eq!(
+        destroyed(&sim),
+        [700, 0, 0],
+        "in the gap: only the commander whose tank sees the death counts it"
+    );
+    kill(&mut sim, (10, 55), 110);
+    assert_eq!(
+        destroyed(&sim),
+        [700, 700, 0],
+        "out of sight and gap: only the commander with a spy satellite counts it"
     );
 }
