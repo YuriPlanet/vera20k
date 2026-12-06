@@ -1060,9 +1060,7 @@ pub(crate) fn unit_visitor<'a>(
                                 let guns = object_draws_turret_parts(model_object, turret_index);
                                 let indexed = object_indexed_turret_count(model_object) > 0;
                                 let index = indexed.then_some(turret_index);
-                                guns.then(|| {
-                                    super::hd_units::gun_pictures(hd, voxel, index, turret_offset)
-                                })?
+                                guns.then(|| super::hd_units::gun_pictures(hd, voxel, index))?
                             }),
                         }
                     });
