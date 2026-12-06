@@ -3876,11 +3876,10 @@ impl ApplicationHandler for App {
             // cursor lock: the OS drops the clip on focus loss /
             // Windows key, so re-assert the player's choice every frame while
             // the window is focused. Presentation-only, never part of the sim.
-            // The browser's lock holds only during a match (`OsPointer::in_match`).
-            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            // The cursor lock holds only during a match (`OsPointer::in_match`).
             state
                 .platform
-                .follow_browser_match(state.frontend.screen == GameScreen::InGame);
+                .follow_match_screen(state.frontend.screen == GameScreen::InGame);
             state.platform.reassert_cursor_confinement();
             // Captures keep their sealed input; they never ask for an IME.
             // The browser's composed text waits with the window events a

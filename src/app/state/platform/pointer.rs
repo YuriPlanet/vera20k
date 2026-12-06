@@ -50,10 +50,8 @@ pub(crate) struct OsPointer {
     /// `None` while it does not.
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
     locked_position: Option<(f64, f64)>,
-    /// Whether a match is on screen. The browser's lock takes the whole
-    /// pointer, which the menus and the page around them need back, so it
-    /// holds only during a match.
-    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    /// Whether a match is on screen. The lock holds only during a match: the
+    /// menus, and the page around a browser game, need the pointer free.
     in_match: bool,
 }
 
@@ -70,7 +68,6 @@ impl Default for OsPointer {
             window_position: (0.0, 0.0),
             #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
             locked_position: None,
-            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
             in_match: false,
         }
     }
@@ -280,7 +277,7 @@ impl PlatformState {
                 // `WM_MOUSEMOVE` (winit guards the same way in `refresh_os_cursor`),
                 // and each spurious move re-runs the enter/leave bookkeeping that
                 // decides who owns the pointer image.
-                let wanted = if cursor_clip_wanted(self.pointer.confined, window_foreground) {
+                let wanted = if cursor_clip_wanted(self.lock_chosen(), window_foreground) {
                     Some((clip.left, clip.top, clip.right, clip.bottom))
                 } else {
                     None
@@ -317,8 +314,7 @@ impl PlatformState {
         #[cfg(target_os = "macos")]
         {
             let _ = verbose;
-            self.pointer.held =
-                cursor_clip_wanted(self.pointer.confined, self.focus.window_active());
+            self.pointer.held = cursor_clip_wanted(self.lock_chosen(), self.focus.window_active());
         }
         // The browser cannot confine the pointer, only take it whole (Pointer
         // Lock); the game then moves its own cursor (`move_locked_cursor`). The
@@ -327,12 +323,11 @@ impl PlatformState {
         // game does (`relock_cursor_on_click`). The browser lets go on its own
         // (Escape, another tab), so `held` is read back from the page each time.
         // Off on iPhone and iPad (`web::pointer_lock::supported`) and under the
-        // touch overlay, and outside a match (`follow_browser_match`).
+        // touch overlay.
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         {
             use crate::web::pointer_lock;
-            let wanted = cursor_clip_wanted(self.pointer.confined, self.focus.window_active())
-                && self.pointer.in_match
+            let wanted = cursor_clip_wanted(self.lock_chosen(), self.focus.window_active())
                 && !crate::app::mobile_hud::active()
                 && pointer_lock::supported();
             let locked = pointer_lock::locked();
@@ -358,7 +353,7 @@ impl PlatformState {
             use winit::window::CursorGrabMode;
             // Other backends expose focus through winit's activation edges; a
             // backgrounded window must leave the pointer free for other apps.
-            let wanted = cursor_clip_wanted(self.pointer.confined, self.focus.window_active());
+            let wanted = cursor_clip_wanted(self.lock_chosen(), self.focus.window_active());
             let mode = if wanted {
                 CursorGrabMode::Confined
             } else {
@@ -444,12 +439,16 @@ impl PlatformState {
         }
     }
 
+    /// Whether the player's lock applies now: chosen, and a match on screen.
+    fn lock_chosen(&self) -> bool {
+        self.pointer.confined && self.pointer.in_match
+    }
+
     /// Whether a match is on screen, each frame before the re-assert. A match
-    /// coming on screen asks for the lock once, which the browser grants only
-    /// close after a click or key press; otherwise the first click in the match
-    /// does (`relock_cursor_on_click`). Leaving the match lets go.
-    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-    pub(crate) fn follow_browser_match(&mut self, in_match: bool) {
+    /// coming on screen applies the lock (a browser grants it only close after
+    /// a click or key press; otherwise the first click in the match asks,
+    /// `relock_cursor_on_click`). Leaving the match lets go.
+    pub(crate) fn follow_match_screen(&mut self, in_match: bool) {
         if self.pointer.in_match == in_match {
             return;
         }
