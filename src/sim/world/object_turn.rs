@@ -1773,9 +1773,12 @@ impl Simulation {
                 &self.map.shared_cell_dummy,
             );
             let initial_logic: Vec<u64> = self.substrate.logic.as_slice().to_vec();
-            let mut appended_mark = self.substrate.logic.append_watermark();
+            let initial_appended_mark = self.substrate.logic.append_watermark();
+            let mut appended_mark = initial_appended_mark;
             let logic_removals_before = self.substrate.logic.removals();
-            let radiation_was_empty = self.radiation.is_empty();
+            let rad_gen_before = self.radiation.generation();
+            let owner_changes_before = self.substrate.entities.owner_changes();
+            let building_entries_before = self.substrate.occupancy.building_entries();
             let pre_plans = {
                 let pre_view = super::parallel_ai::PreMoveView {
                     playfield_bounds: self.playfield_bounds(),
@@ -1822,7 +1825,11 @@ impl Simulation {
             for idx in deferred_phase1 {
                 let stable_id = initial_logic[idx];
                 if self.substrate.logic.removals() != logic_removals_before
-                    && !self.substrate.logic.contains(stable_id)
+                    && !self
+                        .substrate
+                        .logic
+                        .first_append_number(stable_id)
+                        .is_some_and(|num| num < initial_appended_mark)
                 {
                     continue;
                 }
@@ -1866,8 +1873,8 @@ impl Simulation {
                     outcome.bridge_state_changed |= receipt.bridge_state_changed;
                     outcome.destroyed_structure |= receipt.structure_destroyed;
                 }
-                let radiation_appeared = radiation_was_empty && !self.radiation.is_empty();
                 let binary_frame = self.session.binary_frame();
+                let house_heal_due = super::techno_ai::house_heal_frame(binary_frame, rules);
                 let mut def_cursor = 0usize;
                 for (idx, (&stable_id, &plan)) in
                     initial_logic.iter().zip(pre_plans.iter()).enumerate()
@@ -1893,17 +1900,25 @@ impl Simulation {
                             category,
                         } => {
                             if self.substrate.logic.removals() != logic_removals_before
-                                && !self.substrate.logic.contains(stable_id)
+                                && !self
+                                    .substrate
+                                    .logic
+                                    .first_append_number(stable_id)
+                                    .is_some_and(|num| num < initial_appended_mark)
                             {
                                 continue;
                             }
+                            let radiation_changed = self.radiation.generation() != rad_gen_before;
+                            let building_placed = self.substrate.occupancy.building_entries()
+                                != building_entries_before;
                             if !super::parallel_ai::try_commit_pure_sleeper(
                                 &mut self.substrate.entities,
                                 &self.power_states,
                                 &self.unit_voice_visit_interest,
                                 &mut self.idle_sleep,
                                 binary_frame,
-                                radiation_appeared,
+                                radiation_changed,
+                                building_placed,
                                 stable_id,
                                 slot,
                                 wake_at,
@@ -1952,17 +1967,27 @@ impl Simulation {
                             body_frame_before_process,
                         } => {
                             if self.substrate.logic.removals() != logic_removals_before
-                                && !self.substrate.logic.contains(stable_id)
+                                && !self
+                                    .substrate
+                                    .logic
+                                    .first_append_number(stable_id)
+                                    .is_some_and(|num| num < initial_appended_mark)
                             {
                                 continue;
                             }
+                            let world_invalidated = self.radiation.generation() != rad_gen_before
+                                || outcome.ownership_changed
+                                || self.substrate.entities.owner_changes() != owner_changes_before
+                                || outcome.bridge_state_changed
+                                || (house_heal_due
+                                    && self.substrate.occupancy.building_entries()
+                                        != building_entries_before);
                             if let Some(candidate) = super::parallel_ai::try_commit_pure_steady_foot(
                                 &mut self.substrate.entities,
                                 &self.unit_voice_visit_interest,
                                 &mut self.idle_sleep,
                                 binary_frame,
-                                radiation_appeared,
-                                outcome.ownership_changed,
+                                world_invalidated,
                                 stable_id,
                                 slot,
                                 entered_quiet,
@@ -2009,6 +2034,16 @@ impl Simulation {
                             }
                         }
                     }
+                }
+                if walked.is_ok()
+                    && super::damage_consequences::commit_work_pending(
+                        self.map.overlay_grid.as_ref(),
+                        self.map.smudge_grid.as_ref(),
+                    )
+                {
+                    let receipt = self.commit_no_fire(rules, &mut object_ctx.effects);
+                    outcome.bridge_state_changed |= receipt.bridge_state_changed;
+                    outcome.destroyed_structure |= receipt.structure_destroyed;
                 }
             }
 
@@ -2296,7 +2331,13 @@ impl Simulation {
             // newly appended objects spawned during Phases 2-4.
             if walked.is_ok() {
                 for stable_id in non_entities {
-                    if !self.substrate.logic.contains(stable_id) {
+                    if self.substrate.logic.removals() != logic_removals_before
+                        && !self
+                            .substrate
+                            .logic
+                            .first_append_number(stable_id)
+                            .is_some_and(|num| num < initial_appended_mark)
+                    {
                         continue;
                     }
                     #[cfg(any(test, feature = "test-support"))]

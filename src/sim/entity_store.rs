@@ -151,6 +151,9 @@ pub struct EntityStore {
     /// number every write stamps in its slot's [`SleepCell`] for
     /// [`Self::written_this_pass`]. Never saved or hashed.
     pass: u16,
+    /// VERA-only monotonic counter bumped whenever [`Self::change_owner`] moves
+    /// a live entity to a different house. Never saved or hashed.
+    owner_changes: u64,
 }
 
 /// The stored entities by slot and the indexes derived from them: what
@@ -423,6 +426,7 @@ impl Clone for EntityStore {
             looks: TouchLogs::everything(),
             detached: self.detached,
             pass: 0,
+            owner_changes: 0,
         }
     }
 }
@@ -979,7 +983,15 @@ impl EntityStore {
             looks: TouchLogs::everything(),
             detached: false,
             pass: 0,
+            owner_changes: 0,
         }
+    }
+
+    /// Monotonic counter bumped whenever [`Self::change_owner`] transfers an
+    /// entity to a different owner.
+    #[inline]
+    pub(crate) const fn owner_changes(&self) -> u64 {
+        self.owner_changes
     }
 
     /// The empty store a presentation copy of the world holds in place of
@@ -3001,6 +3013,7 @@ impl EntityStore {
             self.unlist_owned(stable_id, (old_owner, category));
             self.list_owned(stable_id, (new_owner, category));
             self.looks.note(stable_id, self.cols.slot_of.len());
+            self.owner_changes = self.owner_changes.wrapping_add(1);
         }
     }
 
@@ -3246,6 +3259,7 @@ impl EntityStore {
             looks: TouchLogs::everything(),
             detached: self.detached,
             pass: 0,
+            owner_changes: 0,
         }
     }
 
@@ -4553,5 +4567,58 @@ mod tests {
         assert_eq!(loaded.get(1).unwrap().behind_anim(), Some(777));
         assert_eq!(loaded.get(3).unwrap().emp_remaining(), 0);
         assert_eq!(loaded.get(3).unwrap().air_spatial_enter_order(), 3);
+    }
+
+    #[test]
+    fn direct_slot_methods_handle_fork_and_stale_compacted_slots() {
+        let mut store = EntityStore::new();
+        for id in [10u64, 20, 30] {
+            store.insert(GameEntity::test_default(id, "MTNK", "Americans", 5, 5));
+        }
+        let slot30_before = store.get_in_hot_slot(30).expect("slot 30").0;
+
+        // Removing 10 and compacting shifts entity 20 and entity 30 to lower slot indices.
+        store.remove(10);
+        store.compact();
+        let slot20 = store.get_in_hot_slot(20).expect("slot 20 compacted").0;
+        let slot30_after = store.get_in_hot_slot(30).expect("slot 30 compacted").0;
+        assert_ne!(slot30_before, slot30_after);
+
+        // Stale slot for 30 still resolves safely via get_at_slot fallback, and
+        // mutating through the stale slot updates the compacted entity cleanly.
+        let (resolved_slot, entity) = store
+            .get_at_slot(slot30_before, 30)
+            .expect("stale slot resolves");
+        assert_eq!(resolved_slot, slot30_after);
+        assert_eq!(entity.stable_id(), 30);
+
+        store.count_mission_ai_visit_at_slot(slot30_before, 30);
+        assert_eq!(store.get(30).unwrap().mission.ai_counter(), 1);
+        store.advance_turret_anim_frame_at_slot(slot30_before, 30);
+        assert_eq!(store.turret_anim_frame_at(slot30_after).frame(), 1);
+        store.publish_resting_marks_at_slot(slot30_before, 30, Some(true), true);
+        assert!(store.is_quiet_at(slot30_after));
+        assert!(store.is_steady_at(slot30_after));
+        assert!(store.is_locomotor_resting_at(slot30_after));
+
+        // Direct-slot reads and writes on a forked store respect overlays and
+        // commit cleanly without mutating the shared base.
+        store.share();
+        let mut fork = store.fork();
+        let fork_slot = fork.get_in_hot_slot(20).expect("fork slot 20").0;
+        assert_eq!(fork_slot, slot20);
+        fork.count_mission_ai_visit_at_slot(fork_slot, 20);
+        fork.advance_turret_anim_frame_at_slot(fork_slot, 20);
+        assert_eq!(fork.get(20).unwrap().mission.ai_counter(), 1);
+        assert_eq!(fork.turret_anim_frame_at(fork_slot).frame(), 1);
+        assert_eq!(store.get(20).unwrap().mission.ai_counter(), 0);
+        assert_eq!(store.turret_anim_frame_at(slot20).frame(), 0);
+
+        let writes = fork.take_fork_writes();
+        drop(fork);
+        store.unshare();
+        store.commit_writes(writes);
+        assert_eq!(store.get(20).unwrap().mission.ai_counter(), 1);
+        assert_eq!(store.turret_anim_frame_at(slot20).frame(), 1);
     }
 }

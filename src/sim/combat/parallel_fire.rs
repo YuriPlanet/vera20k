@@ -461,7 +461,14 @@ fn compute_pure_unit(
         }
     }
 
-    let outcome = fire_code.map_or(UnitFireOutcome::NoTarget, UnitFireOutcome::Code);
+    let slot0 = combat_weapon::weapon_for_index(obj, entity.veterancy.rank(), 0)
+        .and_then(|record| record.weapon_id)
+        .is_some();
+    let outcome = if slot0 {
+        fire_code.map_or(UnitFireOutcome::NoTarget, UnitFireOutcome::Code)
+    } else {
+        UnitFireOutcome::NoTarget
+    };
     let advance_turret_anim = unit_reaches_fire_update(view.entities, stable_id)
         && unit_turret_anim_advances(false, outcome, 0);
 
@@ -648,27 +655,24 @@ fn compute_pure_infantry(
         return PostTurnPlan::Deferred;
     }
     if let Some(nav_com) = entity.navigation.nav_com() {
+        let Ok(destination) = nav_target_coordinate(
+            nav_com,
+            Some(stable_id),
+            view.entities,
+            view.voxel_anims,
+            view.terrain_objects,
+            view.resolved_terrain,
+            Some((view.rules, view.interner)),
+        ) else {
+            return PostTurnPlan::Deferred;
+        };
         if infantry.cell_entry_blocked() {
             return PostTurnPlan::Deferred;
         }
         if moving_opt == Some(false)
             && entity.seldom.tether.partner().is_none()
             && entity.in_playfield()
-            && !obj.infiltrate
-            && entity.mission.effective().known() != Some(MissionType::Enter)
-        {
-            let Ok(destination) = nav_target_coordinate(
-                nav_com,
-                Some(stable_id),
-                view.entities,
-                view.voxel_anims,
-                view.terrain_objects,
-                view.resolved_terrain,
-                Some((view.rules, view.interner)),
-            ) else {
-                return PostTurnPlan::Deferred;
-            };
-            if !foot_can_reach_navigation_cell(
+            && !foot_can_reach_navigation_cell(
                 view.playfield_bounds,
                 view.playfield_size_height,
                 view.entities,
@@ -682,9 +686,10 @@ fn compute_pure_infantry(
                 view.rules,
             )
             .unwrap_or(false)
-            {
-                return PostTurnPlan::Deferred;
-            }
+            && !obj.infiltrate
+            && entity.mission.effective().known() != Some(MissionType::Enter)
+        {
+            return PostTurnPlan::Deferred;
         }
     }
     if doing_owns_sequence(entity) {
@@ -838,9 +843,15 @@ mod tests {
              [Cannon]\nSpeed=40\n\
              [Weapons]\n0=105mm\n\
              [105mm]\nDamage=50\nROF=60\nRange=6\nProjectile=Cannon\nWarhead=AP\nSpeed=40\n\
-             [VehicleTypes]\n0=MTNK\n\
+             [VehicleTypes]\n0=MTNK\n1=SEC_ONLY\n2=NO_TURR\n\
              [InfantryTypes]\n0=E1\n\
+             [BuildingTypes]\n0=GAPOWR\n\
+             [GAPOWR]\nStrength=750\nArmor=wood\nFoundation=2x2\nPower=100\n\
              [MTNK]\nStrength=300\nArmor=heavy\nSpeed=6\nROT=5\nTurret=yes\nPrimary=105mm\n\
+             SpeedType=Track\nMovementZone=Normal\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
+             [SEC_ONLY]\nStrength=300\nArmor=heavy\nSpeed=6\nROT=5\nTurret=yes\nTurretCount=2\nWeaponCount=2\nWeapon2=105mm\n\
+             SpeedType=Track\nMovementZone=Normal\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
+             [NO_TURR]\nStrength=300\nArmor=heavy\nSpeed=6\nROT=5\nTurret=no\nPrimary=105mm\n\
              SpeedType=Track\nMovementZone=Normal\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
              [E1]\nStrength=125\nArmor=none\nSpeed=4\nLocomotor={4A582744-9839-11D1-B709-00A024DDAFD1}\n",
         ))
@@ -870,6 +881,7 @@ mod tests {
         );
         let frame = sim.session.binary_frame();
         if let Some(entity) = sim.substrate.entities.get_mut(shooter) {
+            entity.set_gunner_selection_for_test(1, 0);
             entity
                 .attack_target
                 .set_for_test(Some(TargetKind::Entity(victim)));
@@ -1141,5 +1153,202 @@ mod tests {
         };
         assert!(matches!(plans2[0], PostTurnPlan::PureInfantry { slot, .. } if slot == calm_slot));
         assert_eq!(plans2[1], PostTurnPlan::Deferred);
+    }
+
+    #[test]
+    fn secondary_only_reloading_unit_does_not_advance_turret_anim() {
+        let rules = combat_rules();
+        let mut sim = rival_arena(&rules, 0x45);
+        let shooter = sim
+            .spawn_object("SEC_ONLY", "Americans", 10, 10, 0, &rules)
+            .expect("spawn secondary-only unit");
+        let victim = sim
+            .spawn_object("MTNK", "Russians", 12, 10, 0, &rules)
+            .expect("spawn victim");
+        let dir = facing_toward_lepton(
+            10,
+            10,
+            SimFixed::ZERO,
+            SimFixed::ZERO,
+            12,
+            10,
+            SimFixed::ZERO,
+            SimFixed::ZERO,
+        );
+        let frame = sim.session.binary_frame();
+        if let Some(entity) = sim.substrate.entities.get_mut(shooter) {
+            entity.set_gunner_selection_for_test(1, 0);
+            entity
+                .attack_target
+                .set_for_test(Some(TargetKind::Entity(victim)));
+            entity.body_facing = FacingClass::new(dir, 5);
+            entity.barrel_facing = Some(FacingClass::new(dir, 5));
+            entity.seldom.rearm_timer.start(frame as i32, 30);
+        }
+        let slot = sim.substrate.entities.get_in_hot_slot(shooter).unwrap().0;
+        let candidate = MoveCandidate {
+            id: shooter,
+            slot,
+            entered_quiet: false,
+            body_frame_before_process: Some(0),
+        };
+        let dummy = crate::sim::world::effective_shared_cell_dummy(
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+        );
+        let custom_sounds = BTreeMap::new();
+        let planning = PlanningState::default();
+        let plans = {
+            let view = make_view(&sim, &rules, &dummy, &custom_sounds, &planning, false);
+            compute_post_turn_batch(&view, &[candidate], &[true])
+        };
+        let PostTurnPlan::PureUnit {
+            advance_turret_anim,
+            ..
+        } = plans[0]
+        else {
+            panic!("expected PureUnit, got {:?}", plans[0]);
+        };
+        assert!(
+            !advance_turret_anim,
+            "missing slot-0 weapon forces UnitFireOutcome::NoTarget (0x00736E0C)"
+        );
+    }
+
+    #[test]
+    fn turretless_unit_facing_error_turns_hull_and_collects_sound_update() {
+        let rules = combat_rules();
+        let mut sim = rival_arena(&rules, 0x46);
+        let shooter = sim
+            .spawn_object("NO_TURR", "Americans", 10, 10, 0, &rules)
+            .expect("spawn turretless unit");
+        let victim = sim
+            .spawn_object("MTNK", "Russians", 12, 10, 0, &rules)
+            .expect("spawn victim");
+        if let Some(entity) = sim.substrate.entities.get_mut(shooter) {
+            entity
+                .attack_target
+                .set_for_test(Some(TargetKind::Entity(victim)));
+            entity.body_facing = FacingClass::new(0, 5);
+        }
+        let slot = sim.substrate.entities.get_in_hot_slot(shooter).unwrap().0;
+        let candidate = MoveCandidate {
+            id: shooter,
+            slot,
+            entered_quiet: false,
+            body_frame_before_process: Some(0),
+        };
+        let dummy = crate::sim::world::effective_shared_cell_dummy(
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+        );
+        let custom_sounds = BTreeMap::new();
+        let planning = PlanningState::default();
+        let plans = {
+            let view = make_view(&sim, &rules, &dummy, &custom_sounds, &planning, false);
+            compute_post_turn_batch(&view, &[candidate], &[true])
+        };
+        assert!(matches!(plans[0], PostTurnPlan::PureUnit { .. }));
+        let (deferred, sound_updates) = apply_pure_post_turn_batch(
+            &mut sim.substrate.entities,
+            sim.session.binary_frame(),
+            false,
+            true,
+            &[candidate],
+            &plans,
+        );
+        assert!(deferred.is_empty());
+        assert_eq!(sound_updates, vec![(slot, shooter)]);
+        assert_ne!(
+            sim.substrate
+                .entities
+                .get(shooter)
+                .unwrap()
+                .body_facing
+                .destination(),
+            0,
+            "turretless unit on FireError::Facing must turn hull toward target"
+        );
+    }
+
+    #[test]
+    fn pure_infantry_records_sleep_when_idle_sleep_is_on() {
+        let rules = combat_rules();
+        let mut sim = rival_arena(&rules, 0x47);
+        sim.session_mut_for_test()
+            .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
+        sim.spawn_object("GAPOWR", "Americans", 4, 4, 0, &rules)
+            .expect("spawn allied power plant");
+        sim.spawn_object("GAPOWR", "Russians", 20, 20, 0, &rules)
+            .expect("spawn rival power plant");
+        let inf = sim
+            .spawn_object("E1", "Americans", 8, 8, 0, &rules)
+            .expect("spawn infantry");
+        // Advance a few frames with idle_sleep off so the newly spawned E1 promotes
+        // to Guard, clears its entry latch, and settles estimated_health.
+        for _ in 0..4 {
+            sim.advance_app_frame(
+                &[],
+                &rules,
+                33,
+                crate::sim::world::TickLane::Ordinary,
+                &mut crate::sim::world::FrameEffects::default(),
+            )
+            .expect("advance frame");
+        }
+        sim.sleep_idle_objects(true);
+        let frame = sim.session.binary_frame();
+        if let Some(entity) = sim.substrate.entities.get_mut(inf) {
+            entity.mission_leaf.set_infantry_doing_verified(0).unwrap();
+            entity.set_native_stage_value(-1);
+            entity.mission.write_dispatch_epilogue(frame as i32, 20);
+        }
+        if let Some(scan) = sim.substrate.entities.passive_scan_mut(inf) {
+            scan.arm_timer(frame, 20);
+        }
+        let slot = sim.substrate.entities.get_in_hot_slot(inf).unwrap().0;
+        let candidate = MoveCandidate {
+            id: inf,
+            slot,
+            entered_quiet: false,
+            body_frame_before_process: Some(0),
+        };
+        let dummy = crate::sim::world::effective_shared_cell_dummy(
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+        );
+        let custom_sounds = BTreeMap::new();
+        let planning = PlanningState::default();
+        let plans = {
+            let view = make_view(&sim, &rules, &dummy, &custom_sounds, &planning, true);
+            compute_post_turn_batch(&view, &[candidate], &[true])
+        };
+        assert!(matches!(
+            plans[0],
+            PostTurnPlan::PureInfantry { sleep: Some(_), .. }
+        ));
+        let (deferred, sound_updates) = apply_pure_post_turn_batch(
+            &mut sim.substrate.entities,
+            frame,
+            true,
+            true,
+            &[candidate],
+            &plans,
+        );
+        assert!(deferred.is_empty());
+        assert_eq!(sound_updates, vec![(slot, inf)]);
+        // First consecutive idle frame arms fit_until = frame + 1 (stays awake);
+        // second consecutive idle frame at frame + 1 transitions to sleeping.
+        assert!(sim.substrate.entities.sleeps_until_at(slot).is_none());
+        let (deferred2, _) = apply_pure_post_turn_batch(
+            &mut sim.substrate.entities,
+            frame + 1,
+            true,
+            false,
+            &[candidate],
+            &plans,
+        );
+        assert!(deferred2.is_empty());
+        assert!(sim.substrate.entities.sleeps_until_at(slot).is_some());
     }
 }

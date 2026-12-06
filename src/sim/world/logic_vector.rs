@@ -212,10 +212,12 @@ impl LogicVector {
         self.order.len()
     }
 
-    /// Whether `id` is currently listed in the active order.
+    /// Append number of `id`'s first currently-stored slot, or `None` if absent.
+    /// Used with [`Self::append_watermark`] to distinguish a surviving pre-pass
+    /// slot from an id that was removed and re-appended during the same pass.
     #[inline]
-    pub(crate) fn contains(&self, id: u64) -> bool {
-        self.slots.first.contains_key(&id)
+    pub(crate) fn first_append_number(&self, id: u64) -> Option<u64> {
+        self.slots.first.get(&id).map(|first| first.number)
     }
 
     /// Monotonic removal counter for skipping membership probes when no

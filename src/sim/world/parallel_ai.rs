@@ -267,7 +267,8 @@ pub(super) fn try_commit_pure_sleeper(
     unit_voice_visit_interest: &BTreeSet<u64>,
     idle_sleep: &mut IdleSleep,
     binary_frame: u32,
-    radiation_appeared: bool,
+    radiation_changed: bool,
+    building_placed: bool,
     stable_id: u64,
     slot: EntitySlot,
     expected_wake_at: u32,
@@ -277,7 +278,7 @@ pub(super) fn try_commit_pure_sleeper(
     if unit_voice_visit_interest.contains(&stable_id) {
         return false;
     }
-    if radiation_appeared && category == EntityCategory::Infantry {
+    if (radiation_changed || building_placed) && category == EntityCategory::Infantry {
         return false;
     }
     let Some((actual_slot, _)) = entities.get_at_slot(slot, stable_id) else {
@@ -305,15 +306,14 @@ pub(super) fn try_commit_pure_steady_foot(
     unit_voice_visit_interest: &BTreeSet<u64>,
     idle_sleep: &mut IdleSleep,
     binary_frame: u32,
-    radiation_appeared: bool,
-    ownership_changed: bool,
+    world_invalidated: bool,
     stable_id: u64,
     slot: EntitySlot,
     entered_quiet: bool,
     advance_stage: bool,
     body_frame_before_process: Option<u32>,
 ) -> Option<MoveCandidate> {
-    if radiation_appeared || ownership_changed || unit_voice_visit_interest.contains(&stable_id) {
+    if world_invalidated || unit_voice_visit_interest.contains(&stable_id) {
         return None;
     }
     let (actual_slot, _) = entities.get_at_slot(slot, stable_id)?;
@@ -425,6 +425,7 @@ mod tests {
             &mut sim.idle_sleep,
             sim.session.binary_frame(),
             false,
+            false,
             bld,
             slot,
             50,
@@ -442,6 +443,7 @@ mod tests {
             &sim.unit_voice_visit_interest,
             &mut sim.idle_sleep,
             sim.session.binary_frame(),
+            false,
             false,
             bld,
             slot,
@@ -527,7 +529,6 @@ mod tests {
             &mut sim.idle_sleep,
             frame,
             false,
-            false,
             tank,
             planned_slot,
             entered_quiet,
@@ -571,7 +572,6 @@ mod tests {
                 &mut sim.idle_sleep,
                 sim.session.binary_frame(),
                 false,
-                false,
                 tank,
                 slot,
                 false,
@@ -580,5 +580,189 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn sleeper_invalidates_on_radiation_or_building_placement_and_keeps_structure_sleep() {
+        let rules = minimal_rules();
+        let mut sim = rival_arena(&rules, 0x34);
+        sim.sleep_idle_objects(true);
+        let inf = sim
+            .spawn_object("E1", "Americans", 10, 10, 0, &rules)
+            .expect("spawn infantry");
+        let bld = sim
+            .spawn_object("GAPOWR", "Americans", 14, 14, 0, &rules)
+            .expect("spawn building");
+        let frame = sim.session.binary_frame();
+        let wake_at = frame + 16;
+        let power = crate::sim::world::idle_sleep::power_note(
+            &sim.power_states,
+            frame,
+            sim.substrate.entities.owner_of(bld).expect("bld owner"),
+        );
+        sim.substrate.entities.sleep_until(inf, wake_at, 0);
+        sim.substrate.entities.sleep_until(bld, wake_at, power);
+        let inf_slot = sim.substrate.entities.get_in_hot_slot(inf).unwrap().0;
+        let bld_slot = sim.substrate.entities.get_in_hot_slot(bld).unwrap().0;
+
+        // Radiation generation change invalidates sleeping Infantry.
+        assert!(!try_commit_pure_sleeper(
+            &mut sim.substrate.entities,
+            &sim.power_states,
+            &sim.unit_voice_visit_interest,
+            &mut sim.idle_sleep,
+            frame,
+            true,
+            false,
+            inf,
+            inf_slot,
+            wake_at,
+            0,
+            EntityCategory::Infantry,
+        ));
+        // CanHideThings=no building placement invalidates sleeping Infantry.
+        assert!(!try_commit_pure_sleeper(
+            &mut sim.substrate.entities,
+            &sim.power_states,
+            &sim.unit_voice_visit_interest,
+            &mut sim.idle_sleep,
+            frame,
+            false,
+            true,
+            inf,
+            inf_slot,
+            wake_at,
+            0,
+            EntityCategory::Infantry,
+        ));
+        // Neither disturbs a sleeping Structure whose power_note matches.
+        assert!(try_commit_pure_sleeper(
+            &mut sim.substrate.entities,
+            &sim.power_states,
+            &sim.unit_voice_visit_interest,
+            &mut sim.idle_sleep,
+            frame,
+            true,
+            true,
+            bld,
+            bld_slot,
+            wake_at,
+            power,
+            EntityCategory::Structure,
+        ));
+        assert_eq!(sim.substrate.entities.owed_visits(bld), 1);
+    }
+
+    #[test]
+    fn radiation_generation_bumps_even_with_existing_site_and_owner_changes_bump_on_transfer() {
+        let rules = minimal_rules();
+        let mut sim = rival_arena(&rules, 0x35);
+        let det1 = crate::sim::radiation::RadDetonation {
+            rx: 5,
+            ry: 5,
+            rad_level: 100,
+            spread: 2,
+            rad_type: None,
+            firing_house: None,
+            invoker: None,
+        };
+        let det2 = crate::sim::radiation::RadDetonation {
+            rx: 12,
+            ry: 12,
+            ..det1.clone()
+        };
+        sim.radiation.apply_detonation(
+            det1,
+            sim.session.binary_frame(),
+            "TEMPERATE",
+            &rules,
+            sim.map.resolved_terrain.as_ref(),
+            &mut sim.lighting_sources,
+        );
+        let gen_after_first = sim.radiation.generation();
+        assert!(!sim.radiation.is_empty());
+        sim.radiation.apply_detonation(
+            det2,
+            sim.session.binary_frame(),
+            "TEMPERATE",
+            &rules,
+            sim.map.resolved_terrain.as_ref(),
+            &mut sim.lighting_sources,
+        );
+        assert_ne!(
+            sim.radiation.generation(),
+            gen_after_first,
+            "second detonation must bump generation even when radiation was already non-empty"
+        );
+
+        let tank = sim
+            .spawn_object("MTNK", "Americans", 10, 10, 0, &rules)
+            .expect("spawn tank");
+        let owner_gen_before = sim.substrate.entities.owner_changes();
+        let russians = sim.interner.intern("Russians");
+        sim.substrate.entities.change_owner(tank, russians);
+        assert_ne!(
+            sim.substrate.entities.owner_changes(),
+            owner_gen_before,
+            "change_owner must bump owner_changes counter"
+        );
+    }
+
+    #[test]
+    fn logic_remove_and_reappend_is_filtered_by_initial_append_watermark() {
+        let mut logic = crate::sim::world::logic_vector::LogicVector::new();
+        logic
+            .try_push(10, crate::sim::world::ObjectKind::Entity)
+            .unwrap();
+        logic
+            .try_push(20, crate::sim::world::ObjectKind::Entity)
+            .unwrap();
+        let initial_mark = logic.append_watermark();
+        let removals_before = logic.removals();
+
+        assert_eq!(logic.first_append_number(20), Some(1));
+        assert!(logic.first_append_number(20).unwrap() < initial_mark);
+
+        assert!(logic.remove_first(20));
+        logic
+            .try_push(20, crate::sim::world::ObjectKind::Entity)
+            .unwrap();
+        assert_ne!(logic.removals(), removals_before);
+        // Re-appended id has append_number >= initial_mark, so Phase 1-3 skips
+        // the stale pre-pass slot and Phase 4 visits the tail slot exactly once.
+        assert!(
+            !logic
+                .first_append_number(20)
+                .is_some_and(|n| n < initial_mark)
+        );
+        let mut mark = initial_mark;
+        assert_eq!(logic.next_appended_since(&mut mark), Some(20));
+        assert_eq!(logic.next_appended_since(&mut mark), None);
+    }
+
+    #[test]
+    fn parallel_phase1_defers_under_ares_rules() {
+        let rules = RuleSet::from_ini(&clear_ground_ini(
+            "[General]\nAres=yes\n\
+             [VehicleTypes]\n0=MTNK\n\
+             [MTNK]\nStrength=300\nArmor=heavy\nSpeed=6\nROT=5\n\
+             SpeedType=Track\nMovementZone=Normal\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n",
+        ))
+        .expect("parse ares rules");
+        assert!(rules.ares());
+        let mut sim = rival_arena(&rules, 0x36);
+        let tank = sim
+            .spawn_object("MTNK", "Americans", 12, 12, 0, &rules)
+            .expect("spawn tank");
+        sim.substrate.entities.set_steady(tank);
+        let dummy = crate::sim::world::sim_state_access::effective_shared_cell_dummy(
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+        );
+        let view = make_view(&sim, &rules, &dummy);
+        assert!(matches!(
+            compute_pre_move_batch(&view, &[tank])[0],
+            PreMovePlan::Deferred
+        ));
     }
 }

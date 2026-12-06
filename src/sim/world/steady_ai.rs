@@ -105,8 +105,15 @@ impl Simulation {
         rules: &RuleSet,
         ctx: &mut ObjectAiCtx<'_>,
     ) -> ObjectAiOutcome {
-        if !self.substrate.entities.is_steady(id)
-            || steady_visit_acts(
+        if !self.substrate.entities.is_steady(id) {
+            return self.object_ai_visit_one_with_effects(id, rules, ctx);
+        }
+        let dummy = super::sim_state_access::effective_shared_cell_dummy(
+            self.map.resolved_terrain.as_ref(),
+            &self.map.shared_cell_dummy,
+        );
+        let (acts, stamped) = dummy.detached_stamps(|| {
+            steady_visit_acts(
                 self.playfield_bounds(),
                 self.playfield_size_height(),
                 &self.substrate.occupancy,
@@ -131,7 +138,8 @@ impl Simulation {
                 id,
                 rules,
             )
-        {
+        });
+        if acts || stamped {
             return self.object_ai_visit_one_with_effects(id, rules, ctx);
         }
         self.idle_sleep.steady += 1;
@@ -234,6 +242,18 @@ pub(super) fn steady_visit_acts(
         || unit_voice_visit_interest.contains(&id)
         || (entity.attack_target.target().is_some()
             && (illegal_target_drop_frame(frame)
+                || allied_target_drops(
+                    playfield_bounds,
+                    entities,
+                    interner,
+                    type_tech_levels,
+                    session,
+                    alliances,
+                    houses,
+                    terrain,
+                    id,
+                    rules,
+                )
                 || target_reach_acts(
                     playfield_bounds,
                     playfield_size_height,
@@ -247,18 +267,6 @@ pub(super) fn steady_visit_acts(
                     terrain,
                     id,
                     entity,
-                    rules,
-                )
-                || allied_target_drops(
-                    playfield_bounds,
-                    entities,
-                    interner,
-                    type_tech_levels,
-                    session,
-                    alliances,
-                    houses,
-                    terrain,
-                    id,
                     rules,
                 )))
         || (house_heal_frame(frame, rules)
