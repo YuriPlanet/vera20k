@@ -178,8 +178,9 @@ Yuri's Revenge game files. It does not distribute `gamemd.exe` or other retail Y
 files. VERA20K's source code is licensed under the [GPLv3](LICENSE-GPL) with
 [additional terms](LEGAL.md#additional-terms) where applicable (see [LEGAL.md](LEGAL.md)). The
 project also includes third-party open-source components under their respective licenses, including
-those credited below. VERA20K's own logos, icons and branding artwork are All Rights Reserved and
-are not licensed under the GPLv3 (see [LEGAL.md](LEGAL.md#vera20k-branding)).
+those credited below. VERA20K's standalone branding artwork is All Rights Reserved (not licensed
+under the GPLv3), and the GPLv3 grants no trademark or branding rights (see
+[LEGAL.md](LEGAL.md#vera20k-branding)).
 
 Players supply their own Yuri's Revenge game files. Command & Conquer, Red Alert and Yuri's Revenge
 are trademarks of Electronic Arts Inc. The retail game files remain the property of Electronic Arts,

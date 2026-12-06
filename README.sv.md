@@ -177,9 +177,9 @@ till Red Alert 2: Yuri's Revenge. Projektet distribuerar inte `gamemd.exe` eller
 originalfiler från Yuri's Revenge. VERA20K:s källkod är licensierad under [GPLv3](LICENSE-GPL) med
 [ytterligare villkor](LEGAL.md#additional-terms) där de gäller (se [LEGAL.md](LEGAL.md)).
 Projektet innehåller även tredjepartskomponenter med öppen källkod under sina respektive licenser,
-inklusive de som anges nedan. VERA20K:s egna logotyper, ikoner och varumärkesgrafik omfattas av
-alla rättigheter förbehållna (All Rights Reserved) och licensieras inte under GPLv3 (se
-[LEGAL.md](LEGAL.md#vera20k-branding)).
+inklusive de som anges nedan. VERA20K:s fristående varumärkesgrafik skyddas med alla rättigheter
+förbehållna (All Rights Reserved) och licensieras inte under GPLv3, och GPLv3 ger inga varumärkes-
+eller profilrättigheter (se [LEGAL.md](LEGAL.md#vera20k-branding)).
 
 Du behöver spelfilerna från ditt eget exemplar av Red Alert 2: Yuri's Revenge. Command & Conquer,
 Red Alert och Yuri's Revenge är varumärken som tillhör Electronic Arts Inc. Originalspelfilerna förblir

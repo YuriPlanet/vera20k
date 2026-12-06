@@ -19,7 +19,7 @@ members = ["src", "gui", "services/relay-protocol", "services/relay", "android/l
 default-members = [".", "src"]
 
 [workspace.package]
-# GPLv3 with Section 7 additional terms where applicable (see LEGAL.md).
+# Source code: GPLv3 with Section 7 additional terms where applicable; standalone branding is All Rights Reserved (see LEGAL.md).
 license = "GPL-3.0-only"
 
 # Main game client
