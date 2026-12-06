@@ -296,15 +296,14 @@ impl Simulation {
         }
         let destination = track_destination(actor).ok_or("no-queue arm without destination")?;
         // A batched request waits for the next frame's batch as if the timer
-        // still ran (`path_batch`, a sim-scale deviation). So does a
-        // recursion's, unless it is the Foot's first request in a frame the
-        // batch answered: a retry's (Drive 0x4B397F, 0x4B4480 and the 0x4B4541
-        // tail at 0x4B4552; Ship 0x6A2FCE, 0x6A3AAC, 0x6A3B7E) and the second
-        // stage's code-4/5 re-entry, which clears the path (Drive 0x4B41F7,
-        // Ship 0x6A3823). A recursion's request registers as that recursion,
-        // and the request that takes its answer resumes with the recursion's
-        // arguments, as the recursion runs. A request for the Foot's own cell
-        // never waits.
+        // still ran (`path_batch`, a sim-scale deviation). A recursion's never
+        // does: a retry's (Drive 0x4B397F, 0x4B4480 and the 0x4B4541 tail at
+        // 0x4B4552; Ship 0x6A2FCE, 0x6A3AAC, 0x6A3B7E) and the second stage's
+        // code-4/5 re-entry, which clears the path (Drive 0x4B41F7, Ship
+        // 0x6A3823), search here in native order, as does a request for the
+        // Foot's own cell. A recursion that waited in a save's batch
+        // registered as that recursion, and the request that takes its answer
+        // resumes with the recursion's arguments, as the recursion runs.
         let resumed = answered_recursion(self.path_batch.as_ref(), id)
             .and_then(ProcessMovementArgs::of_recursion);
         if Self::defer_path_search(

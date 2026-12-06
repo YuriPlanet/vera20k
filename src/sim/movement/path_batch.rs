@@ -29,38 +29,46 @@
 //! visible cases: Infantry Scatter's immediate Process (0x51D478) waits, so
 //! scattered infantry leave a frame later; a Drive/Ship Foot whose track
 //! ends with no path left loses that frame's movement where native's timer
-//! had run out. Through these requests a Foot searches at most once a
-//! frame, and only when the pass answered it: its first request that frame
-//! takes the answer, or searches for itself when none fits, and any other
-//! waits. That includes the requests of a refused cell's recursion (Walk's
-//! admission retries, which expire the timer; Drive/Ship's Process_Movement
-//! re-entries, of which the 0x4B4541 tail expires it) and a code-2 re-path
-//! right after a found route, whose timer Find_Path left run out. So a Foot
-//! whose next cell refuses it stands that frame with its head cleared and
-//! re-paths the next, where native re-paths and usually steps at once, and a
-//! Foot whose new route is blocked at its first step by a moving friendly
-//! re-paths a frame later. A recursion's request registers as that
-//! recursion, and the request that takes its answer resumes with the
-//! recursion's arguments, as the recursion runs:
-//! - A retry's recursion ([`WaitingRequest::RetryRecursion`]), Walk's
-//!   (Process argument 0) and Drive/Ship's (Process_Movement(0, 0)), resumes
-//!   with the retry spent: a step refused again takes the argument-0 arms,
-//!   such as code 6's stop within CloseEnough of the destination (Walk
+//! had run out. Through these requests, apart from those below that never
+//! wait, a Foot searches at most once a frame, and only when the pass
+//! answered it: its first request that frame takes the answer, or searches
+//! for itself when none fits, and any other waits. That includes a code-2
+//! re-path right after a found route, whose timer Find_Path left run out, so
+//! a Foot whose new route is blocked at its first step by a moving friendly
+//! re-paths a frame later.
+//!
+//! A refused step's recursion never waits. Its no-queue request, Walk's
+//! admission retry (Process argument 0 at 0x75B716, 0x75BABB and 0x75BC04,
+//! which expires the timer) or a Drive/Ship Process_Movement re-entry (a
+//! retry's (0, 0) at Drive 0x4B397F, 0x4B4480 and 0x4B4552, the last after
+//! the 0x4B4541 tail expires the timer, Ship 0x6A2FCE, 0x6A3AAC and
+//! 0x6A3B7E; or the second stage's code-4/5 re-entry, which clears the path,
+//! Drive 0x4B41B3..0x4B41F7, Ship 0x6A37DF..0x6A3823), searches in that call,
+//! at the Foot's own turn and in native order, as without batching. It takes
+//! this frame's answer only when it is the Foot's first request that frame
+//! and the answer fits. So a Foot whose next cell refuses it re-paths and
+//! goes on along the new route in that call, turning first when the route
+//! needs it, as native does, instead of standing a frame with its head
+//! cleared. Beside cliffs and hills that is common: the corner cuts
+//! that finish a route check each cell after the first at that cell's own
+//! level (`AStarClass::Try_Diagonal_Shortcut @ 0x0042B420`), so a route can
+//! cross a step its Foot then refuses.
+//!
+//! A waiting recursion comes only from a save of a build whose recursions
+//! waited. It registered as that recursion, and the request that takes its
+//! answer resumes with the recursion's arguments, as the recursion runs:
+//! - A retry's recursion ([`WaitingRequest::RetryRecursion`]) resumes with
+//!   the retry spent: a step refused again takes the argument-0 arms, such
+//!   as code 6's stop within CloseEnough of the destination (Walk
 //!   0x75B725..0x75B836, Drive 0x4B3742..0x4B38A1) or Drive's code-7 stop
 //!   (0x4B3C26), instead of retrying every frame.
-//! - Drive/Ship's second-stage code-4/5 re-entry
-//!   ([`WaitingRequest::StraightReentry`]) clears the path and passes
-//!   argument 2 on with argument 3 = 1 (Drive 0x4B41B3..0x4B41F7, Ship
-//!   0x6A37DF..0x6A3823), so the new route's first track runs straight
-//!   (Drive 0x4B3F7D..0x4B3F93, Ship 0x6A35CC..0x6A35E2) instead of
-//!   turning into the same refusal every frame.
+//! - The code-4/5 re-entry ([`WaitingRequest::StraightReentry`]) resumes
+//!   with argument 3 = 1, so the new route's first track runs straight
+//!   (Drive 0x4B3F7D..0x4B3F93, Ship 0x6A35CC..0x6A35E2) instead of turning
+//!   into the same refusal.
 //!
 //! A recursion a capped pass leaves out stays one through the Foot's
-//! registrations, as a left-out code-2 re-path keeps its urgency. The
-//! request that takes the answer resumes as the recursion even when the Foot
-//! was given a new destination in between, which native's same-frame
-//! recursion never meets: a retry would usually reach the same arm, and the
-//! new route's first track runs straight.
+//! registrations, as a left-out code-2 re-path keeps its urgency.
 //! Hover's own timer-gated Find_Path is not batched.
 //! The batch draws no random numbers; later draws follow the changed
 //! movement. Each search reads only that frame-start world, so no result
@@ -134,9 +142,9 @@
 //! one the cap leaves out does, and one whose blocker moves on meanwhile
 //! carries on along its route and asks no re-path. A re-path past its budget
 //! does not start, or stops searching, once the ones before it in its turn
-//! have made the budget's expansions. No-queue requests and recursions have
-//! no budget, so a mass order's first routes start within the cap whatever
-//! the jams around them.
+//! have made the budget's expansions. No-queue requests have no budget, so a
+//! mass order's first routes start within the cap whatever the jams around
+//! them.
 //!
 //! A fourth sim-scale deviation (update order and route), pending
 //! side-by-side play, limits one urgency-2 re-path in a pass whose urgency-2
@@ -169,9 +177,9 @@
 //! made three quarters of the urgency-2 expansions, up to 30,000, about 9 ms
 //! on one thread, for one; 99% of them found a route, which in an
 //! instrumented run of the same map was a median of about ten cells longer
-//! than the straight distance, and up to about 400. Urgency-1 re-paths,
-//! no-queue requests and recursions have no limit; in that run the largest
-//! made 3,138, 1,471 and 1,221 expansions.
+//! than the straight distance, and up to about 400. Urgency-1 re-paths and
+//! no-queue requests have no limit; in that run the largest made 3,138 and
+//! 1,471 expansions, and the largest refused step's recursion 1,221.
 //!
 //! A code-2 re-path searches at the urgency its ladder asked when the Foot
 //! registered it, the frame native searched: 2 once the Foot's latched
@@ -251,7 +259,7 @@ use crate::sim::world::path_grid_snapshot;
 use crate::sim::world::{EntryFacts, Simulation};
 
 /// The most registrations one turn of a live object pass takes: the turn of
-/// no-queue requests and recursions, and each code-2 re-path turn; see the
+/// no-queue requests, and each code-2 re-path turn; see the
 /// module docs. Ordinary battles stay under it, and a turn of this many
 /// searches leaves most of a frame's budget for the rest of the frame at the
 /// contract's scale.
@@ -550,13 +558,16 @@ pub(crate) enum WaitingRequest {
     /// (`WalkLocomotionClass::Process(0)` at 0x75B716, 0x75BABB and
     /// 0x75BC04) or Drive/Ship's (`Process_Movement(0, 0)` at 0x4B397F,
     /// 0x4B4480 and 0x4B4552; Ship 0x6A2FCE, 0x6A3AAC and 0x6A3B7E): the
-    /// request that takes its answer resumes with the retry spent; see the
-    /// module docs.
+    /// request that takes its answer resumes with the retry spent. A
+    /// recursion searches in its own call, so only a save of a build whose
+    /// recursions waited holds one; see the module docs.
     RetryRecursion,
     /// The no-queue request of Drive/Ship's second-stage code-4/5 re-entry,
     /// `Process_Movement(allow_retry, 1)` once it cleared the path (Drive
     /// 0x4B41B3..0x4B41F7, Ship 0x6A37DF..0x6A3823): the request that takes
-    /// its answer resumes with those arguments; see the module docs.
+    /// its answer resumes with those arguments. Like
+    /// [`Self::RetryRecursion`], only a save of a build whose recursions
+    /// waited holds one; see the module docs.
     StraightReentry { allow_retry: bool },
 }
 
@@ -776,9 +787,10 @@ impl Simulation {
     /// Whether `id`'s `request` waits for the next frame's batch, as if its
     /// movement timer still ran. It does, and registers, when batching is
     /// on, the batch can search this map, `id` has no unclaimed answer this
-    /// frame, and the request heads for a cell other than the Foot's own
-    /// (see the module docs); otherwise it does not wait, and claims the
-    /// unclaimed answer if there is one. A code-2 re-path the last pass left
+    /// frame, and the request is no refused step's recursion and heads for a
+    /// cell other than the Foot's own (see the module docs); otherwise it
+    /// does not wait, and claims the unclaimed answer if there is one. A
+    /// code-2 re-path the last pass left
     /// out registers at the urgency it had, and a no-queue request of a Foot
     /// whose recursion it left out registers as that recursion.
     pub(super) fn defer_path_search(
@@ -822,9 +834,10 @@ pub(super) fn defer_path_search_in(
         slot.claimed = true;
         return false;
     }
-    if entities
-        .get(id)
-        .is_some_and(|foot| heads_for_own_cell(foot, request, resolved_terrain))
+    if request.is_recursion()
+        || entities
+            .get(id)
+            .is_some_and(|foot| heads_for_own_cell(foot, request, resolved_terrain))
     {
         return false;
     }
@@ -863,7 +876,7 @@ pub(super) fn would_defer_path_search(
     if batch.ready.get(&id).is_some_and(|slot| !slot.claimed) {
         return false;
     }
-    !heads_for_own_cell(entity, request, resolved_terrain)
+    !request.is_recursion() && !heads_for_own_cell(entity, request, resolved_terrain)
 }
 
 /// The recursion whose answer `id`'s next request this frame takes, if
