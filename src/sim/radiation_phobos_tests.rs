@@ -719,3 +719,75 @@ fn a_phobos_load_moves_a_converted_stock_field_into_site_levels() {
         "the expired site takes its slots along"
     );
 }
+
+#[test]
+fn a_phobos_load_keeps_existing_slots_and_the_dummy_cell() {
+    let stock = rules_from(GLOBALS);
+    let phobos = rules_from(&format!("[RadiationTypes]\n0=Radiation\n{GLOBALS}"));
+
+    // A field a Phobos game wrote is already in that form.
+    let mut native = RadiationState::default();
+    detonate(
+        &mut native,
+        &phobos,
+        det(5, 5, 20, 1, "Radiation", None, None),
+        0,
+    );
+    let (generation, slots) = (native.generation(), native.site_cells.clone());
+    native.adopt_stock_fields_for_phobos(&phobos, None);
+    assert_eq!(
+        (native.generation(), &native.site_cells),
+        (generation, &slots),
+        "a Phobos-written field passes through unchanged"
+    );
+
+    // A main build before this conversion existed merged a Phobos detonation
+    // into a converted stock site: the site has slots but no bound type.
+    let mut merged = RadiationState::default();
+    detonate(
+        &mut merged,
+        &stock,
+        det(5, 5, 20, 1, "Radiation", None, None),
+        0,
+    );
+    detonate(
+        &mut merged,
+        &phobos,
+        det(5, 5, 20, 1, "Radiation", None, None),
+        3,
+    );
+    let id = merged.site_at((5, 5)).unwrap().id();
+    assert!(merged.site(id).unwrap().rad_type().is_none());
+    let slots = merged.site_cells.clone();
+    assert!(!slots.is_empty());
+    merged.adopt_stock_fields_for_phobos(&phobos, None);
+    assert_eq!(merged.site(id).unwrap().rad_type(), Some("Radiation"));
+    assert_eq!(merged.site_cells, slots, "the merge's slots stay");
+
+    // v0.4.7 created a site without checking its center against the map, and
+    // a lookup that misses the map stamps the shared Dummy cell. The
+    // conversion leaves the Dummy as the load left it.
+    let terrain = crate::map::resolved_terrain::test_grid(
+        8,
+        8,
+        crate::map::resolved_terrain::test_clear_cell,
+    );
+    let mut off_map = RadiationState::default();
+    detonate(
+        &mut off_map,
+        &stock,
+        det(20, 20, 20, 15, "Radiation", None, None),
+        0,
+    );
+    let dummy = terrain.shared_cell_dummy();
+    let fresh = dummy.state_words();
+    cell_distance_leptons(Some(&terrain), (30, 30), (5, 5));
+    let loaded = dummy.state_words();
+    assert_ne!(loaded, fresh, "a lookup off the map stamps the Dummy");
+    off_map.adopt_stock_fields_for_phobos(&phobos, Some(&terrain));
+    assert_eq!(
+        off_map.site_at((20, 20)).unwrap().rad_type(),
+        Some("Radiation")
+    );
+    assert_eq!(dummy.state_words(), loaded);
+}

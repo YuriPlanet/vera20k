@@ -762,7 +762,11 @@ impl RadiationState {
     /// one, each untyped site binds the default type and takes the slots
     /// Phobos' level update writes for its remaining lifetime
     /// ([`phobos_cell_step`]); the stock totals, which no Phobos path reads,
-    /// are dropped. A game with the switch off keeps its stock field.
+    /// are dropped. A player load restarts the level clocks, so the first
+    /// frame recomputes those slots; a custom-session continuation keeps its
+    /// clock, and until the site's next level update its field can sit one
+    /// step below the saved level, never above it. A game with the switch off
+    /// keeps its stock field.
     pub(crate) fn adopt_stock_fields_for_phobos(
         &mut self,
         rules: &RuleSet,
@@ -771,6 +775,14 @@ impl RadiationState {
         if !rules.phobos() {
             return;
         }
+        // A distance lookup that misses the map stamps the shared Dummy cell,
+        // as native lookups do. This conversion is no native work, so it
+        // leaves the Dummy as the load left it.
+        let dummy = terrain.map(|terrain| {
+            let dummy = terrain.shared_cell_dummy();
+            let loaded = dummy.fork_query_identity();
+            (dummy, loaded)
+        });
         let bounds = terrain
             .map(|t| (t.width(), t.height()))
             .unwrap_or(FALLBACK_BOUNDS);
@@ -782,15 +794,29 @@ impl RadiationState {
                 continue;
             }
             site.rad_type = bound.clone();
+            changed = true;
             let site: &RadSite = site;
+            let cells = &mut self.site_cells;
+            // A Phobos detonation that merged into the site before this
+            // conversion existed already re-spread it into slots.
+            let mut slotted = false;
+            for_each_square_cell(site.center, site.spread, bounds, |cell| {
+                slotted |= cells
+                    .get(&cell)
+                    .is_some_and(|sites| sites.contains_key(&site.id));
+            });
+            if slotted {
+                continue;
+            }
             let level_delay = effective_radiation(rules, site.rad_type.as_deref()).level_delay;
             let steps = site.remaining / level_delay.max(1);
-            let cells = &mut self.site_cells;
             for_each_square_cell(site.center, site.spread, bounds, |cell| {
                 let level = phobos_cell_step(site, terrain, cell, steps);
                 set_site_cell_level(cells, cell, site.id, level);
             });
-            changed = true;
+        }
+        if let Some((dummy, loaded)) = dummy {
+            dummy.adopt_prepared_load_state(&loaded);
         }
         if changed {
             self.generation = self.generation.wrapping_add(1);
