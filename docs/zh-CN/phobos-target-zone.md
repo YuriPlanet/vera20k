@@ -31,7 +31,9 @@ TargetZoneScanType=same  ; same、any 或 inrange
 - `10010`–`10013` 选威胁最近的，`10014`–`10017` 选威胁最远的；它们使用
   Phobos 的威胁值：`ThreatPosed`、正的 `SpecialThreatValue` 乘
   `TargetSpecialThreatCoefficientDefault`、目标所属房的
-  `EnemyHouseThreatBonus`、损伤量，以及距离衰减。
+  `EnemyHouseThreatBonus`、损伤量，以及距离衰减。该值保留 Phobos 的 C++
+  `double` 运算，并以 `f64` 比较；原生整数分会精确转换，因此共用扫描不会
+  丢掉 Phobos 的小数差异。
 - 名字里带 `…Type…` 的动作把参数当作 `[AITargetTypes]` 的键；
   `RandomAttackType…` 再从该列表中随机抽一项，并作为 Phobos 的
   `IdxSelectedObjectFromAIList` 保存在队伍上，后续随机动作会复用它；
@@ -58,9 +60,13 @@ TargetZoneScanType=same  ; same、any 或 inrange
 - `sim/combat/greatest_threat.rs` — 遍历全部对象时的区域判断（`zone_admits`）与保留顺序。
 - `sim/team_script_vm/actions/phobos_attack.rs` — 动作表、列表选择、目标分配与重复处理。
 
+## 安全差异
+
+- 使用 `inrange` 时，若选中的武器槽为空（该类型没有这件武器），Phobos 会
+  解引用缺失的 `WeaponType` 去读 `Range`，并在这里出错。VERA 把缺失武器当作
+  零射程：非重合的目标一律拒绝，扫描继续；`SelectWeapon` 返回负索引时则和
+  Phobos 一样在解引用前直接拒绝。
+
 ## 残留
 
-- 使用 `inrange` 时，若某个武器槽是空的（该类型没有这件武器），单位会跳过目标；
-  Phobos 会读取那件缺失武器的 `Range`，并可能在那里出错。VERA 保留安全的拒绝。
-- Phobos 用 C++ `double` 比较威胁值；VERA 的扫描把它放进共用的整数分数，
-  因此相差不到 1 点的两个值可能排出不同顺序。
+本功能没有已知残留。

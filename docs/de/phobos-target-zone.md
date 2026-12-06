@@ -34,6 +34,9 @@ Die Aktionen 10000–10017 sind Phobos' eigene Angriffsmissionen. Sie verwenden 
   Sie verwenden Phobos' Bedrohungswert: `ThreatPosed`, ein positives
   `SpecialThreatValue` mal `TargetSpecialThreatCoefficientDefault`, den
   `EnemyHouseThreatBonus` des Zielhauses, Schaden und Entfernungsdämpfung.
+  Der Wert behält die C++-`double`-Arithmetik und wird als `f64` verglichen;
+  ein nativer Ganzzahl-Score wird exakt umgewandelt, sodass die gemeinsame Suche
+  Phobos' Bruchteilsunterschiede nicht verliert.
 - Die `…Type…`-Aktionen lesen das Argument als Schlüssel in `[AITargetTypes]`;
   die `RandomAttackType…`-Aktionen ziehen einen Eintrag aus dieser Liste und
   speichern ihn als Phobos' `IdxSelectedObjectFromAIList` am Team, sodass eine
@@ -64,7 +67,14 @@ Die `Repeat…`-Aktionen greifen weiter an, bis das Team kein Ziel oder keine Mu
 - `sim/combat/greatest_threat.rs` – der Zonentest (`zone_admits`) und die Beibehaltungsreihenfolge beim Scannen jedes Objekts.
 - `sim/team_script_vm/actions/phobos_attack.rs` – Aktionstabelle, Listenauswahl, Zielzuweisung und Wiederholung.
 
+## Sichere Abweichung
+
+- Bei `inrange` dereferenziert Phobos bei einem Waffenplatz ohne Waffe (ein Typ
+  ohne Waffe) die fehlende `WeaponType` beim Lesen von `Range` und stürzt dort
+  ab. VERA behandelt die fehlende Waffe als Reichweite null: Ein nicht
+  deckungsgleiches Ziel wird abgelehnt und der Scan läuft weiter. Ein negativer
+  `SelectWeapon`-Index wird wie bei Phobos vor der Dereferenzierung abgelehnt.
+
 ## Reste
 
-- Bei `inrange` führt ein Waffenplatz, der keine Waffe enthält (ein Typ ohne Waffe), dazu, dass die Einheit das Ziel überspringt; Phobos liest die `Range` der fehlenden Waffe und kann dort abstürzen. VERA behält die sichere Ablehnung.
-- Phobos vergleicht seinen Bedrohungswert als C++-`double`; VERA führt ihn im gemeinsamen ganzzahligen Score, daher können zwei Werte mit weniger als einem Punkt Abstand anders geordnet werden.
+Keine bekannten Reste für dieses Feature.

@@ -217,6 +217,141 @@ fn phobos_attack_greatest_prefers_the_damaged_equal_distance_target() {
     assert_ne!(target, Some(full));
 }
 
+/// Phobos compares its threat value as a C++ `double`. Around half health the
+/// health term's derivative is zero, so one more hit point changes the value by
+/// less than one while still ordering the two candidates; an integer score
+/// truncates both to the same number and keeps the first one scanned.
+#[test]
+fn phobos_attack_greatest_keeps_a_fractional_threat_difference() {
+    let Some(phobos) = phobos_rules() else {
+        return;
+    };
+    let rules = &phobos.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 1, 48);
+    crate::sim::arena_fixture::flood(
+        &mut sim,
+        rules,
+        48,
+        (0..48).flat_map(|y| (24..48).map(move |x| (x, y))),
+    );
+    intern_rule_type_ids(&mut sim.interner, rules);
+    sim.resolve_type_handles(rules);
+    let hunter = sim
+        .spawn_object("HTNK", "Russians", 20, 24, 64, rules)
+        .expect("tank on land");
+    let lower = sim
+        .spawn_object("DEST", "Americans", 24, 20, 64, rules)
+        .expect("first enemy destroyer");
+    let higher = sim
+        .spawn_object("DEST", "Americans", 24, 28, 64, rules)
+        .expect("second enemy destroyer");
+    let strength = sim
+        .substrate
+        .entities
+        .get(higher)
+        .and_then(|entity| sim.interner.object_type(entity.type_ref(), rules))
+        .expect("enemy type")
+        .strength;
+    for (id, health) in [(lower, strength / 2 + 1), (higher, strength / 2)] {
+        sim.substrate
+            .entities
+            .get_mut(id)
+            .unwrap()
+            .health
+            .set_for_test(health);
+    }
+    let target = greatest_threat_represented(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.bombs,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.terrain_objects,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.map.zone_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        &sim.power_states,
+        rules,
+        None,
+        hunter,
+        ScanMission::PhobosAttack {
+            mask: 0,
+            only_target_house_enemy: false,
+            order: ThreatOrder::Greatest,
+            target_type: None,
+        },
+        None,
+    )
+    .and_then(crate::sim::combat::TargetKind::object_id);
+    assert_eq!(target, Some(higher));
+    assert_ne!(target, Some(lower));
+}
+
+/// A type with no weapon has no range to reach the shore; VERA models the
+/// missing WeaponType as zero range instead of Phobos' null dereference, so
+/// the `inrange` scan refuses the cross-zone ship and carries on.
+#[test]
+fn phobos_inrange_without_a_weapon_refuses_the_cross_zone_ship() {
+    let Some(phobos) = phobos_rules_with_patch(
+        "[HTNK]\nTargetZoneScanType=any\n[SMCV]\nTargetZoneScanType=InRange\n",
+    ) else {
+        return;
+    };
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&phobos.rules, 1, 48);
+    crate::sim::arena_fixture::flood(
+        &mut sim,
+        &phobos.rules,
+        48,
+        (0..48).flat_map(|y| (24..48).map(move |x| (x, y))),
+    );
+    intern_rule_type_ids(&mut sim.interner, &phobos.rules);
+    sim.resolve_type_handles(&phobos.rules);
+    let hunter = sim
+        .spawn_object("SMCV", "Russians", 20, 24, 64, &phobos.rules)
+        .expect("unarmed construction vehicle on land");
+    let ship = sim
+        .spawn_object("DEST", "Americans", 26, 24, 64, &phobos.rules)
+        .expect("destroyer on water");
+    let target = greatest_threat_represented(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.bombs,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.terrain_objects,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.map.zone_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        &sim.power_states,
+        &phobos.rules,
+        None,
+        hunter,
+        ScanMission::Hunt,
+        None,
+    )
+    .and_then(crate::sim::combat::TargetKind::object_id);
+    assert_eq!(target, None, "an unarmed inrange scanner must not acquire");
+    assert_ne!(target, Some(ship));
+}
+
 /// `AITargetTypes` action: the list admits only its named types even when a
 /// nearer, otherwise legal enemy is outside the list.
 #[test]

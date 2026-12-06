@@ -44,6 +44,9 @@ and therefore the same zone test:
   They use Phobos' threat value: `ThreatPosed`, a positive
   `SpecialThreatValue` times `TargetSpecialThreatCoefficientDefault`, the
   target house's `EnemyHouseThreatBonus`, damage, and distance attenuation.
+  The value keeps Phobos' C++ `double` arithmetic and is compared as `f64`;
+  a native integer score converts exactly, so the shared scan keeps Phobos'
+  fractional differences.
 - The `…Type…` actions read the action argument as an `[AITargetTypes]` key.
   The `RandomAttackType…` actions draw one entry from that list and save it as
   Phobos' `IdxSelectedObjectFromAIList` on the team, so a later random action
@@ -76,11 +79,14 @@ ammunition; the `Single…` actions finish after one target.
 - `sim/team_script_vm/actions/phobos_attack.rs` — the action table, list
   selection, target assignment and repeat handling.
 
-## Residuals
+## Safe divergence
 
 - With `inrange`, a weapon slot that holds no weapon (a type without one)
-  makes the unit skip the target; Phobos reads the missing weapon's
-  `Range` and can fault there. VERA keeps the safe refusal.
-- Phobos compares its threat value as a C++ `double`; VERA's scan keeps it in
-  the shared integer score, so two values less than one point apart can order
-  differently.
+  makes Phobos dereference the missing `WeaponType` while reading `Range` and
+  fault there. VERA models the missing weapon as zero range: a non-coincident
+  target is refused and the scan continues. A negative `SelectWeapon` index is
+  refused separately, as Phobos does before the dereference.
+
+## Residuals
+
+None known for this feature.

@@ -605,19 +605,21 @@ fn finish_score(score: i32) -> Option<i32> {
     Some(score.max(1))
 }
 
-/// The scan's keep test. Native keeps the strictly greatest score from -1;
-/// Phobos' farther attack modes keep the least from `i32::MAX`.
-fn initial_best_score(order: super::ThreatOrder) -> i32 {
-    match order {
-        super::ThreatOrder::Greatest | super::ThreatOrder::Farthest => -1,
-        super::ThreatOrder::Least | super::ThreatOrder::Nearest => i32::MAX,
-    }
+/// Phobos' `GreatestThreat` starts every mode from `-1` and its `bestVal < 0`
+/// arm accepts the first value, including a negative or NaN one. Native scores
+/// are positive, so the same start keeps native's greatest and least ordering.
+fn initial_best_score() -> f64 {
+    -1.0
 }
 
-fn keeps_score(order: super::ThreatOrder, score: i32, best: i32) -> bool {
+fn keeps_score(order: super::ThreatOrder, score: f64, best: f64) -> bool {
+    // Phobos' `bestVal < 0` arm keeps accepting while the best is negative;
+    // native scores never go below 0, so only Phobos' own double values reach
+    // it. A NaN score leaves `best` NaN after the first accept, and every
+    // later comparison is false, as in C++.
     match order {
-        super::ThreatOrder::Greatest | super::ThreatOrder::Farthest => score > best,
-        super::ThreatOrder::Least | super::ThreatOrder::Nearest => score < best,
+        super::ThreatOrder::Greatest | super::ThreatOrder::Farthest => score > best || best < 0.0,
+        super::ThreatOrder::Least | super::ThreatOrder::Nearest => score < best || best < 0.0,
     }
 }
 
@@ -636,8 +638,8 @@ fn phobos_object_distance(scanner: &GameEntity, candidate: &GameEntity) -> i32 {
 
 /// The leader-distance score of Phobos' `calcThreatMode` 2/3: the same
 /// integer `DistanceFrom` the native comparison uses.
-fn phobos_distance_score(ctx: &ScanContext<'_>, candidate: &GameEntity) -> i32 {
-    phobos_object_distance(ctx.scanner, candidate)
+fn phobos_distance_score(ctx: &ScanContext<'_>, candidate: &GameEntity) -> f64 {
+    f64::from(phobos_object_distance(ctx.scanner, candidate))
 }
 
 /// Phobos' `GreatestThreat` `calcThreatMode` 0/1 value (`Ext/Script/
@@ -650,7 +652,7 @@ fn phobos_threat_score(
     ctx: &ScanContext<'_>,
     candidate: &GameEntity,
     candidate_obj: &ObjectType,
-) -> i32 {
+) -> f64 {
     let mut object_threat = f64::from(candidate_obj.threat_posed);
     if candidate_obj.special_threat_value > 0.0 {
         object_threat += candidate_obj.special_threat_value
@@ -669,6 +671,8 @@ fn phobos_threat_score(
         object_threat += ctx.rules.general.enemy_house_threat_bonus;
     }
     let health = f64::from(candidate.health.current());
+    // Phobos calls `GetHealthPercentage`, whose x87 quotient is rounded to the
+    // C++ `double` it returns.
     let health_ratio = f64::from_bits(
         ScoreX87::store_f64_masked_chop(candidate.health.ratio(candidate_obj.strength)).bits(),
     );
@@ -688,7 +692,7 @@ fn phobos_threat_score(
             value *= 2.0;
         }
     }
-    value as i32
+    value
 }
 
 /// The ring index at which the native walk returns early once it holds a
@@ -1852,7 +1856,7 @@ pub(crate) fn greatest_threat(
     // lowest an accepted candidate can carry, and itself a rejection) can never
     // displace nothing. A Phobos farther attack keeps the least instead.
     let order = attacker.scan_mission.threat_order();
-    let mut best_score: i32 = initial_best_score(order);
+    let mut best_score: f64 = initial_best_score();
     let mut walk = WalkArgs {
         flags,
         // `PUSH -0x1 @ 0x006F92A3`: the ring callsites pass no zone.
@@ -1913,7 +1917,9 @@ pub(crate) fn greatest_threat(
         if let Some(entries) = &mut collected {
             entries.push(DistributedFireCandidate {
                 target: Some(super::TargetKind::Entity(candidate_id)),
-                score,
+                // Phobos' threat value is a `double`; the fire queue keeps
+                // native's integer score field, as the prior integer path did.
+                score: score as i32,
             });
         }
         if keeps_score(order, score, best_score) {
@@ -1965,7 +1971,7 @@ pub(crate) fn greatest_threat(
                 if let Some(entries) = &mut collected {
                     entries.push(DistributedFireCandidate {
                         target: Some(super::TargetKind::Entity(candidate_id)),
-                        score,
+                        score: score as i32,
                     });
                 }
                 if keeps_score(order, score, best_score) {
@@ -2254,8 +2260,8 @@ fn global_list_scan(
     // score of 0 (itself a rejection) can never displace nothing. Phobos'
     // farther attack modes reverse the keep.
     let order = ctx.attacker.scan_mission.threat_order();
-    let mut best_score: i32 = initial_best_score(order);
-    let mut keep = |candidate: &GameEntity, score: i32| {
+    let mut best_score: f64 = initial_best_score();
+    let mut keep = |candidate: &GameEntity, score: f64| {
         if keeps_score(order, score, best_score) {
             best_score = score;
             best = Some(candidate.stable_id());
@@ -2359,7 +2365,7 @@ fn flat_scores(
     state: &mut ScanState,
     walk: WalkArgs,
     candidates: &[&GameEntity],
-) -> Vec<Option<i32>> {
+) -> Vec<Option<f64>> {
     #[cfg(any(test, feature = "test-support"))]
     let serial = SERIAL_FLAT_SCORES.get();
     #[cfg(not(any(test, feature = "test-support")))]
@@ -2692,28 +2698,28 @@ fn reaches_from_nearby_cell(
     else {
         return false;
     };
-    // Phobos reads the slot's WeaponType without a null check; VERA refuses a
-    // slot with none (a map type without a weapon) instead.
-    let Some(weapon) = (weapon_index >= 0)
-        .then(|| {
-            get_weapon_against(
-                ctx.scanner,
-                ctx.attacker_obj,
-                weapon_index,
-                ctx.entities,
-                ctx.rules,
-                ctx.interner,
-                Some(super::TargetKind::Entity(candidate.stable_id())),
-            )
-        })
-        .flatten()
-    else {
+    // Phobos reads the slot's WeaponType without a null check; a slot with no
+    // weapon (a map type without one) faults while reading `Range`. VERA
+    // models that missing WeaponType as a zero range instead: every
+    // non-coincident target is refused, and the scan carries on. A negative
+    // index is the separate `SelectWeapon` refusal Phobos returns before the
+    // dereference.
+    if weapon_index < 0 {
         return false;
-    };
+    }
+    let range = get_weapon_against(
+        ctx.scanner,
+        ctx.attacker_obj,
+        weapon_index,
+        ctx.entities,
+        ctx.rules,
+        ctx.interner,
+        Some(super::TargetKind::Entity(candidate.stable_id())),
+    )
+    .map_or(0.0, |weapon| f64::from(weapon.range_leptons));
     let target = object_get_coords(candidate, ctx.terrain);
     let distance_squared = cell_ref_target_coord(ctx.terrain, &cell)
         .distance_from_squared(ProjectileCoord::new(target.x, target.y, target.z));
-    let range = f64::from(weapon.range_leptons);
     distance_squared <= range * range
 }
 
@@ -2738,7 +2744,9 @@ fn scanner_web_duration(
 /// `TechnoClass::Evaluate_Candidate @ 0x006F7CA0` — the gate ladder, in native
 /// order, followed by the score.
 ///
-/// Returns the candidate's integer threat score, or `None` for a rejection.
+/// Returns the candidate's score, or `None` for a rejection. Integer native
+/// scores are exact in the `f64` the scan compares; Phobos' threat score keeps
+/// its C++ `double` arithmetic.
 /// Gate labels below are the ones used in the mapping of this function. The
 /// mask ([`ScanContext::mask`]) and the walk's flags word decide the class
 /// gate and the quarry gates; see [`threat_mask`].
@@ -2747,7 +2755,7 @@ fn evaluate_candidate(
     state: &mut ScanState,
     walk: WalkArgs,
     candidate: &GameEntity,
-) -> Option<i32> {
+) -> Option<f64> {
     // G1/G2/G4 — select the weapon this attacker would use against this
     // candidate, then refuse the candidate when that weapon's Verses against
     // its armor is at or below the `0.02f` floor. Resolve the native selection
@@ -3486,7 +3494,7 @@ fn evaluate_candidate(
             ),
         },
     )?;
-    finish_score(threat_avoidance(ctx, state, candidate, score))
+    finish_score(threat_avoidance(ctx, state, candidate, score)).map(f64::from)
 }
 
 /// `Evaluate_Candidate @ 0x006F88BF..0x006F8924`: the score times
