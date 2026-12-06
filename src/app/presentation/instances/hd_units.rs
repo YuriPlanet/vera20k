@@ -23,6 +23,7 @@ use crate::render::hd_voxel::HdVoxels;
 use crate::render::sprite_atlas::ShpSpriteEntry;
 use crate::render::tactical_draw_plan::RenderZPolicy;
 use crate::rules::voxel_asset_catalog::{LoadedVoxelModel, VoxelPart};
+use crate::rules::voxel_frame_catalog::NO_SPAWN_ALT_SUFFIX;
 
 /// The frame's hook for the pictures (`SpriteAtlas::bind_hd_voxels`), before
 /// the world's instances are built. `camera_zoom` is the world camera's.
@@ -57,9 +58,55 @@ fn still(part: &VoxelPart) -> Option<SmolStr> {
     (frames <= 1).then(|| part.identity().0.into())
 }
 
-/// The pictures of `voxel`'s body, for [`HdVoxels::entry`].
-pub(super) fn body_pictures(hd: &HdVoxels, voxel: &LoadedVoxelModel) -> Option<usize> {
-    hd.model([still(voxel.main()?)?, SmolStr::default()])
+/// The body VXL image stem that `type_id` draws when eligible for a
+/// single-frame HD picture.
+///
+/// Ordinary types resolve through `rules.loaded_voxel_model(type_id)`. A
+/// `NoSpawnAlt=yes` unit with its spawns away draws `<ID>WO`, which has no
+/// rules section of its own: the unit atlas loads that VXL by name, whatever
+/// the base type's `Image=` (`voxel_frame_catalog::unit_atlas_variants`), and
+/// so does its picture. Ares `WaterImage=` variants without a rules section of
+/// their own also resolve by name. Either only when single-frame
+/// (`body_frames <= 1`).
+fn body_image_for(
+    rules: &crate::rules::ruleset::RuleSet,
+    type_id: &str,
+    body_frames: u32,
+) -> Option<SmolStr> {
+    if let Some(voxel) = rules.loaded_voxel_model(type_id) {
+        return still(voxel.main()?);
+    }
+    if let Some(base) = type_id
+        .len()
+        .checked_sub(NO_SPAWN_ALT_SUFFIX.len())
+        .and_then(|split| {
+            let (base, suffix) = (type_id.get(..split)?, type_id.get(split..)?);
+            suffix
+                .eq_ignore_ascii_case(NO_SPAWN_ALT_SUFFIX)
+                .then_some(base)
+        })
+        && rules
+            .object(base)
+            .is_some_and(|object| object.no_spawn_alt())
+    {
+        return (body_frames <= 1).then(|| {
+            crate::rules::voxel_frame_catalog::voxel_image_id(type_id, Some(rules)).into()
+        });
+    }
+    (rules.ares() && body_frames <= 1).then(|| SmolStr::from(type_id.trim().to_ascii_uppercase()))
+}
+
+/// The pictures of `type_id`'s body, for [`HdVoxels::entry`].
+pub(super) fn body_pictures_for(
+    hd: &HdVoxels,
+    rules: &crate::rules::ruleset::RuleSet,
+    type_id: &str,
+    body_frames: u32,
+) -> Option<usize> {
+    hd.model([
+        body_image_for(rules, type_id, body_frames)?,
+        SmolStr::default(),
+    ])
 }
 
 /// What a turreted voxel model needs from HD art for its gun layers.
@@ -193,6 +240,51 @@ mod tests {
         assert_eq!((drawn.depth, drawn.z_adjust), (voxel.depth, voxel.z_adjust));
         assert_eq!(drawn.z_gradient, voxel.z_gradient);
         assert_eq!(drawn.zshape_origin, voxel.zshape_origin);
+    }
+
+    #[test]
+    fn no_spawn_alt_body_image_resolves_wo_variants() {
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::ruleset::RuleSet;
+
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "\
+[VehicleTypes]
+0=V3
+1=VLAD
+2=DEST
+3=HTNK
+[V3]
+NoSpawnAlt=yes
+Turret=no
+[VLAD]
+Image=DRED
+NoSpawnAlt=yes
+Turret=no
+[DEST]
+NoSpawnAlt=yes
+Turret=yes
+[HTNK]
+NoSpawnAlt=no
+Turret=yes
+",
+        ))
+        .expect("rules for NoSpawnAlt HD picture lookup");
+
+        assert_eq!(body_image_for(&rules, "V3WO", 1).as_deref(), Some("V3WO"));
+        assert_eq!(body_image_for(&rules, "v3wo", 1).as_deref(), Some("V3WO"));
+        assert_eq!(body_image_for(&rules, "V3WO", 2), None);
+        // The atlas draws VLADWO.VXL whatever VLAD's `Image=`; so does HD art.
+        assert_eq!(
+            body_image_for(&rules, "VLADWO", 1).as_deref(),
+            Some("VLADWO")
+        );
+        assert_eq!(
+            body_image_for(&rules, "DESTWO", 1).as_deref(),
+            Some("DESTWO")
+        );
+        assert_eq!(body_image_for(&rules, "DESTWO", 2), None);
+        assert_eq!(body_image_for(&rules, "HTNKWO", 1), None);
     }
 
     #[test]
