@@ -897,8 +897,14 @@ impl App {
         // returned success (`0x0052C5A1..A3`), and VERA plays nothing for a
         // sealed capture or a client-selected launch. A client-selected game
         // enters scenario loading directly, with no splash either.
-        let process_movies =
-            !external_launch && capture_dimensions.is_none() && main_menu_shell_error.is_none();
+        // `RA2_QUICKPLAY` starts its match as the load ends, so it plays no
+        // movie either: an unfinished logo would stay behind and take every
+        // click or touch on the score page as its skip.
+        let quickplay = quickplay_allowed && std::env::var_os("RA2_QUICKPLAY").is_some();
+        let process_movies = !external_launch
+            && !quickplay
+            && capture_dimensions.is_none()
+            && main_menu_shell_error.is_none();
         // `[VERA] SkipIntro=` starts straight at the main menu: no logo, no
         // splash and no first-run intro, which stays due for a later start.
         // The load then runs behind the black frame presented below.
