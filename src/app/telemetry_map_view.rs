@@ -17,13 +17,13 @@
 //! thread, so the presentation loop keeps its own rate; the delivered rate then
 //! follows the simulation tick (~57 pictures/s at 1080p on a 60 Hz match).
 //!
-//! The map's `[Map] LocalSize=` rectangle is what retail lets the camera reach,
-//! not the terrain: the drawn map extends past it on every side, so framing by
-//! that rectangle alone cut the map's edges. The view is therefore framed by the
-//! union of the scroll area and the terrain grid, and the published picture is
-//! the map's actual rectangle, measured once from the rendered frame (the world
-//! beyond the map is the engine's black clear, so the map is the non-black
-//! rectangle). Nothing of the map is left out and no void band is sent.
+//! The map's visible area is `[Map] LocalSize=`, the rectangle retail lets the
+//! camera reach; the terrain beyond it is outside the playable map. The framing
+//! is pinned to that rectangle -- the camera at its top-left corner, the zoom
+//! fitting it into the frame, the battlefield scissored to the whole frame so
+//! no sidebar column is left undrawn -- and the published picture is cropped to
+//! exactly that rectangle. The stream therefore shows the visible map, not the
+//! map file's full extent and not the void around either one.
 //!
 //! This is presentation-only. It reuses the production `render_game` exactly
 //! once per frame, so instance buffers, shroud binding and every commit point
@@ -94,22 +94,18 @@ pub(crate) struct MapViewSession {
     mapping: VecDeque<AsyncTextureReadback>,
     /// Rolling one-second window (start, pictures started) for the rate cap.
     capture_window: Option<(Instant, u32)>,
-    /// The map's own rectangle within the rendered frame, measured from the
-    /// first picture and then reused: the frame is larger than the map, and its
-    /// rest is the engine's black void. `None` until the first readback.
+    /// The map's visible area within the rendered frame: the picture is this
+    /// rectangle, and the frame's remaining margin is dropped.
     crop: Option<Crop>,
     /// Pictures are encoded and pushed off the frame loop. See
     /// [`PictureWorker`]; `None` means the loop does it inline.
     worker: Option<PictureWorker>,
 }
 
-/// The map's rectangle in one rendered frame, in picture pixels.
+/// The map's visible area in one rendered frame, in picture pixels.
 ///
-/// The camera fits the whole map into the frame with a small margin, and the
-/// engine clears the world beyond the map to black. The first picture therefore
-/// locates the map itself: the bounding box of every non-black pixel. Only that
-/// rectangle is published, so the picture is exactly the map at the stream's
-/// aspect, with no void band and no cut edge.
+/// The zoom fits the area into the frame on one axis, so the other axis keeps a
+/// margin: the frame's edge outside the visible map.
 #[derive(Clone, Copy)]
 struct Crop {
     left: u32,
@@ -260,9 +256,11 @@ fn start(state: &mut AppState) {
         state.renderer.spectator_view_size = Some(view.size);
         state.diag.map_view.camera = view.camera;
         state.diag.map_view.zoom = view.zoom;
-        state.diag.map_view.crop = view.crop;
+        state.diag.map_view.crop = Some(view.crop);
         log::info!(
-            "Whole-map spectator stream enabled: {}x{} frame, zoom {:.4}, camera ({:.0},{:.0}); measuring the map rectangle",
+            "Whole-map spectator stream enabled: visible area {}x{} of a {}x{} frame, zoom {:.4}, camera ({:.0},{:.0})",
+            view.crop.width,
+            view.crop.height,
             view.size.0,
             view.size.1,
             view.zoom,
@@ -313,49 +311,41 @@ struct View {
     size: (u32, u32),
     camera: (f32, f32),
     zoom: f32,
-    /// `None` until the first picture measures the map's own rectangle.
-    crop: Option<Crop>,
+    crop: Crop,
 }
 
-/// One picture, one render, at the fixed 1080p size. The view frames the union
-/// of the camera's scroll area (`[Map] LocalSize=`, what retail lets the camera
-/// reach) and the terrain grid (the drawn map), with a hair of margin, because
-/// the clamp centres an oversized view rather than honouring the exact camera
-/// it was handed. The published rectangle is measured from the frame itself
-/// (`measure_crop`), so the framing only has to *contain* the map; it never
-/// decides where the map's edges are.
+/// One picture, one render, at the fixed 1080p size. The zoom fits the map's
+/// visible area (`[Map] LocalSize=`, which is what retail lets the camera
+/// reach; see `input::camera::tactical_view_area`) into that frame while
+/// preserving the isometric aspect, and the camera is put on the area's
+/// top-left corner. The frame is then the visible area plus one band on the
+/// axis that does not fill it; `crop` drops that band.
 fn build_view(state: &AppState) -> Option<View> {
     let view = crate::app::input::camera::tactical_view_area(&state.match_state.sim_runtime)?;
     let area = WorldRect::of_view_area(view)?;
-    let mut left = area.x as f32;
-    let mut top = area.y as f32;
-    let mut right = area.x as f32 + area.w as f32;
-    let mut bottom = area.y as f32 + area.h as f32;
-    if let Some(grid) = state.match_state.match_presentation.terrain_grid.as_ref() {
-        left = left.min(grid.origin_x);
-        top = top.min(grid.origin_y);
-        right = right.max(grid.origin_x + grid.world_width);
-        bottom = bottom.max(grid.origin_y + grid.world_height);
-    }
-    let (world_w, world_h) = (right - left, bottom - top);
-    if !(world_w > 0.0 && world_h > 0.0) {
+    if area.w == 0 || area.h == 0 {
         return None;
     }
     let size = (OUTPUT_WIDTH, OUTPUT_HEIGHT);
-    // A fraction of a percent of margin on the fitted axis absorbs the clamp's
-    // rounding without visibly shrinking the map; `measure_crop` drops the band.
-    let zoom = (size.0 as f32 / world_w).min(size.1 as f32 / world_h) * 0.995;
+    let zoom = (size.0 as f32 / area.w as f32).min(size.1 as f32 / area.h as f32);
     if !zoom.is_finite() || zoom <= 0.0 {
         return None;
     }
-    // Top-left world pixel that centres the union in the spectral frame.
-    let margin_x = ((size.0 as f32 / zoom - world_w) / 2.0).max(0.0);
-    let margin_y = ((size.1 as f32 / zoom - world_h) / 2.0).max(0.0);
+    // One axis fits exactly; the other keeps its margin. The camera is the
+    // area's top-left corner, so the area sits in the frame's own corner and
+    // the margin is the band on the bottom or right that the crop drops.
+    let crop_w = ((area.w as f32 * zoom).round() as u32).clamp(1, size.0);
+    let crop_h = ((area.h as f32 * zoom).round() as u32).clamp(1, size.1);
     Some(View {
         size,
-        camera: (left - margin_x, top - margin_y),
+        camera: (area.x as f32, area.y as f32),
         zoom,
-        crop: None,
+        crop: Crop {
+            left: 0,
+            top: 0,
+            width: crop_w,
+            height: crop_h,
+        },
     })
 }
 
@@ -499,6 +489,13 @@ pub(crate) fn poll_and_publish(
     let Some((width, height)) = state.renderer.spectator_view_size else {
         return;
     };
+    // Only the map's visible area is published: the rest of the frame is the
+    // margin the zoom leaves on one axis.
+    let crop = state
+        .diag
+        .map_view
+        .crop
+        .unwrap_or_else(|| Crop::whole(width, height));
     for result in finished {
         let bgra = match result {
             Ok(pixels) => pixels,
@@ -507,30 +504,6 @@ pub(crate) fn poll_and_publish(
                 continue;
             }
         };
-        // The first complete frame locates the map: everything the engine did
-        // not clear to black. It is measured once and reused, because the
-        // terrain does not move and the camera is held by the spectator.
-        if state.diag.map_view.crop.is_none() {
-            if let Some(crop) = measure_crop(&bgra, width, height) {
-                log::info!(
-                    "Whole-map spectator picture: {}x{} at ({},{}) of the {}x{} frame",
-                    crop.width,
-                    crop.height,
-                    crop.left,
-                    crop.top,
-                    width,
-                    height,
-                );
-                state.diag.map_view.crop = Some(crop);
-            }
-        }
-        // Until the map is measured, publish the whole frame rather than wait:
-        // the first picture is still one coherent moment.
-        let crop = state
-            .diag
-            .map_view
-            .crop
-            .unwrap_or_else(|| Crop::whole(width, height));
         if let Some(worker) = state.diag.map_view.worker.as_ref() {
             worker.submit(crop, width, bgra);
             continue;
@@ -545,47 +518,6 @@ pub(crate) fn poll_and_publish(
         }
         server.publish_binary(&frame);
     }
-}
-
-/// Locate the map inside one frame. The engine clears the world beyond the map
-/// to black, and a drawn texel always carries some colour, so the map is the
-/// bounding box of the pixels with any channel at or above `MAP_FLOOR`. Returns
-/// `None` for an all-black frame, which the caller publishes whole.
-fn measure_crop(bgra: &[u8], width: u32, height: u32) -> Option<Crop> {
-    // The clear is exactly zero; a few steps of slack absorbs dithering without
-    // mistaking the map's own shadowed ground for void.
-    const MAP_FLOOR: u8 = 6;
-    let stride = width as usize * 4;
-    let mut left = width;
-    let mut right = 0_u32;
-    let mut top = height;
-    let mut bottom = 0_u32;
-    for y in 0..height {
-        let row = &bgra[y as usize * stride..][..stride];
-        let mut first = None;
-        let mut last = 0_u32;
-        for x in 0..width as usize {
-            let pixel = &row[x * 4..][..4];
-            if pixel[0].max(pixel[1]).max(pixel[2]) >= MAP_FLOOR {
-                first.get_or_insert(x as u32);
-                last = x as u32;
-            }
-        }
-        if let Some(first) = first {
-            left = left.min(first);
-            right = right.max(last + 1);
-            top = top.min(y);
-            bottom = bottom.max(y + 1);
-        }
-    }
-    // `then`, not `then_some`: the rectangle's difference must not underflow on
-    // a void frame, where `left` is still the frame width.
-    (right > left && bottom > top).then(|| Crop {
-        left,
-        top,
-        width: right - left,
-        height: bottom - top,
-    })
 }
 
 /// Convert the map part of the tight BGRA readback into one RGBA VMAP frame
@@ -632,28 +564,6 @@ fn encode_frame(source_width: u32, crop: Crop, bgra: &[u8]) -> Vec<u8> {
 #[cfg(all(test, tests_app))]
 mod tests {
     use super::*;
-
-    #[test]
-    fn measure_crop_finds_the_map_inside_the_black_void() {
-        // A 4x4 frame with the map on rows 1..3 and columns 1..3: the measured
-        // rectangle is exactly the map, not the frame around it.
-        let mut bgra = vec![0_u8; 4 * 4 * 4];
-        for y in 1..3 {
-            for x in 1..3 {
-                let at = (y * 4 + x) * 4;
-                bgra[at..at + 4].copy_from_slice(&[9, 9, 9, 255]);
-            }
-        }
-        let crop = measure_crop(&bgra, 4, 4).expect("the map is not empty");
-        assert_eq!((crop.left, crop.top, crop.width, crop.height), (1, 1, 2, 2));
-    }
-
-    #[test]
-    fn measure_crop_declines_an_all_void_frame() {
-        // Nothing is drawn yet (or the map lies outside this frame); publishing
-        // the frame whole is the caller's fallback, not an empty rectangle.
-        assert!(measure_crop(&[0_u8; 4 * 4 * 4], 4, 4).is_none());
-    }
 
     #[test]
     fn whole_picture_frame_header_covers_the_entire_canvas() {
