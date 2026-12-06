@@ -320,6 +320,8 @@ pub const PROPERTIES: &[&str] = &[
     "ArtFrames",
     "ArtSpeed",
     "ArtLoop",
+    // 0.4.1: 7.1 objects, whether the object stands on the map
+    "OnMap",
 ];
 
 /// `Domain` (appendix 8.3, enum 25): the bits of a house's `ControlDomains`.

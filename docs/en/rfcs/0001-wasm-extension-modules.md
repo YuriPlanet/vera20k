@@ -4,7 +4,7 @@
 
 | | |
 | --- | --- |
-| RFC version | 0.4.0 |
+| RFC version | 0.4.1 |
 | Status | Preview: implemented, not frozen |
 | Created | 2026-11-16 |
 | APIs | `vera:sim@1.0`, `vera:client@1.0` (preview) |
@@ -753,7 +753,7 @@ A module can operate a house as a player would: a simulation module takes over a
 
 - Object viewpoint property `Visible`: the viewpoint house can see the object at this moment, accounting for fog, cloaking and detection, consistent with that player's client. Setting `viewpoint` to the house in `find` and adding the clause `Visible=1` shows the module only the objects that seat should see. The engine does not enforce this. The module decides whether to use only visible information.
 - Object property `Engage` (derived, high cost, `EngageResult`): whether a shooter can strike a candidate object, and if not, why. Set `viewpoint` in `find` to the shooter object (`Query.viewpoint` may be an object reference). It reuses the engine's existing fire permission and damage checks.
-- Production, destination, weapon cooldown, deployment, connected zones and other read properties are in appendix section 7. The engine offers no query for what native AI would choose. For building placement use `find` with a `Placeable=1` clause.
+- Production, destination, weapon cooldown, deployment, connected zones and other read properties are in appendix section 7. `find` over objects lists objects off the map too (in a factory, a transport or a garrison); the object property `OnMap` tells them apart. The engine offers no query for what native AI would choose. For building placement use `find` with a `Placeable=1` clause.
 
 **Client driving the local player.** It uses `client_send_order`: orders are validated like player input, enter the command stream and are recorded by replays. The room switch "Allow automation" sets the global property `AutomationAllowed`. While it is 0, client module orders return `Refused`. In 0.1.0 the engine reads the switch from the room's settings (off by default), but the lobby does not offer it yet. Rate limits are in section 15.4. Client modules have no per-frame export: the SDK compares `client_frame()` in the render function and runs decisions only when the simulation frame changes.
 
@@ -1140,6 +1140,7 @@ Question numbers are unchanged so earlier discussion still resolves. **Decided**
 
 ## Revision history
 
+- **0.4.1** (2026-12-06): New object property `OnMap` (239): the object stands on the map, alive and not in limbo. `find` over objects also lists objects in their factory, in a transport or in a garrison; an `OnMap=1` clause leaves them out.
 - **0.4.0** (2026-12-05): Picture files on client nodes. An `Art` naming a `.png` or `.webp` (a module node's, a map part's, a decoration's, a marker's or a status template's) shows that PNG, APNG or WebP as the file shows it: found as interface art is (the mod's files first, then the game's, a `.png` that is not there looked for as `.webp`; never bytes from the module), its straight RGBA with no palette, light or house colour, partly covered pixels blended on the stored colour bytes as an image editor's layer is, whole UI scales exact and the steps between area-weighted. Button pictures may have `NAME.hover.png`, `NAME.pressed.png` and `NAME.disabled.png` looks. Animations play by their own frame times; new node properties `ArtFrame` (235), `ArtFrames` (236), `ArtSpeed` (237) and `ArtLoop` (238) and client event `ArtEnded` (9) control them.
 - **0.3.1** (2026-12-03): Client module budgets. The mod's `ui.wasm` gets 500,000 operations per render frame by default and at most; a map's keeps 100,000. The mod's `rulesmd.ini` sets them with `[VeraWasm] UIBudget=` and `MapUIBudget=`, read like `Budget=` and `MapBudget=` (below 20,000 refuses the match).
 - **0.3.0** (2026-11-30): House production control. A house takes modifiers: `BuildTimeMultiplier` (231) scales its build times. New house properties `IgnorePrerequisites` (232), which lifts the tech level, country and prerequisite gates for that house, and `InstantProduction` (233), a mask of factory kinds whose builds finish at once. `ProductionAllowed` answers 2 to grant one type past those gates. New viewpoint property `ProductionQueued` (234) on TechnoTypes. `rules_set` writes `[General] BuildSpeed=` and `BuildTimeMultiplier=` during a match. A client module may send one order per input event without `AutomationAllowed`. New local action `BeginPlacement` (9) and client event `PlacementEnded` (8). The developer trainer's Instant Build and Tech All use the same completion and CanBuild paths; that shared code is in every build, while the trainer itself stays a `debug-tools` tool. Example `wasm-sdk/examples/rust/house-control`.

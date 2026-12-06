@@ -114,6 +114,7 @@ const SEEN_OBJECT: &[&str] = &[
     "Y",
     "Z",
     "Cell",
+    "OnMap",
     "UnderConstruction",
     "DoorOpen",
     "Animating",
