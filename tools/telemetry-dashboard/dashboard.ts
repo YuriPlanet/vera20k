@@ -62,8 +62,9 @@ const AUDIO_MAGIC = 0x47414d41;
 const AUDIO_HEADER_BYTES = 16;
 const AUDIO_ON = "vera-audio.on";
 const AUDIO_OFF = "vera-audio.off";
-/** Release a `RA2_QUICKPLAY_HOLD=1` match. A match that is not held ignores
- *  it, so the button that sends it is also the plain "record" button. */
+/** Release a match a dashboard launch holds at its first frame. A match that
+ *  is not held ignores it, so the button that sends it is also the plain
+ *  "record" button. */
 const MATCH_START = "vera-match.start";
 /** Playback lead over the audio clock. Absorbs a block that arrives late
  *  without letting sound drift away from the picture. */

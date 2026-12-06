@@ -181,7 +181,7 @@ This fixture animates artificial entities. Its timing is not a gameplay benchmar
 | `RA2_QUICKPLAY` | map name or path (`.map`/`.mpr`/`.mmx`), or a `.sed` seed | Load straight into that map through the authored-map sandbox: one local house, no generated opponents and no starting forces. |
 | `RA2_DEBUG_SPAWN_UNITS` | `TYPE[:COUNT],...`, or `1` | Spawn units at load on the nearest free cells. A bare type is one unit; `=1` keeps the default list `HTNK,MTNK,E1`. |
 | `RA2_DEBUG_SPAWN_MARCH` | `1` or `rx,ry` | Order every spawned object to attack-move across the map (`1`) or to one cell. |
-| `VERA_TELEMETRY_ADDR` | `127.0.0.1:9741` | Start the read-only dashboard server on that loopback address. |
+| `VERA_TELEMETRY_ADDR` | `127.0.0.1:9741` | Start the read-only dashboard server on that loopback address. A match loaded in this launch then waits at its first frame until the dashboard asks it to start (its 开始 button, `vera-match.start`), so a recording opens with the match's own first frame. `RA2_HOLD_MATCH_START=0` starts matches as they load (an explicit `1`/`0` decides; `RA2_QUICKPLAY_HOLD` is the older name and still decides). Save loads and netgames never wait. |
 | `VERA_TELEMETRY_WEB` | directory | Dashboard asset root when running outside the checkout. |
 | `RA2_DEBUG_DEPTH_VIEW`, `RA2_DEBUG_BRIDGE_RENDER_BUCKETS`, `RA2_DEBUG_CAMEO_PALETTES`, `RA2_DEBUG_MOUSE_CURSOR_SHEET`, `RA2_FORCE_TIB3_TO_TIB01`, `RA2_TIB_ID_OFFSET`, `RA2_FORCE_TIB_IMAGE`, `RA2_NORMALS`, `RA2_NORMAL_COUNT`, `RA2_QUEUE_FRAME_MS`, `RA2_DUMP_SHROUD`, `RA2_ENABLE_LAT`, `RA2_DISABLE_LAT` | — | Render and diagnostic toggles; not needed for ordinary runs. |
 

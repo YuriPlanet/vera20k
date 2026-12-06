@@ -1470,7 +1470,10 @@ impl App {
                         configured_input_delay_ticks: input_delay_ticks,
                         sandbox_full_visibility: false,
                         debug_pause: false,
-                        spectate_hold: quickplay_hold_requested(),
+                        // A dashboard launch's hold is taken when a match
+                        // installs (`app::match_hold::arm`): a save load and a
+                        // netgame must never wait for it.
+                        spectate_hold: false,
                         ui_modules: None,
                     },
 
@@ -1658,49 +1661,6 @@ impl App {
             })
         })
     }
-}
-
-/// `RA2_QUICKPLAY_HOLD`: load the quickplay match, render it at tick zero,
-/// and let nothing advance until a dashboard asks for the start
-/// (`vera-match.start`).
-///
-/// The point is the recording. A dashboard that attaches to a running match
-/// cannot record what already happened, and the first seconds of a match are
-/// exactly the ones an opening build order lives in. Held at tick zero, the
-/// first frame of the file is the first frame of the match. Only the quickplay
-/// shortcut is held; a match launched from the menus keeps its own pacing,
-/// because there is no dashboard-driven flow behind it.
-///
-/// A telemetry launch waits by default — the dashboard is the only thing that
-/// can start such a match, and nobody wants to miss its opening while the page
-/// loads. Setting the variable decides explicitly: `0` starts the match the
-/// moment it loads, which is the old behaviour and handy for a plain quickplay
-/// run. A launch with no telemetry address never waits.
-fn quickplay_hold_requested() -> bool {
-    let explicit = std::env::var("RA2_QUICKPLAY_HOLD").ok();
-    let requested = match explicit.as_deref() {
-        Some(value) => matches!(
-            value.trim().to_ascii_lowercase().as_str(),
-            "1" | "on" | "true" | "yes"
-        ),
-        None => std::env::var_os("VERA_TELEMETRY_ADDR").is_some(),
-    };
-    if !requested {
-        return false;
-    }
-    if std::env::var_os("RA2_QUICKPLAY").is_none() {
-        log::warn!("RA2_QUICKPLAY_HOLD needs RA2_QUICKPLAY; the match starts as usual");
-        return false;
-    }
-    if explicit.is_none() {
-        log::info!(
-            "Quickplay hold defaults on for a telemetry launch: the match loads and waits for \
-             the dashboard's start (RA2_QUICKPLAY_HOLD=0 starts it immediately)"
-        );
-    } else {
-        log::info!("RA2_QUICKPLAY_HOLD: the match loads and waits for the dashboard's start");
-    }
-    true
 }
 
 /// `RA2_QUICKPLAY=<map>`: VERA-internal authored-map sandbox using the legacy

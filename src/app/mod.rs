@@ -103,6 +103,7 @@ pub(crate) mod map_library;
 pub mod map_picture;
 pub(crate) mod maps;
 pub(crate) mod match_audio;
+pub(crate) mod match_hold;
 pub mod match_bootstrap;
 pub(crate) mod match_diagnostics;
 pub(crate) mod match_runtime;
