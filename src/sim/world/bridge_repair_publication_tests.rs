@@ -106,7 +106,7 @@ fn walk_boundary_relinks_current_xyz_and_leaves_the_raw_bit_on_the_head() {
     );
     let e = sim.substrate.entities.get(id).unwrap();
     assert_eq!(ground_pose::position_world_coord(&e.position), crossing);
-    assert!(e.lifecycle.cell_marked() && e.foot_occupation_enabled());
+    assert!(e.lifecycle.cell_marked() && sim.substrate.entities.foot_occupation_enabled(id));
     assert_eq!(e.sub_cell(), Some(0));
     assert_eq!(e.locomotor.as_ref().unwrap().step_head(), Some(head));
     assert_eq!(e.navigation.path_replay().clone(), queue);

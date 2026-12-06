@@ -42,6 +42,7 @@ fn retail_rushhr_roof_below_viewport_keeps_its_visible_body() {
     assert!(building.passenger_role().occupants().is_empty());
     let pose = crate::app::presentation::render_pose::RenderPose::read(
         building,
+        sim.entities().ion_blast_lift_pixels(building.stable_id()),
         sim.session().binary_frame(),
         crate::render::locomotor_visual::HighTerrainLift::Native,
     );

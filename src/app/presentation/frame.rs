@@ -748,7 +748,12 @@ impl ObjectRecord {
             .entities()
             .hot_of(entity.stable_id())
             .expect("captured entity is stored");
-        let pose = RenderPose::read(entity, at.binary_frame, at.high_terrain);
+        let pose = RenderPose::read(
+            entity,
+            hot.ion_blast_lift_pixels(),
+            at.binary_frame,
+            at.high_terrain,
+        );
         let answers = Answers::of(entity, hot.unit_death_counter());
         // `object_location` on the live map, which placing, the HUD and the
         // radar all read.
@@ -769,20 +774,20 @@ impl ObjectRecord {
             owner: entity.owner(),
             is_voxel: entity.is_voxel(),
             on_bridge: entity.on_bridge(),
-            ion_blast_lift: entity.ion_blast_lift_pixels(),
+            ion_blast_lift: hot.ion_blast_lift_pixels(),
             position: entity.position,
             body_facing: entity.body_facing,
             body_frame_counter: hot.body_frame_counter(),
             unit_firing_counter: hot.unit_firing_counter(),
             unit_death_counter: hot.unit_death_counter(),
-            foot_occupation_enabled: entity.foot_occupation_enabled(),
+            foot_occupation_enabled: hot.foot_occupation_enabled_flag(),
             on_carryall: entity.is_on_carryall(),
             parasite_infested: entity.parasite.is_infested(),
             turret_anim_frame: hot.turret_anim_frame(),
             health: entity.health,
             veterancy: entity.veterancy,
             flashing: Flashing {
-                frames: entity.flashing.frames(),
+                frames: hot.flashing().frames(),
             },
             deactivated: Deactivated {
                 offline: entity.deactivated.is_offline(),
@@ -1792,6 +1797,12 @@ impl ObjectRecord {
             None,
             crate::rules::ruleset::RuleSet::empty_for_test(),
         )
+    }
+
+    /// Inject a flash countdown into a test record without an `EntityStore`.
+    pub(crate) fn with_flashing_frames_for_test(mut self, frames: i32) -> Self {
+        self.flashing = Flashing { frames };
+        self
     }
 
     /// Inject the simulation module's tint into a test record, as a module

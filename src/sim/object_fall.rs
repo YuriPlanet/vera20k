@@ -22,6 +22,21 @@ pub(crate) struct ObjectFallState {
     dropped_as_bomb: bool,
 }
 
+const DEFAULT_FALL_STATE: ObjectFallState = ObjectFallState {
+    rate: 0,
+    parachuted: false,
+    parachute_animation: None,
+    falling: false,
+    was_falling: false,
+    dropped_as_bomb: false,
+};
+
+impl crate::util::sparse::SparseDefault for ObjectFallState {
+    fn sparse_default() -> &'static Self {
+        &DEFAULT_FALL_STATE
+    }
+}
+
 impl ObjectFallState {
     pub(crate) fn parachute_animation(&self) -> Option<u64> {
         self.parachute_animation

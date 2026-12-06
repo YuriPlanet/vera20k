@@ -1878,9 +1878,7 @@ fn gsi_04_05_v40_roundtrip_restores_drive_runtime_and_cleared_foot_occupation() 
         .install_drive_state_for_test(Some(DriveLocomotionRuntime::default()));
     sim.substrate
         .entities
-        .get_mut(entity_id)
-        .unwrap()
-        .set_foot_occupation_enabled(false);
+        .set_foot_occupation_enabled_for_test(entity_id, false);
     // Native in-scenario load restarts Scenario RNG from Seed0; isolate
     // Drive and Foot enable persistence on that same post-load cursor.
     *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
@@ -1921,9 +1919,7 @@ fn gsi_04_05_v40_roundtrip_restores_drive_runtime_and_cleared_foot_occupation() 
             !restored
                 .substrate
                 .entities
-                .get(entity_id)
-                .unwrap()
-                .foot_occupation_enabled()
+                .foot_occupation_enabled(entity_id)
         );
         assert_eq!(restored.state_hash(), expected_hash);
     }

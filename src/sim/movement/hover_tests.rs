@@ -52,7 +52,6 @@ fn mark_all_occupation_bits_matches_original_head_and_raw_plane_controls() {
             .position
             .set_exact_z_leptons_for_test(Some(int(&input["location"][2])));
         entity.lifecycle.set_in_limbo_for_test(false);
-        entity.set_foot_occupation_enabled(false);
         entity.set_on_bridge(input["on_bridge"].as_bool().unwrap());
         let mut loco =
             LocomotorState::for_test_kind(crate::rules::locomotor_type::LocomotorKind::Hover);
@@ -81,6 +80,9 @@ fn mark_all_occupation_bits_matches_original_head_and_raw_plane_controls() {
             .unwrap()
             .clone();
         sim.substrate.entities.insert(entity);
+        sim.substrate
+            .entities
+            .set_foot_occupation_enabled_for_test(1, false);
         for cell in row["before_mark"]["raw_cells"].as_array().unwrap() {
             let rx = int(&cell["cell"][0]) as u16;
             let ry = int(&cell["cell"][1]) as u16;
@@ -129,7 +131,7 @@ fn mark_all_occupation_bits_matches_original_head_and_raw_plane_controls() {
         let actual = serde_json::json!({
             "head": unslot(hover.head), "destination": unslot(hover.destination),
             "location": [location.x, location.y, location.z],
-            "occupation_enabled": entity.foot_occupation_enabled(),
+            "occupation_enabled": sim.substrate.entities.foot_occupation_enabled(1),
             "path_head": entity.navigation.path_replay().remaining_directions().first().map_or(-1, |&word| i32::from(word)),
             "raw_cells": raw_cells,
         });

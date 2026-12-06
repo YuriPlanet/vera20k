@@ -639,9 +639,7 @@ fn arm_chrono_warp(
             false,
             rules.ares_form(),
         );
-        if let Some(entity) = sim.substrate.entities.get_mut(id) {
-            entity.foot_occupation_enabled.resume();
-        }
+        sim.substrate.entities.resume_foot_occupation(id);
     }
     let frame = sim.session.binary_frame();
     let Some(locomotor) = sim
@@ -1707,9 +1705,7 @@ fn ares_arm_chrono_warp(
         false,
         rules.ares_form(),
     );
-    if let Some(entity) = sim.substrate.entities.get_mut(id) {
-        entity.foot_occupation_enabled.resume();
-    }
+    sim.substrate.entities.resume_foot_occupation(id);
     let frame = sim.session.binary_frame();
     let Some(locomotor) = sim
         .substrate

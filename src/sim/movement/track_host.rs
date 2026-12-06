@@ -455,8 +455,8 @@ impl Simulation {
                 call.adjust_terminal_budget(current, stored_head);
                 // Drive4B1FEF/Ship6A1632 restore the Foot occupation enable
                 // before terminal coordinates/Mark, then retire the selector.
+                self.substrate.entities.resume_foot_occupation(id);
                 if let Some(entity) = self.substrate.entities.get_mut(id) {
-                    entity.foot_occupation_enabled.resume();
                     entity.navigation.path_runtime_mut().clear_blockage();
                 }
                 self.track_place(
@@ -574,8 +574,8 @@ impl Simulation {
                 );
                 // The first paid point drops the enable (Drive `0x004B161A`,
                 // Ship `0x006A0CDA`).
+                self.substrate.entities.suspend_foot_occupation(id);
                 if let Some(entity) = self.substrate.entities.get_mut(id) {
-                    entity.foot_occupation_enabled.suspend();
                     entity.navigation.path_runtime_mut().clear_blockage();
                 }
             }
@@ -753,9 +753,7 @@ impl Simulation {
 }
 
 fn track_occupation_enabled(entities: &EntityStore, id: u64) -> bool {
-    entities
-        .get(id)
-        .is_some_and(|entity| entity.foot_occupation_enabled())
+    entities.foot_occupation_enabled(id)
 }
 
 impl Simulation {

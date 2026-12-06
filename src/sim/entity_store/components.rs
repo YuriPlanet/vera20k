@@ -14,7 +14,9 @@ use crate::sim::combat::gattling::TurretAnimCounter;
 use crate::sim::combat::world_fire::LastFireFrame;
 use crate::sim::credit_income::ProduceCash;
 use crate::sim::estimated_health::EstimatedHealth;
+use crate::sim::flashing::Flashing;
 use crate::sim::house_threat::SpatialThreat;
+use crate::sim::movement::foot_mark::OccupationEnable;
 use crate::sim::superweapon::airstrike_tint::AirstrikeTintState;
 use crate::sim::world::unit_post::TurretRotationLatch;
 use crate::sim::world::{MoveSoundState, MoverFacts, PassiveScan, TurretRotateLatch};
@@ -64,6 +66,9 @@ pub struct HotRow {
     produce_cash: ProduceCash,
     turret_anim_frame: TurretAnimCounter,
     cached_spatial_threat: SpatialThreat,
+    foot_occupation_enabled: OccupationEnable,
+    ion_blast_lift: i8,
+    flashing: Flashing,
 }
 
 impl HotRow {
@@ -85,6 +90,9 @@ impl HotRow {
             produce_cash: ProduceCash::new(construction_frame),
             turret_anim_frame: TurretAnimCounter::default(),
             cached_spatial_threat: SpatialThreat::default(),
+            foot_occupation_enabled: OccupationEnable::constructed(),
+            ion_blast_lift: 0,
+            flashing: Flashing::default(),
         }
     }
 
@@ -105,6 +113,9 @@ impl HotRow {
         produce_cash: ProduceCash,
         turret_anim_frame: TurretAnimCounter,
         cached_spatial_threat: SpatialThreat,
+        foot_occupation_enabled: OccupationEnable,
+        ion_blast_lift: i8,
+        flashing: Flashing,
     ) -> Self {
         Self {
             body_frame_counter,
@@ -121,6 +132,9 @@ impl HotRow {
             produce_cash,
             turret_anim_frame,
             cached_spatial_threat,
+            foot_occupation_enabled,
+            ion_blast_lift,
+            flashing,
         }
     }
 
@@ -192,6 +206,26 @@ impl HotRow {
     #[inline]
     pub(crate) const fn cached_spatial_threat(self) -> SpatialThreat {
         self.cached_spatial_threat
+    }
+
+    #[inline]
+    pub(crate) const fn foot_occupation_enabled(self) -> OccupationEnable {
+        self.foot_occupation_enabled
+    }
+
+    #[inline]
+    pub const fn foot_occupation_enabled_flag(self) -> bool {
+        self.foot_occupation_enabled.get()
+    }
+
+    #[inline]
+    pub const fn ion_blast_lift_pixels(self) -> i8 {
+        self.ion_blast_lift
+    }
+
+    #[inline]
+    pub const fn flashing(self) -> Flashing {
+        self.flashing
     }
 
     /// Construction stamp for `MoverFacts` before insertion into `EntityStore`.
@@ -273,6 +307,26 @@ impl HotRow {
     pub(super) fn cached_spatial_threat_mut(&mut self) -> &mut SpatialThreat {
         &mut self.cached_spatial_threat
     }
+
+    #[inline]
+    pub(super) fn foot_occupation_enabled_mut(&mut self) -> &mut OccupationEnable {
+        &mut self.foot_occupation_enabled
+    }
+
+    #[inline]
+    pub(super) fn lift_by_ion_blast(&mut self, pixels: i8) {
+        self.ion_blast_lift = pixels;
+    }
+
+    #[inline]
+    pub(super) fn clear_ion_blast_lift(&mut self) {
+        self.ion_blast_lift = 0;
+    }
+
+    #[inline]
+    pub(super) fn flashing_mut(&mut self) -> &mut Flashing {
+        &mut self.flashing
+    }
 }
 
 /// Dense parallel SoA component columns owned by [`super::EntityStore`].
@@ -296,6 +350,9 @@ pub(super) struct HotComponents {
     produce_cash: Vec<ProduceCash>,
     turret_anim_frames: Vec<TurretAnimCounter>,
     cached_spatial_threats: Vec<SpatialThreat>,
+    foot_occupation_enableds: Vec<OccupationEnable>,
+    ion_blast_lifts: Vec<i8>,
+    flashings: Vec<Flashing>,
 }
 
 impl HotComponents {
@@ -314,6 +371,9 @@ impl HotComponents {
         self.produce_cash.reserve(additional);
         self.turret_anim_frames.reserve(additional);
         self.cached_spatial_threats.reserve(additional);
+        self.foot_occupation_enableds.reserve(additional);
+        self.ion_blast_lifts.reserve(additional);
+        self.flashings.reserve(additional);
     }
 
     pub(super) fn push(&mut self, row: HotRow) {
@@ -331,6 +391,10 @@ impl HotComponents {
         self.produce_cash.push(row.produce_cash);
         self.turret_anim_frames.push(row.turret_anim_frame);
         self.cached_spatial_threats.push(row.cached_spatial_threat);
+        self.foot_occupation_enableds
+            .push(row.foot_occupation_enabled);
+        self.ion_blast_lifts.push(row.ion_blast_lift);
+        self.flashings.push(row.flashing);
     }
 
     pub(super) fn insert(&mut self, slot: usize, row: HotRow) {
@@ -354,6 +418,10 @@ impl HotComponents {
         self.turret_anim_frames.insert(slot, row.turret_anim_frame);
         self.cached_spatial_threats
             .insert(slot, row.cached_spatial_threat);
+        self.foot_occupation_enableds
+            .insert(slot, row.foot_occupation_enabled);
+        self.ion_blast_lifts.insert(slot, row.ion_blast_lift);
+        self.flashings.insert(slot, row.flashing);
     }
 
     #[inline]
@@ -372,6 +440,9 @@ impl HotComponents {
         self.produce_cash[slot] = row.produce_cash;
         self.turret_anim_frames[slot] = row.turret_anim_frame;
         self.cached_spatial_threats[slot] = row.cached_spatial_threat;
+        self.foot_occupation_enableds[slot] = row.foot_occupation_enabled;
+        self.ion_blast_lifts[slot] = row.ion_blast_lift;
+        self.flashings[slot] = row.flashing;
     }
 
     #[inline]
@@ -391,6 +462,9 @@ impl HotComponents {
             produce_cash: self.produce_cash[slot],
             turret_anim_frame: self.turret_anim_frames[slot],
             cached_spatial_threat: self.cached_spatial_threats[slot],
+            foot_occupation_enabled: self.foot_occupation_enableds[slot],
+            ion_blast_lift: self.ion_blast_lifts[slot],
+            flashing: self.flashings[slot],
         }
     }
 
@@ -409,6 +483,9 @@ impl HotComponents {
         self.produce_cash.swap(a, b);
         self.turret_anim_frames.swap(a, b);
         self.cached_spatial_threats.swap(a, b);
+        self.foot_occupation_enableds.swap(a, b);
+        self.ion_blast_lifts.swap(a, b);
+        self.flashings.swap(a, b);
     }
 
     pub(super) fn truncate(&mut self, len: usize) {
@@ -426,6 +503,9 @@ impl HotComponents {
         self.produce_cash.truncate(len);
         self.turret_anim_frames.truncate(len);
         self.cached_spatial_threats.truncate(len);
+        self.foot_occupation_enableds.truncate(len);
+        self.ion_blast_lifts.truncate(len);
+        self.flashings.truncate(len);
     }
 
     #[inline]
@@ -552,5 +632,36 @@ impl HotComponents {
     #[inline]
     pub(super) fn cached_spatial_threat_mut(&mut self, slot: usize) -> &mut SpatialThreat {
         &mut self.cached_spatial_threats[slot]
+    }
+
+    #[inline]
+    pub(super) fn foot_occupation_enabled(&self, slot: usize) -> OccupationEnable {
+        self.foot_occupation_enableds[slot]
+    }
+    #[inline]
+    pub(super) fn foot_occupation_enabled_mut(&mut self, slot: usize) -> &mut OccupationEnable {
+        &mut self.foot_occupation_enableds[slot]
+    }
+
+    #[inline]
+    pub(super) fn ion_blast_lift(&self, slot: usize) -> i8 {
+        self.ion_blast_lifts[slot]
+    }
+    #[inline]
+    pub(super) fn lift_by_ion_blast(&mut self, slot: usize, pixels: i8) {
+        self.ion_blast_lifts[slot] = pixels;
+    }
+    #[inline]
+    pub(super) fn clear_ion_blast_lift(&mut self, slot: usize) {
+        self.ion_blast_lifts[slot] = 0;
+    }
+
+    #[inline]
+    pub(super) fn flashing(&self, slot: usize) -> Flashing {
+        self.flashings[slot]
+    }
+    #[inline]
+    pub(super) fn flashing_mut(&mut self, slot: usize) -> &mut Flashing {
+        &mut self.flashings[slot]
     }
 }

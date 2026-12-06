@@ -673,7 +673,6 @@ fn compare_rows(json: &str, expected_count: usize, repair_projection: bool) {
                     .seldom
                     .crushable_facts
                     .set_crushable_for_test(node["crushable"].as_bool().unwrap_or(false));
-                blocker.set_foot_occupation_enabled(node["occupation"].as_bool().unwrap_or(true));
                 if !building {
                     blocker.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
                 }
@@ -780,6 +779,10 @@ fn compare_rows(json: &str, expected_count: usize, repair_projection: bool) {
                     blocker.install_cloak(Some(Box::new(cloak)));
                 }
                 sim.substrate.entities.insert(blocker);
+                sim.substrate.entities.set_foot_occupation_enabled_for_test(
+                    id,
+                    node["occupation"].as_bool().unwrap_or(true),
+                );
                 sim.substrate
                     .entities
                     .mover_facts_mut_for_test(id)

@@ -30,9 +30,69 @@ impl MoveSoundState {
         self.countdown
     }
 
+    /// Update only the move-sound countdown when the sound remains active (or
+    /// refreshes to 3 without starting a new sound).
+    pub(crate) fn update_countdown(&mut self, countdown: i32) {
+        self.countdown = countdown;
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn from_raw_for_test(active: bool, countdown: i32) -> Self {
         Self { active, countdown }
+    }
+}
+
+/// Pure parallel classification of one Foot's post-Process move-sound step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MoveSoundPlan {
+    /// Sound state and channels are unchanged.
+    NoOp,
+    /// Only the countdown field updates (no RNG draw or sound event).
+    UpdateCountdown(i32),
+    /// Starts or releases a sound (needs `main_rng` / `sound_events` in order).
+    RunFull,
+}
+
+/// Read-only move-sound classifier used by parallel post-movement evaluation.
+pub(crate) fn plan_move_sound(
+    entity: &crate::sim::game_entity::GameEntity,
+    state: MoveSoundState,
+    body_frame_before_process: u32,
+    body_frame_after_process: u32,
+    speed_rules: crate::sim::movement::SpeedRules<'_>,
+    interner: &StringInterner,
+    binary_frame: u32,
+    rules: &RuleSet,
+) -> MoveSoundPlan {
+    if entity.category() == EntityCategory::Structure || entity.locomotor.is_none() {
+        return MoveSoundPlan::NoOp;
+    }
+    let changed_or_moving = body_frame_before_process != body_frame_after_process
+        || crate::sim::movement::motion_query::is_moving_now(entity, speed_rules, binary_frame);
+    let falling_or_crashing = entity.is_falling_down() || entity.crash.is_crashing();
+    let magnetron_held = rules.npatch_fixes() && entity.lift.source().is_some();
+    if changed_or_moving && !falling_or_crashing && !magnetron_held {
+        if !state.active {
+            let has_sounds = interner
+                .object_type(entity.type_ref(), rules)
+                .is_some_and(|object| !object.move_sound.is_empty());
+            if has_sounds {
+                return MoveSoundPlan::RunFull;
+            }
+        }
+        if state.countdown != 3 {
+            MoveSoundPlan::UpdateCountdown(3)
+        } else {
+            MoveSoundPlan::NoOp
+        }
+    } else if state.active {
+        if state.countdown == 0 || falling_or_crashing {
+            MoveSoundPlan::RunFull
+        } else {
+            MoveSoundPlan::UpdateCountdown(state.countdown.wrapping_sub(1))
+        }
+    } else {
+        MoveSoundPlan::NoOp
     }
 }
 

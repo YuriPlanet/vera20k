@@ -136,9 +136,9 @@ impl Simulation {
                 }
                 if flash
                     && flash_frames > 0
-                    && let Some(entity) = self.substrate.entities.get_mut(id)
+                    && let Some(flashing) = self.substrate.entities.flashing_mut(id)
                 {
-                    entity.flashing.start(flash_frames);
+                    flashing.start(flash_frames);
                 }
             }
         }

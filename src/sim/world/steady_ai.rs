@@ -520,6 +520,6 @@ fn ai_rests(
         && entity.cloak().is_none()
         && !super::techno_ai_cloak::cloak_producer_ticks(entity, object, rules.ares())
         // The flash countdown (Techno6FAC31) and the damage sparks.
-        && !entity.flashing.counting()
+        && !entities.flashing_at(slot).counting()
         && !crate::sim::particles::spawn::damage_sparks_admit(entity, object, rules)
 }

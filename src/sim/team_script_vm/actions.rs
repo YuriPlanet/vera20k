@@ -186,8 +186,8 @@ impl TeamScriptState {
     /// dispatch/member controls and team_creation's signed countdown rows.
     fn flash_members(&self, entities: &mut EntityStore, frames: i32) {
         for member in self.members() {
-            if let Some(entity) = entities.get_mut(member) {
-                entity.flashing.start(frames);
+            if let Some(flashing) = entities.flashing_mut(member) {
+                flashing.start(frames);
             }
         }
     }

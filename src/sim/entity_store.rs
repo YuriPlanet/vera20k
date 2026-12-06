@@ -62,9 +62,11 @@ use crate::sim::combat::gattling::TurretAnimCounter;
 use crate::sim::combat::world_fire::LastFireFrame;
 use crate::sim::credit_income::ProduceCash;
 use crate::sim::estimated_health::EstimatedHealth;
+use crate::sim::flashing::Flashing;
 use crate::sim::game_entity::{GameEntity, GameEntityWire, GameEntityWireRef};
 use crate::sim::house_threat::SpatialThreat;
 use crate::sim::intern::InternedId;
+use crate::sim::movement::foot_mark::OccupationEnable;
 use crate::sim::superweapon::airstrike_tint::AirstrikeTintState;
 use crate::sim::touch_log::{TouchLogs, Touched};
 use crate::sim::world::unit_post::TurretRotationLatch;
@@ -698,6 +700,32 @@ impl EntityStore {
             .is_some_and(|cell| cell.marks & LOCOMOTOR_RESTS != 0)
     }
 
+    /// Direct-slot check for `LOCOMOTOR_RESTS` without hashing `stable_id`.
+    #[inline]
+    pub(crate) fn is_locomotor_resting_at(&self, slot: EntitySlot) -> bool {
+        let idx = slot.index();
+        match self.view.as_deref() {
+            Some(view) => {
+                let id = view.base.ids[idx];
+                view.cell(id, id == self.focus.0, slot.raw()).marks & LOCOMOTOR_RESTS != 0
+            }
+            None => self.cols.sleep[idx].marks & LOCOMOTOR_RESTS != 0,
+        }
+    }
+
+    /// Direct-slot check for `QUIET` without hashing `stable_id`.
+    #[inline]
+    pub(crate) fn is_quiet_at(&self, slot: EntitySlot) -> bool {
+        let idx = slot.index();
+        match self.view.as_deref() {
+            Some(view) => {
+                let id = view.base.ids[idx];
+                view.cell(id, id == self.focus.0, slot.raw()).marks & QUIET != 0
+            }
+            None => self.cols.sleep[idx].marks & QUIET != 0,
+        }
+    }
+
     /// Mark `stable_id`'s ground Process resting until its next mutable hand-out.
     pub(crate) fn set_locomotor_resting(&mut self, stable_id: u64) {
         if let Some(cell) = self.cell_mut(stable_id) {
@@ -1128,6 +1156,55 @@ impl EntityStore {
         }
     }
 
+    /// Focus `stable_id` and return its current storage slot if stored.
+    #[inline]
+    pub(crate) fn focus_get_slot(&mut self, stable_id: u64) -> Option<EntitySlot> {
+        self.focus(stable_id);
+        self.focus.1.map(EntitySlot::from_raw)
+    }
+
+    /// Return `stable_id`'s already-focused storage slot, falling back to `slot`.
+    #[inline]
+    pub(crate) fn focused_slot(&self, stable_id: u64) -> Option<EntitySlot> {
+        self.slot(stable_id).map(EntitySlot::from_raw)
+    }
+
+    /// Focus `stable_id` at a known `slot`, skipping the id-index hash lookup
+    /// when the slot still holds `stable_id` and no fork view is active.
+    #[inline]
+    pub(crate) fn focus_slot(&mut self, slot: EntitySlot, stable_id: u64) {
+        if self.focus.0 == stable_id {
+            return;
+        }
+        let idx = slot.index();
+        if self.view.is_none()
+            && self.cols.ids.get(idx).copied() == Some(stable_id)
+            && self.cols.entities[idx].is_some()
+        {
+            self.focus = (stable_id, Some(slot.raw()));
+            return;
+        }
+        self.focus(stable_id);
+    }
+
+    /// Direct-slot immutable lookup of `stable_id`, skipping the id-index hash
+    /// lookup when the slot still holds `stable_id` and no fork view is active.
+    #[inline]
+    pub(crate) fn get_at_slot(
+        &self,
+        slot: EntitySlot,
+        stable_id: u64,
+    ) -> Option<(EntitySlot, &GameEntity)> {
+        let idx = slot.index();
+        if self.view.is_none()
+            && self.cols.ids.get(idx).copied() == Some(stable_id)
+            && let Some(entity) = self.cols.entities[idx].as_deref()
+        {
+            return Some((slot, entity));
+        }
+        self.get_in_hot_slot(stable_id)
+    }
+
     /// Re-read the focused id's slot after a write to `slot_of`.
     fn refocus(&mut self) {
         self.focus.1 = self.columns().slot_of.get(&self.focus.0).copied();
@@ -1390,6 +1467,33 @@ impl EntityStore {
         self.read_col_at(slot, HotRow::passive_scan, HotComponents::passive_scan)
     }
 
+    /// Single-column `Foot+0x6B6` occupation enable read at `slot`.
+    #[inline]
+    pub(crate) fn foot_occupation_enabled_at(&self, slot: EntitySlot) -> bool {
+        self.read_col_at(
+            slot,
+            HotRow::foot_occupation_enabled,
+            HotComponents::foot_occupation_enabled,
+        )
+        .get()
+    }
+
+    /// Single-column `Foot+0x6B4` transient ion-blast draw lift read at `slot`.
+    #[inline]
+    pub(crate) fn ion_blast_lift_pixels_at(&self, slot: EntitySlot) -> i8 {
+        self.read_col_at(
+            slot,
+            HotRow::ion_blast_lift_pixels,
+            HotComponents::ion_blast_lift,
+        )
+    }
+
+    /// Single-column `Techno+0xF0` flash countdown read at `slot`.
+    #[inline]
+    pub(crate) fn flashing_at(&self, slot: EntitySlot) -> Flashing {
+        self.read_col_at(slot, HotRow::flashing, HotComponents::flashing)
+    }
+
     /// Snapshot of `stable_id`'s hot per-frame SoA components.
     #[inline]
     pub fn hot_of(&self, stable_id: u64) -> Option<HotRow> {
@@ -1525,6 +1629,34 @@ impl EntityStore {
         .get()
     }
 
+    /// `stable_id`'s `Foot+0x6B6` occupation enable (`false` if absent).
+    #[inline]
+    pub fn foot_occupation_enabled(&self, stable_id: u64) -> bool {
+        self.read_col_of(
+            stable_id,
+            HotRow::foot_occupation_enabled,
+            HotComponents::foot_occupation_enabled,
+        )
+        .is_some_and(OccupationEnable::get)
+    }
+
+    /// `stable_id`'s `Foot+0x6B4` transient ion-blast draw lift (`0` if absent).
+    #[inline]
+    pub fn ion_blast_lift_pixels(&self, stable_id: u64) -> i8 {
+        self.read_col_of(
+            stable_id,
+            HotRow::ion_blast_lift_pixels,
+            HotComponents::ion_blast_lift,
+        )
+        .unwrap_or(0)
+    }
+
+    /// `stable_id`'s `Techno+0xF0` flash countdown.
+    #[inline]
+    pub fn flashing(&self, stable_id: u64) -> Option<Flashing> {
+        self.read_col_of(stable_id, HotRow::flashing, HotComponents::flashing)
+    }
+
     /// `vt+0x37C IsUnderEMP` for `stable_id`, reading `emp` from `GameEntity`
     /// and `unit_death_counter` from the dense hot column.
     #[inline]
@@ -1562,6 +1694,44 @@ impl EntityStore {
         let slot = self.slot_in(&self.cols.slot_of, stable_id)? as usize;
         self.wake_slot(slot);
         Some(self.cols.hot.body_frame_counter_mut(slot))
+    }
+
+    /// Direct-slot `BodyFrameCounter` mutator avoiding the id index when `slot`
+    /// still holds `stable_id` in an unshared store.
+    #[inline]
+    pub(super) fn body_frame_counter_mut_at_slot(
+        &mut self,
+        slot: EntitySlot,
+        stable_id: u64,
+    ) -> Option<&mut BodyFrameCounter> {
+        let idx = slot.index();
+        if self.view.is_none()
+            && self.cols.ids.get(idx).copied() == Some(stable_id)
+            && self.cols.entities[idx].is_some()
+        {
+            self.wake_slot(idx);
+            return Some(self.cols.hot.body_frame_counter_mut(idx));
+        }
+        self.body_frame_counter_mut(stable_id)
+    }
+
+    /// Direct-slot `MoveSoundState` mutator avoiding the id index when `slot`
+    /// still holds `stable_id` in an unshared store.
+    #[inline]
+    pub(super) fn move_sound_mut_at_slot(
+        &mut self,
+        slot: EntitySlot,
+        stable_id: u64,
+    ) -> Option<&mut MoveSoundState> {
+        let idx = slot.index();
+        if self.view.is_none()
+            && self.cols.ids.get(idx).copied() == Some(stable_id)
+            && self.cols.entities[idx].is_some()
+        {
+            self.wake_slot(idx);
+            return Some(self.cols.hot.move_sound_mut(idx));
+        }
+        self.move_sound_mut(stable_id)
     }
 
     #[inline]
@@ -1736,6 +1906,142 @@ impl EntityStore {
         Some(self.cols.hot.cached_spatial_threat_mut(slot))
     }
 
+    /// Suspend `Foot+0x6B6` raw occupation writing while a mover carries `stable_id`.
+    #[inline]
+    pub(crate) fn suspend_foot_occupation(&mut self, stable_id: u64) {
+        if self.view.is_some() {
+            if let Some(hot) = self.fork_hot_mut(stable_id) {
+                hot.foot_occupation_enabled_mut().suspend();
+            }
+            return;
+        }
+        let Some(slot) = self.slot_in(&self.cols.slot_of, stable_id) else {
+            return;
+        };
+        let idx = slot as usize;
+        self.wake_slot(idx);
+        self.cols.hot.foot_occupation_enabled_mut(idx).suspend();
+    }
+
+    /// Direct-slot variant of [`Self::suspend_foot_occupation`] avoiding id hashing.
+    #[inline]
+    pub(crate) fn suspend_foot_occupation_at_slot(&mut self, slot: EntitySlot, stable_id: u64) {
+        let idx = slot.index();
+        if self.view.is_none()
+            && self.cols.ids.get(idx).copied() == Some(stable_id)
+            && self.cols.entities[idx].is_some()
+        {
+            self.wake_slot(idx);
+            self.cols.hot.foot_occupation_enabled_mut(idx).suspend();
+            return;
+        }
+        self.suspend_foot_occupation(stable_id);
+    }
+
+    /// Resume `Foot+0x6B6` raw occupation writing on arrival, warp, or new locomotor.
+    #[inline]
+    pub(crate) fn resume_foot_occupation(&mut self, stable_id: u64) {
+        if self.view.is_some() {
+            if let Some(hot) = self.fork_hot_mut(stable_id) {
+                hot.foot_occupation_enabled_mut().resume();
+            }
+            return;
+        }
+        let Some(slot) = self.slot_in(&self.cols.slot_of, stable_id) else {
+            return;
+        };
+        let idx = slot as usize;
+        self.wake_slot(idx);
+        self.cols.hot.foot_occupation_enabled_mut(idx).resume();
+    }
+
+    /// IonBlast (`0x0053CF7F`) stores the ripple's signed pixel lift on `stable_id`.
+    #[inline]
+    pub(crate) fn lift_by_ion_blast(&mut self, stable_id: u64, pixels: i8) {
+        if self.view.is_some() {
+            if let Some(hot) = self.fork_hot_mut(stable_id) {
+                hot.lift_by_ion_blast(pixels);
+            }
+            return;
+        }
+        let Some(slot) = self.slot_in(&self.cols.slot_of, stable_id) else {
+            return;
+        };
+        let idx = slot as usize;
+        self.wake_slot(idx);
+        self.cols.hot.lift_by_ion_blast(idx, pixels);
+    }
+
+    /// FootAI (`0x004DAECA`) clears the transient draw lift if nonzero.
+    #[inline]
+    pub(crate) fn clear_ion_blast_lift(&mut self, stable_id: u64) {
+        if self.ion_blast_lift_pixels(stable_id) == 0 {
+            return;
+        }
+        if self.view.is_some() {
+            if let Some(hot) = self.fork_hot_mut(stable_id) {
+                hot.clear_ion_blast_lift();
+            }
+            return;
+        }
+        let Some(slot) = self.slot_in(&self.cols.slot_of, stable_id) else {
+            return;
+        };
+        let idx = slot as usize;
+        self.wake_slot(idx);
+        self.cols.hot.clear_ion_blast_lift(idx);
+    }
+
+    #[inline]
+    pub(super) fn flashing_mut(&mut self, stable_id: u64) -> Option<&mut Flashing> {
+        if self.view.is_some() {
+            return Some(self.fork_hot_mut(stable_id)?.flashing_mut());
+        }
+        let slot = self.slot_in(&self.cols.slot_of, stable_id)? as usize;
+        self.wake_slot(slot);
+        Some(self.cols.hot.flashing_mut(slot))
+    }
+
+    /// `TechnoClass::Flash @ 0x006F9DD0` for a building or aircraft: starts the
+    /// flash countdown unless disguised.
+    pub(crate) fn flash_base(&mut self, stable_id: u64, frames: i32) {
+        let hidden = self.get(stable_id).is_none_or(|entity| {
+            entity
+                .seldom
+                .disguise
+                .as_ref()
+                .is_some_and(|disguise| disguise.is_disguised())
+        });
+        if !hidden && let Some(flashing) = self.flashing_mut(stable_id) {
+            flashing.start(frames);
+        }
+    }
+
+    /// Borrow both the entity and its `Flashing` column disjointly.
+    #[inline]
+    pub(super) fn get_mut_with_flashing(
+        &mut self,
+        stable_id: u64,
+    ) -> Option<(&mut GameEntity, &mut Flashing)> {
+        if self.view.is_some() {
+            let slot = self.slot(stable_id)?;
+            let focused = stable_id == self.focus.0;
+            let view = fork_view(&mut self.view);
+            view.wake(stable_id, focused, slot);
+            let base_hot = view.base.hot.row(slot as usize);
+            let written = view.copied(stable_id, focused, slot);
+            written.noted = true;
+            let entity = entity_mut(&mut written.entity)?;
+            let flashing = written.hot.get_or_insert(base_hot).flashing_mut();
+            return Some((entity, flashing));
+        }
+        let slot = self.slot_in(&self.cols.slot_of, stable_id)? as usize;
+        self.note_hand_out(stable_id, slot);
+        self.wake_slot(slot);
+        let entity = entity_mut(&mut self.cols.entities[slot])?;
+        Some((entity, self.cols.hot.flashing_mut(slot)))
+    }
+
     /// Borrow both the entity and its `ProduceCash` column disjointly.
     #[inline]
     pub(super) fn get_mut_with_produce_cash(
@@ -1850,6 +2156,25 @@ impl EntityStore {
     }
 
     #[cfg(any(test, feature = "test-support"))]
+    pub fn set_foot_occupation_enabled_for_test(&mut self, stable_id: u64, enabled: bool) {
+        if enabled {
+            self.resume_foot_occupation(stable_id);
+        } else {
+            self.suspend_foot_occupation(stable_id);
+        }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn lift_by_ion_blast_for_test(&mut self, stable_id: u64, pixels: i8) {
+        self.lift_by_ion_blast(stable_id, pixels);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn flashing_mut_for_test(&mut self, stable_id: u64) -> Option<&mut Flashing> {
+        self.flashing_mut(stable_id)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn mover_facts_mut_for_test(&mut self, stable_id: u64) -> Option<&mut MoverFacts> {
         self.mover_facts_mut(stable_id)
     }
@@ -1938,6 +2263,26 @@ impl EntityStore {
         entity_mut(&mut self.cols.entities[slot])
     }
 
+    /// Direct-slot mutable hand-out avoiding the id index when `slot` still
+    /// holds `stable_id` in an unshared store.
+    #[inline]
+    pub(super) fn get_mut_at_slot(
+        &mut self,
+        slot: EntitySlot,
+        stable_id: u64,
+    ) -> Option<&mut GameEntity> {
+        let idx = slot.index();
+        if self.view.is_none()
+            && self.cols.ids.get(idx).copied() == Some(stable_id)
+            && self.cols.entities[idx].is_some()
+        {
+            self.note_hand_out(stable_id, idx);
+            self.wake_slot(idx);
+            return entity_mut(&mut self.cols.entities[idx]);
+        }
+        self.get_mut(stable_id)
+    }
+
     /// Visit the stored entities whose category `keep` selects, in ascending
     /// stable_id order, without an id list or a lookup by id. `visit` reads
     /// each through [`EntryMut::get`] and borrows it for writing through
@@ -2002,8 +2347,9 @@ impl EntityStore {
             return;
         }
         let airstrike_tint = self.airstrike_tint_at(slot);
+        let flashed = self.flashing_at(slot).flashed();
         if entity.building_art.tint_sample_is_current(
-            entity.flashing.flashed(),
+            flashed,
             entity.invulnerability.as_ref(),
             &airstrike_tint,
             airstrike_active,
@@ -2013,7 +2359,7 @@ impl EntityStore {
         if let Some(entity) = self.unlogged_mut(stable_id) {
             entity.building_art.capture_tint_sample(
                 frame,
-                entity.flashing.flashed(),
+                flashed,
                 entity.invulnerability.as_ref(),
                 &airstrike_tint,
                 airstrike_active,

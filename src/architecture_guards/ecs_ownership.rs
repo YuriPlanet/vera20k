@@ -29,11 +29,17 @@ const EXTRACTED_HOT_COLUMNS: &[&str] = &[
     "produce_cash",
     "turret_anim_frame",
     "cached_spatial_threat",
+    "foot_occupation_enabled",
+    "ion_blast_lift",
+    "flashing",
 ];
 
 /// Narrow-component ECS modules and parallel pass phases that must never take
 /// `&Simulation` or `&mut Simulation`.
-const HOT_PARALLEL_ECS_MODULES: &[&str] = &["sim/entity_store/components.rs"];
+const HOT_PARALLEL_ECS_MODULES: &[&str] = &[
+    "sim/entity_store/components.rs",
+    "sim/movement/parallel_pass.rs",
+];
 
 /// Cold, low-frequency frame-level world orchestrators kept as clean exclusive
 /// `&mut Simulation` systems rather than sliced into multi-dozen-parameter

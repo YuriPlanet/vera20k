@@ -1699,8 +1699,8 @@ impl Simulation {
                     let matches = self.substrate.entities.get(id).is_some_and(|entity| {
                         self.resolve(entity.type_ref()) == action.inline_type_name()
                     });
-                    if matches && let Some(entity) = self.substrate.entities.get_mut(id) {
-                        entity.flashing.start(value.unwrap_or(0));
+                    if matches && let Some(flashing) = self.substrate.entities.flashing_mut(id) {
+                        flashing.start(value.unwrap_or(0));
                     }
                 }
             }
