@@ -818,6 +818,7 @@ impl Simulation {
     /// walked in the order they were made; one made during the walk waits
     /// for the next frame.
     pub(crate) fn advance_presented_particle_systems(&mut self, rules: &RuleSet) {
+        let _particles = crate::sim::frame_profile::particle_area();
         let walk = self.substrate.particle_systems.take_presented_walk();
         if !walk.is_empty() {
             let presentation = begin_presenting_particles(

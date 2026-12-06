@@ -981,6 +981,7 @@ impl Simulation {
                 return outcome;
             }
             Some(ObjectKind::ParticleSystem) => {
+                let _particles = crate::sim::frame_profile::particle_area();
                 crate::sim::particles::system_ai::tick_particle_system(
                     self,
                     rules,
