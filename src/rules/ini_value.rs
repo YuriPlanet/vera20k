@@ -156,6 +156,18 @@ const ACTION_NAMES: [&str; 73] = [
     "PsychicReveal",
 ];
 
+/// NPatch Extended's own `Action=` names, which its `ReadAction474EE0`
+/// replacement accepts beside gamemd's 73: the patch keys them by its
+/// `[MouseCursors]` entries, so `NewIronCurtain` and friends name an animated
+/// cursor, not a stock action.
+///
+/// Kept verbatim rather than folded onto the stock name: the armed type's
+/// `Action=` is also the string the release lookup matches, so both sides must
+/// spell the action the same way (see `special_place_type` in
+/// `app/input/commands.rs`). Retail rules contain none of these names.
+pub(crate) const NPATCH_ACTION_NAMES: [&str; 3] =
+    ["NewIronCurtain", "NewChronoSphere", "NewChronoWarp"];
+
 /// AbstractType_From_Name40DCE0's compiled table at816EE0, read from Steam
 /// gamemd. Values are explicit: Temporal precedes RadSite in
 /// the name table but their RTTI values are70 and69, respectively.
@@ -308,16 +320,16 @@ impl IniSection {
     /// This projection keeps an absent constructor value as Option::None and
     /// returns canonical names for actual reads, including action0's "None".
     pub(crate) fn read_action_name(&self, key: &str) -> Option<&'static str> {
-        self.read_action_name_with(key, None)
+        self.read_action_name_with(key, &[])
     }
 
-    /// [`Self::read_action_name`] that also knows `extra`, an action past
+    /// [`Self::read_action_name`] that also knows `extra`, actions past
     /// gamemd's table (a VERA type's own action, such as Tiberian Sun's
-    /// IonCannon).
+    /// IonCannon, or a patch's [`NPATCH_ACTION_NAMES`]).
     pub(crate) fn read_action_name_with(
         &self,
         key: &str,
-        extra: Option<&'static str>,
+        extra: &[&'static str],
     ) -> Option<&'static str> {
         self.fold_rules_values(key, None, |_, raw| {
             let name = strtrim_ascii(truncate_native_bytes(raw, 0x1f));
@@ -325,7 +337,7 @@ impl IniSection {
                 ACTION_NAMES
                     .iter()
                     .copied()
-                    .chain(extra)
+                    .chain(extra.iter().copied())
                     .find(|candidate| candidate.eq_ignore_ascii_case(name))
                     .unwrap_or(ACTION_NAMES[0]),
             )
@@ -905,6 +917,27 @@ impl IniSection {
         self.read_string_with(key, 2048, current, |current, raw| {
             parse_phobos_color(raw).unwrap_or(current)
         })
+    }
+
+    /// Phobos `Valueable<CoordStruct>`: `Parser<int, 3>` with the Ares field
+    /// scan; absent, empty and rejected text keep the current coordinate.
+    pub fn read_phobos_coord3(&self, key: &str, current: [i32; 3]) -> [i32; 3] {
+        self.read_string_with(key, 2048, current, |current, raw| {
+            let mut value = current;
+            scan_ares_fields(raw, &mut value);
+            value
+        })
+    }
+
+    /// Phobos `Nullable<CoordStruct>`: the clearing tokens of
+    /// [`Self::read_phobos_nullable_with`], then the shared
+    /// `Parser<int, 3>` coordinate scan.
+    pub(crate) fn read_phobos_nullable_coord3(
+        &self,
+        key: &str,
+        current: Option<[i32; 3]>,
+    ) -> Option<[i32; 3]> {
+        self.read_phobos_nullable_with(key, current, parse_ares_coord3)
     }
 
     /// Phobos `Nullable<ColorStruct>`: the clearing tokens of

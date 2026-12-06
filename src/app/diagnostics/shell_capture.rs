@@ -2526,7 +2526,7 @@ pub(crate) struct EntrySequenceFrameIdentity {
 struct PendingSequenceReadback {
     identity: EntrySequenceFrameIdentity,
     readback: PendingTextureReadback,
-    submission: wgpu::SubmissionIndex,
+    submission: Option<wgpu::SubmissionIndex>,
 }
 
 #[derive(Default)]
@@ -2560,7 +2560,7 @@ impl EntrySequenceState {
         &mut self,
         identity: EntrySequenceFrameIdentity,
         readback: PendingTextureReadback,
-        submission: wgpu::SubmissionIndex,
+        submission: Option<wgpu::SubmissionIndex>,
     ) -> Result<()> {
         self.validate_next(identity)?;
         self.expected_next_tick = self.expected_next_tick.saturating_add(1);
@@ -3185,7 +3185,7 @@ impl ShellCaptureSession {
         &mut self,
         identity: EntrySequenceFrameIdentity,
         readback: PendingTextureReadback,
-        submission: wgpu::SubmissionIndex,
+        submission: Option<wgpu::SubmissionIndex>,
     ) -> Result<()> {
         self.entry_sequence
             .as_mut()

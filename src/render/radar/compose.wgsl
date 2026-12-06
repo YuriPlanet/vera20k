@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
 // The radar's primary surface (RadarClass::Update 0x00656EC0): each aperture
 // pixel's generated terrain under its cell's shroud and fog (RenderCellPixel
 // 0x00655C50), then the object, radar-event and beacon stores in update

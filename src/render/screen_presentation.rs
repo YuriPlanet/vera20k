@@ -160,6 +160,7 @@ impl ScreenPresentationPass {
         }
 
         self.scratch = Some(device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("Shake Native Output Snapshot"),
             size: wanted_extent,
             mip_level_count: 1,
@@ -264,6 +265,7 @@ mod tests {
             let texture = self.device.create_texture_with_data(
                 &self.queue,
                 &wgpu::TextureDescriptor {
+                    texture_binding_view_dimension: None,
                     label: Some("Screen presentation patterned output"),
                     size: extent(WIDTH, HEIGHT),
                     mip_level_count: 1,
@@ -404,7 +406,7 @@ mod tests {
             WIDTH,
             HEIGHT,
         );
-        gpu.queue.submit([stage.finish()]);
+        let _ = gpu.queue.submit([stage.finish()]);
         cache.commit_presented([1, -1]);
         let mut capture_encoder = gpu.device.create_command_encoder(&Default::default());
         let capture = cache

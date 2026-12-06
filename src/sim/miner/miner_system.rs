@@ -935,6 +935,37 @@ fn harvest_looking(
     }
 }
 
+/// VERA improvement (docs/en/vera-ai.md, "Harvesters from its war factory"):
+/// whether a VERA AI house leaves its no-ore latch (`House+0x242`, RA2
+/// `+0x189`) alone for a miss by miner `id`: one whose radio contact 0 is
+/// still the war factory it leaves, the test of the Unit setter's
+/// WeaponsFactory arm (`0x00742D46`, RA2 `0x00706601`; mission Harvest is
+/// never its Enter exception).
+///
+/// A new harvester starts Harvest at Unlimbo and scans in the same frame,
+/// already linked to its factory. The scan finds ore, but that arm only
+/// queues the ore Cell for after the exit and sets no NavCom, so the miss
+/// path latches with ore in reach. With no clearing writer, the house's
+/// Unit chooser never takes a harvester again. Out of the factory the miner
+/// scans again, and a miss there still latches. Original AI and human
+/// houses keep the original write.
+fn vera_ai_ignores_factory_miss(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    house: &crate::sim::house_state::HouseState,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    !house.is_human()
+        && house.ai_profile() == crate::rules::vera_ai::AiProfile::Vera
+        && entities
+            .get(id)
+            .and_then(|miner| miner.seldom.radio_contacts.slot(0))
+            .is_some_and(|contact| {
+                crate::sim::production::is_weapons_factory(entities, interner, contact, rules)
+            })
+}
+
 /// State 0 after a search that did not answer true (`0x0073E8C3..`).
 /// `Mission_Harvest 0x0073E5E0` checks Techno+0x5A4 at `0x0073E8C3` only
 /// after its ore-search miss. An ArchiveTarget destination may have installed
@@ -976,7 +1007,9 @@ fn harvest_looking_missed(
             entity.set_useless(true);
         }
         snap.state = MinerState::WaitNoOre;
-        if let Some(house) = houses.get_mut(&snap.owner) {
+        if let Some(house) = houses.get_mut(&snap.owner).filter(|house| {
+            !vera_ai_ignores_factory_miss(&substrate.entities, interner, house, id, rules)
+        }) {
             // `MOV byte ptr [ECX+0x242], 1` at `0x0073E911`, gated on
             // `UnitType+0xE0E` (`Harvester=yes`) — true for every kind
             // dispatched here (slave hosts never reach this handler).

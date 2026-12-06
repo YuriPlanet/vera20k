@@ -1,3 +1,11 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// The xBR smoothing helpers (`smooth_corner`, `smooth_chrome`) are derived from
+// FFmpeg's `libavfilter/vf_xbr.c` (GPL-3.0-or-later; see `src/render/xbr.rs`):
+// Copyright (c) 2011, 2012 Hyllian/Jararaca <sergiogdb@gmail.com>
+// Copyright (c) 2014 Arwa Arif <arwaarif1994@gmail.com>
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply to VERA20K-authored portions where applicable; see LEGAL.md.
+
 // Camera uniform: viewport size, scroll position, and depth parameters.
 struct Camera {
     screen_size: vec2f,

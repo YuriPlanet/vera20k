@@ -75,6 +75,9 @@ pub(super) struct WorldInstances {
     /// performance panel's Most CPU row (`RenderPhases::terrain`,
     /// `RenderPhases::objects`).
     pub spans: WorldSpans,
+    /// Per-frame particle presentation build counters (populated in `perf` builds).
+    #[cfg(feature = "perf")]
+    pub particle_build: instances::ParticleBuildStats,
 }
 
 /// Two parts of phase 1's time, measured inside `build_world_instances`.
@@ -541,6 +544,8 @@ pub(super) fn build_world_instances(
                 .is_some(),
             }
         });
+    #[cfg(feature = "perf")]
+    let mut particle_build = instances::ParticleBuildStats::default();
     if let Some(input) = display_inputs.as_ref() {
         // Prepare slot binding/light pieces without querying the shared FPS
         // latch. Each Anim's retained Display encounter admits and appends its
@@ -559,11 +564,16 @@ pub(super) fn build_world_instances(
             &mut prepared_building_anims,
             display_order,
         );
-        particle_draws = instances::build_display_effect_instances(
+        #[cfg(feature = "perf")]
+        let stats = Some(&mut particle_build);
+        #[cfg(not(feature = "perf"))]
+        let stats = None;
+        particle_draws = instances::build_display_effect_instances_with_stats(
             input,
             &mut planned_objects,
             display_order,
             prepared_building_anims,
+            stats,
         );
     }
 
@@ -1021,6 +1031,8 @@ pub(super) fn build_world_instances(
             terrain: terrain_span,
             objects: objects_span,
         },
+        #[cfg(feature = "perf")]
+        particle_build,
     }
 }
 

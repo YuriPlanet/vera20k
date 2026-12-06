@@ -120,6 +120,15 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
     if held_while_starting(phase, &action, kick) {
         return;
     }
+    let refusal_notice = refused_action_notice(
+        &action,
+        state.match_state.session.host(),
+        state
+            .frontend
+            .network_setup_protocol
+            .as_ref()
+            .is_some_and(|protocol| !protocol.locked),
+    );
     let result = match action {
         SetupAction::Start => {
             let rules_source = crate::app::shell_rules::RulesSource::of(
@@ -500,7 +509,38 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
     };
     if let Err(error) = result {
         log::warn!("network setup command refused: {error:#}");
+        if let Some(key) = refusal_notice {
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
+            let rules = crate::app::shell_rules::active_rules(
+                rules_source,
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
+            super::room_notice(
+                &state.renderer,
+                &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &state.maps,
+                &state.match_state,
+                rules,
+                &state.process_assets,
+                &state.strings,
+                &crate::i18n::tr(key),
+            );
+        }
     }
+}
+
+fn refused_action_notice(
+    action: &SetupAction,
+    host: bool,
+    unlocked: bool,
+) -> Option<&'static str> {
+    (host && unlocked && matches!(action, SetupAction::Start)).then_some("VERA:StartRefusedSetup")
 }
 
 pub(super) fn queue(protocol: &mut Option<NetworkSetupProtocol>, request: NetworkSetupRequest) {
@@ -1304,9 +1344,43 @@ pub(crate) fn commit_start(state: &mut AppState, agreed_seed: u32) {
     }
 }
 
+fn validate_commit_countries(
+    session: &crate::app::match_runtime::session::MatchSession,
+    process_assets: &mut ProcessAssets,
+    shell_rules: &mut crate::app::shell_rules::ShellRules,
+    skirmish: &mut crate::ui::skirmish_shell::SkirmishShellState,
+    multiplayer: &mut crate::app::frontend::skirmish_session::MultiplayerShellRuntime,
+    is_campaign: bool,
+) -> anyhow::Result<()> {
+    // Always flush any pending room-INI install or clear before validating or
+    // persisting preferences: no-op when `room_countries_changed` is false.
+    process_assets.refresh_room_countries(true, shell_rules, skirmish, multiplayer);
+    if !is_campaign
+        && let Some(launch) = session.network_setup()
+    {
+        multiplayer
+            .validate_network_countries(launch)
+            .context("network country identity")?;
+    }
+    Ok(())
+}
+
 /// The lobby's watch admission and playable starts freeze the same world.
 /// Each caller owns the return from a refusal.
 pub(super) fn try_commit_start(state: &mut AppState, agreed_seed: u32) -> anyhow::Result<()> {
+    let campaign = super::campaign_room::prepared_start(
+        state.config.game_config(),
+        &state.match_state.session,
+        &state.process_assets,
+    )?;
+    validate_commit_countries(
+        &state.match_state.session,
+        &mut state.process_assets,
+        &mut state.shell_rules,
+        &mut state.frontend.skirmish_shell_state,
+        &mut state.frontend.multiplayer_shell_runtime,
+        campaign.is_some(),
+    )?;
     if !super::quick_match(state.frontend.network_setup_protocol.as_ref())
         && !super::external(state.frontend.network_setup_protocol.as_ref())
     {
@@ -1315,20 +1389,6 @@ pub(super) fn try_commit_start(state: &mut AppState, agreed_seed: u32) -> anyhow
             &state.shell_layout,
             &state.match_state,
         );
-    }
-    let campaign = super::campaign_room::prepared_start(
-        state.config.game_config(),
-        &state.match_state.session,
-        &state.process_assets,
-    )?;
-    if campaign.is_none()
-        && let Some(launch) = state.match_state.session.network_setup()
-    {
-        state
-            .frontend
-            .multiplayer_shell_runtime
-            .validate_network_countries(launch)
-            .context("network country identity")?;
     }
     // The host's random map keeps the start staging its generator wrote
     // (Scenario +0x1140, 0x0059647B..0x00596565), as skirmish's does. A
@@ -1609,5 +1669,178 @@ mod tests {
         assert!(held_while_starting(StartPhase::Submitted, &back, false));
         assert!(held_while_starting(StartPhase::Submitted, &edit, true));
         assert!(!held_while_starting(StartPhase::Idle, &edit, false));
+    }
+
+    #[test]
+    fn refused_start_action_posts_start_refused_notice_only_for_start() {
+        assert_eq!(
+            refused_action_notice(&SetupAction::Start, true, true),
+            Some("VERA:StartRefusedSetup")
+        );
+        assert_eq!(refused_action_notice(&SetupAction::Start, false, true), None);
+        assert_eq!(refused_action_notice(&SetupAction::Start, true, false), None);
+        assert_eq!(refused_action_notice(&SetupAction::Accept, true, true), None);
+        assert_eq!(refused_action_notice(&SetupAction::Back, true, true), None);
+        assert_eq!(
+            refused_action_notice(
+                &SetupAction::Select {
+                    control: 0,
+                    value: 0,
+                },
+                true,
+                true,
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn validate_commit_countries_flushes_pending_room_countries_before_validation() {
+        use crate::app::frontend::skirmish_session::{
+            MultiplayerShellRuntime, cooperative::CooperativeError, skirmish_global_defaults,
+        };
+        use crate::app::match_runtime::session::{MatchSession, NetworkReturnContext};
+        use crate::assets::asset_manager::{
+            AssetManager, MediaArchiveMode, test_support::audio_test_install,
+        };
+        use crate::rules::room_inis::OfficialRuleset;
+        use crate::skirmish_launch::{LaunchCountry, SkirmishLaunchSession};
+
+        let fixture: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
+            "tests/fixtures/lobby/official_ruleset.json",
+        ))
+        .unwrap();
+        let official: OfficialRuleset = serde_json::from_value(fixture["pin"].clone()).unwrap();
+        let downloaded = fixture["pack"].as_str().unwrap().as_bytes();
+        let dir = audio_test_install("commit-country-flush");
+        std::fs::write(
+            dir.path().join("expandmd01.mix"),
+            crate::map::source::test_support::make_new_format_mix_bytes(&[
+                ("rulesmd.ini", b"[Countries]\n0=PersonalOnly\n"),
+                ("artmd.ini", b"[TESTTANK]\nVoxel=no\n"),
+                ("aimd.ini", b"[AI]\nValue=1\n"),
+            ]),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("VERA.INI"),
+            "[MultiPlayer]\nSide=PersonalOnly\n",
+        )
+        .unwrap();
+        let assets =
+            AssetManager::with_mod(dir.path(), None, MediaArchiveMode::STOCK_DIGITAL).unwrap();
+        let mut process = ProcessAssets::new(MediaArchiveMode::STOCK_DIGITAL, false);
+        let (startup_rules, _) = process.initialize_sources_if_needed(&assets).unwrap();
+        let mut shell = crate::app::shell_rules::ShellRules::new(startup_rules);
+        let mut skirmish = crate::ui::skirmish_shell::SkirmishShellState::default();
+        let mut multiplayer = MultiplayerShellRuntime::initialize(
+            7,
+            &mut process,
+            Some(dir.path()),
+            None,
+            shell.rules(),
+            skirmish_global_defaults(&skirmish),
+        );
+        process.return_from_loading(assets);
+
+        let launch_fixture: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
+            "tools/map_observation.command-bar.example.json",
+        ))
+        .unwrap();
+        let mut setup: SkirmishLaunchSession =
+            serde_json::from_value(launch_fixture["launch"].clone()).unwrap();
+        setup.humans[0].slot.country = LaunchCountry::from_country_index(1);
+        setup.mode.override_file = "MPBattleMD.ini".into();
+
+        let mut session = MatchSession::default();
+        session.enter_network(NetworkReturnContext::Wol);
+        session
+            .accept_network_setup(setup.clone(), false, None, false)
+            .unwrap();
+        session.select_official_ruleset(official.clone()).unwrap();
+        let pack = official
+            .verify_download(downloaded, "MPBattleMD.ini")
+            .unwrap();
+        session.accept_room_inis(std::sync::Arc::new(pack)).unwrap();
+        assert!(process.sync_room_inis(session.room_ini_inputs()).unwrap());
+
+        // Without an intervening poll, the guest still holds only its personal 1-country roster.
+        assert!(matches!(
+            multiplayer.validate_network_countries(session.network_setup().unwrap()),
+            Err(CooperativeError::InvalidCountryIndex { index: 1, count: 1 })
+        ));
+
+        // No-slide commit flushes the verified 2-country room roster before validating.
+        validate_commit_countries(
+            &session,
+            &mut process,
+            &mut shell,
+            &mut skirmish,
+            &mut multiplayer,
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            process.multiplayer_countries().collect::<Vec<_>>(),
+            [
+                ("Americans", Some("First official")),
+                ("French", Some("Second official")),
+            ]
+        );
+
+        // Out-of-range indices are still rejected against the flushed room roster,
+        // while campaign rooms skip country-index validation.
+        let mut invalid = setup;
+        invalid.humans[0].slot.country = LaunchCountry::from_country_index(2);
+        session
+            .accept_network_setup(invalid.clone(), false, None, false)
+            .unwrap();
+        let error = validate_commit_countries(
+            &session,
+            &mut process,
+            &mut shell,
+            &mut skirmish,
+            &mut multiplayer,
+            false,
+        )
+        .unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<CooperativeError>(),
+            Some(CooperativeError::InvalidCountryIndex { index: 2, count: 2 })
+        ));
+        validate_commit_countries(
+            &session,
+            &mut process,
+            &mut shell,
+            &mut skirmish,
+            &mut multiplayer,
+            true,
+        )
+        .unwrap();
+
+        // Clearing room INIs back to the personal 1-country install on the same frame
+        // must also flush before validation even when `session.room_inis()` is `None`.
+        let mut personal_setup = invalid;
+        personal_setup.humans[0].slot.country = LaunchCountry::from_country_index(1);
+        session.leave_network();
+        session.enter_network(NetworkReturnContext::LanLobby);
+        session
+            .accept_network_setup(personal_setup, false, None, false)
+            .unwrap();
+        assert!(session.room_inis().is_none());
+        assert!(process.sync_room_inis(session.room_ini_inputs()).unwrap());
+        let restored_error = validate_commit_countries(
+            &session,
+            &mut process,
+            &mut shell,
+            &mut skirmish,
+            &mut multiplayer,
+            false,
+        )
+        .unwrap_err();
+        assert!(matches!(
+            restored_error.downcast_ref::<CooperativeError>(),
+            Some(CooperativeError::InvalidCountryIndex { index: 1, count: 1 })
+        ));
     }
 }

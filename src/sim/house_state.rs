@@ -1660,6 +1660,37 @@ impl HouseState {
                 .is_some_and(|tuning| tuning.garrison)
     }
 
+    /// Whether VERA AI's commander owns this house's unit orders and suppresses
+    /// native computer auto-hijacks (`RespondToBaseAttack` and idle `AreaGuard`).
+    pub(crate) fn commander_controls_units(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+        self.plays_commander()
+            && self
+                .ai_rules(rules)
+                .vera_brain_tuning()
+                .is_some_and(|tuning| tuning.commander_control)
+    }
+
+    /// Whether VERA AI's commander skips retail `build_walls` insertions around
+    /// buildings so the construction yard focuses on economy, tech and defenses.
+    pub(crate) fn commander_skips_walls(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+        self.plays_commander()
+            && self
+                .ai_rules(rules)
+                .vera_brain_tuning()
+                .is_some_and(|tuning| tuning.smart_macro)
+    }
+
+    /// Whether VERA AI's commander expands with MCVs, relocates MCVs to reach
+    /// water for a Naval Yard, and selects among all live Construction Yards
+    /// when placing Naval Yards and expansion Refineries.
+    pub(crate) fn commander_expands_bases(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+        self.plays_commander()
+            && self
+                .ai_rules(rules)
+                .vera_brain_tuning()
+                .is_some_and(|tuning| tuning.expand_bases)
+    }
+
     /// VERA improvement: whether VERA AI's commander plays this house
     /// (`Brain=` at its difficulty, docs/en/vera-ai.md): it chooses what the
     /// house's factories build and leads its army, and the house draws none

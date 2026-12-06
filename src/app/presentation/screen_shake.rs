@@ -54,7 +54,8 @@ impl ScreenShakeState {
         self.last_presented_offset_px = offset_px;
     }
 
-    /// NPatch (NPExt bug-fix changelog item 79, issue #2931): scenario
+    /// VERA improvement (`[General] ResetScenarioScreenShake=`, default true)
+    /// and NPatch (NPExt bug-fix changelog item 79, issue #2931): scenario
     /// transitions clear the residual offset. Native's shake is the global
     /// Map's `+4`/`+8` (`0x0087F7E8`), written only by
     /// `BulletClass::DetonateAtCoord` (`0x004690FA`, `0x0046912B`) and decayed

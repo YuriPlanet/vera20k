@@ -197,23 +197,19 @@ fn unit_hva_frames_match_native_selected_model_remainders() {
         frame_counts.insert((model.into(), VxlLayer::Body, 0), frames);
         frame_counts.insert((model.into(), VxlLayer::Turret, 0), 4);
     }
-    let mut entity =
-        crate::sim::game_entity::GameEntity::test_default(1, "SCHP", "Americans", 10, 10);
+    let entity = crate::sim::game_entity::GameEntity::test_default(1, "SCHP", "Americans", 10, 10);
     let rows = native["draw_frames"].as_array().unwrap();
     assert_eq!(rows.len(), 56);
     for row in rows {
-        entity
+        let mut record = ObjectRecord::of_test(&entity);
+        record
             .body_frame_counter
             .set_for_test(row["body_counter"].as_i64().unwrap() as u32);
-        entity
+        record
             .turret_anim_frame
             .set_for_test(row["turret_counter"].as_i64().unwrap() as i32);
-        let (body, turret) = unit_animation_frames(
-            &ObjectRecord::of_test(&entity),
-            row["selected"].as_str().unwrap(),
-            0,
-            &frame_counts,
-        );
+        let (body, turret) =
+            unit_animation_frames(&record, row["selected"].as_str().unwrap(), 0, &frame_counts);
         assert_eq!(
             body as i32,
             row["body_frame"].as_i64().unwrap() as i32,
@@ -232,7 +228,7 @@ fn unit_hva_frames_match_native_selected_model_remainders() {
         ("SPYP".into(), VxlLayer::Composite, 0),
         physical_frames("spyp.hva"),
     );
-    let mut aircraft = crate::sim::game_entity::GameEntity::test_default_of_category(
+    let aircraft = crate::sim::game_entity::GameEntity::test_default_of_category(
         2,
         "SPYP",
         "Russians",
@@ -243,11 +239,11 @@ fn unit_hva_frames_match_native_selected_model_remainders() {
     let rows = native["aircraft_draw_frames"].as_array().unwrap();
     assert_eq!(rows.len(), 7);
     for row in rows {
-        aircraft
+        let mut record = ObjectRecord::of_test(&aircraft);
+        record
             .body_frame_counter
             .set_for_test(row["body_counter"].as_i64().unwrap() as u32);
-        let (body, _) =
-            unit_animation_frames(&ObjectRecord::of_test(&aircraft), "SPYP", 0, &frame_counts);
+        let (body, _) = unit_animation_frames(&record, "SPYP", 0, &frame_counts);
         assert_eq!(
             body as i32,
             row["body_frame"].as_i64().unwrap() as i32,
@@ -380,7 +376,10 @@ fn retail_spy_plane_flight_counter_reaches_both_physical_hva_frames_on_gpu() {
             continue;
         };
         assert_eq!(plane.category(), EntityCategory::Aircraft);
-        if plane.body_frame_counter.get() == 0
+        if sim
+            .entities()
+            .body_frame_counter(plane.stable_id())
+            .is_none_or(|c| c.get() == 0)
             || !crate::sim::movement::motion_query::is_moving_now(
                 plane,
                 crate::sim::movement::SpeedRules::new(
@@ -425,8 +424,8 @@ fn retail_spy_plane_flight_counter_reaches_both_physical_hva_frames_on_gpu() {
         2,
         "ordinary flight must advance the Foot counter"
     );
-    assert_eq!(samples[0].0.body_frame_counter.get(), 1);
-    assert_eq!(samples[1].0.body_frame_counter.get(), 2);
+    assert_eq!(samples[0].4.body_frame_counter.get(), 1);
+    assert_eq!(samples[1].4.body_frame_counter.get(), 2);
     assert_eq!(samples[1].3, samples[0].3.wrapping_add(1));
     let sim = scene.sim();
     let before = sim.state_hash();
@@ -500,7 +499,7 @@ fn retail_spy_plane_flight_counter_reaches_both_physical_hva_frames_on_gpu() {
                 .iter()
                 .find(|row| {
                     row["body_counter"].as_i64().unwrap()
-                        == i64::from(plane.body_frame_counter.get())
+                        == i64::from(record.body_frame_counter.get())
                 })
                 .unwrap();
             assert_eq!(i64::from(frame), original["body_frame"].as_i64().unwrap());
@@ -790,22 +789,16 @@ fn retail_mirage_body_frame_matches_original_unit_shp() {
 /// above; this regression checks its catalogue binding at presentation.
 #[test]
 fn indexed_turret_animation_uses_its_selected_hva_count() {
-    let mut entity =
-        crate::sim::game_entity::GameEntity::test_default(1, "FV", "Americans", 10, 10);
-    entity.turret_anim_frame.set_for_test(1);
+    let entity = crate::sim::game_entity::GameEntity::test_default(1, "FV", "Americans", 10, 10);
+    let mut record = ObjectRecord::of_test(&entity);
+    record.turret_anim_frame.set_for_test(1);
     let frames = std::collections::BTreeMap::from([
         (("FV".into(), VxlLayer::Body, 0), 1),
         (("FV".into(), VxlLayer::Turret, 0), 1),
         (("FV".into(), VxlLayer::Turret, 1), 2),
     ]);
-    assert_eq!(
-        unit_animation_frames(&ObjectRecord::of_test(&entity), "FV", 0, &frames),
-        (0, 0)
-    );
-    assert_eq!(
-        unit_animation_frames(&ObjectRecord::of_test(&entity), "FV", 1, &frames),
-        (0, 1)
-    );
+    assert_eq!(unit_animation_frames(&record, "FV", 0, &frames), (0, 0));
+    assert_eq!(unit_animation_frames(&record, "FV", 1, &frames), (0, 1));
 }
 
 /// Phobos `IsControlledByCurrentPlayer_Wrapper` (`0x70EE5D`/`0x70EE70`,

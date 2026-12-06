@@ -95,6 +95,7 @@ tools/vendor-eval/
 !/README.tr.md
 !/README.vi.md
 !/LEGAL.md
+!/CONTRIBUTING.md
 # Kept visible: a root CLAUDE.md would stop Claude Code reading AGENTS.md.
 !/CLAUDE.md
 !/AGENTS.md

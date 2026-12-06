@@ -528,7 +528,6 @@ impl GameEntity {
         if let Some(object) = object {
             self.seldom.sight.stamp_type_sight(object.sight);
             self.seldom.crushable_facts = CrushableFacts::stamp(object);
-            self.mover_facts = MoverFacts::stamp(object);
             self.seldom.removal_facts.stamp_occupier(object.occupier);
             stamp_building_cell_profile(self, Some(object));
         }
@@ -606,7 +605,7 @@ impl Default for CrushableFacts {
 
 impl CrushableFacts {
     /// Copy the type's facts.
-    fn stamp(obj: &ObjectType) -> Self {
+    pub(in crate::sim) fn stamp(obj: &ObjectType) -> Self {
         Self {
             crushable: obj.crushable,
             deployed_crushable: obj.deployed_crushable,
@@ -664,7 +663,7 @@ impl Default for MoverFacts {
 
 impl MoverFacts {
     /// Copy the type's facts.
-    fn stamp(obj: &ObjectType) -> Self {
+    pub(in crate::sim) fn stamp(obj: &ObjectType) -> Self {
         Self {
             omni_crusher: obj.omni_crusher,
             regular_crusher: obj.crusher,

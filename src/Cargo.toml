@@ -1,7 +1,8 @@
 [package]
 name = "vera20k-core"
-version = "0.4.7"
+version = "0.4.8"
 edition = "2024"
+license.workspace = true
 description = "VERA20k's GPU-free engine: assets, rules, map, simulation, lockstep and the headless scenario"
 publish = false
 # This manifest sits in `src/` so rustc names every file `src/...`, as it did

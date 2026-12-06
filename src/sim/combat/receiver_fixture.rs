@@ -159,6 +159,7 @@ pub(crate) fn observe_fire_visit(world: &Simulation, id: u64, phase: &str) {
                 "phase": phase,
                 "id": id,
                 "actor": world.substrate.entities.get(id),
+                "passive_scan": world.substrate.entities.passive_scan(id),
                 "rng_streams": {
                     "main": world.main_rng.native_state_hex(),
                     "scenario": world.scenario_rng.native_state_hex(),

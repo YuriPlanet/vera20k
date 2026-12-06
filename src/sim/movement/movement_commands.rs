@@ -110,6 +110,7 @@ pub(crate) fn prepare_walk_destination(
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     timing: crate::sim::movement::DestinationTiming,
 ) -> bool {
+    let unit_death_counter = entities.unit_death_counter(entity_id).unwrap_or_default();
     let Some(entity) = entities.get_mut(entity_id) else {
         return false;
     };
@@ -123,6 +124,7 @@ pub(crate) fn prepare_walk_destination(
     let (reference, coord) = destination;
     super::navcom::set_destination_internal_coord(
         entity,
+        unit_death_counter,
         reference,
         coord,
         resolved_terrain,

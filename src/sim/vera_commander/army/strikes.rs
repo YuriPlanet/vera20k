@@ -26,7 +26,12 @@ pub(super) fn strike_air(
         .copied()
         .filter(|unit| unit.ammo_full && !unit.airborne)
         .collect();
-    if ready.len() * 2 < strike.len() || ready.is_empty() {
+    let min_ready = if tuning.group_forces {
+        ready.len() * 3 < strike.len() * 2
+    } else {
+        ready.len() * 2 < strike.len()
+    };
+    if min_ready || ready.is_empty() {
         return;
     }
     let air = force_of(&ready, profiles);
@@ -96,7 +101,14 @@ pub(super) fn strike_air(
         // What the anti-air around it would take of the strike.
         let risk = (anti_air * STRIKE_EXPOSURE_FRAMES / 1000 * 100 / air.hp.max(1)).min(100);
         let distance = i64::from(isqrt(distance_sq(object.cell, view.base_center)));
-        let score = taken * (100 - risk) / 100 * 100 / (60 + distance);
+        let mut score = taken * (100 - risk) / 100 * 100 / (60 + distance);
+        if tuning.multi_tactics
+            && state.mode == Mode::Advance
+            && (profile.kind == Kind::Defense || profile.power > 0)
+            && distance_sq(object.cell, state.target_cell) <= 16 * 16
+        {
+            score = score * 3 / 2;
+        }
         if best.is_none_or(|(s, other)| score > s || score == s && id < other.id) {
             best = Some((score, object));
         }
@@ -192,6 +204,7 @@ pub(super) fn hunt_with_drones(
     view: &View,
     memory: &Memory,
     profiles: &Profiles,
+    tuning: &BrainTuning,
     dangers: Option<&Dangers>,
     state: &mut ArmyState,
     orders: &mut Orders,
@@ -234,7 +247,15 @@ pub(super) fn hunt_with_drones(
         });
         for victim in &victims {
             let distance = isqrt(distance_sq(drone.cell, victim.cell));
-            if distance > DRONE_HUNT_CELLS {
+            let max_range = if tuning.group_forces
+                && state.mode == Mode::Gather
+                && victim.kind != Kind::Harvester
+            {
+                28
+            } else {
+                DRONE_HUNT_CELLS
+            };
+            if distance > max_range {
                 continue;
             }
             let Some(their) = profiles.get(victim.type_id) else {
@@ -245,12 +266,27 @@ pub(super) fn hunt_with_drones(
             }
             // The fire it meets: what stands around the victim, the victim
             // too, and the defenses it passes.
-            let mut fire: i64 = view
-                .seen
-                .iter()
-                .filter(|enemy| distance_sq(enemy.cell, victim.cell) <= 36)
-                .filter_map(|enemy| Some(profiles.get(enemy.type_id)?.rate_vs(own)))
-                .sum();
+            let mut fire: i64 = if tuning.group_forces {
+                let mut around = Force::default();
+                for enemy in memory.objects.values() {
+                    if distance_sq(enemy.cell, victim.cell) <= 100
+                        && (!enemy.lost
+                            || enemy.building
+                            || view.frame.saturating_sub(enemy.seen) <= 900)
+                    {
+                        around.add_loaded(profiles, enemy.type_id, enemy.hp, &enemy.cargo);
+                    }
+                }
+                let mut self_force = Force::default();
+                self_force.add(drone.type_id, own, drone.hp);
+                around.rate_vs(&self_force, profiles)
+            } else {
+                view.seen
+                    .iter()
+                    .filter(|enemy| distance_sq(enemy.cell, victim.cell) <= 36)
+                    .filter_map(|enemy| Some(profiles.get(enemy.type_id)?.rate_vs(own)))
+                    .sum()
+            };
             // Without ways around them, the defenses by the straight way;
             // with them, its way weighs them below.
             if dangers.is_none() {

@@ -15,7 +15,7 @@
 
 # VERA20K
 
-VERA20K는 원작 엔진 `gamemd.exe`를 커뮤니티 주도로 다시 작성하는 프로젝트입니다. 개발이나 플레이를 시작하려면 레드얼럿 2: 유리의 복수(Red Alert 2: Yuri's Revenge)를 직접 준비해 주세요.
+VERA20K는 레드얼럿 2: 유리의 복수(Red Alert 2: Yuri's Revenge) 엔진을 Rust로 다시 구현하는 커뮤니티 주도의 오픈 소스 프로젝트입니다. 개발이나 플레이를 시작하려면 게임 사본을 직접 준비해 주세요.
 
 VERA20K는 게이머가 만들고 게이머를 위해 만드는 프로젝트이며, 나아갈 방향을 최종적으로 결정하는 것도 게이머입니다.
 
@@ -41,7 +41,7 @@ Nintendo Switch를 사용 중이라면 chumenzuoguai가 만든 비공식 [홈브
 
 기여자는 엔진의 특정 영역을 맡을 수 있으며, VERA20K를 발전시키기 위해 폭넓은 재량으로 변경할 수 있습니다.
 
-메인테이너가 리뷰, 통합, 병합을 도와드립니다. 기여에 대한 공로는 모두 본인에게 귀속됩니다.
+메인테이너가 리뷰, 통합, 병합을 도와드립니다. 기여에 대한 공로는 모두 본인에게 귀속됩니다. 기여 약관은 [CONTRIBUTING.md](CONTRIBUTING.md)를 참고하세요.
 
 관리자: [Halvor Nikolai Rusten](https://github.com/hrusten), [风雨声](https://github.com/996666925), [Kironix](https://github.com/EncoreAlpha), [Randerion(HaoJun0823)](https://github.com/HaoJun0823), [libi](https://github.com/libi), [zzzzzzh123](https://github.com/zzzzzzh123), [八音盒](https://github.com/1372704087)
 
@@ -85,7 +85,7 @@ cargo run --release --bin vera20k
 
 ## 작업 방식
 
-코드의 대부분은 AI 코딩 에이전트가 작성합니다. 에이전트는 Ghidra로 원작 엔진을 분석한 뒤 그 동작을 Rust로 이식하고, [비교 도구](tools/native_oracle.md)와 플레이테스트로 검증합니다. 에이전트는 [AGENTS.md](AGENTS.md)를 따릅니다.
+기여자들은 사람의 지휘와 검토 아래 AI 코딩 에이전트의 도움을 받아 VERA20K를 개발하고 유지보수합니다. 원작 게임의 동작을 연구하여 호환되는 게임 메커니즘과 파일 형식을 Rust로 다시 구현하고, [비교 도구](tools/native_oracle.md)와 플레이테스트로 호환성을 검증합니다. 에이전트는 [AGENTS.md](AGENTS.md)를 따릅니다.
 
 ## 사용자 지정
 
@@ -154,14 +154,15 @@ VERA20K는 기본적으로 유리의 복수 원작의 규칙을 사용합니다.
 OpenRA, XCC Mixer, ModEnc 위키, Project Perfect Mod, EA가 GPL로 공개한 Command & Conquer 및 Red Alert 소스 코드, World-Altering Editor, Final Alert, YRpp, Ares, Phobos를 비롯한 많은 프로젝트와 분들께 감사드립니다.
 
 저작권 © 2026 Halvor Nikolai Rusten 및 VERA20K 기여자.
-[추가 약관](LEGAL.md#additional-terms)이 포함된 [GPLv3](LICENSE-GPL) 라이선스에 따라 배포됩니다.
-플레이어는 직접 유리의 복수 게임 파일을 준비해야 합니다. Command & Conquer 및 Red Alert는 Electronic Arts Inc.의 상표이며, 스크린샷과 앱 아이콘(Red Alert 2의 붉은 별)에는 Electronic Arts가 소유한 게임 아트가 포함되어 있습니다. VERA20K는 Electronic Arts와 제휴 관계가 아니며 그 승인을 받은 것도 아닙니다.
+VERA20K는 정품 레드얼럿 2: 유리의 복수 게임 파일과 호환되도록 만든 독립적인 Rust 재구현 프로젝트입니다. `gamemd.exe`나 기타 정품 유리의 복수 파일은 배포하지 않습니다. VERA20K의 소스 코드는 [GPLv3](LICENSE-GPL) 라이선스에 따라 배포되며, 해당하는 경우 [추가 약관](LEGAL.md#additional-terms)이 적용됩니다([LEGAL.md](LEGAL.md) 참고). 이 프로젝트에는 아래에 명시된 프로젝트를 포함하여 각자의 라이선스가 적용되는 서드파티 오픈 소스 구성 요소도 포함되어 있습니다. VERA20K의 독립 브랜드 아트워크는 All Rights Reserved로 보호되며 GPLv3 라이선스가 적용되지 않고, GPLv3는 상표권이나 브랜드 사용권을 부여하지 않습니다([LEGAL.md](LEGAL.md#vera20k-branding) 참고).
 
-본 제품에는 [Ares 기여자](LICENSES/Ares.txt)가 개발한 소프트웨어가 포함되어 있습니다.
+플레이어는 직접 유리의 복수 게임 파일을 준비해야 합니다. Command & Conquer, Red Alert 및 Yuri's Revenge는 Electronic Arts Inc.의 상표입니다. 정품 게임 파일의 소유권은 Electronic Arts에 있으며, 스크린샷과 앱 아이콘(Red Alert 2의 붉은 별)에는 Electronic Arts가 소유한 게임 아트가 포함되어 있습니다. VERA20K는 Electronic Arts와 제휴 관계가 아니며 그 승인을 받은 것도 아닙니다.
 
-본 제품에는 [Phobos 개발자](docs/en/phobos.md#original-project-and-authors)가 개발한 소프트웨어가 포함되어 있습니다.
+This product includes software developed by the [Ares Contributors](LICENSES/Ares.txt).
 
-본 제품에는 [Kratos 작성자](docs/en/kratos.md#original-project-and-authors)가 개발한 소프트웨어가 포함되어 있습니다.
+This product includes software developed by the [Phobos Developers](docs/en/phobos.md#original-project-and-authors).
+
+This product includes software developed by the [Kratos Authors](docs/en/kratos.md#original-project-and-authors).
 
 **VERA20K를 공유, 판매 또는 포크하기 전에 [법적 고지](LEGAL.md)를 읽어보세요.**
 
@@ -176,6 +177,5 @@ OpenRA, XCC Mixer, ModEnc 위키, Project Perfect Mod, EA가 GPL로 공개한 Co
 - [개발자 도구](tools/README.md): 빌드, 테스트, 게임 리소스 분석.
 - [맵 테스트](tools/map_observation.md): 스크립트 시나리오, 스크린샷, 대전 관찰.
 - [원작 엔진과의 비교](tools/native_oracle.md): 원작 게임과의 동작 비교.
-- [Ghidra 워크플로](docs/en/ghidra-workflow.md): 원작 엔진 분석.
 
 이 문서는 [README.md](README.md)를 번역한 것입니다. 영문판에 맞춰 최신 상태로 유지해 주세요.

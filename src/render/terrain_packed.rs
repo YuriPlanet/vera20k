@@ -13,6 +13,16 @@ use crate::render::batch::{
 };
 use crate::render::tactical_draw_plan::RenderZPolicy;
 
+/// Tactical packed-composite counters accumulated over one rendered frame.
+#[cfg(any(test, feature = "perf"))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PackedFrameStats {
+    pub stages: usize,
+    pub waves: usize,
+    pub passes: usize,
+    pub pieces: usize,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PackedSpriteKind {
     Shp,
@@ -316,6 +326,7 @@ impl PackedSpriteGpu {
         let create = |format| {
             self.device
                 .create_texture(&wgpu::TextureDescriptor {
+                    texture_binding_view_dimension: None,
                     label: Some("Packed composite source stencil"),
                     size,
                     mip_level_count: 1,
@@ -519,6 +530,10 @@ impl TerrainDrawRenderer {
             cursor = end;
         }
         self.packed.batches = batches;
+        #[cfg(any(test, feature = "perf"))]
+        if stats.waves > 0 {
+            self.packed_stats.stages += 1;
+        }
         (stats, tail.map(|resolve| LiveTail(Tail::Packed(resolve))))
     }
 
@@ -854,8 +869,16 @@ impl TerrainDrawRenderer {
                 })
                 .collect(),
             bindings,
+            #[cfg(any(test, feature = "perf"))]
+            tactical: surface.is_none(),
         });
         let scratch = 1 + usize::from(self.packed_snapshot_pipeline.is_none());
+        #[cfg(any(test, feature = "perf"))]
+        if surface.is_none() {
+            self.packed_stats.waves += 1;
+            self.packed_stats.passes += scratch;
+            self.packed_stats.pieces += pieces;
+        }
         self.submission.note_closed_passes(encoder, scratch);
         TerrainBatchStats {
             pieces,
@@ -873,6 +896,10 @@ impl TerrainDrawRenderer {
         depth: &wgpu::TextureView,
         resolve: &PackedResolve,
     ) -> usize {
+        #[cfg(any(test, feature = "perf"))]
+        if resolve.tactical {
+            self.packed_stats.passes += 1;
+        }
         let label = "Packed whole composite resolve";
         self.live_pass(encoder, color, depth, label, |renderer, pass| {
             renderer.record_packed_resolve(pass, resolve);
@@ -918,6 +945,9 @@ pub(super) struct PackedResolve {
     members: Vec<([u32; 4], usize, u32, bool)>,
     /// One transaction binding per uniform chunk the members' slots lie in.
     bindings: Vec<(usize, wgpu::BindGroup)>,
+    /// True for tactical world draws (excluded for sidebar packed layers).
+    #[cfg(any(test, feature = "perf"))]
+    tactical: bool,
 }
 
 /// One composite of a packed transaction: its pieces and Z policy.
@@ -944,7 +974,7 @@ pub(crate) fn packed_joins_waves(composite: &PackedComposite<'_>) -> bool {
 /// (TEST CX,CX at 0x00437894), whose warp thunk (0x00495530) calls the plain
 /// leaf with warp 0. Unit 0x0073B140, the voxel body these draws come from,
 /// passes DrawVoxelBody's colour word there.
-fn warps(instance: &SpriteInstance, render_z: RenderZPolicy) -> bool {
+pub(super) fn warps(instance: &SpriteInstance, render_z: RenderZPolicy) -> bool {
     instance.draw_state.native_selector_bits() & 8 != 0
         && !matches!(
             render_z,

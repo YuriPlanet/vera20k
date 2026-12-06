@@ -41,7 +41,7 @@ fn draw(
             &[pass],
             vpl,
         );
-        gpu.queue.submit([encoder.finish()]);
+        let _ = gpu.queue.submit([encoder.finish()]);
         let texels = gpu.read_uint_texels(&page.view, [0, 0], [3 * CELL, 3 * CELL]);
         for (index, (_, [width, height])) in chunk.iter().enumerate() {
             let [x, y] = corner(index);

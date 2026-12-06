@@ -176,7 +176,9 @@ pub(crate) fn ai_queue_hunt(
         && session.rule_policy().uses_managed_ai_base()
         && houses
             .get(&entity.owner())
-            .is_some_and(|house| house.build_const_order().is_empty())
+            .is_some_and(|house| {
+                house.build_const_order().is_empty() && !house.commander_expands_bases(rules)
+            })
         && !matches!(
             entity.mission.current().known(),
             Some(MissionType::Hunt | MissionType::Unload)

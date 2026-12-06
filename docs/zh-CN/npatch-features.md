@@ -14,6 +14,8 @@ lang: zh-CN
 
 `[General] VehicleParachute=` 为空投的非步兵选择伞盖，未设置时回退到 `Parachute=`；步兵仍用 `Parachute=`。该名称沿用既有的动画引用与资产加载所有者，包括空层保留与 `none` 清除。依据是 NPSE 2.0 #359 的 ReadGeneral（`0xC31005..0xC31017`）与 ObjectClass::Paradrop（`0x5F5ADD`、`0xC2B0E4`、`0xC2FA75`、`0xC2F939`），来自[作者提供的发布网盘](https://zhytat.ysepan.com/)。伞降炸弹及其 `IsBomb=` 分支不在当前伞降下降实现之内。
 
+SuperWeaponType 的 `Action=` 命名为 `NewIronCurtain`、`NewChronoSphere` 或 `NewChronoWarp` 时按原样保留。NPatch Extended ext173 在 `0x474F2E` 把 `ReadAction474EE0` 的尾部替换为跳到 `0xB93E00` 自有表的指令，并接受这些名称；释放查找匹配同一字符串，若按原版的 `None` 回退，会让图标在单元格 (0,0) 处发射并消耗充能。该名称同时是 NPatch 功能键，因此 `NPatch=Off` 与 `[General] NPatch=no` 会丢弃它，原版对局保持 `None`。光标使用原版 IronCurtain/Chronosphere 帧；NPatch 的动画光标帧不在 YR 的鼠标形状图集内，仍是残余。
+
 逐建筑的 `AIPlanningCount=` 在种子选择前重复合适的基地计划候选（`0x5056C1 → 0xC2C331`）。读取器只存一个字节；原生有符号循环比较会重复 1–127 次，而零和高位计数只保留一项。既有规划器与 RNG 所有者负责产生的候选向量。
 
 逐类型的 `AIBuildLimit=` 用既有的已追踪与已生产计数所有者限制 AI 生产（`Factory_AI`，`0xC335A0..0xC33726`）。正的限额计入 limbo 工厂对象；非正限额用绝对值比对两个计数器，零则封锁该类型。达到上限会清除当前选择，但不推进基地计划。因此被封顶的建筑可能拖住建造。

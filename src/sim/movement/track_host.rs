@@ -289,10 +289,13 @@ pub(crate) fn track_process_prefix(
     rules: &RuleSet,
     registry: Option<&OverlayTypeRegistry>,
 ) -> Result<Option<i32>, String> {
-    let object = substrate
-        .entities
-        .get(invocation.entity_id)
-        .and_then(|e| interner.object_type(e.type_ref(), rules));
+    let (object, mover_facts) = match substrate.entities.get_in_hot_slot(invocation.entity_id) {
+        Some((slot, e)) => (
+            interner.object_type(e.type_ref(), rules),
+            substrate.entities.mover_facts_at(slot),
+        ),
+        None => return Ok(None),
+    };
     let Some(entity) = substrate.entities.get_mut(invocation.entity_id) else {
         return Ok(None);
     };
@@ -305,6 +308,7 @@ pub(crate) fn track_process_prefix(
     let current_grid = map.path_grid.as_deref();
     let (fresh_budget, first_car) = super::track_speed::advance(
         entity,
+        mover_facts,
         object,
         rules,
         houses,

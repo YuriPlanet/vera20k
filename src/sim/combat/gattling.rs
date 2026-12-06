@@ -492,10 +492,11 @@ pub(crate) fn unit_fire_update_tail(
             ),
         }
     }
-    if let Some(entity) = entities.get_mut_if(id, |entity| {
+    if entities.get(id).is_some_and(|entity| {
         unit_turret_anim_advances(is_gattling, outcome, entity.gattling.value())
-    }) {
-        entity.turret_anim_frame.advance();
+    }) && let Some(counter) = entities.turret_anim_frame_mut(id)
+    {
+        counter.advance();
     }
 }
 

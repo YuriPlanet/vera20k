@@ -546,16 +546,15 @@ pub(crate) fn shorten_passive_scan_timer(
     let now = binary_frame;
     if object_placement_scope_active(object_placement_scope_depth)
         || entities
-            .get(id)
-            .is_none_or(|entity| entity.passive_scan.timer().remaining(now) <= 10)
+            .passive_scan(id)
+            .is_none_or(|scan| scan.timer().remaining(now) <= 10)
     {
         return false;
     }
     let delay = rng.next_range_u32_inclusive(4, 8);
     entities
-        .get_mut(id)
+        .passive_scan_mut(id)
         .expect("queried passive timer owner remains present")
-        .passive_scan
         .arm_timer(now, delay);
     true
 }

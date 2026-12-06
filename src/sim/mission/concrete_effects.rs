@@ -496,10 +496,10 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
             requested,
             Some((self.rules, &sim.interner)),
         );
-        let entity = sim
+        let (entity, passive_scan) = sim
             .substrate
             .entities
-            .get_mut(prepared.receiver)
+            .get_mut_with_passive_scan(prepared.receiver)
             .expect("preflight guaranteed receiver");
         if infantry {
             //51B2A2: a same-target assignment still invalidates Foot+5E0.
@@ -507,6 +507,7 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
         }
         if represented_assign_target_admitted(
             entity,
+            passive_scan,
             requested,
             stored,
             self.rules.ares_form(),
@@ -912,6 +913,7 @@ pub(crate) fn assign_target_stored(
 /// use [`represented_assign_target_admitted`] for those.
 pub(crate) fn represented_assign_target(
     entity: &mut crate::sim::game_entity::GameEntity,
+    passive_scan: &mut crate::sim::world::PassiveScan,
     requested: Option<TargetKind>,
     ares: bool,
     npatch: bool,
@@ -920,7 +922,7 @@ pub(crate) fn represented_assign_target(
         !matches!(requested, Some(TargetKind::Entity(_))),
         "an object target needs assign_target_stored"
     );
-    represented_assign_target_admitted(entity, requested, requested, ares, npatch);
+    represented_assign_target_admitted(entity, passive_scan, requested, requested, ares, npatch);
 }
 
 /// The represented `Assign_Target` write set, entity-local; `stored` is
@@ -947,6 +949,7 @@ pub(crate) fn represented_assign_target(
 /// (issue #2945) and still resets a completed one.
 pub(crate) fn represented_assign_target_admitted(
     entity: &mut crate::sim::game_entity::GameEntity,
+    passive_scan: &mut crate::sim::world::PassiveScan,
     requested: Option<TargetKind>,
     stored: Option<TargetKind>,
     ares: bool,
@@ -957,7 +960,7 @@ pub(crate) fn represented_assign_target_admitted(
     // target assigned by an order or retaliation cannot inherit the provenance
     // of one the scanner picked. The scanner
     // re-sets the flag itself after calling this.
-    entity.passive_scan.clear_acquired();
+    passive_scan.clear_acquired();
     // The same-target early-out (`0x006FCDCC`, Infantry `0x0051B201`) compares
     // the requested pointer, before the liveness refusal.
     if entity.attack_target.target() == requested {

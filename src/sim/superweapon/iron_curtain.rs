@@ -75,6 +75,7 @@ use crate::sim::projectile::ProjectileStore;
 use crate::sim::radar::{RadarEventRequest, RadarEventType};
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::superweapon::SuperWeapons;
 use crate::sim::superweapon::cell_grid::{live_successor, native_cells_3x3, selected_cell_list};
 use crate::sim::superweapon::invulnerability::{InvulnKind, techno_iron_curtain};
 use crate::sim::terrain_object::TerrainObjectStore;
@@ -82,7 +83,6 @@ use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::CallFollowUp;
 use crate::sim::world::FrameChannel;
-use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::WorldMap;
 use crate::sim::world::gated::LifecycleTestEvents;
@@ -119,8 +119,23 @@ fn observe(call: Observed) {
     });
 }
 
-/// Launch case 1 for `owner`'s Super of type `sw_type` at (target_rx,
-/// target_ry): see the module doc. Returns whether the Super was charged.
+/// Cursor for `SuperClass::Launch` case 1's 3x3 cell walk
+/// ([`begin_launch`], [`step_launch`], [`finish_launch`]).
+#[must_use = "drive with step_launch + apply_call_follow_ups, then finish_launch"]
+pub(super) struct IronCurtainWalk {
+    owner: InternedId,
+    target_rx: u16,
+    target_ry: u16,
+    cells: Vec<(i16, i16)>,
+    cell_index: usize,
+    /// `(raw_xy, selected_cell, layer, entity_id, advance_from_id)`.
+    active: Option<((i16, i16), (u16, u16), MovementLayer, u64, bool)>,
+    curtained: usize,
+}
+
+/// Test composite for [`begin_launch`] + [`step_launch`] + [`finish_launch`]
+/// (production DRAIN: `superweapon::fire::launch`).
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn launch(
     sim: &mut Simulation,
     rules: &RuleSet,
@@ -128,31 +143,98 @@ pub(crate) fn launch(
     target_rx: u16,
     target_ry: u16,
     sw_type: InternedId,
-    frame_effects: &mut FrameEffects<'_>,
+    frame_effects: &mut crate::sim::world::FrameEffects<'_>,
 ) -> bool {
-    if !super::is_charged(&sim.super_weapons, owner, sw_type) {
-        return false;
-    }
-    super::spawn_cell_anim(
-        sim.object_placement_scope_depth(),
+    let Some(mut walk) = begin_launch(
         &mut sim.substrate,
         &mut sim.interner,
         &mut sim.terrain_objects,
         &sim.ore_growth_config,
         &mut sim.ore_growth_state,
         &sim.session,
+        &sim.object_placement_scope,
         &mut sim.scenario_rng,
         &mut sim.native_unique_ids,
         &mut sim.lifecycle_test_events,
         &mut sim.sound_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        &mut sim.map.resolved_terrain,
-        &sim.map.shared_cell_dummy,
-        &mut sim.map.overlay_grid,
-        &mut sim.map.smudge_grid,
+        &mut sim.map,
         &mut sim.dirty_cells,
+        &sim.super_weapons,
         &mut sim.alpha_shapes,
+        rules,
+        owner,
+        target_rx,
+        target_ry,
+        sw_type,
+    ) else {
+        return false;
+    };
+    while step_launch(
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.map,
+        sim.session.binary_frame(),
+        &mut walk,
+        rules,
+    ) {
+        sim.apply_call_follow_ups(rules, frame_effects);
+    }
+    finish_launch(&sim.interner, walk);
+    true
+}
+
+/// Launch case 1's opening for `owner`'s Super of type `sw_type` at
+/// `(target_rx, target_ry)`: checks charge, spawns the invoke anim, emits the
+/// launch/radar cues, and returns the 3x3 walk cursor for [`step_launch`].
+pub(super) fn begin_launch(
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    super_weapons: &SuperWeapons,
+    alpha_shapes: &mut AlphaShapes,
+    rules: &RuleSet,
+    owner: InternedId,
+    target_rx: u16,
+    target_ry: u16,
+    sw_type: InternedId,
+) -> Option<IronCurtainWalk> {
+    if !super::is_charged(super_weapons, owner, sw_type) {
+        return None;
+    }
+    super::spawn_cell_anim(
+        object_placement_scope.depth(),
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        &mut map.resolved_terrain,
+        &map.shared_cell_dummy,
+        &mut map.overlay_grid,
+        &mut map.smudge_grid,
+        dirty_cells,
+        alpha_shapes,
         rules,
         &rules.general.iron_curtain_invoke_anim,
         target_rx,
@@ -161,71 +243,97 @@ pub(crate) fn launch(
     // This case plays no positional cue: the target cell's centre, with no
     // Map lookup (a lookup off the map would stamp the shared Dummy).
     let world = crate::sim::components::DriveCoord::cell(target_rx, target_ry, 0).into();
-    sim.sound_events.emit(SimSoundEvent::SuperWeaponLaunched {
+    sounds.emit(SimSoundEvent::SuperWeaponLaunched {
         owner,
         sw_type,
         world,
     });
-    sim.sound_events.emit(SimSoundEvent::RadarEvent {
+    sounds.emit(SimSoundEvent::RadarEvent {
         radar: RadarEventRequest::new(RadarEventType::ImpactSilent, target_rx, target_ry),
     });
+    Some(IronCurtainWalk {
+        owner,
+        target_rx,
+        target_ry,
+        cells: native_cells_3x3(target_rx, target_ry).collect(),
+        cell_index: 0,
+        active: None,
+        curtained: 0,
+    })
+}
 
-    let mut curtained = 0;
-    for (x, y) in native_cells_3x3(target_rx, target_ry) {
-        let Some(((rx, ry), layer)) = selected_cell_list(
-            sim.map.resolved_terrain.as_ref(),
-            &sim.map.shared_cell_dummy,
-            x,
-            y,
-        ) else {
-            continue;
-        };
-        let mut next = sim
-            .substrate
-            .occupancy
-            .get(rx, ry)
-            .and_then(|cell| cell.first_on_layer(layer));
-        while let Some(id) = next {
-            if let Some(category) = sim
-                .substrate
+/// Advance `walk` to the next unlatched Techno, run [`curtain_object`], and
+/// return `true` so the caller drains follow-ups before [`live_successor`]
+/// reads the next occupant. Returns `false` once all 9 cells finish.
+pub(super) fn step_launch(
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    map: &WorldMap,
+    binary_frame: u32,
+    walk: &mut IronCurtainWalk,
+    rules: &RuleSet,
+) -> bool {
+    loop {
+        if let Some((xy, cell, layer, id, advance)) = walk.active {
+            if advance {
+                walk.active =
+                    live_successor(&substrate.occupancy, &substrate.entities, id, cell, layer)
+                        .map(|next| (xy, cell, layer, next, false));
+                continue;
+            }
+            if let Some(category) = substrate
                 .entities
                 .get(id)
                 .filter(|entity| !entity.chrono_warp_latch())
                 .map(|entity| entity.category())
             {
                 #[cfg(any(test, feature = "test-support"))]
-                observe(Observed::Curtain((x, y), id));
+                observe(Observed::Curtain(xy, id));
                 curtain_object(
-                    &mut sim.substrate,
-                    &mut sim.interner,
-                    sim.session.binary_frame(),
+                    substrate,
+                    interner,
+                    binary_frame,
                     rules,
                     id,
                     category,
-                    Some(owner),
+                    Some(walk.owner),
                     rules.general.iron_curtain_duration,
                 );
-                sim.apply_call_follow_ups(rules, frame_effects);
-                curtained += 1;
+                walk.curtained += 1;
+                walk.active = Some((xy, cell, layer, id, true));
+                return true;
             }
-            next = live_successor(
-                &sim.substrate.occupancy,
-                &sim.substrate.entities,
-                id,
-                (rx, ry),
-                layer,
-            );
+            walk.active =
+                live_successor(&substrate.occupancy, &substrate.entities, id, cell, layer)
+                    .map(|next| (xy, cell, layer, next, false));
+            continue;
         }
+        let Some(&(x, y)) = walk.cells.get(walk.cell_index) else {
+            return false;
+        };
+        walk.cell_index += 1;
+        let Some(((rx, ry), layer)) =
+            selected_cell_list(map.resolved_terrain.as_ref(), &map.shared_cell_dummy, x, y)
+        else {
+            continue;
+        };
+        walk.active = substrate
+            .occupancy
+            .get(rx, ry)
+            .and_then(|cell| cell.first_on_layer(layer))
+            .map(|first| ((x, y), (rx, ry), layer, first, false));
     }
+}
 
+/// Log completion of an [`IronCurtainWalk`].
+pub(super) fn finish_launch(interner: &StringInterner, walk: IronCurtainWalk) {
     log::info!(
         "IronCurtain launched at ({}, {}) by '{}', {} objects called",
-        target_rx,
-        target_ry,
-        sim.interner.resolve(owner),
-        curtained
+        walk.target_rx,
+        walk.target_ry,
+        interner.resolve(walk.owner),
+        walk.curtained
     );
-    true
 }
 
 impl Simulation {

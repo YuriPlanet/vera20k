@@ -98,16 +98,20 @@ impl ColorAddTable {
     /// Phobos `GeneralUtils::GetColorFromColorAdd`
     /// (`src/Utilities/GeneralUtils.cpp`): its pixel-format switch breaks after
     /// the RGB565 arm, so unlike [`Self::rgb565_word`] the word is only
-    /// `R<<11 | G<<5 | B`. An index outside the table answers 0.
-    ///
-    /// RESIDUAL: Phobos `[AudioVisual] ColorAddUse8BitRGB=yes` (default no)
-    /// reads the entry as 8-bit RGB instead; VERA does not read that key.
-    pub fn phobos_word(&self, index: i32) -> u16 {
+    /// `R<<11 | G<<5 | B`. With `[AudioVisual] ColorAddUse8BitRGB=yes` it
+    /// instead runs `Drawing::RGB_To_Int`, whose RGB565 shifts (`Drawing.h`,
+    /// the retail primary surface) downscale the entry's 0..=255 channels to
+    /// `R>>3<<11 | G>>2<<5 | B>>3`. An index outside the table answers 0.
+    pub fn phobos_word(&self, index: i32, use_8bit_rgb: bool) -> u16 {
         let Some(entry) = usize::try_from(index).ok().and_then(|i| self.slots.get(i)) else {
             return 0;
         };
         let [r, g, b] = entry.rgb.map(u32::from);
-        (r << 11 | g << 5 | b) as u16
+        if use_8bit_rgb {
+            ((r >> 3) << 11 | (g >> 2) << 5 | (b >> 3)) as u16
+        } else {
+            (r << 11 | g << 5 | b) as u16
+        }
     }
 }
 
@@ -391,6 +395,37 @@ mod tests {
             indexes.laser_target_color(),
             overflow_indexes.laser_target_color()
         );
+    }
+
+    #[test]
+    fn phobos_color_add_word_switches_to_eight_bit_rgb() {
+        let mut table = ColorAddTable::default();
+        table.slots[0].rgb = [24, 56, 0];
+        table.slots[1].rgb = [248, 4, 8];
+        // The RGB565-magnitude form keeps 24/56 as the red and green fields;
+        // the native multi-format word also ORs the other two arms.
+        assert_eq!(table.phobos_word(0, false), 0xC700);
+        assert_ne!(table.rgb565_word(0), table.phobos_word(0, false));
+        // ColorAddUse8BitRGB=yes routes through Drawing::RGB_To_Int with the
+        // retail RGB565 shifts: R>>3<<11 | G>>2<<5 | B>>3.
+        assert_eq!(table.phobos_word(1, true), 0xF821);
+        assert_eq!(table.phobos_word(1, false), 0xC088);
+        assert_eq!(table.phobos_word(99, false), 0);
+    }
+
+    #[test]
+    fn color_add_use_8bit_rgb_is_a_phobos_audio_visual_key() {
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::ruleset::RuleSet;
+
+        let off = RuleSet::from_ini(&IniFile::from_str("[AudioVisual]\n")).unwrap();
+        assert!(!off.general.color_add_use_8bit_rgb);
+        let on = RuleSet::from_ini(&IniFile::from_str(
+            "[AudioVisual]\nColorAddUse8BitRGB=yes\n",
+        ))
+        .unwrap();
+        assert!(on.general.color_add_use_8bit_rgb);
+        assert!(on.phobos(), "the Phobos reader marks the key's presence");
     }
 
     #[test]

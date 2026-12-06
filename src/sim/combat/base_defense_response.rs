@@ -514,6 +514,9 @@ pub(crate) fn respond_to_base_attack(
         // HouseClass::IsControlledByHuman @ 0x0050B730 also rejects campaign
         // PlayerControl, before suspension, responder RNG and cooldown writes.
         || owner_is_human(session, houses, victim_owner)
+        || houses
+            .get(&victim_owner)
+            .is_some_and(|house| house.commander_controls_units(rules))
         || attacker.lifecycle.in_limbo()
         // `0x00708114`: `[g_GameMode 0x00A8B238] == 0 && this->Is_Armed
         // (vt+0x2AC)` — an armed victim in that game mode defends itself

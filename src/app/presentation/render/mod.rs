@@ -179,6 +179,9 @@ impl RenderPhases {
     }
 }
 
+#[cfg(feature = "perf")]
+use crate::app::diagnostics::perf_recorder::RenderPerfStats;
+
 /// Output retained from one production game render.
 ///
 /// The counts are observation-only evidence derived from the same vectors
@@ -193,6 +196,9 @@ pub(crate) struct GameRenderOutput {
     pub particle_draws: Option<Vec<crate::app::presentation::instances::ParticleDrawObservation>>,
     /// Phase spans of this render, for the dashboard's meter and the performance panel.
     pub phases: Option<RenderPhases>,
+    /// Particle build and GPU pass/packed counters for the `perf` CSV.
+    #[cfg(feature = "perf")]
+    pub perf_stats: RenderPerfStats,
     /// The frame of this render's software cursor sprite, for a zoomed
     /// match's window pass (`window_ui::draw_battlefield`).
     pub software_cursor: Option<crate::app::presentation::ui_overlays::SoftwareCursorDraw>,
@@ -1213,6 +1219,21 @@ pub(crate) fn render_game(
                 .unwrap()
                 .duration_since(after_lights.unwrap()),
     });
+    #[cfg(feature = "perf")]
+    let perf_stats = {
+        let packed = state.renderer.terrain_draw_renderer.packed_frame_stats();
+        RenderPerfStats {
+            render_particles: world.particle_build.build_time,
+            particles_drawn: world.particle_build.particles_drawn,
+            translucent_particles_drawn: world.particle_build.translucent_particles_drawn,
+            render_passes: state.renderer.terrain_draw_renderer.closed_passes(),
+            render_submissions: state.renderer.terrain_draw_renderer.submissions() + 1,
+            packed_stages: packed.stages,
+            packed_waves: packed.waves,
+            packed_passes: packed.passes,
+            packed_pieces: packed.pieces,
+        }
+    };
     state
         .match_state
         .match_presentation
@@ -1224,6 +1245,8 @@ pub(crate) fn render_game(
         times,
         particle_draws: world.particle_draws,
         phases,
+        #[cfg(feature = "perf")]
+        perf_stats,
         software_cursor: ui.software_cursor_draw,
     })
 }

@@ -15,8 +15,8 @@
 
 # VERA20K
 
-VERA20K is a community-led rewrite of the original engine, `gamemd.exe`. Bring your own copy of
-Red Alert 2: Yuri's Revenge to start developing or gaming.
+VERA20K is a community-led open-source reimplementation of the Red Alert 2: Yuri's Revenge engine
+in Rust. Bring your own copy of the game to start developing or gaming.
 
 VERA20K is made by gamers, for gamers, and gamers have the final say in where it goes.
 
@@ -44,7 +44,7 @@ Contributors can take responsibility for engine areas, with broad freedom to mak
 move VERA20K forward.
 
 Maintainers will help with review, integration and merging. You'll keep full credit for your
-contribution.
+contribution. See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution terms.
 
 Admins: [Halvor Nikolai Rusten](https://github.com/hrusten), [风雨声](https://github.com/996666925), [Kironix](https://github.com/EncoreAlpha), [Randerion(HaoJun0823)](https://github.com/HaoJun0823), [libi](https://github.com/libi), [zzzzzzh123](https://github.com/zzzzzzh123), [八音盒](https://github.com/1372704087)
 
@@ -91,9 +91,10 @@ The game should now start up. Have fun developing and testing!
 
 ## How we work
 
-Most of the code is written by AI coding agents. They use Ghidra to study the original
-engine, then port its behavior to Rust and check it with [comparison tools](tools/native_oracle.md)
-and playtesting. Agents follow [AGENTS.md](AGENTS.md).
+Contributors build and maintain VERA20K with the help of AI coding agents under human direction
+and review. We study how the original game behaves, reimplement compatible mechanics and file
+formats in Rust, and verify compatibility with [comparison tools](tools/native_oracle.md) and
+playtesting. Agents follow [AGENTS.md](AGENTS.md).
 
 ## Customization
 
@@ -172,11 +173,19 @@ Command & Conquer and Red Alert, World-Altering Editor, Final Alert, YRpp, Ares,
 many others.
 
 Copyright © 2026 Halvor Nikolai Rusten and VERA20K contributors.
-Licensed under the [GPLv3](LICENSE-GPL) with [additional terms](LEGAL.md#additional-terms).
-Players supply their own Yuri's Revenge game files. Command &
-Conquer and Red Alert are trademarks of Electronic Arts Inc., and the screenshots and the app
-icon, Red Alert 2's red star, show game art owned by Electronic Arts. VERA20K is not affiliated
-with or endorsed by Electronic Arts.
+VERA20K is an independent Rust reimplementation built for compatibility with retail Red Alert 2:
+Yuri's Revenge game files. It does not distribute `gamemd.exe` or other retail Yuri's Revenge
+files. VERA20K's source code is licensed under the [GPLv3](LICENSE-GPL) with
+[additional terms](LEGAL.md#additional-terms) where applicable (see [LEGAL.md](LEGAL.md)). The
+project also includes third-party open-source components under their respective licenses, including
+those credited below. VERA20K's standalone branding artwork is All Rights Reserved (not licensed
+under the GPLv3), and the GPLv3 grants no trademark or branding rights (see
+[LEGAL.md](LEGAL.md#vera20k-branding)).
+
+Players supply their own Yuri's Revenge game files. Command & Conquer, Red Alert and Yuri's Revenge
+are trademarks of Electronic Arts Inc. The retail game files remain the property of Electronic Arts,
+and the screenshots and the app icon (Red Alert 2's red star) show game art owned by Electronic
+Arts. VERA20K is not affiliated with or endorsed by Electronic Arts.
 
 This product includes software developed by the [Ares Contributors](LICENSES/Ares.txt).
 
@@ -198,4 +207,3 @@ This product includes software developed by the [Kratos Authors](docs/en/kratos.
 - [Developer tools](tools/README.md): builds, tests and asset inspection.
 - [Map testing](tools/map_observation.md): scripted scenarios, screenshots and match observations.
 - [Native comparisons](tools/native_oracle.md): comparing behavior with the original game.
-- [Ghidra workflow](docs/en/ghidra-workflow.md): inspecting the original engine.

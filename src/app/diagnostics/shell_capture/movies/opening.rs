@@ -1372,7 +1372,10 @@ fn opening_observation(
                 "owner": sim.interner().resolve(entity.owner()),
                 "cell": [entity.position.rx(), entity.position.ry()],
                 "health": entity.health.current(),
-                "estimated_health": entity.estimated_health.get(),
+                "estimated_health": sim
+                    .entities()
+                    .estimated_health(entity.stable_id())
+                    .map_or(0, |h| h.get()),
                 "sampled_power_health": entity.building_power_health_sample(),
                 "damaged_mode": entity.building_art.damage_state_active(),
                 "damage_smoke_system": entity.seldom.damage_smoke_system_id,

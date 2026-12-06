@@ -848,7 +848,7 @@ pub(crate) enum TagNote {
     /// ([`Simulation::raise_house_attacked_tags`]).
     HouseAttacked(crate::sim::intern::InternedId),
     /// Ares' RaiseOwnerTagEvent on the owner's House Tags, then the modules'
-    /// ([`Simulation::raise_ares_super_event`]).
+    /// ([`raise_ares_super_event`]).
     AresSuper {
         owner: crate::sim::intern::InternedId,
         kind: i32,

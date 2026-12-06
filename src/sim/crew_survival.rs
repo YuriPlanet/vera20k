@@ -628,9 +628,12 @@ impl Simulation {
                     target,
                     Some((rules, &self.interner)),
                 );
-                if let Some(survivor) = self.substrate.entities.get_mut(id) {
+                if let Some((survivor, passive_scan)) =
+                    self.substrate.entities.get_mut_with_passive_scan(id)
+                {
                     crate::sim::mission::concrete_effects::represented_assign_target_admitted(
                         survivor,
+                        passive_scan,
                         target,
                         stored,
                         rules.ares_form(),

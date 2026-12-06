@@ -13,9 +13,9 @@
 
 # VERA20K
 
-VERA20K, özgün oyun motoru `gamemd.exe`'nin topluluk öncülüğünde geliştirilen yeniden
-yazımıdır. Geliştirmeye ya da oynamaya başlamak için kendi
-Red Alert 2: Yuri's Revenge kopyanızı getirin.
+VERA20K, Red Alert 2: Yuri's Revenge oyun motorunun topluluk öncülüğünde Rust ile geliştirilen
+açık kaynaklı yeniden uygulamasıdır. Geliştirmeye ya da oynamaya başlamak için kendi oyun
+kopyanızı getirin.
 
 VERA20K oyuncular tarafından, oyuncular için yapılıyor ve projenin nereye gideceğine son sözü
 oyuncular söylüyor.
@@ -44,7 +44,7 @@ Katkıda bulunanlar motorun belirli alanlarının sorumluluğunu üstlenebilir v
 ileriye taşıyan değişiklikleri geniş bir özgürlükle yapabilir.
 
 Bakımcılar inceleme, entegrasyon ve birleştirme konusunda yardımcı olur. Katkınız tamamen
-size atfedilir.
+size atfedilir. Katkı koşulları için [CONTRIBUTING.md](CONTRIBUTING.md) dosyasına bakın.
 
 Yöneticiler: [Halvor Nikolai Rusten](https://github.com/hrusten), [风雨声](https://github.com/996666925), [Kironix](https://github.com/EncoreAlpha), [Randerion(HaoJun0823)](https://github.com/HaoJun0823), [libi](https://github.com/libi), [zzzzzzh123](https://github.com/zzzzzzh123), [八音盒](https://github.com/1372704087)
 
@@ -91,9 +91,11 @@ Oyun artık açılmalı. Geliştirirken ve test ederken iyi eğlenceler!
 
 ## Nasıl çalışıyoruz
 
-Kodun büyük bölümünü yapay zekâ kodlama ajanları yazıyor. Ajanlar özgün motoru Ghidra ile
-inceliyor, ardından davranışını Rust'a aktarıyor ve [karşılaştırma araçları](tools/native_oracle.md)
-ile oyun testleri kullanarak kontrol ediyor. Ajanlar [AGENTS.md](AGENTS.md) dosyasını izler.
+Katkıda bulunanlar, VERA20K'yı insan yönlendirmesi ve incelemesi altında yapay zekâ kodlama
+ajanlarının yardımıyla geliştirip sürdürür. Orijinal oyunun nasıl davrandığını inceliyor, uyumlu
+oyun mekaniklerini ve dosya biçimlerini Rust ile yeniden uyguluyor ve uyumluluğu
+[karşılaştırma araçları](tools/native_oracle.md) ile oyun testleri kullanarak doğruluyoruz.
+Ajanlar [AGENTS.md](AGENTS.md) dosyasını izler.
 
 ## Özelleştirme
 
@@ -173,17 +175,28 @@ kaynak kodlarını GPL lisansıyla yayımlayan EA, World-Altering Editor, Final 
 Ares, Phobos ve daha nicelerine teşekkürler.
 
 Telif hakkı © 2026 Halvor Nikolai Rusten ve VERA20K'ya katkıda bulunanlar.
-[Ek koşullarla](LEGAL.md#additional-terms) birlikte [GPLv3](LICENSE-GPL) ile lisanslanmıştır.
-Oyuncular Red Alert 2: Yuri's Revenge
-dosyalarını kendi oyun kopyalarından sağlar.
-Command & Conquer ve Red Alert, Electronic Arts Inc. şirketinin ticari markalarıdır.
-Ekran görüntülerindeki ve uygulama simgesindeki (Red Alert 2'nin kırmızı yıldızı) oyun grafikleri
-Electronic Arts'a aittir. VERA20K, Electronic Arts ile bağlantılı değildir ve Electronic Arts
-tarafından desteklenmemektedir.
+VERA20K, perakende Red Alert 2: Yuri's Revenge oyun dosyalarıyla uyumlu olacak şekilde
+geliştirilen bağımsız bir Rust yeniden uygulamasıdır. `gamemd.exe` veya diğer perakende
+Yuri's Revenge dosyalarını dağıtmaz. VERA20K'nin kaynak kodu, geçerli olduğu yerlerde
+[ek koşullarla](LEGAL.md#additional-terms) birlikte [GPLv3](LICENSE-GPL) altında lisanslanmıştır
+(bkz. [LEGAL.md](LEGAL.md)). Proje ayrıca, aşağıda belirtilenler dâhil olmak üzere, kendi
+lisanslarına tabi üçüncü taraf açık kaynaklı bileşenler de içerir. VERA20K'nin bağımsız marka
+görsellerinin tüm hakları saklıdır (All Rights Reserved) ve bunlar GPLv3 altında lisanslanmamıştır;
+ayrıca GPLv3 hiçbir ticari marka veya marka kullanım hakkı vermez (bkz.
+[LEGAL.md](LEGAL.md#vera20k-branding)).
+
+Oyuncular Red Alert 2: Yuri's Revenge dosyalarını kendi oyun kopyalarından sağlar.
+Command & Conquer, Red Alert ve Yuri's Revenge, Electronic Arts Inc. şirketinin ticari markalarıdır.
+Perakende oyun dosyaları Electronic Arts'ın mülkiyetinde kalır; ekran görüntülerindeki ve
+uygulama simgesindeki (Red Alert 2'nin kırmızı yıldızı) oyun grafikleri Electronic Arts'a
+aittir. VERA20K, Electronic Arts ile bağlantılı değildir ve Electronic Arts tarafından
+desteklenmemektedir.
 
 This product includes software developed by the [Ares Contributors](LICENSES/Ares.txt).
 
 This product includes software developed by the [Phobos Developers](docs/en/phobos.md#original-project-and-authors).
+
+This product includes software developed by the [Kratos Authors](docs/en/kratos.md#original-project-and-authors).
 
 **VERA20K'yı paylaşmadan, satmadan veya fork'lamadan önce [yasal bildirimi](LEGAL.md) okuyun.**
 
@@ -193,11 +206,10 @@ This product includes software developed by the [Phobos Developers](docs/en/phob
 - [WebAssembly önizlemesi](docs/en/wasm.md): tarayıcıda çalışan, isteğe bağlı tek oyunculu bir derleme.
 - [Mod yapım kılavuzu](docs/en/modding.md): modların neleri yapıp neleri yapamayacağı ve VERA20K ile orijinal oyun arasındaki farklar.
 - [INI profilleri](docs/en/ini-roots.md): kural, grafik ve yapay zekâ dosyalarını seçme.
-- [Ares](docs/en/ares.md), [Phobos](docs/en/phobos.md) ve [NPatch](docs/en/npatch.md): eklenti desteği ve sınırlamaları.
+- [Ares](docs/en/ares.md), [Phobos](docs/en/phobos.md), [Kratos](docs/en/kratos.md), [NPatch](docs/en/npatch.md) ve [VeraX](docs/en/verax.md): eklenti desteği ve sınırlamaları.
 - [Motora genel bakış](docs/en/index.md): kodun düzeni ve motorun parçalarının nasıl bir araya geldiği.
 - [Geliştirici araçları](tools/README.md): derlemeler, testler ve oyun kaynaklarının incelenmesi.
 - [Harita testleri](tools/map_observation.md): betikli test senaryoları, ekran görüntüleri ve maç gözlemleri.
 - [Orijinalle karşılaştırmalar](tools/native_oracle.md): davranışı orijinal oyunla karşılaştırma.
-- [Ghidra iş akışı](docs/en/ghidra-workflow.md): orijinal motoru inceleme.
 
 [README.md](README.md) dosyasının çevirisidir; lütfen İngilizce sürümle güncel tutun.

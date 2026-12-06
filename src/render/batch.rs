@@ -279,6 +279,7 @@ pub(crate) fn create_unorm_texture_view_on_device(
     let texture: wgpu::Texture = device.create_texture_with_data(
         queue,
         &wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some(label),
             size: wgpu::Extent3d {
                 width,
@@ -309,6 +310,7 @@ fn page_texture_on_device(
     device.create_texture_with_data(
         queue,
         &wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("Batch Texture"),
             size: wgpu::Extent3d {
                 width,
@@ -339,6 +341,7 @@ fn source_index_texture_on_device(
         .create_texture_with_data(
             queue,
             &wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
                 label: Some("SHP source palette indices"),
                 size: wgpu::Extent3d {
                     width,
@@ -1034,6 +1037,7 @@ impl BatchRenderer {
         let picture_ramps = device.create_texture_with_data(
             queue,
             &wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
                 label: Some("Picture house ramps"),
                 size: wgpu::Extent3d {
                     width: ramps_width,
@@ -1483,6 +1487,7 @@ impl BatchRenderer {
                 ],
             });
         let zshape_skips: wgpu::Texture = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("ZShape skip table"),
             size: wgpu::Extent3d {
                 width: super::zshape_skips::SKIP_TABLE_ROWS,
@@ -1811,6 +1816,7 @@ impl BatchRenderer {
         format: wgpu::TextureFormat,
     ) -> BatchTexture {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("Batch Render Target"),
             size: wgpu::Extent3d {
                 width,
@@ -1904,6 +1910,7 @@ impl BatchRenderer {
         usage: wgpu::TextureUsages,
     ) -> BatchTexture {
         let texture: wgpu::Texture = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("unit_atlas_r8uint"),
             size: wgpu::Extent3d {
                 width,
@@ -2026,6 +2033,7 @@ impl BatchRenderer {
     ) -> (BatchTexture, wgpu::Texture, wgpu::Texture) {
         let target = |label, format| {
             device.create_texture(&wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
                 label: Some(label),
                 size: wgpu::Extent3d {
                     width,
@@ -2089,6 +2097,7 @@ impl BatchRenderer {
         palette: &wgpu::TextureView,
     ) -> (BatchTexture, wgpu::Texture) {
         let indices = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("SHP atlas palette indices"),
             size: wgpu::Extent3d {
                 width,
@@ -2666,6 +2675,7 @@ impl BatchRenderer {
         let texture: wgpu::Texture = device.create_texture_with_data(
             queue,
             &wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
                 label: Some("Updatable Batch Texture"),
                 size: wgpu::Extent3d {
                     width,

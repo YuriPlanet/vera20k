@@ -1081,6 +1081,7 @@ impl Simulation {
                                 raw_ambient_damage,
                                 &mut self.scenario_rng,
                                 Some(&mut host),
+                                rules.general.collapse_isolated_fences,
                             )
                         };
                         #[cfg(any(test, feature = "test-support"))]

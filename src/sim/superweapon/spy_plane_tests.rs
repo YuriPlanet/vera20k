@@ -582,7 +582,11 @@ fn retail_spy_plane_photographs_the_target_and_leaves() {
         frames += 1;
         snapshots += camera_sounds(&rules, &sim);
         let current = sim.substrate.entities.get(plane).map(|entity| {
-            saw_body_counter_advance |= entity.body_frame_counter.get() != 0;
+            saw_body_counter_advance |= sim
+                .substrate
+                .entities
+                .body_frame_counter(plane)
+                .is_some_and(|c| c.get() != 0);
             entity.mission.current()
         });
         if overfly.is_none() && current == Some(MissionId::from_known(MissionType::SpyplaneOverfly))
