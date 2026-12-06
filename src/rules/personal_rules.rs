@@ -252,8 +252,10 @@ fn terrain_deformation(root: &IniFile) -> String {
 ///   (`[FlakGuyAAGunE]`, Damage 8 twice) does less than a veteran's, and an
 ///   elite Flak Track's (`[FlakTrackAAGunE]`, Range 8) reaches less far than
 ///   a rookie's (`[FlakTrackAAGun]`, Range 10). An elite weapon's burst
-///   neither hits less hard nor reaches less far than the rookie's shot,
-///   raised only as far as that needs: `[FlakGuyAAGunE]` Damage 8 to 12,
+///   neither hits less hard nor reaches less far than the rookie's shot:
+///   `[FlakGuyAAGunE]` Damage 8 to 15, so the elite trooper also outdoes a
+///   veteran once the burst's gap, the random reload frames and the rounded
+///   firepower bonus count,
 ///   `[FlakTrackAAGunE]` Range 8 to 10 and, for consistency (the Flak Cannon
 ///   seldom gains veterancy), `[FlakWeaponE]` Range 10 to 12. The others
 ///   keep their Damage; all keep `Burst=2`.
@@ -287,7 +289,7 @@ fn original_data_fixes(root: &IniFile) -> String {
     let flak: [(&str, Option<(i32, &str)>, Option<(f64, &str)>); 3] = [
         ("FlakWeaponE", None, Some((10.0, "12"))),
         ("FlakTrackAAGunE", None, Some((8.0, "10"))),
-        ("FlakGuyAAGunE", Some((8, "12")), None),
+        ("FlakGuyAAGunE", Some((8, "15")), None),
     ];
     for (weapon, damage_fix, range_fix) in flak {
         if let Some((retail, value)) = damage_fix
@@ -610,7 +612,7 @@ mod tests {
         let on = scenario(RETAIL_SLIPS.as_bytes(), true);
         // No elite Flak burst hits less hard or reaches less far than the
         // rookie's shot; Burst=2 stays.
-        assert_eq!(on.0, [(35, 12, 2), (20, 10, 2), (12, 8, 2)]);
+        assert_eq!(on.0, [(35, 12, 2), (20, 10, 2), (15, 8, 2)]);
         assert_eq!(on.1.as_deref(), Some("InvisibleLow"));
         assert_eq!(on.2, off.2, "the Mirage Tank keeps retail's weapons");
         assert_eq!((on.3, on.4, on.5), (true, true, true));
