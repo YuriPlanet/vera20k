@@ -95,6 +95,7 @@ fn assert_light_lifecycle(map: &str, packet: &'static str) {
             for event in events.take_pending() {
                 match event {
                     LightingEvent::Radiation {
+                        site: _,
                         center: at,
                         source: next,
                     } => {
@@ -223,10 +224,11 @@ fn assert_light_lifecycle(map: &str, packet: &'static str) {
                     bytes,
                     "raw component round-trip preserves retained clock bytes"
                 );
+                let site = world.radiation.site_at(center).unwrap().id();
                 world
                     .radiation
                     .sites
-                    .get_mut(&center)
+                    .get_mut(&site)
                     .unwrap()
                     .light
                     .timer
@@ -356,10 +358,14 @@ fn field_operations_match_native_overlap_controls() {
                         state.tick_decay(frame, &rules, terrain, &mut lights);
                     }
                 }
-                "decay" => state.decay_step(cell(&action["cell"]), terrain),
+                "decay" => {
+                    let site = state.site_at(cell(&action["cell"])).unwrap().id();
+                    state.decay_step(site, terrain, false, 0)
+                }
                 "decrease" => {
                     let effective = effective_radiation(&rules, None);
-                    state.decrease_site_levels(cell(&action["cell"]), terrain, &effective)
+                    let site = state.site_at(cell(&action["cell"])).unwrap().id();
+                    state.decrease_site_levels(site, terrain, &effective, false)
                 }
                 other => panic!("unknown native action {other}"),
             }
@@ -445,7 +451,8 @@ fn restore_rejects_missing_or_duplicate_radiation_update_slots() {
         None,
         &mut crate::sim::light_sources::LightingSources::default(),
     );
-    sim.radiation.creation_order.push((10, 10));
+    let id = sim.radiation.sites().next().expect("site").id();
+    sim.radiation.creation_order.push(id);
     assert_eq!(
         sim.restore_after_snapshot_load(),
         Err(SnapshotRestoreError::InvalidRadiationSiteOrder(
@@ -525,10 +532,11 @@ fn serialized_radius_that_changes_future_decay_is_hash_relevant() {
     let mut restored = crate::sim::world::Simulation::new();
     *restored.radiation =
         save_codec::deserialize(&save_codec::serialize(&original.radiation).unwrap()).unwrap();
+    let site = restored.radiation.site_at((17, 24)).unwrap().id();
     restored
         .radiation
         .sites
-        .get_mut(&(17, 24))
+        .get_mut(&site)
         .unwrap()
         .radius_leptons += 1;
     assert_eq!(original.restore_after_snapshot_load(), Ok(()));

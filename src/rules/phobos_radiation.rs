@@ -23,13 +23,14 @@
 //! retained `NativeRulesRegistryState` owns the catalog's lifetime and the
 //! reached passes; `sim::radiation` owns site and damage consumption. The
 //! per-type `RadSiteWarhead.Detonate(.Full)`, `RadHasOwner` and `RadHasInvoker`
-//! keys are read and retained here but not consumed: warhead detonation from
-//! a radiation site and radiation damage attribution are separate chains.
+//! keys are consumed by the receivers in `sim::combat::receiver_radiation`.
+//! Every read is a Phobos-key read, so a game whose rules hold one of these
+//! keys turns the Phobos switch on; the values are otherwise ignored while
+//! [`RuleSet::phobos`](crate::rules::ruleset::RuleSet::phobos) is off.
 
-#[cfg(feature = "phobos")]
 use crate::rules::ini_parser::IniFile;
-#[cfg(feature = "phobos")]
 use crate::rules::ini_value::truncate_native_bytes;
+use crate::rules::phobos_switch::phobos_read;
 use crate::rules::ruleset::RadiationRules;
 use crate::util::fixed_math::SimFixed;
 
@@ -39,7 +40,6 @@ pub(crate) const DEFAULT_RADIATION_TYPE: &str = "Radiation";
 
 /// `Enumerable` stores `Name[32]` with `_TRUNCATE`, so the payload is 31
 /// bytes (`RadTypeClass` shares `Utilities/TemplateDef.h`'s readers).
-#[cfg(feature = "phobos")]
 const NAME_PAYLOAD_BYTES: usize = 0x1F;
 
 /// One `[RadiationTypes]` entry. Every field is `Nullable` in native terms:
@@ -74,7 +74,6 @@ impl RadiationType {
         }
     }
 
-    #[cfg(feature = "phobos")]
     pub(crate) fn name(&self) -> &str {
         &self.name
     }
@@ -133,20 +132,14 @@ pub(crate) struct EffectiveRadiation<'a> {
 }
 
 impl EffectiveRadiation<'_> {
-    /// Every value from the globals: what a build without the Phobos
-    /// capability, or a catalog without the bound entry, resolves to.
+    /// Every value from the globals: what a game without the Phobos switch,
+    /// or a catalog without the bound entry, resolves to.
     pub(crate) fn from_globals(rules: &RadiationRules) -> EffectiveRadiation<'_> {
         EffectiveRadiation {
             duration_multiple: rules.duration_multiple,
             application_delay: rules.application_delay,
-            #[cfg(feature = "phobos")]
             application_delay_building: rules.application_delay_building,
-            #[cfg(not(feature = "phobos"))]
-            application_delay_building: 0,
-            #[cfg(feature = "phobos")]
             building_damage_max_count: rules.building_damage_max_count,
-            #[cfg(not(feature = "phobos"))]
-            building_damage_max_count: -1,
             level_max: rules.level_max,
             level_delay: rules.level_delay,
             light_delay: rules.light_delay,
@@ -155,21 +148,9 @@ impl EffectiveRadiation<'_> {
             tint_factor: rules.tint_factor,
             color: rules.color,
             site_warhead: &rules.site_warhead,
-            #[cfg(feature = "phobos")]
-            site_warhead_detonate: rules.site_warhead_detonate,
-            #[cfg(not(feature = "phobos"))]
             site_warhead_detonate: false,
-            #[cfg(feature = "phobos")]
-            site_warhead_detonate_full: rules.site_warhead_detonate_full,
-            #[cfg(not(feature = "phobos"))]
             site_warhead_detonate_full: true,
-            #[cfg(feature = "phobos")]
-            has_owner: rules.has_owner,
-            #[cfg(not(feature = "phobos"))]
             has_owner: false,
-            #[cfg(feature = "phobos")]
-            has_invoker: rules.has_invoker,
-            #[cfg(not(feature = "phobos"))]
             has_invoker: false,
         }
     }
@@ -191,22 +172,16 @@ impl RadiationTypeCatalog {
         }
     }
 
-    #[cfg(all(test, feature = "phobos"))]
+    #[cfg(test)]
     pub(crate) fn entries(&self) -> &[RadiationType] {
         &self.types
     }
 
-    /// Every retained entry's canonical name, in allocation order: the
-    /// default `Radiation` entry first, then each pass's `[RadiationTypes]`
-    /// append. The load-time report names them so a mod's catalog can be
-    /// traced without deploying anything.
-    #[cfg(feature = "phobos")]
     pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
         self.types.iter().map(|entry| entry.name.as_str())
     }
 
     /// Native case-insensitive lookup retaining the first spelling.
-    #[cfg(feature = "phobos")]
     pub(crate) fn entry(&self, name: &str) -> Option<&RadiationType> {
         self.types
             .iter()
@@ -217,7 +192,6 @@ impl RadiationTypeCatalog {
     /// `Radiation` entry when the name is absent or unknown
     /// (`Valueable<RadTypeClass*>::Read<true>` keeps the constructor's
     /// `FindOrAllocate(GameStrings::Radiation)`).
-    #[cfg(feature = "phobos")]
     pub(crate) fn bound_entry(&self, name: Option<&str>) -> Option<&RadiationType> {
         match name {
             Some(name) => self
@@ -229,7 +203,6 @@ impl RadiationTypeCatalog {
 
     /// Effective values for a bound type name. An empty catalog, or a bound
     /// name the catalog does not hold, resolves entirely from the globals.
-    #[cfg(feature = "phobos")]
     pub(crate) fn effective<'a>(
         &'a self,
         rules: &'a RadiationRules,
@@ -241,18 +214,12 @@ impl RadiationTypeCatalog {
         EffectiveRadiation {
             duration_multiple: entry.duration_multiple.unwrap_or(rules.duration_multiple),
             application_delay: entry.application_delay.unwrap_or(rules.application_delay),
-            #[cfg(feature = "phobos")]
             application_delay_building: entry
                 .application_delay_building
                 .unwrap_or(rules.application_delay_building),
-            #[cfg(not(feature = "phobos"))]
-            application_delay_building: entry.application_delay_building.unwrap_or(0),
-            #[cfg(feature = "phobos")]
             building_damage_max_count: entry
                 .building_damage_max_count
                 .unwrap_or(rules.building_damage_max_count),
-            #[cfg(not(feature = "phobos"))]
-            building_damage_max_count: entry.building_damage_max_count.unwrap_or(-1),
             level_max: entry.level_max.unwrap_or(rules.level_max),
             level_delay: entry.level_delay.unwrap_or(rules.level_delay),
             light_delay: entry.light_delay.unwrap_or(rules.light_delay),
@@ -271,26 +238,14 @@ impl RadiationTypeCatalog {
             ),
             color: entry.color.unwrap_or(rules.color),
             site_warhead: entry.site_warhead.as_deref().unwrap_or(&rules.site_warhead),
-            #[cfg(feature = "phobos")]
             site_warhead_detonate: entry
                 .site_warhead_detonate
                 .unwrap_or(rules.site_warhead_detonate),
-            #[cfg(not(feature = "phobos"))]
-            site_warhead_detonate: entry.site_warhead_detonate.unwrap_or(false),
-            #[cfg(feature = "phobos")]
             site_warhead_detonate_full: entry
                 .site_warhead_detonate_full
                 .unwrap_or(rules.site_warhead_detonate_full),
-            #[cfg(not(feature = "phobos"))]
-            site_warhead_detonate_full: entry.site_warhead_detonate_full.unwrap_or(true),
-            #[cfg(feature = "phobos")]
             has_owner: entry.has_owner.unwrap_or(rules.has_owner),
-            #[cfg(not(feature = "phobos"))]
-            has_owner: entry.has_owner.unwrap_or(false),
-            #[cfg(feature = "phobos")]
             has_invoker: entry.has_invoker.unwrap_or(rules.has_invoker),
-            #[cfg(not(feature = "phobos"))]
-            has_invoker: entry.has_invoker.unwrap_or(false),
         }
     }
 
@@ -300,8 +255,17 @@ impl RadiationTypeCatalog {
     /// whether or not this pass carries the list. `Nullable` reads keep
     /// prior values when the key is absent, so a nonempty read replaces and
     /// an omitted one retains.
-    #[cfg(feature = "phobos")]
+    ///
+    /// Every read is inside [`phobos_read`], so a present `[RadiationTypes]`
+    /// list, a registered custom type's key or a per-type `[Radiation]` key
+    /// turns the Phobos switch on for this game. Stock `[Radiation]` keys are
+    /// also read by the stock projection, so they remain stock keys and do
+    /// not open the switch by themselves.
     pub(crate) fn apply_pass(&mut self, pass: &IniFile) {
+        phobos_read(|| self.apply_pass_inner(pass));
+    }
+
+    fn apply_pass_inner(&mut self, pass: &IniFile) {
         if let Some(list) = pass.section("RadiationTypes") {
             // Phobos Enumerable::LoadFromINIList reads each physical key
             // through ReadString with Phobos::readBuffer[2048] before lookup.
@@ -332,11 +296,58 @@ impl RadiationTypeCatalog {
                 continue;
             };
             let entry = &mut self.types[index];
-            if section.is_present("RadDurationMultiple") {
-                entry.duration_multiple = Some(section.read_int("RadDurationMultiple", 0));
-            }
-            if section.is_present("RadApplicationDelay") {
-                entry.application_delay = Some(section.read_int("RadApplicationDelay", 0));
+            // The default entry's section is the stock `[Radiation]` the
+            // vanilla `RadiationRules` reader also owns. Its stock keys stay
+            // absent here and fall back to those globals; reading them here
+            // would record them as Phobos-only pass reads and turn the switch
+            // on for retail data. A custom type's own section has no stock
+            // reader, so every key there is a Phobos key.
+            let stock_section = name.eq_ignore_ascii_case(DEFAULT_RADIATION_TYPE);
+            if !stock_section {
+                if section.is_present("RadDurationMultiple") {
+                    entry.duration_multiple = Some(section.read_int("RadDurationMultiple", 0));
+                }
+                if section.is_present("RadApplicationDelay") {
+                    entry.application_delay = Some(section.read_int("RadApplicationDelay", 0));
+                }
+                if section.is_present("RadLevelMax") {
+                    entry.level_max = Some(section.read_int("RadLevelMax", 0));
+                }
+                // Both are divisors (`RadSiteClass::Activate @ 0x0065B726`); the
+                // global reader clamps them to 1 and a type's own value gets the
+                // same floor, where gamemd would divide by zero.
+                if section.is_present("RadLevelDelay") {
+                    entry.level_delay = Some(section.read_int("RadLevelDelay", 0).max(1));
+                }
+                if section.is_present("RadLightDelay") {
+                    entry.light_delay = Some(section.read_int("RadLightDelay", 0).max(1));
+                }
+                if section.is_present("RadLevelFactor") {
+                    entry.level_factor = Some(section.read_double("RadLevelFactor", 0.0));
+                }
+                if section.is_present("RadLightFactor") {
+                    entry.light_factor = Some(section.read_double("RadLightFactor", 0.0));
+                }
+                if section.is_present("RadTintFactor") {
+                    entry.tint_factor = Some(section.read_double("RadTintFactor", 0.0));
+                }
+                if section.is_present("RadColor") {
+                    // An empty raw value keeps the parsed zero triple, where
+                    // native's ColorStruct read leaves the field null; the
+                    // global fallback covers absent keys.
+                    let [red, green, blue] = section.read_color_rgb("RadColor", [0, 0, 0], None);
+                    entry.color = Some((red, green, blue));
+                }
+                if section.is_present("RadSiteWarhead") {
+                    // ReadString with the shared capacity; an empty or `none`
+                    // name binds no warhead, which the damage path skips.
+                    entry.site_warhead = Some(
+                        section
+                            .read_name("RadSiteWarhead", 0x80)
+                            .unwrap_or("")
+                            .to_owned(),
+                    );
+                }
             }
             if section.is_present("RadApplicationDelay.Building") {
                 entry.application_delay_building =
@@ -345,44 +356,6 @@ impl RadiationTypeCatalog {
             if section.is_present("RadBuildingDamageMaxCount") {
                 entry.building_damage_max_count =
                     Some(section.read_int("RadBuildingDamageMaxCount", 0));
-            }
-            if section.is_present("RadLevelMax") {
-                entry.level_max = Some(section.read_int("RadLevelMax", 0));
-            }
-            // Both are divisors (`RadSiteClass::Activate @ 0x0065B726`); the
-            // global reader clamps them to 1 and a type's own value gets the
-            // same floor, where gamemd would divide by zero.
-            if section.is_present("RadLevelDelay") {
-                entry.level_delay = Some(section.read_int("RadLevelDelay", 0).max(1));
-            }
-            if section.is_present("RadLightDelay") {
-                entry.light_delay = Some(section.read_int("RadLightDelay", 0).max(1));
-            }
-            if section.is_present("RadLevelFactor") {
-                entry.level_factor = Some(section.read_double("RadLevelFactor", 0.0));
-            }
-            if section.is_present("RadLightFactor") {
-                entry.light_factor = Some(section.read_double("RadLightFactor", 0.0));
-            }
-            if section.is_present("RadTintFactor") {
-                entry.tint_factor = Some(section.read_double("RadTintFactor", 0.0));
-            }
-            if section.is_present("RadColor") {
-                // An empty raw value keeps the parsed zero triple, where
-                // native's ColorStruct read leaves the field null; the
-                // global fallback covers absent keys.
-                let [red, green, blue] = section.read_color_rgb("RadColor", [0, 0, 0], None);
-                entry.color = Some((red, green, blue));
-            }
-            if section.is_present("RadSiteWarhead") {
-                // ReadString with the shared capacity; an empty or `none`
-                // name binds no warhead, which the damage path skips.
-                entry.site_warhead = Some(
-                    section
-                        .read_name("RadSiteWarhead", 0x80)
-                        .unwrap_or("")
-                        .to_owned(),
-                );
             }
             if section.is_present("RadSiteWarhead.Detonate") {
                 entry.site_warhead_detonate =
@@ -402,27 +375,23 @@ impl RadiationTypeCatalog {
     }
 }
 
-/// Resolve one site's effective radiation values. A Phobos build resolves
-/// the bound catalog entry; every other build, and a Phobos build whose
-/// catalog is absent, resolves the globals.
+/// Resolve one site's effective radiation values. A Phobos game resolves the
+/// bound catalog entry; a game with the switch off, or a catalog without the
+/// bound entry, resolves the globals.
 pub(crate) fn effective_radiation<'a>(
     rules: &'a crate::rules::ruleset::RuleSet,
     rad_type: Option<&str>,
 ) -> EffectiveRadiation<'a> {
-    #[cfg(feature = "phobos")]
-    {
+    if rules.phobos() {
         rules
             .radiation
             .radiation_types
             .effective(&rules.radiation, rad_type)
-    }
-    #[cfg(not(feature = "phobos"))]
-    {
-        let _ = rad_type;
+    } else {
         EffectiveRadiation::from_globals(&rules.radiation)
     }
 }
 
-#[cfg(all(test, tests_rules_o_z, feature = "phobos"))]
+#[cfg(all(test, tests_rules_o_z))]
 #[path = "phobos_radiation_tests.rs"]
 mod tests;

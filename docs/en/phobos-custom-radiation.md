@@ -6,10 +6,9 @@ lang: en
 
 # Optional Phobos custom radiation types
 
-This Phobos feature is not ported yet, so no build has it. Once ported, it will
-register `[RadiationTypes]`, bind object weapons with `RadType=`, and read the
-per-type radiation keys. Default builds retain the original single global
-`[Radiation]` configuration.
+With the Phobos switch on, the game registers `[RadiationTypes]`, binds object
+weapons with `RadType=`, and reads the per-type radiation keys. With the switch
+off it retains the original single global `[Radiation]` configuration.
 
 Each weapon's `RadType=` names a `[RadiationTypes]` entry; an absent, empty or
 unknown name binds the default `Radiation` entry, which reads the vanilla
@@ -64,6 +63,15 @@ false, each type's own `RadApplicationDelay` gates its sites instead of the
 shared global gate. A type whose warhead does not resolve deals no damage, as
 native's missing-warhead skip does.
 
+A second detonation merges into an existing site only when its center, spread,
+bound type and invoker agree; otherwise it becomes an independent site even at
+the same center. Each cell keeps one integer contribution per site, so two
+sources of the same type at one cell sum there while different types are
+damaged separately. This differs from retail, which adds every detonation at a
+center into one site and whose cell total then passes through one global
+`RadLevelFactor`; where a mod relies on that, its numbers may need retuning.
+The per-site contributions enter the simulation state hash and the save.
+
 `RadColor` reaches the field through the site's light, and the theater has no
 say in a Phobos build. Retail `RadSiteClass::Activate` substitutes signed -128
 for the red and blue channels when `Scenario+1258 == SNOW1`
@@ -78,7 +86,9 @@ capability keeps the retail substitution.
 The retained Rules registry owns the ordered catalog; the type's canonical
 name and the bound weapon IDs enter the simulation configuration hash, and the
 catalog crosses the save boundary with the retained Rules records. A save
-records the build capability and cannot load in the other mode.
+written before this writer stores retail's center-keyed sites and gains
+identities when loaded; a Phobos save stores the identity-keyed sites and
+per-site cell contributions directly. Both shapes load into the same world.
 
 `RadHasOwner` and `RadHasInvoker` attribute a site's damage.
 `RadSiteExt::CreateInstance` copies the detonating round's house and firer onto
@@ -112,5 +122,9 @@ missing-warhead skip does.
 
 ## Residuals
 
-Building radiation currently uses the neutral direct receiver.
+`RadSiteWarhead.Detonate.Full` currently runs the stock single-animation
+detonation tail. Phobos' extra `AnimList`/`SplashList` selection, its
+`Conventional.IgnoreUnits` gate and the `phobos_anim` configuration remain
+outside this chain. The `RadBuildingDamageMaxCount` hook tests a counter Phobos
+never increments, so the key has no observable effect in either build.
 This feature does not load Phobos DLLs or establish complete mod compatibility.

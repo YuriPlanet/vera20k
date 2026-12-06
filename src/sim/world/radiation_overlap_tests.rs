@@ -194,6 +194,7 @@ fn saved_deso_fields_decay_on_the_first_resumed_frame() {
         .iter()
         .filter_map(|event| match event {
             crate::sim::light_sources::LightingEvent::Radiation {
+                site: _,
                 center,
                 source: Some(_),
             } => Some(*center),
