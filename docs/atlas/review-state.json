@@ -202,6 +202,14 @@
       "updated": "2026-12-06T16:01:13Z",
       "ai": true,
       "human": false
+    },
+    "en/phobos-parallel-ai-queues.md": {
+      "status": "ok",
+      "note": "AI review after Phobos per-category AI clone limits implementation",
+      "hash": "549439023a6c2cdb13c22c5a7f3905b7f442372d996b1aa918f6acb7876ebaf3",
+      "updated": "2026-12-06T16:08:54Z",
+      "ai": true,
+      "human": false
     }
   }
 }
