@@ -105,6 +105,97 @@ pub(crate) fn dump_rgba<'a>(
     );
 }
 
+/// Where a dumped sprite was decoded from: its SHP file, frame index and
+/// palette file, as the sprite's renderer read them.
+pub(crate) struct SpriteSource {
+    pub(crate) file: String,
+    pub(crate) frame: usize,
+    pub(crate) palette: &'static str,
+}
+
+/// One dumped sprite and its origin, for [`dump_manifest`].
+pub(crate) struct ManifestRow<'a> {
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) rgba: &'a [u8],
+    pub(crate) source: &'a SpriteSource,
+    /// `overlay`, `terrain`, `rubble` or `smudge`.
+    pub(crate) category: &'a str,
+}
+
+/// The manifest's file name in the `VERA20K_HD_DUMP_TERRAIN` folder.
+const MANIFEST: &str = "manifest.tsv";
+
+/// The manifest's header line.
+const MANIFEST_HEADER: &str = "hash\tfile\tframe\tpalette\tcategory\ttheater";
+
+/// Append a line to `manifest.tsv` in the `VERA20K_HD_DUMP_TERRAIN` folder
+/// for each of `rows` whose hash it lacks, whether or not the pack has its
+/// picture: the hash of [`dump_rgba`]'s `<hash>.srgba`, then the SHP file,
+/// frame, palette, category and `theater`, tab-separated. Nothing when the
+/// variable is unset.
+pub(crate) fn dump_manifest<'a>(theater: &str, rows: impl IntoIterator<Item = ManifestRow<'a>>) {
+    let Some(dump) = std::env::var_os("VERA20K_HD_DUMP_TERRAIN").map(PathBuf::from) else {
+        return;
+    };
+    let path = dump.join(MANIFEST);
+    let existing = std::fs::read_to_string(&path).unwrap_or_default();
+    let mut text = String::new();
+    let added = manifest_lines(&existing, theater, rows, &mut text);
+    if existing.is_empty() {
+        text.insert_str(0, &format!("{MANIFEST_HEADER}\n"));
+    }
+    use std::io::Write as _;
+    let written = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .and_then(|mut file| file.write_all(text.as_bytes()));
+    match written {
+        Ok(()) => log::info!(
+            "HD art dump: {added} new manifest lines in {}",
+            path.display()
+        ),
+        Err(error) => log::warn!("HD art dump: {} not written: {error}", path.display()),
+    }
+}
+
+/// The lines [`dump_manifest`] appends to a manifest holding `existing`, into
+/// `out`: one per row whose hash neither `existing` nor an earlier row has.
+/// Returns how many.
+fn manifest_lines<'a>(
+    existing: &str,
+    theater: &str,
+    rows: impl IntoIterator<Item = ManifestRow<'a>>,
+    out: &mut String,
+) -> usize {
+    let mut seen: std::collections::HashSet<String> = existing
+        .lines()
+        .skip(1)
+        .filter_map(|line| line.split('\t').next())
+        .map(str::to_owned)
+        .collect();
+    let mut added = 0;
+    for row in rows {
+        if row.width == 0
+            || row.height == 0
+            || row.rgba.len() != (row.width * row.height * 4) as usize
+        {
+            continue;
+        }
+        let hash = format!("{:016x}", tile_hash(row.width, row.height, row.rgba));
+        if !seen.insert(hash.clone()) {
+            continue;
+        }
+        out.push_str(&format!(
+            "{hash}\t{}\t{}\t{}\t{}\t{theater}\n",
+            row.source.file, row.source.frame, row.source.palette, row.category
+        ));
+        added += 1;
+    }
+    added
+}
+
 /// VERA-only, experimental (`docs/en/zoom-one-pass.md`): an RGBA atlas page's
 /// HD twin, the tile atlas's or the overlay atlas's. Made the first frame it
 /// is asked for, from the 1x page (each picture doubled, nearest); then the
@@ -311,6 +402,36 @@ impl RgbaTwin {
 #[cfg(all(test, tests_render_a_r))]
 mod tests {
     use super::*;
+
+    /// A manifest line names the `.srgba` hash and the sprite's origin; a hash
+    /// already there, or twice in one dump, gets no second line.
+    #[test]
+    fn manifest_lines_name_each_hash_once() {
+        let source = |file: &str| SpriteSource {
+            file: file.to_owned(),
+            frame: 7,
+            palette: "isolun.pal",
+        };
+        let (a, b) = (source("a.shp"), source("b.shp"));
+        let row = |source| ManifestRow {
+            width: 1,
+            height: 1,
+            rgba: &[1, 2, 3, 4],
+            source,
+            category: "rubble",
+        };
+        let mut out = String::new();
+        let added = manifest_lines("", "LUNAR", [row(&a), row(&b)], &mut out);
+        assert_eq!(added, 1);
+        assert_eq!(
+            out,
+            "d7b87d53beb41a45\ta.shp\t7\tisolun.pal\trubble\tLUNAR\n"
+        );
+        let existing = format!("{MANIFEST_HEADER}\n{out}");
+        let mut again = String::new();
+        assert_eq!(manifest_lines(&existing, "LUNAR", [row(&a)], &mut again), 0);
+        assert!(again.is_empty());
+    }
 
     /// A tile without art doubles into its twin with its own coverage; with
     /// art, the art's colour shows where the tile covers, and nowhere else.
