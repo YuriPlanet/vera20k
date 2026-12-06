@@ -61,17 +61,17 @@
     },
     "en/phobos-airstrike-flare.md": {
       "status": "ok",
-      "note": "AI review after Phobos airstrike implementation",
-      "hash": "74ed20ae9258cf1cee51285a5029a361e30fe2f2100a8915cb582aa99d393804",
-      "updated": "2026-12-06T15:33:21Z",
+      "note": "AI review after Phobos airstrike implementation and status banner",
+      "hash": "622914b6193d635d2a53b7fb882955a7bbdf3abba50c9dbc02ea3c4868736356",
+      "updated": "2026-12-06T15:41:40Z",
       "ai": true,
       "human": false
     },
     "en/phobos-airstrike-targets.md": {
       "status": "ok",
-      "note": "AI review after Phobos airstrike implementation",
-      "hash": "cda929192c2b317e2f4267977372ba26f56322dc22ff2fc664abe5867c9c0165",
-      "updated": "2026-12-06T15:33:21Z",
+      "note": "AI review after Phobos airstrike implementation and status banner",
+      "hash": "39a1195c96ea72be1ff51a7f1b2cb42014902437390c21e112e753ee0ba927d9",
+      "updated": "2026-12-06T15:41:40Z",
       "ai": true,
       "human": false
     },
@@ -184,6 +184,14 @@
       "note": "AI review after NPatch split and main merge",
       "hash": "103f6aea9f5e422664159a0ab0ec911f8a2cf9a878a47a1a39b052482e04c423",
       "updated": "2026-12-05T04:31:39Z",
+      "ai": true,
+      "human": false
+    },
+    "en/phobos-custom-radiation.md": {
+      "status": "ok",
+      "note": "AI review after Phobos custom radiation implementation",
+      "hash": "6e54c68480ecf5766ee29a390399e65ec97a6edb20382dd20c6564e134776e22",
+      "updated": "2026-12-06T15:41:40Z",
       "ai": true,
       "human": false
     }

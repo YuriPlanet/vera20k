@@ -8,6 +8,8 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
+> **Unterstützungsstatus: implementiert, optional.** „Optional“ bedeutet, dass die Funktion zur Laufzeit über den Phobos-Schalter abgeschaltet werden kann; es bedeutet nicht, dass sie nicht portiert wurde.
+
 Dieses Merkmal ist in jedem Build enthalten. Ein Spiel verwendet es, wenn seine Regeln, sein Modus oder seine Karte `AllowAirstrike=` oder `AirstrikeTargets=` enthalten oder `[General] Phobos=yes` Phobos einschaltet; mit ausgeschaltetem Phobos gelten die ursprünglichen Zielregeln. Es wählt, welche Typen ein `Airstrike=` Sprengkopf unabhängig von `CanC4=` bezeichnen kann, und lässt das Flugzeug einem Ziel folgen, das sich nicht im Gebäude befindet, statt der Zelle, auf der es stand.
 
 ```ini

@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-05",
+  "generated": "2026-12-06",
   "schema": 1,
   "translations": {
     "ar/aarch64-linux.md": {
@@ -499,13 +499,13 @@
     },
     "de/phobos-airstrike-flare.md": {
       "source": "en/phobos-airstrike-flare.md",
-      "sourceHash": "0adbde5e8cf9b0eea7539838c444f339a6d66b484646b1e301753cc0f7d06f3a",
-      "translationHash": "39de5b70cea2b7bb931ee2567435d577b96190fe836f1f101c04368fe3f9d6b3"
+      "sourceHash": "622914b6193d635d2a53b7fb882955a7bbdf3abba50c9dbc02ea3c4868736356",
+      "translationHash": "0b732019dfdb898505be5463d090678e949c0c179203954c8b93c1c0c506273e"
     },
     "de/phobos-airstrike-targets.md": {
       "source": "en/phobos-airstrike-targets.md",
-      "sourceHash": "6d42c6517a32f0a008a917f8b9989406643c48c57e146e422b535a6d39889aac",
-      "translationHash": "8ab350ceb2a656681b585f8e4137cd7a08c4787b4b4aa440f481dafc3b93b5de"
+      "sourceHash": "39a1195c96ea72be1ff51a7f1b2cb42014902437390c21e112e753ee0ba927d9",
+      "translationHash": "fd83e00b3d2e4a970ee8282af8481224770dce187a215d67c7eb0e9263ae6089"
     },
     "de/phobos-allow-damage-on-self.md": {
       "source": "en/phobos-allow-damage-on-self.md",
@@ -539,8 +539,8 @@
     },
     "de/phobos-custom-radiation.md": {
       "source": "en/phobos-custom-radiation.md",
-      "sourceHash": "c98d89c1d15771f4245f5cf460133f8497e15052f6f9c291a3e93c0267cb8d38",
-      "translationHash": "577d1c73f1e4a6a4d076fc1d97802f51e99b84b60c8504b07ee1424adb7d042d"
+      "sourceHash": "6e54c68480ecf5766ee29a390399e65ec97a6edb20382dd20c6564e134776e22",
+      "translationHash": "ff1d923acc52c3ea306d9124f5b71bf949ea1eca3c79196e3d4a3db2785141ba"
     },
     "de/phobos-decloak-damaged-targets.md": {
       "source": "en/phobos-decloak-damaged-targets.md",
@@ -1369,13 +1369,13 @@
     },
     "zh-CN/phobos-airstrike-flare.md": {
       "source": "en/phobos-airstrike-flare.md",
-      "sourceHash": "0adbde5e8cf9b0eea7539838c444f339a6d66b484646b1e301753cc0f7d06f3a",
-      "translationHash": "73b0c4034b54f8d95605868d906fa50e54631b5350d3616c5624ebac53000821"
+      "sourceHash": "622914b6193d635d2a53b7fb882955a7bbdf3abba50c9dbc02ea3c4868736356",
+      "translationHash": "814432cafcab0c4b157ef1b27a653a60a2ab14504765198562b6e647cd2b13a5"
     },
     "zh-CN/phobos-airstrike-targets.md": {
       "source": "en/phobos-airstrike-targets.md",
-      "sourceHash": "6d42c6517a32f0a008a917f8b9989406643c48c57e146e422b535a6d39889aac",
-      "translationHash": "bc1824d272d05b03c497330f5ed98cc894d22dc26cbafd8e994b452b8bfe4fbe"
+      "sourceHash": "39a1195c96ea72be1ff51a7f1b2cb42014902437390c21e112e753ee0ba927d9",
+      "translationHash": "5e54a5b101f334af90b30b5c4f59ddbba14a8f83e19ae717f8c3c4a596c7d74f"
     },
     "zh-CN/phobos-allow-damage-on-self.md": {
       "source": "en/phobos-allow-damage-on-self.md",
@@ -1409,8 +1409,8 @@
     },
     "zh-CN/phobos-custom-radiation.md": {
       "source": "en/phobos-custom-radiation.md",
-      "sourceHash": "c98d89c1d15771f4245f5cf460133f8497e15052f6f9c291a3e93c0267cb8d38",
-      "translationHash": "0b7f69a76530a6765ba522426933cc0866e3951a4636dacc8d29c0f8d1d1ee0a"
+      "sourceHash": "6e54c68480ecf5766ee29a390399e65ec97a6edb20382dd20c6564e134776e22",
+      "translationHash": "392bb6875ec48bedcfdbecf996af4677aaf19ea878b5b75a42781569f1322c10"
     },
     "zh-CN/phobos-decloak-damaged-targets.md": {
       "source": "en/phobos-decloak-damaged-targets.md",

@@ -8,6 +8,8 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
+> **Unterstützungsstatus: implementiert, optional.** „Optional“ bedeutet, dass die Funktion zur Laufzeit über den Phobos-Schalter abgeschaltet werden kann; es bedeutet nicht, dass sie nicht portiert wurde.
+
 Mit aktivem Phobos-Schalter registriert das Spiel `[RadiationTypes]`, bindet Objektwaffen über `RadType=` und liest die Strahlungsschlüssel pro Typ. Ohne den Schalter bleibt die ursprüngliche einzelne globale `[Radiation]`-Konfiguration erhalten.
 
 Das `RadType=` jeder Waffe benennt einen `[RadiationTypes]`-Eintrag; ein fehlender oder leerer Name bindet den Standardeintrag `Radiation`, der den Original-Abschnitt `[Radiation]` liest. Ein nicht gelisteter Name wird als eigener Typ mit den globalen Parametern angelegt, wie es der `FindOrAllocate`-Lesevorgang von Phobos tut; ein Waffen-`RadType=` tritt außerdem vor den Lesevorgängen pro Typ dem Katalog bei, sodass sein eigener `[Name]`-Abschnitt auch dann gilt, wenn `[RadiationTypes]` ihn nie aufführt. Ein Name, der länger als die 31-Byte-Nutzlast `Name[32]` von Phobos ist, behält seine vollständige Schreibweise als Standortidentität und bleibt daher ein anderer Typ als ein gelisteter Name, der die Nutzlast ausfüllt, selbst wenn die Präfixe übereinstimmen. Jeder Schlüssel ist nullbar: Ein ausgelassener Schlüssel greift auf den globalen Wert zurück, sodass eine spätere Regelebene, die einen Schlüssel weglässt, den Lesevorgang der früheren Ebene behält.

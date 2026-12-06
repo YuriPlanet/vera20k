@@ -8,6 +8,8 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
+> **Unterstützungsstatus: implementiert, optional.** „Optional“ bedeutet, dass die Funktion zur Laufzeit über den Phobos-Schalter abgeschaltet werden kann; es bedeutet nicht, dass sie nicht portiert wurde.
+
 Diese Phobos-Erweiterung ist in jedem Build enthalten, auch im Release-Build, und spielt in einem Spiel, dessen Regeln, Modus oder Karte einen ihrer Schlüssel enthalten. Sie färbt die Ziellinie eines Luftangriffs, seinen Punkt und den Farbton des Ziels pro TechnoType ein. Die Linie erhält auch den Tiefenfix von Phobos.
 
 Phobos spielt, wenn `[General] Phobos=yes` gesetzt ist, die Option im Optionsbildschirm auf Ein steht oder einer dieser Schlüssel vorhanden ist und keine der beiden Antworten ihn abschaltet; `[General] Phobos=no` oder Option Aus hält die Erweiterung aus. Das Protokoll nennt wie bei den anderen Phobos-Teilen die entscheidende Eingabe ([Phobos](phobos.md), [Networking](Networking.md)). `[AudioVisual] LaserTargetColor` ist der Schlüssel des Originals und schaltet Phobos nicht allein ein.

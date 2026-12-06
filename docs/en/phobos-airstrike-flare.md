@@ -1,5 +1,7 @@
 # Optional Phobos airstrike flare
 
+> **Support status: implemented, optional.** “Optional” means the feature can be turned off at run time by the Phobos switch; it does not mean unported.
+
 This Phobos feature is in every build, the release build too, and plays in a
 game whose rules, mode or map hold one of its keys. It colours an airstrike's
 target line, its dot and the target's tint per TechnoType. The line also gets
