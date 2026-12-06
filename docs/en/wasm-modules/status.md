@@ -398,9 +398,11 @@ seat budgets are separate work).
   calls `Simulation::seat_mod_ai_houses`, which claims all four bits for the mod
   module when the mod's `[VeraWasm] Controller=yes` (`WasmPolicy::controller`) and
   its module runs; otherwise the native AI keeps the seat and the log says so.
-- Seat sight (RFC 0.4.1): every house with a claim keeps a player's sight map.
-  `Houses::module_seats` mirrors the claim store (`claims::sync_module_seats`,
-  called by every claim write and release and by the load) and
+- Seat sight (RFC 0.4.1): every house a module claims keeps a player's sight map
+  to the end of the match (a released house keeps the claim store's `SEAT_SIGHT`
+  bit). `Houses::module_seats` mirrors the claim store
+  (`claims::sync_module_seats`, called by every claim write and release and by
+  the load) and
   `shroud_refresh::fog_viewers` lists the seats after the players' maps, so the
   sight sources, gap generators, whole-map transitions (Spy Satellite) and the
   alliance walks write their maps as a player's (`walk_map_sight` gives a seat's
@@ -411,8 +413,7 @@ seat budgets are separate work).
   (`represented_player_maps`). Its planes are kept out of the object pass's
   deferred writes, since decisions may read them. Residuals: map trigger actions
   that reveal or shroud for the player (16, 17, 51, 101, the waypoint zone) and
-  the initial scenario sight walk reach only the players' maps; a released seat
-  keeps its map as it last stood. Tests: `ext_modules_drive_tests.rs`
+  the initial scenario sight walk reach only the players' maps. Tests: `ext_modules_drive_tests.rs`
   (`a_seat_*`, `a_house_claimed_during_the_match_sees_at_once`).
 - Native AI gates (`Simulation::module_claims`, one emptiness check without
   claims):

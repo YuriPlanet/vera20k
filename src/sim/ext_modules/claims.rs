@@ -5,8 +5,8 @@
 //! [`DomainClaims`] is the one owner: per house array index, the claimed
 //! `Domain` bits (appendix 8.3, enum 25) and which module source owns each.
 //! It is saved with the modules and folded into the state hash and the
-//! multiplayer checksum only while it holds a claim, so stock play hashes as
-//! before. [`Simulation::module_claims`] is the read the native AI asks; with
+//! multiplayer checksum only once a house has been claimed, so stock play
+//! hashes as before. [`Simulation::module_claims`] is the read the native AI asks; with
 //! no claim it costs one emptiness check.
 //!
 //! Writes (`set` of `ControlDomains` on a house reference): the value is the
@@ -28,12 +28,14 @@
 //! `[VeraWasm] Controller=yes` and its module runs. Otherwise the seat keeps
 //! the native AI and the log says so.
 //!
-//! Sight: each house with a claim is a "seat" (RFC 6i) and keeps a sight
+//! Sight: each house a module claims is a "seat" (RFC 6i) and keeps a sight
 //! map as a player's, under the same rules (`Houses::module_seats`, read by
 //! `shroud_refresh::fog_viewers`), so `Visible` and `Revealed` answer for it
-//! what that player's screen would show. [`sync_module_seats`] derives the
-//! seats from the claims after every claim write and release and after a
-//! load; a house that becomes a seat during a match first takes every
+//! what that player's screen would show. It stays a seat to the end of the
+//! match, also once its claims are released ([`SEAT_SIGHT`]): its map keeps
+//! following its sight and never notifies. [`sync_module_seats`] derives
+//! the seats from the claims after every claim write and release and after
+//! a load; a house that becomes a seat during a match first takes every
 //! source's sight on its map (`Simulation::admit_module_seat_sight`).
 //!
 //! Where the native AI yields (each gate asks [`Simulation::module_claims`]
@@ -133,33 +135,55 @@ use crate::sim::world::Simulation;
     Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
 )]
 struct HouseClaim {
-    /// Bits the mod module holds.
+    /// Bits the mod module holds; [`SEAT_SIGHT`] beside them.
     by_mod: u8,
     /// Bits the map module holds.
     by_map: u8,
 }
 
+/// Kept in `by_mod` above the `Domain` bits: a module has claimed this house
+/// during the match, so it is a seat whose sight map the engine keeps to the
+/// end, claimed or not (module docs, "Sight"). The saved claim layout holds
+/// it without a new field.
+const SEAT_SIGHT: u8 = 0x80;
+
 impl HouseClaim {
     const fn of(self, source: ModuleSource) -> u8 {
         match source {
-            ModuleSource::Mod => self.by_mod,
+            ModuleSource::Mod => self.by_mod & DOMAIN_ALL as u8,
             ModuleSource::Map => self.by_map,
         }
     }
 
+    /// `source` holds exactly `bits`. A house whose last bit goes takes
+    /// [`SEAT_SIGHT`]; a claim drops it again, so a claimed house's entry
+    /// is the bits alone.
     fn set(&mut self, source: ModuleSource, bits: u8) {
+        let claimed = self.mask() != 0;
         match source {
-            ModuleSource::Mod => self.by_mod = bits,
+            ModuleSource::Mod => self.by_mod = (self.by_mod & SEAT_SIGHT) | bits,
             ModuleSource::Map => self.by_map = bits,
+        }
+        if self.mask() != 0 {
+            self.by_mod &= !SEAT_SIGHT;
+        } else if claimed {
+            self.by_mod |= SEAT_SIGHT;
         }
     }
 
+    /// Every claimed `Domain` bit.
     const fn mask(self) -> u8 {
-        self.by_mod | self.by_map
+        (self.by_mod | self.by_map) & DOMAIN_ALL as u8
+    }
+
+    /// Whether the house is a seat: claimed now or before.
+    const fn seat(self) -> bool {
+        self.mask() != 0 || self.by_mod & SEAT_SIGHT != 0
     }
 }
 
-/// The claim store (module docs). A house without a claim has no entry.
+/// The claim store (module docs). A house never claimed has no entry; one
+/// whose claims were all released keeps an entry with [`SEAT_SIGHT`] alone.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub(crate) struct DomainClaims {
     /// By house array index.
@@ -193,32 +217,33 @@ impl DomainClaims {
     fn write(&mut self, index: u32, source: ModuleSource, bits: u8) -> Status {
         let mut claim = self.houses.get(&index).copied().unwrap_or_default();
         let other = match source {
-            ModuleSource::Mod => claim.by_map,
-            ModuleSource::Map => claim.by_mod,
+            ModuleSource::Mod => claim.of(ModuleSource::Map),
+            ModuleSource::Map => claim.of(ModuleSource::Mod),
         };
         if bits & other != 0 {
             return Status::Refused;
         }
         claim.set(source, bits);
-        if claim.mask() == 0 {
-            self.houses.remove(&index);
-        } else {
+        if claim.seat() {
             self.houses.insert(index, claim);
         }
         Status::Ok
     }
 
-    /// Releases every bit `source` holds.
+    /// Releases every bit `source` holds; the seats stay seats.
     pub(crate) fn release(&mut self, source: ModuleSource) {
         for claim in self.houses.values_mut() {
             claim.set(source, 0);
         }
-        self.houses.retain(|_, claim| claim.mask() != 0);
     }
 
-    /// The house indices with a claim, ascending: registration order.
+    /// The seats' house indices, ascending (registration order): every
+    /// house claimed during the match.
     fn seat_indices(&self) -> impl Iterator<Item = usize> + '_ {
-        self.houses.keys().map(|&index| index as usize)
+        self.houses
+            .iter()
+            .filter(|(_, claim)| claim.seat())
+            .map(|(&index, _)| index as usize)
     }
 
     /// The store as checksum bytes, in house order.

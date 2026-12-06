@@ -145,6 +145,8 @@ fn a_stopped_module_releases_and_a_save_keeps_its_claims() {
         0
     );
     assert!(!scene.sim().module_claims(owner, DOMAIN_PRODUCTION));
+    // The house stays a seat: its sight map goes on (RFC 6i "Seat sight").
+    assert_eq!(scene.sim().houses.module_seats(), [owner]);
 }
 
 /// A "mod AI" seat's house starts with every domain claimed by the mod

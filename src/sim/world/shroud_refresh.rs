@@ -534,8 +534,8 @@ impl Simulation {
         viewers.extend(extra);
         for viewer in viewers {
             if computer_seat_map(&self.session, &self.houses, viewer) {
-                // A module seat's map (or a former seat's) takes the same
-                // update, but its changes notify nothing ([`fog_viewers`]).
+                // A module seat's map takes the same update, but its
+                // changes notify nothing ([`fog_viewers`]).
                 self.update_shroud_edges_notifying(viewer, context.reborrow(), &mut |_, _, _| {});
             } else {
                 self.update_shroud_edges(viewer, context.reborrow());
@@ -3068,13 +3068,11 @@ fn read_fog_viewers(
     viewers
 }
 
-/// Whether `viewer`'s map is a computer House's: only a Wasm module seat
-/// keeps one (VERA-only, [`fog_viewers`]; a released seat keeps its map),
-/// and none of its cell changes notify. The current House's map is the
-/// player's, whoever controls it.
+/// Whether `viewer`'s map is a Wasm module seat's (VERA-only,
+/// [`fog_viewers`]), none of whose cell changes notify. The current
+/// House's map is the player's, whoever controls it.
 fn computer_seat_map(session: &ScenarioSession, houses: &Houses, viewer: InternedId) -> bool {
-    session.current_house() != Some(viewer)
-        && houses.get(&viewer).is_some_and(|house| !house.is_human())
+    session.current_house() != Some(viewer) && houses.is_module_seat(viewer)
 }
 
 /// Append each module seat ([`Houses::module_seats`]) `viewers` does not

@@ -1294,7 +1294,7 @@ All are `preview`. A projectile reference is an object handle (kind 0) sharing t
 | `Overlay` | ref (overlay type) | R | seen (currently visible cells) | v1 | 0 if absent |
 | `Ore` | int | R | seen | v1 |  |
 | `Passable.<SpeedType>` | bool | R | seen | v1 | Terrain only, ignoring objects and overlays. One per `SpeedType`, e.g. `Passable.Foot`, `Passable.Track` |
-| `Revealed` | bool | R (viewpoint) | own | v1 | Whether the viewpoint house has revealed the cell; always 0 for a computer house no module claims ([RFC 6i](0001-wasm-extension-modules.md#6i-driving-a-house), "Seat sight") |
+| `Revealed` | bool | R (viewpoint) | own | v1 | Whether the viewpoint house has revealed the cell; always 0 for a computer house no module has claimed ([RFC 6i](0001-wasm-extension-modules.md#6i-driving-a-house), "Seat sight") |
 | `Placeable` | bool | R (viewpoint) | own | v1 | Whether the viewpoint house can place the query's `type` here. Valid in `find` and `client_find`. Elsewhere returns `Unsupported` |
 | `CellTag` | ref (tag) | R | sim | v1 | 0 if absent |
 | `Waypoint` | int | R | all | v1 | Waypoint number at this cell, or −1 if absent |
