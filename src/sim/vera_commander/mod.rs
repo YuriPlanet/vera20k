@@ -187,10 +187,9 @@ pub(crate) fn witness_kill(
     let fog_of_war = session.game_options().fog_of_war;
 
     // The commanders that may witness the death: enemies of its owner that
-    // see its cell and see it as itself, each with whether its spy
-    // satellite shows the map (fog of war off). Nothing below writes what
-    // these read: a witness changes only its own memory and army.
-    let witnesses: Vec<(InternedId, bool)> = commanders
+    // see its cell and see it as itself. Nothing below writes what these
+    // read: a witness changes only its own memory and army.
+    let witnesses: Vec<InternedId> = commanders
         .into_iter()
         .filter(|&owner| {
             victim_owner != owner
@@ -206,22 +205,20 @@ pub(crate) fn witness_kill(
                 )
                 && !victim.is_disguised_to(owner, Some(fog), Some(house_alliances), interner)
         })
-        .map(|owner| {
-            let satellite = !fog_of_war
-                && houses
-                    .get(&owner)
-                    .is_some_and(|house| house.spy_sat_active());
-            (owner, satellite)
-        })
         .collect();
     if witnesses.is_empty() {
         return;
     }
     let unit_sees = witnesses_with_sight(entities, interner, rules, &witnesses, death_cell);
 
-    for (&(owner, satellite), &unit_sees) in witnesses.iter().zip(&unit_sees) {
+    for (&owner, &unit_sees) in witnesses.iter().zip(&unit_sees) {
         // Without an object of its own that sees the death, a commander still
-        // sees it by its spy satellite, unless an enemy's gap covers the cell.
+        // sees it by its spy satellite, which shows the map when fog of war is
+        // off, unless an enemy's gap covers the cell.
+        let satellite = !fog_of_war
+            && houses
+                .get(&owner)
+                .is_some_and(|house| house.spy_sat_active());
         if !unit_sees
             && (!satellite
                 || entities.values().any(|entity| {
@@ -299,15 +296,19 @@ fn witnesses_with_sight(
     entities: &crate::sim::entity_store::EntityStore,
     interner: &crate::sim::intern::StringInterner,
     rules: &RuleSet,
-    witnesses: &[(InternedId, bool)],
+    witnesses: &[InternedId],
     death_cell: (u16, u16),
 ) -> Vec<bool> {
     let mut by_owner: Vec<(InternedId, usize)> = witnesses
         .iter()
         .enumerate()
-        .map(|(index, &(owner, _))| (owner, index))
+        .map(|(index, &owner)| (owner, index))
         .collect();
     by_owner.sort_unstable();
+    debug_assert!(
+        by_owner.windows(2).all(|pair| pair[0].0 != pair[1].0),
+        "a house witnesses a death once"
+    );
     let mut sees = vec![false; witnesses.len()];
     let mut unseen = witnesses.len();
     for entity in entities.values() {
