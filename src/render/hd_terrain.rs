@@ -76,10 +76,7 @@ pub(crate) fn dump_rgba<'a>(
     pictures: impl IntoIterator<Item = (u32, u32, &'a [u8])>,
     extension: &str,
 ) {
-    let Some(dump) = std::env::var("VERA20K_HD_DUMP_TERRAIN")
-        .ok()
-        .map(PathBuf::from)
-    else {
+    let Some(dump) = std::env::var_os("VERA20K_HD_DUMP_TERRAIN").map(PathBuf::from) else {
         return;
     };
     let pack = pack_dir();
@@ -147,12 +144,24 @@ pub(crate) fn dump_manifest<'a>(theater: &str, rows: impl IntoIterator<Item = Ma
     let Some(dump) = std::env::var_os("VERA20K_HD_DUMP_TERRAIN").map(PathBuf::from) else {
         return;
     };
+    let _ = std::fs::create_dir_all(&dump);
     let path = dump.join(MANIFEST);
-    let existing = std::fs::read_to_string(&path).unwrap_or_default();
+    let existing = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => {
+            log::warn!("HD art dump: {} not read: {error}", path.display());
+            return;
+        }
+    };
     let mut text = String::new();
     let added = manifest_lines(&existing, theater, rows, &mut text);
     if existing.is_empty() {
         text.insert_str(0, &format!("{MANIFEST_HEADER}\n"));
+    } else if text.is_empty() {
+        return;
+    } else if !existing.ends_with('\n') {
+        text.insert(0, '\n');
     }
     use std::io::Write as _;
     let written = std::fs::OpenOptions::new()
