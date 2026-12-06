@@ -1,3 +1,13 @@
+---
+layout: default
+title: "Phobos building-provided self-heal"
+lang: en
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
+---
+
 # Phobos building-provided self-heal
 
 This feature is in every build. A game plays it when its rules, mode or map
