@@ -78,16 +78,31 @@ fn a_smoothed_tank_takes_its_cliff_depth_from_the_cell_it_is_drawn_in() {
     motion.commit_presented();
 
     // The next tick moves the tank one cell west, out from behind the cliff.
-    // A quarter of the way the body is still drawn in the cliff cell.
+    // A quarter of the way the body is still drawn in the cliff cell. Zoom 2
+    // leaves the drawn anchor unrounded, so it can be checked exactly.
     for (fraction, drawn_x, expected) in [
         (0.25, 576, in_cliff_cell),
         (0.75, 448, in_clear_cell),
         (1.0, 384, in_clear_cell),
     ] {
-        motion.begin_draw(8, Some(fraction), 1.0);
+        motion.begin_draw(8, Some(fraction), 2.0);
         let geometry = read(&clear, Some(&motion));
         assert!(geometry.sample.is_some(), "smoothed at {fraction}");
         assert_eq!(geometry.depth_xyz, [drawn_x, 640, 0], "at {fraction}");
+        // The depth point projects onto the drawn body: 30 and 15 pixels per
+        // 256 leptons, as `project_absolute_lepton_xy` before its chop.
+        let [dx, dy] = [geometry.depth_xyz[0] - 384, geometry.depth_xyz[1] - 640];
+        let under_body = [
+            clear.pose.screen[0] + (dx - dy) as f32 * 30.0 / 256.0,
+            clear.pose.screen[1] + (dx + dy) as f32 * 15.0 / 256.0,
+        ];
+        for axis in 0..2 {
+            assert!(
+                (geometry.pose.screen[axis] - under_body[axis]).abs() < 1e-3,
+                "drawn anchor {:?} vs depth point {under_body:?} at {fraction}",
+                geometry.pose.screen
+            );
+        }
         assert_eq!(
             geometry.xyz,
             [384, 640, 0],

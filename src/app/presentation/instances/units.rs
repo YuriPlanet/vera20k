@@ -1034,13 +1034,17 @@ pub(crate) fn unit_visitor<'a>(
                 // from rolling in through the turn and the unload until it leaves —
                 // not a dock phase: the War Miner docks through its Enter and Unload
                 // missions. VERA-internal draw-order heuristic, not a port of the
-                // native display sort.
+                // native display sort. It tests the cell the body is drawn in,
+                // where Foot depth's refinery term (0x00704350) looks too.
+                let [drawn_x, drawn_y, _] = geometry.depth_xyz;
                 let dock_depth_y_offset: f32 = if entity.miner.is_some()
+                    && let (Ok(rx), Ok(ry)) =
+                        (u16::try_from(drawn_x / 256), u16::try_from(drawn_y / 256))
                     && sim
                         .occupancy()
                         .first_building_on_layer(
-                            pos.rx(),
-                            pos.ry(),
+                            rx,
+                            ry,
                             crate::sim::movement::locomotor::MovementLayer::Ground,
                         )
                         .is_some()
@@ -1509,6 +1513,7 @@ pub(crate) fn unit_visitor<'a>(
                         tint,
                         palette_light.brightness(),
                         draw_state,
+                        geometry.depth_xyz,
                     )
                 {
                     pieces.push(ObjectPieceInstance {
@@ -3692,6 +3697,8 @@ fn harvest_arm_screen_position(
 /// Emit the harvest overlay sprite [`harvest_overlay`] selected (OREGATH.SHP,
 /// or a Phobos `OreGathering.Anims=` type's loaded Shape) on the arm point `arm`
 /// ([`harvest_arm_screen_position`]), using the selected type's atlas identity.
+/// `depth_xyz` is the body's Foot depth point: DrawIt hands the overlay the
+/// body's own Z adjustment.
 fn emit_harvest_overlay(
     match_state: &MatchState,
     entity: &crate::app::presentation::frame::ObjectRecord,
@@ -3701,6 +3708,7 @@ fn emit_harvest_overlay(
     tint: [f32; 3],
     brightness: i32,
     draw_state: DrawState,
+    depth_xyz: [i32; 3],
 ) -> Option<(usize, SpriteInstance)> {
     let sprite_atlas = match_state.match_presentation.sprite_atlas.as_ref()?;
     let key = ShpSpriteKey {
@@ -3736,7 +3744,7 @@ fn emit_harvest_overlay(
                 &match_state.sim_runtime,
                 entity,
                 false,
-                None,
+                Some(depth_xyz),
             ))
         },
     ))
