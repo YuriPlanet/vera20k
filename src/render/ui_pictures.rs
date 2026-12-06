@@ -428,10 +428,8 @@ impl UiPictures {
         allow(dead_code, reason = "the browser build alone loses its device")
     )]
     pub(crate) fn forget(&mut self) {
-        let again = std::mem::take(&mut self.known)
-            .into_iter()
-            .map(|(name, _)| name)
-            .collect();
+        let mut again = std::mem::take(&mut self.again);
+        again.extend(std::mem::take(&mut self.known).into_iter().map(|(name, _)| name));
         *self = Self {
             again,
             ..Self::default()
@@ -1103,6 +1101,11 @@ mod tests {
         pictures.forget();
         assert!(pictures.has_pending(), "asked again with nothing new named");
         assert!(pictures.picture("w.png").is_none());
+        pictures.forget();
+        assert!(
+            pictures.has_pending(),
+            "back-to-back forget preserves pending reloads"
+        );
         let writes = pictures.find(std::iter::empty(), LIMITS, lookup);
         assert_eq!(writes.len(), 1);
         assert!(pictures.picture("w.png").is_some());
