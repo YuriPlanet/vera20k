@@ -363,7 +363,12 @@ pub(super) fn build_world_instances(
     let smudge = smudges.instances;
 
     let objects_started = Instant::now();
-    renderer.unit_frame.poses().borrow_mut().begin_frame();
+    {
+        let images = match_state.match_presentation.voxel_images.borrow();
+        let mut poses = renderer.unit_frame.poses().borrow_mut();
+        poses.release_dropped(images.generation(), || images.stale_pages().collect());
+        poses.begin_frame();
+    }
     // Every voxel render shares the renderer's buffers and the UseBuffer
     // latch (`crate::render::voxel_image_cache`), so the objects draw in
     // the order Tactical draws them: the Display members, layer by layer
