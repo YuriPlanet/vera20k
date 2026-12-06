@@ -1,9 +1,11 @@
 //! Active-scenario shell composition: 621E90 -> 72F540, geometry 72FC60.
 //! A complete RGB565 surface over the match frame: gamemd lays it out at the
 //! game resolution, so a zoomed match zooms it with the battlefield. Here the
-//! game resolution is the frame in sidebar pixels ([`in_game_shell_size`]),
-//! so at a larger Sidebar size (Options) the shell grows with the sidebar and
-//! its column covers the battle's.
+//! game resolution is the window chrome size in sidebar pixels
+//! ([`in_game_shell_size`]): the frame's own while the window shows it, and
+//! the window's under a whole-map spectator frame, which the window never
+//! shows. At a larger Sidebar size (Options) the shell grows with the sidebar
+//! and its column covers the battle's.
 
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::movies_page::MoviesPage;
@@ -70,8 +72,8 @@ pub(super) fn shell_layout(
 }
 
 /// The pixels every active-game shell lays out, paints and hit-tests in: the
-/// match frame in sidebar pixels (`SidebarFrame::layout_size`), the frame
-/// itself at Normal.
+/// window chrome size in sidebar pixels (`SidebarFrame::layout_size`), which is
+/// the match frame while a zoom pass shows it there.
 pub(crate) fn in_game_shell_size(
     platform: &PlatformState,
     renderer: &RendererState,
@@ -79,12 +81,13 @@ pub(crate) fn in_game_shell_size(
     presentation: &MatchPresentationState,
     settings: &RetailOptionsProfile,
 ) -> (i32, i32) {
-    let (width, height) = crate::app::state::sidebar_frame(
+    let (width, height) = crate::app::state::sidebar_frame_in(
         platform,
         settings,
         renderer,
         screen,
         &presentation.sidebar_layout_spec,
+        renderer.window_chrome_size(screen),
     )
     .layout_size();
     (width as i32, height as i32)
@@ -100,12 +103,13 @@ pub(crate) fn in_game_shell_cursor(
     settings: &RetailOptionsProfile,
 ) -> (i32, i32) {
     let (x, y) = match_state.input.cursor_position();
-    crate::app::state::sidebar_frame(
+    crate::app::state::sidebar_frame_in(
         platform,
         settings,
         renderer,
         screen,
         &match_state.match_presentation.sidebar_layout_spec,
+        renderer.window_chrome_size(screen),
     )
     .pixel_to_layout(x.round() as i32, y.round() as i32)
 }
@@ -706,8 +710,10 @@ pub(super) struct ShellFrameOverlay {
 /// and active-game children; popups paint after all ordinary controls. The
 /// launcher paints at the window's size. An active-game shell paints at
 /// [`in_game_shell_size`] into the shell surface, which a second pass copies
-/// over the match frame at the Sidebar size, as the sidebar's surface is;
-/// the cursor goes on top at the frame's own size, as over the battlefield.
+/// over the window; both are window chrome pixels (`RendererState::
+/// window_chrome_size`), the match frame's own while a zoom pass shows it in
+/// the window, and the window's under a whole-map spectator frame, which is
+/// larger than the window and only ever reaches the dashboard.
 /// A zoomed match then scales the frame up. Texts laid out for the window
 /// ([`crate::render::bit_font::BitFont::raster`], set by the caller through
 /// `window_ui::shell_raster`) are drawn there after that, with the popups
@@ -732,33 +738,26 @@ pub(super) fn render_shell_frame<R>(
     overlay: ShellFrameOverlay,
     cursor_policy: ShellFrameCursor,
 ) -> anyhow::Result<()> {
+    // The in-game shell paints at window chrome pixels: the window's own, or
+    // the zoom pass's frame while it shows the match there. A whole-map
+    // spectator frame is larger than the window, and the menu the player
+    // clicks must fit the window, not the streamed picture.
+    let (width, height) = (
+        renderer.window_chrome_width(&frontend.screen),
+        renderer.window_chrome_height(&frontend.screen),
+    );
     let window_raster = Some(renderer.bit_font.raster())
         .filter(|raster| *raster != crate::render::bit_font::TextRaster::NATIVE);
     let sidebar_frame = matches!(art, ShellFrameArt::Sidebar).then(|| {
-        crate::app::state::sidebar_frame(
+        crate::app::state::sidebar_frame_in(
             platform,
             settings,
             renderer,
             &frontend.screen,
             &match_state.match_presentation.sidebar_layout_spec,
+            (width, height),
         )
     });
-    // A sidebar-art frame paints the in-game shell surface at the frame's own
-    // pixels (the presenter then puts it over the match); the other art paints
-    // the window-sized shell source, so its pass is in window pixels. A
-    // whole-map spectator frame is larger than the window, and only the
-    // sidebar surface follows it.
-    let (width, height) = if sidebar_frame.is_some() {
-        (
-            renderer.render_width(&frontend.screen),
-            renderer.render_height(&frontend.screen),
-        )
-    } else {
-        (
-            renderer.window_chrome_width(&frontend.screen),
-            renderer.window_chrome_height(&frontend.screen),
-        )
-    };
     let (shell_width, shell_height) =
         sidebar_frame.map_or((width, height), |frame| frame.layout_size());
     if let Some(frame) = sidebar_frame {
@@ -1044,15 +1043,6 @@ pub(super) fn render_shell_frame<R>(
         super::preview::draw_zoom(&mut pass, renderer, shell_art.map_preview(), atlas, buffers);
     }
     drop(pass);
-    // The shell surface is frame-sized (`width`, `height`); this pass draws it
-    // into the window-sized shell source, which the presenter then puts over
-    // the match. Its viewport and scissor are the source's pixels, so a
-    // whole-map spectator frame, larger than the window, is clipped to it
-    // rather than overhanging.
-    let (window_width, window_height) = (
-        renderer.window_chrome_width(&frontend.screen),
-        renderer.window_chrome_height(&frontend.screen),
-    );
     if let Some(surface) = shell_surface {
         let mut pass = begin_shell_pass(
             encoder,
@@ -1062,8 +1052,8 @@ pub(super) fn render_shell_frame<R>(
             wgpu::LoadOp::Clear(wgpu::Color::BLACK),
             CLEAR_DEPTH,
         );
-        pass.set_viewport(0.0, 0.0, window_width as f32, window_height as f32, 0.0, 1.0);
-        surface.draw(&mut pass, None, [0, 0, window_width, window_height]);
+        pass.set_viewport(0.0, 0.0, width as f32, height as f32, 0.0, 1.0);
+        surface.draw(&mut pass, None, [0, 0, width, height]);
     }
     let presenter = &renderer.shell_surface_presenter;
     if matches!(art, ShellFrameArt::Sidebar | ShellFrameArt::Launcher) {
@@ -1071,7 +1061,7 @@ pub(super) fn render_shell_frame<R>(
             &renderer.retail_screenshot_frame_cache,
             gpu.device(),
             encoder,
-            (window_width, window_height),
+            (width, height),
         );
     }
     if let (Some((buffer, count)), Some(texture), None) =
@@ -1085,7 +1075,7 @@ pub(super) fn render_shell_frame<R>(
             wgpu::LoadOp::Load,
             wgpu::LoadOp::Load,
         );
-        pass.set_viewport(0.0, 0.0, window_width as f32, window_height as f32, 0.0, 1.0);
+        pass.set_viewport(0.0, 0.0, width as f32, height as f32, 0.0, 1.0);
         batch.draw_with_buffer_passthrough(&mut pass, texture, buffer, *count);
     }
     match renderer.match_zoom_pass(&frontend.screen) {
