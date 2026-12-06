@@ -487,12 +487,17 @@ impl StoreIndex {
 
     /// Listener `listener` no longer names `named` in `named_by`.
     fn unname(named_by: &mut LookupMap<u64, SmallIds<2>>, named: u64, listener: u64) {
-        if let Entry::Occupied(mut by) = named_by.entry(named) {
-            by.get_mut().remove(listener);
-            if by.get().is_empty() {
-                by.remove();
+        let listed = match named_by.entry(named) {
+            Entry::Occupied(mut by) => {
+                let listed = by.get_mut().remove(listener);
+                if by.get().is_empty() {
+                    by.remove();
+                }
+                listed
             }
-        }
+            Entry::Vacant(_) => false,
+        };
+        debug_assert!(listed, "listener {listener} was not listed under {named}");
     }
 
     /// Record that listener `id` holds `now`, changing only the names and
@@ -851,6 +856,26 @@ mod tests {
             .get_mut(local)
             .expect("the local anim is stored");
         assert_eq!(reach(&mut index, &mut stores, 3), [3]);
+    }
+
+    #[test]
+    fn listeners_that_name_an_object_later_still_come_in_id_order() {
+        let mut stores = Stores::default();
+        for id in [30, 31, 32] {
+            bullet(&mut stores, id, RAD_NO_ATTACKER, ProjectileTarget::None);
+        }
+        stores.projectiles.await_anim(31, Some(7));
+        stores.projectiles.await_anim(32, Some(7));
+        let mut index = ExpiryListeners::default();
+        assert_eq!(reach(&mut index, &mut stores, 7), [31, 32]);
+        // Only bullet 30 is re-read, so the index lists it after the other
+        // two, beyond the two kept in place; what it reaches still ascends.
+        stores.projectiles.await_anim(30, Some(7));
+        assert_eq!(reach(&mut index, &mut stores, 7), [30, 31, 32]);
+        assert_eq!(
+            index.projectiles_reached_by(&mut stores.projectiles, 7),
+            [30, 31, 32]
+        );
     }
 
     #[test]

@@ -133,7 +133,10 @@ impl KeptBits {
         }
         debug_assert!(
             !crate::sim::touch_log::live_read_check_enabled()
-                || self.words.iter().all(|word| word.load(Ordering::Relaxed) == 0),
+                || self
+                    .words
+                    .iter()
+                    .all(|word| word.load(Ordering::Relaxed) == 0),
             "a kept bit's word was not marked"
         );
         let words = len.div_ceil(64);

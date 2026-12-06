@@ -7,8 +7,9 @@
 //! it. Unordered: a reader that needs an order sorts what it reads.
 
 /// Up to `N` ids in place, more in a list of their own. Holds each id at most
-/// once when its writer adds only ids it does not hold.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// once when its writer adds only ids it does not hold. Two sets of the same
+/// ids can keep them in different places, so it has no equality.
+#[derive(Debug, Clone)]
 pub(crate) struct SmallIds<const N: usize> {
     inline: [u64; N],
     /// How many of `inline` are held.

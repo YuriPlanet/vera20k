@@ -646,6 +646,10 @@ mod tests {
         clock.split_object_pass(|| {
             let building = area(phase::BUILDINGS);
             {
+                // An area inside one of its own slot reads no clock, and one
+                // inside it still gives its time back to that slot.
+                let again = area(phase::BUILDINGS);
+                assert!(again.outer.is_none(), "its slot already counts");
                 let _scan = area(phase::TARGETING);
                 std::thread::sleep(nap);
             }

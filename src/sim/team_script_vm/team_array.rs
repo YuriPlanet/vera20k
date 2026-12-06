@@ -151,12 +151,17 @@ impl NamedObjects {
             if now.is_some_and(|now| now.names(id)) {
                 continue;
             }
-            if let Entry::Occupied(mut by) = self.by_object.entry(id) {
-                by.get_mut().remove(team);
-                if by.get().is_empty() {
-                    by.remove();
+            let listed = match self.by_object.entry(id) {
+                Entry::Occupied(mut by) => {
+                    let listed = by.get_mut().remove(team);
+                    if by.get().is_empty() {
+                        by.remove();
+                    }
+                    listed
                 }
-            }
+                Entry::Vacant(_) => false,
+            };
+            debug_assert!(listed, "team {team} was not listed under object {id}");
         }
         for id in now.iter().flat_map(Names::objects) {
             if !before.is_some_and(|before| before.names(id)) {
