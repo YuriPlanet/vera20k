@@ -1400,9 +1400,9 @@ impl App {
         // restores the player's camera even when no in-game frame follows.
         #[cfg(feature = "telemetry-dashboard")]
         crate::app::telemetry_map_view::sync(state);
-        // A dashboard asked the held match to start (`RA2_QUICKPLAY_HOLD=1`):
-        // drop the hold and its catch-up frame before this pass decides how
-        // much the world advances.
+        // A dashboard asked the held match to start (`app::match_hold`): drop
+        // the hold and its catch-up frame before this pass decides how much
+        // the world advances.
         #[cfg(feature = "telemetry-dashboard")]
         crate::app::telemetry_capture::service_match_start(state);
         if let Some(session) = hidden_run.as_deref_mut() {

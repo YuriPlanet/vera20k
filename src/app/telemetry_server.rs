@@ -59,8 +59,8 @@ const SCREEN_ON: &[u8] = b"vera-screen.on";
 const SCREEN_OFF: &[u8] = b"vera-screen.off";
 const AUDIO_ON: &[u8] = b"vera-audio.on";
 const AUDIO_OFF: &[u8] = b"vera-audio.off";
-/// Release the pre-match hold a `RA2_QUICKPLAY_HOLD=1` launch takes. It only
-/// ever clears a hold this process set, so a match that already runs is
+/// Release the pre-match hold a dashboard launch takes (`app::match_hold`). It
+/// only ever clears a hold this process set, so a match that already runs is
 /// untouched.
 const MATCH_START: &[u8] = b"vera-match.start";
 /// A subscribed socket must drain its picture queue faster than the HTTP
