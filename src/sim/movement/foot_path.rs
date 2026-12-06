@@ -1341,7 +1341,9 @@ impl Simulation {
 /// finishing passes) for `request` toward `goal` on the current world,
 /// reading the blocker counts `counts` and the kept entry `facts`
 /// ([`Simulation::empty_entry_facts`]). The flag says whether an
-/// [`MoverLift::Emulated`] search asked about the mover's own cell.
+/// [`MoverLift::Emulated`] search asked about the mover's own cell. A mover
+/// fact it reads needs its place in a batched answer's key
+/// (`path_batch::FootSearchKey`).
 pub(super) fn foot_core_search(
     playfield_bounds: Option<PlayfieldBounds>,
     object_placement_scope_depth: u32,

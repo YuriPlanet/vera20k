@@ -43,7 +43,7 @@ use crate::app::frontend::shell_art::ShellArt;
 use crate::app::input::ime::ImeState;
 use crate::app::strings::Strings;
 use crate::render::batch::SpriteInstance;
-use crate::render::bit_font::BitFont;
+use crate::render::bit_font::{BitFont, TextWeight};
 use crate::render::hud_paint::{HudPaint, Material, rgba_tint};
 use crate::render::main_menu_shell_chrome::{MainMenuShellChromeEntry, WolPageArt};
 use crate::render::shell_paint::{self, ModalButton, ModalDepths};
@@ -394,6 +394,10 @@ pub(crate) struct GuiStyle<'a> {
     pub(crate) rgb: [f32; 3],
     /// [`ButtonArt::Side`]'s art.
     pub(crate) side: Option<SideButtons>,
+    /// The statics belong to an active-game dialog.
+    pub(crate) in_game_menu: bool,
+    /// The bottom strip that backs a status static, in shell layout pixels.
+    pub(crate) status_strip: Option<RectPx>,
     /// A node that paints as a frame by its `Id` ([`FrameArt`]).
     pub(crate) frame_of: Option<&'a dyn Fn(i32) -> Option<FrameArt>>,
     /// A disabled checkbox shows its face dimmed (`0x006163A0`); off, a
@@ -485,6 +489,8 @@ impl Default for GuiStyle<'_> {
             face_factor: None,
             rgb: SHELL_LABEL_TEXT_RGB,
             side: None,
+            in_game_menu: false,
+            status_strip: None,
             frame_of: None,
             dim_disabled_checkboxes: false,
             reveal_of: None,
@@ -587,7 +593,29 @@ fn text(
     rgb: [f32; 3],
     depth: f32,
 ) -> ShellTextDraw {
-    shell_text::draw_in_rect_scaled(
+    weighted_text(
+        bit_font,
+        value,
+        rect,
+        align,
+        factor,
+        rgb,
+        depth,
+        TextWeight::Regular,
+    )
+}
+
+fn weighted_text(
+    bit_font: &BitFont,
+    value: &str,
+    rect: RectPx,
+    align: ShellAlign,
+    factor: f32,
+    rgb: [f32; 3],
+    depth: f32,
+    weight: TextWeight,
+) -> ShellTextDraw {
+    shell_text::draw_in_rect_weighted(
         bit_font,
         value,
         rect_to_text_rect(rect),
@@ -596,6 +624,164 @@ fn text(
         [0.0; 2],
         depth,
         factor,
+        weight,
+    )
+}
+
+/// Find the ink at display resolution before placing a one-line Noto static.
+/// The Path A reveal uses the full caption's scale and position every frame.
+fn fit_ink_line(
+    font: &BitFont,
+    label: &str,
+    pen: [f32; 2],
+    mut glyph: f32,
+    rgb: [f32; 3],
+    depth: f32,
+    available: [f32; 2],
+    weight: TextWeight,
+) -> Option<(f32, Vec<SpriteInstance>, [f32; 2], [f32; 2])> {
+    if available[0] <= 0.0 || available[1] <= 0.0 {
+        return None;
+    }
+    for _ in 0..5 {
+        let instances = font.build_text_weighted(label, pen, glyph, depth, rgb, [0.0; 2], weight);
+        let mut min = instances.first()?.position;
+        let mut max = min;
+        for item in &instances {
+            for axis in 0..2 {
+                min[axis] = min[axis].min(item.position[axis]);
+                max[axis] = max[axis].max(item.position[axis] + item.size[axis]);
+            }
+        }
+        let fit = (available[0] / (max[0] - min[0])).min(available[1] / (max[1] - min[1]));
+        if fit >= 1.0 {
+            return Some((glyph, instances, min, max));
+        }
+        glyph *= fit * 0.98;
+    }
+    None
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NotoLine {
+    Title,
+    Status,
+    Label,
+}
+
+fn noto_ink_line(
+    font: &BitFont,
+    label: &str,
+    rect: RectPx,
+    look: TextLook,
+    depth: f32,
+    reveal: Option<PathAReveal>,
+    line: NotoLine,
+    weight: TextWeight,
+) -> ShellTextDraw {
+    let scissor = shell_text::ScissorRect::of(rect_to_text_rect(rect), font.raster());
+    let left = scissor.x as f32;
+    let top = scissor.y as f32;
+    let width = scissor.w as f32;
+    let height = scissor.h as f32;
+    let pen = [rect.x as f32, rect.y as f32];
+    let title = line == NotoLine::Title;
+    let fit = |caption: &str, glyph| {
+        let available = if title {
+            [width * 0.87, height * 0.83]
+        } else {
+            [width, height]
+        };
+        fit_ink_line(
+            font, caption, pen, glyph, look.rgb, depth, available, weight,
+        )
+    };
+    const REFERENCE: &str = "Game Options";
+    let fitted = if title {
+        let preferred = look.glyph * 1.35;
+        let reference = fit(REFERENCE, preferred);
+        if label == REFERENCE {
+            reference
+        } else {
+            fit(label, reference.map_or(preferred, |(glyph, ..)| glyph))
+        }
+    } else {
+        fit(label, look.glyph)
+    };
+    let Some((glyph, mut instances, min, max)) = fitted else {
+        return ShellTextDraw {
+            instances: Vec::new(),
+            scissor,
+        };
+    };
+    let x_offset = if title || look.align.contains(ShellAlign::H_CENTER) {
+        left + (width - min[0] - max[0]) * 0.5
+    } else if look.align.contains(ShellAlign::H_RIGHT) {
+        left + width - max[0]
+    } else {
+        0.0_f32.clamp(left - min[0], left + width - max[0])
+    };
+    let y_offset = if line == NotoLine::Label {
+        // A short row shares the baseline of a full cell aligned to its
+        // bottom. Only glyphs still outside the clip can shift that baseline.
+        let line_height = font.cell_height() * glyph * font.raster().scale;
+        let spare_height = height - line_height;
+        let nominal = if spare_height > 0.0 && look.align.contains(ShellAlign::V_CENTER) {
+            spare_height * 0.5
+        } else {
+            spare_height.min(0.0)
+        };
+        nominal.clamp(top - min[1], top + height - max[1])
+    } else {
+        top + (height - min[1] - max[1]) * 0.5
+    };
+    if let Some(reveal) = reveal {
+        instances = font
+            .build_text_path_a_weighted(label, pen, glyph, depth, [0.0; 2], 0, reveal, weight)
+            .0;
+    }
+    for item in &mut instances {
+        item.position[0] += x_offset.round();
+        item.position[1] += y_offset.round();
+    }
+    ShellTextDraw { instances, scissor }
+}
+
+/// Fit the Noto status on one line and centre the ink in LSPACER's metal rail.
+pub(super) fn in_game_status_text(
+    font: &BitFont,
+    label: &str,
+    strip: RectPx,
+    look: TextLook,
+    depth: f32,
+    reveal: Option<PathAReveal>,
+) -> ShellTextDraw {
+    let label = if label.contains(['\r', '\n']) {
+        Cow::Owned(label.replace(['\r', '\n'], " "))
+    } else {
+        Cow::Borrowed(label)
+    };
+    // The art's 32-row canvas starts curving into the rail at x=17 and
+    // contains seven rows above the metal and four below it.
+    let left = strip.h * 17 / 32;
+    let right = strip.h * 8 / 32;
+    let top = strip.h * 7 / 32;
+    let bottom = strip.h * 4 / 32;
+    let rect = RectPx::new(
+        strip.x + left,
+        strip.y + top,
+        strip.w - left - right,
+        strip.h - top - bottom,
+    );
+    noto_ink_line(
+        font,
+        &label,
+        rect,
+        look,
+        depth,
+        reveal,
+        NotoLine::Status,
+        TextWeight::Bold,
     )
 }
 
@@ -817,6 +1003,7 @@ pub(crate) fn paint_gui_into(
     // Shell passes draw in queue order (no depth test).
     let depth = SHELL_CONTROL_TEXT_DEPTH;
     let glyph = style.text_factor.unwrap_or(scale.factor());
+    let noto_statics = (style.in_game_menu || style.status_strip.is_some()) && font.uses_noto();
     // The pushed button of the dialog `root` belongs to.
     let mut dialog_root = root;
     while let Ok(Some(parent)) = gui.tree().parent(dialog_root) {
@@ -840,6 +1027,14 @@ pub(crate) fn paint_gui_into(
         };
         let Ok(rect) = gui.tree().screen_rect(node) else {
             return;
+        };
+        // 0x694 and 0x695 are the shared panel title and status statics.
+        let weight = if kind == NodeKind::Button
+            || kind == NodeKind::Text && matches!(id(node), Some(0x694 | 0x695))
+        {
+            TextWeight::Bold
+        } else {
+            TextWeight::Regular
         };
         let covered = super::text_covered_by_overlay(rect, overlays);
         let enabled = match style
@@ -874,7 +1069,7 @@ pub(crate) fn paint_gui_into(
             let caption = label.as_deref().map(|label| (label, !covered));
             paint.draw(Material::Controls, |controls, texts| {
                 push_frame(
-                    controls, texts, font, white, rect, frame, caption, look, scale,
+                    controls, texts, font, white, rect, frame, caption, look, scale, weight,
                 )
             });
             return;
@@ -984,9 +1179,9 @@ pub(crate) fn paint_gui_into(
                             };
                             let centred = ShellAlign::H_CENTER | ShellAlign::V_CENTER;
                             let depth = look.depths.text;
-                            paint
-                                .texts
-                                .push(text(bit_font, &label, at, centred, glyph, rgb, depth));
+                            paint.texts.push(weighted_text(
+                                bit_font, &label, at, centred, glyph, rgb, depth, weight,
+                            ));
                         }
                         return;
                     }
@@ -1104,9 +1299,9 @@ pub(crate) fn paint_gui_into(
                 let own_align = gui.get(node, Prop::Align).ok().flatten().map(|_| align);
                 let (at, align) =
                     art.caption_rect(rect, pressed, own_align, scale, standard_panel_art);
-                paint
-                    .texts
-                    .push(text(bit_font, &label, at, align, glyph, rgb, depth));
+                paint.texts.push(weighted_text(
+                    bit_font, &label, at, align, glyph, rgb, depth, weight,
+                ));
             }
             // A checkbox that shows as the host's picture (the observer
             // image): no face or caption.
@@ -1473,8 +1668,46 @@ pub(crate) fn paint_gui_into(
                         .reveal_of
                         .zip(id(node))
                         .and_then(|(reveal_of, id)| reveal_of(id));
+                    let rgb = || {
+                        style
+                            .rgb_of
+                            .zip(id(node))
+                            .and_then(|(rgb_of, id)| rgb_of(id))
+                            .unwrap_or_else(|| text_rgb(gui, node, enabled, style.rgb, None))
+                    };
+                    if noto_statics {
+                        use crate::ui::shell::in_game_shell::{FOOTER, TITLE};
+
+                        let look = TextLook {
+                            align,
+                            glyph,
+                            rgb: rgb(),
+                        };
+                        if id(node) == Some(i32::from(FOOTER))
+                            && let Some(strip) = style.status_strip
+                        {
+                            paint.texts.push(in_game_status_text(
+                                font, &label, strip, look, depth, reveal,
+                            ));
+                            return;
+                        }
+                        if style.in_game_menu
+                            && !label.contains(['\r', '\n'])
+                            && !align.contains(ShellAlign::NATURAL_WRAP)
+                        {
+                            let line = if id(node) == Some(i32::from(TITLE)) {
+                                NotoLine::Title
+                            } else {
+                                NotoLine::Label
+                            };
+                            paint.texts.push(noto_ink_line(
+                                font, &label, at, look, depth, reveal, line, weight,
+                            ));
+                            return;
+                        }
+                    }
                     paint.texts.push(match reveal {
-                        Some(reveal) => shell_text::draw_in_rect_path_a_scaled(
+                        Some(reveal) => shell_text::draw_in_rect_path_a_weighted(
                             font,
                             &label,
                             rect_to_text_rect(at),
@@ -1483,14 +1716,10 @@ pub(crate) fn paint_gui_into(
                             depth,
                             reveal,
                             glyph,
+                            weight,
                         ),
                         None => {
-                            let rgb = style
-                                .rgb_of
-                                .zip(id(node))
-                                .and_then(|(rgb_of, id)| rgb_of(id))
-                                .unwrap_or_else(|| text_rgb(gui, node, enabled, style.rgb, None));
-                            text(bit_font, &label, at, align, glyph, rgb, depth)
+                            weighted_text(bit_font, &label, at, align, glyph, rgb(), depth, weight)
                         }
                     });
                 }
@@ -1653,7 +1882,7 @@ pub(crate) fn push_side_button(
     let rgb = button_text_rgb(side.theme, look.enabled && !look.highlighted);
     let scale = crate::ui::shell::geom::RETAIL_SCALE;
     let (at, align) = ButtonArt::Side.caption_rect(rect, look.pressed, None, scale, false);
-    texts.push(shell_text::draw_in_rect_scaled(
+    texts.push(shell_text::draw_in_rect_weighted(
         font,
         caption,
         rect_to_text_rect(at),
@@ -1662,6 +1891,7 @@ pub(crate) fn push_side_button(
         [0.0; 2],
         SHELL_CONTROL_TEXT_DEPTH,
         glyph,
+        TextWeight::Bold,
     ));
 }
 
@@ -1678,16 +1908,18 @@ pub(crate) fn push_frame(
     caption: Option<(&str, bool)>,
     look: TextLook,
     scale: ShellScale,
+    weight: TextWeight,
 ) {
     use super::controls::{group_box_geometry, push_group_or_plain_frame};
     match frame {
         FrameArt::Group => {
             let cell = font.cell_height() as i32;
             let (frame, caption_rect) = group_box_geometry(rect, cell, scale);
-            let width = caption.map(|(caption, _)| font.text_width(caption) as i32);
+            let width =
+                caption.map(|(caption, _)| font.text_width_weighted(caption, weight) as i32);
             push_group_or_plain_frame(controls, white, frame, width, false, scale);
             if let Some((caption, true)) = caption {
-                texts.push(shell_text::draw_in_rect_scaled(
+                texts.push(shell_text::draw_in_rect_weighted(
                     font,
                     caption,
                     rect_to_text_rect(caption_rect),
@@ -1696,6 +1928,7 @@ pub(crate) fn push_frame(
                     [0.0; 2],
                     SHELL_CONTROL_TEXT_DEPTH,
                     look.glyph,
+                    weight,
                 ));
             }
         }
@@ -2414,6 +2647,135 @@ mod tests {
         crate::render::bit_font::tests::make_test_font(&[(u16::from(b'A'), 6)], 4)
     }
 
+    fn paint_noto_static(id: u16, label: &str, rect: RectPx, align: ShellAlign) -> ShellTextDraw {
+        let mut font = crate::render::bit_font::tests::make_vector_test_font();
+        font.set_noto(true);
+        let mut gui = Gui::new(2);
+        let node = gui
+            .create_tree(&NodeSpec::new(NodeKind::Text).id(i32::from(id)), None)
+            .unwrap();
+        gui.set(node, Prop::Rect, Value::Rect(rect)).unwrap();
+        gui.set(node, Prop::Align, Value::Int(i32::from(align.0)))
+            .unwrap();
+        gui.set(node, Prop::Text, Value::Text(label.into()))
+            .unwrap();
+        let mut paint = HudPaint::default();
+        paint_gui_into(
+            &mut paint,
+            &ImeState::default(),
+            &font,
+            &ShellArt::default(),
+            &DialogController::default(),
+            None,
+            &Strings::new(None),
+            None,
+            &gui,
+            node,
+            RETAIL_SCALE,
+            &[],
+            GuiStyle {
+                in_game_menu: true,
+                status_strip: Some(RectPx::new(0, 568, 800, 32)),
+                ..Default::default()
+            },
+        );
+        paint.texts.pop().expect("visible static")
+    }
+
+    #[test]
+    fn noto_footer_keeps_a_long_caption_on_the_metal_strip() {
+        use crate::ui::shell::in_game_shell::{FOOTER, status_line_rect};
+
+        let caption =
+            "Show the radar display in the corner of your screen. You can change this setting.";
+        let draw = paint_noto_static(FOOTER, caption, status_line_rect(600), ShellAlign::NONE);
+        let last = draw.instances.last().expect("end of caption");
+        let top = draw
+            .instances
+            .iter()
+            .map(|glyph| glyph.position[1])
+            .reduce(f32::min)
+            .unwrap();
+        let bottom = draw
+            .instances
+            .iter()
+            .map(|glyph| glyph.position[1] + glyph.size[1])
+            .reduce(f32::max)
+            .unwrap();
+
+        assert_eq!(draw.scissor.x, 17);
+        assert!(last.position[0] > 465.0);
+        assert!(last.position[0] + last.size[0] <= 792.0);
+        assert!((top + bottom - 1171.0).abs() <= 1.0);
+        assert!(top > 575.0 && bottom < 596.0);
+    }
+
+    #[test]
+    fn noto_footer_leaves_the_closed_cap_clear_at_640() {
+        use crate::ui::shell::in_game_shell::allied_fixture_layout;
+
+        let layout = allied_fixture_layout(640, 480);
+        let mut font = crate::render::bit_font::tests::make_vector_test_font();
+        font.set_noto(true);
+        let caption =
+            "Queue a building behind the one being built. From next game; a room uses the host's setting.";
+        let unbounded = font.build_text_weighted(
+            caption,
+            [0.0; 2],
+            1.0,
+            0.0,
+            [1.0; 3],
+            [0.0; 2],
+            TextWeight::Bold,
+        );
+        let draw = in_game_status_text(
+            &font,
+            caption,
+            layout.closed_status_strip(),
+            TextLook {
+                align: ShellAlign::NONE,
+                glyph: 1.0,
+                rgb: [1.0; 3],
+            },
+            0.0,
+            None,
+        );
+        let end = draw.instances.last().unwrap();
+        assert_eq!(draw.instances.len(), unbounded.len());
+        assert!(end.position[0] + end.size[0] <= layout.closed_left_cap.x as f32);
+        assert!(draw.scissor.x + draw.scissor.w <= layout.closed_left_cap.x as u32);
+    }
+
+    #[test]
+    fn noto_labels_on_one_row_keep_the_same_baseline() {
+        let label = |x, caption| {
+            paint_noto_static(
+                0xFF00,
+                caption,
+                RectPx::new(x, 100, 120, 16),
+                ShellAlign::NONE,
+            )
+        };
+        let with_descender = label(85, "Difficulty");
+        let without_descender = label(245, "Difficult");
+        assert_eq!(
+            with_descender.instances[0].position[1],
+            without_descender.instances[0].position[1],
+        );
+    }
+
+    #[test]
+    fn noto_keyboard_label_keeps_its_descenders_inside_the_clip() {
+        let draw = paint_noto_static(
+            0xFF00,
+            "Category",
+            RectPx::new(85, 100, 125, 13),
+            ShellAlign::NONE,
+        );
+        let last = draw.instances.last().expect("the letter y");
+        assert!(last.position[1] + last.size[1] <= 113.0);
+    }
+
     fn entry(w: f32, h: f32, u: f32) -> SkirmishShellChromeEntry {
         SkirmishShellChromeEntry {
             uv_origin: [u, 0.0],
@@ -2453,6 +2815,7 @@ mod tests {
                     rgb: [1.0; 3],
                 },
                 RETAIL_SCALE,
+                TextWeight::Regular,
             );
             sprites
         };

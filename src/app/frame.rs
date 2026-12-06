@@ -1975,11 +1975,29 @@ impl App {
                 )?;
             }
             _ if page == Some(ModalPage::Keyboard) => {
+                // In-game Keyboard is dispatched separately from InGameShell.
+                // Route its Noto glyphs to the same window pass before painting it.
+                let previous_raster = state
+                    .renderer
+                    .bit_font
+                    .uses_noto()
+                    .then(|| {
+                        crate::app::presentation::window_ui::shell_raster(
+                            &state.platform,
+                            &state.renderer,
+                            &state.frontend.screen,
+                            &state.match_state.match_presentation,
+                            &state.settings,
+                            true,
+                        )
+                    })
+                    .flatten()
+                    .map(|raster| state.renderer.bit_font.set_raster(raster));
                 let rules_source = crate::app::shell_rules::RulesSource::of(
                     state.frontend.shell_route,
                     &state.frontend.screen,
                 );
-                crate::app::frontend::skirmish_shell_render::render_keyboard_shell(
+                let painted = crate::app::frontend::skirmish_shell_render::render_keyboard_shell(
                     &mut state.platform,
                     &mut state.renderer,
                     &state.shell_art,
@@ -1996,7 +2014,11 @@ impl App {
                     &state.saved_games,
                     &mut encoder,
                     &output.texture,
-                )?;
+                );
+                if let Some(previous_raster) = previous_raster {
+                    state.renderer.bit_font.set_raster(previous_raster);
+                }
+                painted?;
             }
             _ if screen_page == ScreenPage::FullscreenMovie => {
                 let step = Self::advance_fullscreen_movie(

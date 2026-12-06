@@ -47,6 +47,7 @@ pub(crate) fn launcher_values_from_profile(
         phobos: profile.phobos(),
         graphics_api: profile.graphics_api(),
         color_vision: profile.color_vision(),
+        font: profile.font(),
         // Without an HD art pack the list shows Off whatever was saved.
         hd_look: crate::ui::main_menu_dialogs::options::HdLook::from_on(
             profile.hd_art_on() && crate::render::hd_art::pack_available(),
@@ -149,6 +150,10 @@ pub(crate) fn dispatch_launcher_preview_event(
         E::ColorVisionModeSelected(mode) => settings.choose_color_vision(mode),
         // The frame reads the switch every frame.
         E::HdLookSelected(look) => settings.show_hd_art(look.is_on()),
+        E::FontSelected(font) => {
+            settings.choose_font(font);
+            renderer.bit_font.set_noto(font.uses_noto());
+        }
         // Applied at once, like Full Screen: the window moves to the picked
         // screen (or back to the system's choice) before the page is accepted.
         E::DisplaySelected(display) => {
