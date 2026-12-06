@@ -402,6 +402,12 @@ impl App {
         let mut game_config = startup_asset_or_error(game_config, &mut main_menu_shell_error);
         if let Some(config) = &game_config {
             let maps_dir = config.paths.downloaded_maps_dir();
+            // Horizon ships both the snow terrain and the Arctic Circle map
+            // inside the NRO; there is no executable-adjacent folder to read.
+            #[cfg(target_os = "horizon")]
+            if let Err(error) = crate::assets::ice_pack::install_packaged() {
+                log::warn!("Could not install the packaged ice terrain: {error}");
+            }
             #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
             if let Err(error) = crate::map::installed::install_desktop_map(&maps_dir) {
                 log::warn!(
@@ -477,6 +483,7 @@ impl App {
         // The Developer page's String Keys box arms Ctrl+Alt+K; a saved choice
         // still opens on the texts until the hotkey asks for keys.
         crate::i18n::set_show_string_keys(options_profile.show_string_keys);
+        crate::util::logging::set_file_logging_enabled(options_profile.enable_logging);
         // After the language is known: a mod that cannot be used is refused
         // in it. A sealed capture takes no mod from config.toml, as it takes
         // no VERA.INI.

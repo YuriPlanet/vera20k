@@ -1389,9 +1389,8 @@ fn original_terrain_names(
     if files == TerrainFiles::BundledIce {
         // The loose files belong to one release. Pin the checked MIX and merge
         // its companion definitions into the same table used for all tile reads.
-        let (mix, definitions) = crate::assets::ice_pack::load().context(
-            "This map needs VERA’s ice tiles. Reinstall VERA20K to restore its Terrain folder.",
-        )?;
+        let (mix, definitions) = crate::assets::ice_pack::load()
+            .context(crate::assets::ice_pack::missing_message())?;
         let ice = crate::assets::mix_archive::MixArchive::from_bytes(mix)?;
         ini.merge(&IniFile::from_bytes(&definitions)?);
         archives.insert(0, ("vera_ice.mix", None, std::borrow::Cow::Owned(ice)));

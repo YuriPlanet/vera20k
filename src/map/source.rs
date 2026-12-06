@@ -29,16 +29,8 @@ pub use cache::CacheLease;
 pub(super) const ICE_LAKE: &str = "vera-ice-lake.map";
 
 pub fn bundled_map_bytes(name: &str) -> Option<&'static [u8]> {
-    #[cfg(not(target_os = "horizon"))]
-    {
-        name.eq_ignore_ascii_case(ICE_LAKE)
-            .then_some(include_bytes!("bundled/vera-ice-lake.map").as_slice())
-    }
-    #[cfg(target_os = "horizon")]
-    {
-        let _ = name;
-        None
-    }
+    name.eq_ignore_ascii_case(ICE_LAKE)
+        .then_some(include_bytes!("bundled/vera-ice-lake.map").as_slice())
 }
 
 /// Exact source whose bytes were parsed into the active map.

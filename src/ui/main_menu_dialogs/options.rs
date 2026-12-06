@@ -1002,10 +1002,12 @@ pub(crate) enum LauncherCheckboxId {
     /// super weapon type instead of one per Super. Default off; the next
     /// timer draw reads it.
     GroupedSuperTimers,
+    /// VERA's box: write diagnostic logs to disk (`[VERA] EnableLogging=`).
+    EnableLogging,
 }
 
 impl LauncherCheckboxId {
-    pub(crate) const COUNT: usize = Self::GroupedSuperTimers as usize + 1;
+    pub(crate) const COUNT: usize = Self::EnableLogging as usize + 1;
 
     /// Whether a toggle publishes: retail's three apply with the accepted
     /// pack (`0x0055FAA0`); VERA's publish each change.
@@ -1209,6 +1211,7 @@ pub(crate) const ROWS: &[Row] = {
         row!(General, Checkbox(VeraIcon), "VeraIcon"),
         row!(General, Checkbox(SkipIntro), "SkipIntro"),
         row!(General, Checkbox(ShowStringKeys), "ShowStringKeys"),
+        row!(General, Checkbox(EnableLogging), "EnableLogging"),
         // The caption is the in-game menu's own; the help retail's for the Game
         // Options speed slider.
         row!(

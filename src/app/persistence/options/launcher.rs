@@ -49,6 +49,7 @@ fn stored_box(profile: &mut RetailOptionsProfile, id: C) -> Option<&mut bool> {
         C::HdMapPreviews => &mut profile.hd_map_previews,
         C::SkipIntro => &mut profile.skip_intro,
         C::ShowStringKeys => &mut profile.show_string_keys,
+        C::EnableLogging => &mut profile.enable_logging,
         C::CustomEndGameBanner => &mut profile.custom_end_game_banner,
         C::CustomEndGameScore => &mut profile.custom_end_game_score,
         C::CustomEndGameMovie => &mut profile.custom_end_game_movie,
@@ -306,6 +307,7 @@ fn apply_box(
                 process_assets,
             );
         }
+        C::EnableLogging => crate::util::logging::set_file_logging_enabled(on),
         // A rule switch, as Terrain Deformation is: the next offline
         // scenario's rules read it, so a running match keeps what it started
         // with and every peer, save and replay plays the same rules.

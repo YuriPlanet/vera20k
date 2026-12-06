@@ -1433,29 +1433,6 @@ impl ProcessAssets {
         self.manager.as_ref()
     }
 
-    /// Close the shell's movie archives once a match owns the screen: a retail
-    /// install keeps ~631 MiB of `.bik` resident for a feature the match never
-    /// uses. A leased manager keeps them until a movie starts and reopens them.
-    pub(crate) fn release_shell_movies(&mut self) -> usize {
-        self.manager
-            .as_mut()
-            .map_or(0, AssetManager::release_shell_movies)
-    }
-
-    /// Whether a match has the movie archives closed.
-    pub(crate) fn shell_movies_released(&self) -> bool {
-        self.manager
-            .as_ref()
-            .is_some_and(AssetManager::shell_movies_released)
-    }
-
-    /// Reopen them for the movie that is about to play.
-    pub(crate) fn reopen_shell_movies(&mut self) -> usize {
-        self.manager
-            .as_mut()
-            .map_or(0, AssetManager::reopen_shell_movies)
-    }
-
     /// Field-level split borrow for a scenario rescan: the scan registers loose
     /// YRO archives, and its PKT titles resolve through the process CSF. Both
     /// fields live on this owner, so the pair is borrowed together.

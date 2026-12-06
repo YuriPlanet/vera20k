@@ -163,6 +163,10 @@ pub(crate) struct RetailOptionsProfile {
     /// own string-table key. Off by default; a start with it on shows the
     /// texts until the hotkey asks for keys.
     pub(crate) show_string_keys: bool,
+    /// `[VERA] EnableLogging=`: write diagnostic logs to disk (`logs/`).
+    /// Defaults on for desktop and frame-profile builds, and off on regular
+    /// Switch builds until the player turns it on.
+    pub(crate) enable_logging: bool,
     /// `[VERA] MouseWheelZoom=`: let the mouse wheel zoom the battle's
     /// camera, continuously (`app::input::camera::wheel_zoom`). Off by
     /// default; this is a local camera preference.
@@ -446,6 +450,8 @@ impl Default for RetailOptionsProfile {
             yr_original_style: false,
             skip_intro: false,
             show_string_keys: false,
+            enable_logging: !cfg!(target_os = "horizon")
+                || cfg!(feature = "horizon-frame-profile"),
             mouse_wheel_zoom: false,
             right_click_orders: false,
             lock_cursor: false,
@@ -507,7 +513,7 @@ pub(crate) struct FormattedProfileSections {
     pub(crate) audio: [(&'static str, String); 7],
     pub(crate) network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
-    pub(crate) vera: [(&'static str, String); 49],
+    pub(crate) vera: [(&'static str, String); 50],
 }
 
 impl RetailOptionsLoad {
@@ -722,6 +728,7 @@ impl RetailOptionsProfile {
             let legacy_skip = vera.read_bool("SkipStartupLogo", self.skip_intro);
             self.skip_intro = vera.read_bool("SkipIntro", legacy_skip);
             self.show_string_keys = vera.read_bool("ShowStringKeys", self.show_string_keys);
+            self.enable_logging = vera.read_bool("EnableLogging", self.enable_logging);
             self.mouse_wheel_zoom = vera.read_bool("MouseWheelZoom", self.mouse_wheel_zoom);
             self.right_click_orders = vera.read_bool("RightClickOrders", self.right_click_orders);
             self.lock_cursor = vera.read_bool("LockCursor", self.lock_cursor);
@@ -1032,6 +1039,10 @@ impl RetailOptionsProfile {
                 (
                     "ShowStringKeys",
                     format_bool(self.show_string_keys).to_string(),
+                ),
+                (
+                    "EnableLogging",
+                    format_bool(self.enable_logging).to_string(),
                 ),
                 ("ColorVisionMode", self.color_vision.ini_value().to_string()),
                 ("HdArt", format_bool(self.hd_art_on).to_string()),
@@ -1865,6 +1876,7 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
             yr_original_style: true,
             skip_intro: true,
             show_string_keys: true,
+            enable_logging: false,
             shift_queue: true,
             shift_queue_count: 7,
             solo_skirmish: true,
@@ -1891,6 +1903,7 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         assert!(reread.retained_profile.yr_original_style);
         assert!(reread.retained_profile.skip_intro);
         assert!(reread.retained_profile.show_string_keys);
+        assert!(!reread.retained_profile.enable_logging);
         assert!(reread.retained_profile.shift_queue);
         assert!(reread.retained_profile.solo_skirmish);
         assert_eq!(reread.retained_profile.shift_queue_count, 7);

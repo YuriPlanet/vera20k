@@ -52,8 +52,10 @@
 
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 use std::fs::File;
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use crate::assets::error::AssetError;
 use crate::assets::mix_crypto;
@@ -109,11 +111,51 @@ pub struct MixArchive {
     container_path: Option<Arc<Path>>,
 }
 
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+struct DiskMix {
+    path: Arc<Path>,
+    /// Borrowed `get_by_id` reads lazily cache individual entries; streaming
+    /// `get_shared_by_id` reads (`.bik` movies) read once without retaining.
+    entries: Box<[OnceLock<Option<Arc<[u8]>>>]>,
+}
+
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+impl DiskMix {
+    fn read_range(&self, start: usize, end: usize) -> Option<Arc<[u8]>> {
+        let len = end.checked_sub(start)?;
+        let mut file = match File::open(&self.path) {
+            Ok(file) => file,
+            Err(error) => {
+                log::warn!("Could not open MIX archive {}: {error}", self.path.display());
+                return None;
+            }
+        };
+        if let Err(error) = file.seek(SeekFrom::Start(start as u64)) {
+            log::warn!(
+                "Could not seek in MIX archive {} to {start}: {error}",
+                self.path.display()
+            );
+            return None;
+        }
+        let mut buf = vec![0u8; len];
+        if let Err(error) = file.read_exact(&mut buf) {
+            log::warn!(
+                "Could not read {len} bytes at {start} from MIX archive {}: {error}",
+                self.path.display()
+            );
+            return None;
+        }
+        Some(Arc::from(buf))
+    }
+}
+
 #[derive(Clone)]
 enum MixBytes {
     Owned(Arc<[u8]>),
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     Mapped(Arc<memmap2::Mmap>),
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    DiskFile(Arc<DiskMix>),
 }
 
 #[derive(Clone)]
@@ -145,13 +187,15 @@ impl MixData {
         }
     }
 
-    fn as_slice(&self) -> &[u8] {
+    fn as_slice(&self) -> Option<&[u8]> {
         let bytes = match &self.bytes {
             MixBytes::Owned(data) => &data[..],
             #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
             MixBytes::Mapped(map) => &map[..],
+            #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+            MixBytes::DiskFile(_) => return None,
         };
-        &bytes[self.start..self.start + self.len]
+        bytes.get(self.start..self.start.checked_add(self.len)?)
     }
 
     fn subrange(&self, start: usize, end: usize) -> Option<Self> {
@@ -221,7 +265,7 @@ impl std::ops::Deref for SharedBytes {
     type Target = [u8];
 
     fn deref(&self) -> &[u8] {
-        self.0.as_slice()
+        self.0.as_slice().unwrap_or(&[])
     }
 }
 
@@ -267,7 +311,11 @@ impl MixArchive {
     }
 
     fn from_data(data: MixData) -> Result<Self, AssetError> {
-        let bytes = data.as_slice();
+        let Some(bytes) = data.as_slice() else {
+            return Err(AssetError::InvalidMixHeader {
+                reason: "Disk-backed MIX data cannot be parsed as a slice".to_string(),
+            });
+        };
         // The first u16 distinguishes old vs new MIX format.
         // New format (RA2/TS): offset 0 is always 0x0000 as a format marker.
         // Old-header layout: offset 0 is file_count (always non-zero).
@@ -336,6 +384,119 @@ impl MixArchive {
         Ok(archive)
     }
 
+    /// Open a MIX archive reading only its header and entry index into RAM.
+    ///
+    /// On platforms without real file mapping (Horizon/Switch), loading large
+    /// `.bik` movie archives whole allocates ~631–1,007 MiB on the heap; reading
+    /// only the index keeps every movie available to both the shell and
+    /// in-match radar briefings (`radar_movie`) while loading only the active
+    /// clip on demand.
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    pub fn load_on_demand(path: &Path) -> Result<Self, AssetError> {
+        let mut file = File::open(path)?;
+        let file_len = usize::try_from(file.metadata()?.len()).map_err(|_| {
+            AssetError::InvalidMixHeader {
+                reason: "MIX archive size exceeds addressable range".to_string(),
+            }
+        })?;
+        let index_end = Self::measure_disk_index_end(&mut file, file_len)?;
+        file.seek(SeekFrom::Start(0))?;
+        let mut header = vec![0u8; index_end];
+        file.read_exact(&mut header)?;
+        let parsed = Self::from_data(MixData::from_owned(header))?;
+        let entries_cache = parsed
+            .entries
+            .iter()
+            .map(|_| OnceLock::new())
+            .collect::<Vec<_>>()
+            .into_boxed_slice();
+        let disk = Arc::new(DiskMix {
+            path: Arc::from(path),
+            entries: entries_cache,
+        });
+        Ok(Self {
+            entries: parsed.entries,
+            body_offset: parsed.body_offset,
+            body_size: parsed.body_size,
+            flags: parsed.flags,
+            data: MixData {
+                bytes: MixBytes::DiskFile(disk),
+                start: 0,
+                len: file_len,
+            },
+            container_path: Some(Arc::from(path)),
+        })
+    }
+
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    fn measure_disk_index_end(file: &mut File, file_len: usize) -> Result<usize, AssetError> {
+        let prefix_len = file_len.min(
+            NEW_FORMAT_HEADER_SIZE
+                + mix_crypto::RSA_KEY_BLOCK_SIZE
+                + mix_crypto::BLOWFISH_BLOCK_SIZE,
+        );
+        let mut prefix = vec![0u8; prefix_len];
+        file.seek(SeekFrom::Start(0))?;
+        file.read_exact(&mut prefix)?;
+        let (Some(first_word), Some(second_word)) =
+            (read_u16_le(&prefix, 0), read_u16_le(&prefix, 2))
+        else {
+            return Err(AssetError::InvalidMixHeader {
+                reason: format!("File too small: {file_len} bytes (need at least 4)"),
+            });
+        };
+        let index_end = if first_word != 0 {
+            let Some(count) = usize::from(first_word).checked_mul(INDEX_ENTRY_SIZE) else {
+                return Err(AssetError::InvalidMixHeader {
+                    reason: "MIX index size overflow".to_string(),
+                });
+            };
+            INDEX_HEADER_SIZE.saturating_add(count)
+        } else if (second_word & FLAG_ENCRYPTED) == 0 {
+            let Some(file_count) = read_u16_le(&prefix, NEW_FORMAT_HEADER_SIZE) else {
+                return Err(AssetError::InvalidMixHeader {
+                    reason: "File too small for new-format unencrypted header".to_string(),
+                });
+            };
+            NEW_FORMAT_HEADER_SIZE
+                + INDEX_HEADER_SIZE
+                + usize::from(file_count) * INDEX_ENTRY_SIZE
+        } else {
+            let encrypted_start = NEW_FORMAT_HEADER_SIZE + mix_crypto::RSA_KEY_BLOCK_SIZE;
+            let Some((rsa_block, rest)) = prefix
+                .get(NEW_FORMAT_HEADER_SIZE..)
+                .and_then(|s| s.split_at_checked(mix_crypto::RSA_KEY_BLOCK_SIZE))
+            else {
+                return Err(AssetError::InvalidMixHeader {
+                    reason: format!("File too small for RSA key block: {file_len} bytes"),
+                });
+            };
+            let blowfish_key = mix_crypto::extract_blowfish_key(rsa_block)?;
+            let Some(mut first_block) = rest
+                .first_chunk::<{ mix_crypto::BLOWFISH_BLOCK_SIZE }>()
+                .copied()
+            else {
+                return Err(AssetError::InvalidMixHeader {
+                    reason: "File too small for encrypted index header".to_string(),
+                });
+            };
+            mix_crypto::blowfish_decrypt_ecb(&blowfish_key, &mut first_block)?;
+            let [count_0, count_1, ..] = first_block;
+            let file_count = u16::from_le_bytes([count_0, count_1]);
+            let total_index_bytes =
+                INDEX_HEADER_SIZE + usize::from(file_count) * INDEX_ENTRY_SIZE;
+            let encrypted_size = total_index_bytes.div_ceil(mix_crypto::BLOWFISH_BLOCK_SIZE)
+                * mix_crypto::BLOWFISH_BLOCK_SIZE;
+            encrypted_start + encrypted_size
+        };
+        if file_len < index_end {
+            return Err(AssetError::InvalidMixHeader {
+                reason: format!("File too small for index: {file_len} bytes (need {index_end})"),
+            });
+        }
+        Ok(index_end)
+    }
+
     pub(super) fn container_path(&self) -> Option<&Path> {
         self.container_path.as_deref()
     }
@@ -351,43 +512,69 @@ impl MixArchive {
     /// `MixFileSystem__Resolve_First` @ `0x005B4430` (`0x005B44CB..0x005B44FB`)
     /// probes the midpoint of a signed-ID sorted index and stops at equality.
     /// The midpoint rule also decides which entry a repeated ID selects.
-    fn entry_by_id(&self, id: i32) -> Option<&MixEntry> {
-        let mut entries = self.entries.as_slice();
-        loop {
-            let mid = entries.len() / 2;
-            let entry = entries.get(mid)?;
+    fn entry_index_by_id(&self, id: i32) -> Option<(usize, &MixEntry)> {
+        let mut base = 0usize;
+        let mut len = self.entries.len();
+        while len > 0 {
+            let half = len / 2;
+            let mid = base + half;
+            let entry = self.entries.get(mid)?;
             match entry.id.cmp(&id) {
-                std::cmp::Ordering::Less => entries = &entries[mid + 1..],
-                std::cmp::Ordering::Greater => entries = &entries[..mid],
-                std::cmp::Ordering::Equal => return Some(entry),
+                std::cmp::Ordering::Less => {
+                    base = mid + 1;
+                    len -= half + 1;
+                }
+                std::cmp::Ordering::Greater => len = half,
+                std::cmp::Ordering::Equal => return Some((mid, entry)),
             }
         }
+        None
+    }
+
+    fn entry_range(&self, entry: &MixEntry) -> Option<(usize, usize)> {
+        let start = self.body_offset.checked_add(entry.offset as usize)?;
+        let end = start.checked_add(entry.size as usize)?;
+        (end <= self.data.len()).then_some((start, end))
     }
 
     /// Look up a file by its pre-computed hash ID.
     pub fn get_by_id(&self, id: i32) -> Option<&[u8]> {
-        let entry = self.entry_by_id(id)?;
-        let data = self.data.as_slice();
-
-        let start = self.body_offset.checked_add(entry.offset as usize)?;
-        let end = start.checked_add(entry.size as usize)?;
-
-        // Bounds check to prevent panics on corrupt data.
-        if end > data.len() {
-            return None;
+        let (idx, entry) = self.entry_index_by_id(id)?;
+        let (start, end) = self.entry_range(entry)?;
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        if let MixBytes::DiskFile(disk) = &self.data.bytes {
+            let slot = disk.entries.get(idx)?;
+            return slot
+                .get_or_init(|| disk.read_range(start, end))
+                .as_deref();
         }
-
-        Some(&data[start..end])
+        let _ = idx;
+        let data = self.data.as_slice()?;
+        data.get(start..end)
     }
 
     /// Whether the index lists `id`, readable or not.
     pub fn contains_id(&self, id: i32) -> bool {
-        self.entry_by_id(id).is_some()
+        self.entry_index_by_id(id).is_some()
     }
 
     /// [`Self::get_by_id`] as a share of the archive storage.
     pub fn get_shared_by_id(&self, id: i32) -> Option<SharedBytes> {
-        let entry = self.entry_by_id(id)?;
+        let (idx, entry) = self.entry_index_by_id(id)?;
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        if let MixBytes::DiskFile(disk) = &self.data.bytes {
+            let (start, end) = self.entry_range(entry)?;
+            if let Some(cached) = disk
+                .entries
+                .get(idx)
+                .and_then(OnceLock::get)
+                .and_then(Option::as_ref)
+            {
+                return Some(SharedBytes::from(Arc::clone(cached)));
+            }
+            return disk.read_range(start, end).map(SharedBytes::from);
+        }
+        let _ = idx;
         self.entry_view(entry).map(SharedBytes)
     }
 
@@ -398,9 +585,26 @@ impl MixArchive {
 
     /// Parse a child MIX archive directly from an entry without copying its bytes.
     pub fn nested_archive_by_id(&self, id: i32) -> Result<Option<Self>, AssetError> {
-        let Some(entry) = self.entry_by_id(id) else {
+        let Some((_, entry)) = self.entry_index_by_id(id) else {
             return Ok(None);
         };
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        if let MixBytes::DiskFile(disk) = &self.data.bytes {
+            let Some((start, end)) = self.entry_range(entry) else {
+                return Ok(None);
+            };
+            let Some(bytes) = disk.read_range(start, end) else {
+                return Ok(None);
+            };
+            let len = bytes.len();
+            let mut archive = Self::from_data(MixData {
+                bytes: MixBytes::Owned(bytes),
+                start: 0,
+                len,
+            })?;
+            archive.container_path.clone_from(&self.container_path);
+            return Ok(Some(archive));
+        }
         let Some(data) = self.entry_view(entry) else {
             return Ok(None);
         };
@@ -438,7 +642,9 @@ impl MixArchive {
         if self.flags & !(FLAG_CHECKSUM | FLAG_ENCRYPTED) != 0 {
             return Err(invalid("Unsupported transfer MIX flags"));
         }
-        let data = self.data.as_slice();
+        let Some(data) = self.data.as_slice() else {
+            return Err(invalid("Disk-backed MIX archive cannot be validated in memory"));
+        };
         let body_end = self
             .body_offset
             .checked_add(self.body_size)
@@ -750,5 +956,64 @@ mod tests {
         assert_eq!(archive.get_by_id(7), Some(b"dd".as_slice()));
         assert!(archive.contains_id(42));
         assert!(!archive.contains_id(43));
+    }
+
+    #[test]
+    fn on_demand_load_reads_unencrypted_and_encrypted_entries_without_full_buffer() {
+        let dir = std::env::temp_dir().join(format!("vera20k-mix-demand-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // Unencrypted new-format archive with 2 entries.
+        let entry_a = b"FIRST_VIDEO";
+        let entry_b = b"SECOND_VIDEO";
+        let id_a = mix_hash("A01_P01E.BIK");
+        let id_b = mix_hash("A02_P01E.BIK");
+        let body_size = (entry_a.len() + entry_b.len()) as u32;
+        let mut raw = vec![0u8, 0, 0, 0];
+        raw.extend_from_slice(&2u16.to_le_bytes());
+        raw.extend_from_slice(&body_size.to_le_bytes());
+        for (id, offset, size) in [
+            (id_a, 0u32, entry_a.len() as u32),
+            (id_b, entry_a.len() as u32, entry_b.len() as u32),
+        ] {
+            raw.extend_from_slice(&id.to_le_bytes());
+            raw.extend_from_slice(&offset.to_le_bytes());
+            raw.extend_from_slice(&size.to_le_bytes());
+        }
+        raw.extend_from_slice(entry_a);
+        raw.extend_from_slice(entry_b);
+        let unencrypted_path = dir.join("movies_unenc.mix");
+        std::fs::write(&unencrypted_path, &raw).unwrap();
+
+        let archive = MixArchive::load_on_demand(&unencrypted_path).unwrap();
+        assert_eq!(archive.byte_len(), raw.len());
+        assert_eq!(
+            archive.get_shared_by_name("A01_p01e.BIK").as_deref(),
+            Some(entry_a.as_slice())
+        );
+        assert_eq!(
+            archive.get_by_name("A02_p01e.BIK"),
+            Some(entry_b.as_slice())
+        );
+
+        // Encrypted new-format archive using the verified vector above.
+        let mut enc = vec![0u8, 0, 2, 0];
+        let mut key_block = [0u8; 80];
+        key_block[0] = 2;
+        key_block[40] = 1;
+        enc.extend_from_slice(&key_block);
+        enc.extend_from_slice(&[
+            0x21, 0x20, 0xf1, 0x93, 0x17, 0x54, 0x51, 0xba, 0x43, 0x5f, 0xd8, 0x94, 0xf8, 0xc5,
+            0x33, 0xbc, 0xbe, 0x16, 0x3b, 0x8b, 0x09, 0x96, 0x1f, 0x21,
+        ]);
+        enc.extend_from_slice(b"ok");
+        let enc_path = dir.join("movies_enc.mix");
+        std::fs::write(&enc_path, &enc).unwrap();
+
+        let enc_archive = MixArchive::load_on_demand(&enc_path).unwrap();
+        assert_eq!(enc_archive.get_shared_by_id(42).as_deref(), Some(b"ok".as_slice()));
+        assert_eq!(enc_archive.get_by_id(42), Some(b"ok".as_slice()));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

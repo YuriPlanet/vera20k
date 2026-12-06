@@ -1016,12 +1016,9 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
             // Main_Game 0x0048CE7E: State_Machine's admission latch.
             state.match_state.match_presentation.modal_latch = true;
             state.frontend.screen = GameScreen::InGame;
-            // A match never opens the shell's movies, and a retail install
-            // keeps ~631 MiB of `.bik` resident for them. The briefing has
-            // already played by now, so the heap gets that much back before
-            // the first tactical frame needs room for its atlas growth. A
-            // movie that starts later reopens them (`start_fullscreen_movie`).
-            state.process_assets.release_shell_movies();
+            // Movie MIX archives stay on-demand on Switch (`MixArchive::load_on_demand`),
+            // so in-match radar briefings and fullscreen clips both read only the
+            // requested `.bik` without holding ~631 MiB on the heap or closing archives.
             // The skirmish shell's chrome atlas draws nothing in a match until
             // the in-game menu or a network dialog opens: the menu's opening
             // (`App::enter_in_game_menu_state`) and the frame loop build it

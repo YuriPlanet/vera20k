@@ -118,6 +118,7 @@ pub(super) fn controls(
                 Check::SmoothOnlineMenus,
                 Check::ShowStringKeys,
                 Check::PerformanceStats,
+                Check::EnableLogging,
                 #[cfg(target_os = "android")]
                 Check::Ra2Mode,
             ]

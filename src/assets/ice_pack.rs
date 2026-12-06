@@ -24,8 +24,19 @@ fn terrain_directory() -> io::Result<PathBuf> {
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Android data folder unavailable"))
 }
 
+/// Horizon std has no `current_exe`, so the release folder cannot sit beside
+/// the executable. The client enters its data folder at start, and
+/// [`install_packaged`] publishes the files the NRO carries next to it.
+#[cfg(target_os = "horizon")]
+fn terrain_directory() -> io::Result<PathBuf> {
+    crate::util::config::default_settings_dir()
+        .map(|dir| dir.join(DIRECTORY))
+        .map_err(|error| io::Error::other(format!("Horizon data folder unavailable: {error}")))
+}
+
 #[cfg(not(any(
     target_os = "android",
+    target_os = "horizon",
     target_os = "wasi",
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
 )))]
@@ -112,11 +123,58 @@ pub fn install(
         let bytes = read_packaged(file.0, file.1)?;
         verify(&bytes, file)?;
         std::fs::create_dir_all(dir)?;
+        // libnx's rename refuses an existing target, so a copy from another
+        // release is removed before the staged file is published.
+        #[cfg(target_os = "horizon")]
+        if let Err(error) = std::fs::remove_file(dir.join(file.0))
+            && error.kind() != io::ErrorKind::NotFound
+        {
+            return Err(error);
+        }
         crate::util::file_system::write_staged(dir, &bytes, |stage| {
             std::fs::rename(stage, dir.join(file.0))
         })?;
     }
     Ok(())
+}
+
+/// The release files as they travel inside a package, for a platform that has
+/// no executable-adjacent folder to read them from.
+#[cfg(target_os = "horizon")]
+static PACKAGED: [&[u8]; 2] = [
+    include_bytes!("../../Terrain/vera_ice.mix"),
+    include_bytes!("../../Terrain/vera_ice_tiles.ini"),
+];
+
+#[cfg(target_os = "horizon")]
+fn packaged_bytes(name: &str) -> io::Result<&'static [u8]> {
+    FILES
+        .iter()
+        .position(|(file, _, _)| *file == name)
+        .map(|index| PACKAGED[index])
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("no packaged {name}")))
+}
+
+/// Publish the two files the NRO carries into the SD data folder. A retry
+/// repairs a partial upgrade, and [`load`] verifies both before use.
+#[cfg(target_os = "horizon")]
+pub fn install_packaged() -> io::Result<()> {
+    install(&terrain_directory()?, |name, _| {
+        packaged_bytes(name).map(<[u8]>::to_vec)
+    })
+}
+
+/// A message for a player whose install lacks the release terrain files. The
+/// desktop says "reinstall"; a package that carries them says what to do.
+pub fn missing_message() -> &'static str {
+    #[cfg(target_os = "horizon")]
+    {
+        "This map needs VERA’s ice tiles. Free some space on the SD card and start VERA20K again."
+    }
+    #[cfg(not(target_os = "horizon"))]
+    {
+        "This map needs VERA’s ice tiles. Reinstall VERA20K to restore its Terrain folder."
+    }
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]

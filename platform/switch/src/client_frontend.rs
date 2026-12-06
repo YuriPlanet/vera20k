@@ -84,6 +84,10 @@ fn run_mounted() -> Result<()> {
             unsafe { platform_console_line(line.as_ptr()) };
         }
     });
+    vera20k::util::logging::sync_file_logging_from_ini(
+        std::path::Path::new(DIRECTORY),
+        cfg!(feature = "horizon-frame-profile"),
+    );
     let log_path =
         vera20k::util::logging::init_file_logger("client").context("initialize client log")?;
     vera20k::util::logging::install_panic_hook(Some(&log_path), None);

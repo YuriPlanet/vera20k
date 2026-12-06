@@ -248,11 +248,6 @@ impl App {
             return;
         }
         let file_name = format!("{stem}.BIK");
-        // A match closed the movie archives when the tactical screen came up;
-        // this is the first place that needs them back.
-        if state.process_assets.shell_movies_released() {
-            state.process_assets.reopen_shell_movies();
-        }
         let resolved = state.process_assets.manager().and_then(|assets| {
             assets
                 .get_shared_with_source(&file_name)

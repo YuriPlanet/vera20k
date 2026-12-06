@@ -26,6 +26,73 @@ static EXCEPTION_DUMP_ACTIVE: AtomicBool = AtomicBool::new(false);
 /// The file [`init_file_logger`] opened, for messages that point the player
 /// at it.
 static LOG_FILE: OnceLock<PathBuf> = OnceLock::new();
+/// Runtime switch controlling whether [`init_file_logger`] writes to disk.
+/// Desktop keeps logging on by default; Switch leaves it off until toggled on
+/// in Options (or enabled in `VERA.INI` / telemetry builds).
+static FILE_LOGGING_ENABLED: AtomicBool = AtomicBool::new(!cfg!(target_os = "horizon"));
+
+/// Enable or disable file logging at runtime. Turning it off flushes any
+/// buffered log lines immediately so nothing recorded before the switch is lost.
+pub fn set_file_logging_enabled(enabled: bool) {
+    let was_enabled = FILE_LOGGING_ENABLED.swap(enabled, Ordering::Relaxed);
+    if was_enabled && !enabled {
+        log::logger().flush();
+    }
+}
+
+/// Whether file logging is currently enabled.
+pub fn file_logging_enabled() -> bool {
+    FILE_LOGGING_ENABLED.load(Ordering::Relaxed)
+}
+
+/// Read `[VERA] EnableLogging=` from `settings_dir/VERA.INI` before initializing
+/// the startup log file so users who turned logging off/on persist that choice
+/// from the very first log line.
+pub fn sync_file_logging_from_ini(settings_dir: &Path, default: bool) -> bool {
+    let ini_path = settings_dir.join("VERA.INI");
+    let enabled = fs::read_to_string(ini_path)
+        .map_or(default, |text| parse_vera_enable_logging(&text, default));
+    set_file_logging_enabled(enabled);
+    enabled
+}
+
+fn parse_vera_enable_logging(text: &str, default: bool) -> bool {
+    let mut in_vera = false;
+    let mut result = default;
+    for raw_line in text.lines() {
+        let line = raw_line.split(';').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(section) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            in_vera = section.trim().eq_ignore_ascii_case("VERA");
+            continue;
+        }
+        if !in_vera {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        if key.trim().eq_ignore_ascii_case("EnableLogging") {
+            let trimmed = value.trim();
+            if trimmed.eq_ignore_ascii_case("yes")
+                || trimmed.eq_ignore_ascii_case("true")
+                || trimmed == "1"
+                || trimmed.eq_ignore_ascii_case("on")
+            {
+                result = true;
+            } else if trimmed.eq_ignore_ascii_case("no")
+                || trimmed.eq_ignore_ascii_case("false")
+                || trimmed == "0"
+                || trimmed.eq_ignore_ascii_case("off")
+            {
+                result = false;
+            }
+        }
+    }
+    result
+}
 
 /// Buffered bytes before a log line reaches the SD card. 32 KiB is a few
 /// hundred lines, which keeps card writes rare without hiding much of the tail
@@ -50,19 +117,27 @@ pub fn init_file_logger(name: &str) -> io::Result<PathBuf> {
         None => std::env::current_dir()?,
     };
     log_dir.push("logs");
-    fs::create_dir_all(&log_dir)?;
 
     let mut log_path = log_dir;
     log_path.push(format!("{name}.log"));
-    roll_over_large_log(&log_path, LOG_ROLL_OVER_BYTES);
-
-    let file = RollingFile::open(log_path.clone(), LOG_ROLL_OVER_BYTES)?;
+    let file = if file_logging_enabled() {
+        if let Some(parent) = log_path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        roll_over_large_log(&log_path, LOG_ROLL_OVER_BYTES);
+        RollingFile::open(log_path.clone(), LOG_ROLL_OVER_BYTES)?
+    } else {
+        RollingFile::deferred(log_path.clone(), LOG_ROLL_OVER_BYTES)
+    };
 
     // Suppress wgpu_hal's per-frame "Suboptimal present" warnings which
     // flood the log (~100K+ lines per session on AMD Vulkan).
     install(
         "info,wgpu_hal=error",
-        Destination::File(Mutex::new(file)),
+        Destination::File {
+            file: Mutex::new(file),
+            gate: &FILE_LOGGING_ENABLED,
+        },
     )
     .map_err(|error| io::Error::other(error.to_string()))?;
 
@@ -77,7 +152,7 @@ const LOG_ROLL_OVER_BYTES: u64 = 10 * 1024 * 1024;
 
 /// The open log, rolled over once a write takes it past `limit`.
 struct RollingFile {
-    file: BufWriter<File>,
+    file: Option<BufWriter<File>>,
     path: PathBuf,
     len: u64,
     limit: u64,
@@ -85,21 +160,43 @@ struct RollingFile {
 
 impl RollingFile {
     fn open(path: PathBuf, limit: u64) -> io::Result<Self> {
-        let file = OpenOptions::new().create(true).append(true).open(&path)?;
-        let len = file.metadata().map_or(0, |meta| meta.len());
-        Ok(Self {
-            file: BufWriter::with_capacity(LOG_BUFFER_BYTES, file),
+        let mut rolling = Self::deferred(path, limit);
+        rolling.ensure_open()?;
+        Ok(rolling)
+    }
+
+    fn deferred(path: PathBuf, limit: u64) -> Self {
+        Self {
+            file: None,
             path,
-            len,
+            len: 0,
             limit,
-        })
+        }
+    }
+
+    fn ensure_open(&mut self) -> io::Result<&mut BufWriter<File>> {
+        if self.file.is_none() {
+            if let Some(parent) = self.path.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            roll_over_large_log(&self.path, self.limit);
+            let file = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&self.path)?;
+            self.len = file.metadata().map_or(0, |meta| meta.len());
+            self.file = Some(BufWriter::with_capacity(LOG_BUFFER_BYTES, file));
+        }
+        self.file
+            .as_mut()
+            .ok_or_else(|| io::Error::other("log file unavailable"))
     }
 
     fn write_line(&mut self, line: &[u8]) -> io::Result<()> {
-        self.file.write_all(line)?;
+        self.ensure_open()?.write_all(line)?;
         self.len += line.len() as u64;
         if self.len > self.limit {
-            self.file.flush()?;
+            self.flush()?;
             roll_over_large_log(&self.path, self.limit);
             // A failed reopen keeps appending to the file already open. The
             // count restarts either way, so a refused rename is retried after
@@ -109,9 +206,16 @@ impl RollingFile {
                 .append(true)
                 .open(&self.path)
             {
-                self.file = BufWriter::with_capacity(LOG_BUFFER_BYTES, file);
+                self.file = Some(BufWriter::with_capacity(LOG_BUFFER_BYTES, file));
             }
             self.len = 0;
+        }
+        Ok(())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        if let Some(file) = &mut self.file {
+            file.flush()?;
         }
         Ok(())
     }
@@ -154,7 +258,10 @@ enum Destination {
     Stderr,
     /// Locked because the `log` crate's logger is one process-wide `Sync`
     /// value that every thread writes through `&self`.
-    File(Mutex<RollingFile>),
+    File {
+        file: Mutex<RollingFile>,
+        gate: &'static AtomicBool,
+    },
 }
 
 struct Logger {
@@ -164,6 +271,11 @@ struct Logger {
 
 impl Log for Logger {
     fn enabled(&self, metadata: &Metadata<'_>) -> bool {
+        if let Destination::File { gate, .. } = &self.destination
+            && !gate.load(Ordering::Relaxed)
+        {
+            return false;
+        }
         metadata.level() <= self.filter.level_for(metadata.target())
     }
 
@@ -189,10 +301,10 @@ impl Log for Logger {
         let flush_now = record.level() <= log::Level::Warn;
         let _ = match &self.destination {
             Destination::Stderr => io::stderr().lock().write_all(line.as_bytes()),
-            Destination::File(file) => match file.lock() {
+            Destination::File { file, .. } => match file.lock() {
                 Ok(mut file) => file.write_line(line.as_bytes()).and_then(|()| {
                     if flush_now {
-                        file.file.flush()?;
+                        file.flush()?;
                     }
                     Ok(())
                 }),
@@ -204,7 +316,7 @@ impl Log for Logger {
     fn flush(&self) {
         let _ = match &self.destination {
             Destination::Stderr => io::stderr().flush(),
-            Destination::File(file) => file.lock().map_or(Ok(()), |mut file| file.file.flush()),
+            Destination::File { file, .. } => file.lock().map_or(Ok(()), |mut file| file.flush()),
         };
     }
 }
@@ -416,7 +528,7 @@ fn normalize_crlf(text: &str) -> String {
 
 #[cfg(all(test, tests_util))]
 mod tests {
-    use std::sync::atomic::AtomicBool;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, UNIX_EPOCH};
 
     use log::LevelFilter;
@@ -458,7 +570,7 @@ mod tests {
 
         file.write_line(b"9").unwrap();
         file.write_line(b"next").unwrap();
-        file.file.flush().unwrap();
+        file.flush().unwrap();
         assert_eq!(std::fs::read(dir.join("ra2.log.1")).unwrap(), b"123456789");
         assert_eq!(std::fs::read(&log).unwrap(), b"next");
         std::fs::remove_dir_all(dir).unwrap();
@@ -549,11 +661,15 @@ mod tests {
             std::thread::current().id()
         ));
         let _ = std::fs::remove_file(&path);
+        static ENABLED: AtomicBool = AtomicBool::new(true);
         let file = RollingFile::open(path.clone(), super::LOG_ROLL_OVER_BYTES)
             .expect("create log file");
         let logger = super::Logger {
             filter: Filter::parse("info"),
-            destination: super::Destination::File(Mutex::new(file)),
+            destination: super::Destination::File {
+                file: Mutex::new(file),
+                gate: &ENABLED,
+            },
         };
         // `format_args!` with only literal interpolations is 'static, so the
         // record can borrow it directly.
@@ -589,5 +705,63 @@ mod tests {
             "a warning reaches the card before the process can die"
         );
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn deferred_file_logger_creates_no_file_until_enabled() {
+        use std::sync::Mutex;
+
+        use log::{Log, Record};
+
+        static ENABLED: AtomicBool = AtomicBool::new(false);
+        let dir = std::env::temp_dir().join(format!(
+            "vera20k-deferred-log-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("logs").join("client.log");
+        let logger = super::Logger {
+            filter: Filter::parse("info"),
+            destination: super::Destination::File {
+                file: Mutex::new(RollingFile::deferred(
+                    path.clone(),
+                    super::LOG_ROLL_OVER_BYTES,
+                )),
+                gate: &ENABLED,
+            },
+        };
+
+        let first = Record::builder()
+            .args(format_args!("ignored while off"))
+            .level(log::Level::Warn)
+            .target("test")
+            .build();
+        Log::log(&logger, &first);
+        assert!(
+            !path.exists(),
+            "disabled file logging must not create or write log files"
+        );
+
+        ENABLED.store(true, Ordering::Relaxed);
+        let second = Record::builder()
+            .args(format_args!("written once enabled"))
+            .level(log::Level::Warn)
+            .target("test")
+            .build();
+        Log::log(&logger, &second);
+        let text = std::fs::read_to_string(&path).expect("log file created when enabled");
+        assert!(!text.contains("ignored while off"));
+        assert!(text.contains("written once enabled"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn vera_ini_enable_logging_parser_reads_section_only() {
+        let ini = "[Options]\nEnableLogging=no\n[VERA]\nEnableLogging = yes ; user override\n";
+        assert!(super::parse_vera_enable_logging(ini, false));
+        let off = "[VERA]\nEnableLogging=no\n[Other]\nEnableLogging=yes\n";
+        assert!(!super::parse_vera_enable_logging(off, true));
+        assert!(!super::parse_vera_enable_logging("[VERA]\nZoom=150\n", false));
     }
 }

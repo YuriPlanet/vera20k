@@ -35,25 +35,37 @@ fn write_if_absent(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// profiles need a writable copy. Source checkouts also ship the loose file.
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub fn install_desktop_map(maps_dir: &Path) -> io::Result<()> {
-    let exe = std::env::current_exe()?;
-    let packaged = exe
-        .parent()
-        .and_then(|dir| crate::util::platform_dir::packaged_resource_dir(dir, "Maps"));
-    let source_dir = packaged.or_else(|| {
-        let cwd = std::env::current_dir().ok()?;
-        cwd.join("src/map/mod.rs")
-            .is_file()
-            .then(|| cwd.join("maps"))
-    });
-    let Some(source_dir) = source_dir else {
-        return Ok(());
-    };
-    let source = source_dir.join(ARCTIC_MAP);
-    if !source.is_file() {
-        return Ok(());
+    #[cfg(target_os = "horizon")]
+    {
+        // Horizon std has no `current_exe`, so the release file rides inside
+        // the NRO and is published into the writable Maps folder at start.
+        install_arctic_map(maps_dir, || Ok(PACKAGED_MAP.to_vec()))
     }
-    install_arctic_map(maps_dir, || fs::read(source))
+    #[cfg(not(target_os = "horizon"))]
+    {
+        let exe = std::env::current_exe()?;
+        let packaged = exe
+            .parent()
+            .and_then(|dir| crate::util::platform_dir::packaged_resource_dir(dir, "Maps"));
+        let source_dir = packaged.or_else(|| {
+            let cwd = std::env::current_dir().ok()?;
+            cwd.join("src/map/mod.rs")
+                .is_file()
+                .then(|| cwd.join("maps"))
+        });
+        let Some(source_dir) = source_dir else {
+            return Ok(());
+        };
+        let source = source_dir.join(ARCTIC_MAP);
+        if !source.is_file() {
+            return Ok(());
+        }
+        install_arctic_map(maps_dir, || fs::read(source))
+    }
 }
+
+#[cfg(target_os = "horizon")]
+static PACKAGED_MAP: &[u8] = include_bytes!("../../maps/Arctic_Circle_16_Ice_Passages.map");
 
 #[cfg(all(test, tests_map))]
 mod tests {

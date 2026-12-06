@@ -3848,6 +3848,7 @@ pub(crate) fn prepare_sprite_atlas(
             .map(|atlas| atlas.palettes.registry())
             .unwrap_or_default(),
         harvest_overlay: None,
+        decoded: None,
         max_rows: max_texture_dimension_2d,
     };
     let mut render_palette_rows: HashMap<
@@ -4222,6 +4223,9 @@ pub(crate) struct ShpRasterWork {
     rows: ShpPalettes,
     /// `anim.pal` and `oregath.shp` when this build draws the harvest overlay.
     harvest_overlay: Option<(Palette, SharedBytes)>,
+    /// The current type's decoded SHP, retained across [`Self::draw_next`]
+    /// chunks until the keys advance to the next source.
+    decoded: Option<(usize, Option<ShpSource>)>,
     /// The device's 2D texture limit, which bounds the palette rows.
     max_rows: u32,
 }
@@ -4256,14 +4260,16 @@ impl ShpRasterWork {
     pub(crate) fn draw_next(&mut self, max: usize) -> Result<Option<DrawnShpSprites>, String> {
         let take = self.keys.len().min(max);
         let chunk: Vec<ShpRasterKey> = self.keys.drain(..take).collect();
-        let (mut rendered, mut unrenderable) = self.draw_keys(chunk)?;
-        if self.keys.is_empty()
-            && let Some((palette, data)) = self.harvest_overlay.take()
-        {
-            let sprites = render_harvest_overlay_frames(&palette, data, &mut self.rows);
-            if !sprites.is_empty() {
-                log::info!("Rendered {} harvest overlay frames", sprites.len());
-                rendered.extend(sprites);
+        let (mut rendered, unrenderable) = self.draw_keys(chunk)?;
+        if self.keys.is_empty() {
+            // Drop the last decoded SHP as soon as the queue drains.
+            self.decoded = None;
+            if let Some((palette, data)) = self.harvest_overlay.take() {
+                let sprites = render_harvest_overlay_frames(&palette, data, &mut self.rows);
+                if !sprites.is_empty() {
+                    log::info!("Rendered {} harvest overlay frames", sprites.len());
+                    rendered.extend(sprites);
+                }
             }
         }
         if rendered.is_empty() && unrenderable.is_empty() {
@@ -4281,6 +4287,7 @@ impl ShpRasterWork {
             Ok(drawn) => drawn,
             Err(failure) => return ShpRasterOutput(ShpRaster::Abandoned(failure)),
         };
+        self.decoded = None;
         if let Some((palette, data)) = self.harvest_overlay.take() {
             let sprites = render_harvest_overlay_frames(&palette, data, &mut self.rows);
             if !sprites.is_empty() {
@@ -4317,8 +4324,9 @@ impl ShpRasterWork {
     ) -> Result<(Vec<RenderedShpSprite>, Vec<ShpSpriteKey>), String> {
         let mut rendered: Vec<RenderedShpSprite> = Vec::with_capacity(keys.len());
         let mut unrenderable: Vec<ShpSpriteKey> = Vec::new();
-        // Only the current type's decoded file is held.
-        let mut decoded: Option<(usize, Option<ShpSource>)> = None;
+        // Only the current type's decoded file is held, kept across chunk
+        // boundaries until the keys advance to another source.
+        let decoded = &mut self.decoded;
         let sources = &mut self.sources;
         let render_palettes = &self.render_palettes;
         let rows = &mut self.rows;
@@ -4330,7 +4338,7 @@ impl ShpRasterWork {
                 let source = sources[raster.source]
                     .take()
                     .and_then(ShpRasterSource::decode);
-                decoded = Some((raster.source, source));
+                *decoded = Some((raster.source, source));
             }
             let sprite = decoded
                 .as_ref()

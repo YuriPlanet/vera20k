@@ -59,6 +59,7 @@ fn loading_job_publishes_the_same_index_pages_after_gpu_retirement() {
             render_palettes: vec![palette.clone()],
             rows: ShpPalettes::default(),
             harvest_overlay: None,
+            decoded: None,
             max_rows: gpu.device.limits().max_texture_dimension_2d,
         };
         PreparedSpriteAtlas::Raster(work, empty_upload(true))
@@ -134,6 +135,7 @@ fn a_growth_that_changes_no_atlas_is_not_published() {
         render_palettes: vec![Palette::from_rgb(|i| [i, i, i])],
         rows: ShpPalettes::default(),
         harvest_overlay: None,
+        decoded: None,
         max_rows: gpu.device.limits().max_texture_dimension_2d,
     };
     let mut growth = crate::render::entity_atlas_growth::EntityAtlasGrowth::default();
@@ -380,6 +382,7 @@ fn a_map_load_raster_missing_a_required_frame_is_an_error() {
         render_palettes: vec![Palette::from_rgb(|i| [i, i, i])],
         rows: ShpPalettes::default(),
         harvest_overlay: None,
+        decoded: None,
         max_rows: 8192,
     };
     let failure = empty_upload(true)
@@ -2572,6 +2575,64 @@ fn live_growth_buffers_unique_frames_within_the_byte_budget() {
     assert!(sprites[2].decoded_indices.is_none());
     assert!(matches!(sprites[0].upload_indices(), std::borrow::Cow::Borrowed(_)));
     assert_eq!(sprites[2].upload_indices().as_ref(), &[11; 12]);
+}
+
+#[test]
+fn chunked_raster_keeps_shared_source_decoded_across_chunk_boundaries() {
+    let bytes: SharedBytes = std::sync::Arc::<[u8]>::from(raw_shp(&[
+        ([2, 2], 1),
+        ([2, 2], 2),
+        ([2, 2], 3),
+        ([2, 2], 4),
+    ]))
+    .into();
+    let palette = Palette::from_rgb(|i| [i, i, i]);
+    let mut keys = Vec::new();
+    for house in [HouseColorIndex(0), HouseColorIndex(1)] {
+        for frame in 0..4u16 {
+            let mut key = make_shp_key("SPLIT", 0);
+            key.frame = frame;
+            key.house_color = house;
+            keys.push(ShpRasterKey {
+                key,
+                source: 0,
+                palette: 0,
+                infantry: true,
+                required: false,
+            });
+        }
+    }
+    let mut work = ShpRasterWork {
+        keys,
+        sources: vec![Some(ShpRasterSource::Found(FoundShp {
+            data: bytes,
+            name: "SPLIT.SHP".into(),
+            draw_offsets: (0, 0),
+        }))],
+        render_palettes: vec![palette],
+        rows: ShpPalettes::default(),
+        harvest_overlay: None,
+        decoded: None,
+        max_rows: 8192,
+    };
+    let mut drawn_keys = HashSet::new();
+    let mut unrenderable = Vec::new();
+    while let Some((rendered, bad, _)) = work.draw_next(3).unwrap() {
+        drawn_keys.extend(rendered.into_iter().map(|s| (s.key.house_color, s.key.frame)));
+        unrenderable.extend(bad);
+    }
+    assert!(
+        unrenderable.is_empty(),
+        "keys split across chunks must stay renderable: {unrenderable:?}"
+    );
+    for house in [HouseColorIndex(0), HouseColorIndex(1)] {
+        for frame in 0..4u16 {
+            assert!(
+                drawn_keys.contains(&(house, frame)),
+                "missing ({house:?}, frame {frame}) after chunked raster"
+            );
+        }
+    }
 }
 
 #[test]
