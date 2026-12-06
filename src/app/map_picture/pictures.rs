@@ -60,6 +60,8 @@ struct Identity {
 
 #[cfg(not(target_os = "android"))]
 struct Running {
+    /// The map as the menus name it ([`drawing_map`]).
+    map: String,
     sha256: String,
     child: std::process::Child,
     started: Instant,
@@ -346,6 +348,7 @@ fn start_wanted(pictures: &mut MapPictures) {
         Ok(child) => {
             log::info!("Drawing the picture of {}", request.map);
             pictures.running = Some(Running {
+                map: request.map,
                 sha256: request.sha256,
                 child,
                 started: Instant::now(),
@@ -394,24 +397,16 @@ fn end(mut child: std::process::Child) {
     });
 }
 
-/// Whether the picture of `file_name` is being drawn right now: the helper
-/// process on Android, the child run on the desktop. The menus say so over the
-/// preview box while they wait.
+/// Whether the picture of `file_name` is being drawn, by the helper process on
+/// Android or the child run on the desktop, or waits for its turn. The menus'
+/// preview box shows black while it does, not the map's own smaller preview.
 pub(crate) fn drawing_map(pictures: &MapPictures, file_name: &str) -> bool {
+    let named = |map: &str| map.eq_ignore_ascii_case(file_name);
     #[cfg(target_os = "android")]
-    {
-        let drawn = |request: &MapPictureRequest| request.map.eq_ignore_ascii_case(file_name);
-        pictures
-            .pending
-            .as_ref()
-            .is_some_and(|(request, _)| drawn(request))
-            || pictures.wanted.as_ref().is_some_and(drawn)
-    }
+    let drawing = (pictures.pending.as_ref()).is_some_and(|(request, _)| named(&request.map));
     #[cfg(not(target_os = "android"))]
-    {
-        let _ = (pictures, file_name);
-        false
-    }
+    let drawing = (pictures.running.as_ref()).is_some_and(|running| named(&running.map));
+    drawing || (pictures.wanted.as_ref()).is_some_and(|request| named(&request.map))
 }
 
 /// Stop the run as the game quits; dropping it would leave it running. An
@@ -432,5 +427,26 @@ pub(crate) fn stop_for_exit(pictures: &mut MapPictures) {
         while Instant::now() < deadline && matches!(running.child.try_wait(), Ok(None)) {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
+    }
+}
+
+#[cfg(all(test, tests_app))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_map_whose_picture_waits_its_turn_counts_as_drawn_on_every_platform() {
+        let mut pictures = MapPictures::default();
+        assert!(!drawing_map(&pictures, "Tour of Egypt.map"));
+        pictures.wanted = Some(MapPictureRequest::for_menus(
+            "Tour of Egypt.map".into(),
+            "a".repeat(64),
+            PathBuf::from("MapPreviews").join("x.png"),
+        ));
+        // The preview box asks by its record's name, in any case.
+        assert!(drawing_map(&pictures, "TOUR OF EGYPT.MAP"));
+        assert!(!drawing_map(&pictures, "Little Big Lake.map"));
+        pictures.wanted = None;
+        assert!(!drawing_map(&pictures, "Tour of Egypt.map"));
     }
 }

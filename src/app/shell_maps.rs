@@ -66,6 +66,12 @@ pub(crate) fn poll(
     maps.library().next_poll(online)
 }
 
+/// Whether map pictures are drawn on the screen showing: only the menus draw
+/// them, not a match, its loading or its score page.
+pub(crate) fn menus_draw_pictures(frontend: &FrontendState) -> bool {
+    frontend.screen == GameScreen::MainMenu
+}
+
 /// Takes a finished picture run and starts the next while the menus show.
 /// A new picture replaces the map's own preview on the screen showing it.
 pub(crate) fn poll_pictures(
@@ -75,7 +81,7 @@ pub(crate) fn poll_pictures(
     maps: &mut Maps,
     settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
 ) -> Option<Instant> {
-    let menus_shown = frontend.screen == GameScreen::MainMenu;
+    let menus_shown = menus_draw_pictures(frontend);
     let (next, drawn) = maps.poll_pictures(platform, settings, menus_shown);
     if drawn {
         shell_art.map_picture_drawn();
