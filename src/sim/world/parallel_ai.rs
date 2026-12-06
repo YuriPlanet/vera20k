@@ -11,11 +11,12 @@
 //! side effects, or stamps the shared cell Dummy defers to the deterministic
 //! serial Phase 1 path.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::{ResolvedTerrainGrid, SharedCellDummy};
 use crate::rules::ruleset::RuleSet;
+use crate::rules::sound_ini::SoundReference;
 use crate::sim::bomb::BombList;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::world_receiver::foot_radiation_could_apply;
@@ -25,7 +26,7 @@ use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::air_movement::is_high_flying;
 use crate::sim::movement::parallel_pass::MoveCandidate;
-use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::{HiddenOccupationGrid, OccupancyGrid};
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::radiation::RadiationState;
@@ -41,7 +42,7 @@ use crate::sim::world::idle_sleep::{IdleSleep, infantry_disturbed, power_note};
 use crate::sim::world::planning::PlanningState;
 #[cfg(debug_assertions)]
 use crate::sim::world::quiet_units::check_quiet;
-use crate::sim::world::steady_ai::steady_visit_acts;
+use crate::sim::world::steady_ai::{steady_candidate, steady_visit_acts};
 
 /// Narrow read-only component snapshot for parallel Phase 1 pre-movement AI
 /// admission. Holds zero `&Simulation` references.
@@ -49,6 +50,7 @@ pub(super) struct PreMoveView<'a> {
     pub(super) playfield_bounds: Option<PlayfieldBounds>,
     pub(super) playfield_size_height: Option<i32>,
     pub(super) occupancy: &'a OccupancyGrid,
+    pub(super) hidden_occupation: &'a HiddenOccupationGrid,
     pub(super) entities: &'a EntityStore,
     pub(super) bombs: &'a BombList,
     pub(super) voxel_anims: &'a VoxelAnimStore,
@@ -59,6 +61,7 @@ pub(super) struct PreMoveView<'a> {
     pub(super) fog: &'a FogState,
     pub(super) alliances: &'a HouseAlliances,
     pub(super) unit_voice_visit_interest: &'a BTreeSet<u64>,
+    pub(super) object_custom_sounds: &'a BTreeMap<u64, SoundReference>,
     pub(super) active_wave_links: &'a ActiveWaveLinks,
     pub(super) teams: &'a TeamScriptVm,
     pub(super) houses: &'a Houses,
@@ -69,7 +72,7 @@ pub(super) struct PreMoveView<'a> {
     pub(super) planning: &'a PlanningState,
     pub(super) receiver_fixture: &'a ReceiverFixture,
     pub(super) radiation: &'a RadiationState,
-    pub(super) idle_sleep_on: bool,
+    pub(super) idle_sleep: &'a IdleSleep,
     pub(super) rules: &'a RuleSet,
     pub(super) dummy: &'a SharedCellDummy,
 }
@@ -91,6 +94,7 @@ pub(super) enum PreMovePlan {
     SteadyFoot {
         slot: EntitySlot,
         entered_quiet: bool,
+        newly_steady: bool,
         advance_stage: bool,
         body_frame_before_process: Option<u32>,
     },
@@ -120,7 +124,7 @@ fn compute_pre_move_one(view: &PreMoveView<'_>, stable_id: u64) -> PreMovePlan {
         return PreMovePlan::Deferred;
     }
     let frame = view.session.binary_frame();
-    if view.idle_sleep_on
+    if view.idle_sleep.is_on()
         && let Some((wake_at, note)) = view.entities.sleeps_until_at(slot)
     {
         let category = view.entities.category_at(slot);
@@ -156,14 +160,37 @@ fn compute_pre_move_one(view: &PreMoveView<'_>, stable_id: u64) -> PreMovePlan {
         };
     }
 
-    if !view.entities.is_steady_at(slot) {
-        return PreMovePlan::Deferred;
-    }
     let category = entity.category();
     if !matches!(category, EntityCategory::Unit | EntityCategory::Infantry) {
         return PreMovePlan::Deferred;
     }
-    let entered_quiet = view.entities.is_quiet_at(slot);
+    let newly_steady = if view.entities.is_steady_at(slot) {
+        false
+    } else {
+        let Some(object) = view.interner.object_type(entity.type_ref(), view.rules) else {
+            return PreMovePlan::Deferred;
+        };
+        if !steady_candidate(
+            view.hidden_occupation,
+            view.entities,
+            slot,
+            entity,
+            object,
+            view.bombs,
+            view.interner,
+            view.terrain_objects,
+            view.session,
+            view.object_custom_sounds,
+            view.idle_sleep,
+            view.resolved_terrain,
+            stable_id,
+            view.rules,
+        ) {
+            return PreMovePlan::Deferred;
+        }
+        true
+    };
+    let entered_quiet = !newly_steady && view.entities.is_quiet_at(slot);
     #[cfg(debug_assertions)]
     if entered_quiet {
         check_quiet(
@@ -253,6 +280,7 @@ fn compute_pre_move_one(view: &PreMoveView<'_>, stable_id: u64) -> PreMovePlan {
     PreMovePlan::SteadyFoot {
         slot,
         entered_quiet,
+        newly_steady,
         advance_stage,
         body_frame_before_process,
     }
@@ -303,6 +331,7 @@ pub(super) fn try_commit_pure_sleeper(
 /// `visit_live_object`.
 pub(super) fn try_commit_pure_steady_foot(
     entities: &mut EntityStore,
+    bombs: &BombList,
     unit_voice_visit_interest: &BTreeSet<u64>,
     idle_sleep: &mut IdleSleep,
     binary_frame: u32,
@@ -313,7 +342,10 @@ pub(super) fn try_commit_pure_steady_foot(
     advance_stage: bool,
     body_frame_before_process: Option<u32>,
 ) -> Option<MoveCandidate> {
-    if world_invalidated || unit_voice_visit_interest.contains(&stable_id) {
+    if world_invalidated
+        || unit_voice_visit_interest.contains(&stable_id)
+        || bombs.has_bomb(stable_id)
+    {
         return None;
     }
     let (actual_slot, _) = entities.get_at_slot(slot, stable_id)?;
@@ -348,6 +380,7 @@ mod tests {
             playfield_bounds: sim.playfield_bounds(),
             playfield_size_height: sim.playfield_size_height(),
             occupancy: &sim.substrate.occupancy,
+            hidden_occupation: &sim.substrate.hidden_occupation,
             entities: &sim.substrate.entities,
             bombs: &sim.bombs,
             voxel_anims: &sim.substrate.voxel_anims,
@@ -358,6 +391,7 @@ mod tests {
             fog: &sim.fog,
             alliances: &sim.house_alliances,
             unit_voice_visit_interest: &sim.unit_voice_visit_interest,
+            object_custom_sounds: &sim.object_custom_sounds,
             active_wave_links: &sim.active_wave_links,
             teams: &sim.team_script_vm,
             houses: &sim.houses,
@@ -368,7 +402,7 @@ mod tests {
             planning: &sim.planning,
             receiver_fixture: &sim.receiver_fixture,
             radiation: &sim.radiation,
-            idle_sleep_on: sim.idle_sleep.is_on(),
+            idle_sleep: &sim.idle_sleep,
             rules,
             dummy,
         }
@@ -508,6 +542,7 @@ mod tests {
         let PreMovePlan::SteadyFoot {
             slot: planned_slot,
             entered_quiet,
+            newly_steady: false,
             advance_stage,
             body_frame_before_process,
         } = plans[0]
@@ -525,6 +560,7 @@ mod tests {
             .ai_counter();
         let candidate = try_commit_pure_steady_foot(
             &mut sim.substrate.entities,
+            &sim.bombs,
             &sim.unit_voice_visit_interest,
             &mut sim.idle_sleep,
             frame,
@@ -545,6 +581,27 @@ mod tests {
             .mission
             .ai_counter();
         assert_eq!(after_visits, before_visits + 1);
+
+        // Even if a pre-pass system (e.g. `team_ai`) wakes `tank` via `get_mut`,
+        // parallel Phase 1 still rediscovers it via `steady_candidate` (`newly_steady = true`).
+        let _ = sim.substrate.entities.get_mut(tank);
+        assert!(!sim.substrate.entities.is_steady_at(slot));
+        let plans_rediscovered = {
+            let dummy = crate::sim::world::sim_state_access::effective_shared_cell_dummy(
+                sim.map.resolved_terrain.as_ref(),
+                &sim.map.shared_cell_dummy,
+            );
+            let view = make_view(&sim, &rules, &dummy);
+            compute_pre_move_batch(&view, &[tank])
+        };
+        assert!(matches!(
+            plans_rediscovered[0],
+            PreMovePlan::SteadyFoot {
+                slot: s,
+                newly_steady: true,
+                ..
+            } if s == slot
+        ));
     }
 
     #[test]
@@ -568,6 +625,7 @@ mod tests {
         assert!(
             try_commit_pure_steady_foot(
                 &mut sim.substrate.entities,
+                &sim.bombs,
                 &sim.unit_voice_visit_interest,
                 &mut sim.idle_sleep,
                 sim.session.binary_frame(),

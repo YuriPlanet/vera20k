@@ -2225,6 +2225,28 @@ impl EntityStore {
         }
     }
 
+    /// Decay an infantryman's `fear_level` by one directly at its storage slot
+    /// during parallel Phase 3 commit (`InfantryClass::Update_Panic @ 0x005200CF`).
+    pub(crate) fn decrement_infantry_fear_at_slot(&mut self, slot: EntitySlot, stable_id: u64) {
+        let idx = slot.index();
+        if self.view.is_none()
+            && self.cols.ids.get(idx).copied() == Some(stable_id)
+            && self.cols.entities[idx].is_some()
+        {
+            self.note_hand_out(stable_id, idx);
+            self.wake_slot(idx);
+            if let Some(infantry) =
+                entity_mut(&mut self.cols.entities[idx]).and_then(|e| e.infantry.as_mut())
+            {
+                infantry.decrement_fear_level();
+            }
+            return;
+        }
+        if let Some(infantry) = self.get_mut(stable_id).and_then(|e| e.infantry.as_mut()) {
+            infantry.decrement_fear_level();
+        }
+    }
+
     #[inline]
     pub(super) fn flashing_mut(&mut self, stable_id: u64) -> Option<&mut Flashing> {
         if self.view.is_some() {

@@ -104,6 +104,7 @@ fn a_short_entry_weighs_only_objects_of_a_task_force_type() {
         team,
         0,
         &mut walks,
+        None,
         &rules
     ));
 
@@ -130,7 +131,8 @@ fn short_entries_of_one_class_walk_the_house_once() {
     let owned = 64;
     let before = sim.substrate.entities.lookups().0;
 
-    sim.team_recruit_short_entries(team, &rules, &mut FrameEffects::default());
+    let mut prep = super::parallel_team::TeamPassPrep::default();
+    sim.team_recruit_short_entries(team, &rules, &mut FrameEffects::default(), &mut prep);
 
     let lookups = sim.substrate.entities.lookups().0 - before;
     assert!(

@@ -812,6 +812,7 @@ pub(super) fn team_recruit(
     team_id: u64,
     slot: usize,
     walks: &mut RecruitWalks,
+    mut prep: Option<&mut super::parallel_team::TeamPassPrep>,
     rules: &RuleSet,
 ) -> bool {
     let vm = &*teams;
@@ -912,7 +913,35 @@ pub(super) fn team_recruit(
         )
         .is_some()
     };
-    let winner = if let Some(typed) = walks.typed(class, owned) {
+    let winner = if let Some(preindexed) = prep.as_deref_mut().and_then(|prep| {
+        prep.recruit_candidates(
+            team.owner,
+            class,
+            entries,
+            entry.member_type,
+            entities,
+            occupancy,
+            raw_occupation,
+        )
+    }) {
+        debug_assert!(
+            !crate::sim::touch_log::live_read_check_enabled()
+                || preindexed
+                    .iter()
+                    .copied()
+                    .eq(owned.iter().filter_map(|&id| weigh(id, entities.get(id)?))),
+            "parallel recruit index disagrees with live owned_ids walk"
+        );
+        recruit_pick(
+            preindexed,
+            origin,
+            group,
+            recruiter,
+            can_add,
+            rules.ares(),
+            session.map_exceeds_original_size(),
+        )
+    } else if let Some(typed) = walks.typed(class, owned) {
         debug_assert!(
             !crate::sim::touch_log::live_read_check_enabled()
                 || typed.iter().copied().eq(entities
@@ -977,7 +1006,7 @@ pub(super) fn team_recruit(
         winner,
         rules,
     );
-    team_add_member(
+    if team_add_member(
         playfield_bounds,
         occupancy,
         raw_occupation,
@@ -1001,7 +1030,11 @@ pub(super) fn team_recruit(
         winner,
         false,
         rules,
-    );
+    ) && let Some(prep) = prep
+        && let Some(new_group) = entity_store.get(winner).map(GameEntity::object_group)
+    {
+        prep.note_recruited(winner, new_group);
+    }
     true
 }
 

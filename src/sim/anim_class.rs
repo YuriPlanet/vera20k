@@ -66,6 +66,7 @@ mod flaming_guy;
 mod follow_ups;
 mod lifecycle;
 mod object;
+pub(crate) mod parallel_anim;
 pub(crate) mod spawn;
 mod store;
 
