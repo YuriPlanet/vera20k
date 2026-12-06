@@ -73,6 +73,10 @@ const MATCH_START: &[u8] = b"vera-match.start";
 /// with the game's own menu.
 const MATCH_PAUSE: &[u8] = b"vera-match.pause";
 const MATCH_RESUME: &[u8] = b"vera-match.resume";
+/// End the match (`vera-match.end`) as the game's own Abort box does when it
+/// is confirmed: the result is staged and the score page follows. The console
+/// asks for its own confirmation before it sends this.
+const MATCH_END: &[u8] = b"vera-match.end";
 /// No pause request is waiting.
 const PAUSE_NONE: u8 = 0;
 /// The latest request is "pause".
@@ -215,6 +219,10 @@ struct Shared {
     /// or [`PAUSE_OFF`]. A latch: the app swaps it back to `PAUSE_NONE` once it
     /// has applied it.
     match_pause: AtomicU8,
+    /// Set by a dashboard that pressed "end match"; the app takes it on its
+    /// next frame and leaves the match the way the Abort box's confirmation
+    /// does.
+    match_end: AtomicBool,
     admission: Admission,
     web_root: PathBuf,
     #[cfg(feature = "debug-tools")]
@@ -355,6 +363,7 @@ impl TelemetryServer {
             attached: AtomicU64::new(0),
             match_start: AtomicBool::new(false),
             match_pause: AtomicU8::new(PAUSE_NONE),
+            match_end: AtomicBool::new(false),
             admission: Admission {
                 authority: addr.to_string(),
                 localhost: format!("localhost:{}", addr.port()),
@@ -442,6 +451,12 @@ impl TelemetryServer {
             PAUSE_OFF => Some(false),
             _ => None,
         }
+    }
+
+    /// Take a pending "end the match" request; `true` means a dashboard asked
+    /// for it since the last call.
+    pub fn take_match_end(&self) -> bool {
+        self.shared.match_end.swap(false, Ordering::AcqRel)
     }
 
     /// Whether any attached dashboard currently wants live map pictures. The
@@ -797,6 +812,8 @@ enum ControlFrame {
     MatchStart,
     /// Pause (`true`) or resume (`false`) the running match.
     MatchPause(bool),
+    /// End the match the way the game's own Abort box does when confirmed.
+    MatchEnd,
     #[cfg(feature = "debug-tools")]
     Command(Vec<u8>),
 }
@@ -902,6 +919,7 @@ fn parse_screen_frame(bytes: &[u8]) -> Result<Option<(ControlFrame, usize)>, u16
         MATCH_START => ControlFrame::MatchStart,
         MATCH_PAUSE => ControlFrame::MatchPause(true),
         MATCH_RESUME => ControlFrame::MatchPause(false),
+        MATCH_END => ControlFrame::MatchEnd,
         _ => return Err(1008),
     };
     Ok(Some((frame, end)))
@@ -966,6 +984,9 @@ fn parse_debug_frame(bytes: &[u8]) -> Result<Option<(ControlFrame, usize)>, u16>
     }
     if payload.as_slice() == MATCH_RESUME {
         return Ok(Some((ControlFrame::MatchPause(false), end)));
+    }
+    if payload.as_slice() == MATCH_END {
+        return Ok(Some((ControlFrame::MatchEnd, end)));
     }
     Ok(Some((ControlFrame::Command(payload), end)))
 }
@@ -1069,6 +1090,12 @@ fn writer_loop(
                         "Dashboard asked for the match to {}",
                         if pause { "pause" } else { "resume" }
                     );
+                }
+                ControlFrame::MatchEnd => {
+                    // Like the start, one latch: two dashboards cannot end a
+                    // match twice, and the app owns what "end" means.
+                    shared.match_end.store(true, Ordering::Release);
+                    log::info!("Dashboard asked for the match to end");
                 }
                 #[cfg(feature = "debug-tools")]
                 ControlFrame::Command(payload) => {

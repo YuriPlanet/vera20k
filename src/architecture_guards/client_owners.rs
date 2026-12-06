@@ -289,7 +289,7 @@ const APP_STATE_TAKERS: &[(&str, usize)] = &[
     ("app/shell_wol/quick_match.rs", 12),
     ("app/shell_wol/service.rs", 16),
     ("app/shell_wol/test_service.rs", 11),
-    ("app/telemetry_capture.rs", 2),
+    ("app/telemetry_capture.rs", 3),
     ("app/telemetry_map_view.rs", 8),
     ("app/ui_modules/local.rs", 2),
     ("app/ui_modules/mod.rs", 14),

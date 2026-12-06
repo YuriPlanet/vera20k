@@ -287,6 +287,24 @@ fn the_pause_button_latches_the_latest_request_and_subscribes_to_nothing() {
 }
 
 #[test]
+fn the_end_button_latches_once_and_subscribes_to_nothing() {
+    let end = masked(1, MATCH_END);
+    assert_eq!(
+        parse_client_frame(&end),
+        Ok(Some((ControlFrame::MatchEnd, end.len())))
+    );
+    // Ending is not a trainer command and not a subscription.
+    let fixture = Fixture::new();
+    let mut stream = websocket(&fixture.server);
+    assert!(!fixture.server.take_match_end());
+    stream.write_all(&masked(1, MATCH_END)).unwrap();
+    wait_until(|| fixture.server.take_match_end());
+    assert!(!fixture.server.take_match_end());
+    assert!(!fixture.server.has_screen_clients());
+    assert!(!fixture.server.has_audio_clients());
+}
+
+#[test]
 fn the_start_button_latches_once_and_subscribes_to_nothing() {
     let fixture = Fixture::new();
     let mut stream = websocket(&fixture.server);

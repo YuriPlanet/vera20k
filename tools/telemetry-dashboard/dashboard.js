@@ -38,6 +38,8 @@ const MATCH_START = "vera-match.start";
 /** The same pause the game's own menu takes; the stream keeps flowing. */
 const MATCH_PAUSE = "vera-match.pause";
 const MATCH_RESUME = "vera-match.resume";
+/** Leave the match through the outcome the game's own Abort box confirms to. */
+const MATCH_END = "vera-match.end";
 /** Playback lead over the audio clock. Absorbs a block that arrives late
  *  without letting sound drift away from the picture. */
 const AUDIO_LEAD_SECONDS = 0.12;
@@ -90,9 +92,17 @@ let startRequestedAt = 0;
  *  only then on the snapshot, which is what the engine actually accepted. */
 let pauseRequestedAt = 0;
 let pauseShown = false;
+/** When the end button's first press armed it; `0` when it is not armed.
+ *  Ending a match is the one irreversible thing on this bar, so it takes two
+ *  presses inside the same short window. */
+let endArmedAt = 0;
 /** The engine reports a loaded-but-waiting match; the bar says so instead of
  *  leaving a still picture with no explanation. */
 let matchHeld = false;
+/** Whether a match is on screen at all. The engine's retained runtime keeps
+ *  the session readable after the score page, so `live` is what tells the bar
+ *  the match is over; `null` until a session is seen. */
+let matchLive = null;
 let map3d = null;
 /** Latest snapshot, kept so a language switch can re-render every panel. */
 let lastSnapshot = null;
@@ -261,6 +271,15 @@ function updateHeader(snapshot) {
     const session = snapshot.session;
     const wasHeld = matchHeld;
     matchHeld = session?.held === true;
+    matchLive = session ? session.live === true : null;
+    // A match that is gone takes its file with it: the recording is one match,
+    // and the score page or the shell is not part of it. `live` is the engine's
+    // own answer — the map name outlives the match in its retained runtime.
+    if (session?.live !== true && recorder) {
+        stopRecording();
+    }
+    if (session?.live !== true)
+        endArmedAt = 0;
     if (wasHeld && !matchHeld && recordArmed) {
         // The held match just started, so this frame is the match's first: open
         // the file here rather than minutes earlier on a frozen picture. The file
@@ -273,6 +292,8 @@ function updateHeader(snapshot) {
     }
     updateStartButton(session ? session.held : null);
     updatePauseButton(session ? session.held : null, session ? session.paused : null);
+    updateEndButton(session?.live === true);
+    updateRecordUi();
     // The file follows the match: a paused world — this console's pause, the
     // game's own menu, a network hold — is one still frame, and the recording
     // has nothing to show until it runs again.
@@ -2318,6 +2339,7 @@ function setScreenSubscription(on) {
         // A fresh view may be attached to a match that is still held at tick zero.
         updateStartButton(matchHeld);
         updatePauseButton(matchHeld, lastSnapshot?.session?.paused ?? null);
+        updateEndButton(lastSnapshot?.session?.live === true);
     }
     else {
         // A capture needs both live streams; leaving the view would record a frozen
@@ -2702,7 +2724,9 @@ function updateStartButton(held) {
     if (!button)
         return;
     const pending = Date.now() - startRequestedAt < 2000;
-    button.hidden = held === false || pending;
+    // `null` is no session at all: nothing is loaded, so there is nothing to
+    // start — the score page and the shell must not offer it either.
+    button.hidden = held !== true || pending;
 }
 /** Ask the engine to pause the running match and repaint once so the frozen
  *  frame is the one the stream carries. The engine reports the result in the
@@ -2725,9 +2749,44 @@ function updatePauseButton(held, paused) {
         return;
     const pending = Date.now() - pauseRequestedAt < 1500;
     const shown = pending ? pauseShown : paused === true;
-    button.hidden = held !== false;
+    // Pausing needs a match that is running: a held match has no world to stop
+    // and a score page has none left.
+    button.hidden = held !== false || matchLive !== true;
     button.classList.toggle("paused", shown);
     button.textContent = shown ? t("screen.resume") : t("screen.pause");
+}
+/** The end button exists only while a match does, and arms itself rather than
+ *  ending the match on one press: four seconds to press again, otherwise the
+ *  next press starts over. */
+function updateEndButton(hasSession) {
+    const button = document.getElementById("screen-end");
+    if (!button)
+        return;
+    const armed = Date.now() - endArmedAt < 4000;
+    button.hidden = !hasSession;
+    button.classList.toggle("armed", armed);
+    button.textContent = armed ? t("screen.endConfirm") : t("screen.end");
+}
+/** Leave the match the way its own Abort box does when confirmed. The file
+ *  ends here too: the score page is not part of the match. */
+function endMatch() {
+    const live = lastSnapshot?.session?.live === true;
+    if (Date.now() - endArmedAt >= 4000) {
+        endArmedAt = Date.now();
+        updateEndButton(live);
+        // The armed label has to fall back on its own if the second press never
+        // comes.
+        window.setTimeout(() => updateEndButton(lastSnapshot?.session?.live === true), 4100);
+        return;
+    }
+    endArmedAt = 0;
+    if (socket?.readyState === WebSocket.OPEN)
+        socket.send(MATCH_END);
+    // The score page is not part of the match, so the file closes now rather
+    // than a snapshot later.
+    if (recorder)
+        stopRecording();
+    updateEndButton(live);
 }
 function saveRecording(blob) {
     // The download owns the blob once the click returns.
@@ -2742,6 +2801,9 @@ function updateRecordUi() {
     const button = recordButton();
     if (!button)
         return;
+    // Nothing left to film once the score page is up; a file armed before the
+    // match loaded still shows, since that is a match yet to start.
+    button.hidden = matchLive === false && recorder === null && !recordArmed;
     button.classList.toggle("recording", recorder !== null);
     button.classList.toggle("armed", recordArmed && recorder === null);
     if (recordArmed && recorder === null) {
@@ -2790,6 +2852,11 @@ function updateScreenMeta() {
     // look like a frozen stream instead of a waiting one.
     if (matchHeld) {
         meta.textContent = t("screen.held");
+        return;
+    }
+    // Score page and shell keep the session readable, and neither is the match.
+    if (matchLive === false) {
+        meta.textContent = t("screen.ended");
         return;
     }
     if (screenFullW === 0)
@@ -2902,6 +2969,7 @@ function setupViews() {
         const paused = lastSnapshot?.session?.paused === true;
         togglePause(paused);
     });
+    document.getElementById("screen-end")?.addEventListener("click", endMatch);
     document.getElementById("screen-audio-on")?.addEventListener("change", (event) => {
         const enabled = event.target.checked;
         setAudioLevel(enabled ? AUDIO_DEFAULT_VOLUME : 0);
