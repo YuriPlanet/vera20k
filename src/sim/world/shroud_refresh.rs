@@ -184,6 +184,7 @@ mod object_sight;
 #[path = "sight_cadence_tests.rs"]
 mod sight_cadence_tests;
 pub(crate) use house_sight::admit_alliance_sight;
+pub(crate) use house_sight::admit_module_seat_sight;
 pub(crate) use house_sight::close_alliance_walks;
 pub(crate) use house_sight::initialize_scenario_sight;
 pub(crate) use house_sight::open_alliance_walks;
@@ -533,7 +534,13 @@ impl Simulation {
         extra.sort_unstable();
         viewers.extend(extra);
         for viewer in viewers {
-            self.update_shroud_edges(viewer, context.reborrow());
+            if computer_seat_map(&self.session, &self.houses, viewer) {
+                // A module seat's map takes the same update, but its
+                // changes notify nothing ([`fog_viewers`]).
+                self.update_shroud_edges_notifying(viewer, context.reborrow(), &mut |_, _, _| {});
+            } else {
+                self.update_shroud_edges(viewer, context.reborrow());
+            }
         }
     }
 
@@ -1402,7 +1409,13 @@ pub(crate) fn reveal_area(
     //5673A0's native House rejection567570..5D0 skips its border too.
     //Keep the admitted local XYZ captured before any synchronous callback;
     //a logical other-viewer projection is not another admitted native call.
-    local_origin.filter(|_| (network && !viewers.is_empty()) || notification_viewer.is_some())
+    // VERA-only: a Wasm module seat's map takes its borders in every
+    // topology, as a represented map does online.
+    local_origin.filter(|_| {
+        (network && !viewers.is_empty())
+            || notification_viewer.is_some()
+            || viewers.iter().any(|&viewer| houses.is_module_seat(viewer))
+    })
 }
 
 /// Whether a reveal's MapCell4A9CA0 discovery notification reaches
@@ -1418,7 +1431,10 @@ pub(crate) fn reveal_notifies_viewer(
     if session.execution_topology().is_lockstep() {
         houses.get(&viewer).is_some_and(|house| house.is_human())
     } else {
-        notification_viewer == Some(viewer)
+        // VERA-only: a Wasm module seat's map notifies nothing, also when
+        // a caller admits it as the notification viewer (fire disclosure,
+        // a RevealToAll walk).
+        notification_viewer == Some(viewer) && !computer_seat_map(session, houses, viewer)
     }
 }
 
@@ -3008,11 +3024,19 @@ pub(super) fn tick_fog_regrowth(
     }
 }
 
-/// The logical clients, in House order: the represented human maps in a
-/// network game, else the current House and every human one. The object
-/// pass asks them for every sight event, so it remembers them
-/// ([`vision::RevealViewers::begin`]); debug builds check each answer
-/// against a fresh read.
+/// The logical clients: the represented human maps in a network game, else
+/// the current House and every human one, in House order; then each Wasm
+/// module seat (RFC 0001 6i, [`Houses::module_seats`]) not already among
+/// them, in House order. The object pass asks them for every sight event, so it
+/// remembers them ([`vision::RevealViewers::begin`]); debug builds check
+/// each answer against a fresh read.
+///
+/// VERA-only: a module seat is a computer House a module plays as a
+/// player would, so its map takes every write a player's map takes, under
+/// the same House gates. Its cell changes notify nothing: discovery and
+/// its Tags stay with the human maps ([`reveal_notifies_viewer`],
+/// [`represented_player_maps`]). Without a module claim the list is the
+/// native one.
 pub(crate) fn fog_viewers(
     session: &ScenarioSession,
     houses: &Houses,
@@ -3033,22 +3057,50 @@ fn read_fog_viewers(
     session: &ScenarioSession,
     houses: &Houses,
 ) -> Vec<crate::sim::intern::InternedId> {
-    if session.execution_topology().is_lockstep() {
-        return represented_player_maps(session, houses);
-    }
-    let current = session.current_house();
-    let mut viewers: Vec<_> = houses
-        .order()
-        .iter()
-        .copied()
-        .filter(|house| Some(*house) == current || owner_is_human(session, houses, *house))
-        .collect();
-    if let Some(current) = current
-        && !viewers.contains(&current)
-    {
-        viewers.push(current);
-    }
+    let mut viewers = if session.execution_topology().is_lockstep() {
+        represented_player_maps(session, houses)
+    } else {
+        let current = session.current_house();
+        let mut viewers: Vec<_> = houses
+            .order()
+            .iter()
+            .copied()
+            .filter(|house| Some(*house) == current || owner_is_human(session, houses, *house))
+            .collect();
+        if let Some(current) = current
+            && !viewers.contains(&current)
+        {
+            viewers.push(current);
+        }
+        viewers
+    };
+    add_module_seats(&mut viewers, houses);
     viewers
+}
+
+/// Whether `viewer`'s map is a Wasm module seat's (VERA-only,
+/// [`fog_viewers`]), none of whose cell changes notify. A represented
+/// player's map ([`each_represented_player_map`]) is the player's, whoever
+/// controls the House. Online the represented maps are the human Houses,
+/// the same on every peer, so every peer gives the same answer; the local
+/// House decides it only offline.
+pub(crate) fn computer_seat_map(
+    session: &ScenarioSession,
+    houses: &Houses,
+    viewer: InternedId,
+) -> bool {
+    houses.is_module_seat(viewer)
+        && !each_represented_player_map(session, houses).any(|map| map == viewer)
+}
+
+/// Append each module seat ([`Houses::module_seats`]) `viewers` does not
+/// hold yet, in House order.
+pub(crate) fn add_module_seats(viewers: &mut Vec<InternedId>, houses: &Houses) {
+    for &seat in houses.module_seats() {
+        if !viewers.contains(&seat) {
+            viewers.push(seat);
+        }
+    }
 }
 
 /// The logical clients ([`Self::fog_viewers`]) on which
@@ -3071,13 +3123,28 @@ pub(crate) fn human_player_client_set(
 ) -> HumanPlayerClients {
     let control = super::ControlProjection::for_native_view(session, houses);
     if control.uses_player_pointer() {
-        if owner_is_human(session, houses, house) {
+        // VERA-only: a module seat is the player of its own map.
+        if owner_is_human(session, houses, house) || houses.is_module_seat(house) {
             HumanPlayerClients::Own(house)
         } else {
             HumanPlayerClients::None
         }
     } else if control.native_player_on(house, None) {
-        HumanPlayerClients::All(fog_viewers(session, houses, reveal_viewers))
+        let clients = fog_viewers(session, houses, reveal_viewers);
+        if houses.module_seats().is_empty() {
+            HumanPlayerClients::All(clients)
+        } else {
+            // The seats' maps are not this player's clients.
+            HumanPlayerClients::All(
+                clients
+                    .iter()
+                    .copied()
+                    .filter(|&client| !houses.is_module_seat(client))
+                    .collect(),
+            )
+        }
+    } else if houses.is_module_seat(house) {
+        HumanPlayerClients::Own(house)
     } else {
         HumanPlayerClients::None
     }
@@ -3092,7 +3159,9 @@ fn fog_clients_current_first(
     reveal_viewers: &RevealViewers,
 ) -> Vec<crate::sim::intern::InternedId> {
     if session.execution_topology().is_lockstep() {
-        return represented_player_maps(session, houses);
+        let mut clients = represented_player_maps(session, houses);
+        add_module_seats(&mut clients, houses);
+        return clients;
     }
     let mut clients = fog_viewers(session, houses, reveal_viewers).to_vec();
     if let Some(current) = session.current_house() {
@@ -3110,7 +3179,9 @@ fn any_fog_client(
     mut admits: impl FnMut(&InternedId) -> bool,
 ) -> bool {
     if session.execution_topology().is_lockstep() {
-        return each_represented_player_map(session, houses).any(|house| admits(&house));
+        return each_represented_player_map(session, houses)
+            .chain(houses.module_seats().iter().copied())
+            .any(|house| admits(&house));
     }
     session.current_house().iter().any(&mut admits)
         || fog_viewers(session, houses, reveal_viewers)

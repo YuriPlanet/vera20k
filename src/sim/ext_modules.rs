@@ -2786,6 +2786,8 @@ pub(crate) fn restore_ext_modules(
     ext_modules
         .modifiers
         .refresh_all(&mut *entities, &mut *houses);
+    // The seats follow the saved claims; their sight maps are in the fog.
+    claims::sync_module_seats(houses, &ext_modules.claims);
     if !ext_modules.slots.is_empty() {
         triggers.set_client_forwarding(true);
     }
@@ -3138,6 +3140,9 @@ fn disable_ext_module(
     slot.orders.clear();
     let source = slot.source;
     // Its house domain claims; the native AI takes them back (RFC 6i).
+    // The seats stay seats (`claims::SEAT_SIGHT`), so the seat list does
+    // not change here; a house claimed earlier in this object pass is
+    // seated, with its sight, at the pass's end (`settle_module_seats`).
     ext_modules.claims.release(source);
     // Its waiting client messages.
     ext_modules.messages.clear(source);
