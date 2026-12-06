@@ -38,13 +38,13 @@ Phobos=yes
 
 Phobos ist unabhängig von Ares und NPatch und braucht keines von beiden, da beide in jedem Build enthalten sind und die Spieldaten sie einschalten ([Ares](ares.md), [NPatch](npatch.md)). Jede implementierte Phobos-Kette muss weiterhin funktionieren, wenn Ares oder NPatch spielt oder die anderen Funktionen einkompiliert sind – die Kompatibilitätsregel und das Muster für zwei Erweiterungen, die eine native Site berühren, stehen in [NPatch](npatch.md#cross-extension-compatibility).
 
-Phobos-Builds identifizieren sich im Fenstertitel, im Startprotokoll und in der Build-Beschreibung oben rechts in der taktischen Ansicht während eines Spiels. Diese Beschreibung ist der eigene Text von Phobos: Der Produktname, die Version und die Build-Typ-Warnung werden genau so abgeleitet, wie `Phobos.version.h` sie ableitet, sodass ein Phobos-Build gedruckt wird
+Die Build-Beschreibung wird oben rechts in der taktischen Ansicht gezeichnet, während Phobos in einem Spiel spielt. Diese Beschreibung ist der eigene Text von Phobos: Der Produktname, die Version und die Build-Typ-Warnung werden genau so abgeleitet, wie `Phobos.version.h` sie ableitet, sodass ein Phobos-Spiel gedruckt wird
 
 ```
 Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 ```
 
-in Rot auf Schwarz, zehn Pixel vom rechten Rand der Ansicht entfernt – dieselbe Zeichenfolge, dieselbe Stelle und dieselben Farben wie der `GScreenClass::DrawText`-Hook von Phobos. Speicherungen behalten die Build-Fähigkeit und können nicht im anderen Modus geladen werden, selbst mit identischen Retail-INIs.
+in Rot auf Schwarz, zehn Pixel vom rechten Rand der Ansicht entfernt – dieselbe Zeichenfolge, dieselbe Stelle und dieselben Farben wie der `GScreenClass::DrawText`-Hook von Phobos. Fenstertitel und Startprotokoll stammen weiterhin aus dem nicht portierten Code; ein Spiel mit ausgeschaltetem Phobos behält den Retail-Bildschirm. Speicherungen behalten die Build-Fähigkeit und können nicht im anderen Modus geladen werden, selbst mit identischen Retail-INIs.
 
 Unterstützte Erweiterungen:
 
