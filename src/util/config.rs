@@ -370,7 +370,7 @@ impl GameConfig {
             // files are missing. An import writes config.toml.
             #[cfg(target_os = "android")]
             let root = {
-                let root = default_settings_dir()?.join("ra2");
+                let root = android_unconfigured_asset_root()?;
                 log::info!(
                     "No {}; using the app's data folder: {}",
                     CONFIG_FILE_NAME,
@@ -750,8 +750,9 @@ impl std::fmt::Display for ConfigFileError {
 fn config_candidates(working_dir: &Path, executable: &Path) -> Result<Vec<PathBuf>> {
     let mut candidates = vec![working_dir.join(CONFIG_FILE_NAME)];
     // Android's executable is the system's app_process, in a folder an app
-    // may not read: an error other than "not found" there would stop the
-    // start before the app's own folder is tried (`load_from`).
+    // may not read: reading a missing config.toml there returns permission
+    // denied instead of not found, stopping startup on a fresh install
+    // (`load_from`).
     #[cfg(target_os = "android")]
     {
         let _ = executable;
@@ -765,6 +766,14 @@ fn config_candidates(working_dir: &Path, executable: &Path) -> Result<Vec<PathBu
     #[cfg(not(target_os = "android"))]
     candidates.push(retail_asset_root_from_executable(executable)?.join(CONFIG_FILE_NAME));
     Ok(candidates)
+}
+
+/// Fallback game folder Android names when no `config.toml` has been written
+/// yet (`<data_dir>/ra2`, outside the settings files). Shared with the startup
+/// card and import dialog so an unconfigured install still displays
+/// `VERA:NoGameInstallation`.
+pub fn android_unconfigured_asset_root() -> Result<PathBuf> {
+    Ok(default_settings_dir()?.join("ra2"))
 }
 
 /// Return the directory that retail `WinMain` makes its file-search root.
