@@ -320,7 +320,7 @@ pub const PROPERTIES: &[&str] = &[
     "ArtFrames",
     "ArtSpeed",
     "ArtLoop",
-    // 0.4.1: 7.1 objects, whether the object stands on the map
+    // 0.4.3: 7.1 objects, whether the object stands on the map
     "OnMap",
 ];
 

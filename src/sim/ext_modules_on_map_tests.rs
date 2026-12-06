@@ -1,4 +1,4 @@
-//! The object property `OnMap` (RFC 0001 0.4.1): a passenger in a transport
+//! The object property `OnMap` (RFC 0001 0.4.3): a passenger in a transport
 //! is off the map, the transport and a soldier standing beside it are on
 //! it, and an `OnMap=1` clause leaves the passenger out of a `find`.
 

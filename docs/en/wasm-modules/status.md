@@ -475,7 +475,7 @@ RFC 0001 section 6i's read surface (claims and orders are separate work):
 - Objects: `Destination` (NavCom, cell or object), `WeaponReady` (rearm timer run
   out), `Deployed` (`is_fully_deployed`), `UnderConstruction` (BState 0),
   `Parasite` (ParasiteEatingMe); `ControlGroup` answers `Unsupported` (client only);
-  `Armor` was already readable. `OnMap` (0.4.1): IsAlive and not InLimbo, so a
+  `Armor` was already readable. `OnMap` (0.4.3): IsAlive and not InLimbo, so a
   module tells a factory's product, a passenger or a garrison from what stands
   on the map (`find` over objects lists both).
 - Viewpoint: `Visible` (the viewpoint house's fog as the translucent fog draws,
