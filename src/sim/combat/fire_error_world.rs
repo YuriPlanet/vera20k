@@ -631,6 +631,10 @@ impl<'a> FireSubject<'a> {
     }
 }
 
+/// A slot index, its GetWeapon and that weapon's facts, as [`WorldQuery::slot`]
+/// keeps them.
+type WeaponSlot<'a> = (i32, Option<&'a WeaponType>, Option<WeaponFacts>);
+
 /// The owners' answers, asked by [`super::fire_error::get_fire_error`].
 ///
 /// A question asks some answers more than once, and nothing it does changes
@@ -649,7 +653,7 @@ struct WorldQuery<'s, 'a> {
     /// The flight heights, and what InRange reads of the firer and target.
     range: in_range::RangeMemo,
     /// GetWeapon of each slot asked, with its facts ([`Self::slot`]).
-    weapons: [Option<(i32, Option<&'a WeaponType>, Option<WeaponFacts>)>; 4],
+    weapons: [Option<WeaponSlot<'a>>; 4],
     /// [`FireQuery::target_cell`] and [`FireQuery::firer_cell`], when kept.
     target_cell: Option<Option<CellFacts>>,
     firer_cell: Option<FirerCell>,

@@ -316,6 +316,22 @@ fn admit_attacker_fire<'r>(
             ),
         )
     } else {
+        let select = || {
+            combat_weapon::select_weapon_against(
+                rules,
+                firer,
+                obj,
+                &combat_weapon::attacker_facts(firer, obj),
+                Some(&snap.target),
+                &world.substrate.entities,
+                &world.terrain_objects,
+                world.map.overlay_grid.as_ref(),
+                world.session.binary_frame(),
+                &world.interner,
+                world.map.resolved_terrain.as_ref(),
+                fog_enabled.then_some(&world.house_alliances),
+            )
+        };
         // A latched infantryman goes on only on its weapon's fire frame
         // (below), which reads of the choice only whether it is the primary.
         // On a frame neither slot fires, the choice is skipped when it can
@@ -332,24 +348,25 @@ fn admit_attacker_fire<'r>(
                 stage != infantry_fire_frame(obj, sequences, 0, prone)
                     && stage != infantry_fire_frame(obj, sequences, 1, prone)
             }
-            && selection_is_quiet(world, rules, snap.target)
+            && skips_latched_choice(selection_is_quiet(world, rules, snap.target))
         {
+            // Debug builds make the skipped choice apart from the shared
+            // Dummy, and check that it finds a weapon and stamps nothing.
+            debug_assert!(
+                match world.map.resolved_terrain.as_ref() {
+                    Some(terrain) => {
+                        let (found, stamped) = terrain
+                            .shared_cell_dummy()
+                            .detached_stamps(|| select().is_some());
+                        found && !stamped
+                    }
+                    None => select().is_some(),
+                },
+                "a skipped weapon choice fails or stamps the Dummy"
+            );
             return None;
         }
-        let Some((index, selected)) = combat_weapon::select_weapon_against(
-            rules,
-            firer,
-            obj,
-            &combat_weapon::attacker_facts(firer, obj),
-            Some(&snap.target),
-            &world.substrate.entities,
-            &world.terrain_objects,
-            world.map.overlay_grid.as_ref(),
-            world.session.binary_frame(),
-            &world.interner,
-            world.map.resolved_terrain.as_ref(),
-            fog_enabled.then_some(&world.house_alliances),
-        ) else {
+        let Some((index, selected)) = select() else {
             out.remove_attack.push(snap.stable_id);
             return None;
         };
@@ -4742,6 +4759,10 @@ mod reveal_on_fire_tests {
 #[path = "fire_once_tests.rs"]
 mod fire_once_tests;
 
+#[cfg(all(test, tests_sim_combat_d_z))]
+#[path = "latched_choice_tests.rs"]
+mod latched_choice_tests;
+
 /// Infantry52083E..520904: deployment uses actual Doing27..30; secondary
 /// action availability is its signed native count, never a discharge-frame
 /// comparison. Jumpjet's earlier class arm is resolved by the live caller.
@@ -4773,7 +4794,8 @@ fn infantry_fire_action(
 /// Whether SelectWeapon against `target` ([`combat_weapon::select_weapon_against`])
 /// finds it and stamps nothing: an object's type resolves, and its flight
 /// height, the only lookup the ladder may make, reads a real cell or none. A
-/// cell or a Terrain object needs no lookup.
+/// cell or a Terrain object needs no lookup. Debug builds check the choice
+/// this lets [`admit_attacker_fire`] skip.
 fn selection_is_quiet(world: &Simulation, rules: &RuleSet, target: TargetKind) -> bool {
     match target {
         TargetKind::Cell(..) => true,
@@ -4796,6 +4818,53 @@ fn selection_is_quiet(world: &Simulation, rules: &RuleSet, target: TargetKind) -
             None => world.terrain_objects.objects().get(&id).is_some(),
         },
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test builds: whether a latched infantryman's quiet choice is skipped,
+    /// and the choices met; see [`count_latched_skips`].
+    static LATCHED_SKIPS: std::cell::Cell<Option<(bool, LatchedChoices)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Test builds: how many choices a latched infantryman met on frames neither
+/// slot fires, and how many of them were quiet ([`selection_is_quiet`]).
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct LatchedChoices {
+    met: u32,
+    quiet: u32,
+}
+
+/// Test builds: `work`, where a latched infantryman's quiet choice is
+/// skipped only if `skip`, and the choices it met.
+#[cfg(test)]
+fn count_latched_skips<R>(skip: bool, work: impl FnOnce() -> R) -> (R, LatchedChoices) {
+    let enclosing = LATCHED_SKIPS.replace(Some((skip, LatchedChoices::default())));
+    let result = work();
+    let met = LATCHED_SKIPS
+        .replace(enclosing)
+        .map_or_else(LatchedChoices::default, |(_, met)| met);
+    (result, met)
+}
+
+/// Whether a latched infantryman skips a choice on a frame neither slot
+/// fires: when the choice is `quiet`, unless a test says otherwise
+/// ([`count_latched_skips`]).
+fn skips_latched_choice(quiet: bool) -> bool {
+    #[cfg(test)]
+    {
+        if let Some((skip, met)) = LATCHED_SKIPS.get() {
+            let met = LatchedChoices {
+                met: met.met + 1,
+                quiet: met.quiet + u32::from(quiet),
+            };
+            LATCHED_SKIPS.set(Some((skip, met)));
+            return skip && quiet;
+        }
+    }
+    quiet
 }
 
 /// Infantry52094C..5209A0: signed live type fields; a deployed action does
