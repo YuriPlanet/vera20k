@@ -2,6 +2,10 @@
 layout: default
 title: "Optional Phobos custom radiation types"
 lang: en
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
 ---
 
 # Optional Phobos custom radiation types
