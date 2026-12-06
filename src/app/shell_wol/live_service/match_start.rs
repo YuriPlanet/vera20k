@@ -556,7 +556,13 @@ pub(crate) fn begin_spawned_match(
     )?;
     // Refused before the lobby hears from this game, as a launch file is.
     if let Some(room) = &relay.room {
-        play_room_rules(state, room, expected)?;
+        play_room_rules(
+            state.config.game_config(),
+            &mut state.match_state.session,
+            &mut state.process_assets,
+            room,
+            expected,
+        )?;
     }
     let mut service = LiveService::open(Some(&relay.service_url))?;
     service.spawned = true;
@@ -617,27 +623,26 @@ pub(crate) fn begin_spawned_match(
 /// this installation or the files the launcher's probe fetched, then this
 /// game's agreement under them, which the room's other players report too.
 fn play_room_rules(
-    state: &mut AppState,
+    config: Option<&crate::util::config::GameConfig>,
+    session: &mut crate::app::match_runtime::session::MatchSession,
+    process_assets: &mut crate::app::process_assets::ProcessAssets,
     room: &crate::app::spawn_room::SpawnRoom,
     expected: &crate::app::frontend::cncnet_spawn::SpawnExpectations,
 ) -> Result<()> {
-    let cache = crate::app::spawn_room::official_rules_cache(state.config.game_config());
+    let cache = crate::app::spawn_room::official_rules_cache(config);
     let pin = &room.official_ruleset;
     ensure!(
         crate::app::spawn_room::take_official_rules(
-            &mut state.match_state.session,
-            &state.process_assets,
+            session,
+            process_assets,
             cache.as_deref(),
             pin.clone(),
         )?,
         "this computer lacks the room's official rules {}: the probe fetches them (--room with --service-url)",
         pin.version
     );
-    let agreement = crate::app::shell_network_setup::agreement::local(
-        state.config.game_config(),
-        &state.match_state.session,
-        &mut state.process_assets,
-    )?;
+    let agreement =
+        crate::app::shell_network_setup::agreement::local(config, session, process_assets)?;
     log::info!(
         "Room rules: official {} {}, rules digest {}",
         pin.version,
