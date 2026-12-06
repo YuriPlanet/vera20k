@@ -528,41 +528,15 @@ pub(super) fn bind_relay_roster(
 /// Enter the match an external launcher formed (docs/en/spawn.md): the online
 /// visit and setup the lobby path holds right after `game_started`, with the
 /// launcher's session, grant and seed. Everything after it is the lobby's.
+/// A room's launch (`[Relay] Room`) plays its official rules first, and
+/// `expected` holds its `ExpectedRulesDigest` to them.
 pub(crate) fn begin_spawned_match(
     state: &mut AppState,
     launch: crate::skirmish_launch::SkirmishLaunchSession,
     relay: crate::app::frontend::cncnet_spawn::RelaySpawn,
     seed: u32,
+    expected: &crate::app::frontend::cncnet_spawn::SpawnExpectations,
 ) -> Result<()> {
-    let mut service = LiveService::open(Some(&relay.service_url))?;
-    service.spawned = true;
-    service.relay_timeout = relay.admission_timeout;
-    service.player_id = relay.player_id;
-    let (mut resume_pings, resume_cursor) = relay.resume.map_or((None, None), |resume| {
-        (Some(resume.pings), Some(resume.cursor))
-    });
-    if relay.watch {
-        // docs/en/spawn.md "Watching": the match is under way, so the relay's
-        // admission is the start, as a lobby watcher's (`poll_watch`). The
-        // timing vector only sets retry timing, which a watcher's sends
-        // never use; no ping is measured or reported.
-        service.spawned_watch = Some(relay.match_id.clone());
-        resume_pings = Some(vec![0; launch.humans.len()]);
-        // The lobby grants a watch once the match plays, which can be
-        // before its players loaded and the relay journals it: until then
-        // the relay leaves a watcher's CONFIRM unanswered and the handshake
-        // tries again, for as long as players may load.
-        service.relay_timeout = service.relay_timeout.max(WATCH_ADMISSION_TIMEOUT);
-    }
-    // The launcher's bearer replaces `/v1/sessions`; nothing else is opened.
-    service
-        .requests
-        .send(http::Request::AdoptSession {
-            token: relay.token,
-            resume: resume_cursor.map(|cursor| (relay.match_id.clone(), cursor)),
-            watch: relay.watch,
-        })
-        .map_err(|_| anyhow!("the match service worker stopped"))?;
     let users: Vec<_> = launch
         .humans
         .iter()
@@ -578,7 +552,42 @@ pub(crate) fn begin_spawned_match(
         &state.process_assets,
         launch,
         crate::app::match_runtime::session::NetworkReturnContext::Wol,
+        relay.room.as_ref().and_then(|room| room.map_name()),
     )?;
+    // Refused before the lobby hears from this game, as a launch file is.
+    if let Some(room) = &relay.room {
+        play_room_rules(state, room, expected)?;
+    }
+    let mut service = LiveService::open(Some(&relay.service_url))?;
+    service.spawned = true;
+    service.relay_timeout = relay.admission_timeout;
+    service.player_id = relay.player_id;
+    let (mut resume_pings, resume_cursor) = relay.resume.map_or((None, None), |resume| {
+        (Some(resume.pings), Some(resume.cursor))
+    });
+    if relay.watch {
+        // docs/en/spawn.md "Watching": the match is under way, so the relay's
+        // admission is the start, as a lobby watcher's (`poll_watch`). The
+        // timing vector only sets retry timing, which a watcher's sends
+        // never use; no ping is measured or reported.
+        service.spawned_watch = Some(relay.match_id.clone());
+        resume_pings = Some(vec![0; users.len()]);
+        // The lobby grants a watch once the match plays, which can be
+        // before its players loaded and the relay journals it: until then
+        // the relay leaves a watcher's CONFIRM unanswered and the handshake
+        // tries again, for as long as players may load.
+        service.relay_timeout = service.relay_timeout.max(WATCH_ADMISSION_TIMEOUT);
+    }
+    // The launcher's bearer replaces `/v1/sessions`; nothing else is opened.
+    service
+        .requests
+        .send(http::Request::AdoptSession {
+            token: relay.token,
+            cursor: relay.cursor,
+            resume: resume_cursor.map(|cursor| (relay.match_id.clone(), cursor)),
+            watch: relay.watch,
+        })
+        .map_err(|_| anyhow!("the match service worker stopped"))?;
     let mut visit = super::WolVisit::open(false);
     visit.provider = WolProvider::Online;
     visit.page = super::WolPage::Backdrop { wait: None };
@@ -602,6 +611,40 @@ pub(crate) fn begin_spawned_match(
     // take its place while the process exits.
     put_service(&mut state.frontend, service);
     admitted
+}
+
+/// docs/en/spawn.md "Online rooms": the official rules the room pinned, from
+/// this installation or the files the launcher's probe fetched, then this
+/// game's agreement under them, which the room's other players report too.
+fn play_room_rules(
+    state: &mut AppState,
+    room: &crate::app::spawn_room::SpawnRoom,
+    expected: &crate::app::frontend::cncnet_spawn::SpawnExpectations,
+) -> Result<()> {
+    let cache = crate::app::spawn_room::official_rules_cache(state.config.game_config());
+    let pin = &room.official_ruleset;
+    ensure!(
+        crate::app::spawn_room::take_official_rules(
+            &mut state.match_state.session,
+            &state.process_assets,
+            cache.as_deref(),
+            pin.clone(),
+        )?,
+        "this computer lacks the room's official rules {}: the probe fetches them (--room with --service-url)",
+        pin.version
+    );
+    let agreement = crate::app::shell_network_setup::agreement::local(
+        state.config.game_config(),
+        &state.match_state.session,
+        &mut state.process_assets,
+    )?;
+    log::info!(
+        "Room rules: official {} {}, rules digest {}",
+        pin.version,
+        pin.source_sha256,
+        agreement.rules_digest
+    );
+    expected.rules_mismatch(|| Ok(agreement.rules_digest))
 }
 
 /// Browser engine exit: retire the external launch's online visit through
