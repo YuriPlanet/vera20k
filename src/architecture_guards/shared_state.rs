@@ -24,6 +24,7 @@ const POOL_ENTRIES: &[&str] = &[
     "par_select",
     "par_map",
     "par_filter_map",
+    "par_filter_map_of_owners",
     "rayon",
     "thread",
 ];
@@ -93,9 +94,10 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
     ),
     (
         "sim/entity_store.rs",
-        7,
-        "defines `par_select`, `par_map` and `par_filter_map`, whose closures are \
-         their callers' (pinned here); its own debug check reads held Anims only",
+        9,
+        "defines `par_select`, `par_map`, `par_filter_map` and \
+         `par_filter_map_of_owners`, whose closures are their callers' (pinned \
+         here); its own debug check reads held Anims only",
     ),
     (
         "sim/house_threat.rs",
@@ -159,6 +161,12 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
         2,
         "detached: team center precomputation wraps every task in `detached_stamps` \
          and drops any team that stamped; recruit candidate indexing never looks a cell up",
+    ),
+    (
+        "sim/vera_commander/mod.rs",
+        1,
+        "never looks a cell up: a VERA commander's witness walk reads each \
+         object's owner, life, limbo, its type's Sight and its position",
     ),
     (
         "sim/vision/planes.rs",
@@ -422,7 +430,7 @@ const SHARED_STATE_PINS: &[(&str, usize, &str)] = &[
     ),
     (
         "sim/pathfinding/zone_hierarchy.rs",
-        7,
+        6,
         "the precheck memo path-batch workers share, whose answers are exact whatever \
          order fills it, and this thread's precheck scratch",
     ),
