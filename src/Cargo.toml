@@ -197,6 +197,14 @@ rayon = "1.11"
 tempfile = "=3.27.0"
 zip = { version = "=9.8.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
+# AV1 video of `<name>.webm` movie replacements (docs/en/webm-movies.md); the
+# choice is argued in src/assets/av1_decode.rs. Pure Rust without `asm`, so no
+# C toolchain or NASM is needed. `libc` names its EAGAIN code. Wasm builds
+# (the browser game, the WASI sim-bench) play Bink only.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rav1d = { version = "1.1.0", default-features = false, features = ["bitdepth_8"] }
+libc = "0.2"
+
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 web-time = { version = "1", optional = true }
 # The browser's main thread may not block, so rayon's own locks spin there.
