@@ -40,7 +40,7 @@ fn world(basic: &str, credits: i32) -> (Simulation, RuleSet, InternedId) {
     sim.houses
         .register(HouseState::new(house, 0, Some(house), true, credits, 10));
     let basic = parse_basic_section(&IniFile::from_str(&format!("[Basic]\n{basic}")));
-    sim.session.read_map_dropship_loadouts(&basic, &rules);
+    sim.read_map_dropship_loadouts(&basic, &rules);
     (sim, rules, house)
 }
 
@@ -255,12 +255,77 @@ fn phobos_keys_turn_phobos_on_override_dropships_and_scale_prices() {
     assert!(rules.phobos(), "a DropshipLoadout key turns Phobos on");
     let keys = sim.session.dropship_loadouts().clone();
     assert_eq!(keys.starting_dropships(), 2);
-    assert_eq!(keys.price(&e1(), &rules), 250);
+    assert_eq!(keys.price(house, &e1(), &rules), 250);
     let mut draft = sim.dropship_draft(house);
     assert!(draft.add(&keys, &rules, &mtnk()), "875 of 1000");
     assert!(!draft.add(&keys, &rules, &e1()), "125 left, a GI costs 250");
     // Without a Phobos key the native key decides and prices stay raw.
     let (sim, rules, _) = world("StartingDropships=1\n", 0);
     assert!(!rules.phobos());
-    assert_eq!(sim.session.dropship_loadouts().price(&e1(), &rules), 200);
+    assert_eq!(
+        sim.session.dropship_loadouts().price(house, &e1(), &rules),
+        200
+    );
+}
+
+/// Two peers fed the same two players' loadout events, in either arrival
+/// order of the lockstep batch, hold the same loadouts and state hash.
+#[test]
+fn two_peers_applying_the_same_events_stay_in_sync() {
+    let peer = || {
+        let (mut sim, rules, us) = world("StartingDropships=1\nDropshipLoadout.Money=2000\n", 0);
+        let them = sim.interner.intern("Russians");
+        sim.houses
+            .register(HouseState::new(them, 1, Some(them), true, 0, 10));
+        (sim, rules, us, them)
+    };
+    let apply = |sim: &mut Simulation, rules: &RuleSet, house: InternedId, picks: Vec<u8>| {
+        let mut effects = crate::sim::world::FrameEffects::default();
+        sim.apply_command_with_overlays(
+            crate::sim::command::CommandSender::Player(None),
+            house,
+            &Command::DropshipLoadout { picks },
+            rules,
+            None,
+            &mut effects,
+        )
+    };
+    let (mut a, rules, us, them) = peer();
+    let (mut b, _, _, _) = peer();
+    assert_eq!(apply(&mut a, &rules, us, vec![0, 1]), Ok(()));
+    assert_eq!(apply(&mut a, &rules, them, vec![0]), Ok(()));
+    assert_eq!(apply(&mut b, &rules, them, vec![0]), Ok(()));
+    assert_eq!(apply(&mut b, &rules, us, vec![0, 1]), Ok(()));
+    assert_eq!(a.session.dropship_loadouts(), b.session.dropship_loadouts());
+    assert_eq!(
+        a.session.dropship_loadouts().loadout(us, 0),
+        &[e1(), mtnk()]
+    );
+    assert_eq!(
+        a.session.dropship_loadouts().loadout(them, 0),
+        &[ty(ObjectCategory::Vehicle, "HTNK")]
+    );
+    assert_eq!(a.state_hash(), b.state_hash());
+}
+
+/// Phobos HouseType keys: a country's own budget and multiplier beat
+/// `[Basic]`'s, and `AddUnusedMoneyToPlayer` hands the rest of the budget to
+/// the House on accept.
+#[test]
+fn a_countrys_phobos_keys_override_basic_and_unused_budget_is_paid_out() {
+    let (mut sim, rules, house) = world(
+        "StartingDropships=1\nDropshipLoadout.Money=9000\n\
+         [Americans]\nSide=GDI\nDropshipLoadout.Money=1000\n\
+         DropshipLoadout.CostMultiplier=0.5\nDropshipLoadout.AddUnusedMoneyToPlayer=yes\n",
+        50,
+    );
+    assert_eq!(
+        sim.session.dropship_loadouts().price(house, &e1(), &rules),
+        100
+    );
+    let draft = sim.dropship_draft(house);
+    assert_eq!(draft.money(), 1000, "the country's budget, not [Basic]'s");
+    assert_eq!(sim.commit_dropship_loadout(house, &[mtnk()], &rules), 1);
+    // 1000 - 350 for the half-price Grizzly goes to the House's 50.
+    assert_eq!(credit_income::available_money(&sim.houses, house), 700);
 }

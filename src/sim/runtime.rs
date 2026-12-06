@@ -1653,8 +1653,7 @@ pub fn finalize_constructed_scenario_for(
     }
     // Read_INI_Basic's dropship keys (0x0068A2AD..0x0068A6C8), resolved
     // against the match's rules for the loadout screen and delivery.
-    sim.session
-        .read_map_dropship_loadouts(&map_data.basic, rules);
+    sim.read_map_dropship_loadouts(&map_data.basic, rules);
     // Attach the TIBTRE ore-spawner animation index to the terrain objects
     // constructed ahead of the map entities. Its authoritative raw SHP count
     // is rules-owned; presentation atlases retain only body-frame ranges.

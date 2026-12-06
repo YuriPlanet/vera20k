@@ -83,17 +83,81 @@ struct HouseLoadout {
 /// loadouts.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct DropshipLoadouts {
-    starting_dropships: u8,
     allowable: Vec<LoadoutType>,
     maximums: Vec<i32>,
     counts: Vec<i32>,
-    budget: Option<i32>,
-    /// Phobos `DropshipLoadout.CostMultiplier`, as `f64` bits; 1.0 without
-    /// Phobos.
-    cost_multiplier_bits: u64,
-    /// Phobos `DropshipLoadout.OpenAtStart`; true without Phobos.
-    open_at_start: bool,
+    /// The scenario's settings: the native `StartingDropships` and, while
+    /// Phobos plays, its `[Basic]` keys.
+    scenario: LoadoutSettings,
+    /// Houses whose country sets its own Phobos keys, with the result.
+    house_settings: Vec<(InternedId, LoadoutSettings)>,
     houses: Vec<HouseLoadout>,
+}
+
+/// What one House's loadout plays with.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+pub struct LoadoutSettings {
+    /// 0 to 3.
+    starting_dropships: u8,
+    /// Phobos `DropshipLoadout.Money` when 0 or more: a separate budget.
+    budget: Option<i32>,
+    /// Phobos `DropshipLoadout.CostMultiplier` as `f64` bits; 0 stands for
+    /// the default 1.0, so a default value hashes and saves as before.
+    cost_multiplier_bits: u64,
+    /// Phobos `DropshipLoadout.OpenAtStart` turned off.
+    no_open_at_start: bool,
+    /// Phobos `DropshipLoadout.AddUnusedMoneyToPlayer`.
+    add_unused_money: bool,
+}
+
+impl LoadoutSettings {
+    fn of(
+        native_starting_dropships: Option<i32>,
+        phobos: Option<crate::rules::phobos_dropship_loadout::DropshipLoadoutLayer>,
+    ) -> Self {
+        let multiplier = phobos.map_or(1.0, |phobos| phobos.cost_multiplier());
+        Self {
+            starting_dropships: phobos
+                .and_then(|phobos| phobos.starting_dropships())
+                .or(native_starting_dropships)
+                .unwrap_or(0)
+                .clamp(0, MAX_DROPSHIPS as i32) as u8,
+            budget: phobos.and_then(|phobos| phobos.budget()),
+            cost_multiplier_bits: if multiplier == 1.0 {
+                0
+            } else {
+                multiplier.to_bits()
+            },
+            no_open_at_start: phobos.is_some_and(|phobos| !phobos.open_at_start()),
+            add_unused_money: phobos.is_some_and(|phobos| phobos.add_unused_money_to_player()),
+        }
+    }
+
+    pub const fn starting_dropships(&self) -> u8 {
+        self.starting_dropships
+    }
+
+    fn cost_multiplier(&self) -> f64 {
+        if self.cost_multiplier_bits == 0 {
+            1.0
+        } else {
+            f64::from_bits(self.cost_multiplier_bits)
+        }
+    }
+
+    /// What a pick costs on the screen: `Raw_Cost`, times Phobos's
+    /// `DropshipLoadout.CostMultiplier` rounded and never below 0
+    /// (`DropshipLoadoutClass::GetUnitCost` in PR 2270).
+    pub fn price(&self, ty: &LoadoutType, rules: &RuleSet) -> i32 {
+        let cost = ty.cost(rules);
+        let multiplier = self.cost_multiplier();
+        if multiplier == 1.0 {
+            return cost;
+        }
+        ((f64::from(cost) * multiplier).round() as i32).max(0)
+    }
 }
 
 /// What a lone dropship team gets from its House's loadout
@@ -130,13 +194,26 @@ impl DropshipLoadouts {
     /// While Phobos plays, its `[Basic] DropshipLoadout.*` keys
     /// (`rules::phobos_dropship_loadout`) override the starting dropships and
     /// add the budget, cost multiplier and `OpenAtStart`.
-    pub fn from_basic(basic: &crate::map::basic::BasicSection, rules: &RuleSet) -> Self {
+    ///
+    /// `house_types` names each House's country (`HouseClass+0x34`), whose
+    /// own Phobos keys override `[Basic]`'s for that House.
+    pub fn from_basic(
+        basic: &crate::map::basic::BasicSection,
+        rules: &RuleSet,
+        house_types: &[(InternedId, &str)],
+    ) -> Self {
         let phobos = rules.phobos_dropship_loadout();
-        let starting_dropships = phobos
-            .and_then(|phobos| phobos.starting_dropships())
-            .or(basic.starting_dropships)
-            .unwrap_or(0)
-            .clamp(0, MAX_DROPSHIPS as i32) as u8;
+        let scenario = LoadoutSettings::of(basic.starting_dropships, phobos.map(|p| *p.basic()));
+        let house_settings = house_types
+            .iter()
+            .filter_map(|&(house, country)| {
+                let settings = LoadoutSettings::of(
+                    basic.starting_dropships,
+                    Some(phobos?.for_country(country)),
+                );
+                (settings != scenario).then_some((house, settings))
+            })
+            .collect();
         let allowable: Vec<LoadoutType> = basic
             .allowable_units
             .iter()
@@ -155,40 +232,47 @@ impl DropshipLoadouts {
             allowable.len(),
         );
         Self {
-            starting_dropships,
             counts: vec![0; maximums.len()],
             allowable,
             maximums,
-            budget: phobos.and_then(|phobos| phobos.budget()),
-            cost_multiplier_bits: phobos
-                .map_or(1.0, |phobos| phobos.cost_multiplier())
-                .to_bits(),
-            open_at_start: phobos.is_none_or(|phobos| phobos.open_at_start()),
+            scenario,
+            house_settings,
             houses: Vec::new(),
         }
     }
 
-    /// Scenario `StartingDropships`, 0 to 3. Positive turns on the delivery
-    /// and, unless Phobos's `OpenAtStart` says no, opens the screen.
+    /// The settings `house` plays with.
+    pub fn settings(&self, house: InternedId) -> LoadoutSettings {
+        self.house_settings
+            .iter()
+            .find(|(owner, _)| *owner == house)
+            .map_or(self.scenario, |(_, settings)| *settings)
+    }
+
+    /// Scenario `StartingDropships`, 0 to 3.
     pub const fn starting_dropships(&self) -> u8 {
-        self.starting_dropships
+        self.scenario.starting_dropships
     }
 
-    /// Whether the screen opens before the first frame.
-    pub const fn opens_at_start(&self) -> bool {
-        self.starting_dropships > 0 && self.open_at_start
+    /// Whether any House has dropships: the delivery is on.
+    pub fn enabled(&self) -> bool {
+        self.scenario.starting_dropships > 0
+            || self
+                .house_settings
+                .iter()
+                .any(|(_, settings)| settings.starting_dropships > 0)
     }
 
-    /// What a pick costs on the screen: `Raw_Cost`, times Phobos's
-    /// `DropshipLoadout.CostMultiplier` rounded and never below 0
-    /// (`DropshipLoadoutClass::GetUnitCost` in PR 2270).
-    pub fn price(&self, ty: &LoadoutType, rules: &RuleSet) -> i32 {
-        let cost = ty.cost(rules);
-        let multiplier = f64::from_bits(self.cost_multiplier_bits);
-        if multiplier == 1.0 {
-            return cost;
-        }
-        ((f64::from(cost) * multiplier).round() as i32).max(0)
+    /// Whether `house`'s screen opens before the first frame: it has
+    /// dropships and Phobos's `OpenAtStart` does not say no.
+    pub fn opens_at_start(&self, house: InternedId) -> bool {
+        let settings = self.settings(house);
+        settings.starting_dropships > 0 && !settings.no_open_at_start
+    }
+
+    /// What `ty` costs `house` ([`LoadoutSettings::price`]).
+    pub fn price(&self, house: InternedId, ty: &LoadoutType, rules: &RuleSet) -> i32 {
+        self.settings(house).price(ty, rules)
     }
 
     /// `DropshipLoadoutClass::Get_Allowable_Index @ 0x004B6BF0`: the
@@ -262,14 +346,15 @@ impl DropshipLoadouts {
     /// `DropshipLoadout.Money` budget, else the House's available money
     /// (`Dropship_Screen` reads `Available_Money`).
     pub fn spending_money(&self, houses: &Houses, house: InternedId) -> i32 {
-        self.budget
+        self.settings(house)
+            .budget
             .unwrap_or_else(|| credit_income::available_money(houses, house))
     }
 
     /// A fresh pick list for `house`'s screen.
     pub fn draft(&self, houses: &Houses, house: InternedId) -> LoadoutDraft {
         LoadoutDraft {
-            dropships: self.starting_dropships,
+            settings: self.settings(house),
             picks: Vec::new(),
             counts: self.counts.clone(),
             money: self.spending_money(houses, house).max(0),
@@ -288,16 +373,23 @@ impl DropshipLoadouts {
         rules: &RuleSet,
         houses: &mut Houses,
     ) -> usize {
-        if self.starting_dropships == 0 || self.houses.iter().any(|entry| entry.house == house) {
+        let settings = self.settings(house);
+        if settings.starting_dropships == 0 || self.has_committed(house) {
             return 0;
         }
         let mut draft = self.draft(houses, house);
         for pick in picks.iter().filter(|pick| candidates.contains(pick)) {
             draft.add(self, rules, pick);
         }
-        let spent = draft.spent(self, rules);
-        if self.budget.is_none() && spent > 0 {
-            credit_income::spend_money(houses, house, spent);
+        let spent = draft.spent(rules);
+        match settings.budget {
+            None if spent > 0 => credit_income::spend_money(houses, house, spent),
+            // Phobos `AddUnusedMoneyToPlayer`: the unspent budget is the
+            // House's (`DropshipLoadoutClass` on accept in PR 2270).
+            Some(_) if settings.add_unused_money && draft.money > 0 => {
+                credit_income::add_credits(houses, house, draft.money);
+            }
+            _ => {}
         }
         let mut loadout = HouseLoadout {
             house,
@@ -308,8 +400,18 @@ impl DropshipLoadouts {
         }
         let kept = draft.picks.len();
         self.counts = draft.counts;
-        self.houses.push(loadout);
+        self.insert_house(loadout);
         kept
+    }
+
+    /// Keep the House loadouts in House order, so the saved and hashed state
+    /// does not depend on which player's event arrived first.
+    fn insert_house(&mut self, loadout: HouseLoadout) -> usize {
+        let index = self
+            .houses
+            .partition_point(|entry| entry.house < loadout.house);
+        self.houses.insert(index, loadout);
+        index
     }
 
     /// Whether `house` already accepted a loadout (or its dropships began to
@@ -336,7 +438,7 @@ impl DropshipLoadouts {
         ship: usize,
         persistent: bool,
     ) -> Option<Vec<LoadoutType>> {
-        if ship >= usize::from(self.starting_dropships) {
+        if ship >= usize::from(self.settings(house).starting_dropships) {
             return None;
         }
         let entry = self.houses.iter_mut().find(|entry| entry.house == house)?;
@@ -358,18 +460,15 @@ impl DropshipLoadouts {
     /// delivered the team House's; VERA uses the team House's for both.
     /// Off while `StartingDropships` is 0, as YR never delivers a loadout.
     pub fn take_next(&mut self, house: InternedId) -> DropshipDelivery {
-        if self.starting_dropships == 0 {
+        if !self.enabled() {
             return DropshipDelivery::Ordinary;
         }
         let index = match self.houses.iter().position(|entry| entry.house == house) {
             Some(index) => index,
-            None => {
-                self.houses.push(HouseLoadout {
-                    house,
-                    ..HouseLoadout::default()
-                });
-                self.houses.len() - 1
-            }
+            None => self.insert_house(HouseLoadout {
+                house,
+                ..HouseLoadout::default()
+            }),
         };
         let Some(entry) = self.houses.get_mut(index) else {
             return DropshipDelivery::Ordinary;
@@ -387,6 +486,26 @@ impl DropshipLoadouts {
 }
 
 impl crate::sim::world::Simulation {
+    /// `Read_INI_Basic`'s dropship keys for a freshly read scenario, with
+    /// each House's country for Phobos's HouseType keys.
+    pub(crate) fn read_map_dropship_loadouts(
+        &mut self,
+        basic: &crate::map::basic::BasicSection,
+        rules: &RuleSet,
+    ) {
+        let house_types: Vec<_> = self
+            .houses
+            .order()
+            .iter()
+            .filter_map(|&house| {
+                let state = self.houses.get(&house)?;
+                Some((house, self.interner.resolve(state.house_type_id())))
+            })
+            .collect();
+        self.session
+            .read_map_dropship_loadouts(basic, rules, &house_types);
+    }
+
     /// The types the loadout screen offers `house`
     /// ([`DropshipLoadouts::candidates`]).
     pub fn dropship_candidates(&self, rules: &RuleSet, house: InternedId) -> Vec<LoadoutType> {
@@ -438,7 +557,7 @@ fn house_requirements_met(
 /// and `money` of `Dropship_Screen`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoadoutDraft {
-    dropships: u8,
+    settings: LoadoutSettings,
     picks: Vec<LoadoutType>,
     counts: Vec<i32>,
     money: i32,
@@ -456,7 +575,7 @@ impl LoadoutDraft {
 
     /// Every slot the dropships offer is taken.
     pub fn is_full(&self) -> bool {
-        self.picks.len() >= usize::from(self.dropships) * SLOTS_PER_DROPSHIP
+        self.picks.len() >= usize::from(self.settings.starting_dropships) * SLOTS_PER_DROPSHIP
     }
 
     /// Whether `ty` is still below its `AllowableUnitMaximums` limit.
@@ -472,7 +591,7 @@ impl LoadoutDraft {
     pub fn can_add(&self, keys: &DropshipLoadouts, rules: &RuleSet, ty: &LoadoutType) -> bool {
         !self.is_full()
             && ty.object(rules).is_some()
-            && self.money - keys.price(ty, rules) >= 0
+            && self.money - self.price(ty, rules) >= 0
             && self.below_maximum(keys, ty)
     }
 
@@ -487,7 +606,7 @@ impl LoadoutDraft {
         {
             *count += 1;
         }
-        self.money -= keys.price(ty, rules);
+        self.money -= self.price(ty, rules);
         self.picks.push(ty.clone());
         true
     }
@@ -504,12 +623,22 @@ impl LoadoutDraft {
         {
             *count -= 1;
         }
-        self.money += keys.price(&ty, rules);
+        self.money += self.price(&ty, rules);
         true
     }
 
-    fn spent(&self, keys: &DropshipLoadouts, rules: &RuleSet) -> i32 {
-        self.picks.iter().map(|pick| keys.price(pick, rules)).sum()
+    /// What `ty` costs this House ([`LoadoutSettings::price`]).
+    pub fn price(&self, ty: &LoadoutType, rules: &RuleSet) -> i32 {
+        self.settings.price(ty, rules)
+    }
+
+    /// How many dropships this House fills.
+    pub const fn dropships(&self) -> u8 {
+        self.settings.starting_dropships
+    }
+
+    fn spent(&self, rules: &RuleSet) -> i32 {
+        self.picks.iter().map(|pick| self.price(pick, rules)).sum()
     }
 }
 

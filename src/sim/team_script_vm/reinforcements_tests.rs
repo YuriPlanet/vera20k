@@ -1081,7 +1081,13 @@ fn full_reinforcement_members_cargo_and_scalar_cleanup_match_original() {
             SimRng::from_native_state_hex_for_test(row["rng_before"]["mapgen"].as_str().unwrap());
         let team_type = sim.interner().get("TT").unwrap();
         let placement_members = sim
-            .create_reinforcement_members(team_type, &[], &rules, &mut FrameEffects::default())
+            .create_reinforcement_members(
+                team_type,
+                &[],
+                None,
+                &rules,
+                &mut FrameEffects::default(),
+            )
             .expect("original Full constructor result");
         let created: Vec<_> = sim
             .entities()
@@ -1798,7 +1804,7 @@ fn a_lone_dropship_team_carries_its_house_loadout_once() {
     let input = serde_json::json!({"entries":[["TDROP",1]],"origin":[87,50],"script":"3,4"});
     let mut sim = reinforcement_world(&rules, &terrain_rules, &input);
     let house = sim.interner().get("Americans").unwrap();
-    sim.session.read_map_dropship_loadouts(
+    sim.read_map_dropship_loadouts(
         &crate::map::basic::parse_basic_section(&IniFile::from_str(
             "[Basic]\nStartingDropships=1\nDropshipLoadout.Money=5000\n",
         )),
@@ -1851,28 +1857,51 @@ fn phobos_action_901_brings_a_chosen_dropship_and_clears_it_unless_persistent() 
     let terrain_rules = TerrainRules::from_ini(&battle.processed_rules);
     let input = serde_json::json!({"entries":[["TDROP",1]],"origin":[87,50],"script":"3,4"});
     let mut sim = reinforcement_world(&rules, &terrain_rules, &input);
-    let house = sim.interner.get("Americans").unwrap();
-    sim.session.read_map_dropship_loadouts(&Default::default(), &rules);
+    let house = sim.interner().get("Americans").unwrap();
+    sim.read_map_dropship_loadouts(&Default::default(), &rules);
     let gi = LoadoutType {
         category: crate::rules::object_type::ObjectCategory::Infantry,
         id: "E1".into(),
     };
     let picks = vec![gi; 7];
     assert_eq!(sim.commit_dropship_loadout(house, &picks, &rules), 7);
-    let team_type = sim.interner.get("TT").unwrap();
+    let team_type = sim.interner().get("TT").unwrap();
     let mut fire = |sim: &mut Simulation, ship: i32, persistent: bool| {
         sim.spawn_dropship_loadout_transport(
             team_type,
             ship,
             persistent,
+            None,
             &rules,
             None,
             &mut FrameEffects::default(),
         );
         sim.team_script_vm().vm().teams.len()
     };
-    assert_eq!(fire(&mut sim, 1, true), 1, "dropship 2 carries picks 6 and 7");
+    assert_eq!(
+        fire(&mut sim, 1, true),
+        1,
+        "dropship 2 carries picks 6 and 7"
+    );
     assert_eq!(fire(&mut sim, 1, false), 2, "persistent cargo comes again");
     assert_eq!(fire(&mut sim, 1, false), 2, "then it is gone");
     assert_eq!(fire(&mut sim, 5, false), 2, "no such dropship");
+    // `OverwriteOwner` naming no House brings nothing and keeps the cargo.
+    let mut overwrite = |sim: &mut Simulation, owner: i32| {
+        sim.spawn_dropship_loadout_transport(
+            team_type,
+            0,
+            false,
+            Some(owner),
+            &rules,
+            None,
+            &mut FrameEffects::default(),
+        );
+        sim.team_script_vm().vm().teams.len()
+    };
+    assert_eq!(overwrite(&mut sim, 9999), 2);
+    assert_eq!(sim.session().dropship_loadouts().loadout(house, 0).len(), 5);
+    // Country index 0 resolves a House: the team arrives with the cargo.
+    let american = rules.country_index("Americans").unwrap().0 as i32;
+    assert_eq!(overwrite(&mut sim, american), 3);
 }

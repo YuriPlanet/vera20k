@@ -19,12 +19,23 @@ does.
 
 ## Ported keys
 
-| Key (`[Basic]`) | Default | Meaning |
+These go in the map's `[Basic]`, or in a country's own section (in the rules
+or the map) for that country's players; a country's key beats `[Basic]`'s.
+
+| Key | Default | Meaning |
 | --- | --- | --- |
 | `DropshipLoadout.StartingDropships` | the native `StartingDropships` | Dropships, 0 to 3 in VERA20K. |
 | `DropshipLoadout.Money` | `-1` | `0` or more: a budget for the loadout alone. Negative: the house's own money. |
 | `DropshipLoadout.CostMultiplier` | `1.0` | Every price on the screen is multiplied and rounded; negative counts as 0. |
 | `DropshipLoadout.OpenAtStart` | `yes` | `no` keeps the screen from opening before the first frame. |
+| `DropshipLoadout.AddUnusedMoneyToPlayer` | `no` | `yes`: what is left of a separate budget goes to the house when the loadout is accepted. |
+
+```ini
+[Americans]
+DropshipLoadout.Money=4000
+DropshipLoadout.CostMultiplier=0.8
+DropshipLoadout.AddUnusedMoneyToPlayer=yes
+```
 
 ## Trigger action 901, Create Dropship Loadout Transport
 
@@ -38,19 +49,25 @@ dropship `DropshipIndex` (0-based) of the team's house. With
 otherwise it is emptied. An empty or missing dropship brings nothing. The
 action runs in campaign and skirmish games only.
 
+With `OverwriteOwner=1`, `OwnerIndex` names the house the team and its carrier
+belong to: a multiplayer slot (`<Player @ A>` and on) or a country index. The
+cargo stays the loadout house's. An index that names no house brings nothing
+and keeps the cargo. The TeamType's `VeteranLevel` applies to the cargo as to
+every member of the team.
+
 In VERA20K the carrier is the TeamType's task force, which must hold exactly
 one dropship class (an `IsDropship=yes` aircraft, or `DSHP`), as for the
 Tiberian Sun delivery.
 
 ## Not ported yet
 
-- HouseType keys (`[Country] DropshipLoadout.*`) and the SuperWeapon keys.
+- The SuperWeapon keys.
 - Trigger action 900, Open Dropship Loadout Window, and the screen opening
   during a mission.
-- `DropshipLoadout.Carriers` and `.Carriers.SizeLimit`; action 901's
-  `OverwriteOwner`/`OwnerIndex` and veteran cargo.
-- `DropshipN.FixedUnits` and `.InitialUnits`, `AddUnusedMoneyToPlayer`,
-  `RememberPurchasedCargo`.
+- `DropshipLoadout.Carriers` and `.Carriers.SizeLimit`.
+- `DropshipN.FixedUnits` and `.InitialUnits`, `RememberPurchasedCargo`.
+- A country's own `AllowableUnits` lists (the map's `[Basic]` lists apply to
+  every country).
 - `AllowableUnitsN` lists, the art, position, palette, theme, EVA and sound
   keys, and drag and drop.
 - Phobos prices cameos with the house's actual cost (`GetActualCost`);

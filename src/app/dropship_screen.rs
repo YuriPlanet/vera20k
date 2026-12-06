@@ -174,7 +174,11 @@ impl DropshipScreen {
         assets: Option<&crate::assets::asset_manager::AssetManager>,
     ) -> Self {
         let sim = &runtime.simulation;
-        let n = sim.session().dropship_loadouts().starting_dropships();
+        let n = sim
+            .session()
+            .dropship_loadouts()
+            .settings(house)
+            .starting_dropships();
         let art = assets.and_then(|assets| {
             let palette = load_palette(assets, "DROPSHIP.PAL")?;
             let mut pieces = vec![
@@ -262,7 +266,7 @@ impl DropshipScreen {
         let hit = self.layout.hit(
             point,
             self.origin(size),
-            usize::from(keys.starting_dropships()),
+            usize::from(self.draft.dropships()),
         );
         self.hovered_cameo = match hit {
             Some(Hit::Cameo(i)) if self.candidates.get(self.top + i).is_some() => Some(i),
@@ -383,7 +387,7 @@ pub(crate) fn render(
     let runtime = state.match_state.sim_runtime.runtime();
     let rules = runtime.map(|r| &r.resources.rules);
     let keys = runtime.map(|r| r.simulation.session().dropship_loadouts());
-    let n = keys.map_or(0, |keys| usize::from(keys.starting_dropships()));
+    let n = usize::from(screen.draft.dropships());
     let mut backdrop = Vec::new();
     let mut art = Vec::new();
     let mut cameos = Vec::new();
@@ -558,7 +562,7 @@ pub(crate) fn render(
                     .first()
                     .and_then(|w| w.as_deref())
                     .unwrap_or("NONE");
-                let cost = keys.price(ty, rules);
+                let cost = screen.draft.price(ty, rules);
                 let lines = [
                     format!("Name: {name}"),
                     format!("Armament: {weapon}"),

@@ -1,71 +1,88 @@
-//! Phobos dropship loadout scenario keys (FS-21's unmerged Phobos PR 2270,
+//! Phobos dropship loadout keys (FS-21's unmerged Phobos PR 2270,
 //! <https://github.com/Phobos-developers/Phobos/pull/2270>, at commit
 //! `1f10a34`).
 //!
 //! `ScenarioExt::ExtData::LoadFromINIFile` (`src/Ext/Scenario/Body.cpp`) reads
-//! these from the map's `[Basic]`, which the Rules projection sees as a map
-//! layer, so a `DropshipLoadout.*` key turns Phobos on
-//! (`rules::phobos_switch`). They play only while Phobos does
-//! ([`crate::rules::ruleset::RuleSet::phobos`]); the screen and delivery are
-//! VERA's own Tiberian Sun port (`sim::dropship_loadout`). Phobos's hook
-//! `Dropship_Loadout_Remake` at `0x00683D89` replaces Start_Scenario's call of
-//! `Dropship_Screen` and resumes at `0x00683D9C`; its `OpenAtStart` and
-//! `StartingDropships` decide whether the screen opens there.
+//! the `[Basic]` keys from the map, which the Rules projection sees as a map
+//! layer, and `HouseTypeExt::ExtData::LoadFromINIFile`
+//! (`src/Ext/HouseType/Body.cpp`) reads the same names from each country's
+//! section, overriding `[Basic]` for that country's player (the
+//! `pHouseTypeExt->... .Get(ScenarioExt::Global()->...)` reads in
+//! `src/Misc/Hooks.DropshipLoadout.cpp`). Each is a Phobos read, so a
+//! `DropshipLoadout.*` key turns Phobos on (`rules::phobos_switch`), and they
+//! play only while Phobos does
+//! ([`crate::rules::ruleset::RuleSet::phobos_dropship_loadout`]). The screen and
+//! delivery are VERA's own Tiberian Sun port (`sim::dropship_loadout`).
+//! Phobos's hook `Dropship_Loadout_Remake` at `0x00683D89` replaces
+//! Start_Scenario's call of `Dropship_Screen` and resumes at `0x00683D9C`; its
+//! `OpenAtStart` and `StartingDropships` decide whether the screen opens.
 //!
-//! The HouseType and SuperWeapon keys, the art, position and sound keys,
-//! carriers, fixed and initial units, unused money, remembered cargo, action
-//! 900 and drag and drop are not ported yet (docs/en/phobos-dropship-loadout.md).
+//! Not ported yet: the SuperWeapon keys, the per-ship lists (fixed and initial
+//! units, `AllowableUnitsN`), carriers, art, position, palette, theme, EVA and
+//! sound keys (docs/en/phobos-dropship-loadout.md).
 
-use crate::rules::ini_parser::IniFile;
+use std::collections::BTreeMap;
+use std::hash::{Hash, Hasher};
+
+use crate::rules::ini_parser::{IniFile, IniSection};
 use crate::rules::phobos_switch::phobos_read;
 
-/// The `[Basic]` `DropshipLoadout.*` keys this port reads.
-#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct DropshipLoadoutRules {
-    /// `DropshipLoadout.StartingDropships` (`ReadInteger`, default the
-    /// native `StartingDropships`): `None` when absent.
-    starting_dropships: Option<i32>,
-    /// `DropshipLoadout.Money` (`ReadInteger`, constructor -1): 0 or more is a
-    /// separate budget, negative spends the House's money.
-    money: i32,
-    /// `DropshipLoadout.CostMultiplier` (`ReadDouble`, constructor 1.0,
-    /// negative clamped to 0 when the window opens).
-    cost_multiplier: f64,
-    /// `DropshipLoadout.OpenAtStart` (`ReadBool`, constructor true).
-    open_at_start: bool,
+const STARTING_DROPSHIPS: &str = "DropshipLoadout.StartingDropships";
+const MONEY: &str = "DropshipLoadout.Money";
+const COST_MULTIPLIER: &str = "DropshipLoadout.CostMultiplier";
+const OPEN_AT_START: &str = "DropshipLoadout.OpenAtStart";
+const ADD_UNUSED_MONEY: &str = "DropshipLoadout.AddUnusedMoneyToPlayer";
+
+/// One layer's values: `[Basic]`, or a country's overrides. `None` is an
+/// absent key, which leaves the layer below (Phobos's nullable reads).
+#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct DropshipLoadoutLayer {
+    /// `StartingDropships` (`ReadInteger`; `[Basic]` defaults to the native
+    /// `StartingDropships`).
+    pub starting_dropships: Option<i32>,
+    /// `Money` (`ReadInteger`, constructor -1): 0 or more is a separate
+    /// budget, negative spends the House's money.
+    pub money: Option<i32>,
+    /// `CostMultiplier` (`ReadDouble`, constructor 1.0; negative counts as 0
+    /// when the window opens).
+    pub cost_multiplier: Option<f64>,
+    /// `OpenAtStart` (`ReadBool`, constructor true).
+    pub open_at_start: Option<bool>,
+    /// `AddUnusedMoneyToPlayer` (`ReadBool`, constructor false): the unspent
+    /// separate budget goes to the House when the loadout is accepted.
+    pub add_unused_money_to_player: Option<bool>,
 }
 
-impl Default for DropshipLoadoutRules {
-    fn default() -> Self {
-        Self {
-            starting_dropships: None,
-            money: -1,
-            cost_multiplier: 1.0,
-            open_at_start: true,
-        }
-    }
-}
-
-impl DropshipLoadoutRules {
-    pub fn from_ini(ini: &IniFile) -> Self {
-        let defaults = Self::default();
-        let Some(basic) = ini.section("Basic") else {
-            return defaults;
-        };
+impl DropshipLoadoutLayer {
+    fn read(section: &IniSection) -> Self {
+        let present = |key: &str| section.is_present(key);
         Self {
             starting_dropships: phobos_read(|| {
-                basic
-                    .is_present("DropshipLoadout.StartingDropships")
-                    .then(|| basic.read_int("DropshipLoadout.StartingDropships", 0))
+                present(STARTING_DROPSHIPS).then(|| section.read_int(STARTING_DROPSHIPS, 0))
             }),
-            money: phobos_read(|| basic.read_int("DropshipLoadout.Money", defaults.money)),
+            money: phobos_read(|| present(MONEY).then(|| section.read_int(MONEY, -1))),
             cost_multiplier: phobos_read(|| {
-                basic.read_double("DropshipLoadout.CostMultiplier", defaults.cost_multiplier)
-            })
-            .max(0.0),
-            open_at_start: phobos_read(|| {
-                basic.read_bool("DropshipLoadout.OpenAtStart", defaults.open_at_start)
+                present(COST_MULTIPLIER).then(|| section.read_double(COST_MULTIPLIER, 1.0))
             }),
+            open_at_start: phobos_read(|| {
+                present(OPEN_AT_START).then(|| section.read_bool(OPEN_AT_START, true))
+            }),
+            add_unused_money_to_player: phobos_read(|| {
+                present(ADD_UNUSED_MONEY).then(|| section.read_bool(ADD_UNUSED_MONEY, false))
+            }),
+        }
+    }
+
+    /// This layer over `below`, key by key.
+    fn over(self, below: Self) -> Self {
+        Self {
+            starting_dropships: self.starting_dropships.or(below.starting_dropships),
+            money: self.money.or(below.money),
+            cost_multiplier: self.cost_multiplier.or(below.cost_multiplier),
+            open_at_start: self.open_at_start.or(below.open_at_start),
+            add_unused_money_to_player: self
+                .add_unused_money_to_player
+                .or(below.add_unused_money_to_player),
         }
     }
 
@@ -73,28 +90,114 @@ impl DropshipLoadoutRules {
         self.starting_dropships
     }
 
-    /// The separate budget, when `DropshipLoadout.Money` is 0 or more.
+    /// The separate budget, when `Money` is 0 or more.
     pub fn budget(&self) -> Option<i32> {
-        (self.money >= 0).then_some(self.money)
+        self.money.filter(|&money| money >= 0)
     }
 
-    pub const fn cost_multiplier(&self) -> f64 {
-        self.cost_multiplier
+    pub fn cost_multiplier(&self) -> f64 {
+        self.cost_multiplier.unwrap_or(1.0).max(0.0)
     }
 
-    pub const fn open_at_start(&self) -> bool {
-        self.open_at_start
+    pub fn open_at_start(&self) -> bool {
+        self.open_at_start.unwrap_or(true)
     }
 
-    pub(crate) fn hash_into<H: std::hash::Hasher>(&self, hasher: &mut H) {
-        use std::hash::Hash;
+    pub fn add_unused_money_to_player(&self) -> bool {
+        self.add_unused_money_to_player.unwrap_or(false)
+    }
+
+    fn hash_into<H: Hasher>(&self, hasher: &mut H) {
+        self.starting_dropships.hash(hasher);
+        self.money.hash(hasher);
+        self.cost_multiplier.map(f64::to_bits).hash(hasher);
+        self.open_at_start.hash(hasher);
+        self.add_unused_money_to_player.hash(hasher);
+    }
+}
+
+/// `[Basic]` and every country section that sets one of the keys.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct DropshipLoadoutRules {
+    basic: DropshipLoadoutLayer,
+    /// Upper-cased country ID to its own keys; only countries that set one.
+    countries: BTreeMap<String, DropshipLoadoutLayer>,
+}
+
+impl DropshipLoadoutRules {
+    pub fn from_ini(ini: &IniFile) -> Self {
+        let basic = ini
+            .section("Basic")
+            .map(DropshipLoadoutLayer::read)
+            .unwrap_or_default();
+        let countries = ini
+            .section("Countries")
+            .into_iter()
+            .flat_map(|registry| {
+                registry
+                    .keys()
+                    .map(|key| registry.read_string(key, "", 0x80))
+            })
+            .filter_map(|name| {
+                let layer = DropshipLoadoutLayer::read(ini.section(&name)?);
+                (layer != DropshipLoadoutLayer::default())
+                    .then(|| (name.to_ascii_uppercase(), layer))
+            })
+            .collect();
+        Self { basic, countries }
+    }
+
+    /// The `[Basic]` keys.
+    pub const fn basic(&self) -> &DropshipLoadoutLayer {
+        &self.basic
+    }
+
+    /// The keys a player of `country` plays with: the country's own, then
+    /// `[Basic]`'s.
+    pub fn for_country(&self, country: &str) -> DropshipLoadoutLayer {
+        self.countries
+            .get(&country.to_ascii_uppercase())
+            .map_or(self.basic, |layer| layer.over(self.basic))
+    }
+
+    /// The rules digest part: nothing for a game that sets no key.
+    pub(crate) fn hash_into<H: Hasher>(&self, hasher: &mut H) {
         if *self == Self::default() {
             return;
         }
-        b"phobos-dropship-loadout-v1".hash(hasher);
-        self.starting_dropships.hash(hasher);
-        self.money.hash(hasher);
-        self.cost_multiplier.to_bits().hash(hasher);
-        self.open_at_start.hash(hasher);
+        b"phobos-dropship-loadout-v2".hash(hasher);
+        self.basic.hash_into(hasher);
+        for (name, layer) in &self.countries {
+            name.hash(hasher);
+            layer.hash_into(hasher);
+        }
+    }
+}
+
+#[cfg(all(test, tests_rules_o_z))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stock_rules_add_nothing_to_the_digest_and_countries_override_basic() {
+        let Some(retail) = crate::rules::retail_ini_fixture::retail_ini("rulesmd.ini") else {
+            return;
+        };
+        let stock = DropshipLoadoutRules::from_ini(&retail);
+        assert_eq!(stock, DropshipLoadoutRules::default());
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        let empty = hasher.clone().finish();
+        stock.hash_into(&mut hasher);
+        assert_eq!(hasher.finish(), empty, "a stock game's digest is unchanged");
+
+        let rules = DropshipLoadoutRules::from_ini(&IniFile::from_str(
+            "[Countries]\n0=Americans\n1=Russians\n[Americans]\nDropshipLoadout.Money=500\n\
+             [Russians]\nSide=Nod\n[Basic]\nDropshipLoadout.Money=1000\n\
+             DropshipLoadout.CostMultiplier=2\n",
+        ));
+        let american = rules.for_country("americans");
+        assert_eq!(american.budget(), Some(500));
+        assert_eq!(american.cost_multiplier(), 2.0);
+        assert_eq!(rules.for_country("Russians").budget(), Some(1000));
     }
 }

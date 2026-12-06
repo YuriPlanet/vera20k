@@ -1271,7 +1271,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
                         session.current_house()?
                     };
                     let loadouts = session.dropship_loadouts();
-                    (loadouts.opens_at_start() && !loadouts.has_committed(house)).then_some(house)
+                    (loadouts.opens_at_start(house) && !loadouts.has_committed(house)).then_some(house)
                 });
                 if let Some(house) = opening {
                     let screen = state.match_state.sim_runtime.runtime().map(|runtime| {

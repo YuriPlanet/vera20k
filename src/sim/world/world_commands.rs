@@ -1844,7 +1844,7 @@ impl Simulation {
                     return Err(CommandRefusal::Other);
                 };
                 if !self.houses.contains_key(&owner)
-                    || self.session.dropship_loadouts().starting_dropships() == 0
+                    || self.session.dropship_loadouts().settings(owner).starting_dropships() == 0
                     || self.session.dropship_loadouts().has_committed(owner)
                     || picks.len() > 15
                 {

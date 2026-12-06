@@ -2681,7 +2681,7 @@ impl Simulation {
             // Phobos PR 2270 action 901, Create Dropship Loadout Transport:
             // `901,1,TeamType,DropshipIndex,OverwriteOwner,OwnerIndex,PersistentCargo,A`
             // (`TActionExt::CreateDropshipLoadoutTransport`). Only while
-            // Phobos plays; the owner override is not ported yet.
+            // Phobos plays.
             901 if rules.phobos() => {
                 let Some(DefinitionReference::Team(team)) = reference else {
                     return true;
@@ -2694,6 +2694,7 @@ impl Simulation {
                     team_id,
                     param(2),
                     param(5) == 1,
+                    (param(3) == 1).then(|| param(4)),
                     rules,
                     overlay_registry,
                     frame_effects,
