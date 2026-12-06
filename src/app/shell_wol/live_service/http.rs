@@ -1295,11 +1295,27 @@ macro_rules! serial_driver {
         ) {
     let stopping = Arc::clone(&client.stopping);
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    const RELAY_PROBE_INTERVAL: Duration = Duration::from_secs(15 * 60);
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    const RELAY_PROBE_MIN_GAP: Duration = Duration::from_secs(60);
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     let mut streams = stream::Streams::new(&client.base);
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     let mut prober: Option<relay_probes::Prober> = None;
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     let mut probe_seq: u64 = 0;
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    let mut relay_probes_enabled = false;
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    let mut next_probe_at: Option<Instant> = None;
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    let mut last_probe_started: Option<Instant> = None;
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    let mut stream_was_live = false;
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    let mut stream_dropped = false;
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    let mut stream_needs_reprobe = false;
     let mut failed_polls = 0_u8;
     let mut refresh_failed = false;
     let mut maps: Option<map_io::Worker> = None;
@@ -1332,6 +1348,12 @@ macro_rules! serial_driver {
             #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
             {
                 prober = None;
+                relay_probes_enabled = false;
+                next_probe_at = None;
+                last_probe_started = None;
+                stream_was_live = false;
+                stream_dropped = false;
+                stream_needs_reprobe = false;
             }
         }
         match request {
@@ -1375,8 +1397,15 @@ macro_rules! serial_driver {
                         client.token = Some(session.token);
                         failed_polls = 0;
                         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-                        if session.features.iter().any(|feature| feature == "relay_probes") {
-                            prober = relay_probes::Prober::start(&client);
+                        {
+                            relay_probes_enabled =
+                                session.features.iter().any(|feature| feature == "relay_probes");
+                            if relay_probes_enabled {
+                                let now = Instant::now();
+                                last_probe_started = Some(now);
+                                next_probe_at = Some(now + RELAY_PROBE_INTERVAL);
+                                prober = relay_probes::Prober::start(&client);
+                            }
                         }
                         if output
                             .send(Response::Authenticated {
@@ -1417,7 +1446,13 @@ macro_rules! serial_driver {
                 }
             }
             Some(Request::Abandon) => client.abandoned = client.token.is_some(),
-            Some(Request::HoldMatch(match_id)) => client.active_match = match_id,
+            Some(Request::HoldMatch(match_id)) => {
+                #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+                if match_id.is_some() {
+                    prober = None;
+                }
+                client.active_match = match_id;
+            }
             Some(Request::AdoptSession { token, resume, watch }) => {
                 if client.token.is_none() {
                     client.adopt_session(token, resume, watch);
@@ -1556,7 +1591,11 @@ macro_rules! serial_driver {
                 relay_probes::PollOutcome::Done => prober = None,
                 relay_probes::PollOutcome::Finished(results) => {
                     prober = None;
-                    if client.token.is_some() && !client.abandoned && !client.watching {
+                    if client.token.is_some()
+                        && !client.abandoned
+                        && !client.watching
+                        && client.active_match.is_none()
+                    {
                         probe_seq = probe_seq.wrapping_add(1);
                         let body = json!({
                             "request_id": format!("probe-{probe_seq}"),
@@ -1590,6 +1629,7 @@ macro_rules! serial_driver {
             streams.open(client.stream_bearer(), client.cursor, &stopping);
             // A stream that is up is a lobby that answers.
             if streams.live() && failed_polls > 0 {
+                stream_needs_reprobe = true;
                 client.poll_finished(Ok(()), &mut failed_polls, &output);
             }
             streams.live()
@@ -1605,7 +1645,55 @@ macro_rules! serial_driver {
             let result = platform_await!(client
                 .request(&format!("/v1/events?after={}", client.cursor), None))
                 .and_then(|value| client.batch(value, &output));
+            #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+            let had_poll_failure = failed_polls > 0;
             next_poll = Instant::now() + platform_await!(client.poll_finished(result, &mut failed_polls, &output));
+            #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+            if had_poll_failure && failed_polls == 0 {
+                stream_needs_reprobe = true;
+            }
+        }
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        {
+            if client.token.is_none() || client.abandoned || client.watching {
+                prober = None;
+                relay_probes_enabled = false;
+                next_probe_at = None;
+                last_probe_started = None;
+                stream_was_live = false;
+                stream_dropped = false;
+                stream_needs_reprobe = false;
+            } else if streaming {
+                if stream_dropped {
+                    stream_needs_reprobe = true;
+                    stream_dropped = false;
+                }
+                stream_was_live = true;
+            } else if stream_was_live {
+                stream_dropped = true;
+            }
+            if relay_probes_enabled
+                && prober.is_none()
+                && failed_polls == 0
+                && client.token.is_some()
+                && !client.abandoned
+                && !client.watching
+                && client.active_match.is_none()
+            {
+                let now = Instant::now();
+                let periodic_due = next_probe_at.is_some_and(|due| now >= due);
+                let reconnect_due = stream_needs_reprobe
+                    && last_probe_started.is_none_or(|last| {
+                        now.saturating_duration_since(last) >= RELAY_PROBE_MIN_GAP
+                    });
+                if periodic_due || reconnect_due {
+                    stream_needs_reprobe = false;
+                    stream_dropped = false;
+                    last_probe_started = Some(now);
+                    next_probe_at = Some(now + RELAY_PROBE_INTERVAL);
+                    prober = relay_probes::Prober::start(&client);
+                }
+            }
         }
     }
         }

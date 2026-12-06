@@ -37,6 +37,7 @@ pub const PROBE_TICKET_LEN: usize = TICKET_LEN;
 pub struct ProbeResult {
     pub address: String,
     pub rtt_ms: Option<u32>,
+    pub jitter_ms: Option<u32>,
     pub sent: u8,
     pub received: u8,
 }
@@ -102,17 +103,21 @@ fn is_transient_recv_error(error: &std::io::Error) -> bool {
     false
 }
 
-fn median_rtt(samples: &mut [u32]) -> Option<u32> {
+/// Returns `(median_rtt_ms, jitter_ms)` for a burst of RTT samples, where
+/// `jitter_ms` is peak-to-peak spread (`max - min`, `0` for a single sample).
+fn summarize_rtts(samples: &mut [u32]) -> (Option<u32>, Option<u32>) {
     if samples.is_empty() {
-        return None;
+        return (None, None);
     }
     samples.sort_unstable();
     let mid = samples.len() / 2;
-    if samples.len() % 2 == 1 {
-        Some(samples[mid])
+    let median = if samples.len() % 2 == 1 {
+        samples[mid]
     } else {
-        Some((samples[mid - 1].saturating_add(samples[mid])) / 2)
-    }
+        (samples[mid - 1].saturating_add(samples[mid])) / 2
+    };
+    let jitter = samples[samples.len() - 1].saturating_sub(samples[0]);
+    (Some(median), Some(jitter))
 }
 
 pub fn probe_relays(targets: &[ProbeTarget], cancelled: &dyn Fn() -> bool) -> Vec<ProbeResult> {
@@ -238,9 +243,11 @@ pub fn probe_relays(targets: &[ProbeTarget], cancelled: &dyn Fn() -> bool) -> Ve
         .filter(|(_, state)| state.sent > 0)
         .map(|(target, state)| {
             let mut samples: Vec<u32> = state.rtts_ms.into_iter().flatten().collect();
+            let (rtt_ms, jitter_ms) = summarize_rtts(&mut samples);
             ProbeResult {
                 address: target.address.to_string(),
-                rtt_ms: median_rtt(&mut samples),
+                rtt_ms,
+                jitter_ms,
                 sent: state.sent,
                 received: state.received.min(state.sent),
             }
@@ -332,11 +339,13 @@ mod tests {
         assert_eq!(results[0].sent, PROBE_ATTEMPTS);
         assert_eq!(results[0].received, PROBE_ATTEMPTS);
         assert!(results[0].rtt_ms.is_some());
+        assert!(results[0].jitter_ms.is_some());
 
         assert_eq!(results[1].address, dead_addr.to_string());
         assert_eq!(results[1].sent, PROBE_ATTEMPTS);
         assert_eq!(results[1].received, 0);
         assert_eq!(results[1].rtt_ms, None);
+        assert_eq!(results[1].jitter_ms, None);
 
         // Relay held zero rooms and rejects CONFIRM on the probe ticket as Unregistered.
         assert_eq!(server.room_count(), 0);
@@ -362,11 +371,15 @@ mod tests {
     }
 
     #[test]
-    fn median_rtt_handles_odd_even_and_empty_samples() {
-        assert_eq!(median_rtt(&mut []), None);
-        assert_eq!(median_rtt(&mut [42]), Some(42));
-        assert_eq!(median_rtt(&mut [90, 20, 40]), Some(40));
-        assert_eq!(median_rtt(&mut [120, 30, 34, 32]), Some(33));
+    fn summarize_rtts_computes_median_and_peak_to_peak_jitter() {
+        assert_eq!(summarize_rtts(&mut []), (None, None));
+        assert_eq!(summarize_rtts(&mut [42]), (Some(42), Some(0)));
+        assert_eq!(summarize_rtts(&mut [90, 20, 40]), (Some(40), Some(70)));
+        assert_eq!(summarize_rtts(&mut [48, 49, 49, 50]), (Some(49), Some(2)));
+        assert_eq!(
+            summarize_rtts(&mut [40, 210, 46, 44]),
+            (Some(45), Some(170))
+        );
     }
 
     #[test]

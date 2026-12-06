@@ -145,7 +145,7 @@ Commands and their payloads:
 | `relay_ready` | `{match_id}` |
 | `latency_ready` | `{match_id,pings:[{source_index,round_trip_ms}]}` |
 | `renew_relay` | `{match_id}` |
-| `relay_probes` | `{relays:[{address,rtt_ms,sent,received}]}` ([Relay probes](#relay-probes)) |
+| `relay_probes` | `{relays:[{address,rtt_ms,jitter_ms?,sent,received}]}` ([Relay probes](#relay-probes)) |
 | `watch` / `renew_watch` / `unwatch` | `{match_id}` ([Watching](#watching)) |
 | `map_upload` | `{digest,byte_length,offset,data,resource?}` |
 | `chat` | `{text,to:[name],action,visit?}` |
@@ -382,9 +382,11 @@ browser player stays on one relay.
 ## Relay probes
 
 When `POST /v1/sessions` lists `relay_probes` in `features`, a desktop client may
-measure its live UDP round-trip time and packet loss to the lobby's configured relays
-and report them to improve match relay selection, federation homing, watcher placement
-and room-list pings.
+measure its live UDP round-trip time, peak-to-peak jitter and packet loss to the
+lobby's configured relays and report them to improve match relay selection, federation
+homing, watcher placement and room-list pings. Clients probe on sign-in, refresh
+periodically while idle in the lobby (never mid-match), and re-probe after stream
+reconnects.
 
 `GET /v1/relay/probes` (authenticated, 12 requests/minute per player) returns
 `{relays:[{address,ticket,packet_key}]}`, one entry per configured relay whose ticket
@@ -396,16 +398,21 @@ relays answer `HELLO` statelessly without creating a room, session or admission 
 reject any `CONFIRM` as `Unregistered`.
 
 The client submits its summary with command `relay_probes` (6 requests/minute per
-player), `{relays:[{address,rtt_ms,sent,received}]}`: 1–16 unique `IPv4:port` entries,
-`sent` 1–8, `received` `0..=sent`, and `rtt_ms` `null` when `received` is 0 or an
-integer `0..=2000` when `received > 0`. Entries naming relays no longer in the fleet
-are ignored. While a session holds at least one reachable probe (`received > 0`) in
-the active relay pool, match selection, federation homing and watcher selection score
-relays by measured RTT (capped at 1000 ms) plus a packet-loss penalty (avoiding
-unreachable relays) instead of GeoIP distance and country allowlists, and
+player), `{relays:[{address,rtt_ms,jitter_ms?,sent,received}]}`: 1–16 unique
+`IPv4:port` entries, `sent` 1–8, `received` `0..=sent`, `rtt_ms` `null` when
+`received` is 0 or an integer `0..=2000` when `received > 0`, and optional `jitter_ms`
+(peak-to-peak `max - min` spread: `null`/omitted when `received == 0`, `0`/`null`/omitted
+when `received == 1`, or an integer `0..=2000` when `received >= 2`). Entries naming
+relays no longer in the fleet are ignored. Stored probes expire after 30 minutes and
+are cleared immediately if a later authenticated request's country changes (ignoring
+`XX`) or its rounded IP location shifts by at least 200 km. While a session holds fresh
+probes with at least one reachable relay (`received > 0`) in the active pool, match
+selection, federation homing and watcher selection score relays by measured RTT (capped
+at 1000 ms) plus jitter (`min(jitter_ms, 200) * 0.5`) and packet-loss penalties
+(avoiding unreachable relays) instead of GeoIP distance and country allowlists, and
 `GET /v1/channels?kind=41` room pings display the viewer's raw measured RTT (+
-federation onward). Unprobed sessions, browser builds and sessions whose probes all
-timed out fall back to GeoIP distance and country lists.
+federation onward). Unprobed, expired, browser and all-unreachable sessions fall back
+to GeoIP distance and country lists.
 
 The relay room uses the fresh `match_id`, including for rematches. The server sends
 `game_started` only after all current participants agree to revision, version,
