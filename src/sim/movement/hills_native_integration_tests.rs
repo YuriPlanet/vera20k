@@ -724,7 +724,7 @@ fn hills_same_type_marker_downgrade_reaches_live_foot_search_and_cleanup() {
             assert!(!actor.on_bridge());
             assert_eq!(actor.position.z(), case["height"].as_u64().unwrap() as u8);
             assert!(actor.navigation.nav_com().is_none());
-            assert!(actor.foot_occupation_enabled());
+            assert!(sim.substrate.entities.foot_occupation_enabled(id));
             assert_eq!(
                 crate::sim::movement::motion_query::is_moving(actor),
                 Some(false)

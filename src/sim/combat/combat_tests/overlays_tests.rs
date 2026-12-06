@@ -178,9 +178,14 @@ fn vehicle_on_overlay(rules: &RuleSet, veh_type: &str, overlay_id: u8) -> Simula
     veh.lifecycle.set_in_limbo_for_test(false);
     veh.set_owner_for_test(owner_id);
     veh.set_type_ref_for_test(veh_type_id);
-    veh.mover_facts.set_regular_crusher_for_test(obj.crusher);
     veh.locomotor = Some(crate::sim::movement::locomotor::LocomotorState::from_object_type(obj, 0));
+    let veh_id = veh.stable_id();
     sim.substrate.entities.insert(veh);
+    sim.substrate
+        .entities
+        .mover_facts_mut_for_test(veh_id)
+        .unwrap()
+        .set_regular_crusher_for_test(obj.crusher);
     sim.substrate.entities.rebuild_class_registries();
     sim
 }
@@ -300,8 +305,12 @@ fn crusher_driveover_destroys_wall_but_noncrusher_does_not() {
         let mut sim = vehicle_on_overlay(&rules, veh_type, 2);
         let obj = rules.object(veh_type).expect("veh object");
         let veh = sim.substrate.entities.get_mut(2).unwrap();
-        veh.mover_facts.set_omni_crusher_for_test(obj.omni_crusher);
         veh.health = Health::new(300);
+        sim.substrate
+            .entities
+            .mover_facts_mut_for_test(2)
+            .unwrap()
+            .set_omni_crusher_for_test(obj.omni_crusher);
         sim
     };
 
@@ -659,7 +668,10 @@ fn collapse_isolated_fences_rule_controls_tank_crush_and_aoe_destruction() {
             &mut crate::sim::world::FrameEffects::default(),
         )
         .unwrap();
-        assert_eq!(sim.map.overlay_grid.as_ref().unwrap().cell(5, 5).overlay_id, None);
+        assert_eq!(
+            sim.map.overlay_grid.as_ref().unwrap().cell(5, 5).overlay_id,
+            None
+        );
         assert_eq!(
             sim.map.overlay_grid.as_ref().unwrap().cell(6, 5).overlay_id,
             Some(cafncp),
@@ -681,10 +693,17 @@ fn collapse_isolated_fences_rule_controls_tank_crush_and_aoe_destruction() {
         .unwrap();
         let remaining = sim.map.overlay_grid.as_ref().unwrap().cell(7, 5);
         if collapse {
-            assert_eq!(remaining.overlay_id, None, "lone fence post should collapse by default");
+            assert_eq!(
+                remaining.overlay_id, None,
+                "lone fence post should collapse by default"
+            );
             assert_eq!(remaining.overlay_data, 0);
         } else {
-            assert_eq!(remaining.overlay_id, Some(cafncp), "CollapseIsolatedFences=no leaves lone fence post");
+            assert_eq!(
+                remaining.overlay_id,
+                Some(cafncp),
+                "CollapseIsolatedFences=no leaves lone fence post"
+            );
             assert_eq!(remaining.overlay_data, 0x00);
         }
 
@@ -716,7 +735,11 @@ fn collapse_isolated_fences_rule_controls_tank_crush_and_aoe_destruction() {
         );
         assert_eq!(grid.cell(5, 5).overlay_id, None);
         if collapse {
-            assert_eq!(grid.cell(6, 5).overlay_id, None, "AoE should collapse lone neighbor by default");
+            assert_eq!(
+                grid.cell(6, 5).overlay_id,
+                None,
+                "AoE should collapse lone neighbor by default"
+            );
         } else {
             assert_eq!(grid.cell(6, 5).overlay_id, Some(cafncp));
             assert_eq!(grid.cell(6, 5).overlay_data, 0x00);

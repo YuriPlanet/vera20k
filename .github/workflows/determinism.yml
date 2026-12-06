@@ -138,7 +138,7 @@ jobs:
           mkdir -p hashes
           for map in $MAPS; do
             node tools/wasm/wasi_run.mjs target/wasm32-wasip1/release/sim-bench.wasm \
-              --dir "/game=$RA2_DIR" --dir "/Terrain=$PWD/Terrain" --dir "/out=$PWD/hashes" -- \
+              --dir "/game=$RA2_DIR" --dir "/Terrain=$PWD/data/Terrain" --dir "/out=$PWD/hashes" -- \
               --ra2-dir /game --scenario skirmish --lan \
               --map "$map" --ticks "$TICKS" --frame-hashes "/out/$map.txt"
           done
@@ -150,7 +150,7 @@ jobs:
           mkdir -p battle
           python -m tools.scale_map battle/battle30.map --size 250 --starts 30 --battle
           node tools/wasm/wasi_run.mjs target/wasm32-wasip1/release/sim-bench.wasm \
-            --dir "/game=$RA2_DIR" --dir "/Terrain=$PWD/Terrain" --dir "/out=$PWD/hashes" \
+            --dir "/game=$RA2_DIR" --dir "/Terrain=$PWD/data/Terrain" --dir "/out=$PWD/hashes" \
             --dir "/battle=$PWD/battle" -- \
             --ra2-dir /game --scenario battle \
             --map /battle/battle30.map --ticks "$BATTLE_TICKS" --frame-hashes /out/battle30.txt

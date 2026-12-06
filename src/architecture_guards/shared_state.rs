@@ -68,10 +68,28 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
          stamp the Dummy enter the pool",
     ),
     (
+        "sim/anim_class/parallel_anim.rs",
+        1,
+        "never looks a cell up: Phase 4b pure Anim evaluation reads only AnimStore, \
+         PendingDeleteQueue, and AnimTypeRuntimeConfig, deferring cell/world anims",
+    ),
+    (
         "sim/combat/greatest_threat.rs",
         1,
         "detached: `flat_scores` scores each candidate inside `detached_stamps` and \
          scores the list again one by one when any candidate stamped",
+    ),
+    (
+        "sim/combat/parallel_bullets.rs",
+        1,
+        "detached: Phase 4a projectile flight and collision probing wraps every task \
+         in `detached_stamps` and defers any bullet that stamped or targeted DummyCell",
+    ),
+    (
+        "sim/combat/parallel_fire.rs",
+        1,
+        "detached: Phase 3 post-movement firing/facing/action/sleep evaluation wraps \
+         every task in `detached_stamps` and defers any task that stamped",
     ),
     (
         "sim/entity_store.rs",
@@ -91,6 +109,12 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
         "each worker clones one house for the presentation copy without looking up a cell",
     ),
     ("sim/mod.rs", 1, "declares the `parallel` module"),
+    (
+        "sim/movement/parallel_pass.rs",
+        2,
+        "detached: movement compute wraps every task in `detached_stamps` and defers \
+         any task that stamped; post-movement cadence/sound evaluation runs inside `detached`",
+    ),
     (
         "sim/movement/path_batch.rs",
         1,
@@ -131,6 +155,12 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
         "never looks a cell up: digests of the items its callers hash",
     ),
     (
+        "sim/team_script_vm/parallel_team.rs",
+        2,
+        "detached: team center precomputation wraps every task in `detached_stamps` \
+         and drops any team that stamped; recruit candidate indexing never looks a cell up",
+    ),
+    (
         "sim/vision/planes.rs",
         1,
         "never looks a cell up: a plane's waiting writes are interior ones, \
@@ -153,6 +183,12 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
          searches or by themselves. Each scan runs inside `detached_stamps`, one \
          that stamped is dropped for its turn, and the due check before it reads \
          the object (`techno_ai::scan_batch`)",
+    ),
+    (
+        "sim/world/parallel_ai.rs",
+        1,
+        "detached: Phase 1 pre-movement sleep/steady evaluation wraps every task in \
+         `detached_stamps` and defers any task that stamped",
     ),
     (
         "sim/world/sim_construction.rs",

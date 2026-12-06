@@ -166,7 +166,7 @@ fn fixture(case: &Value) -> Simulation {
         .lifecycle
         .set_in_limbo_for_test(integer(&before["owner_limbo"]) != 0);
     entity.lifecycle.set_cell_marked_for_test(false);
-    entity.set_foot_occupation_enabled(input["occupation_enabled"].as_bool().unwrap_or(false));
+    let occupation_enabled = input["occupation_enabled"].as_bool().unwrap_or(false);
     entity
         .foot_speed
         .set_speed_fraction(fraction(&before["applied_fraction_bits"]));
@@ -202,7 +202,11 @@ fn fixture(case: &Value) -> Simulation {
         ))
     });
     assert_eq!(mirrored_state(&entity), *before, "fixture: {input}");
+    let id = entity.stable_id();
     sim.substrate.entities.insert(entity);
+    sim.substrate
+        .entities
+        .set_foot_occupation_enabled_for_test(id, occupation_enabled);
     let bridge = input["bridge"].as_bool().unwrap_or(false);
     let cells = (0..32)
         .flat_map(|y| {

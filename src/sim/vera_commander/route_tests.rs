@@ -128,3 +128,66 @@ fn an_army_way_weighs_the_enemy_that_beat_it_back() {
     assert_eq!(fire[0], 0);
     assert!(fire[1] > 0);
 }
+
+#[test]
+fn a_ground_way_detours_around_a_thin_cliff_splitting_a_tile() {
+    use crate::map::resolved_terrain::{ResolvedTerrainCell, ResolvedTerrainGrid, zone_class};
+    use crate::rules::locomotor_type::MovementZone;
+    use crate::sim::pathfinding::{PathGrid, passability::LandType, zone_map::ZoneGrid};
+
+    // 80x80 ground arena with a 2-cell vertical cliff at x = 41..=42 (inside
+    // tile tx = 10, which spans x = 40..=43!) for y = 20..=60. An opening
+    // exists above y < 20 (and below y > 60). Neither A* nor turn
+    // simplification may tunnel straight across x = 41..=42.
+    let (w, h) = (80u16, 80u16);
+    let mut cells = Vec::with_capacity(usize::from(w) * usize::from(h));
+    for y in 0..h {
+        for x in 0..w {
+            let mut cell = ResolvedTerrainCell::clear_for_test(x, y);
+            let cliff = (41..=42).contains(&x) && (20..=60).contains(&y);
+            cell.zone_type = if cliff {
+                zone_class::IMPASSABLE
+            } else {
+                zone_class::GROUND
+            };
+            cell.land_type = if cliff {
+                LandType::Rock.as_index()
+            } else {
+                LandType::Clear.as_index()
+            };
+            cell.ground_walk_blocked = cliff;
+            cells.push(cell);
+        }
+    }
+    let terrain = ResolvedTerrainGrid::from_cells(w, h, cells);
+    let path_grid = PathGrid::from_resolved_terrain(&terrain);
+    let zones = ZoneGrid::build_with_terrain(&path_grid, &terrain, &[], w, h);
+    let mut sim = Simulation::new();
+    *sim.map.resolved_terrain = Some(terrain);
+    *sim.map.zone_grid = Some(zones.into());
+
+    let reach = super::super::army::reach_at(&sim, MovementZone::Infantry, (36, 40)).unwrap();
+    let dangers = Dangers::cover(Vec::new(), &[], (i32::from(w), i32::from(h)));
+    let way = find(&sim, &dangers, &[], 75, Some(reach), (36, 40), (48, 40), &[])
+        .expect("route exists around the cliff");
+    assert!(
+        way.turns.iter().any(|&(_, y)| y < 20 || y > 60),
+        "turns {:?} must go around the cliff instead of jumping across x=41..=42",
+        way.turns
+    );
+    assert!(
+        way.turns.iter().all(|&(x, y)| !((41..=42).contains(&x) && (20..=60).contains(&y))),
+        "no turn may land inside the cliff: {:?}",
+        way.turns
+    );
+
+    // Same-tile opposite sides: (40, 40) and (43, 40) are both in tile (10, 10)
+    // but separated by the cliff at x = 41..=42.
+    let same_tile = find(&sim, &dangers, &[], 75, Some(reach), (40, 40), (43, 40), &[])
+        .expect("route exists around cliff even when start and goal share a 4x4 tile");
+    assert!(
+        same_tile.turns.iter().any(|&(_, y)| y < 20 || y > 60),
+        "same-tile opposite sides must still detour around cliff: {:?}",
+        same_tile.turns
+    );
+}

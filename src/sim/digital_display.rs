@@ -227,7 +227,11 @@ pub fn values_for_display(
             {
                 return None;
             }
-            let timer = entity.produce_cash.timer();
+            let timer = sim
+                .entities()
+                .produce_cash(entity.stable_id())
+                .unwrap_or_default()
+                .timer();
             (timer.remaining(frame), timer.duration())
         }
         // No Phobos PassengerDeletion or AutoDeath owner exists in VERA.

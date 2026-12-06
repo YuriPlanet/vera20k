@@ -4,7 +4,9 @@
 //! reserve estimated damage separately. See tools/spatial_oracle/estimated_health
 //! and the scanner prerequisite packet. No floating-point arithmetic lives here.
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub struct EstimatedHealth(i32);
 
 impl EstimatedHealth {

@@ -373,12 +373,7 @@ fn vehicle_unload_republishes_threat_and_foot_coefficient_before_movement() {
     let transport = fx.spawn("BFRT", 20, 20, 0x20);
     let passenger = fx.spawn("E1", 20, 19, 0);
     assert_eq!(
-        fx.sim
-            .substrate
-            .entities
-            .get(passenger)
-            .unwrap()
-            .cached_spatial_threat(),
+        fx.sim.substrate.entities.cached_spatial_threat(passenger),
         Some(7)
     );
     // This component comparison supplies physical arrival after the native
@@ -428,12 +423,7 @@ fn vehicle_unload_republishes_threat_and_foot_coefficient_before_movement() {
     assert_eq!(fx.cargo_ids(transport), vec![passenger]);
     assert!(!fx.revealed(passenger));
     assert_eq!(
-        fx.sim
-            .substrate
-            .entities
-            .get(passenger)
-            .unwrap()
-            .cached_spatial_threat(),
+        fx.sim.substrate.entities.cached_spatial_threat(passenger),
         Some(0),
         "real transport entry removes the passenger's retained threat"
     );
@@ -498,7 +488,10 @@ fn vehicle_unload_republishes_threat_and_foot_coefficient_before_movement() {
     assert_eq!(
         (
             passenger.navigation.path_threat_coefficient().bits(),
-            passenger.cached_spatial_threat(),
+            fx.sim
+                .substrate
+                .entities
+                .cached_spatial_threat(passenger.stable_id()),
             actual_slots
         ),
         (native_coefficient, Some(7), native_slots),
@@ -987,8 +980,13 @@ fn turning_unload_uses_the_turret_latch_and_native_cadence() {
         if hull_turning {
             entity.body_facing.set(0x2000, 100);
         }
-        entity.turret_rotation_latch.set_for_test(turret_latch);
         entity.mission.set_handler_state(super::STATE_TURNING);
+        fx.sim
+            .substrate
+            .entities
+            .turret_rotation_latch_mut_for_test(carrier)
+            .unwrap()
+            .set_for_test(turret_latch);
         fx.sim.session.set_binary_frame_for_test(101);
         assert_eq!(
             fx.sim
@@ -1139,7 +1137,14 @@ fn retail_bfrt_ejects_while_turning_and_resumes_after_save() {
                         "turretless BFRT must eject at its mid-turn heading (frame {})",
                         fx.frame()
                     );
-                    assert!(!entity.turret_rotation_latch.is_set());
+                    assert!(
+                        !fx.sim
+                            .substrate
+                            .entities
+                            .turret_rotation_latch(entity.stable_id())
+                            .unwrap()
+                            .is_set()
+                    );
                     // advance_tick has advanced the public clock. Compare
                     // the heading actually consumed during the object turn.
                     assert_eq!(
@@ -1238,7 +1243,13 @@ fn retail_aligned_transports_wait_only_for_their_turrets() {
                 "{kind}: aligned hull"
             );
             if entity.mission.handler_state() == super::STATE_TURNING
-                && entity.turret_rotation_latch.is_set()
+                && fx
+                    .sim
+                    .substrate
+                    .entities
+                    .turret_rotation_latch(entity.stable_id())
+                    .unwrap()
+                    .is_set()
             {
                 waited_on_turret = true;
                 assert!(

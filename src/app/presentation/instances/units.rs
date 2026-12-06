@@ -3860,7 +3860,6 @@ mod tests {
             let mut unit = GameEntity::test_default(1, "HTNK", "Russians", 10, 10);
             unit.berserk
                 .set_active_for_test(row["berzerk"].as_bool().unwrap());
-            unit.flashing.start(int(&row["flash"]));
             unit.deactivated
                 .set_for_test(row["deactivated"].as_bool().unwrap());
             unit.invulnerability = Some(
@@ -3871,6 +3870,8 @@ mod tests {
                     CdTimer::from_raw(int(&row["tint"][0]), int(&row["tint"][1])),
                 ),
             );
+            let record =
+                ObjectRecord::of_test(&unit).with_flashing_frames_for_test(int(&row["flash"]));
             let intensity = int(&row["intensity"]);
             let light =
                 crate::render::palette_light::PaletteLight::color_scheme([1000; 3], intensity)
@@ -3878,7 +3879,7 @@ mod tests {
             sim.session_mut_for_test()
                 .set_binary_frame_for_test(int(&row["frame"]) as u32);
             let (lit_tint, lit) = crate::app::presentation::lighting::techno_effect_light(
-                &ObjectRecord::of_test(&unit),
+                &record,
                 tint,
                 light,
                 &sim,
@@ -3886,7 +3887,7 @@ mod tests {
                 crate::app::presentation::lighting::TechnoDraw::Voxel,
             );
             let (lit_tint, lit) = crate::app::presentation::lighting::unit_voxel_effect_light(
-                &ObjectRecord::of_test(&unit),
+                &record,
                 lit_tint,
                 lit,
                 Some(&rules_by_iron_index[&int(&row["iron_color"])]),

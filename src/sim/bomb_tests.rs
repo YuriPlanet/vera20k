@@ -699,7 +699,13 @@ fn native_update_all_corpus() {
         for (slot, native) in case.technos.iter().enumerate() {
             if bomb(&sim, ids[slot]).is_some() {
                 assert_eq!(
-                    bomb_seen_by(&sim.substrate.entities, &sim.bombs, &sim.houses, ids[slot], local),
+                    bomb_seen_by(
+                        &sim.substrate.entities,
+                        &sim.bombs,
+                        &sim.houses,
+                        ids[slot],
+                        local
+                    ),
                     native["visible"] == 1,
                     "{name}: techno{slot} BombVisible"
                 );
@@ -722,8 +728,9 @@ fn native_update_all_corpus() {
                     } else {
                         (&event[1], &event[2])
                     };
-                    let at = bomb_ticking_coord(&sim.substrate.entities, &sim.bombs, carrier_of(owner))
-                        .unwrap_or_else(|| panic!("{name}: the loop plays"));
+                    let at =
+                        bomb_ticking_coord(&sim.substrate.entities, &sim.bombs, carrier_of(owner))
+                            .unwrap_or_else(|| panic!("{name}: the loop plays"));
                     assert_eq!(
                         bomb_ticking_sound(&sim.bombs, carrier_of(owner)),
                         Some("CrazyIvanBombTick"),
@@ -885,7 +892,7 @@ fn retail_non_fire_once_shot_retains_target() {
     assert!(!rules.weapon("M1Carbine").unwrap().fire_once);
     attack(&mut sim, gi, tank);
     run_until(&mut sim, rules, &grid, 200, |sim| {
-        entity(sim, gi).last_fire_frame.frame() >= 0
+        sim.substrate.entities.last_fire_frame(gi).unwrap().frame() >= 0
     })
     .expect("the stock GI fires");
     assert_eq!(
@@ -1065,12 +1072,7 @@ fn ares_death_bombs_wait_for_their_carrier_and_resist_engineers() {
     );
     assert!(bomb(&sim, enemy).is_some(), "a death bomb has no fuse");
 
-    assert!(!bomb_detachable(
-        &sim.bombs,
-        &sim.interner,
-        enemy,
-        &rules
-    ));
+    assert!(!bomb_detachable(&sim.bombs, &sim.interner, enemy, &rules));
     let code = crate::sim::combat::fire_error_world::FireSubject {
         occupancy: &sim.substrate.occupancy,
         entities: &sim.substrate.entities,

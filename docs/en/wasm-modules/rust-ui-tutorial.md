@@ -6,7 +6,7 @@ This tutorial builds a button on the match screen: "Reinforcements: Rhino tank, 
 A click buys one Rhino tank, once per player; the button then disappears and EVA says
 the reinforcements have arrived. It takes two modules that work together, a client
 module (`ui.wasm`) for the button and a simulation module (`rules.wasm`) for the tank.
-The complete code is `sdk/examples/ui-reinforcements` in the VERA20K source.
+The complete code is `examples/rust/ui-reinforcements` in the [wasm-sdk](https://github.com/YuriPlanet/wasm-sdk) repository.
 
 - Who it is for: you have done the [simulation module tutorial](rust-tutorial.md),
   or you know enough Rust to read it.
@@ -42,12 +42,12 @@ Three ways connect the two:
 
 ## 2. Set up the project
 
-You need Rust with `wasm32-unknown-unknown` and the VERA20K source, as in sections 2.1
-and 2.2 of the [simulation tutorial](rust-tutorial.md#2-set-up). Copy the
-example:
+You need Rust with `wasm32-unknown-unknown` and the wasm-sdk repository, as in sections 2.1
+and 2.2 of the [simulation tutorial](rust-tutorial.md#2-set-up). From the wasm-sdk folder,
+copy the example:
 
 ```sh
-cp -R sdk/examples/ui-reinforcements sdk/examples/my-reinforcements
+cp -R examples/rust/ui-reinforcements examples/rust/my-reinforcements
 ```
 
 It is a Cargo workspace with one crate per module:
@@ -66,7 +66,7 @@ my-reinforcements/
 
 Rename the two packages in `rules/Cargo.toml` and `ui/Cargo.toml` if you like (the
 `.wasm` files are named after them). Both depend on the SDK with
-`vera20k-sdk = { path = "../../../rust/vera20k-sdk" }`; change the path if the project
+`vera20k-sdk = { path = "../../../../rust/vera20k-sdk" }`; change the path if the project
 lives elsewhere.
 
 ## 3. The simulation module
@@ -240,7 +240,7 @@ per drawn frame (a map's 100,000); most interfaces use a small part of it.
 ## 5. Build and try it
 
 ```sh
-cd sdk/examples/my-reinforcements
+cd examples/rust/my-reinforcements
 cargo build --release
 ```
 
@@ -396,6 +396,6 @@ simulation does.
   `ui.wasm`.
 
 Limits, debugging and the other events are in the [guide](guide.md#limits) and
-the [SDK reference](rust-sdk.md#client-modules). `sdk/examples/ui-ping` is the
-smallest pair of modules; `sdk/examples/muster-field/ui` a full interface with panels,
+the [SDK reference](rust-sdk.md#client-modules). `wasm-sdk/examples/rust/ui-ping` is the
+smallest pair of modules; `wasm-sdk/examples/rust/muster-field/ui` a full interface with panels,
 cards and pictures.

@@ -309,52 +309,111 @@ impl Ground<'_> {
         }
     }
 
-    /// Whether tile `(tx, ty)` has ground to stand on.
-    fn open(&self, tx: i32, ty: i32) -> bool {
-        (0..TILE * TILE).any(|i| self.stands(tx * TILE + i % TILE, ty * TILE + i / TILE))
-    }
-
-    /// Whether a unit steps from tile `a` to its neighbour `step` away: a
-    /// cell of `a`'s side facing it stands next to one of it.
-    fn linked(&self, a: (i32, i32), step: (i32, i32)) -> bool {
-        let (x0, y0) = (a.0 * TILE, a.1 * TILE);
-        let (bx, by) = ((a.0 + step.0) * TILE, (a.1 + step.1) * TILE);
-        let in_b = |x: i32, y: i32| x >= bx && x < bx + TILE && y >= by && y < by + TILE;
-        for i in 0..TILE {
-            for j in 0..TILE {
-                let facing = (step.0 != 1 || i == TILE - 1)
-                    && (step.0 != -1 || i == 0)
-                    && (step.1 != 1 || j == TILE - 1)
-                    && (step.1 != -1 || j == 0);
-                let (x, y) = (x0 + i, y0 + j);
-                if !facing || !self.stands(x, y) {
-                    continue;
-                }
-                for ny in -1..=1 {
-                    for nx in -1..=1 {
-                        if in_b(x + nx, y + ny) && self.stands(x + nx, y + ny) {
-                            return true;
-                        }
-                    }
+    /// Bitmask of standing cells in tile `(tx, ty)` (bit `ly * TILE + lx`).
+    fn stands_mask(&self, tx: i32, ty: i32) -> u16 {
+        let mut mask = 0u16;
+        for ly in 0..TILE {
+            for lx in 0..TILE {
+                if self.stands(tx * TILE + lx, ty * TILE + ly) {
+                    mask |= 1u16 << (ly * TILE + lx);
                 }
             }
         }
-        false
+        mask
     }
 
-    /// The cell of tile `(tx, ty)` to send a unit to: the one it stands on
-    /// nearest the tile's middle.
-    fn cell_of(&self, tx: i32, ty: i32) -> (u16, u16) {
+    /// The cell of tile `(tx, ty)` to send a unit to: the one in `mask`
+    /// nearest the tile's middle (or any standing cell if `mask == 0`).
+    fn cell_of_mask(&self, tx: i32, ty: i32, mask: u16) -> (u16, u16) {
         let middle = (tx * TILE + TILE / 2, ty * TILE + TILE / 2);
-        (0..TILE * TILE)
-            .map(|i| (tx * TILE + i % TILE, ty * TILE + i / TILE))
-            .filter(|&(x, y)| self.stands(x, y))
-            .min_by_key(|&(x, y)| ((x - middle.0).pow(2) + (y - middle.1).pow(2), y, x))
+        let pick = |use_mask: bool| {
+            (0..TILE * TILE)
+                .filter(|&i| !use_mask || (mask & (1u16 << i)) != 0)
+                .map(|i| (tx * TILE + i % TILE, ty * TILE + i / TILE))
+                .filter(|&(x, y)| self.stands(x, y))
+                .min_by_key(|&(x, y)| ((x - middle.0).pow(2) + (y - middle.1).pow(2), y, x))
+        };
+        pick(mask != 0)
+            .or_else(|| pick(false))
             .map_or(
                 (middle.0.max(0) as u16, middle.1.max(0) as u16),
                 |(x, y)| (x as u16, y as u16),
             )
     }
+}
+
+/// 8-connected flood-fill inside a `TILE x TILE` (4x4) cell bitmask.
+fn flood_4x4(open: u16, seeds: u16) -> u16 {
+    const NOT_LEFT: u16 = 0b1110_1110_1110_1110;
+    const NOT_RIGHT: u16 = 0b0111_0111_0111_0111;
+    let mut reached = seeds & open;
+    loop {
+        let e = (reached & NOT_RIGHT) << 1;
+        let w = (reached & NOT_LEFT) >> 1;
+        let horiz = reached | e | w;
+        let next = (horiz | (horiz << 4) | (horiz >> 4)) & open;
+        if next == reached {
+            return reached;
+        }
+        reached = next;
+    }
+}
+
+/// Individual 8-connected components of `open` touched by `seeds` (at most 4 in
+/// a 4x4 grid, since every 2x2 block holds at most one 8-separated cell).
+fn split_components(open: u16, seeds: u16) -> ([u16; 4], usize) {
+    let mut rem = seeds & open;
+    let mut comps = [0u16; 4];
+    let mut len = 0usize;
+    while rem != 0 && len < comps.len() {
+        let seed = rem & rem.wrapping_neg();
+        let comp = flood_4x4(open, seed);
+        comps[len] = comp;
+        len += 1;
+        rem &= !comp;
+    }
+    (comps, len)
+}
+
+/// Cells of neighbor tile `a + step` that are 8-adjacent to a cell in `a_mask`.
+fn step_seeds(a_mask: u16, step: (i32, i32)) -> u16 {
+    if a_mask == 0 {
+        return 0;
+    }
+    let lx_range = match step.0 {
+        1 => 3..=3,
+        -1 => 0..=0,
+        _ => 0..=3,
+    };
+    let ly_range = match step.1 {
+        1 => 3..=3,
+        -1 => 0..=0,
+        _ => 0..=3,
+    };
+    let mut seeds = 0u16;
+    for ly in ly_range {
+        for lx in lx_range.clone() {
+            if (a_mask & (1u16 << (ly * TILE + lx))) == 0 {
+                continue;
+            }
+            let bx_range = match step.0 {
+                1 => 0..=0,
+                -1 => 3..=3,
+                _ => (lx - 1).max(0)..=(lx + 1).min(TILE - 1),
+            };
+            let by_range = match step.1 {
+                1 => 0..=0,
+                -1 => 3..=3,
+                _ => (ly - 1).max(0)..=(ly + 1).min(TILE - 1),
+            };
+            for by in by_range {
+                for bx in bx_range.clone() {
+                    seeds |= 1u16 << (by * TILE + bx);
+                }
+            }
+        }
+    }
+    seeds
 }
 
 /// The way from `from` to `to` for a unit of `reach` (`None`: a flier) and
@@ -381,6 +440,7 @@ pub(crate) fn find(
         bounds: sim.playfield_bounds(),
         cells: dangers.cells,
     };
+    let track_cells = reach.is_some() && ground.map.is_some();
     let (width, height) = (dangers.width, dangers.height);
     let start = dangers.tile_of(from)?;
     let goal = dangers.tile_of(to)?;
@@ -402,9 +462,21 @@ pub(crate) fn find(
         let (dx, dy) = (i64::from((x - gx).abs()), i64::from((y - gy).abs()));
         STRAIGHT * dx.max(dy) + (DIAGONAL - STRAIGHT) * dx.min(dy)
     };
+    // Cached 4x4 standing cell masks per tile (u32::MAX = not looked at yet).
+    let mut tile_masks = vec![u32::MAX; tiles];
+    let mut tile_mask = |tile: usize| -> u16 {
+        let cached = tile_masks[tile];
+        if cached != u32::MAX {
+            return cached as u16;
+        }
+        let (x, y) = xy(tile);
+        let mask = ground.stands_mask(x, y);
+        tile_masks[tile] = u32::from(mask);
+        mask
+    };
     // 0: not looked at, 1: open, 2: closed.
     let mut open = vec![0u8; tiles];
-    let mut is_open = |tile: usize| -> bool {
+    let mut is_open = |tile: usize, masks: &mut [u32]| -> bool {
         if tile == start || tile == goal {
             return true;
         }
@@ -415,24 +487,143 @@ pub(crate) fn find(
                 let (dx, dy) = (middle.0 - i32::from(cell.0), middle.1 - i32::from(cell.1));
                 dx * dx + dy * dy <= radius * radius
             });
-            open[tile] = if !shunned && ground.open(x, y) { 1 } else { 2 };
+            let has_ground = if shunned {
+                false
+            } else {
+                let cached = masks[tile];
+                let mask = if cached != u32::MAX {
+                    cached as u16
+                } else {
+                    let m = ground.stands_mask(x, y);
+                    masks[tile] = u32::from(m);
+                    m
+                };
+                mask != 0
+            };
+            open[tile] = if has_ground { 1 } else { 2 };
         }
         open[tile] == 1
     };
-    let mut cost = vec![i64::MAX; tiles];
-    let mut came = vec![u32::MAX; tiles];
+
+    // Determine exact connected cell masks for `start` and `goal` when
+    // tracking ground connectivity, so a thin cliff splitting a 4x4 tile
+    // cannot be tunneled across.
+    let start_mask = if track_cells {
+        let m = tile_mask(start);
+        if m == 0 {
+            0
+        } else {
+            let (sx, sy) = xy(start);
+            let lx = i32::from(from.0) - sx * TILE;
+            let ly = i32::from(from.1) - sy * TILE;
+            let exact = 1u16 << (ly * TILE + lx);
+            if (m & exact) != 0 {
+                flood_4x4(m, exact)
+            } else {
+                let nearest = (0..TILE * TILE)
+                    .filter(|&i| (m & (1u16 << i)) != 0)
+                    .min_by_key(|&i| {
+                        let dx = (i % TILE) - lx;
+                        let dy = (i / TILE) - ly;
+                        (dx * dx + dy * dy, i)
+                    });
+                nearest.map_or(0, |i| flood_4x4(m, 1u16 << i))
+            }
+        }
+    } else {
+        u16::MAX
+    };
+    let goal_target_mask = if track_cells {
+        let m = tile_mask(goal);
+        if m == 0 {
+            0
+        } else {
+            let lx = i32::from(to.0) - gx * TILE;
+            let ly = i32::from(to.1) - gy * TILE;
+            let exact = 1u16 << (ly * TILE + lx);
+            if (m & exact) != 0 {
+                flood_4x4(m, exact)
+            } else {
+                let near_radius = |r: i32| {
+                    let mut near = 0u16;
+                    for ny in (ly - r).max(0)..=(ly + r).min(TILE - 1) {
+                        for nx in (lx - r).max(0)..=(lx + r).min(TILE - 1) {
+                            near |= 1u16 << (ny * TILE + nx);
+                        }
+                    }
+                    flood_4x4(m, near)
+                };
+                let r1 = near_radius(1);
+                if r1 != 0 {
+                    r1
+                } else {
+                    let r2 = near_radius(2);
+                    if r2 != 0 { r2 } else { m }
+                }
+            }
+        }
+    } else {
+        u16::MAX
+    };
+
+    // Graph nodes keyed by `(tile, reached_mask)`: non-split tiles have at
+    // most 1 node; tiles split by a thin cliff/river get one node per side.
+    let mut tile_head = vec![u32::MAX; tiles];
+    let mut node_tile: Vec<u32> = Vec::with_capacity(256);
+    let mut node_mask: Vec<u16> = Vec::with_capacity(256);
+    let mut node_cost: Vec<i64> = Vec::with_capacity(256);
+    let mut node_came: Vec<u32> = Vec::with_capacity(256);
+    let mut node_next: Vec<u32> = Vec::with_capacity(256);
+    let get_node = |tile: usize,
+                        mask: u16,
+                        tile_head: &mut [u32],
+                        node_tile: &mut Vec<u32>,
+                        node_mask: &mut Vec<u16>,
+                        node_cost: &mut Vec<i64>,
+                        node_came: &mut Vec<u32>,
+                        node_next: &mut Vec<u32>|
+     -> u32 {
+        let mut cur = tile_head[tile];
+        while cur != u32::MAX {
+            if node_mask[cur as usize] == mask {
+                return cur;
+            }
+            cur = node_next[cur as usize];
+        }
+        let id = node_tile.len() as u32;
+        node_tile.push(tile as u32);
+        node_mask.push(mask);
+        node_cost.push(i64::MAX);
+        node_came.push(u32::MAX);
+        node_next.push(tile_head[tile]);
+        tile_head[tile] = id;
+        id
+    };
+
+    let start_node = get_node(
+        start,
+        start_mask,
+        &mut tile_head,
+        &mut node_tile,
+        &mut node_mask,
+        &mut node_cost,
+        &mut node_came,
+        &mut node_next,
+    );
+    node_cost[start_node as usize] = 0;
     let mut heap = BinaryHeap::new();
-    cost[start] = 0;
-    heap.push(Reverse((guess(start), start)));
+    heap.push(Reverse((guess(start), start, start_mask, start_node)));
     let mut visits = 0usize;
-    let mut found = false;
-    while let Some(Reverse((estimate, tile))) = heap.pop() {
-        // A tile reached again more cheaply since it was queued.
-        if estimate - guess(tile) > cost[tile] {
+    let mut goal_node: Option<u32> = None;
+    while let Some(Reverse((estimate, tile, cur_mask, node))) = heap.pop() {
+        // A state reached again more cheaply since it was queued.
+        if estimate - guess(tile) > node_cost[node as usize] {
             continue;
         }
-        if tile == goal {
-            found = true;
+        if tile == goal
+            && (!track_cells || goal_target_mask == 0 || (cur_mask & goal_target_mask) != 0)
+        {
+            goal_node = Some(node);
             break;
         }
         visits += 1;
@@ -440,7 +631,7 @@ pub(crate) fn find(
             break;
         }
         let (x, y) = xy(tile);
-        let here = cost[tile];
+        let here = node_cost[node as usize];
         for (dx, dy) in [
             (1, 0),
             (-1, 0),
@@ -456,41 +647,75 @@ pub(crate) fn find(
                 continue;
             }
             let next = (ny * width + nx) as usize;
-            if !is_open(next) {
+            if !is_open(next, &mut tile_masks) {
+                continue;
+            }
+            let (next_masks, next_count) = if track_cells {
+                let cached = tile_masks[next];
+                let b_open = if cached != u32::MAX {
+                    cached as u16
+                } else {
+                    let m = ground.stands_mask(nx, ny);
+                    tile_masks[next] = u32::from(m);
+                    m
+                };
+                if next == goal && b_open == 0 {
+                    // Building footprint covers the entire goal tile: allow
+                    // stepping in from any adjacent open tile.
+                    ([0u16; 4], 1)
+                } else if tile == start && cur_mask == 0 {
+                    // Unit stands on an impassable start tile: allow stepping
+                    // out into each connected component of adjacent open tiles.
+                    split_components(b_open, b_open)
+                } else {
+                    split_components(b_open, step_seeds(cur_mask, (dx, dy)))
+                }
+            } else {
+                ([u16::MAX, 0, 0, 0], 1)
+            };
+            if next_count == 0 {
                 continue;
             }
             let diagonal = dx != 0 && dy != 0;
             let step = if diagonal { DIAGONAL } else { STRAIGHT };
             let total = here + step + lost_on(next) * step / STRAIGHT * DEATH / 1000;
-            if total >= cost[next] {
-                continue;
+            for &next_mask in &next_masks[..next_count] {
+                let next_node = get_node(
+                    next,
+                    next_mask,
+                    &mut tile_head,
+                    &mut node_tile,
+                    &mut node_mask,
+                    &mut node_cost,
+                    &mut node_came,
+                    &mut node_next,
+                );
+                if total >= node_cost[next_node as usize] {
+                    continue;
+                }
+                node_cost[next_node as usize] = total;
+                node_came[next_node as usize] = node;
+                heap.push(Reverse((total + guess(next), next, next_mask, next_node)));
             }
-            // Ground that does not join (a cliff, a river) is no step.
-            let linked =
-                next == goal || tile == start || reach.is_none() || ground.linked((x, y), (dx, dy));
-            if !linked {
-                continue;
-            }
-            cost[next] = total;
-            came[next] = tile as u32;
-            heap.push(Reverse((total + guess(next), next)));
         }
     }
-    if !found {
+    let Some(end_node) = goal_node else {
         return None;
-    }
-    let mut path = vec![goal];
-    while let Some(&last) = path.last() {
-        if last == start {
+    };
+    let mut nodes = vec![end_node];
+    while let Some(&last) = nodes.last() {
+        if last == start_node {
             break;
         }
-        let previous = came[last];
+        let previous = node_came[last as usize];
         if previous == u32::MAX {
             return None;
         }
-        path.push(previous as usize);
+        nodes.push(previous);
     }
-    path.reverse();
+    nodes.reverse();
+    let path: Vec<usize> = nodes.iter().map(|&n| node_tile[n as usize] as usize).collect();
+    let path_masks: Vec<u16> = nodes.iter().map(|&n| node_mask[n as usize]).collect();
     let mut lost = 0;
     let mut passes: Vec<u16> = Vec::new();
     for &tile in &path {
@@ -505,8 +730,8 @@ pub(crate) fn find(
     }
     passes.sort_unstable();
     // The turns: from each one, the farthest tile of the path, at most
-    // `LONGEST_LEG` on, that a straight line reaches over open tiles no
-    // more dangerous than the path's own.
+    // `LONGEST_LEG` on, that a straight line reaches over open, connected
+    // tiles no more dangerous than the path's own.
     let mut turns = Vec::new();
     let mut anchor = 0;
     while anchor + 1 < path.len() {
@@ -517,12 +742,46 @@ pub(crate) fn find(
             let (ax, ay) = xy(path[anchor]);
             let (kx, ky) = xy(path[k]);
             let steps = (kx - ax).abs().max((ky - ay).abs());
-            let clear = (1..steps).all(|s| {
+            let mut clear = true;
+            let mut px = ax;
+            let mut py = ay;
+            let mut cur_mask = path_masks[anchor];
+            for s in 1..=steps {
                 let tx = ax + (kx - ax) * s / steps;
                 let ty = ay + (ky - ay) * s / steps;
                 let tile = (ty * width + tx) as usize;
-                is_open(tile) && lost_on(tile) <= worst
-            });
+                if s < steps && (!is_open(tile, &mut tile_masks) || lost_on(tile) > worst) {
+                    clear = false;
+                    break;
+                }
+                if track_cells {
+                    let cached = tile_masks[tile];
+                    let b_open = if cached != u32::MAX {
+                        cached as u16
+                    } else {
+                        let m = ground.stands_mask(tx, ty);
+                        tile_masks[tile] = u32::from(m);
+                        m
+                    };
+                    if tile == goal && b_open == 0 {
+                        cur_mask = 0;
+                    } else if s == 1 && path[anchor] == start && cur_mask == 0 {
+                        cur_mask = b_open;
+                    } else {
+                        let reached = flood_4x4(b_open, step_seeds(cur_mask, (tx - px, ty - py)));
+                        if reached == 0 {
+                            clear = false;
+                            break;
+                        }
+                        cur_mask = reached;
+                    }
+                }
+                px = tx;
+                py = ty;
+            }
+            if clear && track_cells && path_masks[k] != 0 && (cur_mask & path_masks[k]) == 0 {
+                clear = false;
+            }
             if clear {
                 best = k;
             }
@@ -532,7 +791,7 @@ pub(crate) fn find(
         turns.push(if path[anchor] == goal {
             to
         } else {
-            ground.cell_of(tx, ty)
+            ground.cell_of_mask(tx, ty, path_masks[anchor])
         });
     }
     if turns.last() != Some(&to) {

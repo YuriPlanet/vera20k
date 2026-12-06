@@ -789,38 +789,81 @@ impl Simulation {
         id: u64,
         request: WaitingRequest,
     ) -> bool {
-        if overlay_grid.is_none() || resolved_terrain.is_none() {
-            return false;
-        }
-        let Some(batch) = path_batch.as_mut() else {
-            return false;
-        };
-        if let Some(slot) = batch.ready.get_mut(&id)
-            && !slot.claimed
-        {
-            slot.claimed = true;
-            return false;
-        }
-        if entities
-            .get(id)
-            .is_some_and(|foot| heads_for_own_cell(foot, request, resolved_terrain.as_ref()))
-        {
-            return false;
-        }
-        let request = match (request, batch.left_out_code2.get(&id)) {
-            (WaitingRequest::Code2Ladder { .. }, Some(&urgency)) => {
-                WaitingRequest::Code2Ladder { urgency }
-            }
-            (WaitingRequest::NoQueue, _) => batch
-                .left_out_recursions
-                .get(&id)
-                .copied()
-                .unwrap_or(request),
-            _ => request,
-        };
-        batch.pending.push((id, request));
-        true
+        defer_path_search_in(
+            path_batch,
+            resolved_terrain.as_ref(),
+            overlay_grid.as_ref(),
+            entities,
+            id,
+            request,
+        )
     }
+}
+
+/// Narrow-component registration into `path_batch.pending` matching
+/// [`Simulation::defer_path_search`], callable without `Simulation`.
+pub(super) fn defer_path_search_in(
+    path_batch: &mut Option<PathBatch>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlay_grid: Option<&OverlayGrid>,
+    entities: &EntityStore,
+    id: u64,
+    request: WaitingRequest,
+) -> bool {
+    if overlay_grid.is_none() || resolved_terrain.is_none() {
+        return false;
+    }
+    let Some(batch) = path_batch.as_mut() else {
+        return false;
+    };
+    if let Some(slot) = batch.ready.get_mut(&id)
+        && !slot.claimed
+    {
+        slot.claimed = true;
+        return false;
+    }
+    if entities
+        .get(id)
+        .is_some_and(|foot| heads_for_own_cell(foot, request, resolved_terrain))
+    {
+        return false;
+    }
+    let request = match (request, batch.left_out_code2.get(&id)) {
+        (WaitingRequest::Code2Ladder { .. }, Some(&urgency)) => {
+            WaitingRequest::Code2Ladder { urgency }
+        }
+        (WaitingRequest::NoQueue, _) => batch
+            .left_out_recursions
+            .get(&id)
+            .copied()
+            .unwrap_or(request),
+        _ => request,
+    };
+    batch.pending.push((id, request));
+    true
+}
+
+/// Read-only check matching [`Simulation::defer_path_search`] for parallel
+/// movement workers: true iff registering `(id, request)` will defer into
+/// `path_batch.pending` rather than taking a ready answer or running inline.
+pub(super) fn would_defer_path_search(
+    path_batch: Option<&PathBatch>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlay_grid: Option<&OverlayGrid>,
+    entity: &GameEntity,
+    id: u64,
+    request: WaitingRequest,
+) -> bool {
+    if overlay_grid.is_none() || resolved_terrain.is_none() {
+        return false;
+    }
+    let Some(batch) = path_batch else {
+        return false;
+    };
+    if batch.ready.get(&id).is_some_and(|slot| !slot.claimed) {
+        return false;
+    }
+    !heads_for_own_cell(entity, request, resolved_terrain)
 }
 
 /// The recursion whose answer `id`'s next request this frame takes, if
@@ -1095,7 +1138,7 @@ pub fn pending_path_search_actor_ids(
 /// ([`Self::entry_facts`]). `chains` also empties the code-2 chains,
 /// which only a batch's searches share ([`EntryFacts::code2_chain`]).
 /// Nothing while batching is off.
-pub(super) fn empty_entry_facts(
+pub(crate) fn empty_entry_facts(
     entities: &EntityStore,
     path_batch_slot: &mut Option<crate::sim::movement::path_batch::PathBatch>,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
@@ -1114,7 +1157,7 @@ pub(super) fn empty_entry_facts(
 /// The tables a core search keeps its entry facts in, emptied by
 /// [`Self::empty_entry_facts`] since the world last changed; `None`
 /// while batching is off.
-pub(super) fn entry_facts(
+pub(crate) fn entry_facts(
     path_batch_slot: &Option<crate::sim::movement::path_batch::PathBatch>,
 ) -> Option<&EntryFacts> {
     Some(&path_batch_slot.as_ref()?.entry_facts)

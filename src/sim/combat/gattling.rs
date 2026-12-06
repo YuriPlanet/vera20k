@@ -93,6 +93,18 @@ pub struct GattlingState {
     report_latch: bool,
 }
 
+const DEFAULT_GATTLING_STATE: GattlingState = GattlingState {
+    stage: 0,
+    value: 0,
+    report_latch: false,
+};
+
+impl crate::util::sparse::SparseDefault for GattlingState {
+    fn sparse_default() -> &'static Self {
+        &DEFAULT_GATTLING_STATE
+    }
+}
+
 /// What a charge did beyond the stage and value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Increase {
@@ -492,10 +504,11 @@ pub(crate) fn unit_fire_update_tail(
             ),
         }
     }
-    if let Some(entity) = entities.get_mut_if(id, |entity| {
+    if entities.get(id).is_some_and(|entity| {
         unit_turret_anim_advances(is_gattling, outcome, entity.gattling.value())
-    }) {
-        entity.turret_anim_frame.advance();
+    }) && let Some(counter) = entities.turret_anim_frame_mut(id)
+    {
+        counter.advance();
     }
 }
 
@@ -554,7 +567,7 @@ pub(crate) fn gattling_increase(
     let veterancy = entity.veterancy.rank();
     let elite = is_elite(entity);
     let world = crate::sim::world::Simulation::movement_sound_world(entity);
-    let mut state = entity.gattling;
+    let mut state = *entity.gattling;
     // None for no record or one with no weapon named; Some(None) for a
     // name the rules do not hold.
     let weapon = |index: i32| {
@@ -595,7 +608,7 @@ pub(crate) fn gattling_increase(
         || main_rng.next_u32(),
     );
     if let Some(entity) = entities.get_mut(id) {
-        entity.gattling = state;
+        entity.gattling = crate::util::sparse::Sparse::from_value(state);
     }
     if let Some(report) = effects.report
         && let Some(sound) = weapon(report.weapon_index)
@@ -677,7 +690,7 @@ pub(crate) fn gattling_update(
         return;
     };
     let elite = is_elite(entity);
-    let mut state = entity.gattling;
+    let mut state = *entity.gattling;
     state.update(&obj.gattling_stages, elite, ticks, || {
         // Update70E013 reaches Release406060 before latch/value writes,
         // including an already cleared handle. The sound owner validates
@@ -703,7 +716,7 @@ pub(crate) fn gattling_update(
         );
     });
     if let Some(entity) = entities.get_mut(id) {
-        entity.gattling = state;
+        entity.gattling = crate::util::sparse::Sparse::from_value(state);
     }
 }
 
@@ -715,7 +728,7 @@ pub(crate) fn gattling_stop_sale_loop(
     sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
     id: u64,
 ) {
-    let Some(mut state) = entities.get(id).map(|entity| entity.gattling) else {
+    let Some(mut state) = entities.get(id).map(|entity| *entity.gattling) else {
         return;
     };
     if !state.report_latched() {
@@ -727,7 +740,7 @@ pub(crate) fn gattling_stop_sale_loop(
         });
     });
     if let Some(entity) = entities.get_mut(id) {
-        entity.gattling = state;
+        entity.gattling = crate::util::sparse::Sparse::from_value(state);
     }
 }
 
@@ -748,7 +761,7 @@ pub(crate) fn gattling_limbo(
     let Some(entity) = entities.get(id) else {
         return;
     };
-    let mut state = entity.gattling;
+    let mut state = *entity.gattling;
     state.limbo(|| {
         // TechnoLimbo6F6C6B releases4A4 before6F6C76 clears the latch.
         // Nested cleanup retains the frame rules even when it needs none.
@@ -774,7 +787,7 @@ pub(crate) fn gattling_limbo(
         );
     });
     if let Some(entity) = entities.get_mut(id) {
-        entity.gattling = state;
+        entity.gattling = crate::util::sparse::Sparse::from_value(state);
     }
 }
 

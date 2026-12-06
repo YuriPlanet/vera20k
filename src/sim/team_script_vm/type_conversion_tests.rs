@@ -51,7 +51,11 @@ fn scene() -> (Simulation, RuleSet, u64, Vec<u64>) {
         .collect();
     let actor = sim.substrate.entities.get_mut(members[0]).unwrap();
     actor.health.set_for_test(50);
-    actor.estimated_health.reset(7);
+    sim.substrate
+        .entities
+        .estimated_health_mut_for_test(members[0])
+        .unwrap()
+        .reset(7);
     sim.substrate
         .entities
         .get_mut(members[1])
@@ -153,7 +157,10 @@ fn script68_converts_in_place_keeps_team_and_updates_native_counts_health_ammo_a
     let actor = sim.entities().get(members[0]).unwrap();
     assert_eq!(sim.interner.resolve(actor.type_ref()), "NEW");
     assert_eq!(
-        (actor.health.current(), actor.estimated_health.get()),
+        (
+            actor.health.current(),
+            sim.entities().estimated_health(members[0]).unwrap().get()
+        ),
         (100, 100)
     );
     assert_eq!(

@@ -46,7 +46,7 @@ use common_body::unit_techno_bracket;
 pub(super) use common_body::{
     allied_target_drops, behind_indicator_cell, behind_indicator_coord, combat_damage_heals,
     house_heal_frame, house_heals, illegal_target_drop_frame, off_mission_clear_drops, stage_step,
-    target_reach_asks,
+    target_reach_acts,
 };
 pub(crate) use foot_patrol::PatrolPost;
 mod mission_handlers;
@@ -981,6 +981,7 @@ impl Simulation {
                 return outcome;
             }
             Some(ObjectKind::ParticleSystem) => {
+                let _particles = crate::sim::frame_profile::particle_area();
                 crate::sim::particles::system_ai::tick_particle_system(
                     self,
                     rules,
@@ -1410,12 +1411,12 @@ fn techno_ai_shell(
     // Unit7363C9..7363DE precedes Hunt/Ready/Foot AI, after the existing
     // Tube, death and Temporal entry gates. Limboed Units have no Logic visit.
     if category == EntityCategory::Unit
-        && let Some(entity) = sim
+        && let Some(counter) = sim
             .substrate
             .entities
-            .get_mut_if(id, |entity| entity.unit_firing_counter.counting())
+            .unit_firing_counter_mut_if(id, |counter| counter.counting())
     {
-        crate::sim::animation::tick_unit_firing_counter(entity);
+        crate::sim::animation::tick_unit_firing_counter(counter);
     }
     // Unit736465/736473 and Infantry51BC1C/51BC51 run Ready/Commence
     // before Foot -> Techno AI. Commence clears+C4; Techno6FA646..655 then
@@ -1466,14 +1467,17 @@ fn techno_ai_shell(
     // Techno category. object_ai_visit_one excludes the entry-active Tube leaf
     // before this common owner. Actual health and this retained estimate differ.
     let frame = sim.session.binary_frame();
-    if let Some(entity) = sim.substrate.entities.get_mut_if(id, |entity| {
-        entity
-            .estimated_health
-            .recovers(entity.health.current(), frame)
-    }) {
-        entity
-            .estimated_health
-            .recover(entity.health.current(), frame);
+    if let Some((slot, entity)) = sim.substrate.entities.get_in_hot_slot(id) {
+        let actual_health = entity.health.current();
+        if sim
+            .substrate
+            .entities
+            .estimated_health_at(slot)
+            .recovers(actual_health, frame)
+            && let Some(estimated) = sim.substrate.entities.estimated_health_mut(id)
+        {
+            estimated.recover(actual_health, frame);
+        }
     }
     match category {
         EntityCategory::Unit => {

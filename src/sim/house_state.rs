@@ -1198,6 +1198,12 @@ impl HouseState {
         self.harvester_no_ore = true;
     }
 
+    /// VERA improvement: a VERA AI computer's rescan found ore in reach again
+    /// (`miner::no_ore_rescan`). The original game never clears the latch.
+    pub(crate) fn clear_harvester_no_ore(&mut self) {
+        self.harvester_no_ore = false;
+    }
+
     /// MPlayer_Defeated's Defeated flag (`+0x1F5`, `0x004FC0C2`).
     pub(crate) fn mark_defeated(&mut self) {
         self.is_defeated = true;

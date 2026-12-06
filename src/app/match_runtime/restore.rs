@@ -63,20 +63,23 @@ pub(crate) fn commit_prepared_load(
     );
     // The outgoing replay closes before the process dummy and runtime change.
     crate::app::match_runtime::sim_tick::close_replay_segment_for_new_timeline(state);
-    let npatch = crate::app::shell_rules::active_rules(
-        crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
+    // VERA improvement (`[General] ResetScenarioScreenShake=`, default true)
+    // and NPatch (#2931): clear residual screen shake on scenario transitions.
+    let reset_screen_shake = crate::app::should_reset_scenario_screen_shake(
+        crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
         ),
-        &state.shell_rules,
-        &state.match_state.sim_runtime,
-    )
-    .is_some_and(|rules| rules.npatch_fixes());
+    );
     crate::app::reset_scenario_exit_runtime(
         &mut state.frontend,
         &mut state.match_state,
         &mut state.audio,
-        npatch,
+        reset_screen_shake,
     );
     let committed = prepared.commit_into(
         &mut state.process_assets,

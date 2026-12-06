@@ -158,20 +158,17 @@ impl Simulation {
         viewer: InternedId,
         rules: &RuleSet,
     ) -> Option<vision::GapGeneratorSource> {
-        let ty = self.interner.object_type(entity.type_ref(), rules)?;
-        if !ty.gap_generator
-            || self
-                .house_alliances
-                .is_allied(&self.interner, entity.owner(), viewer)
-            || self.building_operational_state(entity.stable_id(), rules) != Some(true)
-        {
-            return None;
-        }
-        Some(building_gap_source(
-            entity,
-            ty.gap_radius_in_cells,
+        hostile_gap_for_viewer(
+            &self.substrate.entities,
+            &self.interner,
+            &self.house_alliances,
+            &self.power_states,
             self.map.resolved_terrain.as_ref(),
-        ))
+            self.session.binary_frame(),
+            entity,
+            viewer,
+            rules,
+        )
     }
 
     /// Shared4555D0 inputs represented by Building and House owners. Native
@@ -186,6 +183,42 @@ impl Simulation {
             rules,
         )
     }
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "narrow owner inputs so object-pass callers do not pass the full Simulation"
+)]
+pub(crate) fn hostile_gap_for_viewer(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    house_alliances: &HouseAlliances,
+    power_states: &PowerStates,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    entity: &crate::sim::game_entity::GameEntity,
+    viewer: InternedId,
+    rules: &RuleSet,
+) -> Option<vision::GapGeneratorSource> {
+    let ty = interner.object_type(entity.type_ref(), rules)?;
+    if !ty.gap_generator
+        || house_alliances.is_allied(interner, entity.owner(), viewer)
+        || building_operational_state(
+            entities,
+            interner,
+            power_states,
+            binary_frame,
+            entity.stable_id(),
+            rules,
+        ) != Some(true)
+    {
+        return None;
+    }
+    Some(building_gap_source(
+        entity,
+        ty.gap_radius_in_cells,
+        resolved_terrain,
+    ))
 }
 
 /// Shared4555D0 inputs represented by Building and House owners. Native

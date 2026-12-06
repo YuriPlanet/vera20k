@@ -429,9 +429,7 @@ impl Simulation {
         // Mech 5B12A1..5B136C enables Unit raw occupation and settles
         // navigation before Per_Cell_Process. Walk settles after the callback.
         if mech {
-            if let Some(actor) = self.substrate.entities.get_mut(id) {
-                actor.foot_occupation_enabled.resume();
-            }
+            self.substrate.entities.resume_foot_occupation(id);
             let finished = finish_walk_navigation(
                 self.playfield_bounds(),
                 self.playfield_size_height(),

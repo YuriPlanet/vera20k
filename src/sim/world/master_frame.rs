@@ -380,6 +380,11 @@ impl Simulation {
                             self.run_logic_step(step, inputs, request, &mut frame)
                         })?
                     }
+                    Some(clock) if step == FrameStep::LocalAnims => {
+                        clock.split_particle_step(|| {
+                            self.run_logic_step(step, inputs, request, &mut frame)
+                        })?
+                    }
                     _ => self.run_logic_step(step, inputs, request, &mut frame)?,
                 }
             }
@@ -2210,8 +2215,10 @@ impl Simulation {
         .then(|| self.state_hash());
         profile_phase!(HASH);
         if let Some(clock) = frame_clock {
+            let particles = clock.particles();
             let (phases, total) = clock.finish();
-            self.frame_profile.record(phases, total);
+            self.frame_profile
+                .record_with_particles(phases, total, particles);
         }
         // Resuming a suspended frame can transfer ownership in its remaining tail.
         ownership_changed |= std::mem::take(&mut *self.ownership_changed_since_output);

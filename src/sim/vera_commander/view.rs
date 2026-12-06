@@ -199,13 +199,14 @@ impl Sight {
             .push((cell, radius));
     }
 
+    pub(super) fn in_hostile_gap(&self, cell: (u16, u16)) -> bool {
+        self.hostile_gaps
+            .iter()
+            .any(|gap| gap.covers(i32::from(cell.0), i32::from(cell.1)))
+    }
+
     pub(super) fn sees(&self, cell: (u16, u16)) -> bool {
-        if self.satellite
-            && !self
-                .hostile_gaps
-                .iter()
-                .any(|gap| gap.covers(i32::from(cell.0), i32::from(cell.1)))
-        {
+        if self.satellite && !self.in_hostile_gap(cell) {
             return true;
         }
         let (bx, by) = (i32::from(cell.0 / 16), i32::from(cell.1 / 16));
@@ -262,6 +263,7 @@ impl View {
     /// buildings infantry fires out of, its own and the enemy's.
     /// With `multi_tactics` (`MultiTactics=`) it classifies own spies as
     /// non-combatants (`Kind::Other`) and tracks simple-deployer state.
+    #[cfg(test)]
     pub(crate) fn read(
         sim: &Simulation,
         rules: &crate::rules::ruleset::RuleSet,
@@ -269,6 +271,21 @@ impl View {
         owner: InternedId,
         garrisons: bool,
         multi_tactics: bool,
+    ) -> Option<Self> {
+        Self::read_with_memory(sim, rules, profiles, owner, garrisons, multi_tactics, None)
+    }
+
+    /// Reads the house's view; when `memory` is provided under standard shroud
+    /// (`!fog_of_war`), explored tech buildings and bridge repair huts stay
+    /// visible after a passing scout moves on, unless covered by a hostile gap.
+    pub(crate) fn read_with_memory(
+        sim: &Simulation,
+        rules: &crate::rules::ruleset::RuleSet,
+        profiles: &Profiles,
+        owner: InternedId,
+        garrisons: bool,
+        multi_tactics: bool,
+        memory: Option<&Memory>,
     ) -> Option<Self> {
         let interner = &*sim.interner;
         let houses = &*sim.houses;
@@ -290,7 +307,8 @@ impl View {
             .resolved_terrain
             .as_ref()
             .map(crate::map::resolved_terrain::NativeCellQuery::isolated);
-        let satellite = house.spy_sat_active() && !sim.session.game_options().fog_of_war;
+        let fog_of_war = sim.session.game_options().fog_of_war;
+        let satellite = house.spy_sat_active() && !fog_of_war;
         let mut hostile_gaps = Vec::new();
         let mut own = Vec::new();
         let mut allies = Vec::new();
@@ -418,7 +436,7 @@ impl View {
                         type_id: entity.type_ref(),
                     });
                 }
-                if satellite
+                if !fog_of_war
                     && entity.category() == EntityCategory::Structure
                     && let Some(gap) = sim.hostile_gap_for_viewer(entity, owner, rules)
                 {
@@ -519,8 +537,14 @@ impl View {
             .into_iter()
             .filter(|object| sight.sees(object.cell))
             .collect();
-        tech.retain(|&(_, cell)| sight.sees(cell));
-        huts.retain(|&(_, cell)| sight.sees(cell));
+        let known_landmark = |cell: (u16, u16)| {
+            sight.sees(cell)
+                || (!fog_of_war
+                    && memory.is_some_and(|mem| mem.is_explored(cell) || mem.seen_frame(cell) > 0)
+                    && !sight.in_hostile_gap(cell))
+        };
+        tech.retain(|&(_, cell)| known_landmark(cell));
+        huts.retain(|&(_, cell)| known_landmark(cell));
         let starts = start_places(sim);
         // RA2 Mode keeps cell (0,0) as a house's centre when no passable
         // cell lies near its buildings, as game.exe does; the commander
@@ -611,6 +635,11 @@ impl View {
                 }
             }
         }
+        for &(_, cell) in self.tech.iter().chain(self.huts.iter()) {
+            if self.sight.sees(cell) {
+                memory.mark_explored(cell, self.frame);
+            }
+        }
         for object in &self.seen {
             memory.objects.insert(
                 object.id,
@@ -633,7 +662,6 @@ impl View {
         let Memory {
             objects,
             destroyed,
-            destroyed_units,
             ..
         } = memory;
         let cost = |type_id: InternedId| i64::from(profiles.get(type_id).map_or(0, |p| p.cost));
@@ -648,7 +676,8 @@ impl View {
                 return true;
             }
             // Its cell well in sight and it not seen there: a building is
-            // gone. Keep a missing mobile unit as a last sighting.
+            // gone. Keep a missing mobile unit as a last sighting unless we
+            // witnessed its death or captured it.
             let in_sight = own.iter().any(|source| {
                 let reach = profiles.get(source.type_id).map_or(1, |p| p.sight).min(5);
                 distance_sq(source.cell, object.cell) <= reach * reach
@@ -656,23 +685,38 @@ impl View {
             if object.building {
                 if in_sight {
                     forgotten.push((object.type_id, object.cell));
-                    *destroyed += cost(object.type_id);
-                    destroyed_at.push(object.cell);
+                    // Real witnessed building kills (including `YAREFN`) are
+                    // credited and removed at kill time by `witness_kill`. A
+                    // `mobile_refinery` disappearing without a terminal kill
+                    // packed up into its mobile miner, so never fake-credit it.
+                    let mobile_refinery = profiles
+                        .get(object.type_id)
+                        .is_some_and(|profile| profile.mobile_refinery);
+                    if !mobile_refinery {
+                        *destroyed += cost(object.type_id);
+                        destroyed_at.push(object.cell);
+                    }
                 }
                 return !in_sight;
             }
-            // A missing unit may have moved or cloaked. Only credit a death
-            // when the house can actually see the dying object at its cell.
-            let witnessed_death = in_sight
-                && sim.substrate.entities.get(id).is_some_and(|entity| {
-                    !entity.is_alive()
-                        && !entity.in_limbo()
-                        && (entity.position.rx(), entity.position.ry()) == object.cell
-                });
-            if witnessed_death {
-                *destroyed += cost(object.type_id);
-                *destroyed_units += cost(object.type_id);
-                destroyed_at.push(object.cell);
+            // Real mobile unit deaths are credited at kill time by
+            // `witness_kill` when fairly seen; never infer death from
+            // `entities.get(id) == None` here (that would leak fogged/gapped
+            // deaths or fake-credit morphs like MCV/SMIN deploy). If an enemy
+            // unit was captured or mind-controlled into our own/visible-allied
+            // force, drop the stale enemy sighting without crediting a
+            // permanent kill (temporary mind control can revert).
+            if let Some(entity) = sim.substrate.entities.get(id)
+                && entity.is_alive()
+                && !entity.in_limbo()
+                && (entity.owner() == self.owner
+                    || (sim
+                        .house_alliances
+                        .is_allied(&sim.interner, self.owner, entity.owner())
+                        && self
+                            .sight
+                            .sees((entity.position.rx(), entity.position.ry()))))
+            {
                 return false;
             }
             if in_sight {

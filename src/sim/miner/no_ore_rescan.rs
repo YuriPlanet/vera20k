@@ -1,0 +1,282 @@
+//! VERA improvement (docs/en/vera-ai.md, "Harvesters from its war factory"):
+//! a VERA AI house whose no-ore latch (`House+0x242`, RA2 `+0x189`,
+//! [`HouseState::harvester_no_ore`]) is set looks for ore again every
+//! [`RESCAN_FRAMES`] frames and clears the latch once ore lies in reach.
+//!
+//! The original game has no clearing writer: once one harvester misses, the
+//! house chooses no harvester again (`AI_Choose_Unit`'s harvester branch) and
+//! `Mission_Guard`'s AI arm no longer sends its idle harvesters back to
+//! Harvest, even after ore grows back, a wall falls or a new refinery stands
+//! by fresh ore. The rescan runs in the house's own update, before its
+//! production choices, on a frame that only the simulation's frame number and
+//! the house's array position pick, so it needs no saved state and every
+//! machine of a match runs it alike.
+//!
+//! What counts as in reach follows `FootClass::Scan_For_Tiberium @ 0x004DD0A0`
+//! and `FootClass::Is_Cell_Harvestable @ 0x004DCE80`
+//! ([`ore_scan`](super::ore_scan)): a Tiberium-land cell
+//! within the harvester's long scan (`Harvester.LongScan`, else
+//! `TiberiumLongScan=`, in RA2 Mode `TiberiumFarScan=`), inside the
+//! playfield, that `MapClass::Can_Reach_Zone @ 0x0056D100` joins for the
+//! harvester's MovementZone. The scan centres on each of the house's
+//! refineries, for the harvester the house would build, so a house left
+//! without harvesters recovers too, and on each of its harvesters. Of the
+//! class's Can_Enter_Cell test it keeps only what lasts: a cell under a
+//! building or a terrain object does not count, while units standing on one
+//! do. A Wasm module deciding `HarvestCell` is not asked. It only reads the
+//! world: its cell queries stamp a Dummy of their own
+//! ([`NativeCellQuery::isolated`]), never the shared one.
+//!
+//! A harvester still looks for ore only around itself. Ore in reach of a
+//! refinery but not of a parked or new harvester clears the latch, the house
+//! builds harvesters up to `HarvestersPerRefinery=` and the one that misses
+//! sets the latch again; the next rescan clears it again. Walls and other
+//! islands are left alone: such ore counts once a way leads to it.
+//!
+//! [`HouseState::harvester_no_ore`]: crate::sim::house_state::HouseState::harvester_no_ore
+
+use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
+use crate::rules::object_type::ObjectType;
+use crate::rules::overlay_types::OverlayTypeRegistry;
+use crate::rules::ruleset::RuleSet;
+use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::house_state::HouseState;
+use crate::sim::intern::{InternedId, StringInterner};
+use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::zone_map::{ZoneGrid, ZoneQueryCell};
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::world::Simulation;
+
+use super::ore_scan::{HarvesterKey, cell_is_tiberium_land, harvester_value, scan_cells};
+
+/// Frames between two rescans of one house: ore that comes in reach is
+/// found within 450 frames, a short wait next to a match, while a house whose
+/// harvesters keep missing (each miss parks one for 105 frames,
+/// `Mission_Harvest`'s no-ore return) has its latch cleared at most once per
+/// four or so of those misses. One rescan reads each cell within the long
+/// scan of each refinery and harvester once, and stops at the first ore in
+/// reach.
+pub(crate) const RESCAN_FRAMES: u32 = 450;
+
+/// Whether `house` plays VERA AI as a computer: the houses VERA's no-ore
+/// improvements apply to. Original AI, human, campaign and map houses keep
+/// the original game's latch.
+pub(crate) fn vera_ai_computer(house: &HouseState) -> bool {
+    !house.is_human() && house.ai_profile() == crate::rules::vera_ai::AiProfile::Vera
+}
+
+/// Whether the house at position `index` of the house array rescans in
+/// `frame`: a living VERA AI computer whose latch is set, once every
+/// [`RESCAN_FRAMES`] frames. The array position staggers the houses, so two
+/// houses never rescan in the same frame while there are fewer than
+/// [`RESCAN_FRAMES`] of them.
+pub(crate) fn rescan_due(house: &HouseState, index: usize, frame: u32) -> bool {
+    house.harvester_no_ore()
+        && !house.is_defeated()
+        && vera_ai_computer(house)
+        && frame.wrapping_add(index as u32) % RESCAN_FRAMES == 0
+}
+
+/// One place the scan centres on: a cell, the layer the harvester stands on
+/// there, and the harvester type whose MovementZone and long scan apply.
+struct Centre<'r> {
+    cell: (u16, u16),
+    on_bridge: bool,
+    harvester: &'r ObjectType,
+}
+
+/// The world the scan reads.
+struct OreReach<'a> {
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    entities: &'a EntityStore,
+    interner: &'a StringInterner,
+    zone_grid: Option<&'a ZoneGrid>,
+    terrain: Option<&'a ResolvedTerrainGrid>,
+    overlays: Option<&'a OverlayGrid>,
+    overlay_registry: Option<&'a OverlayTypeRegistry>,
+    occupancy: &'a OccupancyGrid,
+    terrain_objects: &'a TerrainObjectStore,
+    rules: &'a RuleSet,
+}
+
+impl OreReach<'_> {
+    /// Whether a harvester of `owner` (`house`) has ore in reach, around one of
+    /// its refineries or harvesters (see the module doc).
+    fn house_has_ore_in_reach(&self, owner: InternedId, house: &HouseState) -> bool {
+        let (Some(terrain), Some(zones), Some(bounds), Some(size_height)) = (
+            self.terrain,
+            self.zone_grid,
+            self.playfield_bounds,
+            self.playfield_size_height,
+        ) else {
+            return false;
+        };
+        let cells = NativeCellQuery::isolated(terrain);
+        let house_harvester = crate::sim::ai_buildable::first_owner_compatible_harvester(
+            self.rules,
+            self.rules
+                .country_owner_mask(self.interner.resolve(house.house_type_id())),
+        );
+        let live = |entity: &crate::sim::game_entity::GameEntity| {
+            !entity.lifecycle.in_limbo() && !entity.death.is_dying() && entity.health.current() > 0
+        };
+        let refineries = house_harvester.into_iter().flat_map(|harvester| {
+            house
+                .base_projection()
+                .buildings()
+                .iter()
+                .filter_map(|&id| self.entities.get(id))
+                .filter(|&building| {
+                    live(building)
+                        && self
+                            .interner
+                            .object_type(building.type_ref(), self.rules)
+                            .is_some_and(|kind| kind.refinery)
+                })
+                .map(move |building| {
+                    // The cell of `BuildingClass::GetCoords @ 0x00447AC0`, the
+                    // foundation centre the dock scanner's zone gate reaches for.
+                    let [x, y] = crate::sim::movement::ground_pose::object_center_xy(building);
+                    Centre {
+                        cell: (
+                            crate::util::lepton::lepton_to_cell_packed(x) as u16,
+                            crate::util::lepton::lepton_to_cell_packed(y) as u16,
+                        ),
+                        on_bridge: false,
+                        harvester,
+                    }
+                })
+        });
+        let harvesters = self.entities.values().filter_map(|unit| {
+            if unit.owner() != owner || unit.category() != EntityCategory::Unit || !live(unit) {
+                return None;
+            }
+            let kind = self
+                .interner
+                .object_type(unit.type_ref(), self.rules)
+                .filter(|kind| kind.harvester)?;
+            Some(Centre {
+                cell: (unit.position.rx(), unit.position.ry()),
+                on_bridge: unit.on_bridge(),
+                harvester: kind,
+            })
+        });
+        refineries
+            .chain(harvesters)
+            .any(|centre| self.ore_near(&cells, zones, bounds, size_height, &centre))
+    }
+
+    /// Whether a building or a terrain object (a tree, say) stands on `cell`:
+    /// a harvester never enters it, so its ore does not count. The part of
+    /// the class's Can_Enter_Cell test that lasts; units passing by do not.
+    fn blocked(&self, cell: (u16, u16)) -> bool {
+        self.terrain_objects.id_at(cell).is_some()
+            || self
+                .occupancy
+                .first_building_on_layer(cell.0, cell.1, MovementLayer::Ground)
+                .is_some()
+    }
+
+    /// Whether a Tiberium-land cell within `centre`'s long scan (the cells
+    /// Scan_For_Tiberium's rings and its own cell cover) lies in the
+    /// playfield and in the zone of `centre` for its harvester's
+    /// MovementZone.
+    fn ore_near(
+        &self,
+        cells: &NativeCellQuery<'_>,
+        zones: &ZoneGrid,
+        bounds: PlayfieldBounds,
+        size_height: i32,
+        centre: &Centre<'_>,
+    ) -> bool {
+        let terrain = cells.terrain();
+        let range = scan_cells(harvester_value(
+            Some(centre.harvester),
+            HarvesterKey::LongScan,
+            self.rules.tiberium_long_scan(),
+        ));
+        // Rings `1..range` and the centre: every cell within `range - 1`.
+        let reach = range.saturating_sub(1).max(0);
+        let (cx, cy) = (i32::from(centre.cell.0), i32::from(centre.cell.1));
+        let (width, height) = (i32::from(terrain.width()), i32::from(terrain.height()));
+        let source = ZoneQueryCell::Copied((cx as i16, cy as i16));
+        for y in (cy - reach).max(0)..=(cy + reach).min(height - 1) {
+            for x in (cx - reach).max(0)..=(cx + reach).min(width - 1) {
+                let cell = (x as u16, y as u16);
+                if !cell_is_tiberium_land(Some(terrain), self.overlays, self.overlay_registry, cell)
+                    || self.blocked(cell)
+                    || !crate::sim::cell_rect::cell_is_in_playfield_height_aware_in_query(
+                        (x, y),
+                        Some(bounds),
+                        Some(terrain),
+                        Some(cells),
+                    )
+                {
+                    continue;
+                }
+                let reached = zones.can_reach_native(
+                    cells,
+                    source,
+                    ZoneQueryCell::Copied((x as i16, y as i16)),
+                    centre.harvester.movement_zone,
+                    centre.on_bridge,
+                    false,
+                    false,
+                    bounds,
+                    (bounds.base, size_height),
+                );
+                if reached == Some(true) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+}
+
+impl Simulation {
+    /// The rescan of house `owner`, at position `index` of the house array,
+    /// in its update before its production choices (see the module doc).
+    pub(crate) fn rescan_vera_ai_no_ore(
+        &mut self,
+        rules: &RuleSet,
+        overlay_registry: Option<&OverlayTypeRegistry>,
+        owner: InternedId,
+        index: usize,
+    ) {
+        let frame = self.session.binary_frame();
+        let Some(house) = self.houses.get(&owner) else {
+            return;
+        };
+        if !rescan_due(house, index, frame) {
+            return;
+        }
+        let found = OreReach {
+            playfield_bounds: self.playfield_bounds(),
+            playfield_size_height: self.playfield_size_height(),
+            entities: &self.substrate.entities,
+            interner: &self.interner,
+            zone_grid: self.map.zone_grid.as_ref(),
+            terrain: self.map.resolved_terrain.as_ref(),
+            overlays: self.map.overlay_grid.as_ref(),
+            overlay_registry,
+            occupancy: &self.substrate.occupancy,
+            terrain_objects: &self.terrain_objects,
+            rules,
+        }
+        .house_has_ore_in_reach(owner, house);
+        if found && let Some(house) = self.houses.get_mut(&owner) {
+            house.clear_harvester_no_ore();
+            log::info!(
+                target: "vera_ai",
+                "{} f={frame}: ore in reach again, harvesters wanted",
+                self.interner.resolve(owner)
+            );
+        }
+    }
+}

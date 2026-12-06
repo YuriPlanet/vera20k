@@ -54,13 +54,56 @@ pub fn gain_arm(object: &ObjectType) -> Option<SelfHealArm> {
     }
 }
 
-/// The house count `countSelfHealing` / `hasSelfHeal` accumulates for `arm`.
+/// Phobos' `checkHouse`: whether a house other than the owner contributes
+/// through one of the two sharing switches.
+struct SharingPolicy {
+    is_campaign: bool,
+    from_player: bool,
+    from_allies: bool,
+}
+
+impl SharingPolicy {
+    fn new(session: &ScenarioSession, owner: &HouseState, rules: &RuleSet) -> Self {
+        // Admitted once at session construction; not a live raw GameMode read.
+        let is_campaign = !session.rule_policy().bootstrap().uses_multiplayer_rules();
+        Self {
+            is_campaign,
+            from_player: rules.general.gain_self_heal_from_player_control
+                && is_campaign
+                && (owner.is_human() || owner.player_control()),
+            from_allies: rules.general.gain_self_heal_from_allies,
+        }
+    }
+
+    fn active(&self) -> bool {
+        self.from_player || self.from_allies
+    }
+
+    fn admits(
+        &self,
+        interner: &StringInterner,
+        alliances: &HouseAlliances,
+        owner: InternedId,
+        contributor: InternedId,
+        house: &HouseState,
+    ) -> bool {
+        if contributor == owner {
+            return false;
+        }
+        let player_controlled = house.is_human() || house.player_control();
+        (self.from_player && player_controlled)
+            || (self.from_allies
+                && (!self.is_campaign || !player_controlled)
+                && alliances.is_allied(interner, contributor, owner))
+    }
+}
+
+/// The house count `countSelfHealing` accumulates for `arm`.
 ///
-/// `cap` is `None` for the pip test and `Some(max(value, 1))` for healing;
-/// each contribution is tested after the add, so a cap can stop the walk
-/// before later houses are visited. Houses are visited in native registration
-/// order, and `IsAlliedWith` is asked on the contributing house about the
-/// owner, as Phobos does.
+/// `cap` is `Some(max(value, 1))` for healing; each contribution is tested
+/// after the add, so a cap can stop the walk before later houses are visited.
+/// Houses are visited in native registration order, and `IsAlliedWith` is
+/// asked on the contributing house about the owner, as Phobos does.
 pub fn contributor_count(
     interner: &StringInterner,
     session: &ScenarioSession,
@@ -85,29 +128,16 @@ pub fn contributor_count(
         return cap;
     }
 
-    // Admitted once at session construction; not a live raw GameMode read.
-    let is_campaign = !session.rule_policy().bootstrap().uses_multiplayer_rules();
-    let from_player = rules.general.gain_self_heal_from_player_control
-        && is_campaign
-        && (owner_house.is_human() || owner_house.player_control());
-    let from_allies = rules.general.gain_self_heal_from_allies;
-    if !from_player && !from_allies {
+    let sharing = SharingPolicy::new(session, owner_house, rules);
+    if !sharing.active() {
         return count;
     }
 
     for other in houses.order() {
-        if *other == owner {
-            continue;
-        }
         let Some(house) = houses.get(other) else {
             continue;
         };
-        let player_controlled = house.is_human() || house.player_control();
-        let admitted = (from_player && player_controlled)
-            || (from_allies
-                && (!is_campaign || !player_controlled)
-                && alliances.is_allied(interner, *other, owner));
-        if !admitted {
+        if !sharing.admits(interner, alliances, owner, *other, house) {
             continue;
         }
         count = count.wrapping_add(arm.count(house));
@@ -118,4 +148,39 @@ pub fn contributor_count(
         }
     }
     count
+}
+
+/// Phobos `DrawSelfHealPips`' `hasSelfHeal`: true when the owner or any
+/// admitted house has a positive `arm` counter. The pip is a per-house test,
+/// not the signed sum [`contributor_count`] returns; a negative contributor
+/// cannot hide a positive owner or ally.
+pub fn has_positive_contributor(
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    alliances: &HouseAlliances,
+    owner: InternedId,
+    arm: SelfHealArm,
+    rules: &RuleSet,
+) -> bool {
+    let Some(owner_house) = houses.get(&owner) else {
+        return false;
+    };
+    if !rules.general.gain_self_heal_allow_multiplay_passive && owner_house.multiplay_passive() {
+        return false;
+    }
+    if arm.count(owner_house) > 0 {
+        return true;
+    }
+
+    let sharing = SharingPolicy::new(session, owner_house, rules);
+    if !sharing.active() {
+        return false;
+    }
+
+    houses.order().iter().any(|other| {
+        houses.get(other).is_some_and(|house| {
+            sharing.admits(interner, alliances, owner, *other, house) && arm.count(house) > 0
+        })
+    })
 }

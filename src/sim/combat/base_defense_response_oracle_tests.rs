@@ -133,13 +133,16 @@ fn native_base_response_dispatch_matches_14_represented_original_tails() {
                 0,
                 category != EntityCategory::Infantry,
             );
-            actor
-                .passive_scan
-                .set_passively_acquired_target_for_test(true);
             if category == EntityCategory::Infantry {
                 actor.mission_leaf.set_infantry_doing_verified(-1).unwrap();
             }
+            let actor_id = actor.stable_id();
             sim.substrate.entities.insert(actor);
+            sim.substrate
+                .entities
+                .passive_scan_mut_for_test(actor_id)
+                .unwrap()
+                .set_passively_acquired_target_for_test(true);
         }
         for label in input["base_defense_team"].as_array().into_iter().flatten() {
             install_supplied_base_defense_team(&mut sim, ids[label.as_str().unwrap()]);
@@ -234,7 +237,11 @@ fn native_base_response_dispatch_matches_14_represented_original_tails() {
                 "{name}:{label}"
             );
             assert_eq!(
-                actor.passive_scan.acquired(),
+                sim.substrate
+                    .entities
+                    .passive_scan(actor.stable_id())
+                    .unwrap()
+                    .acquired(),
                 state["passive"] != 0,
                 "{name}:{label}"
             );

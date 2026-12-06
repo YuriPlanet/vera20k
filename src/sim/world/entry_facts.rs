@@ -462,14 +462,14 @@ impl PlainCell {
 #[derive(Clone, Copy)]
 pub(super) enum Blocker<'a> {
     Kept(BlockerFacts),
-    Live(&'a GameEntity, u32),
+    Live(&'a GameEntity, crate::sim::world::MoverFacts, bool, u32),
 }
 
 impl Blocker<'_> {
     pub(super) fn category(&self) -> EntityCategory {
         match *self {
             Self::Kept(facts) => facts.crush.category,
-            Self::Live(b, _) => b.category(),
+            Self::Live(b, _, _, _) => b.category(),
         }
     }
 
@@ -482,7 +482,7 @@ impl Blocker<'_> {
 /// [`BlockerFacts`] and the [`Blocker`] read of each of its facts, from one
 /// list of each fact's read of the blocker `$b` at frame `$frame`.
 macro_rules! blocker_facts {
-    (|$b:ident, $frame:ident| $($(#[$doc:meta])* $fact:ident: $ty:ty = $read:expr,)*) => {
+    (|$b:ident, $mover_facts:ident, $foot_occupation:ident, $frame:ident| $($(#[$doc:meta])* $fact:ident: $ty:ty = $read:expr,)*) => {
         /// What Can_Enter_Cell reads of one blocker in a cell's object list,
         /// at one frame.
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -498,7 +498,12 @@ macro_rules! blocker_facts {
             /// `0x0051BF90` / Unit `0x0073F0A0`); the entity records are the
             /// source of truth, rebuilt every batch. An ask outside a batch
             /// reads them fresh ([`Blocker::Live`]).
-            pub(super) fn of($b: &GameEntity, $frame: u32) -> Self {
+            pub(super) fn of(
+                $b: &GameEntity,
+                $mover_facts: crate::sim::world::MoverFacts,
+                $foot_occupation: bool,
+                $frame: u32,
+            ) -> Self {
                 Self { $($fact: $read,)* }
             }
         }
@@ -511,7 +516,7 @@ macro_rules! blocker_facts {
                 pub(super) fn $fact(&self) -> $ty {
                     match *self {
                         Self::Kept(facts) => facts.$fact,
-                        Self::Live($b, $frame) => $read,
+                        Self::Live($b, $mover_facts, $foot_occupation, $frame) => $read,
                     }
                 }
             )*
@@ -519,11 +524,11 @@ macro_rules! blocker_facts {
     };
 }
 
-blocker_facts! { |b, frame|
+blocker_facts! { |b, mover_facts, foot_occupation_enabled, frame|
     owner: InternedId = b.owner(),
     type_ref: InternedId = b.type_ref(),
     /// Its crush inputs, with its category and Iron Curtain.
-    crush: CrushTarget = CrushTarget::from_entity(b, frame),
+    crush: CrushTarget = CrushTarget::from_entity(b, mover_facts, frame),
     /// Its world coordinate, its cell's x and its body facing.
     position: DriveCoord = crate::sim::movement::ground_pose::position_world_coord(&b.position),
     rx: u16 = b.position.rx(),
@@ -537,7 +542,7 @@ blocker_facts! { |b, frame|
     disguised: bool = b.seldom.disguise.as_ref().is_some_and(|s| s.is_disguised()),
     open_gate: bool = b.is_open_gate(),
     bunker_occupied: bool = b.bunker.occupant().is_some(),
-    foot_occupation: bool = b.foot_occupation_enabled(),
+    foot_occupation: bool = foot_occupation_enabled,
     occupant_slot_a4: bool =
         crate::sim::movement::drive_track::occupant_slot_a4_answers_true(b),
 }
@@ -579,7 +584,12 @@ mod tests {
     }
 
     fn blocker(id: u64, rx: u16) -> BlockerFacts {
-        BlockerFacts::of(&GameEntity::test_default(id, "MTNK", "Americans", rx, 0), 0)
+        BlockerFacts::of(
+            &GameEntity::test_default(id, "MTNK", "Americans", rx, 0),
+            crate::sim::world::MoverFacts::default(),
+            true,
+            0,
+        )
     }
 
     /// A code-2 chain walk every search may share.

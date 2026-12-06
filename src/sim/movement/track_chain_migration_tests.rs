@@ -126,7 +126,6 @@ fn add_blocker(sim: &mut Simulation, moving: bool) {
                         .with_destination_for_test(Some(DriveCoord::cell(20, 9, 0)))
                 ))
         );
-        blocker.set_foot_occupation_enabled(true);
     }
     sim.substrate.entities.insert(blocker);
     *sim.interner = test_interner();
@@ -351,9 +350,8 @@ fn accepted_chain_per_cell_crush_finishes_lifecycle_in_list_order_before_continu
     let position = sim.substrate.entities.get(MOVER).unwrap().position;
     sim.substrate
         .entities
-        .get_mut(MOVER)
+        .mover_facts_mut_for_test(MOVER)
         .unwrap()
-        .mover_facts
         .set_regular_crusher_for_test(true);
     // Two victims prove the saved list successor survives removal of the first.
     for id in [20, 10] {

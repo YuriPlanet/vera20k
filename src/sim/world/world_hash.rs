@@ -372,13 +372,12 @@ impl Simulation {
         let mut cells_or_entities_retain_dummy = false;
         parallel::alongside(
             || {
-                entity_digests =
-                    self::entity_digests(
-                        &self.substrate.entities,
-                        &self.bombs,
-                        &self.session,
-                        &entities,
-                    );
+                entity_digests = self::entity_digests(
+                    &self.substrate.entities,
+                    &self.bombs,
+                    &self.session,
+                    &entities,
+                );
                 cells_or_entities_retain_dummy =
                     cells_anchor_dummy(self.map.resolved_terrain.as_ref())
                         || entities_target_dummy(self.map.resolved_terrain.as_ref(), &entities);
@@ -1508,18 +1507,37 @@ fn entity_digests(
     // one up instead.
     let store = entity_store;
     let mut owed = store.owed_in_value_order();
+    let mut hot_rows = if owed.len() == entities.len() {
+        store.hot_in_value_order()
+    } else {
+        Vec::new()
+    };
     if owed.len() != entities.len() {
         owed = entities
             .iter()
             .map(|entity| store.owed_visits(entity.stable_id()))
             .collect();
+        hot_rows = entities
+            .iter()
+            .map(|entity| {
+                store
+                    .hot_of(entity.stable_id())
+                    .expect("hashed entity is stored")
+            })
+            .collect();
     }
-    let entities: Vec<(&GameEntity, u32)> = entities.iter().copied().zip(owed).collect();
+    let entities: Vec<(&GameEntity, crate::sim::entity_store::HotRow, u32)> = entities
+        .iter()
+        .copied()
+        .zip(hot_rows)
+        .zip(owed)
+        .map(|((entity, hot), owed)| (entity, hot, owed))
+        .collect();
     digests(
         &entities,
         entities.len() >= 4096,
-        |&(entity, owed), hasher| {
-            hash_entity_owed(entity, bombs, frame, owed, hasher);
+        |&(entity, hot, owed), hasher| {
+            hash_entity_owed(entity, hot, bombs, frame, owed, hasher);
             if network {
                 entity.seldom.discovery.hash_network(hasher);
             }
