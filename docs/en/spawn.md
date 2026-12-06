@@ -261,15 +261,16 @@ the room's `official_ruleset` and `options` as the lobby last sent them:
 Other fields are ignored. The launch is read as an in-game player reads it, so a room this build
 cannot play is refused. So is a room with Teams set that puts a computer player on a start another
 player also holds: in-game players' games start it beside them, which `spawn.ini` cannot ask for.
-With the file the game:
+So is a campaign room (an authored campaign or Co-op), whose campaign `spawn.ini` cannot ask for
+either. With the file the game:
 
 - plays the room's `GameMode` with the room's mode settings, and refuses a `spawn.ini` that names
   another mode;
-- plays the room's options whole, as in-game players' games do, whatever `spawn.ini`'s option keys
-  say, since every player's world hashes them. They include the room's
-  [host rules](Networking.md#room-rules), bans, No Harvester Auto-Attack and Teams, which
-  `spawn.ini` has no keys for, in place of the player's own rules. The room's Game Speed must be
-  the relay clock's;
+- plays the room's options whole, as in-game players' games do, in place of what `spawn.ini`'s
+  option keys say (they must still be valid), since every player's world hashes them. They include
+  the room's [host rules](Networking.md#room-rules), bans, No Harvester Auto-Attack and Teams
+  setting, which `spawn.ini` has no keys for, in place of the player's own rules. The room's Game
+  Speed must be the relay clock's;
 - names the map as the room does (`selected_map_file`), since every player's world hashes that
   name, except in a random-map room (below);
 - loads the [official ruleset](lobby-protocol.md#official-online-rulesets) the lobby pinned: from

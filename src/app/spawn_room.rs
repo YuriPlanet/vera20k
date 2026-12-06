@@ -42,6 +42,12 @@ struct RoomFile {
 #[derive(Deserialize)]
 struct RoomOptions {
     launch: SkirmishLaunchSession,
+    /// An authored campaign room's record and stock Co-op's `C0` text, only
+    /// to refuse their rooms: a launch does not play them.
+    #[serde(default)]
+    campaign: Option<serde::de::IgnoredAny>,
+    #[serde(default)]
+    cooperative_campaign: Option<serde::de::IgnoredAny>,
 }
 
 impl SpawnRoom {
@@ -60,6 +66,10 @@ impl SpawnRoom {
     /// build cannot play is refused here, as it would be there.
     pub(crate) fn parse(bytes: &[u8]) -> Result<Self> {
         let room: RoomFile = serde_json::from_slice(bytes)?;
+        ensure!(
+            room.options.campaign.is_none() && room.options.cooperative_campaign.is_none(),
+            "the room plays a campaign, which spawn.ini cannot ask for"
+        );
         let launch = room.options.launch;
         let file = launch
             .selected_map_file
@@ -396,6 +406,16 @@ mod tests {
         assert!(refused(&|json| {
             json.as_object_mut().unwrap().remove("official_ruleset");
         }));
+        // A campaign room: an authored one, or stock Co-op.
+        assert!(refused(&|json| {
+            json["options"]["campaign"] = serde_json::json!({"id": "authored"});
+        }));
+        assert!(refused(&|json| {
+            json["options"]["cooperative_campaign"] = "C0,1,2".into();
+        }));
+        assert!(!refused(&|json| {
+            json["options"]["cooperative_campaign"] = serde_json::Value::Null;
+        }));
     }
 
     /// A room with Teams set starts a computer player whose start another
@@ -454,7 +474,7 @@ mod tests {
     }
 
     /// A launcher's game reads its session from spawn.ini, with no keys for
-    /// the room's host rules, and the room file's rules over it.
+    /// the room's host rules, and the room file's options over it.
     fn spawned_session(room: &SpawnRoom, apply: bool) -> MatchSession {
         let mut launch = room.launch.clone();
         launch.options.host_rules = Default::default();
