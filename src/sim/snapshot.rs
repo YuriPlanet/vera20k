@@ -1074,6 +1074,14 @@ impl GameSnapshot {
             PlayerSaveCells::FixtureBaseline => simulation
                 .restore_map_authority_after_snapshot_load(rules, overlay_registry, None)?,
         };
+        // A save from before the Phobos radiation types keeps its fields in
+        // stock cell totals, which a Phobos game neither damages from nor
+        // decays. With the map attached, they become per-site levels.
+        if !retain_continuation {
+            simulation
+                .radiation
+                .adopt_stock_fields_for_phobos(rules, simulation.map.resolved_terrain.as_ref());
+        }
         // Older headless saves may omit types that had never spawned. Add
         // those canonical names without changing any saved ID, then build
         // the handle table; a missing name must never become sidebar ID zero.
