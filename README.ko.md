@@ -154,7 +154,7 @@ VERA20K는 기본적으로 유리의 복수 원작의 규칙을 사용합니다.
 OpenRA, XCC Mixer, ModEnc 위키, Project Perfect Mod, EA가 GPL로 공개한 Command & Conquer 및 Red Alert 소스 코드, World-Altering Editor, Final Alert, YRpp, Ares, Phobos를 비롯한 많은 프로젝트와 분들께 감사드립니다.
 
 저작권 © 2026 Halvor Nikolai Rusten 및 VERA20K 기여자.
-VERA20K는 정품 레드얼럿 2: 유리의 복수 게임 파일과 호환되도록 만든 독립적인 Rust 재구현 프로젝트입니다. `gamemd.exe`나 기타 정품 유리의 복수 파일은 배포하지 않습니다. VERA20K의 소스 코드는 [GPLv3](LICENSE-GPL) 라이선스에 따라 배포되며, 해당하는 경우 [추가 약관](LEGAL.md#additional-terms)이 적용됩니다([LEGAL.md](LEGAL.md) 참고). 이 프로젝트에는 아래에 명시된 프로젝트를 포함하여 각자의 라이선스가 적용되는 서드파티 오픈 소스 구성 요소도 포함되어 있습니다.
+VERA20K는 정품 레드얼럿 2: 유리의 복수 게임 파일과 호환되도록 만든 독립적인 Rust 재구현 프로젝트입니다. `gamemd.exe`나 기타 정품 유리의 복수 파일은 배포하지 않습니다. VERA20K의 소스 코드는 [GPLv3](LICENSE-GPL) 라이선스에 따라 배포되며, 해당하는 경우 [추가 약관](LEGAL.md#additional-terms)이 적용됩니다([LEGAL.md](LEGAL.md) 참고). 이 프로젝트에는 아래에 명시된 프로젝트를 포함하여 각자의 라이선스가 적용되는 서드파티 오픈 소스 구성 요소도 포함되어 있습니다. VERA20K의 독립 브랜드 아트워크는 All Rights Reserved로 보호되며 GPLv3 라이선스가 적용되지 않고, GPLv3는 상표권이나 브랜드 사용권을 부여하지 않습니다([LEGAL.md](LEGAL.md#vera20k-branding) 참고).
 
 플레이어는 직접 유리의 복수 게임 파일을 준비해야 합니다. Command & Conquer, Red Alert 및 Yuri's Revenge는 Electronic Arts Inc.의 상표입니다. 정품 게임 파일의 소유권은 Electronic Arts에 있으며, 스크린샷과 앱 아이콘(Red Alert 2의 붉은 별)에는 Electronic Arts가 소유한 게임 아트가 포함되어 있습니다. VERA20K는 Electronic Arts와 제휴 관계가 아니며 그 승인을 받은 것도 아닙니다.
 
