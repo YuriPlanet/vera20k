@@ -165,6 +165,10 @@ its progress while another eligible factory remains. The commander can retry a
 shipyard when a suitable shoreline comes within its construction radius.
 
 The commander reevaluates its next actions every `ThinkFrames=` frames.
+Each computer's commander takes its own frame for this, so a match's
+commanders don't all think on one frame: the computer in the first slot
+thinks first on the match's first frame, the one in the second slot a frame
+later, and so on, starting over after `ThinkFrames=` slots.
 
 - **Reads the match.** It counts its own army and remembers each enemy unit
   and building it has seen, for `MemoryFrames=` after it last saw a unit.

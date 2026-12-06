@@ -40,7 +40,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::rules::vera_ai::BrainTuning;
 use crate::sim::command::CommandEnvelope;
 use crate::sim::ext_modules::module_claims;
-use crate::sim::intern::InternedId;
+use crate::sim::intern::{InternedId, StringInterner};
 use crate::sim::world::{FrameEffects, Simulation};
 
 pub(crate) use production::{Plan, player_can_build};
@@ -115,6 +115,62 @@ impl CommanderState {
     /// The building the commander wants moved ahead in the base plan, if any.
     pub(crate) fn wanted_building(&self) -> Option<i32> {
         self.wanted_building
+    }
+
+    /// A commander seated at `frame` in house `array_index` first thinks
+    /// that many frames later, wrapping at `think_frames`. Each house of a
+    /// match then thinks on a frame of its own instead of every commander on
+    /// the same one, as `HouseState::team_phase` spreads the first team
+    /// checks.
+    pub(crate) fn delay_first_think(&mut self, frame: i32, array_index: i32, think_frames: i32) {
+        let phase = array_index.rem_euclid(think_frames.max(1));
+        self.next_think = u32::try_from(frame.saturating_add(phase)).unwrap_or(0);
+    }
+}
+
+/// The commanders' profile table ([`model::Profiles`]), kept between thinks.
+/// A match's rules don't change while it plays
+/// ([`crate::sim::runtime::SimResources::rules`]), and every rules type is
+/// interned before play, so a table stands while the interner has the names
+/// it was built with; one built before a type was interned would lack it.
+/// Never saved or hashed. A copy of the world starts without one.
+#[derive(Default)]
+pub(crate) struct ProfilesCache {
+    table: Option<(usize, model::Profiles)>,
+    #[cfg(test)]
+    builds: usize,
+}
+
+impl Clone for ProfilesCache {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl ProfilesCache {
+    /// The table for `interner`'s names, with how many names it was built
+    /// with: the kept one while those are all the names, else a new one.
+    fn take(&mut self, interner: &StringInterner, rules: &RuleSet) -> (usize, model::Profiles) {
+        match self.table.take() {
+            Some(kept) if kept.0 == interner.len() => kept,
+            _ => {
+                #[cfg(test)]
+                {
+                    self.builds += 1;
+                }
+                (interner.len(), model::Profiles::new(interner, rules))
+            }
+        }
+    }
+
+    fn keep(&mut self, table: (usize, model::Profiles)) {
+        self.table = Some(table);
+    }
+
+    /// How many tables were built.
+    #[cfg(test)]
+    pub(crate) fn builds_for_test(&self) -> usize {
+        self.builds
     }
 }
 
@@ -378,7 +434,7 @@ impl Simulation {
         if due.is_empty() {
             return false;
         }
-        let mut profiles = model::Profiles::new(&self.interner, rules);
+        let (names, mut profiles) = self.commander_profiles.take(&self.interner, rules);
         let mut spawned = false;
         for (owner, forces, production) in due {
             let (tuning, reopen_naval) = {
@@ -438,6 +494,7 @@ impl Simulation {
                 spawned |= self.apply_house_order_groups(groups, rules, effects);
             }
         }
+        self.commander_profiles.keep((names, profiles));
         spawned
     }
 

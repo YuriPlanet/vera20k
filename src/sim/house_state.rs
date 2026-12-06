@@ -1794,7 +1794,11 @@ impl HouseState {
     /// `TeamDelays=` plus the house's team phase, as SetDifficulty arms it
     /// from the rules' (`0x004F7102..0x004F712D`), and takes its own
     /// `RepairDelay=` in place of the difficulty row's (House+1C0). Original
-    /// AI keeps what SetDifficulty stored.
+    /// AI keeps what SetDifficulty stored. A commander seated here first
+    /// thinks `array_index` frames on, wrapping at its `ThinkFrames=`
+    /// ([`CommanderState::delay_first_think`]).
+    ///
+    /// [`CommanderState::delay_first_think`]: crate::sim::vera_commander::CommanderState::delay_first_think
     pub(crate) fn play_ai_profile(
         &mut self,
         profile: crate::rules::vera_ai::AiProfile,
@@ -1803,7 +1807,18 @@ impl HouseState {
         frame: i32,
     ) {
         self.ai_profile = profile;
+        let seated = self.vera_commander.is_some();
         self.select_vera_commander(rules);
+        if !seated && self.vera_commander.is_some() {
+            let tuning = self
+                .ai_rules(rules)
+                .vera_brain_tuning()
+                .cloned()
+                .unwrap_or_default();
+            if let Some(commander) = self.vera_commander_mut() {
+                commander.delay_first_think(frame, array_index, tuning.think_frames);
+            }
+        }
         if profile == crate::rules::vera_ai::AiProfile::Original {
             return;
         }

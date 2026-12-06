@@ -4118,3 +4118,135 @@ fn witness_kill_answers_each_commander_by_its_own_sight() {
         "out of sight and gap: only the commander with a spy satellite counts it"
     );
 }
+
+/// The rules of a two-computer arena whose commanders play Brutal.
+fn commander_arena() -> (RuleSet, Simulation) {
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
+    use crate::sim::house_state::HouseState;
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n2=Germans\n[InfantryTypes]\n0=E1\n[E1]\nStrength=125\nSight=8\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena(&rules, 7);
+    // A second computer, in the arena's third house.
+    let germans = sim.interner.intern("Germans");
+    let mut house = HouseState::new(germans, 0, None, false, 0, 10);
+    house.set_current_iq_for_test(rules.general.max_iq_levels);
+    sim.houses.register(house);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    (rules, sim)
+}
+
+/// Seats `owner`'s Brutal commander in its house, as the launch does.
+fn seat_commander(sim: &mut Simulation, rules: &RuleSet, owner: InternedId) {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::house_state::HouseDifficulty;
+
+    let index = sim.houses.order().iter().position(|&o| o == owner).unwrap() as i32;
+    let frame = sim.session.binary_frame() as i32;
+    let house = sim.houses.get_mut(&owner).unwrap();
+    house.set_difficulty_for_test(HouseDifficulty::Hard);
+    house.play_ai_profile(AiProfile::Vera, rules, index, frame);
+}
+
+fn think_frames(sim: &Simulation, rules: &RuleSet, owner: InternedId) -> u32 {
+    let tuning = sim.houses[&owner]
+        .ai_rules(rules)
+        .vera_brain_tuning()
+        .cloned()
+        .unwrap_or_default();
+    tuning.think_frames as u32
+}
+
+#[test]
+fn a_commander_first_thinks_its_house_index_of_frames_on() {
+    use crate::rules::vera_ai::AiProfile;
+
+    crate::test_fixture::on_game_stack(|| {
+        let (rules, mut sim) = commander_arena();
+        let owner = sim.interner.get("Russians").unwrap();
+        seat_commander(&mut sim, &rules, owner);
+        let think = think_frames(&sim, &rules, owner) as i32;
+        assert!(
+            think > 7,
+            "the cases below need a period of more than 7 frames"
+        );
+        let house = sim.houses.get_mut(&owner).unwrap();
+        for (index, frame, first) in [
+            (0, 0, 0),
+            (1, 0, 1),
+            (7, 100, 107),
+            (think, 0, 0),
+            (think + 1, 5, 6),
+            (-1, 0, think - 1),
+        ] {
+            house.keep_team_ai();
+            house.play_ai_profile(AiProfile::Vera, &rules, index, frame);
+            assert_eq!(
+                house.vera_commander().unwrap().next_think,
+                first as u32,
+                "house {index} seated at frame {frame}"
+            );
+        }
+        // A commander already seated keeps its time.
+        house.play_ai_profile(AiProfile::Vera, &rules, 3, 50);
+        assert_eq!(
+            house.vera_commander().unwrap().next_think,
+            (think - 1) as u32
+        );
+    });
+}
+
+#[test]
+fn a_matchs_commanders_think_on_frames_of_their_own_from_one_profile_table() {
+    crate::test_fixture::on_game_stack(|| {
+        let (rules, mut sim) = commander_arena();
+        let owners = [
+            sim.interner.get("Russians").unwrap(),
+            sim.interner.get("Germans").unwrap(),
+        ];
+        for owner in owners {
+            seat_commander(&mut sim, &rules, owner);
+        }
+        let think = think_frames(&sim, &rules, owners[0]);
+        let start = sim.session.binary_frame();
+        let next =
+            |sim: &Simulation, owner| sim.houses[&owner].vera_commander().unwrap().next_think;
+        // The frame of each think, from the next one it sets.
+        let mut thought: [Vec<u32>; 2] = Default::default();
+        let run = |sim: &mut Simulation, ticks: u32, thought: &mut [Vec<u32>; 2]| {
+            for _ in 0..ticks {
+                let before = owners.map(|owner| next(&*sim, owner));
+                sim.advance_tick(&[], Some(&rules), None, None, 33);
+                for (seen, (&owner, was)) in thought.iter_mut().zip(owners.iter().zip(before)) {
+                    let now = next(&*sim, owner);
+                    if now != was {
+                        seen.push(now - think);
+                    }
+                }
+            }
+        };
+        run(&mut sim, 2 * think + 3, &mut thought);
+        // Russians in house 0 think at once, Germans in house 2 two frames on.
+        assert_eq!(thought[0], [start, start + think, start + 2 * think]);
+        let two_on: Vec<u32> = thought[0].iter().map(|frame| frame + 2).collect();
+        assert_eq!(thought[1], two_on);
+        assert_eq!(
+            sim.commander_profiles.builds_for_test(),
+            1,
+            "every think takes the one table"
+        );
+
+        sim.interner.intern("A NAME THE TABLE NEVER SAW");
+        let mut later: [Vec<u32>; 2] = Default::default();
+        run(&mut sim, think, &mut later);
+        assert_eq!(later.map(|frames| frames.len()), [1, 1]);
+        assert_eq!(
+            sim.commander_profiles.builds_for_test(),
+            2,
+            "a new name makes a new table"
+        );
+    });
+}
