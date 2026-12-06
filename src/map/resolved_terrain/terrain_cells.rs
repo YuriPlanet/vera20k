@@ -131,7 +131,10 @@ impl TerrainCells {
 /// cell recalc (`cell_recalc`) and the overlay projection (`mutation`). The
 /// rest keep the stored value through the shadow, so for a shadow and its
 /// stored cell this is their equality with fewer compares. A field either
-/// comes to write must move to the compared list.
+/// comes to write must move to the compared list: a write to an uncompared
+/// field is lost whenever the compared ones are unchanged, as
+/// [`TerrainCells::end_shadow`] then keeps the stored cell, and only its
+/// debug assertion would notice.
 fn recalc_fields_eq(a: &ResolvedTerrainCell, b: &ResolvedTerrainCell) -> bool {
     let ResolvedTerrainCell {
         // Never written by a recalc.

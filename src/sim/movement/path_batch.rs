@@ -878,9 +878,11 @@ pub(super) fn deferred_path_request(
 }
 
 /// Push a request [`deferred_path_request`] answered, as
-/// [`defer_path_search_in`] would have: within one movement pass only
-/// `id`'s own commit claims its ready answer, the left-out maps change only
-/// when the pass starts, and nothing a commit writes before the push is read
+/// [`defer_path_search_in`] would have. The answer still holds: ready
+/// answers are added, unclaimed, only when the pass starts and are then only
+/// claimed (by their own Foot's registration), so a Foot the worker found
+/// without an unclaimed answer still has none; the left-out maps change only
+/// when the pass starts; and nothing a commit writes before the push is read
 /// by [`heads_for_own_cell`].
 pub(super) fn register_deferred_path_search(
     path_batch: &mut Option<PathBatch>,
