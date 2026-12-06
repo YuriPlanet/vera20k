@@ -704,6 +704,7 @@ pub(crate) use object_sound::trigger_play_sound_at_random_waypoint;
 #[cfg(test)]
 pub(crate) use planning::encode_planning_order_record;
 pub(crate) use playfield_membership::promote_entity_playfield_membership_after_move;
+pub(crate) use projectile_collision::ProjectileCollisionWorld;
 pub(crate) use projectile_collision::map_coordinates_legal;
 pub(crate) use selection_voice::deploy_voice_request;
 #[cfg(test)]

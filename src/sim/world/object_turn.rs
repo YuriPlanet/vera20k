@@ -1784,6 +1784,7 @@ impl Simulation {
                     playfield_bounds: self.playfield_bounds(),
                     playfield_size_height: self.playfield_size_height(),
                     occupancy: &self.substrate.occupancy,
+                    hidden_occupation: &self.substrate.hidden_occupation,
                     entities: &self.substrate.entities,
                     bombs: &self.bombs,
                     voxel_anims: &self.substrate.voxel_anims,
@@ -1794,6 +1795,7 @@ impl Simulation {
                     fog: &self.fog,
                     alliances: &self.house_alliances,
                     unit_voice_visit_interest: &self.unit_voice_visit_interest,
+                    object_custom_sounds: &self.object_custom_sounds,
                     active_wave_links: &self.active_wave_links,
                     teams: &self.team_script_vm,
                     houses: &self.houses,
@@ -1804,7 +1806,7 @@ impl Simulation {
                     planning: &self.planning,
                     receiver_fixture: &self.receiver_fixture,
                     radiation: &self.radiation,
-                    idle_sleep_on: self.idle_sleep.is_on(),
+                    idle_sleep: &self.idle_sleep,
                     rules,
                     dummy: &dummy,
                 };
@@ -1817,8 +1819,20 @@ impl Simulation {
                 match plan {
                     super::parallel_ai::PreMovePlan::NonEntity => non_entities.push(stable_id),
                     super::parallel_ai::PreMovePlan::Deferred => deferred_phase1.push(idx),
+                    super::parallel_ai::PreMovePlan::SteadyFoot {
+                        slot,
+                        newly_steady: true,
+                        ..
+                    } => {
+                        self.substrate
+                            .entities
+                            .publish_resting_marks_at_slot(slot, stable_id, None, true);
+                    }
                     super::parallel_ai::PreMovePlan::SleepCounted { .. }
-                    | super::parallel_ai::PreMovePlan::SteadyFoot { .. } => {}
+                    | super::parallel_ai::PreMovePlan::SteadyFoot {
+                        newly_steady: false,
+                        ..
+                    } => {}
                 }
             }
             let mut deferred_suspended: Vec<(usize, SuspendedFoot)> = Vec::new();
@@ -1963,6 +1977,7 @@ impl Simulation {
                         super::parallel_ai::PreMovePlan::SteadyFoot {
                             slot,
                             entered_quiet,
+                            newly_steady: _,
                             advance_stage,
                             body_frame_before_process,
                         } => {
@@ -1980,10 +1995,12 @@ impl Simulation {
                                 || self.substrate.entities.owner_changes() != owner_changes_before
                                 || outcome.bridge_state_changed
                                 || (house_heal_due
-                                    && self.substrate.occupancy.building_entries()
-                                        != building_entries_before);
+                                    && (self.substrate.occupancy.building_entries()
+                                        != building_entries_before
+                                        || outcome.destroyed_structure));
                             if let Some(candidate) = super::parallel_ai::try_commit_pure_steady_foot(
                                 &mut self.substrate.entities,
+                                &self.bombs,
                                 &self.unit_voice_visit_interest,
                                 &mut self.idle_sleep,
                                 binary_frame,
@@ -2326,10 +2343,14 @@ impl Simulation {
                 }
             }
 
-            // Phase 4: non-Entity LogicVector objects (Bullets, Waves, Anims,
-            // VoxelAnims, Spotlights, ParticleSystems, TerrainObjects) plus
-            // newly appended objects spawned during Phases 2-4.
+            // Phase 4: non-Entity LogicVector objects (parallel Bullet flight,
+            // parallel pure Anim steps, serial Waves/VoxelAnims/Spotlights/
+            // ParticleSystems/TerrainObjects) plus newly appended objects
+            // spawned during Phases 1-4.
             if walked.is_ok() {
+                let mut bullet_ids: Vec<u64> = Vec::new();
+                let mut anim_ids: Vec<u64> = Vec::new();
+                let mut other_non_entities: Vec<u64> = Vec::new();
                 for stable_id in non_entities {
                     if self.substrate.logic.removals() != logic_removals_before
                         && !self
@@ -2340,21 +2361,181 @@ impl Simulation {
                     {
                         continue;
                     }
-                    #[cfg(any(test, feature = "test-support"))]
-                    let _draw_context = crate::sim::rng::observe_logic_object(stable_id);
-                    enter_turn_stream(&mut self.scenario_rng, *self.turn_streams, stable_id);
-                    let visited = visit_live_object(
-                        self,
-                        stable_id,
-                        VisitStage::Full,
-                        rules,
-                        &mut object_ctx,
-                        &mut outcome,
-                    );
-                    leave_turn_stream(&mut self.scenario_rng, *self.turn_streams, stable_id);
-                    if let Err(error) = visited {
-                        walked = Err(error);
-                        break;
+                    if self.projectiles.get(stable_id).is_some() {
+                        bullet_ids.push(stable_id);
+                    } else if self.substrate.anims.get(stable_id).is_some() {
+                        anim_ids.push(stable_id);
+                    } else {
+                        other_non_entities.push(stable_id);
+                    }
+                }
+
+                // Phase 4a: parallel projectile flight & collision probe, then
+                // deterministic serial detonations/trailers/expirations.
+                if !bullet_ids.is_empty() {
+                    let deferred_bullets = {
+                        let _area = crate::sim::frame_profile::area(
+                            crate::sim::frame_profile::phase::BULLETS,
+                        );
+                        let plans = {
+                            let view = crate::sim::combat::parallel_bullets::ParallelBulletView {
+                                projectiles: &self.projectiles,
+                                entities: &self.substrate.entities,
+                                occupancy: &self.substrate.occupancy,
+                                terrain_objects: self.terrain_objects.objects(),
+                                interner: &self.interner,
+                                alliances: &self.house_alliances,
+                                terrain: self.map.resolved_terrain.as_ref(),
+                                overlays: self.map.overlay_grid.as_ref(),
+                                ares_firestorm: &self.ares_firestorm,
+                                map_size: super::map_size_diamond(
+                                    self.playfield_bounds(),
+                                    self.playfield_size_height(),
+                                ),
+                                binary_frame: self.session.binary_frame(),
+                                module_flight_active:
+                                    crate::sim::ext_modules::projectiles::module_flight_active(
+                                        &self.trigger_runtime,
+                                        &self.ext_modules,
+                                    ),
+                                rules,
+                                dummy: &dummy,
+                            };
+                            crate::sim::combat::parallel_bullets::compute_bullet_batch(
+                                &view,
+                                &bullet_ids,
+                            )
+                        };
+                        crate::sim::combat::parallel_bullets::apply_pure_bullet_batch(
+                            &mut self.projectiles,
+                            &bullet_ids,
+                            plans,
+                        )
+                    };
+                    for stable_id in deferred_bullets {
+                        if self.substrate.logic.removals() != logic_removals_before
+                            && !self
+                                .substrate
+                                .logic
+                                .first_append_number(stable_id)
+                                .is_some_and(|num| num < initial_appended_mark)
+                        {
+                            continue;
+                        }
+                        #[cfg(any(test, feature = "test-support"))]
+                        let _draw_context = crate::sim::rng::observe_logic_object(stable_id);
+                        enter_turn_stream(&mut self.scenario_rng, *self.turn_streams, stable_id);
+                        let visited = visit_live_object(
+                            self,
+                            stable_id,
+                            VisitStage::Full,
+                            rules,
+                            &mut object_ctx,
+                            &mut outcome,
+                        );
+                        leave_turn_stream(&mut self.scenario_rng, *self.turn_streams, stable_id);
+                        if let Err(error) = visited {
+                            walked = Err(error);
+                            break;
+                        }
+                    }
+                }
+
+                // Phase 4b: parallel pure Anim steps (after bullet detonations so
+                // owner-attached anims observe any PointerExpired inactivation),
+                // then deterministic serial spawning/damaging/retiring anims.
+                if walked.is_ok() && !anim_ids.is_empty() {
+                    if self.substrate.logic.removals() != logic_removals_before {
+                        anim_ids.retain(|&id| {
+                            self.substrate
+                                .logic
+                                .first_append_number(id)
+                                .is_some_and(|num| num < initial_appended_mark)
+                        });
+                    }
+                    let deferred_anims = if anim_ids.is_empty() {
+                        Vec::new()
+                    } else {
+                        let _area = crate::sim::frame_profile::area(
+                            crate::sim::frame_profile::phase::EFFECTS,
+                        );
+                        let plans = {
+                            let view = crate::sim::anim_class::parallel_anim::ParallelAnimView {
+                                anims: &self.substrate.anims,
+                                pending_delete: &self.substrate.pending_delete,
+                                interner: &self.interner,
+                                rules,
+                                binary_frame: self.session.binary_frame(),
+                                has_overlay_registry: object_ctx.overlay_registry.is_some(),
+                            };
+                            crate::sim::anim_class::parallel_anim::compute_anim_batch(
+                                &view, &anim_ids,
+                            )
+                        };
+                        crate::sim::anim_class::parallel_anim::apply_pure_anim_batch(
+                            &mut self.substrate.anims,
+                            &anim_ids,
+                            &plans,
+                        )
+                    };
+                    for stable_id in deferred_anims {
+                        if self.substrate.logic.removals() != logic_removals_before
+                            && !self
+                                .substrate
+                                .logic
+                                .first_append_number(stable_id)
+                                .is_some_and(|num| num < initial_appended_mark)
+                        {
+                            continue;
+                        }
+                        #[cfg(any(test, feature = "test-support"))]
+                        let _draw_context = crate::sim::rng::observe_logic_object(stable_id);
+                        enter_turn_stream(&mut self.scenario_rng, *self.turn_streams, stable_id);
+                        let visited = visit_live_object(
+                            self,
+                            stable_id,
+                            VisitStage::Full,
+                            rules,
+                            &mut object_ctx,
+                            &mut outcome,
+                        );
+                        leave_turn_stream(&mut self.scenario_rng, *self.turn_streams, stable_id);
+                        if let Err(error) = visited {
+                            walked = Err(error);
+                            break;
+                        }
+                    }
+                }
+
+                // Phase 4c: remaining non-Entity objects (Waves, VoxelAnims,
+                // Spotlights, ParticleSystems, TerrainObjects).
+                if walked.is_ok() {
+                    for stable_id in other_non_entities {
+                        if self.substrate.logic.removals() != logic_removals_before
+                            && !self
+                                .substrate
+                                .logic
+                                .first_append_number(stable_id)
+                                .is_some_and(|num| num < initial_appended_mark)
+                        {
+                            continue;
+                        }
+                        #[cfg(any(test, feature = "test-support"))]
+                        let _draw_context = crate::sim::rng::observe_logic_object(stable_id);
+                        enter_turn_stream(&mut self.scenario_rng, *self.turn_streams, stable_id);
+                        let visited = visit_live_object(
+                            self,
+                            stable_id,
+                            VisitStage::Full,
+                            rules,
+                            &mut object_ctx,
+                            &mut outcome,
+                        );
+                        leave_turn_stream(&mut self.scenario_rng, *self.turn_streams, stable_id);
+                        if let Err(error) = visited {
+                            walked = Err(error);
+                            break;
+                        }
                     }
                 }
             }

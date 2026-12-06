@@ -1981,7 +1981,7 @@ pub(super) fn switch_anim_type(
 /// The damage step's gate (`AnimClass::AI 0x00424513..0x00424532`): the
 /// type's Damage is above zero (zero, negative and unordered are refused) and
 /// the anim does not bounce (`+0x194`).
-fn deals_frame_damage(config: &AnimTypeRuntimeConfig, anim: &AnimObject) -> bool {
+pub(super) fn deals_frame_damage(config: &AnimTypeRuntimeConfig, anim: &AnimObject) -> bool {
     f64::from_bits(config.damage.bits()) > 0.0 && anim.bounce.is_none()
 }
 
@@ -1989,7 +1989,7 @@ fn deals_frame_damage(config: &AnimTypeRuntimeConfig, anim: &AnimObject) -> bool
 /// frame (`+0x298`, zero meaning Start already ran Middle) calls Middle
 /// unless the anim is bouncing (`+0x194`, the constructor's byte, which a
 /// `Next=` switch keeps), before the boundary tail.
-fn reaches_middle(config: &AnimTypeRuntimeConfig, anim: &AnimObject) -> bool {
+pub(super) fn reaches_middle(config: &AnimTypeRuntimeConfig, anim: &AnimObject) -> bool {
     middle_frame(config)
         .is_some_and(|middle| config.start.wrapping_add(anim.runtime.current_frame) == middle)
         && anim.bounce.is_none()
