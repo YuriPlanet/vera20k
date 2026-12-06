@@ -1159,7 +1159,7 @@ Properties of a `Techno`. Only the final row supports modifiers.
 | `Destination` | ref | R | own | v1 | Move destination (cell or object), or 0 |
 | `WeaponReady` | bool | R | own | v1 | Primary weapon cooldown finished |
 | `Deployed` | bool | R | own | v1 | Deployed |
-| `OnMap` | bool | R | seen | v1 | 0.4.1. The object stands on the map: alive and not in limbo. An object still in its factory, carried by a transport or garrisoning a building reads 0; `find` lists such objects too, so a `OnMap=1` clause keeps only those on the map |
+| `OnMap` | bool | R | seen | v1 | 0.4.1. The object stands on the map: alive (IsAlive) and not in limbo. An object still in its factory, carried by a transport or garrisoning a building reads 0; `find` lists such objects too, so an `OnMap=1` clause keeps only those on the map. An object playing its death sequence, or an infantry corpse, still reads 1 until it is removed: test `HealthPercent` for that |
 | `UnderConstruction` | bool | R | seen | v1 | Building is in its construction animation |
 | `Parasite` | ref | R | own | v1 | Parasite unit attached to it, or 0 |
 | `ControlGroup` | int | R | Client only | v1 (phase 2) | Local control group number, or −1. `Unsupported` in the simulation |

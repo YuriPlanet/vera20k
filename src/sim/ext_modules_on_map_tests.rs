@@ -59,6 +59,12 @@ fn on_map_leaves_out_a_passenger() {
         })
         .collect();
     assert_eq!(read, [(1, Status::Ok), (1, Status::Ok), (0, Status::Ok)]);
+    // `has_kind` reports it, so a module can test for it.
+    assert!(super::has_kind(
+        &scene.runtime.resources.rules,
+        vera20k_wasm_ext::TABLE_PROPERTY,
+        on_map
+    ));
     // Every American object, then those with `OnMap=1`: one fewer.
     let mut body = query_wat(1024, 0, None, americans, 0, &[]);
     body += &query_wat(1280, 0, None, americans, 0, &[("OnMap", 1)]);

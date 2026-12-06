@@ -13,7 +13,7 @@
 //! | Own house | every `all` and `own` property | — |
 //! | Other house (allies too) | — | `Name`, `Country`, `Side`, `Index`, `IsDefeated`, `IsHuman`, `IsCivilian`, `Relation`; the rest `Refused` |
 //! | Own object, own superweapon | every `all`, `own`, `seen` property | — |
-//! | Other object seen now | — | `Type`, `Owner`, `Category`, `Health`, `Strength`, `HealthPercent`, `X`, `Y`, `Z`, `Cell`, `UnderConstruction`, `DoorOpen`, `Animating`, tint, laser trail and `ImageOverride`; the rest `Refused` |
+//! | Other object seen now | — | `Type`, `Owner`, `Category`, `Health`, `Strength`, `HealthPercent`, `X`, `Y`, `Z`, `Cell`, `OnMap`, `UnderConstruction`, `DoorOpen`, `Animating`, tint, laser trail and `ImageOverride`; the rest `Refused` |
 //! | Other object not seen now | — | `Gone` (and `find` skips it) |
 //! | Other house's superweapon | — | `Refused` |
 //! | Cell | `LandType`, `Height`, `Waypoint`, `Zone.*` always; `Overlay`, `Ore`, `Obstructed`, `Passable.*` in current sight; `Revealed`, `Placeable` for the own house | as for this player |
