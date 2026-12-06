@@ -13,7 +13,7 @@ lang: zh-CN
 TargetZoneScanType=same  ; same、any 或 inrange
 ```
 
-搜寻目标的单位，或按脚本攻击某类目标的队员（脚本动作 0 与 57），会遍历地图上的每个对象，跳过不在自身移动区域内的那些——移动区域即 `MovementZone` 允许它从当前位置抵达的范围。
+搜寻目标的单位、按脚本攻击某类目标的队员（脚本动作 0 与 57），或运行 Phobos 自带攻击动作（10000–10017）的队员，会遍历地图上的每个对象，跳过不在自身移动区域内的那些——移动区域即 `MovementZone` 允许它从当前位置抵达的范围。
 
 - `same`（默认）：跳过，与原版一致。
 - `any`：可以选中这些目标。
@@ -23,13 +23,32 @@ TargetZoneScanType=same  ; same、any 或 inrange
 
 来源：`TechnoTypeExt` 读取该键（`src/Ext/TechnoType/Body.cpp`），`TechnoExt::AllowedTargetByZone`（`src/Ext/Techno/Body.cpp`）借助 `src/Ext/Techno/Hooks.TargetEvaluation.cpp` 中的钩子 `TechnoClass_GreatestThreat_MapZoneSetContext`（0x6F9C67）与 `TechnoClass_EvaluateObject_MapZone`（0x6F7E47）做判断，替换掉原版 `TechnoClass::Evaluate_Candidate` 在 0x6F7E47..0x6F7EA1 处的测试。
 
+## Phobos 攻击动作
+
+10000–10017 是 Phobos 自带的攻击任务，走同一条扫描，因此也受同一个区域判断：
+
+- `10000`–`10004` 选最近的目标，`10005`–`10009` 选最远的目标。
+- `10010`–`10013` 选威胁最近的，`10014`–`10017` 选威胁最远的。
+- 名字里带 `…Type…` 的动作把参数当作 `[AITargetTypes]` 的键；`RandomAttackType…` 再从该列表中随机抽一项。
+
+```ini
+[AITargetTypes]
+0=HTNK,MTNK
+```
+
+`Repeat…` 动作会持续攻击，直到队伍没有目标或没有弹药；`Single…` 动作打完一个目标就结束。
+
 ## VERA20K 的归属
 
 - `rules/object_type.rs` — 按类型的读取（`TargetZoneScanType`）。
+- `rules/ruleset/loading.rs` — `[AITargetTypes]` 列表。
 - `rules/phobos_switch.rs` — Phobos 是否生效（`RuleSet::phobos`）。
-- `sim/combat/greatest_threat.rs` — 遍历全部对象时的区域判断（`zone_admits`）。
+- `sim/combat/greatest_threat.rs` — 遍历全部对象时的区域判断（`zone_admits`）与保留顺序。
+- `sim/team_script_vm/actions/phobos_attack.rs` — 动作表、列表选择、目标分配与重复处理。
 
 ## 残留
 
-- Phobos 自己那几条做同样判断的攻击脚本动作尚未移植。
 - 使用 `inrange` 时，若某个武器槽是空的（该类型没有这件武器），单位会跳过目标；Phobos 会去读那件缺失的武器。
+- 威胁最近/最远的动作仍使用共享扫描的原生威胁分，而不是 Phobos 自带的威胁值公式；`…Closer…` 与 `…Farther…` 距离动作使用队长距离。
+- Phobos 的 30 帧无目标等待和动作 12000（`WaitIfNoTarget`）尚未移植；没有目标的 `Repeat…` 动作会在本次访问直接结束。
+- `RandomAttackType…` 本次索敌只认抽中的那一项，下次重新抽；Phobos 会把抽中的项存到队伍上，而且它的 `EvaluateObjectWithMask` 接受列表中的任意一项。

@@ -6,6 +6,7 @@
 use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::retail_ini_fixture::{RetailBattleRules, retail_battle_rules_with_map_patch};
+use crate::sim::combat::ThreatOrder;
 use crate::sim::combat::threat_range::ScanMission;
 use crate::sim::world::greatest_threat_represented;
 use crate::sim::world::intern_rule_type_ids;
@@ -13,10 +14,14 @@ use crate::sim::world::intern_rule_type_ids;
 /// Retail rules with a map that gives the Rhino `any` and the Grizzly
 /// `inrange`, which turns Phobos on.
 fn phobos_rules() -> Option<RetailBattleRules> {
-    let rules = retail_battle_rules_with_map_patch(&IniFile::from_str(
+    phobos_rules_with_patch(
         "[HTNK]\nTargetZoneScanType=any\n[MTNK]\nTargetZoneScanType=InRange\n\
          [APOC]\nTargetZoneScanType=nowhere\n",
-    ))?;
+    )
+}
+
+fn phobos_rules_with_patch(patch: &str) -> Option<RetailBattleRules> {
+    let rules = retail_battle_rules_with_map_patch(&IniFile::from_str(patch))?;
     assert!(rules.rules.phobos());
     Some(rules)
 }
@@ -67,6 +72,138 @@ fn hunt_takes_ship(rules: &RuleSet, hunter: &str, ship_x: u16) -> bool {
     )
     .and_then(crate::sim::combat::TargetKind::object_id)
         == Some(ship)
+}
+
+/// `PhobosAttack`'s leader-distance order: with two Destroyers in the water,
+/// returns `(target, near destroyer, far destroyer)`.
+fn attack_takes_ship(rules: &RuleSet, order: ThreatOrder) -> (Option<u64>, u64, u64) {
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 1, 48);
+    crate::sim::arena_fixture::flood(
+        &mut sim,
+        rules,
+        48,
+        (0..48).flat_map(|y| (24..48).map(move |x| (x, y))),
+    );
+    intern_rule_type_ids(&mut sim.interner, rules);
+    sim.resolve_type_handles(rules);
+    let hunter = sim
+        .spawn_object("HTNK", "Russians", 20, 24, 64, rules)
+        .expect("tank on land");
+    let near = sim
+        .spawn_object("DEST", "Americans", 26, 24, 64, rules)
+        .expect("near destroyer");
+    let far = sim
+        .spawn_object("DEST", "Americans", 40, 24, 64, rules)
+        .expect("far destroyer");
+    let target = greatest_threat_represented(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.bombs,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.terrain_objects,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.map.zone_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        &sim.power_states,
+        rules,
+        None,
+        hunter,
+        ScanMission::PhobosAttack {
+            mask: 0,
+            only_target_house_enemy: false,
+            order,
+            target_type: None,
+            target_item: None,
+        },
+        None,
+    )
+    .and_then(crate::sim::combat::TargetKind::object_id);
+    (target, near, far)
+}
+
+#[test]
+fn phobos_attack_distance_orders_keep_the_nearest_and_farthest() {
+    let Some(phobos) = phobos_rules() else {
+        return;
+    };
+    let (nearest, near, far) = attack_takes_ship(&phobos.rules, ThreatOrder::Nearest);
+    assert_eq!(nearest, Some(near));
+    let (farthest, _, far) = attack_takes_ship(&phobos.rules, ThreatOrder::Farthest);
+    assert_eq!(farthest, Some(far));
+}
+
+/// `AITargetTypes` action: the list admits only its named types even when a
+/// nearer, otherwise legal enemy is outside the list.
+#[test]
+fn phobos_attack_type_list_filters_candidates() {
+    let Some(phobos) =
+        phobos_rules_with_patch("[AITargetTypes]\n0=DEST\n[HTNK]\nTargetZoneScanType=any\n")
+    else {
+        return;
+    };
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&phobos.rules, 1, 48);
+    crate::sim::arena_fixture::flood(
+        &mut sim,
+        &phobos.rules,
+        48,
+        (0..48).flat_map(|y| (24..48).map(move |x| (x, y))),
+    );
+    intern_rule_type_ids(&mut sim.interner, &phobos.rules);
+    sim.resolve_type_handles(&phobos.rules);
+    let hunter = sim
+        .spawn_object("HTNK", "Russians", 20, 24, 64, &phobos.rules)
+        .expect("tank on land");
+    let nearby_outside_list = sim
+        .spawn_object("HTNK", "Americans", 22, 24, 64, &phobos.rules)
+        .expect("nearby tank");
+    let listed = sim
+        .spawn_object("DEST", "Americans", 26, 24, 64, &phobos.rules)
+        .expect("listed destroyer");
+    let target = greatest_threat_represented(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.bombs,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.terrain_objects,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.map.zone_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        &sim.power_states,
+        &phobos.rules,
+        None,
+        hunter,
+        ScanMission::PhobosAttack {
+            mask: 0,
+            only_target_house_enemy: false,
+            order: ThreatOrder::Nearest,
+            target_type: Some(0),
+            target_item: None,
+        },
+        None,
+    )
+    .and_then(crate::sim::combat::TargetKind::object_id);
+    assert_eq!(target, Some(listed));
+    assert_ne!(target, Some(nearby_outside_list));
 }
 
 /// `inrange`: the Grizzly's 105mm (`Range=5.75`) reaches a ship two cells off

@@ -187,6 +187,7 @@ pub(crate) use threat_posed::live_threat_posed;
 /// `TechnoClass::Greatest_Threat @ 0x006F8DF0`. Re-exported because the mask
 /// is chosen by the mission handlers in `sim/world/`, not inside `combat/`.
 pub use threat_range::ScanMission;
+pub(crate) use threat_range::ThreatOrder;
 pub(crate) use world_fire::estimated_damage_on;
 
 // Shared between combat's children, which reach them through `super::`.

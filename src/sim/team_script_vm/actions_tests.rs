@@ -1366,3 +1366,86 @@ fn script_action_51_plays_an_animation_and_finishes_the_step() {
     assert!(loops[1] > 1);
     assert_eq!(u16::from(loops[0]), u16::from(loops[1]) * 3);
 }
+
+/// Phobos' `RepeatAttackCloserThreat` (10010) is one of its own attack
+/// missions. Its `GreatestThreat` walk must apply `TargetZoneScanType=`: the
+/// `any` tank takes the Destroyer across the water, while the default `same`
+/// tank has no target there.
+#[test]
+fn phobos_attack_action_10010_follows_the_target_zone() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::retail_ini_fixture::retail_battle_rules_with_map_patch;
+
+    for (zone, expected_ship) in [("any", true), ("same", false)] {
+        let patch = format!("[HTNK]\nTargetZoneScanType={zone}\n");
+        let Some(retail) = retail_battle_rules_with_map_patch(&IniFile::from_str(&patch)) else {
+            return;
+        };
+        let rules = retail.rules;
+        assert!(rules.phobos());
+        let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 0x10010, 48);
+        crate::sim::arena_fixture::flood(
+            &mut sim,
+            &rules,
+            48,
+            (0..48).flat_map(|y| (24..48).map(move |x| (x, y))),
+        );
+        intern_rule_type_ids(&mut sim.interner, &rules);
+        sim.resolve_type_handles(&rules);
+        let hunter = sim
+            .spawn_object("HTNK", "Russians", 20, 24, 64, &rules)
+            .expect("tank on land");
+        let ship = sim
+            .spawn_object("DEST", "Americans", 26, 24, 64, &rules)
+            .expect("destroyer on water");
+        let owner = sim.substrate.entities.get(hunter).unwrap().owner();
+        let script = sim.interner.intern("PHOBOS-ATTACK-SCRIPT");
+        let type_id = sim.interner.intern("PHOBOS-ATTACK-TYPE");
+        let force = sim.interner.intern("PHOBOS-ATTACK-FORCE");
+        sim.team_script_vm.register_script(TeamScriptDefinition {
+            id: script,
+            source: TeamAiDefinitionSource::FixedAimd,
+            actions: vec![TeamScriptAction {
+                action_id: 10010,
+                argument: 0,
+            }],
+        });
+        sim.team_script_vm
+            .register_task_force(TeamTaskForceDefinition {
+                id: force,
+                group: -1,
+                source: TeamAiDefinitionSource::FixedAimd,
+                entries: vec![TeamTaskForceEntry {
+                    count: 1,
+                    member_type: member_type_identity(sim.substrate.entities.get(hunter).unwrap()),
+                }],
+            });
+        sim.team_script_vm.register_team_type(TeamTypeDefinition {
+            id: type_id,
+            script_id: script,
+            task_force_id: force,
+            priority: 0,
+            is_base_defense: false,
+            suicide: false,
+            aggressive: true,
+            combined_movement_zone: crate::rules::locomotor_type::MovementZone::Normal,
+            base_zone_relation_enforced: true,
+            transport_crossing_required: false,
+        });
+        let team = sim
+            .team_script_vm
+            .create_team(owner, script, vec![hunter], 0);
+        sim.team_script_vm
+            .teams
+            .get_mut(&team)
+            .unwrap()
+            .team_type_id = Some(type_id);
+        sim.team_step_script(team, &rules, None, &mut FrameEffects::default());
+        let target = sim.team_script_vm.team(team).unwrap().mission_target;
+        assert_eq!(
+            target == Some(TeamTarget::Object(ship)),
+            expected_ship,
+            "TargetZoneScanType={zone} produced {target:?}"
+        );
+    }
+}

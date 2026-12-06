@@ -894,6 +894,12 @@ impl RuleSet {
         self.phobos
     }
 
+    /// Phobos' `[AITargetTypes]` lists, in key order. Empty unless the rules
+    /// carry the section; the Phobos attack actions are their only readers.
+    pub fn ai_target_types(&self) -> &[Vec<String>] {
+        &self.ai_target_types
+    }
+
     /// Test-only override for a fixture built from retail rules, where adding a
     /// Phobos key would mean rebuilding every layer. Production reads the
     /// switch from the rules instead.

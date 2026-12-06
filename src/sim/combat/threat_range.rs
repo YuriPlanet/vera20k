@@ -212,6 +212,31 @@ pub enum ScanMission {
         mask: u32,
         only_target_house_enemy: bool,
     },
+    /// Phobos' own attack script actions (`Mission_Attack` in
+    /// `Ext/Script/Mission.Attack.cpp`): a team leader's `GreatestThreat`
+    /// walk over every object, with the target-zone test and the selected
+    /// `AITargetTypes` list. `order` keeps the closest or farthest candidate;
+    /// `target_type` is an index into that section and `target_item` narrows
+    /// it to one entry for the random-list actions.
+    PhobosAttack {
+        mask: u32,
+        only_target_house_enemy: bool,
+        order: ThreatOrder,
+        target_type: Option<usize>,
+        target_item: Option<usize>,
+    },
+}
+
+/// How a Phobos attack action keeps the best candidate. The native scan keeps
+/// the strictly greatest score; `Least` is its farther-threat order and
+/// `Nearest`/`Farthest` are the leader-distance orders (`calcThreatMode` 2/3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum ThreatOrder {
+    #[default]
+    Greatest,
+    Least,
+    Nearest,
+    Farthest,
 }
 
 impl ScanMission {
@@ -224,6 +249,7 @@ impl ScanMission {
             Self::AreaGuard => 2,
             Self::Hunt => 0,
             Self::Quarry { mask, .. } => mask,
+            Self::PhobosAttack { mask, .. } => mask,
         }
     }
 
@@ -234,8 +260,33 @@ impl ScanMission {
             Self::Quarry {
                 only_target_house_enemy: true,
                 ..
+            } | Self::PhobosAttack {
+                only_target_house_enemy: true,
+                ..
             }
         )
+    }
+
+    /// The Phobos attack's keep order, or the native greatest score for every
+    /// other caller.
+    pub(crate) const fn threat_order(self) -> ThreatOrder {
+        match self {
+            Self::PhobosAttack { order, .. } => order,
+            _ => ThreatOrder::Greatest,
+        }
+    }
+
+    /// The `[AITargetTypes]` list and optional selected entry for a Phobos
+    /// attack action.
+    pub(crate) const fn phobos_target_type(self) -> Option<(usize, Option<usize>)> {
+        match self {
+            Self::PhobosAttack {
+                target_type: Some(target_type),
+                target_item,
+                ..
+            } => Some((target_type, target_item)),
+            _ => None,
+        }
     }
 }
 

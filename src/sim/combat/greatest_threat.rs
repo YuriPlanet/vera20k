@@ -605,6 +605,33 @@ fn finish_score(score: i32) -> Option<i32> {
     Some(score.max(1))
 }
 
+/// The scan's keep test. Native keeps the strictly greatest score from -1;
+/// Phobos' farther attack modes keep the least from `i32::MAX`.
+fn initial_best_score(order: super::ThreatOrder) -> i32 {
+    match order {
+        super::ThreatOrder::Greatest | super::ThreatOrder::Farthest => -1,
+        super::ThreatOrder::Least | super::ThreatOrder::Nearest => i32::MAX,
+    }
+}
+
+fn keeps_score(order: super::ThreatOrder, score: i32, best: i32) -> bool {
+    match order {
+        super::ThreatOrder::Greatest | super::ThreatOrder::Farthest => score > best,
+        super::ThreatOrder::Least | super::ThreatOrder::Nearest => score < best,
+    }
+}
+
+/// The leader-distance score of Phobos' `calcThreatMode` 2/3. Only the order
+/// of the candidates matters, so squared leptons keep it exact and cheap.
+fn phobos_distance_score(ctx: &ScanContext<'_>, candidate: &GameEntity) -> i32 {
+    let from = object_get_coords(ctx.scanner, ctx.terrain);
+    let to = object_get_coords(candidate, ctx.terrain);
+    let dx = i64::from(from.x) - i64::from(to.x);
+    let dy = i64::from(from.y) - i64::from(to.y);
+    let dz = i64::from(from.z) - i64::from(to.z);
+    (dx * dx + dy * dy + dz * dz).clamp(1, i64::from(i32::MAX)) as i32
+}
+
 /// The ring index at which the native walk returns early once it holds a
 /// candidate (`0x006F9AE2..0x006F9B0A`; both divides truncate toward zero).
 fn is_early_return_ring(ring: i32, radius: i32) -> bool {
@@ -1764,8 +1791,9 @@ pub(crate) fn greatest_threat(
     let mut best: Option<u64> = None;
     // `local_50 = -1` — the keep test is strictly greater, so a score of 0 (the
     // lowest an accepted candidate can carry, and itself a rejection) can never
-    // displace nothing.
-    let mut best_score: i32 = -1;
+    // displace nothing. A Phobos farther attack keeps the least instead.
+    let order = attacker.scan_mission.threat_order();
+    let mut best_score: i32 = initial_best_score(order);
     let mut walk = WalkArgs {
         flags,
         // `PUSH -0x1 @ 0x006F92A3`: the ring callsites pass no zone.
@@ -1829,7 +1857,7 @@ pub(crate) fn greatest_threat(
                 score,
             });
         }
-        if score > best_score {
+        if keeps_score(order, score, best_score) {
             best_score = score;
             best = Some(candidate_id);
         }
@@ -1881,14 +1909,15 @@ pub(crate) fn greatest_threat(
                         score,
                     });
                 }
-                if score > best_score {
+                if keeps_score(order, score, best_score) {
                     best_score = score;
                     best = Some(candidate_id);
                 }
             }
             // `0x006F9563..0x006F958B` (and the other three passes): each cell
             // offers a wall while no object is held, strictly better only.
-            if best.is_none() {
+            // Phobos' attack walk has no wall arm.
+            if order == super::ThreatOrder::Greatest && best.is_none() {
                 let score = wall_threat_score(&ctx, &mut state, coord);
                 if score > wall.map_or(0, |(_, best)| best) {
                     wall = Some((coord, score));
@@ -2163,10 +2192,12 @@ fn global_list_scan(
 ) -> Option<u64> {
     let mut best: Option<u64> = None;
     // `local_50 = -1` on the ring path; the same strictly-greater keep, so a
-    // score of 0 (itself a rejection) can never displace nothing.
-    let mut best_score: i32 = -1;
+    // score of 0 (itself a rejection) can never displace nothing. Phobos'
+    // farther attack modes reverse the keep.
+    let order = ctx.attacker.scan_mission.threat_order();
+    let mut best_score: i32 = initial_best_score(order);
     let mut keep = |candidate: &GameEntity, score: i32| {
-        if score > best_score {
+        if keeps_score(order, score, best_score) {
             best_score = score;
             best = Some(candidate.stable_id());
         }
@@ -2664,6 +2695,24 @@ fn evaluate_candidate(
     // without the legacy partial fire-error filter; G2b below owns the full
     // native probe, including early REARM before later target-legality gates.
     let candidate_obj = ctx.interner.object_type(candidate.type_ref(), ctx.rules)?;
+    // Phobos `ScriptExt::EvaluateObjectWithMask`'s `[AITargetTypes]` arm: a
+    // type-list action admits only the named types and ignores the mask.
+    if let Some((list_index, target_item)) = ctx.attacker.scan_mission.phobos_target_type() {
+        let list = ctx.rules.ai_target_types().get(list_index)?;
+        let wanted = |object: &ObjectType| {
+            list.iter()
+                .any(|name| name.eq_ignore_ascii_case(&object.id))
+        };
+        let admitted = match target_item {
+            Some(item) => list
+                .get(item)
+                .is_some_and(|name| name.eq_ignore_ascii_case(&candidate_obj.id)),
+            None => wanted(candidate_obj),
+        };
+        if !admitted {
+            return None;
+        }
+    }
     let scanner_facts = &ctx.scanner_facts;
     let candidate_facts = techno_target_facts(
         candidate,
@@ -3289,6 +3338,15 @@ fn evaluate_candidate(
     // selection: the same scanner, candidate and ally answer; with no
     // weapon selected (`None`) the score skips the term and falls back to
     // `GuardRange=` for term E (`0x0070CF81`).
+    //
+    // Phobos' calcThreatMode 2/3 wants the leader-distance order only, after
+    // the same candidate gates; it does not read a threat score.
+    if matches!(
+        ctx.attacker.scan_mission.threat_order(),
+        super::ThreatOrder::Nearest | super::ThreatOrder::Farthest
+    ) {
+        return Some(phobos_distance_score(ctx, candidate));
+    }
     let pair = ThreatPair {
         frame: ctx.frame,
         scorer: ctx.scanner,
