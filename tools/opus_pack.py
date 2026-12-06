@@ -144,6 +144,9 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit(f'{args.out} exists; name a new folder')
     asset = str(args.asset.resolve(strict=True))
     src = args.src.resolve(strict=True)
+    out_resolved = args.out.resolve()
+    if out_resolved == src or out_resolved.is_relative_to(src):
+        raise SystemExit(f'{args.out} must not be inside {args.src}')
     with tempfile.TemporaryDirectory(dir=args.work) as work_name:
         work = Path(work_name)
         report = build(asset, src, args.out, work, args.jobs)
@@ -162,7 +165,8 @@ def build(asset: str, src: Path, out: Path, work: Path, jobs: int) -> dict:
         names |= ini_tokens(text)
         if ini in THEME_INIS:
             theme_sounds |= {
-                match.lower() for match in re.findall(r'(?im)^\s*Sound\s*=\s*([^\s;]+)', text)
+                match.lower().removesuffix('.wav')
+                for match in re.findall(r'(?im)^\s*Sound\s*=\s*([^\s;]+)', text)
             }
     (work / 'names.txt').write_text('\n'.join(sorted(names)), encoding='utf-8')
 

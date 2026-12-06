@@ -61,10 +61,21 @@ pub fn write_mix(entries: &[(i32, &[u8])]) -> Result<Vec<u8>, String> {
         .map_err(|_| format!("{} entries; a MIX holds at most 65535", entries.len()))?;
     let mut order: Vec<usize> = (0..entries.len()).collect();
     order.sort_by_key(|&at| entries[at].0);
-    let body_len: usize = entries.iter().map(|(_, body)| body.len()).sum();
-    let body_size =
-        u32::try_from(body_len).map_err(|_| format!("{body_len} bytes exceed a MIX body"))?;
-    let mut out = Vec::with_capacity(10 + entries.len() * 12 + body_len);
+    let mut body_size = 0u32;
+    for &(_, body) in entries {
+        let len = u32::try_from(body.len())
+            .map_err(|_| format!("{} bytes exceed a MIX entry", body.len()))?;
+        body_size = body_size
+            .checked_add(len)
+            .ok_or_else(|| "entries exceed a MIX body".to_owned())?;
+    }
+    let body_len = usize::try_from(body_size)
+        .map_err(|_| format!("{body_size} bytes exceed address space"))?;
+    let total = 10usize
+        .checked_add(entries.len().saturating_mul(12))
+        .and_then(|n| n.checked_add(body_len))
+        .ok_or_else(|| "MIX archive size overflows address space".to_owned())?;
+    let mut out = Vec::with_capacity(total);
     out.extend_from_slice(&0u16.to_le_bytes());
     out.extend_from_slice(&0u16.to_le_bytes());
     out.extend_from_slice(&count.to_le_bytes());
@@ -121,17 +132,19 @@ pub fn rebuild(
         }
     }
     let mut entries: Vec<(i32, &[u8])> = Vec::new();
+    let mut replaced_ids: HashSet<i32> = HashSet::new();
     for entry in archive.entries() {
         if removed.contains(&entry.id) {
             continue;
         }
         if let Some((name, _)) = added.get(&entry.id) {
-            report.replaced.push((*name).to_owned());
+            if replaced_ids.insert(entry.id) {
+                report.replaced.push((*name).to_owned());
+            }
             continue;
         }
         let body = archive
-            .get_by_id(entry.id)
-            .filter(|body| body.len() == entry.size as usize)
+            .entry_bytes(entry)
             .ok_or_else(|| format!("entry {:08X} lies outside the archive", entry.id))?;
         entries.push((entry.id, body));
         report.kept += 1;
@@ -168,11 +181,17 @@ fn rebuild_command(args: &[String]) -> Result<serde_json::Value, String> {
                 add.push((name.to_owned(), read(Path::new(path))?));
             }
             "--add-dir" => {
-                let mut files: Vec<PathBuf> = std::fs::read_dir(value)
+                let mut files: Vec<PathBuf> = Vec::new();
+                for entry in std::fs::read_dir(value)
                     .map_err(|error| format!("{value}: {error}"))?
-                    .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-                    .filter(|path| path.is_file())
-                    .collect();
+                {
+                    let path = entry
+                        .map_err(|error| format!("{value}: {error}"))?
+                        .path();
+                    if path.is_file() {
+                        files.push(path);
+                    }
+                }
                 files.sort();
                 for path in files {
                     let name = path
@@ -188,6 +207,9 @@ fn rebuild_command(args: &[String]) -> Result<serde_json::Value, String> {
     }
     let archive = open_archive(input)?;
     let (bytes, report) = rebuild(&archive, &drop, &add)?;
+    // Unmap `input` before writing `output` so in-place rebuilds never
+    // truncate or fail on an actively mapped archive.
+    std::mem::drop(archive);
     // Read back what was written, as the game will.
     let written = MixArchive::from_bytes(bytes.clone()).map_err(|error| error.to_string())?;
     if written.entry_count() != report.kept + report.added
@@ -247,6 +269,9 @@ pub fn export(
             .ok_or_else(|| "audio.idx does not parse".to_owned())?;
         for entry in index.entries() {
             let name = entry.name.to_ascii_lowercase();
+            if written.contains(&name) {
+                continue;
+            }
             let decoded = index
                 .get(&entry.name)
                 .and_then(|(entry, data)| decode_bag_audio(entry, data))
@@ -285,7 +310,7 @@ pub fn export(
             report.unnamed.push(format!("{:08X}", entry.id as u32));
             continue;
         };
-        let Some(body) = archive.get_by_id(entry.id) else {
+        let Some(body) = archive.entry_bytes(entry) else {
             report.failed.push(name.to_owned());
             continue;
         };
@@ -296,12 +321,13 @@ pub fn export(
         let stem = name
             .len()
             .checked_sub(4)
-            .filter(|&dot| name[dot..].eq_ignore_ascii_case(".wav"))
-            .map_or(name, |dot| &name[..dot])
+            .filter(|&dot| name.get(dot..).is_some_and(|ext| ext.eq_ignore_ascii_case(".wav")))
+            .and_then(|dot| name.get(..dot))
+            .unwrap_or(name)
             .to_ascii_lowercase();
-        claimed.insert(entry.id);
-        report.entries.push(name.to_owned());
         if written.contains(&stem) {
+            claimed.insert(entry.id);
+            report.entries.push(name.to_owned());
             report.shadowed.push(name.to_owned());
             continue;
         }
@@ -316,8 +342,10 @@ pub fn export(
         let pcm = wav_bytes(&samples, wav.channels, wav.sample_rate)
             .ok_or_else(|| format!("{name}: no WAV header describes it"))?;
         write(&stem, &pcm)?;
+        claimed.insert(entry.id);
+        report.entries.push(name.to_owned());
         report.sounds.push(ExportedSound {
-            frames: samples.len() / usize::from(wav.channels.max(1)),
+            frames: samples.len() / usize::from(wav.channels),
             name: stem.clone(),
             source: "wav",
             sample_rate: wav.sample_rate,
@@ -340,6 +368,14 @@ fn export_command(args: &[String]) -> Result<serde_json::Value, String> {
     let out = Path::new(out);
     std::fs::create_dir_all(out).map_err(|error| format!("{}: {error}", out.display()))?;
     let report = export(&archive, &names, |name, wav| {
+        if name.is_empty()
+            || name.contains('/')
+            || name.contains('\\')
+            || name == "."
+            || name == ".."
+        {
+            return Err(format!("refusing unsafe export name {name:?}"));
+        }
         let path = out.join(format!("{name}.wav"));
         std::fs::write(&path, wav).map_err(|error| format!("{}: {error}", path.display()))
     })?;
@@ -350,7 +386,9 @@ fn export_command(args: &[String]) -> Result<serde_json::Value, String> {
 
 /// The canonical 44-byte 16-bit PCM WAV header and samples.
 fn wav_bytes(samples: &[i16], channels: u16, sample_rate: u32) -> Option<Vec<u8>> {
-    let channels = channels.max(1);
+    if channels == 0 || sample_rate == 0 {
+        return None;
+    }
     let data_len = u32::try_from(samples.len().checked_mul(2)?).ok()?;
     let block_align = channels.checked_mul(2)?;
     let byte_rate = sample_rate.checked_mul(u32::from(block_align))?;
