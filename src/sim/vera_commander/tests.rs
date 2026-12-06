@@ -3095,11 +3095,12 @@ fn explored_tech_building_stays_visible_after_scout_leaves_under_shroud() {
         "[Countries]\n0=Americans\n1=Russians\n\
          [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
          [InfantryTypes]\n0=E1\n1=ENGINEER\n\
-         [BuildingTypes]\n0=GAPILE\n1=CAOILD\n\
+         [BuildingTypes]\n0=GAPILE\n1=CAOILD\n2=GAP\n\
          [E1]\nStrength=100\nCost=100\nSpeed=4\nSight=6\nOwner=Americans,Russians\n\
          [ENGINEER]\nStrength=75\nCost=500\nSpeed=4\nSight=4\nOwner=Americans,Russians\nEngineer=yes\n\
          [GAPILE]\nStrength=600\nCost=500\nSight=6\nOwner=Americans,Russians\nFactory=InfantryType\n\
-         [CAOILD]\nStrength=1000\nCapturable=yes\nNeedsEngineer=yes\n",
+         [CAOILD]\nStrength=1000\nCapturable=yes\nNeedsEngineer=yes\n\
+         [GAP]\nStrength=300\nGapGenerator=yes\nGapRadiusInCells=5\nPowered=no\n",
     ))
     .unwrap();
     let mut sim = rival_arena_with_size(&rules, 92, 64);
@@ -3118,20 +3119,25 @@ fn explored_tech_building_stays_visible_after_scout_leaves_under_shroud() {
     let mut memory = view::Memory::default();
 
     // Unexplored oil derrick outside sight must NOT appear in view.tech.
+    sim.session.set_binary_frame_for_test(50);
     let v0 = view::View::read_with_memory(&sim, &rules, &profiles, owner, false, false, Some(&memory))
         .unwrap();
     assert!(v0.tech.is_empty(), "unexplored oil derrick must stay hidden");
 
-    // Scout walks next to the oil derrick, spots it, and memory records it.
+    // Scout walks next to the oil derrick at frame 100, spots it, and memory records it.
+    sim.session.set_binary_frame_for_test(100);
     let scout_id = sim.spawn_object("E1", "Americans", 34, 10, 0, &rules).unwrap();
     let v1 = view::View::read_with_memory(&sim, &rules, &profiles, owner, false, false, Some(&memory))
         .unwrap();
     assert_eq!(v1.tech, vec![(oil_id, (36, 10))]);
     let _ = v1.remember(&sim, &profiles, &mut memory, 9000, &mut Vec::new());
+    assert_eq!(memory.seen_frame((36, 10)), 100);
 
-    // Scout dies/leaves: under standard shroud (!fog_of_war), the explored oil
-    // derrick remains known in view.tech so an engineer sent to it does not abort.
+    // Scout dies/leaves: at frame 500 under standard shroud (!fog_of_war), the
+    // explored oil derrick remains known in view.tech, AND `remember` must NOT
+    // refresh `seen_frame((36, 10))` while out of sight (so re-scouting still works).
     sim.substrate.entities.remove(scout_id);
+    sim.session.set_binary_frame_for_test(500);
     let v2 = view::View::read_with_memory(&sim, &rules, &profiles, owner, false, false, Some(&memory))
         .unwrap();
     assert_eq!(
@@ -3139,9 +3145,39 @@ fn explored_tech_building_stays_visible_after_scout_leaves_under_shroud() {
         vec![(oil_id, (36, 10))],
         "explored tech building must stay in view.tech after scout leaves under shroud"
     );
+    let _ = v2.remember(&sim, &profiles, &mut memory, 9000, &mut Vec::new());
+    assert_eq!(
+        memory.seen_frame((36, 10)),
+        100,
+        "remembering an out-of-sight explored tech building must not refresh seen_at"
+    );
+
+    // When `explore_again` clears `memory.explored`, `seen_at` still preserves
+    // the explored tech building under standard shroud.
+    memory.explored.clear();
+    let v_reexplore =
+        view::View::read_with_memory(&sim, &rules, &profiles, owner, false, false, Some(&memory))
+            .unwrap();
+    assert_eq!(
+        v_reexplore.tech,
+        vec![(oil_id, (36, 10))],
+        "clearing memory.explored for explore_again must not forget explored tech buildings"
+    );
+
+    // A hostile Gap Generator covering the out-of-sight explored oil derrick hides it again.
+    let gap_id = sim.spawn_object("GAP", "Russians", 36, 11, 0, &rules).unwrap();
+    let v_gapped =
+        view::View::read_with_memory(&sim, &rules, &profiles, owner, false, false, Some(&memory))
+            .unwrap();
+    assert!(
+        v_gapped.tech.is_empty(),
+        "hostile Gap Generator must re-shroud out-of-sight explored tech buildings"
+    );
+    sim.substrate.entities.remove(gap_id);
 
     // Under Fog of War, out-of-sight tech buildings must NOT be re-exposed by
-    // memory, but an active engineer trip to it stays alive until it gets sight.
+    // memory, and an active engineer trip must move safely toward the cell (never
+    // issuing CaptureBuilding while unseen) and not be hijacked by a secondary tech.
     sim.session.game_options_mut_for_test().fog_of_war = true;
     let v3 = view::View::read_with_memory(&sim, &rules, &profiles, owner, false, false, Some(&memory))
         .unwrap();
@@ -3151,6 +3187,9 @@ fn explored_tech_building_stays_visible_after_scout_leaves_under_shroud() {
     );
 
     let eng_id = sim.spawn_object("ENGINEER", "Americans", 12, 10, 0, &rules).unwrap();
+    // Spawn a second visible oil derrick near base to verify it does not hijack
+    // the engineer already mid-trip to the fogged `oil_id`.
+    let _oil2_id = sim.spawn_object("CAOILD", "Russians", 14, 10, 0, &rules).unwrap();
     let mut fog_state = CommanderState::default();
     fog_state.memory = memory;
     fog_state.army.hut_trips.insert(
@@ -3158,9 +3197,9 @@ fn explored_tech_building_stays_visible_after_scout_leaves_under_shroud() {
         army::HutTrip {
             hut: oil_id,
             cell: (36, 10),
-            since: 0,
+            since: 100,
             nearest: 24 * 24,
-            nearer_at: 0,
+            nearer_at: 100,
         },
     );
     let tuning = BrainTuning::default();
@@ -3177,14 +3216,41 @@ fn explored_tech_building_stays_visible_after_scout_leaves_under_shroud() {
     assert_eq!(
         fog_state.army.hut_trips.get(&eng_id).map(|t| t.hut),
         Some(oil_id),
-        "under fog of war, an active engineer trip must not abort before seeing the target"
+        "under fog of war, an active engineer trip must not abort or be hijacked before seeing the target"
     );
     assert!(
         groups.iter().flatten().any(|env| matches!(
             env.payload,
-            Command::Move { entity_id, .. } | Command::CaptureBuilding { engineer_id: entity_id, .. }
-                if entity_id == eng_id
+            Command::Move { entity_id, .. } if entity_id == eng_id
         )),
-        "engineer on active fogged trip must still receive movement/capture orders"
+        "engineer on active fogged trip must receive Move orders while target is unseen"
+    );
+    assert!(
+        !groups.iter().flatten().any(|env| matches!(
+            env.payload,
+            Command::CaptureBuilding { engineer_id, .. } if engineer_id == eng_id
+        )),
+        "engineer on active fogged trip must NOT emit CaptureBuilding on an unseen target"
+    );
+
+    // If `oil_id` is destroyed while fogged and the house gets sight of (36, 10),
+    // `think` immediately sees it is gone and terminates the trip (no 1800-frame freeze).
+    sim.substrate.entities.remove(oil_id);
+    sim.spawn_object("E1", "Americans", 34, 11, 0, &rules).unwrap();
+    sim.session.set_binary_frame_for_test(600);
+    let _ = think(
+        &sim,
+        &rules,
+        &profiles,
+        &tuning,
+        owner,
+        &mut fog_state,
+        Dice::new(1),
+        true,
+    );
+    assert_ne!(
+        fog_state.army.hut_trips.get(&eng_id).map(|t| t.hut),
+        Some(oil_id),
+        "once engineer gets sight of destroyed fogged target, trip must terminate immediately"
     );
 }

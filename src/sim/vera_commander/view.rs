@@ -540,7 +540,7 @@ impl View {
         let known_landmark = |cell: (u16, u16)| {
             sight.sees(cell)
                 || (!fog_of_war
-                    && memory.is_some_and(|mem| mem.is_explored(cell))
+                    && memory.is_some_and(|mem| mem.is_explored(cell) || mem.seen_frame(cell) > 0)
                     && !sight.in_hostile_gap(cell))
         };
         tech.retain(|&(_, cell)| known_landmark(cell));
@@ -636,7 +636,9 @@ impl View {
             }
         }
         for &(_, cell) in self.tech.iter().chain(self.huts.iter()) {
-            memory.mark_explored(cell, self.frame);
+            if self.sight.sees(cell) {
+                memory.mark_explored(cell, self.frame);
+            }
         }
         for object in &self.seen {
             memory.objects.insert(

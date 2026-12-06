@@ -3052,3 +3052,206 @@ fn engineers_repair_trip_stalls_tech_capture_logs_and_hut_fallback_works() {
         "when tech route is lethal, engineer should fall back to mending a safe broken bridge hut"
     );
 }
+
+#[test]
+fn engineers_repair_filters_and_hunt_or_ifv_handoff() {
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [InfantryTypes]\n0=ENGINEER\n\
+         [VehicleTypes]\n0=FV\n1=HTNK\n\
+         [BuildingTypes]\n0=GAYARD\n1=NOREPAIR\n2=CHEAP\n3=GAREFN\n\
+         [Warheads]\n0=AP\n1=HE\n2=Mechanical\n\
+         [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [HE]\nVerses=100%,100%,100%,70%,70%,35%,75%,40%,20%,80%,100%\n\
+         [Mechanical]\nVerses=0%,0%,0%,100%,100%,100%,0%,0%,0%,100%,100%\n\
+         [InvisibleLow]\nAG=yes\n\
+         [AAHeatSeeker2]\nAA=yes\nAG=yes\n\
+         [HoverMissile]\nDamage=25\nROF=50\nRange=6\nProjectile=AAHeatSeeker2\nWarhead=HE\n\
+         [RepairBullet]\nDamage=-50\nROF=80\nRange=1.8\nProjectile=InvisibleLow\nWarhead=Mechanical\n\
+         [120mm]\nDamage=90\nROF=65\nRange=5.75\nProjectile=InvisibleLow\nWarhead=AP\n\
+         [ENGINEER]\nStrength=75\nArmor=none\nCost=500\nSpeed=4\nEngineer=yes\nIFVMode=1\n\
+         [FV]\nStrength=200\nArmor=light\nCost=600\nSpeed=10\nPassengers=1\nSizeLimit=1\nGunner=yes\nTurretCount=4\nWeaponCount=2\nWeapon1=HoverMissile\nWeapon2=RepairBullet\n\
+         [HTNK]\nStrength=400\nArmor=heavy\nCost=900\nSpeed=6\nPrimary=120mm\n\
+         [GAYARD]\nStrength=1000\nCost=1000\nNaval=yes\nRepairable=yes\n\
+         [NOREPAIR]\nStrength=1000\nCost=1500\nRepairable=no\n\
+         [CHEAP]\nStrength=1000\nCost=400\nRepairable=yes\n\
+         [GAREFN]\nStrength=1000\nCost=2000\nRepairable=yes\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 93, 64);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let eng_ty = sim.interner.get("ENGINEER").unwrap();
+    let fv_ty = sim.interner.get("FV").unwrap();
+    let tank_ty = sim.interner.get("HTNK").unwrap();
+    let yard_ty = sim.interner.get("GAYARD").unwrap();
+    let norep_ty = sim.interner.get("NOREPAIR").unwrap();
+    let cheap_ty = sim.interner.get("CHEAP").unwrap();
+    let refn_ty = sim.interner.get("GAREFN").unwrap();
+    let profiles = Profiles::new(&sim.interner, &rules);
+
+    // 1. Repair fallback ignores naval, unrepairable, cheap (<500), and >50% HP
+    //    buildings, selecting only the eligible severely damaged land Refinery.
+    let eng = Own {
+        type_id: eng_ty,
+        ..engineer_at(1, (14, 10))
+    };
+    let mk_bldg = |id, type_id, cell, hp| Own {
+        type_id,
+        category: crate::map::entities::EntityCategory::Structure,
+        kind: Kind::Building,
+        hp,
+        ..engineer_at(id, cell)
+    };
+    let naval = mk_bldg(101, yard_ty, (15, 10), 200);
+    let norep = mk_bldg(102, norep_ty, (16, 10), 200);
+    let cheap = mk_bldg(103, cheap_ty, (17, 10), 200);
+    let healthy = mk_bldg(104, refn_ty, (18, 10), 700);
+    let eligible = mk_bldg(105, refn_ty, (22, 10), 400);
+    let mut view = huts_view(
+        200,
+        vec![eng.clone(), naval, norep, cheap, healthy, eligible],
+        Vec::new(),
+    );
+    view.base_center = (10, 10);
+    view.map_size = (64, 64);
+    let tuning = BrainTuning {
+        fill_carriers: true,
+        ..BrainTuning::default()
+    };
+    let mut state = ArmyState::default();
+    let mut orders = Orders::new(InternedId::default(), 200, 200);
+    let mut log = Vec::new();
+    bridges::engineers(
+        &sim,
+        &rules,
+        &profiles,
+        &view,
+        &tuning,
+        &mut state,
+        &mut orders,
+        None,
+        None,
+        &mut log,
+    );
+    assert_eq!(
+        state.hut_trips.get(&1).map(|t| t.hut),
+        Some(105),
+        "repair fallback must skip naval/unrepairable/cheap/healthy buildings and repair eligible GAREFN"
+    );
+
+    // 2. `Orders::needing` treats an engineer stuck in native `MissionType::Hunt`
+    //    as idle when `commander_control` is true, so the commander can reclaim it.
+    let hunt_eng = Own {
+        type_id: eng_ty,
+        mission: Some(MissionType::Hunt),
+        ..engineer_at(2, (12, 10))
+    };
+    let mut cmd_orders = Orders::new(InternedId::default(), 300, 300);
+    cmd_orders.commander_control = true;
+    let mut hunt_state = ArmyState::default();
+    hunt_state.orders.insert(
+        2,
+        LastOrder {
+            kind: MOVE,
+            target: 0,
+            frame: 295,
+        },
+    );
+    assert_eq!(
+        cmd_orders.needing(&mut hunt_state, &[&hunt_eng], MOVE, 0, Some((25, 10))),
+        vec![2],
+        "commander_control Orders::needing must reclaim an engineer in MissionType::Hunt"
+    );
+
+    // 3. `fill_carriers` must NOT steal an engineer on an active `hut_trips`,
+    //    but MUST board an engineer whose prior CAPTURE trip ended and cleared.
+    let fv = Own {
+        type_id: fv_ty,
+        category: crate::map::entities::EntityCategory::Unit,
+        kind: Kind::Vehicle,
+        hp: 200,
+        ..engineer_at(20, (12, 10))
+    };
+    let mut own_ifv = vec![eng.clone(), fv.clone()];
+    for i in 0..6u64 {
+        own_ifv.push(Own {
+            type_id: tank_ty,
+            category: crate::map::entities::EntityCategory::Unit,
+            kind: Kind::Vehicle,
+            hp: 400,
+            ..engineer_at(30 + i, (10 + i as u16, 12))
+        });
+    }
+    let mut ifv_view = huts_view(1000, own_ifv, Vec::new());
+    ifv_view.base_center = (10, 10);
+    ifv_view.map_size = (64, 64);
+    let free: Vec<&Own> = ifv_view
+        .own
+        .iter()
+        .filter(|u| u.kind != Kind::Engineer)
+        .collect();
+    let mut ifv_state = ArmyState::default();
+    // Active hut_trip -> engineer must NOT be stolen by Repair IFV.
+    ifv_state.hut_trips.insert(
+        1,
+        HutTrip {
+            hut: 999,
+            cell: (40, 10),
+            since: 950,
+            nearest: 26 * 26,
+            nearer_at: 950,
+        },
+    );
+    let mut ifv_orders = Orders::new(InternedId::default(), 1000, 1000);
+    let mut ifv_log = Vec::new();
+    let _ = fill_carriers(
+        &sim,
+        &ifv_view,
+        &Memory::default(),
+        &profiles,
+        &tuning,
+        &mut ifv_state,
+        &mut ifv_orders,
+        &free,
+        &Force::default(),
+        true,
+        &mut ifv_log,
+    );
+    assert!(
+        !ifv_state.boarding.contains_key(&1),
+        "fill_carriers must not steal an engineer on an active hut_trips"
+    );
+
+    // Trip finishes/clears (even with an expired historical CAPTURE order) ->
+    // engineer IS recruited to board the empty Repair IFV.
+    ifv_state.hut_trips.clear();
+    ifv_state.orders.insert(
+        1,
+        LastOrder {
+            kind: CAPTURE,
+            target: 999,
+            frame: 100, // older than ENGINEER_TRIP_FRAMES
+        },
+    );
+    let _ = fill_carriers(
+        &sim,
+        &ifv_view,
+        &Memory::default(),
+        &profiles,
+        &tuning,
+        &mut ifv_state,
+        &mut ifv_orders,
+        &free,
+        &Force::default(),
+        true,
+        &mut ifv_log,
+    );
+    assert_eq!(
+        ifv_state.boarding.get(&1).map(|&(carrier, _)| carrier),
+        Some(20),
+        "fill_carriers must recruit an idle engineer after its capture trip ends"
+    );
+}

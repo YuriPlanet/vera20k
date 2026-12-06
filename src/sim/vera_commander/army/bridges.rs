@@ -430,16 +430,53 @@ pub(super) fn engineers(
             false
         };
 
+        let try_fogged_trip = |state: &mut ArmyState,
+                               orders: &mut Orders,
+                               claimed_tech: &mut Vec<u64>,
+                               claimed_huts: &mut Vec<u64>|
+         -> bool {
+            // Under Fog of War, a passing scout may leave the target cell after
+            // an engineer already set out; move safely toward it (never issuing
+            // `CaptureBuilding` on an unseen target) until the engineer sees it.
+            if !fog_of_war {
+                return false;
+            }
+            let Some(trip) = state.hut_trips.get(&engineer.id).cloned() else {
+                return false;
+            };
+            if view.sight.sees(trip.cell)
+                || claimed_tech.contains(&trip.hut)
+                || claimed_huts.contains(&trip.hut)
+                || hut_given_up(state, trip.hut, frame)
+                || !safe(trip.cell)
+                || !engineer_reaches(sim, profiles, engineer, trip.cell, 3)
+            {
+                return false;
+            }
+            if engineer_moves_toward(sim, profiles, state, orders, dangers, engineer, trip.cell) {
+                claimed_tech.push(trip.hut);
+                claimed_huts.push(trip.hut);
+                return true;
+            }
+            false
+        };
+
         if cut_off {
             let (sent_hut, hut_blocked) =
                 try_huts(state, orders, &mut claimed_huts, &mut blocked, log);
             if sent_hut || hut_blocked {
                 continue;
             }
+            if try_fogged_trip(state, orders, &mut claimed_tech, &mut claimed_huts) {
+                continue;
+            }
             if try_tech(state, orders, &mut claimed_tech, log) {
                 continue;
             }
         } else {
+            if try_fogged_trip(state, orders, &mut claimed_tech, &mut claimed_huts) {
+                continue;
+            }
             if try_tech(state, orders, &mut claimed_tech, log) {
                 continue;
             }
@@ -447,25 +484,6 @@ pub(super) fn engineers(
             if sent_hut {
                 continue;
             }
-        }
-        // Under Fog of War, a passing scout may leave the target cell after an
-        // engineer already set out; keep walking until the engineer sees it
-        // (stall tracking in `follow_engineer_trips` still bounds the trip).
-        if fog_of_war
-            && let Some(trip) = state.hut_trips.get(&engineer.id).cloned()
-            && !view.sight.sees(trip.cell)
-            && !claimed_tech.contains(&trip.hut)
-            && !claimed_huts.contains(&trip.hut)
-            && !hut_given_up(state, trip.hut, frame)
-            && safe(trip.cell)
-            && engineer_reaches(sim, profiles, engineer, trip.cell, 3)
-            && engineer_goes(
-                sim, profiles, state, orders, dangers, engineer, trip.hut, trip.cell,
-            )
-        {
-            claimed_tech.push(trip.hut);
-            claimed_huts.push(trip.hut);
-            continue;
         }
         // Fallback 1: repair a severely damaged valuable own building instead
         // of leaving a surplus engineer standing idle.
@@ -485,7 +503,12 @@ pub(super) fn engineers(
                     return None;
                 }
                 let repairable = sim.interner.object_type(b.type_id, rules).is_some_and(|obj| {
-                    !obj.is_1x1_with_undeploy() && obj.repairable
+                    let eng_repairable = if rules.ares() {
+                        obj.building_type_ext().engineer_repairable(obj.repairable)
+                    } else {
+                        obj.repairable
+                    };
+                    !obj.naval && !obj.is_1x1_with_undeploy() && eng_repairable
                 });
                 repairable.then_some((profile.cost, b.id, b.cell))
             })
@@ -872,5 +895,60 @@ pub(super) fn engineer_goes(
         Some(turn) => orders.move_to(state, &[engineer], turn),
         None => orders.capture(state, engineer, id),
     }
+    true
+}
+
+/// Moves `engineer` safely toward `cell` (never issuing `CaptureBuilding`),
+/// returning whether a survivable way exists.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the think's inputs, kept explicit"
+)]
+fn engineer_moves_toward(
+    sim: &Simulation,
+    profiles: &Profiles,
+    state: &mut ArmyState,
+    orders: &mut Orders,
+    dangers: Option<&Dangers>,
+    engineer: &Own,
+    cell: (u16, u16),
+) -> bool {
+    let dest = if sim.map.zone_grid.is_some() {
+        let Some(reach) = reach_of(sim, profiles, engineer) else {
+            return false;
+        };
+        let Some(spot) = reach_cell(sim, reach, cell, 3) else {
+            return false;
+        };
+        spot
+    } else {
+        cell
+    };
+    let Some(dangers) = dangers else {
+        orders.move_to(state, &[engineer], dest);
+        return true;
+    };
+    let Some(own) = profiles.get(engineer.type_id) else {
+        return false;
+    };
+    let fire = dangers.fire_at(profiles, own);
+    let reach = reach_of(sim, profiles, engineer);
+    let Some(way) = route::find(
+        sim,
+        dangers,
+        &fire,
+        i64::from(engineer.hp),
+        reach,
+        engineer.cell,
+        dest,
+        &[],
+    ) else {
+        return false;
+    };
+    if way.lost >= ENGINEER_LOSS {
+        return false;
+    }
+    let step = way.next_from(engineer.cell, ROUTE_NEAR).unwrap_or(dest);
+    orders.move_to(state, &[engineer], step);
     true
 }
