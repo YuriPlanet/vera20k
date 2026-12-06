@@ -1793,6 +1793,7 @@ const READABLE: &[&str] = &[
     "Destination",
     "WeaponReady",
     "Deployed",
+    "OnMap",
     "UnderConstruction",
     "Parasite",
     // Objects past the first set (props.rs).
@@ -3216,6 +3217,10 @@ mod waypoint_tests;
 #[cfg(all(test, tests_sim_c_g))]
 #[path = "ext_modules_order_tests.rs"]
 mod order_tests;
+
+#[cfg(all(test, tests_sim_c_g))]
+#[path = "ext_modules_on_map_tests.rs"]
+mod on_map_tests;
 
 #[cfg(all(test, tests_sim_c_g))]
 #[path = "ext_modules_control_tests.rs"]
