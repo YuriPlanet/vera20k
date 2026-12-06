@@ -98,7 +98,8 @@ pub(crate) struct PictureStream {
     no_room: Vec<u32>,
     /// Each running job's slots, by file.
     jobs: HashMap<usize, Vec<u32>>,
-    /// The camera zooms in: HD entries are handed out and demand recorded.
+    /// The owner's call this frame ([`Self::frame`]): HD entries are handed
+    /// out and demand recorded.
     active: bool,
     /// Hooks so far: the clock of the pages' last use.
     frame: u64,
@@ -279,8 +280,9 @@ impl PictureStream {
         self.keys.insert(key.clone(), KeyStream { slot, hd });
     }
 
-    /// `key`'s HD entry while the camera zooms in and its frame is on an HD
-    /// page; a frame not there yet is recorded as wanted for the next
+    /// `key`'s HD entry while the stream is active ([`Self::frame`]) and its
+    /// frame is on an HD page; a frame not there yet is recorded as wanted for
+    /// the next
     /// [`Self::frame`]. None otherwise: the game-pixel entry is drawn.
     pub(crate) fn entry(&self, key: &ShpSpriteKey) -> Option<&ShpSpriteEntry> {
         if !self.active {
@@ -306,13 +308,15 @@ impl PictureStream {
         None
     }
 
-    /// The frame's hook, before the world's instances are built: with the
-    /// camera zoomed in (`camera_zoom` above 1), start decode jobs for the
+    /// The frame's hook, before the world's instances are built: while
+    /// `zoomed_in` (the owner's call: the sprite atlas's art above 1x asks
+    /// for the camera's zoom above 1, HD art's voxel pictures for HD art
+    /// drawing), start decode jobs for the
     /// frames drawn since the last call, upload finished tiles within the
     /// frame's budget onto HD pages (`pages`, the atlas's, gains a page when
     /// the pool does; `picture_pages` marks it) and hand out their entries,
-    /// made from the game-pixel `entries`. At zoom 1 or below nothing is
-    /// handed out, wanted frames are forgotten and running jobs wait.
+    /// made from the game-pixel `entries`. Otherwise nothing is handed out,
+    /// wanted frames are forgotten and running jobs wait.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn frame(
         &mut self,
@@ -322,10 +326,10 @@ impl PictureStream {
         pages: &mut Vec<SpriteAtlasPage>,
         picture_pages: &mut HashSet<usize>,
         entries: &HashMap<ShpSpriteKey, ShpSpriteEntry>,
-        camera_zoom: f32,
+        zoomed_in: bool,
     ) {
         self.frame += 1;
-        self.active = THREADS && !self.no_worker && camera_zoom > 1.0 && !self.slots.is_empty();
+        self.active = THREADS && !self.no_worker && zoomed_in && !self.slots.is_empty();
         let demand =
             std::mem::take(&mut *self.demand.lock().unwrap_or_else(PoisonError::into_inner));
         if !self.active {

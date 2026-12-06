@@ -48,11 +48,15 @@ struct NamedArchive {
 /// The size from which [`LooseAsset::shared`] maps a loose file rather than
 /// reading it: pictures, not the small INIs profile and editor owners
 /// rewrite while the game runs.
+#[cfg(not(any(
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
+    target_os = "wasi"
+)))]
 const MAPPED_LOOSE_BYTES: u64 = 1 << 20;
 
 /// Whether [`LooseAsset::shared`] maps a loose file of `len` bytes at `path`:
-/// one from [`MAPPED_LOOSE_BYTES`], and on a phone a picture of a memory page
-/// or more.
+/// one from [`MAPPED_LOOSE_BYTES`], and on a phone a picture (PNG or WebP) of
+/// a memory page or more.
 /// Pictures are art nothing rewrites while the game runs, and the sprite
 /// atlas's picture budget keeps every one it drew to draw its frames again
 /// (`render/sprite_atlas_budget.rs`): mapped, their pages are the file's,
@@ -63,9 +67,9 @@ const MAPPED_LOOSE_BYTES: u64 = 1 << 20;
 )))]
 fn mapped_loose(path: &std::path::Path, len: u64) -> bool {
     const PAGE: u64 = 16 << 10;
-    let picture = path
-        .extension()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("png"));
+    let picture = path.extension().is_some_and(|extension| {
+        extension.eq_ignore_ascii_case("png") || extension.eq_ignore_ascii_case("webp")
+    });
     len >= MAPPED_LOOSE_BYTES || (cfg!(target_os = "android") && picture && len >= PAGE)
 }
 
@@ -146,7 +150,11 @@ impl LooseAsset {
             all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
             target_os = "wasi"
         )))]
+<<<<<<< HEAD
         if std::fs::metadata(&self.path).is_ok_and(|meta| mapped_loose(&self.path, meta.len()))
+=======
+        if std::fs::metadata(&self.path).is_ok_and(|meta| meta.len() >= MAPPED_LOOSE_BYTES)
+>>>>>>> origin/main
             && let Ok(mapped) = SharedBytes::map_file(&self.path)
         {
             return Some(mapped);
@@ -3086,6 +3094,13 @@ mod tests {
             Some(&b"small"[..])
         );
         let kept = |name| manager.loose_asset(name).unwrap().bytes.get().is_some();
+<<<<<<< HEAD
+=======
+        #[cfg(not(any(
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
+            target_os = "wasi"
+        )))]
+>>>>>>> origin/main
         assert!(!kept("big.png"));
         assert!(kept("small.png"));
         std::fs::write(dir.path().join("small.png"), b"other").unwrap();

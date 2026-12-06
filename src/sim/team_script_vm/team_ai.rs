@@ -45,7 +45,7 @@ use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::actions::patrol_scan_due;
+use crate::sim::team_script_vm::actions::patrol_scan_due_in;
 use crate::sim::team_script_vm::actions::team_leader;
 use crate::sim::team_script_vm::follow_friendlies::team_follow_friendly_center;
 use crate::sim::team_script_vm::membership::destroy_team;
@@ -442,12 +442,13 @@ pub(super) fn team_update_can_wait(
     if team.suspended {
         return team.waits_out_suspension(frame);
     }
+    // The flags first: the recruit test looks up the TeamType and the house.
     if !team.formed
-        || team_recruits(session, teams, houses, team)
         || team.altered
         || team.reforming
         || team.advance_pending
         || team.retarget
+        || team_recruits(session, teams, houses, team)
     {
         return false;
     }
@@ -477,6 +478,7 @@ pub(super) fn due_patrol_leaders(
 ) -> Vec<u64> {
     let frame = binary_frame as i32;
     let vm = teams;
+    let period = rules.general.patrol_scan_frames();
     vm.teams
         .iter()
         .filter(|&(&id, team)| {
@@ -486,7 +488,7 @@ pub(super) fn due_patrol_leaders(
                 && !team.waits_out_suspension(frame)
                 && !team.advance_pending
                 && team.current_action(vm) == 16
-                && patrol_scan_due(scan_batch_slot, binary_frame, id, rules) == Some(true)
+                && patrol_scan_due_in(period, scan_batch_slot, binary_frame, id) == Some(true)
         })
         .filter_map(|(&id, _)| {
             team_leader(
@@ -678,11 +680,13 @@ pub(super) fn team_recruits(
     houses: &Houses,
     team: &TeamScriptState,
 ) -> bool {
-    let reinforce = team
-        .team_type_id
-        .is_some_and(|team_type| teams.reinforce(team_type));
-    (!team.formed || (!team.full_strength && reinforce))
-        && !(owner_is_human(session, houses, team.owner) && team.has_been_full)
+    // Each lookup only where the answer still depends on it.
+    (!team.formed
+        || (!team.full_strength
+            && team
+                .team_type_id
+                .is_some_and(|team_type| teams.reinforce(team_type))))
+        && !(team.has_been_full && owner_is_human(session, houses, team.owner))
 }
 
 impl Simulation {

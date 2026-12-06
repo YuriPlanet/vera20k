@@ -24,7 +24,6 @@ use crate::rules::object_image::ImageTheater;
 use crate::rules::object_image::ObjectImageKind;
 use crate::rules::object_image::ObjectImageState;
 use crate::rules::object_type::ObjectCategory;
-#[cfg(feature = "phobos")]
 use crate::rules::phobos_radiation::RadiationTypeCatalog;
 #[cfg(feature = "phobos")]
 use crate::rules::phobos_shields::ShieldTypeCatalog;
@@ -116,7 +115,6 @@ impl ProcessedRulesLayers {
 
     /// Phobos `[RadiationTypes]` catalog with the same retained process
     /// lifetime as Types.
-    #[cfg(feature = "phobos")]
     pub(crate) fn radiation_types(&self) -> Option<&RadiationTypeCatalog> {
         self.native_type_construction_trace
             .registry_state

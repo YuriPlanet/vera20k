@@ -1100,9 +1100,8 @@ impl Simulation {
             );
         }
         // `BuildingClass_AI_Radiation @ 0x43FB23` follows that edge sample and
-        // runs for every live building each frame. Phobos owns the branch;
-        // retail leaves buildings untouched by radiation.
-        #[cfg(feature = "phobos")]
+        // runs for every live building each frame. The function keeps the
+        // retail path inert while the game's Phobos switch is off.
         if self
             .substrate
             .entities
