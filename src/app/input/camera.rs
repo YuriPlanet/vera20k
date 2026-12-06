@@ -158,7 +158,7 @@ pub(crate) fn restore_tactical_view(
         &mut match_state.input,
         &saved,
         viewport,
-        settings.mouse_wheel_zoom(),
+        player_zooms(settings),
     );
     let point = clamp_camera_point_for_state(
         platform,
@@ -170,6 +170,17 @@ pub(crate) fn restore_tactical_view(
     );
     match_state.input.camera_x = point.0;
     match_state.input.camera_y = point.1;
+}
+
+/// Whether the player zooms the camera: by the wheel (`MouseWheelZoom=`), or
+/// by Android's touch HUD pinch ([`pinch_zoom`]), which zooms whether or not
+/// that is on.
+pub(crate) fn player_zooms(settings: &RetailOptionsProfile) -> bool {
+    #[cfg(target_os = "android")]
+    if crate::touch_hud::active() {
+        return true;
+    }
+    settings.mouse_wheel_zoom()
 }
 
 /// Restore the local camera transaction before the map-specific clamp. The
