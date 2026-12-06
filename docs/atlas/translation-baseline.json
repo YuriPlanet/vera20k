@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-06",
+  "generated": "2026-12-07",
   "schema": 1,
   "translations": {
     "ar/aarch64-linux.md": {
@@ -489,7 +489,7 @@
     },
     "de/phobos-ai-dehardcode.md": {
       "source": "en/phobos-ai-dehardcode.md",
-      "sourceHash": "1fb94d45b17b74c5a9589f3d666cd9103d63022275c78638a1faa522bf336ba2",
+      "sourceHash": "f9f9b2dfe40ed26f384ae9fe62fbf7ab925cb6a1076760ab6230ab0153952d92",
       "translationHash": "4e5d6aef7b318b7ca7db362d293fd6e48d99ba483d55d079c3ee0dfe47381a6e"
     },
     "de/phobos-alternate-flh.md": {
@@ -1359,7 +1359,7 @@
     },
     "zh-CN/phobos-ai-dehardcode.md": {
       "source": "en/phobos-ai-dehardcode.md",
-      "sourceHash": "1fb94d45b17b74c5a9589f3d666cd9103d63022275c78638a1faa522bf336ba2",
+      "sourceHash": "f9f9b2dfe40ed26f384ae9fe62fbf7ab925cb6a1076760ab6230ab0153952d92",
       "translationHash": "b7c7a163a5093387e7d8f9062f3ab776372d51ad9ed347ce0d997386dc459116"
     },
     "zh-CN/phobos-alternate-flh.md": {

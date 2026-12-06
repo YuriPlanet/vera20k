@@ -194,6 +194,14 @@
       "updated": "2026-12-06T15:53:50Z",
       "ai": true,
       "human": false
+    },
+    "en/phobos-ai-dehardcode.md": {
+      "status": "ok",
+      "note": "AI review after Phobos AI dehardcoding implementation",
+      "hash": "f9f9b2dfe40ed26f384ae9fe62fbf7ab925cb6a1076760ab6230ab0153952d92",
+      "updated": "2026-12-06T16:01:13Z",
+      "ai": true,
+      "human": false
     }
   }
 }
