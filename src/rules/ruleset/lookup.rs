@@ -985,6 +985,23 @@ impl RuleSet {
         self.fixes_original_bugs()
     }
 
+    /// Whether a Hover Foot's XY step (`HoverLocomotionClass::Process`,
+    /// `0x00514746..0x00514973`) first asks Unit `Can_Enter_Cell`
+    /// (`0x0073F0A0`) of a cell other than its own and its path head's, and
+    /// stays out of one that a wall, the terrain, a building or the map
+    /// refuses with no Unit or Infantry in it: under
+    /// [`Self::fixes_original_bugs`] alone, as neither Ares nor NPatch fixes
+    /// it. Natively the step moves along the steering facing and only
+    /// Marks the new cell, while only the path head was asked
+    /// (`ProcessMovement @ 0x00514F70`), so a hovercraft coasting on a
+    /// sharp turn (SpeedUpdate `0x00515ED0` asks for no speed past 45
+    /// degrees and brakes by `1 / (HoverBrake * 900)` a frame) slides into a
+    /// wall cell, and orders that keep reversing it carry it through.
+    #[inline]
+    pub fn blocks_hover_slide_into_impassable(&self) -> bool {
+        self.fixes_original_bugs()
+    }
+
     /// Test hook for chains whose fixture INI is a captured corpus: turn the
     /// per-game switch on after loading. `npatch_switch_tests` covers the
     /// data reading itself.

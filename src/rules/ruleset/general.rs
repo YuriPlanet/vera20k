@@ -1383,8 +1383,9 @@ pub struct GeneralRules {
     /// VERA: `[General] FixOriginalBugs=` (default false). The original
     /// engine's gameplay bugs that VERA fixes play fixed: the keyless
     /// `PrismSupportModifier=` re-read, the 32-bit distance overflow, the
-    /// free reload of a cancelled burst, the archive of a building being sold
-    /// and an aircraft's free follow-up shot ([docs/en/original-bug-fixes.md]).
+    /// free reload of a cancelled burst, the archive of a building being sold,
+    /// an aircraft's free follow-up shot and a hovercraft's slide into a wall
+    /// ([docs/en/original-bug-fixes.md]).
     /// VERA's Fix Original Gameplay Bugs option sets it through the scenario
     /// root (`PersonalRules`), with the rules data fixes beside it.
     pub fix_original_bugs: bool,
