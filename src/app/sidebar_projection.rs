@@ -872,7 +872,7 @@ impl SidebarModel {
                     draw: frame.scene.ui.cameo_draw_state(type_id),
                     strip_blocks: object.category
                         == crate::rules::object_type::ObjectCategory::Building
-                        && busy[tab.tab_index()],
+                        && busy[tab.strip_index()],
                     status: statuses
                         .iter()
                         .find(|status| status.type_id == type_id)
@@ -1318,6 +1318,14 @@ impl SidebarModel {
         self.cameos.as_ref()?.1.selectable_tab(index)
     }
 
+    /// The six tabs' unit tab has entries
+    /// ([`CameoStrips::six_tab_has_entries`](crate::ui::sidebar::cameo_order::CameoStrips::six_tab_has_entries)).
+    pub(crate) fn six_tab_has_entries(&self, tab: crate::ui::sidebar::SidebarTab) -> bool {
+        self.cameos
+            .as_ref()
+            .is_some_and(|(_, strips)| strips.six_tab_has_entries(tab))
+    }
+
     pub(crate) fn cameo_redraw_requested(&self, frame: i32) -> bool {
         self.cameos
             .as_ref()
@@ -1327,6 +1335,14 @@ impl SidebarModel {
     /// The layout's cameo columns, taken by the strips at the next reconcile.
     pub(crate) fn set_cameo_columns(&mut self, columns: usize) {
         self.cameo_columns = crate::ui::sidebar::cameo_order::StripColumns::new(columns);
+    }
+
+    /// Update the filtered unit counts `[Vehicle, Aircraft, Naval]` for
+    /// experimental 6-tab scrolling (`None` restores stock 4-tab scrolling).
+    pub(crate) fn set_six_tab_unit_counts(&mut self, counts: Option<[usize; 3]>) {
+        if let Some((_, strips)) = self.cameos.as_mut() {
+            strips.set_six_tab_unit_counts(counts);
+        }
     }
 
     /// The observer strip's House count for the strips' scroll rules

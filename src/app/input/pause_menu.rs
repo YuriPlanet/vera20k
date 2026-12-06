@@ -296,7 +296,9 @@ fn run_options_page(
                 | LauncherOptionsEvent::Toggled(
                     LauncherCheckboxId::OriginalShape
                         | LauncherCheckboxId::HdRadar
-                        | LauncherCheckboxId::SmoothSidebar,
+                        | LauncherCheckboxId::SmoothSidebar
+                        | LauncherCheckboxId::ExperimentalMaster
+                        | LauncherCheckboxId::SidebarSixTabs,
                     _
                 )
         )

@@ -54,7 +54,14 @@ const CAMEO_TIP_MONEY_FORMAT: &str = "TXT_MONEY_FORMAT_2";
 /// engine's `__LINE__` values.
 const TIP_LABEL_SCROLL_UP: &str = "Tip:ScrollUp";
 const TIP_LABEL_SCROLL_DOWN: &str = "Tip:ScrollDown";
-const TIP_LABELS_TAB: [&str; 4] = ["Tip:Tab1", "Tip:Tab2", "Tip:Tab3", "Tip:Tab4"];
+const TIP_LABELS_TAB: [&str; 6] = [
+    "Tip:Tab1",
+    "Tip:Tab2",
+    "Tip:Tab3",
+    "Tip:Tab4",
+    "VERA:TipTabAircraft",
+    "VERA:TipTabNaval",
+];
 /// CSF label for the parenthesised suffix on a disabled tab/scroll tip.
 const TIP_LABEL_DISABLED: &str = "Tip:Disabled";
 /// Suffix shape for a disabled tab/scroll tip. Unlike the words, this format

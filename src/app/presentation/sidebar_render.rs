@@ -281,6 +281,7 @@ pub(crate) fn sidebar_layout_spec(
         settings.sidebar_columns().count()
     };
     spec.apply_player_columns(columns);
+    spec.six_tabs = !map_picture && settings.effective_six_tabs();
     spec
 }
 
@@ -624,6 +625,41 @@ fn refresh_projection(
             &mut presentation.active_sidebar_tab,
             &mut presentation.sidebar_gadget_state,
         );
+        // Normalize active tab when 6-tab mode toggles live, and track split
+        // unit counts for independent scrolling & empty-subtab fallback.
+        let six_tabs = presentation.sidebar_layout_spec.six_tabs;
+        presentation.active_sidebar_tab = presentation.active_sidebar_tab.normalize(six_tabs);
+        let six_counts = if six_tabs {
+            let counts = sidebar::six_tab_unit_counts(
+                presentation.sidebar_projection.model.cameo_strips(),
+                &inputs.build_options,
+            );
+            // If the selected unit sub-tab became empty (e.g., last Airbase
+            // lost), relocate cleanly to the first populated unit sub-tab.
+            if matches!(
+                presentation.active_sidebar_tab,
+                sidebar::SidebarTab::Vehicle
+                    | sidebar::SidebarTab::Aircraft
+                    | sidebar::SidebarTab::Naval
+            ) && counts[presentation.active_sidebar_tab.tab_index() - 3] == 0
+                && let Some(fallback) = [
+                    sidebar::SidebarTab::Vehicle,
+                    sidebar::SidebarTab::Aircraft,
+                    sidebar::SidebarTab::Naval,
+                ]
+                .into_iter()
+                .find(|tab| counts[tab.tab_index() - 3] > 0)
+            {
+                presentation.active_sidebar_tab = fallback;
+            }
+            Some(counts)
+        } else {
+            None
+        };
+        presentation
+            .sidebar_projection
+            .model
+            .set_six_tab_unit_counts(six_counts);
     }
     if reconciled.build_inserted() {
         crate::app::input::dispatch::push_local_eva(
