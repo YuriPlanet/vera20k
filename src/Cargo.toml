@@ -199,11 +199,17 @@ zip = { version = "=9.8.1", default-features = false, features = ["deflate-flate
 
 # AV1 video of `<name>.webm` movie replacements (docs/en/webm-movies.md); the
 # choice is argued in src/assets/av1_decode.rs. Pure Rust without `asm`, so no
-# C toolchain or NASM is needed. `libc` names its EAGAIN code. Wasm builds
-# (the browser game, the WASI sim-bench) play Bink only.
+# C toolchain or NASM is needed. `libc` names its EAGAIN code.
+# Google's libwebp (vendored C, NEON on ARM) decodes the frames of an art
+# pack's WebP pictures: about twice as fast as `image-webp` on the lossy
+# building animations a match loads at start, which would otherwise make
+# that load slower than the same pack as PNG. `image-webp` still reads the
+# headers, and decodes on wasm targets (the browser build, and the WASI
+# sim-bench, which needs no C toolchain). Wasm builds play Bink only.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rav1d = { version = "1.1.0", default-features = false, features = ["bitdepth_8"] }
 libc = "0.2"
+libwebp-sys = "0.9.6"
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 web-time = { version = "1", optional = true }
