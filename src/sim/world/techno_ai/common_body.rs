@@ -333,6 +333,11 @@ fn house_heal_arm(
     rules: &RuleSet,
     infantry: bool,
 ) {
+    // The frame test reads only the frame and Rules, so it goes first
+    // (VERA-only order; [`house_heal_count`] repeats it).
+    if !house_heal_arm_frame(session.binary_frame(), rules, infantry) {
+        return;
+    }
     let Some(entity) = substrate.entities.get(id) else {
         return;
     };

@@ -1072,41 +1072,46 @@ impl Simulation {
             }
         }
 
+        // The class blocks below read the category column once: nothing
+        // before the building's dispatcher can remove the object, and a
+        // removed object's blocks are skipped as before (VERA-only reads).
+        let mut category = self.substrate.entities.category_of(id);
         // Building43FB20 samples its operational edge before delayed Health0
         // cleanup. A live dying-animation diversion must not skip that edge.
         // An edge runs the4549B0 dispatcher, then43FBEF stores the sample;
         // `Simulation::visit_building_operational_for_test` repeats this order
-        // for the tests that visit one building.
-        if let Some(operational) = visit_building_operational(
-            &self.substrate.entities,
-            &self.interner,
-            &self.session,
-            &self.fog,
-            &self.house_alliances,
-            &mut self.sound_events,
-            &self.houses,
-            &self.map,
-            &self.power_states,
-            &self.super_weapons,
-            id,
-            rules,
-            &mut ctx.effects,
-        ) {
+        // for the tests that visit one building. Any other class answers no
+        // edge there.
+        if category == Some(EntityCategory::Structure)
+            && let Some(operational) = visit_building_operational(
+                &self.substrate.entities,
+                &self.interner,
+                &self.session,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.sound_events,
+                &self.houses,
+                &self.map,
+                &self.power_states,
+                &self.super_weapons,
+                id,
+                rules,
+                &mut ctx.effects,
+            )
+        {
             self.dispatch_building_operational(id, rules, ctx.overlay_registry, &mut ctx.effects);
             super::gap_generator::store_last_operational(
                 &mut self.substrate.entities,
                 id,
                 operational,
             );
+            // The dispatcher's callbacks may have removed the building.
+            category = self.substrate.entities.category_of(id);
         }
         // `BuildingClass_AI_Radiation @ 0x43FB23` follows that edge sample and
         // runs for every live building each frame. The function keeps the
         // retail path inert while the game's Phobos switch is off.
-        if self
-            .substrate
-            .entities
-            .get(id)
-            .is_some_and(|entity| entity.category() == EntityCategory::Structure)
+        if category == Some(EntityCategory::Structure)
             && let Some(receipt) = crate::sim::combat::world_receiver::apply_building_radiation(
                 self,
                 rules,
@@ -1120,12 +1125,8 @@ impl Simulation {
         }
         // `UnitClass::AI` opens with an offline Unit's sparks
         // (`0x007360C9..0x007361A4`), ahead of its tube and Temporal tests.
-        if self
-            .substrate
-            .entities
-            .get(id)
-            .is_some_and(|entity| entity.category() == EntityCategory::Unit)
-        {
+        // A Unit took none of the building blocks above, so it still stands.
+        if category == Some(EntityCategory::Unit) {
             deactivated_unit_sparks(
                 &mut self.substrate,
                 &self.interner,
