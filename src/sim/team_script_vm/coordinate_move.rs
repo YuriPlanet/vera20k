@@ -529,7 +529,6 @@ pub(in crate::sim::team_script_vm) fn team_phobos_attack_mission(
     mask: u32,
     order: crate::sim::combat::ThreatOrder,
     target_type: Option<usize>,
-    target_item: Option<usize>,
 ) -> ScanMission {
     let only_target_house_enemy = teams
         .teams
@@ -542,6 +541,5 @@ pub(in crate::sim::team_script_vm) fn team_phobos_attack_mission(
         only_target_house_enemy,
         order,
         target_type,
-        target_item,
     }
 }

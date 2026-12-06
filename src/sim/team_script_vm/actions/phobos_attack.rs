@@ -19,6 +19,7 @@ use super::{
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::sim::combat::{TargetKind, ThreatOrder};
 use crate::sim::intern::InternedId;
+use crate::sim::timer::CdTimer;
 use crate::sim::world::FrameEffects;
 
 /// One Phobos attack action line. `order` is the `calcThreatMode` pair reduced
@@ -30,6 +31,12 @@ struct AttackProfile {
     repeat: bool,
     list: bool,
     random: bool,
+}
+
+/// Phobos' `[ScriptTypes]` action IDs this module owns: its attack actions
+/// 10000..=10017 and the `WaitIfNoTarget` setup action 12000.
+pub(super) const fn is_phobos_script_action(action_id: i32) -> bool {
+    is_phobos_attack(action_id) || action_id == 12000
 }
 
 /// Phobos' `[ScriptTypes]` action IDs 10000..=10017. The values are the
@@ -69,7 +76,32 @@ fn attack_profile(action_id: i32) -> Option<AttackProfile> {
     })
 }
 
+/// What one `Mission_Attack` visit gets from the shared scan: a target (or no
+/// target to wait on), a line that must stay put because `Mission_Attack_List`
+/// found no list to read, and a random-list line that Phobos steps at once.
+enum PhobosAttackAcquire {
+    Target(Option<TargetKind>),
+    Stay,
+    /// Step the action. `clear_wait` mirrors `Mission_Attack`'s no-leader arm,
+    /// which clears the retries and pick; `Mission_Attack_List1Random`'s
+    /// failed draw steps without touching either.
+    Finish {
+        clear_wait: bool,
+    },
+}
+
 impl Simulation {
+    /// `ScriptExt::WaitIfNoTarget` (action 12000): leave the retry count for
+    /// the next attack action. A non-positive argument means unlimited
+    /// retries, a positive one the number of 30-frame waits.
+    pub(super) fn team_action_phobos_wait_if_no_target(&mut self, team_id: u64, argument: i32) {
+        let Some(team) = self.team_script_vm.teams.get_mut(&team_id) else {
+            return;
+        };
+        team.phobos_wait_no_target_attempts = if argument <= 0 { -1 } else { argument };
+        team.advance_pending = true;
+    }
+
     pub(super) fn team_action_phobos_attack(
         &mut self,
         team_id: u64,
@@ -85,32 +117,87 @@ impl Simulation {
         if !rules.phobos() {
             return;
         }
+        let frame = self.session.binary_frame() as i32;
+        // `Mission_Attack_List` resets the saved random pick before it calls
+        // `Mission_Attack`, so a plain list action never inherits one.
+        if profile.list
+            && !profile.random
+            && let Some(team) = self.team_script_vm.teams.get_mut(&team_id)
+        {
+            team.phobos_attack_item = None;
+        }
+        // `Mission_Attack`'s head: a no-target pause left by the previous
+        // visit keeps the same script line. When its 30 frames expire, clear
+        // the pause and spend one retry.
+        let no_wait_loop = {
+            let Some(team) = self.team_script_vm.teams.get_mut(&team_id) else {
+                return;
+            };
+            if team.phobos_wait_no_target_counter > 0 {
+                if team.phobos_wait_no_target_timer.remaining(frame) != 0 {
+                    return;
+                }
+                team.phobos_wait_no_target_timer = CdTimer::default();
+                team.phobos_wait_no_target_counter = 0;
+                if team.phobos_wait_no_target_attempts > 0 {
+                    team.phobos_wait_no_target_attempts -= 1;
+                }
+                true
+            } else {
+                false
+            }
+        };
         let Some(team) = self.team_script_vm.teams.get(&team_id) else {
             return;
         };
         let had_target = team.mission_target.is_some();
+        let mut acquired = false;
         if !had_target {
-            let target =
+            let outcome =
                 self.acquire_phobos_attack_target(team_id, argument, profile, rules, registry);
-            team_assign_mission_target(
-                self.playfield_bounds(),
-                &self.substrate.occupancy,
-                &mut self.substrate.entities,
-                &mut self.substrate.call_follow_ups,
-                &self.substrate.voxel_anims,
-                &self.interner,
-                &self.terrain_objects,
-                &self.session,
-                &self.house_alliances,
-                &mut self.team_script_vm,
-                &self.houses,
-                self.map.resolved_terrain.as_ref(),
-                self.map.overlay_grid.as_ref(),
-                team_id,
-                target.map(TeamTarget::from),
-                rules,
-            );
-            self.apply_call_follow_ups(rules, frame_effects);
+            match outcome {
+                PhobosAttackAcquire::Finish { clear_wait } => {
+                    // `Mission_Attack`'s no-leader arm clears the waits and
+                    // the pick; a failed random draw steps without doing so.
+                    if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
+                        if clear_wait {
+                            team.phobos_wait_no_target_attempts = 0;
+                            team.phobos_wait_no_target_counter = 0;
+                            team.phobos_wait_no_target_timer = CdTimer::default();
+                            team.phobos_attack_item = None;
+                        }
+                        team.advance_pending = true;
+                    }
+                    return;
+                }
+                PhobosAttackAcquire::Stay => {
+                    // `Mission_Attack_List` does nothing while the list is
+                    // missing or empty; the line is retried next frame.
+                    return;
+                }
+                PhobosAttackAcquire::Target(target) => {
+                    acquired = target.is_some();
+                    team_assign_mission_target(
+                        self.playfield_bounds(),
+                        &self.substrate.occupancy,
+                        &mut self.substrate.entities,
+                        &mut self.substrate.call_follow_ups,
+                        &self.substrate.voxel_anims,
+                        &self.interner,
+                        &self.terrain_objects,
+                        &self.session,
+                        &self.house_alliances,
+                        &mut self.team_script_vm,
+                        &self.houses,
+                        self.map.resolved_terrain.as_ref(),
+                        self.map.overlay_grid.as_ref(),
+                        team_id,
+                        target.map(TeamTarget::from),
+                        rules,
+                    );
+                    self.apply_call_follow_ups(rules, frame_effects);
+                }
+            }
         }
         let Some(team) = self.team_script_vm.teams.get(&team_id) else {
             return;
@@ -122,13 +209,47 @@ impl Simulation {
             team_id,
             rules,
         );
-        // Phobos starts a 30-frame no-target wait before it finishes; VERA
-        // finishes on the same visit instead of carrying a second timer. A
-        // repeat action that loses its target therefore ends here unless
-        // `team_coordinate_attack` already found the next one this frame.
-        let finished = out_of_ammo || team.mission_target.is_none();
-        if finished && let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
-            team.advance_pending = true;
+        let has_target = team.mission_target.is_some();
+        {
+            let Some(team) = self.team_script_vm.teams.get_mut(&team_id) else {
+                return;
+            };
+            if out_of_ammo {
+                // `Mission_Attack`'s no-leader/no-ammo arm clears any wait
+                // and the random-list pick.
+                team.phobos_wait_no_target_attempts = 0;
+                team.phobos_wait_no_target_counter = 0;
+                team.phobos_wait_no_target_timer = CdTimer::default();
+                team.phobos_attack_item = None;
+            }
+            if acquired {
+                // Phobos disables pending waits as soon as it selects a target.
+                team.phobos_wait_no_target_attempts = 0;
+                team.phobos_wait_no_target_counter = 0;
+                team.phobos_wait_no_target_timer = CdTimer::default();
+            }
+            if !has_target && !out_of_ammo {
+                // `Mission_Attack`'s no-target arm: start the 30-frame timer,
+                // drop the random-list pick, and stay on the line while
+                // `WaitIfNoTarget` left retries.
+                if !no_wait_loop && team.phobos_wait_no_target_timer.expired(frame) {
+                    team.phobos_wait_no_target_counter = 30;
+                    team.phobos_wait_no_target_timer = CdTimer::started(frame, 30);
+                }
+                team.phobos_attack_item = None;
+                if team.phobos_wait_no_target_attempts != 0 {
+                    team.phobos_wait_no_target_counter = 30;
+                    team.phobos_wait_no_target_timer = CdTimer::started(frame, 30);
+                    return;
+                }
+            }
+            let finished = out_of_ammo || !has_target;
+            if finished {
+                team.advance_pending = true;
+                if !profile.repeat {
+                    team.phobos_attack_item = None;
+                }
+            }
         }
         self.team_coordinate_attack(team_id, rules, frame_effects);
         if profile.repeat
@@ -141,6 +262,12 @@ impl Simulation {
             // line.
             team.advance_pending = false;
         }
+        if !profile.repeat
+            && let Some(team) = self.team_script_vm.teams.get_mut(&team_id)
+            && team.mission_target.is_none()
+        {
+            team.phobos_attack_item = None;
+        }
     }
 
     fn acquire_phobos_attack_target(
@@ -150,8 +277,8 @@ impl Simulation {
         profile: AttackProfile,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
-    ) -> Option<TargetKind> {
-        let (leader, owner) = {
+    ) -> PhobosAttackAcquire {
+        let Some((leader, owner)) = ({
             let leader = team_leader(
                 self.object_placement_scope_depth(),
                 &self.substrate.entities,
@@ -159,18 +286,52 @@ impl Simulation {
                 &self.team_script_vm,
                 team_id,
                 rules,
-            )?;
-            let owner = self.substrate.entities.get(leader)?.owner();
-            (leader, owner)
+            );
+            leader.and_then(|leader| {
+                let owner = self.substrate.entities.get(leader)?.owner();
+                Some((leader, owner))
+            })
+        }) else {
+            // `Mission_Attack`'s no-leader arm clears the waits and the pick,
+            // then steps the action.
+            return PhobosAttackAcquire::Finish { clear_wait: true };
         };
         let (target_type, target_item) = if profile.list {
-            let index = usize::try_from(argument).ok()?;
-            let list = rules.ai_target_types().get(index)?;
+            let index = match usize::try_from(argument) {
+                Ok(index) => index,
+                Err(_) if profile.random => {
+                    return PhobosAttackAcquire::Finish { clear_wait: false };
+                }
+                Err(_) => return PhobosAttackAcquire::Stay,
+            };
+            let Some(list) = rules.ai_target_types().get(index) else {
+                return if profile.random {
+                    PhobosAttackAcquire::Finish { clear_wait: false }
+                } else {
+                    PhobosAttackAcquire::Stay
+                };
+            };
             if list.is_empty() {
-                return None;
+                return if profile.random {
+                    PhobosAttackAcquire::Finish { clear_wait: false }
+                } else {
+                    PhobosAttackAcquire::Stay
+                };
             }
             let item = if profile.random {
-                Some(self.pick_phobos_attack_type(index, owner, rules)?)
+                let stored = self
+                    .team_script_vm
+                    .teams
+                    .get(&team_id)
+                    .and_then(|team| team.phobos_attack_item)
+                    .filter(|item| list.get(*item).is_some());
+                Some(match stored {
+                    Some(item) => item,
+                    None => match self.pick_phobos_attack_type(index, owner, rules) {
+                        Some(item) => item,
+                        None => return PhobosAttackAcquire::Finish { clear_wait: false },
+                    },
+                })
             } else {
                 None
             };
@@ -191,9 +352,8 @@ impl Simulation {
             mask,
             profile.order,
             target_type,
-            target_item,
         );
-        team_mission_threat(
+        let target = team_mission_threat(
             self.playfield_bounds(),
             self.playfield_size_height(),
             &mut self.substrate,
@@ -218,13 +378,19 @@ impl Simulation {
             mission,
             rules,
             registry,
-        )
+        );
+        if target.is_some()
+            && profile.random
+            && let Some(team) = self.team_script_vm.teams.get_mut(&team_id)
+        {
+            team.phobos_attack_item = target_item;
+        }
+        PhobosAttackAcquire::Target(target)
     }
 
     /// `Mission_Attack_List1Random`: collect the list entries that have a live,
-    /// available enemy on the map, then draw one entry. Phobos stores the
-    /// picked list index on the team; keeping it only for this acquisition is
-    /// enough here because a miss finishes the line, as Phobos does.
+    /// available enemy on the map, then draw one entry. The caller stores the
+    /// pick on the team until the action line ends.
     fn pick_phobos_attack_type(
         &mut self,
         list_index: usize,
@@ -236,13 +402,31 @@ impl Simulation {
         for candidate in self.substrate.entities.values_sorted() {
             if !candidate.is_alive()
                 || candidate.in_limbo()
+                || candidate.passenger_role().transporter().is_some()
                 || candidate.owner() == owner
-                || crate::sim::combat::combat_weapon::is_ally_by_object(
-                    Some(&self.house_alliances),
-                    &self.interner,
-                    owner,
-                    candidate.owner(),
-                )
+            {
+                continue;
+            }
+            let allied = crate::sim::combat::combat_weapon::is_ally_by_object(
+                Some(&self.house_alliances),
+                &self.interner,
+                owner,
+                candidate.owner(),
+            );
+            if allied
+                && !candidate
+                    .seldom
+                    .mind_control
+                    .controller()
+                    .and_then(|controller| self.substrate.entities.get(controller))
+                    .is_some_and(|controller| {
+                        !crate::sim::combat::combat_weapon::is_ally_by_object(
+                            Some(&self.house_alliances),
+                            &self.interner,
+                            owner,
+                            controller.owner(),
+                        )
+                    })
             {
                 continue;
             }
@@ -252,8 +436,9 @@ impl Simulation {
             if let Some(index) = list
                 .iter()
                 .position(|name| name.eq_ignore_ascii_case(&object.id))
-                && !valid.contains(&index)
             {
+                // Phobos pushes one index per live object, so a list entry
+                // with more instances is drawn more often.
                 valid.push(index);
             }
         }

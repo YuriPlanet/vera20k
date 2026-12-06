@@ -642,6 +642,23 @@ pub struct TeamScriptState {
     /// one (`0x006E940F..0x006E942F`).
     #[serde(default)]
     retarget: bool,
+    /// Phobos `TeamExt::WaitNoTargetAttempts`: the retries action 12000
+    /// leaves for the next attack action (negative is unlimited).
+    #[serde(default)]
+    phobos_wait_no_target_attempts: i32,
+    /// Phobos `TeamExt::WaitNoTargetCounter`: non-zero while a no-target
+    /// action is parked for the timer below.
+    #[serde(default)]
+    phobos_wait_no_target_counter: i32,
+    /// Phobos `TeamExt::WaitNoTargetTimer`: the 30-frame pause after an
+    /// attack found no target.
+    #[serde(default)]
+    phobos_wait_no_target_timer: CdTimer,
+    /// Phobos `TeamExt::IdxSelectedObjectFromAIList`: the `[AITargetTypes]`
+    /// entry a `RandomAttackType…` action drew, kept until a no-target scan
+    /// or a plain list action clears it.
+    #[serde(default)]
+    phobos_attack_item: Option<usize>,
 }
 
 impl TeamScriptState {
@@ -1519,6 +1536,10 @@ impl TeamScriptState {
             focus: None,
             guard_timer: CdTimer::started(current_frame, 0),
             retarget: false,
+            phobos_wait_no_target_attempts: 0,
+            phobos_wait_no_target_counter: 0,
+            phobos_wait_no_target_timer: CdTimer::default(),
+            phobos_attack_item: None,
         }
     }
 
@@ -1685,6 +1706,21 @@ impl TeamScriptVm {
                 team.mission_target.hash(hasher);
                 team.focus.hash(hasher);
                 team.guard_timer.remaining(current_frame).hash(hasher);
+            }
+            if team.phobos_wait_no_target_attempts != 0
+                || team.phobos_wait_no_target_counter != 0
+                || team.phobos_wait_no_target_timer.remaining(current_frame) != 0
+            {
+                b"team-phobos-wait-v1".hash(hasher);
+                team.phobos_wait_no_target_attempts.hash(hasher);
+                team.phobos_wait_no_target_counter.hash(hasher);
+                team.phobos_wait_no_target_timer
+                    .remaining(current_frame)
+                    .hash(hasher);
+            }
+            if team.phobos_attack_item.is_some() {
+                b"team-phobos-attack-item-v1".hash(hasher);
+                team.phobos_attack_item.hash(hasher);
             }
         }
         if self.teams.values().any(|team| team.retarget) {

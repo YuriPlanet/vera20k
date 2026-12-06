@@ -28,8 +28,20 @@ TargetZoneScanType=same  ; same、any 或 inrange
 10000–10017 是 Phobos 自带的攻击任务，走同一条扫描，因此也受同一个区域判断：
 
 - `10000`–`10004` 选最近的目标，`10005`–`10009` 选最远的目标。
-- `10010`–`10013` 选威胁最近的，`10014`–`10017` 选威胁最远的。
-- 名字里带 `…Type…` 的动作把参数当作 `[AITargetTypes]` 的键；`RandomAttackType…` 再从该列表中随机抽一项。
+- `10010`–`10013` 选威胁最近的，`10014`–`10017` 选威胁最远的；它们使用
+  Phobos 的威胁值：`ThreatPosed`、正的 `SpecialThreatValue` 乘
+  `TargetSpecialThreatCoefficientDefault`、目标所属房的
+  `EnemyHouseThreatBonus`、损伤量，以及距离衰减。
+- 名字里带 `…Type…` 的动作把参数当作 `[AITargetTypes]` 的键；
+  `RandomAttackType…` 再从该列表中随机抽一项，并作为 Phobos 的
+  `IdxSelectedObjectFromAIList` 保存在队伍上，后续随机动作会复用它；
+  普通的 `…Type…` 动作会清除这个记录。
+  Phobos 的 `EvaluateObjectWithMask` 在判断候选时会忽略抽中的索引，
+  所以列表中的每一项仍然都可以入选。随机动作的列表里没有存活且可用的敌人时，
+  动作直接结束；普通列表动作的列表缺失或为空时，动作停留在本行。
+- 动作 `12000`（`WaitIfNoTarget`）设置下一个攻击动作的重试次数：正数表示等待
+  该次数，非正数表示不限次数。每次扫描落空都会启动 30 帧计时，并停留在同一行。
+  扫描到目标时清除等待状态；扫描落空时清除保存的随机项。
 
 ```ini
 [AITargetTypes]
@@ -48,7 +60,7 @@ TargetZoneScanType=same  ; same、any 或 inrange
 
 ## 残留
 
-- 使用 `inrange` 时，若某个武器槽是空的（该类型没有这件武器），单位会跳过目标；Phobos 会去读那件缺失的武器。
-- 威胁最近/最远的动作仍使用共享扫描的原生威胁分，而不是 Phobos 自带的威胁值公式；`…Closer…` 与 `…Farther…` 距离动作使用队长距离。
-- Phobos 的 30 帧无目标等待和动作 12000（`WaitIfNoTarget`）尚未移植；没有目标的 `Repeat…` 动作会在本次访问直接结束。
-- `RandomAttackType…` 本次索敌只认抽中的那一项，下次重新抽；Phobos 会把抽中的项存到队伍上，而且它的 `EvaluateObjectWithMask` 接受列表中的任意一项。
+- 使用 `inrange` 时，若某个武器槽是空的（该类型没有这件武器），单位会跳过目标；
+  Phobos 会读取那件缺失武器的 `Range`，并可能在那里出错。VERA 保留安全的拒绝。
+- Phobos 用 C++ `double` 比较威胁值；VERA 的扫描把它放进共用的整数分数，
+  因此相差不到 1 点的两个值可能排出不同顺序。

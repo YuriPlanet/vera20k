@@ -161,11 +161,11 @@ use crate::sim::team_script_vm::membership::destroy_team;
 use crate::sim::team_script_vm::team_ai::team_member_join_up;
 use crate::sim::world::WorldMap;
 use crate::sim::world::lifecycle::ObjectPlacementScope;
+pub(super) use coordinate_move::team_mission_threat;
+pub(super) use coordinate_move::team_phobos_attack_mission;
 #[cfg(all(test, tests_sim_t_z))]
 pub(super) use coordinate_move::team_quarry_mission;
 pub(super) use coordinate_move::team_quarry_threat;
-pub(super) use coordinate_move::team_mission_threat;
-pub(super) use coordinate_move::team_phobos_attack_mission;
 
 #[cfg(all(test, tests_sim_t_z))]
 #[path = "scout_tests.rs"]
@@ -243,7 +243,8 @@ impl Simulation {
     /// destroys the team; the mission target and move target are cleared.
     /// Otherwise the move target falls back to the mission target. Stock
     /// actions outside `0..=0x40` do nothing; a game Ares plays in also
-    /// admits68, and a Phobos game admits its attack actions 10000..=10017.
+    /// admits68, and a Phobos game admits its attack actions 10000..=10017
+    /// and `WaitIfNoTarget` (12000).
     /// Returns `true` when the script step destroyed the team or ran an action
     /// outside the pure-order allowlist so [`super::parallel_team::TeamPassPrep`]
     /// invalidates its precomputed centers and recruit buckets.
@@ -387,7 +388,7 @@ impl Simulation {
         );
         if action.action_id as u32 > 0x40
             && !(rules.ares() && action.action_id == 68)
-            && !(rules.phobos() && phobos_attack::is_phobos_attack(action.action_id))
+            && !(rules.phobos() && phobos_attack::is_phobos_script_action(action.action_id))
         {
             return false;
         }
@@ -402,8 +403,8 @@ impl Simulation {
         );
         !matches!(
             action.action_id,
-            0 | 1 | 2 | 3 | 4 | 5 | 6 | 10 | 16 | 22 | 46 | 47 | 48 | 53 | 54 | 58 | 59
-                | 10000..=10017
+            0 | 1 | 2 | 3 | 4 | 5 | 6 | 10 | 16 | 22 | 46 | 47 | 48 | 53 | 54 | 58 | 59 | 10000
+                ..=10017 | 12000
         )
     }
 
@@ -453,6 +454,7 @@ impl Simulation {
                 registry,
                 frame_effects,
             ),
+            12000 => self.team_action_phobos_wait_if_no_target(team_id, action.argument),
             48 => self.team_action_scout_houses(team_id, rules, registry, frame_effects),
             0 => self.team_action_attack_quarry(
                 team_id,
@@ -1542,7 +1544,7 @@ impl Simulation {
             action_id => {
                 debug_assert!(
                     !action_is_ported(action_id, rules.ares())
-                        || (rules.phobos() && phobos_attack::is_phobos_attack(action_id))
+                        || (rules.phobos() && phobos_attack::is_phobos_script_action(action_id))
                 );
                 refuse_team_script_action(&mut self.team_script_vm, team_id, action_id);
             }

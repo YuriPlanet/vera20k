@@ -41,8 +41,22 @@ and therefore the same zone test:
 
 - `10000`–`10004` pick the closest target; `10005`–`10009` the farthest.
 - `10010`–`10013` pick the closest threat; `10014`–`10017` the farthest.
+  They use Phobos' threat value: `ThreatPosed`, a positive
+  `SpecialThreatValue` times `TargetSpecialThreatCoefficientDefault`, the
+  target house's `EnemyHouseThreatBonus`, damage, and distance attenuation.
 - The `…Type…` actions read the action argument as an `[AITargetTypes]` key.
-  The `RandomAttackType…` actions draw one entry from that list.
+  The `RandomAttackType…` actions draw one entry from that list and save it as
+  Phobos' `IdxSelectedObjectFromAIList` on the team, so a later random action
+  reuses it; a plain `…Type…` action clears it. Phobos'
+  `EvaluateObjectWithMask` ignores the drawn index while checking candidates,
+  so every entry in the list remains eligible. A random action whose list has
+  no live, available enemy steps at once; a plain list action with a missing
+  or empty list leaves the line in place.
+- Action `12000` (`WaitIfNoTarget`) sets the next attack action's retry count:
+  a positive argument waits that many times, a non-positive one waits without
+  limit. Each failed scan starts a 30-frame timer and stays on the same line.
+  A scan that finds a target drops the waits; a scan that finds none drops the
+  saved random pick.
 
 ```ini
 [AITargetTypes]
@@ -65,12 +79,8 @@ ammunition; the `Single…` actions finish after one target.
 ## Residuals
 
 - With `inrange`, a weapon slot that holds no weapon (a type without one)
-  makes the unit skip the target; Phobos would read the missing weapon.
-- The closest/farther threat actions use the shared scan's native threat score
-  rather than Phobos' own threat-value formula; the `…Closer…` and
-  `…Farther…` distance actions use leader distance.
-- Phobos' 30-frame no-target wait and action 12000 (`WaitIfNoTarget`) are not
-  ported; a repeat action without a target finishes on the same visit.
-- A `RandomAttackType…` action narrows this acquisition to the drawn entry and
-  draws again next time; Phobos stores the picked entry on the team, and its
-  `EvaluateObjectWithMask` accepts any entry in the list.
+  makes the unit skip the target; Phobos reads the missing weapon's
+  `Range` and can fault there. VERA keeps the safe refusal.
+- Phobos compares its threat value as a C++ `double`; VERA's scan keeps it in
+  the shared integer score, so two values less than one point apart can order
+  differently.

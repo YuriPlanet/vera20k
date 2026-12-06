@@ -1367,6 +1367,301 @@ fn script_action_51_plays_an_animation_and_finishes_the_step() {
     assert_eq!(u16::from(loops[0]), u16::from(loops[1]) * 3);
 }
 
+/// Phobos' `WaitIfNoTarget` (12000) leaves retries for the next attack
+/// action; each miss holds the same line for 30 frames.
+#[test]
+fn phobos_wait_if_no_target_keeps_the_action_for_thirty_frames() {
+    use crate::rules::retail_ini_fixture::retail_battle_rules;
+
+    let Some(retail) = retail_battle_rules() else {
+        return;
+    };
+    let mut rules = retail.rules;
+    rules.set_phobos_for_test(true);
+    assert!(rules.phobos());
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 0x12000, 48);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    sim.resolve_type_handles(&rules);
+    let hunter = sim
+        .spawn_object("HTNK", "Russians", 20, 24, 64, &rules)
+        .expect("tank on land");
+    let owner = sim.substrate.entities.get(hunter).unwrap().owner();
+    let script = sim.interner.intern("PHOBOS-WAIT-SCRIPT");
+    let type_id = sim.interner.intern("PHOBOS-WAIT-TYPE");
+    let force = sim.interner.intern("PHOBOS-WAIT-FORCE");
+    sim.team_script_vm.register_script(TeamScriptDefinition {
+        id: script,
+        source: TeamAiDefinitionSource::FixedAimd,
+        actions: vec![
+            TeamScriptAction {
+                action_id: 12000,
+                argument: 2,
+            },
+            TeamScriptAction {
+                action_id: 10010,
+                argument: 0,
+            },
+            TeamScriptAction {
+                action_id: 0,
+                argument: 0,
+            },
+        ],
+    });
+    sim.team_script_vm
+        .register_task_force(TeamTaskForceDefinition {
+            id: force,
+            group: -1,
+            source: TeamAiDefinitionSource::FixedAimd,
+            entries: vec![TeamTaskForceEntry {
+                count: 1,
+                member_type: member_type_identity(sim.substrate.entities.get(hunter).unwrap()),
+            }],
+        });
+    sim.team_script_vm.register_team_type(TeamTypeDefinition {
+        id: type_id,
+        script_id: script,
+        task_force_id: force,
+        priority: 0,
+        is_base_defense: false,
+        suicide: false,
+        aggressive: true,
+        combined_movement_zone: crate::rules::locomotor_type::MovementZone::Normal,
+        base_zone_relation_enforced: true,
+        transport_crossing_required: false,
+    });
+    let team = sim
+        .team_script_vm
+        .create_team(owner, script, vec![hunter], 0);
+    sim.team_script_vm
+        .teams
+        .get_mut(&team)
+        .unwrap()
+        .team_type_id = Some(type_id);
+    let mut effects = FrameEffects::default();
+    sim.session.set_binary_frame_for_test(0);
+    // First visit runs WaitIfNoTarget itself; the next runs the attack.
+    sim.team_step_script(team, &rules, None, &mut effects);
+    sim.team_step_script(team, &rules, None, &mut effects);
+    let state = sim.team_script_vm.team(team).unwrap();
+    assert_eq!(state.phobos_wait_no_target_attempts, 2);
+    assert_eq!(state.phobos_wait_no_target_counter, 30);
+    assert!(!state.advance_pending);
+
+    sim.session.set_binary_frame_for_test(29);
+    sim.team_step_script(team, &rules, None, &mut effects);
+    assert!(
+        !sim.team_script_vm.team(team).unwrap().advance_pending,
+        "the wait still owns the line at frame 29"
+    );
+
+    sim.session.set_binary_frame_for_test(30);
+    sim.team_step_script(team, &rules, None, &mut effects);
+    let state = sim.team_script_vm.team(team).unwrap();
+    assert_eq!(state.phobos_wait_no_target_attempts, 1);
+    assert_eq!(state.phobos_wait_no_target_counter, 30);
+    assert!(!state.advance_pending);
+
+    sim.session.set_binary_frame_for_test(60);
+    sim.team_step_script(team, &rules, None, &mut effects);
+    let state = sim.team_script_vm.team(team).unwrap();
+    assert_eq!(state.phobos_wait_no_target_attempts, 0);
+    assert_eq!(state.phobos_wait_no_target_counter, 0);
+    assert!(state.advance_pending);
+}
+
+#[test]
+fn phobos_random_attack_keeps_its_picked_list_item_across_a_target_loss() {
+    use crate::rules::retail_ini_fixture::retail_battle_rules_with_map_patch;
+
+    let patch = IniFile::from_str("[AITargetTypes]\n0=DEST\n[HTNK]\nTargetZoneScanType=any\n");
+    let Some(retail) = retail_battle_rules_with_map_patch(&patch) else {
+        return;
+    };
+    let rules = retail.rules;
+    assert!(rules.phobos());
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 0x10004, 48);
+    crate::sim::arena_fixture::flood(
+        &mut sim,
+        &rules,
+        48,
+        (0..48).flat_map(|y| (24..48).map(move |x| (x, y))),
+    );
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    sim.resolve_type_handles(&rules);
+    let hunter = sim
+        .spawn_object("HTNK", "Russians", 20, 24, 64, &rules)
+        .expect("tank on land");
+    let near = sim
+        .spawn_object("DEST", "Americans", 24, 24, 64, &rules)
+        .expect("near destroyer");
+    let far = sim
+        .spawn_object("DEST", "Americans", 24, 32, 64, &rules)
+        .expect("far destroyer");
+    let owner = sim.substrate.entities.get(hunter).unwrap().owner();
+    let script = sim.interner.intern("PHOBOS-RANDOM-SCRIPT");
+    let type_id = sim.interner.intern("PHOBOS-RANDOM-TYPE");
+    let force = sim.interner.intern("PHOBOS-RANDOM-FORCE");
+    sim.team_script_vm.register_script(TeamScriptDefinition {
+        id: script,
+        source: TeamAiDefinitionSource::FixedAimd,
+        actions: vec![TeamScriptAction {
+            action_id: 10004,
+            argument: 0,
+        }],
+    });
+    sim.team_script_vm
+        .register_task_force(TeamTaskForceDefinition {
+            id: force,
+            group: -1,
+            source: TeamAiDefinitionSource::FixedAimd,
+            entries: vec![TeamTaskForceEntry {
+                count: 1,
+                member_type: member_type_identity(sim.substrate.entities.get(hunter).unwrap()),
+            }],
+        });
+    sim.team_script_vm.register_team_type(TeamTypeDefinition {
+        id: type_id,
+        script_id: script,
+        task_force_id: force,
+        priority: 0,
+        is_base_defense: false,
+        suicide: false,
+        aggressive: true,
+        combined_movement_zone: crate::rules::locomotor_type::MovementZone::Normal,
+        base_zone_relation_enforced: true,
+        transport_crossing_required: false,
+    });
+    let team = sim
+        .team_script_vm
+        .create_team(owner, script, vec![hunter], 0);
+    sim.team_script_vm
+        .teams
+        .get_mut(&team)
+        .unwrap()
+        .team_type_id = Some(type_id);
+    let mut effects = FrameEffects::default();
+    sim.team_step_script(team, &rules, None, &mut effects);
+    let first_target = match sim.team_script_vm.team(team).unwrap().mission_target {
+        Some(TeamTarget::Object(id)) => id,
+        other => panic!("random attack target: {other:?}"),
+    };
+    assert!(first_target == near || first_target == far);
+    assert_eq!(
+        sim.team_script_vm.team(team).unwrap().phobos_attack_item,
+        Some(0)
+    );
+
+    // A dead target is normally cleared by the damage path; clear the
+    // team's pointer here and let the repeat action look again.
+    let state = sim.team_script_vm.teams.get_mut(&team).unwrap();
+    state.mission_target = None;
+    state.focus = None;
+    sim.team_step_script(team, &rules, None, &mut effects);
+    let state = sim.team_script_vm.team(team).unwrap();
+    assert_eq!(
+        state.phobos_attack_item,
+        Some(0),
+        "the repeat action keeps its random pick while looking again"
+    );
+    assert!(state.mission_target.is_some());
+    assert!(
+        matches!(
+            state.mission_target,
+            Some(TeamTarget::Object(id)) if id == near || id == far
+        ),
+        "the action still selects from the list: {:?}",
+        state.mission_target
+    );
+}
+
+/// Phobos' list wrappers differ when their list is unusable:
+/// `Mission_Attack_List` leaves the line alone, while
+/// `Mission_Attack_List1Random` could not draw an entry and steps at once.
+#[test]
+fn phobos_list_actions_separate_a_missing_list_from_an_empty_random_draw() {
+    use crate::rules::retail_ini_fixture::retail_battle_rules_with_map_patch;
+
+    fn run(rules: crate::rules::ruleset::RuleSet, action_id: i32, seed: u64) -> (bool, i32, i32) {
+        let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, seed, 48);
+        intern_rule_type_ids(&mut sim.interner, &rules);
+        sim.resolve_type_handles(&rules);
+        let hunter = sim
+            .spawn_object("HTNK", "Russians", 20, 24, 64, &rules)
+            .expect("tank on land");
+        let owner = sim.substrate.entities.get(hunter).unwrap().owner();
+        let script = sim.interner.intern("PHOBOS-LIST-SCRIPT");
+        let type_id = sim.interner.intern("PHOBOS-LIST-TYPE");
+        let force = sim.interner.intern("PHOBOS-LIST-FORCE");
+        sim.team_script_vm.register_script(TeamScriptDefinition {
+            id: script,
+            source: TeamAiDefinitionSource::FixedAimd,
+            actions: vec![TeamScriptAction {
+                action_id,
+                argument: 0,
+            }],
+        });
+        sim.team_script_vm
+            .register_task_force(TeamTaskForceDefinition {
+                id: force,
+                group: -1,
+                source: TeamAiDefinitionSource::FixedAimd,
+                entries: vec![TeamTaskForceEntry {
+                    count: 1,
+                    member_type: member_type_identity(sim.substrate.entities.get(hunter).unwrap()),
+                }],
+            });
+        sim.team_script_vm.register_team_type(TeamTypeDefinition {
+            id: type_id,
+            script_id: script,
+            task_force_id: force,
+            priority: 0,
+            is_base_defense: false,
+            suicide: false,
+            aggressive: true,
+            combined_movement_zone: crate::rules::locomotor_type::MovementZone::Normal,
+            base_zone_relation_enforced: true,
+            transport_crossing_required: false,
+        });
+        let team = sim
+            .team_script_vm
+            .create_team(owner, script, vec![hunter], 0);
+        sim.team_script_vm
+            .teams
+            .get_mut(&team)
+            .unwrap()
+            .team_type_id = Some(type_id);
+        let mut effects = FrameEffects::default();
+        sim.team_step_script(team, &rules, None, &mut effects);
+        let state = sim.team_script_vm.team(team).unwrap();
+        (
+            state.advance_pending(),
+            state.phobos_attack_item.map_or(-1, |item| item as i32),
+            state.phobos_wait_no_target_counter,
+        )
+    }
+
+    // `Mission_Attack_List` returns without calling `Mission_Attack` when the
+    // list index does not exist, so the line stays put with no wait.
+    let empty_list = IniFile::from_str("[AITargetTypes]\n0=\n");
+    let Some(retail) = retail_battle_rules_with_map_patch(&empty_list) else {
+        return;
+    };
+    let rules = retail.rules;
+    assert!(rules.ai_target_types().is_empty());
+    assert_eq!(run(rules, 10002, 0x10002), (false, -1, 0));
+
+    // `Mission_Attack_List1Random` finds no live destroyer and completes the
+    // action immediately instead of starting a no-target wait.
+    let no_destroyer =
+        IniFile::from_str("[AITargetTypes]\n0=DEST\n[HTNK]\nTargetZoneScanType=any\n");
+    let Some(retail) = retail_battle_rules_with_map_patch(&no_destroyer) else {
+        return;
+    };
+    let rules = retail.rules;
+    assert_eq!(rules.ai_target_types(), &[vec!["DEST".to_owned()]]);
+    assert_eq!(run(rules, 10004, 0x10004), (true, -1, 0));
+}
+
 /// Phobos' `RepeatAttackCloserThreat` (10010) is one of its own attack
 /// missions. Its `GreatestThreat` walk must apply `TargetZoneScanType=`: the
 /// `any` tank takes the Destroyer across the water, while the default `same`

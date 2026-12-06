@@ -123,7 +123,6 @@ fn attack_takes_ship(rules: &RuleSet, order: ThreatOrder) -> (Option<u64>, u64, 
             only_target_house_enemy: false,
             order,
             target_type: None,
-            target_item: None,
         },
         None,
     )
@@ -140,6 +139,82 @@ fn phobos_attack_distance_orders_keep_the_nearest_and_farthest() {
     assert_eq!(nearest, Some(near));
     let (farthest, _, far) = attack_takes_ship(&phobos.rules, ThreatOrder::Farthest);
     assert_eq!(farthest, Some(far));
+}
+
+/// `calcThreatMode` 0/1 uses Phobos' own value: a half-health target at the
+/// same distance earns a damage bonus that gamemd's `Calculate_Threat_Score`
+/// does not have (its health term prefers the healthy target).
+#[test]
+fn phobos_attack_greatest_prefers_the_damaged_equal_distance_target() {
+    let Some(phobos) = phobos_rules() else {
+        return;
+    };
+    let rules = &phobos.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 1, 48);
+    crate::sim::arena_fixture::flood(
+        &mut sim,
+        rules,
+        48,
+        (0..48).flat_map(|y| (24..48).map(move |x| (x, y))),
+    );
+    intern_rule_type_ids(&mut sim.interner, rules);
+    sim.resolve_type_handles(rules);
+    let hunter = sim
+        .spawn_object("HTNK", "Russians", 20, 24, 64, rules)
+        .expect("tank on land");
+    let full = sim
+        .spawn_object("DEST", "Americans", 24, 20, 64, rules)
+        .expect("healthy enemy destroyer");
+    let damaged = sim
+        .spawn_object("DEST", "Americans", 24, 28, 64, rules)
+        .expect("damaged enemy destroyer");
+    let strength = sim
+        .substrate
+        .entities
+        .get(damaged)
+        .and_then(|entity| sim.interner.object_type(entity.type_ref(), rules))
+        .expect("enemy type")
+        .strength;
+    sim.substrate
+        .entities
+        .get_mut(damaged)
+        .unwrap()
+        .health
+        .set_for_test(strength / 2);
+    let target = greatest_threat_represented(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.bombs,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.terrain_objects,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.map.zone_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        &sim.power_states,
+        rules,
+        None,
+        hunter,
+        ScanMission::PhobosAttack {
+            mask: 0,
+            only_target_house_enemy: false,
+            order: ThreatOrder::Greatest,
+            target_type: None,
+        },
+        None,
+    )
+    .and_then(crate::sim::combat::TargetKind::object_id);
+    assert_eq!(target, Some(damaged));
+    assert_ne!(target, Some(full));
 }
 
 /// `AITargetTypes` action: the list admits only its named types even when a
@@ -197,7 +272,6 @@ fn phobos_attack_type_list_filters_candidates() {
             only_target_house_enemy: false,
             order: ThreatOrder::Nearest,
             target_type: Some(0),
-            target_item: None,
         },
         None,
     )

@@ -31,7 +31,23 @@ Die Aktionen 10000–10017 sind Phobos' eigene Angriffsmissionen. Sie verwenden 
 
 - `10000`–`10004` wählen das nächste Ziel, `10005`–`10009` das entfernteste.
 - `10010`–`10013` wählen die nächste Bedrohung, `10014`–`10017` die entfernteste.
-- Die `…Type…`-Aktionen lesen das Argument als Schlüssel in `[AITargetTypes]`; die `RandomAttackType…`-Aktionen ziehen einen Eintrag aus dieser Liste.
+  Sie verwenden Phobos' Bedrohungswert: `ThreatPosed`, ein positives
+  `SpecialThreatValue` mal `TargetSpecialThreatCoefficientDefault`, den
+  `EnemyHouseThreatBonus` des Zielhauses, Schaden und Entfernungsdämpfung.
+- Die `…Type…`-Aktionen lesen das Argument als Schlüssel in `[AITargetTypes]`;
+  die `RandomAttackType…`-Aktionen ziehen einen Eintrag aus dieser Liste und
+  speichern ihn als Phobos' `IdxSelectedObjectFromAIList` am Team, sodass eine
+  spätere Zufallsaktion ihn wiederverwendet; eine einfache `…Type…`-Aktion
+  löscht ihn. Phobos' `EvaluateObjectWithMask` ignoriert den gezogenen Index
+  bei der Kandidatenprüfung, sodass jeder Eintrag der Liste wählbar bleibt.
+  Eine Zufallsaktion ohne lebenden, verfügbaren Feind in ihrer Liste endet
+  sofort; eine einfache Listenaktion mit fehlender oder leerer Liste bleibt in
+  der Zeile stehen.
+- Aktion `12000` (`WaitIfNoTarget`) setzt die Wiederholungszahl der nächsten
+  Angriffsaktion: ein positiver Wert wartet so oft, ein nichtpositiver ohne
+  Limit. Jeder fehlgeschlagene Scan startet einen 30-Frame-Timer und bleibt in
+  derselben Zeile. Findet ein Scan ein Ziel, löscht er die Wartezustände;
+  findet er keines, löscht er die gespeicherte Zufallswahl.
 
 ```ini
 [AITargetTypes]
@@ -50,7 +66,5 @@ Die `Repeat…`-Aktionen greifen weiter an, bis das Team kein Ziel oder keine Mu
 
 ## Reste
 
-- Bei `inrange` führt ein Waffenplatz, der keine Waffe enthält (ein Typ ohne Waffe), dazu, dass die Einheit das Ziel überspringt; Phobos würde die fehlende Waffe erkennen.
-- Die Aktionen für die nächste/entfernteste Bedrohung verwenden den nativen Bedrohungswert des gemeinsamen Scans statt Phobos' eigener Bedrohungswertformel; die `…Closer…`- und `…Farther…`-Distanzaktionen verwenden die Anführerentfernung.
-- Phobos' 30-Frame-Wartezeit ohne Ziel und Aktion 12000 (`WaitIfNoTarget`) sind nicht portiert; eine `Repeat…`-Aktion ohne Ziel endet beim selben Besuch.
-- Eine `RandomAttackType…`-Aktion beschränkt diese Zielsuche auf den gezogenen Eintrag und zieht beim nächsten Mal neu; Phobos speichert den gezogenen Eintrag am Team, und sein `EvaluateObjectWithMask` akzeptiert jeden Eintrag der Liste.
+- Bei `inrange` führt ein Waffenplatz, der keine Waffe enthält (ein Typ ohne Waffe), dazu, dass die Einheit das Ziel überspringt; Phobos liest die `Range` der fehlenden Waffe und kann dort abstürzen. VERA behält die sichere Ablehnung.
+- Phobos vergleicht seinen Bedrohungswert als C++-`double`; VERA führt ihn im gemeinsamen ganzzahligen Score, daher können zwei Werte mit weniger als einem Punkt Abstand anders geordnet werden.

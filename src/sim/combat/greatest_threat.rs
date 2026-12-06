@@ -621,15 +621,74 @@ fn keeps_score(order: super::ThreatOrder, score: i32, best: i32) -> bool {
     }
 }
 
-/// The leader-distance score of Phobos' `calcThreatMode` 2/3. Only the order
-/// of the candidates matters, so squared leptons keep it exact and cheap.
+/// `ObjectClass::Distance_To @ 0x005F6440`: XY-only distance from the
+/// scanner's GetCoords to the candidate's, with a target building's
+/// foundation discounted.
+fn phobos_object_distance(scanner: &GameEntity, candidate: &GameEntity) -> i32 {
+    let from = crate::sim::movement::ground_pose::object_center_xy(scanner);
+    let to = crate::sim::movement::ground_pose::object_center_xy(candidate);
+    let target_foundation = (candidate.category() == EntityCategory::Structure).then(|| {
+        let (width, height) = candidate.seldom.type_facts.foundation().dimensions();
+        (i32::from(width), i32::from(height))
+    });
+    crate::util::native_x87::object_planar_distance(from, to, target_foundation)
+}
+
+/// The leader-distance score of Phobos' `calcThreatMode` 2/3: the same
+/// integer `DistanceFrom` the native comparison uses.
 fn phobos_distance_score(ctx: &ScanContext<'_>, candidate: &GameEntity) -> i32 {
-    let from = object_get_coords(ctx.scanner, ctx.terrain);
-    let to = object_get_coords(candidate, ctx.terrain);
-    let dx = i64::from(from.x) - i64::from(to.x);
-    let dy = i64::from(from.y) - i64::from(to.y);
-    let dz = i64::from(from.z) - i64::from(to.z);
-    (dx * dx + dy * dy + dz * dz).clamp(1, i64::from(i32::MAX)) as i32
+    phobos_object_distance(ctx.scanner, candidate)
+}
+
+/// Phobos' `GreatestThreat` `calcThreatMode` 0/1 value (`Ext/Script/
+/// Mission.Attack.cpp`): `ThreatPosed`, positive `SpecialThreatValue`, the
+/// target house's enemy bonus and damage, then distance attenuation and
+/// `VHPScan`. This is deliberately separate from gamemd's
+/// `Calculate_Threat_Score`: Phobos does not include the effectiveness terms,
+/// the target's own weapon or the quarry/VHP integer tail.
+fn phobos_threat_score(
+    ctx: &ScanContext<'_>,
+    candidate: &GameEntity,
+    candidate_obj: &ObjectType,
+) -> i32 {
+    let mut object_threat = f64::from(candidate_obj.threat_posed);
+    if candidate_obj.special_threat_value > 0.0 {
+        object_threat += candidate_obj.special_threat_value
+            * ctx
+                .rules
+                .general
+                .threat_coefficient_defaults()
+                .target_special_threat();
+    }
+    let target_house_is_scanner_enemy = ctx
+        .fire_world
+        .and_then(|world| world.houses.get(&candidate.owner()))
+        .and_then(|house| house.enemy_house())
+        == Some(ctx.scanner.owner());
+    if target_house_is_scanner_enemy {
+        object_threat += ctx.rules.general.enemy_house_threat_bonus;
+    }
+    let health = f64::from(candidate.health.current());
+    let health_ratio = f64::from_bits(
+        ScoreX87::store_f64_masked_chop(candidate.health.ratio(candidate_obj.strength)).bits(),
+    );
+    object_threat += health * (1.0 - health_ratio);
+    // `ObjectClass::Distance_To @ 0x005F6440`: XY-only, with the target
+    // building's foundation discounted.
+    let distance = f64::from(phobos_object_distance(ctx.scanner, candidate));
+    let mut value = object_threat * 128.0 / (distance / 256.0 + 1.0);
+    if ctx.attacker_obj.vhp_scan == VhpScan::Normal {
+        let estimated_health = ctx
+            .entities
+            .estimated_health(candidate.stable_id())
+            .map_or(0, |estimated| estimated.get());
+        if estimated_health <= 0 {
+            value /= 2.0;
+        } else if estimated_health <= candidate_obj.strength / 2 {
+            value *= 2.0;
+        }
+    }
+    value as i32
 }
 
 /// The ring index at which the native walk returns early once it holds a
@@ -2696,20 +2755,14 @@ fn evaluate_candidate(
     // native probe, including early REARM before later target-legality gates.
     let candidate_obj = ctx.interner.object_type(candidate.type_ref(), ctx.rules)?;
     // Phobos `ScriptExt::EvaluateObjectWithMask`'s `[AITargetTypes]` arm: a
-    // type-list action admits only the named types and ignores the mask.
-    if let Some((list_index, target_item)) = ctx.attacker.scan_mission.phobos_target_type() {
+    // type-list action admits only the named types and ignores the mask and
+    // the random wrapper's stored index.
+    if let Some(list_index) = ctx.attacker.scan_mission.phobos_target_type() {
         let list = ctx.rules.ai_target_types().get(list_index)?;
-        let wanted = |object: &ObjectType| {
-            list.iter()
-                .any(|name| name.eq_ignore_ascii_case(&object.id))
-        };
-        let admitted = match target_item {
-            Some(item) => list
-                .get(item)
-                .is_some_and(|name| name.eq_ignore_ascii_case(&candidate_obj.id)),
-            None => wanted(candidate_obj),
-        };
-        if !admitted {
+        if !list
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(&candidate_obj.id))
+        {
             return None;
         }
     }
@@ -3346,6 +3399,14 @@ fn evaluate_candidate(
         super::ThreatOrder::Nearest | super::ThreatOrder::Farthest
     ) {
         return Some(phobos_distance_score(ctx, candidate));
+    }
+    // Phobos' calcThreatMode 0/1 uses its own value, not gamemd's
+    // Calculate_Threat_Score.
+    if matches!(
+        ctx.attacker.scan_mission,
+        super::threat_range::ScanMission::PhobosAttack { .. }
+    ) {
+        return Some(phobos_threat_score(ctx, candidate, candidate_obj));
     }
     let pair = ThreatPair {
         frame: ctx.frame,

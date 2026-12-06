@@ -216,14 +216,14 @@ pub enum ScanMission {
     /// `Ext/Script/Mission.Attack.cpp`): a team leader's `GreatestThreat`
     /// walk over every object, with the target-zone test and the selected
     /// `AITargetTypes` list. `order` keeps the closest or farthest candidate;
-    /// `target_type` is an index into that section and `target_item` narrows
-    /// it to one entry for the random-list actions.
+    /// `target_type` is an index into that section. Phobos' random-list
+    /// wrapper stores a drawn entry on the team but `EvaluateObjectWithMask`
+    /// ignores it, so every entry in the list stays eligible.
     PhobosAttack {
         mask: u32,
         only_target_house_enemy: bool,
         order: ThreatOrder,
         target_type: Option<usize>,
-        target_item: Option<usize>,
     },
 }
 
@@ -276,15 +276,13 @@ impl ScanMission {
         }
     }
 
-    /// The `[AITargetTypes]` list and optional selected entry for a Phobos
-    /// attack action.
-    pub(crate) const fn phobos_target_type(self) -> Option<(usize, Option<usize>)> {
+    /// The `[AITargetTypes]` list of a Phobos attack action.
+    pub(crate) const fn phobos_target_type(self) -> Option<usize> {
         match self {
             Self::PhobosAttack {
                 target_type: Some(target_type),
-                target_item,
                 ..
-            } => Some((target_type, target_item)),
+            } => Some(target_type),
             _ => None,
         }
     }
