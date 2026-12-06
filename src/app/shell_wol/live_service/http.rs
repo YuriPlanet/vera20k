@@ -1296,6 +1296,10 @@ macro_rules! serial_driver {
     let stopping = Arc::clone(&client.stopping);
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     let mut streams = stream::Streams::new(&client.base);
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    let mut prober: Option<relay_probes::Prober> = None;
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    let mut probe_seq: u64 = 0;
     let mut failed_polls = 0_u8;
     let mut refresh_failed = false;
     let mut maps: Option<map_io::Worker> = None;
@@ -1319,8 +1323,16 @@ macro_rules! serial_driver {
         if maps.as_ref().is_some_and(|worker| !worker.belongs_to(&client)) {
             maps = None;
         }
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        if prober.as_ref().is_some_and(|worker| !worker.belongs_to(&client)) {
+            prober = None;
+        }
         if matches!(&request, Some(Request::Abandon | Request::OpenSession { .. } | Request::Command { operation: "logout", .. })) {
             maps = None;
+            #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+            {
+                prober = None;
+            }
         }
         match request {
             Some(Request::Map { transfer, active, io, completed }) => {
@@ -1362,6 +1374,10 @@ macro_rules! serial_driver {
                     Ok(session) => {
                         client.token = Some(session.token);
                         failed_polls = 0;
+                        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+                        if session.features.iter().any(|feature| feature == "relay_probes") {
+                            prober = relay_probes::Prober::start(&client);
+                        }
                         if output
                             .send(Response::Authenticated {
                                 attempt,
@@ -1534,6 +1550,36 @@ macro_rules! serial_driver {
             None => {}
         }
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        if let Some(active_prober) = prober.as_ref() {
+            match active_prober.poll() {
+                relay_probes::PollOutcome::Pending => {}
+                relay_probes::PollOutcome::Done => prober = None,
+                relay_probes::PollOutcome::Finished(results) => {
+                    prober = None;
+                    if client.token.is_some() && !client.abandoned && !client.watching {
+                        probe_seq = probe_seq.wrapping_add(1);
+                        let body = json!({
+                            "request_id": format!("probe-{probe_seq}"),
+                            "after": client.cursor,
+                            "operation": "relay_probes",
+                            "payload": { "relays": results }
+                        });
+                        match client.request("/v1/commands", Some(&body)) {
+                            Ok(value) => {
+                                let _ = client.batch(value, &output);
+                            }
+                            Err(error) => {
+                                log::debug!(
+                                    "Relay probe report skipped: status={}",
+                                    error.status()
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         let streaming = {
             while let Some(frame) = streams.next(client.stream_bearer()) {
                 // A bad frame ends the stream; the next poll asks again.
@@ -1594,6 +1640,8 @@ async fn next_request<T>(input: &Receiver<T>) -> Result<Option<T>, ()> {
 
 #[cfg(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown"))]
 mod browser;
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+mod relay_probes;
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 mod stream;
 #[cfg(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown"))]

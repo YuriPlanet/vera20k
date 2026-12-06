@@ -15,7 +15,9 @@ persistent state is created.
 `{player_id,nickname,token,expires_at,features?}`, plus `motd` while an operator welcome is set:
 text the game prints in the chat lobby, one line per `\n`. Without it the game prints no welcome.
 `features` lists what the lobby offers beyond protocol 4, and a game offers only what it
-lists: `visit_lobby` ([Visiting the lobby](#visiting-the-lobby)) and `campaign_rooms`
+lists: `visit_lobby` ([Visiting the lobby](#visiting-the-lobby)), `official_rulesets`
+([Official online rulesets](#official-online-rulesets)), `relay_probes`
+([Relay probes](#relay-probes)), and `campaign_rooms`
 (HostOptions `campaign` below), which VERA's lobby does not offer.
 A game says what it is and what it can do in [sign-in headers](#sign-in-headers).
 Each entry receives a fresh random player
@@ -143,6 +145,7 @@ Commands and their payloads:
 | `relay_ready` | `{match_id}` |
 | `latency_ready` | `{match_id,pings:[{source_index,round_trip_ms}]}` |
 | `renew_relay` | `{match_id}` |
+| `relay_probes` | `{relays:[{address,rtt_ms,sent,received}]}` ([Relay probes](#relay-probes)) |
 | `watch` / `renew_watch` / `unwatch` | `{match_id}` ([Watching](#watching)) |
 | `map_upload` | `{digest,byte_length,offset,data,resource?}` |
 | `chat` | `{text,to:[name],action,visit?}` |
@@ -375,6 +378,34 @@ The lobby federates a match only when every human's sign-in request carried the
 header `Vera-Relay-Federation: 1`, which desktop games send since they forward the
 roster. Browser games do not ([sign-in headers](#sign-in-headers)), so a match with a
 browser player stays on one relay.
+
+## Relay probes
+
+When `POST /v1/sessions` lists `relay_probes` in `features`, a desktop client may
+measure its live UDP round-trip time and packet loss to the lobby's configured relays
+and report them to improve match relay selection, federation homing, watcher placement
+and room-list pings.
+
+`GET /v1/relay/probes` (authenticated, 12 requests/minute per player) returns
+`{relays:[{address,ticket,packet_key}]}`, one entry per configured relay whose ticket
+secret is available. Each `ticket` is a 60-second version 3 watch ticket bound to the
+reserved all-zero room UUID (`00000000-0000-0000-0000-000000000000`) and a derived
+watcher ID. Clients send spaced envelope v3 `HELLO` datagrams carrying the ticket and
+time the authenticated `CHALLENGE` replies; because the all-zero room never exists,
+relays answer `HELLO` statelessly without creating a room, session or admission and
+reject any `CONFIRM` as `Unregistered`.
+
+The client submits its summary with command `relay_probes` (6 requests/minute per
+player), `{relays:[{address,rtt_ms,sent,received}]}`: 1–16 unique `IPv4:port` entries,
+`sent` 1–8, `received` `0..=sent`, and `rtt_ms` `null` when `received` is 0 or an
+integer `0..=2000` when `received > 0`. Entries naming relays no longer in the fleet
+are ignored. While a session holds at least one reachable probe (`received > 0`) in
+the active relay pool, match selection, federation homing and watcher selection score
+relays by measured RTT (capped at 1000 ms) plus a packet-loss penalty (avoiding
+unreachable relays) instead of GeoIP distance and country allowlists, and
+`GET /v1/channels?kind=41` room pings display the viewer's raw measured RTT (+
+federation onward). Unprobed sessions, browser builds and sessions whose probes all
+timed out fall back to GeoIP distance and country lists.
 
 The relay room uses the fresh `match_id`, including for rematches. The server sends
 `game_started` only after all current participants agree to revision, version,
