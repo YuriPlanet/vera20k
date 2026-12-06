@@ -788,7 +788,9 @@ const PRECHECK_MEMO_ANSWERS: usize = (1 << 16) / PRECHECK_MEMO_SHARDS;
 impl PrecheckMemo {
     fn shard(&self, level: usize, key: &PrecheckKey) -> &RwLock<PrecheckAnswers> {
         let pair = (u64::from(key.start) << 32) | u64::from(key.goal);
-        let spread = pair.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32;
+        // The product's top byte, which every bit of the goal and all but
+        // the start's top four reach.
+        let spread = pair.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 56;
         &self.0[level][spread as usize % PRECHECK_MEMO_SHARDS]
     }
 

@@ -2771,8 +2771,9 @@ impl EntityStore {
 
     /// [`Self::par_filter_map`] over the entities whose owner `keep` takes,
     /// chosen by the owner column without loading the others. Both run on
-    /// worker threads, so they only read. Debug builds check each taken
-    /// owner against its entity (the live-read check).
+    /// worker threads once the store holds [`OWNER_WALK_POOLED_FROM`] slots,
+    /// so they only read. Debug builds check every stored owner against its
+    /// entity (the live-read check).
     pub(crate) fn par_filter_map_of_owners<'a, R: Send>(
         &'a self,
         keep: impl Fn(InternedId) -> bool + Sync,
@@ -2780,20 +2781,32 @@ impl EntityStore {
     ) -> Vec<R> {
         let cols = self.columns();
         let overlay = self.written_overlay();
-        crate::sim::parallel::filter_map_indices(cols.ids.len(), |slot| {
-            if !keep(cols.owners[slot]) {
+        let check_owners = crate::sim::touch_log::live_read_check_enabled();
+        let pick_slot = |slot: usize| {
+            let owner = cols.owners[slot];
+            let kept = keep(owner);
+            // Debug builds check every stored slot's owner, so a stale
+            // column cannot leave out an object its owner would keep.
+            if !kept && !check_owners {
                 return None;
             }
             let entity = cols.entities[slot].as_deref()?;
             let id = cols.ids[slot];
             let entity = overlay.map_or(entity, |overlay| overlay.entity_of(id, entity));
             debug_assert!(
-                !crate::sim::touch_log::live_read_check_enabled()
-                    || entity.owner() == cols.owners[slot],
+                !check_owners || entity.owner() == owner,
                 "the owner column disagrees with entity {id}"
             );
+            if !kept {
+                return None;
+            }
             pick(id, entity)
-        })
+        };
+        // Waking the workers costs more than a small store's walk.
+        if cols.ids.len() < OWNER_WALK_POOLED_FROM {
+            return (0..cols.ids.len()).filter_map(pick_slot).collect();
+        }
+        crate::sim::parallel::filter_map_indices(cols.ids.len(), pick_slot)
     }
 
     /// Action14's full Techno array, independent of Logic and Display order.
@@ -3894,6 +3907,10 @@ impl Default for EntityStore {
     }
 }
 
+/// The fewest slots [`EntityStore::par_filter_map_of_owners`] walks on the
+/// worker pool: a small store's walk costs less than waking the workers.
+const OWNER_WALK_POOLED_FROM: usize = 4096;
+
 /// A stored entity for writing. Only a fork's own copy of the columns shares
 /// entities ([`EntityStore::materialise`]), so only there does this copy the
 /// entity it hands out; elsewhere it checks the count and hands it out.
@@ -4058,6 +4075,24 @@ mod tests {
         );
         assert_eq!(pooled, here);
         assert_eq!(pooled, [3, 6, 12, 15, 18, 21, 24, 27, 30, 33, 36, 39]);
+
+        // A store big enough for the worker pool answers the same way.
+        let mut big = EntityStore::new();
+        let last = OWNER_WALK_POOLED_FROM as u64 + 100;
+        for id in 1..=last {
+            big.insert(make_entity(id));
+            if id % 7 == 0 {
+                big.change_owner(id, russians);
+            }
+        }
+        big.remove(14);
+        let here: Vec<u64> = big
+            .values_of_owners(|_, owner| owner == russians)
+            .map(GameEntity::stable_id)
+            .collect();
+        let pooled = big.par_filter_map_of_owners(|owner| owner == russians, |id, _| Some(id));
+        assert_eq!(pooled, here);
+        assert_eq!(pooled.len() as u64, last / 7 - 1);
     }
 
     /// A save writes the store as the former `BTreeMap` storage did, so the
@@ -4270,6 +4305,9 @@ mod tests {
             store.par_map(|_, entity| fact(entity)).join(" "),
             store
                 .par_filter_map(|_, entity| Some(fact(entity)))
+                .join(" "),
+            store
+                .par_filter_map_of_owners(|_| true, |_, entity| Some(fact(entity)))
                 .join(" "),
             format!(
                 "{:?} {:?} {}",
