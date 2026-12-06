@@ -55,7 +55,7 @@ use super::combat_aoe::AreaDamageReceiver;
 use super::effects::DeathEffects;
 use super::receiver_call::EntityDamageEvent;
 use super::world_receiver::{
-    ReceiverRun, apply_area_damage_in_run_with_target, commit_entities, commit_projectiles,
+    ReceiverRun, apply_area_damage_in_run, commit_entities, commit_projectiles,
 };
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
@@ -685,7 +685,7 @@ fn crit_effects(
             // The pings follow the area's effects in `effects`, so they
             // gather apart first.
             let mut pings = Vec::new();
-            let (nested, _crit_active, _area_result) = apply_area_damage_in_run_with_target(
+            let (nested, _crit_active, _area_result) = apply_area_damage_in_run(
                 world,
                 run,
                 rules,
