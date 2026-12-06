@@ -219,8 +219,9 @@
 //! `Damage.Deployed` through its own parser for Temporal helpers; that read is
 //! kept out of the switch recorder so the Ares key still belongs to Ares.
 //! The mind-control threat delay (`[General]` and a WarheadType's
-//! `MindControl.ThreatDelay`), nonprovocative warheads (`Nonprovocative`) and
-//! allied berserk (`[CombatDamage] AllowBerzerkOnAllies`).
+//! `MindControl.ThreatDelay`), nonprovocative warheads (`Nonprovocative`),
+//! allied berserk (`[CombatDamage] AllowBerzerkOnAllies`), and the dropship
+//! loadout's `[Basic] DropshipLoadout.*` keys (`rules::phobos_dropship_loadout`).
 //! `AllowParallelAIQueues`, which
 //! Ares reads too, turns neither switch on.
 //! A semantic `Locomotor=` alias is a Phobos input value rather than an INI

@@ -1267,7 +1267,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
                     let session = sim.session();
                     let house = session.current_house()?;
                     let loadouts = session.dropship_loadouts();
-                    (loadouts.starting_dropships() > 0
+                    (loadouts.opens_at_start()
                         && !session.execution_topology().is_lockstep()
                         && !loadouts.has_committed(house))
                     .then_some(house)

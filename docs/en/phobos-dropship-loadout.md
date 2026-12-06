@@ -1,0 +1,63 @@
+---
+layout: default
+title: "Phobos dropship loadout"
+lang: en
+---
+
+# Phobos dropship loadout
+
+This page follows **FS-21**'s Phobos dropship loadout,
+[Phobos pull request 2270](https://github.com/Phobos-developers/Phobos/pull/2270)
+at commit `1f10a34`. That pull request is **not merged** into Phobos yet, so
+its keys may still change there.
+
+VERA20K's own [Dropship loadout](dropship-loadout.md) port (Tiberian Sun's
+screen and delivery) does the work; this page lists the Phobos keys on top of
+it. Any `DropshipLoadout.*` key in a map's `[Basic]` turns
+[Phobos](phobos.md) on for that game, and the keys play only while Phobos
+does.
+
+## Ported keys
+
+| Key (`[Basic]`) | Default | Meaning |
+| --- | --- | --- |
+| `DropshipLoadout.StartingDropships` | the native `StartingDropships` | Dropships, 0 to 3 in VERA20K. |
+| `DropshipLoadout.Money` | `-1` | `0` or more: a budget for the loadout alone. Negative: the house's own money. |
+| `DropshipLoadout.CostMultiplier` | `1.0` | Every price on the screen is multiplied and rounded; negative counts as 0. |
+| `DropshipLoadout.OpenAtStart` | `yes` | `no` keeps the screen from opening before the first frame. |
+
+## Trigger action 901, Create Dropship Loadout Transport
+
+```ini
+ID=1,901,1,[TeamType],[DropshipIndex],[OverwriteOwner],[OwnerIndex],[PersistentCargo],A
+```
+
+The TeamType's team arrives at the TeamType's own waypoint with the loadout of
+dropship `DropshipIndex` (0-based) of the team's house. With
+`PersistentCargo=1` that loadout stays and the action can bring it again;
+otherwise it is emptied. An empty or missing dropship brings nothing. The
+action runs in campaign and skirmish games only.
+
+In VERA20K the carrier is the TeamType's task force, which must hold exactly
+one dropship class (an `IsDropship=yes` aircraft, or `DSHP`), as for the
+Tiberian Sun delivery.
+
+## Not ported yet
+
+- HouseType keys (`[Country] DropshipLoadout.*`) and the SuperWeapon keys.
+- Trigger action 900, Open Dropship Loadout Window, and the screen opening
+  during a mission.
+- `DropshipLoadout.Carriers` and `.Carriers.SizeLimit`; action 901's
+  `OverwriteOwner`/`OwnerIndex` and veteran cargo.
+- `DropshipN.FixedUnits` and `.InitialUnits`, `AddUnusedMoneyToPlayer`,
+  `RememberPurchasedCargo`.
+- `AllowableUnitsN` lists, the art, position, palette, theme, EVA and sound
+  keys, and drag and drop.
+- Phobos prices cameos with the house's actual cost (`GetActualCost`);
+  VERA20K multiplies the raw `Cost=`.
+
+## Credits
+
+- **FS-21**: the Phobos dropship loadout
+  ([PR 2270](https://github.com/Phobos-developers/Phobos/pull/2270), commit
+  `1f10a34`).

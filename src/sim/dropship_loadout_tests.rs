@@ -15,10 +15,6 @@ const RULES: &str = "[Countries]\n0=Americans\n1=Russians\n\
     [HTNK]\nCost=1000\nTechLevel=2\nOwner=Russians\n\
     [TNK2]\nCost=500\nTechLevel=1\nOwner=Americans\nRequiredHouses=Russians\n";
 
-fn rules() -> RuleSet {
-    RuleSet::from_ini(&IniFile::from_str(RULES)).unwrap()
-}
-
 fn ty(category: ObjectCategory, id: &str) -> LoadoutType {
     LoadoutType {
         category,
@@ -36,7 +32,8 @@ fn mtnk() -> LoadoutType {
 
 /// A world with one American House holding `credits`, and the map's keys.
 fn world(basic: &str, credits: i32) -> (Simulation, RuleSet, InternedId) {
-    let rules = rules();
+    // The map is a Rules layer: its `[Basic]` Phobos keys reach the rules.
+    let rules = RuleSet::from_ini(&IniFile::from_str(&format!("{RULES}[Basic]\n{basic}"))).unwrap();
     let mut sim = Simulation::with_seed(7);
     let house = sim.interner.intern("Americans");
     sim.houses
@@ -208,4 +205,24 @@ impl Simulation {
     fn session_dropship_take_next(&mut self, house: InternedId) -> DropshipDelivery {
         self.session.dropship_loadouts_mut().take_next(house)
     }
+}
+
+#[test]
+fn phobos_keys_turn_phobos_on_override_dropships_and_scale_prices() {
+    let (sim, rules, house) = world(
+        "StartingDropships=1\nDropshipLoadout.StartingDropships=2\nDropshipLoadout.Money=1000\n\
+         DropshipLoadout.CostMultiplier=1.25\n",
+        0,
+    );
+    assert!(rules.phobos(), "a DropshipLoadout key turns Phobos on");
+    let keys = sim.session.dropship_loadouts().clone();
+    assert_eq!(keys.starting_dropships(), 2);
+    assert_eq!(keys.price(&e1(), &rules), 250);
+    let mut draft = sim.dropship_draft(house);
+    assert!(draft.add(&keys, &rules, &mtnk()), "875 of 1000");
+    assert!(!draft.add(&keys, &rules, &e1()), "125 left, a GI costs 250");
+    // Without a Phobos key the native key decides and prices stay raw.
+    let (sim, rules, _) = world("StartingDropships=1\n", 0);
+    assert!(!rules.phobos());
+    assert_eq!(sim.session.dropship_loadouts().price(&e1(), &rules), 200);
 }

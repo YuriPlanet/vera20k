@@ -30,6 +30,7 @@ use crate::sim::pathfinding::PathGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::superweapon::chrono_screen::start_chrono_screen;
+use crate::sim::team_script_vm::passes::SimTeamReinforcements;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::trigger_runtime::ares::ares_execute_action;
 use crate::sim::trigger_runtime::lifecycle::trigger_difficulty;
@@ -2674,6 +2675,27 @@ impl Simulation {
                     &self.super_weapons,
                     request,
                     rules,
+                    frame_effects,
+                );
+            }
+            // Phobos PR 2270 action 901, Create Dropship Loadout Transport:
+            // `901,1,TeamType,DropshipIndex,OverwriteOwner,OwnerIndex,PersistentCargo,A`
+            // (`TActionExt::CreateDropshipLoadoutTransport`). Only while
+            // Phobos plays; the owner override is not ported yet.
+            901 if rules.phobos() => {
+                let Some(DefinitionReference::Team(team)) = reference else {
+                    return true;
+                };
+                let team_id = self
+                    .interner
+                    .intern(&self.trigger_runtime.definitions.team_types[team]);
+                let param = |index: usize| action.params.get(index).map_or(0, |v| crt_atoi(v));
+                return self.spawn_dropship_loadout_transport(
+                    team_id,
+                    param(2),
+                    param(5) == 1,
+                    rules,
+                    overlay_registry,
                     frame_effects,
                 );
             }

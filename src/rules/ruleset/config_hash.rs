@@ -418,6 +418,7 @@ impl RuleSet {
         }
         if self.phobos {
             self.parallel_ai_queues.hash_into(&mut hasher);
+            self.dropship_loadout.hash_into(&mut hasher);
             // Phobos gained-self-heal: the caps and sharing switches change
             // how much a building heals; the pips are presentation only and
             // `SelfHealGainType` selects the arm. Tagged so stock data adds

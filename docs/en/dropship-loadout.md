@@ -36,15 +36,16 @@ All keys go in the map's `[Basic]` section.
 | `StartingDropships` | `0` to `3` (default `0`) | How many dropships, five slots each. `0` turns the feature off. Higher values count as `3`. |
 | `AllowableUnits` | list of infantry and vehicle IDs | The units the screen offers. Empty or missing: every infantry and vehicle the player's country owns at its tech level (not civilians, not `TechLevel=-1`, costing more than 10). |
 | `AllowableUnitMaximums` | list of numbers, one per `AllowableUnits` entry | How many of that unit may be bought. `-1` is no limit, `0` hides the unit. Missing entries are `-1`. |
-| `DropshipLoadout.Money` | number | `0` or more: a budget for the loadout alone, which leaves the house's money untouched. Negative or missing: picks are paid from the house's own money. |
+| `DropshipLoadout.Money` | number | `0` or more: a budget for the loadout alone, which leaves the house's money untouched. Negative or missing: picks are paid from the house's own money. A Phobos key: it turns [Phobos](phobos.md) on. |
 
 A listed unit appears only if the player's country could build it: its
 `Owner=` includes the country, `RequiredHouses=` and `ForbiddenHouses=` allow
 it, and any `RequiresStolen…Tech=` is met. The original screen checked
 `Owner=` alone and offered the rest too; VERA20K does not.
 
-`DropshipLoadout.Money` takes its name from Phobos's dropship work. The other
-Phobos dropship keys are not supported yet.
+`DropshipLoadout.Money` and the other `DropshipLoadout.*` keys come from
+Phobos's dropship work; see [Phobos dropship loadout](phobos-dropship-loadout.md)
+for the ones VERA20K reads and for trigger action 901.
 
 ## Making a dropship
 

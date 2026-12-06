@@ -88,6 +88,11 @@ pub struct DropshipLoadouts {
     maximums: Vec<i32>,
     counts: Vec<i32>,
     budget: Option<i32>,
+    /// Phobos `DropshipLoadout.CostMultiplier`, as `f64` bits; 1.0 without
+    /// Phobos.
+    cost_multiplier_bits: u64,
+    /// Phobos `DropshipLoadout.OpenAtStart`; true without Phobos.
+    open_at_start: bool,
     houses: Vec<HouseLoadout>,
 }
 
@@ -121,9 +126,15 @@ impl DropshipLoadouts {
     /// matches each token without case and drops unknown names. VERA offers
     /// only infantry and vehicles (ModEnc's documented limit): a building or
     /// aircraft name drops out too.
+    ///
+    /// While Phobos plays, its `[Basic] DropshipLoadout.*` keys
+    /// (`rules::phobos_dropship_loadout`) override the starting dropships and
+    /// add the budget, cost multiplier and `OpenAtStart`.
     pub fn from_basic(basic: &crate::map::basic::BasicSection, rules: &RuleSet) -> Self {
-        let starting_dropships = basic
-            .starting_dropships
+        let phobos = rules.phobos_dropship_loadout();
+        let starting_dropships = phobos
+            .and_then(|phobos| phobos.starting_dropships())
+            .or(basic.starting_dropships)
             .unwrap_or(0)
             .clamp(0, MAX_DROPSHIPS as i32) as u8;
         let allowable: Vec<LoadoutType> = basic
@@ -148,15 +159,36 @@ impl DropshipLoadouts {
             counts: vec![0; maximums.len()],
             allowable,
             maximums,
-            budget: basic.dropship_loadout_money.filter(|&money| money >= 0),
+            budget: phobos.and_then(|phobos| phobos.budget()),
+            cost_multiplier_bits: phobos
+                .map_or(1.0, |phobos| phobos.cost_multiplier())
+                .to_bits(),
+            open_at_start: phobos.is_none_or(|phobos| phobos.open_at_start()),
             houses: Vec::new(),
         }
     }
 
-    /// Scenario `StartingDropships`, 0 to 3. Positive opens the screen and
-    /// turns on the delivery.
+    /// Scenario `StartingDropships`, 0 to 3. Positive turns on the delivery
+    /// and, unless Phobos's `OpenAtStart` says no, opens the screen.
     pub const fn starting_dropships(&self) -> u8 {
         self.starting_dropships
+    }
+
+    /// Whether the screen opens before the first frame.
+    pub const fn opens_at_start(&self) -> bool {
+        self.starting_dropships > 0 && self.open_at_start
+    }
+
+    /// What a pick costs on the screen: `Raw_Cost`, times Phobos's
+    /// `DropshipLoadout.CostMultiplier` rounded and never below 0
+    /// (`DropshipLoadoutClass::GetUnitCost` in PR 2270).
+    pub fn price(&self, ty: &LoadoutType, rules: &RuleSet) -> i32 {
+        let cost = ty.cost(rules);
+        let multiplier = f64::from_bits(self.cost_multiplier_bits);
+        if multiplier == 1.0 {
+            return cost;
+        }
+        ((f64::from(cost) * multiplier).round() as i32).max(0)
     }
 
     /// `DropshipLoadoutClass::Get_Allowable_Index @ 0x004B6BF0`: the
@@ -295,6 +327,30 @@ impl DropshipLoadouts {
             .map_or(&[], Vec::as_slice)
     }
 
+    /// Phobos action 901's cargo: `house`'s loadout of dropship `ship`, if it
+    /// holds anything, emptied unless `persistent` (`PersistentCargo`). It
+    /// does not move `CurrentDropship`.
+    pub fn take_ship(
+        &mut self,
+        house: InternedId,
+        ship: usize,
+        persistent: bool,
+    ) -> Option<Vec<LoadoutType>> {
+        if ship >= usize::from(self.starting_dropships) {
+            return None;
+        }
+        let entry = self.houses.iter_mut().find(|entry| entry.house == house)?;
+        let cargo = entry.ships.get_mut(ship)?;
+        if cargo.is_empty() {
+            return None;
+        }
+        Some(if persistent {
+            cargo.clone()
+        } else {
+            std::mem::take(cargo)
+        })
+    }
+
     /// Tiberian Sun `Do_Reinforcements` for a team of one dropship class
     /// owned by `house`. Below its third dropship, an empty loadout refuses
     /// the reinforcement; a full one hands its cargo over and moves on.
@@ -416,7 +472,7 @@ impl LoadoutDraft {
     pub fn can_add(&self, keys: &DropshipLoadouts, rules: &RuleSet, ty: &LoadoutType) -> bool {
         !self.is_full()
             && ty.object(rules).is_some()
-            && self.money - ty.cost(rules) >= 0
+            && self.money - keys.price(ty, rules) >= 0
             && self.below_maximum(keys, ty)
     }
 
@@ -431,7 +487,7 @@ impl LoadoutDraft {
         {
             *count += 1;
         }
-        self.money -= ty.cost(rules);
+        self.money -= keys.price(ty, rules);
         self.picks.push(ty.clone());
         true
     }
@@ -448,12 +504,12 @@ impl LoadoutDraft {
         {
             *count -= 1;
         }
-        self.money += ty.cost(rules);
+        self.money += keys.price(&ty, rules);
         true
     }
 
-    fn spent(&self, _keys: &DropshipLoadouts, rules: &RuleSet) -> i32 {
-        self.picks.iter().map(|pick| pick.cost(rules)).sum()
+    fn spent(&self, keys: &DropshipLoadouts, rules: &RuleSet) -> i32 {
+        self.picks.iter().map(|pick| keys.price(pick, rules)).sum()
     }
 }
 

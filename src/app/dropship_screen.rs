@@ -530,7 +530,7 @@ pub(crate) fn render(
                     .first()
                     .and_then(|w| w.as_deref())
                     .unwrap_or("NONE");
-                let cost = ty.cost(rules);
+                let cost = keys.price(ty, rules);
                 let lines = [
                     format!("Name: {name}"),
                     format!("Armament: {weapon}"),
@@ -571,8 +571,8 @@ pub(crate) fn render(
         &mut texts,
         renderer,
         "Continue",
-        continue_rect[0] + 8,
-        continue_rect[1] + 15,
+        continue_rect[0] + 30,
+        continue_rect[1] + 4,
         [1.0, 1.0, 0.0],
     );
     text(

@@ -1129,6 +1129,8 @@ pub struct RuleSet {
     /// Phobos `[GlobalControls] AllowParallelAIQueues=` and the
     /// `ForbidParallelAIQueues.*` category switches.
     parallel_ai_queues: crate::rules::phobos_parallel_ai_queues::ParallelAiQueueRules,
+    /// Phobos PR 2270 `[Basic] DropshipLoadout.*` scenario keys.
+    dropship_loadout: crate::rules::phobos_dropship_loadout::DropshipLoadoutRules,
     /// Rules-driven terrain land-type semantics keyed by TMP land byte.
     pub terrain_rules: TerrainRules,
     /// Native `[Tiberiums]` definitions in GameMD type order.

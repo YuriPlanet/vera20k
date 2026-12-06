@@ -2430,6 +2430,9 @@ impl RuleSet {
             phobos_super_weapon_metadata: BTreeMap::new(),
             parallel_ai_queues:
                 crate::rules::phobos_parallel_ai_queues::ParallelAiQueueRules::from_ini(ini),
+            dropship_loadout: crate::rules::phobos_dropship_loadout::DropshipLoadoutRules::from_ini(
+                ini,
+            ),
             ares_prerequisite_alternates: HashSet::new(),
             terrain_rules,
             tiberium_types,

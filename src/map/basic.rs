@@ -126,10 +126,6 @@ pub struct BasicSection {
     /// Scenario+0x34F8 `AllowableUnitMaximums`: `ReadINI_IntVector`
     /// (`0x00475D70`) at `0x0068A4AD..0x0068A4CD`.
     pub allowable_unit_maximums: Option<Vec<i32>>,
-    /// VERA: `DropshipLoadout.Money`, named after Phobos PR 2270's key. A
-    /// value of 0 or more is a separate loadout budget; negative or absent
-    /// spends the house's own money. gamemd reads no such key.
-    pub dropship_loadout_money: Option<i32>,
 }
 
 impl BasicSection {
@@ -310,9 +306,6 @@ pub fn parse_basic_section(ini: &IniFile) -> BasicSection {
             .read_list("AllowableUnits", 0x200)
             .map(|tokens| tokens.into_iter().map(str::to_string).collect()),
         allowable_unit_maximums: section.read_int_list("AllowableUnitMaximums"),
-        dropship_loadout_money: section
-            .is_present("DropshipLoadout.Money")
-            .then(|| section.read_int("DropshipLoadout.Money", -1)),
     }
 }
 

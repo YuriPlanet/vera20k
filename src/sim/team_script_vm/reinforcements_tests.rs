@@ -1787,7 +1787,7 @@ fn a_lone_dropship_team_carries_its_house_loadout_once() {
     use crate::sim::dropship_loadout::LoadoutType;
     let patch = IniFile::from_str(
         "[AircraftTypes]\n90=TDROP\n[TDROP]\nImage=BEAG\nStrength=200\nSpeed=12\n\
-         Passengers=5\nIsDropship=yes\nOwner=Americans\n",
+         Passengers=5\nIsDropship=yes\nOwner=Americans\n[Basic]\nDropshipLoadout.Money=5000\n",
     );
     let Some(battle) = crate::rules::retail_ini_fixture::retail_battle_rules_with_map_patch(&patch)
     else {
@@ -1830,4 +1830,49 @@ fn a_lone_dropship_team_carries_its_house_loadout_once() {
     let teams = sim.team_script_vm().vm().teams.len();
     assert!(!spawn(&mut sim), "the second dropship is empty");
     assert_eq!(sim.team_script_vm().vm().teams.len(), teams);
+}
+
+/// Phobos PR 2270 action 901: a chosen dropship's cargo, kept for another
+/// call only with `PersistentCargo`.
+#[test]
+fn phobos_action_901_brings_a_chosen_dropship_and_clears_it_unless_persistent() {
+    use crate::sim::dropship_loadout::LoadoutType;
+    let patch = IniFile::from_str(
+        "[AircraftTypes]\n90=TDROP\n[TDROP]\nImage=BEAG\nStrength=200\nSpeed=12\n\
+         Passengers=5\nIsDropship=yes\nOwner=Americans\n\
+         [Basic]\nDropshipLoadout.StartingDropships=2\nDropshipLoadout.Money=5000\n",
+    );
+    let Some(battle) = crate::rules::retail_ini_fixture::retail_battle_rules_with_map_patch(&patch)
+    else {
+        return;
+    };
+    let rules = battle.rules;
+    assert!(rules.phobos());
+    let terrain_rules = TerrainRules::from_ini(&battle.processed_rules);
+    let input = serde_json::json!({"entries":[["TDROP",1]],"origin":[87,50],"script":"3,4"});
+    let mut sim = reinforcement_world(&rules, &terrain_rules, &input);
+    let house = sim.interner.get("Americans").unwrap();
+    sim.session.read_map_dropship_loadouts(&Default::default(), &rules);
+    let gi = LoadoutType {
+        category: crate::rules::object_type::ObjectCategory::Infantry,
+        id: "E1".into(),
+    };
+    let picks = vec![gi; 7];
+    assert_eq!(sim.commit_dropship_loadout(house, &picks, &rules), 7);
+    let team_type = sim.interner.get("TT").unwrap();
+    let mut fire = |sim: &mut Simulation, ship: i32, persistent: bool| {
+        sim.spawn_dropship_loadout_transport(
+            team_type,
+            ship,
+            persistent,
+            &rules,
+            None,
+            &mut FrameEffects::default(),
+        );
+        sim.team_script_vm().vm().teams.len()
+    };
+    assert_eq!(fire(&mut sim, 1, true), 1, "dropship 2 carries picks 6 and 7");
+    assert_eq!(fire(&mut sim, 1, false), 2, "persistent cargo comes again");
+    assert_eq!(fire(&mut sim, 1, false), 2, "then it is gone");
+    assert_eq!(fire(&mut sim, 5, false), 2, "no such dropship");
 }
