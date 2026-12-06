@@ -186,62 +186,62 @@ pub(crate) fn witness_kill(
     let frame = session.binary_frame();
     let fog_of_war = session.game_options().fog_of_war;
 
-    for owner in commanders {
-        if victim_owner == owner || house_alliances.is_allied(interner, owner, victim_owner) {
-            continue;
-        }
-        if !crate::sim::world::object_visible_on_known_cell(
-            interner,
-            session,
-            fog,
-            house_alliances,
-            victim,
-            rules,
-            owner,
-        ) || victim.is_disguised_to(owner, Some(fog), Some(house_alliances), interner)
-        {
-            continue;
-        }
+    // The commanders that may witness the death: enemies of its owner that
+    // see its cell and see it as itself. Nothing below writes what these
+    // read: a witness changes only its own memory and army.
+    let witnesses: Vec<InternedId> = commanders
+        .into_iter()
+        .filter(|&owner| {
+            victim_owner != owner
+                && !house_alliances.is_allied(interner, owner, victim_owner)
+                && crate::sim::world::object_visible_on_known_cell(
+                    interner,
+                    session,
+                    fog,
+                    house_alliances,
+                    victim,
+                    rules,
+                    owner,
+                )
+                && !victim.is_disguised_to(owner, Some(fog), Some(house_alliances), interner)
+        })
+        .collect();
+    if witnesses.is_empty() {
+        return;
+    }
+    let unit_sees = witnesses_with_sight(entities, interner, rules, &witnesses, death_cell);
+
+    for (&owner, &unit_sees) in witnesses.iter().zip(&unit_sees) {
+        // Without an object of its own that sees the death, a commander still
+        // sees it by its spy satellite, which shows the map when fog of war is
+        // off, unless an enemy's gap covers the cell.
         let satellite = !fog_of_war
             && houses
                 .get(&owner)
                 .is_some_and(|house| house.spy_sat_active());
-        let mut in_hostile_gap = false;
-        let mut unit_sees = false;
-        for entity in entities.values() {
-            if !entity.is_alive() || entity.in_limbo() {
-                continue;
-            }
-            if entity.owner() == owner {
-                let sight = interner
-                    .object_type(entity.type_ref(), rules)
-                    .map_or(0, |ty| ty.sight.max(0));
-                if sight > 0 {
-                    let cell = (entity.position.rx(), entity.position.ry());
-                    if model::distance_sq(cell, death_cell) <= sight * sight {
-                        unit_sees = true;
-                        break;
-                    }
-                }
-            } else if satellite
-                && entity.category() == EntityCategory::Structure
-                && crate::sim::world::hostile_gap_for_viewer(
-                    entities,
-                    interner,
-                    house_alliances,
-                    power_states,
-                    resolved_terrain,
-                    frame,
-                    entity,
-                    owner,
-                    rules,
-                )
-                .is_some_and(|gap| gap.covers(i32::from(death_cell.0), i32::from(death_cell.1)))
-            {
-                in_hostile_gap = true;
-            }
-        }
-        if !unit_sees && (!satellite || in_hostile_gap) {
+        if !unit_sees
+            && (!satellite
+                || entities.values().any(|entity| {
+                    entity.is_alive()
+                        && !entity.in_limbo()
+                        && entity.owner() != owner
+                        && entity.category() == EntityCategory::Structure
+                        && crate::sim::world::hostile_gap_for_viewer(
+                            entities,
+                            interner,
+                            house_alliances,
+                            power_states,
+                            resolved_terrain,
+                            frame,
+                            entity,
+                            owner,
+                            rules,
+                        )
+                        .is_some_and(|gap| {
+                            gap.covers(i32::from(death_cell.0), i32::from(death_cell.1))
+                        })
+                }))
+        {
             continue;
         }
         let near_wave = houses
@@ -283,6 +283,60 @@ pub(crate) fn witness_kill(
             }
         }
     }
+}
+
+/// For each of `witnesses`, in its order, whether it has a live object
+/// outside limbo whose `Sight=` reaches `death_cell`.
+///
+/// One walk of the objects answers every witness (VERA-only, sim-scale;
+/// answers unchanged): a kill in the scale battle has some 27 witnesses, and
+/// a walk of its 23,000 objects for each of them took a quarter of the
+/// simulation thread's frame.
+fn witnesses_with_sight(
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &crate::sim::intern::StringInterner,
+    rules: &RuleSet,
+    witnesses: &[InternedId],
+    death_cell: (u16, u16),
+) -> Vec<bool> {
+    let mut by_owner: Vec<(InternedId, usize)> = witnesses
+        .iter()
+        .enumerate()
+        .map(|(index, &owner)| (owner, index))
+        .collect();
+    by_owner.sort_unstable();
+    debug_assert!(
+        by_owner.windows(2).all(|pair| pair[0].0 != pair[1].0),
+        "a house witnesses a death once"
+    );
+    let mut sees = vec![false; witnesses.len()];
+    let mut unseen = witnesses.len();
+    for entity in entities.values() {
+        if !entity.is_alive() || entity.in_limbo() {
+            continue;
+        }
+        let Ok(found) = by_owner.binary_search_by_key(&entity.owner(), |&(owner, _)| owner) else {
+            continue;
+        };
+        let index = by_owner[found].1;
+        if sees[index] {
+            continue;
+        }
+        let sight = interner
+            .object_type(entity.type_ref(), rules)
+            .map_or(0, |ty| ty.sight.max(0));
+        if sight > 0
+            && model::distance_sq((entity.position.rx(), entity.position.ry()), death_cell)
+                <= sight * sight
+        {
+            sees[index] = true;
+            unseen -= 1;
+            if unseen == 0 {
+                break;
+            }
+        }
+    }
+    sees
 }
 
 impl Simulation {
