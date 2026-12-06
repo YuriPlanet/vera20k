@@ -1111,7 +1111,7 @@ impl Simulation {
             // still pay, and enemy victims pay twice. Skipping it leaves the
             // single, alliance-gated Record_The_Kill award as the whole
             // payment.
-            if !rules.npatch_fixes() {
+            if !rules.pays_temporal_erase_once() {
                 temporal_veterancy(
                     &mut self.substrate.entities,
                     &self.interner,

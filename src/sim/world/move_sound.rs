@@ -77,7 +77,7 @@ pub(crate) fn plan_move_sound_with_facts(
             crate::sim::movement::motion_query::is_moving_now(entity, speed_rules, binary_frame)
         });
     let falling_or_crashing = entity.is_falling_down() || entity.crash.is_crashing();
-    let magnetron_held = rules.npatch_fixes() && entity.lift.source().is_some();
+    let magnetron_held = rules.lifts_magnetron_victim_unpowered() && entity.lift.source().is_some();
     if changed_or_moving && !falling_or_crashing && !magnetron_held {
         if !state.active {
             let has_sounds = object.is_some_and(|object| !object.move_sound.is_empty());
@@ -151,7 +151,8 @@ impl Simulation {
         // move sounds. Native `FootClass::AI @ 0x004DA530` reads no lift
         // field and plays the victim's own move-sound tail. The skip also
         // skips that tail's Main RNG draw (`0x004DAACB`).
-        let magnetron_held = rules.npatch_fixes() && entity.lift.source().is_some();
+        let magnetron_held =
+            rules.lifts_magnetron_victim_unpowered() && entity.lift.source().is_some();
         if changed_or_moving && !falling_or_crashing && !magnetron_held {
             let sounds = interner
                 .object_type(entity.type_ref(), rules)

@@ -647,3 +647,56 @@ fn retail_lasher_range_inputs_match_original_readers() {
         native["inputs"]["layers"][0]["state"],
     );
 }
+
+/// Fix Original Gameplay Bugs turns on the NPatch ports below without the
+/// rest of NPatch: each predicate holds under NPatch's fixes or the switch,
+/// and a fix Ares makes its own way only where Ares does not play
+/// (docs/en/original-bug-fixes.md).
+#[test]
+fn fix_original_bugs_turns_on_npatch_ports() {
+    type Predicate = fn(&RuleSet) -> bool;
+    let either: &[(&str, Predicate)] = &[
+        ("#2978", RuleSet::prism_support_skips_unfinished_tower),
+        ("#2942", RuleSet::pays_temporal_erase_once),
+        ("#2982", RuleSet::credits_garrison_shooter),
+        ("#2963", RuleSet::refuses_crashing_techno),
+        ("#2951", RuleSet::drops_expired_low_aircraft_target),
+        ("#2959", RuleSet::ends_paralysis_with_dead_squid),
+        ("#2962", RuleSet::releases_lift_without_beam),
+        ("#2956", RuleSet::lifts_magnetron_victim_unpowered),
+        ("#2950", RuleSet::spares_dead_infantry_from_radiation),
+    ];
+    let unless_ares: &[(&str, Predicate)] = &[
+        ("#2986", RuleSet::bounds_magnetic_wave_tracking),
+        ("#2944", RuleSet::waves_follow_emitting_weapon),
+    ];
+    for npatch in [false, true] {
+        for fix in [false, true] {
+            for ares in [false, true] {
+                let mut rules = RuleSet::from_ini(&IniFile::from_str(if fix {
+                    "[General]\nFixOriginalBugs=yes\n"
+                } else {
+                    "[General]\nFixOriginalBugs=no\n"
+                }))
+                .unwrap();
+                rules.set_npatch_fixes_for_test(npatch);
+                rules.set_ares_for_test(ares);
+                assert_eq!(rules.fixes_original_bugs(), fix);
+                for (issue, predicate) in either {
+                    assert_eq!(
+                        predicate(&rules),
+                        npatch || fix,
+                        "{issue} {npatch} {fix} {ares}"
+                    );
+                }
+                for (issue, predicate) in unless_ares {
+                    assert_eq!(
+                        predicate(&rules),
+                        npatch || (fix && !ares),
+                        "{issue} {npatch} {fix} {ares}"
+                    );
+                }
+            }
+        }
+    }
+}

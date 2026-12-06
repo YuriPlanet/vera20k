@@ -597,6 +597,8 @@ pub(crate) struct FireFacts {
     pub ares: bool,
     /// [`RuleSet::npatch`](crate::rules::ruleset::RuleSet::npatch).
     pub npatch: bool,
+    /// [`RuleSet::refuses_crashing_techno`](crate::rules::ruleset::RuleSet::refuses_crashing_techno).
+    pub refuses_crashing: bool,
     /// [`RuleSet::kratos`](crate::rules::ruleset::RuleSet::kratos).
     pub kratos: bool,
     /// [`RuleSet::phobos`](crate::rules::ruleset::RuleSet::phobos).
@@ -1064,7 +1066,7 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
         if target.in_limbo
             // NPATCH (#2963): a crash-latched wreck stays IsAlive until its
             // impact, but it is no target for a new shot.
-            || (facts.npatch && target.crashing)
+            || (facts.refuses_crashing && target.crashing)
             || (firer.berserk && target_type.berserk_friendly)
             || (firer_type.natural && target_type.unnatural)
             || target.chrono_warp_latch
@@ -1091,7 +1093,7 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
     }
     // T19 `0x006FC2D2`. NPATCH (#2963) also refuses while the crash latch is
     // still held; native tests `+0x8D` (falling) alone.
-    if firer.falling || (facts.npatch && firer.crashing) {
+    if firer.falling || (facts.refuses_crashing && firer.crashing) {
         return Illegal;
     }
     // T20 `0x006FC2E0`: EMP (vt+0x37C; a Unit also while its death frames

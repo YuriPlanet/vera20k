@@ -55,7 +55,7 @@ pub(crate) fn apply_foot_radiation(
     // Health 0 is a corpse in his InfDeath=1/2 death sequence; native
     // TechnoClass::ReceiveDamage reports Dead again (0x0070202E), so
     // radiation re-ran the death ladder. The corpse takes no radiation.
-    if rules.npatch_fixes()
+    if rules.spares_dead_infantry_from_radiation()
         && entity.category() == EntityCategory::Infantry
         && entity.health.current() <= 0
     {

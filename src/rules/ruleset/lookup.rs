@@ -1002,6 +1002,127 @@ impl RuleSet {
         self.fixes_original_bugs()
     }
 
+    /// Whether a Prism Tower under construction or being sold (body state 0,
+    /// `Building+534`) supplies no support beam, as NPatch's fix (issue
+    /// #2978): under NPatch's fixes or [`Self::fixes_original_bugs`].
+    /// Natively the supporter walk (`0x0044B357..0x0044B4BD`) never asks the
+    /// body state, though the firing path does.
+    #[inline]
+    pub fn prism_support_skips_unfinished_tower(&self) -> bool {
+        self.npatch_fixes() || self.fixes_original_bugs()
+    }
+
+    /// Whether a magnetic wave (type 3) decays once its held target leaves
+    /// its owner's weapon 0 `Range=`, as NPatch's fix (issue #2986): under
+    /// NPatch's fixes, or under [`Self::fixes_original_bugs`] where Ares does
+    /// not play. Natively `WaveClass::Update_Wave @ 0x00762AF0` skips type 3
+    /// in the tracking decay, so a Magnetron's beam follows at any distance.
+    /// Ares's `WaveClass_Update_Beam` (hook `0x762B62`) bounds it by
+    /// IsCloseEnough instead, which an Ares game keeps.
+    #[inline]
+    pub fn bounds_magnetic_wave_tracking(&self) -> bool {
+        self.npatch_fixes() || (self.fixes_original_bugs() && !self.ares)
+    }
+
+    /// Whether a temporal erase pays the attacker only Record_The_Kill's
+    /// alliance-gated award, as NPatch's fix (issue #2942): under NPatch's
+    /// fixes or [`Self::fixes_original_bugs`]. Natively the Update's
+    /// `VeterancyStruct::Add` (`0x0071A917..0x0071A978`, no alliance test)
+    /// pays as well, so an ally's victim pays and an enemy's pays twice.
+    /// A game whose Rules are read the Ares way keeps Ares's replacement of
+    /// the block (`TemporalClass_Update_Erase`, `1004BBC0`, hook `0x71A917`).
+    #[inline]
+    pub fn pays_temporal_erase_once(&self) -> bool {
+        self.npatch_fixes() || self.fixes_original_bugs()
+    }
+
+    /// Whether a garrison kill pays the occupant who fired, as NPatch's fix
+    /// (issue #2982): under NPatch's fixes or [`Self::fixes_original_bugs`].
+    /// Natively FireAt advances the fire index (`0x006FF031`) before the
+    /// bullet kills, and Record_The_Kill's branch 4 (`0x00702F98`) pays the
+    /// next occupant in line.
+    #[inline]
+    pub fn credits_garrison_shooter(&self) -> bool {
+        self.npatch_fixes() || self.fixes_original_bugs()
+    }
+
+    /// Whether a crash-latched Techno neither fires nor is fired at, as
+    /// NPatch's fix (issue #2963): under NPatch's fixes or
+    /// [`Self::fixes_original_bugs`]. Natively GetFireError's T19
+    /// (`0x006FC2D2`) tests only the falling byte, so a Rocketeer going down
+    /// still fires and is aimed at until impact.
+    #[inline]
+    pub fn refuses_crashing_techno(&self) -> bool {
+        self.npatch_fixes() || self.fixes_original_bugs()
+    }
+
+    /// Whether a projectile whose low aircraft target dies or expires while
+    /// it is not in the air loses the target, as NPatch's fix (issue #2951):
+    /// under NPatch's fixes or [`Self::fixes_original_bugs`]. Natively
+    /// PointerExpired (`0x00468517`) substitutes the cell under it, so
+    /// anti-air fire that downs a landing aircraft flies into its airbase.
+    #[inline]
+    pub fn drops_expired_low_aircraft_target(&self) -> bool {
+        self.npatch_fixes() || self.fixes_original_bugs()
+    }
+
+    /// Whether a host whose dead squid's link expires leaves its paralysis,
+    /// as NPatch's fix (issue #2959): under NPatch's fixes or
+    /// [`Self::fixes_original_bugs`]. Natively
+    /// `FootClass::PointerExpired` (`0x004D998C..0x004D99A4`) clears only the
+    /// link, so a ship held by a squid whose owner was defeated stays
+    /// paralysed for good.
+    #[inline]
+    pub fn ends_paralysis_with_dead_squid(&self) -> bool {
+        self.npatch_fixes() || self.fixes_original_bugs()
+    }
+
+    /// Whether a Magnetron lets go of what it holds on Stop and when its
+    /// wave decays, as NPatch's fix (issue #2962): under NPatch's fixes or
+    /// [`Self::fixes_original_bugs`]. Natively the IDLE event clears only
+    /// radio, destination and target (`0x004C75F8`), and a decaying wave
+    /// releases nothing, so the victim stays aloft with no beam.
+    #[inline]
+    pub fn releases_lift_without_beam(&self) -> bool {
+        self.npatch_fixes() || self.fixes_original_bugs()
+    }
+
+    /// Whether a unit a Magnetron lifts flies as an unpowered object, as
+    /// NPatch's fix (issue #2956): its own `Speed=` instead of
+    /// `JumpjetSpeed=` (`0x0054AD5C`), no move sounds (`FootClass::AI @
+    /// 0x004DA530`, which also skips that tail's Main random draw at
+    /// `0x004DAACB`) and no crash voice or sound when dropped: under NPatch's
+    /// fixes or [`Self::fixes_original_bugs`].
+    #[inline]
+    pub fn lifts_magnetron_victim_unpowered(&self) -> bool {
+        self.npatch_fixes() || self.fixes_original_bugs()
+    }
+
+    /// Whether radiation leaves an infantryman already at Health 0 alone, as
+    /// NPatch's fix (issue #2950): under NPatch's fixes or
+    /// [`Self::fixes_original_bugs`]. Natively Foot radiation
+    /// (`0x004DA554..0x004DA635`) has no Health gate and ReceiveDamage
+    /// reports Dead again (`0x0070202E`), so the corpse dies twice.
+    #[inline]
+    pub fn spares_dead_infantry_from_radiation(&self) -> bool {
+        self.npatch_fixes() || self.fixes_original_bugs()
+    }
+
+    /// Whether a wave follows FireAt's weapon index rather than slot 0, as
+    /// NPatch's fix (issue #2944): its geometry's `GetFLH`
+    /// (`0x00762AF0`, `0x00762CA9`), the sonic cell damage's weapon
+    /// (`WaveClass::DamageArea`, `0x0075F395`) and the radiation beam's
+    /// anchor (`0x006FD620`): under NPatch's fixes, or under
+    /// [`Self::fixes_original_bugs`] where Ares does not play. Natively a
+    /// secondary wave weapon (`TELE`'s `MagneShake`, the IFV's
+    /// `Weapon10/11`) draws and damages as the primary. Ares reads its own
+    /// wave slot (hooks `0x762B62`, `0x75F38F`, `0x6FD64A`), which an Ares
+    /// game keeps.
+    #[inline]
+    pub fn waves_follow_emitting_weapon(&self) -> bool {
+        self.npatch_fixes() || (self.fixes_original_bugs() && !self.ares)
+    }
+
     /// Test hook for chains whose fixture INI is a captured corpus: turn the
     /// per-game switch on after loading. `npatch_switch_tests` covers the
     /// data reading itself.
@@ -1009,6 +1130,13 @@ impl RuleSet {
     pub fn set_npatch_for_test(&mut self, npatch: bool) {
         self.npatch = npatch;
         self.npatch_fixes = npatch;
+    }
+
+    /// Test hook for whether Ares plays, so a fixture can check that a fix
+    /// Ares makes its own way keeps the Ares form.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_ares_for_test(&mut self, ares: bool) {
+        self.ares = ares;
     }
 
     /// Test hook for the master switch alone, so a fixture can compare games

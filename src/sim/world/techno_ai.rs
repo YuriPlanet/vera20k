@@ -171,7 +171,7 @@ pub(crate) fn wave_update_context(
     // owner's wave slot (TechnoExt+8), not index 0. NPatch item 14 (#2944)
     // asks for the emitting FireAt slot instead.
     let flh_index = |entity: &crate::sim::game_entity::GameEntity| {
-        if rules.npatch_fixes()
+        if rules.waves_follow_emitting_weapon()
             && let Some(index) = wave.emitting_weapon_index()
         {
             return index;
@@ -314,7 +314,7 @@ pub(crate) fn wave_update_context(
     // NPATCH (NPExt bug-fix changelog item 85, issue #2986): the magnetic
     // wave's tracking bound is the owner's weapon 0 range, the slot the
     // wave code reads (GetWeapon(0) at `0x0075F330`).
-    let magnetic_range_leptons = (rules.npatch_fixes() && wave.wave_type() == 3)
+    let magnetic_range_leptons = (rules.bounds_magnetic_wave_tracking() && wave.wave_type() == 3)
         .then(|| {
             let entity = owner?;
             let object = interner.object_type(entity.type_ref(), rules)?;
@@ -846,7 +846,7 @@ impl Simulation {
         // NPatch (NPExt item 75, #2962): a wave that decays (a target switch
         // or a range end) must not leave its held victim aloft with no beam.
         let held_by_this_wave = rules
-            .npatch_fixes()
+            .releases_lift_without_beam()
             .then(|| {
                 let wave = self.waves.get(id)?;
                 let owner = wave.owner_id()?;
@@ -867,8 +867,8 @@ impl Simulation {
             .advance_one(id, context, terrain)
             .expect("wave remained present for its Logic slot");
         // A wave whose tracking failed (`active_geometry` cleared) stops
-        // drawing its magnetic beam; NPatch also lets its held victim go
-        // there, without waiting for the fade's terminal UnInit.
+        // drawing its magnetic beam; under `RuleSet::releases_lift_without_beam`
+        // its held victim goes too, without waiting for the fade's terminal UnInit.
         let beam_gone = result.uninitialized
             || (beam_was_active
                 && self

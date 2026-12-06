@@ -999,14 +999,14 @@ fn ares_prism_master_recruits_its_whole_network_in_one_visit() {
 /// native's supporter walk (`0x0044B357..0x0044B4BD`) never asks it. The
 /// oracle's `x_range` row recruits tower `a`; the same tower in its
 /// Construction body does not.
-#[test]
-fn npatch_a_tower_in_its_construction_body_supplies_no_support_beam() {
+fn npatch_a_tower_in_its_construction_body_supplies_no_support_beam_with(npatch: bool, fix: bool) {
     let row = rows(golden(), "recruit")
         .iter()
         .find(|row| row["input"]["name"] == "x_range")
         .unwrap();
     let mut fixture = Fixture::new(&row["input"], "master");
-    fixture.rules.set_npatch_for_test(true);
+    fixture.rules.set_npatch_for_test(npatch);
+    fixture.rules.general.fix_original_bugs = fix;
     let master = fixture.id("master");
     let tower = fixture.id("a");
     let supporter = |fixture: &Fixture| {
@@ -1033,6 +1033,17 @@ fn npatch_a_tower_in_its_construction_body_supplies_no_support_beam() {
         FRAME,
     );
     assert_eq!(supporter(&fixture), None);
+}
+
+#[test]
+fn npatch_a_tower_in_its_construction_body_supplies_no_support_beam() {
+    npatch_a_tower_in_its_construction_body_supplies_no_support_beam_with(true, false);
+}
+
+/// Fix Original Gameplay Bugs plays the same fix without NPatch.
+#[test]
+fn fix_original_bugs_a_tower_in_its_construction_body_supplies_no_support_beam() {
+    npatch_a_tower_in_its_construction_body_supplies_no_support_beam_with(false, true);
 }
 
 /// NPatch (NPExt bug-fix changelog item 5, issue #2928): a `[General]` pass

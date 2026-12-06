@@ -77,6 +77,7 @@ pub(crate) struct FireSubject<'a> {
 pub(crate) struct FirerPart {
     ares: bool,
     npatch: bool,
+    refuses_crashing: bool,
     kratos: bool,
     phobos: bool,
     class: FirerClass,
@@ -120,6 +121,7 @@ impl FirerPart {
         FireFacts {
             ares: self.ares,
             npatch: self.npatch,
+            refuses_crashing: self.refuses_crashing,
             kratos: self.kratos,
             phobos: self.phobos,
             class: self.class,
@@ -582,6 +584,7 @@ impl<'a> FireSubject<'a> {
         FirerPart {
             ares: self.rules.ares(),
             npatch: self.rules.npatch_fixes(),
+            refuses_crashing: self.rules.refuses_crashing_techno(),
             kratos: self.rules.kratos(),
             phobos: self.rules.phobos(),
             class,

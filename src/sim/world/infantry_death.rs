@@ -1350,10 +1350,10 @@ mod corpse_tests {
 
     /// NPATCH #2950 (NPExt changelog item 38): the same Die1 corpse in the
     /// same radiation is not re-killed; the corpse finishes its own sequence.
-    #[test]
-    fn npatch_a_corpse_in_radiation_is_not_killed_again() {
+    fn npatch_a_corpse_in_radiation_is_not_killed_again_with(npatch: bool, fix: bool) {
         let (mut sim, mut rules, id) = corpse_scene();
-        rules.set_npatch_fixes_for_test(true);
+        rules.set_npatch_fixes_for_test(npatch);
+        rules.general.fix_original_bugs = fix;
         sim.session.set_binary_frame_for_test(10);
         kill_with_die1(&mut sim, &rules, id);
         sim.radiation.apply_detonation(
@@ -1395,6 +1395,17 @@ mod corpse_tests {
             0,
             "no second, radiation death anim"
         );
+    }
+
+    #[test]
+    fn npatch_a_corpse_in_radiation_is_not_killed_again() {
+        npatch_a_corpse_in_radiation_is_not_killed_again_with(true, false);
+    }
+
+    /// Fix Original Gameplay Bugs plays the same fix without NPatch.
+    #[test]
+    fn fix_original_bugs_a_corpse_in_radiation_is_not_killed_again() {
+        npatch_a_corpse_in_radiation_is_not_killed_again_with(false, true);
     }
 
     /// The InfDeath table (`0x00518D58`) dispatches on `InfDeath - 1` over

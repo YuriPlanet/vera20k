@@ -1859,7 +1859,7 @@ impl Simulation {
             let frame = self.session.binary_frame();
             let entity = self.substrate.entities.get_mut(listener).unwrap();
             entity.parasite.eater = None;
-            if rules.npatch_fixes() {
+            if rules.ends_paralysis_with_dead_squid() {
                 entity.parasite.end_paralysis(frame);
             }
         }

@@ -392,8 +392,7 @@ fn npatch_naval_targeting_six_refuses_the_water_surface() {
 /// NPATCH #2963: a crash-latched aircraft is no firer and no target. Native
 /// T19 tests only `+0x8D` (falling), and the native target gates test
 /// `in_limbo`, not the crash latch the wreck keeps until impact.
-#[test]
-fn npatch_a_crashing_firer_or_target_is_illegal() {
+fn npatch_a_crashing_firer_or_target_is_illegal_with(npatch: bool, fix: bool) {
     let mut rules = RuleSet::from_ini(&IniFile::from_str(
         "[VehicleTypes]\n0=TANK\n\
          [InfantryTypes]\n[BuildingTypes]\n[AircraftTypes]\n\
@@ -450,7 +449,8 @@ fn npatch_a_crashing_firer_or_target_is_illegal() {
         FireError::Illegal,
         "stock: both fly normally"
     );
-    rules.set_npatch_fixes_for_test(true);
+    rules.set_npatch_fixes_for_test(npatch);
+    rules.general.fix_original_bugs = fix;
     sim.substrate
         .entities
         .get_mut_for_test(1)
@@ -473,7 +473,19 @@ fn npatch_a_crashing_firer_or_target_is_illegal() {
     assert_eq!(error(&rules, &sim), FireError::Illegal, "a crashing target");
     // Stock ignores the crash latch on both sides.
     rules.set_npatch_fixes_for_test(false);
+    rules.general.fix_original_bugs = false;
     assert_ne!(error(&rules, &sim), FireError::Illegal, "stock target gate");
+}
+
+#[test]
+fn npatch_a_crashing_firer_or_target_is_illegal() {
+    npatch_a_crashing_firer_or_target_is_illegal_with(true, false);
+}
+
+/// Fix Original Gameplay Bugs plays the same fix without NPatch.
+#[test]
+fn fix_original_bugs_a_crashing_firer_or_target_is_illegal() {
+    npatch_a_crashing_firer_or_target_is_illegal_with(false, true);
 }
 
 /// NPATCH #2985 (NPExt changelog item 77): a submerged LandTargeting=1 unit

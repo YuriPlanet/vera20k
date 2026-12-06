@@ -622,11 +622,11 @@ impl Simulation {
         // self-propelled, so it flies on its ordinary `Speed=` rather than the
         // Jumpjet block's much higher `JumpjetSpeed=`. Native copies the
         // victim's type block at `0x54AD5C`; VERA now substitutes the type's
-        // ground/air `Speed` when NPatch plays. Phobos's warhead override still
+        // ground/air `Speed` under `RuleSet::lifts_magnetron_victim_unpowered`. Phobos's warhead override still
         // applies afterwards, so an explicit `JumpjetSpeed=` override wins.
         let jumpjet_params = (kind == LocomotorKind::Jumpjet).then(|| {
             let mut params = object.jumpjet_params.clone();
-            if rules.npatch_fixes() {
+            if rules.lifts_magnetron_victim_unpowered() {
                 params.speed = crate::util::fixed_math::SimFixed::saturating_from_num(object.speed);
             }
             jumpjet_override.apply_to(&mut params);

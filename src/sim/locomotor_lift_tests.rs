@@ -389,12 +389,12 @@ fn retail_controller_death_restores_a_lifted_ships_current_sensor_circle() {
     );
 }
 
-#[test]
-fn npatch_target_switch_releases_the_held_tank_without_a_beam() {
+fn npatch_target_switch_releases_the_held_tank_without_a_beam_with(npatch: bool, fix: bool) {
     let Some(mut rules) = retail_rules() else {
         return;
     };
-    rules.set_npatch_for_test(true);
+    rules.set_npatch_for_test(npatch);
+    rules.general.fix_original_bugs = fix;
     let (mut sim, grid, magnetron, tank) = lift(&rules);
     let other = spawn(&mut sim, &rules, "MTNK", "Russians", 12, 16);
     assert_eq!(entity(&sim, magnetron).lift.target(), Some(tank));
@@ -414,6 +414,47 @@ fn npatch_target_switch_releases_the_held_tank_without_a_beam() {
     );
     let released = entity(&sim, tank);
     assert_eq!(released.lift.source(), None);
+}
+
+#[test]
+fn npatch_target_switch_releases_the_held_tank_without_a_beam() {
+    npatch_target_switch_releases_the_held_tank_without_a_beam_with(true, false);
+}
+
+/// Fix Original Gameplay Bugs plays the same fix without NPatch.
+#[test]
+fn fix_original_bugs_target_switch_releases_the_held_tank_without_a_beam() {
+    npatch_target_switch_releases_the_held_tank_without_a_beam_with(false, true);
+}
+
+/// NPATCH's Stop release (issue #2962, NPExt item 74) under Fix Original
+/// Gameplay Bugs without NPatch: Stop on a Magnetron holding a tank lets the
+/// tank go at once. Off, the IDLE event clears only radio, destination and
+/// target (`0x004C75F8`), and the tank is still held after the Stop.
+#[test]
+fn fix_original_bugs_stop_releases_the_held_tank() {
+    let Some(base) = retail_rules() else {
+        return;
+    };
+    for fix in [false, true] {
+        let mut rules = base.clone();
+        rules.general.fix_original_bugs = fix;
+        let (mut sim, grid, magnetron, tank) = lift(&rules);
+        climb(&mut sim, &rules, &grid, tank);
+        order(
+            &mut sim,
+            "Americans",
+            Command::Stop {
+                entity_id: magnetron,
+            },
+        );
+        run_until(&mut sim, &rules, &grid, 2, |_| false);
+        assert_eq!(
+            entity(&sim, tank).lift.source().is_none(),
+            fix,
+            "fix {fix}: released by the Stop"
+        );
+    }
 }
 
 /// Held all the way, the tank reaches the cell beside the Magnetron that the
@@ -815,8 +856,7 @@ fn retail_tank_killed_in_the_air_is_uninit_at_once() {
     }
 }
 
-#[test]
-fn npatch_lift_uses_the_victims_speed_not_its_jumpjet_speed() {
+fn npatch_lift_uses_the_victims_speed_not_its_jumpjet_speed_with(npatch: bool, fix: bool) {
     let Some(mut rules) = retail_rules() else {
         return;
     };
@@ -831,7 +871,8 @@ fn npatch_lift_uses_the_victims_speed_not_its_jumpjet_speed() {
         14
     );
     assert_ne!(normal_speed, 14, "MTNK's Speed and the Jumpjet seed differ");
-    rules.set_npatch_for_test(true);
+    rules.set_npatch_for_test(npatch);
+    rules.general.fix_original_bugs = fix;
     let (mut sim, _) = arena(&rules);
     let magnetron = spawn(&mut sim, &rules, "TELE", "Americans", 10, 16);
     let tank = spawn(&mut sim, &rules, "MTNK", "Russians", 16, 16);
@@ -857,6 +898,17 @@ fn npatch_lift_uses_the_victims_speed_not_its_jumpjet_speed() {
             .speed(),
         normal_speed
     );
+}
+
+#[test]
+fn npatch_lift_uses_the_victims_speed_not_its_jumpjet_speed() {
+    npatch_lift_uses_the_victims_speed_not_its_jumpjet_speed_with(true, false);
+}
+
+/// Fix Original Gameplay Bugs plays the same fix without NPatch.
+#[test]
+fn fix_original_bugs_lift_uses_the_victims_speed_not_its_jumpjet_speed() {
+    npatch_lift_uses_the_victims_speed_not_its_jumpjet_speed_with(false, true);
 }
 
 /// The arm's admission (`0x004694CB..0x00469700`): the shot must exceed the
