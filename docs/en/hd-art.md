@@ -194,7 +194,10 @@ scorch marks), ore, gems, walls, fences, rocks and the other overlays, and
 trees and the other terrain objects (shadows stay native). Their pictures
 share the pack folder and the hash. In the dump, every overlay frame and
 every TerrainType of the theater is written as `<hash>.srgba`; pad those
-with each sprite's own edge colours instead of the tile lattice.
+with each sprite's own edge colours instead of the tile lattice. Beside them,
+`manifest.tsv` names where each comes from: its hash, SHP file, frame,
+palette file, category (`overlay`, `terrain`, `rubble` or `smudge`) and
+theater, one line per hash, added to by every theater dumped.
 
 ## HD sidebar
 
