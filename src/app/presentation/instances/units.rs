@@ -67,6 +67,10 @@ mod unit_body_draw_tests;
 mod aircraft_body_point_tests;
 
 #[cfg(all(test, tests_app_presentation_instances))]
+#[path = "vehicle_depth_tests.rs"]
+mod vehicle_depth_tests;
+
+#[cfg(all(test, tests_app_presentation_instances))]
 #[path = "voxel_image_draw_tests.rs"]
 mod voxel_image_draw_tests;
 
@@ -499,6 +503,8 @@ struct VehicleGeometry {
     body_offset_y: f32,
     committed_body_offset_y: f32,
     xyz: [i32; 3],
+    /// The world point Foot depth (0x004DAFC0) reads: on a smoothed frame
+    /// the displayed point, for every locomotor.
     depth_xyz: [i32; 3],
     shadow_offset: [f32; 2],
     lift_correction: f32,
@@ -569,11 +575,19 @@ impl VehicleGeometry {
         };
         result.sample = Some(sample);
         result.pose = motion.pose(sample, native);
-        result.depth_xyz[2] = motion.depth_height(sample, result.depth_xyz[2]);
+        // Render 0x005F4B10 draws a unit at vt+0xAC (its Location), and the
+        // cliff score 0x00704240 reads that Location's cell (vt+0x1B8). Foot
+        // depth therefore reads the cell under the drawn body. A Drive body's
+        // `xyz` terrain queries keep its tick, as its tilt does.
+        let displayed = motion.world_coord(sample, xyz);
+        result.depth_xyz = [
+            displayed[0],
+            displayed[1],
+            motion.depth_height(sample, result.depth_xyz[2]),
+        ];
         if air || surface_vehicle {
             let drawn = motion.air_pose(sample);
-            result.xyz = motion.world_coord(sample, xyz);
-            result.depth_xyz[..2].copy_from_slice(&result.xyz[..2]);
+            result.xyz = displayed;
             result.body_offset_y = drawn.body_offset_y;
             let (projected_x, projected_y) =
                 crate::util::lepton::absolute_leptons_to_screen(result.xyz[0], result.xyz[1], 0);

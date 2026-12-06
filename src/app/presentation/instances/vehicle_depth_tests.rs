@@ -1,0 +1,102 @@
+//! A smoothed vehicle's Foot depth (`FootClass::Get_Z_Adjust @ 0x004DAFC0`)
+//! follows the body it draws. Render (`0x005F4B10`) draws a unit at vt+0xAC,
+//! its Location, and the cliff score (`0x00704240`) reads that Location's
+//! cell through vt+0x1B8, so in gamemd the two never part.
+use super::*;
+use crate::app::presentation::frame::ObjectRecord;
+use crate::app::presentation::instances::foot_depth::{DepthWorld, unit_z_adjust_in};
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::rules::locomotor_type::LocomotorKind;
+use crate::rules::ruleset::RuleSet;
+use crate::sim::components::DriveCoord;
+use crate::sim::game_entity::GameEntity;
+use crate::sim::movement::locomotor::LocomotorState;
+use crate::sim::runtime::{SimResources, SimRuntime};
+use crate::sim::world::Simulation;
+
+/// Cell (2, 2)'s south-east neighbour stands four levels up: a vehicle in
+/// (2, 2) is behind that cliff, one in (1, 2) is not.
+fn behind_a_cliff() -> (ResolvedTerrainGrid, SimRuntime) {
+    let mut terrain = crate::map::resolved_terrain::test_flat_ground_grid(8);
+    terrain.cell_mut_for_test(3, 3).unwrap().level = 4;
+    let mut simulation = Simulation::new();
+    simulation.install_resolved_terrain_for_new_map(terrain.clone());
+    let runtime = SimRuntime {
+        simulation,
+        resources: SimResources::empty().into(),
+    };
+    (terrain, runtime)
+}
+
+fn centre_of(rx: i32, ry: i32) -> DriveCoord {
+    DriveCoord {
+        x: rx * 256 + 128,
+        y: ry * 256 + 128,
+        z: 0,
+    }
+}
+
+/// The Foot depth a vehicle body asks for at `depth_xyz`.
+fn z_adjust(runtime: &SimRuntime, record: &ObjectRecord, depth_xyz: [i32; 3]) -> i32 {
+    let world = DepthWorld {
+        runtime: Some(runtime),
+        frame: None,
+    };
+    unit_z_adjust_in(world, record, true, Some(depth_xyz))
+}
+
+#[test]
+fn a_smoothed_tank_takes_its_cliff_depth_from_the_cell_it_is_drawn_in() {
+    let (terrain, runtime) = behind_a_cliff();
+    let rules = RuleSet::empty_for_test();
+    let band = EntityDrawBand::Ground;
+    let mut tank = GameEntity::test_default(1, "MTNK", "Americans", 2, 2);
+    tank.lifecycle.set_object_alive_for_test(true);
+    tank.lifecycle.set_in_limbo_for_test(false);
+    tank.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
+    tank.position.put_location(centre_of(2, 2));
+    let behind = ObjectRecord::of_test_in(&tank, Some(&terrain), rules);
+    tank.position.put_location(centre_of(1, 2));
+    let clear = ObjectRecord::of_test_in(&tank, Some(&terrain), rules);
+
+    // Unsmoothed draws: gamemd's depth for a unit standing in each cell.
+    let read = |record: &ObjectRecord, motion: Option<&UnitMotion>| {
+        VehicleGeometry::read(record, band, 8, None, None, motion, || true)
+    };
+    let in_cliff_cell = z_adjust(&runtime, &behind, read(&behind, None).depth_xyz);
+    let in_clear_cell = z_adjust(&runtime, &clear, read(&clear, None).depth_xyz);
+    assert_eq!(
+        in_cliff_cell - in_clear_cell,
+        20,
+        "cliff score 2 x ZFudgeCliff=10"
+    );
+
+    let mut motion = UnitMotion::default();
+    motion.begin_draw(7, Some(1.0), 1.0);
+    let start = VehicleGeometry::read(&behind, band, 7, None, None, Some(&motion), || true);
+    motion.drawn(tank.stable_id(), start.sample.unwrap());
+    motion.commit_presented();
+
+    // The next tick moves the tank one cell west, out from behind the cliff.
+    // A quarter of the way the body is still drawn in the cliff cell.
+    for (fraction, drawn_x, expected) in [
+        (0.25, 576, in_cliff_cell),
+        (0.75, 448, in_clear_cell),
+        (1.0, 384, in_clear_cell),
+    ] {
+        motion.begin_draw(8, Some(fraction), 1.0);
+        let geometry = read(&clear, Some(&motion));
+        assert!(geometry.sample.is_some(), "smoothed at {fraction}");
+        assert_eq!(geometry.depth_xyz, [drawn_x, 640, 0], "at {fraction}");
+        assert_eq!(
+            geometry.xyz,
+            [384, 640, 0],
+            "terrain queries keep the tick at {fraction}"
+        );
+        assert_eq!(
+            z_adjust(&runtime, &clear, geometry.depth_xyz),
+            expected,
+            "depth at {fraction}"
+        );
+    }
+}
