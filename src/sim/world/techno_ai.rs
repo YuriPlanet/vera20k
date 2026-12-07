@@ -1449,19 +1449,27 @@ fn techno_ai_shell(
     // `TechnoClass_AI @ 0x6F9E50+0x5 -> TechnoExt::OnEarlyUpdate ->
     // ApplyMindControlRangeLimit`, after the leaf's own steps and before the
     // common Techno body's estimated-health recover.
+    // OnEarlyUpdate runs UpdateShield first, after the leaf's freeze and
+    // death returns. A thawed object can reach it with an erase head.
+    crate::sim::shield::tick(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.power_states,
+        sim.session.binary_frame(),
+        id,
+        rules,
+    );
+    // Phobos `TechnoExt::OnEarlyUpdate -> EatPassengers`
+    // (`Ext/Techno/Body.Update.cpp:261`), after the shield update and before
+    // the mind-control range limit.
+    crate::sim::passenger_deletion::eat_passengers(sim, rules, id, &mut ctx.effects);
     #[cfg(feature = "phobos")]
-    {
-        // OnEarlyUpdate runs UpdateShield first, after the leaf's freeze and
-        // death returns. A thawed object can reach it with an erase head.
-        crate::sim::shield::tick(
-            &mut sim.substrate.entities,
-            &sim.interner,
-            &sim.power_states,
-            sim.session.binary_frame(),
-            id,
-            rules,
-        );
-        sim.apply_mind_control_range_limit(id, rules, ctx.overlay_registry, &mut ctx.effects);
+    sim.apply_mind_control_range_limit(id, rules, ctx.overlay_registry, &mut ctx.effects);
+    // Phobos `TechnoExt::OnEarlyUpdate` (`Ext/Techno/Body.Update.cpp:26-29`):
+    // `CheckDeathConditions` runs after the mind-control range limit; a true
+    // answer aborts the visit before `ApplyInterceptor`.
+    if sim.check_auto_death(id, rules, &mut ctx.effects) {
+        return;
     }
     // Techno6F9F6E..9F precedes veterancy promotion, missions and acquisition for every
     // Techno category. object_ai_visit_one excludes the entry-active Tube leaf

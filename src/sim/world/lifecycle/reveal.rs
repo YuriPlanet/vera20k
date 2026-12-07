@@ -23,7 +23,6 @@ use crate::sim::cell_neighbors::foot_neighbors_after_unlimbo;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_threat::spatial_threat_after_unlimbo;
-#[cfg(feature = "phobos")]
 use crate::sim::house_tracking::phobos_tracking_before_unlimbo;
 use crate::sim::light_sources::LightingSources;
 use crate::sim::light_sources::light_building;
@@ -531,11 +530,21 @@ impl Simulation {
         // (`0x006F6D8F`), behind its alive gate (`0x006F6D04`: a dead Techno
         // returns success before it).
         if techno_alive_on_entry {
-            #[cfg(feature = "phobos")]
+            let auto_death = self
+                .substrate
+                .entities
+                .get(stable_id)
+                .and_then(|entity| {
+                    self.interner
+                        .object_type(entity.type_ref(), context.rules())
+                })
+                .is_some_and(|object| object.phobos_auto_death().behavior.is_some());
             phobos_tracking_before_unlimbo(
                 &mut self.substrate.entities,
                 &self.substrate.phobos_limbo_control,
                 &mut self.houses,
+                auto_death,
+                &mut self.auto_death_objects,
                 stable_id,
             );
             house_added_to_game(

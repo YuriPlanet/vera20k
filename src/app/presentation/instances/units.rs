@@ -67,6 +67,10 @@ mod unit_body_draw_tests;
 mod aircraft_body_point_tests;
 
 #[cfg(all(test, tests_app_presentation_instances))]
+#[path = "vehicle_depth_tests.rs"]
+mod vehicle_depth_tests;
+
+#[cfg(all(test, tests_app_presentation_instances))]
 #[path = "voxel_image_draw_tests.rs"]
 mod voxel_image_draw_tests;
 
@@ -315,7 +319,8 @@ fn terrain_slope_for_render(
 /// The slope a ground Unit's shadow lies on. Base
 /// `LocomotionClass::Shadow_Matrix @ 0x0055A7D0`, where Drive's (`0x004B0410`)
 /// and Ship's (`0x0069FB20`) end, reads the cell under Location
-/// (`0x0055A801..0x0055A80C`), whatever slope its body is drawing.
+/// (`0x0055A801..0x0055A80C`), whatever slope its body is drawing. A smoothed
+/// body's is the point it is drawn at ([`VehicleGeometry::xyz`]).
 fn unit_shadow_slope(
     cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
     on_bridge: bool,
@@ -334,7 +339,6 @@ fn unit_shadow_slope(
 fn unit_render_slope_state(
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     entity: &crate::app::presentation::frame::ObjectRecord,
-    display_binary_frame: u32,
     band: EntityDrawBand,
     angles: [f32; 2],
 ) -> UnitRenderSlopeState {
@@ -342,7 +346,7 @@ fn unit_render_slope_state(
     // Drive/Ship Draw_Matrix reads the locomotor-owned cache even when the
     // cached slope is zero. Terrain is only a compatibility fallback for
     // locomotor classes excluded from the native override pair.
-    if let Some(slope_state) = locomotor_render_slope_state(entity, display_binary_frame) {
+    if let Some(slope_state) = locomotor_render_slope_state(entity) {
         return slope_state;
     }
     if entity.on_bridge() || entity.category() == EntityCategory::Aircraft {
@@ -403,12 +407,10 @@ fn unit_render_slope_state(
     ))
 }
 
+/// The pose's slope phase, read at the committed frame ([`RenderPose::slope`]).
 fn locomotor_render_slope_state(
     entity: &crate::app::presentation::frame::ObjectRecord,
-    display_binary_frame: u32,
 ) -> Option<UnitRenderSlopeState> {
-    // The pose's slope is read at the frame before the committed one.
-    let _ = display_binary_frame;
     entity.pose.slope.map(render_slope_phase)
 }
 
@@ -439,13 +441,6 @@ fn render_slope_phase(
             }
         }
     }
-}
-
-/// Presentation follows the just-committed simulation frame. Drive/Ship
-/// `Draw_Matrix` therefore observes the last frame whose Process entry has
-/// completed, including the unsigned wrap at the initial committed frame.
-const fn display_binary_frame_for_committed_session(committed_binary_frame: u32) -> u32 {
-    committed_binary_frame.wrapping_sub(1)
 }
 
 /// Aircraft4145FD and Foot4DAF5E each add the locomotor's Draw_Point.
@@ -498,7 +493,11 @@ struct VehicleGeometry {
     transient_tilt: bool,
     body_offset_y: f32,
     committed_body_offset_y: f32,
+    /// The world point the draw's terrain queries read: on a smoothed frame
+    /// the displayed point.
     xyz: [i32; 3],
+    /// The world point Foot depth (0x004DAFC0) reads: on a smoothed frame
+    /// the displayed point, for every locomotor.
     depth_xyz: [i32; 3],
     shadow_offset: [f32; 2],
     lift_correction: f32,
@@ -569,11 +568,20 @@ impl VehicleGeometry {
         };
         result.sample = Some(sample);
         result.pose = motion.pose(sample, native);
-        result.depth_xyz[2] = motion.depth_height(sample, result.depth_xyz[2]);
+        // Render 0x005F4B10 draws a unit at vt+0xAC, its Location, and the
+        // terrain its draw asks about is that Location's too: the cliff score
+        // 0x00704240 (vt+0x1B8) for Foot depth, base Shadow_Matrix 0x0055A7D0
+        // for the slope its shadow lies on (0x0055A801..0x0055A80C). A
+        // smoothed body asks both at the point it is drawn at.
+        let displayed = motion.world_coord(sample, xyz);
+        result.xyz = displayed;
+        result.depth_xyz = [
+            displayed[0],
+            displayed[1],
+            motion.depth_height(sample, result.depth_xyz[2]),
+        ];
         if air || surface_vehicle {
             let drawn = motion.air_pose(sample);
-            result.xyz = motion.world_coord(sample, xyz);
-            result.depth_xyz[..2].copy_from_slice(&result.xyz[..2]);
             result.body_offset_y = drawn.body_offset_y;
             let (projected_x, projected_y) =
                 crate::util::lepton::absolute_leptons_to_screen(result.xyz[0], result.xyz[1], 0);
@@ -705,10 +713,6 @@ pub(crate) fn unit_visitor<'a>(
     // and arm point below places them the same way.
     let high_terrain = frame.high_terrain_lift();
     let z = match_state.input.zoom_level;
-    // Presentation runs after the just-completed simulation frame; snapshot
-    // the one binary frame used by every Drive/Ship Draw_Matrix in this pass.
-    let display_binary_frame =
-        display_binary_frame_for_committed_session(sim.session().binary_frame());
     let (cam_x, cam_y, sw, sh) = (
         match_state.input.camera_x,
         match_state.input.camera_y,
@@ -935,7 +939,8 @@ pub(crate) fn unit_visitor<'a>(
                     ),
                 }?;
                 // Render slope comes from the locomotor's cached previous/current
-                // slope during gamemd's 3-frame transition, then falls back to the
+                // slope during gamemd's 3-frame transition, moved on with a
+                // smoothed body (`UnitMotion::pose`), then falls back to the
                 // stable terrain slope path.
                 let slope_state = render_pose
                     .slope
@@ -944,7 +949,6 @@ pub(crate) fn unit_visitor<'a>(
                         unit_render_slope_state(
                             match_state.terrain_template(),
                             entity,
-                            display_binary_frame,
                             band,
                             render_pose.angles,
                         )
@@ -1020,13 +1024,17 @@ pub(crate) fn unit_visitor<'a>(
                 // from rolling in through the turn and the unload until it leaves —
                 // not a dock phase: the War Miner docks through its Enter and Unload
                 // missions. VERA-internal draw-order heuristic, not a port of the
-                // native display sort.
+                // native display sort. It tests the cell the body is drawn in,
+                // where Foot depth's refinery term (0x00704350) looks too.
+                let [drawn_x, drawn_y, _] = geometry.depth_xyz;
                 let dock_depth_y_offset: f32 = if entity.miner.is_some()
+                    && let (Ok(rx), Ok(ry)) =
+                        (u16::try_from(drawn_x / 256), u16::try_from(drawn_y / 256))
                     && sim
                         .occupancy()
                         .first_building_on_layer(
-                            pos.rx(),
-                            pos.ry(),
+                            rx,
+                            ry,
                             crate::sim::movement::locomotor::MovementLayer::Ground,
                         )
                         .is_some()
@@ -1512,6 +1520,7 @@ pub(crate) fn unit_visitor<'a>(
                         tint,
                         palette_light.brightness(),
                         draw_state,
+                        geometry.depth_xyz,
                     )
                 {
                     pieces.push(ObjectPieceInstance {
@@ -3772,6 +3781,8 @@ fn harvest_arm_screen_position(
 /// Emit the harvest overlay sprite [`harvest_overlay`] selected (OREGATH.SHP,
 /// or a Phobos `OreGathering.Anims=` type's loaded Shape) on the arm point `arm`
 /// ([`harvest_arm_screen_position`]), using the selected type's atlas identity.
+/// `depth_xyz` is the body's Foot depth point: DrawIt hands the overlay the
+/// body's own Z adjustment.
 fn emit_harvest_overlay(
     match_state: &MatchState,
     entity: &crate::app::presentation::frame::ObjectRecord,
@@ -3781,6 +3792,7 @@ fn emit_harvest_overlay(
     tint: [f32; 3],
     brightness: i32,
     draw_state: DrawState,
+    depth_xyz: [i32; 3],
 ) -> Option<(usize, SpriteInstance)> {
     let sprite_atlas = match_state.match_presentation.sprite_atlas.as_ref()?;
     let key = ShpSpriteKey {
@@ -3816,7 +3828,7 @@ fn emit_harvest_overlay(
                 &match_state.sim_runtime,
                 entity,
                 false,
-                None,
+                Some(depth_xyz),
             ))
         },
     ))
@@ -4125,7 +4137,7 @@ mod tests {
     }
 
     #[test]
-    fn drive_ship_slope_snapshot_uses_production_display_frame_selector() {
+    fn a_restored_ship_draws_its_slope_at_the_committed_frame() {
         let mut sim = Simulation::with_seed(0);
         sim.session_mut_for_test().set_binary_frame_for_test(51);
         let mut entity = GameEntity::test_default(1, "SHIP", "Americans", 0, 0);
@@ -4149,9 +4161,10 @@ mod tests {
         let restored = GameSnapshot::load(&bytes)
             .expect("current slope snapshot")
             .into_simulation_for_test();
-        let display_binary_frame =
-            display_binary_frame_for_committed_session(restored.session().binary_frame());
-        assert_eq!(display_binary_frame, 50);
+        assert_eq!(restored.session().binary_frame(), 51);
+        // MainTick draws (0x004F4480) before Logic (0x0055DC9E) and counts
+        // the frame after it (0x0055DE7E): the picture of processed frame 50
+        // reads the ramp timer (0x004AF9B0) at frame 51.
         assert_eq!(
             locomotor_render_slope_state(
                 crate::app::presentation::frame::PresentationFrame::of_test(
@@ -4160,15 +4173,14 @@ mod tests {
                 )
                 .object(1)
                 .unwrap(),
-                display_binary_frame,
             ),
             Some(UnitRenderSlopeState::Transition {
                 from_slope: 4,
                 to_slope: 9,
-                phase_num: 1,
+                phase_num: 2,
                 phase_den: SLOPE_TRANSITION_FRAMES,
             }),
-            "session frame 51 presents processed frame 50, one third through a timer started at 49"
+            "session frame 51 draws two thirds through a timer started at 49"
         );
     }
 

@@ -681,8 +681,10 @@ impl RulesPassProcessor {
     }
 
     /// Phobos `ShieldTypeClass::LoadFromINIList` + each type's `LoadFromINI`.
-    #[cfg(feature = "phobos")]
     pub(super) fn allocate_shield_types(&mut self, pass: &IniFile) {
+        if pass.section("ShieldTypes").is_some() && self.phobos_shield_types.is_none() {
+            self.phobos_shield_types = Some(Default::default());
+        }
         if let Some(catalog) = self.phobos_shield_types.as_mut() {
             catalog.apply_pass(pass);
         }
@@ -699,8 +701,12 @@ impl RulesPassProcessor {
 
     /// Phobos `DigitalDisplayTypeClass::LoadFromINIList` + each type's
     /// `LoadFromINI`, reached on every Rules pass.
-    #[cfg(feature = "phobos")]
     pub(super) fn allocate_digital_display_types(&mut self, pass: &IniFile) {
+        if pass.section("DigitalDisplayTypes").is_some()
+            && self.phobos_digital_display_types.is_none()
+        {
+            self.phobos_digital_display_types = Some(Default::default());
+        }
         if let Some(catalog) = self.phobos_digital_display_types.as_mut() {
             catalog.apply_pass(pass);
         }
