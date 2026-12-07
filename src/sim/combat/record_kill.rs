@@ -696,7 +696,17 @@ impl crate::sim::world::Simulation {
         );
         // The commanders that see the death as itself are found now; inside
         // the object pass, which of them have it in sight is asked at its
-        // end (`vera_commander::KillWitnesses`).
+        // end (`vera_commander::KillWitnesses`), where a commander's object
+        // that dies now still sees the deaths before its own.
+        if witness_terminal {
+            self.kill_witnesses.fall(
+                &self.substrate.entities,
+                &self.interner,
+                &self.houses,
+                rules,
+                victim_id,
+            );
+        }
         if witness_terminal
             && let Some(kill) = crate::sim::vera_commander::kill_seen_by_commanders(
                 &self.substrate.entities,
@@ -720,6 +730,7 @@ impl crate::sim::world::Simulation {
                 &self.power_states,
                 rules,
                 std::slice::from_ref(&kill),
+                &[],
             );
         }
         // Wasm module `ExperienceGained` on each recipient, `other` the

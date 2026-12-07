@@ -223,6 +223,18 @@ pub(crate) struct WitnessedKill {
     building: bool,
     /// The commanders that see the death, in house order.
     witnesses: Vec<InternedId>,
+    /// How many commander objects had fallen in the pass when it died
+    /// ([`KillWitnesses::fall`]); those that fell after it saw it.
+    fallen_before: usize,
+}
+
+/// An active commander's object with a `Sight=` that died in the object
+/// pass, where it fell: it saw the deaths the pass kept before its own.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct FallenSight {
+    owner: InternedId,
+    cell: (u16, u16),
+    sight: i32,
 }
 
 /// The deaths the live object pass leaves for its end (VERA-only,
@@ -230,38 +242,82 @@ pub(crate) struct WitnessedKill {
 /// sight; asking that as each death happened walked every object of the
 /// match once per death. The pass asks for all of its deaths together as it
 /// ends, in one walk, from where the objects then stand
-/// (`Simulation::advance_live_object_pass`). Who saw the dead object as
-/// itself is still decided as it dies. Outside the pass a death is credited
-/// as it happens. Never saved or hashed: the pass ends with none.
+/// (`Simulation::advance_live_object_pass`), and from where the commanders'
+/// objects that died in the pass after a death fell. Who saw the dead object
+/// as itself is still decided as it dies. Outside the pass a death is
+/// credited as it happens. Never saved or hashed: the pass ends with none.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct KillWitnesses {
     batching: bool,
     kills: Vec<WitnessedKill>,
+    fallen: Vec<FallenSight>,
 }
 
 impl KillWitnesses {
     /// Keep the deaths from here until [`Self::take`].
     pub(crate) fn begin(&mut self) {
         debug_assert!(
-            !self.batching && self.kills.is_empty(),
+            !self.batching && self.kills.is_empty() && self.fallen.is_empty(),
             "one pass keeps deaths at a time"
         );
         self.batching = true;
     }
 
-    /// Stop keeping deaths, and hand over those kept.
-    pub(crate) fn take(&mut self) -> Vec<WitnessedKill> {
+    /// Stop keeping deaths, and hand over those kept and the commanders'
+    /// objects that fell among them.
+    pub(crate) fn take(&mut self) -> (Vec<WitnessedKill>, Vec<FallenSight>) {
         self.batching = false;
-        std::mem::take(&mut self.kills)
+        (
+            std::mem::take(&mut self.kills),
+            std::mem::take(&mut self.fallen),
+        )
     }
 
     /// Keep `kill` for the end of the pass, or hand it back outside one.
-    pub(crate) fn keep(&mut self, kill: WitnessedKill) -> Option<WitnessedKill> {
+    pub(crate) fn keep(&mut self, mut kill: WitnessedKill) -> Option<WitnessedKill> {
         if !self.batching {
             return Some(kill);
         }
+        kill.fallen_before = self.fallen.len();
         self.kills.push(kill);
         None
+    }
+
+    /// Inside the pass, keep where `victim` falls if it is an active
+    /// commander's object outside limbo with a `Sight=`: it saw the deaths
+    /// kept before its own, though the pass's end no longer finds it.
+    pub(crate) fn fall(
+        &mut self,
+        entities: &crate::sim::entity_store::EntityStore,
+        interner: &crate::sim::intern::StringInterner,
+        houses: &crate::sim::houses::Houses,
+        rules: &RuleSet,
+        victim: u64,
+    ) {
+        if !self.batching {
+            return;
+        }
+        let Some(victim) = entities.get(victim) else {
+            return;
+        };
+        let owner = victim.owner();
+        if victim.in_limbo()
+            || !houses
+                .get(&owner)
+                .is_some_and(|house| !house.is_defeated() && house.plays_commander())
+        {
+            return;
+        }
+        let sight = interner
+            .object_type(victim.type_ref(), rules)
+            .map_or(0, |ty| ty.sight.max(0));
+        if sight > 0 {
+            self.fallen.push(FallenSight {
+                owner,
+                cell: (victim.position.rx(), victim.position.ry()),
+                sight,
+            });
+        }
     }
 }
 
@@ -346,11 +402,13 @@ pub(crate) fn kill_seen_by_commanders(
         cost,
         building: victim.category() == EntityCategory::Structure,
         witnesses,
+        fallen_before: 0,
     })
 }
 
 /// Each witness of each of `kills`, in order, credits the death when one of
-/// its live objects outside limbo has the cell within its `Sight=`, or,
+/// its live objects outside limbo has the cell within its `Sight=`, or one
+/// of its `fallen` that fell after the death had it within its own, or,
 /// with fog of war off, its Spy Satellite shows the cell outside an enemy's
 /// gap. A credited death leaves its memory, counts as destroyed, and moves
 /// its advancing wave's progress on when it fell near the wave.
@@ -368,6 +426,7 @@ pub(crate) fn credit_witnessed_kills(
     power_states: &crate::sim::power_system::PowerStates,
     rules: &RuleSet,
     kills: &[WitnessedKill],
+    fallen: &[FallenSight],
 ) {
     use crate::map::entities::EntityCategory;
 
@@ -390,7 +449,14 @@ pub(crate) fn credit_witnessed_kills(
                 .collect(),
             None => witnesses_with_sight(entities, interner, rules, &kill.witnesses, death_cell),
         };
+        let fell_after = fallen.get(kill.fallen_before..).unwrap_or_default();
         for (&owner, &unit_sees) in kill.witnesses.iter().zip(&unit_sees) {
+            let unit_sees = unit_sees
+                || fell_after.iter().any(|source| {
+                    source.owner == owner
+                        && model::distance_sq(source.cell, death_cell)
+                            <= source.sight * source.sight
+                });
             // Without an object of its own that sees the death, a commander
             // still sees it by its spy satellite, which shows the map when
             // fog of war is off, unless an enemy's gap covers the cell.

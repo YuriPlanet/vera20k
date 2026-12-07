@@ -4022,6 +4022,7 @@ fn sight_walks_and_indexes_answer_as_a_walk_per_witness() {
                     cost: 1,
                     building: false,
                     witnesses: witnesses.clone(),
+                    fallen_before: 0,
                 })
                 .collect();
             let index = SightIndex::of(&sim.substrate.entities, &sim.interner, &rules, &kills);
@@ -4135,7 +4136,7 @@ fn witness_kill_answers_each_commander_by_its_own_sight() {
         .set_spy_sat_active_for_test(true);
     // The Russians' tank sees (52, 50) at its Sight='s edge, inside the
     // Americans' gap; (10, 55) is far from it and from the gap.
-    let _ = sim
+    let watcher = sim
         .spawn_object("MTNK", "Russians", 52, 42, 0, &rules)
         .unwrap();
     let _ = sim
@@ -4188,8 +4189,9 @@ fn witness_kill_answers_each_commander_by_its_own_sight() {
         [700, 700, 0],
         "nothing counts before the end"
     );
-    let kills = sim.kill_witnesses.take();
+    let (kills, fallen) = sim.kill_witnesses.take();
     assert_eq!(kills.len(), 2);
+    assert!(fallen.is_empty());
     credit_witnessed_kills(
         &sim.substrate.entities,
         &sim.interner,
@@ -4200,6 +4202,7 @@ fn witness_kill_answers_each_commander_by_its_own_sight() {
         &sim.power_states,
         &rules,
         &kills,
+        &fallen,
     );
     assert_eq!(destroyed(&sim), [1400, 1400, 0]);
     kill(&mut sim, (52, 48), 140);
@@ -4207,6 +4210,39 @@ fn witness_kill_answers_each_commander_by_its_own_sight() {
         destroyed(&sim),
         [2100, 1400, 0],
         "after the pass a death counts as it happens"
+    );
+    // The Russians' tank sees a death in the pass and then falls itself: it
+    // saw that death from where it fell, and not the one after its own.
+    sim.kill_witnesses.begin();
+    kill(&mut sim, (52, 47), 150);
+    sim.session.set_binary_frame_for_test(155);
+    sim.record_the_kill_by_warhead(
+        watcher,
+        KillSource::Techno(None),
+        KillCallback::Terminal,
+        -1,
+        UninitContext::new(&rules),
+    );
+    sim.substrate.entities.remove(watcher);
+    kill(&mut sim, (52, 46), 160);
+    let (kills, fallen) = sim.kill_witnesses.take();
+    assert_eq!(fallen.len(), 1, "the Russians' tank fell in the pass");
+    credit_witnessed_kills(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.house_alliances,
+        &sim.session,
+        &mut sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.power_states,
+        &rules,
+        &kills,
+        &fallen,
+    );
+    assert_eq!(
+        destroyed(&sim)[0],
+        2800,
+        "the fallen tank saw the death before its own and not the one after"
     );
 }
 

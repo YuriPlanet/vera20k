@@ -2576,7 +2576,7 @@ impl Simulation {
         self.civilian_house_memo.end();
         {
             let _area = crate::sim::frame_profile::area(crate::sim::frame_profile::phase::COMBAT);
-            let kills = self.kill_witnesses.take();
+            let (kills, fallen) = self.kill_witnesses.take();
             crate::sim::vera_commander::credit_witnessed_kills(
                 &self.substrate.entities,
                 &self.interner,
@@ -2587,6 +2587,7 @@ impl Simulation {
                 &self.power_states,
                 rules,
                 &kills,
+                &fallen,
             );
         }
         finish_batched_path_searches(&mut self.path_batch);
