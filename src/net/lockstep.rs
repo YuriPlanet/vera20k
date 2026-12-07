@@ -8,6 +8,7 @@
 use std::num::{NonZeroU8, NonZeroU32};
 
 use crate::sim::game_options::GAME_SPEED_90_TPS;
+pub use crate::sim::game_options::{frame_rate_for_game_speed, game_speed_for_frame_rate};
 
 /// Initial LAN host5DD48D / guest5DD2CD MaxAhead calculation. Native
 /// IPX response getter5424C0 is observed twice only when the first calculation
@@ -127,41 +128,20 @@ pub fn wol_start_timing(
     timing
 }
 
-/// The game-speed rows both network timing blocks share: MaxAhead
-/// `[0xA8B550]` and PreCalcFrameRate. Anything outside 0..=5, negatives
-/// included, takes the slowest row (both jumps are unsigned `ja`).
+/// The game-speed MaxAhead rows both network timing blocks share (`0xA8B550`).
+/// Anything outside 0..=5, negatives included, takes the slowest row (both
+/// jumps are unsigned `ja`). PreCalcFrameRate is owned by `sim::game_options`.
 /// VERA's 90-tick preset adds its own row, retaining the fastest native
 /// row's two-thirds of a second of lookahead (40/60, here 60/90).
 fn speed_frame_budget(game_speed: i32) -> (i32, i32) {
-    match game_speed as u32 {
-        speed if speed == u32::from(GAME_SPEED_90_TPS) => (60, 90),
-        0 => (40, 60),
-        1 => (40, 45),
-        2 => (30, 30),
-        3 => (20, 20),
-        4 => (20, 15),
-        5 => (20, 12),
-        _ => (10, 10),
-    }
-}
-
-/// The frames a second `game_speed`'s PreCalcFrameRate row runs at
-/// ([`speed_frame_budget`]): what a VERA relay match runs at when a player
-/// sets that Game Speed (relay README "Speed").
-pub fn frame_rate_for_game_speed(game_speed: i32) -> u16 {
-    speed_frame_budget(game_speed).1 as u16
-}
-
-/// The launch speed whose PreCalcFrameRate row is `frames_per_second`: the
-/// inverse of [`speed_frame_budget`] over selectable speeds. The VERA
-/// lobby signs this rate into relay ordering certificates
-/// (docs/en/lobby-protocol.md, retail rows plus VERA's 90-tick preset), and the
-/// relay admits only `vera20k_relay_protocol::FRAME_RATES`.
-pub fn game_speed_for_frame_rate(frames_per_second: u16) -> Option<i32> {
-    (0..=u8::MAX)
-        .filter(|&speed| crate::sim::game_options::is_selectable_game_speed(speed))
-        .map(i32::from)
-        .find(|&speed| speed_frame_budget(speed).1 == i32::from(frames_per_second))
+    let max_ahead = match game_speed as u32 {
+        speed if speed == u32::from(GAME_SPEED_90_TPS) => 60,
+        0 | 1 => 40,
+        2 => 30,
+        3..=5 => 20,
+        _ => 10,
+    };
+    (max_ahead, i32::from(frame_rate_for_game_speed(game_speed)))
 }
 
 /// The timing block of Cooperative `+0xAC` (`0x005C49A2..0x005C4ABC`),

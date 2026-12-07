@@ -214,8 +214,8 @@ unlimited. Each player sees only the units their country owns.
   | Key | Values (default) | Meaning |
   | --- | --- | --- |
   | `DropshipWait` | `Countdown`, `All` (`Countdown`) | `Countdown` ends the wait when everyone is ready or the countdown runs out; the picks made so far count. `All` waits until every player continues; one who leaves counts as ready. |
-  | `DropshipCountdown` | 5 to 300 (60) | Seconds to choose, with `Countdown`. |
-  | `DropshipStartCountdown` | 0 to 10 (5) | The 5-4-3-2-1 between everyone ready and the battle; 0 skips it. Offline too. |
+  | `DropshipCountdown` | 5 to 300 (60) | Real seconds to choose, with `Countdown`, at the match's synchronized frame rate online or game speed offline. A slow network can make the wait longer, never shorter. |
+  | `DropshipStartCountdown` | 0 to 10 (5) | Real seconds for the 5-4-3-2-1 before battle, at the match's synchronized frame rate online or game speed offline; 0 skips it. A slow network can make it longer, never shorter. Offline too. |
 - Computer players never buy a loadout, so a computer house's dropship teams
   bring nothing.
 - The loadout is part of the saved game and of the match's sync check.
@@ -289,8 +289,8 @@ Phobos numbers them from 0.
 | --- | --- | --- |
 | `DropshipStyle` | Classic | `Classic` (the TS screen) or `Sidebar` (buy from the game's sidebar). |
 | `DropshipWait` | Countdown | Online: `Countdown` ends the wait when everyone is ready or the timer runs out; `All` waits until everyone presses Continue (a player who leaves counts as ready). |
-| `DropshipCountdown` | 60 | Seconds, 5 to 300. |
-| `DropshipStartCountdown` | 5 | The 5-4-3-2-1 before the battle, 0 to 10 seconds; 0 skips it. Offline too. |
+| `DropshipCountdown` | 60 | Real seconds, 5 to 300, at the match's synchronized frame rate online or game speed offline. A slow network can make the wait longer, never shorter. |
+| `DropshipStartCountdown` | 5 | Real seconds for the 5-4-3-2-1 before battle, 0 to 10, at the match's synchronized frame rate online or game speed offline; 0 skips it. A slow network can make it longer, never shorter. Offline too. |
 
 ### Look and sound
 

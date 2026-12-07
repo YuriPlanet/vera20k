@@ -47,6 +47,30 @@ pub const fn clamp_game_speed(speed: i32) -> u8 {
     }
 }
 
+/// The native PreCalcFrameRate row for a stored game speed. WOL start timing
+/// writes it to `0xA8B570` (jump table `0x79561C`); out-of-range values take
+/// the slowest row. VERA's extra preset runs at 90 frames a second.
+pub const fn frame_rate_for_game_speed(speed: i32) -> u16 {
+    match speed as u32 {
+        value if value == GAME_SPEED_90_TPS as u32 => 90,
+        0 => 60,
+        1 => 45,
+        2 => 30,
+        3 => 20,
+        4 => 15,
+        5 => 12,
+        _ => 10,
+    }
+}
+
+/// The selectable launch speed for a native or VERA frame-rate row.
+pub fn game_speed_for_frame_rate(frames_per_second: u16) -> Option<i32> {
+    (0..=u8::MAX)
+        .filter(|&speed| is_selectable_game_speed(speed))
+        .map(i32::from)
+        .find(|&speed| frame_rate_for_game_speed(speed) == frames_per_second)
+}
+
 /// Per-match game settings from the lobby / `[MultiplayerDialogSettings]`.
 ///
 /// Set once at game start except for the synchronized offline game-speed

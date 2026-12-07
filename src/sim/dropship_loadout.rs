@@ -801,6 +801,20 @@ impl crate::sim::world::Simulation {
         self.session.dropship_loadouts().phase.is_some()
     }
 
+    /// Shared match rate used for loadout countdowns. Network TIMING overrides
+    /// the stored game speed; an invalid zero rate falls back to that speed.
+    pub fn dropship_frames_per_second(&self) -> u32 {
+        self.session
+            .network_command_timing()
+            .map(|timing| u32::from(timing.frames_per_second()))
+            .filter(|&rate| rate > 0)
+            .unwrap_or_else(|| {
+                u32::from(crate::sim::game_options::frame_rate_for_game_speed(
+                    self.session.game_options().game_speed,
+                ))
+            })
+    }
+
     /// One completed phase frame: the players are ready once all committed,
     /// or, with `DropshipWait=Countdown`, when `DropshipCountdown` runs out
     /// (a player whose picks did not arrive gets an empty loadout); the
@@ -810,7 +824,7 @@ impl crate::sim::world::Simulation {
             return;
         };
         phase.frames += 1;
-        let second = crate::util::fixed_math::RA2_LOGIC_FRAMES_PER_SECOND;
+        let second = self.dropship_frames_per_second();
         if phase.ready_at.is_none() {
             let pending: Vec<_> = self
                 .dropship_players()

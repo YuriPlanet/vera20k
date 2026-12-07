@@ -748,8 +748,6 @@ pub(crate) fn wait(
     let screen = match_state.match_presentation.dropship_screen.as_ref()?;
     let runtime = match_state.sim_runtime.runtime()?;
     let general = &runtime.resources.rules.general;
-    let second = crate::util::fixed_math::RA2_LOGIC_FRAMES_PER_SECOND;
-    let seconds_left = |frames: u32| frames.div_ceil(second);
     if !match_state.session_mode().is_network() {
         if !screen.committed {
             return Some(Wait::Choosing(None));
@@ -763,6 +761,8 @@ pub(crate) fn wait(
         });
     }
     let sim = &runtime.simulation;
+    let second = sim.dropship_frames_per_second();
+    let seconds_left = |frames: u32| frames.div_ceil(second);
     let loadouts = sim.session().dropship_loadouts();
     let Some(phase) = loadouts.phase() else {
         return Some(if loadouts.phase_length() > 0 || sim.session().tick() > 0 {

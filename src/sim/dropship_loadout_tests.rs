@@ -331,8 +331,69 @@ fn phase_world(general: &str) -> (Simulation, RuleSet, InternedId, InternedId) {
     }
     let basic = parse_basic_section(&IniFile::from_str("[Basic]\nStartingDropships=1\n"));
     sim.read_map_dropship_loadouts(&basic, &rules);
+    // Preserve the existing phase tests' 15-frame seconds at stored speed 4.
+    sim.session.game_options_mut_for_test().game_speed = 4;
     sim.session.dropship_loadouts_mut().phase = Some(LoadoutPhase::default());
     (sim, rules, one, two)
+}
+
+#[test]
+fn offline_countdown_expires_at_the_stored_game_speed() {
+    for (speed, rate) in [(0, 60), (2, 30), (4, 15), (6, 10)] {
+        let (mut sim, rules, one, two) =
+            phase_world("DropshipCountdown=5\nDropshipStartCountdown=0\n");
+        sim.session.game_options_mut_for_test().game_speed = speed;
+        assert!(sim.session.network_command_timing().is_none());
+        assert_eq!(sim.dropship_frames_per_second(), rate);
+        sim.commit_dropship_loadout(one, &[e1()], &rules);
+        for _ in 0..(5 * rate - 1) {
+            sim.step_dropship_phase(&rules);
+        }
+        assert!(sim.dropship_phase_active(), "speed {speed} expired early");
+        assert_eq!(
+            sim.session.dropship_loadouts().phase().unwrap().ready_at,
+            None
+        );
+        assert!(!sim.session.dropship_loadouts().has_committed(two));
+        sim.step_dropship_phase(&rules);
+        assert!(!sim.dropship_phase_active(), "speed {speed} did not expire");
+        assert_eq!(sim.session.dropship_loadouts().phase_length(), 5 * rate);
+        assert!(sim.session.dropship_loadouts().has_committed(two));
+    }
+}
+
+#[test]
+fn synchronized_network_rate_overrides_stored_game_speed() {
+    let (mut sim, rules, one, _) = phase_world("DropshipCountdown=5\nDropshipStartCountdown=2\n");
+    sim.session.game_options_mut_for_test().game_speed = 6;
+    sim.session
+        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Wol);
+    sim.session.install_network_timing(40);
+    sim.session
+        .install_network_command_timing(0, std::num::NonZeroU8::new(5).unwrap(), [0, 1]);
+    sim.session.configure_sequenced_clock(45);
+    assert_eq!(sim.dropship_frames_per_second(), 45);
+    sim.commit_dropship_loadout(one, &[e1()], &rules);
+    for _ in 0..224 {
+        sim.step_dropship_phase(&rules);
+    }
+    assert!(sim.dropship_phase_active());
+    assert_eq!(
+        sim.session.dropship_loadouts().phase().unwrap().ready_at,
+        None
+    );
+    sim.step_dropship_phase(&rules);
+    assert_eq!(
+        sim.session.dropship_loadouts().phase().unwrap().ready_at,
+        Some(225)
+    );
+    for _ in 0..89 {
+        sim.step_dropship_phase(&rules);
+    }
+    assert!(sim.dropship_phase_active());
+    sim.step_dropship_phase(&rules);
+    assert!(!sim.dropship_phase_active());
+    assert_eq!(sim.session.dropship_loadouts().phase_length(), 315);
 }
 
 #[test]
@@ -470,19 +531,24 @@ SizeLimit=2
 DropshipCarriers=ORCA
 DropshipCarrierSizeLimit=0
 ",
-        RULES.replace("[MTNK]
-", "[MTNK]
+        RULES.replace(
+            "[MTNK]
+",
+            "[MTNK]
 Size=6
-")
+"
+        )
     )))
     .unwrap();
     let mut sim = Simulation::with_seed(7);
     let house = sim.interner.intern("Americans");
     sim.houses
         .register(HouseState::new(house, 0, Some(house), true, 5000, 10));
-    let basic = parse_basic_section(&IniFile::from_str("[Basic]
+    let basic = parse_basic_section(&IniFile::from_str(
+        "[Basic]
 StartingDropships=2
-"));
+",
+    ));
     let keys = DropshipLoadouts::from_basic(&basic, &rules, &[(house, "Americans")]);
     assert_eq!(keys.carrier(house, 0), Some("ORCA"));
     assert_eq!(keys.carrier(house, 1), None);
