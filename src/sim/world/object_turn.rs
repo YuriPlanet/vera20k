@@ -1800,7 +1800,6 @@ impl Simulation {
                     session: &self.session,
                     fog: &self.fog,
                     alliances: &self.house_alliances,
-                    unit_voice_visit_interest: &self.unit_voice_visit_interest,
                     object_custom_sounds: &self.object_custom_sounds,
                     active_wave_links: &self.active_wave_links,
                     teams: &self.team_script_vm,
@@ -1987,6 +1986,7 @@ impl Simulation {
                             advance_stage,
                             body_frame_before_process,
                             gattling,
+                            move_handler,
                         } => {
                             if self.substrate.logic.removals() != logic_removals_before
                                 && !self
@@ -2005,6 +2005,9 @@ impl Simulation {
                                     && (self.substrate.occupancy.building_entries()
                                         != building_entries_before
                                         || outcome.destroyed_structure));
+                            // A planned Move handler draws for this object's turn.
+                            #[cfg(any(test, feature = "test-support"))]
+                            let _draw_context = crate::sim::rng::observe_logic_object(stable_id);
                             if let Some(candidate) = super::parallel_ai::try_commit_pure_steady_foot(
                                 &mut self.substrate.entities,
                                 &self.bombs,
@@ -2017,6 +2020,11 @@ impl Simulation {
                                 entered_quiet,
                                 advance_stage,
                                 body_frame_before_process,
+                                move_handler.then_some(super::parallel_ai::MoveHandlerCommit {
+                                    scenario_rng: &mut self.scenario_rng,
+                                    turn_streams: *self.turn_streams,
+                                    rules,
+                                }),
                             ) {
                                 if gattling {
                                     super::steady_ai::steady_gattling_sound_at(
@@ -2284,6 +2292,7 @@ impl Simulation {
                             &post_survived,
                         )
                     };
+                    self.fire_answers.note_finished_loops(&post_plans);
                     let collect_sound_ids = object_ctx.effects.has_sound_boundary();
                     crate::sim::combat::parallel_fire::apply_pure_post_turn_batch(
                         &mut self.substrate.entities,

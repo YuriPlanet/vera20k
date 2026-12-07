@@ -85,6 +85,9 @@ pub(crate) struct IdleSleep {
     /// Steady objects' AI visits counted instead of run (or, when checking,
     /// run and compared; `world::steady_ai`).
     pub(super) steady: u64,
+    /// Steady objects' due Move handlers run with their planned visit
+    /// instead of a serial one (`world::parallel_ai`).
+    pub(super) steady_move_handlers: u64,
     /// Quiet ground locomotor visits that took the resting fast path.
     pub(super) locomotor: u64,
     /// When checking: the frame after the last whose steady visit had the
@@ -223,12 +226,27 @@ impl Simulation {
     pub fn fire_answer_counts(&self) -> (u64, u64) {
         self.fire_answers.counts()
     }
+
+    /// How many infantrymen whose action's loop was over Phase 3 of the
+    /// object pass planned side by side so far, the sequencer's default arm
+    /// refused (`combat::parallel_fire`).
+    pub fn finished_loops_planned(&self) -> u64 {
+        self.fire_answers.finished_loops()
+    }
 }
 
 /// How many steady objects' AI visits were counted instead of run so far
 /// (`world::steady_ai`).
 pub fn steady_ai_visits(idle_sleep: &crate::sim::world::idle_sleep::IdleSleep) -> u64 {
     idle_sleep.steady
+}
+
+impl Simulation {
+    /// How many steady objects' due Move handlers ran with their planned
+    /// visit instead of a serial one so far (`world::parallel_ai`).
+    pub fn steady_move_handlers(&self) -> u64 {
+        self.idle_sleep.steady_move_handlers
+    }
 }
 
 impl Simulation {
