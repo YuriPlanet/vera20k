@@ -130,6 +130,10 @@ fn a_tanks_turn_and_a_load_store_no_building_state() {
 /// (`FootSpeedState::limpeted`) says when to. Tiberian Sun's web timer sits
 /// there too, and a byte in `InfantryRuntime`'s padding says when to read it.
 /// The Wasm module modifier cache is another 8 in the seldom part.
+/// Phobos's object state joined every build with #5835: its shield is one
+/// such pointer, another 8, and its AutoDeath and PassengerDeletion clocks,
+/// pending death, exit-revert latch and placement history are 24 more.
+/// Moving those behind one pointer would change the save layout.
 #[cfg(all(
     target_pointer_width = "64",
     not(any(feature = "phobos", feature = "debug-tools"))
@@ -144,7 +148,7 @@ fn the_object_record_stays_under_its_ceiling() {
         std::mem::size_of::<LocomotorState>(),
     );
     assert!(
-        main <= 848 && seldom <= 680 && loco <= 96,
+        main <= 848 && seldom <= 712 && loco <= 96,
         "GameEntity is {main} bytes, Seldom {seldom}, LocomotorState {loco}"
     );
 }
