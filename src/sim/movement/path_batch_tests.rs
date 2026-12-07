@@ -1,7 +1,7 @@
 //! Rust regression tests for the batched path searches ([`super`]) and the
-//! Find_Path redirects they leave to the Foot. A batched answer is checked
-//! against Find_Path's own search on the same world; no native behavior is
-//! claimed for it.
+//! Find_Path redirects they search toward or leave to the Foot. A batched
+//! answer is checked against Find_Path's own search on the same world; no
+//! native behavior is claimed for it.
 use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::components::NavTargetRef;
@@ -221,6 +221,107 @@ fn a_code7_redirect_without_a_nearby_cell_heads_for_the_zero_cell() {
     );
     assert_eq!(found, Ok(crate::sim::movement::FindPathResult::Failed));
     assert_eq!(unused, 0, "each Find_Path asked for one nearby cell");
+}
+
+/// A tank at (10,10) sent to (20,10), where a HUT then stands, so Find_Path
+/// answers code 7 there and redirects, with `set` applied; registered and
+/// answered by the pass when `batched`. Returns the sim and the tank.
+fn redirected(
+    rules: &RuleSet,
+    batched: bool,
+    set: impl FnOnce(&mut GameEntity),
+) -> (Simulation, u64) {
+    let (mut sim, _) = arena(rules);
+    let tank = spawn(&mut sim, rules, "TANK", (10, 10));
+    send(&mut sim, rules, tank, (20, 10));
+    spawn(&mut sim, rules, "HUT", (20, 10));
+    set(sim.substrate.entities.get_mut(tank).unwrap());
+    if batched {
+        batch_path_searches(&mut sim.path_batch);
+        register_as(&mut sim, &[tank], WaitingRequest::NoQueue);
+        sim.answer_searches_within(rules, RepathBounds::PASS);
+    }
+    (sim, tank)
+}
+
+/// The answer the pass left `foot`, if any.
+fn has_answer(sim: &Simulation, foot: u64) -> bool {
+    sim.path_batch.as_ref().unwrap().ready[&foot]
+        .answer
+        .is_some()
+}
+
+/// A request whose Find_Path redirects is searched toward the redirect's
+/// cell (0x004D3A92..0x004D3E0A). The Foot's own Find_Path redirects as it
+/// would, takes the answer, and leaves the route and NavCom its own search
+/// leaves without the batch.
+#[test]
+fn a_redirected_request_takes_the_answer_its_own_search_finds() {
+    let rules = rules();
+    let run = |batched: bool| {
+        let (mut sim, tank) = redirected(&rules, batched, |_| {});
+        if batched {
+            assert!(has_answer(&sim, tank), "the pass answers the request");
+        }
+        let request = no_queue_request(sim.playfield_bounds(), &sim.substrate.entities, tank)
+            .expect("the tank has its destination");
+        let found = sim.foot_find_path(&request, &rules, None, &mut FrameEffects::default());
+        if batched {
+            assert_eq!(
+                sim.path_batch.as_ref().unwrap().used,
+                [1, 0],
+                "Find_Path takes the answer"
+            );
+        }
+        let foot = sim.substrate.entities.get(tank).unwrap();
+        let route = foot
+            .navigation
+            .path_replay()
+            .remaining_directions()
+            .to_vec();
+        (found, foot.navigation.nav_com(), route)
+    };
+    let (found, nav_com, route) = run(true);
+    assert_eq!(found, Ok(crate::sim::movement::FindPathResult::Route));
+    assert!(
+        nav_com.is_some_and(|nav_com| nav_com != NavTargetRef::cell(20, 10)),
+        "the redirect retargets NavCom: {nav_com:?}"
+    );
+    assert!(!route.is_empty(), "a route");
+    assert_eq!((found, nav_com, route), run(false));
+}
+
+/// A Unit that enters compares each blocker with its NavCom (Unit
+/// `0x0073F5EF`), which the redirect retargets before the search, so the
+/// pass leaves its redirected request to its own Find_Path; a Unit on Guard
+/// does not read NavCom and gets its answer.
+#[test]
+fn a_redirect_leaves_a_nav_com_readers_request_to_its_find_path() {
+    let rules = rules();
+    for (mission, enters) in [(MissionType::Enter, true), (MissionType::Guard, false)] {
+        let (sim, tank) = redirected(&rules, true, |foot| {
+            foot.mission
+                .set_current_for_test(MissionId::from_known(mission), 0);
+        });
+        assert_eq!(has_answer(&sim, tank), !enters, "{mission:?}");
+    }
+}
+
+/// A code-7 redirect whose Find_Nearby_Passable_Cell finds nothing heads for
+/// the zero cell, the shared Dummy on retail maps, which the redirect
+/// stamps; the pass leaves that request to the Foot's own Find_Path. The
+/// supplied answer is read on the pass's only worker.
+#[test]
+fn a_redirect_to_the_zero_cell_is_left_to_the_foot() {
+    use crate::sim::movement::fresh_oracle_seam;
+    let rules = rules();
+    crate::sim::parallel::on_single_worker_for_test(|| {
+        fresh_oracle_seam::install_nearby_only(vec![None]);
+        let (sim, tank) = redirected(&rules, true, |_| {});
+        let (_, unused) = fresh_oracle_seam::finish();
+        assert_eq!(unused, 0, "the pass asked for a nearby cell");
+        assert!(!has_answer(&sim, tank));
+    });
 }
 
 /// Whole frames do not depend on the thread count, nor on the thread that
