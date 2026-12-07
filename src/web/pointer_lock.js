@@ -1,7 +1,6 @@
 // The Lock Cursor option in the browser: the Pointer Lock API takes the whole pointer,
 // and the game moves its own cursor from the mouse's motion
 // (`PlatformState::move_locked_cursor`).
-// The YuriNET web launcher locks the RA2 recompiled engine's pointer the same way.
 
 // iPhone and iPad are left out. iOS WebKit has no `document.exitPointerLock`, so
 // releasing threw on every frame and the page stayed black. An iPad says it is

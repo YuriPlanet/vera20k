@@ -40,20 +40,21 @@ thread_local! {
     /// A file arriving in parts (`import_begin`, `import_part`).
     static PENDING: RefCell<Option<PendingImport>> = const { RefCell::new(None) };
     static SFX: RefCell<Option<crate::audio::sfx::SfxPlayer>> = const { RefCell::new(None) };
-    /// The Lock Cursor option for a profile that has not chosen (`set_lock_cursor_default`).
-    static LOCK_CURSOR_DEFAULT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The Lock Cursor option the page sets (`set_lock_cursor_override`).
+    static LOCK_CURSOR_OVERRIDE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
 }
 
-/// Make the Lock Cursor option (`[VERA] LockCursorInMatch=`) on for a profile that
-/// has not chosen: a page or launcher that wants the pointer held during a
-/// match by default. The player's saved choice still wins. Call before starting.
+/// Set the Lock Cursor option (`[VERA] LockCursorInMatch=`) on or off over
+/// what the player saved, and save it so (`None`: leave the saved choice): a
+/// launcher holding the pointer during a match for its players. Call before
+/// starting.
 #[wasm_bindgen]
-pub fn set_lock_cursor_default(on: bool) {
-    LOCK_CURSOR_DEFAULT.with(|slot| slot.set(on));
+pub fn set_lock_cursor_override(on: Option<bool>) {
+    LOCK_CURSOR_OVERRIDE.with(|slot| slot.set(on));
 }
 
-pub(crate) fn lock_cursor_default() -> bool {
-    LOCK_CURSOR_DEFAULT.with(std::cell::Cell::get)
+pub(crate) fn lock_cursor_override() -> Option<bool> {
+    LOCK_CURSOR_OVERRIDE.with(std::cell::Cell::get)
 }
 
 pub(crate) fn canvas() -> web_sys::HtmlCanvasElement {
