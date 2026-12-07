@@ -914,7 +914,10 @@ fn after_server_list(state: &mut AppState) {
     {
         // The launcher signed the player in. Its name goes straight
         // to the lobby; a sign-in that did not work says so over the form.
-        match super::live_service::launcher_offer(state.frontend.wol.as_ref()) {
+        match super::live_service::launcher_offer(
+            state.frontend.wol.as_ref(),
+            &state.frontend.launcher_sign_in,
+        ) {
             super::live_service::LauncherOffer::Auto(name) => {
                 let globals = &mut state.frontend.wol_account;
                 globals.nickname = name;

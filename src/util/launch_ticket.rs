@@ -77,7 +77,7 @@ pub fn take() -> Option<LaunchTicket> {
     TICKET.lock().unwrap_or_else(|e| e.into_inner()).take()
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_util))]
 mod tests {
     use super::*;
 

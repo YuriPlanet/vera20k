@@ -468,7 +468,12 @@ impl App {
         }
         // The launcher's sign-in ticket, if any, is exchanged now in
         // the background (it lives a minute), for this start's edition.
-        crate::app::shell_wol::start_launcher_sign_in();
+        // Sealed captures never consume a launcher ticket.
+        let launcher_sign_in = if capture_dimensions.is_none() {
+            crate::app::shell_wol::LauncherSignIn::start()
+        } else {
+            crate::app::shell_wol::LauncherSignIn::default()
+        };
         personal_rules.set_terrain_deformation(options_profile.terrain_deformation());
         personal_rules.set_superweapon_limit(i32::from(options_profile.superweapon_limit()));
         personal_rules.set_building_production_queue(options_profile.building_production_queue());
@@ -786,6 +791,7 @@ impl App {
                 personal_rules,
                 mods,
                 options_profile,
+                launcher_sign_in,
                 startup_options,
                 startup_audio,
                 capture_dimensions,
@@ -818,6 +824,7 @@ impl App {
         personal_rules: crate::rules::personal_rules::PersonalRules,
         mods: crate::app::mods::Mods,
         options_profile: RetailOptionsProfile,
+        launcher_sign_in: crate::app::shell_wol::LauncherSignIn,
         startup_options: RetailStartupOptions,
         startup_audio: StartupAudioDisposition,
         capture_dimensions: Option<(u32, u32)>,
@@ -1490,6 +1497,7 @@ impl App {
                         campaign_art: None,
                         wol: None,
                         online_cleanup: Default::default(),
+                        launcher_sign_in,
                         wol_account: Default::default(),
                         wol_test_credentials: Vec::new(),
                         wol_capture_provider: None,

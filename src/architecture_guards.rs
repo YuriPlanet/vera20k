@@ -500,6 +500,8 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 "assets/xcc_database.rs",
                 "sim/parity_digest.rs",
                 "util/config.rs",
+                // One-shot startup launcher sign-in ticket for the online lobby.
+                "util/launch_ticket.rs",
                 "util/logging.rs",
                 // Switches that only remove debug assertions.
                 "util/debug_checks.rs",

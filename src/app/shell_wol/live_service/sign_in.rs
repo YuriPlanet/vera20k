@@ -28,12 +28,14 @@ fn configured_lobby() -> Option<String> {
 /// lobby (docs/en/lobby-protocol.md "Accounts").
 pub(in crate::app::shell_wol) fn remembered_name(
     wol: Option<&WolVisit>,
+    launcher: &super::LauncherSignIn,
     game_config: Option<&GameConfig>,
 ) -> Option<String> {
     let dir = game_config?.paths.settings_dir();
     let lobby = visit_lobby(wol)?;
     // The launcher's sign-in comes first; it signs in without a password too.
-    super::launcher_sign_in::name(&lobby)
+    launcher
+        .name(&lobby)
         .or_else(|| account::load(dir, &lobby).map(|remembered| remembered.name))
 }
 
@@ -47,12 +49,13 @@ fn visit_lobby(wol: Option<&WolVisit>) -> Option<String> {
 
 /// What the launcher's sign-in offers this online visit
 /// ([`super::launcher_sign_in`]).
-pub(in crate::app::shell_wol) fn launcher_offer(
+pub(crate) fn launcher_offer(
     wol: Option<&WolVisit>,
-) -> super::launcher_sign_in::Offer {
+    launcher: &super::LauncherSignIn,
+) -> super::LauncherOffer {
     match visit_lobby(wol) {
-        Some(lobby) => super::launcher_sign_in::offer(&lobby),
-        None => super::launcher_sign_in::Offer::None,
+        Some(lobby) => launcher.offer(&lobby),
+        None => super::LauncherOffer::None,
     }
 }
 

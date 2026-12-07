@@ -143,7 +143,7 @@ pub(super) fn apply_response(
             // No answer to the launcher's sign-in; the form offers it again.
             let launcher = std::mem::take(&mut service.signing_in_launcher);
             if launcher {
-                super::launcher_sign_in::signed_out();
+                state.frontend.launcher_sign_in.signed_out();
             }
             service_event(state, WolServiceEvent::Login(Err(code)));
             // Code 0 is no answer or an unexpected one: TXT_CANT_CONNECT.
@@ -166,7 +166,7 @@ pub(super) fn apply_response(
             // The lobby refused the launcher's sign-in: gone for this run.
             let launcher = std::mem::take(&mut service.signing_in_launcher);
             if launcher {
-                super::launcher_sign_in::forget();
+                state.frontend.launcher_sign_in.forget();
             }
             let message = super::launcher_sign_in::note(launcher, &message);
             state.frontend.wol_account.password.clear();

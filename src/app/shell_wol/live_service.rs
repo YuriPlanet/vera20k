@@ -73,7 +73,7 @@ use responses::{
 };
 pub(crate) use responses::{DecodedRelayGrant, decode_external_relay_grant};
 pub(super) use launcher_sign_in::{Offer as LauncherOffer, failed_note as launcher_failed_note};
-pub(crate) use launcher_sign_in::start as start_launcher_sign_in;
+pub(crate) use launcher_sign_in::LauncherSignIn;
 pub(super) use sign_in::{launcher_offer, remembered_name};
 use sign_in::{
     forget_deleted_account, forget_sign_in, remember_online_name, remember_sign_in, settings_dir,

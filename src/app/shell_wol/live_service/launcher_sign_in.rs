@@ -16,7 +16,7 @@
 
 use crate::util::time::{Duration, Instant};
 use serde_json::{Value, json};
-use std::sync::{Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
 /// What the exchange gave: the name to sign in as and the token that signs
 /// in as it. Holds a secret, so it has no Debug.
@@ -39,7 +39,7 @@ enum State {
 
 /// What the launcher's sign-in offers an online visit to `lobby`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::app::shell_wol) enum Offer {
+pub(crate) enum Offer {
     /// Sign in as this name now, without the sign-in form.
     Auto(String),
     /// The launcher's sign-in did not work: the sign-in form, with a note.
@@ -112,11 +112,18 @@ fn same_lobby(a: &str, b: &str) -> bool {
     a.trim_end_matches('/') == b.trim_end_matches('/')
 }
 
-static SLOT: Mutex<Slot> = Mutex::new(Slot::new());
-static SETTLED: Condvar = Condvar::new();
+/// Process-lifetime owner of the launcher's one-shot sign-in ticket exchange
+/// and in-memory sign-in token (`FrontendState::launcher_sign_in`).
+pub(crate) struct LauncherSignIn {
+    shared: Arc<(Mutex<Slot>, Condvar)>,
+}
 
-fn slot() -> std::sync::MutexGuard<'static, Slot> {
-    SLOT.lock().unwrap_or_else(|e| e.into_inner())
+impl Default for LauncherSignIn {
+    fn default() -> Self {
+        Self {
+            shared: Arc::new((Mutex::new(Slot::new()), Condvar::new())),
+        }
+    }
 }
 
 /// How long an online visit waits for an exchange still under way.
@@ -125,49 +132,110 @@ const VISIT_WAIT: Duration = Duration::from_secs(5);
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 const EXCHANGE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(12);
 
-/// Exchange the launcher's ticket, if the game was started with one, in the
-/// background: only with the lobby the launcher pointed the game at (the one
-/// that minted it), and for the edition this run plays.
-pub(crate) fn start() {
-    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-    {
-        let Some(ticket) = crate::util::launch_ticket::take() else {
-            return;
-        };
-        let lobby = match super::lobby_base_url() {
-            Ok(lobby) if same_lobby(&lobby, &ticket.lobby) => lobby.trim_end_matches('/').to_owned(),
-            _ => {
-                log::warn!("The launcher's sign-in is for a lobby this game cannot use; it is ignored");
-                return;
-            }
-        };
-        let edition = if crate::util::ra2_launch::enabled() {
-            "ra2"
-        } else {
-            "yr"
-        };
-        slot().state = State::Pending {
-            lobby: lobby.clone(),
-        };
-        let spawned = std::thread::Builder::new()
-            .name("vera-launcher-sign-in".into())
-            .spawn(move || {
-                let result = exchange(&lobby, &ticket.ticket, edition);
-                match &result {
-                    Some(sign_in) => log::info!(
-                        "Launcher sign-in ready for {} ({})",
-                        sign_in.name,
-                        if sign_in.account { "account" } else { "guest" }
-                    ),
-                    None => log::warn!("The launcher's sign-in did not work"),
+impl LauncherSignIn {
+    fn slot(&self) -> MutexGuard<'_, Slot> {
+        self.shared.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Exchange the launcher's ticket, if the game was started with one, in the
+    /// background: only with the lobby the launcher pointed the game at (the one
+    /// that minted it), and for the edition this run plays.
+    pub(crate) fn start() -> Self {
+        let owner = Self::default();
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        {
+            let Some(ticket) = crate::util::launch_ticket::take() else {
+                return owner;
+            };
+            let lobby = match super::lobby_base_url() {
+                Ok(lobby) if same_lobby(&lobby, &ticket.lobby) => {
+                    lobby.trim_end_matches('/').to_owned()
                 }
-                slot().finish(result);
-                SETTLED.notify_all();
-            });
-        if spawned.is_err() {
-            log::warn!("Could not start the launcher's sign-in");
-            slot().finish(None);
+                _ => {
+                    log::warn!(
+                        "The launcher's sign-in is for a lobby this game cannot use; it is ignored"
+                    );
+                    return owner;
+                }
+            };
+            let edition = if crate::util::ra2_launch::enabled() {
+                "ra2"
+            } else {
+                "yr"
+            };
+            owner.slot().state = State::Pending {
+                lobby: lobby.clone(),
+            };
+            let shared = Arc::clone(&owner.shared);
+            let spawned = std::thread::Builder::new()
+                .name("vera-launcher-sign-in".into())
+                .spawn(move || {
+                    let result = exchange(&lobby, &ticket.ticket, edition);
+                    match &result {
+                        Some(sign_in) => log::info!(
+                            "Launcher sign-in ready for {} ({})",
+                            sign_in.name,
+                            if sign_in.account { "account" } else { "guest" }
+                        ),
+                        None => log::warn!("The launcher's sign-in did not work"),
+                    }
+                    shared
+                        .0
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .finish(result);
+                    shared.1.notify_all();
+                });
+            if spawned.is_err() {
+                log::warn!("Could not start the launcher's sign-in");
+                owner.slot().finish(None);
+            }
         }
+        owner
+    }
+
+    /// What the launcher's sign-in offers an online visit to `lobby`, waiting a
+    /// little for an exchange still under way.
+    pub(super) fn offer(&self, lobby: &str) -> Offer {
+        let mut slot = self.slot();
+        let deadline = Instant::now() + VISIT_WAIT;
+        while slot.pending() {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            slot = self
+                .shared
+                .1
+                .wait_timeout(slot, left.into())
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+        slot.offer(lobby)
+    }
+
+    /// The launcher's name on `lobby`, which the sign-in form offers like a
+    /// remembered sign-in.
+    pub(super) fn name(&self, lobby: &str) -> Option<String> {
+        self.slot().ready(lobby).map(|sign_in| sign_in.name.clone())
+    }
+
+    /// The launcher's token for `nickname` on `lobby`, which a sign-in with no
+    /// password uses.
+    pub(super) fn credential(&self, lobby: &str, nickname: &str) -> Option<String> {
+        self.slot().credential(lobby, nickname)
+    }
+
+    /// The player left online: the next visit shows the sign-in form, which
+    /// still offers the launcher's name.
+    pub(super) fn signed_out(&self) {
+        self.slot().auto = false;
+    }
+
+    /// The lobby refused the launcher's sign-in, or the player unticked Remember
+    /// password for it: no launcher sign-in for the rest of this run.
+    pub(super) fn forget(&self) {
+        self.slot().state = State::Idle;
     }
 }
 
@@ -230,48 +298,6 @@ fn parse(lobby: &str, body: &Value) -> Option<SignIn> {
     })
 }
 
-/// What the launcher's sign-in offers an online visit to `lobby`, waiting a
-/// little for an exchange still under way.
-pub(in crate::app::shell_wol) fn offer(lobby: &str) -> Offer {
-    let mut slot = slot();
-    let deadline = Instant::now() + VISIT_WAIT;
-    while slot.pending() {
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            break;
-        }
-        slot = SETTLED
-            .wait_timeout(slot, left.into())
-            .unwrap_or_else(|e| e.into_inner())
-            .0;
-    }
-    slot.offer(lobby)
-}
-
-/// The launcher's name on `lobby`, which the sign-in form offers like a
-/// remembered sign-in.
-pub(in crate::app::shell_wol) fn name(lobby: &str) -> Option<String> {
-    slot().ready(lobby).map(|sign_in| sign_in.name.clone())
-}
-
-/// The launcher's token for `nickname` on `lobby`, which a sign-in with no
-/// password uses.
-pub(super) fn credential(lobby: &str, nickname: &str) -> Option<String> {
-    slot().credential(lobby, nickname)
-}
-
-/// The player left online: the next visit shows the sign-in form, which
-/// still offers the launcher's name.
-pub(super) fn signed_out() {
-    slot().auto = false;
-}
-
-/// The lobby refused the launcher's sign-in, or the player unticked Remember
-/// password for it: no launcher sign-in for the rest of this run.
-pub(super) fn forget() {
-    slot().state = State::Idle;
-}
-
 /// What a failed sign-in says: the launcher's note first when the sign-in
 /// was the launcher's, then the lobby's reason.
 pub(super) fn note(launcher: bool, message: &str) -> String {
@@ -287,11 +313,11 @@ pub(super) fn note(launcher: bool, message: &str) -> String {
 }
 
 /// The note alone, for a ticket that could not be exchanged.
-pub(in crate::app::shell_wol) fn failed_note() -> String {
+pub(crate) fn failed_note() -> String {
     note(true, "")
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_app))]
 mod tests {
     use super::*;
 
