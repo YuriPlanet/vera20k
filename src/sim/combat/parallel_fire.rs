@@ -10,8 +10,10 @@
 //! or trigger a class side effect commit their local state deltas (optional
 //! turret animation advance, pure hull/barrel facing write, ion-blast lift
 //! clear, and infantry sleep update) in one deterministic direct-slot pass;
-//! active shooters, Aircraft, and any task that stamps the shared cell Dummy
-//! defer to the serial `visit_live_object(PostMovement)` corridor.
+//! a Gattling's tail (its stage call, the loop's sound events and any report
+//! draw on Main) runs right after it, in the same order. Active shooters,
+//! Aircraft, and any task that stamps the shared cell Dummy defer to the
+//! serial `visit_live_object(PostMovement)` corridor.
 
 use std::collections::BTreeMap;
 
@@ -141,6 +143,9 @@ pub(crate) struct FireAnswer {
 /// one.
 #[derive(Debug, Default)]
 pub(crate) struct FireAnswers {
+    /// Gattling tails the passes planned side by side so far
+    /// ([`GattlingTail`]), for sim-bench and tests.
+    gattling_tails: u64,
     offered: Option<(u64, FireAnswer)>,
     /// Decisions offered and decisions taken so far, for sim-bench.
     counts: (u64, u64),
@@ -156,6 +161,16 @@ impl Clone for FireAnswers {
 }
 
 impl FireAnswers {
+    /// Count one pass's planned Gattling tails.
+    pub(crate) fn note_gattling_tails(&mut self, tails: usize) {
+        self.gattling_tails += tails as u64;
+    }
+
+    /// How many Gattling tails the passes planned side by side so far.
+    pub(crate) fn gattling_tails(&self) -> u64 {
+        self.gattling_tails
+    }
+
     /// Offer `answer` to `shooter`'s visit, replacing any earlier offer, if
     /// no visit so far this pass has written the shooter or the target.
     pub(crate) fn offer(
@@ -219,16 +234,57 @@ fn target_unwritten(entities: &EntityStore, target: TargetKind) -> bool {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static SERIAL_GATTLING_TAIL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Tests: on this thread, leave every Gattling unit's post-movement turn to
+/// the serial walk, as before its tail was planned.
+#[cfg(test)]
+pub(crate) fn serial_gattling_tail_for_test(serial: bool) {
+    SERIAL_GATTLING_TAIL.set(serial);
+}
+
+/// Whether Gattling units go to the serial walk (tests only). The planner
+/// runs on worker threads, so [`compute_post_turn_batch`] reads the switch
+/// on the thread that starts the pass.
+#[cfg(test)]
+fn serial_gattling_tail() -> bool {
+    SERIAL_GATTLING_TAIL.get()
+}
+
+#[cfg(not(test))]
+const fn serial_gattling_tail() -> bool {
+    false
+}
+
+/// A pure Gattling's firing-update tail (`gattling::unit_fire_update_tail`):
+/// its stage call, with the loop's sound events and any report draw on
+/// Main, and the `+0x148` advance by the value it leaves. The object pass
+/// runs the tails after the pure plans, in candidate order.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct GattlingTail {
+    pub(crate) id: u64,
+    pub(crate) outcome: UnitFireOutcome,
+}
+
 /// Deterministic Phase 3 plan for one surviving `MoveCandidate`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum PostTurnPlan {
     /// Unit post-movement turn has no world side effects beyond optional local
-    /// ion-blast lift clear, `+0x148` turret animation advance, and pure facing.
+    /// ion-blast lift clear, `+0x148` turret animation advance, pure facing
+    /// and a Gattling's tail.
     PureUnit {
         slot: EntitySlot,
         clear_ion_lift: bool,
         advance_turret_anim: bool,
         facing_write: Option<PureFacingWrite>,
+        /// A Gattling that reaches its firing update without firing: what
+        /// the update found, for the tail the commit runs after the pure
+        /// plans ([`GattlingTail`]), which charges or winds down the stage
+        /// and advances `+0x148` by the value it leaves.
+        gattling: Option<UnitFireOutcome>,
     },
     /// Infantry post-movement turn has no world side effects beyond optional
     /// fear decay and sleep state recording.
@@ -252,12 +308,13 @@ pub(crate) fn compute_post_turn_batch(
     candidates: &[MoveCandidate],
     post_survived: &[bool],
 ) -> Vec<PostTurnPlan> {
+    let serial_gattling = serial_gattling_tail();
     crate::sim::parallel::filter_map_indices(candidates.len(), |idx| {
         let candidate = candidates[idx];
         let survived = post_survived.get(idx).copied().unwrap_or(false);
-        let (plan, stamped, touched) = view
-            .dummy
-            .detached_touches(|| compute_post_turn_one(view, candidate, survived));
+        let (plan, stamped, touched) = view.dummy.detached_touches(|| {
+            compute_post_turn_one(view, candidate, survived, serial_gattling)
+        });
         Some(match plan {
             _ if stamped => PostTurnPlan::Deferred,
             // A fire decision that wrote the Dummy's word, even with the
@@ -280,7 +337,9 @@ pub(crate) fn compute_post_turn_batch(
 /// Apply all pure Phase 3 plans in exact `candidates` order and return the
 /// indices of deferred candidates with the fire decisions made for them
 /// (plus optional pure Foot ids whose looping sound position must update
-/// when a sound boundary is active).
+/// when a sound boundary is active, and the pure Gattlings' tails for the
+/// caller to run, in the same order).
+#[allow(clippy::type_complexity)]
 pub(crate) fn apply_pure_post_turn_batch(
     entities: &mut EntityStore,
     binary_frame: u32,
@@ -288,9 +347,14 @@ pub(crate) fn apply_pure_post_turn_batch(
     collect_sound_ids: bool,
     candidates: &[MoveCandidate],
     plans: &[PostTurnPlan],
-) -> (Vec<(usize, Option<FireAnswer>)>, Vec<(EntitySlot, u64)>) {
+) -> (
+    Vec<(usize, Option<FireAnswer>)>,
+    Vec<(EntitySlot, u64)>,
+    Vec<GattlingTail>,
+) {
     let mut deferred = Vec::new();
     let mut sound_updates = Vec::new();
+    let mut gattling_tails = Vec::new();
     for (idx, (&candidate, &plan)) in candidates.iter().zip(plans.iter()).enumerate() {
         match plan {
             PostTurnPlan::PureUnit {
@@ -298,7 +362,14 @@ pub(crate) fn apply_pure_post_turn_batch(
                 clear_ion_lift,
                 advance_turret_anim,
                 facing_write,
+                gattling,
             } => {
+                if let Some(outcome) = gattling {
+                    gattling_tails.push(GattlingTail {
+                        id: candidate.id,
+                        outcome,
+                    });
+                }
                 if collect_sound_ids {
                     sound_updates.push((slot, candidate.id));
                 }
@@ -336,7 +407,7 @@ pub(crate) fn apply_pure_post_turn_batch(
             PostTurnPlan::DeferredFire(answer) => deferred.push((idx, Some(answer))),
         }
     }
-    (deferred, sound_updates)
+    (deferred, sound_updates, gattling_tails)
 }
 
 /// Whether the decision `answer` read nothing but the shooter, its target
@@ -415,6 +486,7 @@ fn compute_post_turn_one(
     view: &PostTurnView<'_>,
     candidate: MoveCandidate,
     survived: bool,
+    serial_gattling: bool,
 ) -> PostTurnPlan {
     if !survived || cfg!(feature = "debug-tools") {
         return PostTurnPlan::Deferred;
@@ -428,7 +500,9 @@ fn compute_post_turn_one(
         return PostTurnPlan::Deferred;
     }
     match entity.category() {
-        EntityCategory::Unit => compute_pure_unit(view, candidate.id, slot, entity, quiet),
+        EntityCategory::Unit => {
+            compute_pure_unit(view, candidate.id, slot, entity, quiet, serial_gattling)
+        }
         EntityCategory::Infantry => compute_pure_infantry(view, candidate.id, slot, entity, quiet),
         _ => PostTurnPlan::Deferred,
     }
@@ -477,6 +551,7 @@ fn compute_pure_unit(
     slot: EntitySlot,
     entity: &GameEntity,
     quiet: bool,
+    serial_gattling: bool,
 ) -> PostTurnPlan {
     if !shared_foot_tail_is_pure(view, entity, quiet) {
         return PostTurnPlan::Deferred;
@@ -551,9 +626,10 @@ fn compute_pure_unit(
             clear_ion_lift,
             advance_turret_anim: false,
             facing_write: None,
+            gattling: None,
         };
     }
-    if obj.is_gattling {
+    if obj.is_gattling && serial_gattling {
         return PostTurnPlan::Deferred;
     }
 
@@ -686,8 +762,12 @@ fn compute_pure_unit(
     } else {
         UnitFireOutcome::NoTarget
     };
-    let advance_turret_anim = unit_reaches_fire_update(view.entities, stable_id)
-        && unit_turret_anim_advances(false, outcome, 0);
+    let reaches_update = unit_reaches_fire_update(view.entities, stable_id);
+    // A Gattling's tail advances `+0x148` by the value its stage call
+    // leaves, so the commit's tail decides it.
+    let gattling = (obj.is_gattling && reaches_update).then_some(outcome);
+    let advance_turret_anim =
+        !obj.is_gattling && reaches_update && unit_turret_anim_advances(false, outcome, 0);
 
     let mut facing = UnitFacingUpdate::from_facing_update(
         stable_id,
@@ -720,6 +800,7 @@ fn compute_pure_unit(
         clear_ion_lift,
         advance_turret_anim,
         facing_write,
+        gattling,
     }
 }
 
@@ -1279,7 +1360,7 @@ mod tests {
         assert!(advance_turret_anim, "FireError::Rearm advances +0x148");
 
         let before = sim.substrate.entities.turret_anim_frame_at(slot).frame();
-        let (deferred, _) = apply_pure_post_turn_batch(
+        let (deferred, _, _) = apply_pure_post_turn_batch(
             &mut sim.substrate.entities,
             frame,
             false,
@@ -1513,7 +1594,7 @@ mod tests {
             );
         };
         let frame = sim_par.session.binary_frame();
-        let (deferred, _) = apply_pure_post_turn_batch(
+        let (deferred, _, _) = apply_pure_post_turn_batch(
             &mut sim_par.substrate.entities,
             frame,
             false,
@@ -1637,7 +1718,7 @@ mod tests {
         );
         assert_eq!(plans[3], PostTurnPlan::Deferred);
 
-        let (deferred, _) = apply_pure_post_turn_batch(
+        let (deferred, _, _) = apply_pure_post_turn_batch(
             &mut sim.substrate.entities,
             sim.session.binary_frame(),
             false,
@@ -1881,7 +1962,7 @@ mod tests {
             compute_post_turn_batch(&view, &[candidate], &[true])
         };
         assert!(matches!(plans[0], PostTurnPlan::PureUnit { .. }));
-        let (deferred, sound_updates) = apply_pure_post_turn_batch(
+        let (deferred, sound_updates, _) = apply_pure_post_turn_batch(
             &mut sim.substrate.entities,
             sim.session.binary_frame(),
             false,
@@ -1959,7 +2040,7 @@ mod tests {
             plans[0],
             PostTurnPlan::PureInfantry { sleep: Some(_), .. }
         ));
-        let (deferred, sound_updates) = apply_pure_post_turn_batch(
+        let (deferred, sound_updates, _) = apply_pure_post_turn_batch(
             &mut sim.substrate.entities,
             frame,
             true,
@@ -1972,7 +2053,7 @@ mod tests {
         // First consecutive idle frame arms fit_until = frame + 1 (stays awake);
         // second consecutive idle frame at frame + 1 transitions to sleeping.
         assert!(sim.substrate.entities.sleeps_until_at(slot).is_none());
-        let (deferred2, _) = apply_pure_post_turn_batch(
+        let (deferred2, _, _) = apply_pure_post_turn_batch(
             &mut sim.substrate.entities,
             frame + 1,
             true,

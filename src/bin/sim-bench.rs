@@ -1704,6 +1704,10 @@ fn main() -> Result<(), String> {
     if matches!(plan, Plan::Skirmish) {
         print_computer_houses(runtime, computers);
     }
+    println!(
+        "gattling_tails planned={}",
+        runtime.simulation.gattling_tails_planned()
+    );
     if let Plan::Battle(battle) = &plan {
         println!(
             "battle fewest_mobile={} lost={} objects_made={}",

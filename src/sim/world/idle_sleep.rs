@@ -217,6 +217,12 @@ impl Simulation {
         steady_ai_visits(&self.idle_sleep)
     }
 
+    /// How many Gattling units' firing-update tails Phase 3 of the object
+    /// pass planned side by side so far (`combat::parallel_fire`).
+    pub fn gattling_tails_planned(&self) -> u64 {
+        self.fire_answers.gattling_tails()
+    }
+
     /// How many fire decisions Phase 3 of the object pass offered to its
     /// serial visits so far, and how many the visits took
     /// (`combat::parallel_fire::FireAnswers`).
