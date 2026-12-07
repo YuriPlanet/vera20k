@@ -18,6 +18,19 @@ const LINE: usize = if cfg!(all(target_arch = "aarch64", target_vendor = "apple"
     64
 };
 
+/// How many entries ahead a commit loop over planned objects asks for what
+/// it will write of an object's record. A commit step that writes a counter
+/// or a pose takes about a tenth of a microsecond, as long as main memory
+/// takes to answer, so the hint needs a few steps to arrive in time.
+pub const COMMIT_AHEAD: usize = 8;
+
+/// Ask the processor to start loading the line that holds `address`, which
+/// need not point at a value: the hint reads nothing there.
+#[inline(always)]
+pub fn prefetch_line(address: *const u8) {
+    line(address);
+}
+
 /// Ask the processor to start loading all of `value`.
 #[inline(always)]
 pub fn prefetch<T>(value: &T) {

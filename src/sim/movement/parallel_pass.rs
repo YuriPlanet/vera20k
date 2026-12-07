@@ -268,6 +268,19 @@ pub(crate) enum PureMove {
     },
 }
 
+impl PureMove {
+    /// Whether the commit takes the mover's record for writing
+    /// ([`apply_pure_one`]); a hint's answer, for the commit's prefetch.
+    fn writes_entity(self) -> bool {
+        match self {
+            PureMove::NoOp => false,
+            PureMove::RestingSlope { slope } => slope.is_some(),
+            PureMove::WalkIdle { write } | PureMove::WalkClearDoing { write } => write,
+            _ => true,
+        }
+    }
+}
+
 /// Evaluate movement plans for all `candidates` in parallel over immutable
 /// narrow component borrows.
 pub(crate) fn compute_movement_batch(
@@ -305,6 +318,14 @@ pub(crate) fn apply_pure_movement_batch(
     let mut deferred = Vec::new();
     let mut claimed_vehicle_cells: LookupSet<(u16, u16)> = LookupSet::default();
     for (idx, (candidate, &plan)) in candidates.iter().zip(plans.iter()).enumerate() {
+        // VERA-only (sim-scale, results unchanged): ask for the record the
+        // commit a few plans on writes (`util::prefetch`).
+        if let Some(&MovePlan::Pure { slot, update }) =
+            plans.get(idx + crate::util::prefetch::COMMIT_AHEAD)
+            && update.writes_entity()
+        {
+            entities.warm_at_slot(slot);
+        }
         match plan {
             MovePlan::NotAdmitted => {}
             MovePlan::Deferred => {

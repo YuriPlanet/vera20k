@@ -908,6 +908,35 @@ fn touch_logs_name_each_handed_out_id_once_per_take() {
     }
 }
 
+/// Warming by slot is a hint (`util::prefetch`): it hands nothing out, wakes
+/// nothing, looks nothing up and notes nothing in the logs, so the store reads
+/// and saves as before, its sleeper, owed visits and marks included.
+#[test]
+fn warming_by_slot_reads_and_wakes_nothing() {
+    let ids = [2, 3, 5, 8];
+    let mut store = store_of(ids);
+    store.sleep_until(5, 50, 1);
+    store.owe_visit(5);
+    store.set_quiet(8);
+    store.take_touched(TouchReader::BlockerPlane);
+    store.take_touched(TouchReader::ExpiryListeners);
+    store.take_looks();
+    let slots: Vec<_> = ids
+        .iter()
+        .map(|&id| store.get_in_hot_slot(id).unwrap().0)
+        .collect();
+    let before = (reads(&store, &ids), save(&store));
+    let counts = (store.hand_outs(), store.lookups());
+    for slot in slots {
+        store.warm_at_slot(slot);
+        store.warm_steady_count_at(slot, false);
+        store.warm_steady_count_at(slot, true);
+    }
+    assert_eq!((store.hand_outs(), store.lookups()), counts);
+    assert_eq!((reads(&store, &ids), save(&store)), before);
+    assert_eq!(logged(&mut store), <[BTreeSet<u64>; 3]>::default());
+}
+
 /// One hand-out for a visit's counter step and stage tick leaves the
 /// store as the two calls did: the entities, owed visits settled, sleep
 /// cells and their stamps, and the touch logs.

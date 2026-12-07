@@ -72,7 +72,7 @@ use crate::sim::world::spotlight::SpotlightStore;
 /// sleepers and effects between them, and holds 9 KB of a 128 KB first-level
 /// cache. Two builds started together took 2.7% less simulation-thread time
 /// with it than without; distances of 2, 8 and 16 measured within noise of 4.
-const WARM_AHEAD: usize = 4;
+pub(super) const WARM_AHEAD: usize = 4;
 
 impl Simulation {
     /// CreateBullet46B050 without Fire: consumes one native constructor ID,

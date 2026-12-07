@@ -1794,6 +1794,17 @@ impl GameEntity {
         self.stage.advance(now)
     }
 
+    /// Ask the processor to start loading the mission counter and, with
+    /// `stage`, the stage clock: what a planned steady count writes
+    /// (`EntityStore::warm_steady_count_at`). Sim-scale, results unchanged.
+    #[inline]
+    pub(crate) fn warm_counters(&self, stage: bool) {
+        crate::util::prefetch::prefetch(&self.mission);
+        if stage {
+            crate::util::prefetch::prefetch(&self.stage);
+        }
+    }
+
     /// Start a class action/control without altering independent FC/110 state.
     pub(crate) fn restart_native_stage(&mut self, value: i32, now: i32, rate: i32) {
         self.stage.restart(value, now, rate);

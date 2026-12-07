@@ -61,7 +61,7 @@ use crate::sim::world::shroud_refresh::refresh_high_flying_sight_before_process;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::sim_frame_upkeep::install_fixture_path_grid;
 use crate::sim::world::sim_house_ownership::owner_is_human;
-use crate::sim::world::sim_object_admission::next_live_object;
+use crate::sim::world::sim_object_admission::{WARM_AHEAD, next_live_object};
 use crate::sim::world::steady_ai::mark_resting_after_pass;
 use crate::sim::world::techno_ai::batched_scan_objects;
 use crate::sim::world::techno_ai::batched_scans;
@@ -1841,7 +1841,12 @@ impl Simulation {
                 }
             }
             let mut deferred_suspended: Vec<(usize, SuspendedFoot)> = Vec::new();
-            for idx in deferred_phase1 {
+            for (turn, &idx) in deferred_phase1.iter().enumerate() {
+                // VERA-only (sim-scale, results unchanged): ask for the record
+                // of the turn a few on, as `next_live_object` does.
+                if let Some(&ahead) = deferred_phase1.get(turn + WARM_AHEAD) {
+                    self.substrate.entities.warm(initial_logic[ahead]);
+                }
                 let stable_id = initial_logic[idx];
                 if self.substrate.logic.removals() != logic_removals_before
                     && !self
@@ -1898,6 +1903,18 @@ impl Simulation {
                 for (idx, (&stable_id, &plan)) in
                     initial_logic.iter().zip(pre_plans.iter()).enumerate()
                 {
+                    // VERA-only (sim-scale, results unchanged): ask for what
+                    // the steady count a few plans on writes.
+                    if let Some(&super::parallel_ai::PreMovePlan::SteadyFoot {
+                        slot,
+                        advance_stage,
+                        ..
+                    }) = pre_plans.get(idx + crate::util::prefetch::COMMIT_AHEAD)
+                    {
+                        self.substrate
+                            .entities
+                            .warm_steady_count_at(slot, advance_stage);
+                    }
                     match plan {
                         super::parallel_ai::PreMovePlan::NonEntity => {}
                         super::parallel_ai::PreMovePlan::Deferred => {
@@ -2139,7 +2156,12 @@ impl Simulation {
                     &plans,
                 );
                 let mut ended = vec![false; candidates.len()];
-                for idx in deferred {
+                for (turn, &idx) in deferred.iter().enumerate() {
+                    // VERA-only (sim-scale, results unchanged): ask for the
+                    // record of the mover a few on.
+                    if let Some(&ahead) = deferred.get(turn + WARM_AHEAD) {
+                        self.substrate.entities.warm_at_slot(candidates[ahead].slot);
+                    }
                     let candidate = candidates[idx];
                     let stable_id = candidate.id;
                     let quiet = candidate.entered_quiet && self.quiet(stable_id);
@@ -2325,7 +2347,16 @@ impl Simulation {
                         }
                     }
                 }
-                for (idx, fire_answer) in deferred_post {
+                let warm_slots: Vec<crate::sim::entity_store::EntitySlot> = deferred_post
+                    .iter()
+                    .map(|&(idx, _)| candidates[idx].slot)
+                    .collect();
+                for (turn, (idx, fire_answer)) in deferred_post.into_iter().enumerate() {
+                    // VERA-only (sim-scale, results unchanged): ask for the
+                    // record of the turn a few on.
+                    if let Some(&ahead) = warm_slots.get(turn + WARM_AHEAD) {
+                        self.substrate.entities.warm_at_slot(ahead);
+                    }
                     let candidate = candidates[idx];
                     let stable_id = candidate.id;
                     let survived = post_survived.get(idx).copied().unwrap_or(false);

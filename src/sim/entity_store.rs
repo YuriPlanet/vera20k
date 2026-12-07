@@ -756,6 +756,42 @@ impl EntityStore {
         }
     }
 
+    /// [`Self::warm`] for the object at `slot`, for a commit or turn that
+    /// takes it for writing: its whole record and the `Arc` counts that
+    /// taking it reads (`Arc::make_mut`). Sim-scale, results unchanged: it
+    /// reads no entity, counts as no lookup and leaves the focus alone.
+    #[inline]
+    pub(crate) fn warm_at_slot(&self, slot: EntitySlot) {
+        let cols = self.columns();
+        let idx = slot.index();
+        if cols.sleep.get(idx).is_none_or(|cell| cell.wake_at != 0) {
+            return;
+        }
+        if let Some(entity) = cols.entities.get(idx).and_then(Option::as_deref) {
+            warm_arc_counts(entity);
+            crate::util::prefetch::prefetch(entity);
+        }
+    }
+
+    /// Ask the processor to start loading what a planned steady count of the
+    /// object at `slot` writes ([`Self::count_visit_and_tick_stage_at_slot`]):
+    /// the `Arc` counts that taking the record for writing reads, its
+    /// mission counter and, with `stage`, its stage clock. Sim-scale, results
+    /// unchanged: it reads no entity, counts as no lookup and leaves the focus
+    /// alone.
+    #[inline]
+    pub(crate) fn warm_steady_count_at(&self, slot: EntitySlot, stage: bool) {
+        if let Some(entity) = self
+            .columns()
+            .entities
+            .get(slot.index())
+            .and_then(Option::as_deref)
+        {
+            warm_arc_counts(entity);
+            entity.warm_counters(stage);
+        }
+    }
+
     /// `stable_id`'s entity and whether it is quiet, in one lookup.
     #[inline]
     pub(crate) fn get_and_quiet(&self, stable_id: u64) -> Option<(&GameEntity, bool)> {
@@ -4048,6 +4084,18 @@ const OWNER_WALK_POOLED_FROM: usize = 4096;
 #[inline]
 fn entity_mut(entity: &mut Option<Arc<GameEntity>>) -> Option<&mut GameEntity> {
     entity.as_mut().map(Arc::make_mut)
+}
+
+/// Ask the processor to start loading the counts an `Arc` keeps just before
+/// `entity`, which [`entity_mut`] reads. A wrong guess of where they sit costs
+/// a wasted hint, never a read (`util::prefetch`).
+#[inline(always)]
+fn warm_arc_counts(entity: &GameEntity) {
+    crate::util::prefetch::prefetch_line(
+        std::ptr::from_ref(entity)
+            .cast::<u8>()
+            .wrapping_sub(2 * std::mem::size_of::<usize>()),
+    );
 }
 
 /// `entity`'s entry in the airborne set, if the AircraftTracker holds it.
