@@ -114,10 +114,15 @@ pub(crate) fn mission_ended(
     if won {
         let house = save_houses(&match_state.session);
         // 0x0049B7E0 leaves a missing row uninitialised; it reads as zero.
+        // VERA shared control: partners who shared one House both played
+        // it, so its row counts for each of them.
         let missing = CooperativeMissionRow::default();
+        let shared = shared_house_partner(&match_state.session).is_some();
         let rows = [
             rows.first().unwrap_or(&missing),
-            rows.get(1).unwrap_or(&missing),
+            rows.get(1)
+                .or_else(|| rows.first().filter(|_| shared))
+                .unwrap_or(&missing),
         ];
         if let Some(saved) =
             frontend
@@ -173,6 +178,30 @@ fn save_houses(session: &crate::app::match_runtime::session::MatchSession) -> [(
         .find(|(index, human)| *index != launch.local_player_index && !human.is_observer())
         .map_or((-1, -1), |(_, human)| value(&human.slot));
     [value(launch.local_slot()), partner]
+}
+
+/// VERA shared control: when the mission's two playing partners shared one
+/// House, the partner it does not name (its UI name is its leader's),
+/// bounded as a House name is.
+fn shared_house_partner(
+    session: &crate::app::match_runtime::session::MatchSession,
+) -> Option<String> {
+    let launch = session.network_setup()?;
+    let players: Vec<_> = launch
+        .humans_with_house_leaders()
+        .filter(|(_, human, _)| !human.is_observer())
+        .collect();
+    let [(first, first_human, leader), (_, second_human, other)] = players.as_slice() else {
+        return None;
+    };
+    (leader == other).then(|| {
+        let partner = if first == leader {
+            second_human
+        } else {
+            first_human
+        };
+        crate::sim::house_state::HouseUiName::bounded(&partner.name)
+    })
 }
 
 /// GameExit's co-op arm after the outcome (`0x00685851` skips the score
@@ -232,7 +261,6 @@ pub(crate) fn open_result(state: &mut AppState, victory: bool) {
         .records()
         .get(next_scenario)
         .map(|record| record.file_name.clone());
-    let rows = model.rows.len();
     let campaign_end = victory
         .then(|| {
             let rules = crate::app::shell_rules::active_rules(
@@ -259,7 +287,6 @@ pub(crate) fn open_result(state: &mut AppState, victory: bool) {
     if let Err(error) = state.match_state.session.enter_cooperative_round(
         next_map,
         can_continue,
-        rows,
         next_scenario,
         saved,
     ) {
@@ -403,6 +430,8 @@ fn build_model(
 /// resolved `CampaignName`.
 /// RESIDUAL: a missing second human House leaves `0x0049B7E0`'s row
 /// uninitialised; here it has an empty name in the shell's yellow.
+/// VERA shared control: when the partners shared one House, the second row
+/// is the other partner's, in that House's colour.
 fn build_campaign_end(
     frontend: &crate::app::frontend::state::FrontendState,
     match_state: &crate::app::match_runtime::state::MatchState,
@@ -419,7 +448,7 @@ fn build_campaign_end(
         strings.table(),
         &computer,
     );
-    let houses: Vec<_> = sim
+    let mut houses: Vec<_> = sim
         .cooperative_score_rows()
         .into_iter()
         .take(2)
@@ -436,6 +465,13 @@ fn build_campaign_end(
             )
         })
         .collect();
+    if let ([(_, rgb)], Some(partner)) = (
+        houses.as_slice(),
+        shared_house_partner(&match_state.session),
+    ) {
+        let rgb = *rgb;
+        houses.push((partner, rgb));
+    }
     let first_name = houses
         .first()
         .map(|(name, _)| crate::util::native_string::narrow_utf16_c_string(name.encode_utf16()))
@@ -1001,5 +1037,33 @@ mod tests {
             SessionMode::Wol,
             class
         ));
+    }
+
+    /// VERA shared control: partners on one start name the partner their
+    /// House's leader is not, whichever row leads; partners on starts of
+    /// their own name none.
+    #[test]
+    fn a_shared_house_names_its_other_partner() {
+        use crate::skirmish_launch::LaunchStartPosition::Position;
+        let partner = |launch: &crate::skirmish_launch::SkirmishLaunchSession| {
+            let mut session = MatchSession::default();
+            session.enter_network(NetworkReturnContext::Wol);
+            session
+                .accept_network_setup(launch.clone(), true, None, false)
+                .unwrap();
+            shared_house_partner(&session)
+        };
+        let mut launch = crate::headless_scenario::battle_session("test.map", &[]);
+        launch.humans[0].slot.start_position = Position(0);
+        let mut second = launch.humans[0].clone();
+        second.name = "Partner".into();
+        second.raw_slot_index = Some(1);
+        second.slot.color_index = 1;
+        launch.humans.push(second);
+        assert_eq!(partner(&launch).as_deref(), Some("Partner"));
+        launch.humans[0].raw_slot_index = Some(2);
+        assert_eq!(partner(&launch).as_deref(), Some("Player"));
+        launch.humans[1].slot.start_position = Position(1);
+        assert_eq!(partner(&launch), None);
     }
 }

@@ -434,7 +434,6 @@ pub(crate) fn health_in_threshold(health: i32, strength: i32, above: f64, below:
 /// matches, the owner takes its bucket, a neutral target its Neutral flag, an
 /// ally's, otherwise the enemy's. Presentation's DigitalDisplay visibility
 /// asks it with the viewer as the target.
-#[cfg(feature = "phobos")]
 pub fn can_target_house(
     flags: crate::rules::phobos_shields::AffectedHouse,
     source: InternedId,

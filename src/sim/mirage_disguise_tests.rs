@@ -172,6 +172,60 @@ fn assert_visit(sim: &mut Simulation, rules: &RuleSet, row: &Value) {
     );
     sim.session
         .set_binary_frame_for_test(signed(&row["frame"]) as u32);
+    // Phase 3 plans the visit side by side only when it writes nothing:
+    // the original wrote no disguise field and drew nothing.
+    let writes_nothing = unit_disguise_update_writes_nothing(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.house_alliances,
+        sim.map.resolved_terrain.as_ref(),
+        1,
+        rules,
+    );
+    assert_eq!(
+        writes_nothing,
+        row["before"] == row["after"] && row["rng_before"] == row["rng_after"],
+        "{context}: whether the visit writes nothing"
+    );
+    if writes_nothing {
+        // With a mind-control ring anim (`+0x2C8`) the tail of an admitted
+        // update sets its visibility, a write; an update that admits nothing
+        // runs no tail (`capture_manager_tests` compares the tail itself).
+        let admitted = unit_disguise_step(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.house_alliances,
+            sim.map.resolved_terrain.as_ref(),
+            1,
+            rules,
+        )
+        .expect("an answered step")
+        .is_some();
+        let set_ring = |sim: &mut Simulation, ring| {
+            let entity = sim.substrate.entities.get_mut(1).unwrap();
+            entity.seldom.mind_control.set_ring_anim_for_test(ring);
+        };
+        set_ring(sim, Some(1));
+        let ringed_writes_nothing = unit_disguise_update_writes_nothing(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.house_alliances,
+            sim.map.resolved_terrain.as_ref(),
+            1,
+            rules,
+        );
+        set_ring(sim, None);
+        assert_eq!(
+            ringed_writes_nothing, !admitted,
+            "{context}: a ring's visibility is the tail's write"
+        );
+    }
     update_unit_disguise(
         &mut sim.substrate,
         &mut sim.interner,

@@ -271,6 +271,15 @@ impl FootParasite {
         self.launch_lock
     }
 
+    /// ParasiteClass `SuppressionTimer` (`+0x2C`) for a holder outside this
+    /// module: Phobos `PassengerDeletion` suppresses it for 50 frames before
+    /// `ExitUnit`.
+    pub(crate) fn suppress_parasite(&mut self, frame: u32, duration: i32) {
+        if let Some(class) = self.class_mut() {
+            class.suppress(frame, duration);
+        }
+    }
+
     /// The ParalysisTimer.
     pub(crate) fn paralysis(&self) -> CdTimer {
         self.paralysis
