@@ -197,7 +197,25 @@ pub trait RoomIniSources {
     fn gameplay_roots(&self) -> Option<&crate::util::ini_roots::IniRoots>;
 }
 
-pub use crate::GameAssetManager as AssetManager;
+/// Room INIs a store has none of: the stores the asset readers open for
+/// themselves, which never bind a room. The game's store binds the rules'
+/// room INIs, a layer above this crate; vera20k-core names it
+/// `assets::asset_manager::AssetManager`.
+#[derive(Debug, Clone, Copy)]
+pub enum NoRoomInis {}
+
+impl RoomIniSources for NoRoomInis {
+    fn raw(&self, _name: &str) -> Option<Option<&[u8]>> {
+        match *self {}
+    }
+
+    fn gameplay_roots(&self) -> Option<&crate::util::ini_roots::IniRoots> {
+        match *self {}
+    }
+}
+
+/// The store this crate opens for itself and its tests.
+pub(crate) type AssetManager = AssetStore<NoRoomInis>;
 
 /// Where a named archive comes from (`AssetManager::locate_named_archive`).
 enum NamedArchiveLocation {
@@ -212,7 +230,7 @@ enum NamedArchiveLocation {
     },
 }
 
-/// VERA: names read from fixed archives alone ([`AssetManager::pin_names`]).
+/// VERA: names read from fixed archives alone ([`AssetStore::pin_names`]).
 #[derive(Clone)]
 pub struct PinnedNames {
     /// Every pinned name, by its lookup id.
@@ -258,7 +276,7 @@ impl PinnedNames {
     }
 }
 
-/// One archive [`AssetManager::theater_archives_unmounted`] finds.
+/// One archive [`AssetStore::theater_archives_unmounted`] finds.
 pub struct UnmountedArchive<'a> {
     /// The name mounting would register it under (`ra2md.mix -> isosnomd.mix`).
     pub source: String,
@@ -298,7 +316,7 @@ pub struct AssetResolutionRef<'a> {
 /// the bytes borrowed from its snapshot. A MIX member is identified by its
 /// archive and entry ID.
 #[derive(Clone, Copy)]
-pub(crate) enum ResolvedAssetFile<'a> {
+pub enum ResolvedAssetFile<'a> {
     Loose {
         path: &'a Path,
         entry: AssetResolutionRef<'a>,
@@ -317,9 +335,9 @@ impl<'a> ResolvedAssetFile<'a> {
 /// The browser build's [`ResolvedAssetFile`] for a one-shot reader (a map
 /// read for its metadata): a MIX member read for this caller alone, so its
 /// archive does not keep it in wasm memory, which never shrinks
-/// ([`AssetManager::resolve_file_unkept_with_limit`]).
+/// ([`AssetStore::resolve_file_unkept_with_limit`]).
 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-pub(crate) enum UnkeptAssetFile<'a> {
+pub enum UnkeptAssetFile<'a> {
     /// A loose winner, as borrowed: the manager's snapshot holds it anyway.
     Loose(ResolvedAssetFile<'a>),
     Mix {
@@ -332,7 +350,7 @@ pub(crate) enum UnkeptAssetFile<'a> {
 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
 impl<'a> UnkeptAssetFile<'a> {
     /// The archive or loose source that holds the file.
-    pub(crate) fn source_archive(&self) -> &'a str {
+    pub fn source_archive(&self) -> &'a str {
         match *self {
             Self::Loose(file) => file.entry().source_archive,
             Self::Mix { source_archive, .. } => source_archive,
@@ -655,7 +673,7 @@ pub const MASTER_ARCHIVES: [&str; 2] = ["ra2md.mix", "ra2.mix"];
 /// (e.g. `ra2md`, `expandmd01`, `sidec02md`, `isogenmd`). Base counterparts are
 /// `ra2`, `expand01`, `sidec02`, `isogen`. `langmd` maps to `language`, handled
 /// separately below because it is not a simple suffix trim.
-pub(crate) fn is_md_startup_archive(name: &str) -> bool {
+pub fn is_md_startup_archive(name: &str) -> bool {
     let stem = name
         .rsplit_once('.')
         .map_or(name, |(stem, _)| stem)
@@ -1012,7 +1030,7 @@ impl<Room: RoomIniSources> AssetStore<Room> {
         Self::with_mod(ra2_dir, None, media_mode)
     }
 
-    /// VERA: [`AssetManager::new`] with a mod folder's files read as if they
+    /// VERA: [`AssetStore::new`] with a mod folder's files read as if they
     /// had been copied on top of `ra2_dir`. gamemd has one folder; a mod made
     /// to be copied into it resolves the same from its own folder. Only a
     /// selected mod mounts `ares.mix`; with no mod selected it stays unused.
@@ -1031,7 +1049,7 @@ impl<Room: RoomIniSources> AssetStore<Room> {
         )
     }
 
-    /// VERA: [`AssetManager::with_mod`] under the player's Ares setting
+    /// VERA: [`AssetStore::with_mod`] under the player's Ares setting
     /// (`util::ares_launch::AresSetting`), which can make the game an Ares
     /// game, or not, whatever its mod ships. `archive_names` selects names
     /// for the existing native archive slots without changing their order.
@@ -1584,7 +1602,7 @@ impl<Room: RoomIniSources> AssetStore<Room> {
         self.local_ref_bounded(name, maximum)
     }
 
-    pub(crate) fn local_ref_bounded(
+    pub fn local_ref_bounded(
         &self,
         name: &str,
         maximum: usize,
@@ -1648,7 +1666,7 @@ impl<Room: RoomIniSources> AssetStore<Room> {
 
     /// Select the bytes and their physical source together, within the caller's
     /// optional read limit. An unreadable loose file can fall back to MIX.
-    pub(crate) fn resolve_file_with_limit(
+    pub fn resolve_file_with_limit(
         &self,
         name: &str,
         maximum: Option<usize>,
@@ -1689,7 +1707,7 @@ impl<Room: RoomIniSources> AssetStore<Room> {
     /// and the same bytes, a MIX member's read as a share its archive does
     /// not keep (an entry kept already is that share).
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-    pub(crate) fn resolve_file_unkept_with_limit(
+    pub fn resolve_file_unkept_with_limit(
         &self,
         name: &str,
         maximum: Option<usize>,
@@ -2752,7 +2770,7 @@ impl<Room: RoomIniSources> AssetStore<Room> {
     ///
     /// `SessionClass__ScanMultiplayerMapFiles @ 0x00699980` performs this
     /// registration before deriving and opening the archive's embedded PKT.
-    pub(crate) fn register_loose_yro_archive(&mut self, path: &Path) -> Result<bool, AssetError> {
+    pub fn register_loose_yro_archive(&mut self, path: &Path) -> Result<bool, AssetError> {
         if !retail_enumerated_file(path)
             || !path
                 .extension()
@@ -2898,7 +2916,7 @@ fn loose_lookup_key(name: &str) -> Option<String> {
 /// Whether a retail directory listing keeps `path`: a regular file without the
 /// hidden, system, directory or temporary attribute (`0x116`). The asset search
 /// and the scenario listings share it.
-pub(crate) fn retail_enumerated_file(path: &Path) -> bool {
+pub fn retail_enumerated_file(path: &Path) -> bool {
     let Ok(metadata) = crate::util::file_system::metadata(path) else {
         return false;
     };
@@ -3029,7 +3047,7 @@ pub mod test_support {
     pub fn write_audio_archive(dir: &TestDirectory, name: &str, idx: &[u8], bag: &[u8]) {
         std::fs::write(
             dir.path().join(name),
-            crate::map::source::test_support::make_new_format_mix_bytes(&[
+            crate::assets::mix_archive::test_support::make_new_format_mix_bytes(&[
                 ("audio.idx", idx),
                 ("audio.bag", bag),
             ]),

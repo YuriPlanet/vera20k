@@ -3924,6 +3924,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "vera20k-assets"
+version = "0.1.0"
+dependencies = [
+ "image-webp",
+ "libc",
+ "libm",
+ "libwebp-sys",
+ "log",
+ "memmap2",
+ "num-bigint",
+ "opus-pure",
+ "png",
+ "rav1d",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.18",
+ "vera20k-util",
+]
+
+[[package]]
 name = "vera20k-core"
 version = "0.4.8"
 dependencies = [
@@ -3939,20 +3960,14 @@ dependencies = [
  "half",
  "hashbrown 0.16.1",
  "hashbrown 0.17.1",
- "image-webp",
  "js-sys",
  "libc",
  "libm",
- "libwebp-sys",
  "log",
- "memmap2",
  "miniz_oxide",
  "num-bigint",
  "num-traits",
  "once_cell",
- "opus-pure",
- "png",
- "rav1d",
  "rayon",
  "rustix 1.1.6",
  "serde",
@@ -3964,6 +3979,7 @@ dependencies = [
  "thiserror 2.0.18",
  "typenum",
  "unicode-ident",
+ "vera20k-assets",
  "vera20k-relay-protocol",
  "vera20k-util",
  "vera20k-wasm-ext",
@@ -3972,7 +3988,6 @@ dependencies = [
  "wat",
  "web-time",
  "windows-sys 0.61.2",
- "zip",
 ]
 
 [[package]]

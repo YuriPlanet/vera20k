@@ -11,7 +11,7 @@ fn write_archive(dir: &TestDirectory, archive: &str, files: &[(String, Vec<u8>)]
         .collect::<Vec<_>>();
     std::fs::write(
         dir.path().join(archive),
-        crate::map::source::test_support::make_new_format_mix_bytes(&refs),
+        crate::assets::mix_archive::test_support::make_new_format_mix_bytes(&refs),
     )
     .unwrap();
 }
@@ -74,16 +74,13 @@ fn audio_bags_catalog(ships_ares: bool) {
         decode_bag_audio(entry, bytes).unwrap().samples_i16,
         [expected, -expected]
     );
-    let registry = crate::rules::sound_ini::SoundRegistry::from_ini(
-        &crate::rules::ini_parser::IniFile::from_str(
-            "[SoundList]\n0=BuildCue\n1=SpeechCue\n[BuildCue]\nSounds=place\n[SpeechCue]\nSounds=$voice\n",
-        ),
-    );
-    for cue in ["BuildCue", "SpeechCue"] {
-        let sample = &registry.get(cue).unwrap().sounds[0];
+    // The samples a sound list names: `Sounds=place` and `Sounds=$voice`
+    // read `place` and `voice` (rules::sound_ini strips the `$`).
+    for (sample, stock) in [("place", false), ("voice", true)] {
         assert_eq!(
             loaded.index.get(sample).is_some(),
-            cue == "SpeechCue" || ares
+            stock || ares,
+            "{sample}"
         );
     }
     if ares {
