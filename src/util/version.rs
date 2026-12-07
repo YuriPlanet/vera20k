@@ -12,8 +12,9 @@ use std::sync::OnceLock;
 pub const INTERNAL_VERSION_FALLBACK: &str = "1.001TUC";
 
 /// This build's VERA20k version, which a mod's `mod.ini` and a map's
-/// `[Basic] VeraMinVersion=` compare against.
-pub const GAME_VERSION: &str = env!("CARGO_PKG_VERSION");
+/// `[Basic] VeraMinVersion=` compare against: the game's package version
+/// (the root manifest's), which `src/util_build.rs` reads.
+pub const GAME_VERSION: &str = env!("VERA20K_GAME_VERSION");
 
 /// `1`, `1.2` or `1.2.3` as three numbers, absent ones 0; anything else,
 /// such as a later scheme this build does not know, is `None`.
@@ -155,5 +156,16 @@ mod tests {
             .internal_version,
             INTERNAL_VERSION_FALLBACK
         );
+    }
+
+    #[test]
+    fn game_version_is_the_game_packages() {
+        let manifest = crate::test_fixture::text("Cargo.toml");
+        let package = manifest.split("[package]").nth(1).unwrap();
+        let line = package
+            .lines()
+            .find(|line| line.starts_with("version"))
+            .unwrap();
+        assert_eq!(line, format!("version = \"{}\"", super::GAME_VERSION));
     }
 }

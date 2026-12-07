@@ -13,10 +13,11 @@ A short map of the code. If it disagrees with the code, the code is right. Each 
 
 ## The code
 
-Source paths below are under `src/`. The workspace has two crates:
+Source paths below are under `src/`. The workspace has these crates:
 
+- `vera20k-util` (`src/util/Cargo.toml`) contains the shared utilities.
 - `vera20k-core` (`src/Cargo.toml`) contains assets, rules, maps, simulation,
-  networking, shared utilities and the headless/skirmish entry points.
+  networking and the headless/skirmish entry points. It re-exports util.
 - `vera20k` (`Cargo.toml`) contains the app, renderer, UI, audio, asset tools and
   game executable. It re-exports core's modules.
 

@@ -20,9 +20,9 @@ use crate::assets::client_install::ClientInstall;
 use crate::assets::error::AssetError;
 use crate::assets::mix_archive::{MixArchive, SharedBytes};
 use crate::assets::mix_hash::mix_hash;
+use crate::assets::mod_definition::{ModDefinition, ResourceConfig};
 use crate::util::archive_names::ArchiveNames;
 use crate::util::ini_roots::{IniProfile, IniRootConfig};
-use crate::util::mod_definition::{ModDefinition, ResourceConfig};
 
 #[cfg(all(test, tests_assets))]
 #[path = "asset_manager_ares_sidebar_tests.rs"]

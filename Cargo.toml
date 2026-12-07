@@ -8,15 +8,16 @@ autobins = false
 # Shipped as release builds (.github/workflows/release.yml), never on crates.io.
 publish = false
 
-# Two crates so an edit recompiles only its own crate's incremental graph:
-# `vera20k-core` (src/Cargo.toml: util, assets, rules, map, sim, net and the
-# headless scenario) and this package, the client (app, render, ui, audio,
-# asset tools and the game binary). The core manifest sits in `src/`, so rustc
+# Separate crates so an edit recompiles only its own crate's incremental graph
+# and the crates above it: `vera20k-util` (src/util/Cargo.toml), `vera20k-core`
+# (src/Cargo.toml: assets, rules, map, sim, net and the headless scenario) and
+# this package, the client (app, render, ui, audio, asset tools and the game
+# binary). Every manifest sits in `src/` or a module folder under it, so rustc
 # still names every source file `src/...`.
 [workspace]
-members = ["src", "crates/gui", "crates/wasm-ext", "services/relay-protocol", "services/relay", "android/lib_main", "android/lib_mappic"]
-# Plain `cargo build`/`cargo test --lib` cover both crates.
-default-members = [".", "src"]
+members = ["src", "src/util", "crates/gui", "crates/wasm-ext", "services/relay-protocol", "services/relay", "android/lib_main", "android/lib_mappic"]
+# Plain `cargo build`/`cargo test --lib` cover the engine and client crates.
+default-members = [".", "src", "src/util"]
 
 [workspace.package]
 # Source code: GPLv3 with Section 7 additional terms where applicable; standalone branding is All Rights Reserved (see LEGAL.md).

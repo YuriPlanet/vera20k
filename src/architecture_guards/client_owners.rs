@@ -76,7 +76,8 @@ const CLIENT: &[&str] = &[
 
 /// Sources under `src/` outside the client and [`ENGINE`]: vera20k-core's
 /// other files (its tool binaries, the headless scenario's parts and test
-/// fixtures), the build scripts and these guards.
+/// fixtures), the build scripts (of core and of the crates split from it) and
+/// these guards.
 const OTHER_SOURCES: &[&str] = &[
     "architecture_guards",
     "bin/lan-fault-proxy.rs",
@@ -90,6 +91,8 @@ const OTHER_SOURCES: &[&str] = &[
     "ice_build.rs",
     "test_fixture.rs",
     "test_group_cfgs.rs",
+    "test_groups_build.rs",
+    "util_build.rs",
 ];
 
 /// (path from `src/`, production text) of the client's production files.
