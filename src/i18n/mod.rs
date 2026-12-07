@@ -273,10 +273,12 @@ fn plural_rules(tag: &str) -> PluralRules {
         .expect("compiled plural rules hold the root locale")
 }
 
-/// The languages and the one in use. English is always first.
+/// The languages and the one in use, plus any mod `strings.ini` overrides.
+/// English is always first.
 struct Catalog {
     languages: Vec<Arc<Language>>,
     selected: Arc<Language>,
+    mod_strings: ModStrings,
 }
 
 impl Catalog {
@@ -285,6 +287,7 @@ impl Catalog {
         Self {
             languages,
             selected,
+            mod_strings: ModStrings::default(),
         }
     }
 
@@ -477,7 +480,12 @@ fn reload_languages(settings_dir: Option<&Path>, source_dir: Option<&Path>) {
         None => next.languages[0].clone(),
     };
     let tag = next.selected.tag.clone();
-    install_catalog(next);
+    {
+        let mut current = CATALOG.write().unwrap_or_else(PoisonError::into_inner);
+        next.mod_strings = std::mem::take(&mut current.mod_strings);
+        *current = next;
+        CATALOG_REVISION.fetch_add(1, Ordering::Relaxed);
+    }
     log::info!("Interface language reloaded: {tag}");
 }
 
@@ -927,22 +935,13 @@ pub(crate) fn is_mod_strings_file(name: &str) -> bool {
             && name.len() > "strings..ini".len())
 }
 
-/// The labels the mods' `strings.ini` files give, read with the
-/// string table ([`load_mod_strings`]). Process-global beside [`CATALOG`],
-/// for its readers: [`apply`] re-applies them after a language change
-/// without the game's files in reach, and [`tr`] answers from them.
-static MOD_STRINGS: LazyLock<RwLock<ModStrings>> =
-    LazyLock::new(|| RwLock::new(ModStrings::default()));
-
-fn mod_strings() -> std::sync::RwLockReadGuard<'static, ModStrings> {
-    MOD_STRINGS.read().unwrap_or_else(PoisonError::into_inner)
-}
-
 /// Read the mods' text, `strings.ini` and `strings.<tag>.ini` for each
 /// language the player can choose, through `read`: the game's file lookup,
 /// so the game folder's and the selected mod's files answer as any game file
-/// does, a mod's file replacing the game folder's. The string table loader
-/// calls this before [`apply`].
+/// does, a mod's file replacing the game folder's. Stored on [`CATALOG`] so
+/// [`apply`] re-applies them after a language change without the game's files
+/// in reach, and [`tr`] answers from them. The string table loader calls this
+/// before [`apply`].
 pub fn load_mod_strings(read: impl Fn(&str) -> Option<Vec<u8>>) {
     let tags: Vec<String> = catalog()
         .languages
@@ -951,17 +950,20 @@ pub fn load_mod_strings(read: impl Fn(&str) -> Option<Vec<u8>>) {
         .map(|language| language.tag.clone())
         .collect();
     let next = ModStrings::read(tags.iter().map(String::as_str), read);
-    *MOD_STRINGS.write().unwrap_or_else(PoisonError::into_inner) = next;
+    CATALOG
+        .write()
+        .unwrap_or_else(PoisonError::into_inner)
+        .mod_strings = next;
 }
 
 /// Put the language in use over a loaded string table: its texts answer
 /// ahead of the game's, and English answers labels neither has. Called by the
 /// one CSF loader and after a language change.
 pub fn apply(csf: &mut CsfFile) {
-    apply_catalog(&catalog(), &mod_strings(), csf, show_string_keys());
+    apply_catalog(&catalog(), csf, show_string_keys());
 }
 
-fn apply_catalog(catalog: &Catalog, mods: &ModStrings, csf: &mut CsfFile, show_keys: bool) {
+fn apply_catalog(catalog: &Catalog, csf: &mut CsfFile, show_keys: bool) {
     csf.clear_localization();
     let single = |(key, _): &(&String, &String)| !key.ends_with(']');
     for (key, text) in catalog.english().strings.iter().filter(single) {
@@ -982,7 +984,7 @@ fn apply_catalog(catalog: &Catalog, mods: &ModStrings, csf: &mut CsfFile, show_k
     // The mods' text over both, `strings.ini` then the language's
     // own `strings.<tag>.ini` ([`ModStrings`]); the pseudo-language rewrites
     // it as it does the game's.
-    for (key, text) in mods.for_language(&catalog.selected.tag) {
+    for (key, text) in catalog.mod_strings.for_language(&catalog.selected.tag) {
         if catalog.selected.is_pseudo() {
             csf.set_override(key, &pseudo(text));
         } else {
@@ -999,7 +1001,12 @@ fn apply_catalog(catalog: &Catalog, mods: &ModStrings, csf: &mut CsfFile, show_k
             .strings
             .keys()
             .chain(catalog.selected.strings.keys())
-            .chain(mods.for_language(&catalog.selected.tag).map(|(key, _)| key))
+            .chain(
+                catalog
+                    .mod_strings
+                    .for_language(&catalog.selected.tag)
+                    .map(|(key, _)| key),
+            )
             .filter(|key| !key.ends_with(']'));
         let keys: Vec<String> = csf
             .entries()
@@ -1039,12 +1046,15 @@ pub fn tr(key: &str) -> String {
 /// The text for `key` in the language in use: a mod's ([`ModStrings`]),
 /// then the language files'.
 fn lookup_text(key: &str) -> Option<String> {
-    catalog_text(&catalog(), &mod_strings(), key)
+    catalog_text(&catalog(), key)
 }
 
-fn catalog_text(catalog: &Catalog, mods: &ModStrings, key: &str) -> Option<String> {
+fn catalog_text(catalog: &Catalog, key: &str) -> Option<String> {
     let selected = &catalog.selected;
-    if let Some(text) = mods.text(&selected.tag, &key.to_ascii_uppercase()) {
+    if let Some(text) = catalog
+        .mod_strings
+        .text(&selected.tag, &key.to_ascii_uppercase())
+    {
         return Some(if selected.is_pseudo() {
             pseudo(text)
         } else {
@@ -1662,18 +1672,18 @@ mod tests {
 
     /// A catalog of English and Thai with Thai in use, and the mods' text
     /// read from `files` (name, text).
-    fn thai_with_mod_strings(files: &[(&str, &str)]) -> (Catalog, ModStrings) {
+    fn thai_with_mod_strings(files: &[(&str, &str)]) -> Catalog {
         let english = "[Strings]\nGUI:Ok=OK\nVERA:ChooseMap=Choose map\n";
         let thai = "[Strings]\nGUI:Ok=ตกลง\n";
         let mut catalog = Catalog::new(vec![language("en", english), language("th", thai)]);
         catalog.selected = catalog.languages[1].clone();
-        let mods = ModStrings::read(["en", "th"], |name| {
+        catalog.mod_strings = ModStrings::read(["en", "th"], |name| {
             files
                 .iter()
                 .find(|(file, _)| file.eq_ignore_ascii_case(name))
                 .map(|(_, text)| text.as_bytes().to_vec())
         });
-        (catalog, mods)
+        catalog
     }
 
     /// A mod's `strings.ini` beats the game's table and the
@@ -1681,7 +1691,7 @@ mod tests {
     /// that language is in use, and String Keys still shows keys.
     #[test]
     fn mod_strings_win_over_the_table_and_the_language_and_yield_to_keys() {
-        let (mut catalog, mods) = thai_with_mod_strings(&[
+        let mut catalog = thai_with_mod_strings(&[
             (
                 "strings.ini",
                 "; a mod's text\n[Strings]\nGUI:Ok=Okay; sure\nGUI:Exit=Leave\\nnow\n",
@@ -1691,15 +1701,15 @@ mod tests {
         ]);
         let mut csf =
             crate::assets::csf_file::test_csf(&[("GUI:Ok", "Okay?"), ("GUI:Exit", "Exit Game")]);
-        apply_catalog(&catalog, &mods, &mut csf, false);
+        apply_catalog(&catalog, &mut csf, false);
         assert_eq!(csf.text("GUI:OK"), "Okay; sure");
         assert_eq!(csf.text("GUI:Exit"), "ออก");
 
         catalog.selected = catalog.languages[0].clone();
-        apply_catalog(&catalog, &mods, &mut csf, false);
+        apply_catalog(&catalog, &mut csf, false);
         assert_eq!(csf.text("GUI:Exit"), "Leave\nnow");
 
-        apply_catalog(&catalog, &mods, &mut csf, true);
+        apply_catalog(&catalog, &mut csf, true);
         assert_eq!(csf.text("GUI:Exit"), "GUI:EXIT");
         assert_eq!(csf.text("GUI:Ok"), "GUI:OK");
     }
@@ -1707,15 +1717,15 @@ mod tests {
     /// A mod can rename VERA's own labels too, which [`tr`] reads.
     #[test]
     fn mod_strings_rename_veras_own_labels() {
-        let (catalog, mods) =
+        let catalog =
             thai_with_mod_strings(&[("strings.th.ini", "[Strings]\nVERA:ChooseMap=เลือกแผนที่\n")]);
         assert_eq!(
-            catalog_text(&catalog, &mods, "VERA:ChooseMap").as_deref(),
+            catalog_text(&catalog, "VERA:ChooseMap").as_deref(),
             Some("เลือกแผนที่")
         );
-        let (catalog, mods) = thai_with_mod_strings(&[]);
+        let catalog = thai_with_mod_strings(&[]);
         assert_eq!(
-            catalog_text(&catalog, &mods, "VERA:ChooseMap").as_deref(),
+            catalog_text(&catalog, "VERA:ChooseMap").as_deref(),
             Some("Choose map")
         );
     }
