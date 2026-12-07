@@ -279,6 +279,20 @@ fn admit_attacker_fire<'r>(
     // `0x006F3330`). Each index resolves through GetWeapon
     // ([`combat_weapon::resolve_weapon_index`]), so an occupied building fires
     // its firing occupant's weapon (`0x004526F0`).
+    // The decision Phase 3 made for this shooter side by side with the
+    // others, while it still holds (`parallel_fire::FireAnswers`).
+    let decided = if delayed_building_slot.is_none()
+        && mission_building_weapon.is_none()
+        && matches!(
+            snap.category,
+            EntityCategory::Unit | EntityCategory::Infantry
+        ) {
+        world
+            .fire_answers
+            .take(&world.substrate.entities, snap.stable_id, snap.target)
+    } else {
+        None
+    };
     let firer = world.substrate.entities.get(snap.stable_id)?;
     let is_garrison = snap.garrison.is_some();
     let infantry_fire = snap.category == EntityCategory::Infantry;
@@ -310,6 +324,60 @@ fn admit_attacker_fire<'r>(
                 firer,
                 obj,
                 weapon,
+                &world.substrate.entities,
+                &world.interner,
+                Some(snap.target),
+            ),
+        )
+    } else if let Some(answer) = decided {
+        // Debug builds choose again, apart from the shared Dummy so that they
+        // run as release builds do, and check the choice matches and writes
+        // no Dummy word, as Phase 3's did not.
+        #[cfg(debug_assertions)]
+        {
+            let choose = || {
+                combat_weapon::select_weapon_against(
+                    rules,
+                    firer,
+                    obj,
+                    &combat_weapon::attacker_facts(firer, obj),
+                    Some(&snap.target),
+                    &world.substrate.entities,
+                    &world.terrain_objects,
+                    world.map.overlay_grid.as_ref(),
+                    world.session.binary_frame(),
+                    &world.interner,
+                    world.map.resolved_terrain.as_ref(),
+                    fog_enabled.then_some(&world.house_alliances),
+                )
+                .map(|(index, _)| index)
+            };
+            let (index, touched) = match world.map.resolved_terrain.as_ref() {
+                Some(terrain) => {
+                    let (index, _, touched) = terrain.shared_cell_dummy().detached_touches(choose);
+                    (index, touched)
+                }
+                None => (choose(), false),
+            };
+            debug_assert_eq!(
+                index,
+                Some(answer.weapon_index),
+                "the weapon Phase 3 chose for {} no longer holds",
+                snap.stable_id
+            );
+            debug_assert!(
+                !touched,
+                "the weapon choice for {} now writes the Dummy",
+                snap.stable_id
+            );
+        }
+        (
+            answer.weapon_index,
+            combat_weapon::resolve_weapon_index_against(
+                rules,
+                firer,
+                obj,
+                answer.weapon_index,
                 &world.substrate.entities,
                 &world.interner,
                 Some(snap.target),
@@ -440,6 +508,36 @@ fn admit_attacker_fire<'r>(
     let code = if snap.category == EntityCategory::Structure {
         snap.building_shot?;
         fire_error::FireError::Ok
+    } else if let Some(answer) = decided {
+        // Debug builds ask again, apart from the shared Dummy, and check the
+        // answer matches and writes no Dummy word.
+        #[cfg(debug_assertions)]
+        {
+            let ask = || {
+                let mut code = None;
+                subject(&*world, &mut |s| code = Some(s.fire_error(true)));
+                code
+            };
+            let (code, touched) = match world.map.resolved_terrain.as_ref() {
+                Some(terrain) => {
+                    let (code, _, touched) = terrain.shared_cell_dummy().detached_touches(ask);
+                    (code, touched)
+                }
+                None => (ask(), false),
+            };
+            debug_assert_eq!(
+                code,
+                Some(answer.code),
+                "the fire code Phase 3 found for {} no longer holds",
+                snap.stable_id
+            );
+            debug_assert!(
+                !touched,
+                "the fire code for {} now writes the Dummy",
+                snap.stable_id
+            );
+        }
+        answer.code
     } else {
         let mut code = None;
         subject(&*world, &mut |s| code = Some(s.fire_error(true)));
@@ -3604,9 +3702,7 @@ fn fireat_estimate_debit(
     let estimate = estimated_damage_on(
         &*entities, interner, session, houses, rules, firer_id, target_id, weapon,
     );
-    if let Some(estimated) = entities.estimated_health_mut(target_id) {
-        estimated.debit(estimate);
-    }
+    entities.debit_estimated_health(target_id, estimate);
 }
 
 /// The rearm duration FireAt stores from GetROF's value: a berserk firer
@@ -4397,7 +4493,7 @@ fn infantry_fire_action(
 /// Infantry52094C..5209A0: signed live type fields; a deployed action does
 /// not imply prone. An absent secondary sequence falls back to the matching
 /// primary discharge frame, independently of action admission.
-fn infantry_fire_frame(
+pub(crate) fn infantry_fire_frame(
     obj: &ObjectType,
     sequences: Option<&SequenceSet>,
     weapon_index: i32,

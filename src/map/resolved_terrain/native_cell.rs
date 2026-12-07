@@ -142,6 +142,8 @@ struct DetachedWord {
     word: u64,
     /// A stamp changed `word` since the run began.
     changed: bool,
+    /// Something wrote `word` since the run began, changing it or not.
+    touched: bool,
 }
 
 /// One native map-query identity domain. Bulk terrain is borrowed; input
@@ -696,6 +698,21 @@ impl SharedCellDummy {
         (result, changed)
     }
 
+    /// [`Self::detached_stamps`], also answering whether `work` wrote the
+    /// word at all, even with the value its copy held: run one by one, from
+    /// whatever word the work before it left, the same write could change
+    /// the shared word.
+    pub(crate) fn detached_touches<R>(&self, work: impl FnOnce() -> R) -> (R, bool, bool) {
+        let _run = self.detach();
+        let result = work();
+        let run = DETACHED_CELL.get();
+        (
+            result,
+            run.is_some_and(|run| run.changed),
+            run.is_some_and(|run| run.touched),
+        )
+    }
+
     /// A [`Self::detached`] run held open until the returned value drops,
     /// for work that is several steps rather than one closure. Runs end in
     /// the reverse of the order they began.
@@ -704,6 +721,7 @@ impl SharedCellDummy {
             address: self.address(),
             word: self.state.cell.load(Ordering::Relaxed),
             changed: false,
+            touched: false,
         };
         DetachedRun {
             enclosing: DETACHED_CELL.replace(Some(run)),
@@ -729,6 +747,7 @@ impl SharedCellDummy {
                 DETACHED_CELL.set(Some(DetachedWord {
                     word,
                     changed: run.changed || word != run.word,
+                    touched: true,
                     ..run
                 }));
             }
