@@ -85,7 +85,11 @@ pub(super) struct PreMoveView<'a> {
 pub(super) enum PreMovePlan {
     /// Slot is a non-Entity Logic object (Bullet, Wave, Anim, etc.) for Phase 4.
     NonEntity,
-    /// Sleeping entity stays undisturbed and only owes one AI visit.
+    /// A sleeping entity's Phase 1 visit, counted: it owes one AI visit. A
+    /// building's visit is its whole turn, so the count also runs the world
+    /// work the turn ends with at its slot. An infantryman's turn goes on in
+    /// Phases 2 and 3, so the count wakes him and hands him on
+    /// ([`counted_infantry_candidate`]).
     SleepCounted {
         slot: EntitySlot,
         wake_at: u32,
@@ -385,6 +389,36 @@ pub(super) fn try_commit_pure_sleeper(
     entities.owe_visit_at_slot(actual_slot, stable_id);
     idle_sleep.counted += 1;
     true
+}
+
+/// The rest of a counted infantryman's turn. In the phased pass his turn
+/// goes on after his Phase 1 visit: his movement turn in Phase 2 and his
+/// post-movement turn in Phase 3, where `InfantryClass::AI` asks
+/// Ready_To_Commence again (`0x0051BF03`). A count stands for the Phase 1
+/// visit alone, so an order that reaches him after it, later in the frame,
+/// is commenced on the same frame as when nothing sleeps
+/// (`world::idle_sleep`). So the count wakes him, settling the
+/// owed counters his later turns may read, and hands him on as his visit
+/// would; the wake clears his marks, so he enters them loud. The count
+/// stands for a resting turn, as a checked one does
+/// (`Simulation::visit_sleeper`), so he stays rested: if his post-movement
+/// turn leaves him fit, he sleeps again on this frame, as a sleeper whose
+/// visit is counted stays asleep.
+pub(super) fn counted_infantry_candidate(
+    entities: &mut EntityStore,
+    binary_frame: u32,
+    stable_id: u64,
+    slot: EntitySlot,
+) -> Option<MoveCandidate> {
+    entities.wake(stable_id);
+    entities.fit_to_sleep(stable_id, binary_frame.wrapping_sub(1));
+    let (slot, _) = entities.get_at_slot(slot, stable_id)?;
+    Some(MoveCandidate {
+        id: stable_id,
+        slot,
+        entered_quiet: false,
+        body_frame_before_process: Some(entities.body_frame_counter_at(slot).get()),
+    })
 }
 
 /// What a `PreMovePlan::SteadyFoot` commit needs to run the due Move handler
