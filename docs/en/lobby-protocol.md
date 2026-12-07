@@ -976,9 +976,10 @@ what is the player's alone: their federation home, the relay they watch from, an
 room pings, 9999 at a relay they could not reach. Where players share a choice, as the
 match relay and whether a match federates, a report counts only as evidence that a relay
 is better for its player, so no report can rule a relay out or put another player on a
-relay whose country list leaves them out (lobby README, "Relay probes"). A request from another country than the last report, or 200 km or more
-from it, clears the session's reports; unless that request was the report, the lobby then
-sends the session `relay_probes_cleared`, and the game probes again without showing it.
+relay whose country list leaves them out (lobby README, "Relay probes"). A request from
+another country than the last report, or 200 km or more from it, clears the session's
+reports; unless that request was the report, the lobby then sends the session
+`relay_probes_cleared`, and the game probes again without showing it.
 
 ## Quick Match
 
