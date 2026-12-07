@@ -145,6 +145,25 @@ impl DropshipLoadoutLayer {
     }
 }
 
+/// VERA's `DropshipAllowableUnits` and `DropshipAllowableUnitMaximums`, as
+/// `[Basic] AllowableUnits` and `AllowableUnitMaximums` read them (the TS
+/// list reader, 0x200 bytes; an integer list).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct DropshipUnitList {
+    pub units: Vec<String>,
+    pub maximums: Option<Vec<i32>>,
+}
+
+impl DropshipUnitList {
+    fn read(section: &IniSection) -> Option<Self> {
+        let units = section.read_list("DropshipAllowableUnits", 0x200)?;
+        Some(Self {
+            units: units.into_iter().map(str::to_string).collect(),
+            maximums: section.read_int_list("DropshipAllowableUnitMaximums"),
+        })
+    }
+}
+
 /// `[Basic]` and every country section that sets one of the keys, under
 /// their Phobos names, and `[General]` and the countries under VERA's.
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -158,6 +177,12 @@ pub struct DropshipLoadoutRules {
     /// The VERA names in country sections; only countries that set one.
     #[serde(default)]
     vera_countries: BTreeMap<String, DropshipLoadoutLayer>,
+    /// `[General] DropshipAllowableUnits`, over `[Basic] AllowableUnits`.
+    #[serde(default)]
+    general_units: Option<DropshipUnitList>,
+    /// A country's own `DropshipAllowableUnits`.
+    #[serde(default)]
+    country_units: BTreeMap<String, DropshipUnitList>,
 }
 
 impl DropshipLoadoutRules {
@@ -193,7 +218,27 @@ impl DropshipLoadoutRules {
                 .map(DropshipLoadoutLayer::read_vera)
                 .unwrap_or_default(),
             vera_countries: by_country(DropshipLoadoutLayer::read_vera),
+            general_units: ini.section("General").and_then(DropshipUnitList::read),
+            country_units: country_names
+                .iter()
+                .filter_map(|name| {
+                    Some((
+                        name.to_ascii_uppercase(),
+                        DropshipUnitList::read(ini.section(name)?)?,
+                    ))
+                })
+                .collect(),
         }
+    }
+
+    /// The unit list `[General]` sets for every player, if any.
+    pub fn general_units(&self) -> Option<&DropshipUnitList> {
+        self.general_units.as_ref()
+    }
+
+    /// The unit list `country`'s own section sets, if any.
+    pub fn country_units(&self, country: &str) -> Option<&DropshipUnitList> {
+        self.country_units.get(&country.to_ascii_uppercase())
     }
 
     /// The scenario's settings: VERA's `[General]` names over the Phobos
@@ -251,6 +296,11 @@ impl DropshipLoadoutRules {
                 name.hash(hasher);
                 layer.hash_into(hasher);
             }
+        }
+        if self.general_units.is_some() || !self.country_units.is_empty() {
+            b"vera-dropship-units-v1".hash(hasher);
+            self.general_units.hash(hasher);
+            self.country_units.hash(hasher);
         }
     }
 }

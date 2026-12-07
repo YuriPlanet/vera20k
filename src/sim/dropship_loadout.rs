@@ -98,6 +98,10 @@ pub struct LoadoutPhase {
 /// The scenario's loadout keys and every House's loadouts.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct DropshipLoadouts {
+    /// Houses whose country sets its own `DropshipAllowableUnits`, with
+    /// the resolved list and maximums.
+    #[serde(default)]
+    house_lists: Vec<(InternedId, Vec<LoadoutType>, Vec<i32>)>,
     /// The online loadout phase while it runs.
     #[serde(default)]
     phase: Option<LoadoutPhase>,
@@ -235,24 +239,39 @@ impl DropshipLoadouts {
                 (settings != scenario).then_some((house, settings))
             })
             .collect();
-        let allowable: Vec<LoadoutType> = basic
-            .allowable_units
+        let resolve = |names: &[String], maximums: Option<&[i32]>| {
+            let allowable: Vec<LoadoutType> = names
+                .iter()
+                .filter_map(|name| rules.object(name))
+                .filter(|object| {
+                    matches!(
+                        object.category,
+                        ObjectCategory::Infantry | ObjectCategory::Vehicle
+                    )
+                })
+                .map(LoadoutType::of)
+                .collect();
+            let maximums = pad_maximums(maximums.unwrap_or(&[]), allowable.len());
+            (allowable, maximums)
+        };
+        // VERA `[General] DropshipAllowableUnits` replaces `[Basic]`'s list.
+        let (allowable, maximums) = match keys.general_units() {
+            Some(list) => resolve(&list.units, list.maximums.as_deref()),
+            None => resolve(
+                basic.allowable_units.as_deref().unwrap_or(&[]),
+                basic.allowable_unit_maximums.as_deref(),
+            ),
+        };
+        let house_lists = house_types
             .iter()
-            .flatten()
-            .filter_map(|name| rules.object(name))
-            .filter(|object| {
-                matches!(
-                    object.category,
-                    ObjectCategory::Infantry | ObjectCategory::Vehicle
-                )
+            .filter_map(|&(house, country)| {
+                let list = keys.country_units(country)?;
+                let (units, maximums) = resolve(&list.units, list.maximums.as_deref());
+                Some((house, units, maximums))
             })
-            .map(LoadoutType::of)
             .collect();
-        let maximums = pad_maximums(
-            basic.allowable_unit_maximums.as_deref().unwrap_or(&[]),
-            allowable.len(),
-        );
         Self {
+            house_lists,
             allowable,
             maximums,
             scenario,
@@ -299,11 +318,23 @@ impl DropshipLoadouts {
 
     /// `DropshipLoadoutClass::Get_Allowable_Index @ 0x004B6BF0`: the
     /// `AllowableUnits` entry that limits `ty`, if its maximum is not -1.
-    fn allowable_index(&self, ty: &LoadoutType) -> Option<usize> {
-        self.allowable
+    fn allowable_index(&self, house: InternedId, ty: &LoadoutType) -> Option<usize> {
+        let (allowable, maximums) = self.lists(house);
+        allowable
             .iter()
-            .zip(&self.maximums)
+            .zip(maximums)
             .position(|(allowed, &maximum)| allowed == ty && maximum != -1)
+    }
+
+    /// `house`'s unit list and maximums: its country's own, else the
+    /// scenario's.
+    fn lists(&self, house: InternedId) -> (&[LoadoutType], &[i32]) {
+        self.house_lists
+            .iter()
+            .find(|(owner, _, _)| *owner == house)
+            .map_or((&self.allowable, &self.maximums), |(_, units, maximums)| {
+                (units, maximums)
+            })
     }
 
     /// The types the screen offers `house`, in `Dropship_Screen`'s order
@@ -330,11 +361,11 @@ impl DropshipLoadouts {
             object.owner_mask(rules) & country_mask != 0
                 && house_requirements_met(object, rules, state, country_mask)
         };
-        if !self.allowable.is_empty() {
-            return self
-                .allowable
+        let (allowable, maximums) = self.lists(house);
+        if !allowable.is_empty() {
+            return allowable
                 .iter()
-                .zip(&self.maximums)
+                .zip(maximums)
                 .filter(|(ty, maximum)| **maximum != 0 && ty.object(rules).is_some_and(owned))
                 .map(|(ty, _)| ty.clone())
                 .collect();
@@ -381,7 +412,8 @@ impl DropshipLoadouts {
             settings,
             // VERA: each House counts its own picks against the maximums.
             // Tiberian Sun kept one count for the scenario's single player.
-            counts: vec![0; self.maximums.len()],
+            counts: vec![0; self.lists(house).1.len()],
+            house,
             money: self.spending_money(houses, house).max(0),
         }
     }
@@ -696,6 +728,8 @@ fn house_requirements_met(
 /// leaves them (`dropshipBayChosenUnitsLists`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoadoutDraft {
+    /// The House the draft is for: its unit list counts the maximums.
+    house: InternedId,
     settings: LoadoutSettings,
     slots: Vec<Option<LoadoutType>>,
     counts: Vec<i32>,
@@ -725,23 +759,23 @@ impl LoadoutDraft {
 
     /// How many of `ty` the draft holds, against its maximum.
     pub fn count(&self, keys: &DropshipLoadouts, ty: &LoadoutType) -> i32 {
-        keys.allowable_index(ty)
+        keys.allowable_index(self.house, ty)
             .and_then(|index| self.counts.get(index).copied())
             .unwrap_or(0)
     }
 
     /// `ty`'s `AllowableUnitMaximums` entry; -1 is no limit.
     pub fn maximum(&self, keys: &DropshipLoadouts, ty: &LoadoutType) -> i32 {
-        keys.allowable_index(ty)
-            .and_then(|index| keys.maximums.get(index).copied())
+        keys.allowable_index(self.house, ty)
+            .and_then(|index| keys.lists(self.house).1.get(index).copied())
             .unwrap_or(-1)
     }
 
     /// Whether `ty` is still below its `AllowableUnitMaximums` limit.
     pub fn below_maximum(&self, keys: &DropshipLoadouts, ty: &LoadoutType) -> bool {
-        keys.allowable_index(ty).is_none_or(|index| {
+        keys.allowable_index(self.house, ty).is_none_or(|index| {
             self.counts.get(index).copied().unwrap_or(0)
-                < keys.maximums.get(index).copied().unwrap_or(0)
+                < keys.lists(self.house).1.get(index).copied().unwrap_or(0)
         })
     }
 
@@ -758,7 +792,7 @@ impl LoadoutDraft {
     }
 
     fn count_mut(&mut self, keys: &DropshipLoadouts, ty: &LoadoutType) -> Option<&mut i32> {
-        keys.allowable_index(ty)
+        keys.allowable_index(self.house, ty)
             .and_then(|index| self.counts.get_mut(index))
     }
 

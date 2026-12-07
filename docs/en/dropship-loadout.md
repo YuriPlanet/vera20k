@@ -235,8 +235,10 @@ unlimited. Each player sees only the units their country owns.
 ## Planned VERA keys (draft for review)
 
 > Implemented so far: `DropshipCount`, `DropshipMoney`,
-> `DropshipCostMultiplier`, `DropshipOpenAtStart` and `DropshipAddUnusedMoney`
-> (in `[General]` and country sections), and the online wait keys. The rest
+> `DropshipCostMultiplier`, `DropshipOpenAtStart`, `DropshipAddUnusedMoney`,
+> `DropshipAllowableUnits` and `DropshipAllowableUnitMaximums` (in `[General]`
+> and country sections; `[General]`'s list replaces `[Basic] AllowableUnits`,
+> a country's replaces both for its players), and the online wait keys. The rest
 > of this list is still a plan.
 >
 > Every Phobos pull request 2270 key (FS-21,

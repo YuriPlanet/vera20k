@@ -376,6 +376,45 @@ fn a_player_who_never_continues_is_ready_at_the_countdown_and_all_waits() {
 }
 
 #[test]
+fn general_and_country_unit_lists_replace_the_basic_list() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
+        "{RULES}[General]
+DropshipAllowableUnits=MTNK
+         [Americans]
+DropshipAllowableUnits=E1
+DropshipAllowableUnitMaximums=1
+"
+    )))
+    .unwrap();
+    assert!(!rules.phobos(), "VERA keys leave Phobos off");
+    let mut sim = Simulation::with_seed(7);
+    let one = sim.interner.intern("Americans");
+    let two = sim.interner.intern("Second");
+    for (index, house) in [one, two].into_iter().enumerate() {
+        sim.houses.register(HouseState::new(
+            house,
+            index as i32,
+            Some(one),
+            true,
+            1000,
+            10,
+        ));
+    }
+    let basic = parse_basic_section(&IniFile::from_str(
+        "[Basic]
+StartingDropships=1
+AllowableUnits=E1,MTNK
+",
+    ));
+    let keys = DropshipLoadouts::from_basic(&basic, &rules, &[(one, "Americans"), (two, "Other")]);
+    sim.session.dropship_loadouts_mut().clone_from(&keys);
+    assert_eq!(sim.dropship_candidates(&rules, one), [e1()]);
+    assert_eq!(sim.dropship_candidates(&rules, two), [mtnk()]);
+    // The country's maximum of one E1 is its own.
+    assert_eq!(sim.commit_dropship_loadout(one, &[e1(), e1()], &rules), 1);
+}
+
+#[test]
 fn a_fourth_dropship_is_an_ordinary_team_and_off_maps_never_deliver() {
     let (mut sim, rules, house) = world("StartingDropships=3\nDropshipLoadout.Money=99999\n", 0);
     assert_eq!(
