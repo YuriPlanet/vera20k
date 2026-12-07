@@ -96,9 +96,15 @@ fn a_limboed_auto_death_object_dies_only_when_allow_limboed_is_set() {
     let refused = place(&mut sim, &rules, "TLIMBONO", 12, 10);
     for id in [allowed, refused] {
         limbo(&mut sim, &rules, id);
-        sim.register_auto_death(id, &rules);
+        crate::sim::auto_death::register_auto_death(
+            &mut sim.auto_death_objects,
+            &sim.substrate.entities,
+            &sim.interner,
+            &rules,
+            id,
+        );
     }
-    assert_eq!(*sim.auto_death_objects, [allowed, refused]);
+    assert_eq!(sim.auto_death_objects.ids(), [allowed, refused]);
     // The first sweep starts the countdown; the second completes it.
     tick(&mut sim, &rules, 2);
     assert!(
@@ -110,7 +116,7 @@ fn a_limboed_auto_death_object_dies_only_when_allow_limboed_is_set() {
         "AllowLimboed=no refuses every limboed visit, so the clock never starts"
     );
     assert!(
-        !sim.auto_death_objects.contains(&allowed),
+        !sim.auto_death_objects.ids().contains(&allowed),
         "the sweep drops an erased object from the collection"
     );
 }
@@ -132,7 +138,7 @@ fn the_limbo_arm_settles_the_transporter_gunner_and_the_power_recheck() {
     let dead = payload[2];
     let (ifv1, ifv2) = (payload[1], payload[0]);
     assert!(
-        sim.auto_death_objects.contains(&dead),
+        sim.auto_death_objects.ids().contains(&dead),
         "the Ares payload admission registers a keyed type only"
     );
     assert_eq!(
@@ -209,7 +215,7 @@ fn an_ordinary_transported_passenger_is_registered_at_first_unlimbo() {
     let transport = place(&mut sim, &rules, "TRNSP", 10, 10);
     let passenger = place(&mut sim, &rules, "TLIMBO", 12, 10);
     assert_eq!(
-        *sim.auto_death_objects,
+        sim.auto_death_objects.ids(),
         [passenger],
         "first placement registers the typed AutoDeath object"
     );
@@ -226,13 +232,13 @@ fn an_ordinary_transported_passenger_is_registered_at_first_unlimbo() {
         "the passenger boards the ordinary hold"
     );
     assert_eq!(
-        *sim.auto_death_objects,
+        sim.auto_death_objects.ids(),
         [passenger],
         "boarding adds no duplicate registration"
     );
     limbo(&mut sim, &rules, passenger);
     assert_eq!(
-        *sim.auto_death_objects,
+        sim.auto_death_objects.ids(),
         [passenger],
         "the limbo transition keeps the single registration"
     );

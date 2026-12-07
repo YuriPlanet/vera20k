@@ -96,6 +96,7 @@ pub use object::{AnimDrawRuntime, AnimObject, AnimRemap, AnimRuntime};
 pub use spawn::AnimConstructorDraws;
 pub(crate) use spawn::anim_stage_and_frames;
 pub(crate) use spawn::effect_anim_constructor;
+pub(crate) use spawn::pick_random_anim_type;
 pub(crate) use spawn::refresh_animated_tiberium_after_load;
 pub(crate) use spawn::scalar_delete_load_terrain_anims;
 pub(crate) use spawn::spawn_anim_at_world;
