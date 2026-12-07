@@ -31,6 +31,8 @@ VERA20K는 게이머가 만들고 게이머를 위해 만드는 프로젝트이�
 
 Nintendo Switch를 사용 중이라면 chumenzuoguai가 만든 비공식 [홈브류 포트](https://gitee.com/chumenzuoguai/vera20k-switch/releases)를 확인해 보세요.
 
+HarmonyOS PC를 사용 중이라면 IChuJianI가 만든 비공식 [HRA20K 포트](https://github.com/IChuJianI/HRA20K/releases)를 확인해 보세요.
+
 ## 현재 상태
 
 스커미시, LAN, 온라인 대전이 모두 동작하며, VERA20K에는 원작에 없던 대형 명령, 지형 변형, 레드얼럿 2 모드 같은 기능이 이미 포함되어 있습니다. 모드와 맵은 [Wasm 모듈](../en/wasm-modules/guide.md)을 통해 자체 코드를 추가할 수도 있습니다. 캠페인은 아직 완성되지 않았습니다. 앞으로 캠페인을 완성하고, 오래된 PC에서도 대규모 전투가 원활하게 실행되도록 개선하며, 새로운 게임 모드와 기능을 추가할 계획입니다. 버그 수정, 랜덤 맵 생성기 개선, 특히 멀티플레이를 위한 UI 개선도 계획하고 있습니다.

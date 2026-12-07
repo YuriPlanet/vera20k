@@ -1108,3 +1108,129 @@ fn ra2_ai_nearest_enemy_measures_game_exe_centres() {
     );
     assert_eq!(alone[&owner].enemy_house(), None, "no centre");
 }
+
+/// The enemy the rescan picked when it looked every peer up and measured
+/// it before reading its anger: what [`update_anger_nodes`] must still pick.
+fn enemy_by_full_rescan(
+    sim: &Simulation,
+    owner: InternedId,
+    nearest_enemy: Option<NearestEnemy<'_>>,
+) -> Option<InternedId> {
+    let house = &sim.houses[&owner];
+    let origin = nearest_enemy
+        .filter(|nearest| nearest.has_centre(house))
+        .map(|nearest| (nearest, nearest.centre(house)));
+    let mut best_score = 0;
+    let mut best_distance = i32::MAX;
+    let mut best_house = None;
+    for &candidate_id in sim.houses.order() {
+        if candidate_id == owner {
+            continue;
+        }
+        let Some(candidate) = sim.houses.get(&candidate_id) else {
+            continue;
+        };
+        let score = house
+            .grudge_scores()
+            .get(&candidate_id)
+            .copied()
+            .unwrap_or(0);
+        let distance = origin.map_or(0, |(nearest, origin)| nearest.distance(origin, candidate));
+        let nearer_tie = nearest_enemy.is_some()
+            && best_house.is_some()
+            && score == best_score
+            && distance < best_distance;
+        if (score > best_score || nearer_tie)
+            && !candidate.is_defeated()
+            && !sim
+                .house_alliances
+                .is_allied(&sim.interner, owner, candidate_id)
+        {
+            best_score = score;
+            best_distance = distance;
+            best_house = Some(candidate_id);
+        }
+    }
+    best_house
+}
+
+/// The rescan reads a peer's anger first and passes one that cannot win
+/// before its lookup or before its distance's root: it picks the enemy the
+/// full rescan picks, ties included, and its peers' centres stamp the
+/// shared Dummy as they did, centres off the map included.
+#[test]
+fn anger_rescan_reading_anger_first_picks_as_the_full_rescan() {
+    let grid = crate::map::resolved_terrain::test_flat_ground_grid(213);
+    let dummy = grid.shared_cell_dummy();
+    let yr_nearest = NearestEnemy {
+        terrain: Some(&grid),
+        ra2: false,
+    };
+    let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+    let mut next = |bound: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed % bound
+    };
+    for case in 0..120 {
+        let (mut sim, names) = houses(true, 8);
+        let owner = names[0];
+        let owner_name = sim.interner.resolve(owner).to_string();
+        for (index, &id) in names.iter().enumerate() {
+            // A centre on the map, none, or one off it (a Dummy lookup).
+            let centre = match next(4) {
+                0 => None,
+                1 => Some((250 + next(9) as u16, 240)),
+                _ => Some((1 + next(200) as u16, 1 + next(200) as u16)),
+            };
+            let house = sim.houses.get_mut(&id).unwrap();
+            house.set_base_center_for_test(centre);
+            if index == 0 {
+                continue;
+            }
+            house.set_is_defeated_for_test(next(5) == 0);
+            // Few scores, so equal anger is common; a zero may be stored.
+            let score = [-3, 0, 0, 1, 2, 5, 5, 7][next(8) as usize];
+            if score != 0 || next(2) == 0 {
+                sim.houses
+                    .get_mut(&owner)
+                    .unwrap()
+                    .grudge_scores_mut_for_test()
+                    .insert(id, score);
+            }
+            if next(4) == 0 {
+                let ally = sim.interner.resolve(id).to_string();
+                sim.house_alliances_mut_for_test()
+                    .entry(owner_name.clone())
+                    .or_default()
+                    .insert(ally);
+            }
+        }
+        for nearest in [None, Some(yr_nearest), Some(RA2_NEAREST)] {
+            dummy.stamp_coord(-7, -7);
+            let expected = enemy_by_full_rescan(&sim, owner, nearest);
+            let stamped = dummy.snapshot();
+            dummy.stamp_coord(-7, -7);
+            let mut rescanned = sim.houses.clone();
+            update_anger_nodes(
+                &mut rescanned,
+                &sim.house_alliances,
+                &sim.interner,
+                owner,
+                owner,
+                0,
+                RulePolicy::stock_multiplayer(),
+                false,
+                nearest,
+            );
+            assert_eq!(
+                rescanned[&owner].enemy_house(),
+                expected,
+                "case {case}, nearest {}",
+                nearest.is_some()
+            );
+            assert_eq!(dummy.snapshot(), stamped, "case {case}: the Dummy's stamps");
+        }
+    }
+}

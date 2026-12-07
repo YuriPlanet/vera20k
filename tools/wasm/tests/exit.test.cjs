@@ -17,10 +17,11 @@ function fixture() {
         return elements.get(key);
     };
     const context = vm.createContext({
-        document: {documentElement: {}, querySelector: element, querySelectorAll: () => []},
+        document: {documentElement: {}, querySelector: element, querySelectorAll: () => [], addEventListener() {}},
+        location: {search: ''},
         navigator: {language: 'en'}, localStorage: {getItem: () => 'en'},
         window: {close() { closes++; }, addEventListener() {}},
-        setTimeout, clearTimeout, Blob,
+        setTimeout, clearTimeout, Blob, URLSearchParams,
         set_replay_callback(fn) {callback = fn;},
         indexedDB: {open() {throw new Error("Blocked");}},
         URL: {

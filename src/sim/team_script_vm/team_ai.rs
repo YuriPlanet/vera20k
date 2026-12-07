@@ -45,7 +45,7 @@ use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::actions::patrol_scan_due_in;
+use crate::sim::team_script_vm::actions::patrol_scan_due;
 use crate::sim::team_script_vm::actions::team_leader;
 use crate::sim::team_script_vm::follow_friendlies::team_follow_friendly_center;
 use crate::sim::team_script_vm::membership::destroy_team;
@@ -289,6 +289,8 @@ impl Simulation {
             self.map.resolved_terrain.as_ref(),
             &self.map.shared_cell_dummy,
         );
+        // `ftol([AI] PatrolScan= * 900)`, found once for the pass.
+        let patrol_period = rules.general.patrol_scan_frames();
         if self.target_scans_batched() {
             let leaders = due_patrol_leaders(
                 self.object_placement_scope_depth(),
@@ -297,6 +299,7 @@ impl Simulation {
                 &self.team_script_vm,
                 &self.scan_batch,
                 self.session.binary_frame(),
+                patrol_period,
                 rules,
             );
             answer_batched_direct_scans(
@@ -330,51 +333,78 @@ impl Simulation {
                 registry,
             );
         }
-        let mut prep = {
-            let prep_view = super::parallel_team::TeamPrepView {
-                playfield_bounds: self.playfield_bounds(),
-                object_placement_scope_depth: self.object_placement_scope_depth(),
-                occupancy: &self.substrate.occupancy,
-                raw_occupation: &self.substrate.raw_cell_occupation,
-                entities: &self.substrate.entities,
-                voxel_anims: &self.substrate.voxel_anims,
-                interner: &self.interner,
-                type_tech_levels: &self.type_tech_levels,
-                terrain_objects: &self.terrain_objects,
-                session: &self.session,
-                debug_tools: &self.debug_tools,
-                fog: &self.fog,
-                alliances: &self.house_alliances,
-                teams: &self.team_script_vm,
-                houses: &self.houses,
-                ext_modules: &self.ext_modules,
-                scan_batch: &self.scan_batch,
-                resolved_terrain: self.map.resolved_terrain.as_ref(),
-                overlays: self.map.overlay_grid.as_ref(),
-                ares_firestorm: &self.ares_firestorm,
-                rules,
-                dummy: &dummy,
-            };
-            super::parallel_team::prepare_team_pass(&prep_view, &teams)
-        };
-        for team_id in teams {
+        let mut prep =
+            super::parallel_team::prepare_team_pass(&self.team_prep_view(rules, &dummy), &teams);
+        for (at, &team_id) in teams.iter().enumerate() {
             let Some(team) = self.team_script_vm.teams.get(&team_id) else {
                 continue;
             };
-            if team_own_turn(&self.scan_batch, self.session.binary_frame(), team_id)
-                || !team_update_can_wait(&self.session, &self.team_script_vm, &self.houses, team)
-            {
+            let runs_now = || {
+                team_own_turn(&self.scan_batch, self.session.binary_frame(), team_id)
+                    || !team_update_can_wait(
+                        &self.session,
+                        &self.team_script_vm,
+                        &self.houses,
+                        team,
+                    )
+            };
+            // The answer the precompute's walk found, while the team is as
+            // it was then.
+            let runs = match prep.turn(at, &self.team_script_vm) {
+                Some(runs) => {
+                    debug_assert!(
+                        !crate::sim::touch_log::live_read_check_enabled() || runs == runs_now(),
+                        "team {team_id}'s turn changed while the team did not"
+                    );
+                    runs
+                }
+                None => runs_now(),
+            };
+            if runs {
                 self.team_ai(
                     team_id,
                     rules,
                     registry,
                     frame_effects,
                     unfilled_team_timeout,
+                    patrol_period,
                     &mut prep,
                 );
             }
         }
         finish_batched_scans(&mut self.scan_batch);
+    }
+
+    /// What the team pass's precompute reads ([`super::parallel_team`]).
+    pub(super) fn team_prep_view<'a>(
+        &'a self,
+        rules: &'a RuleSet,
+        dummy: &'a crate::map::resolved_terrain::SharedCellDummy,
+    ) -> super::parallel_team::TeamPrepView<'a> {
+        super::parallel_team::TeamPrepView {
+            playfield_bounds: self.playfield_bounds(),
+            object_placement_scope_depth: self.object_placement_scope_depth(),
+            occupancy: &self.substrate.occupancy,
+            raw_occupation: &self.substrate.raw_cell_occupation,
+            entities: &self.substrate.entities,
+            voxel_anims: &self.substrate.voxel_anims,
+            interner: &self.interner,
+            type_tech_levels: &self.type_tech_levels,
+            terrain_objects: &self.terrain_objects,
+            session: &self.session,
+            debug_tools: &self.debug_tools,
+            fog: &self.fog,
+            alliances: &self.house_alliances,
+            teams: &self.team_script_vm,
+            houses: &self.houses,
+            ext_modules: &self.ext_modules,
+            scan_batch: &self.scan_batch,
+            resolved_terrain: self.map.resolved_terrain.as_ref(),
+            overlays: self.map.overlay_grid.as_ref(),
+            ares_firestorm: &self.ares_firestorm,
+            rules,
+            dummy,
+        }
     }
 }
 
@@ -460,6 +490,14 @@ pub(super) fn team_update_can_wait(
     }
 }
 
+/// The write counts of the definitions [`team_update_can_wait`] reads:
+/// the scripts and the TeamTypes' INI fields.
+pub(super) fn can_wait_definition_writes(
+    teams: &crate::sim::team_script_vm::TeamScriptVm,
+) -> (u64, u64) {
+    (teams.scripts.writes(), teams.team_type_ini.writes())
+}
+
 /// The leaders whose patrol scan (Script16's, mask 1) this step reaches
 /// as the teams stand before its first update: of a formed team neither
 /// reforming nor under strength nor waiting out a suspension, which
@@ -467,6 +505,7 @@ pub(super) fn team_update_can_wait(
 /// pending, whose scan is due ([`Self::patrol_scan_due`]): only on the
 /// team's own turn, which always runs. An earlier update can still
 /// change that; an answer no scan takes is dropped.
+/// `patrol_period` is `ftol([AI] PatrolScan= * 900)`.
 pub(super) fn due_patrol_leaders(
     object_placement_scope_depth: u32,
     entities: &EntityStore,
@@ -474,11 +513,11 @@ pub(super) fn due_patrol_leaders(
     teams: &crate::sim::team_script_vm::TeamScriptVm,
     scan_batch_slot: &Option<ScanBatch>,
     binary_frame: u32,
+    patrol_period: i32,
     rules: &RuleSet,
 ) -> Vec<u64> {
     let frame = binary_frame as i32;
     let vm = teams;
-    let period = rules.general.patrol_scan_frames();
     vm.teams
         .iter()
         .filter(|&(&id, team)| {
@@ -487,8 +526,9 @@ pub(super) fn due_patrol_leaders(
                 && !team.under_strength
                 && !team.waits_out_suspension(frame)
                 && !team.advance_pending
+                // The frame test first: it is due for few teams.
+                && patrol_scan_due(patrol_period, scan_batch_slot, binary_frame, id) == Some(true)
                 && team.current_action(vm) == 16
-                && patrol_scan_due_in(period, scan_batch_slot, binary_frame, id) == Some(true)
         })
         .filter_map(|(&id, _)| {
             team_leader(
@@ -512,6 +552,7 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
         unfilled_team_timeout: Option<i32>,
+        patrol_period: i32,
         prep: &mut super::parallel_team::TeamPassPrep,
     ) {
         let current_frame = self.session.binary_frame() as i32;
@@ -528,14 +569,23 @@ impl Simulation {
         {
             return;
         }
-        let Some(team) = self.team_script_vm.teams.get_mut(&team_id) else {
+        let Some(team) = self.team_script_vm.teams.get(&team_id) else {
             return;
         };
         // `0x006E9149..0x006E9174`: a suspended team waits out its timer.
         if team.waits_out_suspension(current_frame) {
             return;
         }
-        team.suspended = false;
+        // Taken for writing only to wake it: a team taken so is one the
+        // teams' index of named objects reads again.
+        if team.suspended
+            && let Some(team) = self.team_script_vm.teams.get_mut(&team_id)
+        {
+            team.suspended = false;
+        }
+        let Some(team) = self.team_script_vm.teams.get(&team_id) else {
+            return;
+        };
         let center_eligible = !team.altered
             && !(team.formed && team.under_strength)
             && !(!team.formed && (team.full_strength || team.forced_active));
@@ -664,7 +714,7 @@ impl Simulation {
             }
             return;
         }
-        if self.team_step_script(team_id, rules, registry, frame_effects) {
+        if self.team_step_script_in(team_id, patrol_period, rules, registry, frame_effects) {
             prep.invalidate();
         }
     }

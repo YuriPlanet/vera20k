@@ -886,86 +886,96 @@ pub(super) fn take_batched_scan(
         .ok()?;
     let slot = &mut batch.answers[index].1;
     // Another scan of the object leaves the answer for its own.
-    if !slot.as_ref().is_some_and(|answer| {
+    let answer = slot.as_mut().filter(|answer| {
         (answer.call, answer.mask, answer.scan_coord) == (call, mask, scan_coord)
-    }) {
-        return None;
-    }
-    let answer = slot.take()?;
-    let released = answer
-        .outcome
-        .object()
-        .is_some_and(|pick| batch.released.contains(&pick))
-        || (batch.blink_started && answer.outcome.met_idle_disguise());
-    let scanner = entities.get(id)?;
-    let obj = entity_object_type(interner, scanner, rules)?;
-    if released
-        || ScannerKey::of(
-            occupancy,
-            entities,
-            bombs,
-            voxel_anims,
-            interner,
-            terrain_objects,
-            session,
-            alliances,
-            active_wave_links,
-            teams,
-            houses,
-            terrain,
-            overlays,
-            power_states,
-            scanner,
-            obj,
-            rules,
-        ) != answer.key
-    {
-        return None;
-    }
-    if let Some(pick) = answer.outcome.object() {
-        let pick_house = entities.get(pick).map(|pick| {
-            (
-                pick.owner(),
-                scanner_allies(interner, alliances, scanner, pick.owner()),
-            )
-        });
-        if pick_house != answer.pick_house {
-            return None;
-        }
-        let check_range = mask == ScanMission::Guard;
-        let refused = match selected_weapon_fire_error(
-            occupancy,
-            entities,
-            bombs,
-            voxel_anims,
-            interner,
-            terrain_objects,
-            session,
-            fog,
-            alliances,
-            active_wave_links,
-            houses,
-            terrain,
-            overlays,
-            power_states,
-            rules,
-            id,
-            TargetKind::Entity(pick),
-            check_range,
-        ) {
-            FireError::Illegal | FireError::Cant => true,
-            FireError::Range => check_range,
-            _ => false,
+    })?;
+    // The answer is checked where it lies and only a kept answer's outcome
+    // moves out; the scan takes it either way.
+    let holds = 'holds: {
+        let released = answer
+            .outcome
+            .object()
+            .is_some_and(|pick| batch.released.contains(&pick))
+            || (batch.blink_started && answer.outcome.met_idle_disguise());
+        let Some(scanner) = entities.get(id) else {
+            break 'holds false;
         };
-        if refused {
-            return None;
+        let Some(obj) = entity_object_type(interner, scanner, rules) else {
+            break 'holds false;
+        };
+        if released
+            || ScannerKey::of(
+                occupancy,
+                entities,
+                bombs,
+                voxel_anims,
+                interner,
+                terrain_objects,
+                session,
+                alliances,
+                active_wave_links,
+                teams,
+                houses,
+                terrain,
+                overlays,
+                power_states,
+                scanner,
+                obj,
+                rules,
+            ) != answer.key
+        {
+            break 'holds false;
         }
-    }
+        if let Some(pick) = answer.outcome.object() {
+            let pick_house = entities.get(pick).map(|pick| {
+                (
+                    pick.owner(),
+                    scanner_allies(interner, alliances, scanner, pick.owner()),
+                )
+            });
+            if pick_house != answer.pick_house {
+                break 'holds false;
+            }
+            let check_range = mask == ScanMission::Guard;
+            let refused = match selected_weapon_fire_error(
+                occupancy,
+                entities,
+                bombs,
+                voxel_anims,
+                interner,
+                terrain_objects,
+                session,
+                fog,
+                alliances,
+                active_wave_links,
+                houses,
+                terrain,
+                overlays,
+                power_states,
+                rules,
+                id,
+                TargetKind::Entity(pick),
+                check_range,
+            ) {
+                FireError::Illegal | FireError::Cant => true,
+                FireError::Range => check_range,
+                _ => false,
+            };
+            if refused {
+                break 'holds false;
+            }
+        }
+        true
+    };
+    let outcome = holds.then(|| std::mem::take(&mut answer.outcome));
+    *slot = None;
     #[cfg(test)]
     {
-        scan_batch_slot.as_mut().unwrap().used += 1;
+        if outcome.is_some() {
+            scan_batch_slot.as_mut().unwrap().used += 1;
+        }
     }
-    Some(answer.outcome)
+    outcome
 }
 
 /// Answers scans took.

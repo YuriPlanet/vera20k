@@ -47,8 +47,14 @@ const FAILED: u8 = 4;
 /// summary.
 const NO_ROOM: u8 = 5;
 
-/// The HD pages' byte budget without `VERA_PICTURE_HD_BUDGET_MB`.
+/// The HD pages' byte budget without `VERA_PICTURE_HD_BUDGET_MB`. A phone
+/// or tablet screen of about 4 million pixels shows a few pages' worth of
+/// frames at once, and its memory is shared with the whole app, so its pool
+/// is a quarter of the desktop's.
+#[cfg(not(target_os = "android"))]
 const DEFAULT_BUDGET_MB: u64 = 1024;
+#[cfg(target_os = "android")]
+const DEFAULT_BUDGET_MB: u64 = 256;
 /// An HD page's side in texels (or the device's limit): about 36 MiB with
 /// its mips, index plane and house layer, so a full budget is a few dozen
 /// pages and an eviction frees a small part of it. 512 game pixels for 4x

@@ -61,7 +61,7 @@ use crate::sim::world::shroud_refresh::refresh_high_flying_sight_before_process;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::sim_frame_upkeep::install_fixture_path_grid;
 use crate::sim::world::sim_house_ownership::owner_is_human;
-use crate::sim::world::sim_object_admission::next_live_object;
+use crate::sim::world::sim_object_admission::{WARM_AHEAD, next_live_object};
 use crate::sim::world::steady_ai::mark_resting_after_pass;
 use crate::sim::world::techno_ai::batched_scan_objects;
 use crate::sim::world::techno_ai::batched_scans;
@@ -1728,6 +1728,9 @@ impl Simulation {
         // Its garrisonable civilian buildings walk the Houses for the
         // Civilian-side one once between them (`CivilianSideHouse`).
         self.civilian_house_memo.begin();
+        // Its deaths count for the VERA commanders that saw them at its end
+        // (`vera_commander::KillWitnesses`).
+        self.kill_witnesses.begin();
         // A projectile's or warhead's name is first interned when something
         // fires it, and an anim's when it spawns; bind the names interned
         // since last frame, so a bullet's visits and hits and an anim's
@@ -1797,7 +1800,6 @@ impl Simulation {
                     session: &self.session,
                     fog: &self.fog,
                     alliances: &self.house_alliances,
-                    unit_voice_visit_interest: &self.unit_voice_visit_interest,
                     object_custom_sounds: &self.object_custom_sounds,
                     active_wave_links: &self.active_wave_links,
                     teams: &self.team_script_vm,
@@ -1839,7 +1841,12 @@ impl Simulation {
                 }
             }
             let mut deferred_suspended: Vec<(usize, SuspendedFoot)> = Vec::new();
-            for idx in deferred_phase1 {
+            for (turn, &idx) in deferred_phase1.iter().enumerate() {
+                // VERA-only (sim-scale, results unchanged): ask for the record
+                // of the turn a few on, as `next_live_object` does.
+                if let Some(&ahead) = deferred_phase1.get(turn + WARM_AHEAD) {
+                    self.substrate.entities.warm(initial_logic[ahead]);
+                }
                 let stable_id = initial_logic[idx];
                 if self.substrate.logic.removals() != logic_removals_before
                     && !self
@@ -1896,6 +1903,18 @@ impl Simulation {
                 for (idx, (&stable_id, &plan)) in
                     initial_logic.iter().zip(pre_plans.iter()).enumerate()
                 {
+                    // VERA-only (sim-scale, results unchanged): ask for what
+                    // the steady count a few plans on writes.
+                    if let Some(&super::parallel_ai::PreMovePlan::SteadyFoot {
+                        slot,
+                        advance_stage,
+                        ..
+                    }) = pre_plans.get(idx + crate::util::prefetch::COMMIT_AHEAD)
+                    {
+                        self.substrate
+                            .entities
+                            .warm_steady_count_at(slot, advance_stage);
+                    }
                     match plan {
                         super::parallel_ai::PreMovePlan::NonEntity => {}
                         super::parallel_ai::PreMovePlan::Deferred => {
@@ -1983,6 +2002,8 @@ impl Simulation {
                             newly_steady: _,
                             advance_stage,
                             body_frame_before_process,
+                            gattling,
+                            move_handler,
                         } => {
                             if self.substrate.logic.removals() != logic_removals_before
                                 && !self
@@ -2001,6 +2022,9 @@ impl Simulation {
                                     && (self.substrate.occupancy.building_entries()
                                         != building_entries_before
                                         || outcome.destroyed_structure));
+                            // A planned Move handler draws for this object's turn.
+                            #[cfg(any(test, feature = "test-support"))]
+                            let _draw_context = crate::sim::rng::observe_logic_object(stable_id);
                             if let Some(candidate) = super::parallel_ai::try_commit_pure_steady_foot(
                                 &mut self.substrate.entities,
                                 &self.bombs,
@@ -2013,7 +2037,21 @@ impl Simulation {
                                 entered_quiet,
                                 advance_stage,
                                 body_frame_before_process,
+                                move_handler.then_some(super::parallel_ai::MoveHandlerCommit {
+                                    scenario_rng: &mut self.scenario_rng,
+                                    turn_streams: *self.turn_streams,
+                                    rules,
+                                }),
                             ) {
+                                if gattling {
+                                    super::steady_ai::steady_gattling_sound_at(
+                                        self.client_world(),
+                                        candidate.slot,
+                                        stable_id,
+                                        rules,
+                                        &mut object_ctx.effects,
+                                    );
+                                }
                                 candidates.push(candidate);
                                 #[cfg(feature = "debug-tools")]
                                 debug_before_list.push(None);
@@ -2128,7 +2166,12 @@ impl Simulation {
                     &plans,
                 );
                 let mut ended = vec![false; candidates.len()];
-                for idx in deferred {
+                for (turn, &idx) in deferred.iter().enumerate() {
+                    // VERA-only (sim-scale, results unchanged): ask for the
+                    // record of the mover a few on.
+                    if let Some(&ahead) = deferred.get(turn + WARM_AHEAD) {
+                        self.substrate.entities.warm_at_slot(candidates[ahead].slot);
+                    }
                     let candidate = candidates[idx];
                     let stable_id = candidate.id;
                     let quiet = candidate.entered_quiet && self.quiet(stable_id);
@@ -2233,7 +2276,7 @@ impl Simulation {
                     outcome.bridge_state_changed |= receipt.bridge_state_changed;
                     outcome.destroyed_structure |= receipt.structure_destroyed;
                 }
-                let (deferred_post, sound_updates) = {
+                let (deferred_post, sound_updates, gattling_tails) = {
                     let _area =
                         crate::sim::frame_profile::area(crate::sim::frame_profile::phase::FIRING);
                     let post_plans = {
@@ -2271,6 +2314,7 @@ impl Simulation {
                             &post_survived,
                         )
                     };
+                    self.fire_answers.note_finished_loops(&post_plans);
                     let collect_sound_ids = object_ctx.effects.has_sound_boundary();
                     crate::sim::combat::parallel_fire::apply_pure_post_turn_batch(
                         &mut self.substrate.entities,
@@ -2281,6 +2325,40 @@ impl Simulation {
                         &post_plans,
                     )
                 };
+                // The pure Gattlings' tails, in candidate order: each stage
+                // call, its loop's sound events and any report draw on Main,
+                // and the `+0x148` advance by the value it leaves.
+                {
+                    let _area =
+                        crate::sim::frame_profile::area(crate::sim::frame_profile::phase::FIRING);
+                    self.fire_answers.note_gattling_tails(&gattling_tails);
+                    for tail in gattling_tails {
+                        crate::sim::combat::gattling::unit_fire_update_tail(
+                            &mut self.substrate.entities,
+                            &self.interner,
+                            &self.session,
+                            &mut self.main_rng,
+                            &self.fog,
+                            &self.house_alliances,
+                            &mut self.sound_events,
+                            &self.houses,
+                            self.map.resolved_terrain.as_ref(),
+                            &self.super_weapons,
+                            tail.id,
+                            tail.outcome,
+                            rules,
+                            &mut object_ctx.effects,
+                        );
+                    }
+                }
+                // From here every write of an entity stamps it, so a deferred
+                // shooter's fire visit can tell whether the decision made for
+                // it above still holds (`parallel_fire::FireAnswers`). The
+                // pure plans just applied write nothing a fire decision
+                // reads. A Gattling tail writes its own Gattling state, which
+                // only its own decision reads, and a pure Gattling has none
+                // this pass.
+                self.substrate.entities.begin_pass();
                 if !sound_updates.is_empty() {
                     for (slot, stable_id) in sound_updates {
                         if let Some((_, entity)) =
@@ -2308,7 +2386,12 @@ impl Simulation {
                         }
                     }
                 }
-                for idx in deferred_post {
+                for (turn, &(idx, fire_answer)) in deferred_post.iter().enumerate() {
+                    // VERA-only (sim-scale, results unchanged): ask for the
+                    // record of the turn a few on.
+                    if let Some(&(ahead, _)) = deferred_post.get(turn + WARM_AHEAD) {
+                        self.substrate.entities.warm_at_slot(candidates[ahead].slot);
+                    }
                     let candidate = candidates[idx];
                     let stable_id = candidate.id;
                     let survived = post_survived.get(idx).copied().unwrap_or(false);
@@ -2325,6 +2408,8 @@ impl Simulation {
                         stable_id,
                         PHASE_POST_MOVE_RNG_SALT,
                     );
+                    self.fire_answers
+                        .offer(&self.substrate.entities, stable_id, fire_answer);
                     let visited = visit_live_object(
                         self,
                         stable_id,
@@ -2338,6 +2423,7 @@ impl Simulation {
                         &mut object_ctx,
                         &mut outcome,
                     );
+                    self.fire_answers.withdraw();
                     leave_turn_stream(&mut self.scenario_rng, *self.turn_streams, stable_id);
                     if let Err(error) = visited {
                         walked = Err(error);
@@ -2571,6 +2657,22 @@ impl Simulation {
         // its sight (`ext_modules::claims`).
         self.settle_module_seats(rules);
         self.civilian_house_memo.end();
+        {
+            let _area = crate::sim::frame_profile::area(crate::sim::frame_profile::phase::COMBAT);
+            let (kills, fallen) = self.kill_witnesses.take();
+            crate::sim::vera_commander::credit_witnessed_kills(
+                &self.substrate.entities,
+                &self.interner,
+                &self.house_alliances,
+                &self.session,
+                &mut self.houses,
+                self.map.resolved_terrain.as_ref(),
+                &self.power_states,
+                rules,
+                &kills,
+                &fallen,
+            );
+        }
         finish_batched_path_searches(&mut self.path_batch);
         finish_batched_scans(&mut self.scan_batch);
         end_turn_streams(&mut self.scenario_rng, *self.turn_streams);

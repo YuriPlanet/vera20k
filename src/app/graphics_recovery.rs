@@ -240,7 +240,7 @@ impl App {
             .process_assets
             .manager()
             .and_then(crate::render::shell_ui_style_assets::load_game_font);
-        let bit_font = match fnt.as_ref() {
+        let mut bit_font = match fnt.as_ref() {
             Some(fnt) => crate::render::bit_font::BitFont::from_fnt(
                 gpu.device(),
                 gpu.queue(),
@@ -253,6 +253,7 @@ impl App {
                 &parts.batch_renderer,
             ),
         };
+        bit_font.set_noto(state.settings.font().uses_noto());
         if crate::util::ra2_launch::enabled() {
             state.match_state.match_presentation.ra2_shell_cursor =
                 state.process_assets.manager().and_then(|assets| {

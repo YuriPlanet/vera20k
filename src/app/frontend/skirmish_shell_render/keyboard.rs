@@ -316,6 +316,8 @@ pub(crate) fn render_keyboard_shell<R>(
         reveal_of: Some(&reveal_of),
         combos: ComboArt::Beveled,
         side,
+        in_game_menu: active,
+        status_strip: shell.map(|shell| shell.layout.closed_status_strip()),
         ..Default::default()
     };
     let root = dialog.ui.root_in(KEYBOARD_PAGE.dialog);
@@ -403,6 +405,7 @@ pub(crate) fn render_keyboard_shell<R>(
         strings,
         [None, status],
         layout.scale,
+        super::super::menu_page_render::family_status_strip(layout.scale, width, height),
     ));
     let overlay = ShellFrameOverlay {
         controls: popup,

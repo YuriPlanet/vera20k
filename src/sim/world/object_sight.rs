@@ -120,10 +120,14 @@ pub(crate) fn update_object_sight_in_view(
 
 /// The logical clients that execute a release: every client
 /// ([`Self::fog_viewers`]) and any other map that retained the source,
-/// in House order, then any unregistered one, ascending. The owner's
-/// direct maps ([`vision::direct_reveal_viewers`]) are among the
-/// clients. Registration order is shared with the House owner, not
-/// reconstructed from interned-name or contribution-map ordering.
+/// in House order, then any unregistered one, ascending, then the Wasm
+/// module seats' maps ([`computer_seat_map`]) in the clients' order,
+/// whatever their House index. The owner's direct maps
+/// ([`vision::direct_reveal_viewers`]) are among the clients. Registration
+/// order is shared with the House owner, not reconstructed from
+/// interned-name or contribution-map ordering. A seat's place changes
+/// nothing: its walks notify nothing and leave the shared Dummy alone
+/// ([`seat_map_walk`]).
 fn release_viewers(
     session: &ScenarioSession,
     fog: &FogState,
@@ -137,20 +141,41 @@ fn release_viewers(
         .filter(|viewer| !clients.contains(viewer))
         .peekable();
     if others.peek().is_none() {
-        // The clients already stand in that order: they follow the House
-        // order, and an unregistered current House comes last.
+        // The clients already stand in that order: the players' maps
+        // follow the House order, an unregistered current House comes
+        // after them and the seats last.
         return clients;
     }
-    let mut selected: std::collections::BTreeSet<_> =
-        clients.iter().copied().chain(others).collect();
-    let mut ordered = Vec::with_capacity(selected.len());
-    for &house in houses.order() {
+    order_release_viewers(&clients, others, houses.order(), |viewer| {
+        computer_seat_map(session, houses, viewer)
+    })
+    .into()
+}
+
+/// [`release_viewers`]' order of `clients` and `others`: the maps that are
+/// not seats (`seat`) in `order`, then the unregistered ones ascending,
+/// then the seats in `clients`' order.
+pub(super) fn order_release_viewers(
+    clients: &[InternedId],
+    others: impl Iterator<Item = InternedId>,
+    order: &[InternedId],
+    seat: impl Fn(InternedId) -> bool,
+) -> Vec<InternedId> {
+    let mut selected: std::collections::BTreeSet<_> = clients
+        .iter()
+        .copied()
+        .chain(others)
+        .filter(|&viewer| !seat(viewer))
+        .collect();
+    let mut ordered = Vec::with_capacity(clients.len() + selected.len());
+    for &house in order {
         if selected.remove(&house) {
             ordered.push(house);
         }
     }
     ordered.extend(selected);
-    ordered.into()
+    ordered.extend(clients.iter().copied().filter(|&viewer| seat(viewer)));
+    ordered
 }
 
 /// Each active logical client executes its native UpdateReveal state
@@ -735,6 +760,12 @@ pub(super) fn refresh_object_sight_border_on(
         }
     };
     for &viewer in viewers {
+        let _seat = seat_map_walk(
+            session,
+            houses,
+            context.terrain().or(resolved_terrain.as_ref()),
+            viewer,
+        );
         //The border reads this client's native +0x260, not a
         //viewer-local contribution. An alternate RevealToAll walk leaves
         //that ordinary cache intact; constructor `0x006F2D96` starts it
@@ -998,6 +1029,12 @@ pub(crate) fn reveal_uncached_object_sight(
     }
     let heights = sight_height_grid(&*fog, path_grid_slot, resolved_terrain.as_ref(), &config);
     for &viewer in viewers.iter() {
+        let _seat = seat_map_walk(
+            session,
+            &*houses,
+            context.terrain().or(resolved_terrain.as_ref()),
+            viewer,
+        );
         let border_origin = reveal_area(
             object_placement_scope_depth,
             occupancy,

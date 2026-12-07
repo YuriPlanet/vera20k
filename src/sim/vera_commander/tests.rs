@@ -3911,19 +3911,22 @@ fn siege_pressure_boosts_draining_flier_and_damps_non_building_support() {
     );
 }
 
-/// `witnesses_with_sight`'s one walk answers each witness as a walk of the
-/// objects for that witness alone did: a live object of its own outside
-/// limbo whose `Sight=` reaches the death cell, and nothing else.
+/// `witnesses_with_sight`'s one walk, and a [`SightIndex`] of several
+/// deaths' witnesses, answer each witness as a walk of the objects for that
+/// witness alone did: a live object of its own outside limbo whose `Sight=`
+/// reaches the death cell, and nothing else. The index finds sources across
+/// its buckets' edges and corners, and those that see further than a bucket.
 #[test]
-fn witnesses_with_sight_matches_a_walk_per_witness() {
+fn sight_walks_and_indexes_answer_as_a_walk_per_witness() {
     use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
 
     let rules = RuleSet::from_ini(&clear_ground_ini(
         "[Countries]\n0=Americans\n1=Russians\n\
          [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
-         [VehicleTypes]\n0=MTNK\n1=BLND\n\
+         [VehicleTypes]\n0=MTNK\n1=BLND\n2=SPYV\n\
          [MTNK]\nStrength=300\nCost=700\nSpeed=7\nSight=8\nOwner=Americans,Russians\n\
-         [BLND]\nStrength=300\nCost=700\nSpeed=7\nSight=0\nOwner=Americans,Russians\n",
+         [BLND]\nStrength=300\nCost=700\nSpeed=7\nSight=0\nOwner=Americans,Russians\n\
+         [SPYV]\nStrength=300\nCost=700\nSpeed=7\nSight=20\nOwner=Americans,Russians\n",
     ))
     .unwrap();
     let mut sim = rival_arena_with_size(&rules, 91, 64);
@@ -3954,6 +3957,14 @@ fn witnesses_with_sight_matches_a_walk_per_witness() {
     let far = sim
         .spawn_object("MTNK", "Americans", 39, 30, 0, &rules)
         .unwrap();
+    // For the index: an American that sees 20 cells, further than its
+    // buckets' side, and a Russian tank by the corner of four buckets.
+    let _ = sim
+        .spawn_object("SPYV", "Americans", 10, 55, 0, &rules)
+        .unwrap();
+    let _ = sim
+        .spawn_object("MTNK", "Russians", 33, 47, 0, &rules)
+        .unwrap();
     sim.substrate
         .entities
         .get_mut(dead)
@@ -3981,13 +3992,41 @@ fn witnesses_with_sight_matches_a_walk_per_witness() {
                     <= sight * sight
         })
     };
+    let cells = [
+        (30, 30),
+        (39, 30),
+        (47, 30),
+        (30, 22),
+        (5, 5),
+        (25, 45),
+        (30, 55),
+        (31, 55),
+        (29, 49),
+        (40, 47),
+        (0, 0),
+        (63, 63),
+    ];
     let check = |sim: &Simulation| {
-        for cell in [(30, 30), (39, 30), (47, 30), (30, 22), (5, 5)] {
-            for witnesses in [
-                vec![russians, americans],
-                vec![americans, russians],
-                vec![americans],
-            ] {
+        for witnesses in [
+            vec![russians, americans],
+            vec![americans, russians],
+            vec![americans],
+            vec![russians],
+        ] {
+            // One index for every cell's death, as at a pass's end.
+            let kills: Vec<WitnessedKill> = cells
+                .iter()
+                .map(|&cell| WitnessedKill {
+                    victim: 0,
+                    cell,
+                    cost: 1,
+                    building: false,
+                    witnesses: witnesses.clone(),
+                    fallen_before: 0,
+                })
+                .collect();
+            let index = SightIndex::of(&sim.substrate.entities, &sim.interner, &rules, &kills);
+            for cell in cells {
                 let sees = witnesses_with_sight(
                     &sim.substrate.entities,
                     &sim.interner,
@@ -4000,6 +4039,22 @@ fn witnesses_with_sight_matches_a_walk_per_witness() {
                     .map(|&owner| sees_alone(sim, owner, cell))
                     .collect();
                 assert_eq!(sees, alone, "cell {cell:?}, witnesses {witnesses:?}");
+                let indexed: Vec<bool> = witnesses
+                    .iter()
+                    .map(|&owner| index.sees(owner, cell))
+                    .collect();
+                assert_eq!(
+                    indexed, alone,
+                    "indexed: cell {cell:?}, witnesses {witnesses:?}"
+                );
+            }
+            for owner in [russians, americans] {
+                if !witnesses.contains(&owner) {
+                    assert!(
+                        cells.iter().all(|&cell| !index.sees(owner, cell)),
+                        "the index answers for its witnesses only"
+                    );
+                }
             }
         }
     };
@@ -4015,10 +4070,16 @@ fn witnesses_with_sight_matches_a_walk_per_witness() {
     check(&sim);
     // The cases are the ones meant: only the far tank sees for the
     // Americans, at its own cell and eight cells east, and the Russians'
-    // tank sees (30, 30) at its Sight='s edge.
+    // tank sees (30, 30) at its Sight='s edge. The far-seeing American sees
+    // (30, 55) at its edge and not a cell further, and the Russian tank by
+    // the buckets' corner sees across it.
     assert_eq!(both(&sim, (39, 30)), vec![true, false]);
     assert_eq!(both(&sim, (47, 30)), vec![true, false]);
     assert_eq!(both(&sim, (30, 30)), vec![false, true]);
+    assert_eq!(both(&sim, (30, 55)), vec![true, false]);
+    assert_eq!(both(&sim, (31, 55)), vec![false, false]);
+    assert_eq!(both(&sim, (29, 49)), vec![true, true]);
+    assert_eq!(both(&sim, (40, 47)), vec![false, true]);
     sim.substrate
         .entities
         .get_mut(far)
@@ -4075,7 +4136,7 @@ fn witness_kill_answers_each_commander_by_its_own_sight() {
         .set_spy_sat_active_for_test(true);
     // The Russians' tank sees (52, 50) at its Sight='s edge, inside the
     // Americans' gap; (10, 55) is far from it and from the gap.
-    let _ = sim
+    let watcher = sim
         .spawn_object("MTNK", "Russians", 52, 42, 0, &rules)
         .unwrap();
     let _ = sim
@@ -4116,5 +4177,256 @@ fn witness_kill_answers_each_commander_by_its_own_sight() {
         destroyed(&sim),
         [700, 700, 0],
         "out of sight and gap: only the commander with a spy satellite counts it"
+    );
+    // Inside the object pass two such deaths, on cells beside those, wait
+    // for its end, and then count as they did one at a time, from one walk
+    // of the witnesses' objects.
+    sim.kill_witnesses.begin();
+    kill(&mut sim, (52, 49), 120);
+    kill(&mut sim, (11, 55), 130);
+    assert_eq!(
+        destroyed(&sim),
+        [700, 700, 0],
+        "nothing counts before the end"
+    );
+    let (kills, fallen) = sim.kill_witnesses.take();
+    assert_eq!(kills.len(), 2);
+    assert!(fallen.is_empty());
+    credit_witnessed_kills(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.house_alliances,
+        &sim.session,
+        &mut sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.power_states,
+        &rules,
+        &kills,
+        &fallen,
+    );
+    assert_eq!(destroyed(&sim), [1400, 1400, 0]);
+    kill(&mut sim, (52, 48), 140);
+    assert_eq!(
+        destroyed(&sim),
+        [2100, 1400, 0],
+        "after the pass a death counts as it happens"
+    );
+    // The Russians' tank sees a death in the pass and then falls itself: it
+    // saw that death from where it fell, and not the one after its own.
+    sim.kill_witnesses.begin();
+    kill(&mut sim, (52, 47), 150);
+    sim.session.set_binary_frame_for_test(155);
+    sim.record_the_kill_by_warhead(
+        watcher,
+        KillSource::Techno(None),
+        KillCallback::Terminal,
+        -1,
+        UninitContext::new(&rules),
+    );
+    sim.substrate.entities.remove(watcher);
+    kill(&mut sim, (52, 46), 160);
+    let (kills, fallen) = sim.kill_witnesses.take();
+    assert_eq!(fallen.len(), 1, "the Russians' tank fell in the pass");
+    credit_witnessed_kills(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.house_alliances,
+        &sim.session,
+        &mut sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.power_states,
+        &rules,
+        &kills,
+        &fallen,
+    );
+    assert_eq!(
+        destroyed(&sim)[0],
+        2800,
+        "the fallen tank saw the death before its own and not the one after"
+    );
+}
+
+/// The rival arena with a second computer, Germans, in its third house, and
+/// its rules. [`seat_commander`] seats a house's Brutal commander.
+fn commander_arena() -> (RuleSet, Simulation) {
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
+    use crate::sim::house_state::HouseState;
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n2=Germans\n[InfantryTypes]\n0=E1\n[E1]\nStrength=125\nSight=8\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena(&rules, 7);
+    // A second computer, in the arena's third house.
+    let germans = sim.interner.intern("Germans");
+    let mut house = HouseState::new(germans, 0, None, false, 0, 10);
+    house.set_current_iq_for_test(rules.general.max_iq_levels);
+    sim.houses.register(house);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    (rules, sim)
+}
+
+/// Seats `owner`'s Brutal commander in its house, as the launch does.
+fn seat_commander(sim: &mut Simulation, rules: &RuleSet, owner: InternedId) {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::house_state::HouseDifficulty;
+
+    let index = sim.houses.order().iter().position(|&o| o == owner).unwrap() as i32;
+    let frame = sim.session.binary_frame() as i32;
+    let house = sim.houses.get_mut(&owner).unwrap();
+    house.set_difficulty_for_test(HouseDifficulty::Hard);
+    house.play_ai_profile(AiProfile::Vera, rules, index, frame);
+}
+
+fn think_frames(sim: &Simulation, rules: &RuleSet, owner: InternedId) -> u32 {
+    let tuning = sim.houses[&owner]
+        .ai_rules(rules)
+        .vera_brain_tuning()
+        .cloned()
+        .unwrap_or_default();
+    tuning.think_frames as u32
+}
+
+#[test]
+fn a_commander_first_thinks_its_house_index_of_frames_on() {
+    use crate::rules::vera_ai::AiProfile;
+
+    crate::test_fixture::on_game_stack(|| {
+        let (rules, mut sim) = commander_arena();
+        let owner = sim.interner.get("Russians").unwrap();
+        seat_commander(&mut sim, &rules, owner);
+        let think = think_frames(&sim, &rules, owner) as i32;
+        assert!(
+            think > 7,
+            "the cases below need a period of more than 7 frames"
+        );
+        let house = sim.houses.get_mut(&owner).unwrap();
+        for (index, frame, first) in [
+            (0, 0, 0),
+            (1, 0, 1),
+            (7, 100, 107),
+            (think, 0, 0),
+            (think + 1, 5, 6),
+            (-1, 0, think - 1),
+        ] {
+            house.keep_team_ai();
+            house.play_ai_profile(AiProfile::Vera, &rules, index, frame);
+            assert_eq!(
+                house.vera_commander().unwrap().next_think,
+                first as u32,
+                "house {index} seated at frame {frame}"
+            );
+        }
+        // A commander already seated keeps its time.
+        house.play_ai_profile(AiProfile::Vera, &rules, 3, 50);
+        assert_eq!(
+            house.vera_commander().unwrap().next_think,
+            (think - 1) as u32
+        );
+    });
+}
+
+#[test]
+fn a_matchs_commanders_think_on_frames_of_their_own_from_one_profile_table() {
+    crate::test_fixture::on_game_stack(|| {
+        let (rules, mut sim) = commander_arena();
+        let owners = [
+            sim.interner.get("Russians").unwrap(),
+            sim.interner.get("Germans").unwrap(),
+        ];
+        for owner in owners {
+            seat_commander(&mut sim, &rules, owner);
+        }
+        let think = think_frames(&sim, &rules, owners[0]);
+        let start = sim.session.binary_frame();
+        let next =
+            |sim: &Simulation, owner| sim.houses[&owner].vera_commander().unwrap().next_think;
+        // The frame of each think, from the next one it sets.
+        let mut thought: [Vec<u32>; 2] = Default::default();
+        let run = |sim: &mut Simulation, ticks: u32, thought: &mut [Vec<u32>; 2]| {
+            for _ in 0..ticks {
+                let before = owners.map(|owner| next(&*sim, owner));
+                sim.advance_tick(&[], Some(&rules), None, None, 33);
+                for (seen, (&owner, was)) in thought.iter_mut().zip(owners.iter().zip(before)) {
+                    let now = next(&*sim, owner);
+                    if now != was {
+                        seen.push(now - think);
+                    }
+                }
+            }
+        };
+        run(&mut sim, 2 * think + 3, &mut thought);
+        // Russians in house 0 think at once, Germans in house 2 two frames on.
+        assert_eq!(thought[0], [start, start + think, start + 2 * think]);
+        let two_on: Vec<u32> = thought[0].iter().map(|frame| frame + 2).collect();
+        assert_eq!(thought[1], two_on);
+        assert_eq!(
+            sim.commander_profiles.builds_for_test(),
+            1,
+            "every think takes the one table"
+        );
+
+        sim.interner.intern("A NAME NO TYPE HAS");
+        let mut later: [Vec<u32>; 2] = Default::default();
+        run(&mut sim, think, &mut later);
+        assert_eq!(later.map(|frames| frames.len()), [1, 1]);
+        assert_eq!(
+            sim.commander_profiles.builds_for_test(),
+            1,
+            "a name that names no type keeps the table"
+        );
+    });
+}
+
+#[test]
+fn a_kept_profile_table_stands_while_its_rules_and_named_types_do() {
+    use crate::sim::intern::StringInterner;
+
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[InfantryTypes]\n0=E1\n1=E2\n[E1]\nStrength=125\n[E2]\nStrength=100\n",
+    ))
+    .unwrap();
+    let mut interner = StringInterner::new();
+    interner.intern("E1");
+    let mut cache = ProfilesCache::default();
+    // Whether a think's table profiles E1 and E2, and how many tables the
+    // cache has built.
+    let mut think = |interner: &StringInterner, rules: &RuleSet| {
+        let kept = cache.take(interner, rules);
+        let profiled = ["E1", "E2"].map(|name| {
+            interner
+                .get(name)
+                .is_some_and(|id| kept.table.get(id).is_some())
+        });
+        cache.keep(kept);
+        (profiled, cache.builds_for_test())
+    };
+    assert_eq!(think(&interner, &rules), ([true, false], 1));
+    assert_eq!(think(&interner, &rules), ([true, false], 1), "nothing new");
+    interner.intern("A NAME NO TYPE HAS");
+    assert_eq!(
+        think(&interner, &rules),
+        ([true, false], 1),
+        "a name that names no type keeps the table"
+    );
+    interner.intern("e2");
+    assert_eq!(
+        think(&interner, &rules),
+        ([true, true], 2),
+        "a type's name makes a new table"
+    );
+    assert_eq!(think(&interner, &rules), ([true, true], 2));
+    let copy = interner.clone();
+    assert_eq!(
+        think(&copy, &rules),
+        ([true, true], 3),
+        "another interner makes a new table"
+    );
+    let other_rules = rules.clone().with_fresh_serial();
+    assert_eq!(
+        think(&copy, &other_rules),
+        ([true, true], 4),
+        "other rules make a new table"
     );
 }

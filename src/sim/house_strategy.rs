@@ -739,19 +739,36 @@ pub(crate) fn update_anger_nodes(
         if candidate_id == owner {
             continue;
         }
-        let Some(candidate) = houses.get(&candidate_id) else {
-            continue;
-        };
         let score = house
             .grudge_scores()
             .get(&candidate_id)
             .copied()
             .unwrap_or(0);
-        let distance = origin.map_or(0, |(nearest, origin)| nearest.distance(origin, candidate));
-        let nearer_tie = nearest_enemy.is_some()
-            && best_house.is_some()
-            && score == best_score
-            && distance < best_distance;
+        // A peer wins with more anger than the best, or with as much from
+        // strictly nearer. Without a centre to measure from every distance
+        // is 0, so only more anger wins: a peer without it is passed before
+        // its lookup.
+        let may_tie = best_house.is_some() && score == best_score;
+        if origin.is_none() && score <= best_score {
+            continue;
+        }
+        let Some(candidate) = houses.get(&candidate_id) else {
+            continue;
+        };
+        let distance = match origin {
+            Some((nearest, origin)) => {
+                // Every peer's centre is read, in order: its cell lookup may
+                // stamp the shared Dummy. Only the root of one that cannot
+                // win is skipped.
+                let centre = nearest.centre(candidate);
+                if score <= best_score && !may_tie {
+                    continue;
+                }
+                NearestEnemy::distance_to(centre, origin)
+            }
+            None => 0,
+        };
+        let nearer_tie = may_tie && distance < best_distance;
         if (score > best_score || nearer_tie)
             && !candidate.is_defeated()
             && !alliances.is_allied(interner, owner, candidate_id)
@@ -822,7 +839,12 @@ impl<'t> NearestEnemy<'t> {
     /// `ftol(Sqrt_Approx(dx² + dy² + dz²))` from `origin` to `peer`'s centre
     /// (`0x004FD6A5..0x004FD6F1`: `0x004CAC40`, `0x007C5F00`).
     fn distance(self, origin: [i32; 3], peer: &HouseState) -> i32 {
-        crate::util::native_x87::distance_3d_leptons(self.centre(peer), origin)
+        Self::distance_to(self.centre(peer), origin)
+    }
+
+    /// [`Self::distance`] to a centre already read.
+    fn distance_to(centre: [i32; 3], origin: [i32; 3]) -> i32 {
+        crate::util::native_x87::distance_3d_leptons(centre, origin)
     }
 }
 

@@ -36,7 +36,6 @@ use crate::sim::mission::MissionId;
 use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::authority::leave_destination_represented;
 use crate::sim::mission::authority::mission_queue_exact;
-use crate::sim::movement::foot_coordinate::foot_navigation_coordinate;
 use crate::sim::movement::foot_mark::foot_mark_put;
 use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::locomotor::MovementLayer;
@@ -565,11 +564,11 @@ pub(crate) fn foot_path_request_runs(
 ) -> Result<bool, String> {
     // A batched request waits for the next frame's batch as if the +640
     // timer still ran (`path_batch`, a sim-scale deviation): 75AF4B..75AF66
-    // calls the owner's vt+0x548 and returns. So does the admission
-    // retry's recursion, whose +640 the retry just expired, unless it is
-    // the Foot's first request in a frame the batch answered; the request
-    // that takes its answer resumes with the retry spent, as the
-    // recursion runs. A request for the Foot's own cell never waits.
+    // calls the owner's vt+0x548 and returns. The admission retry's
+    // recursion, whose +640 the retry just expired, never waits, nor does a
+    // request for the Foot's own cell: they search here, in native order. A
+    // retry that waited in a save's batch resumes with the retry spent when
+    // its request takes the answer, as the recursion runs.
     let resumes_recursion = answered_recursion(path_batch_slot.as_ref(), request.entity_id)
         == Some(super::path_batch::WaitingRequest::RetryRecursion);
     let waiting = if request.walk_retry_spent() {
@@ -1341,7 +1340,9 @@ impl Simulation {
 /// finishing passes) for `request` toward `goal` on the current world,
 /// reading the blocker counts `counts` and the kept entry `facts`
 /// ([`Simulation::empty_entry_facts`]). The flag says whether an
-/// [`MoverLift::Emulated`] search asked about the mover's own cell.
+/// [`MoverLift::Emulated`] search asked about the mover's own cell. A mover
+/// fact it reads needs its place in a batched answer's key
+/// (`path_batch::FootSearchKey`).
 pub(super) fn foot_core_search(
     playfield_bounds: Option<PlayfieldBounds>,
     object_placement_scope_depth: u32,
@@ -2554,19 +2555,34 @@ pub(crate) fn foot_allows_outside_playfield(
     is_train: bool,
 ) -> Result<bool, String> {
     let actor = entities.get(id).ok_or("missing Foot edge receiver")?;
-    if !actor.in_playfield() {
-        return Ok(false);
-    }
-    if is_train || actor.is_mission_only() || actor.mission.effective().raw() == 4 {
-        return Ok(true);
-    }
-    Ok(member_team_is_moving_outside_playfield(
+    Ok(actor_allows_outside_playfield(
         playfield_bounds,
+        actor,
         session,
         teams,
         terrain,
         id,
+        is_train,
     ))
+}
+
+/// [`foot_allows_outside_playfield`] for `id`'s entity, already looked up.
+fn actor_allows_outside_playfield(
+    playfield_bounds: Option<PlayfieldBounds>,
+    actor: &crate::sim::game_entity::GameEntity,
+    session: &ScenarioSession,
+    teams: &TeamScriptVm,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    id: u64,
+    is_train: bool,
+) -> bool {
+    if !actor.in_playfield() {
+        return false;
+    }
+    if is_train || actor.is_mission_only() || actor.mission.effective().raw() == 4 {
+        return true;
+    }
+    member_team_is_moving_outside_playfield(playfield_bounds, session, teams, terrain, id)
 }
 
 /// `FootClass::IsInSameZoneAs @ 0x004DBA50` (vt+0x2C4): the target's
@@ -2639,18 +2655,17 @@ pub(crate) fn foot_path_zone_precheck(
     if coord_cell(destination) == (0, 0) {
         return Ok(false);
     }
-    foot_can_reach_navigation_cell(
+    actor_can_reach_navigation_cell(
         playfield_bounds,
         playfield_size_height,
-        entities,
-        interner,
         session,
         teams,
         zone_grid,
         terrain,
         id,
+        actor,
+        object,
         destination,
-        rules,
     )
 }
 
@@ -2676,17 +2691,45 @@ pub(crate) fn foot_can_reach_navigation_cell(
     let object = interner
         .object_type(actor.type_ref(), rules)
         .ok_or("missing Foot navigation reachability type")?;
-    let destination = coord_cell(destination);
-    let source = foot_navigation_coordinate(entities, resolved_terrain, id)?;
-    let allow_destination_fringe = foot_allows_outside_playfield(
+    actor_can_reach_navigation_cell(
         playfield_bounds,
-        entities,
+        playfield_size_height,
+        session,
+        teams,
+        zone_grid,
+        resolved_terrain,
+        id,
+        actor,
+        object,
+        destination,
+    )
+}
+
+/// [`foot_can_reach_navigation_cell`] for `id`'s entity and type, already
+/// looked up.
+fn actor_can_reach_navigation_cell(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    session: &ScenarioSession,
+    teams: &TeamScriptVm,
+    zone_grid: Option<&ZoneGrid>,
+    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    id: u64,
+    actor: &crate::sim::game_entity::GameEntity,
+    object: &crate::rules::object_type::ObjectType,
+    destination: DriveCoord,
+) -> Result<bool, String> {
+    let destination = coord_cell(destination);
+    let source = super::foot_coordinate::navigation_coordinate(actor, resolved_terrain)?;
+    let allow_destination_fringe = actor_allows_outside_playfield(
+        playfield_bounds,
+        actor,
         session,
         teams,
         resolved_terrain,
         id,
         object.is_train,
-    )?;
+    );
     let terrain = resolved_terrain.ok_or("Foot precheck requires map cells")?;
     let cells = NativeCellQuery::canonical(terrain);
     let zones = zone_grid.ok_or("Foot precheck requires zone topology")?;
