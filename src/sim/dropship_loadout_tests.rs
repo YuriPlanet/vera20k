@@ -54,7 +54,6 @@ fn keys_clamp_drop_unknown_names_and_pad_every_missing_maximum() {
     assert_eq!(keys.starting_dropships(), 3);
     // gamemd's loop would stop after two -1s and leave CIV1 without one.
     assert_eq!(keys.maximums, [2, -1, -1, -1]);
-    assert_eq!(keys.counts, [0; 4]);
     assert_eq!(pad_maximums(&[5, 0, 3], 2), [5, 0, 3]);
 }
 
@@ -187,6 +186,40 @@ fn delivery_takes_each_dropship_once_and_skips_an_empty_one() {
     assert_eq!(
         sim.session_dropship_take_next(house),
         DropshipDelivery::Empty
+    );
+}
+
+#[test]
+fn a_dropship_called_before_the_commit_leaves_the_loadout_open() {
+    // Online the match runs behind the screen, so a 3-second reinforcement
+    // can come before the player's picks arrive.
+    let (mut sim, rules, house) = world("StartingDropships=1\n", 1000);
+    assert_eq!(
+        sim.session_dropship_take_next(house),
+        DropshipDelivery::Empty
+    );
+    assert!(!sim.session().dropship_loadouts().has_committed(house));
+    assert_eq!(sim.commit_dropship_loadout(house, &[e1()], &rules), 1);
+    assert_eq!(
+        sim.session_dropship_take_next(house),
+        DropshipDelivery::Cargo(vec![e1()])
+    );
+}
+
+#[test]
+fn each_house_counts_its_own_picks_against_the_maximums() {
+    let (mut sim, rules, house) = world(
+        "StartingDropships=1\nAllowableUnits=E1\nAllowableUnitMaximums=1\n",
+        1000,
+    );
+    let second = sim.interner.intern("Second");
+    sim.houses
+        .register(HouseState::new(second, 1, Some(house), true, 1000, 10));
+    assert_eq!(sim.commit_dropship_loadout(house, &[e1()], &rules), 1);
+    assert_eq!(sim.commit_dropship_loadout(second, &[e1()], &rules), 1);
+    assert_eq!(
+        sim.session().dropship_loadouts().loadout(second, 0),
+        &[e1()]
     );
 }
 

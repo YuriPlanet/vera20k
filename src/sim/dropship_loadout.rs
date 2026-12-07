@@ -79,13 +79,11 @@ struct HouseLoadout {
     current: u8,
 }
 
-/// The scenario's loadout keys, the running unit counts and every House's
-/// loadouts.
+/// The scenario's loadout keys and every House's loadouts.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct DropshipLoadouts {
     allowable: Vec<LoadoutType>,
     maximums: Vec<i32>,
-    counts: Vec<i32>,
     /// The scenario's settings: the native `StartingDropships` and, while
     /// Phobos plays, its `[Basic]` keys.
     scenario: LoadoutSettings,
@@ -232,7 +230,6 @@ impl DropshipLoadouts {
             allowable.len(),
         );
         Self {
-            counts: vec![0; maximums.len()],
             allowable,
             maximums,
             scenario,
@@ -356,7 +353,9 @@ impl DropshipLoadouts {
         LoadoutDraft {
             settings: self.settings(house),
             picks: Vec::new(),
-            counts: self.counts.clone(),
+            // VERA: each House counts its own picks against the maximums.
+            // Tiberian Sun kept one count for the scenario's single player.
+            counts: vec![0; self.maximums.len()],
             money: self.spending_money(houses, house).max(0),
         }
     }
@@ -399,7 +398,6 @@ impl DropshipLoadouts {
             loadout.ships[index / SLOTS_PER_DROPSHIP].push(pick.clone());
         }
         let kept = draft.picks.len();
-        self.counts = draft.counts;
         self.insert_house(loadout);
         kept
     }
@@ -414,8 +412,8 @@ impl DropshipLoadouts {
         index
     }
 
-    /// Whether `house` already accepted a loadout (or its dropships began to
-    /// arrive), so the screen does not open again.
+    /// Whether `house` already accepted a loadout, so the screen does not
+    /// open again and a second commit is refused.
     pub fn has_committed(&self, house: InternedId) -> bool {
         self.houses.iter().any(|entry| entry.house == house)
     }
@@ -463,15 +461,11 @@ impl DropshipLoadouts {
         if !self.enabled() {
             return DropshipDelivery::Ordinary;
         }
-        let index = match self.houses.iter().position(|entry| entry.house == house) {
-            Some(index) => index,
-            None => self.insert_house(HouseLoadout {
-                house,
-                ..HouseLoadout::default()
-            }),
-        };
-        let Some(entry) = self.houses.get_mut(index) else {
-            return DropshipDelivery::Ordinary;
+        // A House that has not committed yet keeps its screen's commit open:
+        // online the match runs behind the screen, so a reinforcement can come
+        // first. Its dropship is empty, and stays the next one.
+        let Some(entry) = self.houses.iter_mut().find(|entry| entry.house == house) else {
+            return DropshipDelivery::Empty;
         };
         let Some(ship) = entry.ships.get(usize::from(entry.current)) else {
             return DropshipDelivery::Ordinary;
