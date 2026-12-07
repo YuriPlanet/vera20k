@@ -659,6 +659,10 @@ pub struct TeamScriptState {
     /// or a plain list action clears it.
     #[serde(default)]
     phobos_attack_item: Option<usize>,
+    /// Phobos `TeamExt::LastKillWasTeamTarget`: set by a member's kill when
+    /// the victim was the team focus, consumed by the next attack action.
+    #[serde(default)]
+    phobos_last_kill_was_team_target: bool,
 }
 
 impl TeamScriptState {
@@ -1220,6 +1224,28 @@ impl TeamScriptVm {
         self.member_team.get(&entity_id).copied()
     }
 
+    /// Phobos `TechnoExt::ObjectKilledBy`: a kill by a team member of the
+    /// team's focus sets `LastKillWasTeamTarget` on that team.
+    pub(crate) fn record_phobos_team_target_kill(&mut self, killer: u64, victim: u64) {
+        let Some(team_id) = self.team_of(killer) else {
+            return;
+        };
+        let Some(team) = self.teams.get_mut(&team_id) else {
+            return;
+        };
+        if team.focus == Some(TeamTarget::Object(victim)) {
+            team.phobos_last_kill_was_team_target = true;
+        }
+    }
+
+    /// Consume Phobos' `LastKillWasTeamTarget`; the attack action tests it
+    /// before its no-target/leader arms.
+    pub(crate) fn take_phobos_last_kill_was_team_target(&mut self, team_id: u64) -> bool {
+        self.teams
+            .get_mut(&team_id)
+            .is_some_and(|team| std::mem::take(&mut team.phobos_last_kill_was_team_target))
+    }
+
     /// `entity_id`'s team (`FootClass+0x5D4`) and whether its TeamType is
     /// `IsBaseDefense=` (`+0xF6`). [`Self::team_of`] answers the team alone
     /// without reading the TeamType.
@@ -1540,6 +1566,7 @@ impl TeamScriptState {
             phobos_wait_no_target_counter: 0,
             phobos_wait_no_target_timer: CdTimer::default(),
             phobos_attack_item: None,
+            phobos_last_kill_was_team_target: false,
         }
     }
 
@@ -1721,6 +1748,9 @@ impl TeamScriptVm {
             if team.phobos_attack_item.is_some() {
                 b"team-phobos-attack-item-v1".hash(hasher);
                 team.phobos_attack_item.hash(hasher);
+            }
+            if team.phobos_last_kill_was_team_target {
+                b"team-phobos-last-kill-v1".hash(hasher);
             }
         }
         if self.teams.values().any(|team| team.retarget) {
@@ -2037,6 +2067,26 @@ mod tests {
             None,
             "a negative cursor is a huge unsigned index"
         );
+    }
+
+    /// Phobos `LastKillWasTeamTarget` is armed only when the killer's team
+    /// focus is the victim, and the attack action consumes it once.
+    #[test]
+    fn phobos_last_kill_flag_checks_the_team_focus_and_is_consumed() {
+        let mut vm = TeamScriptVm::default();
+        let script = InternedId::from_index(7);
+        vm.register_script(TeamScriptDefinition {
+            id: script,
+            source: TeamAiDefinitionSource::FixedAimd,
+            actions: vec![action(2, 0)],
+        });
+        let team = vm.create_team(InternedId::from_index(1), script, vec![50], 0);
+        vm.teams.get_mut(&team).unwrap().focus = Some(TeamTarget::Object(60));
+        vm.record_phobos_team_target_kill(50, 61);
+        assert!(!vm.take_phobos_last_kill_was_team_target(team));
+        vm.record_phobos_team_target_kill(50, 60);
+        assert!(vm.take_phobos_last_kill_was_team_target(team));
+        assert!(!vm.take_phobos_last_kill_was_team_target(team));
     }
 
     fn state_hash_at(vm: &TeamScriptVm, current_frame: i32) -> u64 {

@@ -521,25 +521,37 @@ pub(in crate::sim::team_script_vm) fn team_quarry_mission(
 }
 
 /// The Phobos attack counterpart of [`team_quarry_mission`]: its own keep
-/// order and `[AITargetTypes]` filter, with the team type's
-/// `OnlyTargetHouseEnemy=` carried the same way.
+/// order, target type or `[AITargetTypes]` filter and leader-wide agent mode.
+/// `OnlyTargetHouseEnemy=` resolves to the leader house's current enemy; with
+/// no enemy the filter is off, as in Phobos (`EnemyHouseIndex >= 0`).
 pub(in crate::sim::team_script_vm) fn team_phobos_attack_mission(
     teams: &TeamScriptVm,
     team_id: u64,
-    mask: u32,
+    target: Option<crate::sim::combat::PhobosTargetType>,
+    list: Option<usize>,
     order: crate::sim::combat::ThreatOrder,
-    target_type: Option<usize>,
+    agent_mode: bool,
+    leader_owner: crate::sim::intern::InternedId,
+    houses: &crate::sim::houses::Houses,
 ) -> ScanMission {
-    let only_target_house_enemy = teams
+    let enabled = teams
         .teams
         .get(&team_id)
         .and_then(|team| team.team_type_id)
         .and_then(|id| teams.team_type_ini.get(&id))
         .is_some_and(|metadata| metadata.only_target_house_enemy);
+    let only_target_house_enemy = enabled
+        .then(|| {
+            houses
+                .get(&leader_owner)
+                .and_then(|house| house.enemy_house())
+        })
+        .flatten();
     ScanMission::PhobosAttack {
-        mask,
+        target,
+        list,
         only_target_house_enemy,
         order,
-        target_type,
+        agent_mode,
     }
 }

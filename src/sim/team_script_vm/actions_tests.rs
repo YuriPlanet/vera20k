@@ -1702,7 +1702,7 @@ fn phobos_attack_action_10010_follows_the_target_zone() {
             source: TeamAiDefinitionSource::FixedAimd,
             actions: vec![TeamScriptAction {
                 action_id: 10010,
-                argument: 0,
+                argument: 15,
             }],
         });
         sim.team_script_vm

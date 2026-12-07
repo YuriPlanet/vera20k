@@ -183,6 +183,7 @@ pub(crate) use techno_death::{
     death_announcement_event, death_arm_explodes, death_weapon_detonation, select_death_sound,
 };
 pub(crate) use threat_posed::live_threat_posed;
+pub(crate) use threat_range::PhobosTargetType;
 /// The threat mask an acquisition callsite pushes into
 /// `TechnoClass::Greatest_Threat @ 0x006F8DF0`. Re-exported because the mask
 /// is chosen by the mission handlers in `sim/world/`, not inside `combat/`.

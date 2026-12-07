@@ -7,7 +7,7 @@ use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::retail_ini_fixture::{RetailBattleRules, retail_battle_rules_with_map_patch};
 use crate::sim::combat::ThreatOrder;
-use crate::sim::combat::threat_range::ScanMission;
+use crate::sim::combat::threat_range::{PhobosTargetType, ScanMission};
 use crate::sim::world::greatest_threat_represented;
 use crate::sim::world::intern_rule_type_ids;
 
@@ -119,10 +119,11 @@ fn attack_takes_ship(rules: &RuleSet, order: ThreatOrder) -> (Option<u64>, u64, 
         None,
         hunter,
         ScanMission::PhobosAttack {
-            mask: 0,
-            only_target_house_enemy: false,
+            target: Some(PhobosTargetType::Anything),
+            list: None,
+            only_target_house_enemy: None,
             order,
-            target_type: None,
+            agent_mode: false,
         },
         None,
     )
@@ -205,10 +206,11 @@ fn phobos_attack_greatest_prefers_the_damaged_equal_distance_target() {
         None,
         hunter,
         ScanMission::PhobosAttack {
-            mask: 0,
-            only_target_house_enemy: false,
+            target: Some(PhobosTargetType::Anything),
+            list: None,
+            only_target_house_enemy: None,
             order: ThreatOrder::Greatest,
-            target_type: None,
+            agent_mode: false,
         },
         None,
     )
@@ -284,10 +286,11 @@ fn phobos_attack_greatest_keeps_a_fractional_threat_difference() {
         None,
         hunter,
         ScanMission::PhobosAttack {
-            mask: 0,
-            only_target_house_enemy: false,
+            target: Some(PhobosTargetType::Anything),
+            list: None,
+            only_target_house_enemy: None,
             order: ThreatOrder::Greatest,
-            target_type: None,
+            agent_mode: false,
         },
         None,
     )
@@ -344,7 +347,13 @@ fn phobos_inrange_without_a_weapon_refuses_the_cross_zone_ship() {
         &phobos.rules,
         None,
         hunter,
-        ScanMission::Hunt,
+        ScanMission::PhobosAttack {
+            target: Some(PhobosTargetType::Naval),
+            list: None,
+            only_target_house_enemy: None,
+            order: ThreatOrder::Greatest,
+            agent_mode: true,
+        },
         None,
     )
     .and_then(crate::sim::combat::TargetKind::object_id);
@@ -403,16 +412,156 @@ fn phobos_attack_type_list_filters_candidates() {
         None,
         hunter,
         ScanMission::PhobosAttack {
-            mask: 0,
-            only_target_house_enemy: false,
+            target: None,
+            list: Some(0),
+            only_target_house_enemy: None,
             order: ThreatOrder::Nearest,
-            target_type: Some(0),
+            agent_mode: false,
         },
         None,
     )
     .and_then(crate::sim::combat::TargetKind::object_id);
     assert_eq!(target, Some(listed));
     assert_ne!(target, Some(nearby_outside_list));
+}
+
+/// Target type 8: an object whose current target belongs to the leader's
+/// house is a house threat even when another enemy is nearer.
+#[test]
+fn phobos_attack_house_threat_follows_the_current_target_owner() {
+    let Some(phobos) = phobos_rules() else {
+        return;
+    };
+    let rules = &phobos.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 1, 48);
+    crate::sim::arena_fixture::flood(
+        &mut sim,
+        rules,
+        48,
+        (0..48).flat_map(|y| (24..48).map(move |x| (x, y))),
+    );
+    intern_rule_type_ids(&mut sim.interner, rules);
+    sim.resolve_type_handles(rules);
+    let hunter = sim
+        .spawn_object("HTNK", "Russians", 20, 20, 64, rules)
+        .expect("tank on land");
+    let nearer = sim
+        .spawn_object("GAPOWR", "Americans", 12, 20, 64, rules)
+        .expect("nearer structure");
+    let threat = sim
+        .spawn_object("E1", "Americans", 4, 18, 64, rules)
+        .expect("infantry targeting the leader");
+    sim.substrate
+        .entities
+        .get_mut(threat)
+        .unwrap()
+        .attack_target
+        .set_for_test(Some(crate::sim::combat::TargetKind::Entity(hunter)));
+    let target = greatest_threat_represented(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.bombs,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.terrain_objects,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.map.zone_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        &sim.power_states,
+        rules,
+        None,
+        hunter,
+        ScanMission::PhobosAttack {
+            target: Some(PhobosTargetType::HouseThreats),
+            list: None,
+            only_target_house_enemy: None,
+            order: ThreatOrder::Greatest,
+            agent_mode: false,
+        },
+        None,
+    )
+    .and_then(crate::sim::combat::TargetKind::object_id);
+    assert_eq!(target, Some(threat));
+    assert_ne!(target, Some(nearer));
+}
+
+/// `EvaluateObjectWithMask` target types 2/4/15: each action argument keeps
+/// its own class and ignores nearer objects of another class.
+#[test]
+fn phobos_attack_target_types_select_their_own_class() {
+    let Some(phobos) = phobos_rules() else {
+        return;
+    };
+    let rules = &phobos.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 1, 48);
+    crate::sim::arena_fixture::flood(
+        &mut sim,
+        rules,
+        48,
+        (0..48).flat_map(|y| (24..48).map(move |x| (x, y))),
+    );
+    intern_rule_type_ids(&mut sim.interner, rules);
+    sim.resolve_type_handles(rules);
+    let hunter = sim
+        .spawn_object("HTNK", "Russians", 20, 20, 64, rules)
+        .expect("tank on land");
+    let building = sim
+        .spawn_object("GAPOWR", "Americans", 22, 20, 64, rules)
+        .expect("enemy power plant");
+    let infantry = sim
+        .spawn_object("E1", "Americans", 21, 21, 64, rules)
+        .expect("enemy infantry");
+    let ship = sim
+        .spawn_object("DEST", "Americans", 26, 24, 64, rules)
+        .expect("enemy destroyer");
+
+    let mut pick = |target| {
+        greatest_threat_represented(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &sim.bombs,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.active_wave_links,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.map.zone_grid.as_ref(),
+            sim.map.path_grid.as_deref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            &sim.power_states,
+            rules,
+            None,
+            hunter,
+            ScanMission::PhobosAttack {
+                target: Some(target),
+                list: None,
+                only_target_house_enemy: None,
+                order: ThreatOrder::Greatest,
+                agent_mode: false,
+            },
+            None,
+        )
+        .and_then(crate::sim::combat::TargetKind::object_id)
+    };
+    assert_eq!(pick(PhobosTargetType::Structures), Some(building));
+    assert_eq!(pick(PhobosTargetType::Infantry), Some(infantry));
+    assert_eq!(pick(PhobosTargetType::Naval), Some(ship));
 }
 
 /// `inrange`: the Grizzly's 105mm (`Range=5.75`) reaches a ship two cells off
@@ -424,4 +573,91 @@ fn phobos_inrange_hunts_a_ship_its_gun_reaches_from_the_shore() {
     };
     assert!(hunt_takes_ship(&phobos.rules, "MTNK", 26));
     assert!(!hunt_takes_ship(&phobos.rules, "MTNK", 40));
+}
+
+/// `Mission_Attack.cpp` 569–583: a cloaked submarine is skipped only by a
+/// leader whose `NavalTargeting=` is `Underwater_Never` (0) or `Naval_None`
+/// (6); a naval-capable leader still sees it through a sensor.
+#[test]
+fn phobos_attack_naval_targeting_skips_a_cloaked_submarine() {
+    fn pick(patch: &str) -> Option<u64> {
+        let Some(phobos) = phobos_rules_with_patch(patch) else {
+            return None;
+        };
+        let rules = &phobos.rules;
+        let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 1, 48);
+        crate::sim::arena_fixture::flood(
+            &mut sim,
+            rules,
+            48,
+            (0..48).flat_map(|y| (24..48).map(move |x| (x, y))),
+        );
+        intern_rule_type_ids(&mut sim.interner, rules);
+        sim.resolve_type_handles(rules);
+        let hunter = sim
+            .spawn_object("HTNK", "Russians", 20, 20, 64, rules)
+            .expect("tank on land");
+        let submarine = sim
+            .spawn_object("SUB", "Americans", 26, 24, 64, rules)
+            .expect("submarine on water");
+        let owner = sim.substrate.entities.get(hunter).unwrap().owner();
+        *sim.fog = crate::sim::vision::FogState::new(48, 48);
+        {
+            let entity = sim.substrate.entities.get_mut(submarine).unwrap();
+            entity.set_cloak_for_test(Some(Box::new(
+                crate::sim::cloak_disguise::CloakRuntime::new(0),
+            )));
+            entity.cloak_mut_for_test().unwrap().set_state_for_test(2);
+        }
+        sim.fog.increment_sensor_at(owner, 26, 24);
+        greatest_threat_represented(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &sim.bombs,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.active_wave_links,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.map.zone_grid.as_ref(),
+            sim.map.path_grid.as_deref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            &sim.power_states,
+            rules,
+            None,
+            hunter,
+            ScanMission::PhobosAttack {
+                target: Some(PhobosTargetType::Naval),
+                list: None,
+                only_target_house_enemy: None,
+                order: ThreatOrder::Greatest,
+                agent_mode: false,
+            },
+            None,
+        )
+        .and_then(crate::sim::combat::TargetKind::object_id)
+    }
+
+    let base = "[HTNK]\nTargetZoneScanType=any\n";
+    assert_eq!(
+        pick(&format!("{base}NavalTargeting=0\n")),
+        None,
+        "Underwater_Never skips the cloaked submarine"
+    );
+    assert_eq!(
+        pick(&format!("{base}NavalTargeting=6\n")),
+        None,
+        "Naval_None skips the cloaked submarine"
+    );
+    assert!(
+        pick(&format!("{base}NavalTargeting=5\n")).is_some(),
+        "Naval_All sees the cloaked submarine through the sensor"
+    );
 }

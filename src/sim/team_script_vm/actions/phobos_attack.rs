@@ -14,10 +14,10 @@
 
 use super::{
     RuleSet, Simulation, TeamTarget, team_assign_mission_target, team_leader, team_mission_threat,
-    team_out_of_ammo, team_phobos_attack_mission,
+    team_phobos_attack_mission,
 };
 use crate::rules::overlay_types::OverlayTypeRegistry;
-use crate::sim::combat::{TargetKind, ThreatOrder};
+use crate::sim::combat::{PhobosTargetType, TargetKind, ThreatOrder};
 use crate::sim::intern::InternedId;
 use crate::sim::timer::CdTimer;
 use crate::sim::world::FrameEffects;
@@ -91,6 +91,55 @@ enum PhobosAttackAcquire {
 }
 
 impl Simulation {
+    /// `Mission_Attack`'s team-level flags (`Mission.Attack.cpp` 116–143):
+    /// any live infantry is a spy/agent or engineer, every live member is
+    /// unarmed, and any airport-bound landed aircraft is below its type's
+    /// `Ammo=`. The last one is not `team_out_of_ammo`'s all-members test.
+    fn phobos_team_flags(&self, team_id: u64, rules: &RuleSet) -> (bool, bool, bool) {
+        let Some(team) = self.team_script_vm.teams.get(&team_id) else {
+            return (false, true, false);
+        };
+        let members: Vec<u64> = team.members.iter().map(|member| member.id).collect();
+        let mut agent_mode = false;
+        let mut pacifist = true;
+        let mut aircraft_without_ammo = false;
+        for member in members {
+            let Some(entity) = self.substrate.entities.get(member) else {
+                continue;
+            };
+            let Some(object) = self.interner.object_type(entity.type_ref(), rules) else {
+                continue;
+            };
+            if !entity.is_live_on_map() || entity.in_limbo() {
+                continue;
+            }
+            if object.category == crate::rules::object_type::ObjectCategory::Infantry
+                && ((object.agent && object.infiltrate) || object.engineer)
+            {
+                agent_mode = true;
+            }
+            if crate::sim::combat::combat_weapon::is_armed(
+                entity,
+                object,
+                &self.substrate.entities,
+                rules,
+                &self.interner,
+            ) {
+                pacifist = false;
+            }
+            if object.category == crate::rules::object_type::ObjectCategory::Aircraft
+                && object.airport_bound
+                && entity.position.z() == 0
+                && entity
+                    .ammo()
+                    .is_some_and(|ammo| ammo.current() < object.ammo)
+            {
+                aircraft_without_ammo = true;
+            }
+        }
+        (agent_mode, pacifist, aircraft_without_ammo)
+    }
+
     /// `ScriptExt::WaitIfNoTarget` (action 12000): leave the retry count for
     /// the next attack action. A non-positive argument means unlimited
     /// retries, a positive one the number of 30-frame waits.
@@ -116,6 +165,25 @@ impl Simulation {
         };
         if !rules.phobos() {
             return;
+        }
+        // `Mission_Attack` 58–113: a member killed the focus. Repeat keeps the
+        // line and selects again; a non-repeat action completes.
+        if self
+            .team_script_vm
+            .take_phobos_last_kill_was_team_target(team_id)
+        {
+            if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
+                team.focus = None;
+                team.mission_target = None;
+                if !profile.repeat {
+                    team.phobos_attack_item = None;
+                    team.advance_pending = true;
+                }
+            }
+            if !profile.repeat {
+                self.phobos_reset_aircraft_after_target_kill(team_id, rules, frame_effects);
+                return;
+            }
         }
         let frame = self.session.binary_frame() as i32;
         // `Mission_Attack_List` resets the saved random pick before it calls
@@ -150,7 +218,28 @@ impl Simulation {
         let Some(team) = self.team_script_vm.teams.get(&team_id) else {
             return;
         };
-        let had_target = team.mission_target.is_some();
+        let mut had_target = team.focus.is_some();
+        if had_target {
+            let target = team.focus;
+            if !self.phobos_focus_available(target) {
+                // `Mission_Attack`'s head clears an unavailable focus and
+                // selects again in the same visit.
+                if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
+                    team.focus = None;
+                    team.mission_target = None;
+                }
+                had_target = false;
+            } else if !self.phobos_existing_target_valid(team_id, target, rules) {
+                // `Mission_Attack` 333–450: an immune, friendly or
+                // non-targetable focus is cleared and the visit ends; the next
+                // visit selects a new one.
+                if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
+                    team.focus = None;
+                    team.mission_target = None;
+                }
+                return;
+            }
+        }
         let mut acquired = false;
         if !had_target {
             let outcome =
@@ -202,37 +291,25 @@ impl Simulation {
         let Some(team) = self.team_script_vm.teams.get(&team_id) else {
             return;
         };
-        let out_of_ammo = team_out_of_ammo(
-            &self.substrate.entities,
-            &self.interner,
-            &self.team_script_vm,
-            team_id,
-            rules,
-        );
-        let has_target = team.mission_target.is_some();
+        let has_target = team.focus.is_some() || team.mission_target.is_some();
         {
             let Some(team) = self.team_script_vm.teams.get_mut(&team_id) else {
                 return;
             };
-            if out_of_ammo {
-                // `Mission_Attack`'s no-leader/no-ammo arm clears any wait
-                // and the random-list pick.
-                team.phobos_wait_no_target_attempts = 0;
-                team.phobos_wait_no_target_counter = 0;
-                team.phobos_wait_no_target_timer = CdTimer::default();
-                team.phobos_attack_item = None;
-            }
             if acquired {
                 // Phobos disables pending waits as soon as it selects a target.
                 team.phobos_wait_no_target_attempts = 0;
                 team.phobos_wait_no_target_counter = 0;
                 team.phobos_wait_no_target_timer = CdTimer::default();
             }
-            if !has_target && !out_of_ammo {
+            if !has_target {
                 // `Mission_Attack`'s no-target arm: start the 30-frame timer,
                 // drop the random-list pick, and stay on the line while
                 // `WaitIfNoTarget` left retries.
-                if !no_wait_loop && team.phobos_wait_no_target_timer.expired(frame) {
+                if !no_wait_loop
+                    && team.phobos_wait_no_target_attempts != 0
+                    && team.phobos_wait_no_target_timer.expired(frame)
+                {
                     team.phobos_wait_no_target_counter = 30;
                     team.phobos_wait_no_target_timer = CdTimer::started(frame, 30);
                 }
@@ -243,8 +320,7 @@ impl Simulation {
                     return;
                 }
             }
-            let finished = out_of_ammo || !has_target;
-            if finished {
+            if !has_target {
                 team.advance_pending = true;
                 if !profile.repeat {
                     team.phobos_attack_item = None;
@@ -252,9 +328,21 @@ impl Simulation {
             }
         }
         self.team_coordinate_attack(team_id, rules, frame_effects);
+        if rules.phobos() {
+            if self.phobos_adjust_member_missions(team_id, rules, frame_effects, had_target) {
+                if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
+                    // Phobos' underwater arm forces the action to finish on the
+                    // next line; the shared attack target was already cleared
+                    // for that member.
+                    team.advance_pending = true;
+                }
+                return;
+            }
+        }
         if profile.repeat
             && had_target
             && let Some(team) = self.team_script_vm.teams.get_mut(&team_id)
+            && team.focus.is_none()
             && team.mission_target.is_none()
         {
             // `team_coordinate_attack` clears the target when it dies. A
@@ -264,10 +352,354 @@ impl Simulation {
         }
         if !profile.repeat
             && let Some(team) = self.team_script_vm.teams.get_mut(&team_id)
+            && team.focus.is_none()
             && team.mission_target.is_none()
         {
             team.phobos_attack_item = None;
         }
+    }
+
+    /// `ScriptExt::IsUnitAvailable(pFocus, true)` at the head of
+    /// `Mission_Attack`; a cell focus is available by construction.
+    fn phobos_focus_available(&self, target: Option<TeamTarget>) -> bool {
+        let Some(TeamTarget::Object(id)) = target else {
+            return true;
+        };
+        self.substrate.entities.get(id).is_some_and(|entity| {
+            entity.is_live_on_map()
+                && !entity.in_limbo()
+                && entity.health.current() > 0
+                && entity.passenger_role().transporter().is_none()
+        })
+    }
+
+    /// `Mission_Attack` 333–450: a retained focus must still be a live,
+    /// targetable, non-friend object. Phobos clears it on `IsUnitAvailable`,
+    /// `Immune`, `CheckUnitTargetingCapability` or a friendly (unless mind
+    /// controlled) target, then selects again next visit.
+    fn phobos_existing_target_valid(
+        &self,
+        team_id: u64,
+        target: Option<TeamTarget>,
+        rules: &RuleSet,
+    ) -> bool {
+        let Some(target) = target else {
+            return false;
+        };
+        let TeamTarget::Object(id) = target else {
+            return true;
+        };
+        let Some(entity) = self.substrate.entities.get(id) else {
+            return false;
+        };
+        let Some(object) = self.interner.object_type(entity.type_ref(), rules) else {
+            return false;
+        };
+        let (agent_mode, _, _) = self.phobos_team_flags(team_id, rules);
+        if !entity.is_live_on_map()
+            || entity.in_limbo()
+            || entity.health.current() <= 0
+            || entity.passenger_role().transporter().is_some()
+            || object.immune
+        {
+            return false;
+        }
+        let Some((leader, owner)) = ({
+            let leader = team_leader(
+                self.object_placement_scope_depth(),
+                &self.substrate.entities,
+                &self.interner,
+                &self.team_script_vm,
+                team_id,
+                rules,
+            );
+            leader.and_then(|leader| {
+                let owner = self.substrate.entities.get(leader)?.owner();
+                Some((leader, owner))
+            })
+        }) else {
+            return false;
+        };
+        let mind_controlled_by_enemy = entity
+            .seldom
+            .mind_control
+            .controller()
+            .and_then(|controller| self.substrate.entities.get(controller))
+            .is_some_and(|controller| {
+                !crate::sim::combat::combat_weapon::is_ally_by_object(
+                    Some(&self.house_alliances),
+                    &self.interner,
+                    owner,
+                    controller.owner(),
+                )
+            });
+        if !mind_controlled_by_enemy
+            && crate::sim::combat::combat_weapon::is_ally_by_object(
+                Some(&self.house_alliances),
+                &self.interner,
+                owner,
+                entity.owner(),
+            )
+        {
+            return false;
+        }
+        let Some(leader_entity) = self.substrate.entities.get(leader) else {
+            return false;
+        };
+        let Some(leader_obj) = self.interner.object_type(leader_entity.type_ref(), rules) else {
+            return false;
+        };
+        let target_in_air = crate::sim::movement::air_movement::current_fly_height(
+            entity,
+            self.map.resolved_terrain.as_ref(),
+        ) > 0;
+        if agent_mode && !target_in_air {
+            return true;
+        }
+        // `CheckUnitTargetingCapability`: the leader's primary or secondary
+        // weapon must have an AA projectile against an airborne focus, or an
+        // AG (non-AA-only) projectile against a ground focus.
+        [0, 1].into_iter().any(|index| {
+            crate::sim::combat::combat_weapon::get_weapon(
+                leader_entity,
+                leader_obj,
+                index,
+                &self.substrate.entities,
+                rules,
+                &self.interner,
+            )
+            .and_then(|weapon| {
+                weapon
+                    .projectile
+                    .as_deref()
+                    .and_then(|id| rules.projectile(id))
+            })
+            .is_some_and(|projectile| {
+                if target_in_air {
+                    projectile.aa
+                } else {
+                    projectile.ag && !projectile.aa_only
+                }
+            })
+        })
+    }
+
+    /// `Mission_Attack` 79–98: after a member's kill ends a non-repeat action,
+    /// every aircraft drops its target and returns to Guard. VERA has no
+    /// separate `LastTarget` link to clear.
+    fn phobos_reset_aircraft_after_target_kill(
+        &mut self,
+        team_id: u64,
+        rules: &RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+    ) {
+        let Some(team) = self.team_script_vm.teams.get(&team_id) else {
+            return;
+        };
+        let members: Vec<u64> = team.members().collect();
+        let frame = self.session.binary_frame();
+        for member in members {
+            let Some(entity) = self.substrate.entities.get(member) else {
+                continue;
+            };
+            if entity.category() != crate::map::entities::EntityCategory::Aircraft {
+                continue;
+            }
+            super::team_member_clear_target(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.house_alliances,
+                &self.houses,
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
+                member,
+                rules,
+            );
+            super::team_member_queue_mission(
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &self.interner,
+                &self.houses,
+                self.map.resolved_terrain.as_ref(),
+                frame,
+                member,
+                crate::sim::mission::MissionType::Guard,
+                rules,
+            );
+        }
+        self.apply_call_follow_ups(rules, frame_effects);
+    }
+
+    /// `Mission_Attack` 218–290: after `Coordinate_Attack` gives every member
+    /// the focus, Phobos overrides the missions its own branches need:
+    /// underwater units refused a land cell go to Area Guard, landed aircraft
+    /// with ammo set an attack destination, spies enter, C4 infantry sabotage
+    /// and engineers capture. The generic coordinator keeps the shared target
+    /// ownership; this pass only changes the member's mission for the same
+    /// target.
+    fn phobos_adjust_member_missions(
+        &mut self,
+        team_id: u64,
+        rules: &RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+        force_next_on_underwater: bool,
+    ) -> bool {
+        let Some(team) = self.team_script_vm.teams.get(&team_id) else {
+            return false;
+        };
+        let Some(TeamTarget::Object(target_id)) = team.focus else {
+            return false;
+        };
+        let members: Vec<u64> = team.members().collect();
+        let Some(target) = self.substrate.entities.get(target_id) else {
+            return false;
+        };
+        let target_water = self.map.resolved_terrain.as_ref().is_some_and(|terrain| {
+            terrain
+                .cell(target.position.rx(), target.position.ry())
+                .is_some_and(|cell| {
+                    cell.land_type == crate::rules::terrain_rules::LandType::Water.as_index()
+                })
+        });
+        let frame = self.session.binary_frame();
+        let mut force_next = false;
+        for member in members {
+            let Some(entity) = self.substrate.entities.get(member) else {
+                continue;
+            };
+            let Some(object) = self.interner.object_type(entity.type_ref(), rules) else {
+                continue;
+            };
+            if !entity.is_live_on_map() || entity.in_limbo() {
+                continue;
+            }
+            let target = TeamTarget::Object(target_id);
+            if object.underwater && object.land_targeting == 1 && !target_water {
+                super::team_member_clear_target(
+                    &self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &self.substrate.voxel_anims,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.house_alliances,
+                    &self.houses,
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.overlay_grid.as_ref(),
+                    member,
+                    rules,
+                );
+                super::team_member_set_destination(
+                    &self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &self.substrate.voxel_anims,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.house_alliances,
+                    &self.houses,
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.overlay_grid.as_ref(),
+                    member,
+                    None,
+                    rules,
+                );
+                super::team_member_queue_mission(
+                    &self.substrate.occupancy,
+                    &mut self.substrate.entities,
+                    &self.interner,
+                    &self.houses,
+                    self.map.resolved_terrain.as_ref(),
+                    frame,
+                    member,
+                    crate::sim::mission::MissionType::AreaGuard,
+                    rules,
+                );
+                force_next |= force_next_on_underwater;
+                continue;
+            }
+            if object.category == crate::rules::object_type::ObjectCategory::Aircraft
+                && entity.ammo().is_some_and(|ammo| ammo.current() > 0)
+                && entity.position.z() == 0
+            {
+                super::team_member_set_destination(
+                    &self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &self.substrate.voxel_anims,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.house_alliances,
+                    &self.houses,
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.overlay_grid.as_ref(),
+                    member,
+                    Some(target),
+                    rules,
+                );
+                super::team_member_queue_mission(
+                    &self.substrate.occupancy,
+                    &mut self.substrate.entities,
+                    &self.interner,
+                    &self.houses,
+                    self.map.resolved_terrain.as_ref(),
+                    frame,
+                    member,
+                    crate::sim::mission::MissionType::Attack,
+                    rules,
+                );
+                continue;
+            }
+            if object.category == crate::rules::object_type::ObjectCategory::Infantry {
+                if object.infiltrate && object.agent {
+                    super::team_member_queue_mission(
+                        &self.substrate.occupancy,
+                        &mut self.substrate.entities,
+                        &self.interner,
+                        &self.houses,
+                        self.map.resolved_terrain.as_ref(),
+                        frame,
+                        member,
+                        crate::sim::mission::MissionType::Enter,
+                        rules,
+                    );
+                    continue;
+                }
+                if crate::sim::combat::veterancy::holds_c4(entity.veterancy.rank_kind(), object) {
+                    super::team_member_queue_mission(
+                        &self.substrate.occupancy,
+                        &mut self.substrate.entities,
+                        &self.interner,
+                        &self.houses,
+                        self.map.resolved_terrain.as_ref(),
+                        frame,
+                        member,
+                        crate::sim::mission::MissionType::Sabotage,
+                        rules,
+                    );
+                    continue;
+                }
+            }
+            if object.engineer {
+                super::team_member_queue_mission(
+                    &self.substrate.occupancy,
+                    &mut self.substrate.entities,
+                    &self.interner,
+                    &self.houses,
+                    self.map.resolved_terrain.as_ref(),
+                    frame,
+                    member,
+                    crate::sim::mission::MissionType::Capture,
+                    rules,
+                );
+            }
+        }
+        self.apply_call_follow_ups(rules, frame_effects);
+        force_next
     }
 
     fn acquire_phobos_attack_target(
@@ -296,6 +728,13 @@ impl Simulation {
             // then steps the action.
             return PhobosAttackAcquire::Finish { clear_wait: true };
         };
+        let (agent_mode, pacifist, aircraft_without_ammo) = self.phobos_team_flags(team_id, rules);
+        if (pacifist && !agent_mode) || aircraft_without_ammo {
+            // `Mission_Attack` 154–165: no-ammo and pacifist teams clear the
+            // waits and the drawn list entry and step, without coordinating
+            // an attack.
+            return PhobosAttackAcquire::Finish { clear_wait: true };
+        }
         let (target_type, target_item) = if profile.list {
             let index = match usize::try_from(argument) {
                 Ok(index) => index,
@@ -335,23 +774,23 @@ impl Simulation {
             } else {
                 None
             };
-            (Some(index), item)
+            (None, Some((index, item)))
         } else {
-            (None, None)
+            // The action argument is Phobos' Target Type (1–37), not a native
+            // mask. An invalid value selects nothing, as its `switch` falls
+            // through to false.
+            (PhobosTargetType::from_argument(argument), None)
         };
-        let mask = if profile.list {
-            // `EvaluateObjectWithMask` returns true for any type-list entry
-            // before it reads the mask, so let the scan walk every object.
-            0
-        } else {
-            argument.max(0) as u32
-        };
+        let (list_index, target_item) = target_item.unwrap_or((0, None));
         let mission = team_phobos_attack_mission(
             &self.team_script_vm,
             team_id,
-            mask,
-            profile.order,
             target_type,
+            profile.list.then_some(list_index),
+            profile.order,
+            agent_mode,
+            owner,
+            &self.houses,
         );
         let target = team_mission_threat(
             self.playfield_bounds(),
@@ -400,7 +839,8 @@ impl Simulation {
         let list = rules.ai_target_types().get(list_index)?;
         let mut valid = Vec::new();
         for candidate in self.substrate.entities.values_sorted() {
-            if !candidate.is_alive()
+            if !candidate.is_live_on_map()
+                || candidate.health.current() <= 0
                 || candidate.in_limbo()
                 || candidate.passenger_role().transporter().is_some()
                 || candidate.owner() == owner
