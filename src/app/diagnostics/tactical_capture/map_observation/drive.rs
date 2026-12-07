@@ -410,6 +410,8 @@ impl TacticalCaptureSession {
                         "money_after": money_after, "picks_accepted": accepted, "attempts": attempts}),
                 });
                 crate::app::dropship_screen::commit(&mut state.match_state);
+                // The capture skips the start countdown.
+                state.match_state.match_presentation.dropship_screen = None;
                 let source = crate::app::shell_rules::RulesSource::of(
                     state.frontend.chrome.shell_route(),
                     state.frontend.chrome.screen(),

@@ -50,7 +50,6 @@ pub(crate) struct DropshipScreenLayout {
     pub pilot: [i32; 2],
     pub green: [i32; 2],
     pub green_step: i32,
-    pub auto_continue_seconds: u32,
 }
 
 impl Default for DropshipScreenLayout {
@@ -71,7 +70,6 @@ impl Default for DropshipScreenLayout {
             pilot: [284, 151],
             green: [371, 10],
             green_step: 50,
-            auto_continue_seconds: 60,
         }
     }
 }
@@ -210,6 +208,11 @@ pub(crate) struct DropshipScreen {
     opened_at_ms: u64,
     /// The DGREEN row lit by the last purchase, and when it started.
     green: Option<(usize, u64)>,
+    /// The picks were sent: they are locked, and the screen waits for the
+    /// other players (online) or its start countdown (offline).
+    pub(crate) committed: bool,
+    /// Offline: when Space started the start countdown.
+    committed_at_ms: u64,
 }
 
 impl DropshipScreen {
@@ -298,6 +301,8 @@ impl DropshipScreen {
             art,
             opened_at_ms: crate::app::match_runtime::frame_pacer::wall_clock_ms(),
             green: None,
+            committed: false,
+            committed_at_ms: 0,
         }
     }
 
@@ -313,11 +318,6 @@ impl DropshipScreen {
     fn origin(&self, size: [i32; 2]) -> [i32; 2] {
         let bg = self.size();
         [(size[0] - bg[0]) / 2, (size[1] - bg[1]) / 2]
-    }
-
-    fn starting_in(&self, now_ms: u64) -> u32 {
-        let elapsed = (now_ms as u32).wrapping_sub(self.opened_at_ms as u32) / 1000;
-        self.layout.auto_continue_seconds.saturating_sub(elapsed)
     }
 
     fn candidate(&self, cameo: usize) -> Option<&LoadoutType> {
@@ -362,6 +362,15 @@ impl DropshipScreen {
             .layout
             .hit(point, origin, usize::from(self.draft.dropships()));
         self.cursor = point;
+        if self.committed {
+            // Locked: hovering still shows the tooltip.
+            self.hovered_cameo = None;
+            self.hovered_slot = match hit {
+                Some(Hit::Slot(k)) => Some(k),
+                _ => None,
+            };
+            return false;
+        }
         self.hovered_cameo = match hit {
             Some(Hit::Cameo(i)) if self.candidate(i).is_some() => Some(i),
             _ => None,
@@ -484,7 +493,7 @@ impl DropshipScreen {
         keys: &crate::sim::dropship_loadout::DropshipLoadouts,
         rules: &crate::rules::ruleset::RuleSet,
     ) {
-        if self.drag.as_ref().is_some_and(|drag| drag.active) {
+        if self.committed || self.drag.as_ref().is_some_and(|drag| drag.active) {
             return;
         }
         let hit = self.layout.hit(
@@ -511,6 +520,9 @@ impl DropshipScreen {
         keys: &crate::sim::dropship_loadout::DropshipLoadouts,
         rules: &crate::rules::ruleset::RuleSet,
     ) {
+        if self.committed {
+            return;
+        }
         self.selected = None;
         if self.draft.sell_all(keys, rules) {
             self.sound = Some(crate::app::ui_sound::UiSound::Sell);
@@ -565,10 +577,15 @@ pub(crate) fn with_screen<R>(
 
 /// Space/Enter and Continue accept the same picks (`Dropship_Screen` 0x004B6C30).
 /// The record is positional: entry `k` is slot `k`, 255 an empty slot.
+/// Returns whether the screen closes now: offline without a start
+/// countdown. Otherwise it stays, locked, until [`advance`] closes it.
 pub(crate) fn commit(match_state: &mut crate::app::match_runtime::state::MatchState) -> bool {
     let Some(screen) = match_state.match_presentation.dropship_screen.as_ref() else {
         return false;
     };
+    if screen.committed {
+        return false;
+    }
     let Some(runtime) = match_state.sim_runtime.runtime() else {
         return false;
     };
@@ -595,10 +612,124 @@ pub(crate) fn commit(match_state: &mut crate::app::match_runtime::state::MatchSt
     let issued = match_state
         .try_schedule_command(&owner, Command::DropshipLoadout { picks })
         .is_some();
-    if issued {
-        match_state.match_presentation.dropship_screen = None;
+    if !issued {
+        return false;
     }
-    issued
+    let waits = match_state.session_mode().is_network()
+        || match_state
+            .sim_runtime
+            .runtime()
+            .is_some_and(|runtime| runtime.resources.rules.general.dropship_start_countdown > 0);
+    if !waits {
+        match_state.match_presentation.dropship_screen = None;
+        return true;
+    }
+    if let Some(screen) = match_state.match_presentation.dropship_screen.as_mut() {
+        screen.committed = true;
+        screen.committed_at_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
+    }
+    false
+}
+
+/// What the screen shows of the wait, from the synchronized loadout phase
+/// online, or from the start countdown offline.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Wait {
+    /// Choosing: seconds left (`DropshipWait=Countdown`) or none (`All`).
+    Choosing(Option<u32>),
+    /// Waiting for this many players.
+    Others {
+        pending: usize,
+        seconds: Option<u32>,
+    },
+    /// Everyone is ready: the start countdown's seconds.
+    Starting(u32),
+    /// The battle has begun.
+    Over,
+}
+
+/// Where the wait stands now. Online every player reads the same frames.
+pub(crate) fn wait(
+    match_state: &crate::app::match_runtime::state::MatchState,
+    now_ms: u64,
+) -> Option<Wait> {
+    let screen = match_state.match_presentation.dropship_screen.as_ref()?;
+    let runtime = match_state.sim_runtime.runtime()?;
+    let general = &runtime.resources.rules.general;
+    let second = crate::util::fixed_math::RA2_LOGIC_FRAMES_PER_SECOND;
+    let seconds_left = |frames: u32| frames.div_ceil(second);
+    if !match_state.session_mode().is_network() {
+        if !screen.committed {
+            return Some(Wait::Choosing(None));
+        }
+        let elapsed = now_ms.saturating_sub(screen.committed_at_ms) / 1000;
+        let total = general.dropship_start_countdown.max(0) as u64;
+        return Some(if elapsed >= total {
+            Wait::Over
+        } else {
+            Wait::Starting((total - elapsed) as u32)
+        });
+    }
+    let sim = &runtime.simulation;
+    let loadouts = sim.session().dropship_loadouts();
+    let Some(phase) = loadouts.phase() else {
+        return Some(if loadouts.phase_length() > 0 || sim.session().tick() > 0 {
+            Wait::Over
+        } else {
+            Wait::Choosing(None)
+        });
+    };
+    if let Some(ready) = phase.ready_at {
+        let end = ready + general.dropship_start_countdown.max(0) as u32 * second;
+        return Some(Wait::Starting(seconds_left(
+            end.saturating_sub(phase.frames),
+        )));
+    }
+    let deadline = (!general.dropship_wait_all).then(|| {
+        seconds_left(
+            (general.dropship_countdown.max(0) as u32 * second).saturating_sub(phase.frames),
+        )
+    });
+    let pending = sim
+        .dropship_players()
+        .into_iter()
+        .filter(|&house| !loadouts.has_committed(house))
+        .count();
+    Some(if screen.committed {
+        Wait::Others {
+            pending,
+            seconds: deadline,
+        }
+    } else {
+        Wait::Choosing(deadline)
+    })
+}
+
+/// Each frame of the open screen: online, a player still choosing when the
+/// countdown is a second from its end sends the picks so far, so they reach
+/// every peer before the phase closes; the screen closes once the battle
+/// begins. Returns whether it closed.
+pub(crate) fn advance(
+    match_state: &mut crate::app::match_runtime::state::MatchState,
+    now_ms: u64,
+) -> bool {
+    match wait(match_state, now_ms) {
+        Some(Wait::Choosing(Some(seconds)))
+            if seconds <= 1
+                && match_state
+                    .match_presentation
+                    .dropship_screen
+                    .as_ref()
+                    .is_some_and(|screen| !screen.committed) =>
+        {
+            commit(match_state)
+        }
+        Some(Wait::Over) => {
+            match_state.match_presentation.dropship_screen = None;
+            true
+        }
+        _ => false,
+    }
 }
 
 /// An empty slot in the positional loadout record.
@@ -915,20 +1046,50 @@ pub(crate) fn render(
         origin[1] + bg[1] - 15,
         [1.0; 3],
     );
-    let starting_in = state
-        .match_state
-        .session_mode()
-        .is_network()
-        .then(|| screen.starting_in(now));
-    if let Some(seconds) = starting_in {
+    // VERA: the wait, read from the synchronized loadout phase online. The
+    // status sits at the bottom left; online, each player's name has a
+    // ready mark in the list above it.
+    let status = match wait(&state.match_state, now) {
+        Some(Wait::Choosing(Some(seconds))) => Some(format!("Choose your units: {seconds}")),
+        Some(Wait::Others { pending, seconds }) => Some(match seconds {
+            Some(seconds) => format!("Ready, waiting for {pending} players: {seconds}"),
+            None => format!("Ready, waiting for {pending} players"),
+        }),
+        Some(Wait::Starting(seconds)) => Some(format!("Starting in {seconds}")),
+        _ => None,
+    };
+    if let Some(status) = status {
         text(
             &mut texts,
             renderer,
-            &format!("Starting in {seconds}"),
+            &status,
             origin[0] + 8,
             origin[1] + bg[1] - 15,
             YELLOW,
         );
+    }
+    if state.match_state.session_mode().is_network()
+        && let Some(runtime) = runtime
+    {
+        let sim = &runtime.simulation;
+        let loadouts = sim.session().dropship_loadouts();
+        let line = renderer.bit_font.cell_height() as i32 + 2;
+        let players = sim.dropship_players();
+        for (row, house) in players.iter().enumerate() {
+            let ready = loadouts.has_committed(*house);
+            text(
+                &mut texts,
+                renderer,
+                &format!(
+                    "{} {}",
+                    if ready { "[Ready]" } else { "[ ... ]" },
+                    sim.interner().resolve(*house)
+                ),
+                origin[0] + 8,
+                origin[1] + bg[1] - 15 - line * (players.len() - row) as i32,
+                if ready { [0.0, 1.0, 0.0] } else { [1.0; 3] },
+            );
+        }
     }
     // A dragged unit follows the pointer, 60x48 centred, half see-through,
     // on a blue frame (red over the list: dropping there sells it).
@@ -1070,7 +1231,7 @@ pub(crate) fn render(
         "Dropship loadout",
         &draws,
     );
-    if starting_in == Some(0) && commit(&mut state.match_state) {
+    if advance(&mut state.match_state, now) {
         let source = crate::app::shell_rules::RulesSource::of(
             state.frontend.chrome.shell_route(),
             state.frontend.chrome.screen(),
@@ -1324,6 +1485,8 @@ mod tests {
             art: None,
             opened_at_ms: 0,
             green: None,
+            committed: false,
+            committed_at_ms: 0,
         };
         (screen, keys, rules)
     }
@@ -1364,6 +1527,17 @@ mod tests {
         at(&mut s, SLOT_0, Some(false));
         assert_eq!(ids(&s)[0], Some("E1"));
         assert_eq!(s.selected.as_ref().map(|ty| ty.id.as_str()), Some("E1"));
+    }
+
+    #[test]
+    fn committed_picks_are_locked() {
+        let (mut s, keys, rules) = screen(2000);
+        s.committed = true;
+        s.pointer(E1, SIZE, Some(true), &keys, &rules);
+        s.pointer(E1, SIZE, Some(false), &keys, &rules);
+        s.sell_all(&keys, &rules);
+        assert_eq!(ids(&s)[0], None);
+        assert_eq!(s.draft.money(), 2000);
     }
 
     #[test]

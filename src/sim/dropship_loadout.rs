@@ -79,9 +79,31 @@ struct HouseLoadout {
     current: u8,
 }
 
+/// VERA: the online loadout phase. In a lockstep match the screens are part
+/// of the match: frames keep flowing so the players' loadout events travel,
+/// but no world Logic runs until every player is ready (or the countdown
+/// ran out) and the start countdown has passed. Then every timer that
+/// started with the scenario is delayed by the phase's length, so the
+/// battle times its triggers as if the phase had not been.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+pub struct LoadoutPhase {
+    /// Frames the phase has run.
+    pub frames: u32,
+    /// The phase frame at which every player was ready.
+    pub ready_at: Option<u32>,
+}
+
 /// The scenario's loadout keys and every House's loadouts.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct DropshipLoadouts {
+    /// The online loadout phase while it runs.
+    #[serde(default)]
+    phase: Option<LoadoutPhase>,
+    /// The closed phase's length in frames; 0 without one.
+    #[serde(default)]
+    phase_length: u32,
     allowable: Vec<LoadoutType>,
     maximums: Vec<i32>,
     /// The scenario's settings: the native `StartingDropships` and, while
@@ -235,6 +257,8 @@ impl DropshipLoadouts {
             scenario,
             house_settings,
             houses: Vec::new(),
+            phase: None,
+            phase_length: 0,
         }
     }
 
@@ -418,6 +442,17 @@ impl DropshipLoadouts {
         index
     }
 
+    /// The online loadout phase while it runs.
+    pub const fn phase(&self) -> Option<LoadoutPhase> {
+        self.phase
+    }
+
+    /// How many frames the closed loadout phase ran; 0 without one. The
+    /// battle's first frame is this tick.
+    pub const fn phase_length(&self) -> u32 {
+        self.phase_length
+    }
+
     /// Whether `house` already accepted a loadout, so the screen does not
     /// open again and a second commit is refused.
     pub fn has_committed(&self, house: InternedId) -> bool {
@@ -517,6 +552,95 @@ impl crate::sim::world::Simulation {
     /// A fresh pick list for `house`'s loadout screen.
     pub fn dropship_draft(&self, house: InternedId) -> LoadoutDraft {
         self.session.dropship_loadouts().draft(&self.houses, house)
+    }
+
+    /// The players a loadout phase waits for: human Houses whose screen
+    /// opens and that are still in the match.
+    pub fn dropship_players(&self) -> Vec<InternedId> {
+        let loadouts = self.session.dropship_loadouts();
+        self.houses
+            .order()
+            .iter()
+            .copied()
+            .filter(|&house| {
+                self.houses
+                    .get(&house)
+                    .is_some_and(|state| state.is_human() && !state.left_game())
+                    && loadouts.opens_at_start(house)
+            })
+            .collect()
+    }
+
+    /// Opens the loadout phase before a lockstep match's first frame when a
+    /// player has a screen to fill.
+    pub(crate) fn begin_dropship_phase(&mut self) {
+        let loadouts = self.session.dropship_loadouts();
+        if self.session.tick() != 0
+            || !self.session.execution_topology().is_lockstep()
+            || loadouts.phase.is_some()
+            || loadouts.phase_length != 0
+            || !loadouts.enabled()
+        {
+            return;
+        }
+        let waiting = self
+            .dropship_players()
+            .into_iter()
+            .any(|house| !self.session.dropship_loadouts().has_committed(house));
+        if waiting {
+            self.session.dropship_loadouts_mut().phase = Some(LoadoutPhase::default());
+        }
+    }
+
+    /// Whether the loadout phase holds the world this frame.
+    pub fn dropship_phase_active(&self) -> bool {
+        self.session.dropship_loadouts().phase.is_some()
+    }
+
+    /// One completed phase frame: the players are ready once all committed,
+    /// or, with `DropshipWait=Countdown`, when `DropshipCountdown` runs out
+    /// (a player whose picks did not arrive gets an empty loadout); the
+    /// phase closes `DropshipStartCountdown` seconds later.
+    pub(crate) fn step_dropship_phase(&mut self, rules: &RuleSet) {
+        let Some(mut phase) = self.session.dropship_loadouts().phase else {
+            return;
+        };
+        phase.frames += 1;
+        let second = crate::util::fixed_math::RA2_LOGIC_FRAMES_PER_SECOND;
+        if phase.ready_at.is_none() {
+            let pending: Vec<_> = self
+                .dropship_players()
+                .into_iter()
+                .filter(|&house| !self.session.dropship_loadouts().has_committed(house))
+                .collect();
+            let general = &rules.general;
+            let expired = !general.dropship_wait_all
+                && phase.frames >= general.dropship_countdown.max(0) as u32 * second;
+            if pending.is_empty() || expired {
+                for house in pending {
+                    self.commit_dropship_slots(house, &[], rules);
+                }
+                phase.ready_at = Some(phase.frames);
+            }
+        }
+        let start = rules.general.dropship_start_countdown.max(0) as u32 * second;
+        let loadouts = self.session.dropship_loadouts_mut();
+        match phase.ready_at {
+            Some(ready) if phase.frames >= ready + start => {
+                loadouts.phase = None;
+                loadouts.phase_length = phase.frames;
+                // The world starts now: every timer the scenario started
+                // counts from here. RESIDUAL: ore/ice growth, fog regrowth,
+                // VERA AI plans and Wasm module timers count the phase.
+                let frames = phase.frames as i32;
+                self.trigger_runtime.delay_timers(frames);
+                for house in self.houses.values_mut() {
+                    house.delay_timers(frames);
+                }
+                self.map.crate_authority.delay_timers(frames);
+            }
+            _ => loadouts.phase = Some(phase),
+        }
     }
 
     /// Accept `house`'s picks, filling the slots in order

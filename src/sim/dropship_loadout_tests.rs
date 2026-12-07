@@ -275,6 +275,107 @@ fn a_record_keeps_each_pick_in_its_slots_dropship() {
 }
 
 #[test]
+fn the_online_wait_keys_default_and_clamp() {
+    let read = |general: &str| {
+        let rules =
+            RuleSet::from_ini(&IniFile::from_str(&format!("{RULES}[General]\n{general}"))).unwrap();
+        let g = &rules.general;
+        (
+            g.dropship_wait_all,
+            g.dropship_countdown,
+            g.dropship_start_countdown,
+            rules.phobos(),
+        )
+    };
+    assert_eq!(read(""), (false, 60, 5, false));
+    assert_eq!(
+        read("DropshipWait=all\nDropshipCountdown=20\nDropshipStartCountdown=0\n"),
+        (true, 20, 0, false)
+    );
+    assert_eq!(
+        read("DropshipCountdown=999\nDropshipStartCountdown=99\n"),
+        (false, 300, 10, false)
+    );
+    assert_eq!(read("DropshipCountdown=1\n"), (false, 5, 5, false));
+}
+
+/// Two human players in a phase, the rules' wait keys from `general`.
+fn phase_world(general: &str) -> (Simulation, RuleSet, InternedId, InternedId) {
+    let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
+        "{RULES}[Basic]\nStartingDropships=1\n[General]\n{general}"
+    )))
+    .unwrap();
+    let mut sim = Simulation::with_seed(7);
+    let one = sim.interner.intern("Americans");
+    let two = sim.interner.intern("Second");
+    for (index, house) in [one, two].into_iter().enumerate() {
+        sim.houses.register(HouseState::new(
+            house,
+            index as i32,
+            Some(one),
+            true,
+            1000,
+            10,
+        ));
+    }
+    let basic = parse_basic_section(&IniFile::from_str("[Basic]\nStartingDropships=1\n"));
+    sim.read_map_dropship_loadouts(&basic, &rules);
+    sim.session.dropship_loadouts_mut().phase = Some(LoadoutPhase::default());
+    (sim, rules, one, two)
+}
+
+#[test]
+fn the_countdown_ends_the_wait_and_the_start_countdown_ends_the_phase() {
+    let (mut sim, rules, one, two) =
+        phase_world("DropshipCountdown=10\nDropshipStartCountdown=2\n");
+    sim.commit_dropship_loadout(one, &[e1()], &rules);
+    // A slow player's picks still count when they arrive before the end.
+    for _ in 0..100 {
+        sim.step_dropship_phase(&rules);
+    }
+    sim.commit_dropship_loadout(two, &[e1(), e1()], &rules);
+    sim.step_dropship_phase(&rules);
+    let phase = sim.session.dropship_loadouts().phase().unwrap();
+    assert_eq!(phase.ready_at, Some(101));
+    for _ in 0..29 {
+        sim.step_dropship_phase(&rules);
+    }
+    assert!(
+        sim.dropship_phase_active(),
+        "two seconds of start countdown"
+    );
+    sim.step_dropship_phase(&rules);
+    assert!(!sim.dropship_phase_active());
+    assert_eq!(sim.session.dropship_loadouts().phase_length(), 131);
+    assert_eq!(
+        sim.session.dropship_loadouts().loadout(two, 0),
+        &[e1(), e1()]
+    );
+}
+
+#[test]
+fn a_player_who_never_continues_is_ready_at_the_countdown_and_all_waits() {
+    let (mut sim, rules, one, two) = phase_world("DropshipCountdown=5\nDropshipStartCountdown=0\n");
+    sim.commit_dropship_loadout(one, &[e1()], &rules);
+    for _ in 0..75 {
+        sim.step_dropship_phase(&rules);
+    }
+    // Countdown over: the missing player is committed empty, and the
+    // phase closes with no start countdown.
+    assert!(!sim.dropship_phase_active());
+    assert!(sim.session.dropship_loadouts().has_committed(two));
+    let (mut sim, rules, one, two) = phase_world("DropshipWait=All\nDropshipStartCountdown=0\n");
+    sim.commit_dropship_loadout(one, &[e1()], &rules);
+    for _ in 0..10_000 {
+        sim.step_dropship_phase(&rules);
+    }
+    assert!(sim.dropship_phase_active(), "All waits for every player");
+    sim.houses.get_mut(&two).unwrap().mark_left_game();
+    sim.step_dropship_phase(&rules);
+    assert!(!sim.dropship_phase_active(), "one who left counts as ready");
+}
+
+#[test]
 fn a_fourth_dropship_is_an_ordinary_team_and_off_maps_never_deliver() {
     let (mut sim, rules, house) = world("StartingDropships=3\nDropshipLoadout.Money=99999\n", 0);
     assert_eq!(

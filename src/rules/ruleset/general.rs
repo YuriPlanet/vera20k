@@ -16,6 +16,11 @@ use super::{
     PrismSupportRules, SpotlightRules, native_minutes_to_frames,
 };
 
+/// `[General] DropshipCountdown=` when absent.
+pub const DROPSHIP_COUNTDOWN_DEFAULT: i32 = 60;
+/// `[General] DropshipStartCountdown=` when absent.
+pub const DROPSHIP_START_COUNTDOWN_DEFAULT: i32 = 5;
+
 /// Global gameplay constants from `[General]` that affect vision, gap generators, etc.
 #[derive(Debug, Clone)]
 pub struct GeneralRules {
@@ -634,6 +639,17 @@ pub struct GeneralRules {
     /// Historical VERA team and commander seats respect `[General] VeraAI=`.
     /// New skirmish opponents select their controller directly.
     pub vera_ai: bool,
+    /// VERA: `[General] DropshipWait=All` (default `Countdown`). Online, the
+    /// loadout phase then waits until every player presses Continue, with no
+    /// countdown. Rules, mode INI and map set it ([docs/en/dropship-loadout.md]).
+    pub dropship_wait_all: bool,
+    /// VERA: `[General] DropshipCountdown=` seconds (default 60, clamped to
+    /// 5..=300): with `DropshipWait=Countdown`, the online loadout phase
+    /// accepts every player's picks when it runs out.
+    pub dropship_countdown: i32,
+    /// VERA: `[General] DropshipStartCountdown=` seconds (default 5, clamped
+    /// to 0..=10): the countdown between everyone being ready and the battle.
+    pub dropship_start_countdown: i32,
     /// `[General] HoverHeight=`, Rules+0x5CC: the Hover altitude controller's
     /// cruise height in leptons (0x00513D20). Constructor 120 (0x00665E2B).
     pub hover_height: i32,
@@ -2618,6 +2634,9 @@ impl Default for GeneralRules {
             ai_nearest_enemy: false,
             ai_mass_team_phase: false,
             vera_ai: true,
+            dropship_wait_all: false,
+            dropship_countdown: DROPSHIP_COUNTDOWN_DEFAULT,
+            dropship_start_countdown: DROPSHIP_START_COUNTDOWN_DEFAULT,
             // Rules constructor 0x00665E2B..0x00665E81.
             hover_height: 120,
             hover_bob: NativeF64Bits::from_bits(0x403e_0000_0000_0000),
@@ -3437,6 +3456,21 @@ impl GeneralRules {
         let vera_ai = ini
             .section("General")
             .is_none_or(|s| s.read_bool("VeraAI", true));
+        // VERA keys of the online dropship loadout phase.
+        let general_section = ini.section("General");
+        let dropship_wait_all = general_section.is_some_and(|s| {
+            s.read_string("DropshipWait", "Countdown", 32)
+                .eq_ignore_ascii_case("All")
+        });
+        let dropship_countdown = general_section.map_or(DROPSHIP_COUNTDOWN_DEFAULT, |s| {
+            s.read_int("DropshipCountdown", DROPSHIP_COUNTDOWN_DEFAULT)
+                .clamp(5, 300)
+        });
+        let dropship_start_countdown =
+            general_section.map_or(DROPSHIP_START_COUNTDOWN_DEFAULT, |s| {
+                s.read_int("DropshipStartCountdown", DROPSHIP_START_COUNTDOWN_DEFAULT)
+                    .clamp(0, 10)
+            });
         // VERA key; absent keeps the per-key NPatch detection.
         let npatch_enabled = ini
             .section("General")
@@ -3717,6 +3751,9 @@ impl GeneralRules {
                 ai_nearest_enemy,
                 ai_mass_team_phase,
                 vera_ai,
+                dropship_wait_all,
+                dropship_countdown,
+                dropship_start_countdown,
                 condition_yellow: condition_yellow_native,
                 condition_yellow_terrain: condition_yellow_terrain_native,
                 tibtree_is_passable: tibtree_is_passable_native,
@@ -4137,6 +4174,9 @@ impl GeneralRules {
             ai_nearest_enemy,
             ai_mass_team_phase,
             vera_ai,
+            dropship_wait_all,
+            dropship_countdown,
+            dropship_start_countdown,
             npatch_enabled,
             ares_enabled,
             kratos_enabled,

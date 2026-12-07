@@ -33,7 +33,8 @@ It is off unless a map sets `StartingDropships`. Stock maps play as before.
    for the unit's name, how many are left of its maximum and its cost.
    Frames show what a click or a drop does: green, buy; blue, place, swap or
    replace; red, sell or not possible; yellow, the last unit picked.
-5. Press **Space** or **Enter**, or click the hint, to start the mission.
+5. Press **Space** or **Enter**, or click the hint, to start the mission
+   (after the start countdown; online, once every player is ready).
 6. Each time a dropship reinforcement fires, the next dropship arrives with
    the units in its slots.
 
@@ -197,10 +198,23 @@ unlimited. Each player sees only the units their country owns.
 
 ## Multiplayer
 
-- The screen opens in campaign, skirmish and online games. Online, it shows a
-  60-second countdown and continues automatically with the picks made so far.
-  Each player's picks travel as one command event. The existing online start
-  gate waits for everyone before the screen opens.
+- The screen opens in campaign, skirmish and online games. Offline, Space
+  pauses on the screen for the start countdown, then the mission begins.
+- Online, the match is frozen while players choose: nothing moves and no
+  trigger counts. Each player's picks travel as one command event. A player
+  who continues stays on the screen with the picks locked; the bottom left
+  shows each player's ready mark and "Ready, waiting for N players". When
+  everyone is ready, a start countdown runs and every player enters the battle
+  on the same frame. Map triggers count from the battle's start, so a
+  "3 seconds" dropship comes 3 seconds into the battle.
+- These keys, in `[General]` of the rules, the mode INI or the map, set the
+  wait (VERA20K keys; they leave Phobos off):
+
+  | Key | Values (default) | Meaning |
+  | --- | --- | --- |
+  | `DropshipWait` | `Countdown`, `All` (`Countdown`) | `Countdown` ends the wait when everyone is ready or the countdown runs out; the picks made so far count. `All` waits until every player continues; one who leaves counts as ready. |
+  | `DropshipCountdown` | 5 to 300 (60) | Seconds to choose, with `Countdown`. |
+  | `DropshipStartCountdown` | 0 to 10 (5) | The 5-4-3-2-1 between everyone ready and the battle; 0 skips it. Offline too. |
 - Computer players never buy a loadout, so a computer house's dropship teams
   bring nothing.
 - The loadout is part of the saved game and of the match's sync check.
@@ -210,10 +224,81 @@ unlimited. Each player sees only the units their country owns.
 | Original fault | VERA20K |
 | --- | --- |
 | The mouse cursor is invisible on the screen. | Shown. |
-| Nothing says that Space continues. | A hint line and a Continue button. |
+| Nothing says that Space continues. | A hint line, which a click also accepts. |
 | Unit text uses the wrong character set; the highlight box is TS-sized. | Proper text; the box fits RA2 cameos. |
 | The credits shown are never charged. | The picks are paid for. |
 | Units bought up to their maximum are dropped from the dropship. | They ride. |
 | A short `AllowableUnitMaximums` list gives some units an invalid cost. | Missing maximums are `-1`. |
 | `StartingDropships` above 3 crashes. | Counts as 3. |
 | The dropship is never filled in Yuri's Revenge. | Filled, from the team house's own loadout. |
+
+## Planned VERA keys (draft for review)
+
+> Draft: not implemented yet. Every Phobos pull request 2270 key (FS-21,
+> "Dropship Loadout") gets a plain VERA20K name that works without Phobos.
+> The Phobos `DropshipLoadout.*` names stay as aliases: they still switch
+> Phobos on and act as before. When both are set, the VERA name wins.
+> Credit for the design of every key below: FS-21, Phobos PR 2270.
+
+Unless marked otherwise, a key is read from `[General]` in `rulesmd.ini`, the
+mode INI and the map, each later layer overriding the earlier. A country
+section (`[Americans]`) overrides `[General]` for that country's players.
+Superweapon keys go in the superweapon's own section.
+
+### Screen, money and units
+
+| VERA key | Phobos alias | Default | Meaning |
+| --- | --- | --- | --- |
+| `[Basic] StartingDropships` | `DropshipLoadout.StartingDropships` | 0 | Dropships, 0 to 3 (unchanged TS key). A country may set `DropshipCount`. |
+| `DropshipCount` | (country) `DropshipLoadout.StartingDropships` | `StartingDropships` | A country's own dropship count. |
+| `DropshipMoney` | `DropshipLoadout.Money` | -1 | Separate budget; negative spends the player's money. |
+| `DropshipCostMultiplier` | `DropshipLoadout.CostMultiplier` | 1.0 | Multiplies buy and sell prices (negative counts as 0). |
+| `DropshipAddUnusedMoney` | `DropshipLoadout.AddUnusedMoneyToPlayer` | no | Unspent budget goes to the player. |
+| `DropshipOpenAtStart` | `DropshipLoadout.OpenAtStart` | yes | Open the screen before the first frame. |
+| `DropshipAllowableUnits` | `DropshipLoadout.AllowableUnits` | `[Basic] AllowableUnits` | Units offered. |
+| `DropshipAllowableUnitMaximums` | `DropshipLoadout.AllowableUnitMaximums` | -1 each | Per-unit limits. |
+| `DropshipNFixedUnits` (N = 1..3) | `DropshipLoadout.Dropship(N-1).FixedUnits` | none | Pre-placed units that cannot be sold or moved to another dropship. |
+| `DropshipNInitialUnits` (N = 1..3) | `DropshipLoadout.Dropship(N-1).InitialUnits` | none | Pre-placed, free, sellable units; used once. |
+| `DropshipCarriers` | `DropshipLoadout.Carriers` | the team's dropship | Aircraft per dropship, in order. |
+| `DropshipCarrierSizeLimit` | `DropshipLoadout.Carriers.SizeLimit` | none | Capacity per carrier (units' `Size=`); too-large units cannot be placed there (violet frame). |
+
+VERA numbers dropships from 1, so `Dropship1FixedUnits` is the first one.
+Phobos numbers them from 0.
+
+### Online and style (VERA only)
+
+| VERA key | Default | Meaning |
+| --- | --- | --- |
+| `DropshipStyle` | Classic | `Classic` (the TS screen) or `Sidebar` (buy from the game's sidebar). |
+| `DropshipWait` | Countdown | Online: `Countdown` ends the wait when everyone is ready or the timer runs out; `All` waits until everyone presses Continue (a player who leaves counts as ready). |
+| `DropshipCountdown` | 60 | Seconds, 5 to 300. |
+| `DropshipStartCountdown` | 5 | The 5-4-3-2-1 before the battle, 0 to 10 seconds; 0 skips it. Offline too. |
+
+### Look and sound
+
+| VERA key | Phobos alias | Default |
+| --- | --- | --- |
+| `DropshipPalette` | `DropshipLoadout.Palette` | `DROPSHIP.PAL` |
+| `DropshipBackground` / `DropshipBackgroundPCX` | `.Background` / `.BackgroundPCX` | `DROP000n.SHP` / none (PCX wins; `%d` is the dropship count) |
+| `DropshipUpArrow`, `DropshipUpArrowPCX`, `DropshipUpArrowLocation` | `.UpArrow`, `.UpArrowPCX`, `.UpArrowLocation` | `DROPUP.SHP`, none, under the list |
+| `DropshipDownArrow`, `...PCX`, `...Location` | `.DownArrow`, ... | `DROPDOWN.SHP`, none, under the list |
+| `DropshipTitle`, `DropshipTitlePCX`, `DropshipTitleLocation` | `.Loadout`, `.LoadoutPCX`, `.LoadoutLocation` | `LOADOUT.SHP`, none, `45,2` |
+| `DropshipPilotLight`, `...PCX`, `...Location` | `.PilotLit`, `.PilotLitPCX`, `.PilotLitLocation` | `PILOTLIT.SHP`, none, `284,151` |
+| `DropshipRowLights`, `DropshipRowLightsPCX`, `DropshipRowLightCount`, `DropshipRowLightLocationN` | `.DGreenList`, `.DGreenListPCX`, `.DGreenAnimationsCount`, `.DGreenLocationN` | `DGREEN1..4.SHP`, none, 4, `371,10` + 50 per row |
+| `DropshipListCameos`, `DropshipListCameoLocationN` | `.SidebarCameosCount`, `.SidebarCameoLocationN` | 8, the TS grid |
+| `DropshipSlotsPerShip`, `DropshipNSlots`, `DropshipSlotLocationM`, `DropshipNSlotLocationM` | `.DropshipCameosCount`, `.DropshipN.CameosCount`, `.CameoLocationM`, `.DropshipN.CameoLocationM` | 5, the TS layout |
+| `DropshipTheme` | `.Theme` | none |
+| `DropshipStartEVA` | `.StartEVA` | none |
+| `DropshipBuySound`, `DropshipSellSound`, `DropshipArrowSound`, `DropshipDragSound`, `DropshipDropSound` | `.BuyClickSound`, `.SellClickSound`, `.ArrowsClickSound`, `.StartingDragDropSound`, `.EndingDragDropSound` | `GenericClick`, `SellSound`, `GUITabSound`, none, none |
+
+### Not planned for now
+
+The loadout is for the start of a game only. These PR 2270 features get no
+VERA name for now: the superweapon keys (`OpenWindow`, `Launch`, `Carrier`,
+`PersistentCargo`, `VeteranLevel`, `PreloadCargo` and the per-superweapon
+overrides), `RememberPurchasedCargo`, trigger action 900 (open the screen
+again), and VERA versions of action 901. The Phobos action 901 already ported
+stays as it is, behind the Phobos switch.
+
+The stock rules digest stays the same: a game that sets none of these keys
+reads exactly what it reads today.

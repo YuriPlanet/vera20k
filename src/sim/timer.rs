@@ -56,6 +56,16 @@ impl CdTimer {
         self.duration
     }
 
+    /// Move a running timer's anchor `frames` later, as if those frames never
+    /// passed for it (the online dropship loadout phase). A paused timer keeps
+    /// its stored remainder.
+    #[inline]
+    pub fn delay(&mut self, frames: i32) {
+        if self.start_frame != PAUSED_START_FRAME {
+            self.start_frame = self.start_frame.wrapping_add(frames);
+        }
+    }
+
     /// Re-anchor this timer and replace its countdown duration.
     #[inline]
     pub fn start(&mut self, current_frame: i32, duration: i32) {

@@ -59,7 +59,17 @@ In VERA20K the carrier is the TeamType's task force, which must hold exactly
 one dropship class (an `IsDropship=yes` aircraft, or `DSHP`), as for the
 Tiberian Sun delivery.
 
-## Not ported yet
+## Drag and drop
+
+The screen's drag and drop, frames, tooltip, title, pilot and row lights
+follow PR 2270 in every game, with or without Phobos keys
+([dropship loadout](dropship-loadout.md)).
+
+## Paused until PR 2270 merges
+
+These keys wait for Phobos to merge pull request 2270. Those that fit a
+start-of-game loadout get VERA names first
+([planned keys](dropship-loadout.md#planned-vera-keys-draft-for-review)):
 
 - The SuperWeapon keys.
 - Trigger action 900, Open Dropship Loadout Window, and the screen opening
@@ -68,8 +78,8 @@ Tiberian Sun delivery.
 - `DropshipN.FixedUnits` and `.InitialUnits`, `RememberPurchasedCargo`.
 - A country's own `AllowableUnits` lists (the map's `[Basic]` lists apply to
   every country).
-- `AllowableUnitsN` lists, the art, position, palette, theme, EVA and sound
-  keys, and drag and drop.
+- `AllowableUnitsN` lists, and the art, position, palette, theme, EVA and
+  sound keys.
 - Phobos prices cameos with the house's actual cost (`GetActualCost`);
   VERA20K multiplies the raw `Cost=`.
 
