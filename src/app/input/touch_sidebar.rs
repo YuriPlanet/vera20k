@@ -332,8 +332,13 @@ fn take(input: &MatchInputState, scene: &Scene, at: PhysicalPosition<f64>) -> Op
             item.queue_category,
             ProductionCategory::Building | ProductionCategory::Defense
         );
+    let menu_allowed = !item.is_superweapon
+        && (!item.at_build_limit
+            || item.queued_count > 0
+            || item.is_building_this_type
+            || item.is_ready);
     Some(Kind::Strip {
-        type_id: (!item.is_superweapon).then_some(item.type_id),
+        type_id: menu_allowed.then_some(item.type_id),
         cameo: rect,
         category,
         ready_building,
@@ -423,8 +428,10 @@ fn lifted(input: &mut MatchInputState, scene: &Scene, finger: Finger, touch: &To
         Kind::Strip {
             scrolling: false, ..
         } => {
-            let still = distance(touch.location, finger.origin) <= drag_threshold(scene);
-            let button = if held >= LONG_PRESS && still {
+            if distance(touch.location, finger.origin) > drag_threshold(scene) {
+                return Vec::new();
+            }
+            let button = if held >= LONG_PRESS {
                 MouseButton::Right
             } else {
                 MouseButton::Left

@@ -171,13 +171,15 @@ pub(crate) fn restore_tactical_view(
 }
 
 /// Whether the player zooms the camera: by the wheel (`MouseWheelZoom=`), or
-/// by Android's touch HUD pinch ([`pinch_zoom`]), which zooms whether or not
-/// that is on.
+/// by Android's touch pinch ([`apply_touch_pinch`]), which zooms whether or
+/// not that is on.
 pub(crate) fn player_zooms(settings: &RetailOptionsProfile) -> bool {
     #[cfg(target_os = "android")]
-    if crate::touch_hud::active() {
+    {
+        let _ = settings;
         return true;
     }
+    #[cfg(not(target_os = "android"))]
     settings.mouse_wheel_zoom()
 }
 
@@ -1938,7 +1940,9 @@ pub(crate) fn apply_touch_pinch(
     let from = zoom.map_or((pinch.from.x as f32, pinch.from.y as f32), |zoom| {
         zoom.window_to_source(pinch.from.x as f32, pinch.from.y as f32)
     });
-    if match_state.match_presentation.in_game_menu.is_open()
+    if match_state.paused()
+        || crate::app::input::campaign_input::is_locked(match_state)
+        || match_state.match_presentation.in_game_menu.is_open()
         || !viewport_contains(
             tactical_viewport_px(
                 platform,

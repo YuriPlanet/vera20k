@@ -993,6 +993,12 @@ pub(crate) fn apply_cameo_menu(
         .map(|item| item.state)
         .collect()
     };
+    let buildable = match_state
+        .match_presentation
+        .sidebar_projection
+        .view()
+        .and_then(|view| view.items.iter().find(|item| item.type_id == type_id))
+        .is_some_and(|item| !item.at_build_limit);
     match action {
         CameoMenuAction::Build(count) => {
             match_state.input.build_repeat.stop(type_id);
@@ -1019,7 +1025,7 @@ pub(crate) fn apply_cameo_menu(
                 type_id,
             );
             let more = if held { count } else { count - 1 };
-            if count > 1 && more > 0 {
+            if buildable && count > 1 && more > 0 {
                 // Silently, as Shift-Click Batch Queue adds them.
                 let mut sounds = UiSounds::default();
                 super::commands::queue_build_by_type(
@@ -1048,7 +1054,9 @@ pub(crate) fn apply_cameo_menu(
                 play(match_state, audio, sounds);
                 return;
             }
-            match_state.input.build_repeat.toggle(type_id);
+            if buildable {
+                match_state.input.build_repeat.toggle(type_id);
+            }
             // A held build goes on; an idle strip starts the first copy now,
             // and `build_repeat::top_up` keeps one more waiting.
             cameo_menu_press(
@@ -1095,6 +1103,13 @@ pub(crate) fn apply_cameo_menu(
         }
         CameoMenuAction::Cancel => {
             match_state.input.build_repeat.stop(type_id);
+            if matches!(
+                category,
+                crate::sim::production::ProductionCategory::Building
+                    | crate::sim::production::ProductionCategory::Defense
+            ) {
+                match_state.input.cancel_building_placement();
+            }
             if !queue_states(match_state).is_empty() {
                 let mut sounds = UiSounds::default();
                 super::commands::cancel_build_by_type(

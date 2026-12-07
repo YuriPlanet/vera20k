@@ -194,7 +194,9 @@ fn team_buttons(
     for button in buttons {
         let rect = [left, y, wide, size];
         let pressed = held.is_some_and(|(b, _)| b == button);
-        let rgba = if held.is_some_and(|(b, t)| b == button && t >= ASSIGN_PRESS) {
+        let rgba = if matches!(button, TeamButton::Team(_))
+            && held.is_some_and(|(b, t)| b == button && t >= ASSIGN_PRESS)
+        {
             [0.75, 0.55, 0.1, 0.85]
         } else if pressed {
             [0.25, 0.45, 0.6, 0.85]
@@ -264,14 +266,25 @@ fn quantity_menu(
     let font = &renderer.bit_font;
     let line = font.cell_height() * scale;
     let row_h = (34.0 * unit).round();
-    let menu_w = (120.0 * unit).round();
+    let labels: [String; ACTIONS.len()] = ACTIONS.map(|action| match action {
+        CameoMenuAction::Build(n) => n.to_string(),
+        CameoMenuAction::Endless => crate::i18n::tr("VERA:TouchMenuEndless"),
+        CameoMenuAction::Hold => crate::i18n::tr("VERA:TouchMenuHold"),
+        CameoMenuAction::Cancel => crate::i18n::tr("VERA:Cancel"),
+    });
+    let pad = (12.0 * unit).round();
+    let max_label_w = labels
+        .iter()
+        .map(|label| text_width(font, label, scale))
+        .fold(0.0_f32, f32::max);
+    let menu_w = (120.0 * unit).round().max((max_label_w + 2.0 * pad).ceil());
     let gap = (2.0 * unit).round();
     let total = ACTIONS.len() as f32 * (row_h + gap) - gap;
     let x = (menu.cameo[0] - menu_w - gap).max(0.0);
     let y =
         (menu.cameo[1] + menu.cameo[3] / 2.0 - total / 2.0).clamp(0.0, (height - total).max(0.0));
     let endless = input.build_repeat.is_repeating(&menu.type_id);
-    for (i, action) in ACTIONS.into_iter().enumerate() {
+    for (i, (action, label)) in ACTIONS.into_iter().zip(labels).enumerate() {
         let rect = [x, y + i as f32 * (row_h + gap), menu_w, row_h];
         let offered = cameo_menu::offers(menu.category, action, panels.shift_queue);
         let rgba = if action == CameoMenuAction::Endless && endless {
@@ -280,12 +293,6 @@ fn quantity_menu(
             [0.05, 0.1, 0.15, 0.92]
         };
         frame(&mut panel, rect, rgba, unit);
-        let label = match action {
-            CameoMenuAction::Build(n) => n.to_string(),
-            CameoMenuAction::Endless => crate::i18n::tr("VERA:TouchMenuEndless"),
-            CameoMenuAction::Hold => crate::i18n::tr("VERA:TouchMenuHold"),
-            CameoMenuAction::Cancel => crate::i18n::tr("VERA:Cancel"),
-        };
         let w = text_width(font, &label, scale);
         let rgb = if offered { [1.0; 3] } else { [0.45; 3] };
         panel.texts.push((
