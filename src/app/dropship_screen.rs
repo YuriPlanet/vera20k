@@ -1484,8 +1484,28 @@ fn tooltip(
             cost_color,
         )
     });
+    // Phobos `UIDescription`, light grey under a small gap (the GIF's trait
+    // list comes from a mod's descriptions).
+    let description: Vec<String> = ty
+        .object(rules)
+        .and_then(|object| object.ui_description.as_deref())
+        .map(|key| {
+            strings
+                .table()
+                .and_then(|table| table.get(key))
+                .map_or_else(|| key.to_owned(), str::to_owned)
+        })
+        .map(|text| text.split('\n').map(str::to_owned).collect())
+        .unwrap_or_default();
     let mut width = font.text_width(&name) as i32;
     let mut height = line;
+    for text in &description {
+        width = width.max(font.text_width(text) as i32);
+        height += line;
+    }
+    if !description.is_empty() {
+        height += 4;
+    }
     for (label, value, _) in available.iter().chain(cost_line.iter()) {
         width = width.max((font.text_width(label) + font.text_width(value)) as i32);
         height += line + 2;
@@ -1519,6 +1539,13 @@ fn tooltip(
             *color,
         );
         cy += line + 2;
+    }
+    if !description.is_empty() {
+        cy += 2;
+    }
+    for value in &description {
+        text(texts, renderer, value, x + padding, cy, [200.0 / 255.0; 3]);
+        cy += line;
     }
 }
 
