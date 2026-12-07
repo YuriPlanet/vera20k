@@ -110,6 +110,15 @@ thread_local! {
         const { std::cell::Cell::new(None) };
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Test builds: the Dummy, by its state's address, whose stamps this
+    /// thread records, and the stamps so far; see
+    /// [`SharedCellDummy::trace_stamps`].
+    static STAMP_TRACE: std::cell::RefCell<Option<(usize, Vec<(i16, i16)>)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 /// An open [`SharedCellDummy::detach`] run of this thread. Dropping it ends
 /// the run and resumes the enclosing one, if any.
 #[must_use = "dropping the run ends it at once"]
@@ -629,8 +638,29 @@ impl SharedCellDummy {
 
     /// Stamp only CellClass+0x24, preserving the live level and slope bytes.
     pub fn stamp_coord(&self, x: i32, y: i32) {
+        #[cfg(test)]
+        {
+            STAMP_TRACE.with_borrow_mut(|trace| {
+                if let Some((address, stamps)) = trace
+                    && *address == self.address()
+                {
+                    stamps.push((x as i16, y as i16));
+                }
+            });
+        }
         let coord = u64::from(x as i16 as u16) | (u64::from(y as i16 as u16) << 16);
         self.update_cell_word(|current| (current & !0xffff_ffff) | coord);
+    }
+
+    /// Test builds: `work`'s result and each coordinate it stamped on this
+    /// Dummy from this thread, in order and with repeats, in a detached run
+    /// or not.
+    #[cfg(test)]
+    pub(crate) fn trace_stamps<R>(&self, work: impl FnOnce() -> R) -> (R, Vec<(i16, i16)>) {
+        let enclosing = STAMP_TRACE.replace(Some((self.address(), Vec::new())));
+        let result = work();
+        let traced = STAMP_TRACE.replace(enclosing);
+        (result, traced.map(|(_, stamps)| stamps).unwrap_or_default())
     }
 
     /// Run `work` with this Dummy's packed coordinate/level/slope word private
