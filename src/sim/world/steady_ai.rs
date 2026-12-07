@@ -9,11 +9,11 @@
 //! four, moving or standing, finds every step off but
 //! - the `+0xC4` counter (`0x006FA646`), which every visit steps;
 //! - the common stage clock (Techno6FABC4), on the frames it advances;
+//! - the estimated health's recover (Techno6F9F6E), on the frames it moves;
 //! - `MissionClass::AI @ 0x005B3060`'s handler, when its dispatch timer runs
 //!   out;
 //! - the passive block (`0x006FA65A`), when its targeting timer runs out and
 //!   the block would act;
-//! - the estimated health's recover (Techno6F9F6E), on the frames it moves;
 //! - the voice probe (Techno6F9EBB), while the client waits on its voice;
 //! - with a target, the illegal drop (`0x006FA472`) on every sixteenth
 //!   frame, the reach block (`0x006FAB48`) outside a team, and the allied
@@ -49,9 +49,9 @@
 //! ([`Simulation::steady_ai_visit`]) asks the rest of the list, which read
 //! timers, the frame, the client's voice set, its team, its house's heal
 //! count, its target's owner and, with a mission queued, whether it is
-//! ready to commence it; when none acts, it steps the counter and
-//! the stage clock in place of the visit. The rest of the turn (the
-//! locomotor, the fire visit) runs as before.
+//! ready to commence it; when none acts, it steps the counter, the stage
+//! clock and the estimated health in place of the visit. The rest of the
+//! turn (the locomotor, the fire visit) runs as before.
 //!
 //! Only Units and Infantry are marked, under idle sleeping's switch and
 //! gates: no extension's unsorted per-visit steps, no campaign (its shroud
@@ -131,9 +131,11 @@ impl Simulation {
             self.map.resolved_terrain.as_ref(),
             &self.map.shared_cell_dummy,
         );
+        let counted_recover = counted_recover();
         let (acts, stamped) = dummy.detached_stamps(|| {
             steady_visit_acts(
                 true,
+                counted_recover,
                 self.playfield_bounds(),
                 self.playfield_size_height(),
                 &self.substrate.occupancy,
@@ -185,8 +187,16 @@ impl Simulation {
             );
             return outcome;
         }
-        // The `+0xC4` step (`0x006FA646`) and the stage clock, the visit's
-        // two writes (`world::techno_ai::common_body`).
+        // The estimate's recover (Techno6F9F6E), the `+0xC4` step
+        // (`0x006FA646`) and the stage clock, the visit's writes
+        // (`world::techno_ai::common_body`).
+        if self
+            .substrate
+            .entities
+            .recover_estimated_health(id, self.session.binary_frame())
+        {
+            self.idle_sleep.steady_recovers += 1;
+        }
         self.substrate.entities.count_mission_ai_visit(id);
         super::techno_ai::stage_step(
             &mut self.substrate.entities,
@@ -255,13 +265,15 @@ fn gattling_sound_step(
     );
 }
 
-/// Whether steady `id`'s visit acts on more than its counter and stage
-/// clock this frame: its queued mission commences, its mission handler
-/// (asked only with `handler`) or passive block is due, its estimated
-/// health moves, the client waits on its voice, a target step that reads
-/// more than the object asks, or a house heal arm heals it.
+/// Whether steady `id`'s visit acts on more than its counter, stage clock
+/// and estimated health this frame: its queued mission commences, its
+/// mission handler (asked only with `handler`) or passive block is due, the
+/// client waits on its voice, a target step that reads more than the object
+/// asks, or a house heal arm heals it. Without `counted_recover` (tests),
+/// the estimate's recover acts too, as before the counted visit made it.
 pub(super) fn steady_visit_acts(
     handler: bool,
+    counted_recover: bool,
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
     occupancy: &OccupancyGrid,
@@ -295,9 +307,10 @@ pub(super) fn steady_visit_acts(
         return true;
     };
     (handler && entity.mission_handler_due(frame))
-        || entities
-            .estimated_health_at(slot)
-            .recovers(entity.health.current(), frame)
+        || (!counted_recover
+            && entities
+                .estimated_health_at(slot)
+                .recovers(entity.health.current(), frame))
         || (entities.passive_scan_at(slot).timer().due(frame)
             && super::techno_ai::passive_block_acts(
                 occupancy,
@@ -394,9 +407,35 @@ pub(super) fn steady_move_handler(entity: &GameEntity) -> bool {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static SERIAL_RECOVER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Tests: on this thread, send every steady object whose estimated health
+/// recovers to its full visit, as before the counted visit made the
+/// recover.
+#[cfg(test)]
+pub(crate) fn serial_recover_for_test(serial: bool) {
+    SERIAL_RECOVER.set(serial);
+}
+
+/// Whether the counted visit makes the estimate's recover (tests may say
+/// no). The planner runs on worker threads, so the pass reads this on the
+/// thread that starts it (`world::parallel_ai::compute_pre_move_batch`).
+#[cfg(test)]
+pub(super) fn counted_recover() -> bool {
+    !SERIAL_RECOVER.get()
+}
+
+#[cfg(not(test))]
+pub(super) const fn counted_recover() -> bool {
+    true
+}
+
 /// Check mode: what steady `id`'s visit must leave, and whether its check
 /// compares the state hash too: once a frame, on a visit that leaves the
-/// stage clock as it is.
+/// stage clock and the estimated health as they are.
 fn steady_check(
     entities: &EntityStore,
     idle_sleep: &mut IdleSleep,
@@ -408,14 +447,20 @@ fn steady_check(
         .get_in_hot_slot(id)
         .expect("a steady object is stored");
     let mut expected = entity.clone();
-    let expected_hot = entities.hot_at(slot);
+    let mut expected_hot = entities.hot_at(slot);
+    let recovers = entities
+        .estimated_health_at(slot)
+        .recovers(entity.health.current(), binary_frame);
+    if recovers {
+        expected_hot.recover_estimated_health(entity.health.current(), binary_frame);
+    }
     expected.settle_sleep(1);
     let now = binary_frame as i32;
     let stage = !quiet && expected.native_stage().advances(now);
     if stage {
         expected.tick_native_stage(now);
     }
-    let hash = !stage && idle_sleep.steady_hashed != binary_frame.wrapping_add(1);
+    let hash = !stage && !recovers && idle_sleep.steady_hashed != binary_frame.wrapping_add(1);
     if hash {
         idle_sleep.steady_hashed = binary_frame.wrapping_add(1);
     }
