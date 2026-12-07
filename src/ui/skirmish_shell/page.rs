@@ -53,12 +53,12 @@ const CONTROLS: [(u16, Target); 19] = [
         Target::OwnerDrawButton(OwnerDrawButton::StartGame0x617),
     ),
     (
-        0x7101,
-        Target::OwnerDrawButton(OwnerDrawButton::GameOptions),
-    ),
-    (
         0x5AA,
         Target::OwnerDrawButton(OwnerDrawButton::ChooseMap0x5aa),
+    ),
+    (
+        0x7101,
+        Target::OwnerDrawButton(OwnerDrawButton::GameOptions),
     ),
     (0x7102, Target::OwnerDrawButton(OwnerDrawButton::Setups)),
     (
