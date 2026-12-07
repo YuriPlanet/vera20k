@@ -28,6 +28,7 @@ use crate::rules::sound_ini::SoundReference;
 use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::bomb::BombList;
 use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::cloak_disguise::unit_disguise_update_writes_nothing;
 use crate::sim::combat::combat_weapon;
 use crate::sim::combat::fire_error::FireError;
 use crate::sim::combat::fire_error_world::FireSubject;
@@ -144,7 +145,8 @@ pub(crate) struct FireAnswer {
 /// decision only if no earlier visit has written it or its target, and its
 /// fire visit takes it only while the target is still unwritten; otherwise
 /// it decides again. Its own visit's writes before it asks (the ion-blast
-/// lift clear, fear decay) are again none a fire decision reads. A cell
+/// lift clear, fear decay, a Mirage's disguise update) are again none a
+/// fire decision reads. A cell
 /// target is never offered, since the stamps cover only objects, nor a
 /// decision that read other state an earlier visit can change
 /// (`answer_reads_only_stamped`), nor one whose lookups wrote the shared
@@ -170,6 +172,10 @@ pub(crate) struct FireAnswers {
     /// by side so far ([`PostTurnPlan::PureInfantry`]'s `blocked`), for
     /// sim-bench and tests.
     blocked_men: u64,
+    /// `CanDisguise=` Units whose disguise update wrote nothing that the
+    /// pass planned side by side so far ([`PostTurnPlan::PureUnit`]'s
+    /// `disguiser`), for sim-bench and tests.
+    disguisers: u64,
     /// Tests: offer nothing, so every fire visit decides again.
     #[cfg(test)]
     off: bool,
@@ -231,15 +237,21 @@ impl FireAnswers {
     }
 
     /// Count the infantrymen of one pass's `plans` planned side by side
-    /// whose loop was finished, and those whose failed-path byte was set.
+    /// whose loop was finished, those whose failed-path byte was set, and
+    /// the `CanDisguise=` Units.
     pub(crate) fn note_finished_loops(&mut self, plans: &[PostTurnPlan]) {
         for plan in plans {
-            if let PostTurnPlan::PureInfantry {
-                loop_over, blocked, ..
-            } = *plan
-            {
-                self.finished_loops += u64::from(loop_over);
-                self.blocked_men += u64::from(blocked);
+            match *plan {
+                PostTurnPlan::PureInfantry {
+                    loop_over, blocked, ..
+                } => {
+                    self.finished_loops += u64::from(loop_over);
+                    self.blocked_men += u64::from(blocked);
+                }
+                PostTurnPlan::PureUnit { disguiser, .. } => {
+                    self.disguisers += u64::from(disguiser);
+                }
+                PostTurnPlan::Deferred | PostTurnPlan::DeferredFire(_) => {}
             }
         }
     }
@@ -254,6 +266,11 @@ impl FireAnswers {
     /// planned side by side so far.
     pub(crate) fn blocked_men(&self) -> u64 {
         self.blocked_men
+    }
+
+    /// How many `CanDisguise=` Units the passes planned side by side so far.
+    pub(crate) fn disguisers(&self) -> u64 {
+        self.disguisers
     }
 
     /// Drop the offer, once its visit has ended.
@@ -295,6 +312,7 @@ thread_local! {
     static SERIAL_GATTLING_TAIL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static SERIAL_DEFAULT_ARM: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static SERIAL_BLOCKED_ENTRY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static SERIAL_DISGUISE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Tests: on this thread, leave every Gattling unit's post-movement turn to
@@ -332,6 +350,13 @@ pub(crate) fn serial_blocked_entry_for_test(serial: bool) {
     SERIAL_BLOCKED_ENTRY.set(serial);
 }
 
+/// Tests: on this thread, leave every `CanDisguise=` Unit to the serial
+/// walk, as before its disguise update was planned.
+#[cfg(test)]
+pub(crate) fn serial_disguise_for_test(serial: bool) {
+    SERIAL_DISGUISE.set(serial);
+}
+
 /// The test switches, read on the calling thread for the planners on the
 /// workers.
 #[derive(Clone, Copy)]
@@ -339,6 +364,7 @@ struct PlanSwitches {
     serial_gattling: bool,
     default_arm: bool,
     blocked_entry: bool,
+    disguise: bool,
 }
 
 /// A pure Gattling's firing-update tail (`gattling::unit_fire_update_tail`):
@@ -367,6 +393,8 @@ pub(crate) enum PostTurnPlan {
         /// plans ([`GattlingTail`]), which charges or winds down the stage
         /// and advances `+0x148` by the value it leaves.
         gattling: Option<UnitFireOutcome>,
+        /// A `CanDisguise=` Unit, whose disguise update writes nothing.
+        disguiser: bool,
     },
     /// Infantry post-movement turn has no world side effects beyond optional
     /// fear decay and sleep state recording.
@@ -400,12 +428,14 @@ pub(crate) fn compute_post_turn_batch(
         serial_gattling: serial_gattling_tail(),
         default_arm: !SERIAL_DEFAULT_ARM.get(),
         blocked_entry: !SERIAL_BLOCKED_ENTRY.get(),
+        disguise: !SERIAL_DISGUISE.get(),
     };
     #[cfg(not(test))]
     let switches = PlanSwitches {
         serial_gattling: serial_gattling_tail(),
         default_arm: true,
         blocked_entry: true,
+        disguise: true,
     };
     crate::sim::parallel::filter_map_indices(candidates.len(), |idx| {
         let candidate = candidates[idx];
@@ -461,6 +491,7 @@ pub(crate) fn apply_pure_post_turn_batch(
                 advance_turret_anim,
                 facing_write,
                 gattling,
+                disguiser: _,
             } => {
                 if let Some(outcome) = gattling {
                     gattling_tails.push(GattlingTail {
@@ -600,14 +631,9 @@ fn compute_post_turn_one(
         return PostTurnPlan::Deferred;
     }
     match entity.category() {
-        EntityCategory::Unit => compute_pure_unit(
-            view,
-            candidate.id,
-            slot,
-            entity,
-            quiet,
-            switches.serial_gattling,
-        ),
+        EntityCategory::Unit => {
+            compute_pure_unit(view, candidate.id, slot, entity, quiet, switches)
+        }
         EntityCategory::Infantry => {
             compute_pure_infantry(view, candidate.id, slot, entity, quiet, switches)
         }
@@ -658,7 +684,7 @@ fn compute_pure_unit(
     slot: EntitySlot,
     entity: &GameEntity,
     quiet: bool,
-    serial_gattling: bool,
+    switches: PlanSwitches,
 ) -> PostTurnPlan {
     if !shared_foot_tail_is_pure(view, entity, quiet) {
         return PostTurnPlan::Deferred;
@@ -670,7 +696,22 @@ fn compute_pure_unit(
     ) else {
         return PostTurnPlan::Deferred;
     };
-    if (obj.can_disguise && !obj.perma_disguise)
+    // The disguise update follows the Foot tail (`0x0073649C`) and
+    // precedes the firing suffix; a Unit it writes, or one that draws its
+    // pick, goes to the serial walk, which runs it.
+    let disguiser = obj.can_disguise && !obj.perma_disguise;
+    if (disguiser
+        && !(switches.disguise
+            && unit_disguise_update_writes_nothing(
+                view.occupancy,
+                view.entities,
+                view.interner,
+                view.session,
+                view.alliances,
+                view.resolved_terrain,
+                stable_id,
+                view.rules,
+            )))
         || entity.sinking.is_active()
         || obj.small_visceroid
         || obj.large_visceroid
@@ -740,9 +781,10 @@ fn compute_pure_unit(
             advance_turret_anim: false,
             facing_write: None,
             gattling: None,
+            disguiser,
         };
     }
-    if obj.is_gattling && serial_gattling {
+    if obj.is_gattling && switches.serial_gattling {
         return PostTurnPlan::Deferred;
     }
 
@@ -929,6 +971,7 @@ fn compute_pure_unit(
         advance_turret_anim,
         facing_write,
         gattling,
+        disguiser,
     }
 }
 

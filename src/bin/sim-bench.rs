@@ -1710,6 +1710,10 @@ fn main() -> Result<(), String> {
         "blocked_men planned={}",
         runtime.simulation.blocked_men_planned()
     );
+    println!(
+        "disguisers planned={}",
+        runtime.simulation.disguisers_planned()
+    );
     if matches!(plan, Plan::Skirmish) {
         print_computer_houses(runtime, computers);
     }
