@@ -2028,7 +2028,7 @@ impl Simulation {
                             ) {
                                 if gattling {
                                     super::steady_ai::steady_gattling_sound_at(
-                                        self,
+                                        self.client_world(),
                                         candidate.slot,
                                         stable_id,
                                         rules,

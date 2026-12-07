@@ -187,7 +187,7 @@ impl Simulation {
             self.session.binary_frame(),
             id,
         );
-        steady_gattling_sound(self, id, rules, &mut ctx.effects);
+        steady_gattling_sound(self.client_world(), id, rules, &mut ctx.effects);
         ObjectAiOutcome::visited()
     }
 }
@@ -198,7 +198,7 @@ impl Simulation {
 /// nothing a steady visit counts moves the object, so the count makes it at
 /// the Location the full visit would.
 pub(super) fn steady_gattling_sound(
-    sim: &Simulation,
+    world: super::ClientWorld<'_>,
     id: u64,
     rules: &RuleSet,
     effects: &mut super::FrameEffects<'_>,
@@ -206,19 +206,20 @@ pub(super) fn steady_gattling_sound(
     if !effects.has_sound_boundary() {
         return;
     }
-    if let Some(entity) = sim.substrate.entities.get(id)
-        && sim
+    if let Some(entity) = world.entities().get(id)
+        && world
+            .interner()
             .object_type(entity.type_ref(), rules)
             .is_some_and(|object| object.is_gattling)
     {
-        gattling_sound_step(sim, entity, id, rules, effects);
+        gattling_sound_step(world, entity, id, rules, effects);
     }
 }
 
 /// [`steady_gattling_sound`] for the Phase 1 commit of a Gattling its plan
 /// found (`PreMovePlan::SteadyFoot`'s `gattling`), read at its slot.
 pub(super) fn steady_gattling_sound_at(
-    sim: &Simulation,
+    world: super::ClientWorld<'_>,
     slot: crate::sim::entity_store::EntitySlot,
     id: u64,
     rules: &RuleSet,
@@ -227,21 +228,21 @@ pub(super) fn steady_gattling_sound_at(
     if !effects.has_sound_boundary() {
         return;
     }
-    if let Some((_, entity)) = sim.substrate.entities.get_at_slot(slot, id) {
-        gattling_sound_step(sim, entity, id, rules, effects);
+    if let Some((_, entity)) = world.entities().get_at_slot(slot, id) {
+        gattling_sound_step(world, entity, id, rules, effects);
     }
 }
 
 /// The client's loop move on the Gattling's `+0x4A4` handle.
 fn gattling_sound_step(
-    sim: &Simulation,
+    world: super::ClientWorld<'_>,
     entity: &GameEntity,
     id: u64,
     rules: &RuleSet,
     effects: &mut super::FrameEffects<'_>,
 ) {
     effects.update_looping_sound(
-        || sim.client_world(),
+        || world,
         rules,
         crate::sim::combat::gattling::gattling_sound_owner(id),
         Simulation::movement_sound_world(entity),
