@@ -28,21 +28,26 @@ enum Case {
     Blocked,
     /// His failed-path byte set, and his cell flooded under him.
     BlockedInWater,
+    /// His failed-path byte set, on the map's last row: the cell south-east
+    /// of his is off the map.
+    BlockedAtEdge,
 }
 
-/// One Movement_Actions visit of a `type_id` man standing at (10,10) on a
-/// retail arena that a Water column at x 16 splits, holding `nav` as his
-/// NavCom: whether he keeps it (or drops it to none). A standing man's turn
-/// is first planned as Phase 3 plans it (`combat::parallel_fire`), which
-/// must leave him to the serial walk exactly when he drops it.
+/// One Movement_Actions visit of a `type_id` man standing at (10,10) (at
+/// (10,31) when [`Case::BlockedAtEdge`]) on a retail 32-cell arena that a
+/// Water column at x 16 splits, holding `nav` as his NavCom: whether he keeps
+/// it (or drops it to none). A standing man's turn is first planned as Phase
+/// 3 plans it (`combat::parallel_fire`), which must leave him to the serial
+/// walk exactly when the walk drops it or stamps the Dummy.
 fn visit(type_id: &str, nav: NavTargetRef, case: Case) -> Option<bool> {
     let rules: RuleSet = crate::rules::retail_ini_fixture::retail_unlayered_rules_with_art()?;
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
     intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     crate::sim::arena_fixture::flood(&mut sim, &rules, 32, (0..32).map(|y| (16, y)));
+    let row = if case == Case::BlockedAtEdge { 31 } else { 10 };
     let id = sim
-        .spawn_object(type_id, "Americans", 10, 10, 0, &rules)
+        .spawn_object(type_id, "Americans", 10, row, 0, &rules)
         .unwrap();
     let partner = sim
         .spawn_object("E1", "Americans", 8, 8, 0, &rules)
@@ -89,7 +94,7 @@ fn visit(type_id: &str, nav: NavTargetRef, case: Case) -> Option<bool> {
     man.navigation.set_nav_com_for_test(Some(nav));
     match case {
         Case::Plain | Case::EnemyPlant => {}
-        Case::Blocked | Case::BlockedInWater => man
+        Case::Blocked | Case::BlockedInWater | Case::BlockedAtEdge => man
             .infantry
             .as_mut()
             .unwrap()
@@ -119,14 +124,25 @@ fn visit(type_id: &str, nav: NavTargetRef, case: Case) -> Option<bool> {
             "the stopped Move prefix stays out of these rows"
         );
     }
-    let plan = matches!(case, Case::Plain | Case::Blocked | Case::BlockedInWater).then(|| {
+    let blocked = matches!(
+        case,
+        Case::Blocked | Case::BlockedInWater | Case::BlockedAtEdge
+    );
+    let plan = (case == Case::Plain || blocked).then(|| {
         // Ready, his loop under way: the sequencer leaves him be.
         let man = sim.substrate.entities.get_mut(id).unwrap();
         man.mission_leaf.set_infantry_doing_verified(0).unwrap();
         man.set_native_stage_value(-1);
         crate::sim::combat::parallel_fire::plan_post_turns_for_test(&sim, &rules, &[id])[0]
     });
+    let dummy = sim.effective_shared_cell_dummy().state_words();
     sim.infantry_movement_actions(id, &rules, None, &mut FrameEffects::default());
+    let stamped = sim.effective_shared_cell_dummy().state_words() != dummy;
+    assert_eq!(
+        stamped,
+        case == Case::BlockedAtEdge,
+        "{type_id} {case:?}: the walk's lookups stamped the Dummy"
+    );
     let after = sim.substrate.entities.get(id).unwrap().navigation.nav_com();
     assert!(
         after.is_none() || after == Some(nav),
@@ -135,9 +151,15 @@ fn visit(type_id: &str, nav: NavTargetRef, case: Case) -> Option<bool> {
     if let Some(plan) = plan {
         assert_eq!(
             plan == PostTurnPlan::Deferred,
-            after.is_none(),
+            after.is_none() || stamped,
             "{type_id} {case:?} {nav:?}: planned {plan:?}"
         );
+        if let PostTurnPlan::PureInfantry {
+            blocked: planned, ..
+        } = plan
+        {
+            assert_eq!(planned, blocked, "{type_id} {case:?}: counted as blocked");
+        }
     }
     Some(after.is_some())
 }
@@ -173,14 +195,29 @@ fn an_infantryman_drops_a_nav_com_he_cannot_reach() {
 /// A blocked man (`+0x6DC`) keeps a NavCom he cannot reach when his
 /// Can_Enter_Cell answers 7 for his own cell, as it does once the cell under
 /// him is water, and drops it on dry ground as an unblocked man does. Phase
-/// 3 plans his turn side by side whenever he keeps it.
+/// 3 plans his turn side by side whenever he keeps it, except on the map's
+/// last row, where the ask looks up the cell south-east of his, off the map,
+/// and so stamps the Dummy.
 #[test]
 fn a_blocked_infantryman_keeps_his_nav_com_only_where_he_cannot_stand() {
     let Some(kept) = visit("E1", ACROSS, Case::Blocked) else {
         return;
     };
     assert!(!kept, "blocked on dry ground");
-    assert!(visit("E1", ACROSS, Case::BlockedInWater).unwrap(), "blocked in water");
-    assert!(visit("E1", NEAR, Case::Blocked).unwrap(), "blocked, reachable");
-    assert!(visit("E1", NEAR, Case::BlockedInWater).unwrap(), "in water, reachable");
+    assert!(
+        visit("E1", ACROSS, Case::BlockedInWater).unwrap(),
+        "blocked in water"
+    );
+    assert!(
+        visit("E1", NEAR, Case::Blocked).unwrap(),
+        "blocked, reachable"
+    );
+    assert!(
+        visit("E1", NEAR, Case::BlockedInWater).unwrap(),
+        "in water, reachable"
+    );
+    assert!(
+        visit("E1", NEAR, Case::BlockedAtEdge).unwrap(),
+        "at the edge, reachable"
+    );
 }

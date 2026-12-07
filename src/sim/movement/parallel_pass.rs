@@ -268,6 +268,51 @@ pub(crate) enum PureMove {
     },
 }
 
+impl PureMove {
+    /// Whether the commit takes the mover's record for writing, on
+    /// [`apply_pure_one`]'s conditions; a hint's answer, for the commit's
+    /// prefetch, which a wrong one costs only time.
+    fn writes_entity(self) -> bool {
+        match self {
+            PureMove::NoOp => false,
+            PureMove::RestingSlope { slope } => slope.is_some(),
+            PureMove::WalkIdle { write } | PureMove::WalkClearDoing { write } => write,
+            PureMove::WalkNoQueueDeferPath {
+                write_clear_doing, ..
+            } => write_clear_doing,
+            PureMove::TrackTail {
+                slope,
+                latch,
+                clear_head,
+                clear_residual,
+                rest_speed_zero,
+                ..
+            } => {
+                slope.is_some()
+                    || latch.is_some()
+                    || clear_head
+                    || clear_residual
+                    || rest_speed_zero
+            }
+            PureMove::TrackDoorWait {
+                slope,
+                latch,
+                bridge_mismatch,
+                clear_residual,
+                rest_speed_zero,
+                ..
+            } => {
+                slope.is_some()
+                    || latch.is_some()
+                    || bridge_mismatch
+                    || clear_residual
+                    || rest_speed_zero
+            }
+            _ => true,
+        }
+    }
+}
+
 /// Evaluate movement plans for all `candidates` in parallel over immutable
 /// narrow component borrows.
 pub(crate) fn compute_movement_batch(
@@ -305,6 +350,14 @@ pub(crate) fn apply_pure_movement_batch(
     let mut deferred = Vec::new();
     let mut claimed_vehicle_cells: LookupSet<(u16, u16)> = LookupSet::default();
     for (idx, (candidate, &plan)) in candidates.iter().zip(plans.iter()).enumerate() {
+        // VERA-only (sim-scale, results unchanged): ask for what the commit a
+        // few plans on writes (`util::prefetch`).
+        if let Some(&MovePlan::Pure { slot, update }) =
+            plans.get(idx + crate::util::prefetch::COMMIT_AHEAD)
+            && update.writes_entity()
+        {
+            entities.warm_movement_at(slot);
+        }
         match plan {
             MovePlan::NotAdmitted => {}
             MovePlan::Deferred => {
