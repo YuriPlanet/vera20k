@@ -210,10 +210,13 @@ list. A mod sets it once in its `rulesmd.ini`; a mode INI or a map's
 - The hangar fills the space left of one sidebar column. Its original
   dropship slots, title, pilot light, hint and online status stay in place.
   The hangar's old unit-list frame is cut away.
+- The cut hangar grows by the largest whole factor that fits beside the column
+  and within the screen height (1× at 1024×768, 2× at 1920×1080). Set
+  `DropshipHangarScale=1` to keep it at 1×, or `2` through `4` to cap the factor.
 - The right-edge column shows the money on its credits plate and the units in
   SIDE2 rows, with as many rows as fit the screen. It has the side's scroll
-  buttons and a Continue button from the in-game menu art (`SIDEBTTN.SHP`).
-  **Space** and **Enter** also continue.
+  buttons and no Continue button. Click the hangar's "Press SPACE to continue"
+  line, or press **Space** or **Enter**, to continue.
 - The hangar uses `DROP000n.SHP` with `DROPSHIP.PAL` by default.
   `DropshipBackground=` or `DropshipBackgroundPCX=` replaces it for both styles.
 - The art follows the side's sidebar (Allied, Soviet or Yuri, and a mod's
@@ -320,6 +323,7 @@ Phobos numbers them from 0.
 | --- | --- | --- |
 | `DropshipPalette` | `DropshipLoadout.Palette` | `DROPSHIP.PAL` |
 | `DropshipBackground` / `DropshipBackgroundPCX` | `.Background` / `.BackgroundPCX` | `DROP000n.SHP` / none. `DropshipBackground` takes an SHP (with `DROPSHIP.PAL`) or a PNG/WebP (full colour); `%d` is the dropship count. PCX wins. |
+| `DropshipHangarScale` | none | `Auto` (largest whole factor that fits); `1` through `4` caps it in Sidebar style |
 | `DropshipUpArrow`, `DropshipUpArrowLocation` | `.UpArrow`, `.UpArrowPCX`, `.UpArrowLocation` | `DROPUP.SHP`, none, under the list |
 | `DropshipDownArrow`, `DropshipDownArrowLocation` | `.DownArrow`, ... | `DROPDOWN.SHP`, none, under the list |
 | `DropshipTitle`, `DropshipTitleLocation` | `.Loadout`, `.LoadoutPCX`, `.LoadoutLocation` | `LOADOUT.SHP`, none, `45,2` |

@@ -220,6 +220,8 @@ impl DropshipCarrierNames {
 /// they stay out of the rules digest. `None` leaves the screen's default.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct DropshipLook {
+    /// Sidebar hangar scale cap; `None` means Auto.
+    pub hangar_scale: Option<i32>,
     pub palette: Option<String>,
     pub background: Option<String>,
     pub background_pcx: Option<String>,
@@ -260,7 +262,9 @@ impl DropshipLook {
                 _ => None,
             }
         };
+        let hangar_scale = section.read_int("DropshipHangarScale", 0);
         Self {
+            hangar_scale: (1..=4).contains(&hangar_scale).then_some(hangar_scale),
             palette: name("DropshipPalette"),
             background: name("DropshipBackground"),
             background_pcx: name("DropshipBackgroundPCX"),
@@ -311,6 +315,7 @@ impl DropshipLook {
             std::array::from_fn(|i| a[i].or(b[i]))
         }
         Self {
+            hangar_scale: self.hangar_scale.or(below.hangar_scale),
             palette: pick(&self.palette, &below.palette),
             background: pick(&self.background, &below.background),
             background_pcx: pick(&self.background_pcx, &below.background_pcx),
