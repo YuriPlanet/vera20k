@@ -23,6 +23,19 @@ pub(super) struct MapAudioProfile {
 #[serde(deny_unknown_fields)]
 pub(super) struct MapDropshipLoadoutProfile {
     pub(super) picks: Vec<String>,
+    /// Optional pointer messages, in capture pixels, sent to the screen
+    /// after the picks and before the "picked" frame: a hover, a drag or a
+    /// right click to show the screen's frames and tooltip.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) pointer: Vec<MapDropshipPointer>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct MapDropshipPointer {
+    pub(super) at: [i32; 2],
+    /// `move`, `down`, `up` or `right`.
+    pub(super) button: String,
 }
 
 /// The battle's Options presentation choices for one capture, as their
@@ -763,6 +776,14 @@ impl MapCaptureProfile {
                     .iter()
                     .all(|id| !id.is_empty() && id.len() <= 128),
                 "dropship picks require nonempty type IDs of at most 128 bytes"
+            );
+            ensure!(
+                loadout.pointer.len() <= 32
+                    && loadout
+                        .pointer
+                        .iter()
+                        .all(|step| matches!(step.button.as_str(), "move" | "down" | "up" | "right")),
+                "dropship pointer takes at most 32 move/down/up/right steps"
             );
         }
         ensure!(

@@ -552,7 +552,23 @@ def _profile_extensions(profile: Mapping[str, Any], *, production_commands: bool
         raise ValidationError('profile.allow_load_segments must be a boolean')
     if 'dropship_loadout' in profile:
         loadout = require_object(profile['dropship_loadout'], 'profile.dropship_loadout')
-        require_exact_keys(loadout, ('picks',), 'profile.dropship_loadout')
+        if 'pointer' in loadout:
+            require_exact_keys(loadout, ('picks', 'pointer'), 'profile.dropship_loadout')
+            steps = require_array(loadout['pointer'], 'profile.dropship_loadout.pointer')
+            if len(steps) > 32:
+                raise ValidationError('profile.dropship_loadout.pointer takes at most 32 steps')
+            for step in steps:
+                step = require_object(step, 'profile.dropship_loadout.pointer step')
+                require_exact_keys(step, ('at', 'button'), 'profile.dropship_loadout.pointer step')
+                at = require_array(step['at'], 'profile.dropship_loadout.pointer.at')
+                if len(at) != 2:
+                    raise ValidationError('profile.dropship_loadout.pointer.at is [x, y]')
+                for value in at:
+                    _bounded_int(value, 'profile.dropship_loadout.pointer.at', 0, 4096)
+                if step['button'] not in ('move', 'down', 'up', 'right'):
+                    raise ValidationError('profile.dropship_loadout.pointer.button is move, down, up or right')
+        else:
+            require_exact_keys(loadout, ('picks',), 'profile.dropship_loadout')
         picks = require_array(loadout['picks'], 'profile.dropship_loadout.picks')
         if len(picks) > 45 or any(type(pick) is not str or not 1 <= len(pick.encode('utf-8')) <= 128
                                     for pick in picks):

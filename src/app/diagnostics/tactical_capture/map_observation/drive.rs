@@ -392,6 +392,20 @@ impl TacticalCaptureSession {
                         }
                         attempts.push(json!({"type_id": id, "accepted": did_add}));
                     }
+                    let size = [capture_size.0 as i32, capture_size.1 as i32];
+                    for step in &loadout.pointer {
+                        match step.button.as_str() {
+                            "right" => screen.right_click(step.at, size, keys, rules),
+                            button => {
+                                let down = match button {
+                                    "down" => Some(true),
+                                    "up" => Some(false),
+                                    _ => None,
+                                };
+                                screen.pointer(step.at, size, down, keys, rules);
+                            }
+                        }
+                    }
                     (
                         candidates,
                         visible_candidates,
