@@ -1086,15 +1086,76 @@ fn virtual_dimensions(screen: [u32; 2], zoom: f32) -> [u32; 2] {
 /// [`iso_to_screen`] at Z 0 for any cell, on the map or past its edge.
 fn cell_screen_origin(rx: i32, ry: i32) -> (i32, i32) {
     use crate::map::terrain::{TILE_HEIGHT, TILE_WIDTH};
-    let sx = (rx - ry) as f32 * TILE_WIDTH / 2.0 - TILE_WIDTH / 2.0;
-    let sy = (rx + ry) as f32 * TILE_HEIGHT / 2.0 + TILE_HEIGHT / 2.0;
+    const HALF_W: i64 = TILE_WIDTH as i64 / 2;
+    const HALF_H: i64 = TILE_HEIGHT as i64 / 2;
+    let sx = (i64::from(rx) - i64::from(ry)) * HALF_W - HALF_W;
+    let sy = (i64::from(rx) + i64::from(ry)) * HALF_H + HALF_H;
     (sx as i32, sy as i32)
 }
+
+/// Largest cell coordinate magnitude accepted for shroud bounds so diagonal
+/// sums and pixel offsets stay well inside `i32` without overflow.
+const MAX_SHROUD_CELL_COORD: f32 = 1_000_000.0;
 
 /// The cells `min_v..=max_v` may name, map or not: `None` for an empty range
 /// or a map without cells.
 fn cell_range(min_v: i32, max_v: i32, limit: u16) -> Option<(i32, i32)> {
     (limit != 0 && min_v <= max_v).then_some((min_v, max_v))
+}
+
+fn visible_cell_bounds_for(
+    cam_x: f32,
+    cam_y: f32,
+    vp_w: i32,
+    vp_h: i32,
+    pad: [u32; 2],
+    map_size: [u16; 2],
+) -> Option<((i32, i32), (i32, i32))> {
+    if !cam_x.is_finite() || !cam_y.is_finite() {
+        return None;
+    }
+    let pad_x = pad[0] as f32;
+    let pad_y = pad[1] as f32;
+    let left = cam_x - pad_x;
+    let right = cam_x + vp_w as f32 + pad_x;
+    let top = cam_y - pad_y;
+    let bottom = cam_y + vp_h as f32 + pad_y;
+    let corners = [
+        screen_to_iso(left, top),
+        screen_to_iso(right, top),
+        screen_to_iso(left, bottom),
+        screen_to_iso(right, bottom),
+    ];
+
+    let mut min_rx = f32::INFINITY;
+    let mut max_rx = f32::NEG_INFINITY;
+    let mut min_ry = f32::INFINITY;
+    let mut max_ry = f32::NEG_INFINITY;
+    for (rx, ry) in corners {
+        if !rx.is_finite()
+            || !ry.is_finite()
+            || rx.abs() > MAX_SHROUD_CELL_COORD
+            || ry.abs() > MAX_SHROUD_CELL_COORD
+        {
+            return None;
+        }
+        min_rx = min_rx.min(rx);
+        max_rx = max_rx.max(rx);
+        min_ry = min_ry.min(ry);
+        max_ry = max_ry.max(ry);
+    }
+
+    let rx_range = cell_range(
+        min_rx.floor() as i32 - SHROUD_CELL_PAD,
+        max_rx.ceil() as i32 + SHROUD_CELL_PAD,
+        map_size[0],
+    )?;
+    let ry_range = cell_range(
+        min_ry.floor() as i32 - SHROUD_CELL_PAD,
+        max_ry.ceil() as i32 + SHROUD_CELL_PAD,
+        map_size[1],
+    )?;
+    Some((rx_range, ry_range))
 }
 
 impl ShroudBuffer {
@@ -1105,41 +1166,18 @@ impl ShroudBuffer {
         vp_w: i32,
         vp_h: i32,
     ) -> Option<((i32, i32), (i32, i32))> {
-        let pad_x = self.frames.canvas[0].max(self.fog_frames.canvas[0]) as f32;
-        let pad_y = self.frames.canvas[1].max(self.fog_frames.canvas[1]) as f32;
-        let left = cam_x - pad_x;
-        let right = cam_x + vp_w as f32 + pad_x;
-        let top = cam_y - pad_y;
-        let bottom = cam_y + vp_h as f32 + pad_y;
-        let corners = [
-            screen_to_iso(left, top),
-            screen_to_iso(right, top),
-            screen_to_iso(left, bottom),
-            screen_to_iso(right, bottom),
+        let pad = [
+            self.frames.canvas[0].max(self.fog_frames.canvas[0]),
+            self.frames.canvas[1].max(self.fog_frames.canvas[1]),
         ];
-
-        let mut min_rx = f32::INFINITY;
-        let mut max_rx = f32::NEG_INFINITY;
-        let mut min_ry = f32::INFINITY;
-        let mut max_ry = f32::NEG_INFINITY;
-        for (rx, ry) in corners {
-            min_rx = min_rx.min(rx);
-            max_rx = max_rx.max(rx);
-            min_ry = min_ry.min(ry);
-            max_ry = max_ry.max(ry);
-        }
-
-        let rx_range = cell_range(
-            min_rx.floor() as i32 - SHROUD_CELL_PAD,
-            max_rx.ceil() as i32 + SHROUD_CELL_PAD,
-            self.map_width,
-        )?;
-        let ry_range = cell_range(
-            min_ry.floor() as i32 - SHROUD_CELL_PAD,
-            max_ry.ceil() as i32 + SHROUD_CELL_PAD,
-            self.map_height,
-        )?;
-        Some((rx_range, ry_range))
+        visible_cell_bounds_for(
+            cam_x,
+            cam_y,
+            vp_w,
+            vp_h,
+            pad,
+            [self.map_width, self.map_height],
+        )
     }
 
     /// Create a new shroud buffer for the given screen and map dimensions.
@@ -1393,10 +1431,10 @@ impl ShroudBuffer {
         // increasing X/decreasing Y within each diagonal. Each cell copies
         // its ground source before blending fog (4801F0); preserve that order.
         //
-        // VERA: the view can reach past the map's cells (a small map zoomed
-        // out, a touch pan past the edge), which gamemd's view never shows.
-        // Those cells take the full shroud frame: left out, they would keep
-        // the neutral A, and smoke drifting there would draw fully lit.
+        // VERA: the view can reach past the map's cells (for example a small map
+        // zoomed out or a touch inset). Those cells take the full shroud frame
+        // like gamemd's Dummy cell: left out, they would keep the neutral A, and
+        // smoke drifting there would draw fully lit.
         let in_map = |rx: i32, ry: i32| {
             (0..i32::from(self.map_width)).contains(&rx)
                 && (0..i32::from(self.map_height)).contains(&ry)
