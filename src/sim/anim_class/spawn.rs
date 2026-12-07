@@ -713,6 +713,70 @@ impl Simulation {
             world_coord,
         )
     }
+
+    /// `AnimExt::CreateRandomAnim`'s construction half: a new anim at
+    /// `world_coord` with the `AnimClass` constructor defaults (`loop=1`,
+    /// flags `0x600`) and `owner_house` installed through the same
+    /// `SetAnimOwnerHouseKind(..., false, true)` tail the combat producer
+    /// uses for `SetOwnerObject`. `invoker` is retained for the native call's
+    /// invoker house; this owner keeps the invoker House.
+    pub(crate) fn spawn_owned_anim(
+        &mut self,
+        rules: &RuleSet,
+        type_name: InternedId,
+        world_coord: AnimWorldCoord,
+        owner_house: InternedId,
+        owner_object: Option<u64>,
+        invoker: Option<u64>,
+    ) -> Option<AnimId> {
+        let (rx, ry, sub_x, sub_y, z) = world_coord.to_cell_sub_z();
+        let descriptor = AnimClassSpawnDescriptor {
+            draw_flags: 0x600,
+            owner: owner_object,
+            ..AnimClassSpawnDescriptor::new(type_name, rx, ry, sub_x, sub_y, z)
+        };
+        let id = self
+            .spawn_anim_at_world(rules, descriptor, world_coord)
+            .ok()?;
+        self.substrate.set_anim_owner_house(id, owner_house);
+        self.substrate
+            .set_anim_invoker(id, invoker, Some(owner_house));
+        Some(id)
+    }
+
+    /// `AnimExt::CreateRandomAnim`'s name/random half: only names with a
+    /// declared `[AnimTypes]` type take part in `RandomRanged(0, size - 1)`.
+    pub(crate) fn spawn_random_owned_anim(
+        &mut self,
+        rules: &RuleSet,
+        names: &[String],
+        world_coord: AnimWorldCoord,
+        owner_house: InternedId,
+        owner_object: Option<u64>,
+        invoker: Option<u64>,
+    ) -> Option<AnimId> {
+        let anims: Vec<&str> = names
+            .iter()
+            .map(String::as_str)
+            .filter(|name| rules.has_anim_type(name))
+            .collect();
+        if anims.is_empty() {
+            return None;
+        }
+        let pick = self
+            .scenario_rng
+            .next_range_i32_inclusive(0, anims.len() as i32 - 1) as usize;
+        let name = anims[pick];
+        let type_name = self.interner.intern(name);
+        self.spawn_owned_anim(
+            rules,
+            type_name,
+            world_coord,
+            owner_house,
+            owner_object,
+            invoker,
+        )
+    }
 }
 
 pub fn spawn_anim_at_world(
@@ -1459,6 +1523,8 @@ pub(crate) fn spawn_anim_at_world_with_constructor(
         owner_entity: None,
         building_slot: None,
         building_anim: false,
+        invoker: None,
+        invoker_house: None,
         damage_fire_slot: None,
         completed: false,
         start_sound_active: false,

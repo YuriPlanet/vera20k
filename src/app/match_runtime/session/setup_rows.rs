@@ -189,6 +189,11 @@ impl MatchSession {
                 } else {
                     observer_row.unwrap_or(target)
                 });
+                // In VERA's rooms a watcher holds no start: the launch would
+                // give it to the watcher's view (`keep_to_map_seats`).
+                if several {
+                    human.slot.start_position = crate::skirmish_launch::LaunchStartPosition::Auto;
+                }
             }
             self.keep_spectator_row()?;
             return Ok(change);

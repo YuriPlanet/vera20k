@@ -16,6 +16,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 from collections import Counter
 from datetime import date
 from pathlib import Path
@@ -34,7 +35,10 @@ BASELINE = OUT / "translation-baseline.json"
 REVIEW = OUT / "review-state.json"
 SHELL = Path(__file__).resolve().parent / "docs_atlas_shell.json"
 REVIEW_STATUSES = {"todo", "ok", "issue", "fixed"}
-SUPPORT_STATES = {"implemented", "partial", "not-ported"}
+SUPPORT_STATES = {
+    "implemented", "partial", "not-ported", "planned", "in-progress",
+    "not-applicable",
+}
 SUPPORT_NAMES = {
     "phobos": "Phobos",
     "ares": "Ares",
@@ -156,6 +160,61 @@ def text_bytes(path: Path) -> int:
     return len(path.read_bytes().replace(b"\r\n", b"\n"))
 
 
+def parse_git_log(output: str, root_rel: str) -> dict[str, str]:
+    """Return the newest commit date for each Markdown path in ``git log``.
+
+    The log is newest first. ``%x00`` before each date makes a commit boundary
+    unambiguous even when a path contains spaces.
+    """
+    prefix = root_rel.strip("/") + "/" if root_rel.strip("/") else ""
+    dates = {}
+    current = None
+    for line in output.splitlines():
+        if line.startswith("\x00"):
+            current = line[1:].strip()
+            continue
+        path = line.strip()
+        if not current or not path.endswith(".md"):
+            continue
+        if prefix:
+            if not path.startswith(prefix):
+                continue
+            path = path[len(prefix):]
+        dates.setdefault(path, current)
+    return dates
+
+
+def git_updated(root: Path) -> dict[str, str]:
+    """Read per-file commit dates, or return {} when ``root`` is not in Git."""
+    try:
+        top = subprocess.run(
+            ["git", "-C", str(root), "rev-parse", "--show-toplevel"],
+            capture_output=True, text=True, timeout=10,
+        )
+        if top.returncode != 0:
+            return {}
+        repo = Path(top.stdout.strip())
+        root_rel = root.resolve().relative_to(repo.resolve()).as_posix()
+        if root_rel == ".":
+            root_rel = ""
+        cmd = [
+            "git", "-C", str(repo), "-c", "core.quotepath=false",
+            "log", "--format=%x00%cs", "--name-only", "--no-renames",
+            "--diff-filter=AM", "--date-order",
+        ]
+        if root_rel:
+            cmd += ["--", root_rel]
+        log = subprocess.run(
+            cmd, capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=30,
+        )
+        if log.returncode != 0:
+            return {}
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return {}
+    return parse_git_log(log.stdout, root_rel)
+
+
 def digest_json(value) -> str:
     """A stable cache key for one JSON payload, independent of build order."""
     payload = json.dumps(
@@ -227,10 +286,17 @@ def parse_support(text):
         support:
           - extension: Phobos
             state: implemented
+            tested: false
             optional: true
 
-    Unknown states are retained as ``unknown`` so a typo cannot hide a page
-    from the Atlas; an entry without an extension is ignored.
+    States are ``implemented``, ``partial``, ``not-ported``, ``planned``,
+    ``in-progress`` and ``not-applicable``. ``tested: false`` marks an
+    implemented or partial feature as untested; legacy
+    ``implemented-untested``/``untested`` states are split into
+    ``implemented`` plus ``tested: false``. ``optional``, ``tested``,
+    ``experimental`` and ``default-off`` are booleans. Unknown states are
+    retained as ``unknown`` so a typo cannot hide a page from the Atlas; an
+    entry without an extension is ignored.
     """
     fm = front_matter(text)
     if not fm:
@@ -260,16 +326,29 @@ def parse_support(text):
                 "optional": False,
             }
             continue
-        match = re.match(r"^\s*(state|optional):\s*(.*?)\s*$", raw)
+        match = re.match(
+            r"^\s*(state|optional|tested|experimental|default-off):\s*(.*?)\s*$",
+            raw,
+        )
         if match and current is not None:
             key, value = match.group(1), support_scalar(match.group(2))
             if key == "state":
                 state = value.lower().replace("_", "-").replace(" ", "-")
                 if state == "notported":
                     state = "not-ported"
+                elif state == "inprogress":
+                    state = "in-progress"
+                elif state == "notapplicable":
+                    state = "not-applicable"
+                elif state in {"implemented-untested", "implementeduntested", "untested"}:
+                    state = "implemented"
+                    current["tested"] = False
+                elif state in {"partial-untested", "partialuntested"}:
+                    state = "partial"
+                    current["tested"] = False
                 current["state"] = state if state in SUPPORT_STATES else "unknown"
-            elif key == "optional":
-                current["optional"] = value.lower() in {"true", "yes", "1", "on"}
+            else:
+                current[key] = value.lower() in {"true", "yes", "1", "on"}
     if current is not None:
         entries.append(current)
 
@@ -392,6 +471,15 @@ def analyse(path: Path):
         summary = clean_inline(" ".join(para))
     if len(summary) > 280:
         summary = summary[:277].rstrip() + "…"
+    fm = front_matter(text)
+    updated = ""
+    if fm:
+        # A front matter date wins; otherwise main() uses the file's Git date.
+        match = re.search(r"^updated:\s*(\S+)\s*$", fm, re.MULTILINE)
+        if match:
+            value = support_scalar(match.group(1))
+            if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+                updated = value
     return {
         "title": title or path.stem,
         "summary": summary,
@@ -406,6 +494,7 @@ def analyse(path: Path):
         "machine": ("Maschinelle Erstübersetzung" in text) or ("机器翻译" in text)
                    or ("machine translation" in text.lower()),
         "fm": text.startswith("---\n"),
+        "updated": updated,
         "support": parse_support(text),
     }
 
@@ -448,6 +537,7 @@ def main():
         ),
         key=lambda p: p.relative_to(ROOT).as_posix(),
     )
+    git_dates = git_updated(ROOT)
 
     # A content digest keeps unchanged rebuilds byte-identical, while a docs or
     # generator change gets a new cache key for every served asset.
@@ -516,6 +606,7 @@ def main():
             "title": meta["title"],
             "summary": meta["summary"],
             "bytes": meta["bytes"],
+            "updated": meta["updated"] or git_dates.get(rel, ""),
             "lines": meta["lines"],
             "words": meta["words"],
             "headings": meta["headings"],
@@ -579,6 +670,7 @@ def main():
             "zhTitle": base_meta["title"] if base_is_zh else None,
             "zhSummary": base_meta["summary"] if base_is_zh else None,
             "bytes": meta["bytes"], "lines": meta["lines"], "words": meta["words"],
+            "updated": meta["updated"] or git_dates.get(rel, ""),
             "headings": meta["headings"], "outlinks": 0, "content": None,
             "inbound": 0, "inboundFrom": [], "langs": family, "defaultLang": lang,
             "support": support,
@@ -661,6 +753,7 @@ def main():
             "lang": lang,
             "title": meta["title"],
             "bytes": meta["bytes"],
+            "updated": meta["updated"] or git_dates.get(rel, ""),
             "lines": meta["lines"],
             "headings": meta["headings"],
             "fileHash": file_sha(p),
