@@ -684,7 +684,7 @@ pub(crate) fn plan(
             && !situation.wants_engineer
             && !situation.repair_engineer
             && !situation.wants_spy;
-        if infantry_waits && !seats {
+        if infantry_waits && !seats && situation.lift_seats == 0 {
             continue;
         }
         let category = kind.category();
@@ -842,12 +842,14 @@ pub(crate) fn plan(
             }
             // When Nighthawk drop seats are waiting at home, train combat drop
             // infantry (GIs, Guardian GIs, SEALs, Tanya — never engineers, spies,
-            // or dogs) without letting InfantryCredits/INFANTRY_SHARE stall them.
+            // dogs, or low-building-DPS snipers) without letting InfantryCredits
+            // or INFANTRY_SHARE stall them.
             if situation.lift_seats > 0
                 && profile.kind == Kind::Infantry
                 && !profile.spy
                 && profile.size <= 2
-                && (profile.rate_vs_buildings() > 0 || profile.c4)
+                && (profile.rate_vs_buildings() >= super::army::DROP_MIN_BUILDING_RATE
+                    || profile.c4)
                 && infantry_share < 50
             {
                 if profile.c4 {

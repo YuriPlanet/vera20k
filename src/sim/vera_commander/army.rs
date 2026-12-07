@@ -4379,13 +4379,16 @@ fn seats_left(profile: &Profile, carrier: &Own, state: &ArmyState) -> i32 {
     }
 }
 
+pub(crate) use transports::DROP_MIN_BUILDING_RATE;
+
 pub(crate) fn lift_seats_needed(
     view: &View,
+    memory: &Memory,
     profiles: &Profiles,
     tuning: &BrainTuning,
     state: &ArmyState,
 ) -> i64 {
-    transports::lift_seats_needed(view, profiles, tuning, state)
+    transports::lift_seats_needed(view, memory, profiles, tuning, state)
 }
 
 /// The seats free in the army's carriers at home, by carrier type: each
@@ -4957,15 +4960,12 @@ fn deploy_infantry(
         let reach = profile.deployed_range + 1;
         let is_raider = state.raiders.contains_key(&unit.id);
         let in_reach = view.seen.iter().any(|enemy| {
+            let r = if enemy.kind == Kind::Building { profile.deployed_range } else { reach };
             (enemy.kind.fights()
                 || enemy.kind == Kind::Defense
                 || (is_raider && enemy.kind == Kind::Building))
-                && distance_sq(enemy.cell, unit.cell) <= reach * reach
-                && !deck_between(
-                    sim,
-                    (unit.cell, unit.on_bridge),
-                    (enemy.cell, enemy.on_bridge),
-                )
+                && distance_sq(enemy.cell, unit.cell) <= r * r
+                && !deck_between(sim, (unit.cell, unit.on_bridge), (enemy.cell, enemy.on_bridge))
                 && profiles
                     .get(enemy.type_id)
                     .is_some_and(|their| profile.deploy_gain(their) > 0)

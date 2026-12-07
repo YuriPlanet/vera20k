@@ -4458,19 +4458,22 @@ fn air_drops_ini_default_and_state_roundtrip_and_lift_seats_production() {
     let rules = RuleSet::from_ini(&clear_ground_ini(
         "[Countries]\n0=Americans\n1=Russians\n\
          [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
-         [Warheads]\n0=AP\n1=SA\n2=DogWH\n\
+         [Warheads]\n0=AP\n1=SA\n2=DogWH\n3=HollowPoint\n\
          [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
          [SA]\nVerses=100%,100%,100%,75%,50%,50%,75%,50%,50%,50%,100%\n\
          [DogWH]\nVerses=100%,100%,100%,0%,0%,0%,0%,0%,0%,0%,0%\n\
+         [HollowPoint]\nVerses=100%,100%,100%,1%,1%,1%,1%,1%,1%,1%,1%\n\
          [BULLET]\nAG=yes\n\
          [GIGun]\nDamage=30\nROF=25\nRange=4\nWarhead=SA\nProjectile=BULLET\n\
          [SEALGun]\nDamage=60\nROF=20\nRange=5\nWarhead=SA\nProjectile=BULLET\n\
          [DogBite]\nDamage=100\nROF=20\nRange=1\nWarhead=DogWH\nProjectile=BULLET\n\
+         [AWP]\nDamage=125\nROF=150\nRange=14\nWarhead=HollowPoint\nProjectile=BULLET\n\
          [TankGun]\nDamage=80\nROF=50\nRange=5\nWarhead=AP\nProjectile=BULLET\n\
-         [InfantryTypes]\n0=E1\n1=GHOST\n2=ADOG\n\
+         [InfantryTypes]\n0=E1\n1=GHOST\n2=ADOG\n3=SNIPE\n\
          [E1]\nStrength=125\nCost=200\nSpeed=4\nSize=1\nTechLevel=1\nOwner=Americans\nPrerequisite=GAPILE\nPrimary=GIGun\n\
          [GHOST]\nStrength=125\nCost=1000\nSpeed=6\nSize=1\nTechLevel=1\nC4=yes\nOwner=Americans\nPrerequisite=GAPILE\nPrimary=SEALGun\n\
          [ADOG]\nStrength=100\nCost=200\nSpeed=8\nSize=1\nTechLevel=1\nOwner=Americans\nPrerequisite=GAPILE\nPrimary=DogBite\n\
+         [SNIPE]\nStrength=125\nCost=600\nSpeed=4\nSize=1\nTechLevel=1\nOwner=Americans\nPrerequisite=GAPILE\nPrimary=AWP\n\
          [VehicleTypes]\n0=MTNK\n1=SHAD\n\
          [MTNK]\nStrength=300\nCost=700\nSpeed=7\nTechLevel=1\nOwner=Americans,Russians\nPrerequisite=GAWEAP\nPrimary=TankGun\n\
          [SHAD]\nStrength=175\nCost=1000\nSpeed=14\nTechLevel=1\nJumpJet=yes\nLandable=yes\nPassengers=5\nSizeLimit=2\nPreventAttackMove=yes\nCanPassiveAquire=no\nOwner=Americans\nPrerequisite=GAWEAP\n\
@@ -4594,9 +4597,12 @@ fn air_drops_ini_default_and_state_roundtrip_and_lift_seats_production() {
     );
 
     let sit_with_seats = production::Situation {
+        enemy: enemy_force.clone(),
+        enemy_units: enemy_force,
+        land_reach: true,
         lift_seats: 8,
         lift_wanted: true,
-        ..sit_no_seats
+        ..Default::default()
     };
     let (plan_with_seats, _) = production::plan(
         &sim,
@@ -4611,11 +4617,98 @@ fn air_drops_ini_default_and_state_roundtrip_and_lift_seats_production() {
         !plan_with_seats.infantry.is_empty(),
         "with lift_seats > 0, Barracks must train combat drop infantry"
     );
-    // Index 2 is ADOG in [InfantryTypes]; it must NOT be selected for drop seats.
+    // Index 2 is ADOG and 3 is SNIPE in [InfantryTypes]; neither may be
+    // selected for combat drop seats.
     assert!(
-        !plan_with_seats.infantry.contains(&2),
-        "ADOG must never be selected by lift_seats combat drop training"
+        !plan_with_seats.infantry.contains(&2) && !plan_with_seats.infantry.contains(&3),
+        "ADOG and SNIPE must never be selected by lift_seats combat drop training: {:?}",
+        plan_with_seats.infantry
     );
     // Index 1 is SHAD in [VehicleTypes]; lift_wanted must place it in lead slot.
     assert_eq!(plan_with_seats.unit.first().copied(), Some(1));
+
+    // Also verify InfantryCredits (1200) does NOT stall Barracks when lift_seats > 0:
+    // set credits to 600 (< 1200) so infantry_waits triggers.
+    sim.houses.get_mut(&owner).unwrap().economy_mut().set_credits_for_test(600);
+    let low_cash_tuning = BrainTuning {
+        infantry_credits: 1200,
+        ..tuning
+    };
+    let (plan_low_no_seats, _) = production::plan(
+        &sim,
+        &rules,
+        &test_view,
+        &profiles,
+        &factories,
+        &sit_no_seats,
+        &low_cash_tuning,
+    );
+    assert!(
+        plan_low_no_seats.infantry.is_empty(),
+        "without lift_seats, money < InfantryCredits must hold Barracks"
+    );
+    let (plan_low_with_seats, _) = production::plan(
+        &sim,
+        &rules,
+        &test_view,
+        &profiles,
+        &factories,
+        &sit_with_seats,
+        &low_cash_tuning,
+    );
+    assert!(
+        !plan_low_with_seats.infantry.is_empty(),
+        "with lift_seats > 0, Barracks must still train combat drop infantry below InfantryCredits"
+    );
+    assert!(
+        !plan_low_with_seats.infantry.contains(&2) && !plan_low_with_seats.infantry.contains(&3),
+        "low-cash lift_seats training must still exclude ADOG and SNIPE"
+    );
+}
+
+#[test]
+fn view_sets_deploy_transitioning_for_deploying_and_undeploying_infantry() {
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::movement::infantry_action::{DO_DEPLOY, DO_DEPLOYED};
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [Warheads]\n0=SA\n[SA]\nVerses=100%,100%,100%,50%,50%,50%,50%,50%,50%,50%,100%\n\
+         [BULLET]\nAG=yes\n\
+         [GIGun]\nDamage=25\nROF=25\nRange=4\nWarhead=SA\nProjectile=BULLET\n\
+         [ParaGun]\nDamage=60\nROF=20\nRange=6\nWarhead=SA\nProjectile=BULLET\n\
+         [InfantryTypes]\n0=E1\n\
+         [E1]\nStrength=125\nCost=200\nSpeed=4\nOwner=Americans\nPrimary=GIGun\nSecondary=ParaGun\nDeployer=yes\nDeployFire=yes\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 96, 32);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let owner = sim.interner.get("Americans").unwrap();
+    let profiles = model::Profiles::new(&sim.interner, &rules);
+    let gi = sim.spawn_object("E1", "Americans", 10, 10, 0, &rules).unwrap();
+
+    for (doing, expect_deployed, expect_transitioning) in [
+        (0, false, false),
+        (DO_DEPLOY, true, true),
+        (DO_DEPLOYED, true, false),
+        (31, true, true), // UNDEPLOY_DOING
+    ] {
+        sim.substrate
+            .entities
+            .get_mut(gi)
+            .unwrap()
+            .mission_leaf
+            .set_infantry_doing_verified(doing)
+            .unwrap();
+        let v = view::View::read_with_memory(&sim, &rules, &profiles, owner, false, true, None)
+            .unwrap();
+        let own = v.own.iter().find(|u| u.id == gi).unwrap();
+        assert_eq!(own.deployed, expect_deployed, "doing={doing} deployed mismatch");
+        assert_eq!(
+            own.deploy_transitioning, expect_transitioning,
+            "doing={doing} deploy_transitioning mismatch"
+        );
+    }
 }

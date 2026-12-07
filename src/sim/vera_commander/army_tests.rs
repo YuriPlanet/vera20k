@@ -3930,11 +3930,12 @@ fn nighthawk_test_rules() -> RuleSet {
     RuleSet::from_ini(&clear_ground_ini(
         "[Countries]\n0=Americans\n1=Russians\n\
          [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
-         [Warheads]\n0=AP\n1=SA\n2=DogWH\n3=AAWH\n\
+         [Warheads]\n0=AP\n1=SA\n2=DogWH\n3=AAWH\n4=HollowPoint\n\
          [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
          [SA]\nVerses=100%,100%,100%,75%,50%,50%,75%,50%,50%,50%,100%\n\
          [DogWH]\nVerses=100%,100%,100%,0%,0%,0%,0%,0%,0%,0%,0%\n\
          [AAWH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [HollowPoint]\nVerses=100%,100%,100%,1%,1%,1%,1%,1%,1%,1%,1%\n\
          [BULLET]\nAG=yes\n\
          [AAMISSILE]\nAA=yes\nAG=no\n\
          [GIGun]\nDamage=25\nROF=25\nRange=4\nWarhead=SA\nProjectile=BULLET\n\
@@ -3942,24 +3943,27 @@ fn nighthawk_test_rules() -> RuleSet {
          [GGIGun]\nDamage=40\nROF=30\nRange=5\nWarhead=AP\nProjectile=BULLET\n\
          [SEALGun]\nDamage=80\nROF=20\nRange=5\nWarhead=SA\nProjectile=BULLET\n\
          [DogBite]\nDamage=100\nROF=20\nRange=1\nWarhead=DogWH\nProjectile=BULLET\n\
+         [AWP]\nDamage=125\nROF=150\nRange=14\nWarhead=HollowPoint\nProjectile=BULLET\n\
          [PatriotGun]\nDamage=60\nROF=15\nRange=9\nWarhead=AAWH\nProjectile=AAMISSILE\n\
          [BlackHawkCannon]\nDamage=20\nROF=40\nRange=5\nWarhead=SA\nProjectile=BULLET\n\
-         [InfantryTypes]\n0=E1\n1=GGI\n2=GHOST\n3=TANY\n4=ENGINEER\n5=SPY\n6=ADOG\n\
+         [InfantryTypes]\n0=E1\n1=GGI\n2=GHOST\n3=TANY\n4=ENGINEER\n5=SPY\n6=ADOG\n7=SNIPE\n\
          [E1]\nStrength=125\nCost=200\nSpeed=4\nSize=1\nOwner=Americans\nPrimary=GIGun\nSecondary=ParaGun\nDeployer=yes\nDeployFire=yes\n\
          [GGI]\nStrength=140\nCost=400\nSpeed=4\nSize=1\nOwner=Americans\nPrimary=GGIGun\n\
-         [GHOST]\nStrength=125\nCost=1000\nSpeed=6\nSize=1\nC4=yes\nOwner=Americans\nPrimary=SEALGun\n\
-         [TANY]\nStrength=125\nCost=1000\nSpeed=6\nSize=1\nC4=yes\nOwner=Americans\nPrimary=SEALGun\n\
+         [GHOST]\nStrength=125\nCost=1000\nSpeed=6\nSize=1\nC4=yes\nMovementZone=AmphibiousDestroyer\nOwner=Americans\nPrimary=SEALGun\n\
+         [TANY]\nStrength=125\nCost=1000\nSpeed=6\nSize=1\nC4=yes\nMovementZone=AmphibiousDestroyer\nOwner=Americans\nPrimary=SEALGun\n\
          [ENGINEER]\nStrength=75\nCost=500\nSpeed=4\nSize=1\nEngineer=yes\nOwner=Americans\n\
          [SPY]\nStrength=100\nCost=1000\nSpeed=4\nSize=1\nSpy=yes\nInfiltrate=yes\nOwner=Americans\n\
          [ADOG]\nStrength=100\nCost=200\nSpeed=8\nSize=1\nOwner=Americans\nPrimary=DogBite\n\
+         [SNIPE]\nStrength=125\nCost=600\nSpeed=4\nSize=1\nOwner=Americans\nPrimary=AWP\n\
          [VehicleTypes]\n0=SHAD\n\
          [SHAD]\nStrength=175\nCost=1000\nSpeed=14\nArmor=light\nJumpJet=yes\nLandable=yes\nPassengers=5\nSizeLimit=2\nPreventAttackMove=yes\nCanPassiveAquire=no\nOwner=Americans\nPrimary=BlackHawkCannon\n\
-         [BuildingTypes]\n0=GACNST\n1=GAREFN\n2=GAWEAP\n3=GAPOWR\n4=NASAM\n\
+         [BuildingTypes]\n0=GACNST\n1=GAREFN\n2=GAWEAP\n3=GAPOWR\n4=NASAM\n5=GAYARD\n\
          [GACNST]\nStrength=1000\nCost=3000\nArmor=steel\nCanC4=yes\nOwner=Russians\n\
          [GAREFN]\nStrength=900\nCost=2000\nArmor=steel\nCanC4=yes\nOwner=Russians\n\
          [GAWEAP]\nStrength=1000\nCost=2000\nArmor=steel\nCanC4=yes\nOwner=Russians\n\
          [GAPOWR]\nStrength=750\nCost=800\nArmor=wood\nCanC4=yes\nOwner=Russians\n\
-         [NASAM]\nStrength=900\nCost=1000\nArmor=steel\nIsBaseDefense=yes\nOwner=Russians\nPrimary=PatriotGun\n",
+         [NASAM]\nStrength=900\nCost=1000\nArmor=steel\nIsBaseDefense=yes\nOwner=Russians\nPrimary=PatriotGun\n\
+         [GAYARD]\nStrength=1000\nCost=5000\nArmor=steel\nNaval=yes\nCanC4=yes\nOwner=Russians\n",
     ))
     .unwrap()
 }
@@ -4062,13 +4066,18 @@ fn nighthawk_drops_board_only_combat_infantry_never_engineers_spies_or_dogs() {
     let eng_ty = sim.interner.get("ENGINEER").unwrap();
     let spy_ty = sim.interner.get("SPY").unwrap();
     let dog_ty = sim.interner.get("ADOG").unwrap();
+    let snipe_ty = sim.interner.get("SNIPE").unwrap();
     let cnst_ty = sim.interner.get("GACNST").unwrap();
     let refn_ty = sim.interner.get("GAREFN").unwrap();
     let weap_ty = sim.interner.get("GAWEAP").unwrap();
     let powr_ty = sim.interner.get("GAPOWR").unwrap();
+    let yard_ty = sim.interner.get("GAYARD").unwrap();
 
-    let lifts: Vec<Own> = (1..=3u64)
-        .map(|i| nighthawk_own(i, shad_ty, Kind::Transport, (10 + i as u16, 10), 175, EntityCategory::Unit))
+    // Use lift IDs 3, 6, 9 (all id % 3 == 0) to also verify unique sorted pad assignment.
+    let lifts: Vec<Own> = [3u64, 6, 9]
+        .into_iter()
+        .enumerate()
+        .map(|(i, id)| nighthawk_own(id, shad_ty, Kind::Transport, (10 + i as u16, 10), 175, EntityCategory::Unit))
         .collect();
     let non_combat: Vec<Own> = vec![
         nighthawk_own(20, eng_ty, Kind::Engineer, (10, 11), 75, EntityCategory::Infantry),
@@ -4077,14 +4086,16 @@ fn nighthawk_drops_board_only_combat_infantry_never_engineers_spies_or_dogs() {
         nighthawk_own(23, spy_ty, Kind::Infantry, (13, 11), 100, EntityCategory::Infantry),
         nighthawk_own(24, dog_ty, Kind::Infantry, (10, 12), 100, EntityCategory::Infantry),
         nighthawk_own(25, dog_ty, Kind::Infantry, (11, 12), 100, EntityCategory::Infantry),
-        nighthawk_own(26, dog_ty, Kind::Infantry, (12, 12), 100, EntityCategory::Infantry),
-        nighthawk_own(27, eng_ty, Kind::Engineer, (13, 12), 75, EntityCategory::Infantry),
-        nighthawk_own(28, spy_ty, Kind::Infantry, (14, 12), 100, EntityCategory::Infantry),
+        nighthawk_own(26, snipe_ty, Kind::Infantry, (10, 10), 125, EntityCategory::Infantry),
+        nighthawk_own(27, snipe_ty, Kind::Infantry, (11, 10), 125, EntityCategory::Infantry),
+        nighthawk_own(28, snipe_ty, Kind::Infantry, (12, 10), 125, EntityCategory::Infantry),
         nighthawk_own(29, dog_ty, Kind::Infantry, (15, 12), 100, EntityCategory::Infantry),
         nighthawk_own(30, eng_ty, Kind::Engineer, (10, 13), 75, EntityCategory::Infantry),
-        nighthawk_own(31, dog_ty, Kind::Infantry, (11, 13), 100, EntityCategory::Infantry),
+        nighthawk_own(31, snipe_ty, Kind::Infantry, (11, 13), 125, EntityCategory::Infantry),
     ];
+    // Include high-worth Naval Yard (GAYARD) to confirm land drops never target Naval Yards.
     let enemy_buildings = vec![
+        (899, (56, 56), yard_ty),
         (900, (50, 50), cnst_ty),
         (901, (48, 52), refn_ty),
         (902, (52, 48), weap_ty),
@@ -4146,8 +4157,26 @@ fn nighthawk_drops_board_only_combat_infantry_never_engineers_spies_or_dogs() {
     );
     assert!(
         state.drops.is_empty() && taken_nc.is_empty(),
-        "engineers, spies, and dogs must never board or reserve Nighthawks"
+        "engineers, spies, dogs, and snipers must never board or reserve Nighthawks"
     );
+    // Verify idle lifts with identical id % 3 (3, 6, 9) are routed to distinct home pads.
+    let pad_targets: Vec<(u16, u16)> = orders
+        .groups
+        .iter()
+        .flatten()
+        .filter_map(|e| match e.payload {
+            Command::Move { target_rx, target_ry, .. } => Some((target_rx, target_ry)),
+            _ => None,
+        })
+        .collect();
+    for a in 0..pad_targets.len() {
+        for b in (a + 1)..pad_targets.len() {
+            assert!(
+                distance_sq(pad_targets[a], pad_targets[b]) >= 4,
+                "same-mod-3 lifts must get distinct spaced home pads: {pad_targets:?}"
+            );
+        }
+    }
 
     // 2. Add 15 combat infantry (Tanya, 2x SEAL, 6x GI, 6x GGI) alongside the
     //    engineers/spies/dogs: all 3 Nighthawks must board strictly combat troops,
@@ -4198,6 +4227,7 @@ fn nighthawk_drops_board_only_combat_infantry_never_engineers_spies_or_dogs() {
     let banned: std::collections::BTreeSet<u64> = non_combat.iter().map(|u| u.id).collect();
     let mut all_boarded = std::collections::BTreeSet::new();
     for drop in &state.drops {
+        assert_ne!(drop.target, 899, "land drops must never target Naval Yards (GAYARD)");
         assert_eq!(drop.passengers.len(), 5, "each Nighthawk should board 5 combat troops");
         for &pid in &drop.passengers {
             assert!(!banned.contains(&pid), "banned non-combat unit {pid} boarded Nighthawk");
@@ -4291,13 +4321,14 @@ fn nighthawk_three_lift_team_undeploys_boarding_gis_waits_and_launches_together_
     gi_transitioning.deploy_transitioning = true;
     let gi_standing = nighthawk_own(303, e1_ty, Kind::Infantry, (13, 11), 125, EntityCategory::Infantry);
 
-    // Put 4 combat passengers inside each Nighthawk in sim.substrate.entities.
+    // Put 4 combat passengers inside each Nighthawk, ending with amphibious GHOST
+    // last so choose_team_mission is tested against last-rider AmphibiousDestroyer!
     for (idx, lift_id) in [1u64, 2, 3].into_iter().enumerate() {
         let base = 400 + idx as u64 * 10;
-        spawn_test_passenger(&mut sim, base, owner, ghost_ty, 125, lift_id);
-        for k in 1..4u64 {
+        for k in 0..3u64 {
             spawn_test_passenger(&mut sim, base + k, owner, e1_ty, 125, lift_id);
         }
+        spawn_test_passenger(&mut sim, base + 3, owner, ghost_ty, 125, lift_id);
     }
 
     let mut view = huts_view(
@@ -4804,76 +4835,74 @@ fn nighthawk_crossing_aborts_on_live_aa_home_emergency_and_lift_seats_needed() {
     };
     let mem = Memory::default();
     let lift_refs = vec![&crossing_lift];
-    transports::air_drops(
-        &sim,
-        &rules,
-        &view_aa,
-        &mem,
-        &profiles,
-        &tuning,
-        None,
-        &mut state_aa,
-        &mut Orders::new(owner, 12_000, 12_000),
-        &[],
-        &lift_refs,
-        &[(900, (50, 50), cnst_ty)],
-        false,
-        true,
-        false,
-        12_000,
-        &mut Vec::new(),
-    );
+    let bldgs = [(900, (50, 50), cnst_ty)];
+    transports::air_drops(&sim, &rules, &view_aa, &mem, &profiles, &tuning, None, &mut state_aa, &mut Orders::new(owner, 12_000, 12_000), &[], &lift_refs, &bldgs, false, true, false, 12_000, &mut Vec::new());
     assert_eq!(state_aa.drops[0].leg, Leg::Returning);
-    assert!(
-        !state_aa.drop_fails.is_empty(),
-        "DropLessons=yes must record shunned landing after live AA abort"
-    );
+    assert!(!state_aa.drop_fails.is_empty(), "DropLessons=yes must record shunned landing");
 
-    // 2. Home emergency (raided && army_value < 3000) immediately returns staged lifts.
-    let mut staged_lift = nighthawk_own(2, shad_ty, Kind::Transport, (10, 10), 175, EntityCategory::Unit);
+    // 2. Home emergency frees walking boarding troops immediately AND Leg::Returning
+    //    flies to its walkable pad before unloading (even when pad is pushed past
+    //    distance_sq > 64 from rally by own buildings) and completes cleanly when empty.
+    let mut staged_lift = nighthawk_own(2, shad_ty, Kind::Transport, (14, 14), 175, EntityCategory::Unit);
     staged_lift.passengers = 4;
+    let walker = nighthawk_own(402, e1_ty, Kind::Infantry, (12, 12), 125, EntityCategory::Infantry);
+    let mut own_em = vec![staged_lift.clone(), walker.clone()];
+    // Ring of own buildings near rally (10,10) pushes home pad outward (>8 cells).
+    for (k, cell) in [(600, (8, 10)), (601, (6, 10)), (602, (6, 12)), (603, (6, 8)), (604, (10, 10)), (605, (4, 10))] {
+        own_em.push(nighthawk_own(k, cnst_ty, Kind::Building, cell, 1000, EntityCategory::Structure));
+    }
     let mut state_em = ArmyState {
         rally: (10, 10),
-        drops: vec![Drop {
-            lift: 2,
-            passengers: vec![401],
-            target: 900,
-            landing: (48, 48),
-            turns: vec![(48, 48)],
-            leg: Leg::Ready,
-            frame: 11_900,
-        }],
+        drops: vec![Drop { lift: 2, passengers: vec![401, 402], target: 900, landing: (48, 48), turns: vec![(48, 48)], leg: Leg::Boarding, frame: 11_900 }],
         ..ArmyState::default()
     };
-    let mut view_em = huts_view(12_000, vec![staged_lift.clone()], Vec::new());
+    let mut view_em = huts_view(12_000, own_em.clone(), Vec::new());
     view_em.owner = owner;
     view_em.enemies = vec![enemy];
     view_em.base_center = (10, 10);
     view_em.map_size = (64, 64);
     let staged_refs = vec![&staged_lift];
-    transports::air_drops(
-        &sim,
-        &rules,
-        &view_em,
-        &mem,
-        &profiles,
-        &tuning,
-        None,
-        &mut state_em,
-        &mut Orders::new(owner, 12_000, 12_000),
-        &[],
-        &staged_refs,
-        &[(900, (50, 50), cnst_ty)],
-        false,
-        true,
-        true,
-        2_000,
-        &mut Vec::new(),
-    );
+    let taken_em = transports::air_drops(&sim, &rules, &view_em, &mem, &profiles, &tuning, None, &mut state_em, &mut Orders::new(owner, 12_000, 12_000), &[], &staged_refs, &bldgs, false, true, true, 2_000, &mut Vec::new());
     assert_eq!(state_em.drops[0].leg, Leg::Returning);
+    assert!(!taken_em.contains(&402), "home_emergency must immediately free outside boarding troops");
+    // While loaded away from pad (hovering over buildings within rally<=64), must Move to pad, not Unload.
+    let mut ret_orders = Orders::new(owner, 12_030, 12_030);
+    view_em.frame = 12_030;
+    transports::air_drops(&sim, &rules, &view_em, &mem, &profiles, &tuning, None, &mut state_em, &mut ret_orders, &[], &staged_refs, &bldgs, false, true, false, 12_000, &mut Vec::new());
+    let ret_cmds: Vec<&Command> = ret_orders.groups.iter().flatten().map(|e| &e.payload).collect();
+    assert!(!ret_cmds.iter().any(|c| matches!(c, Command::UnloadPassengers { .. })), "loaded returning lift must fly to walkable pad before unloading");
+    let pad = ret_cmds.iter().find_map(|c| match **c { Command::Move { target_rx, target_ry, .. } => Some((target_rx, target_ry)), _ => None }).expect("must move to pad");
+    // Once at pad (even if distant from rally) and unloaded, drop completes and leaves state.drops.
+    staged_lift.cell = pad;
+    staged_lift.passengers = 0;
+    own_em[0] = staged_lift.clone();
+    view_em.own = own_em;
+    view_em.frame = 12_060;
+    let at_pad_refs = vec![&staged_lift];
+    transports::air_drops(&sim, &rules, &view_em, &mem, &profiles, &tuning, None, &mut state_em, &mut Orders::new(owner, 12_060, 12_060), &[], &at_pad_refs, &bldgs, false, true, false, 12_000, &mut Vec::new());
+    assert!(state_em.drops.is_empty(), "empty returning lift at walkable pad must finish Leg::Returning");
 
-    // 3. lift_seats_needed: 0 with no lifts or AirDrops=no; counts only combat
-    //    infantry (never engineers, spies, or dogs) when lifts are home.
+    // 3. lift_seats_needed: 0 with no lifts, AirDrops=no, missing enemy base,
+    //    active raid, or drop_fails >= 2; excludes engineers/spies/dogs/snipers.
+    let snipe_ty = sim.interner.get("SNIPE").unwrap();
+    let refn_ty = sim.interner.get("GAREFN").unwrap();
+    let weap_ty = sim.interner.get("GAWEAP").unwrap();
+    let mut mem_base = Memory::default();
+    for (id, ty, cell) in [(900, cnst_ty, (50, 50)), (901, refn_ty, (48, 52)), (902, weap_ty, (52, 48))] {
+        mem_base.objects.insert(
+            id,
+            super::super::view::Remembered {
+                owner: enemy,
+                type_id: ty,
+                cell,
+                hp: 900,
+                seen: 12_000,
+                building: true,
+                lost: false,
+                cargo: Vec::new(),
+            },
+        );
+    }
     let empty_state = ArmyState {
         rally: (10, 10),
         lift_wanted: true,
@@ -4882,7 +4911,7 @@ fn nighthawk_crossing_aborts_on_live_aa_home_emergency_and_lift_seats_needed() {
     let mut view_no_lifts = huts_view(12_000, Vec::new(), Vec::new());
     view_no_lifts.base_center = (10, 10);
     assert_eq!(
-        lift_seats_needed(&view_no_lifts, &profiles, &tuning, &empty_state),
+        lift_seats_needed(&view_no_lifts, &mem_base, &profiles, &tuning, &empty_state),
         0,
         "must not train drop infantry before at least 1 Nighthawk exists at home"
     );
@@ -4895,6 +4924,7 @@ fn nighthawk_crossing_aborts_on_live_aa_home_emergency_and_lift_seats_needed() {
         nighthawk_own(12, eng_ty, Kind::Engineer, (10, 12), 75, EntityCategory::Infantry),
         nighthawk_own(13, spy_ty, Kind::Infantry, (11, 12), 100, EntityCategory::Infantry),
         nighthawk_own(14, dog_ty, Kind::Infantry, (12, 12), 100, EntityCategory::Infantry),
+        nighthawk_own(15, snipe_ty, Kind::Infantry, (13, 12), 125, EntityCategory::Infantry),
     ];
     let mut view_home = huts_view(12_000, two_lifts_and_mix, Vec::new());
     view_home.base_center = (10, 10);
@@ -4904,11 +4934,24 @@ fn nighthawk_crossing_aborts_on_live_aa_home_emergency_and_lift_seats_needed() {
         ..ArmyState::default()
     };
     // 2 lifts * 5 seats = 10 seats, minus 2 combat E1s = 8 open seats
-    // (engineer, spy, and dog must NOT reduce open combat seats).
-    assert_eq!(lift_seats_needed(&view_home, &profiles, &tuning, &state_two), 8);
+    // (engineer, spy, dog, and sniper must NOT reduce open combat seats).
+    assert_eq!(lift_seats_needed(&view_home, &mem_base, &profiles, &tuning, &state_two), 8);
+    assert_eq!(
+        lift_seats_needed(&view_home, &Memory::default(), &profiles, &tuning, &state_two),
+        0,
+        "no scouted enemy land base => 0 lift_seats_needed"
+    );
+    let mut failed_state = state_two.clone();
+    failed_state.drop_fails = vec![((48, 48), 11_000), ((50, 50), 11_500)];
+    assert_eq!(
+        lift_seats_needed(&view_home, &mem_base, &profiles, &tuning, &failed_state),
+        0,
+        "locked out by DROP_FAIL_LIMIT => 0 lift_seats_needed"
+    );
     assert_eq!(
         lift_seats_needed(
             &view_home,
+            &mem_base,
             &profiles,
             &BrainTuning { air_drops: false, ..tuning },
             &state_two

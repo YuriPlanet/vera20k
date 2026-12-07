@@ -494,8 +494,12 @@ impl View {
                         .as_infantry()
                         .is_some_and(|leaf| leaf.doing() == UNDEPLOY_DOING)
                     || (simple_deployer && entity.is_fully_deployed()),
-                deploy_transitioning: simple_deployer
-                    && (entity.unit_deploying() || entity.landing_for_deploy()),
+                deploy_transitioning: (simple_deployer
+                    && (entity.unit_deploying() || entity.landing_for_deploy()))
+                    || entity.mission_leaf.as_infantry().is_some_and(|leaf| {
+                        leaf.doing() == crate::sim::movement::infantry_action::DO_DEPLOY
+                            || leaf.doing() == UNDEPLOY_DOING
+                    }),
                 disguised_as_enemy: entity.seldom.disguise.as_ref().is_some_and(|d| {
                     d.is_disguised()
                         && d.house()
