@@ -10,6 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from tools.tests.autoplay_test_fixture import write_profile_manifest
 from tools import autoplay_profile_probe as probe
 from tools import autoplay_benchmark as bench
 from tools.tests.test_autoplay_mission_acceptance import CASE, CONFIG, native, transcript
@@ -298,7 +299,7 @@ class ProtocolTests(unittest.TestCase):
                 r=trial(arm,profile,mode)
                 r.update(case=case,label=label,policy_environment={k:v for k,v in env.items() if k.startswith("AUTOPLAY_")})
                 return r
-            args=["--binary",str(binary),"--ra2-dir",str(root),"--out",str(output),"--seed","20866",
+            args=["--manifest",str(write_profile_manifest(root)),"--binary",str(binary),"--ra2-dir",str(root),"--out",str(output),"--seed","20866",
                   "--ticks","1200","--mode","equivalence","--task-target-index","ab"]
             with patch.object(probe,"source_receipt",return_value={"source_head":"fixture"}), patch.object(bench,"input_fingerprint",return_value={}), patch.object(probe,"run_one",side_effect=run_one):
                 self.assertEqual(probe.main(args),0)

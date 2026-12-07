@@ -476,13 +476,21 @@ def native_profile_receipt(text: str, ai_profile: str | None, policy: str | None
 
 
 def integration_receipt(text: str, front: str | None, counter: str | None) -> dict:
-    # One consistent startup policy pair, not presence of a late-game event.
-    # Old executables remain usable when both experiments are unspecified.
-    rows = re.findall(r"auto play: p35_integration_policy ([^\r\n]*)", text)
-    expected = f"revision=integration_v1 front_retry={front or 'unset'} counter_route={counter or 'unset'}"
+    """Validate the startup policy pair, including an instrumented control arm.
+
+    Legacy binaries without a marker remain readable only if both optional
+    experiments are unspecified. A present but malformed marker is not absence.
+    """
+    if front not in (None, "0", "1") or counter not in (None, "0", "1"):
+        raise ValueError("integration policy settings must be unset, 0 or 1")
+    marker = "auto play: p35_integration_policy"
+    rows = [line.split(marker, 1)[1].strip()
+            for line in text.splitlines() if marker in line]
+    expected = (f"revision=integration_v1 front_retry={front if front is not None else 'unset'} "
+                f"counter_route={counter if counter is not None else 'unset'}")
     required = front is not None or counter is not None
-    valid = bool(rows) and all(row.strip() == expected for row in rows)
-    return {"p3_integration_observed": rows[0].strip() if rows and len(set(rows)) == 1 else None,
+    valid = bool(rows) and all(row == expected for row in rows)
+    return {"p3_integration_observed": rows[0] if rows and len(set(rows)) == 1 else None,
             "p3_integration_verified": valid if rows or required else None}
 
 

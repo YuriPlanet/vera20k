@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
+from tools.tests.autoplay_test_fixture import write_profile_manifest
 from tools import autoplay_profile_probe as probe
 from tools import autoplay_benchmark as bench
 
@@ -125,7 +126,7 @@ class SupplyProtocolTests(unittest.TestCase):
                 r=row(supply,profile)
                 r.update(label=label,case=case,mode=mode,cache_on=cache_on)
                 return r
-            args=["--binary",str(binary),"--ra2-dir",str(root),"--out",str(out),
+            args=["--manifest",str(write_profile_manifest(root)),"--binary",str(binary),"--ra2-dir",str(root),"--out",str(out),
                   "--seed","20866","--mode","throughput","--shot-cache","off","--supply-credit","ab"]
             with patch.object(probe,"source_receipt",return_value={"source_head":"fixture"}), \
                  patch.object(bench,"input_fingerprint",return_value={}), \

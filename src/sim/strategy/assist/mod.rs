@@ -116,49 +116,59 @@ pub(crate) fn trace_enabled(name: &str) -> bool {
     std::env::var(name).is_ok()
 }
 
+/// Shared process-setting decoding. Keep these three modes distinct:
+/// default-on rollback switches, explicit opt-in switches, and diagnostic A/B.
+/// Native rules and simulation receivers do not read these AutoPlay policies.
+fn default_on_setting(value: Option<&str>) -> bool {
+    value != Some("0")
+}
+
+fn opt_in_setting(value: Option<&str>) -> bool {
+    value == Some("1")
+}
+
 /// Process-wide policy configuration; never consulted by native simulation.
 pub(super) fn p3_standoff_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var("AUTOPLAY_P3_STANDOFF").ok().as_deref() != Some("0"))
+    *ENABLED.get_or_init(|| default_on_setting(std::env::var("AUTOPLAY_P3_STANDOFF").ok().as_deref()))
 }
 
 /// P3-02 is independently reversible in the same native executable.
 pub(super) fn p3_continuity_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var("AUTOPLAY_P3_CONTINUITY").ok().as_deref() != Some("0"))
+    *ENABLED.get_or_init(|| default_on_setting(std::env::var("AUTOPLAY_P3_CONTINUITY").ok().as_deref()))
 }
 
 /// P3-03A production-core budget and counter-priority policy.
 pub(super) fn p3_core_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var("AUTOPLAY_P3_CORE").ok().as_deref() != Some("0"))
+    *ENABLED.get_or_init(|| default_on_setting(std::env::var("AUTOPLAY_P3_CORE").ok().as_deref()))
 }
 
 /// P3-04A: independently reversible asset-conversion and recovery policy.
 pub(super) fn p3_asset_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var("AUTOPLAY_P3_ASSET").ok().as_deref() != Some("0"))
+    *ENABLED.get_or_init(|| default_on_setting(std::env::var("AUTOPLAY_P3_ASSET").ok().as_deref()))
 }
 
 /// P3-05A: independent cross-region demand and bounded funding policy.
 pub(super) fn p3_endgame_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var("AUTOPLAY_P3_ENDGAME").ok().as_deref() != Some("0"))
+    *ENABLED.get_or_init(|| default_on_setting(std::env::var("AUTOPLAY_P3_ENDGAME").ok().as_deref()))
 }
 
 /// P3-06A: bounded, receipt-owned transport improvements.
 pub(super) fn p3_transport_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var("AUTOPLAY_P3_TRANSPORT").ok().as_deref() != Some("0"))
+    *ENABLED.get_or_init(|| default_on_setting(std::env::var("AUTOPLAY_P3_TRANSPORT").ok().as_deref()))
 }
 
 /// P3-07B recovery: bounded early clearance and ordinary deploy retry
 /// debounce. The p29 permanent quarantine and expansion gates are retired.
 pub(super) fn p3_economy_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var("AUTOPLAY_P3_ECONOMY").ok().as_deref() != Some("0"))
+    *ENABLED.get_or_init(|| default_on_setting(std::env::var("AUTOPLAY_P3_ECONOMY").ok().as_deref()))
 }
-
 
 // P3-09 experimental policy inputs live at this pinned settings boundary.
 // None disables both the experiment and its sampled diagnostic stream.
@@ -190,79 +200,50 @@ fn experimental_label(value: Option<bool>) -> &'static str {
 
 fn uca_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var("AUTOPLAY_UCA").ok().as_deref() != Some("0"))
+    *ENABLED.get_or_init(|| default_on_setting(std::env::var("AUTOPLAY_UCA").ok().as_deref()))
 }
 
-/// Explicit opt-in diagnostics at the existing process-settings boundary.
 /// Explicit experimental strategy setting. None preserves the normal log
 /// protocol; Some(false) is a verifiable control arm of a policy experiment.
 fn supply_credit_setting() -> Option<bool> {
     static SETTING: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
-    *SETTING.get_or_init(|| match std::env::var("AUTOPLAY_P1_SUPPLY_CREDIT").ok().as_deref() {
-        Some("1") => Some(true),
-        Some("0") => Some(false),
-        _ => None,
-    })
+    *SETTING.get_or_init(|| experimental_mode(std::env::var("AUTOPLAY_P1_SUPPLY_CREDIT").ok().as_deref()))
 }
 
 /// Independent experiments: do not mix a traversal-equivalence trial with
 /// a strategy-continuity trial.
 fn resume_index_setting() -> Option<bool> {
     static SETTING: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
-    *SETTING.get_or_init(|| match std::env::var("AUTOPLAY_P1_RESUME_INDEX").ok().as_deref() {
-        Some("1") => Some(true),
-        Some("0") => Some(false),
-        _ => None,
-    })
+    *SETTING.get_or_init(|| experimental_mode(std::env::var("AUTOPLAY_P1_RESUME_INDEX").ok().as_deref()))
 }
 
 fn resume_index_enabled() -> bool { resume_index_setting() == Some(true) }
 
 fn mission_continuity_setting() -> Option<bool> {
     static SETTING: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
-    *SETTING.get_or_init(|| match std::env::var("AUTOPLAY_P1_MISSION_CONTINUITY").ok().as_deref() {
-        Some("1") => Some(true),
-        Some("0") => Some(false),
-        _ => None,
-    })
+    *SETTING.get_or_init(|| experimental_mode(std::env::var("AUTOPLAY_P1_MISSION_CONTINUITY").ok().as_deref()))
 }
 
 fn mission_continuity_enabled() -> bool { mission_continuity_setting() == Some(true) }
 
 fn known_enemy_range_setting() -> Option<bool> {
     static SETTING: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
-    *SETTING.get_or_init(|| match std::env::var("AUTOPLAY_P2_KNOWN_ENEMY_RANGE").ok().as_deref() {
-        Some("1")=>Some(true),
-        Some("0")=>Some(false),
-        _=>None,
-    })
+    *SETTING.get_or_init(|| experimental_mode(std::env::var("AUTOPLAY_P2_KNOWN_ENEMY_RANGE").ok().as_deref()))
 }
 
 fn front_distance_setting() -> Option<bool> {
     static SETTING: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
-    *SETTING.get_or_init(|| match std::env::var("AUTOPLAY_P2_FRONT_DISTANCE").ok().as_deref() {
-        Some("1")=>Some(true),
-        Some("0")=>Some(false),
-        _=>None,
-    })
+    *SETTING.get_or_init(|| experimental_mode(std::env::var("AUTOPLAY_P2_FRONT_DISTANCE").ok().as_deref()))
 }
 
 fn squad_selection_setting() -> Option<bool> {
     static SETTING: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
-    *SETTING.get_or_init(|| match std::env::var("AUTOPLAY_P2_SQUAD_SELECTION").ok().as_deref() {
-        Some("1")=>Some(true),
-        Some("0")=>Some(false),
-        _=>None,
-    })
+    *SETTING.get_or_init(|| experimental_mode(std::env::var("AUTOPLAY_P2_SQUAD_SELECTION").ok().as_deref()))
 }
 
 fn task_target_index_setting() -> Option<bool> {
     static SETTING: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
-    *SETTING.get_or_init(|| match std::env::var("AUTOPLAY_P2_TASK_TARGET_INDEX").ok().as_deref() {
-        Some("1")=>Some(true),
-        Some("0")=>Some(false),
-        _=>None,
-    })
+    *SETTING.get_or_init(|| experimental_mode(std::env::var("AUTOPLAY_P2_TASK_TARGET_INDEX").ok().as_deref()))
 }
 
 fn mission_audit_enabled() -> bool {
@@ -272,27 +253,27 @@ fn mission_audit_enabled() -> bool {
 /// Read-only capability audit; no input to production or squad policy.
 fn capability_receipt_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var("AUTOPLAY_P1_CAPABILITY_RECEIPT").ok().as_deref() == Some("1"))
+    *ENABLED.get_or_init(|| opt_in_setting(std::env::var("AUTOPLAY_P1_CAPABILITY_RECEIPT").ok().as_deref()))
 }
 
 fn task_receipt_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var("AUTOPLAY_P1_TASK_RECEIPT").ok().as_deref() == Some("1"))
+    *ENABLED.get_or_init(|| opt_in_setting(std::env::var("AUTOPLAY_P1_TASK_RECEIPT").ok().as_deref()))
 }
 
 fn barracks_first_enabled()->bool {
     static ENABLED:std::sync::OnceLock<bool>=std::sync::OnceLock::new();
-    *ENABLED.get_or_init(||std::env::var("AUTOPLAY_BARRACKS_FIRST").ok().as_deref()==Some("1"))
+    *ENABLED.get_or_init(||opt_in_setting(std::env::var("AUTOPLAY_BARRACKS_FIRST").ok().as_deref()))
 }
 
 fn sbe_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var("AUTOPLAY_SBE").ok().as_deref() != Some("0"))
+    *ENABLED.get_or_init(|| default_on_setting(std::env::var("AUTOPLAY_SBE").ok().as_deref()))
 }
 
 /// Keep process settings at the existing assist configuration boundary.
 fn intelligence_settings() -> (bool, Option<std::path::PathBuf>) {
-    let enabled=std::env::var("AUTOPLAY_INTELLIGENCE_SHADOW").ok().as_deref()==Some("1");
+    let enabled=opt_in_setting(std::env::var("AUTOPLAY_INTELLIGENCE_SHADOW").ok().as_deref());
     (enabled, if enabled {std::env::var_os("AUTOPLAY_MOD_KNOWLEDGE").map(std::path::PathBuf::from)} else {None})
 }
 
@@ -2559,5 +2540,37 @@ mod tests {
             brain.tracked.admits(101, 7, TrackedKind::Move, None, Some((12, 11))),
             "the ordinary scout walk was never rejected"
         );
+    }
+}
+
+#[cfg(all(test, tests_sim_p_s))]
+mod frozen_policy_tests {
+    use super::*;
+
+    #[test]
+    fn ap020_policy_decoding_preserves_frozen_defaults() {
+        // The old readers deliberately did not trim or parse bool aliases.
+        // This table covers each decoding mode without mutating process state.
+        for (raw, default_on, opt_in, experimental) in [
+            (None, true, false, None),
+            (Some("0"), false, false, Some(false)),
+            (Some("1"), true, true, Some(true)),
+            (Some(""), true, false, None),
+            (Some("false"), true, false, None),
+            (Some(" 0 "), true, false, None),
+            (Some(" 1 "), true, false, None),
+        ] {
+            assert_eq!(default_on_setting(raw), default_on);
+            assert_eq!(opt_in_setting(raw), opt_in);
+            assert_eq!(experimental_mode(raw), experimental);
+        }
+    }
+
+    #[test]
+    fn ap020_experimental_labels_distinguish_unset_and_control() {
+        for (value, label) in [(None, "unset"), (Some(false), "0"), (Some(true), "1")] {
+            assert_eq!(experimental_label(value), label);
+            assert_eq!(experimental_mode(Some(label)), value);
+        }
     }
 }

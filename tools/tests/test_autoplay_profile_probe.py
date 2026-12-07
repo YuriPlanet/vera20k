@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
+from tools.tests.autoplay_test_fixture import write_profile_manifest
 from tools import autoplay_profile_probe as probe
 from tools import autoplay_benchmark as bench
 
@@ -179,7 +180,7 @@ class RouteMemoTests(unittest.TestCase):
                 row.update(label=label,shot_cache=shot,perimeter_cache=perimeter,
                            spatial_range=spatial,cache_on=cache_on)
                 return row
-            args = ["--binary",str(binary),"--ra2-dir",str(root),"--out",str(output),
+            args = ["--manifest",str(write_profile_manifest(root)),"--binary",str(binary),"--ra2-dir",str(root),"--out",str(output),
                     "--seed","20866","--shot-cache","off","--perimeter-cache","off",
                     "--spatial-range","off","--route-memo","ab"]
             with patch.object(probe,"source_receipt",return_value={"source_head":"fixture"}), \
@@ -273,7 +274,7 @@ class SpatialRangeTests(unittest.TestCase):
                 row = spatial_trial(spatial,profile)
                 row.update(label=label,shot_cache=shot,perimeter_cache=perimeter,cache_on=cache_on)
                 return row
-            args = ["--binary",str(binary),"--ra2-dir",str(root),"--out",str(output),
+            args = ["--manifest",str(write_profile_manifest(root)),"--binary",str(binary),"--ra2-dir",str(root),"--out",str(output),
                     "--seed","20866","--shot-cache","off","--perimeter-cache","off",
                     "--spatial-range","ab"]
             with patch.object(probe,"source_receipt",return_value={"source_head":"fixture"}), \
@@ -382,7 +383,7 @@ class ProfileProbeTests(unittest.TestCase):
             with patch.object(probe,"source_receipt",return_value={"source_head":"fixture"}), \
                  patch.object(bench,"input_fingerprint",return_value={}), \
                  patch.object(probe,"run_one",side_effect=trial):
-                code = probe.main(["--binary",str(binary),"--ra2-dir",str(root),
+                code = probe.main(["--manifest",str(write_profile_manifest(root)),"--binary",str(binary),"--ra2-dir",str(root),
                                    "--out",str(output),"--seed","20866",
                                    "--shot-cache","off","--perimeter-cache","ab"])
             self.assertEqual(code,0)
