@@ -304,6 +304,19 @@ fn a_visceroid_refuses_the_embedded_shadow_but_the_turreted_one_has_no_gate() {
 /// then the shadow half. Drawn as a Display member, or as the cargo a
 /// Carryall draws at its body point `carrier`.
 fn stock_turreted_shp_pieces(carrier: Option<[f32; 2]>) -> Vec<ObjectPieceInstance> {
+    stock_turreted_shp_pieces_lit(
+        carrier.map(|carrier| (carrier, None)),
+        &crate::map::lighting::CellLightGrid::new(),
+    )
+}
+
+/// [`stock_turreted_shp_pieces`] in `lighting`, the Unit standing in cell
+/// (10, 20). A cargo is lit at the point `carried` gives with its carrier's
+/// body point, as a smoothed Carryall gives it.
+fn stock_turreted_shp_pieces_lit(
+    carried: Option<([f32; 2], Option<crate::sim::components::DriveCoord>)>,
+    lighting: &crate::map::lighting::CellLightGrid,
+) -> Vec<ObjectPieceInstance> {
     use crate::app::presentation::frame::PresentationFrame;
     use crate::rules::ini_parser::IniFile;
     use crate::rules::ruleset::RuleSet;
@@ -396,19 +409,20 @@ fn stock_turreted_shp_pieces(carrier: Option<[f32; 2]>) -> Vec<ObjectPieceInstan
         },
         local_owner: Some("Americans"),
         ignore_visibility: true,
-        lighting: &crate::map::lighting::CellLightGrid::new(),
+        lighting,
         house_colors: &colors,
         building_zshape: None,
         model_frame: None,
     };
     let order = frame.display_order();
-    if let Some(carrier) = carrier {
+    if let Some((carrier, light_at)) = carried {
         let mut cargo = record.clone();
         cargo.on_carryall = true;
         let mut pieces = Vec::new();
         shp_visitor(&input, order)(
             ShpDraw::Carried {
                 carrier,
+                light_at,
                 pieces: &mut pieces,
             },
             &cargo,
@@ -476,4 +490,37 @@ fn a_carried_shp_unit_hangs_below_its_carryall_with_its_shadow_at_it() {
         [[x, y], [x, y + 14.0], [x, y + 14.0 - 3.0]],
         "shadow, body, turret"
     );
+}
+
+/// A carried Unit has its Carryall's Location (AircraftClass::AI, SetLocation
+/// vt+0x1B4 at `0x004151AA`) and is drawn at its Carryall's body point, so a
+/// smoothed Carryall's cargo is lit by the cell the Carryall is drawn in.
+#[test]
+fn a_carried_shp_unit_is_lit_where_its_carryall_is_drawn() {
+    use crate::map::lighting::CellLightGrid;
+    use crate::sim::components::DriveCoord;
+    // A grid with one dim cell; the cells it lacks take the full light.
+    let dim = |cell: (u16, u16)| {
+        let mut grid = CellLightGrid::new();
+        grid.insert_profiled_light(cell, [1.0; 3], 0.6);
+        grid
+    };
+    let body_tint = |light_at: Option<DriveCoord>, lighting: &CellLightGrid| {
+        stock_turreted_shp_pieces_lit(Some(([500.0, 200.0], light_at)), lighting)[1]
+            .instance
+            .tint
+    };
+    let in_cell = |rx: i32, ry: i32| DriveCoord {
+        x: rx * 256 + 40,
+        y: ry * 256 + 200,
+        z: 0,
+    };
+    let dim_12_20 = dim((12, 20));
+    // Unsmoothed: the cargo's own cell, (10, 20).
+    let own = body_tint(None, &dim_12_20);
+    assert_eq!(body_tint(Some(in_cell(10, 20)), &dim_12_20), own);
+    // Its Carryall drawn in (12, 20): lit as if it stood there.
+    let drawn = body_tint(Some(in_cell(12, 20)), &dim_12_20);
+    assert_ne!(drawn, own, "the two cells' lights differ");
+    assert_eq!(drawn, body_tint(None, &dim((10, 20))));
 }

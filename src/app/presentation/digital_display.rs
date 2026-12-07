@@ -5,13 +5,15 @@
 //! a techno shows and where. `TechnoExt::ProcessDigitalDisplays`
 //! (`src/Ext/Techno/Body.Visuals.cpp`) runs inside `TechnoClass::DrawHealthBar`
 //! at `0x6F65D1` (buildings) and `0x6F683C` (mobiles), so the stock health-bar
-//! admission already bounds this feature: hovered or selected. The values
-//! themselves come from `sim::digital_display`, which owns every state read.
+//! admission already bounds this feature: hovered or selected; Phobos'
+//! `HealthBar.Permanent=` extends it to an idle object (with the native shroud
+//! test), so `ShowType=idle` becomes reachable. The values themselves come from
+//! `sim::digital_display`, which owns every state read.
 //!
-//! Residual: `HealthBar.Permanent=` is not ported (its `0x6F5E37` hook keeps
-//! the disguise checks, adds a shroud test and `HealthBar.Permanent.PipScale`),
-//! so an idle techno never reaches the health-bar call and `ShowType=idle`
-//! never draws.
+//! `HealthBar.Hide=` ends before every DigitalDisplay hook, so it returns no
+//! display here too; `HealthBar.Permanent.PipScale=`, `HidePips=` and the
+//! permanent admission live in `ui_overlays`. The docs page lists the current
+//! visual differences.
 //!
 //! The native text path is `DSurface::DrawTextA` with
 //! `Align | FullShadow | Background?`; VERA emits the same text through its
@@ -21,7 +23,7 @@
 use crate::app::presentation::frame::ObjectRecord;
 use crate::app::presentation::ui_overlays::{
     BuildingBarGeometry, StatusTextOverlayInstances, StatusViewport, foot_select_bracket,
-    health_bar_drawable,
+    health_bar_drawable_with_permanent,
 };
 use crate::map::entities::EntityCategory;
 use crate::render::batch::SpriteInstance;
@@ -42,10 +44,10 @@ const PIPS_HEIGHT: f32 = 4.0;
 const SIGN_SEQUENCE: &[u8] = b"/%$,.!?|";
 
 pub(crate) struct DigitalDisplayInstances {
-    /// One backing+glyph set per text display, in list order. Keeping them
-    /// separate reproduces Phobos's per-entry "background then text" order
-    /// when several displays share an anchor.
-    pub texts: Vec<StatusTextOverlayInstances>,
+    /// `(catalog index, instance)` — one backing+glyph set per text display,
+    /// tagged with its list position so a shape and a text at different
+    /// positions can be submitted in the modder's order.
+    pub texts: Vec<(u32, StatusTextOverlayInstances)>,
     /// `(catalog index, instance)` — each entry must be drawn with its own
     /// custom SHP texture.
     pub shapes: Vec<(u32, SpriteInstance)>,
@@ -60,9 +62,28 @@ impl DigitalDisplayInstances {
     }
 }
 
+/// `DigitalDisplayTypeClass::CanShow`'s `ShowType=` arm: `all` bypasses the
+/// state test; otherwise a selected/hovered object needs the matching bit,
+/// and an idle object needs `idle` (normally paired with `HealthBar.Permanent`).
+fn show_type_admits(
+    show: crate::rules::digital_display::DigitalShowType,
+    hovering: bool,
+    selected: bool,
+) -> bool {
+    if show == crate::rules::digital_display::DigitalShowType::ALL {
+        return true;
+    }
+    let current = if hovering { 0x1 } else { 0 } | if selected { 0x2 } else { 0 };
+    if current != 0 {
+        current & show.bits() != 0
+    } else {
+        show.contains(crate::rules::digital_display::DigitalShowType::IDLE)
+    }
+}
+
 /// Build every digital display this parent shows. `enabled` is the
-/// `[Phobos] DigitalDisplay.Enable` client switch; the `phobos` build itself
-/// is the capability gate.
+/// `[Phobos] DigitalDisplay.Enable` client switch; the rules' Phobos switch
+/// decides whether the extension plays at all.
 pub(crate) fn digital_display_instances(
     sim: &Simulation,
     entity: &ObjectRecord,
@@ -75,13 +96,13 @@ pub(crate) fn digital_display_instances(
     enabled: bool,
 ) -> DigitalDisplayInstances {
     let mut out = DigitalDisplayInstances::empty();
-    if !enabled {
+    if !enabled || !rules.phobos() {
         return out;
     }
     let Some(object) = sim.interner().object_type(entity.type_ref(), rules) else {
         return out;
     };
-    if object.digital_display_disable() {
+    if object.digital_display_disable() || object.health_bar_hide() {
         return out;
     }
     let mut indices = rules.digital_display_indices(object).peekable();
@@ -89,8 +110,16 @@ pub(crate) fn digital_display_instances(
         return out;
     }
     // `TechnoExt::ProcessDigitalDisplays` is called from DrawHealthBar, so the
-    // stock health-bar admission is the only lifecycle gate here.
-    if !health_bar_drawable(sim, entity, hovered_id, local_owner, rules.ares()) {
+    // stock health-bar admission is the only lifecycle gate here. Phobos'
+    // `HealthBar.Permanent=` makes that admission stay on while idle.
+    if !health_bar_drawable_with_permanent(
+        sim,
+        entity,
+        hovered_id,
+        local_owner,
+        object.health_bar_permanent(),
+        rules.ares(),
+    ) {
         return out;
     }
     let is_building = entity.category() == EntityCategory::Structure;
@@ -136,16 +165,8 @@ pub(crate) fn digital_display_instances(
         if !display.visible_in_special_state && special_state {
             continue;
         }
-        let show = display.show_type;
-        if show != crate::rules::digital_display::DigitalShowType::ALL {
-            let current = if hovering { 0x1 } else { 0 } | if selected { 0x2 } else { 0 };
-            if current != 0 {
-                if current & show.bits() == 0 {
-                    continue;
-                }
-            } else if !show.contains(crate::rules::digital_display::DigitalShowType::IDLE) {
-                continue;
-            }
+        if !show_type_admits(display.show_type, hovering, selected) {
+            continue;
         }
 
         // `sim::digital_display::values_for_display`, captured.
@@ -227,6 +248,7 @@ pub(crate) fn digital_display_instances(
         } else {
             display_text(
                 display,
+                index as u32,
                 font,
                 &mut out,
                 position,
@@ -301,6 +323,7 @@ pub(crate) fn building_bracket(
 
 fn display_text(
     display: &DigitalDisplayType,
+    index: u32,
     font: &BitFont,
     out: &mut DigitalDisplayInstances,
     mut position: (f32, f32),
@@ -362,7 +385,7 @@ fn display_text(
     text_out
         .text
         .extend(font.build_text(&text, x, y, 1.0, 0.0, tint, [0.0; 2]));
-    out.texts.push(text_out);
+    out.texts.push((index, text_out));
 }
 
 /// `DigitalDisplayTypeClass::DisplayText`'s plain/percentage/timer strings.
@@ -550,6 +573,7 @@ mod tests {
             anchor_vertical: DigitalVerticalAnchor::Top,
             anchor_building: BuildingSelectBracketPosition::Top,
             shape: None,
+            shape_history: Vec::new(),
             palette: None,
             shape_spacing: None,
             shape_percentage_frame: false,
@@ -564,6 +588,20 @@ mod tests {
             value_as_timer: false,
             show_type: crate::rules::digital_display::DigitalShowType::SELECT,
         }
+    }
+
+    #[test]
+    fn show_type_idle_needs_the_idle_bit_and_never_falls_back_to_selected() {
+        use crate::rules::digital_display::DigitalShowType;
+        assert!(!show_type_admits(DigitalShowType::SELECT, false, false));
+        assert!(show_type_admits(DigitalShowType::IDLE, false, false));
+        assert!(show_type_admits(DigitalShowType::ALL, false, false));
+        assert!(show_type_admits(DigitalShowType::SELECT, true, false));
+        assert!(!show_type_admits(
+            DigitalShowType::CURSOR_HOVER,
+            false,
+            true
+        ));
     }
 
     #[test]

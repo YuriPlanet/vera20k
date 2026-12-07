@@ -40,6 +40,6 @@ pub mod i18n;
 use vera20k_assets::assets;
 use vera20k_util::util;
 
-// The engine's rules, which tests read the retail install through.
+// The engine's rules and test-directory fixture, which tests read through.
 #[cfg(test)]
-use vera20k_core::rules;
+use vera20k_core::{map, rules};

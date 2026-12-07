@@ -240,8 +240,8 @@ pub(crate) struct RelaySpawn {
     /// events ended; this game reads the events after it. 0 without it.
     pub(crate) cursor: u64,
     /// `[Relay] Room` (docs/en/spawn.md "Online rooms"): the room this
-    /// match plays, whose mode settings and options [`SpawnRequest::read`]
-    /// put in the session.
+    /// match plays, whose mode settings, options and seats
+    /// [`SpawnRequest::read`] put in the session.
     pub(crate) room: Option<crate::app::spawn_room::SpawnRoom>,
 }
 
@@ -934,8 +934,19 @@ fn skirmish(
     // The lobby's start admission (docs/en/lobby-protocol.md): at least two
     // participants play; spectators may watch AI play too. Each spectator
     // takes an observer House (`ScenarioSession::observer_houses`).
+    // Cooperative's partners count even on one House, as at a VERA room's
+    // Start Game.
+    let players = if session.mode.class.uses_cooperative_setup() {
+        session
+            .humans
+            .iter()
+            .filter(|human| !human.is_observer())
+            .count()
+    } else {
+        houses.len()
+    };
     ensure!(
-        !multiplayer || houses.len() + ai_count >= 2,
+        !multiplayer || players + ai_count >= 2,
         "a multiplayer launch needs at least two playing participants"
     );
     // Up to eight houses keep distinct colours. Past eight the launcher

@@ -20,14 +20,24 @@ class BuildDocsAtlasTest(unittest.TestCase):
             (docs / "en" / "feature.md").write_text(
                 "---\n"
                 "title: Feature\n"
+                "updated: 2026-12-07\n"
                 "support:\n"
                 "  - extension: Phobos\n"
                 "    state: implemented\n"
+                "    tested: false\n"
                 "    optional: true\n"
                 "  - extension: npatch\n"
                 "    state: partial\n"
                 "  - extension: Ares\n"
                 "    state: shipped\n"
+                "  - extension: Kratos\n"
+                "    state: planned\n"
+                "    experimental: true\n"
+                "  - extension: VeraX\n"
+                "    state: in-progress\n"
+                "    default-off: true\n"
+                "  - extension: NPBug\n"
+                "    state: not-applicable\n"
                 "---\n\n"
                 "# Feature\n\nText.\n",
                 encoding="utf-8",
@@ -49,24 +59,118 @@ class BuildDocsAtlasTest(unittest.TestCase):
             )
             data = json.loads((atlas / "atlas-data.json").read_text(encoding="utf-8"))
             expected = [
-                {"extension": "Phobos", "state": "implemented", "optional": True},
+                {
+                    "extension": "Phobos", "state": "implemented",
+                    "optional": True, "tested": False,
+                },
                 {"extension": "NPatch", "state": "partial", "optional": False},
                 {"extension": "Ares", "state": "unknown", "optional": False},
+                {
+                    "extension": "Kratos", "state": "planned",
+                    "optional": False, "experimental": True,
+                },
+                {
+                    "extension": "VeraX", "state": "in-progress",
+                    "optional": False, "default-off": True,
+                },
+                {"extension": "NPBug", "state": "not-applicable", "optional": False},
             ]
             canonical = next(d for d in data["docs"] if d["path"] == "en/feature.md")
             translation = next(d for d in data["docs"] if d["path"] == "zh-CN/feature.md")
             self.assertEqual(canonical["support"], expected)
             self.assertEqual(translation["support"], expected)
+            self.assertEqual(canonical["updated"], "2026-12-07")
             records = {r["path"]: r for r in data["files"]}
             self.assertEqual(records["en/feature.md"]["support"], expected)
             self.assertEqual(records["zh-CN/feature.md"]["support"], expected)
+            self.assertEqual(records["en/feature.md"]["updated"], "2026-12-07")
             html = (atlas / "index.html").read_text(encoding="utf-8")
             self.assertIn("function supportTagHtml", html)
             self.assertIn("data-sup-ext", html)
             self.assertIn("s-implemented", html)
+            self.assertIn("s-implemented-untested", html)
+            self.assertIn("已实现未测试", html)
+            self.assertIn("计划中", html)
+            self.assertIn("移植中", html)
+            self.assertIn("不适用", html)
+            self.assertIn("实验性", html)
+            self.assertIn("默认关闭", html)
+            self.assertIn(
+                "'implemented','implemented-untested','partial','partial-untested',"
+                "'planned','in-progress','not-applicable','not-ported'",
+                html,
+            )
+            self.assertIn(".sup-tag .sup-state.s-implemented-untested{color:var(--coral)}", html)
+            self.assertIn(".sup-tag .sup-state.s-planned{color:var(--slate)}", html)
+            self.assertIn(".sup-tag .sup-state.s-in-progress{color:var(--blue)}", html)
+            self.assertIn(".sup-tag .sup-state.s-not-applicable{color:var(--slate)}", html)
+            self.assertIn(".sup-tag .sup-flag.experimental{color:var(--coral)}", html)
             self.assertIn("sup-ext-phobos", html)
             self.assertIn("sup-ext-ares", html)
             self.assertIn("--violet:#6f4f8f", html)
+            self.assertIn("function updatedOf", html)
+            self.assertIn("'drawer.updated'", html)
+
+    def test_legacy_untested_states_split_into_state_and_tested(self):
+        from tools.build_docs_atlas import parse_support
+
+        text = (
+            "---\n"
+            "support:\n"
+            "  - extension: Phobos\n"
+            "    state: implemented-untested\n"
+            "  - extension: Ares\n"
+            "    state: implemented_untested\n"
+            "  - extension: NPatch\n"
+            "    state: untested\n"
+            "  - extension: Kratos\n"
+            "    state: partial-untested\n"
+            "---\n\n"
+        )
+        self.assertEqual(
+            parse_support(text),
+            [
+                {
+                    "extension": "Phobos", "state": "implemented",
+                    "optional": False, "tested": False,
+                },
+                {
+                    "extension": "Ares", "state": "implemented",
+                    "optional": False, "tested": False,
+                },
+                {
+                    "extension": "NPatch", "state": "implemented",
+                    "optional": False, "tested": False,
+                },
+                {
+                    "extension": "Kratos", "state": "partial",
+                    "optional": False, "tested": False,
+                },
+            ],
+        )
+
+    def test_updated_metadata_and_git_log_parser(self):
+        from tools.build_docs_atlas import analyse, parse_git_log
+
+        log = (
+            "\x002026-12-07\ndocs/en/new.md\n"
+            "\x002026-12-06\ndocs/en/old.md\ndocs/de/old.md\nother/readme.md\n"
+        )
+        self.assertEqual(
+            parse_git_log(log, "docs"),
+            {
+                "en/new.md": "2026-12-07",
+                "en/old.md": "2026-12-06",
+                "de/old.md": "2026-12-06",
+            },
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            page = Path(tmp) / "page.md"
+            page.write_text(
+                "---\ntitle: Page\nupdated: 2026-12-07\n---\n\n# Page\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(analyse(page)["updated"], "2026-12-07")
 
     def test_index_and_bodies_are_split_and_stable(self):
         with tempfile.TemporaryDirectory() as tmp:
