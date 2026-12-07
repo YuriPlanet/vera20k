@@ -83,7 +83,10 @@ fn units_bought_up_to_their_maximum_all_ride() {
         "third E1 is over its maximum"
     );
     // gamemd's accept counted both again and dropped them; both ride here.
-    assert_eq!(sim.commit_dropship_slots(house, draft.slots(), &rules), 2);
+    assert_eq!(
+        sim.commit_dropship_slots(house, &draft.slot_picks(), &rules),
+        2
+    );
     assert_eq!(
         sim.session_dropship_take_next(house),
         DropshipDelivery::Cargo(vec![e1(), e1()])
@@ -241,8 +244,8 @@ fn drag_and_drop_moves_swaps_shifts_and_sells_as_pr_2270_does() {
     // Onto an empty slot of the second dropship.
     assert!(draft.drop_from_list(keys, &rules, 7, &e1()));
     // A slot dragged onto a taken slot swaps; the money is unchanged.
-    let lifted = draft.lift(keys, &rules, 0).unwrap();
-    assert!(draft.drop_from_slot(keys, &rules, 0, 1, &lifted));
+    let (lifted, origin) = draft.lift(keys, &rules, 0).unwrap();
+    assert!(draft.drop_from_slot(keys, &rules, 0, 1, &lifted, origin));
     assert_eq!(draft.money(), 2000 - 200 - 700 - 200);
     // From the list onto a taken slot: the dropship's units shift down.
     assert!(draft.drop_from_list(keys, &rules, 0, &e1()));
@@ -265,7 +268,15 @@ fn a_record_keeps_each_pick_in_its_slots_dropship() {
     assert_eq!(
         sim.commit_dropship_slots(
             house,
-            &[None, None, None, None, None, None, Some(e1())],
+            &[
+                SlotPick::Empty,
+                SlotPick::Empty,
+                SlotPick::Empty,
+                SlotPick::Empty,
+                SlotPick::Empty,
+                SlotPick::Empty,
+                SlotPick::Bought(e1())
+            ],
             &rules
         ),
         1
@@ -412,6 +423,39 @@ AllowableUnits=E1,MTNK
     assert_eq!(sim.dropship_candidates(&rules, two), [mtnk()]);
     // The country's maximum of one E1 is its own.
     assert_eq!(sim.commit_dropship_loadout(one, &[e1(), e1()], &rules), 1);
+}
+
+#[test]
+fn fixed_units_stay_and_initial_units_are_free_until_sold() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
+        "{RULES}[General]\nDropship1FixedUnits=MTNK\nDropship1InitialUnits=E1\n"
+    )))
+    .unwrap();
+    let mut sim = Simulation::with_seed(7);
+    let house = sim.interner.intern("Americans");
+    sim.houses
+        .register(HouseState::new(house, 0, Some(house), true, 1000, 10));
+    let basic = parse_basic_section(&IniFile::from_str("[Basic]\nStartingDropships=1\n"));
+    let keys = DropshipLoadouts::from_basic(&basic, &rules, &[(house, "Americans")]);
+    sim.session.dropship_loadouts_mut().clone_from(&keys);
+    let keys = sim.session().dropship_loadouts();
+    let mut draft = sim.dropship_draft(house);
+    assert_eq!(draft.picks().cloned().collect::<Vec<_>>(), [mtnk(), e1()]);
+    assert_eq!(draft.money(), 1000, "pre-placed units are free");
+    assert!(!draft.remove(keys, &rules, 0), "a fixed unit is never sold");
+    assert!(draft.lift(keys, &rules, 0).is_none(), "nor moved");
+    // Selling the initial E1 pays its price back; buying it again costs it.
+    assert!(draft.remove(keys, &rules, 1));
+    assert_eq!(draft.money(), 1200);
+    assert!(draft.add(keys, &rules, &e1()));
+    let picks = draft.slot_picks();
+    assert_eq!(picks[0], SlotPick::Fixed);
+    assert_eq!(sim.commit_dropship_slots(house, &picks, &rules), 2);
+    assert_eq!(
+        sim.session().dropship_loadouts().loadout(house, 0),
+        &[mtnk(), e1()]
+    );
+    assert_eq!(credit_income::available_money(&sim.houses, house), 1000);
 }
 
 #[test]

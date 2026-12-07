@@ -164,6 +164,30 @@ impl DropshipUnitList {
     }
 }
 
+/// VERA's `Dropship1FixedUnits`..`Dropship3FixedUnits` and
+/// `Dropship1InitialUnits`..: unit names per dropship.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct DropshipPresetNames {
+    pub fixed: [Vec<String>; 3],
+    pub initial: [Vec<String>; 3],
+}
+
+impl DropshipPresetNames {
+    fn read(section: &IniSection) -> Option<Self> {
+        let list = |key: String| -> Vec<String> {
+            section
+                .read_list(&key, 0x200)
+                .map(|tokens| tokens.into_iter().map(str::to_string).collect())
+                .unwrap_or_default()
+        };
+        let names = Self {
+            fixed: std::array::from_fn(|ship| list(format!("Dropship{}FixedUnits", ship + 1))),
+            initial: std::array::from_fn(|ship| list(format!("Dropship{}InitialUnits", ship + 1))),
+        };
+        (names != Self::default()).then_some(names)
+    }
+}
+
 /// `[Basic]` and every country section that sets one of the keys, under
 /// their Phobos names, and `[General]` and the countries under VERA's.
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -183,6 +207,12 @@ pub struct DropshipLoadoutRules {
     /// A country's own `DropshipAllowableUnits`.
     #[serde(default)]
     country_units: BTreeMap<String, DropshipUnitList>,
+    /// `[General]`'s pre-placed units.
+    #[serde(default)]
+    general_preset: Option<DropshipPresetNames>,
+    /// A country's own pre-placed units.
+    #[serde(default)]
+    country_presets: BTreeMap<String, DropshipPresetNames>,
 }
 
 impl DropshipLoadoutRules {
@@ -228,7 +258,25 @@ impl DropshipLoadoutRules {
                     ))
                 })
                 .collect(),
+            general_preset: ini.section("General").and_then(DropshipPresetNames::read),
+            country_presets: country_names
+                .iter()
+                .filter_map(|name| {
+                    Some((
+                        name.to_ascii_uppercase(),
+                        DropshipPresetNames::read(ini.section(name)?)?,
+                    ))
+                })
+                .collect(),
         }
+    }
+
+    /// The pre-placed units a player of `country` gets: the country's own,
+    /// else `[General]`'s.
+    pub fn preset(&self, country: &str) -> Option<&DropshipPresetNames> {
+        self.country_presets
+            .get(&country.to_ascii_uppercase())
+            .or(self.general_preset.as_ref())
     }
 
     /// The unit list `[General]` sets for every player, if any.
@@ -301,6 +349,11 @@ impl DropshipLoadoutRules {
             b"vera-dropship-units-v1".hash(hasher);
             self.general_units.hash(hasher);
             self.country_units.hash(hasher);
+        }
+        if self.general_preset.is_some() || !self.country_presets.is_empty() {
+            b"vera-dropship-presets-v1".hash(hasher);
+            self.general_preset.hash(hasher);
+            self.country_presets.hash(hasher);
         }
     }
 }

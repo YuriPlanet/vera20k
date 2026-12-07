@@ -176,6 +176,8 @@ enum DragSource {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Drag {
     ty: LoadoutType,
+    /// Where a unit lifted out of a slot came from (it keeps it).
+    origin: crate::sim::dropship_loadout::SlotOrigin,
     source: DragSource,
     start: [i32; 2],
     active: bool,
@@ -386,7 +388,11 @@ impl DropshipScreen {
             // A unit dragged out of a dropship is refunded until it lands.
             drag.active = true;
             if let DragSource::Slot(slot) = drag.source {
-                self.draft.lift(keys, rules, slot);
+                match self.draft.lift(keys, rules, slot) {
+                    Some((_, origin)) => drag.origin = origin,
+                    // A fixed unit never leaves its slot.
+                    None => drag.active = false,
+                }
             }
         }
         match down {
@@ -394,6 +400,7 @@ impl DropshipScreen {
                 self.pressed = hit;
                 let start = |ty: &LoadoutType, source| Drag {
                     ty: ty.clone(),
+                    origin: crate::sim::dropship_loadout::SlotOrigin::Bought,
                     source,
                     start: point,
                     active: false,
@@ -468,7 +475,8 @@ impl DropshipScreen {
                 self.draft.drop_from_list(keys, rules, slot, &drag.ty)
             }
             (Some(Hit::Slot(slot)), DragSource::Slot(from)) => {
-                self.draft.drop_from_slot(keys, rules, from, slot, &drag.ty)
+                self.draft
+                    .drop_from_slot(keys, rules, from, slot, &drag.ty, drag.origin)
             }
             (_, DragSource::Slot(_)) if self.over_list(point, origin) => {
                 // Dropped back on the list: sold (refunded when lifted).
@@ -480,7 +488,7 @@ impl DropshipScreen {
         if landed {
             self.selected = Some(drag.ty);
         } else if let DragSource::Slot(from) = drag.source {
-            self.draft.restore(keys, rules, from, &drag.ty);
+            self.draft.restore(keys, rules, from, &drag.ty, drag.origin);
         }
     }
 
@@ -594,16 +602,24 @@ pub(crate) fn commit(match_state: &mut crate::app::match_runtime::state::MatchSt
         .interner()
         .resolve(screen.house)
         .to_owned();
+    use crate::sim::dropship_loadout::SlotPick;
+    // 255 empty, 254 fixed, 200 + n the initial unit n, else the
+    // candidate's index (below 200).
     let mut picks: Vec<u8> = screen
         .draft
-        .slots()
+        .slot_picks()
         .iter()
-        .map(|slot| {
-            slot.as_ref()
-                .and_then(|pick| screen.candidates.iter().position(|c| c == pick))
+        .map(|pick| match pick {
+            SlotPick::Empty => EMPTY_SLOT,
+            SlotPick::Fixed => 254,
+            SlotPick::Initial(n) => 200u8.saturating_add(*n).min(253),
+            SlotPick::Bought(ty) => screen
+                .candidates
+                .iter()
+                .position(|c| c == ty)
                 .and_then(|index| u8::try_from(index).ok())
-                .filter(|&index| index != EMPTY_SLOT)
-                .unwrap_or(EMPTY_SLOT)
+                .filter(|&index| index < 200)
+                .unwrap_or(EMPTY_SLOT),
         })
         .collect();
     while picks.last() == Some(&EMPTY_SLOT) {
@@ -784,7 +800,10 @@ fn slot_highlight(
     let target = draft.slots().get(k)?.as_ref();
     if hovered {
         let Some(drag) = drag.filter(|drag| drag.active) else {
-            return target.map(|_| RED);
+            // A fixed unit is never sold, so no frame invites it.
+            return target
+                .filter(|_| draft.origin(k) != crate::sim::dropship_loadout::SlotOrigin::Fixed)
+                .map(|_| RED);
         };
         let Some(target) = target else {
             return (draft.money() >= draft.price(&drag.ty, rules)).then_some(BLUE);
@@ -1010,6 +1029,8 @@ pub(crate) fn render(
             );
         }
         if let Some(ty) = ty {
+            // A fixed unit is drawn darkened (PR 2270: bf_400 | Darken).
+            let fixed = screen.draft.origin(k) == crate::sim::dropship_loadout::SlotOrigin::Fixed;
             picture(
                 &mut cameos,
                 &mut frames,
@@ -1018,7 +1039,7 @@ pub(crate) fn render(
                 cameo_atlas,
                 rect,
                 &ty,
-                1.0,
+                if fixed { 0.5 } else { 1.0 },
             );
         }
     }
@@ -1335,7 +1356,12 @@ fn tooltip(
         })
         .unwrap_or_else(|| ty.id.clone());
     let maximum = screen.draft.maximum(keys, ty);
-    let available = (maximum > 0).then(|| {
+    // A fixed unit shows its name only (PR 2270 `isHoveredFixed`).
+    let fixed = in_dropship
+        && screen.hovered_slot.is_some_and(|k| {
+            screen.draft.origin(k) == crate::sim::dropship_loadout::SlotOrigin::Fixed
+        });
+    let available = (maximum > 0 && !fixed).then(|| {
         let left = maximum - screen.draft.count(keys, ty);
         let color = if left == 0 {
             RED
@@ -1361,14 +1387,16 @@ fn tooltip(
     } else {
         [1.0; 3]
     };
-    let cost_line = (
-        strings.label("TXT_DROPSHIP_COST", "Cost: "),
-        format!("${}", cost.abs()),
-        cost_color,
-    );
+    let cost_line = (!fixed).then(|| {
+        (
+            strings.label("TXT_DROPSHIP_COST", "Cost: "),
+            format!("${}", cost.abs()),
+            cost_color,
+        )
+    });
     let mut width = font.text_width(&name) as i32;
     let mut height = line;
-    for (label, value, _) in available.iter().chain(std::iter::once(&cost_line)) {
+    for (label, value, _) in available.iter().chain(cost_line.iter()) {
         width = width.max((font.text_width(label) + font.text_width(value)) as i32);
         height += line + 2;
     }
@@ -1389,7 +1417,7 @@ fn tooltip(
     let mut cy = y + padding;
     text(texts, renderer, &name, x + padding, cy, YELLOW);
     cy += line + 2;
-    for (label, value, color) in available.iter().chain(std::iter::once(&cost_line)) {
+    for (label, value, color) in available.iter().chain(cost_line.iter()) {
         text(texts, renderer, label, x + padding, cy, [1.0; 3]);
         let label_width = font.text_width(label) as i32;
         text(

@@ -95,6 +95,37 @@ pub struct LoadoutPhase {
     pub ready_at: Option<u32>,
 }
 
+/// A House's pre-placed units, per dropship: fixed ones first, then the
+/// initial ones (VERA `DropshipNFixedUnits` and `DropshipNInitialUnits`,
+/// after PR 2270's `DropshipN.FixedUnits` and `.InitialUnits`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct Preset {
+    pub fixed: [Vec<LoadoutType>; MAX_DROPSHIPS],
+    pub initial: [Vec<LoadoutType>; MAX_DROPSHIPS],
+}
+
+/// Where a slot's unit came from.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum SlotOrigin {
+    /// Bought on the screen (or nothing there).
+    #[default]
+    Bought,
+    /// A fixed unit: free, never sold or moved.
+    Fixed,
+    /// The House's initial unit `n` (ship order): free until sold, then its
+    /// price is refunded.
+    Initial(u8),
+}
+
+/// One slot of a loadout record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SlotPick {
+    Empty,
+    Bought(LoadoutType),
+    Fixed,
+    Initial(u8),
+}
+
 /// The scenario's loadout keys and every House's loadouts.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct DropshipLoadouts {
@@ -102,6 +133,10 @@ pub struct DropshipLoadouts {
     /// the resolved list and maximums.
     #[serde(default)]
     house_lists: Vec<(InternedId, Vec<LoadoutType>, Vec<i32>)>,
+    /// Houses with pre-placed units (`DropshipNFixedUnits`,
+    /// `DropshipNInitialUnits`), resolved per dropship.
+    #[serde(default)]
+    presets: Vec<(InternedId, Preset)>,
     /// The online loadout phase while it runs.
     #[serde(default)]
     phase: Option<LoadoutPhase>,
@@ -262,6 +297,30 @@ impl DropshipLoadouts {
                 basic.allowable_unit_maximums.as_deref(),
             ),
         };
+        let resolve_names = |names: &[String]| -> Vec<LoadoutType> {
+            names
+                .iter()
+                .filter_map(|name| rules.object(name))
+                .filter(|object| {
+                    matches!(
+                        object.category,
+                        ObjectCategory::Infantry | ObjectCategory::Vehicle
+                    )
+                })
+                .map(LoadoutType::of)
+                .collect()
+        };
+        let presets = house_types
+            .iter()
+            .filter_map(|&(house, country)| {
+                let names = keys.preset(country)?;
+                let preset = Preset {
+                    fixed: std::array::from_fn(|ship| resolve_names(&names.fixed[ship])),
+                    initial: std::array::from_fn(|ship| resolve_names(&names.initial[ship])),
+                };
+                Some((house, preset))
+            })
+            .collect();
         let house_lists = house_types
             .iter()
             .filter_map(|&(house, country)| {
@@ -272,6 +331,7 @@ impl DropshipLoadouts {
             .collect();
         Self {
             house_lists,
+            presets,
             allowable,
             maximums,
             scenario,
@@ -407,15 +467,42 @@ impl DropshipLoadouts {
     /// A fresh pick list for `house`'s screen.
     pub fn draft(&self, houses: &Houses, house: InternedId) -> LoadoutDraft {
         let settings = self.settings(house);
-        LoadoutDraft {
-            slots: vec![None; usize::from(settings.starting_dropships) * SLOTS_PER_DROPSHIP],
+        let slots = usize::from(settings.starting_dropships) * SLOTS_PER_DROPSHIP;
+        let mut draft = LoadoutDraft {
+            slots: vec![None; slots],
+            origins: vec![SlotOrigin::Bought; slots],
             settings,
             // VERA: each House counts its own picks against the maximums.
             // Tiberian Sun kept one count for the scenario's single player.
             counts: vec![0; self.lists(house).1.len()],
             house,
             money: self.spending_money(houses, house).max(0),
+        };
+        // Pre-placed units fill each dropship's first slots, fixed first;
+        // they cost nothing. Initial ones count toward their maximums.
+        if let Some((_, preset)) = self.presets.iter().find(|(owner, _)| *owner == house) {
+            let mut initial = 0u8;
+            for ship in 0..usize::from(settings.starting_dropships) {
+                let fixed = preset.fixed[ship].iter().map(|ty| (ty, SlotOrigin::Fixed));
+                let initials = preset.initial[ship].iter().map(|ty| {
+                    initial = initial.saturating_add(1);
+                    (ty, SlotOrigin::Initial(initial - 1))
+                });
+                let units: Vec<_> = fixed.chain(initials).collect();
+                for (offset, (ty, origin)) in units.into_iter().take(SLOTS_PER_DROPSHIP).enumerate()
+                {
+                    let slot = ship * SLOTS_PER_DROPSHIP + offset;
+                    if origin != SlotOrigin::Fixed
+                        && let Some(count) = draft.count_mut(self, ty)
+                    {
+                        *count += 1;
+                    }
+                    draft.slots[slot] = Some(ty.clone());
+                    draft.origins[slot] = origin;
+                }
+            }
         }
+        draft
     }
 
     /// Accept `slots` as `house`'s loadout, as Space does on the screen: slot
@@ -426,7 +513,7 @@ impl DropshipLoadouts {
     pub fn commit(
         &mut self,
         house: InternedId,
-        slots: &[Option<LoadoutType>],
+        slots: &[SlotPick],
         candidates: &[LoadoutType],
         rules: &RuleSet,
         houses: &mut Houses,
@@ -435,15 +522,44 @@ impl DropshipLoadouts {
         if settings.starting_dropships == 0 || self.has_committed(house) {
             return 0;
         }
+        // The pre-placed draft, emptied of all but its fixed units (an
+        // initial unit's price comes back), then rebuilt from the record:
+        // an initial unit kept costs nothing, one sold was refunded.
         let mut draft = self.draft(houses, house);
+        let initials: Vec<(LoadoutType, u8)> = (0..draft.slots.len())
+            .filter_map(|slot| match draft.origins[slot] {
+                SlotOrigin::Initial(n) => Some((draft.slots[slot].clone()?, n)),
+                _ => None,
+            })
+            .collect();
+        for slot in 0..draft.slots.len() {
+            draft.clear(self, rules, slot);
+        }
+        let mut used = Vec::new();
         for (slot, pick) in slots.iter().enumerate() {
-            if let Some(pick) = pick.as_ref().filter(|pick| candidates.contains(pick)) {
-                draft.place(self, rules, slot, pick);
+            match pick {
+                SlotPick::Bought(ty) if candidates.contains(ty) => {
+                    draft.place(self, rules, slot, ty);
+                }
+                SlotPick::Initial(n) if !used.contains(n) => {
+                    if let Some((ty, _)) = initials.iter().find(|(_, index)| index == n)
+                        && draft.slots.get(slot).is_some_and(Option::is_none)
+                        && draft.money >= draft.price(ty, rules)
+                    {
+                        draft.fill(self, rules, slot, ty);
+                        draft.origins[slot] = SlotOrigin::Initial(*n);
+                        used.push(*n);
+                    }
+                }
+                _ => {}
             }
         }
-        let spent = draft.spent(rules);
+        // What the draft's money moved by: purchases, less refunds of the
+        // initial units sold. Pre-placed units cost nothing.
+        let spent = self.draft(houses, house).money - draft.money;
         match settings.budget {
             None if spent > 0 => credit_income::spend_money(houses, house, spent),
+            None if spent < 0 => credit_income::add_credits(houses, house, -spent),
             // Phobos `AddUnusedMoneyToPlayer`: the unspent budget is the
             // House's (`DropshipLoadoutClass` on accept in PR 2270).
             Some(_) if settings.add_unused_money && draft.money > 0 => {
@@ -684,7 +800,7 @@ impl crate::sim::world::Simulation {
         picks: &[LoadoutType],
         rules: &RuleSet,
     ) -> usize {
-        let slots: Vec<_> = picks.iter().cloned().map(Some).collect();
+        let slots: Vec<_> = picks.iter().cloned().map(SlotPick::Bought).collect();
         self.commit_dropship_slots(house, &slots, rules)
     }
 
@@ -692,7 +808,7 @@ impl crate::sim::world::Simulation {
     pub fn commit_dropship_slots(
         &mut self,
         house: InternedId,
-        picks: &[Option<LoadoutType>],
+        picks: &[SlotPick],
         rules: &RuleSet,
     ) -> usize {
         let candidates = self.dropship_candidates(rules, house);
@@ -732,6 +848,8 @@ pub struct LoadoutDraft {
     house: InternedId,
     settings: LoadoutSettings,
     slots: Vec<Option<LoadoutType>>,
+    /// Each slot's [`SlotOrigin`].
+    origins: Vec<SlotOrigin>,
     counts: Vec<i32>,
     money: i32,
 }
@@ -745,6 +863,25 @@ impl LoadoutDraft {
     /// The picks in slot order.
     pub fn picks(&self) -> impl Iterator<Item = &LoadoutType> {
         self.slots.iter().flatten()
+    }
+
+    /// The record's slots: each unit as what it is.
+    pub fn slot_picks(&self) -> Vec<SlotPick> {
+        self.slots
+            .iter()
+            .zip(&self.origins)
+            .map(|(slot, origin)| match (slot, origin) {
+                (None, _) => SlotPick::Empty,
+                (Some(_), SlotOrigin::Fixed) => SlotPick::Fixed,
+                (Some(_), SlotOrigin::Initial(n)) => SlotPick::Initial(*n),
+                (Some(ty), SlotOrigin::Bought) => SlotPick::Bought(ty.clone()),
+            })
+            .collect()
+    }
+
+    /// Where `slot`'s unit came from.
+    pub fn origin(&self, slot: usize) -> SlotOrigin {
+        self.origins.get(slot).copied().unwrap_or_default()
     }
 
     /// The money left to spend.
@@ -803,6 +940,7 @@ impl LoadoutDraft {
         }
         self.money -= self.price(ty, rules);
         self.slots[slot] = Some(ty.clone());
+        self.origins[slot] = SlotOrigin::Bought;
     }
 
     /// Empty `slot`, refunding and uncounting its pick.
@@ -812,6 +950,9 @@ impl LoadoutDraft {
         rules: &RuleSet,
         slot: usize,
     ) -> Option<LoadoutType> {
+        if self.origin(slot) == SlotOrigin::Fixed {
+            return None;
+        }
         let ty = self.slots.get_mut(slot)?.take()?;
         if let Some(count) = self.count_mut(keys, &ty) {
             *count -= 1;
@@ -854,7 +995,12 @@ impl LoadoutDraft {
         }
         let ship = slot / SLOTS_PER_DROPSHIP;
         let end = ((ship + 1) * SLOTS_PER_DROPSHIP).min(self.slots.len());
+        // Later units move up, past no fixed one.
+        let end = (slot + 1..end)
+            .find(|&k| self.origins[k] == SlotOrigin::Fixed)
+            .unwrap_or(end);
         self.slots[slot..end].rotate_left(1);
+        self.origins[slot..end].rotate_left(1);
         true
     }
 
@@ -867,7 +1013,10 @@ impl LoadoutDraft {
     ) -> bool {
         self.slots
             .iter()
-            .rposition(|slot| slot.as_ref() == Some(ty))
+            .enumerate()
+            .rposition(|(k, slot)| {
+                slot.as_ref() == Some(ty) && self.origins[k] != SlotOrigin::Fixed
+            })
             .is_some_and(|slot| self.remove(keys, rules, slot))
     }
 
@@ -886,8 +1035,11 @@ impl LoadoutDraft {
         keys: &DropshipLoadouts,
         rules: &RuleSet,
         slot: usize,
-    ) -> Option<LoadoutType> {
-        self.clear(keys, rules, slot)
+    ) -> Option<(LoadoutType, SlotOrigin)> {
+        let origin = self.origin(slot);
+        let ty = self.clear(keys, rules, slot)?;
+        self.origins[slot] = SlotOrigin::Bought;
+        Some((ty, origin))
     }
 
     /// A dragged unit goes back where it came from, paid again.
@@ -897,9 +1049,11 @@ impl LoadoutDraft {
         rules: &RuleSet,
         slot: usize,
         ty: &LoadoutType,
+        origin: SlotOrigin,
     ) {
         if self.slots.get(slot).is_some_and(Option::is_none) {
             self.fill(keys, rules, slot, ty);
+            self.origins[slot] = origin;
         }
     }
 
@@ -921,18 +1075,24 @@ impl LoadoutDraft {
         let Some(target) = target else {
             return self.place(keys, rules, slot, ty);
         };
+        if self.origin(slot) == SlotOrigin::Fixed {
+            return false;
+        }
         let ship = slot / SLOTS_PER_DROPSHIP;
         let range =
             ship * SLOTS_PER_DROPSHIP..((ship + 1) * SLOTS_PER_DROPSHIP).min(self.slots.len());
         let free = self.slots[range.clone()].iter().position(Option::is_none);
         if let Some(free) = free.map(|free| range.start + free)
             && self.affordable(keys, rules, ty)
+            && !(slot.min(free)..=slot.max(free)).any(|k| self.origins[k] == SlotOrigin::Fixed)
         {
             // Erase the free slot, insert at `slot`: the units between move.
             if free > slot {
                 self.slots[slot..=free].rotate_right(1);
+                self.origins[slot..=free].rotate_right(1);
             } else {
                 self.slots[free..=slot].rotate_left(1);
+                self.origins[free..=slot].rotate_left(1);
             }
             self.fill(keys, rules, slot, ty);
             return true;
@@ -960,19 +1120,27 @@ impl LoadoutDraft {
         from: usize,
         slot: usize,
         ty: &LoadoutType,
+        origin: SlotOrigin,
     ) -> bool {
-        match self.slots.get(slot).cloned() {
+        let landed = match self.slots.get(slot).cloned() {
             Some(None) => self.place(keys, rules, slot, ty),
             Some(Some(target))
-                if &target != ty && self.slots.get(from).is_some_and(Option::is_none) =>
+                if &target != ty
+                    && self.origin(slot) != SlotOrigin::Fixed
+                    && self.slots.get(from).is_some_and(Option::is_none) =>
             {
                 // Swap: the target moves to the source slot, still paid.
                 self.slots[from] = self.slots[slot].take();
+                self.origins[from] = self.origins[slot];
                 self.fill(keys, rules, slot, ty);
                 true
             }
             _ => false,
+        };
+        if landed {
+            self.origins[slot] = origin;
         }
+        landed
     }
 
     /// What `ty` costs this House ([`LoadoutSettings::price`]).
@@ -983,10 +1151,6 @@ impl LoadoutDraft {
     /// How many dropships this House fills.
     pub const fn dropships(&self) -> u8 {
         self.settings.starting_dropships
-    }
-
-    fn spent(&self, rules: &RuleSet) -> i32 {
-        self.picks().map(|pick| self.price(pick, rules)).sum()
     }
 }
 
