@@ -597,12 +597,29 @@ pub fn prepare_stock_offline_scenario_prefix_plan(
     let scenario_rng_before = scenario_rng.logical_state();
     let scenario_rng_before_fingerprint = scenario_rng.state();
 
+    // VERA shared control: Cooperative's callback seats its AI after the
+    // map's human start spots. Gather counts every playing person there, so
+    // partners who share a House leave the other spot free and the AI's
+    // starts still last; with no share this is the roster's count.
+    let gather_count = if !descriptor.quick_coop_starts
+        && family == StockOfflineStartCallbackFamily::Cooperative
+    {
+        let people = session
+            .humans
+            .iter()
+            .filter(|human| !human.is_observer())
+            .count();
+        roster_start_count + people.saturating_sub(roster.nonobserver_human_count())
+    } else {
+        roster_start_count
+    };
+
     let first_house_timers = advance_pre_fill_house_constructor_pass(&roster, &mut scenario_rng);
     #[cfg(any(test, feature = "test-support"))]
     let after_first_house_pass = scenario_rng.logical_state();
     let first_gathered_starts = native_gather_pre_fill_start_positions(
         start_waypoints,
-        roster_start_count,
+        gather_count,
         map_data,
         &mut scenario_rng,
     )?;
@@ -612,7 +629,7 @@ pub fn prepare_stock_offline_scenario_prefix_plan(
 
     let final_gathered_starts = native_gather_pre_fill_start_positions(
         start_waypoints,
-        roster_start_count,
+        gather_count,
         map_data,
         &mut scenario_rng,
     )?;
