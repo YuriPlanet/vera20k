@@ -1698,8 +1698,9 @@ fn main() -> Result<(), String> {
     let locomotor_rests = runtime.simulation.locomotor_rest_visits();
     let move_handlers = runtime.simulation.steady_move_handlers();
     let recovers = runtime.simulation.steady_recovers();
+    let target_checks = runtime.simulation.steady_target_checks();
     println!(
-        "idle_sleep asleep_now={asleep} visits_counted={counted} steady_ai_visits={steady} locomotor_rests={locomotor_rests} steady_move_handlers={move_handlers} steady_recovers={recovers}"
+        "idle_sleep asleep_now={asleep} visits_counted={counted} steady_ai_visits={steady} locomotor_rests={locomotor_rests} steady_move_handlers={move_handlers} steady_recovers={recovers} steady_target_checks={target_checks}"
     );
     let (offered, reused) = runtime.simulation.fire_answer_counts();
     println!("fire_answers offered={offered} reused={reused}");

@@ -45,8 +45,8 @@ use common_body::techno_common_steps;
 use common_body::unit_techno_bracket;
 pub(super) use common_body::{
     allied_target_drops, behind_indicator_cell, behind_indicator_coord, combat_damage_heals,
-    house_heal_frame, house_heals, illegal_target_drop_frame, off_mission_clear_drops, stage_step,
-    target_reach_acts,
+    house_heal_frame, house_heals, illegal_target_drop_frame, illegal_target_drops,
+    off_mission_clear_drops, stage_step, target_reach_acts,
 };
 pub(crate) use foot_patrol::PatrolPost;
 mod mission_handlers;

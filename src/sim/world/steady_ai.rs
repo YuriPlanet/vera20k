@@ -16,9 +16,10 @@
 //! - the passive block (`0x006FA65A`), when its targeting timer runs out and
 //!   the block would act;
 //! - the voice probe (Techno6F9EBB), while the client waits on its voice;
-//! - with a target, the illegal drop (`0x006FA472`) on every sixteenth
-//!   frame, the reach block (`0x006FAB48`) outside a team, and the allied
-//!   drop (`0x006FA30C`) when its house is allied with the target's;
+//! - with a target, the illegal drop (`0x006FA472`) when its sixteenth-frame
+//!   GetFireError answers ILLEGAL or CANT, the reach block (`0x006FAB48`)
+//!   outside a team, and the allied drop (`0x006FA30C`) when its house is
+//!   allied with the target's;
 //! - hurt, the house heal arms (`0x006FA79A`) on their frames;
 //! - with a mission queued, the Ready/Commence (`0x00736465`, `0x0051BC51`)
 //!   when the object is ready to commence it: a mover on another mission
@@ -49,10 +50,11 @@
 //! departure changes, and those wake every object. The next turn's head
 //! ([`Simulation::steady_ai_visit`]) asks the rest of the list, which read
 //! timers, the frame, the client's voice set, its team, its house's heal
-//! count, its target's owner and, with a mission queued, whether it is
-//! ready to commence it; when none acts, it steps the counter, the stage
-//! clock and the estimated health in place of the visit. The rest of the
-//! turn (the locomotor, the fire visit) runs as before.
+//! count, its target's owner, on a sixteenth frame whether it may fire on
+//! its target and, with a mission queued, whether it is ready to commence
+//! it; when none acts, it steps the counter, the stage clock and the
+//! estimated health in place of the visit. The rest of the turn (the
+//! locomotor, the fire visit) runs as before.
 //!
 //! Only Units and Infantry are marked, under idle sleeping's switch and
 //! gates: no extension's unsorted per-visit steps, no campaign (its shroud
@@ -133,10 +135,12 @@ impl Simulation {
             &self.map.shared_cell_dummy,
         );
         let counted_recover = counted_recover();
+        let target_check = planned_target_check();
         let (acts, stamped) = dummy.detached_stamps(|| {
             steady_visit_acts(
                 true,
                 counted_recover,
+                target_check,
                 self.playfield_bounds(),
                 self.playfield_size_height(),
                 &self.substrate.occupancy,
@@ -197,6 +201,9 @@ impl Simulation {
             .recover_estimated_health(id, self.session.binary_frame())
         {
             self.idle_sleep.steady_recovers += 1;
+        }
+        if counted_target_check(&self.substrate.entities, self.session.binary_frame(), id) {
+            self.idle_sleep.steady_target_checks += 1;
         }
         self.substrate.entities.count_mission_ai_visit(id);
         super::techno_ai::stage_step(
@@ -270,11 +277,15 @@ fn gattling_sound_step(
 /// and estimated health this frame: its queued mission commences, its
 /// mission handler (asked only with `handler`) or passive block is due, the
 /// client waits on its voice, a target step that reads more than the object
-/// asks, or a house heal arm heals it. Without `counted_recover` (tests),
-/// the estimate's recover acts too, as before the counted visit made it.
+/// asks drops the target or moves the object, or a house heal arm heals it.
+/// Without `counted_recover` (tests), the estimate's recover acts too, as
+/// before the counted visit made it; without `target_check` (tests), every
+/// sixteenth frame sends an object with a target to its full visit, as
+/// before the visit asked the illegal drop's GetFireError.
 pub(super) fn steady_visit_acts(
     handler: bool,
     counted_recover: bool,
+    target_check: bool,
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
     occupancy: &OccupancyGrid,
@@ -301,7 +312,7 @@ pub(super) fn steady_visit_acts(
 ) -> bool {
     use super::techno_ai::{
         allied_target_drops, house_heal_frame, house_heals, illegal_target_drop_frame,
-        target_reach_acts,
+        illegal_target_drops, target_reach_acts,
     };
     let frame = session.binary_frame();
     let Some((slot, entity)) = entities.get_in_hot_slot(id) else {
@@ -335,7 +346,25 @@ pub(super) fn steady_visit_acts(
             ))
         || unit_voice_visit_interest.contains(&id)
         || (entity.attack_target.target().is_some()
-            && (illegal_target_drop_frame(frame)
+            && ((!target_check && illegal_target_drop_frame(frame))
+                || illegal_target_drops(
+                    occupancy,
+                    entities,
+                    bombs,
+                    voxel_anims,
+                    interner,
+                    terrain_objects,
+                    session,
+                    fog,
+                    alliances,
+                    active_wave_links,
+                    houses,
+                    terrain,
+                    overlays,
+                    power_states,
+                    id,
+                    rules,
+                )
                 || allied_target_drops(
                     playfield_bounds,
                     entities,
@@ -432,6 +461,43 @@ pub(super) fn counted_recover() -> bool {
 #[cfg(not(test))]
 pub(super) const fn counted_recover() -> bool {
     true
+}
+
+#[cfg(test)]
+thread_local! {
+    static SERIAL_TARGET_CHECK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Tests: on this thread, send every steady object with a target to its full
+/// visit on each sixteenth frame, as before the planner asked the illegal
+/// drop's GetFireError.
+#[cfg(test)]
+pub(crate) fn serial_target_check_for_test(serial: bool) {
+    SERIAL_TARGET_CHECK.set(serial);
+}
+
+/// Whether the steady visit asks the illegal drop's GetFireError (tests may
+/// say no). The planner runs on worker threads, so the pass reads this on
+/// the thread that starts it (`world::parallel_ai::compute_pre_move_batch`).
+#[cfg(test)]
+pub(super) fn planned_target_check() -> bool {
+    !SERIAL_TARGET_CHECK.get()
+}
+
+#[cfg(not(test))]
+pub(super) const fn planned_target_check() -> bool {
+    true
+}
+
+/// Whether steady `id`'s counted visit at `binary_frame` stands in for an
+/// illegal drop that keeps the target (`idle_sleep`'s count): a sixteenth
+/// frame with a target, whether the question reached GetFireError or
+/// returned first (an unresolved target, Capture or Sabotage).
+pub(super) fn counted_target_check(entities: &EntityStore, binary_frame: u32, id: u64) -> bool {
+    super::techno_ai::illegal_target_drop_frame(binary_frame)
+        && entities
+            .get(id)
+            .is_some_and(|entity| entity.attack_target.target().is_some())
 }
 
 /// Check mode: what steady `id`'s visit must leave, and whether its check

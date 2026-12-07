@@ -127,9 +127,16 @@ pub(super) fn compute_pre_move_batch(
 ) -> Vec<PreMovePlan> {
     let serial_handler = serial_move_handler();
     let counted_recover = super::steady_ai::counted_recover();
+    let target_check = super::steady_ai::planned_target_check();
     crate::sim::parallel::map(logic_ids, |&stable_id| {
         let (plan, stamped) = view.dummy.detached_stamps(|| {
-            compute_pre_move_one(view, stable_id, serial_handler, counted_recover)
+            compute_pre_move_one(
+                view,
+                stable_id,
+                serial_handler,
+                counted_recover,
+                target_check,
+            )
         });
         if stamped { PreMovePlan::Deferred } else { plan }
     })
@@ -140,6 +147,7 @@ fn compute_pre_move_one(
     stable_id: u64,
     serial_handler: bool,
     counted_recover: bool,
+    target_check: bool,
 ) -> PreMovePlan {
     let Some((slot, entity)) = view.entities.get_in_hot_slot(stable_id) else {
         return PreMovePlan::NonEntity;
@@ -248,6 +256,7 @@ fn compute_pre_move_one(
     if steady_visit_acts(
         false,
         counted_recover,
+        target_check,
         view.playfield_bounds,
         view.playfield_size_height,
         view.occupancy,
@@ -490,6 +499,9 @@ pub(super) fn try_commit_pure_steady_foot(
     let (actual_slot, _) = entities.get_at_slot(slot, stable_id)?;
     if !entities.is_steady_at(actual_slot) {
         return None;
+    }
+    if super::steady_ai::counted_target_check(entities, binary_frame, stable_id) {
+        idle_sleep.steady_target_checks += 1;
     }
     // The estimate's recover (Techno6F9F6E), which wakes the object when it
     // moves the estimate, then the counter and the stage clock.
