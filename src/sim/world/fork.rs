@@ -155,6 +155,7 @@ fork_helpers! {
     movement_pass_cache,
     reveal_viewers,
     civilian_house_memo,
+    kill_witnesses,
     commander_profiles,
     expiry_listeners,
     path_batch,
