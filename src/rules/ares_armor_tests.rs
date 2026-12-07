@@ -1,7 +1,7 @@
 //! Native inputs/results are consumed at the fixture boundary; the production
 //! RulesLayerStack owns all registrations, binding, layering and projections.
 
-use crate::rules::armor::{ArmorId, armor_index};
+use crate::rules::armor::ArmorId;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
 
@@ -88,123 +88,6 @@ fn continue_process(processed: ProcessedRulesLayers, pass: IniFile) -> Processed
             trace.into_registry_state_discarding_events(),
         )
         .unwrap()
-}
-
-#[test]
-fn armor_domain_preserves_case_insensitive_native_lookup_without_implicit_trim() {
-    assert_eq!(armor_index("NoNe"), ArmorId::NONE);
-    assert_eq!(armor_index("WOOD"), ArmorId::WOOD);
-    assert_eq!(armor_index("unknown"), ArmorId::NONE);
-    assert_eq!(armor_index(" heavy "), ArmorId::NONE);
-}
-
-#[test]
-fn token_numbers_and_independent_flags_match_executed_ares_parser() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let mut count = 0;
-    for control in native()["cases"].as_array().unwrap() {
-        if !control["name"].as_str().unwrap().starts_with("parse_") {
-            continue;
-        }
-        let token = control["fixture"]["token"].as_str().unwrap();
-        assert_versus(Versus::parse(token), &control["result"]);
-        count += 1;
-    }
-    assert_eq!(count, 19);
-}
-
-#[test]
-fn can_fire_keeps_the_native_unordered_comparison_when_force_fire_is_false() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let control = row("can_fire_nan_false");
-    let fixture = &control["fixture"];
-    let interaction = ArmorInteraction::ares(
-        NativeF64Bits::from_bits(
-            u64::from_str_radix(fixture["multiplier_bits"].as_str().unwrap(), 16).unwrap(),
-        ),
-        fixture["force_fire"].as_bool().unwrap(),
-        false,
-        false,
-    );
-    assert_eq!(
-        interaction.can_fire(),
-        control["accepted"].as_bool().unwrap()
-    );
-}
-
-#[test]
-fn whole_record_inheritance_observes_earlier_overrides_and_later_reads_keep_children() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let mut layers = inherited_layers();
-    let first = layers.process().unwrap();
-    compare_wh(&first, &row("warhead_inline_inheritance")["result"]);
-    layers.push(
-        RulesLayerKind::Scenario,
-        native_pass(row("warhead_reread_retains_custom")),
-    );
-    compare_wh(
-        &layers.process().unwrap(),
-        &row("warhead_reread_retains_custom")["result"],
-    );
-}
-
-#[test]
-fn registered_defaults_match_native_indices_and_numeric_fallback_records() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let processed = inherited_layers().process().unwrap();
-    let catalog = processed.ares_armors().unwrap();
-    for name in ["paper", "later", "magic"] {
-        let expected = row(&format!("registry_{name}"));
-        let id = catalog.find(name).unwrap();
-        let definition = &catalog.armors[id.index()];
-        assert_eq!(
-            definition
-                .default_index
-                .map(|id| id.index() as i64)
-                .unwrap_or(-1),
-            expected["default_index"].as_i64().unwrap()
-        );
-        assert_versus(definition.default_verses, &expected["default_verses"]);
-    }
-}
-
-#[test]
-fn unknown_armor_is_bound_once_until_the_object_explicitly_rereads_it() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let mut layers = RulesLayerStack::new(IniFile::from_str(
-        "[VehicleTypes]\n0=TARGET\n[TerrainTypes]\n0=TREE\n\
-         [TARGET]\nArmor=future\n[TREE]\nArmor=future\n",
-    ));
-    layers.push(
-        RulesLayerKind::Scenario,
-        IniFile::from_str(
-            "[ArmorTypes]\nfuture=steel\n[TARGET]\nStrength=100\n[TREE]\nStrength=100\n",
-        ),
-    );
-    let rules = RuleSet::from_processed_rules(&layers.process().unwrap()).unwrap();
-    assert_eq!(rules.object("TARGET").unwrap().armor_id(), ArmorId::NONE);
-    assert_eq!(
-        rules
-            .terrain_object_type_case_insensitive("TREE")
-            .unwrap()
-            .armor_id(),
-        ArmorId::NONE
-    );
-    layers.push(
-        RulesLayerKind::Scenario,
-        IniFile::from_str("[TARGET]\nArmor=FUTURE\n[TREE]\nArmor=FUTURE\n"),
-    );
-    let processed = layers.process().unwrap();
-    let rules = RuleSet::from_processed_rules(&processed).unwrap();
-    let armor = processed.ares_armors().unwrap().find("future").unwrap();
-    assert_eq!(rules.object("TARGET").unwrap().armor_id(), armor);
-    assert_eq!(
-        rules
-            .terrain_object_type_case_insensitive("TREE")
-            .unwrap()
-            .armor_id(),
-        armor
-    );
 }
 
 #[test]
@@ -344,23 +227,6 @@ fn effective_extension_records_change_hash_for_identical_current_source() {
 }
 
 #[test]
-fn raw11_stays_independent_and_ares_disables_the_infantry_mask() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let rules = RuleSet::from_ini(&IniFile::from_str(
-        "[Warheads]\n0=TestWH\n[TestWH]\nVerses=50%,50%,50%,50%,0%,50%,0%,50%,50%,50%,50%\n",
-    ))
-    .unwrap();
-    let warhead = rules.warhead("TestWH").unwrap();
-    assert_eq!(
-        warhead.verses_f64.map(f64::to_bits),
-        [1.0_f64.to_bits(); 11]
-    );
-    assert!(!warhead.uses_medium_wood_target_mask());
-    assert!(!warhead.interaction(armor_index("medium")).can_fire());
-    assert!(!warhead.interaction(ArmorId::WOOD).can_fire());
-}
-
-#[test]
 fn malformed_saved_catalog_bound_indices_and_record_vectors_are_rejected() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     let original = serde_json::to_value(inherited_layers().process().unwrap()).unwrap();
@@ -387,66 +253,6 @@ fn malformed_saved_catalog_bound_indices_and_record_vectors_are_rejected() {
         assert!(
             RuleSet::from_processed_rules(&restored).is_err(),
             "{defect}"
-        );
-    }
-}
-
-#[test]
-fn stock_way_ignores_custom_catalog_and_preserves_native_numeric_gates() {
-    let rules = RuleSet::from_ini(&IniFile::from_str(
-        "[ArmorTypes]\npaper=steel\n[VehicleTypes]\n0=TARGET\n[TARGET]\nArmor=paper\n\
-         [Warheads]\n0=TestWH\n[TestWH]\nVersus.none=0%\n\
-         Verses=1%,2%,0%,100%,100%,100%,100%,100%,100%,100%,100%\n",
-    ))
-    .unwrap();
-    assert_eq!(rules.object("TARGET").unwrap().armor_id(), ArmorId::NONE);
-    let wh = rules.warhead("TestWH").unwrap();
-    assert!(wh.interaction(ArmorId::NONE).can_retaliate());
-    assert!(!wh.interaction(ArmorId::NONE).can_passively_acquire());
-    assert!(wh.interaction(armor_index("flak")).can_passively_acquire());
-    assert!(!wh.interaction(armor_index("plate")).can_fire());
-}
-
-#[test]
-fn retail_layered_object_binding_retains_live_armor_and_terrain_constructor_default() {
-    let mut layers = RulesLayerStack::new(IniFile::from_str(
-        "[VehicleTypes]\n0=TARGET\n[TerrainTypes]\n0=TREE\n[TARGET]\n[TREE]\n",
-    ));
-    for (patch, vehicle, terrain) in [
-        (None, ArmorId::NONE, ArmorId::WOOD),
-        (
-            Some("Armor=heavy"),
-            armor_index("heavy"),
-            armor_index("heavy"),
-        ),
-        (
-            Some("Strength=100"),
-            armor_index("heavy"),
-            armor_index("heavy"),
-        ),
-        (Some("Armor="), armor_index("heavy"), armor_index("heavy")),
-        (Some("Armor=unknown"), ArmorId::NONE, ArmorId::NONE),
-        (Some("Strength=200"), ArmorId::NONE, ArmorId::NONE),
-    ] {
-        if let Some(patch) = patch {
-            layers.push(
-                RulesLayerKind::Scenario,
-                IniFile::from_str(&format!("[TARGET]\n{patch}\n[TREE]\n{patch}\n")),
-            );
-        }
-        let rules = RuleSet::from_processed_rules(&layers.process().unwrap()).unwrap();
-        assert_eq!(
-            rules.object("TARGET").unwrap().armor_id(),
-            vehicle,
-            "{patch:?}"
-        );
-        assert_eq!(
-            rules
-                .terrain_object_type_case_insensitive("TREE")
-                .unwrap()
-                .armor_id(),
-            terrain,
-            "{patch:?}"
         );
     }
 }

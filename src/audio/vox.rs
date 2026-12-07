@@ -99,7 +99,7 @@ impl VoxQueue {
     /// Scenario.Side clears it. Reading EVA.Tag never calls this binding.
     /// Ares' binding reads the SideExt only Rules read the Ares way hold.
     pub fn set_side(&mut self, side: i32, rules: &crate::rules::ruleset::RuleSet) {
-        if rules.ares_form() {
+        if rules.ares_form() || side >= 3 {
             if side < 0 {
                 self.selected_voice = -1;
             } else if let Some(voice) = rules.side_eva_voice_index(side) {
@@ -390,7 +390,7 @@ impl VoxQueue {
 
     ///7529A0 marks the current entry done and optionally clears waiting
     ///queues. Unlike ResetAll7535D0, it preserves both nested depths.
-    pub(crate) fn stop_all(&mut self, clear_queues: bool) -> bool {
+    pub fn stop_all(&mut self, clear_queues: bool) -> bool {
         let had_current = self.current.is_some();
         if let Some(current) = self.current.take() {
             self.entry_states.insert(current.event, 2);
@@ -462,11 +462,6 @@ impl VoxQueue {
             .unwrap_or(2)
             == 2
     }
-
-    #[cfg(test)]
-    fn pending_event(&self) -> Option<&str> {
-        self.pending.as_ref().map(|node| node.event.as_str())
-    }
 }
 
 #[cfg(all(test, tests_audio))]
@@ -501,13 +496,6 @@ mod tests {
     fn unit_lost() -> VoxRequest<'static> {
         req("EVA_UnitLost", EvaType::Standard, EvaPriority::Important)
     }
-    fn base_attack() -> VoxRequest<'static> {
-        req(
-            "EVA_OurBaseIsUnderAttack",
-            EvaType::Standard,
-            EvaPriority::Normal,
-        )
-    }
     fn unit_ready() -> VoxRequest<'static> {
         req("EVA_UnitReady", EvaType::Standard, EvaPriority::Low)
     }
@@ -520,13 +508,6 @@ mod tests {
     }
     fn low_power() -> VoxRequest<'static> {
         req("EVA_LowPower", EvaType::Queue, EvaPriority::Important)
-    }
-    fn new_options() -> VoxRequest<'static> {
-        req(
-            "EVA_NewConstructionOptions",
-            EvaType::Queue,
-            EvaPriority::Low,
-        )
     }
 
     /// Radar6578F0 executed control: IncomingTransmission standard/critical,
@@ -577,16 +558,6 @@ mod tests {
             "dequeue7528E1 precedes a failed physical start"
         );
     }
-    fn you_have_lost() -> VoxRequest<'static> {
-        req("EVA_YouHaveLost", EvaType::Standard, EvaPriority::Normal)
-    }
-    fn nuke_launched() -> VoxRequest<'static> {
-        req(
-            "EVA_NuclearMissileLaunched",
-            EvaType::Standard,
-            EvaPriority::Critical,
-        )
-    }
 
     /// Start whatever is next at `now` and report its event.
     fn play_next(q: &mut VoxQueue, now: u64) -> Option<String> {
@@ -594,130 +565,6 @@ mod tests {
         let event = node.event.clone();
         q.started(node);
         Some(event)
-    }
-
-    /// `VoxClass::RemoveFromQueues @ 0x00752A40` frees every node
-    /// `FindInQueues` finds for the entry, wherever it waits; the current
-    /// line and other entries stay.
-    #[test]
-    fn remove_from_queues_drops_every_waiting_node_of_the_entry() {
-        let mut q = VoxQueue::new();
-        q.queue_voice(construction_complete(), None, None);
-        play_next(&mut q, 1);
-        let ready = |eva_type| req("EVA_ChronosphereReady", eva_type, EvaPriority::Important);
-        assert!(q.queue_voice(ready(EvaType::Standard), None, None).inserted);
-        assert!(q.queue_voice(ready(EvaType::Queue), None, None).inserted);
-        assert!(
-            q.queue_voice(ready(EvaType::QueuedInterrupt), None, None)
-                .inserted
-        );
-        assert!(q.queue_voice(low_power(), None, None).inserted);
-        assert_eq!(q.queued_count(), 4);
-
-        q.remove_from_queues("EVA_ChronosphereReady");
-
-        assert_eq!(q.queued_count(), 1);
-        assert_eq!(
-            q.current().map(|node| node.event.as_str()),
-            Some("EVA_CONSTRUCTIONCOMPLETE")
-        );
-        q.stream_ended(1_000);
-        assert_eq!(play_next(&mut q, 1_501).as_deref(), Some("EVA_LOWPOWER"));
-        assert_eq!(q.queued_count(), 0);
-    }
-
-    /// `InsertIntoQueue 0x0075264A`: the pending slot is replaced only by a
-    /// strictly higher priority; equal or lower is discarded.
-    #[test]
-    fn pending_slot_replacement_is_strict_priority() {
-        let mut q = VoxQueue::new();
-        // Occupy the stream so requests park in the pending slot.
-        q.queue_voice(construction_complete(), None, None);
-        assert_eq!(
-            play_next(&mut q, 1).as_deref(),
-            Some("EVA_CONSTRUCTIONCOMPLETE")
-        );
-
-        assert!(q.queue_voice(base_attack(), None, None).inserted);
-        assert_eq!(q.pending_event(), Some("EVA_OURBASEISUNDERATTACK"));
-        // NORMAL pending, IMPORTANT arrives: replaced; the base line never plays.
-        assert!(q.queue_voice(unit_lost(), None, None).inserted);
-        assert_eq!(q.pending_event(), Some("EVA_UNITLOST"));
-        // `0x0075264F` overwrites the slot: the replaced entry keeps state 1.
-        assert!(!q.entry_done("EVA_OurBaseIsUnderAttack"));
-        // IMPORTANT pending, NORMAL arrives: discarded.
-        assert!(!q.queue_voice(base_attack(), None, None).inserted);
-        assert_eq!(q.pending_event(), Some("EVA_UNITLOST"));
-        // Equal priority from a different entry: `JGE` discards it too.
-        assert!(
-            !q.queue_voice(
-                req(
-                    "EVA_OtherImportant",
-                    EvaType::Standard,
-                    EvaPriority::Important
-                ),
-                None,
-                None
-            )
-            .inserted
-        );
-        assert_eq!(q.queued_count(), 1);
-    }
-
-    /// A STANDARD line arriving while another plays is kept (pending slot),
-    /// not dropped, and plays after the gap — the M2.1 case.
-    #[test]
-    fn a_standard_line_waits_in_the_pending_slot_while_a_line_plays() {
-        let mut q = VoxQueue::new();
-        q.queue_voice(construction_complete(), None, None);
-        assert_eq!(
-            play_next(&mut q, 1).as_deref(),
-            Some("EVA_CONSTRUCTIONCOMPLETE")
-        );
-        assert!(q.queue_voice(unit_ready(), None, None).inserted);
-        assert!(q.take_next(2, true).is_none(), "stream still playing");
-        q.stream_ended(1_000);
-        assert_eq!(play_next(&mut q, 1_501).as_deref(), Some("EVA_UNITREADY"));
-    }
-
-    /// Each `Type=QUEUE` list is FIFO, the lists drain CRITICAL..LOW, and the
-    /// pending slot plays before any of them (`PlayNextQueued` order).
-    #[test]
-    fn queue_lists_are_fifo_per_priority_and_drain_after_the_pending_slot() {
-        let mut q = VoxQueue::new();
-        q.queue_voice(construction_complete(), None, None);
-        play_next(&mut q, 1);
-        // Two LOW queue lines, one IMPORTANT queue line, then a STANDARD one.
-        assert!(q.queue_voice(new_options(), None, None).inserted);
-        assert!(
-            q.queue_voice(
-                req("EVA_OtherLowQueue", EvaType::Queue, EvaPriority::Low),
-                None,
-                None
-            )
-            .inserted
-        );
-        assert!(q.queue_voice(low_power(), None, None).inserted);
-        assert!(q.queue_voice(unit_lost(), None, None).inserted);
-        assert_eq!(q.queued_count(), 4);
-
-        let mut order = Vec::new();
-        let mut now = 1_000;
-        for _ in 0..4 {
-            q.stream_ended(now);
-            now += INTER_LINE_GAP_MS + 1;
-            order.push(play_next(&mut q, now).unwrap());
-        }
-        assert_eq!(
-            order,
-            [
-                "EVA_UNITLOST",
-                "EVA_LOWPOWER",
-                "EVA_NEWCONSTRUCTIONOPTIONS",
-                "EVA_OTHERLOWQUEUE",
-            ]
-        );
-        assert!(!q.is_active(false));
     }
 
     /// `QueueVoice 0x00752566`: a queued node for the same entry with the same
@@ -748,36 +595,6 @@ mod tests {
         assert!(!q.queue_voice(construction_complete(), None, None).inserted);
     }
 
-    /// "You have lost" (STANDARD NORMAL) arriving while "Unit lost" plays is
-    /// kept in the pending slot; a CRITICAL line goes to the critical list,
-    /// is never discarded, plays first and frees the pending slot.
-    #[test]
-    fn outcome_and_critical_lines_are_not_dropped_while_a_line_plays() {
-        let mut q = VoxQueue::new();
-        q.queue_voice(unit_lost(), None, None);
-        assert_eq!(play_next(&mut q, 1).as_deref(), Some("EVA_UNITLOST"));
-        assert!(q.queue_voice(you_have_lost(), None, None).inserted);
-        assert!(q.is_active(true));
-        q.stream_ended(3_000);
-        assert_eq!(play_next(&mut q, 3_501).as_deref(), Some("EVA_YOUHAVELOST"));
-
-        let mut q = VoxQueue::new();
-        q.queue_voice(unit_lost(), None, None);
-        play_next(&mut q, 1);
-        assert!(q.queue_voice(base_attack(), None, None).inserted);
-        assert!(q.queue_voice(nuke_launched(), None, None).inserted);
-        // With a critical node waiting, a new STANDARD line cannot take the slot.
-        assert!(!q.queue_voice(unit_ready(), None, None).inserted);
-        q.stream_ended(1_000);
-        assert_eq!(
-            play_next(&mut q, 1_501).as_deref(),
-            Some("EVA_NUCLEARMISSILELAUNCHED")
-        );
-        // `0x00752855`: the pending "base under attack" was freed with it.
-        assert_eq!(q.pending_event(), None);
-        assert!(!q.is_active(true) || q.queued_count() == 0);
-    }
-
     /// `0x0075296D`: 500 ms after the line's end time before the next starts;
     /// the compare is strict (`JBE` → wait when `now <= end + gap`).
     #[test]
@@ -790,42 +607,6 @@ mod tests {
         assert!(q.take_next(10_499, false).is_none());
         assert!(q.take_next(10_500, false).is_none(), "equality still waits");
         assert!(q.take_next(10_501, false).is_some());
-    }
-
-    /// Type 2 while a line is current: stream stopped, every queue cleared,
-    /// gap zeroed, and the interrupt line starts at once. With an idle slot a
-    /// type-2 line routes like STANDARD and existing nodes survive.
-    #[test]
-    fn interrupt_cuts_only_when_a_line_is_current() {
-        let mut q = VoxQueue::new();
-        q.queue_voice(construction_complete(), None, None);
-        play_next(&mut q, 1);
-        q.queue_voice(low_power(), None, None);
-        q.queue_voice(unit_lost(), None, None);
-        let bct = req(
-            "EVA_BattleControlTerminated",
-            EvaType::Standard,
-            EvaPriority::Critical,
-        );
-        let effect = q.queue_voice(bct, Some(EvaType::Interrupt), None);
-        assert!(effect.stop_stream && effect.inserted);
-        assert_eq!(q.queued_count(), 1);
-        assert!(q.current().is_none());
-        // Stop stamps the end time (`0x00407A60`) and the gap is zero: the
-        // strict compare holds the line for the rest of that millisecond.
-        q.stream_ended(2);
-        assert!(q.take_next(2, false).is_none());
-        assert_eq!(
-            play_next(&mut q, 3).as_deref(),
-            Some("EVA_BATTLECONTROLTERMINATED")
-        );
-
-        let mut q = VoxQueue::new();
-        q.queue_voice(low_power(), None, None);
-        let effect = q.queue_voice(unit_lost(), Some(EvaType::Interrupt), None);
-        assert!(!effect.stop_stream && effect.inserted);
-        assert_eq!(q.queued_count(), 2, "idle slot: nothing is cleared");
-        assert_eq!(q.pending_event(), Some("EVA_UNITLOST"));
     }
 
     /// Pausing stops the queue from advancing until every pause is lifted

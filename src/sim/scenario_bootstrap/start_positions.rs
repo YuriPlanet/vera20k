@@ -14,7 +14,7 @@ use crate::sim::find_nearby_cell::{
     NearbyFootprint, NearbyQuery, PassabilityArgs, find_nearby_passable_cell, map_owned_radius_cap,
 };
 use crate::sim::rng::SimRng;
-use crate::sim::world::Simulation;
+use crate::sim::scenario_session::ScenarioSession;
 use crate::skirmish_launch::{LaunchStartPosition, SkirmishLaunchSession};
 use crate::util::native_x87::{X87Chop53, sqrt_approx_f32};
 use std::collections::HashMap;
@@ -57,14 +57,13 @@ impl NativeStartBounds {
     /// band constants only, never an axis-aligned bound. Treating LocalSize
     /// as a cell rectangle here previously rejected most authored starts and
     /// clamped every displaced MCV onto the false edge.
-    pub fn from_session(sim: &Simulation, terrain: &ResolvedTerrainGrid) -> Self {
+    pub fn from_session(session: &ScenarioSession, terrain: &ResolvedTerrainGrid) -> Self {
         // `session.map_width/height` hold the canonical cell-array extent
         // (~SizeW+SizeH), so the native rect side is that extent minus one.
         // Sessions without header data (headless fixtures) fall back to the
         // terrain grid extent — VERA-internal, same shape.
-        let (extent_x, extent_y) = if sim.session.map_width() != 0 && sim.session.map_height() != 0
-        {
-            (sim.session.map_width(), sim.session.map_height())
+        let (extent_x, extent_y) = if session.map_width() != 0 && session.map_height() != 0 {
+            (session.map_width(), session.map_height())
         } else {
             (terrain.width(), terrain.height())
         };
@@ -497,11 +496,7 @@ pub fn native_assign_cooperative_launch_starts(
         starts,
         &preassignment,
         human_start_spots,
-        session
-            .humans
-            .iter()
-            .filter(|human| !human.is_observer())
-            .count(),
+        session.pre_fill_house_roster().nonobserver_human_count(),
         rng,
     )
     .expect("test fixtures seat every human in the map's human start spots")

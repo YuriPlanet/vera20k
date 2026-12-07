@@ -106,6 +106,7 @@ fn planning_sound_missing_catalog_or_wrong_section_keeps_constructor_silence() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_planning_rules_use_production_reader_and_fixed_soundmd_catalog() {
     use crate::rules::retail_ini_fixture::retail_ini;
     let Some(root) = retail_ini("rulesmd.ini") else {

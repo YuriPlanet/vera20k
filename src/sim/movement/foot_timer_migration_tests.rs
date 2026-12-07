@@ -62,7 +62,6 @@ fn fixture(kind: LocomotorKind) -> Simulation {
     entity.lifecycle.set_in_limbo_for_test(false);
     entity.lifecycle.set_cell_marked_for_test(true);
     entity.locomotor = Some(LocomotorState::for_test_kind(kind));
-    entity.mover_facts.set_drive_accelerates_for_test(false);
     match kind {
         LocomotorKind::Drive => assert!(
             entity
@@ -81,8 +80,14 @@ fn fixture(kind: LocomotorKind) -> Simulation {
         LocomotorKind::Walk => {}
         _ => unreachable!(),
     }
+    let id = entity.stable_id();
     sim.substrate.entities.insert(entity);
-    sim.substrate.occupancy = OccupancyGrid::rebuild(&sim.substrate.entities);
+    sim.substrate
+        .entities
+        .mover_facts_mut_for_test(id)
+        .unwrap()
+        .set_drive_accelerates_for_test(false);
+    *sim.substrate.occupancy = OccupancyGrid::rebuild(&sim.substrate.entities);
     sim
 }
 
@@ -275,7 +280,7 @@ fn rules_driven_sentinel_timers_survive_snapshot_and_same_frame_process() {
         assert_eq!(expected.1, CdTimer::from_raw(-1, 65536));
         // Native in-scenario load resets Scenario RNG to Seed0. Compare timer
         // persistence with both simulations on that same lifecycle boundary.
-        sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+        *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
         let bytes = GameSnapshot::save(&sim, 1, rules.simulation_config_hash(), "Foot timers", 0);
         let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
         assert_eq!(restored.state_hash(), sim.state_hash());

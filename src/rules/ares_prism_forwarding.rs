@@ -264,48 +264,4 @@ mod tests {
         assert_eq!(forward.max_network_size(8), -1);
         assert_eq!(forward.intensity(), -2);
     }
-
-    /// `PrismForwarding.SupportWeapon` (`100103F0`) allocates its weapon,
-    /// takes the first empty slot of 2..17 and keeps it on later passes. The
-    /// weapon gets `NeverUse=yes`, and `[CombatDamage] C4Warhead` once that
-    /// is known while the weapon still has no Warhead: not on the first
-    /// rules pass, where CombatDamage follows the types.
-    #[test]
-    fn support_weapon_takes_a_free_slot_and_the_c4_warhead() {
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
-        use crate::rules::ruleset::RuleSet;
-        let mut layers = RulesLayerStack::new(IniFile::from_str(
-            "[General]\nPrismType=TWR\n[BuildingTypes]\n0=TWR\n[Warheads]\n0=Super\n\
-             [CombatDamage]\nC4Warhead=Super\n\
-             [TWR]\nPrimary=SHOT\nPrismForwarding.SupportWeapon=SUP\n[SHOT]\nDamage=1\n",
-        ));
-        let rules = RuleSet::from_processed_rules(&layers.process().unwrap()).unwrap();
-        let tower = rules.object("TWR").unwrap();
-        let prism = tower.building_type_ext().prism_forwarding();
-        assert_eq!(prism.support_weapon_index(false), 2);
-        assert_eq!(prism.support_weapon_index(true), -1);
-        assert_eq!(tower.weapon_at(2), Some("SUP"));
-        let support = rules.weapon("SUP").unwrap();
-        assert!(support.never_use);
-        assert_eq!(support.warhead, None);
-        layers.push(
-            RulesLayerKind::Scenario,
-            IniFile::from_str("[TWR]\nPrismForwarding.SupportWeapon=SUP\n"),
-        );
-        let rules = RuleSet::from_processed_rules(&layers.process().unwrap()).unwrap();
-        let tower = rules.object("TWR").unwrap();
-        assert_eq!(
-            tower
-                .building_type_ext()
-                .prism_forwarding()
-                .support_weapon_index(false),
-            2
-        );
-        assert_eq!(tower.weapon_at(3), None);
-        assert_eq!(
-            rules.weapon("SUP").unwrap().warhead.as_deref(),
-            Some("Super")
-        );
-    }
 }

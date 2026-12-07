@@ -46,13 +46,12 @@ fn retail_generation_inputs(
     )
     .expect("retail Generate assets");
     let audio = crate::rules::audio_sources::AudioDefinitions::select(&assets);
-    let (_, _, rules) = crate::rules::retail_sources::load_startup_rules(
+    let rules = crate::rules::retail_sources::load_startup_rules(
         &assets,
         std::sync::Arc::clone(audio.sounds()),
         std::sync::Arc::clone(audio.eva()),
     )
-    .expect("retail Generate rules")
-    .into_parts();
+    .expect("retail Generate rules");
     let prepared = prepare_random_map_generation(
         &mut assets,
         options,
@@ -95,6 +94,7 @@ fn introduced_ramp_cells<'a>(
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn generated_connector_uses_native_slope_piece_tileset() {
     // Ordinary .SED lifecycle parameters with a seed selected for actual
     // connector admission, after the dialog reroll. The precondition below
@@ -324,6 +324,7 @@ fn generated_connector_uses_native_slope_piece_tileset() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn generated_raised_ridge_materializes_native_cliff_faces() {
     let options = ordinary_recipe(11, 3);
     let Some((_assets, prepared, _rules)) = retail_generation_inputs(&options) else {

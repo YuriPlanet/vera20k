@@ -494,6 +494,11 @@ pub enum SimSoundEvent {
     /// `TXT_PLAYER_DEFEATED` with the House's UI name and plays
     /// `EVA_YouHaveLost` for the local House, `EVA_PlayerDefeated` otherwise.
     PlayerDefeated { house: InternedId },
+    /// The GAMESPEED event (`EventClass::Execute` type 13, `0x004C794B`)
+    /// stored `house`'s game speed. Unless `house` is PlayerPtr
+    /// (`0x004C795B..0x004C7962`), the app posts `TXT_PLAYER_CHANGED_SPEED`
+    /// with its UI name in its colour (`0x004C79A1..0x004C79EF`).
+    GameSpeedChanged { house: InternedId },
     /// MakeAlly or MakeEnemy changed `owner`'s alliance with `other` outside
     /// initialization (`sim::house_diplomacy`). With `line`, the app posts
     /// `TXT_HAS_ALLIED` / `TXT_AT_WAR` (owner, other) in the owner's
@@ -505,9 +510,9 @@ pub enum SimSoundEvent {
         line: bool,
         eva: Option<AllianceEva>,
     },
-    /// ForceShield Launch6CD176 plays StartSound before its blackout/curtain
-    /// receivers. The later SuperWeaponLaunched owns only that case's local
-    /// selection/Ready-line cleanup; the original signed deck is retained.
+    /// Stock ForceShield plays StartSound before its receivers (6CD176).
+    /// Stock nuclear plays its launch EVA before or after DigSound (6CDC98
+    /// or 6CDE01), including when the Ares handler resumes this stock arm.
     SuperWeaponActivation {
         sw_type: InternedId,
         world: crate::sim::anim_class::AnimWorldCoord,
@@ -528,6 +533,8 @@ pub enum SimSoundEvent {
     /// what lets the app read both the case index and `StartSound=` off one
     /// object, as `param_1[10]` does. ForceShield carries its activation
     /// through SuperWeaponActivation at the original earlier call site.
+    /// Stock nuclear reports this after its ordered activation, DigSound and
+    /// local cleanup. Accepted Ares handlers report it from their own Launch.
     SuperWeaponLaunched {
         owner: InternedId,
         sw_type: InternedId,
@@ -535,6 +542,12 @@ pub enum SimSoundEvent {
         /// launch case names its own coordinate. Cases with no positional
         /// cue carry the target cell's centre at Z 0, which nothing reads.
         world: crate::sim::anim_class::AnimWorldCoord,
+    },
+    /// Stock nuclear Launch reached the PlayerPtr tail (6CDCB3 / 6CDE06).
+    /// Its local targeting and Ready cleanup also runs when no silo was found.
+    NuclearLaunchFinished {
+        owner: InternedId,
+        sw_type: InternedId,
     },
     /// A `CreateRadarEvent` with no local-player test and no sound, on every
     /// client: each admits it on its own radar. Type 13 from
@@ -740,10 +753,18 @@ impl SimSoundEvent {
         sound_id: SoundName,
         coordinate: crate::sim::anim_class::AnimWorldCoord,
     ) -> Self {
+        Self::voc_at_world_coord_for(sound_id, coordinate, None)
+    }
+
+    pub(crate) fn voc_at_world_coord_for(
+        sound_id: SoundName,
+        coordinate: crate::sim::anim_class::AnimWorldCoord,
+        audible_to: Option<[InternedId; 2]>,
+    ) -> Self {
         let (rx, ry, sub_x, sub_y, _) = coordinate.to_cell_sub_z();
         Self::VocAt {
             sound_id,
-            audible_to: None,
+            audible_to,
             rx,
             ry,
             sub_x,

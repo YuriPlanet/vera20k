@@ -1,8 +1,8 @@
 //! Process-wide record that this launch plays original Red Alert 2 mode.
 //!
-//! VERA-only (docs/ra2-mode.md). Two things turn it on for a launch: the
+//! VERA-only (docs/en/ra2-mode.md). Two things turn it on for a launch: the
 //! `-ra2` switch, which [`configure`] reads from argv before any config load,
-//! and the player's Options choice (`[VERA] RA2Mode=yes` in VERA.INI), which
+//! and the player's saved edition (`[VERA] RA2Mode=yes` in VERA.INI), which
 //! startup reads with VERA.INI (`GameConfig::use_ra2_mode`). Like a mod, the
 //! choice holds until the next start. It is stored here so every
 //! [`crate::util::config::GameConfig`] load — the app's own and the many
@@ -27,12 +27,12 @@ pub fn set(requested: bool) {
 
 /// Whether this launch plays RA2 Mode.
 ///
-/// Under `cfg(test)`, a thread-local override takes precedence when set. This
+/// In test builds, a thread-local override takes precedence when set. This
 /// lets a unit test exercise the RA2 branch without flipping the process-wide
 /// flag (which races with unrelated tests running in parallel on other
 /// threads). Production code never sets the override.
 pub fn enabled() -> bool {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if let Some(value) = TEST_RA2_OVERRIDE.with(std::cell::Cell::get) {
         return value;
     }
@@ -41,17 +41,17 @@ pub fn enabled() -> bool {
 
 /// Test-only: make [`enabled`] report `value` on the current thread until
 /// [`clear_override`]. Restores nothing on drop — callers clear explicitly.
-#[cfg(test)]
-pub(crate) fn set_override(value: bool) {
+#[cfg(any(test, feature = "test-support"))]
+pub fn set_override(value: bool) {
     TEST_RA2_OVERRIDE.set(Some(value));
 }
 
-#[cfg(test)]
-pub(crate) fn clear_override() {
+#[cfg(any(test, feature = "test-support"))]
+pub fn clear_override() {
     TEST_RA2_OVERRIDE.set(None);
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static TEST_RA2_OVERRIDE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
 }

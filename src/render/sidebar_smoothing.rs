@@ -8,6 +8,14 @@
 //! never filtered.
 //! Text, the names baked into the cameos, the darken and flash masks, the
 //! build clock and the radar keep their own pixels. Presentation only.
+//!
+//! VERA's HD art sidebar: with HD art on (`render::hd_switch`), a piece the art
+//! pack's `sidebar`
+//! folder has a picture for (`<hash>.png`, 4x the piece, the hash being
+//! `hd_art::frame_hash` of its size and RGBA) draws from that picture,
+//! resampled to the scale, instead of xBR. `VERA20K_HD_DUMP_SIDEBAR=<folder>`
+//! writes each piece the pack lacks as `<hash>.rgba` (u16 width, u16 height,
+//! RGBA) for an offline upscaler.
 
 use crate::assets::pal_file::Palette;
 use crate::render::batch::{BatchRenderer, BatchTexture, SpriteInstance};
@@ -28,6 +36,7 @@ pub struct SmoothSource {
 impl SmoothSource {
     pub fn new(rgba: Vec<u8>, size: [u32; 2], pieces: Vec<[u32; 4]>) -> Self {
         assert_eq!(rgba.len(), size[0] as usize * size[1] as usize * 4);
+        dump_pieces(&rgba, size[0] as usize, &pieces);
         Self {
             rgba,
             size,
@@ -46,17 +55,19 @@ impl SmoothSource {
     /// The image at `scale` times its size, each piece scaled alone and laid
     /// at `scale` times its place, so the copy keeps the image's normalized
     /// layout. xBR takes the largest factor of `scale` it has (2 to 4) and
-    /// blocks make up the rest; None when it has none. Sharp pixels then draw
-    /// as blocks over the result.
-    pub fn upscale(&self, scale: u32) -> Option<Vec<u8>> {
+    /// blocks make up the rest; None when it has none. With `hd_art` on, a
+    /// piece the pack has a picture for takes it instead of xBR. Sharp pixels
+    /// then draw as blocks over the result.
+    pub fn upscale(&self, scale: u32, hd_art: bool) -> Option<Vec<u8>> {
         let factor = (2..=4).rev().find(|factor| scale % factor == 0)? as usize;
         let (scale, block) = (scale as usize, (scale / factor as u32) as usize);
         let stride = self.size[0] as usize;
         let row = stride * scale;
         let mut out = vec![0; row * self.size[1] as usize * scale * 4];
-        for &piece in &self.pieces {
+        let scaled_pieces = scale_pieces(&self.rgba, stride, &self.pieces, factor, hd_art);
+        for (&piece, scaled) in self.pieces.iter().zip(scaled_pieces) {
             let [x, y, width, _] = piece.map(|value| value as usize);
-            let Some(scaled) = scale_piece(&self.rgba, stride, piece, factor) else {
+            let Some(scaled) = scaled else {
                 continue;
             };
             for (line, pixels) in scaled.chunks_exact(width * factor * 4).enumerate() {
@@ -151,17 +162,66 @@ pub fn cameo_name_pixels(
 /// toward xBR's, in tenths. Full xBR, then half, looked too soft in play.
 const STRENGTH: u16 = 4;
 
+/// [`scale_piece`] of each of `pieces`, in order: split among a few threads
+/// where the build has them, since with HD art on each piece opens and
+/// resamples a pack picture, and the sidebar's copies have hundreds.
+fn scale_pieces(
+    rgba: &[u8],
+    stride: usize,
+    pieces: &[[u32; 4]],
+    factor: usize,
+    hd_art: bool,
+) -> Vec<Option<Vec<u8>>> {
+    let scale = |part: &[[u32; 4]]| -> Vec<Option<Vec<u8>>> {
+        part.iter()
+            .map(|&piece| scale_piece(rgba, stride, piece, factor, hd_art))
+            .collect()
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let threads = std::thread::available_parallelism()
+            .map_or(1, std::num::NonZeroUsize::get)
+            .clamp(1, 8);
+        if threads > 1 && pieces.len() >= 2 * threads {
+            let per = pieces.len().div_ceil(threads);
+            return std::thread::scope(|scope| {
+                let parts: Vec<_> = pieces
+                    .chunks(per)
+                    .map(|part| scope.spawn(move || scale(part)))
+                    .collect();
+                parts
+                    .into_iter()
+                    // A chunk that panicked panics here too: an empty chunk
+                    // would shift every later piece onto the wrong rectangle.
+                    .flat_map(|part| {
+                        part.join()
+                            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+                    })
+                    .collect()
+            });
+        }
+    }
+    scale(pieces)
+}
+
 /// One piece of `rgba`, `stride` pixels wide, scaled alone by xBR `factor` at
-/// [`STRENGTH`]. xBR continues a piece's edge pixels past it, so a piece that
+/// [`STRENGTH`], or with `hd_art` on taken from the pack's picture of it when
+/// there is one. xBR continues a piece's edge pixels past it, so a piece that
 /// tiles or meets another keeps its corners. None for an empty piece.
-fn scale_piece(rgba: &[u8], stride: usize, piece: [u32; 4], factor: usize) -> Option<Vec<u8>> {
-    let [x, y, width, height] = piece.map(|value| value as usize);
+fn scale_piece(
+    rgba: &[u8],
+    stride: usize,
+    piece: [u32; 4],
+    factor: usize,
+    hd_art: bool,
+) -> Option<Vec<u8>> {
+    let [_, _, width, height] = piece.map(|value| value as usize);
     if width == 0 || height == 0 {
         return None;
     }
-    let mut pixels = Vec::with_capacity(width * height * 4);
-    for row in y..y + height {
-        pixels.extend_from_slice(&rgba[(row * stride + x) * 4..][..width * 4]);
+    let pixels = piece_pixels(rgba, stride, piece);
+    if hd_art && let Some(picture) = hd_picture(&pixels, width, height, factor) {
+        return Some(picture);
     }
     let mut scaled = xbr::scale(&pixels, width, height, factor);
     let row = width * factor;
@@ -177,9 +237,82 @@ fn scale_piece(rgba: &[u8], stride: usize, piece: [u32; 4], factor: usize) -> Op
     Some(scaled)
 }
 
+fn piece_pixels(rgba: &[u8], stride: usize, piece: [u32; 4]) -> Vec<u8> {
+    let [x, y, width, height] = piece.map(|value| value as usize);
+    let mut pixels = Vec::with_capacity(width * height * 4);
+    for row in y..y + height {
+        pixels.extend_from_slice(&rgba[(row * stride + x) * 4..][..width * 4]);
+    }
+    pixels
+}
+
+/// The HD art picture of a piece at `factor`: the pack's 4x picture,
+/// resampled, alpha kept as the piece's own (blocks), or None.
+fn hd_picture(pixels: &[u8], width: usize, height: usize, factor: usize) -> Option<Vec<u8>> {
+    let hash = crate::render::hd_art::frame_hash(width as u32, height as u32, pixels);
+    let path = crate::render::hd_art::pack_subdir("sidebar")?.join(format!("{hash:016x}.png"));
+    let size = [width as u32 * 4, height as u32 * 4];
+    let picture = image::RgbaImage::from_raw(
+        size[0],
+        size[1],
+        crate::render::hd_loader::read_picture(&path, size)?,
+    )?;
+    let picture = if factor == 4 {
+        picture
+    } else {
+        image::imageops::resize(
+            &picture,
+            (width * factor) as u32,
+            (height * factor) as u32,
+            image::imageops::FilterType::Lanczos3,
+        )
+    };
+    let mut out = picture.into_raw();
+    let row = width * factor;
+    for (index, pixel) in out.chunks_exact_mut(4).enumerate() {
+        let [column, line] = [index % row / factor, index / row / factor];
+        pixel[3] = pixels[(line * width + column) * 4 + 3];
+    }
+    Some(out)
+}
+
+/// `VERA20K_HD_DUMP_SIDEBAR`: write each piece the pack lacks.
+fn dump_pieces(rgba: &[u8], stride: usize, pieces: &[[u32; 4]]) {
+    let Some(dump) = std::env::var_os("VERA20K_HD_DUMP_SIDEBAR").map(std::path::PathBuf::from)
+    else {
+        return;
+    };
+    let pack = crate::render::hd_art::pack_subdir("sidebar");
+    let _ = std::fs::create_dir_all(&dump);
+    for &piece in pieces {
+        let [width, height] = [piece[2], piece[3]];
+        if width == 0 || height == 0 {
+            continue;
+        }
+        let pixels = piece_pixels(rgba, stride, piece);
+        let name = format!(
+            "{:016x}",
+            crate::render::hd_art::frame_hash(width, height, &pixels)
+        );
+        if pack.as_ref().is_some_and(|pack| {
+            crate::render::hd_loader::resolve(&pack.join(format!("{name}.png"))).is_some()
+        }) {
+            continue;
+        }
+        let mut bytes = Vec::with_capacity(4 + pixels.len());
+        bytes.extend_from_slice(&(width as u16).to_le_bytes());
+        bytes.extend_from_slice(&(height as u16).to_le_bytes());
+        bytes.extend_from_slice(&pixels);
+        let _ = std::fs::write(dump.join(format!("{name}.rgba")), bytes);
+    }
+}
+
 /// A [`SmoothSource`] scaled for the sidebar's draw scale.
 pub struct SmoothCopy {
     scale: u32,
+    /// Whether it was made with the HD art pictures ([`follow_scale`]'s
+    /// `hd_art`): switching them on or off makes it again.
+    hd: bool,
     /// None when the copy would not fit a texture or xBR has no factor of
     /// the scale: the sidebar then draws the source's own pixels.
     texture: Option<BatchTexture>,
@@ -191,11 +324,14 @@ impl SmoothCopy {
     }
 }
 
-/// Keep `copy` at `scale`: build it when the scale changes, drop it for None.
+/// Keep `copy` at `scale`: build it when the scale or the HD pictures' state
+/// changes, drop it for None. `hd_art` is whether HD art is on this frame
+/// (`app::state::hd_art_on`): the copy then takes the pack's pictures.
 pub fn follow_scale(
     copy: &mut Option<SmoothCopy>,
     source: &SmoothSource,
     scale: Option<u32>,
+    hd_art: bool,
     gpu: &GpuContext,
     batch: &BatchRenderer,
 ) {
@@ -203,18 +339,21 @@ pub fn follow_scale(
         *copy = None;
         return;
     };
-    if copy.as_ref().is_some_and(|copy| copy.scale == scale) {
+    if copy
+        .as_ref()
+        .is_some_and(|copy| copy.scale == scale && copy.hd == hd_art)
+    {
         return;
     }
     let [width, height] = source.size.map(|value| value.saturating_mul(scale));
-    let limit = gpu.device.limits().max_texture_dimension_2d;
+    let limit = gpu.device().limits().max_texture_dimension_2d;
     let texture = if width > limit || height > limit {
         log::warn!("Smooth sidebar: a {width}x{height} copy exceeds the {limit} px texture limit");
         None
     } else {
         let started = crate::util::time::Instant::now();
         let texture = source
-            .upscale(scale)
+            .upscale(scale, hd_art)
             .map(|rgba| batch.create_texture(gpu, &rgba, width, height));
         match texture {
             Some(_) => log::info!(
@@ -227,7 +366,11 @@ pub fn follow_scale(
         }
         texture
     };
-    *copy = Some(SmoothCopy { scale, texture });
+    *copy = Some(SmoothCopy {
+        scale,
+        hd: hd_art,
+        texture,
+    });
 }
 
 /// The pieces of a chrome atlas that the sidebar's surfaces draw, packed on

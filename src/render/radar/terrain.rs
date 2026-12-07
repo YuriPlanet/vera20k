@@ -14,22 +14,22 @@ use super::helpers::RadarCellIndex;
 use crate::render::native_surface_format::RGB565;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct NativeRadarCellColors {
+pub struct NativeRadarCellColors {
     pub cell: (u16, u16),
     pub left: [u8; 3],
     pub right: [u8; 3],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct NativeRadarCellUpdate {
+pub struct NativeRadarCellUpdate {
     pub base: NativeRadarCellColors,
     pub override_color: Option<[u8; 3]>,
 }
 
 /// Marks in a pixel's shroud Cells ([`RadarShroudLattice`]): the map's
 /// fallback Cell, and the absent second Cell of an even level.
-pub(super) const DUMMY_CELL: u32 = u32::MAX;
-pub(super) const NO_CELL: u32 = u32::MAX - 1;
+pub const DUMMY_CELL: u32 = u32::MAX;
+pub const NO_CELL: u32 = u32::MAX - 1;
 
 /// What `RenderCellPixel @ 0x00655C50` asks `IsShrouded` and `IsFogged`
 /// about the Cell a pixel shows (`0x00655D06..0x00655D38`): its centre
@@ -38,7 +38,7 @@ pub(super) const NO_CELL: u32 = u32::MAX - 1;
 /// ([`crate::sim::vision::cell_shroud_lattice`]). Packed `rx | ry << 16`,
 /// built once per map: levels never change.
 #[derive(Debug, Clone, Default)]
-pub(super) struct RadarShroudLattice {
+pub struct RadarShroudLattice {
     /// Per allocated Cell. `None` for a map-less fixture, whose Cells are flat.
     raised: Option<HashMap<u32, [u32; 2]>>,
 }
@@ -46,19 +46,18 @@ pub(super) struct RadarShroudLattice {
 impl RadarShroudLattice {
     pub fn new(terrain: &crate::map::resolved_terrain::ResolvedTerrainGrid) -> Self {
         use crate::map::cell_index::NativeCellIdentity;
-        let cells = crate::map::resolved_terrain::NativeCellQuery::isolated(terrain);
         let pack = |cell| match cell {
             NativeCellIdentity::Dummy => DUMMY_CELL,
-            NativeCellIdentity::Real(_) => {
-                let (x, y) = cells.coord(cell);
-                u32::from(x as u16) | u32::from(y as u16) << 16
+            NativeCellIdentity::Real(index) => {
+                let cell = &terrain.cells()[index];
+                u32::from(cell.rx) | u32::from(cell.ry) << 16
             }
         };
         let raised = terrain
             .iter()
             .map(|cell| {
                 let (first, next) =
-                    crate::sim::vision::cell_shroud_lattice(&cells, (cell.rx, cell.ry));
+                    crate::sim::vision::cell_shroud_lattice(terrain, (cell.rx, cell.ry));
                 (
                     u32::from(cell.rx) | u32::from(cell.ry) << 16,
                     [pack(first), next.map_or(NO_CELL, pack)],
@@ -84,7 +83,7 @@ impl RadarShroudLattice {
 }
 
 #[derive(Debug, Clone)]
-pub(super) struct NativeRadarTerrainSurface {
+pub struct NativeRadarTerrainSurface {
     geometry: NativeRadarSurfaceGeometry,
     terrain_brightness: f32,
     base_cells: Vec<NativeRadarCellColors>,
@@ -183,8 +182,8 @@ impl NativeRadarTerrainSurface {
         }
     }
 
-    #[cfg(test)]
-    pub(super) fn raw_rgb(&self) -> &[[u8; 3]] {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn raw_rgb(&self) -> &[[u8; 3]] {
         &self.raw_rgb
     }
 

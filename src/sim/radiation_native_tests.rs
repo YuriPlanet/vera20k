@@ -19,6 +19,7 @@ fn cell(value: &serde_json::Value) -> (u16, u16) {
 /// The before-AI refresh is an explicit component input, separate from the
 /// paid opening's Bullet phase. Neither history imports Rust expected values.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn light_lifecycle_matches_original_site_and_cell_boundaries() {
     assert_light_lifecycle(
         "XMP03T4.MAP",
@@ -33,8 +34,8 @@ fn light_lifecycle_matches_original_site_and_cell_boundaries() {
 /// the corpus's per-frame tints cannot hold there. The capability's own tests
 /// cover the type-colored field instead. Ares skips the substitution too
 /// (`0x65B5FB`), so the corpus does not hold in an Ares game either.
-#[cfg(not(feature = "phobos"))]
 #[test]
+#[ignore = "slow; CI runs it"]
 fn snow_light_lifecycle_matches_original_site_and_cell_boundaries() {
     assert_light_lifecycle(
         "XXmas.MAP",
@@ -50,7 +51,7 @@ fn assert_light_lifecycle(map: &str, packet: &'static str) {
     };
     let scene = crate::headless_scenario::load(&root, map, 0).unwrap();
     let rules = &scene.runtime.resources.rules;
-    let terrain = scene.sim().resolved_terrain.as_ref();
+    let terrain = scene.sim().map.resolved_terrain.as_ref();
     let native = crate::test_fixture::json(packet);
     for history in native["histories"].as_array().unwrap() {
         let name = history["name"].as_str().unwrap();
@@ -93,6 +94,7 @@ fn assert_light_lifecycle(map: &str, packet: &'static str) {
             for event in events.take_pending() {
                 match event {
                     LightingEvent::Radiation {
+                        site: _,
                         center: at,
                         source: next,
                     } => {
@@ -212,7 +214,7 @@ fn assert_light_lifecycle(map: &str, packet: &'static str) {
                 world
                     .session
                     .set_theater_for_test(scene.sim().session.theater().to_owned());
-                world.radiation = state.clone();
+                *world.radiation = state.clone();
                 let before = world.state_hash();
                 let bytes = save_codec::serialize(&state).unwrap();
                 let restored: RadiationState = save_codec::deserialize(&bytes).unwrap();
@@ -221,10 +223,11 @@ fn assert_light_lifecycle(map: &str, packet: &'static str) {
                     bytes,
                     "raw component round-trip preserves retained clock bytes"
                 );
+                let site = world.radiation.site_at(center).unwrap().id();
                 world
                     .radiation
                     .sites
-                    .get_mut(&center)
+                    .get_mut(&site)
                     .unwrap()
                     .light
                     .timer
@@ -299,7 +302,6 @@ fn light_parameters_match_original_integer_and_update_controls() {
 }
 
 #[test]
-#[cfg(not(feature = "phobos"))]
 fn field_operations_match_native_overlap_controls() {
     let Some(fixture) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
         return;
@@ -309,7 +311,7 @@ fn field_operations_match_native_overlap_controls() {
     ))
     .unwrap();
     let scene = crate::sim::arena_fixture::rival_arena_with_size(&fixture.rules, 31, 48);
-    let terrain = scene.resolved_terrain.as_ref();
+    let terrain = scene.map.resolved_terrain.as_ref();
     for row in native["rows"].as_array().unwrap() {
         let name = row["name"].as_str().unwrap();
         let mut rules = fixture.rules.clone();
@@ -354,10 +356,14 @@ fn field_operations_match_native_overlap_controls() {
                         state.tick_decay(frame, &rules, terrain, &mut lights);
                     }
                 }
-                "decay" => state.decay_step(cell(&action["cell"]), terrain),
+                "decay" => {
+                    let site = state.site_at(cell(&action["cell"])).unwrap().id();
+                    state.decay_step(site, terrain, false, 0)
+                }
                 "decrease" => {
                     let effective = effective_radiation(&rules, None);
-                    state.decrease_site_levels(cell(&action["cell"]), terrain, &effective)
+                    let site = state.site_at(cell(&action["cell"])).unwrap().id();
+                    state.decrease_site_levels(site, terrain, &effective, false)
                 }
                 other => panic!("unknown native action {other}"),
             }
@@ -424,6 +430,37 @@ fn field_operations_match_native_overlap_controls() {
 }
 
 #[test]
+fn stock_sites_stay_on_the_legacy_wire_without_a_bound_type() {
+    let rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+        "[Radiation]\nRadSiteWarhead=RadSite\n",
+    ))
+    .expect("stock rules");
+    assert!(!rules.phobos(), "retail radiation keys leave Phobos off");
+    let mut state = RadiationState::default();
+    state.apply_detonation(
+        RadDetonation {
+            rx: 10,
+            ry: 10,
+            rad_level: 500,
+            spread: 2,
+            rad_type: None,
+            firing_house: None,
+            invoker: None,
+        },
+        0,
+        "TEMPERATE",
+        &rules,
+        None,
+        &mut crate::sim::light_sources::LightingSources::default(),
+    );
+    let site = state.sites().next().expect("site");
+    assert!(
+        site.rad_type().is_none(),
+        "a stock site must not claim the default Phobos catalog entry"
+    );
+}
+
+#[test]
 fn restore_rejects_missing_or_duplicate_radiation_update_slots() {
     use crate::sim::snapshot::SnapshotRestoreError;
     let mut sim = crate::sim::world::Simulation::new();
@@ -443,7 +480,8 @@ fn restore_rejects_missing_or_duplicate_radiation_update_slots() {
         None,
         &mut crate::sim::light_sources::LightingSources::default(),
     );
-    sim.radiation.creation_order.push((10, 10));
+    let id = sim.radiation.sites().next().expect("site").id();
+    sim.radiation.creation_order.push(id);
     assert_eq!(
         sim.restore_after_snapshot_load(),
         Err(SnapshotRestoreError::InvalidRadiationSiteOrder(
@@ -521,12 +559,13 @@ fn serialized_radius_that_changes_future_decay_is_hash_relevant() {
         &mut crate::sim::light_sources::LightingSources::default(),
     );
     let mut restored = crate::sim::world::Simulation::new();
-    restored.radiation =
+    *restored.radiation =
         save_codec::deserialize(&save_codec::serialize(&original.radiation).unwrap()).unwrap();
+    let site = restored.radiation.site_at((17, 24)).unwrap().id();
     restored
         .radiation
         .sites
-        .get_mut(&(17, 24))
+        .get_mut(&site)
         .unwrap()
         .radius_leptons += 1;
     assert_eq!(original.restore_after_snapshot_load(), Ok(()));

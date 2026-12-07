@@ -125,7 +125,11 @@ fn meteor_update_compensation_matches_original_flights_on_declared_crop() {
     assert_eq!(rows.len(), 2);
     let sim = flight_sim("flat2", 40);
     let terrain = ResolvedBounceTerrain {
-        sim: &sim,
+        occupancy: &sim.substrate.occupancy,
+        entities: &sim.substrate.entities,
+        interner: &sim.interner,
+        terrain: sim.map.resolved_terrain.as_ref(),
+        overlays: sim.map.overlay_grid.as_ref(),
         rules: crate::rules::ruleset::RuleSet::empty_for_test(),
     };
     for row in rows {

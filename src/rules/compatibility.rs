@@ -6,15 +6,17 @@
 //! catalogs added later belong to the retained Rules registry, not a second
 //! mutable policy on RuleSet or Simulation.
 //!
-//! The capabilities are orthogonal: Phobos, NPatch, VeraX and the NPBUG
-//! bug-fix extension compile independently and combine freely, so every
-//! combination needs its own wire variant. A feature added under one capability
-//! must keep working when the others are compiled in — the modes differ in what
-//! they read, never in whether a feature is available.
+//! The capabilities are orthogonal: Phobos, NPatch and VeraX compile
+//! independently and combine freely, so every combination needs its own wire
+//! variant. A feature added under one capability must keep working when the
+//! others are compiled in — the modes differ in what they read, never in
+//! whether a feature is available.
 //!
-//! Ares was such a capability until every build played it (`RuleSet::ares`).
-//! Its variants stay, so a save from an `ares` build still reads and is
-//! refused; no build records them any more.
+//! Ares, NPatch and its NPExt bug-fix chains are per-game switches now
+//! (`RuleSet::ares`, `RuleSet::npatch`): every build carries their code, so
+//! they are not build capabilities. Their variants stay, so a save from an
+//! `ares` or `npatch` build still reads and is refused; no build records
+//! them any more.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum RulesCompatibility {
@@ -35,77 +37,37 @@ pub enum RulesCompatibility {
     AresNpatchVeraX,
     PhobosNpatchVeraX,
     AresPhobosNpatchVeraX,
-    Npbug,
-    AresNpbug,
-    PhobosNpbug,
-    NpatchNpbug,
-    VeraXNpbug,
-    AresPhobosNpbug,
-    AresNpatchNpbug,
-    AresVeraXNpbug,
-    PhobosNpatchNpbug,
-    PhobosVeraXNpbug,
-    NpatchVeraXNpbug,
-    AresPhobosNpatchNpbug,
-    AresPhobosVeraXNpbug,
-    AresNpatchVeraXNpbug,
-    PhobosNpatchVeraXNpbug,
-    AresPhobosNpatchVeraXNpbug,
 }
 
 impl Default for RulesCompatibility {
     fn default() -> Self {
-        Self::from_capabilities(
-            false,
-            super::PHOBOS_ENABLED,
-            super::NPATCH_ENABLED,
-            super::VERAX_ENABLED,
-            super::NPBUG_ENABLED,
-        )
+        // NPatch is a per-game switch now (`rules::npatch_switch`), like Ares:
+        // every build carries its code, so it is not a build capability. The
+        // variants below stay for saves a build with the old `npatch` feature
+        // wrote.
+        Self::from_capabilities(false, super::PHOBOS_ENABLED, false, super::VERAX_ENABLED)
     }
 }
 
 impl RulesCompatibility {
-    pub const fn from_capabilities(
-        ares: bool,
-        phobos: bool,
-        npatch: bool,
-        verax: bool,
-        npbug: bool,
-    ) -> Self {
-        match (ares, phobos, npatch, verax, npbug) {
-            (true, true, true, true, false) => Self::AresPhobosNpatchVeraX,
-            (true, true, true, false, false) => Self::AresPhobosNpatch,
-            (true, true, false, true, false) => Self::AresPhobosVeraX,
-            (true, true, false, false, false) => Self::AresPhobos,
-            (true, false, true, true, false) => Self::AresNpatchVeraX,
-            (true, false, true, false, false) => Self::AresNpatch,
-            (true, false, false, true, false) => Self::AresVeraX,
-            (true, false, false, false, false) => Self::Ares,
-            (false, true, true, true, false) => Self::PhobosNpatchVeraX,
-            (false, true, true, false, false) => Self::PhobosNpatch,
-            (false, true, false, true, false) => Self::PhobosVeraX,
-            (false, true, false, false, false) => Self::Phobos,
-            (false, false, true, true, false) => Self::NpatchVeraX,
-            (false, false, true, false, false) => Self::Npatch,
-            (false, false, false, true, false) => Self::VeraX,
-            (false, false, false, false, false) => Self::Retail,
-            (true, true, true, true, true) => Self::AresPhobosNpatchVeraXNpbug,
-            (true, true, true, false, true) => Self::AresPhobosNpatchNpbug,
-            (true, true, false, true, true) => Self::AresPhobosVeraXNpbug,
-            (true, true, false, false, true) => Self::AresPhobosNpbug,
-            (true, false, true, true, true) => Self::AresNpatchVeraXNpbug,
-            (true, false, true, false, true) => Self::AresNpatchNpbug,
-            (true, false, false, true, true) => Self::AresVeraXNpbug,
-            (true, false, false, false, true) => Self::AresNpbug,
-            (false, true, true, true, true) => Self::PhobosNpatchVeraXNpbug,
-            (false, true, true, false, true) => Self::PhobosNpatchNpbug,
-            (false, true, false, true, true) => Self::PhobosVeraXNpbug,
-            (false, true, false, false, true) => Self::PhobosNpbug,
-            (false, false, true, true, true) => Self::NpatchVeraXNpbug,
-            (false, false, true, false, true) => Self::NpatchNpbug,
-            (false, false, false, true, true) => Self::VeraXNpbug,
-            (false, false, false, false, true) => Self::Npbug,
+    pub const fn from_capabilities(ares: bool, phobos: bool, npatch: bool, verax: bool) -> Self {
+        match (ares, phobos, npatch, verax) {
+            (true, true, true, true) => Self::AresPhobosNpatchVeraX,
+            (true, true, true, false) => Self::AresPhobosNpatch,
+            (true, true, false, true) => Self::AresPhobosVeraX,
+            (true, true, false, false) => Self::AresPhobos,
+            (true, false, true, true) => Self::AresNpatchVeraX,
+            (true, false, true, false) => Self::AresNpatch,
+            (true, false, false, true) => Self::AresVeraX,
+            (true, false, false, false) => Self::Ares,
+            (false, true, true, true) => Self::PhobosNpatchVeraX,
+            (false, true, true, false) => Self::PhobosNpatch,
+            (false, true, false, true) => Self::PhobosVeraX,
+            (false, true, false, false) => Self::Phobos,
+            (false, false, true, true) => Self::NpatchVeraX,
+            (false, false, true, false) => Self::Npatch,
+            (false, false, false, true) => Self::VeraX,
+            (false, false, false, false) => Self::Retail,
         }
     }
 
@@ -125,14 +87,6 @@ impl RulesCompatibility {
                 | Self::AresPhobosVeraX
                 | Self::AresNpatchVeraX
                 | Self::AresPhobosNpatchVeraX
-                | Self::AresNpbug
-                | Self::AresPhobosNpbug
-                | Self::AresNpatchNpbug
-                | Self::AresVeraXNpbug
-                | Self::AresPhobosNpatchNpbug
-                | Self::AresPhobosVeraXNpbug
-                | Self::AresNpatchVeraXNpbug
-                | Self::AresPhobosNpatchVeraXNpbug
         )
     }
 
@@ -148,18 +102,11 @@ impl RulesCompatibility {
                 | Self::AresPhobosVeraX
                 | Self::PhobosNpatchVeraX
                 | Self::AresPhobosNpatchVeraX
-                | Self::PhobosNpbug
-                | Self::AresPhobosNpbug
-                | Self::PhobosNpatchNpbug
-                | Self::PhobosVeraXNpbug
-                | Self::AresPhobosNpatchNpbug
-                | Self::AresPhobosVeraXNpbug
-                | Self::PhobosNpatchVeraXNpbug
-                | Self::AresPhobosNpatchVeraXNpbug
         )
     }
 
-    /// Whether this recorded mode includes the NPatch capability.
+    /// Whether this recorded mode includes the NPatch capability (only a
+    /// build from before NPatch became a per-game switch records it).
     pub const fn has_npatch(self) -> bool {
         matches!(
             self,
@@ -171,14 +118,6 @@ impl RulesCompatibility {
                 | Self::AresNpatchVeraX
                 | Self::PhobosNpatchVeraX
                 | Self::AresPhobosNpatchVeraX
-                | Self::NpatchNpbug
-                | Self::AresNpatchNpbug
-                | Self::PhobosNpatchNpbug
-                | Self::NpatchVeraXNpbug
-                | Self::AresPhobosNpatchNpbug
-                | Self::AresNpatchVeraXNpbug
-                | Self::PhobosNpatchVeraXNpbug
-                | Self::AresPhobosNpatchVeraXNpbug
         )
     }
 
@@ -194,37 +133,6 @@ impl RulesCompatibility {
                 | Self::AresNpatchVeraX
                 | Self::PhobosNpatchVeraX
                 | Self::AresPhobosNpatchVeraX
-                | Self::VeraXNpbug
-                | Self::AresVeraXNpbug
-                | Self::PhobosVeraXNpbug
-                | Self::NpatchVeraXNpbug
-                | Self::AresPhobosVeraXNpbug
-                | Self::AresNpatchVeraXNpbug
-                | Self::PhobosNpatchVeraXNpbug
-                | Self::AresPhobosNpatchVeraXNpbug
-        )
-    }
-
-    /// Whether this recorded mode includes the NPBUG bug-fix capability.
-    pub const fn has_npbug(self) -> bool {
-        matches!(
-            self,
-            Self::Npbug
-                | Self::AresNpbug
-                | Self::PhobosNpbug
-                | Self::NpatchNpbug
-                | Self::VeraXNpbug
-                | Self::AresPhobosNpbug
-                | Self::AresNpatchNpbug
-                | Self::AresVeraXNpbug
-                | Self::PhobosNpatchNpbug
-                | Self::PhobosVeraXNpbug
-                | Self::NpatchVeraXNpbug
-                | Self::AresPhobosNpatchNpbug
-                | Self::AresPhobosVeraXNpbug
-                | Self::AresNpatchVeraXNpbug
-                | Self::PhobosNpatchVeraXNpbug
-                | Self::AresPhobosNpatchVeraXNpbug
         )
     }
 }

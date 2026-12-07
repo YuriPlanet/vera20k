@@ -30,11 +30,11 @@ const UNBOUNDED: Rect = Rect::new(i32::MIN / 2, i32::MIN / 2, i32::MAX, i32::MAX
 
 /// The `Art` every picture node names, and every chrome button that draws
 /// its own picture; which picture it is, its [`NodeDraw`] says.
-pub(crate) const PICTURE: &str = "picture";
+pub const PICTURE: &str = "picture";
 
 /// What becomes of the nodes a frame no longer reaches.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Rest {
+pub enum Rest {
     /// Removed with their subtrees.
     Remove,
     /// Hidden, to show again when a frame reaches them.
@@ -42,7 +42,7 @@ pub(crate) enum Rest {
 }
 
 /// The pieces' tree, kept from frame to frame, and the instances it draws.
-pub(crate) struct RetainedHud {
+pub struct RetainedHud {
     hud: Gui,
     /// The layer every root goes into and who makes the nodes.
     layer: Layer,
@@ -102,7 +102,7 @@ struct Entry {
 impl RetainedHud {
     /// A tree of at most `limit` nodes, its roots in `layer` and made by
     /// `origin`, with `runs` runs (at least one).
-    pub(crate) fn new(layer: Layer, origin: Origin, limit: usize, runs: usize, rest: Rest) -> Self {
+    pub fn new(layer: Layer, origin: Origin, limit: usize, runs: usize, rest: Rest) -> Self {
         Self {
             hud: Gui::new(limit),
             layer,
@@ -123,7 +123,7 @@ impl RetainedHud {
     /// its nodes made by `origin`, with `runs` runs. Every piece of it goes
     /// into a part of that tree ([`Self::part_node`]); one outside any is
     /// refused.
-    pub(crate) fn lent(origin: Origin, runs: usize, rest: Rest) -> Self {
+    pub fn lent(origin: Origin, runs: usize, rest: Rest) -> Self {
         Self {
             lent: true,
             ..Self::new(Layer::Panels, origin, 0, runs, rest)
@@ -134,7 +134,7 @@ impl RetainedHud {
     /// back: whoever reads `gui` meanwhile finds an empty tree. `tree` names
     /// the nodes the frame draws into (a chrome built anew is another): the
     /// last frame's nodes, of an older one, are forgotten without a change.
-    pub(crate) fn begin_in(&mut self, gui: &mut Gui, tree: u64) {
+    pub fn begin_in(&mut self, gui: &mut Gui, tree: u64) {
         debug_assert!(self.lent, "a HUD with a tree of its own");
         std::mem::swap(&mut self.hud, gui);
         if self.tree != Some(tree) {
@@ -149,7 +149,7 @@ impl RetainedHud {
 
     /// Start a frame: the pieces added from here replace the last frame's,
     /// into the first run and no part.
-    pub(crate) fn begin(&mut self) {
+    pub fn begin(&mut self) {
         for run in &mut self.runs {
             run.used = 0;
             run.part = None;
@@ -158,7 +158,7 @@ impl RetainedHud {
     }
 
     /// Add the next pieces to `run`.
-    pub(crate) fn select(&mut self, run: usize) {
+    pub fn select(&mut self, run: usize) {
         self.run = run;
     }
 
@@ -168,7 +168,7 @@ impl RetainedHud {
     /// hidden or restyled as one. A part is a root and draws nothing
     /// itself; its pieces keep their places and order. Refused, the pieces
     /// are roots.
-    pub(crate) fn part(&mut self, name: Option<&'static str>) {
+    pub fn part(&mut self, name: Option<&'static str>) {
         debug_assert!(!self.lent, "a lent tree's parts are its own");
         self.runs[self.run].part = None;
         let part = self
@@ -180,7 +180,7 @@ impl RetainedHud {
     /// Start the part `part`, a node of the lent tree, in the run: the
     /// pieces added from here until the next part are its children. None
     /// refuses them.
-    pub(crate) fn part_node(&mut self, part: Option<NodeId>) {
+    pub fn part_node(&mut self, part: Option<NodeId>) {
         self.runs[self.run].part = part;
     }
 
@@ -189,7 +189,7 @@ impl RetainedHud {
     /// keeps its place) and drawn as `draw`, which a frame that draws
     /// nothing of it leaves at its default. The node stays in its tree and
     /// shown whatever the frames do; this HUD changes its `Rect` alone.
-    pub(crate) fn adopt(&mut self, node: NodeId, rect: Option<Rect>, draw: NodeDraw) {
+    pub fn adopt(&mut self, node: NodeId, rect: Option<Rect>, draw: NodeDraw) {
         let run = self.run;
         let used = self.runs[run].used;
         let same = self.runs[run]
@@ -225,7 +225,7 @@ impl RetainedHud {
 
     /// The frame's next box: `rect` (pixels in the tree) filled with
     /// `color`, drawn as `draw` says.
-    pub(crate) fn fill(&mut self, rect: Rect, color: Rgba, draw: NodeDraw) {
+    pub fn fill(&mut self, rect: Rect, color: Rgba, draw: NodeDraw) {
         if let Some(at) = self.next(NodeKind::Panel, None, Some(rect), draw) {
             self.color(at, Prop::Background, color);
         }
@@ -233,7 +233,7 @@ impl RetainedHud {
 
     /// The frame's next text: `text` in `color` from `rect`'s corner,
     /// drawn as `draw` says.
-    pub(crate) fn text(&mut self, rect: Rect, text: &str, color: Rgba, draw: NodeDraw) {
+    pub fn text(&mut self, rect: Rect, text: &str, color: Rgba, draw: NodeDraw) {
         let Some(at) = self.next(NodeKind::Text, None, Some(rect), draw) else {
             return;
         };
@@ -241,26 +241,28 @@ impl RetainedHud {
         let entry = &mut self.runs[self.run].entries[at];
         if entry.text != text {
             text.clone_into(&mut entry.text);
-            let _ = self.hud.set(entry.node, Prop::Text, Value::Text(text.to_owned()));
+            let _ = self
+                .hud
+                .set(entry.node, Prop::Text, Value::Text(text.to_owned()));
         }
     }
 
     /// The frame's next picture over `rect`, its picture or instance in
     /// `draw`.
-    pub(crate) fn picture(&mut self, rect: Rect, draw: NodeDraw) {
+    pub fn picture(&mut self, rect: Rect, draw: NodeDraw) {
         self.next(NodeKind::Image, None, Some(rect), draw);
     }
 
     /// The frame's next host area `name` (its `Name` and `Art`) over
     /// `rect`, what the host drew there in `draw`.
-    pub(crate) fn area(&mut self, name: &'static str, rect: Rect, draw: NodeDraw) {
+    pub fn area(&mut self, name: &'static str, rect: Rect, draw: NodeDraw) {
         self.next(NodeKind::External, Some(name), Some(rect), draw);
     }
 
     /// End the frame: drop the nodes it no longer has, lay out where the
     /// tree changed and draw the rest through `space`, the text with `font`
     /// at its raster of now (none draws no text).
-    pub(crate) fn finish(&mut self, space: HudSpace, font: Option<&BitFont>) -> &HudPaint {
+    pub fn finish(&mut self, space: HudSpace, font: Option<&BitFont>) -> &HudPaint {
         debug_assert!(!self.lent, "a lent tree is handed back by finish_in");
         self.settle();
         // The paint list names the shown nodes in the runs' order.
@@ -275,7 +277,7 @@ impl RetainedHud {
     /// the subtrees of `from` alone, one after the other in that order (the
     /// parts the frame drew into, not the rest of the lent tree, whose own
     /// order is its input's), and the tree handed back to `gui`.
-    pub(crate) fn finish_in(
+    pub fn finish_in(
         &mut self,
         gui: &mut Gui,
         from: &[NodeId],
@@ -285,9 +287,10 @@ impl RetainedHud {
         self.settle();
         let runs = &self.runs;
         let mut at = 0;
-        self.paint.build_from(&self.hud, Some(from), space, font, |node| {
-            seek(runs, &mut at, node)
-        });
+        self.paint
+            .build_from(&self.hud, Some(from), space, font, |node| {
+                seek(runs, &mut at, node)
+            });
         std::mem::swap(&mut self.hud, gui);
         &self.paint
     }
@@ -318,25 +321,25 @@ impl RetainedHud {
     }
 
     /// The last [`Self::finish`]'s instances.
-    pub(crate) fn painted(&self) -> &HudPaint {
+    pub fn painted(&self) -> &HudPaint {
         &self.paint
     }
 
     /// The node named `name`, while this frame has it.
-    #[cfg(test)]
-    pub(crate) fn find(&self, name: &str) -> Option<NodeId> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn find(&self, name: &str) -> Option<NodeId> {
         self.hud.find(self.origin, name)
     }
 
     /// The tree, for a test that hides or restyles a part.
-    #[cfg(test)]
-    pub(crate) fn hud_mut(&mut self) -> &mut Gui {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn hud_mut(&mut self) -> &mut Gui {
         &mut self.hud
     }
 
     /// The pieces' rects, bottom to top.
-    #[cfg(test)]
-    pub(crate) fn rects(&self) -> Vec<Rect> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn rects(&self) -> Vec<Rect> {
         self.runs
             .iter()
             .flat_map(|run| &run.entries[..run.used])
@@ -468,12 +471,12 @@ fn entry_at(runs: &[Run], mut index: usize) -> &Entry {
 }
 
 /// The nearest opaque colour to a tint, for a node's prop.
-pub(crate) fn rounded(tint: [f32; 3]) -> Rgba {
+pub fn rounded(tint: [f32; 3]) -> Rgba {
     let [r, g, b] = tint.map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8);
     Rgba(r, g, b, 255)
 }
 
 /// An opaque colour from whole 255ths.
-pub(crate) fn rgb(channels: [u8; 3]) -> Rgba {
+pub fn rgb(channels: [u8; 3]) -> Rgba {
     Rgba(channels[0], channels[1], channels[2], 255)
 }

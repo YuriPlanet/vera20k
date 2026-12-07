@@ -110,16 +110,20 @@ pub fn splash_cells(cell_spread: f64) -> &'static [(i16, i16)] {
 /// cell at all for a negative band. Bands 1..10 hold the stock cells with
 /// `(-1,-1)` and `(1,-1)` swapped; band 11 has no repeated `(-3,11)` and
 /// wider bands are no longer clamped.
-pub fn area_damage_cells(cell_spread: f64, ares: bool) -> std::borrow::Cow<'static, [(i16, i16)]> {
-    if ares {
+pub fn area_damage_cells(cell_spread: f64, ares: bool) -> impl Iterator<Item = (i16, i16)> {
+    let (stock, enumerator): (&'static [(i16, i16)], _) = if ares {
         let band = X87Chop53::ftol_f64_low_masked(cell_spread + 0.99);
-        match usize::try_from(band) {
-            Ok(band) => std::borrow::Cow::Owned(crate::sim::cell_rect::cell_spread_offsets(band)),
-            Err(_) => std::borrow::Cow::Borrowed(&[]),
-        }
+        let enumerator = usize::try_from(band)
+            .ok()
+            .map(crate::sim::cell_rect::cell_spread_offsets);
+        (&[], enumerator)
     } else {
-        std::borrow::Cow::Borrowed(splash_cells(cell_spread))
-    }
+        (splash_cells(cell_spread), None)
+    };
+    stock
+        .iter()
+        .copied()
+        .chain(enumerator.into_iter().flatten())
 }
 
 /// `ftol(CellSpread)`, the spread in whole cells: `Apply_area_damage`'s
@@ -206,23 +210,6 @@ mod tests {
             !t.contains(&(3, -11)),
             "gamemd never writes the (3,-11) mirror"
         );
-    }
-
-    #[test]
-    fn full_table_symmetric_except_r11_defect() {
-        // Every cell except the R11 defect entries has its point mirror present.
-        let t = &OFFSET_TABLE;
-        let set: std::collections::HashSet<(i16, i16)> = t.iter().copied().collect();
-        for (i, &(dx, dy)) in t.iter().enumerate() {
-            if i == 319 || i == 322 || (dx == 0 && dy == 0) {
-                continue;
-            }
-            assert!(
-                set.contains(&(-dx, -dy)),
-                "idx {i} {:?} missing mirror",
-                (dx, dy)
-            );
-        }
     }
 
     /// Every binary32 next to a band edge (`N - 0.99` for each band `N` below

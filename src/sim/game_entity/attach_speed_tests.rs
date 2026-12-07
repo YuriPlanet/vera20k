@@ -2,6 +2,13 @@
 //! attachment/crate/getter owners; a separate bounded Drive integration.
 use super::*;
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+use crate::sim::game_entity::attach_effect::receiver::apply_ares_attach_effect_detonation;
+use crate::sim::game_entity::attach_effect::receiver::limbo_ares_attach_effects;
+use crate::sim::game_entity::attach_effect::receiver::update_ares_attach_effects;
+use crate::sim::game_entity::attach_effect::receiver::validate_attached_stats_after_restore;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::movement::current_speed_for_test;
+use crate::sim::world::intern_rule_type_ids;
 use crate::sim::{
     combat::{TargetKind, world_fire::FireVisit},
     components::DriveCoord,
@@ -26,7 +33,7 @@ fn scene() -> (Simulation, RuleSet, u64, u64) {
     );
     let rules = RuleSet::from_ini(&ini).unwrap();
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     let target = sim
         .spawn_object("MOVER", "Russians", 10, 10, 0, &rules)
         .unwrap();
@@ -48,7 +55,31 @@ fn hit(sim: &mut Simulation, rules: &RuleSet, target: u64, source: u64, wh: &str
         &sim.entities().get(target).unwrap().position,
     );
     let house = sim.entities().get(source).unwrap().owner();
-    sim.apply_ares_attach_effect_detonation(
+    apply_ares_attach_effect_detonation(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
         ProjectileCoord::new(coord.x, coord.y, coord.z),
         Some(house),
         rules.warhead(wh).unwrap(),
@@ -101,7 +132,33 @@ fn attached_speed_native_histories_include_crates_refresh_expiry_and_discard() {
                     hit(&mut sim, &rules, target, source, "SLOW");
                 }
                 "neutral_hit" => hit(&mut sim, &rules, target, source, "NEUTRAL"),
-                "tick_1" => sim.update_ares_attach_effects(target, &rules),
+                "tick_1" => update_ares_attach_effects(
+                    sim.object_placement_scope_depth(),
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    &sim.building_upgrade_art_names,
+                    &mut sim.terrain_objects,
+                    &sim.ore_growth_config,
+                    &mut sim.ore_growth_state,
+                    &sim.session,
+                    &mut sim.scenario_rng,
+                    &mut sim.native_unique_ids,
+                    &mut sim.fog,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.sound_events,
+                    &mut sim.projectiles,
+                    &mut sim.waves,
+                    &mut sim.expiry_listeners,
+                    &mut sim.map.resolved_terrain,
+                    &sim.map.shared_cell_dummy,
+                    &mut sim.map.overlay_grid,
+                    &mut sim.map.smudge_grid,
+                    &mut sim.dirty_cells,
+                    &sim.power_states,
+                    &mut sim.alpha_shapes,
+                    target,
+                    &rules,
+                ),
                 "sixty_visits_expire"
                 | "five_visits_neutral_expired"
                 | "sixty_total_visits_all_expired" => {
@@ -111,14 +168,42 @@ fn attached_speed_native_histories_include_crates_refresh_expiry_and_discard() {
                         _ => 55,
                     };
                     for _ in 0..count {
-                        sim.update_ares_attach_effects(target, &rules);
+                        update_ares_attach_effects(
+                            sim.object_placement_scope_depth(),
+                            &mut sim.substrate,
+                            &mut sim.interner,
+                            &sim.building_upgrade_art_names,
+                            &mut sim.terrain_objects,
+                            &sim.ore_growth_config,
+                            &mut sim.ore_growth_state,
+                            &sim.session,
+                            &mut sim.scenario_rng,
+                            &mut sim.native_unique_ids,
+                            &mut sim.fog,
+                            &mut sim.lifecycle_test_events,
+                            &mut sim.sound_events,
+                            &mut sim.projectiles,
+                            &mut sim.waves,
+                            &mut sim.expiry_listeners,
+                            &mut sim.map.resolved_terrain,
+                            &sim.map.shared_cell_dummy,
+                            &mut sim.map.overlay_grid,
+                            &mut sim.map.smudge_grid,
+                            &mut sim.dirty_cells,
+                            &sim.power_states,
+                            &mut sim.alpha_shapes,
+                            target,
+                            &rules,
+                        );
                     }
                 }
                 "speed_crate_before_hit"
                 | "accept_crate_while_slowed"
                 | "reject_duplicate_crate" => {
                     let slot = crate::sim::crates::multiplayer_eligible_slot(
-                        &sim,
+                        &sim.substrate.entities,
+                        &sim.interner,
+                        &sim.houses,
                         &rules,
                         target,
                         crate::rules::terrain_rules::LandType::Clear.as_index(),
@@ -161,7 +246,33 @@ fn attached_speed_native_histories_include_crates_refresh_expiry_and_discard() {
                         "the native accepted/rejected recipient continuation agrees"
                     );
                 }
-                "discard_on_entry_and_aggregate" => sim.limbo_ares_attach_effects(target, &rules),
+                "discard_on_entry_and_aggregate" => limbo_ares_attach_effects(
+                    sim.object_placement_scope_depth(),
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    &sim.building_upgrade_art_names,
+                    &mut sim.terrain_objects,
+                    &sim.ore_growth_config,
+                    &mut sim.ore_growth_state,
+                    &sim.session,
+                    &mut sim.scenario_rng,
+                    &mut sim.native_unique_ids,
+                    &mut sim.fog,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.sound_events,
+                    &mut sim.projectiles,
+                    &mut sim.waves,
+                    &mut sim.expiry_listeners,
+                    &mut sim.map.resolved_terrain,
+                    &sim.map.shared_cell_dummy,
+                    &mut sim.map.overlay_grid,
+                    &mut sim.map.smudge_grid,
+                    &mut sim.dirty_cells,
+                    &sim.power_states,
+                    &mut sim.alpha_shapes,
+                    target,
+                    &rules,
+                ),
                 action => panic!("unknown native speed action {action}"),
             }
             let victim = sim.entities().get(target).unwrap();
@@ -177,7 +288,13 @@ fn attached_speed_native_histories_include_crates_refresh_expiry_and_discard() {
                 "{label}"
             );
             assert_eq!(
-                sim.current_speed_for_test(target, &rules),
+                current_speed_for_test(
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.houses,
+                    target,
+                    &rules
+                ),
                 step["foot_current_speed"].as_i64().unwrap() as i32,
                 "{label}"
             );
@@ -200,7 +317,13 @@ fn attached_speed_native_histories_include_crates_refresh_expiry_and_discard() {
                 rng,
                 "{label}: no animation or added draw"
             );
-            sim.validate_attached_stats_after_restore(&rules).unwrap();
+            validate_attached_stats_after_restore(
+                &sim.substrate.entities,
+                &sim.substrate.pending_delete,
+                &sim.interner,
+                &rules,
+            )
+            .unwrap();
         }
     }
 }
@@ -235,15 +358,28 @@ fn attached_speed_parent_bullet_reaches_drive_and_validated_snapshot() {
             .remaining,
         60
     );
-    assert_eq!(sim.current_speed_for_test(target, &rules), 1);
+    assert_eq!(
+        current_speed_for_test(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            target,
+            &rules
+        ),
+        1
+    );
     let saved = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "attached speed", 0);
     let mut loaded = crate::sim::snapshot::GameSnapshot::load(&saved)
         .unwrap()
         .sim;
     loaded.restore_after_snapshot_load().unwrap();
-    loaded
-        .validate_attached_stats_after_restore(&rules)
-        .unwrap();
+    validate_attached_stats_after_restore(
+        &loaded.substrate.entities,
+        &loaded.substrate.pending_delete,
+        &loaded.interner,
+        &rules,
+    )
+    .unwrap();
     assert_eq!(
         loaded.entities().get(target).unwrap().foot_speed,
         sim.entities().get(target).unwrap().foot_speed
@@ -255,9 +391,13 @@ fn attached_speed_parent_bullet_reaches_drive_and_validated_snapshot() {
         .unwrap()
         .set_attached_speed(NativeF64Bits::ONE);
     assert!(
-        loaded
-            .validate_attached_stats_after_restore(&rules)
-            .is_err(),
+        validate_attached_stats_after_restore(
+            &loaded.substrate.entities,
+            &loaded.substrate.pending_delete,
+            &loaded.interner,
+            &rules
+        )
+        .is_err(),
         "stale derived speed is rejected, not silently repaired"
     );
 

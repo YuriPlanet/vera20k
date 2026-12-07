@@ -13,9 +13,32 @@ use crate::map::map_file::MapFile;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::waypoints::Waypoint;
 use crate::rules::overlay_types::OverlayTypeRegistry;
+use crate::rules::rule_policy::RulePolicy;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::dirty_cells::DirtyCells;
+use crate::sim::ext_modules::seat_mod_ai_houses;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::house_diplomacy::install_house_alliances;
 use crate::sim::house_state::{HouseDifficulty, HouseState};
+use crate::sim::intern::StringInterner;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::power_system::PowerStates;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::scenario_bootstrap::assign_native_battle_starts;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::scenario_bootstrap::assign_native_cooperative_starts;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::scenario_bootstrap::gather_native_start_positions;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::vision::FogState;
+use crate::sim::vision::RevealViewers;
+use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
+use crate::sim::world::install_network_timing;
+use crate::sim::world::install_wol_start;
 use crate::skirmish_launch::{
     LaunchCountry, LaunchStartPosition, LaunchTeam, SkirmishLaunchSession,
 };
@@ -50,6 +73,13 @@ pub struct NormalizedSkirmishSlot {
     /// (native behaviour, no clips) or to `none`, and
     /// [`crate::rules::personality::personality_for_house`] does the rest.
     pub commander: Option<String>,
+    /// VERA AI: a computer slot the launch seats as Original AI
+    /// ([`crate::skirmish_launch::SkirmishLaunchSession::original_ai_slots`]);
+    /// every other computer slot plays the match's choice
+    /// (`[General] VeraAI=`). Always false for a human.
+    pub original_ai: bool,
+    /// A replay or comparison may seat the earlier VERA team AI.
+    pub(crate) previous_vera: bool,
 }
 
 /// One human controlling a launch House.
@@ -119,9 +149,9 @@ impl MatchNetworkStart {
     /// Requires an already admitted lockstep execution topology.
     pub fn install(&self, sim: &mut Simulation) {
         if let Some(max_ahead_frames) = self.max_ahead_frames {
-            sim.install_network_timing(max_ahead_frames);
+            install_network_timing(&mut sim.session, max_ahead_frames);
         }
-        sim.install_wol_start(self.tournament, self.squad_lists.clone());
+        install_wol_start(&mut sim.session, self.tournament, self.squad_lists.clone());
     }
 }
 
@@ -312,7 +342,7 @@ pub fn initialize_skirmish_launch_houses(
         })
         .unwrap_or(0);
     sim.session.install_scenario_side(scenario_side);
-    install_shared_house_sources(sim, &slots, session.local_player_index);
+    install_shared_house_sources(&mut sim.session, &slots, session.local_player_index);
     let observers = slots
         .iter()
         .filter(|slot| slot.observer)
@@ -331,13 +361,24 @@ pub fn initialize_skirmish_launch_houses(
         }
     }
     populate_special_houses(sim, house_roster, rules);
+    // VERA: "mod AI" seats (RFC 0001 6i). The Wasm modules were installed
+    // before the houses existed, so their claims are given here.
+    seat_mod_ai_houses(
+        &sim.interner,
+        &mut sim.houses,
+        &mut sim.ext_modules,
+        &session.mod_ai_house_names(),
+    );
+    // Each seat keeps its sight map from here on (RFC 0001 6i "Seat
+    // sight"): no object exists yet, so its objects reveal on it as they
+    // unlimbo, and the scenario's first sight walk visits it.
 }
 
 /// VERA shared control: when players share Houses, record which House each
 /// command sender controls and this process's own sender. Otherwise every
 /// sender is its House index, as in gamemd, and nothing is installed.
 fn install_shared_house_sources(
-    sim: &mut Simulation,
+    session: &mut ScenarioSession,
     slots: &[NormalizedSkirmishSlot],
     local_player_index: usize,
 ) {
@@ -361,8 +402,7 @@ fn install_shared_house_sources(
             local_source = Some(controller.source);
         }
     }
-    sim.session
-        .install_shared_house_sources(source_houses, local_source);
+    session.install_shared_house_sources(source_houses, local_source);
 }
 
 /// Commit the explicit launch-session diplomacy graph at the post-crate boundary.
@@ -370,13 +410,44 @@ fn install_shared_house_sources(
 /// launch (`0x004F9C1F..0x004F9C28`), so Paranoid gives each computer one
 /// anger point per human allying; VERA installs the graph without it.
 pub(crate) fn apply_skirmish_launch_alliances(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    scenario_session: &ScenarioSession,
+    fog: &mut FogState,
+    alliances: &mut HouseAlliances,
+    houses: &mut crate::sim::houses::Houses,
+    reveal_viewers: &mut RevealViewers,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
     session: &SkirmishLaunchSession,
     rules: &RuleSet,
 ) {
     let slots = normalized_launch_slots(session);
-    let rule_policy = sim.session.rule_policy();
-    sim.install_house_alliances(
+    let rule_policy = scenario_session.rule_policy();
+    install_house_alliances(
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        scenario_session,
+        fog,
+        alliances,
+        houses,
+        reveal_viewers,
+        path_grid_slot,
+        resolved_terrain,
+        dirty_cells,
+        power_states,
+        triggers,
         crate::sim::house_diplomacy::HouseAllianceAdmission::Admitted(launch_alliance_map(
             &slots,
             rule_policy,
@@ -485,7 +556,7 @@ fn apply_resolved_skirmish_launch_session(
         );
     }
 
-    let bounds = NativeStartBounds::from_session(sim, resolved_terrain);
+    let bounds = NativeStartBounds::from_session(sim.session(), resolved_terrain);
     let (_starts, start_assignment) = match start_resolution {
         LaunchStartResolution::Prefix(plan) => {
             // The same immutable table already drove the first loading markers.
@@ -502,13 +573,23 @@ fn apply_resolved_skirmish_launch_session(
             // Direct unit fixtures historically enter with a constructed map.
             // Keep their compatibility resolver outside production compilation,
             // while still modeling two independent Gather callbacks.
-            let _first_gather = sim.gather_native_start_positions(
+            let _first_gather = gather_native_start_positions(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &sim.substrate.occupancy,
+                &mut sim.scenario_rng,
+                sim.session.binary_frame(),
                 &map_data.waypoints,
                 slots.len(),
                 resolved_terrain,
                 bounds,
             );
-            let starts = sim.gather_native_start_positions(
+            let starts = gather_native_start_positions(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &sim.substrate.occupancy,
+                &mut sim.scenario_rng,
+                sim.session.binary_frame(),
                 &map_data.waypoints,
                 slots.len(),
                 resolved_terrain,
@@ -520,14 +601,32 @@ fn apply_resolved_skirmish_launch_session(
                 sim.session.install_start_header(header);
                 let human_start_spots =
                     sim.session.start_header().coop_human_start_spots().max(0) as usize;
-                sim.assign_native_cooperative_starts(session, &starts, human_start_spots)
+                assign_native_cooperative_starts(
+                    &mut sim.scenario_rng,
+                    session,
+                    &starts,
+                    human_start_spots,
+                )
             } else {
-                sim.assign_native_battle_starts(session, &starts)
+                assign_native_battle_starts(&mut sim.scenario_rng, session, &starts)
             };
             (starts, assignment)
         }
     };
-    project_pre_fill_start_assignment(sim, &slots, &start_assignment);
+    let cooperative_human_spots =
+        (session.mode.class == crate::skirmish_modes::MpModeClass::Cooperative).then(|| {
+            let mut header = crate::map::preview::ScenarioStartHeader::default();
+            header.read_ini(&map_data.ini);
+            header.coop_human_start_spots().max(0) as usize
+        });
+    project_pre_fill_start_assignment(
+        &mut sim.interner,
+        &mut sim.session,
+        &mut sim.houses,
+        &slots,
+        &start_assignment,
+        cooperative_human_spots,
+    );
     let assignments = &start_assignment.placements;
     let mut spawned_mcvs = 0;
 
@@ -653,7 +752,14 @@ fn apply_resolved_skirmish_launch_session(
             }
             if ares {
                 ares_settle_starting_construction_yards(
-                    sim,
+                    sim.buildup_bypass_active(),
+                    &sim.substrate.occupancy,
+                    &mut sim.substrate.entities,
+                    &sim.interner,
+                    &mut sim.object_placement_scope,
+                    &mut sim.houses,
+                    &sim.map,
+                    sim.session.binary_frame(),
                     &slot.owner_name,
                     saved_spawn_cell,
                     rules,
@@ -699,10 +805,14 @@ fn apply_resolved_skirmish_launch_session(
 /// Project the already-resolved start table and base centers. This boundary is
 /// intentionally incapable of drawing: the selected-mode chooser completed in
 /// the pre-Fill plan, while starting Technos and the force tail remain later.
+/// `cooperative_human_spots` is a Cooperative map's NumCoopHumanStartSpots.
 pub(super) fn project_pre_fill_start_assignment(
-    sim: &mut Simulation,
+    interner: &mut StringInterner,
+    session: &mut ScenarioSession,
+    houses: &mut crate::sim::houses::Houses,
     slots: &[NormalizedSkirmishSlot],
     start_assignment: &NativeStartAssignment,
+    cooperative_human_spots: Option<usize>,
 ) {
     // Session start-slot -> house table: filled after the random-assignment
     // draws, before tick 0 — lockstep state (hashed + serialized).
@@ -714,10 +824,23 @@ pub(super) fn project_pre_fill_start_assignment(
         let Some(slot) = slots.get(slot_idx) else {
             continue;
         };
-        table.push((start_idx as u32, sim.interner.intern(&slot.owner_name)));
+        table.push((start_idx as u32, interner.intern(&slot.owner_name)));
     }
-    sim.session.install_start_slot_houses(table);
-    assign_launch_base_centers(sim, slots, &start_assignment.placements);
+    // VERA shared control: Cooperative partners who share a House play each
+    // of their human roles. Each partner past its leader takes the lowest
+    // human start spot nobody holds, so the map's `<Player @X>` gifts and
+    // reinforcements for that spot reach their House.
+    if let Some(spots) = cooperative_human_spots {
+        let held: Vec<u32> = table.iter().map(|(start, _)| *start).collect();
+        let mut free = (0..spots as u32).filter(|spot| !held.contains(spot));
+        for slot in slots.iter().filter(|slot| slot.is_human && !slot.observer) {
+            let roles = slot.controllers.len().saturating_sub(1);
+            let owner = interner.intern(&slot.owner_name);
+            table.extend(free.by_ref().take(roles).map(|spot| (spot, owner)));
+        }
+    }
+    session.install_start_slot_houses(table);
+    assign_launch_base_centers(&*interner, houses, slots, &start_assignment.placements);
 }
 
 /// `Read_Scenario`'s `Shroud=no` start (`0x006849D0..0x006849E7`): with
@@ -741,7 +864,8 @@ pub fn apply_launch_shroud_option(
 }
 
 fn assign_launch_base_centers(
-    sim: &mut Simulation,
+    interner: &StringInterner,
+    houses: &mut crate::sim::houses::Houses,
     slots: &[NormalizedSkirmishSlot],
     assignments: &[(usize, Waypoint)],
 ) {
@@ -752,9 +876,9 @@ fn assign_launch_base_centers(
         // The House edge (+0x577C) keeps the constructor's North (0x004F5C79)
         // until a yard's DetermineEdge (0x0050DB00); a start does not set it.
         if let Some(house) = crate::sim::house_state::house_state_for_owner_mut(
-            &mut sim.houses,
+            &mut *houses,
             &slot.owner_name,
-            &sim.interner,
+            interner,
         ) {
             house.set_base_center((waypoint.rx, waypoint.ry));
         }
@@ -821,6 +945,8 @@ pub fn normalized_launch_slots(session: &SkirmishLaunchSession) -> Vec<Normalize
             handle: Some(human.name.clone()),
             difficulty: HouseDifficulty::Normal,
             commander: None,
+            original_ai: false,
+            previous_vera: false,
         });
     }
     for (leader, controller) in members {
@@ -833,7 +959,7 @@ pub fn normalized_launch_slots(session: &SkirmishLaunchSession) -> Vec<Normalize
     }
     for (index, opponent) in session.opponents.iter().enumerate() {
         slots.push(NormalizedSkirmishSlot {
-            owner_name: format!("Computer{}", index + 1),
+            owner_name: crate::skirmish_launch::computer_house_name(index),
             country: opponent.country,
             color_index: opponent.color_index,
             start_position: opponent.start_position,
@@ -845,6 +971,10 @@ pub fn normalized_launch_slots(session: &SkirmishLaunchSession) -> Vec<Normalize
             difficulty: HouseDifficulty::from_native(opponent.difficulty.as_i32())
                 .expect("native AI difficulty"),
             commander: None,
+            original_ai: session.original_ai_slots.contains(&opponent.raw_slot_index),
+            previous_vera: session
+                .previous_vera_slots
+                .contains(&opponent.raw_slot_index),
         });
     }
     slots
@@ -858,9 +988,17 @@ pub fn populate_special_houses(sim: &mut Simulation, house_roster: &HouseRoster,
             .find(|house| house.name.eq_ignore_ascii_case(special_name));
         let name = definition.map_or(special_name, |house| house.name.as_str());
         let name_id = sim.interner.intern(name);
-        let country_name = definition
-            .and_then(|house| house.country.as_deref())
-            .unwrap_or(special_name);
+        // CreateHouses builds each from its own HouseType,
+        // `HouseTypeClass::FindIndexOfName @ 0x005117D0` of the literals
+        // "Neutral" (`0x006882E6`) and "Special" (`0x00688338`), never from
+        // the map. A map House's `Country=` is read only by the campaign
+        // reader (`HouseClass::Read_INI`, `0x005009FD`). Survival maps name
+        // `Country=Russians` in their `[Neutral]`: built as Russians, the
+        // House took that name, so the map's Neutral objects found no owner
+        // and were never placed, and the empty House lost at frame 1. The
+        // same `[Neutral]` section still reaches the Neutral type's rules
+        // (`MultiplayPassive=`, `Side=`, the armor multipliers).
+        let country_name = special_name;
         let country_id = Some(sim.interner.intern(country_name));
         let declared_side = definition.and_then(|house| house.side.as_deref());
         let side_idx = crate::sim::house_state::resolve_house_side_index(
@@ -883,7 +1021,15 @@ pub fn populate_special_houses(sim: &mut Simulation, house_roster: &HouseRoster,
             sim.session.game_options().tech_level,
         );
         // The House constructor builds its whole Supers vector.
-        crate::sim::superweapon::construct_house_supers(sim, rules, name_id, false);
+        crate::sim::superweapon::construct_house_supers(
+            &mut sim.interner,
+            &mut sim.native_unique_ids,
+            &mut sim.super_weapons,
+            sim.session.binary_frame(),
+            rules,
+            name_id,
+            false,
+        );
         // House4F62BA copies its HouseType's ID. These fixed-tail Houses do
         // not pass the generated participant-name writers below.
         house.initialize_scenario_name(
@@ -892,10 +1038,8 @@ pub fn populate_special_houses(sim: &mut Simulation, house_roster: &HouseRoster,
                 .unwrap_or(country_name),
         );
         // Stock Neutral/Special are MultiplayPassive, which keeps them out of
-        // defeat evaluation and out of the game-over alive scan. `country_name`
-        // is always concrete here — the roster's `Country=` when the map named
-        // one, otherwise the special house's own `[Countries]` entry, which is
-        // what this house is being built as.
+        // defeat evaluation and out of the game-over alive scan. A map's own
+        // `[Neutral]` rules can turn that off to make Neutral its enemy.
         house.resolve_multiplay_passive(rules, Some(country_name));
         house.project_country_mults(rules, &sim.interner);
         sim.houses.register(house);
@@ -931,7 +1075,15 @@ pub fn populate_launch_houses(
             sim.session.game_options().tech_level,
         );
         // The House constructor builds its whole Supers vector.
-        crate::sim::superweapon::construct_house_supers(sim, rules, name_id, false);
+        crate::sim::superweapon::construct_house_supers(
+            &mut sim.interner,
+            &mut sim.native_unique_ids,
+            &mut sim.super_weapons,
+            sim.session.binary_frame(),
+            rules,
+            name_id,
+            false,
+        );
         // CreateHouses overwrites the constructor name independently of the
         // display handle: GameMode 4 gives a human its node's name narrowed
         // to 20 bytes (0x687FCE..0x688043), other modes "<human player>"
@@ -989,6 +1141,35 @@ pub fn populate_launch_houses(
         // the constructor value zero and stamps generated computer slots with
         // Rules.MaxIQLevels in non-campaign sessions.
         if !slot.is_human {
+            // VERA improvement (docs/en/vera-ai.md): a computer slot plays VERA
+            // AI unless the match turns it off (`[General] VeraAI=no`), the
+            // launch seats it as Original AI or the slots build a campaign
+            // world. Humans keep Original AI.
+            let profile = if slot.original_ai
+                || !rules.general.vera_ai
+                || sim.session.uses_campaign_world()
+            {
+                crate::rules::vera_ai::AiProfile::Original
+            } else {
+                crate::rules::vera_ai::AiProfile::Vera
+            };
+            house.play_ai_profile(
+                profile,
+                rules,
+                sim.houses.order().len() as i32,
+                sim.session.binary_frame() as i32,
+            );
+            if slot.previous_vera {
+                house.keep_team_ai();
+            }
+            if house.commander_uses_player_rules(sim.session.rule_policy()) {
+                house.set_difficulty_multipliers(
+                    HouseDifficulty::Normal,
+                    &rules.general,
+                    rules.country_difficulty_biases(country_name),
+                    sim.session.rule_policy(),
+                );
+            }
             house.stamp_computer_iq(rules.general.max_iq_levels);
             // `0x006881F5..0x00688209`: a computer slot's team marks the
             // Scenario, which turns Computer_Paranoid off.
@@ -1027,7 +1208,7 @@ pub fn populate_launch_houses(
                 // same person who talks must also fight differently.
                 house.apply_commander_strategy(
                     definition,
-                    &rules.general,
+                    rules,
                     sim.houses.order().len() as i32,
                     sim.session.binary_frame() as i32,
                 );
@@ -1072,16 +1253,24 @@ pub(crate) fn native_ai_opening_grant(coefficient: i32, money: i32) -> i32 {
 /// empty for generated Battle houses so this is the current balance), then
 /// computes [`native_ai_opening_grant`] and passes the result to
 /// `HouseClass__Add_Credits @ 0x004F9950`. Stock `MultiplayerAICM=400,0,0`
-/// therefore gives a Hard AI 5x its balance and leaves Normal/Easy unchanged.
+/// therefore gives a retail Hard AI 5x its balance and leaves Normal/Easy
+/// unchanged. A Brutal VERA commander on player rules skips the grant.
 ///
 /// Sequencing: `Generate_Starting_Units @ 0x005D6D80` is called earlier in the
 /// same function (`0x00686937`), so the balance multiplied here already carries
 /// the leftover starting-unit budget credited by `seed_starting_extra_units`
 /// (pure integer arithmetic on the native side: `CDQ/SAR/IDIV` budget thirds
 /// and integer cost subtraction, no x87 involvement).
-pub fn apply_skirmish_ai_opening_credits(houses: &mut crate::sim::houses::Houses, rules: &RuleSet) {
+pub fn apply_skirmish_ai_opening_credits(
+    houses: &mut crate::sim::houses::Houses,
+    rules: &RuleSet,
+    policy: RulePolicy,
+) {
     for house in houses.values_mut() {
-        if house.is_human() || house.multiplay_passive() {
+        if house.is_human()
+            || house.multiplay_passive()
+            || house.commander_uses_player_rules(policy)
+        {
             continue;
         }
         let coefficient = rules

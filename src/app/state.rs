@@ -1,21 +1,30 @@
-//! Application orchestration through eight explicit state owners.
+//! Application orchestration through explicit state owners.
 //!
-//! Platform, renderer, diagnostics, frontend, match, process assets, audio and
-//! persistence each own their state and lifecycle. AppState coordinates these
-//! owners; match-scoped input and presentation live inside MatchState.
-//! The architecture guards keep unrelated flat fields from returning.
+//! Platform, config, renderer, diagnostics, frontend, match, process assets,
+//! strings, shell rules, audio, persistence, the process's random sources,
+//! startup, exit and device loss each own their state and lifecycle. AppState
+//! coordinates these owners; match-scoped input and presentation live inside
+//! MatchState. The architecture guards keep unrelated flat fields from
+//! returning.
 
-use super::{OverlayTypeRegistry, ResolvedTerrainGrid};
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::shell_route::ShellRoute;
 
 mod platform;
+mod platform_window;
 
 pub(crate) use platform::{CapturePresentation, PlatformState};
+pub(crate) use platform_window::PlatformWindow;
 
 /// All initialized state. Created in `resumed()` when the window is available.
 /// pub(crate) so the app presentation/render paths can access fields.
 pub(crate) struct AppState {
     pub(crate) platform: PlatformState,
+    /// VERA's `config.toml` as this launch read it: the game and settings
+    /// folders, the INI roots and the graphics, gameplay and profile
+    /// options. Read-only after start-up.
+    pub(crate) config: crate::app::config::Config,
     /// Process-wide renderer owner (F12): GPU context, batch renderer,
     /// pools, passes, fonts, and rendering caches.
     pub(crate) renderer: crate::app::renderer_state::RendererState,
@@ -29,10 +38,70 @@ pub(crate) struct AppState {
     /// Process-wide asset ownership (F11): the one retail MIX manager for
     /// the process, leased to the loading pipeline and always returned.
     pub(crate) process_assets: crate::app::process_assets::ProcessAssets,
+    /// The game's string table in the language in use, and the language
+    /// files' watch.
+    pub(crate) strings: crate::app::strings::Strings,
+    /// The shell's own rules and the overlay types the last world loaded:
+    /// they answer on the network pages and while no world does
+    /// (`shell_rules::active_rules`).
+    pub(crate) shell_rules: crate::app::shell_rules::ShellRules,
     /// Process-wide audio owner (F12): players and registries.
     pub(crate) audio: crate::app::audio_runtime::AppAudioRuntime,
     /// Save repository, cached listing, and last save/load metadata.
     pub(crate) persistence: crate::app::persistence::PersistenceState,
+    /// The player's saved options (`VERA.INI`'s Options/Video/Audio
+    /// profile). UI, window, render and audio state are projections of this
+    /// one retained value; it changes only through its own operations.
+    pub(crate) settings: crate::app::persistence::options_profile::RetailOptionsProfile,
+    /// Single Player's Load Saved Game page and the saved-game loading box.
+    pub(crate) saved_games: crate::app::saved_games_page::SavedGamesPage,
+    /// The external launch (docs/en/spawn.md) and the local result of its or
+    /// an online lobby match's match.
+    pub(crate) external_launch: crate::app::external_launch::ExternalLaunch,
+    /// The loading screen: the loading attempt between the loader's steps.
+    pub(crate) loading: crate::app::loading::pump::LoadingScreen,
+    /// The process's random sources outside the simulation.
+    pub(crate) random: crate::app::process_random::ProcessRandom,
+    /// The start-up splash and intro, and the status card.
+    pub(crate) startup: crate::app::startup::Startup,
+    /// The process's exit while it waits on the network.
+    pub(crate) exit: crate::app::process_exit::ProcessExit,
+    /// What the process does about a lost graphics device.
+    pub(crate) device_loss: crate::app::device_loss::DeviceLoss,
+    /// The maps the menus offer: the scenario catalog, the game types, the
+    /// online map library and the map pictures.
+    pub(crate) maps: crate::app::maps::Maps,
+    /// The full-screen movie that plays, and its caller's return.
+    pub(crate) movie_player: crate::app::frontend::fullscreen_movie::MoviePlayer<
+        crate::app::shell_movies_credits::MovieReturn,
+    >,
+    /// Movies & Credits' movie list and its retained row, and the credits
+    /// roll.
+    pub(crate) movies: crate::app::frontend::movies_page::MoviesPage,
+    /// Shared descriptor-driven input authority for the front-end shell
+    /// dialogs (0xE2 main menu, 0x100 single player): the dialog stack and
+    /// the widget tree the pages edit their own widgets in. Owns hit-test +
+    /// press-must-match; its press/hover state is mirrored back into the
+    /// per-shell structs of `FrontendState` for the render path (substrate
+    /// Slice 2).
+    pub(crate) dialogs: crate::ui::shell::controller::DialogController,
+    /// The shell's layout switches: the wide menus, latched once per frame,
+    /// and a native capture's retail controls.
+    pub(crate) shell_layout: crate::app::frontend::shell_layout::ShellLayout,
+    /// The shell's GPU art: the chrome atlases, the pictures behind a
+    /// match's menus and the selected map's preview.
+    pub(crate) shell_art: crate::app::frontend::shell_art::ShellArt,
+}
+
+/// VERA improvement (`[General] ResetScenarioScreenShake=`, default true) and
+/// NPatch (NPExt bug-fix changelog item 79, issue #2931): whether a scenario
+/// transition clears the residual screen shake offset. Defaults to `true` when
+/// no rules are loaded yet; setting `ResetScenarioScreenShake=no` runs gamemd's
+/// path unchanged (unless `NPatch=yes`).
+pub(crate) fn should_reset_scenario_screen_shake(
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+) -> bool {
+    rules.is_none_or(|rules| rules.npatch_fixes() || rules.general.reset_scenario_screen_shake)
 }
 
 /// Drop app-owned scenario-exit runtime and failure modal after a successful world replacement.
@@ -42,379 +111,279 @@ pub(crate) struct AppState {
 /// ClearScene685213..68521F and ordinary load cleanup69BB40 reset the shared
 /// 87E758 output scalar, not Theme's slots/fading. ThemeLoad721040 must see
 /// that process state unchanged; fresh-start request cancellation stays there.
-pub(crate) fn reset_scenario_exit_runtime(state: &mut AppState) {
-    state.match_state.scenario_outcome = None;
-    state.match_state.scenario_exit = None;
-    state
-        .match_state
-        .match_presentation
-        .outcome_banner_presentation = Default::default();
-    state.match_state.network_failure = None;
-    state.match_state.frame_stopped = false;
-    crate::app::lan_service::return_transport(state);
-    state.audio.restore_sound_master();
-}
-
-/// The correction matrix for `[VERA] ColorVisionMode=`, or `None` for `Off`.
-/// Startup needs it before an `AppState` exists, so the mapping lives here
-/// rather than on the state: `render/` only ever sees a plain matrix.
-pub(crate) fn color_vision_matrix_for(
-    mode: crate::ui::main_menu_dialogs::options::ColorVisionMode,
-) -> Option<crate::render::color_vision::Mat3> {
-    use crate::render::color_vision as cv;
-    use crate::ui::main_menu_dialogs::options::ColorVisionMode as Mode;
-    match mode {
-        Mode::Off => None,
-        Mode::Generic | Mode::Deuteranopia => Some(cv::CORRECT_DEUTERANOPIA),
-        Mode::Protanopia => Some(cv::CORRECT_PROTANOPIA),
-        Mode::Tritanopia => Some(cv::CORRECT_TRITANOPIA),
+pub(crate) fn reset_scenario_exit_runtime(
+    frontend: &mut crate::app::frontend::state::FrontendState,
+    match_state: &mut crate::app::match_runtime::state::MatchState,
+    audio: &mut crate::app::audio_runtime::AppAudioRuntime,
+    reset_screen_shake: bool,
+) {
+    match_state.scenario_outcome = None;
+    match_state.scenario_exit = None;
+    match_state.match_presentation.outcome_banner_presentation = Default::default();
+    match_state.network_failure = None;
+    match_state.frame_stopped = false;
+    // A new world or a restored save starts without the outgoing match's
+    // client modules or their nodes (`ui_modules::install` builds the
+    // incoming one's).
+    crate::app::ui_modules::drop_modules(match_state);
+    crate::app::lan_service::return_transport(frontend, match_state);
+    audio.restore_sound_master();
+    // VERA improvement (`[General] ResetScenarioScreenShake=`, default true)
+    // and NPatch (NPExt bug-fix changelog item 79, issue #2931): a mid-shake
+    // exit carries the offset into the next scenario, as native's Map
+    // `+4`/`+8` only decays while battle input runs (`0x004F4BB0`). Clear it
+    // at every transition. The caller reads the active rules before its
+    // mutable borrows.
+    if reset_screen_shake {
+        match_state
+            .match_presentation
+            .screen_shake
+            .reset_for_scenario();
     }
 }
 
-impl AppState {
-    /// Client presentation preference; the simulation never reads this option.
-    pub(crate) fn translucent_fog_enabled(&self) -> bool {
-        self.platform
-            .game_config
-            .as_ref()
-            .is_some_and(|config| config.graphics.translucent_fog)
-    }
+/// The shell and offline matches honor the focus-pause setting. Network matches
+/// keep running when another window takes focus.
+pub(crate) fn focus_freeze_from_flags(
+    pause_on_focus_loss: bool,
+    window_active: bool,
+    session: Option<crate::app::match_runtime::session::SessionMode>,
+) -> bool {
+    pause_on_focus_loss && !window_active && session.is_none_or(|mode| mode.is_single_player())
+}
 
-    /// `[VERA] HealthBars=`: the client health-strip policy. Presentation only;
-    /// the simulation never reads it.
-    pub(crate) fn health_bar_mode(&self) -> crate::ui::main_menu_dialogs::options::HealthBarMode {
-        self.persistence.options_profile.health_bars
-    }
+/// Is the match frozen because the window is not the foreground? Only the
+/// configured freeze, and only offline: `Main_Tick` (`0x0055D38D`) sleeps
+/// until reactivated in GameMode 0 or 5, but a network game sleeps 10 ms
+/// and runs on, so peers never stall on a deactivated player.
+pub(crate) fn focus_freeze_active(
+    platform: &PlatformState,
+    match_state: &crate::app::match_runtime::state::MatchState,
+) -> bool {
+    focus_freeze_from_flags(
+        platform.focus.pauses_on_focus_loss(),
+        platform.focus.window_active(),
+        Some(match_state.session_mode()),
+    )
+}
 
-    /// `[VERA] ColorVisionMode=`: the final-frame colour filter. Presentation
-    /// only; the simulation never reads it, and the frame reads it live.
-    pub(crate) fn color_vision_mode(
-        &self,
-    ) -> crate::ui::main_menu_dialogs::options::ColorVisionMode {
-        self.persistence.options_profile.color_vision
-    }
+/// Store a pointer position given in window pixels, in the space this
+/// screen reads it in.
+pub(crate) fn set_cursor_from_window(
+    platform: &PlatformState,
+    renderer: &crate::app::renderer_state::RendererState,
+    screen: &crate::ui::game_screen::GameScreen,
+    input: &mut crate::app::input::state::MatchInputState,
+    x: f32,
+    y: f32,
+) {
+    input.set_cursor_from_window(
+        (x, y),
+        renderer.tactical_zoom(screen),
+        platform.confines_pointer(),
+    );
+}
 
-    /// Publish this frame's matrix to the shared frame-output filter.
-    pub(crate) fn color_vision_matrix(&self) -> Option<crate::render::color_vision::Mat3> {
-        color_vision_matrix_for(self.color_vision_mode())
-    }
+/// Move the stored cursor into the space the current screen reads it in,
+/// before each window event: leaving a zoomed match or resizing one would
+/// otherwise leave it in the old space until the pointer moves.
+pub(crate) fn sync_cursor_space(
+    renderer: &crate::app::renderer_state::RendererState,
+    screen: &crate::ui::game_screen::GameScreen,
+    input: &mut crate::app::input::state::MatchInputState,
+) {
+    input.sync_cursor_space(renderer.tactical_zoom(screen));
+}
 
-    /// Is the match frozen because the window is not the foreground? Only the
-    /// configured freeze, and only offline: `Main_Tick` (`0x0055D38D`) sleeps
-    /// until reactivated in GameMode 0 or 5, but a network game sleeps 10 ms
-    /// and runs on, so peers never stall on a deactivated player.
-    pub(crate) fn focus_freeze_active(&self) -> bool {
-        self.platform.focus_freeze_configured()
-            && self.match_state.session_mode().is_single_player()
-    }
+/// The main menu at rest, where a box may ask or tell the player
+/// something: its page takes input (not sliding, no movie, page or error
+/// over it), past the splash, with no dialog.
+pub(crate) fn main_menu_at_rest<R>(
+    platform: &PlatformState,
+    renderer: &crate::app::renderer_state::RendererState,
+    shell_art: &crate::app::frontend::shell_art::ShellArt,
+    frontend: &crate::app::frontend::state::FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
+    match_state: &crate::app::match_runtime::state::MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    saved_games: &crate::app::saved_games_page::SavedGamesPage,
+    startup: &crate::app::startup::Startup,
+    exit: &crate::app::process_exit::ProcessExit,
+) -> bool {
+    use crate::app::input::precedence::{InputLayer, ScreenPage, input_layer};
+    input_layer(
+        platform,
+        renderer,
+        shell_art,
+        frontend,
+        movie_player,
+        movies,
+        match_state,
+        rules,
+        settings,
+        saved_games,
+        exit,
+    ) == InputLayer::Screen(ScreenPage::MainMenu)
+        && frontend.shell_route == ShellRoute::MainMenu
+        && !startup.shows_splash()
+        && !frontend.main_menu_dialog_open()
+}
 
-    /// The game folder map lookups start from: the configured one, else the
-    /// asset manager's.
-    pub(crate) fn ra2_dir(&self) -> Option<&std::path::Path> {
-        self.platform
-            .game_config
-            .as_ref()
-            .map(|config| config.paths.ra2_dir.as_path())
-            .or_else(|| self.process_assets.manager().map(|assets| assets.ra2_dir()))
-    }
+/// VERA: the main menu is the page to show but has not started to slide
+/// in: behind the startup logo and splash, or while the startup update
+/// check holds it. A box asks over the empty backdrop at once, with no
+/// slide in or out; its menu slides in once it closes.
+pub(crate) fn main_menu_not_shown(frontend: &crate::app::frontend::state::FrontendState) -> bool {
+    use crate::ui::game_screen::GameScreen;
+    frontend.screen == GameScreen::MainMenu
+        && frontend.shell_route == ShellRoute::MainMenu
+        && frontend.shell_slide_active_shell.is_none()
+        && frontend.main_menu_shell_error.is_none()
+        && frontend.quit_cascade.is_none()
+        && !frontend.main_menu_dialog_open()
+}
 
-    /// Current projection: frontend/result use physical window pixels; tactical
-    /// rendering and pending tactical installation use the optional zoom pass.
-    /// Loading artwork explicitly uses GPU/window dimensions in loading::pump.
-    fn render_dimensions(&self) -> (u32, u32) {
-        platform::render_dimensions(
-            &self.frontend.screen,
-            (
-                self.renderer.gpu.config.width,
-                self.renderer.gpu.config.height,
-            ),
-            self.renderer
-                .upscale_pass
-                .as_ref()
-                .map(|up| (up.src_width(), up.src_height())),
+/// Whether the software cursor (mouse.shp) should be active this frame.
+/// Asset-independent status cards and diagnostic modals use the OS cursor,
+/// and so does the pointer once it leaves the client area: mouse.shp has no
+/// art for the title bar or resize border, and the OS arrow is drawn there
+/// whether VERA asks for it or not. The same holds over an inactive window. Main-menu dialogs (Options, Keyboard,
+/// the exit confirm) are shell pages that draw mouse.shp themselves, so
+/// they keep it; excluding them showed the OS arrow beside it.
+pub(crate) fn use_software_cursor(
+    platform: &PlatformState,
+    renderer: &crate::app::renderer_state::RendererState,
+    shell_art: &crate::app::frontend::shell_art::ShellArt,
+    frontend: &crate::app::frontend::state::FrontendState,
+    match_state: &crate::app::match_runtime::state::MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+) -> bool {
+    let in_game_shell = || {
+        crate::app::frontend::skirmish_shell_render::native_in_game_shell_active(
+            platform,
+            renderer,
+            shell_art,
+            frontend,
+            match_state,
+            rules,
+            settings,
         )
-    }
-
-    pub(crate) fn render_width(&self) -> u32 {
-        self.render_dimensions().0
-    }
-
-    pub(crate) fn render_height(&self) -> u32 {
-        self.render_dimensions().1
-    }
-
-    /// The sidebar's place and size in the match frame (`ui::sidebar::frame`),
-    /// drawn at the window's pixels when the match zooms.
-    pub(crate) fn sidebar_frame(&self) -> crate::ui::sidebar::SidebarFrame {
-        let zoom = self
-            .match_zoom_pass()
-            .map_or(100, |pass| pass.geometry().percent);
-        self.sidebar_frame_for(self.render_width(), self.render_height())
-            .in_window(zoom, self.hd_radar() || self.smooth_sidebar())
-    }
-
-    /// Whether VERA's HD radar is on (`[VERA] HdRadar=`); a capture takes its
-    /// profile's choice (`CapturePresentation`).
-    pub(crate) fn hd_radar(&self) -> bool {
-        if self.platform.capture_client_size.is_some() {
-            self.platform.capture_presentation.hd_radar
-        } else {
-            self.persistence.options_profile.hd_radar
-        }
-    }
-
-    /// Whether VERA's smooth sidebar is on (`[VERA] SmoothSidebar=`); a
-    /// capture takes its profile's choice (`CapturePresentation`).
-    pub(crate) fn smooth_sidebar(&self) -> bool {
-        if self.platform.capture_client_size.is_some() {
-            self.platform.capture_presentation.smooth_sidebar
-        } else {
-            self.persistence.options_profile.smooth_sidebar
-        }
-    }
-
-    /// Whether VERA's online client draws its enlarged art smoothed
-    /// (`[VERA] SmoothOnlineMenus=`). The native-UI diagnostics, the only
-    /// sessions without that client, keep their art's own pixels.
-    pub(crate) fn smooth_online_menus(&self) -> bool {
-        self.persistence.options_profile.smooth_online_menus && !self.frontend.native_shell_ui
-    }
-
-    /// Whether the setup screens show VERA's own map pictures
-    /// (`[VERA] HdMapPreviews=`, `app::map_picture`). Captures keep the map's
-    /// `[PreviewPack]` picture, which retail comparisons check, and the
-    /// browser build cannot start the hidden run that draws one.
-    pub(crate) fn hd_map_previews(&self) -> bool {
-        crate::ui::main_menu_dialogs::options::HAS_HD_MAP_PREVIEWS
-            && self.platform.capture_client_size.is_none()
-            && self.persistence.options_profile.hd_map_previews
-    }
-
-    /// The same for a frame of `width` x `height`. Captures take their own
-    /// size (`CapturePresentation`), Normal unless the profile says.
-    pub(crate) fn sidebar_frame_for(
-        &self,
-        width: u32,
-        height: u32,
-    ) -> crate::ui::sidebar::SidebarFrame {
-        let size = if self.platform.capture_client_size.is_some() {
-            self.platform.capture_presentation.sidebar
-        } else {
-            self.persistence.options_profile.sidebar
-        };
-        // The side's layout decides how wide the column is and where it and
-        // the bar sit.
-        let spec = self.match_state.match_presentation.sidebar_layout_spec;
-        crate::ui::sidebar::SidebarFrame::for_layout(
-            width,
-            height,
-            size.percent(width, height),
-            &spec,
-        )
-    }
-
-    /// The zoom pass a match frame goes through: the battlefield and the
-    /// active-game shells draw into it at the source size. Loading and the
-    /// menus never zoom.
-    pub(crate) fn match_zoom_pass(&self) -> Option<&crate::render::upscale_pass::UpscalePass> {
-        (self.frontend.screen == crate::ui::game_screen::GameScreen::InGame)
-            .then_some(self.renderer.upscale_pass.as_ref())
-            .flatten()
-    }
-
-    /// The zoom between the window and the match frame, whose cursor, layout
-    /// and drawing all use source pixels.
-    pub(crate) fn tactical_zoom(
-        &self,
-    ) -> Option<crate::ui::main_menu_dialogs::options::ZoomGeometry> {
-        self.match_zoom_pass().map(|pass| pass.geometry())
-    }
-
-    /// Store a pointer position given in window pixels, in the space this
-    /// screen reads it in.
-    pub(crate) fn set_cursor_from_window(&mut self, x: f32, y: f32) {
-        let zoom = self.tactical_zoom();
-        self.match_state.input.set_cursor_from_window(
-            (x, y),
-            zoom,
-            self.platform.pointer_held && self.platform.window_active,
-        );
-    }
-
-    /// Move the stored cursor into the space the current screen reads it in,
-    /// before each window event: leaving a zoomed match or resizing one would
-    /// otherwise leave it in the old space until the pointer moves.
-    pub(crate) fn sync_cursor_space(&mut self) {
-        let zoom = self.tactical_zoom();
-        self.match_state.input.sync_cursor_space(zoom);
-    }
-
-    /// The pointer in the pixels the current screen paints and hit-tests in:
-    /// the match frame's during a match (source pixels when zoomed), the
-    /// window's elsewhere.
-    pub(crate) fn cursor_position(&self) -> (f32, f32) {
-        (
-            self.match_state.input.cursor_x,
-            self.match_state.input.cursor_y,
-        )
-    }
-
-    /// The status cards paint in window pixels, even over a zoomed match.
-    pub(crate) fn window_cursor_position(&self) -> (f32, f32) {
-        let (x, y) = (
-            self.match_state.input.cursor_x,
-            self.match_state.input.cursor_y,
-        );
-        self.tactical_zoom()
-            .map_or((x, y), |zoom| zoom.source_to_window(x, y))
-    }
-
-    /// Whether the software cursor (mouse.shp) should be active this frame.
-    /// Asset-independent status cards and diagnostic modals use the OS cursor,
-    /// and so does the pointer once it leaves the client area: mouse.shp has no
-    /// art for the title bar or resize border, and the OS arrow is drawn there
-    /// whether VERA asks for it or not. The same holds over an inactive window. Main-menu dialogs (Options, Keyboard,
-    /// the exit confirm) are shell pages that draw mouse.shp themselves, so
-    /// they keep it; excluding them showed the OS arrow beside it.
-    pub(crate) fn use_software_cursor(&self) -> bool {
-        self.platform.owns_pointer()
-            && !(self.frontend.screen == crate::ui::game_screen::GameScreen::MainMenu
-                && self.frontend.main_menu_shell_error.is_some())
-            && self
-                .match_state
+    };
+    platform.owns_pointer()
+        && !(frontend.screen == crate::ui::game_screen::GameScreen::MainMenu
+            && frontend.main_menu_shell_error.is_some())
+        && (match_state.match_presentation.software_cursor.is_some()
+            || (match_state.match_presentation.ra2_shell_cursor.is_some()
+                && (frontend.screen != crate::ui::game_screen::GameScreen::InGame
+                    || in_game_shell())))
+        && (!match_state.paused()
+            || in_game_shell()
+            || match_state
                 .match_presentation
-                .software_cursor
-                .is_some()
-            && (!self.match_state.paused()
-                || crate::app::frontend::skirmish_shell_render::native_in_game_shell_active(self)
-                || self
-                    .match_state
-                    .match_presentation
-                    .in_game_menu
-                    .draws_over_battlefield())
-    }
+                .in_game_menu
+                .draws_over_battlefield())
+}
 
-    /// The main menu at rest, where a box may ask or tell the player
-    /// something: its page takes input (not sliding, no movie, page or error
-    /// over it), past the splash, with no dialog.
-    pub(crate) fn main_menu_at_rest(&self) -> bool {
-        use crate::app::input::precedence::{InputLayer, ScreenPage, input_layer};
-        input_layer(self) == InputLayer::Screen(ScreenPage::MainMenu)
-            && self.frontend.shell_route == ShellRoute::MainMenu
-            && self.frontend.startup_splash.is_none()
-            && !self.main_menu_dialog_open()
-    }
+/// The game folder map lookups start from: the configured one, else the
+/// asset manager's.
+pub(crate) fn ra2_dir<'a>(
+    config: &'a crate::app::config::Config,
+    process_assets: &'a crate::app::process_assets::ProcessAssets,
+) -> Option<&'a std::path::Path> {
+    config
+        .game_config()
+        .map(|config| config.paths.ra2_dir.as_path())
+        .or_else(|| process_assets.manager().map(|assets| assets.ra2_dir()))
+}
 
-    /// Whether any main-menu modal dialog (exit confirm, options, keyboard)
-    /// is currently open.
-    pub(crate) fn main_menu_dialog_open(&self) -> bool {
-        self.frontend.shell_message_box.is_some()
-            || self.frontend.options_dialog.is_some()
-            || self.frontend.keyboard_dialog.is_some()
-    }
-
-    /// Return the building-placement section name if the targeting mode
-    /// is set to `BuildingPlacement`, else `None`.
-    pub(crate) fn armed_building_type(&self) -> Option<&str> {
-        self.match_state
-            .input
-            .targeting_mode
-            .as_ref()
-            .and_then(crate::app::types::TargetingMode::as_building_placement)
-    }
-
-    /// Return the SW section name if the targeting mode is set to
-    /// `SuperWeapon`, else `None`.
-    pub(crate) fn armed_super_weapon_type(&self) -> Option<&str> {
-        self.match_state
-            .input
-            .targeting_mode
-            .as_ref()
-            .and_then(crate::app::types::TargetingMode::as_super_weapon)
+/// The sidebar's place and size in the match frame (`ui::sidebar::frame`),
+/// drawn at the window's pixels when the match zooms. `spec` is the side's
+/// layout (`MatchPresentationState::sidebar_layout_spec`).
+pub(crate) fn sidebar_frame(
+    platform: &PlatformState,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    renderer: &crate::app::renderer_state::RendererState,
+    screen: &crate::ui::game_screen::GameScreen,
+    spec: &crate::ui::sidebar::SidebarChromeLayoutSpec,
+) -> crate::ui::sidebar::SidebarFrame {
+    let zoom = renderer
+        .match_zoom_pass(screen)
+        .map_or(100, |pass| pass.geometry().percent);
+    let capture = platform.capture.choices();
+    let (width, height) = renderer.render_size(screen);
+    // Touch HUD computes `sidebar_percent` continuously from screen geometry
+    // (often 150% or another non-100-multiple). Drawing at a whole scale
+    // prevents 1 px minimap borders from rasterizing at alternating 1/2 px
+    // thicknesses (2 px vs 4 px after 2x copy) and keeps minimap cells crisp.
+    #[cfg(any(
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    ))]
+    let touch_hud = crate::app::mobile_hud::active();
+    #[cfg(not(any(
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    )))]
+    let touch_hud = false;
+    let frame = sidebar_frame_for(platform, settings, spec, width, height).in_window(
+        zoom,
+        touch_hud || settings.draws_hd_radar(capture) || settings.draws_smooth_sidebar(capture),
+    );
+    // VERA's HD sidebar draws Normal at 2 and Large at 3 and halves them: its
+    // pictures need a whole scale of 2 or more (`render::sidebar_smoothing`).
+    // Touch HUD also keeps a whole draw scale on unzoomed non-integer screens.
+    if touch_hud || hd_art_on(settings).0 {
+        frame.with_whole_draw_scale()
+    } else {
+        frame
     }
 }
 
-impl AppState {
-    /// Immutable view of the running simulation (F10): the read boundary
-    /// presentation cones consume. `None` outside a match. Sites that also
-    /// hold `&mut` app fields keep the `sim_runtime` field chain and call
-    /// `rt.view()` directly for split borrows.
-    pub(crate) fn sim_view(&self) -> Option<crate::sim::runtime::SimView<'_>> {
-        self.match_state.sim_runtime.runtime().map(|rt| rt.view())
+/// Whether HD art is on (`render::hd_switch`), and whether its debug tint is: the
+/// `VERA20K_HD_ART` capture override, else `[VERA] HdArt=`, which the Options
+/// list and the HD art key (Page Up) set. Either way only with an HD art pack
+/// (`render::hd_art::pack_available`): without one the setting is kept but
+/// draws nothing.
+pub(crate) fn hd_art_on(
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+) -> (bool, bool) {
+    if !crate::render::hd_art::pack_available() {
+        return (false, false);
     }
-
-    /// Current terrain authority, replaced together with the running world on
-    /// map load and restore. No presentation height projection is retained.
-    pub(crate) fn resolved_terrain(
-        &self,
-    ) -> Option<&crate::map::resolved_terrain::ResolvedTerrainGrid> {
-        self.match_state
-            .sim_runtime
-            .runtime()?
-            .simulation
-            .resolved_terrain()
-    }
+    crate::render::hd_switch::env_override().unwrap_or((settings.hd_art_on(), false))
 }
 
-impl AppState {
-    /// The overlay registry: runtime-bound during a match, shell-retained
-    /// (last loaded) otherwise — exactly the old field's lifecycle.
-    pub(crate) fn overlay_registry(&self) -> Option<&OverlayTypeRegistry> {
-        self.match_state
-            .sim_runtime
-            .runtime()
-            .map(|rt| rt.resources.rules.overlay_registry())
-            .or(self.frontend.shell_preview_overlay_registry.as_deref())
+/// [`sidebar_frame`] for a frame of `width` x `height`. Captures take their
+/// own size (`CapturePresentation`), Normal unless the profile says.
+pub(crate) fn sidebar_frame_for(
+    platform: &PlatformState,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    spec: &crate::ui::sidebar::SidebarChromeLayoutSpec,
+    width: u32,
+    height: u32,
+) -> crate::ui::sidebar::SidebarFrame {
+    // The browser touch HUD sizes its radar to the page's overlay.
+    #[cfg(any(
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    ))]
+    if let Some(percent) = crate::app::mobile_hud::sidebar_percent(platform, width) {
+        return crate::ui::sidebar::SidebarFrame::for_layout(width, height, percent, spec);
     }
-}
-
-impl AppState {
-    /// The active rules: runtime-bound during a match, startup-shell rules
-    /// otherwise. Matches the old field's Option shape at every consumer.
-    pub(crate) fn rules(&self) -> Option<&crate::rules::ruleset::RuleSet> {
-        let route = self.frontend.shell_route;
-        if self.frontend.screen == crate::ui::game_screen::GameScreen::MainMenu
-            && (matches!(route, ShellRoute::Wol | ShellRoute::WolLobby)
-                || route == ShellRoute::LanLobby
-                || route == ShellRoute::NetworkSetup)
-        {
-            // Network choices must agree before loading. Keep the old world's
-            // Rules with its objects, but don't offer its map's colors or Types
-            // in the next room. PrepareSession refreshed startup's Countries.
-            return self.frontend.frontend_rules.as_ref();
-        }
-        self.match_state
-            .sim_runtime
-            .runtime()
-            .map(|rt| &rt.resources.rules)
-            .or(self.frontend.frontend_rules.as_ref())
-    }
-
-    /// The colours a lobby lists under the loaded rules; YR's eight before
-    /// any rules load.
-    pub(crate) fn lobby_colors(&self) -> crate::rules::skirmish_colors::SkirmishColorMode {
-        self.rules()
-            .map(crate::rules::ruleset::RuleSet::skirmish_colors)
-            .unwrap_or_default()
-    }
-}
-
-impl AppState {
-    /// The immutable base resolved-terrain template for the active match
-    /// (static rendering + restore); never the live sim grid.
-    pub(crate) fn terrain_template(&self) -> Option<&ResolvedTerrainGrid> {
-        self.match_state
-            .sim_runtime
-            .runtime()
-            .and_then(|rt| rt.resources.terrain_template.as_ref())
-    }
+    let size = settings.sidebar_size(platform.capture.choices());
+    // The side's layout decides how wide the column is and where it and
+    // the bar sit.
+    crate::ui::sidebar::SidebarFrame::for_layout(width, height, size.percent(width, height), spec)
 }
 
 /// The app's Main886B88 draws: voices, the theme and the other interface
 /// draws. The app keeps its own process cell; a fresh install moves the
 /// bootstrap cursor into it and the scenario's simulation continues from
 /// there in a cell of its own (`Simulation::install_fresh_process_main`), so
-/// the two threads share no RNG (docs/sim-thread.md).
+/// the two threads share no RNG (docs/en/sim-thread.md).
 pub(crate) fn process_main_draws(
     frontend: &crate::sim::rng::MainRng,
 ) -> crate::sim::rng::MainRngDraws {
@@ -459,5 +428,26 @@ mod main_draw_tests {
         assert_eq!(retained.next_u32(), reference.next_u32());
         assert_eq!(installed.rng_state().main, world.logical_state());
         assert_eq!(installed.rng_state().scenario, scenario);
+    }
+
+    #[test]
+    fn reset_scenario_screen_shake_switch_honors_default_no_and_npatch() {
+        use super::should_reset_scenario_screen_shake;
+        use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+
+        assert!(
+            should_reset_scenario_screen_shake(None),
+            "no active rules defaults to clearing residual screen shake"
+        );
+        let default_rules = RuleSet::from_ini(&IniFile::from_str("[General]\n")).unwrap();
+        assert!(should_reset_scenario_screen_shake(Some(&default_rules)));
+
+        let mut stock_rules =
+            RuleSet::from_ini(&IniFile::from_str("[General]\nResetScenarioScreenShake=no\n"))
+                .unwrap();
+        assert!(!should_reset_scenario_screen_shake(Some(&stock_rules)));
+
+        stock_rules.set_npatch_fixes_for_test(true);
+        assert!(should_reset_scenario_screen_shake(Some(&stock_rules)));
     }
 }

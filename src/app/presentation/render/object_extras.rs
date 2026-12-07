@@ -8,11 +8,18 @@ use crate::render::selection_overlay::SelectionOverlay;
 use crate::render::tactical_draw_plan::RenderZPolicy;
 use crate::render::terrain_draw::{PackedCompositePiece, PackedSpriteKind, TerrainDrawRenderer};
 
-/// Wheel zoom has no stock YR equivalent. Health strips rasterize after world
-/// resampling: mobile strips keep their pixel size; building strips follow the
-/// projected roof. Keep retained parent order and one upload;
-/// removing these ranges also suppresses the initial Building Extras visit.
-/// At native zoom the original interleaved Display replay stays authoritative.
+/// Wheel zoom has no stock YR equivalent. Zoomed health strips draw after the
+/// world, on the frame's pixel lattice: mobile strips grow by whole steps and
+/// keep their pixel size for the rest, their middle where the world puts it
+/// (`ui_overlays::unit_strip_pixel_zoom`); building strips follow the
+/// projected roof. Keep retained parent order and
+/// one upload; removing these ranges also suppresses the initial Building
+/// Extras visit. At wheel zoom 1 the original interleaved Display replay
+/// stays authoritative (an Options zoom scales it with the world camera).
+/// The strips are placed on the frame's lattice here, which the world
+/// blitters' whole-world-pixel snap would undo, so they draw through
+/// `vs_frame` with a camera at the world camera's zoom
+/// (`docs/en/zoom-one-pass.md`).
 pub(super) fn defer_health_to_frame(layer: &mut ObjectLayerPass, camera: [f32; 2], zoom: f32) {
     if zoom == 1.0 {
         return;
@@ -49,8 +56,9 @@ pub(super) fn defer_health_to_frame(layer: &mut ObjectLayerPass, camera: [f32; 2
             .chain(health.fills.clone())
         {
             let instance = &mut layer.extras_instances[index as usize];
-            // The producer compensates mobile pips and zoomed-out building
-            // health by 1/zoom; other building rows retain world dimensions.
+            // The producer keeps mobile pips at their pixels times a whole
+            // step and zoomed-out building health at its pixels; other
+            // building rows retain world dimensions.
             // Snap on the FINAL lattice, never on the native world target.
             // Quantize one common origin and the integer local offsets:
             // independently rounding large world coordinates at a half-pixel
@@ -67,7 +75,8 @@ pub(super) fn defer_health_to_frame(layer: &mut ObjectLayerPass, camera: [f32; 2
 
 /// Final-frame health keeps the same PIPBRD/E00 and PIPS/600 material owner
 /// as native Extras. Zoomed health is UI above the completed battlefield,
-/// before timers/chrome; it never passes through the world filter twice.
+/// before timers/chrome.
+/// Its quads are not snapped to world pixels ([`draw_health_bar`]'s `on_frame`).
 pub(super) fn draw_frame_health<'a>(
     pass: &mut wgpu::RenderPass<'a>,
     batch: &'a BatchRenderer,
@@ -88,6 +97,7 @@ pub(super) fn draw_frame_health<'a>(
             [health.background, health.shield_background],
             health.fills.clone(),
             cameras,
+            true,
         );
     }
 }
@@ -334,7 +344,7 @@ fn status_instances<'a>(
         first = first.min(*index);
         last = last.max(*index + 1);
     }
-    for (rectangles, text) in digital_text {
+    for (_, rectangles, text) in digital_text {
         first = first.min(rectangles.start);
         last = last.max(text.end);
     }
@@ -357,6 +367,7 @@ fn draw_status_prefix<'a>(
 ) {
     let ObjectExtrasRun::Status {
         bomb_clock,
+        bomb_image,
         wrench,
         power_off,
         rank,
@@ -370,7 +381,9 @@ fn draw_status_prefix<'a>(
     else {
         unreachable!("line parents fence status attachment passes");
     };
-    if let (Some(index), Some(shape)) = (bomb_clock, overlay.bomb_clock()) {
+    // The instance was cut from the carrier's `IvanBomb.Image` when one
+    // loaded, else BOMBCURS.SHP; its strip's texture is the one to bind.
+    if let (Some(index), Some(shape)) = (bomb_clock, overlay.bomb_strip(*bomb_image)) {
         //6F524E: MOUSEPAL N1, E00/493DF0 consumes A and bypasses Z.
         batch.draw_passthrough_range(pass, shape.texture(), buffer, *index, 1);
     }
@@ -400,6 +413,7 @@ fn draw_status_prefix<'a>(
         [*background, *shield_background],
         fills.clone(),
         [batch.camera_bind_group(), batch.surface_camera_bind_group()],
+        false,
     );
     if let Some(shape) = overlay.scale_pips() {
         //709A90 physical PIPS2 uses plain600 neutral-A/no-Z stores.
@@ -414,6 +428,9 @@ fn draw_status_prefix<'a>(
 }
 
 /// Native6F64A0: PIPBRD E00 reads A; PIPS600 bypasses it. Both bypass Z.
+/// `on_frame`: the strip was placed on the frame's pixel lattice
+/// ([`defer_health_to_frame`]), so its quads are not snapped to whole world
+/// pixels, which a zoomed world camera's blitters do.
 fn draw_health_bar<'a>(
     pass: &mut wgpu::RenderPass<'a>,
     batch: &'a BatchRenderer,
@@ -422,23 +439,34 @@ fn draw_health_bar<'a>(
     backgrounds: [Option<u32>; 2],
     fills: std::ops::Range<u32>,
     cameras: [&'a wgpu::BindGroup; 2],
+    on_frame: bool,
 ) {
+    let draw = |pass: &mut wgpu::RenderPass<'a>,
+                texture: &'a BatchTexture,
+                camera: &'a wgpu::BindGroup,
+                instances: std::ops::Range<u32>| {
+        if on_frame {
+            batch.draw_frame_passthrough_range(pass, texture, buffer, camera, instances);
+        } else {
+            batch.draw_passthrough_range_bound(
+                pass,
+                texture,
+                buffer,
+                camera,
+                instances.start,
+                instances.end - instances.start,
+            );
+        }
+    };
     if let Some(shape) = overlay.pipbrd() {
         // Both health and Phobos shield borders are PIPBRD/E00. Their UVs
         // belong to this texture, independently of the following PIPS fills.
         for index in backgrounds.into_iter().flatten() {
-            batch.draw_passthrough_range_bound(pass, shape.texture(), buffer, cameras[0], index, 1);
+            draw(&mut *pass, shape.texture(), cameras[0], index..index + 1);
         }
     }
     if let Some(shape) = overlay.pips() {
-        batch.draw_passthrough_range_bound(
-            pass,
-            shape.texture(),
-            buffer,
-            cameras[1],
-            fills.start,
-            fills.end - fills.start,
-        );
+        draw(&mut *pass, shape.texture(), cameras[1], fills);
     }
 }
 
@@ -473,24 +501,35 @@ fn draw_status_group<'a>(
         group_text.clone(),
         batch.surface_camera_bind_group(),
     );
-    // Phobos DigitalDisplay, then VERA's Convenience Help rows: each entry's
-    // backing then glyphs in list order, using the same GAME.FNT material.
-    for (rectangles, text) in digital_text {
-        draw_status_text_material(
-            pass,
-            batch,
-            overlay.white_texture(),
-            font,
-            buffer,
-            rectangles.clone(),
-            text.clone(),
-            batch.surface_camera_bind_group(),
-        );
-    }
-    #[cfg(feature = "phobos")]
-    for (catalog, index) in digital_shapes {
-        if let Some(shape) = overlay.digital_shape(*catalog as usize) {
-            batch.draw_with_buffer_passthrough_range(pass, shape.texture(), buffer, *index, 1);
+    // Phobos DigitalDisplay: each entry is either text or custom-SHP glyphs,
+    // submitted at its `[DigitalDisplayTypes]` list position. VERA's
+    // Convenience Help rows (`u32::MAX`) follow every Display.
+    let mut texts = digital_text.iter().peekable();
+    let mut shapes = digital_shapes.iter().peekable();
+    loop {
+        let take_text = match (texts.peek(), shapes.peek()) {
+            (Some((text, _, _)), Some((shape, _))) => text <= shape,
+            (Some(_), None) => true,
+            (None, Some(_)) => false,
+            (None, None) => break,
+        };
+        if take_text {
+            let (_, rectangles, text) = texts.next().expect("peeked text");
+            draw_status_text_material(
+                pass,
+                batch,
+                overlay.white_texture(),
+                font,
+                buffer,
+                rectangles.clone(),
+                text.clone(),
+                batch.surface_camera_bind_group(),
+            );
+        } else {
+            let (catalog, index) = shapes.next().expect("peeked shape");
+            if let Some(shape) = overlay.digital_shape(*catalog as usize) {
+                batch.draw_with_buffer_passthrough_range(pass, shape.texture(), buffer, *index, 1);
+            }
         }
     }
     if let (Some(index), Some(shape)) = (talk_bubble, overlay.talk_bubble()) {

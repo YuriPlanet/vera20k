@@ -55,7 +55,7 @@ pub(super) fn adjusted_speed(
 /// `UnitClass::AttachFlag @ 0x00740DF0` sets it, through `Flag_Attach_Unit
 /// @ 0x004FC060` from `Generate_Random_Units @ 0x00688C02`, gated on
 /// Scenario special-flag bit 0x10 (`0x00688BF8`). `SpecialClass::Init @
-/// 0x006B8AE0` clears that bit at startup; skirmish setup (`PregameSetup`
+/// 0x006B8AE0` clears that bit at startup; network setup (`PregameSetup`
 /// `0x005E74D4`) keeps it and the map's `[SpecialFlags]` reader
 /// (`0x006B8CB0`) never writes it. Only modem setup (`0x005B8B22`, from
 /// `CaptureTheFlag=`) or a peer's options event (`0x004C6E59`) set it. Not
@@ -135,23 +135,27 @@ pub fn owner_current_speed(
     owner_current_speed_from_native_fraction(
         adjusted_speed(entity, object, veteran_speed, houses),
         entity.foot_speed.native_applied_fraction(),
-        entity.phobos_speed_multiplier(),
+        entity.effect_speed_multiplier(),
     )
 }
 
 #[cfg(any(test, feature = "test-support"))]
-impl crate::sim::world::Simulation {
-    /// An entity's live GetCurrentSpeed, for tests that observe a step's
-    /// speed budget.
-    pub(crate) fn current_speed_for_test(&self, id: u64, rules: &RuleSet) -> i32 {
-        let entity = self.substrate.entities.get(id).expect("live entity");
-        owner_current_speed(
-            entity,
-            self.object_type(entity.type_ref(), rules),
-            rules.general.veteran_speed,
-            &self.houses,
-        )
-    }
+/// An entity's live GetCurrentSpeed, for tests that observe a step's
+/// speed budget.
+pub(crate) fn current_speed_for_test(
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &StringInterner,
+    houses: &crate::sim::houses::Houses,
+    id: u64,
+    rules: &RuleSet,
+) -> i32 {
+    let entity = entities.get(id).expect("live entity");
+    owner_current_speed(
+        entity,
+        interner.object_type(entity.type_ref(), rules),
+        rules.general.veteran_speed,
+        houses,
+    )
 }
 
 #[cfg(all(test, tests_sim_movement))]
@@ -178,6 +182,7 @@ mod tests {
     /// Physical Battle rules in authored legal ground/water arenas. Actual
     /// construction, Move and full frames supply the complete braking history.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn retail_track_moves_preserve_native_braking_and_paid_budget() {
         use crate::sim::command::Command;
         use crate::sim::movement::track_process::TrackFamily;
@@ -199,7 +204,7 @@ mod tests {
             } else {
                 crate::sim::arena_fixture::rival_arena_with_size(&rules, 43710, 64)
             };
-            sim.intern_rule_type_ids(&rules);
+            crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
             sim.resolve_type_handles(&rules);
             sim.session.game_options_mut_for_test().short_game = false;
             let owner = sim.interner.get("Americans").unwrap();

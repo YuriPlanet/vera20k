@@ -69,7 +69,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PORT = 47311
 # Each installer's name in the manifest (src/app/updater/manifest.rs).
 SUFFIXES = {"windows": "-windows-x64-setup.exe", "macos": "-macos-arm64.dmg", "macos-x64": "-macos-x64.dmg",
-            "linux": "-linux-x64.AppImage"}
+            "linux": "-linux-x64.AppImage", "linux-arm64": "-linux-arm64.AppImage"}
 # The installer's stand-in game folder: tiny MIX and CSF files that pass its
 # game-data check and hold both master archives the first launch looks for.
 TEST_GAME = ROOT / ".github/release/windows/test-game"
@@ -101,8 +101,12 @@ def platform() -> str:
 
 
 def installer() -> str:
-    """This machine's installer in the manifest: Intel Macs have their own."""
-    return "macos-x64" if platform() == "macos" and os.uname().machine == "x86_64" else platform()
+    """This machine's installer in the manifest: Intel Macs and ARM64 Linux have their own."""
+    if platform() == "macos" and os.uname().machine == "x86_64":
+        return "macos-x64"
+    if platform() == "linux" and os.uname().machine == "aarch64":
+        return "linux-arm64"
+    return platform()
 
 
 def sha256(path: Path) -> str:
@@ -284,26 +288,44 @@ def install(work: Path, release: Path, program: Path, game_folder: Path, quarant
     shutil.copy(program, package / "vera20k")
     for name in ("README.txt", "LICENSE-GPL", "THIRD_PARTY_LICENSES.html"):
         shutil.copyfile(extracted / "squashfs-root/usr/share/doc/vera20k" / name, package / name)
-    # An older release has its languages in the program.
-    languages = extracted / "squashfs-root/usr/share/vera20k/languages"
-    if languages.is_dir():
-        shutil.copytree(languages, package / "languages")
-    else:
-        (package / "languages").mkdir()
+    # Older releases can have these resources embedded in the program.
+    for name in ("languages", "Maps", "Terrain"):
+        folder = extracted / "squashfs-root/usr/share/vera20k" / name
+        if folder.is_dir():
+            shutil.copytree(folder, package / name)
+        else:
+            (package / name).mkdir()
     LINUX_IMAGE.parent.mkdir(parents=True, exist_ok=True)
     run("bash", ROOT / ".github/release/linux/appimage.sh", package, LINUX_IMAGE)
     return Game(LINUX_IMAGE, data, [str(LINUX_IMAGE)], ["pkill", "-x", "vera20k"])
 
 
-def wait_for(game: Game, offset: int, outcomes: dict[str, str], timeout: float) -> tuple[str, str]:
-    """The first outcome whose pattern the log shows after `offset`."""
+def log_mark(log: Path) -> tuple[bytes, int]:
+    """How the log begins and how long it is, before a scenario starts the game."""
+    try:
+        with open(log, "rb") as file:
+            return file.read(256), os.fstat(file.fileno()).st_size
+    except FileNotFoundError:
+        return b"", 0
+
+
+def wait_for(game: Game, mark: tuple[bytes, int], outcomes: dict[str, str], timeout: float) -> tuple[str, str]:
+    """The first outcome whose pattern the log shows since `mark` (`log_mark`).
+    An older game appends to logs/ra2.log, so its log is read past the mark. A
+    newer one archives the previous run's log as it starts and opens a fresh
+    one, so a log that no longer begins as it did is read from its start."""
+    head, size = mark
     deadline = time.monotonic() + timeout
     text = ""
     while time.monotonic() < deadline:
-        if game.log.exists():
+        try:
             with open(game.log, "rb") as log:
-                log.seek(offset)
+                appended = log.read(len(head)) == head and os.fstat(log.fileno()).st_size >= size
+                log.seek(size if appended else 0)
                 text = log.read().decode("utf-8", "replace")
+        except FileNotFoundError:
+            pass
+        else:
             for outcome, pattern in outcomes.items():
                 if match := re.search(pattern, text):
                     return outcome, match.group(0)
@@ -315,7 +337,7 @@ def play(game: Game, scenario: str, version: str, attended: bool) -> None:
     """Start the installed game and check what the updater did."""
     before = sha256(game.program)
     kept = game.files()
-    offset = game.log.stat().st_size if game.log.exists() else 0
+    mark = log_mark(game.log)
     started = time.monotonic()
     # On Windows the game would hand the step's output to the setup it starts
     # and the game that setup restarts, and the step can wait for whichever of
@@ -342,7 +364,7 @@ def play(game: Game, scenario: str, version: str, attended: bool) -> None:
             print("Answer Update on the main menu's offer; it fails with the game's message box.", flush=True)
         outcomes = {"refused": rf"Updater: updating to {re.escape(version)} failed:[^\n]*SHA-256[^\n]*",
                     "other failure": failed, "updated": rf"VERA20k {re.escape(version)} starting"}
-    outcome, line = wait_for(game, offset, outcomes, 900 if attended else 300)
+    outcome, line = wait_for(game, mark, outcomes, 900 if attended else 300)
     print(f"{scenario}: {outcome} after {time.monotonic() - started:.0f} s: {line}", flush=True)
     expected = {"update": "updated", "rekey": "pointed"}.get(scenario, "refused")
     if outcome != expected:

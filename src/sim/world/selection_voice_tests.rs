@@ -3,6 +3,9 @@
 
 use super::Simulation;
 use crate::sim::rng::trace_draws;
+use crate::sim::scenario_bootstrap::terrain_load_draws;
+use crate::sim::world::selection_voice::order_voice_request;
+use crate::sim::world::selection_voice::voice_request_from_list;
 
 fn sound_name(id: i64) -> String {
     if id == -1 {
@@ -40,7 +43,7 @@ fn normal_voice_requests_match_native_rejections_draws_and_complete_main_state()
                 history["main_prefix"]["before_state_hex"].as_str().unwrap(),
                 "{label}"
             );
-            let (_, main) = sim.terrain_load_draws();
+            let (_, main) = terrain_load_draws(&mut sim.scenario_rng, &mut sim.main_rng);
             for expected in prefix {
                 assert_eq!(u64::from(main.next_u32()), expected.as_u64().unwrap());
             }
@@ -57,7 +60,8 @@ fn normal_voice_requests_match_native_rejections_draws_and_complete_main_state()
         for step in history["steps"].as_array().unwrap() {
             let main_before = sim.main_rng.logical_state();
             let (request, draws) = trace_draws(|| {
-                sim.voice_request_from_list(
+                voice_request_from_list(
+                    &mut sim.main_rng,
                     &voices,
                     history["voice_enabled"].as_bool().unwrap_or(true),
                     history["owner"].as_str().unwrap_or("local") == "local",
@@ -204,10 +208,10 @@ fn area_guard_default_voice_matches_native_pre_gate_post_gate_and_main_continuat
                 .as_str()
                 .unwrap()
         };
-        sim.main_rng = SimRng::from_native_state_hex_for_test(state(first, "rng_before", "main"));
-        sim.scenario_rng =
+        *sim.main_rng = SimRng::from_native_state_hex_for_test(state(first, "rng_before", "main"));
+        *sim.scenario_rng =
             SimRng::from_native_state_hex_for_test(state(first, "rng_before", "scenario"));
-        sim.mapgen_rng =
+        *sim.mapgen_rng =
             SimRng::from_native_state_hex_for_test(state(first, "rng_before", "mapgen"));
         for receipt in receipts {
             let name = receipt["actor"].as_str().unwrap();
@@ -237,7 +241,22 @@ fn area_guard_default_voice_matches_native_pre_gate_post_gate_and_main_continuat
             }
             let enabled = receipt["voice_enabled"].as_u64().unwrap() != 0;
             let (request, draws) = trace_draws(|| {
-                sim.order_voice_request(&rules, id, "VoiceSpecialAttack", None, enabled)
+                order_voice_request(
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &mut sim.main_rng,
+                    &sim.house_alliances,
+                    &sim.houses,
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
+                    &rules,
+                    id,
+                    "VoiceSpecialAttack",
+                    None,
+                    enabled,
+                )
             });
             if let Some(sound) = request {
                 assert!(

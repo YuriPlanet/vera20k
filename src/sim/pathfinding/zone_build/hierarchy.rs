@@ -7,10 +7,11 @@
 //! temporary-edge ordering differ.
 
 use super::{
-    BaseZoneTopology, HierarchyBlock, HierarchyEdgeBuckets, HierarchyTempEdge, base_record_index,
-    level_gap, native_zone_grid_position,
+    BaseZoneTopology, HierarchyBlock, HierarchyEdgeBuckets, HierarchyTempEdge,
+    native_zone_grid_position,
 };
 use crate::map::resolved_terrain::{ResolvedTerrainGrid, zone_class};
+use crate::map::zone_build::{base_record_index, level_gap};
 use crate::sim::bridge_state::BridgeEndpointRecord;
 use crate::sim::pathfinding::zone_hierarchy::{ZoneHierarchy, ZoneLevelGraph, ZoneRecord};
 use crate::sim::pathfinding::zone_map::ZoneId;
@@ -310,10 +311,11 @@ fn patch_hierarchy_level(
         }
     }
     for &old in old_ids.iter().rev() {
-        for edge in graph.edges(old).to_vec().iter().rev() {
+        // Taken out first: a self-edge's removal would find nothing left in
+        // `old`'s own list, which ends empty either way.
+        for edge in graph.take_edges(old).iter().rev() {
             graph.remove_last_edge_to(edge.neighbor, old);
         }
-        graph.clear_edges(old);
     }
     for y in block.y_min..=block.y_max {
         for x in block.x_min..=block.x_max {
@@ -456,31 +458,6 @@ pub(crate) const HIGH_BRIDGE_HIERARCHY_DIRECTIONS: [i8; 16] =
     [0, 0, -1, 2, 2, -1, 0, 0, 0, 0, 0, 2, 2, 2, 2, 2];
 // Original gamemd582D70, full581F90 / local584550 callers, path walk429780.
 // Evidence: PHASE3_TUBE_HIERARCHY_20260910.md and spatial_oracle/tube_hierarchy.
-
-#[cfg(any(test, feature = "test-support"))]
-pub(super) fn register_high_bridge_hierarchy_edges(
-    edge_buckets: &mut HierarchyEdgeBuckets,
-    zone_ids: &[ZoneId],
-    terrain: &ResolvedTerrainGrid,
-    bridge_records: &[BridgeEndpointRecord],
-    width: u16,
-    height: u16,
-    source_size: Option<(i32, i32)>,
-) {
-    // Full581F90 uses forward order; local584550's reverse gated loop lives
-    // at its caller and reaches the same per-record helper below.
-    for record in bridge_records.iter().filter(|record| record.active) {
-        register_bridge_hierarchy_edges_for_record(
-            edge_buckets,
-            zone_ids,
-            terrain,
-            record,
-            width,
-            height,
-            source_size,
-        );
-    }
-}
 
 #[cfg(any(test, feature = "test-support"))]
 pub(super) fn register_bridge_hierarchy_edges_for_record(

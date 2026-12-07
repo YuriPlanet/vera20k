@@ -1,5 +1,5 @@
 //! Optional Ares transport payloads and Hospital/Armory eviction
-//! (`docs/ares-transports.md`).
+//! (`docs/en/ares-transports.md`).
 //!
 //! - `InitialPayload.Types`/`.Nums` (`rules::ares_techno_type`): an object
 //!   fills its hold or garrison once, `TechnoExt::ExtData::CreateInitialPayload
@@ -18,9 +18,14 @@
 
 use crate::map::entities::EntityCategory;
 use crate::rules::object_type::ObjectCategory;
-use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
-use crate::sim::world::{FrameEffects, Simulation, UninitContext};
+use crate::sim::entity_store::EntityStore;
+use crate::sim::house_threat::refresh_spatial_threat;
+use crate::sim::intern::StringInterner;
+use crate::sim::passenger::add_cargo_members;
+use crate::sim::world::CallFollowUps;
+use crate::sim::world::entity_object_type;
+use crate::sim::world::{CallFollowUp, FrameEffects, Simulation, UninitContext};
 
 /// TechnoExt `PayloadCreated` (`+0x9E`, false from the constructor
 /// 10042CA0): this object's InitialPayload has been made, or it never gets
@@ -96,7 +101,7 @@ impl Simulation {
             .substrate
             .entities
             .get(id)
-            .and_then(|entity| self.entity_object_type(entity, rules))
+            .and_then(|entity| entity_object_type(&self.interner, entity, rules))
         else {
             return;
         };
@@ -160,9 +165,22 @@ impl Simulation {
                     continue;
                 };
                 // Remove (vt+0xD4) finds the new object in limbo already.
+                // `Misc/Hooks.Ares.cpp:31-42`: each Ares payload is registered
+                // in `ScenarioExt::AutoDeathObjects` before it is attached, so
+                // the limbo sweep owns its `AutoDeath` visits.
+                self.register_auto_death(payload, rules);
                 if occupiable {
                     self.substrate.attach_garrison_occupant(id, payload);
-                    self.refresh_spatial_threat(id, rules, None);
+                    refresh_spatial_threat(
+                        &mut self.substrate,
+                        &self.interner,
+                        &self.house_alliances,
+                        &mut self.houses,
+                        self.map.resolved_terrain.as_ref(),
+                        id,
+                        rules,
+                        None,
+                    );
                 } else if building {
                     if infantry_absorb {
                         self.substrate.set_infantry_absorber_entry(payload, true);
@@ -180,21 +198,30 @@ impl Simulation {
                             );
                         }
                     } else {
-                        let _ = crate::sim::radio::transmit(
-                            self,
+                        let _ = crate::sim::radio::transmit_object_message(
+                            &mut self.substrate,
+                            &self.interner,
+                            &self.house_alliances,
+                            &self.houses,
+                            &self.ares_tunnels,
+                            &self.terrain_objects,
+                            self.map.resolved_terrain.as_ref(),
+                            self.session.binary_frame(),
+                            &mut self.lifecycle_test_events,
                             payload,
                             id,
                             crate::sim::radio::RadioMessage::Hello,
                             crate::sim::radio::RadioPayload::default(),
                             rules,
-                            context.effects(),
                         );
                     }
                     // A building's cargo shares VERA's carrier relation.
-                    let _ = self.add_cargo_members(
+                    // AddPassenger (`0x004733A0`) Limbos the head first.
+                    let _ = self.techno_limbo_with_context(payload, context.reborrow());
+                    let _ = add_cargo_members(
+                        &mut self.substrate.entities,
                         id,
                         &[(payload, payload_type.size)],
-                        context.reborrow(),
                     );
                     if let Some(passenger) = self.substrate.entities.get_mut(payload) {
                         // AbortMotion (`0x004DF0D0`).
@@ -225,53 +252,46 @@ impl Simulation {
                     .get(id)
                     .is_some_and(|holder| !holder.passenger_role().occupants().is_empty())
             {
-                self.refresh_spatial_threat(id, rules, None);
+                refresh_spatial_threat(
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.house_alliances,
+                    &mut self.houses,
+                    self.map.resolved_terrain.as_ref(),
+                    id,
+                    rules,
+                    None,
+                );
             }
         }
     }
+}
 
-    /// `BuildingExt::KickOutHospitalArmory @ 10012920`: a `Hospital=` or
-    /// `Armory=` building pops its first passenger and kicks it out through
-    /// ExitObject (vt+0x100, `0x00443C60`) at the empty cell, ignoring the
-    /// answer, as the Hospital's own release does (`docking::hospital`).
-    /// Mission_Unload (hook `0x0044D8A1`), Sell_Back (`0x00447113`) and
-    /// ChangeOwner (`0x00448277`) call it.
-    pub(crate) fn ares_kick_out_hospital_armory(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        if !self
-            .substrate
-            .entities
-            .get(id)
-            .and_then(|entity| self.object_type(entity.type_ref(), rules))
-            .is_some_and(|object| object.hospital || object.armory())
-        {
-            return;
-        }
-        let _ = crate::sim::passenger::depart_cargo_head(
-            self,
-            rules,
-            id,
-            crate::sim::passenger::DepartureRoute::Hospital,
-            |sim, patient, effects| {
-                let _ = crate::sim::production::exit_produced_object(
-                    sim,
-                    rules,
-                    id,
-                    patient,
-                    (0, 0),
-                    registry,
-                    effects,
-                );
-                Ok(())
-            },
-            effects,
-        );
+/// `BuildingExt::KickOutHospitalArmory @ 10012920`: a `Hospital=` or
+/// `Armory=` building pops its first passenger and kicks it out through
+/// ExitObject (vt+0x100, `0x00443C60`) at the empty cell, ignoring the
+/// answer, as the Hospital's own release does (`docking::hospital`).
+/// Mission_Unload (hook `0x0044D8A1`), Sell_Back (`0x00447113`) and
+/// ChangeOwner (`0x00448277`) call it. The exit is left for the world
+/// caller ([`CallFollowUp::HospitalExit`]).
+pub(crate) fn ares_kick_out_hospital_armory(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    id: u64,
+    rules: &RuleSet,
+) {
+    if !entities
+        .get(id)
+        .and_then(|entity| interner.object_type(entity.type_ref(), rules))
+        .is_some_and(|object| object.hospital || object.armory())
+    {
+        return;
     }
+    call_follow_ups.push(CallFollowUp::HospitalExit {
+        building: id,
+        promote: false,
+    });
 }
 
 #[cfg(all(test, tests_sim_a_b))]

@@ -87,6 +87,7 @@ fn comp_easy_bonus_retains_prior_valid_value_across_rules_language_mode_and_map(
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_comp_easy_bonus_is_off_for_battle_and_free_for_all() {
     let Some(root) = crate::rules::retail_ini_fixture::retail_ini("rulesmd.ini") else {
         return;

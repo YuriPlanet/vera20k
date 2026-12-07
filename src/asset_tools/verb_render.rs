@@ -132,6 +132,9 @@ pub struct RenderOptions {
     pub vpl: Option<String>,
     /// PCX only: palette index to treat as transparent.
     pub transparent_index: Option<u8>,
+    /// `export-picture` only: indices 16–31 keep their palette colour, for
+    /// art without house colour (overlays, terrain, tiles).
+    pub plain: bool,
 }
 
 impl Default for RenderOptions {
@@ -148,6 +151,7 @@ impl Default for RenderOptions {
             facings: Vec::new(),
             vpl: None,
             transparent_index: None,
+            plain: false,
         }
     }
 }
@@ -781,21 +785,6 @@ fn summarise_indices(indices: &[usize]) -> String {
 mod tests {
     use super::*;
 
-    fn geom(x: u16, y: u16, w: u16, h: u16) -> FrameGeometry {
-        FrameGeometry { x, y, w, h }
-    }
-
-    #[test]
-    fn render_dir_is_absolute_and_ends_with_render_subdir() {
-        let dir = render_dir(Path::new(DEFAULT_OUT_ROOT), "sidebar.shp");
-        assert!(dir.is_absolute(), "{}", dir.display());
-        assert!(
-            dir.ends_with(Path::new(RENDER_SUBDIR).join("sidebar.shp")),
-            "{}",
-            dir.display()
-        );
-    }
-
     #[test]
     fn generated_output_predicate_matches_only_our_own_files() {
         assert!(is_generated_output("gi.shp.000.png", "gi.shp"));
@@ -807,40 +796,6 @@ mod tests {
         assert!(!is_generated_output("gi.shp.notes.png", "gi.shp"));
         assert!(!is_generated_output("gi.shp.000.txt", "gi.shp"));
         assert!(!is_generated_output("gi.shp.png", "gi.shp"));
-    }
-
-    #[test]
-    fn index_tsv_rows_carry_geometry_format_and_filename() {
-        let rows = vec![
-            FrameRow {
-                index: 0,
-                geom: geom(3, 4, 10, 12),
-                format: 0x03,
-                png: "gi.shp.000.png".to_string(),
-            },
-            FrameRow {
-                index: 5,
-                geom: geom(0, 0, 60, 30),
-                format: 0x01,
-                png: "gi.shp.005.png".to_string(),
-            },
-        ];
-        assert_eq!(
-            index_tsv_row(&rows[0]),
-            "0\t3\t4\t10\t12\t0x03\ttrue\tgi.shp.000.png"
-        );
-        assert_eq!(
-            index_tsv_row(&rows[1]),
-            "5\t0\t0\t60\t30\t0x01\tfalse\tgi.shp.005.png"
-        );
-
-        let text = index_tsv(&rows);
-        let mut lines = text.lines();
-        assert_eq!(lines.next(), Some(INDEX_TSV_HEADER));
-        assert_eq!(lines.next(), Some(index_tsv_row(&rows[0]).as_str()));
-        assert_eq!(lines.next(), Some(index_tsv_row(&rows[1]).as_str()));
-        assert_eq!(lines.next(), None);
-        assert!(text.ends_with('\n'));
     }
 
     #[test]

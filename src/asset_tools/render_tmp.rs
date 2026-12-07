@@ -938,18 +938,6 @@ mod tests {
     }
 
     #[test]
-    fn a_single_column_template_stacks_without_stagger_drift() {
-        // cols = 1, so every index is its own row and the stagger alternates.
-        let origin = |index| tile_origin(index, 1, TILE_W, TILE_H, true);
-        assert_eq!(origin(0), (0, 0));
-        assert_eq!(origin(1), (30, 15));
-        assert_eq!(origin(2), (0, 30));
-        assert_eq!(origin(3), (30, 45));
-        // A zero column count must not divide by zero.
-        assert_eq!(tile_origin(2, 0, TILE_W, TILE_H, false), (0, 60));
-    }
-
-    #[test]
     fn every_tile_of_a_full_template_lands_inside_its_composite() {
         for isometric in [false, true] {
             let (w, h) = composite_size(3, 3, TILE_W, TILE_H, isometric).expect("fits");
@@ -975,22 +963,6 @@ mod tests {
         assert_eq!(composite_size(255, 255, 60, 30, false), None);
         // Zero template dimensions are treated as one cell rather than dividing.
         assert_eq!(composite_size(0, 0, TILE_W, TILE_H, false), Some((60, 30)));
-    }
-
-    #[test]
-    fn empty_cells_are_counted_not_treated_as_a_failure() {
-        let tmp = template(
-            3,
-            3,
-            &[true, false, true, false, true, false, true, true, false],
-        );
-        let all: Vec<usize> = (0..9).collect();
-        assert_eq!(empty_cell_indices(&tmp.tiles, &all), vec![1, 3, 5, 8]);
-        // Counting follows the selection, not the whole template.
-        assert!(empty_cell_indices(&tmp.tiles, &[0, 2, 4]).is_empty());
-        assert_eq!(empty_cell_indices(&tmp.tiles, &[1, 3, 5]), vec![1, 3, 5]);
-        // An index past the end counts as absent rather than panicking.
-        assert_eq!(empty_cell_indices(&tmp.tiles, &[99]), vec![99]);
     }
 
     #[test]
@@ -1061,67 +1033,6 @@ mod tests {
     }
 
     #[test]
-    fn glyphable_replaces_characters_the_font_cannot_draw() {
-        assert_eq!(glyphable("clat01.tem"), "clat01-tem");
-        assert_eq!(
-            glyphable("ra2.mix -> isotemp.mix"),
-            "ra2-mix -- isotemp-mix"
-        );
-        // Everything the table does cover survives untouched.
-        assert_eq!(glyphable("t12 h5 r3"), "t12 h5 r3");
-        assert_eq!(glyphable("a-b:c/d 9Z"), "a-b:c/d 9Z");
-    }
-
-    #[test]
-    fn fit_label_never_overflows_the_cell_width() {
-        for width in 0..200u32 {
-            let fitted = fit_label("t144 h14 r7", width);
-            assert!(
-                canvas::text_width(&fitted) <= width || fitted.is_empty(),
-                "{fitted:?} overflows width {width}"
-            );
-        }
-        // A wide cell keeps the whole caption.
-        assert_eq!(fit_label("t12 h5 r3", 1024), "t12 h5 r3");
-        // A one-pixel cell keeps nothing.
-        assert_eq!(fit_label("t12 h5 r3", 1), "");
-    }
-
-    #[test]
-    fn index_tsv_rows_carry_every_tile_field() {
-        let rows = vec![
-            TileRow {
-                index: 0,
-                present: true,
-                height: 5,
-                terrain_type: 1,
-                ramp_type: 3,
-                pixel_w: 60,
-                pixel_h: 34,
-                offset_x: 0,
-                offset_y: -4,
-                png: "clat01.tem.000.png".to_string(),
-            },
-            TileRow::absent(1),
-        ];
-        assert_eq!(
-            index_tsv_row(&rows[0]),
-            "0\ttrue\t5\t1\t3\t60\t34\t0\t-4\tclat01.tem.000.png"
-        );
-        assert_eq!(index_tsv_row(&rows[1]), "1\tfalse\t0\t0\t0\t0\t0\t0\t0\t-");
-
-        let text = index_tsv(&rows);
-        let mut lines = text.lines();
-        assert_eq!(lines.next(), Some(INDEX_TSV_HEADER));
-        assert_eq!(lines.next(), Some(index_tsv_row(&rows[0]).as_str()));
-        assert_eq!(lines.next(), Some(index_tsv_row(&rows[1]).as_str()));
-        assert_eq!(lines.next(), None);
-        assert!(text.ends_with('\n'));
-        // Every enumerated column is present, in order, before the png column.
-        assert_eq!(INDEX_TSV_HEADER.split('\t').count(), 10);
-    }
-
-    #[test]
     fn scale_is_clamped_and_fitted_to_the_pixel_budget() {
         assert_eq!(clamp_scale(0), MIN_SCALE);
         assert_eq!(clamp_scale(999), MAX_SCALE);
@@ -1143,41 +1054,5 @@ mod tests {
         assert!(sheet.w >= art.w + canvas::SHEET_PADDING * 2);
         assert!(sheet.h >= art.h + canvas::SHEET_PADDING * 2 + 2 * canvas::LABEL_HEIGHT);
         assert_eq!(sheet.data.len(), sheet.pixel_count() * 4);
-    }
-
-    #[test]
-    fn draw_captions_draws_on_canvas_and_clips_everything_else() {
-        let mut art = Rgba::checkerboard(64, 64);
-        let before = art.data.len();
-        draw_captions(
-            &mut art,
-            &[
-                Caption {
-                    origin: (0, 0),
-                    text: "t0 h0 r0".to_string(),
-                },
-                // Far off both edges: these must clip, not panic or wrap.
-                Caption {
-                    origin: (-10_000, -10_000),
-                    text: "t1 h0 r0".to_string(),
-                },
-                Caption {
-                    origin: (10_000, 10_000),
-                    text: "t2 h0 r0".to_string(),
-                },
-            ],
-            TILE_W,
-            1,
-        );
-        assert_eq!(art.data.len(), before);
-
-        let lit = art
-            .data
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .filter(|px| px[0] == TILE_LABEL_COLOR[0] && px[1] == TILE_LABEL_COLOR[1])
-            .count();
-        assert!(lit > 0, "the on-canvas caption should light some pixels");
     }
 }

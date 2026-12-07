@@ -1,9 +1,8 @@
 use super::*;
 use crate::ui::main_menu_dialogs::options::{
-    HAS_GRAPHICS_API, HAS_HD_MAP_PREVIEWS, HAS_RA2_MODE, HAS_VSYNC,
+    HAS_AUDIO_OUTPUT, HAS_GRAPHICS_API, HAS_HD_MAP_PREVIEWS, HAS_VSYNC,
 };
 use crate::ui::shell::geom::{SDBTNANM_CELL_H, SDBTNANM_CELL_W_NARROW};
-use crate::ui::shell::sound::{SoundSlider, launcher_volume_rects};
 use LauncherCheckboxId as Check;
 use LauncherComboId as Combo;
 use LauncherTrackbarId as Slider;
@@ -11,6 +10,7 @@ use LauncherTrackbarId as Slider;
 pub(super) fn controls(
     category: Category,
     panel: &menu_page::MenuPageLayout,
+    wide: Option<&WideColumns>,
     px: impl Fn(RectPx) -> RectPx,
 ) -> Option<Vec<(Control, RectPx)>> {
     use LauncherButton::{Category as Link, Exit};
@@ -29,7 +29,9 @@ pub(super) fn controls(
         Category::LauncherMain => {
             column(KEYBOARD_BUTTON, Exit(Keyboard));
             column(CATEGORY_BUTTONS[0], Link(Category::Enhancements));
-            column(CATEGORY_BUTTONS[1], Link(Category::Extensions));
+            column(CATEGORY_BUTTONS[1], Link(Category::Experimental));
+            column(CATEGORY_BUTTONS[2], Link(Category::Extensions));
+            column(CATEGORY_BUTTONS[3], Link(Category::General));
             if HAS_MODS {
                 let rail = panel.right_panel;
                 let rect =
@@ -38,56 +40,77 @@ pub(super) fn controls(
             }
             controls.push((Control::Button(Exit(Back)), back));
         }
-        Category::Enhancements | Category::Extensions => {
+        Category::Enhancements
+        | Category::Experimental
+        | Category::Extensions
+        | Category::General => {
             controls.push((Control::Button(Link(Category::LauncherMain)), back));
         }
         _ => return None,
     }
+    if category == Category::General {
+        let end = page_rows(&mut controls, &category.settings(), FIRST_ROW, &px);
+        controls.extend(page_button(category, end, px));
+        return Some(controls);
+    }
     let mut row = |control, rect| controls.push((control, px(rect)));
+    if let (Category::LauncherMain, Some(columns)) = (category, wide) {
+        columns.main(&mut row);
+        return Some(controls);
+    }
     match category {
         Category::LauncherMain => {
-            section(&mut row, Category::Display, 33);
-            slider(&mut row, Slider::Detail, x, 66, 181);
-            combo(&mut row, Combo::Zoom, right, 66);
-            let vsync_x = 225;
-            check_with_width(
-                &mut row,
-                Check::FullScreen,
-                x,
-                126,
-                if HAS_VSYNC { vsync_x - x } else { 208 },
-            );
+            let x = 137;
+            let right = 352;
+            section(&mut row, Category::Display, 46);
+            slider(&mut row, Slider::Detail, x, 67, 181);
+            combo(&mut row, Combo::Zoom, right, 67);
+            check(&mut row, Check::FullScreen, x, 128);
             if HAS_VSYNC {
-                combo(&mut row, Combo::Display, right, 122);
-                check(&mut row, Check::VSync, vsync_x, 126);
+                combo(&mut row, Combo::Display, right, 125);
+                check(&mut row, Check::VSync, x, 152);
             }
             if HAS_GRAPHICS_API {
-                combo(&mut row, Combo::GraphicsApi, right, 179);
+                combo(&mut row, Combo::GraphicsApi, right, 180);
             }
-            check(&mut row, Check::LockCursor, x, 150);
-            check(&mut row, Check::OriginalShape, x, 174);
-            section(&mut row, Category::Gameplay, 201);
-            check(&mut row, Check::ShiftQueue, x, 233);
-            check(&mut row, Check::BuildingProductionQueue, x, 257);
-            if HAS_RA2_MODE {
-                check(&mut row, Check::Ra2Mode, x, 281);
-            }
-            slider(&mut row, Slider::Difficulty, right, 228, 181);
-            section(&mut row, Category::Interface, 310);
-            check(&mut row, Check::Tooltips, x, 342);
-            check(&mut row, Check::TargetLines, x, 366);
-            check(&mut row, Check::ShowHidden, x, 390);
-            slider(&mut row, Slider::Scroll, right, 344, 181);
-            section(&mut row, Category::Audio, 448);
-            for (channel, id) in
-                SoundSlider::ALL
-                    .into_iter()
-                    .zip([Slider::Score, Slider::Sound, Slider::Voice])
+            check(&mut row, Check::LockCursor, x, 176);
+            check(&mut row, Check::OriginalShape, x, 200);
+            check_with_width(&mut row, Check::RenderInterpolation, x, 222, 390);
+
+            section(&mut row, Category::Gameplay, 243);
+            check(&mut row, Check::ShiftQueue, x, 271);
+            check(&mut row, Check::BuildingProductionQueue, x, 298);
+            slider(&mut row, Slider::Difficulty, right, 266, 181);
+
+            section(&mut row, Category::Interface, 324);
+            check(&mut row, Check::Tooltips, x, 356);
+            check(&mut row, Check::TargetLines, x, 380);
+            check(&mut row, Check::ShowHidden, x, 404);
+            slider(&mut row, Slider::Scroll, right, 357, 181);
+
+            section(&mut row, Category::Audio, 440);
+            // VERA's Output Device list stands above the volumes, which move
+            // down from retail's 473/495 to make room for it.
+            let volumes_y = if HAS_AUDIO_OUTPUT {
+                combo(&mut row, Combo::AudioOutput, x, 458);
+                510
+            } else {
+                473
+            };
+            for (index, id) in [Slider::Score, Slider::Sound, Slider::Voice]
+                .into_iter()
+                .enumerate()
             {
                 let setting = Setting::Slider(id);
-                let (caption, track) = launcher_volume_rects(channel);
-                row(Control::Label(PageLabel::Caption(setting)), caption);
-                row(Control::Setting(setting), track);
+                let x = 126 + index as i32 * 144;
+                row(
+                    Control::Label(PageLabel::Caption(setting)),
+                    RectPx::new(x, volumes_y, 129, 17),
+                );
+                row(
+                    Control::Setting(setting),
+                    RectPx::new(x, volumes_y + 22, 129, 22),
+                );
             }
         }
         Category::Enhancements => {
@@ -117,55 +140,208 @@ pub(super) fn controls(
                 check(&mut row, left, x, y);
                 check(&mut row, right_id, right, y);
             }
-            heading(&mut row, "VERA:DebugHeading", 377);
+        }
+        Category::Experimental => {
+            // Enhancements' heading place, with its rows 28 pixels under it.
+            heading(&mut row, "VERA:ExperimentalHeading", 46);
+            let top = 74;
             for (i, id) in [
                 Check::SmoothSidebar,
                 Check::SmoothOnlineMenus,
                 Check::ShowStringKeys,
                 Check::PerformanceStats,
+                #[cfg(target_os = "android")]
+                Check::Ra2Mode,
+                Check::WideMainMenu,
             ]
             .into_iter()
             .enumerate()
             {
-                check(&mut row, id, x, 405 + i as i32 * 24);
+                check(&mut row, id, x, top + i as i32 * 24);
             }
-            check(&mut row, Check::SkipIntro, right, 405);
-            check(&mut row, Check::VeraIcon, right, 429);
+            check(&mut row, Check::SkipIntro, right, top);
+            check(&mut row, Check::VeraIcon, right, top + 24);
             if HAS_HD_MAP_PREVIEWS {
-                check(&mut row, Check::HdMapPreviews, right, 453);
+                check(&mut row, Check::HdMapPreviews, right, top + 48);
             }
             if HAS_VSYNC {
-                check_with_width(&mut row, Check::HighRefreshRateInBattle, right, 477, 255);
+                check_with_width(
+                    &mut row,
+                    Check::HighRefreshRateInBattle,
+                    right,
+                    top + 72,
+                    255,
+                );
             }
             if HAS_CHECK_FOR_UPDATES {
                 row(
                     Control::Button(LauncherButton::CheckForUpdates),
-                    RectPx::new(right, 510, 140, 24),
+                    RectPx::new(right, top + 105, 140, 24),
                 );
             }
         }
         Category::Extensions => {
-            heading(&mut row, "VERA:ExtensionsAresHeading", 42);
+            let upper = 50;
+            let lower = 204;
+            // NPatch's three-row dropdown ends below `lower`'s label; the next
+            // combo in the column starts under it.
+            let under_npatch = lower + 126;
+            for (heading, id, column, y) in [
+                ("VERA:ExtensionsAresHeading", Combo::Ares, x, upper),
+                ("VERA:KratosSetting", Combo::Kratos, right, upper),
+                ("VERA:NPatchSetting", Combo::Npatch, x, lower),
+                ("VERA:PhobosSetting", Combo::Phobos, x, under_npatch),
+            ] {
+                row(
+                    Control::Label(PageLabel::Localized(heading)),
+                    RectPx::new(column, y, OPTIONS_COMBO_W, 17),
+                );
+                row(
+                    Control::Setting(Setting::List(id)),
+                    RectPx::new(column, y + 28, OPTIONS_COMBO_W, COMBO_FACE_H),
+                );
+            }
             row(
-                Control::Setting(Setting::List(Combo::Ares)),
-                RectPx::new(x, 86, OPTIONS_COMBO_W, COMBO_FACE_H),
+                Control::Label(PageLabel::Localized("VERA:ExtensionsVeraHeading")),
+                RectPx::new(right, lower, OPTIONS_COMBO_W, 17),
             );
-            heading(&mut row, "VERA:ExtensionsVeraHeading", 166);
-            for (i, id) in [
+            let vera_checks = [
                 Check::CommanderFeedback,
                 Check::CustomEndGameBanner,
                 Check::CustomEndGameScore,
                 Check::CustomEndGameMovie,
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                check(&mut row, id, x, 193 + i as i32 * 24);
+                Check::OriginalAi,
+                #[cfg(target_os = "android")]
+                Check::TouchControls,
+            ];
+            for (i, id) in vera_checks.into_iter().enumerate() {
+                check_with_width(
+                    &mut row,
+                    id,
+                    right - 7,
+                    lower + 28 + i as i32 * 24,
+                    OPTIONS_COMBO_W,
+                );
             }
+            // VERA's HD art switch (`render::hd_switch`).
+            combo(
+                &mut row,
+                Combo::HdLook,
+                right,
+                lower + 34 + vera_checks.len() as i32 * 24,
+            );
         }
         _ => unreachable!(),
     }
     Some(controls)
+}
+
+/// The x of the wide main page's three columns, in the shell's 800x600
+/// pixels: Display, then Game over UI, then Audio.
+pub(super) struct WideColumns([i32; 3]);
+
+/// A column holds a box's caption; its sliders and lists keep their authored
+/// sizes, which their frame art is made for.
+pub(super) const WIDE_COLUMN_W: i32 = 240;
+const WIDE_GAP_MIN: i32 = 20;
+const WIDE_GAP_MAX: i32 = 52;
+const WIDE_MARGIN: i32 = 12;
+const WIDE_TOP: i32 = 48;
+/// From a section's heading to its first row, and between its rows: one for
+/// a slider or a list with its caption over it, one for a box.
+const WIDE_HEADING_H: i32 = 34;
+const WIDE_ROW_H: i32 = 56;
+const WIDE_BOX_H: i32 = 27;
+/// Room between a section's last slider or list and its first box, and
+/// between two sections.
+const WIDE_BOX_GAP: i32 = 6;
+const WIDE_SECTION_GAP: i32 = 28;
+
+impl WideColumns {
+    /// The columns centred in the space left of the docked right panel, which
+    /// starts `spare` pixels left of the authored page. None where they do
+    /// not fit, below about 16:10.
+    pub(super) fn new(spare: i32) -> Option<Self> {
+        let content = spare + 800 - crate::ui::shell::geom::RIGHT_PANEL_WIDTH;
+        let room = content - 3 * WIDE_COLUMN_W - 2 * WIDE_MARGIN;
+        if room < 2 * WIDE_GAP_MIN {
+            return None;
+        }
+        let step = WIDE_COLUMN_W + (room / 2).min(WIDE_GAP_MAX);
+        let left = (content - 2 * step - WIDE_COLUMN_W) / 2 - spare;
+        Some(Self([0, 1, 2].map(|column| left + column * step)))
+    }
+
+    /// The main page's controls, each once, as the 4:3 page has them.
+    fn main(&self, row: &mut impl FnMut(Control, RectPx)) {
+        let [display, game, audio] = self.0;
+        let y = wide_heading(row, Category::Display, display, WIDE_TOP);
+        slider(row, Slider::Detail, display, y, 181);
+        let lists = [
+            Some(Combo::Zoom),
+            HAS_VSYNC.then_some(Combo::Display),
+            HAS_GRAPHICS_API.then_some(Combo::GraphicsApi),
+        ];
+        let mut y = y + WIDE_ROW_H;
+        for id in lists.into_iter().flatten() {
+            combo(row, id, display, y);
+            y += WIDE_ROW_H;
+        }
+        let boxes = [
+            Some(Check::FullScreen),
+            HAS_VSYNC.then_some(Check::VSync),
+            Some(Check::LockCursor),
+            Some(Check::OriginalShape),
+            Some(Check::RenderInterpolation),
+        ];
+        wide_boxes(row, boxes.into_iter().flatten(), display, y);
+
+        let y = wide_heading(row, Category::Gameplay, game, WIDE_TOP);
+        slider(row, Slider::Difficulty, game, y, 181);
+        let boxes = [Check::ShiftQueue, Check::BuildingProductionQueue];
+        let y = wide_boxes(row, boxes, game, y + WIDE_ROW_H) + WIDE_SECTION_GAP;
+        let y = wide_heading(row, Category::Interface, game, y);
+        slider(row, Slider::Scroll, game, y, 181);
+        let boxes = [Check::Tooltips, Check::TargetLines, Check::ShowHidden];
+        wide_boxes(row, boxes, game, y + WIDE_ROW_H);
+
+        let mut y = wide_heading(row, Category::Audio, audio, WIDE_TOP);
+        if HAS_AUDIO_OUTPUT {
+            combo(row, Combo::AudioOutput, audio, y);
+            y += WIDE_ROW_H;
+        }
+        for id in [Slider::Score, Slider::Sound, Slider::Voice] {
+            slider(row, id, audio, y, 181);
+            y += WIDE_ROW_H;
+        }
+    }
+}
+
+/// `category`'s heading over a column at `x`; where its first row starts.
+fn wide_heading(row: &mut impl FnMut(Control, RectPx), category: Category, x: i32, y: i32) -> i32 {
+    row(
+        Control::Label(PageLabel::Section(category)),
+        RectPx::new(x, y, WIDE_COLUMN_W, 17),
+    );
+    y + WIDE_HEADING_H
+}
+
+/// `boxes` down a column at `x`, clear of the row above; where they end.
+fn wide_boxes(
+    row: &mut impl FnMut(Control, RectPx),
+    boxes: impl IntoIterator<Item = Check>,
+    x: i32,
+    y: i32,
+) -> i32 {
+    let mut y = y + WIDE_BOX_GAP;
+    for id in boxes {
+        row(
+            Control::Setting(Setting::Checkbox(id)),
+            RectPx::new(x, y, WIDE_COLUMN_W, 17),
+        );
+        y += WIDE_BOX_H;
+    }
+    y
 }
 
 fn section(row: &mut impl FnMut(Control, RectPx), category: Category, y: i32) {

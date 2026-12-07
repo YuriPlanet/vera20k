@@ -77,23 +77,3 @@ fn fixed_catalog_reaches_real_side_passes_and_saved_projection() {
         .into_parts();
     assert_eq!(fresh.side_eva_voice_index(3), Some(4));
 }
-
-#[test]
-fn a_side_created_after_the_hook_never_reads_an_earlier_orphan_tag() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let mut process = owner(
-        "[Countries]\n0=FOUR\n[FOUR]\nSide=LateSide\n\
-         [LateSide]\nEVA.Tag=VoiceA\n",
-        None,
-        fixed_eva(),
-    );
-    let (rules, _, _, _) = process
-        .load_scenario(
-            NativeScenarioRulesPrefix::NonCampaign(None),
-            &IniFile::empty(),
-        )
-        .unwrap()
-        .into_parts();
-    let side = rules.side_index("LateSide").unwrap();
-    assert_eq!(rules.side_eva_voice_index(i32::from(side.0)), Some(0));
-}

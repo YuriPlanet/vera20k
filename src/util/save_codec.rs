@@ -29,6 +29,7 @@
     )
 )]
 
+use std::cell::Cell;
 use std::fmt;
 
 use serde::de::{self, DeserializeSeed, Deserializer as _, IntoDeserializer, Visitor};
@@ -85,10 +86,11 @@ pub fn serialize<T: Serialize + ?Sized>(value: &T) -> Result<Vec<u8>, Error> {
 /// Variant indices are written as they are, so a value must not hold
 /// `layout`'s absent variant. Tests use it for an old save of a current world.
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn serialize_previous<T: Serialize + ?Sized>(
+pub fn serialize_previous<T: Serialize + ?Sized>(
     value: &T,
     layout: &PreviousLayout,
 ) -> Result<Vec<u8>, Error> {
+    let _historical = HistoricalLayoutGuard::enter(layout.uses_legacy_entity_manager_caches());
     let mut serializer = Serializer {
         output: Vec::new(),
         absent_fields: layout.absent_fields,
@@ -109,7 +111,7 @@ pub fn deserialize<'de, T: serde::Deserialize<'de>>(bytes: &'de [u8]) -> Result<
 /// Decode a value and return the bytes that its decoder did not read. Kept
 /// apart from [`deserialize`], which every load calls: handing the value back
 /// in a pair costs an unoptimized build another copy of it on the stack.
-pub(crate) fn deserialize_with_remainder<'de, T: serde::Deserialize<'de>>(
+pub fn deserialize_with_remainder<'de, T: serde::Deserialize<'de>>(
     bytes: &'de [u8],
 ) -> Result<(T, &'de [u8]), Error> {
     let mut decoder = Deserializer {
@@ -120,13 +122,55 @@ pub(crate) fn deserialize_with_remainder<'de, T: serde::Deserialize<'de>>(
     Ok((value, decoder.input))
 }
 
-/// Struct fields added since a particular player-save writer, and an enum
-/// variant that writer could not emit. An absent field reads as all-zero
-/// bytes: false, None, 0, an empty sequence or the first variant. A struct
-/// may be named in more than one entry, one per change that added fields.
-pub(crate) struct PreviousLayout {
+/// Struct fields and enum variants added since a particular player-save
+/// writer, and fields the current writer no longer stores. An absent field
+/// reads as all-zero bytes: false, None, 0, an empty sequence or the first
+/// variant. A struct may be named in more than one entry, one per change that
+/// added fields.
+#[derive(Clone, Copy)]
+pub struct PreviousLayout {
     pub absent_fields: &'static [(&'static str, &'static [&'static str])],
-    pub absent_variant: Option<(&'static str, &'static str)>,
+    /// Fields the source layout wrote and this layout no longer stores. Their
+    /// bytes are decoded and their spans recorded so the converter can remove
+    /// them without disturbing any other byte.
+    pub removed_fields: &'static [(&'static str, &'static [&'static str])],
+    pub absent_variants: &'static [(&'static str, &'static str)],
+}
+
+impl PreviousLayout {
+    /// Whether this historical layout stored the six legacy manager caches on
+    /// `GameEntity` instead of the envelope `ManagerStores` block.
+    pub fn uses_legacy_entity_manager_caches(&self) -> bool {
+        lacks(self.removed_fields, "GameEntity", "bomb")
+    }
+}
+
+thread_local! {
+    /// The historical codec is reading or writing a pre-manager-store layout
+    /// whose six manager caches lived on `GameEntity` rather than in the
+    /// envelope `ManagerStores` block.
+    static HISTORICAL_LAYOUT: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether [`serialize_previous`] or [`deserialize_previous_with_removals`] is
+/// running for a pre-manager-store layout whose manager caches lived on
+/// `GameEntity`.
+pub fn historical_layout() -> bool {
+    HISTORICAL_LAYOUT.get()
+}
+
+struct HistoricalLayoutGuard(bool);
+
+impl HistoricalLayoutGuard {
+    fn enter(active: bool) -> Self {
+        Self(HISTORICAL_LAYOUT.replace(active))
+    }
+}
+
+impl Drop for HistoricalLayoutGuard {
+    fn drop(&mut self) {
+        HISTORICAL_LAYOUT.set(self.0);
+    }
 }
 
 /// Whether some entry of `absent_fields` names struct `owner`'s `field`.
@@ -140,20 +184,41 @@ fn lacks(
         .any(|&(name, fields)| name == owner && fields.contains(&field))
 }
 
+fn removes(layout: &PreviousLayout, owner: &str, field: &str) -> bool {
+    lacks(layout.removed_fields, owner, field)
+}
+
 /// Read the old layout and record each missing field's wire offset and
 /// width. The caller can then preserve every original byte, including
 /// normalized values.
-pub(crate) fn deserialize_previous<'de, T: serde::Deserialize<'de>>(
+#[cfg(any(test, feature = "test-support"))]
+pub fn deserialize_previous<'de, T: serde::Deserialize<'de>>(
     bytes: &'de [u8],
     layout: PreviousLayout,
     missing_fields: &mut Vec<(usize, usize)>,
 ) -> Result<(T, &'de [u8]), Error> {
+    let mut removed_fields = Vec::new();
+    let (value, rest) =
+        deserialize_previous_with_removals(bytes, layout, missing_fields, &mut removed_fields)?;
+    Ok((value, rest))
+}
+
+/// Decode an old layout and record both the bytes a new field adds and the
+/// spans of fields the current type no longer stores.
+pub fn deserialize_previous_with_removals<'de, T: serde::Deserialize<'de>>(
+    bytes: &'de [u8],
+    layout: PreviousLayout,
+    missing_fields: &mut Vec<(usize, usize)>,
+    removed_fields: &mut Vec<(usize, usize)>,
+) -> Result<(T, &'de [u8]), Error> {
+    let _historical = HistoricalLayoutGuard::enter(layout.uses_legacy_entity_manager_caches());
     let mut decoder = Deserializer {
         input: bytes,
         previous: Some(PreviousInput {
             layout,
             input_len: bytes.len(),
             missing_fields,
+            removed_fields,
         }),
     };
     let value = T::deserialize(&mut decoder)?;
@@ -456,6 +521,7 @@ struct PreviousInput<'a> {
     layout: PreviousLayout,
     input_len: usize,
     missing_fields: &'a mut Vec<(usize, usize)>,
+    removed_fields: &'a mut Vec<(usize, usize)>,
 }
 
 struct Deserializer<'de, 'a> {
@@ -631,7 +697,8 @@ impl<'de> de::Deserializer<'de> for &mut Deserializer<'de, '_> {
         visitor: V,
     ) -> Result<V::Value, Error> {
         if let Some(previous) = &self.previous
-            && previous.layout.absent_fields.iter().any(|p| p.0 == name)
+            && (previous.layout.absent_fields.iter().any(|p| p.0 == name)
+                || previous.layout.removed_fields.iter().any(|p| p.0 == name))
         {
             let mut missing = previous.layout.absent_fields.iter().filter(|p| p.0 == name);
             if let Some(field) =
@@ -654,12 +721,12 @@ impl<'de> de::Deserializer<'de> for &mut Deserializer<'de, '_> {
         variants: &'static [&'static str],
         visitor: V,
     ) -> Result<V::Value, Error> {
-        if let Some((old_enum, absent)) = self
-            .previous
-            .as_ref()
-            .and_then(|old| old.layout.absent_variant)
-            && old_enum == name
-        {
+        if let Some(&(_, absent)) = self.previous.as_ref().and_then(|old| {
+            old.layout
+                .absent_variants
+                .iter()
+                .find(|&&(old_enum, _)| old_enum == name)
+        }) {
             let tag = u32::from_le_bytes(*self.input.first_chunk().ok_or(Error::UnexpectedEnd)?);
             if variants.last() != Some(&absent) || variants.get(tag as usize) == Some(&absent) {
                 return Err(Error::Custom(format!(
@@ -693,10 +760,37 @@ impl<'de> de::SeqAccess<'de> for HistoricalFields<'_, 'de, '_> {
         let Some(&field) = self.fields.next() else {
             return Ok(None);
         };
+        if self
+            .de
+            .previous
+            .as_ref()
+            .is_some_and(|previous| removes(&previous.layout, self.name, field))
+        {
+            let start = self
+                .de
+                .previous
+                .as_ref()
+                .map(|previous| previous.input_len - self.de.input.len())
+                .unwrap_or(0);
+            let value = seed.deserialize(&mut *self.de)?;
+            let end = self
+                .de
+                .previous
+                .as_ref()
+                .map(|previous| previous.input_len - self.de.input.len())
+                .unwrap_or(start);
+            if let Some(previous) = &mut self.de.previous {
+                previous.removed_fields.push((start, end - start));
+            }
+            return Ok(Some(value));
+        }
         if let Some(previous) = &mut self.de.previous
             && lacks(previous.layout.absent_fields, self.name, field)
         {
-            const ZEROS: [u8; 16] = [0; 16];
+            // The widest absent field is the Wasm modules' saved state
+            // (`SavedExtModules`, 162 bytes of empty lengths, a None tag and a false).
+            // Each field is decoded independently.
+            const ZEROS: [u8; 256] = [0; 256];
             let mut zeros = Deserializer {
                 input: &ZEROS,
                 previous: None,

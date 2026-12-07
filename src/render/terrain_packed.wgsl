@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
 // Original leaves: 004950C0/00495250/00494F20 and warp 004953F0/00495590/00495730.
 // Goldens: tools/procedural_drawing_oracle/translucent_blitter_a.json.
 struct Params {
@@ -8,6 +12,10 @@ struct Params {
     // left (bit 0): see `warp_words`.
     warp: u32,
     reads_depth: u32,
+    // The camera's zoom. At zoom != 1 (`docs/en/zoom-one-pass.md`) a word is a
+    // world pixel, a `zoom`-sized block of target pixels: the warp's rows and
+    // offsets are world pixels (see `snapshot_word`).
+    zoom: f32,
 };
 @group(0) @binding(0) var old_words: texture_2d<u32>;
 @group(0) @binding(1) var old_depth: texture_2d<f32>;
@@ -50,7 +58,15 @@ fn warp_words(y: u32) -> u32 {
 // runs on into the next row; this one stops at the row's last word. Only the
 // ripple of a cloaking voxel at the right screen edge can differ, by 1-3 px.
 fn snapshot_word(p: vec2u) -> u32 {
-    let x = min(p.x + warp_words(p.y), textureDimensions(old_words).x - 1u);
+    var x = p.x + warp_words(p.y);
+    if params.warp != 0u && params.zoom != 1.0 {
+        // The target pixel at the same place in the block of the world pixel
+        // `warp` to the right, with the row parity of its world row.
+        let centre = vec2f(p) + vec2f(0.5);
+        let row = u32(floor(centre.y / params.zoom));
+        x = u32(floor(centre.x + f32(warp_words(row)) * params.zoom));
+    }
+    x = min(x, textureDimensions(old_words).x - 1u);
     let destination = textureLoad(old_words, vec2u(x, p.y), 0).r;
     return blend(textureLoad(source_words, vec2i(p), 0).r & 0xffffu, destination);
 }

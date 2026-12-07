@@ -142,12 +142,6 @@ pub(crate) fn retail_ini_bytes(name: &str) -> Option<Vec<u8>> {
     }
 }
 
-/// `ini/<name>` as UTF-8 text, or `None` when absent (see [`retail_ini_bytes`]).
-pub(crate) fn retail_ini_text(name: &str) -> Option<String> {
-    let bytes = retail_ini_bytes(name)?;
-    Some(String::from_utf8(bytes).unwrap_or_else(|error| panic!("retail {name} is UTF-8: {error}")))
-}
-
 /// `ini/<name>` parsed, or `None` when absent (see [`retail_ini_bytes`]).
 /// Parsed once per test process; each caller gets its own copy.
 pub fn retail_ini(name: &str) -> Option<IniFile> {

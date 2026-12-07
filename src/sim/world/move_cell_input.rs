@@ -7,25 +7,46 @@ use super::{ControlProjection, Simulation};
 use crate::map::cell_index::NativeCellIdentity;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::NativeCellQuery;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::locomotor_type::{MovementZone, SpeedType};
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::terrain_rules::LandType;
+use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::cell_kernel::{CellCoordinate, cell_center};
 use crate::sim::cell_rect::{
     BurrowingContents, PlayfieldBounds, cell_is_in_playfield_height_aware_in_query,
 };
 use crate::sim::combat::TargetKind;
 use crate::sim::components::{DriveCoord, NavTargetRef};
+use crate::sim::entity_store::EntityStore;
 use crate::sim::find_nearby_cell::{
     NearbyFootprint, NearbyQuery, PassabilityArgs, find_nearby_passable_cell, map_owned_radius_cap,
 };
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
+use crate::sim::movement::foot_current_coordinate;
+use crate::sim::movement::foot_navigation_coordinate;
 use crate::sim::movement::ground_pose;
 use crate::sim::movement::ground_pose::query_ground_height as query_ground;
 use crate::sim::movement::infantry_entry::{EntryQueryMode, InfantryEntryArgs};
+use crate::sim::movement::navcom::navigation_target_coordinate;
+use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::pathfinding::zone_map::{ZoneGrid, ZoneQueryCell};
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::gated::DebugTools;
+use crate::sim::world::object_entry::building_can_enter;
+use crate::sim::world::object_entry::mover_can_enter;
+use crate::sim::world::sim_map_services::map_size_diamond;
+use crate::sim::world::world_commands::local_takes_rally_point_with;
+use crate::sim::world::world_orders::control_projection;
+use crate::sim::world::world_orders::local_techno_controllable_with;
 
 /// What_Action's answer, on a Cell (vt+0x70) or over an object (vt+0x74), in
 /// the rungs a Move click reaches.
@@ -132,9 +153,131 @@ impl Simulation {
         query: CellActionQuery,
         rules: &RuleSet,
     ) -> Result<MoveAction, String> {
-        self.cell_move_action_with(&self.control_projection(), viewer, id, cell, query, rules)
+        cell_move_action(
+            self.playfield_bounds(),
+            self.object_placement_scope_depth(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.fog,
+            &self.house_alliances,
+            &self.team_script_vm,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            viewer,
+            id,
+            cell,
+            query,
+            rules,
+        )
     }
+}
 
+/// What_Action on a Cell (vt+0x70), in the rungs a Move click reaches: for
+/// a Foot, the class wrapper (Unit `0x007404B0`, Infantry `0x0051F800`,
+/// Aircraft `0x00417F80`) around Foot `0x004DDDE0` around Techno
+/// `0x00700600`; for a Building, [`Self::building_cell_move_action`]. The
+/// cursor and the click both ask it.
+///
+/// For a Foot, in order:
+/// - each class wrapper answers 0 for a House that is not the player's
+///   (`0x007404BF`, `0x0051F80E`, `0x00417F89`);
+/// - Techno answers 0 for a berserk object (`0x00700609`), a warped one
+///   (`+0x270`/`+0x271`, `0x00700731`, `0x00700743`) and one the player
+///   cannot order (vt+0xA0, `0x00700ACE`). vt+0x284 is the constant false
+///   `0x0041BEE0` for all three classes, so Alt adds nothing;
+/// - outside the playfield it answers NoMove (`0x00700AF6`), then Move for
+///   Shift (`0x00700B03`) and for the cursor's query (`0x00700B51`);
+/// - otherwise the mover's own Can_Enter_Cell with no facing, level or
+///   source Cell ([`Self::techno_cell_move_rungs`]) answers Move up to 1,
+///   else NoMove;
+/// - Foot turns any answer but 0 over a shrouded Cell centre into Move for
+///   a MoveToShroud type inside the playfield, else NoMove
+///   (`0x004DDE64..0x004DDEBE`);
+/// - a Unit's Move over a Cell whose centre is not shrouded
+///   (`0x0074056E..0x007405EF`) becomes Harvest where its type gathers
+///   that Cell's Land ([`unit_harvests_land`], `0x007405F5..0x007406C3`);
+/// - a Unit's other Move becomes 0 while it is deployed, deploying or
+///   undeploying (6E0/6E1/6E2, `0x00740709..0x00740727`), so its deployed
+///   IsSimpleDeployer arm (`0x00740752..0x00740767`) finds no Move;
+/// - an Infantry Deployer in Doing27..30 turns Move into NoMove
+///   (`0x0051F8BB..0x0051F94E`), and an Infantry 0 becomes NoMove unless
+///   it is a JumpJet or cannot be ordered (`0x0051FAAB..0x0051FADD`): a
+///   berserk soldier.
+///
+/// The planning rung (Ctrl+Alt or +0x43A, `0x00700815..0x007008A3`) never
+/// answers its patrol action 0x33 in YR, so Ctrl+Alt always gives Guard
+/// (0x1A). HouseClass::GetPlanningWaypointAt (`0x005023B0`) searches the
+/// House+0x210 legacy waypoint paths, whose one insert (`0x007639A0`) is
+/// called only from `0x00502160`, which has no call, jump or pointer
+/// reference. FootClass::ActivatePlanningWaypoint sets +0x43A
+/// (`0x004DC8D3`) and clears it before returning (`0x004DCE6B`), and it
+/// asks What_Action only for a waypoint from those empty paths.
+///
+/// Not modelled, each answering another action where native reaches it:
+/// the attack rungs (`0x007008A6..0x00700AB4`), which callers ask first
+/// (Ctrl's forced shot, and [`Self::cell_attack_rung_admits`]); the fogged-object scans; and
+/// DirectRocker (`+0x2A8`, `0x00700617`), which nothing in retail sets.
+/// The harvest rungs' FogOfWar scan (`0x0074052A..0x0074056C`) needs a fog
+/// record of WhatAmI 0x14 (Overlay), which only FoggedObjectClass's overlay
+/// constructor (`0x004D0980`) makes, and nothing calls it. The rungs then
+/// read the live Cell, as here.
+pub fn cell_move_action(
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    fog: &crate::sim::vision::FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    viewer: InternedId,
+    id: u64,
+    cell: (u16, u16),
+    query: CellActionQuery,
+    rules: &RuleSet,
+) -> Result<MoveAction, String> {
+    cell_move_action_with(
+        playfield_bounds,
+        object_placement_scope_depth,
+        occupancy,
+        raw_occupation,
+        entities,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        fog,
+        alliances,
+        teams,
+        houses,
+        terrain,
+        overlays,
+        ares_firestorm,
+        &control_projection(session, houses),
+        viewer,
+        id,
+        cell,
+        query,
+        rules,
+    )
+}
+
+impl Simulation {
     pub fn cell_move_action_with(
         &self,
         control: &ControlProjection<'_>,
@@ -144,105 +287,195 @@ impl Simulation {
         query: CellActionQuery,
         rules: &RuleSet,
     ) -> Result<MoveAction, String> {
-        let entity = self
-            .substrate
-            .entities
-            .get(id)
-            .ok_or("What_Action receiver disappeared")?;
-        // Ares hooks at the head of each class What_Action over a Cell (Unit
-        // `0x007404B9`, Infantry `0x0051F808`, Aircraft `0x00417F83`, Building
-        // `0x00447548`; Ares.dll `1004CF30`, `1004CC10`, `1004CAE0`,
-        // `1004CB50`): a Deactivated (`+0x1C8`) object answers 0.
-        if rules.ares() && entity.deactivated.is_offline() {
-            return Ok(MoveAction::None);
-        }
-        if entity.category() == EntityCategory::Structure {
-            return self.building_cell_move_action(control, viewer, id, cell, query, rules);
-        }
-        if !control.can_order(entity.owner()) {
-            return Ok(MoveAction::None);
-        }
-        let object = self
-            .interner
-            .object_type(entity.type_ref(), rules)
-            .ok_or("What_Action receiver lacks its type")?;
-        let terrain = self
-            .resolved_terrain
-            .as_ref()
-            .ok_or("What_Action needs map cells")?;
-        let cells = NativeCellQuery::isolated(terrain);
-        let clicked = (cell.0 as i16, cell.1 as i16);
-        let in_playfield = cell_is_in_playfield_height_aware_in_query(
-            (i32::from(clicked.0), i32::from(clicked.1)),
-            self.playfield_bounds,
-            Some(terrain),
-            Some(&cells),
+        cell_move_action_with(
+            self.playfield_bounds(),
+            self.object_placement_scope_depth(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.fog,
+            &self.house_alliances,
+            &self.team_script_vm,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            control,
+            viewer,
+            id,
+            cell,
+            query,
+            rules,
+        )
+    }
+}
+
+pub fn cell_move_action_with(
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    fog: &crate::sim::vision::FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    control: &ControlProjection<'_>,
+    viewer: InternedId,
+    id: u64,
+    cell: (u16, u16),
+    query: CellActionQuery,
+    rules: &RuleSet,
+) -> Result<MoveAction, String> {
+    let entity = entities.get(id).ok_or("What_Action receiver disappeared")?;
+    // Ares hooks at the head of each class What_Action over a Cell (Unit
+    // `0x007404B9`, Infantry `0x0051F808`, Aircraft `0x00417F83`, Building
+    // `0x00447548`; Ares.dll `1004CF30`, `1004CC10`, `1004CAE0`,
+    // `1004CB50`): a Deactivated (`+0x1C8`) object answers 0.
+    if rules.ares() && entity.deactivated.is_offline() {
+        return Ok(MoveAction::None);
+    }
+    if entity.category() == EntityCategory::Structure {
+        return building_cell_move_action(
+            playfield_bounds,
+            object_placement_scope_depth,
+            occupancy,
+            raw_occupation,
+            entities,
+            interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            fog,
+            alliances,
+            teams,
+            houses,
+            resolved_terrain,
+            overlays,
+            ares_firestorm,
+            control,
+            viewer,
+            id,
+            cell,
+            query,
+            rules,
         );
-        let controllable = self.local_techno_controllable_with(control, id, rules);
-        let mut action = if entity.berserk.is_active()
-            || entity.is_warped_out()
-            || entity.is_warping_in()
-            || !controllable
-        {
-            MoveAction::None
-        } else {
-            Self::techno_cell_move_rungs(object, in_playfield, query, rules, || {
-                self.mover_can_enter(
+    }
+    if !control.can_order(entity.owner()) {
+        return Ok(MoveAction::None);
+    }
+    let object = interner
+        .object_type(entity.type_ref(), rules)
+        .ok_or("What_Action receiver lacks its type")?;
+    let terrain = resolved_terrain.ok_or("What_Action needs map cells")?;
+    let cells = NativeCellQuery::isolated(terrain);
+    let clicked = (cell.0 as i16, cell.1 as i16);
+    let in_playfield = cell_is_in_playfield_height_aware_in_query(
+        (i32::from(clicked.0), i32::from(clicked.1)),
+        playfield_bounds,
+        Some(terrain),
+        Some(&cells),
+    );
+    let controllable =
+        local_techno_controllable_with(entities, interner, session, houses, control, id, rules);
+    let mut action = if entity.berserk.is_active()
+        || entity.is_warped_out()
+        || entity.is_warping_in()
+        || !controllable
+    {
+        MoveAction::None
+    } else {
+        crate::sim::world::Simulation::techno_cell_move_rungs(
+            object,
+            in_playfield,
+            query,
+            rules,
+            || {
+                mover_can_enter(
+                    playfield_bounds,
+                    object_placement_scope_depth,
+                    occupancy,
+                    raw_occupation,
+                    entities,
+                    interner,
+                    terrain_objects,
+                    session,
+                    debug_tools,
+                    fog,
+                    alliances,
+                    teams,
+                    houses,
+                    resolved_terrain,
+                    overlays,
+                    ares_firestorm,
                     id,
                     clicked,
                     InfantryEntryArgs::REPAIR,
                     EntryQueryMode::CheckLocomotor,
                     rules,
                 )
-            })?
-        };
-        let shroud_action = if action == MoveAction::None {
-            None
-        } else {
-            foot_cell_shroud_rung(&self.fog, &cells, viewer, object, clicked, in_playfield)?
-        };
-        let shrouded = shroud_action.is_some();
-        if let Some(shroud_action) = shroud_action {
-            action = shroud_action;
+            },
+        )?
+    };
+    let shroud_action = if action == MoveAction::None {
+        None
+    } else {
+        foot_cell_shroud_rung(fog, &cells, viewer, object, clicked, in_playfield)?
+    };
+    let shrouded = shroud_action.is_some();
+    if let Some(shroud_action) = shroud_action {
+        action = shroud_action;
+    }
+    match entity.category() {
+        // Unit asks IsShrouded again at the same Cell centre; the harvest
+        // rungs return before the deploy rung.
+        EntityCategory::Unit if action == MoveAction::Move => {
+            if !shrouded && unit_harvests_land(object, cells.land_type(cells.lookup(clicked))) {
+                action = MoveAction::Harvest;
+            } else if cells.is_tube_cell(cells.lookup(clicked)) {
+                // Unit 7406CF and Infantry 51F9AC: IsTubeCell, then
+                // AllowsTubeEntry (484F10), which always returns true.
+                action = MoveAction::EnterTunnel;
+            } else if entity.is_deployed() {
+                action = MoveAction::None;
+            }
         }
-        match entity.category() {
-            // Unit asks IsShrouded again at the same Cell centre; the harvest
-            // rungs return before the deploy rung.
-            EntityCategory::Unit if action == MoveAction::Move => {
-                if !shrouded && unit_harvests_land(object, cells.land_type(cells.lookup(clicked))) {
-                    action = MoveAction::Harvest;
-                } else if cells.is_tube_cell(cells.lookup(clicked)) {
-                    // Unit 7406CF and Infantry 51F9AC: IsTubeCell, then
-                    // AllowsTubeEntry (484F10), which always returns true.
-                    action = MoveAction::EnterTunnel;
-                } else if entity.is_deployed() {
+        EntityCategory::Infantry => {
+            if object.jumpjet && matches!(action, MoveAction::Move | MoveAction::NoMove) {
+                let cell = cells.lookup(clicked);
+                if cells.is_near_tube_northwest(cell) || cells.is_at_tube_entrance(cell) {
+                    // InfantryClass::What_Action_OnCell 0x0051F860..0x0051F8A6.
                     action = MoveAction::None;
                 }
             }
-            EntityCategory::Infantry => {
-                if object.jumpjet && matches!(action, MoveAction::Move | MoveAction::NoMove) {
-                    let cell = cells.lookup(clicked);
-                    if cells.is_near_tube_northwest(cell) || cells.is_at_tube_entrance(cell) {
-                        // InfantryClass::What_Action_OnCell 0x0051F860..0x0051F8A6.
-                        action = MoveAction::None;
-                    }
-                }
-                if action == MoveAction::Move {
-                    if object.deployer && entity.infantry_deploy_doing() {
-                        action = MoveAction::NoMove;
-                    } else if cells.is_tube_cell(cells.lookup(clicked)) {
-                        action = MoveAction::EnterTunnel;
-                    }
-                }
-                if action == MoveAction::None && !object.jumpjet && controllable {
+            if action == MoveAction::Move {
+                if object.deployer && entity.infantry_deploy_doing() {
                     action = MoveAction::NoMove;
+                } else if cells.is_tube_cell(cells.lookup(clicked)) {
+                    action = MoveAction::EnterTunnel;
                 }
             }
-            _ => {}
+            if action == MoveAction::None && !object.jumpjet && controllable {
+                action = MoveAction::NoMove;
+            }
         }
-        Ok(action)
+        _ => {}
     }
+    Ok(action)
+}
 
+impl Simulation {
     /// Techno What_Action on a Cell's Move rungs (`0x00700AE1..0x00700C06`)
     /// for a receiver the player may order: NoMove outside the playfield
     /// (`0x00700AF6`), then Move for Shift (`0x00700B03`) and for the cursor's
@@ -279,72 +512,109 @@ impl Simulation {
             MoveAction::NoMove
         })
     }
+}
 
-    /// What_Action on a Cell for a Building:
-    /// `BuildingClass::What_Action_OnCell @ 0x00447540` around Techno
-    /// `0x00700600`, in the rungs a Move click reaches. In order:
-    /// - a building [`Self::takes_rally_point`] refuses for `viewer` answers
-    ///   0: another House's, or one the player cannot order (Techno
-    ///   `0x00700ACE`, Building `0x00447617..0x0044762A`);
-    /// - a rally-line type (vt+0x284, `0x00455DA0`) answers Move, whatever
-    ///   rung Techno reached (`0x0044774B..0x00447768`);
-    /// - an UndeploysInto type asks Techno without the mouse-over argument
-    ///   (`0x004475A0`), so its own Can_Enter_Cell ([`Self::building_can_enter`])
-    ///   decides the cursor as it does the click
-    ///   ([`Self::techno_cell_move_rungs`]): a Construction Yard over water
-    ///   answers NoMove, and the Slave Miner's yard always moves.
-    ///
-    /// Callers ask the attack rungs first ([`Self::cell_attack_rung_admits`]),
-    /// and the Ctrl+Alt guard rung (`0x00700815..0x007008A3`), which only a
-    /// building without a rally line keeps. The cursor answers the Harvest 6
-    /// over mapped Tiberium (`0x00447563..0x004475EE`), which the click treats
-    /// as Move (`0x004436F0`). InvisibleInGame's 0 (`0x0044754B`) is not
-    /// modelled: no retail type with a rally line or UndeploysInto sets it.
-    fn building_cell_move_action(
-        &self,
-        control: &ControlProjection<'_>,
-        viewer: InternedId,
-        id: u64,
-        cell: (u16, u16),
-        query: CellActionQuery,
-        rules: &RuleSet,
-    ) -> Result<MoveAction, String> {
-        if !self.local_takes_rally_point_with(control, id, viewer, rules) {
-            return Ok(MoveAction::None);
-        }
-        let entity = self
-            .substrate
-            .entities
-            .get(id)
-            .ok_or("What_Action receiver disappeared")?;
-        let object = self
-            .interner
-            .object_type(entity.type_ref(), rules)
-            .ok_or("What_Action receiver lacks its type")?;
-        if object.has_rally_line() {
-            return Ok(MoveAction::Move);
-        }
-        let terrain = self
-            .resolved_terrain
-            .as_ref()
-            .ok_or("What_Action needs map cells")?;
-        let cells = NativeCellQuery::isolated(terrain);
-        let clicked = (cell.0 as i16, cell.1 as i16);
-        let in_playfield = cell_is_in_playfield_height_aware_in_query(
-            (i32::from(clicked.0), i32::from(clicked.1)),
-            self.playfield_bounds,
-            Some(terrain),
-            Some(&cells),
-        );
-        let query = CellActionQuery {
-            mouse_over: false,
-            ..query
-        };
-        Self::techno_cell_move_rungs(object, in_playfield, query, rules, || {
-            self.building_can_enter(id, clicked, rules)
-        })
+/// What_Action on a Cell for a Building:
+/// `BuildingClass::What_Action_OnCell @ 0x00447540` around Techno
+/// `0x00700600`, in the rungs a Move click reaches. In order:
+/// - a building [`Self::takes_rally_point`] refuses for `viewer` answers
+///   0: another House's, or one the player cannot order (Techno
+///   `0x00700ACE`, Building `0x00447617..0x0044762A`);
+/// - a rally-line type (vt+0x284, `0x00455DA0`) answers Move, whatever
+///   rung Techno reached (`0x0044774B..0x00447768`);
+/// - an UndeploysInto type asks Techno without the mouse-over argument
+///   (`0x004475A0`), so its own Can_Enter_Cell ([`Self::building_can_enter`])
+///   decides the cursor as it does the click
+///   ([`Self::techno_cell_move_rungs`]): a Construction Yard over water
+///   answers NoMove, and the Slave Miner's yard always moves.
+///
+/// Callers ask the attack rungs first ([`Self::cell_attack_rung_admits`]),
+/// and the Ctrl+Alt guard rung (`0x00700815..0x007008A3`), which only a
+/// building without a rally line keeps. The cursor answers the Harvest 6
+/// over mapped Tiberium (`0x00447563..0x004475EE`), which the click treats
+/// as Move (`0x004436F0`). InvisibleInGame's 0 (`0x0044754B`) is not
+/// modelled: no retail type with a rally line or UndeploysInto sets it.
+fn building_cell_move_action(
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    fog: &crate::sim::vision::FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    control: &ControlProjection<'_>,
+    viewer: InternedId,
+    id: u64,
+    cell: (u16, u16),
+    query: CellActionQuery,
+    rules: &RuleSet,
+) -> Result<MoveAction, String> {
+    if !local_takes_rally_point_with(
+        entities, interner, session, houses, control, id, viewer, rules,
+    ) {
+        return Ok(MoveAction::None);
     }
+    let entity = entities.get(id).ok_or("What_Action receiver disappeared")?;
+    let object = interner
+        .object_type(entity.type_ref(), rules)
+        .ok_or("What_Action receiver lacks its type")?;
+    if object.has_rally_line() {
+        return Ok(MoveAction::Move);
+    }
+    let terrain = resolved_terrain.ok_or("What_Action needs map cells")?;
+    let cells = NativeCellQuery::isolated(terrain);
+    let clicked = (cell.0 as i16, cell.1 as i16);
+    let in_playfield = cell_is_in_playfield_height_aware_in_query(
+        (i32::from(clicked.0), i32::from(clicked.1)),
+        playfield_bounds,
+        Some(terrain),
+        Some(&cells),
+    );
+    let query = CellActionQuery {
+        mouse_over: false,
+        ..query
+    };
+    crate::sim::world::Simulation::techno_cell_move_rungs(
+        object,
+        in_playfield,
+        query,
+        rules,
+        || {
+            building_can_enter(
+                playfield_bounds,
+                object_placement_scope_depth,
+                occupancy,
+                raw_occupation,
+                entities,
+                interner,
+                terrain_objects,
+                session,
+                debug_tools,
+                fog,
+                alliances,
+                teams,
+                houses,
+                resolved_terrain,
+                overlays,
+                ares_firestorm,
+                id,
+                clicked,
+                rules,
+            )
+        },
+    )
+}
 
+impl Simulation {
     /// Building What_Action_OnObject's factory rungs
     /// (`BuildingClass::What_Action_OnObject @ 0x00447210`,
     /// `0x0044744E..0x0044750B`) for a building whose Techno answer over the
@@ -362,137 +632,216 @@ impl Simulation {
         target: u64,
         rules: &RuleSet,
     ) -> Result<MoveAction, String> {
-        use crate::rules::object_type::FactoryType;
-        let entity = self
-            .substrate
-            .entities
-            .get(id)
-            .ok_or("What_Action receiver disappeared")?;
-        let object = self
-            .interner
-            .object_type(entity.type_ref(), rules)
-            .ok_or("What_Action receiver lacks its type")?;
-        if !matches!(
-            object.factory_type(),
-            Some(FactoryType::InfantryType | FactoryType::UnitType)
-        ) {
-            return Ok(MoveAction::Move);
-        }
-        let terrain = self
-            .resolved_terrain
-            .as_ref()
-            .ok_or("What_Action needs map cells")?;
-        let cells = NativeCellQuery::isolated(terrain);
-        let coords = ground_pose::target_get_coords(TargetKind::Entity(target), self, Some(&cells))
-            .ok_or("What_Action target disappeared")?;
-        // `CDQ; AND EDX,0xFF; ADD; SAR 8` (`0x0044745D..0x00447479`), kept
-        // as the signed words the rungs read.
-        let cell = (
-            crate::util::lepton::lepton_to_cell_packed(coords.x),
-            crate::util::lepton::lepton_to_cell_packed(coords.y),
-        );
-        let centre = DriveCoord {
-            x: i32::from(cell.0) * 256 + 0x80,
-            y: i32::from(cell.1) * 256 + 0x80,
-            z: 0,
-        };
-        let mut action = MoveAction::Move;
-        if !self.building_in_same_zone_as_coords(&cells, id, centre, rules)? {
-            action = MoveAction::NoMove;
-        }
-        let looked = cells.lookup(cell);
-        if cells.flags(looked) & crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL == 0
-            && terrain.native_cell_zone_type(looked)
-                != crate::map::resolved_terrain::zone_class::GROUND
-        {
-            return Ok(MoveAction::NoMove);
-        }
-        Ok(action)
-    }
-
-    /// `TechnoClass::IsInSameZoneAsCoords @ 0x00707F60` (vt+0x2CC), the body
-    /// a Building keeps; the Foot classes override the slot. Can_Reach_Zone
-    /// (`0x0056D100`, [`ZoneGrid::can_reach_native`], which answers true for
-    /// MovementZone -1) from the Cell of the building's vt+0x4C coordinate
-    /// with no requester (`0x00447E90`), on its ShouldBeOnBridge layer
-    /// (vt+0xBC, `0x005F6A70`), with its type's MovementZone (`+0x5B4`), to
-    /// `coord`'s Cell with that Cell's structural bridge flag
-    /// (`+0x140 & 0x100`), and vt+0x320's 0 as the fringe argument. A
-    /// NullCoord `coord` answers true natively (`0x00707F7F..0x00707FA7`);
-    /// the one caller passes a Cell centre, which never is.
-    fn building_in_same_zone_as_coords(
-        &self,
-        cells: &NativeCellQuery<'_>,
-        id: u64,
-        coord: DriveCoord,
-        rules: &RuleSet,
-    ) -> Result<bool, String> {
-        let entity = self
-            .substrate
-            .entities
-            .get(id)
-            .ok_or("IsInSameZoneAsCoords receiver disappeared")?;
-        let object = self
-            .interner
-            .object_type(entity.type_ref(), rules)
-            .ok_or("IsInSameZoneAsCoords receiver lacks its type")?;
-        let cell = crate::util::lepton::lepton_to_cell_packed;
-        let destination = (cell(coord.x), cell(coord.y));
-        let navigation =
-            self.navigation_target_coordinate(NavTargetRef::Object { id }, None, rules)?;
-        let source = (cell(navigation.x), cell(navigation.y));
-        let destination_bridge = cells.flags(cells.lookup(destination))
-            & crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL
-            != 0;
-        let source_bridge = ground_pose::navigation_should_be_on_bridge(
-            cells,
-            navigation,
-            ground_pose::object_location(entity, self.resolved_terrain.as_ref()),
-            entity.on_bridge(),
-            false,
-        )?;
-        let (Some(zones), Some(bounds), Some(height)) = (
-            self.zone_grid.as_ref(),
-            self.playfield_bounds,
+        building_object_move_action(
+            self.playfield_bounds(),
             self.playfield_size_height(),
-        ) else {
-            return Err("IsInSameZoneAsCoords needs native zone topology".into());
-        };
-        zones
-            .can_reach_native(
-                cells,
-                ZoneQueryCell::Copied(source),
-                ZoneQueryCell::Copied(destination),
-                object.movement_zone,
-                source_bridge,
-                destination_bridge,
-                false,
-                bounds,
-                (bounds.base, height),
-            )
-            .ok_or_else(|| "IsInSameZoneAsCoords lacks native zone topology".into())
+            &self.substrate.entities,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            self.map.zone_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            id,
+            target,
+            rules,
+        )
     }
+}
 
+/// Building What_Action_OnObject's factory rungs
+/// (`BuildingClass::What_Action_OnObject @ 0x00447210`,
+/// `0x0044744E..0x0044750B`) for a building whose Techno answer over the
+/// object `target` was Move, the force-move key held. An Infantry or Unit
+/// factory (Type+0xEB8) answers NoMove when
+/// [`Self::building_in_same_zone_as_coords`] refuses the centre, at height
+/// 0, of the Cell of `target`'s GetCoords (vt+0x48), or when that Cell
+/// has no structural high bridge (`+0x140 & 0x100`) and its zone type
+/// (`+0x4C`, RecalcZoneType) is not ground. Any other building keeps
+/// Move. The `AircraftType` arm (`0x0044749B`) is never reached: vt+0xA0
+/// (`0x0044F5C0`) refuses an airfield first, which answers Select.
+pub fn building_object_move_action(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    zone_grid: Option<&ZoneGrid>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    target: u64,
+    rules: &RuleSet,
+) -> Result<MoveAction, String> {
+    use crate::rules::object_type::FactoryType;
+    let entity = entities.get(id).ok_or("What_Action receiver disappeared")?;
+    let object = interner
+        .object_type(entity.type_ref(), rules)
+        .ok_or("What_Action receiver lacks its type")?;
+    if !matches!(
+        object.factory_type(),
+        Some(FactoryType::InfantryType | FactoryType::UnitType)
+    ) {
+        return Ok(MoveAction::Move);
+    }
+    let terrain = resolved_terrain.ok_or("What_Action needs map cells")?;
+    let cells = NativeCellQuery::isolated(terrain);
+    let coords = ground_pose::target_get_coords(
+        TargetKind::Entity(target),
+        entities,
+        voxel_anims,
+        terrain_objects,
+        Some(&cells),
+    )
+    .ok_or("What_Action target disappeared")?;
+    // `CDQ; AND EDX,0xFF; ADD; SAR 8` (`0x0044745D..0x00447479`), kept
+    // as the signed words the rungs read.
+    let cell = (
+        crate::util::lepton::lepton_to_cell_packed(coords.x),
+        crate::util::lepton::lepton_to_cell_packed(coords.y),
+    );
+    let centre = DriveCoord {
+        x: i32::from(cell.0) * 256 + 0x80,
+        y: i32::from(cell.1) * 256 + 0x80,
+        z: 0,
+    };
+    let mut action = MoveAction::Move;
+    if !building_in_same_zone_as_coords(
+        playfield_bounds,
+        playfield_size_height,
+        entities,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        zone_grid,
+        resolved_terrain,
+        &cells,
+        id,
+        centre,
+        rules,
+    )? {
+        action = MoveAction::NoMove;
+    }
+    let looked = cells.lookup(cell);
+    if cells.flags(looked) & crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL == 0
+        && terrain.native_cell_zone_type(looked) != crate::map::resolved_terrain::zone_class::GROUND
+    {
+        return Ok(MoveAction::NoMove);
+    }
+    Ok(action)
+}
+
+/// `TechnoClass::IsInSameZoneAsCoords @ 0x00707F60` (vt+0x2CC), the body
+/// a Building keeps; the Foot classes override the slot. Can_Reach_Zone
+/// (`0x0056D100`, [`ZoneGrid::can_reach_native`], which answers true for
+/// MovementZone -1) from the Cell of the building's vt+0x4C coordinate
+/// with no requester (`0x00447E90`), on its ShouldBeOnBridge layer
+/// (vt+0xBC, `0x005F6A70`), with its type's MovementZone (`+0x5B4`), to
+/// `coord`'s Cell with that Cell's structural bridge flag
+/// (`+0x140 & 0x100`), and vt+0x320's 0 as the fringe argument. A
+/// NullCoord `coord` answers true natively (`0x00707F7F..0x00707FA7`);
+/// the one caller passes a Cell centre, which never is.
+fn building_in_same_zone_as_coords(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    zone_grid: Option<&ZoneGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    cells: &NativeCellQuery<'_>,
+    id: u64,
+    coord: DriveCoord,
+    rules: &RuleSet,
+) -> Result<bool, String> {
+    let entity = entities
+        .get(id)
+        .ok_or("IsInSameZoneAsCoords receiver disappeared")?;
+    let object = interner
+        .object_type(entity.type_ref(), rules)
+        .ok_or("IsInSameZoneAsCoords receiver lacks its type")?;
+    let cell = crate::util::lepton::lepton_to_cell_packed;
+    let destination = (cell(coord.x), cell(coord.y));
+    let navigation = navigation_target_coordinate(
+        entities,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        terrain,
+        NavTargetRef::Object { id },
+        None,
+        rules,
+    )?;
+    let source = (cell(navigation.x), cell(navigation.y));
+    let destination_bridge = cells.flags(cells.lookup(destination))
+        & crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL
+        != 0;
+    let source_bridge = ground_pose::navigation_should_be_on_bridge(
+        cells,
+        navigation,
+        ground_pose::object_location(entity, terrain),
+        entity.on_bridge(),
+        false,
+    )?;
+    let (Some(zones), Some(bounds), Some(height)) =
+        (zone_grid, playfield_bounds, playfield_size_height)
+    else {
+        return Err("IsInSameZoneAsCoords needs native zone topology".into());
+    };
+    zones
+        .can_reach_native(
+            cells,
+            ZoneQueryCell::Copied(source),
+            ZoneQueryCell::Copied(destination),
+            object.movement_zone,
+            source_bridge,
+            destination_bridge,
+            false,
+            bounds,
+            (bounds.base, height),
+        )
+        .ok_or_else(|| "IsInSameZoneAsCoords lacks native zone topology".into())
+}
+
+impl Simulation {
     /// The Cell a left click's receivers are asked about: the selection's
     /// click loop clamps the clicked Cell to the playfield
     /// (`Clamp_To_Playfield @ 0x00586E50`, `0x004AE77E`) before any receiver's
     /// What_Action on it. Without bounds or map cells it keeps the Cell:
     /// VERA-internal, as a live gamemd session always has both.
     pub fn clamped_click_cell(&self, cell: (u16, u16)) -> (u16, u16) {
-        let (Some(bounds), Some(terrain)) = (self.playfield_bounds, self.resolved_terrain.as_ref())
-        else {
-            return cell;
-        };
-        let cells = NativeCellQuery::isolated(terrain);
-        let (x, y) = crate::sim::cell_rect::clamp_cell_to_playfield(
-            (i32::from(cell.0 as i16), i32::from(cell.1 as i16)),
-            bounds,
-            Some(terrain),
-            Some(&cells),
-        );
-        (x as u16, y as u16)
+        clamped_click_cell(
+            self.playfield_bounds(),
+            self.map.resolved_terrain.as_ref(),
+            cell,
+        )
     }
+}
 
+/// The Cell a left click's receivers are asked about: the selection's
+/// click loop clamps the clicked Cell to the playfield
+/// (`Clamp_To_Playfield @ 0x00586E50`, `0x004AE77E`) before any receiver's
+/// What_Action on it. Without bounds or map cells it keeps the Cell:
+/// VERA-internal, as a live gamemd session always has both.
+pub fn clamped_click_cell(
+    playfield_bounds: Option<PlayfieldBounds>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    cell: (u16, u16),
+) -> (u16, u16) {
+    let (Some(bounds), Some(terrain)) = (playfield_bounds, resolved_terrain) else {
+        return cell;
+    };
+    let cells = NativeCellQuery::isolated(terrain);
+    let (x, y) = crate::sim::cell_rect::clamp_cell_to_playfield(
+        (i32::from(cell.0 as i16), i32::from(cell.1 as i16)),
+        bounds,
+        Some(terrain),
+        Some(&cells),
+    );
+    (x as u16, y as u16)
+}
+
+impl Simulation {
     /// Whether Techno What_Action on a Cell (`0x00700600`) reaches its
     /// unforced Attack rung for `id` (`0x007008A6..0x007009F1`). The caller
     /// then resolves that rung's tail (vt+0xA0 or InRange, answering 5) the
@@ -525,9 +874,79 @@ impl Simulation {
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
     ) -> bool {
-        self.cell_attack_rung_admits_with(&self.control_projection(), id, cell, rules, registry)
+        cell_attack_rung_admits(
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
+            id,
+            cell,
+            rules,
+            registry,
+        )
     }
+}
 
+/// Whether Techno What_Action on a Cell (`0x00700600`) reaches its
+/// unforced Attack rung for `id` (`0x007008A6..0x007009F1`). The caller
+/// then resolves that rung's tail (vt+0xA0 or InRange, answering 5) the
+/// way it resolves a forced shot at the Cell. In order:
+/// - 0 for a berserk or warped object (`0x00700609`, `0x00700731`,
+///   `0x00700743`), and the rung needs a human player's object
+///   (`0x007008AC`) holding a current weapon (vt+0x3F4, `0x007008BD`);
+/// - the Cell must hold a LegalTarget overlay (`0x0070092E..0x0070093E`)
+///   or be a destroyable cliff (`0x00486900`) for a warhead without
+///   `Fire=` (`0x00700908..0x00700924`);
+/// - then it attacks with no overlay (the cliff), a live veinhole monster,
+///   or a Wall overlay its owner (`CellClass+0x50`) is not allied with
+///   (`0x0070097E`), when the warhead has `Wall=`, or `Wood=` against an
+///   `Armor=wood` overlay (`0x007009C8..0x007009F1`);
+/// - a Cell this rung refuses, or whose tail refuses, reaches the
+///   TerrainFire rung (`0x00700A46..0x00700AA6`): [`Self::fires_at_terrain`],
+///   then the same tail. The tails match, so it admits here.
+///
+/// The planning rung before it (`0x00700840`) never answers in YR; see
+/// [`Self::cell_move_action`]. Residuals: the fogged-object scan
+/// behind the scenario's FogOfWar flag
+/// (`0x00700761..0x0070080F`: a fogged enemy building admits the rung)
+/// and the veinhole monster (`0x00700990`, no VERA owner) are not
+/// modelled. The scan's fogged-overlay arm never fires: no overlay fog
+/// record exists (`0x004D0980` has no caller).
+pub fn cell_attack_rung_admits(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
+    id: u64,
+    cell: (u16, u16),
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+) -> bool {
+    cell_attack_rung_admits_with(
+        entities,
+        interner,
+        terrain_objects,
+        alliances,
+        terrain,
+        overlays,
+        session.binary_frame(),
+        &control_projection(session, houses),
+        id,
+        cell,
+        rules,
+        registry,
+    )
+}
+
+impl Simulation {
     pub fn cell_attack_rung_admits_with(
         &self,
         control: &ControlProjection<'_>,
@@ -536,63 +955,93 @@ impl Simulation {
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
     ) -> bool {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return false;
-        };
-        if entity.berserk.is_active()
-            || entity.is_warped_out()
-            || entity.is_warping_in()
-            || !control.can_order(entity.owner())
-        {
-            return false;
-        }
-        let Some(object) = self.interner.object_type(entity.type_ref(), rules) else {
-            return false;
-        };
-        let Some(weapon) = crate::sim::combat::combat_weapon::current_weapon(
-            entity,
-            object,
+        cell_attack_rung_admits_with(
             &self.substrate.entities,
-            rules,
             &self.interner,
-        ) else {
-            return false;
-        };
-        let warhead = rules.weapon_warhead(weapon);
-        let overlay_cell = self
-            .overlay_grid
-            .as_ref()
-            .map(|grid| grid.cell(cell.0, cell.1));
-        let overlay = overlay_cell
-            .and_then(|cell| cell.overlay_id)
-            .and_then(|overlay_id| registry?.flags(overlay_id));
-        let cliff = self
-            .resolved_terrain
-            .as_ref()
-            .is_some_and(|terrain| terrain.is_destroyable_cliff(cell.0, cell.1))
-            && !warhead.is_some_and(|warhead| warhead.fire);
-        let attack_rung = match overlay {
-            _ if !(overlay.is_some_and(|overlay| overlay.legal_target) || cliff) => false,
-            None => true,
-            Some(overlay) => {
-                let enemy_owned =
-                    overlay_cell
-                        .and_then(|cell| cell.wall_owner)
-                        .is_some_and(|owner| {
-                            !self
-                                .house_alliances
-                                .is_allied(&self.interner, owner, entity.owner())
-                        });
-                enemy_owned
-                    && overlay.wall
-                    && warhead.is_some_and(|warhead| {
-                        warhead.wall || (warhead.wood && overlay.armor_is_wood)
-                    })
-            }
-        };
-        attack_rung || self.fires_at_terrain(id, &TargetKind::Cell(cell.0, cell.1), rules, registry)
+            &self.terrain_objects,
+            &self.house_alliances,
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
+            self.session.binary_frame(),
+            control,
+            id,
+            cell,
+            rules,
+            registry,
+        )
     }
+}
 
+pub fn cell_attack_rung_admits_with(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    alliances: &HouseAlliances,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
+    binary_frame: u32,
+    control: &ControlProjection<'_>,
+    id: u64,
+    cell: (u16, u16),
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+) -> bool {
+    let Some(entity) = entities.get(id) else {
+        return false;
+    };
+    if entity.berserk.is_active()
+        || entity.is_warped_out()
+        || entity.is_warping_in()
+        || !control.can_order(entity.owner())
+    {
+        return false;
+    }
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+        return false;
+    };
+    let Some(weapon) = crate::sim::combat::combat_weapon::current_weapon(
+        entity, object, entities, rules, interner,
+    ) else {
+        return false;
+    };
+    let warhead = rules.weapon_warhead(weapon);
+    let overlay_cell = overlays.map(|grid| grid.cell(cell.0, cell.1));
+    let overlay = overlay_cell
+        .and_then(|cell| cell.overlay_id)
+        .and_then(|overlay_id| registry?.flags(overlay_id));
+    let cliff = resolved_terrain
+        .is_some_and(|terrain| terrain.is_destroyable_cliff(cell.0, cell.1))
+        && !warhead.is_some_and(|warhead| warhead.fire);
+    let attack_rung = match overlay {
+        _ if !(overlay.is_some_and(|overlay| overlay.legal_target) || cliff) => false,
+        None => true,
+        Some(overlay) => {
+            let enemy_owned = overlay_cell
+                .and_then(|cell| cell.wall_owner)
+                .is_some_and(|owner| !alliances.is_allied(interner, owner, entity.owner()));
+            enemy_owned
+                && overlay.wall
+                && warhead
+                    .is_some_and(|warhead| warhead.wall || (warhead.wood && overlay.armor_is_wood))
+        }
+    };
+    attack_rung
+        || fires_at_terrain(
+            entities,
+            interner,
+            terrain_objects,
+            alliances,
+            resolved_terrain,
+            overlays,
+            binary_frame,
+            id,
+            &TargetKind::Cell(cell.0, cell.1),
+            rules,
+            registry,
+        )
+}
+
+impl Simulation {
     /// TechnoClass vt+0x398 (`0x0070EF00`, which no class overrides):
     /// whether `id`'s weapon may fire at `target` as terrain. SelectWeapon
     /// (vt+0x2E4) and GetWeapon (vt+0x3F8) pick the weapon; without one it
@@ -614,75 +1063,103 @@ impl Simulation {
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
     ) -> bool {
-        use crate::sim::combat::combat_weapon;
-
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return false;
-        };
-        let Some(object) = self.interner.object_type(entity.type_ref(), rules) else {
-            return false;
-        };
-        let cells = self
-            .resolved_terrain
-            .as_ref()
-            .map(NativeCellQuery::isolated);
-        // Only the WeaponType is tested (`0x0070EF1B..0x0070EF1F`), never
-        // its warhead.
-        let Some(weapon) = combat_weapon::select_weapon_index_against_in_query(
-            rules,
-            entity,
-            object,
-            &combat_weapon::attacker_facts(entity, object),
-            Some(target),
-            self,
+        fires_at_terrain(
+            &self.substrate.entities,
             &self.interner,
-            cells.as_ref(),
-            Some(&self.house_alliances),
+            &self.terrain_objects,
+            &self.house_alliances,
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
+            self.session.binary_frame(),
+            id,
+            target,
+            rules,
+            registry,
         )
-        .and_then(|index| {
-            combat_weapon::get_weapon(
-                entity,
-                object,
-                index,
-                &self.substrate.entities,
-                rules,
-                &self.interner,
-            )
-        }) else {
-            return false;
-        };
-        let terrain_fire = weapon.terrain_fire;
-        match *target {
-            TargetKind::Entity(target_id) if self.terrain_objects().get(target_id).is_some() => {
-                rules.general.tree_targeting || terrain_fire
-            }
-            _ if !terrain_fire => false,
-            TargetKind::Cell(x, y) => self
-                .overlay_grid
-                .as_ref()
-                .and_then(|grid| grid.cell(x, y).overlay_id)
-                .and_then(|overlay_id| registry?.flags(overlay_id))
-                .is_some_and(|overlay| overlay.is_a_rock),
-            // Infantry's vt+0xD0 answers the current player for no worn
-            // house (`0x005226C0`); the asker's owner stands in for it.
-            TargetKind::Entity(target_id) => {
-                self.substrate
-                    .entities
-                    .get(target_id)
-                    .is_some_and(|target| {
-                        target
-                            .seldom
-                            .disguise
-                            .as_ref()
-                            .is_some_and(|disguise| disguise.is_disguised())
-                            && target
-                                .disguise_house(true, Some(entity.owner()), false)
-                                .is_none()
-                    })
-            }
-        }
     }
+}
 
+/// TechnoClass vt+0x398 (`0x0070EF00`, which no class overrides):
+/// whether `id`'s weapon may fire at `target` as terrain. SelectWeapon
+/// (vt+0x2E4) and GetWeapon (vt+0x3F8) pick the weapon; without one it
+/// answers no (`0x0070EF1F`). Then:
+/// - a Terrain object (`0x0070EF29..0x0070EF4B`) answers
+///   `[CombatDamage] TreeTargeting=` (`Rules+0x17E9`) or the weapon's
+///   `TerrainFire=` (`+0x138`);
+/// - anything else needs `TerrainFire=` (`0x0070EF53`), then a Cell whose
+///   overlay is `IsARock=` (`OverlayType+0x2B5`, `0x0070EF61..0x0070EF82`),
+///   or an object that IsDisguised (vt+0xC4, `+0x1D8`) and wears no house
+///   (vt+0xD0(1), `0x0070EF8C..0x0070EFB2`), as a Mirage worn as a tree.
+///
+/// Retail rules give `TerrainFire=` only to `TankMakeupKit`, which no
+/// type carries, and leave `TreeTargeting=` off; a map may set either.
+pub fn fires_at_terrain(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    alliances: &HouseAlliances,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
+    binary_frame: u32,
+    id: u64,
+    target: &TargetKind,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+) -> bool {
+    use crate::sim::combat::combat_weapon;
+
+    let Some(entity) = entities.get(id) else {
+        return false;
+    };
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+        return false;
+    };
+    let cells = terrain.map(NativeCellQuery::isolated);
+    // Only the WeaponType is tested (`0x0070EF1B..0x0070EF1F`), never
+    // its warhead.
+    let Some(weapon) = combat_weapon::select_weapon_index_against_in_query(
+        rules,
+        entity,
+        object,
+        &combat_weapon::attacker_facts(entity, object),
+        Some(target),
+        entities,
+        terrain_objects,
+        overlays,
+        binary_frame,
+        interner,
+        cells.as_ref(),
+        Some(alliances),
+    )
+    .and_then(|index| combat_weapon::get_weapon(entity, object, index, entities, rules, interner)) else {
+        return false;
+    };
+    let terrain_fire = weapon.terrain_fire;
+    match *target {
+        TargetKind::Entity(target_id) if terrain_objects.get(target_id).is_some() => {
+            rules.general.tree_targeting || terrain_fire
+        }
+        _ if !terrain_fire => false,
+        TargetKind::Cell(x, y) => overlays
+            .and_then(|grid| grid.cell(x, y).overlay_id)
+            .and_then(|overlay_id| registry?.flags(overlay_id))
+            .is_some_and(|overlay| overlay.is_a_rock),
+        // Infantry's vt+0xD0 answers the current player for no worn
+        // house (`0x005226C0`); the asker's owner stands in for it.
+        TargetKind::Entity(target_id) => entities.get(target_id).is_some_and(|target| {
+            target
+                .seldom
+                .disguise
+                .as_ref()
+                .is_some_and(|disguise| disguise.is_disguised())
+                && target
+                    .disguise_house(true, Some(entity.owner()), false)
+                    .is_none()
+        }),
+    }
+}
+
+impl Simulation {
     /// `MapClass::IsShrouded @ 0x00586360` for `viewer` at a clicked Cell's
     /// coordinate, as Foot What_Action's shroud rung and the Unit harvest
     /// rungs' gate ask it ([`Self::cell_move_action`]); the cursor asks it for
@@ -692,18 +1169,30 @@ impl Simulation {
         viewer: InternedId,
         cell: (u16, u16),
     ) -> Result<bool, String> {
-        let terrain = self
-            .resolved_terrain
-            .as_ref()
-            .ok_or("IsShrouded needs map cells")?;
-        clicked_cell_shrouded(
-            &self.fog,
-            &NativeCellQuery::isolated(terrain),
-            viewer,
-            (cell.0 as i16, cell.1 as i16),
-        )
+        clicked_cell_is_shrouded(&self.fog, self.map.resolved_terrain.as_ref(), viewer, cell)
     }
+}
 
+/// `MapClass::IsShrouded @ 0x00586360` for `viewer` at a clicked Cell's
+/// coordinate, as Foot What_Action's shroud rung and the Unit harvest
+/// rungs' gate ask it ([`Self::cell_move_action`]); the cursor asks it for
+/// a Building's harvest rung and the Cell attack rung.
+pub fn clicked_cell_is_shrouded(
+    fog: &crate::sim::vision::FogState,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    viewer: InternedId,
+    cell: (u16, u16),
+) -> Result<bool, String> {
+    let terrain = resolved_terrain.ok_or("IsShrouded needs map cells")?;
+    clicked_cell_shrouded(
+        fog,
+        &NativeCellQuery::isolated(terrain),
+        viewer,
+        (cell.0 as i16, cell.1 as i16),
+    )
+}
+
+impl Simulation {
     /// Foot What_Action's shroud rung over a Cell
     /// (`FootClass::What_Action_OnCell @ 0x004DDDE0`) for Techno's nonzero
     /// answer: over a Cell centre, raised to a bridge deck, that `viewer`'s
@@ -720,25 +1209,60 @@ impl Simulation {
         cell: (u16, u16),
         rules: &RuleSet,
     ) -> Option<MoveAction> {
-        let entity = self.substrate.entities.get(id)?;
-        if entity.category() == EntityCategory::Structure {
-            return None;
-        }
-        let object = self.interner.object_type(entity.type_ref(), rules)?;
-        let terrain = self.resolved_terrain.as_ref()?;
-        let cells = NativeCellQuery::isolated(terrain);
-        let clicked = (cell.0 as i16, cell.1 as i16);
-        let in_playfield = cell_is_in_playfield_height_aware_in_query(
-            (i32::from(clicked.0), i32::from(clicked.1)),
-            self.playfield_bounds,
-            Some(terrain),
-            Some(&cells),
-        );
-        foot_cell_shroud_rung(&self.fog, &cells, viewer, object, clicked, in_playfield)
-            .ok()
-            .flatten()
+        foot_cell_shroud_action(
+            self.playfield_bounds(),
+            &self.substrate.entities,
+            &self.interner,
+            &self.fog,
+            self.map.resolved_terrain.as_ref(),
+            viewer,
+            id,
+            cell,
+            rules,
+        )
     }
+}
 
+/// Foot What_Action's shroud rung over a Cell
+/// (`FootClass::What_Action_OnCell @ 0x004DDDE0`) for Techno's nonzero
+/// answer: over a Cell centre, raised to a bridge deck, that `viewer`'s
+/// map shrouds (`IsShrouded 0x00586360`), a Foot answers Move for a
+/// `MoveToShroud=` type in the playfield, else NoMove
+/// (`0x004DDE64..0x004DDEBE`). The Move rungs' answer goes through it
+/// ([`Self::cell_move_action`]); the input layer asks it of the Cell
+/// attack rungs' Attack. None keeps the answer: a Building has no Foot
+/// wrapper (`0x00447540`).
+pub fn foot_cell_shroud_action(
+    playfield_bounds: Option<PlayfieldBounds>,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    fog: &crate::sim::vision::FogState,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    viewer: InternedId,
+    id: u64,
+    cell: (u16, u16),
+    rules: &RuleSet,
+) -> Option<MoveAction> {
+    let entity = entities.get(id)?;
+    if entity.category() == EntityCategory::Structure {
+        return None;
+    }
+    let object = interner.object_type(entity.type_ref(), rules)?;
+    let terrain = resolved_terrain?;
+    let cells = NativeCellQuery::isolated(terrain);
+    let clicked = (cell.0 as i16, cell.1 as i16);
+    let in_playfield = cell_is_in_playfield_height_aware_in_query(
+        (i32::from(clicked.0), i32::from(clicked.1)),
+        playfield_bounds,
+        Some(terrain),
+        Some(&cells),
+    );
+    foot_cell_shroud_rung(fog, &cells, viewer, object, clicked, in_playfield)
+        .ok()
+        .flatten()
+}
+
+impl Simulation {
     /// The Cell a Foot's Move click resolves, before event encoding. The
     /// selection's click loop (`0x004AE94E..0x004AE990`) asks each receiver's
     /// own What_Action ([`Self::cell_move_action`], `0x004AE976`); its
@@ -767,8 +1291,25 @@ impl Simulation {
         shift: bool,
         rules: &RuleSet,
     ) -> Result<Option<(u16, u16)>, String> {
-        self.cell_click_destination_with(
-            &self.control_projection(),
+        cell_click_destination(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.fog,
+            &self.house_alliances,
+            &self.team_script_vm,
+            &self.houses,
+            self.map.zone_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
+            &self.ares_firestorm,
             viewer,
             id,
             clicked,
@@ -776,7 +1317,82 @@ impl Simulation {
             rules,
         )
     }
+}
 
+/// The Cell a Foot's Move click resolves, before event encoding. The
+/// selection's click loop (`0x004AE94E..0x004AE990`) asks each receiver's
+/// own What_Action ([`Self::cell_move_action`], `0x004AE976`); its
+/// ClickedAction (vt+0x140: Unit `0x00738910`, Infantry `0x0051F250`,
+/// Aircraft `0x00417C80`, then Foot `0x004D7D50`) sends Move and NoMove
+/// alike to the Cell resolver `0x004DE1D0` (`0x004D7EB5`, `0x004D806F`),
+/// whatever the locomotor. Refused before it:
+/// - action 0, which ClickedAction has no arm for (`0x004D7DCC..0x004D7DD2`);
+/// - NoMove for a deployed (6E0) Unit (`0x0073891D..0x00738933`) or for an
+///   Infantry in Doing27..30 (`0x0051F25D..0x0051F285`);
+/// - Harvest, whose case 6 sends ClickedMission Harvest instead
+///   (`0x004D7E8E`), which the click producers send first.
+///
+/// ClickedAction's outside-playfield refusal (`0x004D7DB3..0x004D7DBF`)
+/// never fires: outside the playfield What_Action answers NoMove or 0.
+/// The Berserk refusals (`0x004D7D58`, `0x0073893D`, `0x0051F28F`) are
+/// [`Self::click_order_receivers`], which the producers apply first.
+/// `None` sends no order. Native comparisons: walk_first_path.json
+/// `gi_reissue` (GI and MTNK What_Action and click rows) and
+/// walk_move_admission.json (the resolver).
+pub fn cell_click_destination(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    fog: &crate::sim::vision::FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    viewer: InternedId,
+    id: u64,
+    clicked: (u16, u16),
+    shift: bool,
+    rules: &RuleSet,
+) -> Result<Option<(u16, u16)>, String> {
+    cell_click_destination_with(
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope_depth,
+        occupancy,
+        raw_occupation,
+        entities,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        fog,
+        alliances,
+        teams,
+        houses,
+        zone_grid,
+        terrain,
+        overlays,
+        ares_firestorm,
+        &control_projection(session, houses),
+        viewer,
+        id,
+        clicked,
+        shift,
+        rules,
+    )
+}
+
+impl Simulation {
     pub fn cell_click_destination_with(
         &self,
         control: &ControlProjection<'_>,
@@ -786,98 +1402,26 @@ impl Simulation {
         shift: bool,
         rules: &RuleSet,
     ) -> Result<Option<(u16, u16)>, String> {
-        let action = self.cell_move_action_with(
+        cell_click_destination_with(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.fog,
+            &self.house_alliances,
+            &self.team_script_vm,
+            &self.houses,
+            self.map.zone_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
+            &self.ares_firestorm,
             control,
-            viewer,
-            id,
-            clicked,
-            CellActionQuery {
-                mouse_over: false,
-                shift,
-            },
-            rules,
-        )?;
-        let entity = self
-            .substrate
-            .entities
-            .get(id)
-            .ok_or("Cell click receiver disappeared")?;
-        let refused = match action {
-            MoveAction::None | MoveAction::Harvest => true,
-            MoveAction::EnterTunnel => {
-                // FootClass::ClickedAction_Cell 0x004D81A9..0x004D8231:
-                // follow both tube records. Issue Move one cell out from the
-                // far mouth, facing away from its own entry direction.
-                let Some(terrain) = self.resolved_terrain.as_ref() else {
-                    return Ok(None);
-                };
-                let cells = NativeCellQuery::isolated(terrain);
-                let Some(tube) = terrain
-                    .tube_for_native_cell(cells.lookup((clicked.0 as i16, clicked.1 as i16)))
-                else {
-                    return Ok(None);
-                };
-                let exit = cells.lookup((tube.exit.0 as i16, tube.exit.1 as i16));
-                let Some(reverse) = terrain.tube_for_native_cell(exit) else {
-                    return Ok(None);
-                };
-                let direction = (reverse.direction.wrapping_sub(4) & 7) as usize;
-                let (dx, dy) = crate::util::direction::DIRECTION_DELTAS[direction];
-                return Ok(Some((
-                    tube.exit.0.wrapping_add_signed(dx as i16),
-                    tube.exit.1.wrapping_add_signed(dy as i16),
-                )));
-            }
-            MoveAction::NoMove => match entity.category() {
-                EntityCategory::Unit => entity.is_fully_deployed(),
-                EntityCategory::Infantry => entity.infantry_deploy_doing(),
-                EntityCategory::Aircraft | EntityCategory::Structure => false,
-            },
-            MoveAction::Move => false,
-        };
-        if refused {
-            return Ok(None);
-        }
-        let object = self
-            .interner
-            .object_type(entity.type_ref(), rules)
-            .ok_or("Cell click receiver lacks its type")?;
-        let map = self.click_map()?;
-        let terrain = map.cells.terrain();
-        resolve_foot_cell_click(
-            &map,
-            &FootCellClick {
-                clicked: (clicked.0 as i16, clicked.1 as i16),
-                action: action.native(),
-                move_to_shroud: object.move_to_shroud,
-                teleporter: object.teleporter,
-                mover: self.click_mover(id, object)?,
-            },
-            |cell| {
-                Ok(crate::sim::vision::cell_ground_mapped(
-                    &self.fog, terrain, viewer, cell,
-                ))
-            },
-        )
-    }
-
-    /// Whether a Move click on `clicked` spawns the MoveFlash for receiver
-    /// `id`: ClickedAction_Cell re-asks its What_Action (`0x004D7DA6`,
-    /// [`Self::cell_move_action`]) and only Move (and 0x3E, which no Cell
-    /// What_Action answers) reaches the flash (`0x004D7EB5`). The selection's
-    /// first receiver alone asks: `Selection__DispatchMultiUnitOrder` clears
-    /// the latch `0x00822CF2` after each receiver (`0x004AE8CF`, `0x004AE935`,
-    /// `0x004AE98A`) and sets it again after the loop.
-    pub fn cell_click_flashes_move(
-        &self,
-        viewer: InternedId,
-        id: u64,
-        clicked: (u16, u16),
-        shift: bool,
-        rules: &RuleSet,
-    ) -> Result<bool, String> {
-        self.cell_click_flashes_move_with(
-            &self.control_projection(),
             viewer,
             id,
             clicked,
@@ -885,7 +1429,188 @@ impl Simulation {
             rules,
         )
     }
+}
 
+pub fn cell_click_destination_with(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    fog: &crate::sim::vision::FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    control: &ControlProjection<'_>,
+    viewer: InternedId,
+    id: u64,
+    clicked: (u16, u16),
+    shift: bool,
+    rules: &RuleSet,
+) -> Result<Option<(u16, u16)>, String> {
+    let action = cell_move_action_with(
+        playfield_bounds,
+        object_placement_scope_depth,
+        occupancy,
+        raw_occupation,
+        entities,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        fog,
+        alliances,
+        teams,
+        houses,
+        resolved_terrain,
+        overlays,
+        ares_firestorm,
+        control,
+        viewer,
+        id,
+        clicked,
+        CellActionQuery {
+            mouse_over: false,
+            shift,
+        },
+        rules,
+    )?;
+    let entity = entities.get(id).ok_or("Cell click receiver disappeared")?;
+    let refused = match action {
+        MoveAction::None | MoveAction::Harvest => true,
+        MoveAction::EnterTunnel => {
+            // FootClass::ClickedAction_Cell 0x004D81A9..0x004D8231:
+            // follow both tube records. Issue Move one cell out from the
+            // far mouth, facing away from its own entry direction.
+            let Some(terrain) = resolved_terrain else {
+                return Ok(None);
+            };
+            let cells = NativeCellQuery::isolated(terrain);
+            let Some(tube) =
+                terrain.tube_for_native_cell(cells.lookup((clicked.0 as i16, clicked.1 as i16)))
+            else {
+                return Ok(None);
+            };
+            let exit = cells.lookup((tube.exit.0 as i16, tube.exit.1 as i16));
+            let Some(reverse) = terrain.tube_for_native_cell(exit) else {
+                return Ok(None);
+            };
+            let direction = (reverse.direction.wrapping_sub(4) & 7) as usize;
+            let (dx, dy) = crate::util::direction::DIRECTION_DELTAS[direction];
+            return Ok(Some((
+                tube.exit.0.wrapping_add_signed(dx as i16),
+                tube.exit.1.wrapping_add_signed(dy as i16),
+            )));
+        }
+        MoveAction::NoMove => match entity.category() {
+            EntityCategory::Unit => entity.is_fully_deployed(),
+            EntityCategory::Infantry => entity.infantry_deploy_doing(),
+            EntityCategory::Aircraft | EntityCategory::Structure => false,
+        },
+        MoveAction::Move => false,
+    };
+    if refused {
+        return Ok(None);
+    }
+    let object = interner
+        .object_type(entity.type_ref(), rules)
+        .ok_or("Cell click receiver lacks its type")?;
+    let map = click_map(
+        playfield_bounds,
+        playfield_size_height,
+        occupancy,
+        raw_occupation,
+        terrain_objects,
+        zone_grid,
+        resolved_terrain,
+        overlays,
+        session.binary_frame(),
+    )?;
+    let terrain = map.cells.terrain();
+    resolve_foot_cell_click(
+        &map,
+        &FootCellClick {
+            clicked: (clicked.0 as i16, clicked.1 as i16),
+            action: action.native(),
+            move_to_shroud: object.move_to_shroud,
+            teleporter: object.teleporter,
+            mover: click_mover(entities, resolved_terrain, id, object)?,
+        },
+        |cell| {
+            Ok(crate::sim::vision::cell_ground_mapped(
+                fog, terrain, viewer, cell,
+            ))
+        },
+    )
+}
+
+/// Whether a Move click on `clicked` spawns the MoveFlash for receiver
+/// `id`: ClickedAction_Cell re-asks its What_Action (`0x004D7DA6`,
+/// [`Self::cell_move_action`]) and only Move (and 0x3E, which no Cell
+/// What_Action answers) reaches the flash (`0x004D7EB5`). The selection's
+/// first receiver alone asks: `Selection__DispatchMultiUnitOrder` clears
+/// the latch `0x00822CF2` after each receiver (`0x004AE8CF`, `0x004AE935`,
+/// `0x004AE98A`) and sets it again after the loop.
+#[cfg(any(test, feature = "test-support"))]
+pub fn cell_click_flashes_move(
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    fog: &crate::sim::vision::FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    viewer: InternedId,
+    id: u64,
+    clicked: (u16, u16),
+    shift: bool,
+    rules: &RuleSet,
+) -> Result<bool, String> {
+    cell_click_flashes_move_with(
+        playfield_bounds,
+        object_placement_scope_depth,
+        occupancy,
+        raw_occupation,
+        entities,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        fog,
+        alliances,
+        teams,
+        houses,
+        terrain,
+        overlays,
+        ares_firestorm,
+        &control_projection(session, houses),
+        viewer,
+        id,
+        clicked,
+        shift,
+        rules,
+    )
+}
+
+impl Simulation {
     pub fn cell_click_flashes_move_with(
         &self,
         control: &ControlProjection<'_>,
@@ -895,20 +1620,88 @@ impl Simulation {
         shift: bool,
         rules: &RuleSet,
     ) -> Result<bool, String> {
-        let action = self.cell_move_action_with(
+        cell_click_flashes_move_with(
+            self.playfield_bounds(),
+            self.object_placement_scope_depth(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.fog,
+            &self.house_alliances,
+            &self.team_script_vm,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
+            &self.ares_firestorm,
             control,
             viewer,
             id,
             clicked,
-            CellActionQuery {
-                mouse_over: false,
-                shift,
-            },
+            shift,
             rules,
-        )?;
-        Ok(action == MoveAction::Move)
+        )
     }
+}
 
+pub fn cell_click_flashes_move_with(
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    fog: &crate::sim::vision::FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    control: &ControlProjection<'_>,
+    viewer: InternedId,
+    id: u64,
+    clicked: (u16, u16),
+    shift: bool,
+    rules: &RuleSet,
+) -> Result<bool, String> {
+    let action = cell_move_action_with(
+        playfield_bounds,
+        object_placement_scope_depth,
+        occupancy,
+        raw_occupation,
+        entities,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        fog,
+        alliances,
+        teams,
+        houses,
+        terrain,
+        overlays,
+        ares_firestorm,
+        control,
+        viewer,
+        id,
+        clicked,
+        CellActionQuery {
+            mouse_over: false,
+            shift,
+        },
+        rules,
+    )?;
+    Ok(action == MoveAction::Move)
+}
+
+impl Simulation {
     /// Foot What_Action's shroud rung over an object
     /// (`FootClass::What_Action_OnObject @ 0x004DDED0`), which every Foot
     /// class asks before its own rungs (Unit `0x0073FD62`, Infantry
@@ -931,26 +1724,76 @@ impl Simulation {
         target: u64,
         rules: &RuleSet,
     ) -> Option<MoveAction> {
-        let entity = self.substrate.entities.get(id)?;
-        if entity.category() == EntityCategory::Structure
-            || self.session.game_mode() != crate::sim::scenario_session::ScenarioGameMode::Campaign
-        {
-            return None;
-        }
-        let object = self.interner.object_type(entity.type_ref(), rules)?;
-        let cells = NativeCellQuery::isolated(self.resolved_terrain.as_ref()?);
-        let coords =
-            ground_pose::target_get_coords(TargetKind::Entity(target), self, Some(&cells))?;
-        let point = grounded_coordinate(&cells, coords.x, coords.y).ok()?;
-        crate::sim::vision::point_is_shrouded(&self.fog, &cells, viewer, point).then_some(
-            if object.move_to_shroud {
-                MoveAction::Move
-            } else {
-                MoveAction::NoMove
-            },
+        foot_object_shroud_action(
+            &self.substrate.entities,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.fog,
+            self.map.resolved_terrain.as_ref(),
+            viewer,
+            id,
+            target,
+            rules,
         )
     }
+}
 
+/// Foot What_Action's shroud rung over an object
+/// (`FootClass::What_Action_OnObject @ 0x004DDED0`), which every Foot
+/// class asks before its own rungs (Unit `0x0073FD62`, Infantry
+/// `0x0051E44C`, Aircraft `0x00417CD3`): in a campaign (Session GameMode
+/// `[0x00A8B238]` 0, `0x004DDF5C..0x004DDF63`), Techno's nonzero answer
+/// (`0x004DDF58`) over an object whose coordinate (vt+0x48) on its ground,
+/// raised to a bridge deck (`0x004DDEE7..0x004DDF41`), `viewer`'s map
+/// shrouds (`IsShrouded 0x00586360`) becomes Move for a `MoveToShroud=`
+/// type (TechnoType+0xC8D), else NoMove (`0x004DDF65..0x004DDF7B`). The
+/// key rungs' answers (Shift, Alt, Ctrl+Alt) are Techno's too. Unlike the
+/// Cell wrapper (`0x004DDE64..0x004DDEBE`), it asks neither the playfield
+/// nor the planning action, and only in a campaign.
+///
+/// The caller asks it only of a nonzero answer. None keeps that answer,
+/// as for a Building, which has no Foot wrapper.
+pub fn foot_object_shroud_action(
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    fog: &crate::sim::vision::FogState,
+    terrain: Option<&ResolvedTerrainGrid>,
+    viewer: InternedId,
+    id: u64,
+    target: u64,
+    rules: &RuleSet,
+) -> Option<MoveAction> {
+    let entity = entities.get(id)?;
+    if entity.category() == EntityCategory::Structure
+        || session.game_mode() != crate::sim::scenario_session::ScenarioGameMode::Campaign
+    {
+        return None;
+    }
+    let object = interner.object_type(entity.type_ref(), rules)?;
+    let cells = NativeCellQuery::isolated(terrain?);
+    let coords = ground_pose::target_get_coords(
+        TargetKind::Entity(target),
+        entities,
+        voxel_anims,
+        terrain_objects,
+        Some(&cells),
+    )?;
+    let point = grounded_coordinate(&cells, coords.x, coords.y).ok()?;
+    crate::sim::vision::point_is_shrouded(fog, &cells, viewer, point).then_some(
+        if object.move_to_shroud {
+            MoveAction::Move
+        } else {
+            MoveAction::NoMove
+        },
+    )
+}
+
+impl Simulation {
     /// The class rungs of a Foot's What_Action over an object that turn the
     /// Techno action `action` into another Move action; each ClickedAction
     /// wrapper's re-ask (`0x007388A1`, `0x0051F1A1`) answers them too:
@@ -993,8 +1836,24 @@ impl Simulation {
         action: MoveAction,
         rules: &RuleSet,
     ) -> MoveAction {
-        self.foot_object_class_action_with(
-            &self.control_projection(),
+        foot_object_class_action(
+            self.playfield_bounds(),
+            self.object_placement_scope_depth(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.fog,
+            &self.house_alliances,
+            &self.team_script_vm,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
+            &self.ares_firestorm,
             viewer,
             id,
             target,
@@ -1002,7 +1861,94 @@ impl Simulation {
             rules,
         )
     }
+}
 
+/// The class rungs of a Foot's What_Action over an object that turn the
+/// Techno action `action` into another Move action; each ClickedAction
+/// wrapper's re-ask (`0x007388A1`, `0x0051F1A1`) answers them too:
+/// - the deployer rungs turn Move into NoMove for a player's Deployer in
+///   Doing27..30 (Infantry `0x0051EB81..0x0051EBD7`) and a player's
+///   deployed (6E0) IsSimpleDeployer (Unit `0x0074037A..0x007403AD`);
+/// - the tails turn 0 into NoMove for a player's Unit or Infantry it
+///   may control (vt+0xA0; Unit `0x007403EB..0x00740414`, Infantry
+///   `0x0051F05E..0x0051F08B`);
+/// - an Aircraft's 0 becomes its own What_Action on the Cell under the
+///   object's GetCoords (vt+0x48, `/256`), asked with 0 as its second
+///   argument (`0x00417D7C..0x00417DCB`): Move for a player's aircraft
+///   over an object it may not attack;
+/// - then a NoMove over an object worn as terrain becomes Move
+///   ([`Self::worn_as_terrain`]): Unit `0x00740440..0x00740476`, Infantry
+///   `0x0051F114..0x0051F14F`, Aircraft `0x00417EFE..0x00417F39`. The
+///   Infantry deployer rung returns before it.
+///
+/// The aircraft's cell query passes no Shift. Native asks it with the
+/// keys read live (third argument 0), but Shift's early Move only differs
+/// where the aircraft's Can_Enter_Cell refuses the Cell, which it never
+/// does in a session game ([`Self::aircraft_can_enter_cell`]).
+///
+/// The Aircraft wrapper's AirportBound rung (`0x00417CE9..0x00417CFE`)
+/// turns a base 0x1A into 0 for an `AirportBound=` type, but no base over
+/// an object is 0x1A for an aircraft: Techno's only 0x1A
+/// (`0x007001DD`) refuses an Aircraft actor (RTTI 2,
+/// `0x007001B4..0x007001BA`) and answers Move under Alt
+/// (`0x007001E9..0x00700217`), and Foot's wrapper (`0x004DDED0`) makes
+/// none. Ctrl+Alt over an object moves a Harrier, natively as here.
+///
+/// The Cell query's unforced Attack rung (`0x007008A6..`) answers before
+/// these Move rungs; the input layer asks it first
+/// (`context_order::aircraft_cell_attack_under_object`).
+pub fn foot_object_class_action(
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    fog: &crate::sim::vision::FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    viewer: InternedId,
+    id: u64,
+    target: u64,
+    action: MoveAction,
+    rules: &RuleSet,
+) -> MoveAction {
+    foot_object_class_action_with(
+        playfield_bounds,
+        object_placement_scope_depth,
+        occupancy,
+        raw_occupation,
+        entities,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        fog,
+        alliances,
+        teams,
+        houses,
+        terrain,
+        overlays,
+        ares_firestorm,
+        &control_projection(session, houses),
+        viewer,
+        id,
+        target,
+        action,
+        rules,
+    )
+}
+
+impl Simulation {
     pub fn foot_object_class_action_with(
         &self,
         control: &ControlProjection<'_>,
@@ -1012,99 +1958,227 @@ impl Simulation {
         action: MoveAction,
         rules: &RuleSet,
     ) -> MoveAction {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return action;
-        };
-        let Some(object) = self.interner.object_type(entity.type_ref(), rules) else {
-            return action;
-        };
-        if entity.category() == EntityCategory::Aircraft {
-            return self.aircraft_object_class_action(control, viewer, id, target, action, rules);
-        }
-        let human = control.can_order(entity.owner());
-        let action = match (entity.category(), action) {
-            // Returns at once (`0x0051EBCB..0x0051EBD7`), before the rung below.
-            (EntityCategory::Infantry, MoveAction::Move)
-                if human && object.deployer && entity.infantry_deploy_doing() =>
-            {
-                return MoveAction::NoMove;
-            }
-            (EntityCategory::Unit, MoveAction::Move)
-                if human && object.is_simple_deployer && entity.is_fully_deployed() =>
-            {
-                MoveAction::NoMove
-            }
-            (EntityCategory::Unit | EntityCategory::Infantry, MoveAction::None)
-                if human && self.local_techno_controllable_with(control, id, rules) =>
-            {
-                MoveAction::NoMove
-            }
-            _ => action,
-        };
-        // Unit `0x00740440..0x00740476`, Infantry `0x0051F114..0x0051F14F`.
-        if matches!(
-            entity.category(),
-            EntityCategory::Unit | EntityCategory::Infantry
-        ) && action == MoveAction::NoMove
-            && self.worn_as_terrain(viewer, target, rules)
+        foot_object_class_action_with(
+            self.playfield_bounds(),
+            self.object_placement_scope_depth(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.fog,
+            &self.house_alliances,
+            &self.team_script_vm,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            control,
+            viewer,
+            id,
+            target,
+            action,
+            rules,
+        )
+    }
+}
+
+pub fn foot_object_class_action_with(
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    fog: &crate::sim::vision::FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    control: &ControlProjection<'_>,
+    viewer: InternedId,
+    id: u64,
+    target: u64,
+    action: MoveAction,
+    rules: &RuleSet,
+) -> MoveAction {
+    let Some(entity) = entities.get(id) else {
+        return action;
+    };
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+        return action;
+    };
+    if entity.category() == EntityCategory::Aircraft {
+        return aircraft_object_class_action(
+            playfield_bounds,
+            object_placement_scope_depth,
+            occupancy,
+            raw_occupation,
+            entities,
+            voxel_anims,
+            interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            fog,
+            alliances,
+            teams,
+            houses,
+            terrain,
+            overlays,
+            ares_firestorm,
+            control,
+            viewer,
+            id,
+            target,
+            action,
+            rules,
+        );
+    }
+    let human = control.can_order(entity.owner());
+    let action = match (entity.category(), action) {
+        // Returns at once (`0x0051EBCB..0x0051EBD7`), before the rung below.
+        (EntityCategory::Infantry, MoveAction::Move)
+            if human && object.deployer && entity.infantry_deploy_doing() =>
         {
-            MoveAction::Move
-        } else {
-            action
+            return MoveAction::NoMove;
         }
+        (EntityCategory::Unit, MoveAction::Move)
+            if human && object.is_simple_deployer && entity.is_fully_deployed() =>
+        {
+            MoveAction::NoMove
+        }
+        (EntityCategory::Unit | EntityCategory::Infantry, MoveAction::None)
+            if human
+                && local_techno_controllable_with(
+                    entities, interner, session, houses, control, id, rules,
+                ) =>
+        {
+            MoveAction::NoMove
+        }
+        _ => action,
+    };
+    // Unit `0x00740440..0x00740476`, Infantry `0x0051F114..0x0051F14F`.
+    if matches!(
+        entity.category(),
+        EntityCategory::Unit | EntityCategory::Infantry
+    ) && action == MoveAction::NoMove
+        && worn_as_terrain(entities, interner, viewer, target, rules)
+    {
+        MoveAction::Move
+    } else {
+        action
     }
+}
 
-    /// Whether `target` wears Terrain to `viewer`: IsDisguised (vt+0xC4), no
-    /// worn house (vt+0xD0(1)) and a worn type whose RTTI is Terrain
-    /// (vt+0xCC(1), 0x15), as a Mirage worn as a tree. The Unit, Infantry and
-    /// Aircraft tails make a NoMove over it Move.
-    fn worn_as_terrain(&self, viewer: InternedId, target: u64, rules: &RuleSet) -> bool {
-        self.substrate.entities.get(target).is_some_and(|target| {
-            target
-                .seldom
-                .disguise
-                .as_ref()
-                .filter(|disguise| disguise.is_disguised())
-                .and_then(|disguise| disguise.type_id())
-                .is_some_and(|worn| {
-                    rules
-                        .terrain_object_type_case_insensitive(self.interner.resolve(worn))
-                        .is_some()
-                })
-                && target.disguise_house(true, Some(viewer), false).is_none()
-        })
-    }
+/// Whether `target` wears Terrain to `viewer`: IsDisguised (vt+0xC4), no
+/// worn house (vt+0xD0(1)) and a worn type whose RTTI is Terrain
+/// (vt+0xCC(1), 0x15), as a Mirage worn as a tree. The Unit, Infantry and
+/// Aircraft tails make a NoMove over it Move.
+fn worn_as_terrain(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    viewer: InternedId,
+    target: u64,
+    rules: &RuleSet,
+) -> bool {
+    entities.get(target).is_some_and(|target| {
+        target
+            .seldom
+            .disguise
+            .as_ref()
+            .filter(|disguise| disguise.is_disguised())
+            .and_then(|disguise| disguise.type_id())
+            .is_some_and(|worn| {
+                rules
+                    .terrain_object_type_case_insensitive(interner.resolve(worn))
+                    .is_some()
+            })
+            && target.disguise_house(true, Some(viewer), false).is_none()
+    })
+}
 
-    /// The Aircraft rungs of [`Self::foot_object_class_action`].
-    fn aircraft_object_class_action(
-        &self,
-        control: &ControlProjection<'_>,
-        viewer: InternedId,
-        id: u64,
-        target: u64,
-        action: MoveAction,
-        rules: &RuleSet,
-    ) -> MoveAction {
-        let action = if action == MoveAction::None {
-            let Some(cell) = self.object_coords_cell(target) else {
-                return action;
-            };
-            let query = CellActionQuery {
-                mouse_over: false,
-                shift: false,
-            };
-            self.cell_move_action_with(control, viewer, id, cell, query, rules)
-                .unwrap_or(MoveAction::None)
-        } else {
-            action
+/// The Aircraft rungs of [`Self::foot_object_class_action`].
+fn aircraft_object_class_action(
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    fog: &crate::sim::vision::FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    control: &ControlProjection<'_>,
+    viewer: InternedId,
+    id: u64,
+    target: u64,
+    action: MoveAction,
+    rules: &RuleSet,
+) -> MoveAction {
+    let action = if action == MoveAction::None {
+        let Some(cell) =
+            object_coords_cell(entities, voxel_anims, terrain_objects, terrain, target)
+        else {
+            return action;
         };
-        if action == MoveAction::NoMove && self.worn_as_terrain(viewer, target, rules) {
-            MoveAction::Move
-        } else {
-            action
-        }
+        let query = CellActionQuery {
+            mouse_over: false,
+            shift: false,
+        };
+        cell_move_action_with(
+            playfield_bounds,
+            object_placement_scope_depth,
+            occupancy,
+            raw_occupation,
+            entities,
+            interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            fog,
+            alliances,
+            teams,
+            houses,
+            terrain,
+            overlays,
+            ares_firestorm,
+            control,
+            viewer,
+            id,
+            cell,
+            query,
+            rules,
+        )
+        .unwrap_or(MoveAction::None)
+    } else {
+        action
+    };
+    if action == MoveAction::NoMove && worn_as_terrain(entities, interner, viewer, target, rules) {
+        MoveAction::Move
+    } else {
+        action
     }
+}
 
+impl Simulation {
     /// The Cell under the object `target`'s GetCoords (vt+0x48), a Techno or
     /// a Terrain object, each axis `>> 8` toward zero (`CDQ; AND EDX,0xFF;
     /// SAR 8`): the Cell an Aircraft's What_Action over the object asks its
@@ -1112,64 +2186,128 @@ impl Simulation {
     /// factory rungs judge (`0x0044745D..0x00447479`), and its rally Cell
     /// over the object (`0x004436A4..0x004436C9`).
     pub fn object_coords_cell(&self, target: u64) -> Option<(u16, u16)> {
-        let cells = self
-            .resolved_terrain
-            .as_ref()
-            .map(NativeCellQuery::canonical);
-        let coords =
-            ground_pose::target_get_coords(TargetKind::Entity(target), self, cells.as_ref())?;
-        Some(((coords.x / 256) as u16, (coords.y / 256) as u16))
-    }
-
-    /// The destination a Foot's Move or NoMove click over an object orders:
-    /// the object, or a Cell near it. The click loop
-    /// (`0x004AE829..0x004AE844`) hands each receiver's own What_Action over
-    /// the object to its ClickedAction (vt+0x144: Unit `0x00738890`, Infantry
-    /// `0x0051F190`, Aircraft `0x00417BD0`) with 0 as the third argument. Move
-    /// and NoMove reach Foot `0x004D74E0`, whose Move arm sends
-    /// `ClickedMission(Move, NULL, destination)` (`0x004D7C76`); the object's
-    /// Cell it adds as the fourth argument feeds only planning mode's event
-    /// (`0x006FFC23..0x006FFCA9`).
-    ///
-    /// `action` is the receiver's What_Action over the object before the class
-    /// rungs ([`Self::foot_object_class_action`]).
-    ///
-    /// No order (`None`) for:
-    /// - action 0 that no tail turned (`0x004D7521..0x004D7527`);
-    /// - an Aircraft's NoMove (`0x00417C12`) and a Unit's NoMove over itself
-    ///   (`0x007388D5..0x007388E8`);
-    /// - a berserk receiver (`0x007388EB`, `0x0051F1D8`, `0x004D74EC`);
-    /// - NoMove where the object's coordinate (vt+0x48) is shrouded, for a
-    ///   type without MoveToShroud (`0x004D77BD..0x004D77EA`);
-    /// - a receiver the player cannot order (vt+0xA0, `0x004D77FB..0x004D7807`);
-    /// - an Aircraft, or a Subterannean mover while
-    ///   `AllowShroudedSubteranneanMoves=no`, whose object coordinate raised
-    ///   to its ground is shrouded (`0x004D7809..0x004D7896`).
-    ///
-    /// Otherwise [`resolve_foot_object_click`] picks the object or a Cell.
-    ///
-    /// Not modelled: DirectRocker (`+0x2A8`, `0x004D74FA..0x004D7514`), which
-    /// nothing in retail sets.
-    pub fn object_move_click(
-        &self,
-        viewer: InternedId,
-        id: u64,
-        target: u64,
-        action: MoveAction,
-        force_move_key: bool,
-        rules: &RuleSet,
-    ) -> Result<Option<TargetKind>, String> {
-        self.object_move_click_with(
-            &self.control_projection(),
-            viewer,
-            id,
+        object_coords_cell(
+            &self.substrate.entities,
+            &self.substrate.voxel_anims,
+            &self.terrain_objects,
+            self.map.resolved_terrain.as_ref(),
             target,
-            action,
-            force_move_key,
-            rules,
         )
     }
+}
 
+/// The Cell under the object `target`'s GetCoords (vt+0x48), a Techno or
+/// a Terrain object, each axis `>> 8` toward zero (`CDQ; AND EDX,0xFF;
+/// SAR 8`): the Cell an Aircraft's What_Action over the object asks its
+/// own Cell action on (`0x00417D80..0x00417DB7`), the Cell a building's
+/// factory rungs judge (`0x0044745D..0x00447479`), and its rally Cell
+/// over the object (`0x004436A4..0x004436C9`).
+pub fn object_coords_cell(
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    target: u64,
+) -> Option<(u16, u16)> {
+    let cells = terrain.map(NativeCellQuery::canonical);
+    let coords = ground_pose::target_get_coords(
+        TargetKind::Entity(target),
+        entities,
+        voxel_anims,
+        terrain_objects,
+        cells.as_ref(),
+    )?;
+    Some(((coords.x / 256) as u16, (coords.y / 256) as u16))
+}
+
+/// The destination a Foot's Move or NoMove click over an object orders:
+/// the object, or a Cell near it. The click loop
+/// (`0x004AE829..0x004AE844`) hands each receiver's own What_Action over
+/// the object to its ClickedAction (vt+0x144: Unit `0x00738890`, Infantry
+/// `0x0051F190`, Aircraft `0x00417BD0`) with 0 as the third argument. Move
+/// and NoMove reach Foot `0x004D74E0`, whose Move arm sends
+/// `ClickedMission(Move, NULL, destination)` (`0x004D7C76`); the object's
+/// Cell it adds as the fourth argument feeds only planning mode's event
+/// (`0x006FFC23..0x006FFCA9`).
+///
+/// `action` is the receiver's What_Action over the object before the class
+/// rungs ([`Self::foot_object_class_action`]).
+///
+/// No order (`None`) for:
+/// - action 0 that no tail turned (`0x004D7521..0x004D7527`);
+/// - an Aircraft's NoMove (`0x00417C12`) and a Unit's NoMove over itself
+///   (`0x007388D5..0x007388E8`);
+/// - a berserk receiver (`0x007388EB`, `0x0051F1D8`, `0x004D74EC`);
+/// - NoMove where the object's coordinate (vt+0x48) is shrouded, for a
+///   type without MoveToShroud (`0x004D77BD..0x004D77EA`);
+/// - a receiver the player cannot order (vt+0xA0, `0x004D77FB..0x004D7807`);
+/// - an Aircraft, or a Subterannean mover while
+///   `AllowShroudedSubteranneanMoves=no`, whose object coordinate raised
+///   to its ground is shrouded (`0x004D7809..0x004D7896`).
+///
+/// Otherwise [`resolve_foot_object_click`] picks the object or a Cell.
+///
+/// Not modelled: DirectRocker (`+0x2A8`, `0x004D74FA..0x004D7514`), which
+/// nothing in retail sets.
+#[cfg(any(test, feature = "test-support"))]
+pub fn object_move_click(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    fog: &crate::sim::vision::FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    viewer: InternedId,
+    id: u64,
+    target: u64,
+    action: MoveAction,
+    force_move_key: bool,
+    rules: &RuleSet,
+) -> Result<Option<TargetKind>, String> {
+    object_move_click_with(
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope_depth,
+        occupancy,
+        raw_occupation,
+        entities,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        fog,
+        alliances,
+        teams,
+        houses,
+        zone_grid,
+        terrain,
+        overlays,
+        ares_firestorm,
+        &control_projection(session, houses),
+        viewer,
+        id,
+        target,
+        action,
+        force_move_key,
+        rules,
+    )
+}
+
+impl Simulation {
     pub fn object_move_click_with(
         &self,
         control: &ControlProjection<'_>,
@@ -1180,142 +2318,237 @@ impl Simulation {
         force_move_key: bool,
         rules: &RuleSet,
     ) -> Result<Option<TargetKind>, String> {
-        let entity = self
-            .substrate
-            .entities
-            .get(id)
-            .ok_or("Move click receiver disappeared")?;
-        if entity.category() == EntityCategory::Structure {
-            return Err("a building answers ClickedAction through its own class".into());
-        }
-        let object = self
-            .interner
-            .object_type(entity.type_ref(), rules)
-            .ok_or("Move click receiver lacks its type")?;
-        let action = self.foot_object_class_action_with(control, viewer, id, target, action, rules);
-        let refused = match action {
-            // Both are Cell answers only.
-            MoveAction::None | MoveAction::Harvest | MoveAction::EnterTunnel => true,
-            MoveAction::NoMove => match entity.category() {
-                EntityCategory::Aircraft => true,
-                EntityCategory::Unit => target == id,
-                EntityCategory::Infantry | EntityCategory::Structure => false,
-            },
-            MoveAction::Move => false,
-        };
-        if refused || entity.berserk.is_active() {
-            return Ok(None);
-        }
-        let map = self.click_map()?;
-        let terrain = map.cells.terrain();
-        let open = |cell| {
-            Ok(crate::sim::vision::cell_ground_mapped(
-                &self.fog, terrain, viewer, cell,
-            ))
-        };
-        // The object's vt+0x48: a Techno's, or a Terrain object's under Ctrl.
-        let coords =
-            ground_pose::target_get_coords(TargetKind::Entity(target), self, Some(&map.cells))
-                .ok_or("Move click target disappeared")?;
-        if action == MoveAction::NoMove
-            && crate::sim::vision::coordinate_is_shrouded(&map.cells, coords, &open)?
-            && !object.move_to_shroud
-        {
-            return Ok(None);
-        }
-        if !self.local_techno_controllable_with(control, id, rules) {
-            return Ok(None);
-        }
-        let raised = DriveCoord {
-            z: coords.z.max(query_ground(&map.cells, coords)?),
-            ..coords
-        };
-        // Foot4D785F..4D7896: row6 with the Rules gate off joins Aircraft's
-        // raised-coordinate shroud rejection, before navigation queries.
-        if ((object.movement_zone == MovementZone::Subterranean
-            && !rules.general.allow_shrouded_subterannean_moves())
-            || entity.category() == EntityCategory::Aircraft)
-            && crate::sim::vision::coordinate_is_shrouded(&map.cells, raised, &open)?
-        {
-            return Ok(None);
-        }
-        let navigation = crate::sim::movement::nav_target_coordinate(
-            NavTargetRef::object(target),
-            None,
-            self,
-            Some(terrain),
-            Some((rules, &self.interner)),
-        )?;
-        let click = FootObjectClick {
-            target: ((navigation.x / 256) as i16, (navigation.y / 256) as i16),
-            no_move: action == MoveAction::NoMove,
-            infantry: entity.category() == EntityCategory::Infantry,
+        object_move_click_with(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.fog,
+            &self.house_alliances,
+            &self.team_script_vm,
+            &self.houses,
+            self.map.zone_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            control,
+            viewer,
+            id,
+            target,
+            action,
             force_move_key,
-            mover: self.click_mover(id, object)?,
-        };
-        Ok(Some(match resolve_foot_object_click(&map, &click, open)? {
-            Some((x, y)) => TargetKind::Cell(x, y),
-            None => TargetKind::Entity(target),
-        }))
+            rules,
+        )
     }
+}
 
-    /// The map both Foot click receivers read, through one fresh query
-    /// identity that every nested call shares.
-    fn click_map(&self) -> Result<ClickMap<'_>, String> {
-        let terrain = self
-            .resolved_terrain
-            .as_ref()
-            .ok_or("Move click needs map cells")?;
-        let zones = self.zone_grid.as_ref().ok_or("Move click needs zones")?;
-        let bounds = self
-            .playfield_bounds
-            .ok_or("Move click needs the playfield")?;
-        let size = self
-            .map_size_diamond()
-            .ok_or("Move click needs the map Size")?;
-        //One fresh query identity starts from the canonical retained bytes.
-        let cells = NativeCellQuery::isolated(terrain);
-        if cells.dummy().raw_flags() & 3 != 0 {
-            return Err("input Dummy visibility outside the constructor-derived domain".into());
-        }
-        Ok(ClickMap {
-            cells,
-            zones,
-            raw: &self.substrate.raw_cell_occupation,
-            overlays: self.overlay_grid.as_ref(),
-            burrowing_contents: Some(BurrowingContents {
-                occupancy: &self.substrate.occupancy,
-                terrain_objects: self.terrain_objects.cell_index(),
-            }),
-            bounds,
-            size,
-            frame: self.session.binary_frame(),
-        })
+pub fn object_move_click_with(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    fog: &crate::sim::vision::FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    control: &ControlProjection<'_>,
+    viewer: InternedId,
+    id: u64,
+    target: u64,
+    action: MoveAction,
+    force_move_key: bool,
+    rules: &RuleSet,
+) -> Result<Option<TargetKind>, String> {
+    let entity = entities.get(id).ok_or("Move click receiver disappeared")?;
+    if entity.category() == EntityCategory::Structure {
+        return Err("a building answers ClickedAction through its own class".into());
     }
+    let object = interner
+        .object_type(entity.type_ref(), rules)
+        .ok_or("Move click receiver lacks its type")?;
+    let action = foot_object_class_action_with(
+        playfield_bounds,
+        object_placement_scope_depth,
+        occupancy,
+        raw_occupation,
+        entities,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        fog,
+        alliances,
+        teams,
+        houses,
+        resolved_terrain,
+        overlays,
+        ares_firestorm,
+        control,
+        viewer,
+        id,
+        target,
+        action,
+        rules,
+    );
+    let refused = match action {
+        // Both are Cell answers only.
+        MoveAction::None | MoveAction::Harvest | MoveAction::EnterTunnel => true,
+        MoveAction::NoMove => match entity.category() {
+            EntityCategory::Aircraft => true,
+            EntityCategory::Unit => target == id,
+            EntityCategory::Infantry | EntityCategory::Structure => false,
+        },
+        MoveAction::Move => false,
+    };
+    if refused || entity.berserk.is_active() {
+        return Ok(None);
+    }
+    let map = click_map(
+        playfield_bounds,
+        playfield_size_height,
+        occupancy,
+        raw_occupation,
+        terrain_objects,
+        zone_grid,
+        resolved_terrain,
+        overlays,
+        session.binary_frame(),
+    )?;
+    let terrain = map.cells.terrain();
+    let open = |cell| {
+        Ok(crate::sim::vision::cell_ground_mapped(
+            fog, terrain, viewer, cell,
+        ))
+    };
+    // The object's vt+0x48: a Techno's, or a Terrain object's under Ctrl.
+    let coords = ground_pose::target_get_coords(
+        TargetKind::Entity(target),
+        entities,
+        voxel_anims,
+        terrain_objects,
+        Some(&map.cells),
+    )
+    .ok_or("Move click target disappeared")?;
+    if action == MoveAction::NoMove
+        && crate::sim::vision::coordinate_is_shrouded(&map.cells, coords, &open)?
+        && !object.move_to_shroud
+    {
+        return Ok(None);
+    }
+    if !local_techno_controllable_with(entities, interner, session, houses, control, id, rules) {
+        return Ok(None);
+    }
+    let raised = DriveCoord {
+        z: coords.z.max(query_ground(&map.cells, coords)?),
+        ..coords
+    };
+    // Foot4D785F..4D7896: row6 with the Rules gate off joins Aircraft's
+    // raised-coordinate shroud rejection, before navigation queries.
+    if ((object.movement_zone == MovementZone::Subterranean
+        && !rules.general.allow_shrouded_subterannean_moves())
+        || entity.category() == EntityCategory::Aircraft)
+        && crate::sim::vision::coordinate_is_shrouded(&map.cells, raised, &open)?
+    {
+        return Ok(None);
+    }
+    let navigation = crate::sim::movement::nav_target_coordinate(
+        NavTargetRef::object(target),
+        None,
+        entities,
+        voxel_anims,
+        terrain_objects,
+        Some(terrain),
+        Some((rules, interner)),
+    )?;
+    let click = FootObjectClick {
+        target: ((navigation.x / 256) as i16, (navigation.y / 256) as i16),
+        no_move: action == MoveAction::NoMove,
+        infantry: entity.category() == EntityCategory::Infantry,
+        force_move_key,
+        mover: click_mover(entities, resolved_terrain, id, object)?,
+    };
+    Ok(Some(match resolve_foot_object_click(&map, &click, open)? {
+        Some((x, y)) => TargetKind::Cell(x, y),
+        None => TargetKind::Entity(target),
+    }))
+}
 
-    fn click_mover(
-        &self,
-        id: u64,
-        object: &crate::rules::object_type::ObjectType,
-    ) -> Result<ClickMover, String> {
-        let entity = self
-            .substrate
-            .entities
-            .get(id)
-            .ok_or("Move click receiver disappeared")?;
-        Ok(ClickMover {
-            current: self.foot_current_coordinate(id)?,
-            coordinate: self.foot_navigation_coordinate(id)?,
-            marked: entity.lifecycle.cell_marked(),
-            on_bridge: entity.on_bridge(),
-            in_tube: entity.active_tube().is_some(),
-            special_type: object.movement_zone == MovementZone::Subterranean
-                || entity.category() == EntityCategory::Aircraft
-                || (entity.category() == EntityCategory::Infantry && object.jumpjet),
-            movement_zone: object.movement_zone,
-            speed_type: object.speed_type,
-        })
+/// The map both Foot click receivers read, through one fresh query
+/// identity that every nested call shares.
+fn click_map<'w>(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &'w OccupancyGrid,
+    raw_occupation: &'w RawCellOccupationGrid,
+    terrain_objects: &'w TerrainObjectStore,
+    zone_grid: Option<&'w ZoneGrid>,
+    resolved_terrain: Option<&'w ResolvedTerrainGrid>,
+    overlays: Option<&'w crate::sim::overlay_grid::OverlayGrid>,
+    binary_frame: u32,
+) -> Result<ClickMap<'w>, String> {
+    let terrain = resolved_terrain.ok_or("Move click needs map cells")?;
+    let zones = zone_grid.ok_or("Move click needs zones")?;
+    let bounds = playfield_bounds.ok_or("Move click needs the playfield")?;
+    let size = map_size_diamond(playfield_bounds, playfield_size_height)
+        .ok_or("Move click needs the map Size")?;
+    //One fresh query identity starts from the canonical retained bytes.
+    let cells = NativeCellQuery::isolated(terrain);
+    if cells.dummy().raw_flags() & 3 != 0 {
+        return Err("input Dummy visibility outside the constructor-derived domain".into());
     }
+    Ok(ClickMap {
+        cells,
+        zones,
+        raw: raw_occupation,
+        overlays,
+        burrowing_contents: Some(BurrowingContents {
+            occupancy,
+            terrain_objects: terrain_objects.cell_index(),
+        }),
+        bounds,
+        size,
+        frame: binary_frame,
+    })
+}
+
+fn click_mover(
+    entities: &EntityStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    object: &crate::rules::object_type::ObjectType,
+) -> Result<ClickMover, String> {
+    let entity = entities.get(id).ok_or("Move click receiver disappeared")?;
+    Ok(ClickMover {
+        current: foot_current_coordinate(entities, id)?,
+        coordinate: foot_navigation_coordinate(entities, terrain, id)?,
+        marked: entity.lifecycle.cell_marked(),
+        on_bridge: entity.on_bridge(),
+        in_tube: entity.active_tube().is_some(),
+        special_type: object.movement_zone == MovementZone::Subterranean
+            || entity.category() == EntityCategory::Aircraft
+            || (entity.category() == EntityCategory::Infantry && object.jumpjet),
+        movement_zone: object.movement_zone,
+        speed_type: object.speed_type,
+    })
 }
 
 /// The mover facts both Foot click receivers read: the Cell resolver

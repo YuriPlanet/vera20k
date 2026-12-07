@@ -43,7 +43,6 @@
 //! paradrop's descent, its one VERA producer; no other fall is represented.
 
 use crate::map::entities::EntityCategory;
-#[cfg(feature = "phobos")]
 use crate::rules::airstrike_targets::AirstrikeKind;
 use crate::sim::combat::Health;
 
@@ -210,6 +209,10 @@ pub(crate) struct WeaponFacts {
     /// `+0xA0`. Never NULL natively (read unchecked at T38, T39, T41, U11 and
     /// U12).
     pub projectile: ProjectileFacts,
+    /// Kratos `NoMoneyNoTalk`: money the firer's house needs for this weapon.
+    pub no_money_no_talk: i32,
+    /// Kratos `DontNeedMoney`: this weapon ignores [`Self::no_money_no_talk`].
+    pub dont_need_money: bool,
 }
 
 /// A WarheadTypeClass, as the tests read it against this target.
@@ -224,9 +227,7 @@ pub(crate) struct WarheadFacts {
     pub bomb_disarm: bool,  // +0x16E
     /// `+0x16C`. Phobos' `AirstrikeTargets` gate reads it with the target's
     /// `AllowAirstrike`.
-    #[cfg(feature = "phobos")]
     pub airstrike: bool,
-    #[cfg(feature = "phobos")]
     pub airstrike_targets: crate::rules::airstrike_targets::AirstrikeTargets,
     /// Rule-owned armor interaction refuses this target. Vanilla T54 uses
     /// `FCOMP` zero/unordered; Ares100542A0 uses its independent fire flag.
@@ -239,6 +240,9 @@ pub(crate) struct ProjectileFacts {
     pub aa: bool, // +0x2A4
     pub ag: bool, // +0x2A5
     pub rot: i32, // +0x2DC
+    /// Kratos `AAOnly`: this projectile may only be fired at a target in the
+    /// air (`src/Extension/BulletTypeExt.h`).
+    pub aa_only: bool,
 }
 
 /// The firer's own fields.
@@ -257,6 +261,9 @@ pub(crate) struct FirerFacts {
     pub berserk: bool,
     /// `+0x8D`.
     pub falling: bool,
+    /// NPATCH (#2963): the crash latch is still held; a crashing aircraft
+    /// must not fire on the way down. Native T19 tests only `falling`.
+    pub crashing: bool,
     /// `+0x82`, `+0x11C`.
     pub in_open_transport: bool,
     pub transporter: Transporter,
@@ -272,9 +279,16 @@ pub(crate) struct FirerFacts {
     /// Ares TechnoExt+50 DisableWeaponTimer in progress (StartTime set and
     /// time left), read by hook 0x6FC0D3.
     pub weapons_disabled: bool,
+    /// A Wasm module `DisableWeapons` modifier holds
+    /// (`ext_modules::modifiers`), read where Phobos' DisableWeapons hook
+    /// 0x6FC0C5 answers.
+    pub module_weapons_disabled: bool,
     /// `+0x504` and, for a Unit, `+0x6D8` DeathFrameCounter (vt+0x37C).
     pub emp_remaining: i32,
     pub death_frame_counter: i32,
+    /// Firestorm 2.0 Infantry `+0x370`: the web timer runs
+    /// ([`GameEntity::is_webbed`](crate::sim::game_entity::GameEntity::is_webbed)).
+    pub webbed: bool,
     /// Live continuous effects: `+0x304` fire, `+0x308` spark and `+0x314`
     /// railgun particle systems, `+0x324` the Wave.
     pub fire_particles_live: bool,
@@ -351,6 +365,7 @@ impl Default for FirerFacts {
             sinking: false,
             berserk: false,
             falling: false,
+            crashing: false,
             in_open_transport: false,
             transporter: Transporter::None,
             transporter_gunner_open_topped: false,
@@ -358,8 +373,10 @@ impl Default for FirerFacts {
             on_bridge: false,
             z: 0,
             weapons_disabled: false,
+            module_weapons_disabled: false,
             emp_remaining: 0,
             death_frame_counter: -1,
+            webbed: false,
             fire_particles_live: false,
             spark_particles_live: false,
             railgun_particles_live: false,
@@ -412,6 +429,7 @@ pub(crate) struct SpawnCounts {
 pub(crate) struct FirerTypeFacts {
     pub natural: bool,        // +0x693
     pub pushy: bool,          // +0x692
+    pub naval_targeting: i32, // +0x600
     pub land_targeting: i32,  // +0x604
     pub mobile_fire: bool,    // +0x6AE
     pub turret_count: i32,    // +0x808
@@ -442,6 +460,7 @@ impl Default for FirerTypeFacts {
         Self {
             natural: false,
             pushy: false,
+            naval_targeting: 0,
             land_targeting: 0,
             mobile_fire: true,
             turret_count: 0,
@@ -491,8 +510,11 @@ pub(crate) struct TargetFacts {
     pub chrono_warp_latch: bool, // +0x27C
     pub bunkered: bool,          // +0x2E4
     pub sinking: bool,           // +0x3CD
-    pub tethered: bool,          // +0x418
-    pub health: Health,          // +0x6C
+    /// NPATCH (#2963): the crash latch is still held; a falling wreck is no
+    /// target for a new shot.
+    pub crashing: bool,
+    pub tethered: bool, // +0x418
+    pub health: Health, // +0x6C
     /// Foot: `+0x698` the frame a Parasite launch lock ends.
     pub parasite_lock_until: i32,
     /// Unit: deploying or undeploying; another object than the firer holds
@@ -521,18 +543,15 @@ pub(crate) struct TargetTypeFacts {
     /// [`ObjectType::is_1x1_with_undeploy`], a Building's vt+0x80 answer.
     pub is_1x1_with_undeploy: bool,
     /// Phobos `AllowAirstrike=`, `None` when the key is absent.
-    #[cfg(feature = "phobos")]
     pub allow_airstrike: Option<bool>,
     /// Phobos `AllowAirstrike=`'s unset default for a building.
-    #[cfg(feature = "phobos")]
     pub can_c4: bool,
 }
 
-#[cfg(feature = "phobos")]
 impl TargetTypeFacts {
     /// Phobos `AllowAirstrike` as the `CanFire` gate reads it: an explicit
     /// value wins, a building otherwise follows `CanC4`, every other kind is
-    /// targetable.
+    /// targetable. The gate also checks `FireFacts::phobos`.
     pub(crate) fn allows_airstrike(&self, building: bool) -> bool {
         self.allow_airstrike
             .unwrap_or(if building { self.can_c4 } else { true })
@@ -554,9 +573,7 @@ impl Default for TargetTypeFacts {
             is_simple_deployer: false,
             non_vehicle: false,
             is_1x1_with_undeploy: false,
-            #[cfg(feature = "phobos")]
             allow_airstrike: None,
-            #[cfg(feature = "phobos")]
             can_c4: false,
         }
     }
@@ -567,6 +584,12 @@ impl Default for TargetTypeFacts {
 pub(crate) struct FireFacts {
     /// [`RuleSet::ares`](crate::rules::ruleset::RuleSet::ares).
     pub ares: bool,
+    /// [`RuleSet::npatch`](crate::rules::ruleset::RuleSet::npatch).
+    pub npatch: bool,
+    /// [`RuleSet::kratos`](crate::rules::ruleset::RuleSet::kratos).
+    pub kratos: bool,
+    /// [`RuleSet::phobos`](crate::rules::ruleset::RuleSet::phobos).
+    pub phobos: bool,
     pub class: FirerClass,
     /// `[0x00A8ED84]`.
     pub frame: i32,
@@ -615,6 +638,9 @@ pub(crate) trait FireQuery {
     fn allied(&mut self) -> bool;
     /// `0x00703B10` IsOnBridge_ForFiring (T35).
     fn bridge_for_firing(&mut self) -> bool;
+    /// `HouseClass::Available_Money` (`0x004F6990`) of the firer's house,
+    /// asked by Kratos' `NoMoneyNoTalk` arm.
+    fn available_money(&mut self) -> i32;
     /// ParasiteClass `0x0062A8E0` CanInfect (T50) and CaptureManager
     /// `0x00471C90` CanCapture (T53).
     fn can_infect(&mut self) -> bool;
@@ -934,6 +960,14 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
     if kind == FireTargetKind::None || firer.enslaved {
         return Illegal;
     }
+    // Phobos TechnoClass_GetFireError_DisableWeapons (hook 0x6FC0C5) answers
+    // Rearm for its effects' `DisableWeapons`; VERA reads only the Wasm
+    // module modifier there (the Phobos flag's residual is in
+    // `attach_effect::stats`). Its `IsAttackedByLocomotor` exception has no
+    // producer in VERA, so it never applies.
+    if firer.module_weapons_disabled {
+        return Rearm;
+    }
     // Ares TechnoClass_CanFire_DisableWeapons (hook 0x6FC0D3, installed
     // 10049EA0): `DisableWeapons.Duration` answers Rearm (0x6FC0DF) ahead of
     // the warping test.
@@ -963,6 +997,9 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
     // T12..T18 `0x006FC1B6`: a techno target only.
     if kind.is_techno() {
         if target.in_limbo
+            // NPATCH (#2963): a crash-latched wreck stays IsAlive until its
+            // impact, but it is no target for a new shot.
+            || (facts.npatch && target.crashing)
             || (firer.berserk && target_type.berserk_friendly)
             || (firer_type.natural && target_type.unnatural)
             || target.chrono_warp_latch
@@ -984,16 +1021,19 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
             return Illegal;
         }
     }
-    // T19 `0x006FC2D2`.
-    if firer.falling {
+    // T19 `0x006FC2D2`. NPATCH (#2963) also refuses while the crash latch is
+    // still held; native tests `+0x8D` (falling) alone.
+    if firer.falling || (facts.npatch && firer.crashing) {
         return Illegal;
     }
     // T20 `0x006FC2E0`: EMP (vt+0x37C; a Unit also while its death frames
-    // run), except a visceroid.
+    // run), except a visceroid. Firestorm 2.0's `TechnoClass::Can_Fire`
+    // asks Is_Immobilized there (`0x0062F88B`), whose Infantry override
+    // (`0x004D5B10`) adds the web.
     let emp = crate::sim::game_entity::GameEntity::under_emp(
         firer.emp_remaining,
         (class == FirerClass::Unit).then_some(firer.death_frame_counter),
-    );
+    ) || firer.webbed;
     if emp
         && (class != FirerClass::Unit
             || !(firer_type.large_visceroid || firer_type.small_visceroid))
@@ -1009,6 +1049,35 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
     // firer) right after the weapon exists and before the per-target arms.
     if !query.attach_effect_gate(facts.weapon_index) {
         return Cant;
+    }
+    // Kratos `TechnoClass_CanFire` (`0x6FC339`, its refusal returns
+    // `0x6FCB7E` = ILLEGAL): `TechnoStatus::CanFire_CheckBullet` stops an
+    // `AAOnly` projectile when the target is not in the air. Kratos leaves a
+    // firer whose LandTargeting is 1 (`Land_Not_OK`) to the stock land-target
+    // refusals at T40 and T41 below.
+    if facts.kratos
+        && weapon.projectile.aa_only
+        && weapon.projectile.aa
+        && !query.high_flying()
+        && firer_type.land_targeting != 1
+    {
+        return Illegal;
+    }
+    // Kratos `TechnoClass_CanFire` (`0x6FC339`) `CanFire_CheckWeapon`: the
+    // shot waits until the firer's house can pay `NoMoneyNoTalk`; a negative
+    // value refuses while the house holds more than its magnitude, and
+    // `DontNeedMoney` skips the test. The AE that can supply the value is not
+    // ported, so only the weapon's own key counts.
+    if facts.kratos && !weapon.dont_need_money && weapon.no_money_no_talk != 0 {
+        let need = i64::from(weapon.no_money_no_talk);
+        let money = i64::from(query.available_money());
+        if if need > 0 {
+            money < need
+        } else {
+            money > need.abs()
+        } {
+            return Illegal;
+        }
     }
     // T22 (IonSensitive) asks `0x0053A130`, which is `XOR AL,AL; RET`.
     let warhead = weapon.warhead.unwrap_or_default();
@@ -1101,7 +1170,12 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
     }
     // T38 `0x006FC705`. Its REARM arm needs `+0x2AC == target`, which T4
     // already answered, so it returns ILLEGAL.
-    if query.high_flying() && !weapon.projectile.aa {
+    let high_flying = query.high_flying();
+    // A bunker can retain an air shot during its firing animation. Check
+    // the live target again if it lands or the order changes before release.
+    if (high_flying && !weapon.projectile.aa)
+        || (!high_flying && facts.weapon_index == super::combat_weapon::BUNKER_AIR_WEAPON)
+    {
         return Illegal;
     }
     // T39 `0x006FC73C`.
@@ -1135,6 +1209,33 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
             && target.land_type != LAND_WATER
             && target.land_type != LAND_BEACH
             && firer_type.land_targeting == 1
+        {
+            return Illegal;
+        }
+        // NPATCH (#2985, NPExt changelog item 77): a terrain tree is an
+        // Object target, so the Cell-only refusal never reached it and a
+        // submerged LandTargeting=1 unit shelled shore trees. Native T41 reads
+        // the cell's land type only for a Cell target.
+        if facts.npatch
+            && kind == FireTargetKind::Object
+            && query
+                .target_cell()
+                .is_some_and(|cell| cell.land_type != LAND_WATER && cell.land_type != LAND_BEACH)
+            && firer_type.land_targeting == 1
+        {
+            return Illegal;
+        }
+        // NPatch (NPExt bug-fix changelog item 72, issue #2961): a
+        // NavalTargeting=6 firer (Type `+0x600`; SelectNavalTargetingWeapon
+        // @ 0x006F3820 answers -1 for it against every Techno on water)
+        // also refuses a water or beach cell. Native T41 reads only
+        // LandTargeting (`+0x604`), so the force-attack was admitted. The
+        // type is read, not the selector: the selector answers -1 for every
+        // non-Techno target, whatever the firer.
+        if facts.npatch
+            && kind == FireTargetKind::Cell
+            && (target.land_type == LAND_WATER || target.land_type == LAND_BEACH)
+            && firer_type.naval_targeting == 6
         {
             return Illegal;
         }
@@ -1234,14 +1335,13 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
         // fire only at a kind its `AirstrikeTargets` admits and a type its
         // `AllowAirstrike` permits. The weapon-choice arm at `0x6F3477` only
         // reaches this for a secondary airstrike weapon; a primary one is
-        // gated here alone.
-        #[cfg(feature = "phobos")]
-        if warhead.airstrike {
+        // gated here alone. Phobos off keeps vanilla.
+        if facts.phobos && warhead.airstrike {
             let target_kind = match kind {
                 FireTargetKind::Infantry => AirstrikeKind::Infantry,
                 FireTargetKind::Unit => AirstrikeKind::Unit,
                 FireTargetKind::Aircraft => AirstrikeKind::Aircraft,
-                _ => AirstrikeKind::Building,
+                _ => AirstrikeKind::for_building(target_type.is_1x1_with_undeploy),
             };
             if !warhead.airstrike_targets.allows(target_kind)
                 || !target_type.allows_airstrike(kind == FireTargetKind::Building)

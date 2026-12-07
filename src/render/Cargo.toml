@@ -1,0 +1,105 @@
+[package]
+name = "vera20k-render"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+description = "VERA20k's wgpu renderer: sprites, voxels, terrain, text and the shell's chrome"
+publish = false
+# The manifest sits in `src/render/` and the library root declares the
+# `render` module, so rustc names every file `src/render/...` and every test
+# `render::...`, as when this was a module of the client. The build script
+# emits the test group cfgs, the bundled fonts' coverage and the renderer's
+# cfgs (`src/render_build.rs`).
+build = "../render_build.rs"
+autobins = false
+autotests = false
+autoexamples = false
+autobenches = false
+
+[lib]
+path = "lib.rs"
+
+[package.metadata.test-groups]
+render-a-r = [
+    "render::a", "render::b", "render::c", "render::d", "render::e", "render::f", "render::g",
+    "render::h", "render::i", "render::j", "render::k", "render::l", "render::m", "render::n",
+    "render::o", "render::p", "render::q", "render::r",
+]
+render-s-z = ["render"]
+
+[features]
+# Browser builds; the client forwards its own features of the same names.
+wasm = ["vera20k-core/wasm", "vera20k-i18n/wasm", "vera20k-ui/wasm", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-sys"]
+# Picture decoding on the browser's worker pool.
+wasm-threads = ["wasm", "vera20k-core/wasm-threads", "dep:rayon"]
+# The offline performance recorder's GPU and phase counters (the client's `perf`).
+perf = []
+# The Noto/Unifont fallback fonts on Android (the client's `ui-fonts`).
+ui-fonts = []
+# Test helpers other crates' tests use; their dev-dependencies enable it.
+test-support = ["vera20k-core/test-support", "vera20k-ui/test-support", "vera20k-i18n/test-support"]
+# A focused test build (tools/README.md, "Test groups").
+test-focus = []
+tests-render-a-r = []
+tests-render-s-z = []
+
+[dependencies]
+vera20k-core = { path = ".." }
+vera20k-i18n = { path = "../i18n" }
+vera20k-ui = { path = "../ui" }
+vera20k-gui = { path = "../../crates/gui" }
+wgpu = { workspace = true }
+winit = { workspace = true }
+# Atlas keys carry an object type name.
+smol_str = "0.2"
+# Structs to GPU-friendly byte slices.
+bytemuck = { version = "1", features = ["derive"] }
+glam = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+anyhow = { workspace = true }
+log = { workspace = true }
+# Shaping, bidirectional text, line breaking and font fallback of every
+# interface string (text_engine); only VERA's bundled fonts are registered.
+parley = { version = "0.12", default-features = false, features = ["std"] }
+# Glyph outlines for the runs parley shapes (text_engine/pixels.rs).
+swash = { version = "0.2.10", default-features = false, features = ["std", "render"] }
+# Texture atlases and debug images: PNG and the window icon's ICO only.
+image = { version = "0.25", default-features = false, features = ["png", "ico"] }
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+wasm-bindgen = { version = "0.2", optional = true }
+wasm-bindgen-futures = { version = "0.4", optional = true }
+js-sys = { version = "0.3", optional = true }
+web-sys = { version = "0.3", optional = true, features = ["Window", "Document", "HtmlCanvasElement", "Element", "HtmlElement", "AudioContext", "BaseAudioContext", "CompositionEvent", "CssStyleDeclaration", "DomRect", "Event", "EventTarget", "FocusEvent", "HtmlTextAreaElement", "KeyboardEvent", "KeyboardEventInit", "Node", "UiEvent"] }
+rayon = { version = "1.11", optional = true, features = ["web_spin_lock"] }
+# Browser WebGL2 fallback for pages without WebGPU.
+wgpu = { workspace = true, features = ["webgl"] }
+
+# Standalone Android builds need winit's backend, which the client adds for
+# the workspace.
+[target.'cfg(target_os = "android")'.dependencies]
+winit = { workspace = true, features = ["android-game-activity"] }
+
+# Frame hand-off drains each frame's autoreleased objects (frame_handoff.rs).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+
+# The device removal reason (gpu.rs).
+[target.'cfg(windows)'.dependencies.windows]
+version = "0.62"
+features = ["Win32_Foundation", "Win32_Graphics_Direct3D12", "Win32_Graphics_Dxgi"]
+
+[dev-dependencies]
+# The features the workspace's test build enables on core, so this crate's own
+# test run shares that build of it; ui's and i18n's helpers for its tests.
+vera20k-core = { path = "..", features = ["dev-overlays", "test-support"] }
+vera20k-ui = { path = "../ui", features = ["test-support"] }
+vera20k-i18n = { path = "../i18n", features = ["test-support"] }
+# wgpu's own naga, with the GLSL ES writer its WebGL2 backend uses, so the
+# browser fallback's shaders are translated in ordinary test runs.
+naga = { version = "31.0.1", features = ["wgsl-in", "glsl-out"] }
+
+[lints]
+workspace = true

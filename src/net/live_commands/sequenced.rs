@@ -6,10 +6,11 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use vera20k_relay_protocol::{
-    CHECKSUM_INTERVAL, CertificatePacing, ClientLinkStats, MAX_FEDERATED_RELAYS, MAX_FRAME_BATCHES,
-    MAX_PEERS, ORDERING_BATCH_CAPACITY, OrderEntry, OrderError, OrderEvent, OrderPace,
-    OrderingCertificate, OrderingGap, PACE_INTERVAL_MS, PaceLag, READY_REQUEST_INTERVAL_MS,
-    REORDER_WINDOW, RESTORE_PULL_INTERVAL_MS, WATCH_MARK_MS, admits_rate,
+    CHECKSUM_INTERVAL, CertificatePacing, ClientLinkStats, FRAME_RATES, MAX_FEDERATED_RELAYS,
+    MAX_FRAME_BATCHES, MAX_PEERS, ORDERING_BATCH_CAPACITY, OrderEntry, OrderError, OrderEvent,
+    OrderPace, OrderingCertificate, OrderingGap, PACE_INTERVAL_MS, PaceLag,
+    READY_REQUEST_INTERVAL_MS, REORDER_WINDOW, RESTORE_PULL_INTERVAL_MS, SpeedRefusal,
+    WATCH_MARK_MS, admits_rate,
 };
 
 use super::{LiveCommandError, StartupAgreement, StartupError};
@@ -17,7 +18,7 @@ use crate::net::event_packet::{EVENT_PACKET_HEADER_LEN, EventPacketCodec};
 use crate::net::udp::LanUdpTransport;
 use crate::sim::command::{
     ADD_PLAYER_OPCODE, CommandRecord, EMPTY_OPCODE, ExitRecord, FRAME_SYNC_OPCODE,
-    GAME_SPEED_OPCODE, LATENCY_FUDGE_OPCODE, MESSAGE_OPCODE, PROCESS_TIME_OPCODE,
+    GAME_SPEED_OPCODE, GameSpeedRecord, LATENCY_FUDGE_OPCODE, MESSAGE_OPCODE, PROCESS_TIME_OPCODE,
     REMOVE_PLAYER_OPCODE, RESPONSE_TIME_OPCODE, TIMING_OPCODE,
 };
 use crate::sim::command_queue::{FRAMEINFO_EVENT_OPCODE, FrameInfo, OUT_LIST_CAPACITY};
@@ -28,10 +29,11 @@ use crate::util::time::Instant;
 
 const BUFFERED_FRAMES: usize = 64;
 // The most records a relay's frame carries: each federated relay's batches,
-// each batch at most a whole OutList (`decode_batch`), and one leaving record
-// per source.
+// each batch at most a whole OutList (`decode_batch`), one leaving record per
+// source, and one game speed per source (the relay's cooldown is longer than
+// any frame).
 const MAX_FRAME_RECORDS: usize =
-    MAX_FRAME_BATCHES * MAX_FEDERATED_RELAYS * OUT_LIST_CAPACITY + MAX_PEERS as usize;
+    MAX_FRAME_BATCHES * MAX_FEDERATED_RELAYS * OUT_LIST_CAPACITY + 2 * MAX_PEERS as usize;
 const SAMPLE_HISTORY: usize = 4096;
 const PAUSE_PROBE_INTERVAL_MS: i32 = 500;
 const NARRATIVE_PAUSE_RETRY_MS: i32 = 1_000;
@@ -157,14 +159,32 @@ pub enum NarrativeHold {
     Host,
 }
 
-/// A relay rate change, released when its first frame dispatches. The relay
-/// slows a match whose player cannot keep up (relay README, Pace).
+/// A relay rate change, released when its first frame dispatches, or the
+/// relay's refusal of this player's game speed, released when it arrives.
+/// The relay slows a match whose player cannot keep up (relay README, Pace).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MatchSpeedChange {
     /// This House's PC could not keep up, so the match runs slower.
     SlowedBy(i8),
-    /// The match runs at its own speed again.
+    /// The match runs at the game speed players set again.
     Normal,
+    /// VERA: the relay left the game speed this player set unapplied, and
+    /// says why (relay README "Speed").
+    Refused(SpeedRefusal),
+}
+
+/// VERA: whether this player can set the match's game speed now (relay
+/// README "Speed"), and the speed players last set.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MatchSpeedStatus {
+    /// Every player's game reads speed changes, the relay takes them, and
+    /// the match runs.
+    pub available: bool,
+    /// The game speed players last set, in frames a second: the lobby's
+    /// until one does. Pacing runs the match no faster.
+    pub frames_per_second: u16,
+    /// The fastest a player may set: the lobby's speed.
+    pub fastest: u16,
 }
 
 /// VERA: a shared pause or resume another player asked for, released when
@@ -186,6 +206,17 @@ pub struct MatchPauseChange {
 pub struct MatchConnectionChange {
     pub house: i8,
     pub responding: bool,
+}
+
+/// VERA: a player the relay names as unable to keep up with the match, or
+/// no longer names while they still play and answer: caught up (relay
+/// README "Behind"). `own` is this game's player. The app names them in a
+/// line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MatchLagChange {
+    pub house: i8,
+    pub behind: bool,
+    pub own: bool,
 }
 
 /// This PC's progress against the relay's clock, reported about once a
@@ -274,6 +305,14 @@ struct PauseRequest {
     acknowledged_epoch: Option<u64>,
 }
 
+/// VERA: this game's speed request, sent until the relay answers it.
+#[derive(Debug, Clone, Copy)]
+struct SpeedRequest {
+    id: u64,
+    frames_per_second: u16,
+    last_sent: Option<u32>,
+}
+
 #[derive(Debug, Clone, Copy)]
 struct Unreadable {
     since: u32,
@@ -349,7 +388,7 @@ pub enum SequencedError {
 }
 
 impl SequencedError {
-    /// The name match reports give this error (`docs/lobby-protocol.md`).
+    /// The name match reports give this error (`docs/en/lobby-protocol.md`).
     fn code(&self) -> &'static str {
         match self {
             Self::HistoryExpired => "history_expired",
@@ -419,6 +458,9 @@ struct RelayDesync {
 struct CommittedFrame {
     frame: u32,
     records: Vec<CommandRecord>,
+    // The first of `records`, from the markers after the previous frame: the
+    // GAMESPEED events of game speeds players set.
+    marker_records: usize,
     // Remote Houses whose connection the relay ended in this frame.
     lost: Vec<i8>,
     // A rate marker after the previous frame.
@@ -428,6 +470,14 @@ struct CommittedFrame {
     pauses: Vec<MatchPauseChange>,
     // A DESYNC record after the previous frame ends the match here.
     desync: Option<RelayDesync>,
+}
+
+impl CommittedFrame {
+    /// Whether a batch or departure of this frame has been read. Markers
+    /// come between frames, so none may follow one.
+    fn begun(&self) -> bool {
+        self.records.len() > self.marker_records
+    }
 }
 
 /// VERA: a game that watches the match instead of playing in it (relay
@@ -454,6 +504,9 @@ pub(super) struct SequencedSession {
     fps: u16,
     /// The relay's current sealing rate, which paces playout.
     pub(super) pace_fps: u16,
+    /// VERA: the game speed players last set, which the relay seals no
+    /// faster than (relay README "Speed"); the certificate's until one does.
+    speed_ceiling: u16,
     /// The certificate's pacing, which says what rates the relay may seal at
     /// (`admits_rate`).
     pacing: CertificatePacing,
@@ -481,13 +534,27 @@ pub(super) struct SequencedSession {
     /// reached the pause yet; see `take_caught_up_in_pause`.
     pause_found_behind: bool,
     pause_supported_sources: u32,
-    pause_active_sources: u32,
+    /// The sources still in the match, as the relay last said.
+    active_sources: u32,
     /// The relay will never pause this match: its players are on several
     /// relays. This game stops asking.
     pause_refused: bool,
     last_pause_control: Option<u32>,
     pause_request: Option<PauseRequest>,
-    next_pause_request: u64,
+    /// The ID of this game's next pause request, past every one the relay
+    /// holds for its source. The relay keeps a source's last request for the
+    /// whole match (relay `control_pause`): it answers a lower ID, or the
+    /// same request again, with its status, and refuses the same ID with
+    /// other content (ModifiedRetry). A game replacing a departed process
+    /// has none until its first PAUSE_STATUS names that process's last.
+    next_pause_request: Option<u64>,
+    /// VERA: the sources the relay last said take speed changes, and as for
+    /// pause, whether it never will for this match (relay README "Speed").
+    speed_supported_sources: u32,
+    speed_refused: bool,
+    last_speed_control: Option<u32>,
+    speed_request: Option<SpeedRequest>,
+    next_speed_request: u64,
     narrative_hold: Option<NarrativeHold>,
     narrative_pause_epoch: Option<u64>,
     late_narrative_pause_epoch: Option<u64>,
@@ -524,6 +591,10 @@ pub(super) struct SequencedSession {
     // the changes the app has yet to post.
     silent: u32,
     connection_changes: Vec<MatchConnectionChange>,
+    // Players the relay last named as unable to keep up, this game's own
+    // among them, and the changes the app has yet to post.
+    behind: u32,
+    lag_changes: Vec<MatchLagChange>,
 }
 
 impl SequencedSession {
@@ -594,6 +665,7 @@ impl SequencedSession {
             agreement,
             fps,
             pace_fps: fps,
+            speed_ceiling: fps,
             pacing: CertificatePacing::On,
             pace_meter: PaceMeter::default(),
             started: false,
@@ -611,11 +683,16 @@ impl SequencedSession {
             pause: CanonicalPause::default(),
             pause_found_behind: false,
             pause_supported_sources: 0,
-            pause_active_sources: mask,
+            active_sources: mask,
             pause_refused: false,
             last_pause_control: None,
             pause_request: None,
-            next_pause_request: 1,
+            next_pause_request: Some(1),
+            speed_supported_sources: 0,
+            speed_refused: false,
+            last_speed_control: None,
+            speed_request: None,
+            next_speed_request: 1,
             narrative_hold: None,
             narrative_pause_epoch: None,
             late_narrative_pause_epoch: None,
@@ -646,13 +723,18 @@ impl SequencedSession {
             pause_changes: Vec::new(),
             silent: 0,
             connection_changes: Vec::new(),
+            behind: 0,
+            lag_changes: Vec::new(),
         }
     }
 
     /// A watcher joins a match under way too, but sends nothing: it has no
-    /// batch counter to restore.
+    /// batch counter to restore, nor pause requests to number.
     pub(super) fn begin_restore(&mut self) {
         self.restoring = self.watch.is_none();
+        if self.restoring {
+            self.next_pause_request = None;
+        }
     }
 
     pub(super) fn restoring(&self) -> bool {
@@ -670,7 +752,7 @@ impl SequencedSession {
         self.watch.as_ref().is_some_and(|watch| {
             (watch.departed | self.refused) == roster_mask(&self.houses)
                 && self.frames.is_empty()
-                && self.assembling.records.is_empty()
+                && !self.assembling.begun()
         })
     }
 
@@ -720,7 +802,8 @@ impl SequencedSession {
         std::mem::take(&mut self.lost)
     }
 
-    /// The relay's rate changes in dispatched frames.
+    /// The relay's rate changes in dispatched frames, and its refusals of
+    /// this player's game speeds.
     pub(super) fn take_speed_changes(&mut self) -> Vec<MatchSpeedChange> {
         std::mem::take(&mut self.speed_changes)
     }
@@ -733,6 +816,12 @@ impl SequencedSession {
     /// Other players the relay stopped or started hearing since the last call.
     pub(super) fn take_connection_changes(&mut self) -> Vec<MatchConnectionChange> {
         std::mem::take(&mut self.connection_changes)
+    }
+
+    /// Players the relay started or stopped naming as unable to keep up
+    /// since the last call.
+    pub(super) fn take_lag_changes(&mut self) -> Vec<MatchLagChange> {
+        std::mem::take(&mut self.lag_changes)
     }
 
     pub(super) fn set_presentation_hidden(&mut self, hidden: bool) {
@@ -802,8 +891,9 @@ impl SequencedSession {
         self.head_frame
     }
 
+    /// Pacing runs the match slower than the game speed players set.
     pub(super) fn slowed(&self) -> bool {
-        self.pace_fps < self.fps
+        self.pace_fps < self.speed_ceiling
     }
 
     fn trace_assignment(&mut self, batch_id: u64, frame: u32, received_at: Instant) {
@@ -825,14 +915,55 @@ impl SequencedSession {
         MultiplayerPauseStatus {
             available: self.started
                 && !self.failed()
-                && self.pause_active_sources != 0
-                && self.pause_supported_sources & self.pause_active_sources
-                    == self.pause_active_sources,
+                && self.active_sources != 0
+                && self.pause_supported_sources & self.active_sources == self.active_sources,
             pending: self.pause_request.is_some(),
             paused: self.pause.paused,
             frame: self.pause.frame,
             epoch: self.pause.epoch,
         }
+    }
+
+    /// VERA: whether this player can set the match's game speed (relay
+    /// README "Speed"). Only the relay's answers to this game's own probes
+    /// make it available: they also carry the last request the relay holds
+    /// for this player, past which a rejoined game numbers its own.
+    pub(super) fn speed_status(&self) -> MatchSpeedStatus {
+        MatchSpeedStatus {
+            available: self.watch.is_none()
+                && self.started
+                && !self.failed()
+                && !self.speed_refused
+                && self.active_sources != 0
+                && self.speed_supported_sources & self.active_sources == self.active_sources,
+            frames_per_second: self.speed_ceiling,
+            fastest: self.fps,
+        }
+    }
+
+    /// VERA: asks the relay to run the match at `frames_per_second`, one of
+    /// [`FRAME_RATES`] no faster than the lobby's speed, in place of any
+    /// request it has not answered yet. The relay may still refuse it
+    /// (relay `control_speed`): the stream says what it did, its answer why
+    /// it did not ([`MatchSpeedChange::Refused`]).
+    pub(super) fn request_speed(&mut self, frames_per_second: u16) -> bool {
+        if !self.speed_status().available
+            || !FRAME_RATES.contains(&frames_per_second)
+            || frames_per_second > self.fps
+            || (frames_per_second == self.speed_ceiling && self.speed_request.is_none())
+        {
+            return false;
+        }
+        let Some(next) = self.next_speed_request.checked_add(1) else {
+            return false;
+        };
+        self.speed_request = Some(SpeedRequest {
+            id: self.next_speed_request,
+            frames_per_second,
+            last_sent: None,
+        });
+        self.next_speed_request = next;
+        true
     }
 
     pub(super) fn request_pause(&mut self, paused: bool) -> bool {
@@ -848,18 +979,21 @@ impl SequencedSession {
         {
             return false;
         }
-        let Some(next) = self.next_pause_request.checked_add(1) else {
+        let Some(id) = self.next_pause_request else {
+            return false;
+        };
+        let Some(next) = id.checked_add(1) else {
             return false;
         };
         self.pause_request = Some(PauseRequest {
-            id: self.next_pause_request,
+            id,
             expected_epoch: self.pause.epoch,
             paused,
             narrative,
             last_sent: None,
             acknowledged_epoch: None,
         });
-        self.next_pause_request = next;
+        self.next_pause_request = Some(next);
         true
     }
 
@@ -964,6 +1098,7 @@ impl SequencedSession {
             return;
         }
         self.service_pause(transport, now);
+        self.service_speed(transport, now);
         self.service_pace(transport, now);
         self.seal_submissions(transport);
         // The relay session decides every UPLINK (spec §6.3); this layer only
@@ -1009,11 +1144,37 @@ impl SequencedSession {
                 request.last_sent = Some(now);
             }
         } else if !self.pause_refused
-            && !self.pause_status().available
+            // A rejoined game asks though a marker showed that the match
+            // pauses: only the status says which request the relay holds.
+            && (!self.pause_status().available || self.next_pause_request.is_none())
             && service_due(self.last_pause_control, now, PAUSE_PROBE_INTERVAL_MS)
             && transport.control_ordering_pause(0, 0, false).is_ok()
         {
             self.last_pause_control = Some(now);
+        }
+    }
+
+    /// VERA: sends this game's speed request until the relay answers it, and
+    /// until the relay says every player takes speed changes, asks as pause
+    /// does (relay README "Speed").
+    fn service_speed(&mut self, transport: &mut LanUdpTransport, now: u32) {
+        if !self.started {
+            return;
+        }
+        if let Some(request) = &mut self.speed_request {
+            if service_due(request.last_sent, now, 100)
+                && transport
+                    .control_ordering_speed(request.id, request.frames_per_second)
+                    .is_ok()
+            {
+                request.last_sent = Some(now);
+            }
+        } else if !self.speed_refused
+            && !self.speed_status().available
+            && service_due(self.last_speed_control, now, PAUSE_PROBE_INTERVAL_MS)
+            && transport.control_ordering_speed(0, 0).is_ok()
+        {
+            self.last_speed_control = Some(now);
         }
     }
 
@@ -1193,8 +1354,9 @@ impl SequencedSession {
                 self.ever_started |= status.started;
                 self.head_frame = self.head_frame.max(status.head_frame);
                 self.remote_next_sequence = self.remote_next_sequence.max(status.next_seq);
-                self.pause_active_sources &= status.active_sources;
+                self.active_sources &= status.active_sources;
                 self.note_silent(status.silent_sources);
+                self.note_behind(status.behind_sources, status.silent_sources);
                 if let Some(watch) = &mut self.watch
                     && let Some(sample) = status.watch_sample
                     && watch.samples.back().is_none_or(|last| last.0 < sample.0)
@@ -1214,9 +1376,17 @@ impl SequencedSession {
             } => {
                 let sources = roster_mask(&self.houses);
                 if (supported_sources | active_sources) & !sources != 0
-                    || request_id >= self.next_pause_request
+                    || self
+                        .next_pause_request
+                        .is_some_and(|next| request_id >= next)
                 {
                     return Err(SequencedError::InvalidTimeline);
+                }
+                // A rejoined game's first status names the departed process's
+                // last request, which the relay keeps (relay `control_pause`);
+                // this game numbers its own past it.
+                if self.next_pause_request.is_none() {
+                    self.next_pause_request = Some(request_id.saturating_add(1));
                 }
                 // The relay counts this source as supporting pause from its
                 // first probe on (relay `control_pause`), so a reply without
@@ -1226,7 +1396,7 @@ impl SequencedSession {
                 // Capabilities only accumulate and sources only depart. Old
                 // replies cannot undo a newer availability observation.
                 self.pause_supported_sources |= supported_sources;
-                self.pause_active_sources &= active_sources;
+                self.active_sources &= active_sources;
                 if let Some(request) = &mut self.pause_request
                     && request_id >= request.id
                 {
@@ -1237,6 +1407,37 @@ impl SequencedSession {
                     );
                 }
                 self.finish_pause_request();
+            }
+            OrderEvent::SpeedStatus {
+                supported_sources,
+                active_sources,
+                request_id,
+                refused,
+            } => {
+                if (supported_sources | active_sources) & !roster_mask(&self.houses) != 0 {
+                    return Err(SequencedError::InvalidTimeline);
+                }
+                // As for pause: the relay counts this source from its first
+                // probe on, so a reply without it comes from a match whose
+                // players are on several relays, which never changes speed.
+                self.speed_refused |= supported_sources & (1 << self.local_source) == 0;
+                self.speed_supported_sources |= supported_sources;
+                self.active_sources &= active_sources;
+                // The relay keeps a player's last request when its game
+                // rejoins (`Source::speed_request`), so a new process's
+                // requests start past it rather than repeat its ID.
+                self.next_speed_request = self.next_speed_request.max(request_id.saturating_add(1));
+                if let Some(request) = self
+                    .speed_request
+                    .filter(|request| request_id >= request.id)
+                {
+                    self.speed_request = None;
+                    // The player hears why their own request did nothing;
+                    // a previous game's, after a rejoin, is not theirs.
+                    if let Some(refused) = refused.filter(|_| request_id == request.id) {
+                        self.speed_changes.push(MatchSpeedChange::Refused(refused));
+                    }
+                }
             }
             // The relay session took its acceptance (spec §6.4).
             OrderEvent::Ack {
@@ -1263,6 +1464,7 @@ impl SequencedSession {
                     | OrderEntry::Departure { sequence, .. }
                     | OrderEntry::Pause { sequence, .. }
                     | OrderEntry::Rate { sequence, .. }
+                    | OrderEntry::Speed { sequence, .. }
                     | OrderEntry::Desync { sequence, .. } => *sequence,
                 };
                 if sequence >= self.next_sequence
@@ -1363,10 +1565,12 @@ impl SequencedSession {
             let Some(received) = self.entries.remove(&self.next_sequence) else {
                 break;
             };
-            self.contiguous_received_at = Some(
-                self.contiguous_received_at
-                    .map_or(received.received_at, |old| old.max(received.received_at)),
-            );
+            // The latest receipt of the entries consumed so far, which a
+            // frame end or a marker anchors playout to.
+            let received_at = self
+                .contiguous_received_at
+                .map_or(received.received_at, |old| old.max(received.received_at));
+            self.contiguous_received_at = Some(received_at);
             self.next_sequence = self
                 .next_sequence
                 .checked_add(1)
@@ -1480,7 +1684,6 @@ impl SequencedSession {
                             ..Default::default()
                         },
                     ));
-                    let received_at = self.contiguous_received_at.expect("consumed frame end");
                     for trace in &mut self.command_traces {
                         if trace
                             .assigned
@@ -1513,7 +1716,7 @@ impl SequencedSession {
                     ..
                 } => {
                     if frame.checked_add(1) != Some(self.assembling.frame)
-                        || !self.assembling.records.is_empty()
+                        || self.assembling.begun()
                         || epoch.checked_sub(1) != Some(self.pause.epoch)
                         || paused == self.pause.paused
                         || self.houses[usize::from(source)].is_none()
@@ -1571,13 +1774,13 @@ impl SequencedSession {
                     // after every active source advertises support. That is
                     // sufficient proof even if all of our status replies were
                     // lost; departed sources can never rejoin this roster.
-                    self.pause_supported_sources |= self.pause_active_sources;
+                    self.pause_supported_sources |= self.active_sources;
                     if !paused {
                         // Anchor resumed playout to this real socket receipt.
                         // The stopped wall time is absent from the timeline.
                         self.latest_frame_receipt = Some(SequencedTiming {
                             frame,
-                            received_at: self.contiguous_received_at.expect("consumed resume"),
+                            received_at,
                             frames_per_second: self.pace_fps,
                             clock_epoch: epoch,
                             turn_frames: self.playout_turn(),
@@ -1594,8 +1797,8 @@ impl SequencedSession {
                     // Slowdowns name a player; raises name nobody.
                     let slowed_by = source.map(|source| self.houses[usize::from(source)]);
                     if frame.checked_add(1) != Some(self.assembling.frame)
-                        || !self.assembling.records.is_empty()
-                        || !admits_rate(self.fps, self.pacing, frames_per_second)
+                        || self.assembling.begun()
+                        || !admits_rate(self.speed_ceiling, self.pacing, frames_per_second)
                         || frames_per_second == self.pace_fps
                         || slowed_by.is_some() != (frames_per_second < self.pace_fps)
                         || slowed_by.is_some_and(|house| house.is_none())
@@ -1613,12 +1816,68 @@ impl SequencedSession {
                     self.pace_fps = frames_per_second;
                     self.assembling.speed = match slowed_by.flatten() {
                         Some(house) => Some(MatchSpeedChange::SlowedBy(house)),
-                        None => (frames_per_second == self.fps).then_some(MatchSpeedChange::Normal),
+                        None => (frames_per_second == self.speed_ceiling)
+                            .then_some(MatchSpeedChange::Normal),
                     };
                     // Later frames arrive at the new rate from this receipt.
                     self.latest_frame_receipt = Some(SequencedTiming {
                         frame,
-                        received_at: self.contiguous_received_at.expect("consumed rate marker"),
+                        received_at,
+                        frames_per_second,
+                        clock_epoch: self.pause.epoch,
+                        turn_frames: self.playout_turn(),
+                    });
+                }
+                // VERA: a player set the match's game speed (relay README
+                // "Speed"): from here the relay seals at it, and pacing
+                // slows the match below it as before but no faster. The
+                // next frame opens with that player's GAMESPEED event
+                // (`EventClass::Execute` type 13, `0x004C794B`), which
+                // stores the setting SpeedNormalize reads and names them,
+                // as a departure becomes their EXIT.
+                OrderEntry::Speed {
+                    frame,
+                    frames_per_second,
+                    source,
+                    ..
+                } => {
+                    let speed = crate::net::lockstep::game_speed_for_frame_rate(frames_per_second);
+                    let house = self.houses.get(usize::from(source)).copied().flatten();
+                    let (Some(house), Some(speed)) = (house, speed) else {
+                        return Err(SequencedError::InvalidTimeline);
+                    };
+                    if frame.checked_add(1) != Some(self.assembling.frame)
+                        || self.assembling.begun()
+                        || !FRAME_RATES.contains(&frames_per_second)
+                        || frames_per_second > self.fps
+                        || frames_per_second == self.speed_ceiling
+                    {
+                        return Err(SequencedError::InvalidTimeline);
+                    }
+                    if self.assembling.records.len() >= MAX_FRAME_RECORDS {
+                        return Err(SequencedError::QueueFull);
+                    }
+                    log::info!(
+                        "Relay speed: source {source} set {frames_per_second} frames a second at frame {frame} (was {}, running {})",
+                        self.speed_ceiling,
+                        self.pace_fps
+                    );
+                    self.speed_ceiling = frames_per_second;
+                    self.pace_fps = frames_per_second;
+                    self.assembling.records.push(
+                        GameSpeedRecord {
+                            house_id: house,
+                            frame: self.assembling.frame as i32,
+                            speed,
+                        }
+                        .encode()
+                        .map_err(|_| SequencedError::InvalidTimeline)?,
+                    );
+                    self.assembling.marker_records += 1;
+                    // Later frames arrive at the new rate from this receipt.
+                    self.latest_frame_receipt = Some(SequencedTiming {
+                        frame,
+                        received_at,
                         frames_per_second,
                         clock_epoch: self.pause.epoch,
                         turn_frames: self.playout_turn(),
@@ -1634,7 +1893,7 @@ impl SequencedSession {
                     ..
                 } => {
                     if frame.checked_add(1) != Some(self.assembling.frame)
-                        || !self.assembling.records.is_empty()
+                        || self.assembling.begun()
                         || self.houses[usize::from(outlier)].is_none()
                         || self.houses[usize::from(other)].is_none()
                     {
@@ -1679,7 +1938,7 @@ impl SequencedSession {
     /// back. A source any report so far showed gone is never named, even by
     /// a late STATUS, and neither is this game's own player.
     pub(super) fn note_silent(&mut self, silent: u32) {
-        let active = self.pause_active_sources;
+        let active = self.active_sources;
         let silent = silent & active & !(1 << self.local_source);
         for (source, house) in self.houses.iter().enumerate() {
             let bit = 1 << source;
@@ -1696,6 +1955,39 @@ impl SequencedSession {
             }
         }
         self.silent = silent;
+    }
+
+    /// VERA: a player's STATUS names the players its relay says cannot keep
+    /// up, this game's own among them, and none of its `silent` ones (relay
+    /// README "Behind"). One newly named cannot keep up; one no longer named
+    /// has caught up, unless it went silent or left, which says nothing of
+    /// its pace. A game rejoining or leaving reports keeping up whatever its
+    /// pace (`pace_report`), so its own player is told neither.
+    pub(super) fn note_behind(&mut self, behind: u32, silent: u32) {
+        let active = self.active_sources;
+        let behind = behind & active;
+        let unmeasured = self.restoring || self.keep_running_for_exit;
+        for (source, house) in self.houses.iter().enumerate() {
+            let bit = 1 << source;
+            let own = source == usize::from(self.local_source);
+            let named = if behind & !self.behind & bit != 0 {
+                true
+            } else if self.behind & !behind & active & !silent & bit != 0 {
+                false
+            } else {
+                continue;
+            };
+            if let Some(house) = *house
+                && !(own && unmeasured)
+            {
+                self.lag_changes.push(MatchLagChange {
+                    house,
+                    behind: named,
+                    own,
+                });
+            }
+        }
+        self.behind = behind;
     }
 
     /// A watcher's world against the checksums every player reported alike,
@@ -1995,7 +2287,7 @@ fn watch_turn(fps: u16, delay_seconds: u32) -> u32 {
 /// match's `sources_mask` and the sources its connections hold as peers, and
 /// whether this game takes that source's seat. A roster that lacks one source
 /// is a player's own view of the match (a lobby watch, or a launcher's watcher
-/// spawn.ini, docs/spawn.md "Watching"): the watcher stands in that seat. A
+/// spawn.ini, docs/en/spawn.md "Watching"): the watcher stands in that seat. A
 /// roster that holds every source watches a match of several sources from
 /// no seat and follows the first. Any other roster is not this match's.
 fn watched_source(sources_mask: u32, roster: u32) -> Option<(u8, bool)> {
@@ -2090,6 +2382,7 @@ pub(super) mod fixtures {
             feedback: Default::default(),
             watch_sample: None,
             silent_sources: 0,
+            behind_sources: 0,
         }
     }
 }
@@ -2274,6 +2567,50 @@ mod restore_tests {
 
         session.settle_restore(990);
         assert!(!session.restoring());
+    }
+
+    /// The relay keeps each player's last pause request for the whole match
+    /// and takes one at or below it for a retry (relay `control_pause`). A
+    /// game that replaces a player's process asks to pause only once the
+    /// relay's status says which request it holds, though the history's
+    /// marker shows the match can pause, and numbers its own past it.
+    #[test]
+    fn a_rejoined_game_asks_to_pause_past_the_relays_last_request() {
+        let pause_status = |request_id| OrderEvent::PauseStatus {
+            supported_sources: 3,
+            active_sources: 3,
+            request_id,
+            epoch: 1,
+            paused: true,
+            frame: 0,
+        };
+        let mut session = session_for(&[0, 1]);
+        session.begin_restore();
+        session.receive(status(1, 0), Instant::now()).unwrap();
+        let marker = OrderEntry::Pause {
+            sequence: 1,
+            frame: 0,
+            epoch: 1,
+            paused: true,
+            source: 1,
+        };
+        session
+            .receive(OrderEvent::Entry(marker), Instant::now())
+            .unwrap();
+        session.assemble().unwrap();
+        assert!(session.pause_status().available);
+        assert!(!session.request_pause(false));
+
+        // The departed process's last request was its fourth.
+        session.receive(pause_status(4), Instant::now()).unwrap();
+        assert!(session.request_pause(false));
+        assert_eq!(
+            session.pause_request.as_ref().map(|request| request.id),
+            Some(5)
+        );
+        // The relay's answer to that request does not answer this one.
+        session.receive(pause_status(4), Instant::now()).unwrap();
+        assert!(session.pause_status().pending);
     }
 }
 
@@ -2724,6 +3061,36 @@ mod pace_tests {
         ));
     }
 
+    /// VERA: the relay keeps a player's last speed request when their game
+    /// rejoins, so a game asks only once the relay answered it, numbering
+    /// past the request it holds rather than repeating that ID. The player
+    /// hears why the relay refused their own request, not the previous
+    /// game's.
+    #[test]
+    fn a_rejoined_game_numbers_speed_requests_past_the_relays() {
+        let mut session = session_for(&[0, 4]);
+        session
+            .receive(OrderEvent::Status(started_status()), Instant::now())
+            .unwrap();
+        assert!(!session.request_speed(15), "the relay has not answered");
+        let status = |request_id| OrderEvent::SpeedStatus {
+            supported_sources: 3,
+            active_sources: 3,
+            request_id,
+            refused: Some(SpeedRefusal::Cooldown),
+        };
+        session.receive(status(3), Instant::now()).unwrap();
+        assert!(!session.request_speed(60), "faster than the lobby's speed");
+        assert!(session.request_speed(15));
+        assert_eq!(session.speed_request.map(|request| request.id), Some(4));
+        session.receive(status(4), Instant::now()).unwrap();
+        assert!(session.speed_request.is_none(), "answered");
+        assert_eq!(
+            session.take_speed_changes(),
+            [MatchSpeedChange::Refused(SpeedRefusal::Cooldown)]
+        );
+    }
+
     #[test]
     fn narrative_pause_hides_both_notices_even_when_the_resume_arrives_after_release() {
         let admit_pause = |session: &mut SequencedSession, sequence, paused| {
@@ -2882,6 +3249,42 @@ mod pace_tests {
         );
         assert!(status(&mut session, 0, 0b011).is_empty());
         assert!(status(&mut session, 0b100, 0b111).is_empty());
+    }
+
+    /// VERA: a player the relay names as unable to keep up is named once,
+    /// this game's own too, and caught up once no longer named; one that
+    /// went silent or left meanwhile has not caught up. A game leaving tells
+    /// its own player nothing.
+    #[test]
+    fn a_player_the_relay_names_behind_is_named_until_caught_up() {
+        use vera20k_relay_protocol::OrderStatus;
+        let mut session = session_for(&[0, 4, 7]);
+        let status =
+            |session: &mut SequencedSession, behind_sources, silent_sources, active_sources| {
+                let status = OrderStatus {
+                    active_sources,
+                    silent_sources,
+                    behind_sources,
+                    ..started_status()
+                };
+                session
+                    .receive(OrderEvent::Status(status), Instant::now())
+                    .unwrap();
+                session.take_lag_changes()
+            };
+        let lag = |house, behind, own| MatchLagChange { house, behind, own };
+        assert_eq!(
+            status(&mut session, 0b011, 0, 0b111),
+            [lag(0, true, true), lag(4, true, false)]
+        );
+        assert!(status(&mut session, 0b011, 0, 0b111).is_empty());
+        assert_eq!(
+            status(&mut session, 0b110, 0, 0b111),
+            [lag(0, false, true), lag(7, true, false)]
+        );
+        assert!(status(&mut session, 0, 0b010, 0b011).is_empty());
+        session.keep_running_for_exit = true;
+        assert_eq!(status(&mut session, 0b011, 0, 0b011), [lag(4, true, false)]);
     }
 }
 

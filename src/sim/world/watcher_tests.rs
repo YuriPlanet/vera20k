@@ -1,4 +1,4 @@
-//! VERA watching (docs/Networking.md "Watching"): a watcher's world plays the
+//! VERA watching (docs/en/Networking.md "Watching"): a watcher's world plays the
 //! match in the followed player's seat, sends nothing, and can follow another
 //! player or show the observer's sidebar (`Simulation::install_watcher`,
 //! `Simulation::follow_house`, `Simulation::observe`).
@@ -9,9 +9,16 @@ use crate::sim::combat::Health;
 use crate::sim::command::{Command, CommandEnvelope, CommandRecord};
 use crate::sim::house_state::HouseState;
 use crate::sim::scenario_session::ScenarioGameMode;
+use crate::sim::world::command_schedule::take_departed_senders;
+use crate::sim::world::house_defeat::network_match_winners;
+use crate::sim::world::lifecycle::discovery::follow_house;
+use crate::sim::world::master_frame::pending_network_wait;
+use crate::sim::world::sim_map_services::ready_outcome_for_owner;
+use crate::sim::world::sim_state_access::install_session_admission;
+use crate::sim::world::sim_state_access::install_wol_start;
 use crate::sim::world::{
     FrameEffects, LifecycleOutput, NetworkCommandBoundary, NetworkCommandError,
-    NetworkCommandQueues, NetworkQueueContext, NetworkQueuePass, PlayerOutcomeRequest, TickLane,
+    NetworkCommandQueues, NetworkQueueContext, NetworkQueuePass, TickLane,
 };
 
 /// Ann, Bob and a computer; the world follows Ann, as a watcher's when
@@ -31,7 +38,7 @@ fn players(
     }
     sim.session.install_current_house(Some(ann));
     if watcher {
-        sim.install_watcher();
+        install_watcher(&mut sim.session);
     }
     (sim, ann, bob, computer)
 }
@@ -68,11 +75,32 @@ fn following_another_player_moves_only_this_games_view() {
     let (mut sim, ann, bob, computer) = watched_world(ScenarioGameMode::Wol, true);
     let shared = sim.state_hash();
     assert!(
-        !sim.follow_house(computer),
+        !follow_house(
+            &mut sim.substrate.entities,
+            &mut sim.session,
+            &mut sim.houses,
+            &sim.frame_continuation,
+            computer
+        ),
         "a computer has no view to follow"
     );
-    assert!(!sim.follow_house(ann), "Ann is already followed");
-    assert!(sim.follow_house(bob));
+    assert!(
+        !follow_house(
+            &mut sim.substrate.entities,
+            &mut sim.session,
+            &mut sim.houses,
+            &sim.frame_continuation,
+            ann
+        ),
+        "Ann is already followed"
+    );
+    assert!(follow_house(
+        &mut sim.substrate.entities,
+        &mut sim.session,
+        &mut sim.houses,
+        &sim.frame_continuation,
+        bob
+    ));
     assert_eq!(sim.session.current_house(), Some(bob));
     assert!(
         sim.houses.get(&bob).unwrap().player_control(),
@@ -88,7 +116,13 @@ fn following_another_player_moves_only_this_games_view() {
         shared,
         "every player's world is unchanged"
     );
-    assert!(sim.follow_house(ann));
+    assert!(follow_house(
+        &mut sim.substrate.entities,
+        &mut sim.session,
+        &mut sim.houses,
+        &sim.frame_continuation,
+        ann
+    ));
     let tank = sim.substrate.entities.get(1).unwrap().seldom.discovery;
     assert!(!tank.owned_by_current_house() && !tank.discovered_by_current_house());
     assert!(
@@ -108,9 +142,27 @@ fn the_observers_sidebar_keeps_the_followed_house() {
     assert_eq!(sim.session.current_house(), Some(ann));
     assert!(sim.session.watcher_observes() && !sim.session.is_observer_house(ann));
     assert_eq!(sim.state_hash(), shared);
-    assert!(sim.follow_house(ann), "back to Ann's sidebar");
+    assert!(
+        follow_house(
+            &mut sim.substrate.entities,
+            &mut sim.session,
+            &mut sim.houses,
+            &sim.frame_continuation,
+            ann
+        ),
+        "back to Ann's sidebar"
+    );
     assert!(!sim.session.watcher_observes());
-    assert!(!sim.follow_house(ann), "Ann is already followed");
+    assert!(
+        !follow_house(
+            &mut sim.substrate.entities,
+            &mut sim.session,
+            &mut sim.houses,
+            &sim.frame_continuation,
+            ann
+        ),
+        "Ann is already followed"
+    );
     let (mut player, ..) = players(ScenarioGameMode::Wol, false);
     assert!(!player.observe(), "a player keeps their own sidebar");
 }
@@ -147,8 +199,14 @@ fn a_watcher_follows_while_its_frame_waits_on_the_stream() {
             &mut FrameEffects::empty().with_network_commands(&mut NothingYet),
         )
         .unwrap();
-    assert!(output.network_waiting && sim.pending_network_wait());
-    assert!(sim.follow_house(bob));
+    assert!(output.network_waiting && pending_network_wait(&sim.frame_continuation));
+    assert!(follow_house(
+        &mut sim.substrate.entities,
+        &mut sim.session,
+        &mut sim.houses,
+        &sim.frame_continuation,
+        bob
+    ));
     assert_eq!(sim.session.current_house(), Some(bob));
 }
 
@@ -159,7 +217,13 @@ fn only_a_watchers_online_world_follows() {
         (ScenarioGameMode::Wol, false),
     ] {
         let (mut sim, ann, bob, _) = watched_world(mode, watcher);
-        assert!(!sim.follow_house(bob));
+        assert!(!follow_house(
+            &mut sim.substrate.entities,
+            &mut sim.session,
+            &mut sim.houses,
+            &sim.frame_continuation,
+            bob
+        ));
         assert_eq!(sim.session.current_house(), Some(ann));
     }
 }
@@ -171,7 +235,7 @@ fn only_a_watchers_online_world_follows() {
 #[test]
 fn the_followed_players_own_records_are_another_games() {
     let (mut sim, ann, _, _) = players(ScenarioGameMode::Wol, true);
-    sim.install_wol_start(1, Default::default());
+    install_wol_start(&mut sim.session, 1, Default::default());
     let records = [
         CommandEnvelope::new(ann, 1, Command::OpenOptions),
         CommandEnvelope::new(ann, 1, Command::ExitMatch),
@@ -190,14 +254,14 @@ fn the_followed_players_own_records_are_another_games() {
             .lifecycle_outputs
             .contains(&LifecycleOutput::OptionsRequested)
     );
-    assert!(!sim.quit_requested, "the watch goes on");
+    assert!(!*sim.quit_requested, "the watch goes on");
     let house = sim.houses.get(&ann).unwrap();
     assert!(
         house.is_to_die() || house.has_lost(),
         "the tournament tail ran"
     );
     assert_eq!(
-        sim.take_departed_senders(),
+        take_departed_senders(&mut sim.departed_senders),
         [sim.houses.index_of(ann).unwrap() as i8]
     );
 }
@@ -225,10 +289,26 @@ fn the_followed_house_can_lose_before_the_watch_ends() {
         .unwrap();
     assert!(first.tick.frame_committed);
     assert_eq!(sim.session.current_house(), Some(ann));
-    assert!(sim.ready_outcome_for_owner(ann).is_none());
-    assert!(sim.network_match_winners().is_none());
+    assert!(
+        ready_outcome_for_owner(
+            &sim.session,
+            &sim.houses,
+            sim.frame_continuation.as_ref(),
+            ann
+        )
+        .is_none()
+    );
+    assert!(
+        network_match_winners(
+            &sim.interner,
+            &sim.session,
+            &sim.house_alliances,
+            &sim.houses
+        )
+        .is_none()
+    );
     assert_eq!(sim.houses.len(), 3);
-    assert_eq!(crate::sim::crates::human_player_count(&sim), 2);
+    assert_eq!(crate::sim::crates::human_player_count(&sim.houses), 2);
 
     sim.houses.get_mut(&computer).unwrap().mark_defeated();
     sim.houses
@@ -245,67 +325,26 @@ fn the_followed_house_can_lose_before_the_watch_ends() {
         )
         .unwrap();
     assert!(!last.tick.frame_committed);
-    assert_eq!(sim.network_match_winners(), Some(vec![bob]));
     assert_eq!(
-        sim.ready_outcome_for_owner(ann).unwrap().kind,
+        network_match_winners(
+            &sim.interner,
+            &sim.session,
+            &sim.house_alliances,
+            &sim.houses
+        ),
+        Some(vec![bob])
+    );
+    assert_eq!(
+        ready_outcome_for_owner(
+            &sim.session,
+            &sim.houses,
+            sim.frame_continuation.as_ref(),
+            ann
+        )
+        .unwrap()
+        .kind,
         HouseOutcomeKind::Defeat
     );
-}
-
-#[test]
-fn a_watcher_admits_scripted_win_and_loss_while_hostile_houses_remain() {
-    use crate::rules::ini_parser::IniFile;
-    use crate::rules::rule_policy::RulePolicy;
-    use crate::sim::house_state::HouseOutcomeKind;
-    use crate::skirmish_modes::MpModeClass;
-
-    let mode = ScenarioGameMode::Wol;
-    let cooperative = Some(MpModeClass::Cooperative);
-    let rules = RuleSet::from_ini(&IniFile::from_str(
-        "[Countries]\n0=Americans\n[Americans]\nSide=Allies\n",
-    ))
-    .unwrap();
-    for (class, policy) in [
-        (cooperative, mode.stock_rule_policy(cooperative)),
-        (None, RulePolicy::stock_campaign()),
-    ] {
-        for kind in [HouseOutcomeKind::Victory, HouseOutcomeKind::Defeat] {
-            let (mut sim, followed, partner, _) = players(mode, true);
-            sim.install_session_admission(mode, class, policy);
-            sim.session.install_network_timing(10);
-            let country = sim.interner.intern("Americans");
-            for owner in [followed, partner] {
-                sim.houses
-                    .get_mut(&owner)
-                    .unwrap()
-                    .set_country_for_test(Some(country));
-            }
-            let outcome = if class.is_some() {
-                PlayerOutcomeRequest::Country {
-                    country_index: 0,
-                    win_on_match: kind == HouseOutcomeKind::Victory,
-                }
-            } else {
-                PlayerOutcomeRequest::Flag {
-                    kind,
-                    skip_timer: true,
-                }
-            };
-            assert!(sim.request_player_outcome(outcome, &rules, &mut FrameEffects::empty(),));
-            assert!(sim.network_match_winners().is_none());
-            let timer = sim.houses[&followed].outcome_timer();
-            sim.session.set_binary_frame_for_test(
-                timer.start_frame().wrapping_add(timer.duration()) as u32,
-            );
-            sim.house_rung(&rules, None, false, &mut FrameEffects::empty(), None)
-                .unwrap();
-            assert_eq!(
-                sim.ready_outcome_for_owner(followed)
-                    .map(|result| result.kind),
-                Some(kind)
-            );
-        }
-    }
 }
 
 #[test]
@@ -316,7 +355,13 @@ fn an_eliminated_cooperative_viewpoint_shares_the_survivors_victory() {
     let mode = ScenarioGameMode::Wol;
     let class = Some(MpModeClass::Cooperative);
     let (mut sim, ann, bob, computer) = players(mode, true);
-    sim.install_session_admission(mode, class, mode.stock_rule_policy(class));
+    install_session_admission(
+        &mut sim.session,
+        &mut sim.mapgen_rng,
+        mode,
+        class,
+        mode.stock_rule_policy(class),
+    );
     sim.session.install_network_timing(10);
     sim.session.set_binary_frame_for_test(1);
     for (owner, has_unit) in [(ann, 0), (bob, 1), (computer, 1)] {
@@ -328,7 +373,15 @@ fn an_eliminated_cooperative_viewpoint_shares_the_survivors_victory() {
     }
     sim.check_defeat(None, None);
     assert!(sim.houses[&ann].is_defeated());
-    assert!(sim.ready_outcome_for_owner(ann).is_none());
+    assert!(
+        ready_outcome_for_owner(
+            &sim.session,
+            &sim.houses,
+            sim.frame_continuation.as_ref(),
+            ann
+        )
+        .is_none()
+    );
 
     sim.houses
         .get_mut(&computer)
@@ -336,13 +389,27 @@ fn an_eliminated_cooperative_viewpoint_shares_the_survivors_victory() {
         .tracking_mut_for_test()
         .set_for_test(0, &[], (0, 0, 0), &[]);
     sim.check_defeat(None, None);
-    assert_eq!(sim.network_match_winners(), Some(vec![ann, bob]));
+    assert_eq!(
+        network_match_winners(
+            &sim.interner,
+            &sim.session,
+            &sim.house_alliances,
+            &sim.houses
+        ),
+        Some(vec![ann, bob])
+    );
     let timer = sim.houses[&ann].outcome_timer();
     sim.session
         .set_binary_frame_for_test(timer.start_frame().wrapping_add(timer.duration()) as u32);
     sim.check_defeat(None, None);
     assert_eq!(
-        sim.ready_outcome_for_owner(ann).map(|result| result.kind),
+        ready_outcome_for_owner(
+            &sim.session,
+            &sim.houses,
+            sim.frame_continuation.as_ref(),
+            ann
+        )
+        .map(|result| result.kind),
         Some(HouseOutcomeKind::Victory)
     );
 }

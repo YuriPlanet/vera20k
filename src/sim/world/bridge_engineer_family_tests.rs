@@ -2,6 +2,8 @@ use super::*;
 use crate::map::resolved_terrain::test_flat_cell;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::components::DriveCoord;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use serde_json::{Value, json};
 
 #[test]
@@ -49,9 +51,19 @@ fn engineer_family_selector_matches_original_boundary_and_dummy() {
             .collect();
         terrain.test_set_native_allocated_cells(&allocated);
         let mut sim = Simulation::with_seed(31);
-        sim.resolve_type_handles(&rules);
-        sim.install_resolved_terrain_for_new_map(terrain);
-        sim.overlay_grid = Some(overlays);
+        resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
+        install_resolved_terrain_for_new_map(
+            &mut sim.terrain_objects,
+            &mut sim.houses,
+            &mut sim.movement_pass_cache,
+            &mut sim.map.resolved_terrain,
+            &mut sim.map.shared_cell_dummy,
+            &mut sim.map.real_cell_bridge_flags_0x1180,
+            &mut sim.map.dynamic_terrain_cells,
+            &mut sim.map.ice_cracks,
+            terrain,
+        );
+        *sim.map.overlay_grid = Some(overlays);
         let engineer = sim
             .construct_object_limbo_at_height(
                 "ENGINEER",
@@ -75,7 +87,8 @@ fn engineer_family_selector_matches_original_boundary_and_dummy() {
             });
             actor.position.set_z_for_test(10);
         }
-        sim.resolved_terrain
+        sim.map
+            .resolved_terrain
             .as_ref()
             .unwrap()
             .native_cell_identity((1234, -2345));

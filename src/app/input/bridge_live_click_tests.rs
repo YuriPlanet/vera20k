@@ -150,6 +150,7 @@ fn collapse_and_repair_clicks_read_current_flags() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn prepared_load_clicks_read_saved_cells_against_intact_template() {
     let vectors = vectors();
     for direction in [0, 6] {

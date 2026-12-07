@@ -9,26 +9,33 @@
 //! reads in that section, or when the selected mod mounts its own or the
 //! installation's `ares.mix` (Ares mounts it from `Load_Bootstrap_AresMIX`, hook
 //! `0x0053029E`). Retail data holds neither, so a retail game plays as
-//! gamemd. The player's Ares setting (`util::ares_launch::AresSetting`) can
-//! replace that answer for a whole launch: On makes every game an Ares game,
-//! as a mounted `ares.mix` does, and Off keeps every key from turning Ares on.
-//! The game's asset manager holds both answers (`AssetManager::ships_ares`,
-//! `AssetManager::ares_setting`), and its Rules owner takes them from it
-//! (`RetailRulesSources::select`). Every build lets the switch turn on, the
-//! release build too.
+//! gamemd. The game's own `[General] Ares=` is the data master switch: `yes`
+//! plays Ares with its default values whatever the keys say, `no` keeps them
+//! off, and an absent key leaves the answer to them. The player's Ares setting
+//! (`util::ares_launch::AresSetting`) can replace that answer for a whole
+//! launch, as the NPatch setting does: On makes every game an Ares game, as a
+//! mounted `ares.mix` does, and Off keeps every key from turning Ares on. A
+//! mounted `ares.mix` still plays Ares under `Ares=no`: its INIs are already
+//! read the Ares way. The game's asset manager holds the launch answers
+//! (`AssetManager::ships_ares`, `AssetManager::ares_setting`), and its Rules
+//! owner takes them from it (`RetailRulesSources::select`). Every build lets
+//! the switch turn on, the release build too.
 //!
 //! Which keys count comes from the readers, not from a list. Every reader
 //! lookup of a present key (`IniSection`'s reader path in `ini_parser.rs`)
 //! is noted with who asked: an Ares reader, a Phobos reader the Phobos
-//! switch counts (`phobos_switch`), or a stock reader. The `read_ares_*`
+//! switch counts (`phobos_switch`), a Kratos reader the Kratos switch counts
+//! (`kratos_switch`), an NPatch reader the NPatch switch counts
+//! (`npatch_switch`), or a stock reader. The `read_ares_*`
 //! parsers always ask as Ares, and an Ares reader body opens [`ares_reads`]
-//! for the stock readers it calls. A key a stock or Phobos reader also read
-//! in the same section does not count, since Ares re-reads stock keys such
-//! as `Prerequisite`, `Armor` or `Verses`, and a key both extensions read
-//! turns neither on. Reads through Ares' parsers that are not Ares keys open
-//! [`not_ares_reads`]: an Ares reader that replaces a stock read or reads a
-//! key retail data already holds, and the Phobos readers, which parse with
-//! Ares' `Valueable<T>` readers, so a Phobos-only mod keeps Ares off. That
+//! for the stock readers it calls. A key a stock, Phobos, Kratos or NPatch
+//! reader also read in the same section does not count, since Ares re-reads
+//! stock keys such as `Prerequisite`, `Armor` or `Verses`, and a key two
+//! extensions read turns neither on. Reads through Ares' parsers that are not
+//! Ares keys open [`not_ares_reads`]: an Ares reader that replaces a stock read
+//! or reads a key retail data already holds, and the Phobos and Kratos readers,
+//! which parse with Ares' `Valueable<T>` readers, so a Phobos- or
+//! Kratos-only mod keeps Ares off. That
 //! holds in a build with the `phobos` feature: without those readers the
 //! three keys both extensions read (`LaserThickness`, `Beam.IsHouseColor`,
 //! `Passengers.BySize`) count as Ares'. The store's own merges and walks are
@@ -185,6 +192,23 @@ impl Drop for NotAresReads {
     }
 }
 
+/// Marks the reads made while it lives as a Kratos reader's
+/// (`kratos_switch::kratos_read`).
+#[must_use = "the scope ends when the guard drops"]
+pub(crate) struct KratosReads(OnThisThread);
+
+/// Open a Kratos reader scope (see [`KratosReads`]).
+pub(crate) fn kratos_reads() -> KratosReads {
+    RECORDER.with_borrow_mut(|recorder| recorder.kratos_depth += 1);
+    KratosReads(PhantomData)
+}
+
+impl Drop for KratosReads {
+    fn drop(&mut self) {
+        RECORDER.with_borrow_mut(|recorder| recorder.kratos_depth -= 1);
+    }
+}
+
 /// Marks the reads made while it lives as a Phobos reader's
 /// (`phobos_switch::phobos_read`).
 #[must_use = "the scope ends when the guard drops"]
@@ -202,6 +226,23 @@ impl Drop for PhobosReads {
     }
 }
 
+/// Marks the reads made while it lives as an NPatch reader's
+/// (`npatch_switch::npatch_read`).
+#[must_use = "the scope ends when the guard drops"]
+pub(crate) struct NpatchReads(OnThisThread);
+
+/// Open an NPatch reader scope (see [`NpatchReads`]).
+pub(crate) fn npatch_reads() -> NpatchReads {
+    RECORDER.with_borrow_mut(|recorder| recorder.npatch_depth += 1);
+    NpatchReads(PhantomData)
+}
+
+impl Drop for NpatchReads {
+    fn drop(&mut self) {
+        RECORDER.with_borrow_mut(|recorder| recorder.npatch_depth -= 1);
+    }
+}
+
 /// This thread's reading state: the open scopes and the [`record`] run they
 /// note into (see the module notes for why it is per thread).
 #[derive(Default)]
@@ -209,10 +250,14 @@ struct Recorder {
     /// The open [`read_ares_way`] scope's mode, or none outside every scope.
     ares_way: Option<bool>,
     ares_depth: u32,
-    /// Open [`not_ares_reads`] scopes, which win over the other two.
+    /// Open [`not_ares_reads`] scopes, which win over the other three.
     not_ares_depth: u32,
-    /// Open [`phobos_reads`] scopes, which win over `ares_depth`.
+    /// Open [`kratos_reads`] scopes, which win over `phobos_depth`.
+    kratos_depth: u32,
+    /// Open [`phobos_reads`] scopes, which win over `npatch_depth`.
     phobos_depth: u32,
+    /// Open [`npatch_reads`] scopes, which win over `ares_depth`.
+    npatch_depth: u32,
     /// The innermost [`record`] run, if one is open on this thread.
     active: Option<KeyReads>,
 }
@@ -225,11 +270,16 @@ thread_local! {
 /// lookups only.
 pub(crate) fn note_found(section: &str, key: &str) {
     RECORDER.with_borrow_mut(|recorder| {
-        // A not-Ares scope wins over the reader that opened it.
+        // A not-Ares scope wins over the reader that opened it. Kratos readers
+        // parse with Ares' and Phobos' readers, so they win over both.
         let reader = if recorder.not_ares_depth > 0 {
             Reader::Stock
+        } else if recorder.kratos_depth > 0 {
+            Reader::Kratos
         } else if recorder.phobos_depth > 0 {
             Reader::Phobos
+        } else if recorder.npatch_depth > 0 {
+            Reader::Npatch
         } else if recorder.ares_depth > 0 {
             Reader::Ares
         } else {
@@ -247,6 +297,8 @@ enum Reader {
     Stock,
     Ares,
     Phobos,
+    Kratos,
+    Npatch,
 }
 
 /// The present keys one recorded run's readers found, split by who asked.
@@ -254,6 +306,8 @@ enum Reader {
 pub(crate) struct KeyReads {
     ares: SectionKeys,
     phobos: SectionKeys,
+    kratos: SectionKeys,
+    npatch: SectionKeys,
     stock: SectionKeys,
 }
 
@@ -266,6 +320,8 @@ impl KeyReads {
             Reader::Stock => &mut self.stock,
             Reader::Ares => &mut self.ares,
             Reader::Phobos => &mut self.phobos,
+            Reader::Kratos => &mut self.kratos,
+            Reader::Npatch => &mut self.npatch,
         };
         let keys = match map.get_mut(section) {
             Some(keys) => keys,
@@ -281,6 +337,8 @@ impl KeyReads {
         for (map, later) in [
             (&mut self.ares, later.ares),
             (&mut self.phobos, later.phobos),
+            (&mut self.kratos, later.kratos),
+            (&mut self.npatch, later.npatch),
             (&mut self.stock, later.stock),
         ] {
             for (section, keys) in later {
@@ -299,22 +357,51 @@ impl KeyReads {
         })
     }
 
-    /// Whether a stock or Phobos reader of these reads saw the key.
+    /// Whether a stock, Phobos, Kratos or NPatch reader of these reads saw the
+    /// key.
     fn read_outside_ares(&self, section: &str, key: &str) -> bool {
-        Self::found(&self.stock, section, key) || Self::found(&self.phobos, section, key)
+        Self::found(&self.stock, section, key)
+            || Self::found(&self.phobos, section, key)
+            || Self::found(&self.kratos, section, key)
+            || Self::found(&self.npatch, section, key)
     }
 
-    /// The Ares readers' keys that no stock or Phobos reader of these reads
-    /// saw.
+    /// The Ares readers' keys that no stock, Phobos, Kratos or NPatch reader of
+    /// these reads saw.
     fn ares_only(&self) -> impl Iterator<Item = (&str, &str)> {
         Self::keys(&self.ares).filter(|(section, key)| !self.read_outside_ares(section, key))
     }
 
-    /// The Phobos readers' keys that no stock or Ares reader of these reads
-    /// saw (`phobos_switch`).
+    /// The Phobos readers' keys that no stock, Ares, Kratos or NPatch reader of
+    /// these reads saw (`phobos_switch`).
     pub(super) fn phobos_only(&self) -> impl Iterator<Item = (&str, &str)> {
         Self::keys(&self.phobos).filter(|(section, key)| {
-            !Self::found(&self.stock, section, key) && !Self::found(&self.ares, section, key)
+            !Self::found(&self.stock, section, key)
+                && !Self::found(&self.ares, section, key)
+                && !Self::found(&self.kratos, section, key)
+                && !Self::found(&self.npatch, section, key)
+        })
+    }
+
+    /// The Kratos readers' keys that no stock, Ares, Phobos or NPatch reader of
+    /// these reads saw (`kratos_switch`).
+    pub(super) fn kratos_only(&self) -> impl Iterator<Item = (&str, &str)> {
+        Self::keys(&self.kratos).filter(|(section, key)| {
+            !Self::found(&self.stock, section, key)
+                && !Self::found(&self.ares, section, key)
+                && !Self::found(&self.phobos, section, key)
+                && !Self::found(&self.npatch, section, key)
+        })
+    }
+
+    /// The NPatch readers' keys that no stock, Ares, Phobos or Kratos reader of
+    /// these reads saw (`npatch_switch`).
+    pub(super) fn npatch_only(&self) -> impl Iterator<Item = (&str, &str)> {
+        Self::keys(&self.npatch).filter(|(section, key)| {
+            !Self::found(&self.stock, section, key)
+                && !Self::found(&self.ares, section, key)
+                && !Self::found(&self.phobos, section, key)
+                && !Self::found(&self.kratos, section, key)
         })
     }
 }
@@ -370,35 +457,67 @@ impl AresInputs {
     }
 
     /// Whether Ares plays once the projection's own reads are in: `ares.mix`
-    /// ships, or a key only Ares readers found remains
-    /// ([`Self::deciding_key`]) and the player's Ares setting is not Off. The
-    /// deciding input goes to the log, so a modder can see why.
-    pub(crate) fn decide(&self, projection: &KeyReads) -> bool {
+    /// ships, or the player's setting says, or `[General] Ares=` says, or a key
+    /// only Ares readers found remains ([`Self::deciding_key`]).
+    ///
+    /// The layers answer in NPatch's order (`npatch_switch`): the launch
+    /// setting first, then a mounted `ares.mix`, then the data master switch,
+    /// then the keys. `Ares=no` keeps the keys' answer off but cannot unmount
+    /// a mix, whose INIs are already read the Ares way. The deciding input goes
+    /// to the log, so a modder can see why.
+    pub(crate) fn decide(&self, global: Option<bool>, projection: &KeyReads) -> bool {
         if self.ships_ares {
             log::info!("Ares plays in this game: ares.mix is installed or the Ares setting is On");
             return true;
         }
-        match self.deciding_key(projection) {
-            Some((section, key)) if self.keys_off => {
+        if self.keys_off {
+            if let Some((section, key)) = self.deciding_key(projection) {
                 log::info!(
                     "Ares stays off in this game, as the Ares setting Off says: [{section}] {key} \
                      is an Ares key"
                 );
-                false
             }
-            Some((section, key)) => {
-                log::info!("Ares plays in this game: [{section}] {key} is an Ares key");
+            return false;
+        }
+        match global {
+            Some(true) => {
+                log::info!("Ares plays in this game: [General] Ares=yes");
                 true
             }
-            None => false,
+            Some(false) => {
+                if let Some((section, key)) = self.deciding_key(projection) {
+                    log::info!(
+                        "Ares stays off in this game, as [General] Ares=no says: [{section}] {key} \
+                         is an Ares key"
+                    );
+                }
+                false
+            }
+            None => match self.deciding_key(projection) {
+                Some((section, key)) => {
+                    log::info!("Ares plays in this game: [{section}] {key} is an Ares key");
+                    true
+                }
+                None => false,
+            },
         }
     }
 
     /// VERA: whether the player's Ares setting Off is what keeps Ares from
-    /// playing: the game holds a key that turns Ares on under Auto. Such a
-    /// game is another than the one a player set to Auto plays from the same
-    /// files; with no such key the two are the same game.
-    pub(crate) fn kept_off(&self, projection: &KeyReads) -> bool {
-        self.keys_off && self.deciding_key(projection).is_some()
+    /// playing: no mounted mix plays it anyway, and either the data master
+    /// switch says yes (Auto would play Ares) or no master switch decides and
+    /// the game holds a key that turns Ares on under Auto. Such a game is
+    /// another than the one a player set to Auto plays from the same files;
+    /// with the master switch saying no, or with no key and no master yes,
+    /// the two answers agree.
+    pub(crate) fn kept_off(&self, global: Option<bool>, projection: &KeyReads) -> bool {
+        if !self.keys_off || self.ships_ares {
+            return false;
+        }
+        match global {
+            Some(true) => true,
+            Some(false) => false,
+            None => self.deciding_key(projection).is_some(),
+        }
     }
 }

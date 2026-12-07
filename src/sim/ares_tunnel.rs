@@ -29,8 +29,17 @@
 use crate::map::entities::EntityCategory;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionType;
+use crate::sim::team_script_vm::leave_team;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::WorldMap;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::{
     ConcealOutcome, FrameEffects, PlacementEvidence, RevealRequest, SimSoundEvent, Simulation,
     UninitContext,
@@ -117,52 +126,77 @@ impl AresTunnels {
     }
 }
 
+/// `BuildingTypeExt::GetTunnel @ 1000D740`'s type test: the
+/// `[TunnelTypes]` index of `building`'s `Tunnel=`, when it names one.
+pub(crate) fn ares_tunnel_type(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    building: u64,
+    rules: &RuleSet,
+) -> Option<usize> {
+    let entity = entities.get(building)?;
+    if entity.category() != EntityCategory::Structure {
+        return None;
+    }
+    let tunnel = interner
+        .object_type(entity.type_ref(), rules)?
+        .building_type_ext()
+        .tunnel?;
+    rules
+        .ares_building_globals()
+        .tunnel_max_cap(tunnel)
+        .map(|_| tunnel)
+}
+
+/// CAN_LOAD's tunnel capacity test (`10017617`): MaxCap, read unsigned,
+/// holds one more member of `house`'s network.
+pub(crate) fn ares_tunnel_has_room(
+    ares_tunnels: &crate::sim::ares_tunnel::AresTunnels,
+    house: InternedId,
+    tunnel: usize,
+    rules: &RuleSet,
+) -> bool {
+    let max_cap = rules
+        .ares_building_globals()
+        .tunnel_max_cap(tunnel)
+        .unwrap_or(0);
+    (max_cap as u32) >= ares_tunnels.members(house, tunnel).len() as u32 + 1
+}
+
 impl Simulation {
-    /// `BuildingTypeExt::GetTunnel @ 1000D740`'s type test: the
-    /// `[TunnelTypes]` index of `building`'s `Tunnel=`, when it names one.
-    pub(crate) fn ares_tunnel_type(&self, building: u64, rules: &RuleSet) -> Option<usize> {
-        let entity = self.substrate.entities.get(building)?;
-        if entity.category() != EntityCategory::Structure {
-            return None;
-        }
-        let tunnel = self
-            .object_type(entity.type_ref(), rules)?
-            .building_type_ext()
-            .tunnel?;
-        rules
-            .ares_building_globals()
-            .tunnel_max_cap(tunnel)
-            .map(|_| tunnel)
-    }
-
-    /// CAN_LOAD's tunnel capacity test (`10017617`): MaxCap, read unsigned,
-    /// holds one more member of `house`'s network.
-    pub(crate) fn ares_tunnel_has_room(
-        &self,
-        house: InternedId,
-        tunnel: usize,
-        rules: &RuleSet,
-    ) -> bool {
-        let max_cap = rules
-            .ares_building_globals()
-            .tunnel_max_cap(tunnel)
-            .unwrap_or(0);
-        (max_cap as u32) >= self.ares_tunnels.members(house, tunnel).len() as u32 + 1
-    }
-
     /// The self click's unload rung (`100173A0`, hook `0x44731C`): a tunnel
     /// building whose owner's network of its type holds a Foot offers the
     /// unload action.
     pub fn ares_tunnel_offers_unload(&self, building: u64, rules: &RuleSet) -> bool {
-        let Some(tunnel) = self.ares_tunnel_type(building, rules) else {
-            return false;
-        };
-        self.substrate
-            .entities
-            .get(building)
-            .is_some_and(|entity| !self.ares_tunnels.members(entity.owner(), tunnel).is_empty())
+        ares_tunnel_offers_unload(
+            &self.substrate.entities,
+            &self.interner,
+            &self.ares_tunnels,
+            building,
+            rules,
+        )
     }
+}
 
+/// The self click's unload rung (`100173A0`, hook `0x44731C`): a tunnel
+/// building whose owner's network of its type holds a Foot offers the
+/// unload action.
+pub fn ares_tunnel_offers_unload(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    ares_tunnels: &crate::sim::ares_tunnel::AresTunnels,
+    building: u64,
+    rules: &RuleSet,
+) -> bool {
+    let Some(tunnel) = ares_tunnel_type(entities, interner, building, rules) else {
+        return false;
+    };
+    entities
+        .get(building)
+        .is_some_and(|entity| !ares_tunnels.members(entity.owner(), tunnel).is_empty())
+}
+
+impl Simulation {
     /// The tunnel arm of TechnoExt::GetPassengerPips (`10044C90`): for a
     /// tunnel `building`, its type's MaxCap and the members of its owner's
     /// network of that type, in entry order.
@@ -171,50 +205,83 @@ impl Simulation {
         building: u64,
         rules: &RuleSet,
     ) -> Option<(i32, &[u64])> {
-        let tunnel = self.ares_tunnel_type(building, rules)?;
-        let owner = self.substrate.entities.get(building)?.owner();
-        let max_cap = rules.ares_building_globals().tunnel_max_cap(tunnel)?;
-        Some((max_cap, self.ares_tunnels.members(owner, tunnel)))
-    }
-
-    /// `TunnelData::CanEnterTunnel @ 100097D0`: `foot` asks `building`
-    /// CAN_LOAD (RadioCommand QueryCanEnter) and, on ROGER, enters `house`'s
-    /// network of type `tunnel`. Answers whether it went in.
-    pub(crate) fn ares_can_enter_tunnel(
-        &mut self,
-        foot: u64,
-        building: u64,
-        house: InternedId,
-        tunnel: usize,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        if crate::sim::radio::transmit(
-            self,
-            foot,
+        ares_tunnel_pip_contents(
+            &self.substrate.entities,
+            &self.interner,
+            &self.ares_tunnels,
             building,
-            crate::sim::radio::RadioMessage::CanEnter,
-            crate::sim::radio::RadioPayload::default(),
             rules,
-            effects,
-        ) != crate::sim::radio::RadioResponse::Roger
-        {
-            return false;
-        }
-        self.ares_enter_tunnel(foot, building, house, tunnel, rules, registry, effects)
+        )
     }
+}
 
-    /// `TunnelData::EnterTunnel @ 10009000`: the Foot drops its focus
+/// The tunnel arm of TechnoExt::GetPassengerPips (`10044C90`): for a
+/// tunnel `building`, its type's MaxCap and the members of its owner's
+/// network of that type, in entry order.
+pub fn ares_tunnel_pip_contents<'w>(
+    entities: &'w EntityStore,
+    interner: &'w StringInterner,
+    ares_tunnels: &'w crate::sim::ares_tunnel::AresTunnels,
+    building: u64,
+    rules: &RuleSet,
+) -> Option<(i32, &'w [u64])> {
+    let tunnel = ares_tunnel_type(entities, interner, building, rules)?;
+    let owner = entities.get(building)?.owner();
+    let max_cap = rules.ares_building_globals().tunnel_max_cap(tunnel)?;
+    Some((max_cap, ares_tunnels.members(owner, tunnel)))
+}
+
+/// `TunnelData::CanEnterTunnel @ 100097D0` up to its EnterTunnel: `foot`
+/// asks `building` CAN_LOAD (RadioCommand QueryCanEnter). Answers whether
+/// it said ROGER, on which the caller enters the network
+/// ([`Simulation::ares_enter_tunnel`]).
+pub(crate) fn ares_can_enter_tunnel(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    houses: &Houses,
+    map: &WorldMap,
+    ares_tunnels: &crate::sim::ares_tunnel::AresTunnels,
+    binary_frame: u32,
+    foot: u64,
+    building: u64,
+    rules: &RuleSet,
+) -> bool {
+    crate::sim::radio::transmit_object_message(
+        substrate,
+        interner,
+        alliances,
+        houses,
+        ares_tunnels,
+        terrain_objects,
+        map.resolved_terrain.as_ref(),
+        binary_frame,
+        lifecycle_test_events,
+        foot,
+        building,
+        crate::sim::radio::RadioMessage::CanEnter,
+        crate::sim::radio::RadioPayload::default(),
+        rules,
+    ) == crate::sim::radio::RadioResponse::Roger
+}
+
+impl Simulation {
+    /// `TunnelData::EnterTunnel @ 10009000`, on CanEnterTunnel's ROGER
+    /// ([`ares_can_enter_tunnel`]): `foot` enters `house`'s network of
+    /// type `tunnel`. The Foot drops its focus
     /// (ArchiveTarget), its mission tick count (`+0xC4`) and gattling spin
     /// and its captor, the tunnel type's `EnterTransportSound=` plays at the
     /// building's coordinates, and the Foot is limboed (which also BREAKs
     /// its contacts and conceals it) and appended to the network; a Unit
     /// also aborts its motion.
     ///
+    /// Answers whether it went in.
+    ///
     /// RESIDUAL: native clears OnBridge before Limbo; VERA clears it after,
     /// as [`crate::sim::passenger::board_passenger`] does (see there).
-    fn ares_enter_tunnel(
+    pub(crate) fn ares_enter_tunnel(
         &mut self,
         foot: u64,
         building: u64,
@@ -249,7 +316,7 @@ impl Simulation {
                 .map(|name| rules.sound_name(name))?;
             let coords = crate::sim::movement::ground_pose::object_get_coords(
                 entity,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
             );
             Some((sound, coords))
         });
@@ -277,41 +344,44 @@ impl Simulation {
         self.ares_tunnels.push(house, tunnel, foot);
         true
     }
+}
 
-    /// Whether `building` is the last entrance of its owner's network of
-    /// type `tunnel`: no other building of that House (House+0x68) with the
-    /// same type index is alive, out of limbo and neither being built nor
-    /// sold (`IsLastEntrance @ 10009220`, inlined in `100093C0`).
-    fn ares_is_last_tunnel_entrance(&self, building: u64, tunnel: usize, rules: &RuleSet) -> bool {
-        let Some(owner) = self
-            .substrate
-            .entities
-            .get(building)
-            .map(|entity| entity.owner())
-        else {
-            return true;
-        };
-        let Some(buildings) = self
-            .houses
-            .get(&owner)
-            .map(|state| state.base_projection().buildings())
-        else {
-            return true;
-        };
-        !buildings.iter().any(|&other| {
-            other != building
-                && self.substrate.entities.get(other).is_some_and(|entity| {
-                    entity.is_alive()
-                        && !entity.in_limbo()
-                        && !matches!(
-                            entity.mission.current().known(),
-                            Some(MissionType::Construction | MissionType::Selling)
-                        )
-                })
-                && self.ares_tunnel_type(other, rules) == Some(tunnel)
-        })
-    }
+/// Whether `building` is the last entrance of its owner's network of
+/// type `tunnel`: no other building of that House (House+0x68) with the
+/// same type index is alive, out of limbo and neither being built nor
+/// sold (`IsLastEntrance @ 10009220`, inlined in `100093C0`).
+fn ares_is_last_tunnel_entrance(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
+    building: u64,
+    tunnel: usize,
+    rules: &RuleSet,
+) -> bool {
+    let Some(owner) = entities.get(building).map(|entity| entity.owner()) else {
+        return true;
+    };
+    let Some(buildings) = houses
+        .get(&owner)
+        .map(|state| state.base_projection().buildings())
+    else {
+        return true;
+    };
+    !buildings.iter().any(|&other| {
+        other != building
+            && entities.get(other).is_some_and(|entity| {
+                entity.is_alive()
+                    && !entity.in_limbo()
+                    && !matches!(
+                        entity.mission.current().known(),
+                        Some(MissionType::Construction | MissionType::Selling)
+                    )
+            })
+            && ares_tunnel_type(entities, interner, other, rules) == Some(tunnel)
+    })
+}
 
+impl Simulation {
     /// `TunnelData::KillFootsIfLastTunnel @ 100093C0` for `building`'s
     /// owner's network of its type, from its destruction (SpawnSurvivors,
     /// `10017350`, hook `0x442DF2`, `killer` its C4 planter) and its
@@ -326,7 +396,9 @@ impl Simulation {
         mut context: UninitContext<'_>,
     ) {
         let rules = context.rules();
-        let Some(tunnel) = self.ares_tunnel_type(building, rules) else {
+        let Some(tunnel) =
+            ares_tunnel_type(&self.substrate.entities, &self.interner, building, rules)
+        else {
             return;
         };
         let Some(owner) = self
@@ -338,12 +410,30 @@ impl Simulation {
             return;
         };
         if self.ares_tunnels.members(owner, tunnel).is_empty()
-            || !self.ares_is_last_tunnel_entrance(building, tunnel, rules)
+            || !ares_is_last_tunnel_entrance(
+                &self.substrate.entities,
+                &self.interner,
+                &self.houses,
+                building,
+                tunnel,
+                rules,
+            )
         {
             return;
         }
         while let Some(foot) = self.ares_tunnels.pop(owner, tunnel) {
-            self.leave_team(foot, false, rules, context.effects());
+            leave_team(
+                self.object_placement_scope_depth(),
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.session,
+                &mut self.team_script_vm,
+                &self.houses,
+                &mut self.trigger_runtime,
+                foot,
+                false,
+            );
+            self.apply_call_follow_ups(rules, context.effects());
             self.record_kill_and_uninit(foot, killer, context.reborrow());
         }
     }
@@ -363,7 +453,9 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) {
-        let Some(tunnel) = self.ares_tunnel_type(building, rules) else {
+        let Some(tunnel) =
+            ares_tunnel_type(&self.substrate.entities, &self.interner, building, rules)
+        else {
             return;
         };
         let now = self.session.binary_frame();
@@ -382,14 +474,27 @@ impl Simulation {
         else {
             return;
         };
-        if !self.ares_is_last_tunnel_entrance(building, tunnel, rules) {
+        if !ares_is_last_tunnel_entrance(
+            &self.substrate.entities,
+            &self.interner,
+            &self.houses,
+            building,
+            tunnel,
+            rules,
+        ) {
             return;
         }
         while let Some(&foot) = self.ares_tunnels.members(owner, tunnel).last() {
             if let Some(entity) = self.substrate.entities.get_mut(foot) {
                 entity.on_bridge.store(on_bridge);
             }
-            let position = crate::sim::passenger::exit_cell_position(self, foot, cell.0, cell.1, z);
+            let position = crate::sim::passenger::exit_cell_position(
+                &self.substrate.entities,
+                foot,
+                cell.0,
+                cell.1,
+                z,
+            );
             let _ = self.try_reveal_entity_with_context(
                 foot,
                 RevealRequest {

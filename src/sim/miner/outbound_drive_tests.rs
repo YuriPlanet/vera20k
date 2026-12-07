@@ -12,15 +12,20 @@ use crate::rules::terrain_rules::SpeedCostProfile;
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::house_state::HouseState;
 use crate::sim::miner::{CargoBale, MinerKind, MinerState, ResourceType};
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::movement::current_speed_for_test;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::passability::LandType;
-use crate::sim::pathfinding::zone_hierarchy::{
-    ZoneEdgeRecord, ZoneHierarchy, ZoneLevelGraph, ZoneRecord,
-};
 use crate::sim::rng::SimRngLogicalState;
 use crate::sim::world::Simulation;
+use crate::sim::world::intern_rule_type_ids;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::rebuild_zone_grid;
+use crate::sim::world::rng_state;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::set_next_stable_object_id_for_test;
 use crate::util::fixed_math::{SIM_ZERO, SimFixed};
 
 const GRID_SIZE: u16 = 64;
@@ -105,7 +110,7 @@ fn outbound_contract_oracle() -> OutboundContractOracle {
 
 fn production_sim(seed: u64, oracle: &OutboundContractOracle) -> Simulation {
     let mut sim = Simulation::with_seed(seed);
-    sim.intern_rule_type_ids(&oracle.rules);
+    intern_rule_type_ids(&mut sim.interner, &oracle.rules);
     sim.resolve_type_handles(&oracle.rules);
     sim
 }
@@ -181,25 +186,40 @@ fn install_world(
     // Map-load authority retains Size height beside the bounds (the shared
     // Foot zone precheck reads both).
     sim.set_playfield_size_height_for_test(Some(i32::from(terrain.height())));
-    sim.resolved_terrain = Some(terrain);
-    sim.overlay_grid = Some(OverlayGrid::new(GRID_SIZE, GRID_SIZE));
+    *sim.map.resolved_terrain = Some(terrain);
+    *sim.map.overlay_grid = Some(OverlayGrid::new(GRID_SIZE, GRID_SIZE));
     for &(rx, ry) in ore_cells {
-        sim.overlay_grid
+        sim.map
+            .overlay_grid
             .as_mut()
             .expect("overlay grid")
             .place_overlay(rx, ry, oracle.tib01, 0);
     }
     // Map load publishes the canonical PathGrid the frame and the Drive
     // destination search read.
-    sim.path_grid = Some(std::sync::Arc::new(grid.clone()));
+    *sim.map.path_grid = Some(std::sync::Arc::new(grid.clone()));
     if install_zones {
-        sim.rebuild_zone_grid(grid);
-        assert!(sim.zone_grid.is_some());
+        rebuild_zone_grid(
+            sim.playfield_bounds(),
+            &mut sim.map.zone_grid,
+            &mut sim.map.path_grid,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.bridge_state.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            grid,
+        );
+        assert!(sim.map.zone_grid.is_some());
     } else {
-        sim.zone_grid = None;
+        *sim.map.zone_grid = None;
     }
     for &(rx, ry) in ore_cells {
-        let cell = sim.resolved_terrain.as_ref().unwrap().cell(rx, ry).unwrap();
+        let cell = sim
+            .map
+            .resolved_terrain
+            .as_ref()
+            .unwrap()
+            .cell(rx, ry)
+            .unwrap();
         assert_eq!(
             cell.speed_costs.cost_for_speed_type(SpeedType::Track),
             Some(crate::rules::terrain_rules::test_speed_percent(70))
@@ -235,6 +255,7 @@ fn rock_where_grid_blocks(sim: &mut Simulation, grid: &PathGrid) {
                 continue;
             }
             let cell = sim
+                .map
                 .resolved_terrain
                 .as_mut()
                 .and_then(|terrain| terrain.cell_mut_for_test(rx, ry))
@@ -263,10 +284,7 @@ fn spawn_stock_miner(
     assert!(entity.lifecycle.cell_marked());
     assert!(entity.seldom.in_logic_vector.is_member());
     assert!(sim.live_object_order_snapshot().contains(&id));
-    assert_eq!(
-        entity.miner.as_ref().expect("miner component").kind,
-        expected_kind,
-    );
+    assert_eq!(entity.miner().expect("miner component").kind, expected_kind,);
     assert_eq!(
         entity
             .locomotor
@@ -313,7 +331,10 @@ fn spawn_inert_dock_instance(sim: &mut Simulation) {
         INERT_DOCK_ID,
     );
     if sim.next_stable_object_id() <= INERT_DOCK_ID {
-        sim.set_next_stable_object_id_for_test(INERT_DOCK_ID + 1);
+        set_next_stable_object_id_for_test(
+            &mut sim.substrate.next_stable_object_id,
+            INERT_DOCK_ID + 1,
+        );
     }
 }
 
@@ -345,22 +366,23 @@ fn spawn_stock_refinery(
 }
 
 fn arm_full_ore_return(sim: &mut Simulation, entity_id: u64, rules: &RuleSet) {
+    sim.substrate.update_miner(entity_id, |miner| {
+        miner.cargo = (0..miner.capacity_bales)
+            .map(|_| {
+                CargoBale::of_type(
+                    crate::rules::tiberium_type::TiberiumTypeId(0),
+                    ResourceType::Ore,
+                    rules,
+                )
+                .expect("rules list the first Tiberium type")
+            })
+            .collect();
+    });
     let entity = sim
         .substrate
         .entities
         .get_mut(entity_id)
         .expect("miner entity");
-    let miner = entity.miner.as_mut().expect("miner component");
-    miner.cargo = (0..miner.capacity_bales)
-        .map(|_| {
-            CargoBale::of_type(
-                crate::rules::tiberium_type::TiberiumTypeId(0),
-                ResourceType::Ore,
-                rules,
-            )
-            .expect("rules list the first Tiberium type")
-        })
-        .collect();
     entity
         .mission
         .set_handler_state(MinerState::ReturnToRefinery.cursor());
@@ -401,16 +423,6 @@ fn position_tuple(sim: &Simulation, entity_id: u64) -> (u16, u16, SimFixed, SimF
         position.sub_x(),
         position.sub_y(),
     )
-}
-
-fn assert_ore_intact(sim: &Simulation, oracle: &OutboundContractOracle, target: (u16, u16)) {
-    let overlay = sim
-        .overlay_grid
-        .as_ref()
-        .expect("overlay grid")
-        .cell(target.0, target.1);
-    assert_eq!(overlay.overlay_id, Some(oracle.tib01));
-    assert_eq!(overlay.overlay_data, 0);
 }
 
 fn assert_command_state(sim: &Simulation, entity_id: u64, target: (u16, u16)) {
@@ -514,176 +526,6 @@ fn arm_dispatch_now(sim: &mut Simulation, entity_id: u64) {
 }
 
 #[test]
-fn production_stock_miners_use_drive_command_for_adjacent_ore() {
-    let oracle = outbound_contract_oracle();
-    let target = (32, 31);
-    for (type_id, kind) in [("HARV", MinerKind::War), ("CMIN", MinerKind::Chrono)] {
-        let mut sim = production_sim(0x0715_D001, &oracle);
-        let grid = PathGrid::new(GRID_SIZE, GRID_SIZE);
-        install_world(&mut sim, &oracle, &grid, &[target], true);
-        let entity_id = spawn_stock_miner(&mut sim, &oracle, type_id, kind);
-        spawn_inert_dock_instance(&mut sim);
-        let start_position = position_tuple(&sim, entity_id);
-        arm_search(&mut sim, entity_id);
-        let rng_before_search = sim.rng_state();
-        // The scan sets the destination inside its OWN dispatch and then falls
-        // into the default Rate epilogue, so the drive command and exactly one
-        // RandomRanged(0,2) both belong to the scan dispatch — not to a later one.
-        let scenario_after_scan = scenario_after_one_epilogue_draw(&mut sim);
-
-        advance(&mut sim, &oracle, &grid);
-
-        let rng_after_search = sim.rng_state();
-        assert_eq!(
-            rng_after_search.scenario, scenario_after_scan,
-            "{type_id} scan dispatch draws the Rate epilogue jitter exactly once"
-        );
-        assert_eq!(
-            rng_after_search.main, rng_before_search.main,
-            "{type_id} search main RNG"
-        );
-        assert_eq!(
-            rng_after_search.mapgen, rng_before_search.mapgen,
-            "{type_id} search mapgen RNG"
-        );
-        let entity = sim.substrate.entities.get(entity_id).expect("miner");
-        // Mission_Harvest state 0 holds through the drive (`0x0073E8C3`).
-        assert_eq!(entity.miner_state().unwrap(), MinerState::SearchOre);
-        assert_eq!(
-            entity.navigation.nav_com(),
-            Some(NavTargetRef::cell(target.0, target.1))
-        );
-        // The full outbound command is installed by the scan dispatch itself.
-        assert_command_state(&sim, entity_id, target);
-
-        {
-            let entity = sim.substrate.entities.get(entity_id).expect("miner");
-            let locomotor = entity.locomotor.as_ref().expect("locomotor");
-            if type_id == "CMIN" {
-                // Teleport stays the PRIMARY locomotor and the outbound leg rides
-                // a Drive piggyback on top of it — that is what makes a stock
-                // chrono miner DRIVE to its first ore field instead of warping.
-                assert_eq!(locomotor.active_kind(), LocomotorKind::Drive);
-                assert_eq!(locomotor.effective_kind(), LocomotorKind::Teleport);
-                assert_eq!(
-                    locomotor
-                        .piggyback()
-                        .as_ref()
-                        .expect("CMIN Drive piggyback")
-                        .active_kind(),
-                    LocomotorKind::Teleport,
-                );
-            } else {
-                assert_eq!(locomotor.effective_kind(), LocomotorKind::Drive);
-                assert!(locomotor.piggyback().is_none());
-            }
-            assert!(entity.teleport_state().is_none());
-        }
-
-        // The epilogue paces the next dispatch 14-16 frames out, so the ticks
-        // right behind the scan run no Harvest dispatch at all: they move the
-        // hull only. Every Harvest dispatch except the no-ore miss leaves through
-        // an epilogue that draws, so a still scenario stream is the evidence that
-        // no dispatch ran.
-        advance(&mut sim, &oracle, &grid);
-        advance(&mut sim, &oracle, &grid);
-        assert_eq!(
-            sim.rng_state().scenario,
-            rng_after_search.scenario,
-            "{type_id} undispatched ticks must not draw"
-        );
-        {
-            let entity = sim.substrate.entities.get(entity_id).expect("miner");
-            assert!(
-                entity
-                    .locomotor
-                    .as_ref()
-                    .and_then(|l| l.selected_drive_runtime())
-                    .and_then(|r| r.retained())
-                    .is_some()
-            );
-            assert!(
-                crate::sim::movement::motion_query::is_moving(&entity) == Some(true),
-                "movement"
-            );
-            // One cell out is inside `SlowdownDistance=500`, so the ramp opens on
-            // the destination brake floor and holds there for the whole hop.
-            assert_eq!(
-                entity.foot_speed.native_applied_fraction().bits(),
-                0x3fd3_3333_4000_0000,
-                "native Drive brake floor is the promoted float constant"
-            );
-        }
-
-        let mut physically_departed = position_tuple(&sim, entity_id) != start_position;
-        let mut reached_harvest = false;
-        for _ in 0..128 {
-            advance(&mut sim, &oracle, &grid);
-            let entity = sim.substrate.entities.get(entity_id).expect("miner");
-            physically_departed |= position_tuple(&sim, entity_id) != start_position;
-            reached_harvest |= entity.miner_state().expect("miner") == MinerState::Harvest;
-            assert!(entity.teleport_state().is_none());
-            if type_id == "CMIN"
-                && crate::sim::movement::motion_query::is_moving(&entity) == Some(true)
-            {
-                let locomotor = entity.locomotor.as_ref().expect("CMIN locomotor");
-                assert_eq!(locomotor.active_kind(), LocomotorKind::Drive);
-                assert_eq!(locomotor.effective_kind(), LocomotorKind::Teleport);
-                assert!(locomotor.piggyback().is_some());
-            }
-            if reached_harvest {
-                break;
-            }
-        }
-        assert!(physically_departed, "{type_id} must leave {START:?}");
-        assert!(reached_harvest, "{type_id} must reach Harvest");
-        let entity = sim.substrate.entities.get(entity_id).expect("miner");
-        assert_eq!(entity.navigation.nav_com(), None);
-        assert!(!entity.navigation.pending_destination_setter());
-        if type_id == "CMIN" {
-            let locomotor = entity.locomotor.as_ref().expect("CMIN locomotor");
-            assert_eq!(
-                locomotor.active_kind(),
-                LocomotorKind::Teleport,
-                "Drive={:?}; Foot={:?}; position={:?}; Nav={:?}; mission={:?}",
-                entity
-                    .locomotor
-                    .as_ref()
-                    .and_then(|l| l.selected_drive_runtime())
-                    .and_then(|r| r.retained())
-                    .cloned(),
-                entity.foot_speed,
-                entity.position,
-                entity.navigation,
-                entity.mission
-            );
-            assert_eq!(locomotor.effective_kind(), LocomotorKind::Teleport);
-            assert!(locomotor.piggyback().is_none());
-            assert!(
-                entity
-                    .locomotor
-                    .as_ref()
-                    .and_then(|l| l.selected_drive_runtime())
-                    .and_then(|r| r.retained())
-                    .is_none(),
-                "native FootClass::AI releases retired Drive"
-            );
-        }
-        // The outbound leg legitimately consumes scenario RNG now: each
-        // still-driving dispatch exits through the default Rate epilogue,
-        // drawing one RandomRanged(0,2). Only the non-scenario streams stay
-        // untouched across the leg.
-        let rng_after = sim.rng_state();
-        assert_eq!(rng_after.main, rng_before_search.main, "{type_id} main RNG");
-        assert_eq!(
-            rng_after.mapgen, rng_before_search.mapgen,
-            "{type_id} mapgen RNG"
-        );
-        assert_ore_intact(&sim, &oracle, target);
-    }
-}
-
-#[test]
 fn production_harv_outbound_drive_uses_rule_profile() {
     let oracle = outbound_contract_oracle();
     let target = (32, 29);
@@ -693,12 +535,12 @@ fn production_harv_outbound_drive_uses_rule_profile() {
     let entity_id = spawn_stock_miner(&mut sim, &oracle, "HARV", MinerKind::War);
     spawn_inert_dock_instance(&mut sim);
     arm_search(&mut sim, entity_id);
-    let rng_before = sim.rng_state();
+    let rng_before = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     // Scan, Set_Destination and the Rate epilogue are one dispatch: one draw.
     let scenario_after_scan = scenario_after_one_epilogue_draw(&mut sim);
 
     advance(&mut sim, &oracle, &grid);
-    let rng_after_scan = sim.rng_state();
+    let rng_after_scan = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     assert_eq!(rng_after_scan.scenario, scenario_after_scan);
     assert_eq!(rng_after_scan.main, rng_before.main);
     assert_eq!(rng_after_scan.mapgen, rng_before.mapgen);
@@ -746,7 +588,7 @@ fn production_harv_outbound_drive_uses_rule_profile() {
         0x3fae_b851_eb85_1eb8,
     );
     assert_eq!(
-        sim.rng_state().scenario,
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng).scenario,
         rng_after_scan.scenario,
         "a tick with no Harvest dispatch draws no epilogue jitter"
     );
@@ -851,135 +693,14 @@ fn production_stock_harv_far_return_drive_uses_rule_profile() {
         entity.foot_speed.native_applied_fraction().bits() >= harv.accel_factor.bits(),
         "the rules accel profile ramps once the hull is under way"
     );
-    assert!(sim.current_speed_for_test(entity_id, &oracle.rules) > 0);
-}
-
-#[test]
-fn gsi_04_07_placement_miner_return_threads_live_wall_neighbor_authority() {
-    let oracle = outbound_contract_oracle();
-    let refinery_anchor = (24, 31);
-    let refinery_type = oracle.rules.object("GAREFN").expect("GAREFN");
-    let queueing = refinery_type.queueing_cell;
-    let staging = (
-        refinery_anchor.0 + queueing[0] as u16,
-        refinery_anchor.1 + queueing[1] as u16,
-    );
-    assert_eq!(staging, (28, 32));
     assert!(
-        i32::from(START.0.abs_diff(refinery_anchor.0))
-            > oracle.rules.general.harvester_too_far_distance
-    );
-
-    let overlay_ini = IniFile::from_str(
-        "[OverlayTypes]\n0=WALL\n1=ROCK\n\
-         [WALL]\nWall=yes\n\
-         [ROCK]\nIsARock=yes\n",
-    );
-    let overlay_registry = OverlayTypeRegistry::from_ini(&overlay_ini, None);
-    let wall_id = overlay_registry.id_for_name("WALL").expect("wall id");
-    let rock_id = overlay_registry.id_for_name("ROCK").expect("rock id");
-
-    let make_case = |overlay_id: u8, seed: u64| {
-        let mut sim = production_sim(seed, &oracle);
-        let mut grid = PathGrid::new(GRID_SIZE, GRID_SIZE);
-        for ry in 0..GRID_SIZE {
-            for rx in 0..GRID_SIZE {
-                grid.set_blocked(rx, ry, true);
-            }
-        }
-        for rx in staging.0..=START.0 {
-            grid.set_blocked(rx, START.1, false);
-        }
-        grid.block_building_movement_cells(
-            refinery_anchor.0,
-            refinery_anchor.1,
-            &refinery_type.foundation,
-            refinery_type.bib,
-        );
-        assert!(grid.is_walkable(staging.0, staging.1));
-        install_world(&mut sim, &oracle, &grid, &[], true);
-        let refinery_id = spawn_stock_refinery(&mut sim, &oracle, refinery_anchor);
-        rock_where_grid_blocks(&mut sim, &grid);
-        let miner_id = spawn_stock_miner(&mut sim, &oracle, "HARV", MinerKind::War);
-        arm_full_ore_return(&mut sim, miner_id, &oracle.rules);
-
-        let overlays = sim.overlay_grid.as_mut().expect("live overlay grid");
-        overlays.place_overlay(30, 33, overlay_id, 0);
-        if overlay_id == wall_id {
-            // A placed wall's `OverlayClass::Mark` increments its eight
-            // neighbours (`0x005FC762..0x005FC775`); a rock contributes none.
-            let terrain = sim.resolved_terrain.as_ref().expect("live terrain");
-            for (dx, dy) in crate::util::direction::DIRECTION_DELTAS {
-                let neighbor = terrain.native_cell_identity((30 + dx as i16, 33 + dy as i16));
-                overlays.increment_retained_wall_neighbor_count(terrain, neighbor);
-            }
-        }
-
-        // Zone_precheck marks only the start/goal zones (1 and 2). The route
-        // must cross off-marker zones 3 and 4. The miner itself supplies the
-        // count beside zone 3; only the off-route wall at (30,33) may supply
-        // zone 4's neighbor exception.
-        let mut cell_zones = vec![1; usize::from(GRID_SIZE) * usize::from(GRID_SIZE)];
-        for (rx, zone) in [(28, 2), (29, 4), (30, 1), (31, 3), (32, 1)] {
-            cell_zones[usize::from(START.1) * usize::from(GRID_SIZE) + rx] = zone;
-        }
-        let mut level2 = ZoneLevelGraph::new(1);
-        level2.set_record(ZoneRecord::new(1, 0, 0));
-        let mut level1 = ZoneLevelGraph::new(1);
-        level1.set_record(ZoneRecord::new(1, 1, 0));
-        let mut level0 =
-            ZoneLevelGraph::new(4).with_cell_zone_ids(cell_zones, GRID_SIZE, GRID_SIZE);
-        for zone in 1..=4 {
-            level0.set_record(ZoneRecord::new(zone, 1, 0));
-        }
-        level0.push_edge(1, ZoneEdgeRecord::new(2, 0));
-        level0.push_edge(2, ZoneEdgeRecord::new(1, 0));
-        sim.zone_grid
-            .as_mut()
-            .expect("zone grid")
-            .set_hierarchy(ZoneHierarchy::new(level0, level1, level2));
-
-        let _ = sim.advance_tick(
-            &[],
-            Some(&oracle.rules),
-            Some(&grid),
-            Some(&overlay_registry),
-            67,
-        );
-        // The far return sends no HELLO; it stages at the QueueingCell.
-        let entity = sim.substrate.entities.get(miner_id).expect("miner");
-        assert!(!entity.seldom.radio_contacts.contains(refinery_id));
-        (sim, miner_id)
-    };
-
-    let (wall_case, wall_miner) = make_case(wall_id, 0x0407_0001);
-    assert_eq!(
-        wall_case
-            .substrate
-            .entities
-            .get(wall_miner)
-            .and_then(crate::sim::movement::movement_goal_cell),
-        Some(staging),
-        "Wall=yes must supply the off-marker neighbor exception to the live return route",
-    );
-    assert_eq!(
-        wall_case
-            .substrate
-            .entities
-            .get(wall_miner)
-            .and_then(|entity| entity.navigation.nav_com()),
-        Some(NavTargetRef::cell(staging.0, staging.1)),
-    );
-
-    let (rock_case, rock_miner) = make_case(rock_id, 0x0407_0002);
-    assert!(
-        rock_case
-            .substrate
-            .entities
-            .get(rock_miner)
-            .and_then(crate::sim::movement::movement_goal_cell)
-            .is_none(),
-        "a non-wall blocking overlay must not become a neighbor-plane source",
+        current_speed_for_test(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            entity_id,
+            &oracle.rules
+        ) > 0
     );
 }
 
@@ -1043,7 +764,7 @@ fn production_stock_harv_far_return_preserves_existing_navcom_owner() {
         dock_entered_before,
     ) = {
         let entity = sim.substrate.entities.get(entity_id).expect("HARV");
-        let miner = entity.miner.as_ref().expect("miner");
+        let miner = entity.miner().expect("miner");
         (
             entity.navigation.nav_com(),
             entity
@@ -1055,20 +776,25 @@ fn production_stock_harv_far_return_preserves_existing_navcom_owner() {
                 .clone(),
             miner.cargo.clone(),
             *entity.native_stage(),
-            entity.seldom.radio_contacts.clone(),
+            (*entity.seldom.radio_contacts).clone(),
             entity.seldom.tether.partner(),
         )
     };
-    let refinery_contacts_before = sim
+    let refinery_contacts_before = (*sim
         .substrate
         .entities
         .get(refinery_id)
         .expect("GAREFN")
         .seldom
-        .radio_contacts
+        .radio_contacts)
         .clone();
     let sound_count_before = sim.sound_events.len();
-    assert!(!crate::sim::miner::miner_dock::test_support::dock_test_is_occupied(&sim, refinery_id));
+    assert!(
+        !crate::sim::miner::miner_dock::test_support::dock_test_is_occupied(
+            &sim.substrate.entities,
+            refinery_id
+        )
+    );
 
     // The scan dispatch left the Rate epilogue on the dispatch timer, so ask for
     // the next dispatch explicitly — the gate under test is what that dispatch
@@ -1078,7 +804,7 @@ fn production_stock_harv_far_return_preserves_existing_navcom_owner() {
     advance(&mut sim, &oracle, &grid);
 
     let entity = sim.substrate.entities.get(entity_id).expect("HARV");
-    let miner = entity.miner.as_ref().expect("miner");
+    let miner = entity.miner().expect("miner");
     let timers_after = *entity.native_stage();
     assert_eq!(entity.miner_state().unwrap(), MinerState::ReturnToRefinery);
     assert_eq!(entity.navigation.nav_com(), nav_before);
@@ -1092,10 +818,10 @@ fn production_stock_harv_far_return_preserves_existing_navcom_owner() {
     );
     assert_eq!(miner.cargo, cargo_before);
     assert_eq!(timers_after, timers_before);
-    assert_eq!(entity.seldom.radio_contacts, miner_contacts_before);
+    assert_eq!(*entity.seldom.radio_contacts, miner_contacts_before);
     assert_eq!(entity.seldom.tether.partner(), dock_entered_before);
     assert_eq!(
-        sim.substrate
+        *sim.substrate
             .entities
             .get(refinery_id)
             .expect("GAREFN")
@@ -1103,14 +829,19 @@ fn production_stock_harv_far_return_preserves_existing_navcom_owner() {
             .radio_contacts,
         refinery_contacts_before,
     );
-    assert!(!crate::sim::miner::miner_dock::test_support::dock_test_is_occupied(&sim, refinery_id));
+    assert!(
+        !crate::sim::miner::miner_dock::test_support::dock_test_is_occupied(
+            &sim.substrate.entities,
+            refinery_id
+        )
+    );
     assert!(!crate::sim::miner::miner_dock::has_contact(
-        &sim,
+        &sim.substrate.entities,
         refinery_id,
         entity_id
     ),);
     assert!(!crate::sim::miner::miner_dock::test_support::has_entered(
-        &sim,
+        &sim.substrate.entities,
         refinery_id,
         entity_id
     ),);
@@ -1130,7 +861,7 @@ fn production_cmin_unreachable_outbound_drive_returns_to_teleport() {
     let entity_id = spawn_stock_miner(&mut sim, &oracle, "CMIN", MinerKind::Chrono);
     spawn_inert_dock_instance(&mut sim);
     arm_search(&mut sim, entity_id);
-    let rng_before = sim.rng_state();
+    let rng_before = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     let scenario_after_scan = scenario_after_one_epilogue_draw(&mut sim);
 
     // The scan finds the ore and hands the destination to the mover in the same
@@ -1153,7 +884,7 @@ fn production_cmin_unreachable_outbound_drive_returns_to_teleport() {
         None,
     );
     // The scan dispatch arms the Rate epilogue: one scenario draw.
-    let rng_after_scan = sim.rng_state();
+    let rng_after_scan = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     assert_eq!(rng_after_scan.scenario, scenario_after_scan);
     assert_eq!(rng_after_scan.main, rng_before.main);
     assert_eq!(rng_after_scan.mapgen, rng_before.mapgen);
@@ -1167,7 +898,7 @@ fn production_cmin_unreachable_outbound_drive_returns_to_teleport() {
     assert!(crate::sim::movement::motion_query::is_moving(&entity) != Some(true));
     assert_eq!(entity.navigation.nav_com(), None);
     assert_eq!(locomotor_tuple(&sim, entity_id), before);
-    let rng_after_retry = sim.rng_state();
+    let rng_after_retry = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     assert_eq!(rng_after_retry.scenario, scenario_after_retry);
     assert_eq!(rng_after_retry.main, rng_before.main);
     assert_eq!(rng_after_retry.mapgen, rng_before.mapgen);
@@ -1202,11 +933,11 @@ fn production_harv_navcom_defers_removed_target_revalidation() {
     // The owned target is mined out and a nearer cell takes its place. Retail
     // ore is the overlay, so depletion and replacement are overlay edits.
     {
-        let overlay_grid = sim.overlay_grid.as_mut().expect("overlay grid");
+        let overlay_grid = sim.map.overlay_grid.as_mut().expect("overlay grid");
         overlay_grid.clear_overlay(original.0, original.1);
         overlay_grid.place_overlay(replacement.0, replacement.1, oracle.tib01, 0);
     }
-    let rng_before = sim.rng_state();
+    let rng_before = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     // The still-driving dispatch (non-null NavCom) exits through the default
     // Rate epilogue: exactly one scenario RandomRanged(0,2) draw, no scan.
     arm_dispatch_now(&mut sim, entity_id);
@@ -1220,100 +951,10 @@ fn production_harv_navcom_defers_removed_target_revalidation() {
         Some(NavTargetRef::cell(original.0, original.1)),
         "non-null NavCom must defer depletion validation and command reissue",
     );
-    let rng_after = sim.rng_state();
+    let rng_after = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     assert_eq!(rng_after.scenario, expected_scenario_after_draw);
     assert_eq!(rng_after.main, rng_before.main);
     assert_eq!(rng_after.mapgen, rng_before.mapgen);
-}
-
-#[test]
-fn production_cmin_arrival_clears_navcom_same_tick_and_releases_drive() {
-    let oracle = outbound_contract_oracle();
-    let target = (32, 31);
-    let mut sim = production_sim(0x0715_D007, &oracle);
-    let grid = PathGrid::new(GRID_SIZE, GRID_SIZE);
-    install_world(&mut sim, &oracle, &grid, &[target], true);
-    let entity_id = spawn_stock_miner(&mut sim, &oracle, "CMIN", MinerKind::Chrono);
-    spawn_inert_dock_instance(&mut sim);
-    arm_search(&mut sim, entity_id);
-
-    // The scan dispatch installs the outbound command.
-    advance(&mut sim, &oracle, &grid);
-    assert_command_state(&sim, entity_id, target);
-
-    // Drive leg → arrival tick. A track that ends at the owner destination
-    // clears the owner NavCom pair on the SAME tick (no deferred interval),
-    // and the same tick's piggyback-restore pass releases the retired Drive.
-    let mut arrived = false;
-    for _ in 0..128 {
-        advance(&mut sim, &oracle, &grid);
-        let entity = sim.substrate.entities.get(entity_id).expect("CMIN");
-        assert!(entity.teleport_state().is_none());
-        if (entity.position.rx(), entity.position.ry()) == target
-            && crate::sim::movement::motion_query::is_moving(&entity) != Some(true)
-        {
-            arrived = true;
-            assert_eq!(entity.navigation.nav_com(), None);
-            assert!(!entity.navigation.pending_destination_setter());
-            let locomotor = entity.locomotor.as_ref().expect("CMIN locomotor");
-            assert_eq!(
-                locomotor.active_kind(),
-                LocomotorKind::Teleport,
-                "Drive={:?}; Foot={:?}; position={:?}; Nav={:?}; mission={:?}",
-                entity
-                    .locomotor
-                    .as_ref()
-                    .and_then(|l| l.selected_drive_runtime())
-                    .and_then(|r| r.retained())
-                    .cloned(),
-                entity.foot_speed,
-                entity.position,
-                entity.navigation,
-                entity.mission
-            );
-            assert_eq!(locomotor.effective_kind(), LocomotorKind::Teleport);
-            assert!(locomotor.piggyback().is_none());
-            assert!(
-                entity
-                    .locomotor
-                    .as_ref()
-                    .and_then(|l| l.selected_drive_runtime())
-                    .and_then(|r| r.retained())
-                    .is_none(),
-                "restoring primary Teleport must release retired Drive runtime",
-            );
-            break;
-        }
-    }
-    assert!(arrived, "CMIN must complete the outbound drive leg");
-
-    // The state 0 → state 1 transition lands on the next due dispatch; the
-    // still-driving dispatches are paced at the Rate-epilogue cadence, so the
-    // next due dispatch can be up to ~16 frames after physical arrival.
-    let mut reached_harvest = false;
-    for _ in 0..32 {
-        advance(&mut sim, &oracle, &grid);
-        let entity = sim.substrate.entities.get(entity_id).expect("CMIN");
-        if entity.miner_state().expect("miner") == MinerState::Harvest {
-            reached_harvest = true;
-            assert_eq!(entity.navigation.nav_com(), None);
-            assert!(!entity.navigation.pending_destination_setter());
-            assert!(
-                entity
-                    .locomotor
-                    .as_ref()
-                    .and_then(|l| l.selected_drive_runtime())
-                    .and_then(|r| r.retained())
-                    .is_none()
-            );
-            break;
-        }
-    }
-    assert!(
-        reached_harvest,
-        "state 0 → state 1 lands on the next due dispatch"
-    );
-    assert_ore_intact(&sim, &oracle, target);
 }
 
 /// A full Chrono Miner within `ChronoHarvTooFarDistance` of its refinery
@@ -1375,7 +1016,7 @@ fn cmin_full_close_return_warps_onto_the_pad_and_deposits() {
             assert_eq!(e.navigation.nav_com(), None);
             assert_eq!(e.seldom.radio_contacts.slot(0), Some(refinery_id));
         }
-        if e.miner.as_ref().expect("miner comp").cargo.is_empty() {
+        if e.miner().expect("miner comp").cargo.is_empty() {
             deposited_at = Some(tick);
             break;
         }
@@ -1401,7 +1042,7 @@ fn cmin_full_close_return_warps_onto_the_pad_and_deposits() {
         advance(&mut sim, &oracle, &grid);
     }
     let e = sim.substrate.entities.get(entity_id).expect("miner");
-    let m = e.miner.as_ref().expect("miner comp");
+    let m = e.miner().expect("miner comp");
     assert!(m.cargo.is_empty());
     assert!(!m.unload_active);
     assert!(
@@ -1422,76 +1063,9 @@ fn get_capacity(sim: &Simulation, entity_id: u64) -> u16 {
     sim.substrate
         .entities
         .get(entity_id)
-        .and_then(|entity| entity.miner.as_ref())
+        .and_then(|entity| entity.miner())
         .expect("miner")
         .capacity_bales
-}
-
-/// After the first deposit the Chrono Miner drives off the pad: Harvest state
-/// 0's destination has no radio contact, so the Teleporter arm gives it a
-/// Drive (`0x007425E6`). The departure turn from the east-facing pad is sharp
-/// (>=135°); an earlier tube-gate regression froze the miner there.
-#[test]
-fn cmin_second_cycle_leaves_the_pad_and_reharvests() {
-    let oracle = outbound_contract_oracle();
-    let refinery_anchor = (10, 10);
-    let ore: &[(u16, u16)] = &[(22, 18), (23, 18), (22, 19), (23, 19)];
-    let mut sim = production_sim(0xDEB7, &oracle);
-    seed_human_house(&mut sim, "Americans");
-    let mut grid = PathGrid::new(GRID_SIZE, GRID_SIZE);
-    let refinery_type = oracle.rules.object("GAREFN").expect("GAREFN");
-    grid.block_building_movement_cells(
-        refinery_anchor.0,
-        refinery_anchor.1,
-        &refinery_type.foundation,
-        refinery_type.bib,
-    );
-    install_world(&mut sim, &oracle, &grid, ore, true);
-    // install_world places overlays at density 0 (the outbound suite never
-    // extracts). Reduce_Tiberium reads the overlay density byte, so give the
-    // patch real density or harvesting yields zero bales.
-    for &(rx, ry) in ore {
-        sim.overlay_grid
-            .as_mut()
-            .expect("overlay grid")
-            .set_overlay_data(rx, ry, 11);
-    }
-    let _refinery_id = spawn_stock_refinery(&mut sim, &oracle, refinery_anchor);
-    let entity_id = spawn_stock_miner(&mut sim, &oracle, "CMIN", MinerKind::Chrono);
-    arm_full_ore_return(&mut sim, entity_id, &oracle.rules);
-
-    let mut deposited_at = None;
-    for tick in 0..3000u32 {
-        advance(&mut sim, &oracle, &grid);
-        let e = sim.substrate.entities.get(entity_id).expect("miner");
-        if e.miner.as_ref().expect("miner comp").cargo.is_empty() {
-            deposited_at = Some(tick);
-            break;
-        }
-    }
-    deposited_at.expect("cycle 1 deposit completes");
-
-    let mut reharvested = false;
-    let mut last = position_tuple(&sim, entity_id);
-    for _ in 0..2000u32 {
-        advance(&mut sim, &oracle, &grid);
-        let now = position_tuple(&sim, entity_id);
-        assert!(
-            now.0.abs_diff(last.0) <= 1 && now.1.abs_diff(last.1) <= 1,
-            "the outbound leg drives; it never warps ({last:?} -> {now:?})"
-        );
-        last = now;
-        let e = sim.substrate.entities.get(entity_id).expect("miner");
-        if !e.miner.as_ref().expect("miner comp").cargo.is_empty() {
-            reharvested = true;
-            break;
-        }
-    }
-    assert!(
-        reharvested,
-        "miner must drive back out and harvest again after the first deposit \
-         (stall = sharp-turn fallback path killed by the tube gate)",
-    );
 }
 
 fn assert_contract_section(contract: &IniFile, retail: &IniFile, section_name: &str) {

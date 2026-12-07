@@ -20,8 +20,13 @@ use crate::rules::phobos_shields::ShieldType;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::EntityDamageEvent;
 use crate::sim::combat::damage::DefenceDivisors;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
+use crate::sim::power_system::PowerStates;
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::timer::CdTimer;
-use crate::sim::world::Simulation;
 
 /// One `CDTimerClass` with the one bit [`CdTimer`] cannot carry: whether it was
 /// ever started. A never-started timer is neither `Completed` nor `InProgress`;
@@ -91,11 +96,7 @@ pub struct ShieldState {
     temporal: bool,
     self_healing_enabled: bool,
     /// `ShieldClass::LastBreakFrame`: retained state for the later
-    /// `Shield.MinimumReplaceDelay`/idle-anim chain; no consumer in this one.
-    #[cfg_attr(
-        not(feature = "phobos"),
-        expect(dead_code, reason = "only the Phobos state hash reads it so far")
-    )]
+    /// `Shield.MinimumReplaceDelay`/idle-anim chain; the state hash reads it.
     last_break_frame: u32,
     timers: ShieldTimers,
 }
@@ -214,14 +215,15 @@ pub(crate) fn can_target_house(
     warhead: &crate::rules::warhead_type::WarheadType,
     source_house: Option<crate::sim::intern::InternedId>,
     target_owner: crate::sim::intern::InternedId,
-    sim: &Simulation,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    houses: &Houses,
 ) -> bool {
     let Some(source) = source_house else {
         return true;
     };
     if !warhead.affects_neutral
-        && sim
-            .houses
+        && houses
             .get(&target_owner)
             .is_some_and(|house| house.multiplay_passive())
     {
@@ -231,9 +233,7 @@ pub(crate) fn can_target_house(
     if warhead.affects_owner.unwrap_or(affects_allies) && target_owner == source {
         return true;
     }
-    let allied = sim
-        .house_alliances
-        .is_allied(&sim.interner, source, target_owner);
+    let allied = alliances.is_allied(interner, source, target_owner);
     if affects_allies && allied {
         return target_owner != source;
     }
@@ -254,14 +254,28 @@ pub(crate) struct ShieldReceipt {
 /// value TechnoClass would otherwise receive (after InfantryClass's prone
 /// adjustment); it replaces the event's raw damage on return.
 pub(crate) fn pre_receive_damage(
-    sim: &mut Simulation,
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
     rules: &RuleSet,
     event: &EntityDamageEvent,
     receiver_input: i32,
     divisors: &DefenceDivisors,
 ) -> Option<ShieldReceipt> {
-    let result = shield_stage(sim, rules, event, receiver_input, divisors)?;
-    if let Some(target) = sim.substrate.entities.get_mut(event.target_id) {
+    let result = shield_stage(
+        &*entities,
+        interner,
+        session,
+        alliances,
+        houses,
+        rules,
+        event,
+        receiver_input,
+        divisors,
+    )?;
+    if let Some(target) = entities.get_mut(event.target_id) {
         target.seldom.shield = Some(result.state);
     }
     Some(ShieldReceipt {
@@ -271,7 +285,11 @@ pub(crate) fn pre_receive_damage(
 }
 
 fn shield_stage(
-    sim: &Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
     rules: &RuleSet,
     event: &EntityDamageEvent,
     receiver_input: i32,
@@ -281,10 +299,10 @@ fn shield_stage(
     if event.receiver_flags.ignore_defenses {
         return None;
     }
-    let target = sim.substrate.entities.get(event.target_id)?;
-    let target_type = sim.interner.object_type(target.type_ref(), rules)?;
-    let warhead = sim.interner.warhead_type(event.warhead_ref, rules)?;
-    let frame = sim.session.binary_frame() as i32;
+    let target = entities.get(event.target_id)?;
+    let target_type = interner.object_type(target.type_ref(), rules)?;
+    let warhead = interner.warhead_type(event.warhead_ref, rules)?;
+    let frame = session.binary_frame() as i32;
 
     let mut state = target.seldom.shield.clone()?;
     let ty = rules.shield_type(state.type_name())?;
@@ -295,9 +313,8 @@ fn shield_stage(
     let mut shield_damage_positive = false;
     let shield_return = (|| {
         // `!health || Temporal || damage == 0` returns the damage unchanged.
-        let temporal = target.is_warped_out();
         let mut remaining = receiver_input;
-        if !shield_was_active || temporal || receiver_input == 0 {
+        if !shield_was_active || state.temporal || receiver_input == 0 {
             return remaining;
         }
 
@@ -307,7 +324,7 @@ fn shield_stage(
         let invulnerable = target.invulnerability.as_ref().is_some_and(|invuln| {
             crate::sim::superweapon::invulnerability::is_invulnerable(
                 Some(invuln),
-                sim.session.binary_frame(),
+                session.binary_frame(),
             )
         });
         if invulnerable {
@@ -323,13 +340,9 @@ fn shield_stage(
             return remaining;
         }
         let type_immune = target_type.type_immune
-            && sim
-                .substrate
-                .entities
-                .get(event.attacker_id)
-                .is_some_and(|source| {
-                    source.type_ref() == target.type_ref() && source.owner() == target.owner()
-                });
+            && entities.get(event.attacker_id).is_some_and(|source| {
+                source.type_ref() == target.type_ref() && source.owner() == target.owner()
+            });
         if type_immune {
             return remaining;
         }
@@ -337,8 +350,7 @@ fn shield_stage(
         // Phobos ShieldClass.cpp:204..244 initializes both packet terms to
         // zero. House/Temporal gates skip their calculation, not the clamp.
         let source_house = event.source_house.or_else(|| {
-            sim.substrate
-                .entities
+            entities
                 .get(event.attacker_id)
                 .map(|attacker| attacker.owner())
         });
@@ -347,67 +359,74 @@ fn shield_stage(
         let apply_armor_mult = ty.apply_armor_mult(rules.shield_globals.apply_armor_mult);
 
         let mut armor_multiplier = 1.0;
-        let (shield_damage, health_damage) =
-            if can_target_house(warhead, source_house, target.owner(), sim) && !warhead.temporal {
-                let n_damage = if receiver_input >= 0 {
-                    let mut n_damage = receiver_input;
-                    if apply_armor_mult {
-                        armor_multiplier = divisor_multiplier(divisors);
-                        // A zero multiplier's native divide is an infinity; its x86
-                        // conversion is INT_MIN, and `Math::max(..., 0)` answers 0.
-                        n_damage = if armor_multiplier == 0.0 {
-                            0
-                        } else {
-                            ((f64::from(n_damage) / armor_multiplier) as i32).max(0)
-                        };
-                    }
-                    crate::sim::combat::damage::kernel::apply_warhead_damage(
-                        n_damage,
-                        warhead.cell_spread_f64,
-                        warhead.percent_at_max_f64,
-                        arms_multiplier,
-                        event.distance_leptons,
-                        sim.session.no_damage(),
-                        rules.combat_damage.max_damage,
-                    )
-                } else {
-                    -crate::sim::combat::damage::kernel::apply_warhead_damage(
-                        -receiver_input,
-                        warhead.cell_spread_f64,
-                        warhead.percent_at_max_f64,
-                        arms_multiplier,
-                        event.distance_leptons,
-                        sim.session.no_damage(),
-                        rules.combat_damage.max_damage,
-                    )
-                };
-                // Phobos `ShieldClass::ReceiveDamage`, installed at `0x701900+0x6`:
-                // src/New/Entity/ShieldClass.cpp (b90ab4b), applies these coefficients
-                // after both signs of the damage kernel, including healing warheads.
-                let affects = warhead.shield.affects(state.type_name());
-                let absorb = if affects {
-                    warhead
-                        .shield
-                        .absorb_percent
-                        .unwrap_or_else(|| ty.absorb_percent())
-                } else {
-                    ty.absorb_percent()
-                };
-                let pass = if affects {
-                    warhead
-                        .shield
-                        .pass_percent
-                        .unwrap_or_else(|| ty.pass_percent())
-                } else {
-                    ty.pass_percent()
-                };
-                (
-                    (f64::from(n_damage) * absorb) as i32,
-                    (f64::from(receiver_input) * pass) as i32,
+        let (shield_damage, health_damage) = if can_target_house(
+            warhead,
+            source_house,
+            target.owner(),
+            interner,
+            alliances,
+            houses,
+        ) && !warhead.temporal
+        {
+            let n_damage = if receiver_input >= 0 {
+                let mut n_damage = receiver_input;
+                if apply_armor_mult {
+                    armor_multiplier = divisor_multiplier(divisors);
+                    // A zero multiplier's native divide is an infinity; its x86
+                    // conversion is INT_MIN, and `Math::max(..., 0)` answers 0.
+                    n_damage = if armor_multiplier == 0.0 {
+                        0
+                    } else {
+                        ((f64::from(n_damage) / armor_multiplier) as i32).max(0)
+                    };
+                }
+                crate::sim::combat::damage::kernel::apply_warhead_damage(
+                    n_damage,
+                    warhead.cell_spread_f64,
+                    warhead.percent_at_max_f64,
+                    arms_multiplier,
+                    event.distance_leptons,
+                    session.no_damage(),
+                    rules.combat_damage.max_damage,
                 )
             } else {
-                (0, 0)
+                -crate::sim::combat::damage::kernel::apply_warhead_damage(
+                    -receiver_input,
+                    warhead.cell_spread_f64,
+                    warhead.percent_at_max_f64,
+                    arms_multiplier,
+                    event.distance_leptons,
+                    session.no_damage(),
+                    rules.combat_damage.max_damage,
+                )
             };
+            // Phobos `ShieldClass::ReceiveDamage`, installed at `0x701900+0x6`:
+            // src/New/Entity/ShieldClass.cpp (b90ab4b), applies these coefficients
+            // after both signs of the damage kernel, including healing warheads.
+            let affects = warhead.shield.affects(state.type_name());
+            let absorb = if affects {
+                warhead
+                    .shield
+                    .absorb_percent
+                    .unwrap_or_else(|| ty.absorb_percent())
+            } else {
+                ty.absorb_percent()
+            };
+            let pass = if affects {
+                warhead
+                    .shield
+                    .pass_percent
+                    .unwrap_or_else(|| ty.pass_percent())
+            } else {
+                ty.pass_percent()
+            };
+            (
+                (f64::from(n_damage) * absorb) as i32,
+                (f64::from(receiver_input) * pass) as i32,
+            )
+        } else {
+            (0, 0)
+        };
 
         let original_shield_damage = shield_damage;
         let min = warhead
@@ -502,14 +521,13 @@ fn shield_stage(
 /// `GeneralUtils::GetWarheadVersusArmor(WH, Techno, Type)` for the split
 /// targeting check: the shield's armor while it is active and the warhead
 /// cannot penetrate it, else the TechnoType's.
-#[cfg(feature = "phobos")]
 pub(crate) fn warhead_armor_for_target(
-    sim: &Simulation,
+    interner: &StringInterner,
     rules: &crate::rules::ruleset::RuleSet,
     entity: &crate::sim::game_entity::GameEntity,
     warhead: &crate::rules::warhead_type::WarheadType,
 ) -> crate::rules::armor::ArmorId {
-    let Some(object) = sim.interner.object_type(entity.type_ref(), rules) else {
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
         return crate::rules::armor::ArmorId::NONE;
     };
     let Some(state) = entity.seldom.shield.as_ref() else {
@@ -676,11 +694,46 @@ fn restart_recovery_in_combat(state: &mut ShieldState, ty: &ShieldType, frame: i
     }
 }
 
+/// Phobos TemporalClass_AI (71A88D) -> TechnoExt::UpdateTemporal ->
+/// ShieldClass::AI_Temporal. Pause the selected clock only on entry.
+pub(crate) fn enter_temporal(
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    target: u64,
+    frame: i32,
+) {
+    let Some(state) = substrate
+        .entities
+        .get_mut_if(target, |entity| {
+            entity
+                .seldom
+                .shield
+                .as_ref()
+                .is_some_and(|shield| !shield.temporal)
+        })
+        .and_then(|entity| entity.seldom.shield.as_mut())
+    else {
+        return;
+    };
+    state.temporal = true;
+    if state.hp <= 0 {
+        state.timers.respawn.pause(frame);
+    } else {
+        state.timers.self_healing.pause(frame);
+    }
+}
+
 /// One `TechnoExt::OnEarlyUpdate -> ShieldClass::AI` visit, in the object's
 /// own AI turn.
-pub(crate) fn tick(sim: &mut Simulation, id: u64, rules: &RuleSet) {
-    let frame = sim.session.binary_frame() as i32;
-    let Some(entity) = sim.substrate.entities.get(id) else {
+pub(crate) fn tick(
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    power_states: &PowerStates,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let frame = binary_frame as i32;
+    let Some(entity) = entities.get(id) else {
         return;
     };
     let Some(mut state) = entity.seldom.shield.clone() else {
@@ -692,49 +745,31 @@ pub(crate) fn tick(sim: &mut Simulation, id: u64, rules: &RuleSet) {
 
     // `InLimbo || IsImmobilized` skips the visit; a dead, removed or sinking
     // object drops its shield entirely.
-    if entity.lifecycle.in_limbo() {
+    if entity.lifecycle.in_limbo() || entity.chrono_warp_latch() {
         return;
     }
-    if entity.health.current() <= 0 || !entity.lifecycle.object_alive() {
-        if let Some(entity) = sim.substrate.entities.get_mut(id) {
+    if entity.health.current() <= 0
+        || !entity.lifecycle.object_alive()
+        || entity.sinking.is_active()
+    {
+        if let Some(entity) = entities.get_mut(id) {
             entity.seldom.shield = None;
         }
         return;
     }
 
-    // Phobos `ShieldClass::AI_Temporal` (src/New/Entity/ShieldClass.cpp,
-    // b90ab4b) pauses recovery during the leaf's TemporalClass::Update;
-    // frozen leaves skip `TechnoClass::AI @ 0x6F9E50` entirely. Persist
-    // the pause without entering the normal AI's resume/recovery block.
-    state.temporal = entity.temporal.is_warped();
-    if state.temporal {
-        if state.hp <= 0 {
-            state.timers.respawn.pause(frame);
-        } else {
-            state.timers.self_healing.pause(frame);
-        }
-        if let Some(entity) = sim.substrate.entities.get_mut(id) {
-            entity.seldom.shield = Some(state);
-        }
-        return;
-    }
-
-    // Chronosphere skips ShieldClass::AI through IsImmobilized (+0x27C),
-    // but never calls AI_Temporal: its global-frame countdown keeps running.
-    // The latch also gates the launch frame before BeingWarpedOut is set.
-    // Teleport Process state 2 clears it at 0x7198E4 as warp-in begins.
-    if entity.chrono_warp_latch() || entity.ai_frozen() {
-        return;
-    }
+    // Phobos ShieldClass::AI calls TemporalCheck before OnlineCheck. Its
+    // own flag clears even when an erase head still targets this object.
+    state.temporal = false;
 
     // `OnlineCheck` for a Powered shield type.
     if ty.powered() {
         let active = !entity.deactivated.is_offline()
             && crate::sim::power_system::is_building_powered(
-                sim.power_states.as_map(),
+                power_states.as_map(),
                 rules,
                 entity,
-                &sim.interner,
+                interner,
             );
         if !active {
             if state.online {
@@ -764,7 +799,7 @@ pub(crate) fn tick(sim: &mut Simulation, id: u64, rules: &RuleSet) {
         }
     }
 
-    if let Some(entity) = sim.substrate.entities.get_mut(id) {
+    if let Some(entity) = entities.get_mut(id) {
         entity.seldom.shield = Some(state);
     }
 }
@@ -802,7 +837,7 @@ fn self_healing(state: &mut ShieldState, ty: &ShieldType, frame: i32) {
     }
 }
 
-#[cfg(all(test, tests_sim_p_s, feature = "phobos"))]
+#[cfg(all(test, tests_sim_p_s))]
 #[path = "shield_tests.rs"]
 mod tests;
 

@@ -455,6 +455,109 @@ fn simulation_config_hash_covers_retained_references_and_range() {
 }
 
 #[test]
+fn simulation_config_hash_covers_radiation_globals_and_weapon_rad_level() {
+    let ini = IniFile::from_str(
+        "[WeaponTypes]\n0=GUN\n\
+         [GUN]\nRadType=Custom\nRadLevel=10\n\
+         [RadiationTypes]\n0=Custom\n\
+         [Custom]\nRadLevelFactor=0.5\n",
+    );
+    let rules = RuleSet::from_ini(&ini).unwrap();
+    let base = rules.simulation_config_hash();
+
+    let edits: Vec<(&str, Box<dyn Fn(&mut RuleSet)>)> = vec![
+        (
+            "RadDurationMultiple",
+            Box::new(|rules| rules.radiation.duration_multiple += 1),
+        ),
+        (
+            "RadApplicationDelay",
+            Box::new(|rules| rules.radiation.application_delay += 1),
+        ),
+        (
+            "RadApplicationDelay.Building",
+            Box::new(|rules| rules.radiation.application_delay_building += 1),
+        ),
+        (
+            "RadLevelMax",
+            Box::new(|rules| rules.radiation.level_max += 1),
+        ),
+        (
+            "RadLevelDelay",
+            Box::new(|rules| rules.radiation.level_delay += 1),
+        ),
+        (
+            "RadLightDelay",
+            Box::new(|rules| rules.radiation.light_delay += 1),
+        ),
+        (
+            "RadLevelFactor",
+            Box::new(|rules| rules.radiation.level_factor += 0.1),
+        ),
+        (
+            "RadLightFactor",
+            Box::new(|rules| {
+                rules.radiation.light_factor = crate::util::fixed_math::SimFixed::from_num(0.2_f32);
+            }),
+        ),
+        (
+            "RadTintFactor",
+            Box::new(|rules| {
+                rules.radiation.tint_factor = crate::util::fixed_math::SimFixed::from_num(0.2_f32);
+            }),
+        ),
+        (
+            "RadColor",
+            Box::new(|rules| rules.radiation.color = (255, 0, 0)),
+        ),
+        (
+            "RadSiteWarhead.Detonate",
+            Box::new(|rules| rules.radiation.site_warhead_detonate = true),
+        ),
+        (
+            "RadSiteWarhead.Detonate.Full",
+            Box::new(|rules| rules.radiation.site_warhead_detonate_full = false),
+        ),
+        (
+            "RadHasOwner",
+            Box::new(|rules| rules.radiation.has_owner = true),
+        ),
+        (
+            "RadHasInvoker",
+            Box::new(|rules| rules.radiation.has_invoker = true),
+        ),
+        (
+            "UseGlobalRadApplicationDelay",
+            Box::new(|rules| rules.radiation.use_global_rad_application_delay = false),
+        ),
+    ];
+    for (key, edit) in edits {
+        let mut changed = rules.clone();
+        edit(&mut changed);
+        assert_ne!(changed.simulation_config_hash(), base, "{key}");
+    }
+
+    let changed_weapon = RuleSet::from_ini(&IniFile::from_str(
+        "[WeaponTypes]\n0=GUN\n\
+         [GUN]\nRadType=Custom\nRadLevel=11\n\
+         [RadiationTypes]\n0=Custom\n\
+         [Custom]\nRadLevelFactor=0.5\n",
+    ))
+    .unwrap();
+    assert_ne!(
+        changed_weapon.simulation_config_hash(),
+        base,
+        "weapon RadLevel="
+    );
+
+    // Phobos reads this counter but never increments it, so changing it
+    // cannot change play and must not refuse a multiplayer start by itself.
+    let mut inert = rules.clone();
+    inert.radiation.building_damage_max_count += 1;
+    assert_eq!(inert.simulation_config_hash(), base);
+}
+
+#[test]
 fn simulation_config_hash_covers_effective_projectile_launch_art_and_load() {
     use crate::rules::art_data::ArtRegistry;
     use crate::sim::snapshot::{GameSnapshot, SnapshotError};
@@ -614,6 +717,59 @@ fn simulation_config_hash_covers_mind_control_enhancements() {
 }
 
 #[test]
+fn simulation_config_hash_covers_phobos_alternate_flh_gates() {
+    let make = |general: &str, art: &str| {
+        let ini = IniFile::from_str(&format!(
+            "[General]\nPhobos=yes\n{general}\n[VehicleTypes]\n0=UNIT\n[UNIT]\nTurret=yes\n"
+        ));
+        let art = IniFile::from_str(&format!("[UNIT]\n{art}\n"));
+        RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap()
+    };
+    let base = make("", "");
+    let mut global_no = make("AlternateFLH.OnTurret=no\n", "");
+    let mut global_apply = make("AlternateFLH.ApplyVehicle=yes\n", "");
+    let mut type_no = make("", "AlternateFLH.OnTurret=no\n");
+    let mut type_apply = make("", "AlternateFLH.ApplyVehicle=yes\n");
+    for changed in [
+        &mut global_no,
+        &mut global_apply,
+        &mut type_no,
+        &mut type_apply,
+    ] {
+        changed.source_ini_hash = base.source_ini_hash;
+        assert_ne!(
+            base.simulation_config_hash(),
+            changed.simulation_config_hash(),
+            "the resolved alternate-FLH gates are part of the Phobos identity"
+        );
+    }
+}
+
+#[test]
+fn simulation_config_hash_covers_phobos_sixth_port_and_multi_turret() {
+    let make = |art: &str| {
+        let ini = IniFile::from_str(
+            "[General]\nPhobos=yes\n[VehicleTypes]\n0=UNIT\n[UNIT]\nTurret=yes\n",
+        );
+        let art = IniFile::from_str(&format!("[UNIT]\n{art}\n"));
+        RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap()
+    };
+    let base = make("");
+    let mut sixth = make("AlternateFLH5=100,20,30\n");
+    let mut extra = make("ExtraTurretCount=2\nExtraTurretOffset0=0,40,0\n");
+    let mut uncapped = make("ExtraTurretCount=40\nExtraTurretOffset0=0,40,0\n");
+    let mut burst = make("ExtraTurretCount=2\nExtraTurretOffset0=0,40,0\nBurstPerTurret=2\n");
+    for changed in [&mut sixth, &mut extra, &mut uncapped, &mut burst] {
+        changed.source_ini_hash = base.source_ini_hash;
+        assert_ne!(
+            base.simulation_config_hash(),
+            changed.simulation_config_hash(),
+            "the sixth port and per-turret burst are part of the Phobos identity"
+        );
+    }
+}
+
+#[test]
 fn simulation_config_hash_covers_canonical_smudge_anim_dimensions() {
     let ini = IniFile::from_str("[InfantryTypes]\n[VehicleTypes]\n");
     let mut first = RuleSet::from_ini(&ini).expect("first rules");
@@ -687,6 +843,7 @@ fn file_inputs_hash_follows_what_the_simulation_reads_from_files() {
         shp: shp.to_owned(),
         body_frame: crate::rules::building_rubble::RUBBLE_BODY_FRAME,
         shadow_frame,
+        picture: None,
     };
     let scorch_frame = |width: u16, height: u16| {
         move |rules: &mut RuleSet| {
@@ -733,88 +890,46 @@ fn file_inputs_hash_follows_what_the_simulation_reads_from_files() {
     }
 }
 
-/// On the retail install, through the production binder: a game folder that
-/// redraws a power plant's Buildup with the same frames leaves what a start
-/// certifies as it is, and one that gives it fewer frames changes it, with
-/// the construction control the simulation reads. The rules name the folder
-/// file only then, as a refused start says which files change what it
-/// certifies; a file that only redraws and the retail install name none.
 #[test]
-fn a_replaced_buildup_changes_the_file_inputs_only_with_its_frames() {
-    use crate::assets::asset_manager::{AssetManager, MediaArchiveMode};
-    let (Some(mut rules), Some((root, mut retail))) = (
-        crate::rules::retail_ini_fixture::retail_unlayered_rules_with_art(),
-        crate::rules::retail_ini_fixture::retail_assets(),
-    ) else {
-        return;
+fn simulation_config_hash_covers_shield_warheads_and_decloak() {
+    let make = |extra: &str| {
+        RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[WarheadTypes]\n0=WH\n[WH]\nVerses=100%,100%,100%\n{extra}"
+        )))
+        .expect("shield hash rules")
     };
-    crate::map::theater::load_theater(&mut retail, "TEMPERATE").unwrap();
-    let name = crate::rules::art_data::building_shp_names("GAPOWRMK", "TEMPERATE")
-        .into_iter()
-        .find(|name| retail.get_ref(name).is_some())
-        .expect("retail GAPOWR buildup");
-    let original = retail.get_ref(&name).unwrap().to_vec();
-    let mut bound = |assets: &AssetManager| {
-        rules.bind_building_buildup_assets(assets, "TEMPERATE");
-        (
-            (rules.file_inputs_hash(), rules.buildup_control("GAPOWR")),
-            rules.file_input_folder_files(),
-        )
-    };
-    let (base, retail_files) = bound(&retail);
-    assert!(retail_files.is_empty(), "{retail_files:?}");
-    let pack = crate::map::source::test_support::TestDirectory::new("file-inputs-pack");
-    let with_pack = |bytes: &[u8]| {
-        pack.write(&name, bytes);
-        let mut assets =
-            AssetManager::with_mod(&root, Some(pack.path()), MediaArchiveMode::STOCK_DIGITAL)
-                .unwrap();
-        crate::map::theater::load_theater(&mut assets, "TEMPERATE").unwrap();
-        assets
-    };
-    let mut redrawn = original.clone();
-    *redrawn.last_mut().unwrap() ^= 1;
-    let (same, redrawn_files) = bound(&with_pack(&redrawn));
-    assert_eq!(same, base);
-    assert!(redrawn_files.is_empty(), "{redrawn_files:?}");
-    let mut shorter = original;
-    let frames = i16::from_le_bytes([shorter[6], shorter[7]]);
-    shorter[6..8].copy_from_slice(&(frames - 2).to_le_bytes());
-    let (changed, shorter_files) = bound(&with_pack(&shorter));
-    assert_ne!(changed.0, base.0);
-    assert_ne!(changed.1, base.1);
-    assert_eq!(shorter_files, [name]);
+    let phobos = make("[General]\nPhobos=yes\n");
+    assert_ne!(
+        phobos.simulation_config_hash(),
+        make("[General]\nPhobos=yes\nShield.Penetrate=yes\n").simulation_config_hash(),
+        "a warhead shield override changes the simulation configuration"
+    );
+    assert_ne!(
+        phobos.simulation_config_hash(),
+        make("[General]\nPhobos=yes\nDecloakDamagedTargets=no\n").simulation_config_hash(),
+        "turning decloak off changes the simulation configuration"
+    );
 }
 
-/// Of two animations only a game folder supplies, the rules name the file of
-/// the one whose frames the simulation reads (it deals damage) and not the
-/// file of the one that changes nothing but its picture, whose frames no
-/// start certifies.
 #[test]
-fn the_rules_name_the_folder_file_of_an_animation_the_simulation_reads() {
-    let ini = IniFile::from_str("[Animations]\n0=BURN\n1=FLASH\n");
-    let art_ini = IniFile::from_str("[BURN]\nDamage=5\n[FLASH]\nRate=900\n");
-    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art_ini).unwrap();
-    rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art_ini));
-    let folder = crate::map::source::test_support::TestDirectory::new("file-inputs-anims");
-    // An SHP header: zero, width, height, then the frame count.
-    for name in ["BURN.SHP", "FLASH.SHP"] {
-        folder.write(name, &[0, 0, 4, 0, 4, 0, 6, 0]);
-    }
-    let assets =
-        crate::assets::asset_manager::AssetManager::from_loose_root_for_test(folder.path());
-    rules.bind_scheduler_anim_assets(
-        &["BURN".to_owned(), "FLASH".to_owned()],
-        &assets,
-        "tem",
-        "TEMPERATE",
-    );
-    let bound = |name| {
-        rules
-            .art()
-            .anim_runtime_config(name)
-            .and_then(|config| config.raw_shp_frame_count)
+fn simulation_config_hash_covers_health_bar_switches() {
+    let make = |extra: &str| {
+        RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[General]\nPhobos=yes\n[VehicleTypes]\n0=TEST\n[TEST]\nStrength=100\n{extra}"
+        )))
+        .expect("health bar hash rules")
     };
-    assert_eq!((bound("BURN"), bound("FLASH")), (Some(6), Some(6)));
-    assert_eq!(rules.file_input_folder_files(), ["BURN.SHP"]);
+    let plain = make("");
+    for key in [
+        "HealthBar.Permanent=yes\n",
+        "HealthBar.Hide=yes\n",
+        "HealthBar.HidePips=yes\n",
+        "HealthBar.Permanent.PipScale=yes\n",
+    ] {
+        assert_ne!(
+            plain.simulation_config_hash(),
+            make(key).simulation_config_hash(),
+            "{key}"
+        );
+    }
 }

@@ -286,7 +286,7 @@ impl RuleSet {
     /// (`HouseTypeClass+0xBC`): Allied for side 0, Soviet for 1, Third for any
     /// other (`0x00507BCA..0x00507BFA`).
     pub(crate) fn base_defense_types(&self, side_index: i32) -> &[String] {
-        if self.ares
+        if (self.ares || side_index >= 3)
             && let Some(types) = self.side_base_defenses(side_index)
         {
             return types;
@@ -443,7 +443,16 @@ impl RuleSet {
     /// `0x00711F00` over the type's virtual `+0xAC` cost ([`Self::type_cost`]).
     fn adjusted_cost(&self, object: &ObjectType, house: Option<&HouseCostFactors>) -> i32 {
         let cost = self.type_cost(object);
-        if self.ares {
+        // NPATCH (#2960): dolphins and squids are Organic VehicleTypes, and
+        // an industrial plant no longer discounts them. Keep the country's
+        // own Cost*Mult.
+        let organic_vehicle =
+            self.npatch_fixes() && object.category == ObjectCategory::Vehicle && object.organic;
+        if organic_vehicle {
+            house.map_or(cost, |house| {
+                house.country_adjust(cost, object.factor_slot())
+            })
+        } else if self.ares {
             house.map_or(cost, |house| {
                 house.ares_adjust(
                     cost,
@@ -526,6 +535,41 @@ impl RuleSet {
     /// The handle of the weapon [`Self::weapon`] answers for `id`.
     pub fn weapon_handle(&self, id: &str) -> Option<WeaponHandle> {
         Self::lookup_ci(&self.weapons, id).copied()
+    }
+
+    /// Weapon `id`'s position in this set's weapons, in the order the native
+    /// Weapon family allocated them: the Weapon ID Wasm extension modules
+    /// see (RFC 0001 appendix 8.1; provisional numbering).
+    pub fn weapon_index(&self, id: &str) -> Option<u32> {
+        self.weapon_handle(id).map(|handle| handle.0)
+    }
+
+    /// The weapon at [`Self::weapon_index`] `index`.
+    pub fn weapon_at(&self, index: u32) -> Option<&WeaponType> {
+        self.weapon_types.get(index as usize)
+    }
+
+    /// Warhead `id`'s position in this set's warheads, as
+    /// [`Self::weapon_index`] numbers weapons.
+    pub fn warhead_index(&self, id: &str) -> Option<u32> {
+        self.warhead_handle(id).map(|handle| handle.0)
+    }
+
+    /// The warhead at [`Self::warhead_index`] `index`.
+    pub fn warhead_at(&self, index: u32) -> Option<&WarheadType> {
+        self.warhead_types.get(index as usize)
+    }
+
+    /// Projectile `id`'s position in this set's projectiles (their handle
+    /// order, which follows the weapons that name them): the Projectile ID
+    /// Wasm extension modules see (RFC 0001 appendix 8.1; provisional).
+    pub fn projectile_index(&self, id: &str) -> Option<u32> {
+        self.projectile_handle(id).map(|handle| handle.0)
+    }
+
+    /// The projectile at [`Self::projectile_index`] `index`.
+    pub fn projectile_at(&self, index: u32) -> Option<&ProjectileType> {
+        self.projectile_types.get(index as usize)
     }
 
     /// The weapon `handle` names in this set, which made it.
@@ -843,21 +887,90 @@ impl RuleSet {
     }
 
     /// Whether Phobos plays in this game: its Rules layers or map hold a key
-    /// of a Phobos piece that runs in every build, or the build has the
-    /// `phobos` feature (`rules::phobos_switch`). Sim and presentation read
-    /// this one answer.
+    /// of a Phobos piece that runs in every build, or `[General] Phobos=yes`
+    /// (`rules::phobos_switch`). Sim and presentation read this one answer.
     #[inline]
     pub fn phobos(&self) -> bool {
         self.phobos
     }
 
-    /// VERA: whether this game plays RA2 Mode (docs/ra2-mode.md): original
+    /// Test-only override for a fixture built from retail rules, where adding a
+    /// Phobos key would mean rebuilding every layer. Production reads the
+    /// switch from the rules instead.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_phobos_for_test(&mut self, on: bool) {
+        self.phobos = on;
+    }
+
+    /// Whether Kratos plays in this game: its Rules, art, mode or map hold a
+    /// key of a Kratos piece that runs in every build
+    /// (`rules::kratos_switch`). Sim and presentation read this one answer.
+    #[inline]
+    pub fn kratos(&self) -> bool {
+        self.kratos
+    }
+
+    /// Whether NPatch plays in this game: its Rules layers or map hold a key
+    /// of an NPatch piece that runs in every build
+    /// (`rules::npatch_switch`). Sim and presentation read this one answer.
+    #[inline]
+    pub fn npatch(&self) -> bool {
+        self.npatch
+    }
+
+    /// Whether NPatch's bug-fix chains apply. Separate from [`Self::npatch`]
+    /// so an individual NPatch feature key enables only its own feature; the
+    /// fixes need the explicit `[General] NPatch=yes` master switch.
+    #[inline]
+    pub fn npatch_fixes(&self) -> bool {
+        self.npatch_fixes
+    }
+
+    /// Test hook for chains whose fixture INI is a captured corpus: turn the
+    /// per-game switch on after loading. `npatch_switch_tests` covers the
+    /// data reading itself.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_npatch_for_test(&mut self, npatch: bool) {
+        self.npatch = npatch;
+        self.npatch_fixes = npatch;
+    }
+
+    /// Test hook for the master switch alone, so a fixture can compare games
+    /// that share every feature key and file but differ on the fixes.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_npatch_fixes_for_test(&mut self, fixes: bool) {
+        self.npatch_fixes = fixes;
+    }
+
+    /// VERA: whether this game plays RA2 Mode (docs/en/ra2-mode.md): original
     /// Red Alert 2's rules where they differ from Yuri's Revenge. Sim and
     /// rules read this one answer; app, asset and INI-root code read the
     /// launch's choice (`util::ra2_launch`) it comes from.
     #[inline]
     pub fn ra2(&self) -> bool {
         self.ra2
+    }
+
+    /// The harvester's short ore-scan ring in leptons: `[General]
+    /// TiberiumShortScan=`, or in RA2 Mode `[AI] TiberiumNearScan=`, which
+    /// game.exe's Mission_Harvest reads in its place (`0x00702988..`).
+    pub fn tiberium_short_scan(&self) -> i32 {
+        if self.ra2 {
+            self.tiberium_near_scan
+        } else {
+            self.general.tiberium_short_scan
+        }
+    }
+
+    /// The harvester's long ore-scan ring in leptons: `[General]
+    /// TiberiumLongScan=`, or in RA2 Mode `[AI] TiberiumFarScan=`
+    /// (`0x0070270C`, `0x007027E9`).
+    pub fn tiberium_long_scan(&self) -> i32 {
+        if self.ra2 {
+            self.tiberium_far_scan
+        } else {
+            self.general.tiberium_long_scan
+        }
     }
 
     /// Whether this game's Rules were read the Ares way
@@ -1057,6 +1170,53 @@ impl RuleSet {
     /// Look up a particle system type by ID. Panics if `id` is out of range.
     pub fn particle_system_type(&self, id: ParticleSystemTypeId) -> &ParticleSystemType {
         &self.particle_system_types[id.0 as usize]
+    }
+
+    /// Whether a particle system of type `id` changes nothing but its own
+    /// picture, so a producer that keeps no hold on it may run it as a
+    /// presentation object (`Simulation::spawn_effect_particle_system`).
+    /// VERA-only.
+    ///
+    /// Such a type has `BehavesLike=Smoke` or `Spark`, whose system and
+    /// particle AI read the world but write nothing in it beyond the system
+    /// itself and a light the picture shows. `Gas`, `Fire` and the Firestorm
+    /// `Web` damage or web what they reach, and `Railgun` and an unknown
+    /// behaviour are refused. It has no `AlphaImage=`, whose glow the
+    /// simulation keeps and saves. Every particle type its `HoldsWhat=`
+    /// names, and each `NextParticle=` after that, has `BehavesLike=Smoke` or
+    /// `Spark` too, `Damage=0`, no `Warhead=`, no `AlphaImage=`, and no Ares
+    /// `DamageRange=`. A chain that comes back to a type it passed ends there.
+    pub fn particle_system_presentation_only(&self, id: ParticleSystemTypeId) -> bool {
+        use crate::rules::particle_system_type::ParticleSystemBehavesLike as System;
+        use crate::rules::particle_type::ParticleBehavesLike as Particle;
+        let Some(system) = self.particle_system_types.get(id.0 as usize) else {
+            return false;
+        };
+        if !matches!(system.behaves_like, System::Smoke | System::Spark)
+            || !system.alpha_image.is_empty()
+        {
+            return false;
+        }
+        let mut next = system.holds_what;
+        // A chain that has not ended after visiting every type repeats one.
+        for _ in 0..self.particle_types.len() {
+            let Some(id) = next else {
+                return true;
+            };
+            let Some(particle) = self.particle_types.get(id.0 as usize) else {
+                return false;
+            };
+            if !matches!(particle.behaves_like, Particle::Smoke | Particle::Spark)
+                || particle.damage != 0
+                || particle.warhead.is_some()
+                || !particle.alpha_image.is_empty()
+                || particle.ares_damage_range.bits() & !(1 << 63) != 0
+            {
+                return false;
+            }
+            next = particle.next_particle;
+        }
+        true
     }
 
     /// Resolve an ordinal in the native ParticleSystemType registry A83D6C.

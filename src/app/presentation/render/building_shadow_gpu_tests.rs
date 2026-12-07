@@ -89,6 +89,7 @@ fn assert_retail_embedded_shadow(expected_type: &str, expected_frame_count: u16)
     // build_shp_instances; the helper receives this actual body key and entry.
     let art = rules.art().resolve_metadata_entry(type_id, &object.image);
     let occupants = entity.passenger_role().occupants().count();
+    let hot = sim.entities().hot_of(entity.stable_id()).unwrap();
     let body_frame = if entity.category() == crate::map::entities::EntityCategory::Unit {
         i32::from(
             crate::sim::animation::resolve_shp_vehicle_body_frame(
@@ -101,11 +102,11 @@ fn assert_retail_embedded_shadow(expected_type: &str, expected_frame_count: u16)
                     false,
                     false,
                 ),
-                entity.body_frame_counter.get(),
-                entity.unit_firing_counter.get(),
-                entity.unit_death_counter.get(),
+                hot.body_frame_counter().get(),
+                hot.unit_firing_counter().get(),
+                hot.unit_death_counter().get(),
                 crate::sim::movement::motion_query::is_moving(entity) == Some(true),
-                entity.foot_occupation_enabled(),
+                hot.foot_occupation_enabled_flag(),
             )
             .expect("admitted retail Unit body frame"),
         )
@@ -184,8 +185,13 @@ fn assert_retail_embedded_shadow(expected_type: &str, expected_frame_count: u16)
     let body_entry = *atlas.get(&body_key).expect("retail body frame atlas entry");
     // The native draw decision is made for this spawned entity by the same
     // admission owner used by the tactical builder, not a test-supplied state.
-    let mut observer =
-        observer_draw_context(sim, entity, Some(owner_name), Some(owner_id), Some(rules));
+    let mut observer = observer_draw_context(
+        sim.client_world(),
+        entity,
+        Some(owner_name),
+        Some(owner_id),
+        Some(rules),
+    );
     observer.drawn_voxel = Some(false);
     let decision = tactical_entity_admission(
         TacticalEntityPurpose::Drawing,
@@ -200,7 +206,10 @@ fn assert_retail_embedded_shadow(expected_type: &str, expected_frame_count: u16)
     .expect("ordinary visible actor DrawDecision");
     assert_eq!(decision.native_visual_state, 0);
 
-    let raw_screen = crate::render::locomotor_visual::screen_position(entity);
+    let raw_screen = crate::render::locomotor_visual::screen_position(
+        entity,
+        crate::render::locomotor_visual::HighTerrainLift::Native,
+    );
     let structure = entity.category() == crate::map::entities::EntityCategory::Structure;
     let (screen_x, screen_y) = if structure {
         crate::render::locomotor_visual::building_art_anchor(raw_screen.0, raw_screen.1)
@@ -212,7 +221,10 @@ fn assert_retail_embedded_shadow(expected_type: &str, expected_frame_count: u16)
     } else {
         BlitPolicy::z_read(SpriteEncoding::Plain)
     };
-    let lift_px = crate::render::locomotor_visual::screen_lift_px(entity);
+    let lift_px = crate::render::locomotor_visual::screen_lift_px(
+        entity,
+        crate::render::locomotor_visual::HighTerrainLift::Native,
+    );
     let depth = crate::app::presentation::instances::compute_sprite_depth_params_lifted(
         DepthAxis::NONE.origin_y,
         DepthAxis::NONE.world_height,
@@ -232,19 +244,17 @@ fn assert_retail_embedded_shadow(expected_type: &str, expected_frame_count: u16)
         draw_state: decision.state,
         ..Default::default()
     };
-    let cells = sim
-        .resolved_terrain()
-        .map(crate::map::resolved_terrain::NativeCellQuery::isolated);
     let shadow = embedded_shp_shadow_piece(
         &atlas,
         Some(object),
         record,
-        cells.as_ref(),
+        None,
         &body_key,
         &body_entry,
         body_instance,
         decision,
         policy,
+        crate::render::locomotor_visual::HighTerrainLift::Native,
     )
     .expect("production embedded second-half shadow plan");
     // Techno70647A/70649E and70654F/706576 fold both -2 terms into the

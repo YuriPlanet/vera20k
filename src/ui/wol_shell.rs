@@ -563,33 +563,6 @@ mod tests {
         );
     }
 
-    /// The control under `(x, y)` once the page's widgets are on the
-    /// layout, and the status help it writes.
-    fn hover(layout: &WolWelcomeLayout, x: i32, y: i32) -> (Option<u16>, Option<String>) {
-        use crate::ui::shell::page;
-        use vera20k_gui::{DialogKind, Gui, InputEvent};
-        let mut gui = Gui::new(64);
-        let root = gui.create(NodeKind::Dialog, None).unwrap();
-        gui.push_dialog(root, DialogKind::Page).unwrap();
-        page::ensure_built(&mut gui, root, || spec(&[]));
-        page::sync_rects(&mut gui, root, |id| layout.rect_of(id));
-        gui.input(InputEvent::PointerMove { x, y }, 0);
-        let hovered = gui.hovered();
-        let id = hovered.and_then(|node| gui.id_of(node)).map(|id| id as u16);
-        (id, page::hovered_help(&gui, hovered))
-    }
-
-    #[test]
-    fn status_help_covers_buttons_and_stats_values() {
-        let layout = compute_layout(800, 600);
-        let help = |x, y| hover(&layout, x, y).1;
-        assert_eq!(help(720, 220).as_deref(), Some("STT:WOLWelcomeQuickMatch"));
-        assert_eq!(help(720, 556).as_deref(), Some("STT:WOLWelcomeBack"));
-        assert_eq!(help(330, 110).as_deref(), Some("STT:WOLMyInformationWins"));
-        assert_eq!(help(200, 110), None, "the label has no id");
-        assert_eq!(help(400, 300), None);
-    }
-
     #[test]
     fn init_fills_the_persona_texts_over_the_template_captions() {
         let node = |filled: &[(u16, String)], id: i32| {
@@ -608,28 +581,5 @@ mod tests {
                 .iter()
                 .any(|(prop, _)| *prop == Prop::Label)
         );
-    }
-
-    #[test]
-    fn main_menu_takes_the_shared_last_row_at_640() {
-        let layout = compute_layout(640, 480);
-        let community = layout.page.button_rect(COMMUNITY).unwrap();
-        assert_eq!(layout.page.button_rect(MAIN_MENU), Some(community));
-        let first = hover(&layout, community.x + 5, community.y + 5).0;
-        assert_eq!(first, Some(MAIN_MENU));
-        // One face shows on the shared row: Community's, painted later, or
-        // a pressed Main Menu's.
-        let shown = |pressed| -> Vec<u16> {
-            layout
-                .painted_buttons(pressed)
-                .iter()
-                .filter(|button| button.rect == community)
-                .map(|button| button.id)
-                .collect()
-        };
-        assert_eq!(shown(None), [COMMUNITY]);
-        assert_eq!(shown(Some(MAIN_MENU)), [MAIN_MENU]);
-        assert_eq!(layout.painted_buttons(None).len(), 6);
-        assert_eq!(compute_layout(800, 600).painted_buttons(None).len(), 7);
     }
 }

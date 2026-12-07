@@ -15,12 +15,20 @@ use super::{
     OWNERDRAW_BEVEL_DARK_RGB_FROM_PACKED_00807A68, SHELL_DISABLED_TEXT_RGB_FROM_PACKED_0000009F,
     SHELL_DROPDOWN_DEPTH, SHELL_DROPDOWN_TEXT_DEPTH, SHELL_MODAL_PANEL_RGB,
 };
-use crate::app::AppState;
+use crate::app::frontend::shell_art::ShellArt;
+use crate::app::input::ime::ImeState;
+use crate::app::maps::Maps;
+use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
 use crate::render::batch::SpriteInstance;
+use crate::render::bit_font::{BitFont, TextRaster};
 use crate::render::hud_paint::{HudPaint, Material};
-use crate::render::shell_paint::{ModalDepths, ModalDraw, SHELL_TEXT_RGB_ENABLED, paint_modal_sprites};
+use crate::render::shell_paint::{
+    ModalDepths, ModalDraw, SHELL_TEXT_RGB_ENABLED, paint_modal_sprites,
+};
 use crate::render::shell_text::ShellTextDraw;
 use crate::render::skirmish_shell_chrome::{SkirmishShellChromeAtlas, SkirmishShellChromeEntry};
+use crate::ui::game_screen::GameScreen;
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::descriptor::DialogResourceId;
 use crate::ui::shell::geom::RectPx;
@@ -94,7 +102,12 @@ pub(crate) fn controller_tree(ui: &DialogController, dialog: DialogResourceId) -
 #[allow(clippy::too_many_arguments)]
 fn paint_box_into(
     paint: &mut HudPaint,
-    state: &AppState,
+    ime: &ImeState,
+    bit_font: &BitFont,
+    shell_art: &ShellArt,
+    dialogs: &DialogController,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    strings: &Strings,
     atlas: Option<&SkirmishShellChromeAtlas>,
     tree: BoxTree<'_>,
     shell_box: &ShellBox,
@@ -131,7 +144,10 @@ fn paint_box_into(
     };
     let (scale, covered) = (parts.scale, look.covered);
     if let Some(body) = body_node(gui, root) {
-        paint_gui_into(paint, state, atlas, gui, body, scale, covered, style);
+        paint_gui_into(
+            paint, ime, bit_font, shell_art, dialogs, rules, strings, atlas, gui, body, scale,
+            covered, style,
+        );
     }
     // Only the box's own buttons, each once: a host's dialog may hold more
     // (a list, the verify's boxes), and the hidden IDOK may share an id.
@@ -144,7 +160,10 @@ fn paint_box_into(
         };
         if painted & bit == 0 {
             painted |= bit;
-            paint_gui_into(paint, state, atlas, gui, node, scale, covered, style);
+            paint_gui_into(
+                paint, ime, bit_font, shell_art, dialogs, rules, strings, atlas, gui, node, scale,
+                covered, style,
+            );
         }
     }
 }
@@ -152,7 +171,12 @@ fn paint_box_into(
 /// `shell_box` on `parts` from its widgets in `tree`, `pressed` telling
 /// which buttons show pushed. Without `atlas` only its texts paint.
 pub(crate) fn paint_shell_box(
-    state: &AppState,
+    ime: &ImeState,
+    bit_font: &BitFont,
+    shell_art: &ShellArt,
+    dialogs: &DialogController,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    strings: &Strings,
     atlas: Option<&SkirmishShellChromeAtlas>,
     tree: BoxTree<'_>,
     shell_box: &ShellBox,
@@ -161,7 +185,10 @@ pub(crate) fn paint_shell_box(
     look: BoxLook<'_>,
 ) -> ModalDraw {
     let mut paint = HudPaint::default();
-    paint_box_into(&mut paint, state, atlas, tree, shell_box, parts, &pressed, look);
+    paint_box_into(
+        &mut paint, ime, bit_font, shell_art, dialogs, rules, strings, atlas, tree, shell_box,
+        parts, &pressed, look,
+    );
     ModalDraw {
         sprites: paint.take_lane(Material::Controls),
         text: paint.texts,
@@ -174,6 +201,7 @@ pub(crate) fn paint_shell_box(
 pub(crate) struct SkirmishBoxDraw {
     paint: HudPaint,
     dialog: RectPx,
+    raster: TextRaster,
 }
 
 impl SkirmishBoxDraw {
@@ -186,7 +214,7 @@ impl SkirmishBoxDraw {
     /// `exclude_under`.
     pub(crate) fn push_texts(&mut self, out: &mut Vec<ShellTextDraw>, exclude_under: bool) {
         if exclude_under {
-            super::text::exclude_text_under(out, self.dialog);
+            super::text::exclude_text_under(out, self.dialog, self.raster);
         }
         out.append(&mut self.paint.texts);
     }
@@ -203,7 +231,12 @@ pub(crate) fn skirmish_parts(shell_box: &ShellBox, (w, h): (i32, i32)) -> BoxPar
 #[allow(clippy::too_many_arguments)]
 fn skirmish_box_into(
     mut paint: HudPaint,
-    state: &AppState,
+    ime: &ImeState,
+    bit_font: &BitFont,
+    shell_art: &ShellArt,
+    dialogs: &DialogController,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    strings: &Strings,
     atlas: Option<&SkirmishShellChromeAtlas>,
     tree: BoxTree<'_>,
     shell_box: &ShellBox,
@@ -214,14 +247,24 @@ fn skirmish_box_into(
     if let (Some(atlas), None) = (atlas, look.background) {
         let (at, edge) = (parts.dialog, OWNERDRAW_BEVEL_DARK_RGB_FROM_PACKED_00807A68);
         paint.draw(Material::Controls, |out, _| {
-            push_solid_rect(out, atlas, at, SHELL_MODAL_PANEL_RGB, look.depths.background);
+            push_solid_rect(
+                out,
+                atlas,
+                at,
+                SHELL_MODAL_PANEL_RGB,
+                look.depths.background,
+            );
             push_rect_outline(out, atlas, at, edge, SHELL_DROPDOWN_DEPTH - 0.00015);
         });
     }
-    paint_box_into(&mut paint, state, atlas, tree, shell_box, parts, pressed, look);
+    paint_box_into(
+        &mut paint, ime, bit_font, shell_art, dialogs, rules, strings, atlas, tree, shell_box,
+        parts, pressed, look,
+    );
     SkirmishBoxDraw {
         paint,
         dialog: parts.dialog,
+        raster: bit_font.raster(),
     }
 }
 
@@ -229,7 +272,12 @@ fn skirmish_box_into(
 /// ([`SkirmishBoxDraw`]).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn skirmish_box(
-    state: &AppState,
+    ime: &ImeState,
+    bit_font: &BitFont,
+    shell_art: &ShellArt,
+    dialogs: &DialogController,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    strings: &Strings,
     atlas: Option<&SkirmishShellChromeAtlas>,
     tree: BoxTree<'_>,
     shell_box: &ShellBox,
@@ -238,14 +286,22 @@ pub(crate) fn skirmish_box(
     look: BoxLook<'_>,
 ) -> SkirmishBoxDraw {
     let paint = HudPaint::default();
-    skirmish_box_into(paint, state, atlas, tree, shell_box, parts, &pressed, look)
+    skirmish_box_into(
+        paint, ime, bit_font, shell_art, dialogs, rules, strings, atlas, tree, shell_box, parts,
+        &pressed, look,
+    )
 }
 
 /// [`skirmish_box`]'s sprites into `sprites` and its texts into `texts`,
 /// which give up the box's rect first when `exclude_under`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn push_skirmish_box(
-    state: &AppState,
+    ime: &ImeState,
+    bit_font: &BitFont,
+    shell_art: &ShellArt,
+    dialogs: &DialogController,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    strings: &Strings,
     atlas: Option<&SkirmishShellChromeAtlas>,
     tree: BoxTree<'_>,
     shell_box: &ShellBox,
@@ -255,24 +311,31 @@ pub(crate) fn push_skirmish_box(
     sprites: &mut Vec<SpriteInstance>,
     (texts, exclude_under): (&mut Vec<ShellTextDraw>, bool),
 ) {
-    let mut draw = skirmish_box(state, atlas, tree, shell_box, parts, pressed, look);
+    let mut draw = skirmish_box(
+        ime, bit_font, shell_art, dialogs, rules, strings, atlas, tree, shell_box, parts, pressed,
+        look,
+    );
     draw.push_sprites(sprites);
     draw.push_texts(texts, exclude_under);
 }
 
 /// The window a Skirmish-family box centres in: the render size.
-pub(crate) fn render_size(state: &AppState) -> (i32, i32) {
-    (state.render_width() as i32, state.render_height() as i32)
+pub(crate) fn render_size(renderer: &RendererState, screen: &GameScreen) -> (i32, i32) {
+    (
+        renderer.render_width(screen) as i32,
+        renderer.render_height(screen) as i32,
+    )
 }
 
 /// Use Map's two-button box over the chooser as it shows: its body and
 /// captions in the current language.
 pub(crate) fn choose_map_prompt_shell_box(
-    state: &AppState,
+    maps: &Maps,
+    strings: &Strings,
     prompt: &crate::ui::skirmish_shell::ChooseMapPrompt,
 ) -> ShellBox {
-    let (body, ok) = super::text::choose_map_prompt_labels(state, prompt);
-    let cancel = state.csf_label("GUI:Cancel", "Cancel");
+    let (body, ok) = super::text::choose_map_prompt_labels(maps, strings, prompt);
+    let cancel = strings.label("GUI:Cancel", "Cancel");
     prompt.shell_box(body, ok, cancel)
 }
 
@@ -282,7 +345,13 @@ pub(crate) fn choose_map_prompt_shell_box(
 /// Red Alert 2's, with how much has arrived under the text. Its texts give
 /// up the box's rect.
 pub(crate) fn choose_map_prompt_box(
-    state: &AppState,
+    ime: &ImeState,
+    bit_font: &BitFont,
+    shell_art: &ShellArt,
+    dialogs: &DialogController,
+    maps: &Maps,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    strings: &Strings,
     atlas: Option<&SkirmishShellChromeAtlas>,
     prompt: &crate::ui::skirmish_shell::ChooseMapPrompt,
     shell_box: &ShellBox,
@@ -298,7 +367,7 @@ pub(crate) fn choose_map_prompt_box(
     });
     let mut paint = HudPaint::default();
     if let (Some(atlas), Kind::Downloading) = (atlas, prompt.kind)
-        && let Some(progress) = crate::app::map_library::download_progress(state)
+        && let Some(progress) = maps.library().download_progress()
     {
         let track = parts.progress_track();
         let depth = BoxLook::skirmish(None).depths.button;
@@ -308,10 +377,107 @@ pub(crate) fn choose_map_prompt_box(
         });
     }
     // Its widgets' captured button keeps its pushed look off the pointer too.
-    let controller = &state.frontend.shell_controller;
+    let controller = dialogs;
     let held = crate::ui::shell::menu_page::pressed_id(controller, shell_box.dialog);
     let pressed = |id| held == Some(id);
     let look = BoxLook::prompt(background);
     let tree = controller_tree(controller, shell_box.dialog);
-    skirmish_box_into(paint, state, atlas, tree, shell_box, parts, &pressed, look)
+    skirmish_box_into(
+        paint, ime, bit_font, shell_art, dialogs, rules, strings, atlas, tree, shell_box, parts,
+        &pressed, look,
+    )
+}
+
+#[cfg(all(test, tests_app_frontend))]
+mod tests {
+    use super::*;
+    use crate::render::shell_text::{TextRect, draw_in_rect_scaled};
+    use crate::ui::shell::geom::ShellAlign;
+
+    #[test]
+    fn skirmish_box_draw_push_texts_excludes_underlying_in_font_raster() {
+        let font = crate::render::bit_font::tests::make_test_font(&[(b'A' as u16, 6)], 4);
+        let raster = TextRaster {
+            scale: 2.0,
+            origin: [32.0, 16.0],
+            camera: [0.0, 0.0],
+        };
+        font.set_raster(raster);
+
+        let shell_box = ShellBox::message(
+            "Delete saved game?".into(),
+            "Yes".into(),
+            "No".into(),
+            String::new(),
+        );
+        let parts = skirmish_parts(&shell_box, (800, 600));
+        // An underlying saved-game list row sitting squarely under the confirmation dialog,
+        // plus a wider row extending past the dialog's left edge.
+        let covered_row = RectPx::new(
+            parts.dialog.x + 20,
+            parts.dialog.y + 30,
+            (parts.dialog.w - 40).max(16),
+            18,
+        );
+        let partial_row = RectPx::new((parts.dialog.x - 40).max(0), parts.dialog.y + 60, 80, 18);
+        let mut texts = vec![
+            draw_in_rect_scaled(
+                &font,
+                "AAA",
+                TextRect::of(covered_row),
+                SHELL_TEXT_RGB_ENABLED,
+                ShellAlign::NONE,
+                [0.0, 0.0],
+                super::super::SHELL_CONTROL_TEXT_DEPTH,
+                1.0,
+            ),
+            draw_in_rect_scaled(
+                &font,
+                "AAA",
+                TextRect::of(partial_row),
+                SHELL_TEXT_RGB_ENABLED,
+                ShellAlign::NONE,
+                [0.0, 0.0],
+                super::super::SHELL_CONTROL_TEXT_DEPTH,
+                1.0,
+            ),
+        ];
+
+        let ime = ImeState::default();
+        let shell_art = ShellArt::default();
+        let mut dialogs = DialogController::default();
+        let root = dialogs
+            .gui_mut()
+            .create(vera20k_gui::NodeKind::Dialog, None)
+            .unwrap();
+        crate::ui::shell::page::ensure_built(dialogs.gui_mut(), root, || shell_box.nodes());
+        shell_box.sync(dialogs.gui_mut(), root, &parts);
+        let strings = Strings::new(None);
+        let mut draw = skirmish_box(
+            &ime,
+            &font,
+            &shell_art,
+            &dialogs,
+            None,
+            &strings,
+            None,
+            Some((dialogs.gui(), root)),
+            &shell_box,
+            &parts,
+            |_| false,
+            BoxLook::prompt(None),
+        );
+        let expected_box_texts = draw.paint.texts.len();
+        assert!(
+            expected_box_texts > 0,
+            "synced dialog must emit its own text"
+        );
+        draw.push_texts(&mut texts, true);
+
+        // Covered row is dropped; partial row keeps only the strip left of the dialog;
+        // the box's own texts are appended intact afterward.
+        let dialog_left = (raster.origin[0] + parts.dialog.x as f32 * raster.scale).round() as u32;
+        assert_eq!(texts.len(), 1 + expected_box_texts);
+        assert_eq!(texts[0].scissor.x + texts[0].scissor.w, dialog_left);
+    }
 }

@@ -60,6 +60,18 @@ use crate::assets::mix_crypto;
 use crate::assets::mix_hash::mix_hash;
 use crate::util::read_helpers::{read_u16_le, read_u32_le};
 
+// The browser build's archives in files the page keeps (and its host tests).
+#[cfg(any(
+    all(any(test, feature = "test-support"), feature = "wasm"),
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+mod external;
+#[cfg(any(
+    all(any(test, feature = "test-support"), feature = "wasm"),
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+pub use external::Reread;
+
 /// MIX flags bit: file index is Blowfish-encrypted (with RSA key block).
 const FLAG_ENCRYPTED: u16 = 0x0002;
 const FLAG_CHECKSUM: u16 = 0x0001;
@@ -114,6 +126,13 @@ enum MixBytes {
     Owned(Arc<[u8]>),
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     Mapped(Arc<memmap2::Mmap>),
+    /// An archive read an entry at a time (`external`). `start` and `len`
+    /// place it in its file.
+    #[cfg(any(
+        all(any(test, feature = "test-support"), feature = "wasm"),
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    ))]
+    External(Arc<external::ExternalMix>),
 }
 
 #[derive(Clone)]
@@ -150,6 +169,15 @@ impl MixData {
             MixBytes::Owned(data) => &data[..],
             #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
             MixBytes::Mapped(map) => &map[..],
+            // Not in memory: entry lookups, shares and nested archives read
+            // the file (`external`) before they come here, and a check of the
+            // whole archive (`validate_complete_layout`, for a map sent over
+            // the network, never external) finds no bytes and refuses it.
+            #[cfg(any(
+                all(any(test, feature = "test-support"), feature = "wasm"),
+                all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+            ))]
+            MixBytes::External(_) => return &[],
         };
         &bytes[self.start..self.start + self.len]
     }
@@ -208,6 +236,52 @@ impl SharedBytes {
                     std::hint::black_box(touched);
                 });
         }
+    }
+}
+
+#[cfg(not(any(
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
+    target_os = "wasi"
+)))]
+impl SharedBytes {
+    /// The file at `path`, mapped: its pages are read from the disk as they
+    /// are touched and, being clean, may be dropped again under memory
+    /// pressure, so a large loose file a reader keeps (an HD art picture it
+    /// streams frames from) is not held in the process's own memory.
+    pub fn map_file(path: &Path) -> std::io::Result<Self> {
+        let file = File::open(path)?;
+        // SAFETY: as `MixArchive::load`'s map: nothing in the game writes a
+        // file it reads this way; a file changed outside it mid-game is the
+        // residual memmap2 documents, taken for reads without copies.
+        let data = unsafe { memmap2::MmapOptions::new().map(&file)? };
+        Ok(Self(MixData::from_mapped(data)))
+    }
+}
+
+// The browser build's (and its host tests').
+#[cfg(any(
+    all(any(test, feature = "test-support"), feature = "wasm"),
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+#[cfg_attr(
+    not(target_arch = "wasm32"),
+    allow(
+        dead_code,
+        reason = "only host wasm tests call SharedBytes::into_arc outside wasm32"
+    )
+)]
+impl SharedBytes {
+    /// The bytes as one `Arc`, without a copy when they are a whole
+    /// allocation of their own, as an entry an external archive read for this
+    /// share is; else copied out of the storage they share.
+    pub fn into_arc(self) -> Arc<[u8]> {
+        if let MixBytes::Owned(bytes) = &self.0.bytes
+            && self.0.start == 0
+            && self.0.len == bytes.len()
+        {
+            return bytes.clone();
+        }
+        Arc::from(&*self)
     }
 }
 
@@ -298,6 +372,16 @@ impl MixArchive {
 
     /// Load a MIX archive from a file path.
     pub fn load(path: &Path) -> Result<Self, AssetError> {
+        // A file the page keeps (the retail archives) is read as asked for.
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        if let Some(file) = crate::util::file_system::external_file(path) {
+            let len = usize::try_from(file.len()).map_err(|_| AssetError::InvalidMixHeader {
+                reason: format!("File too large: {} bytes", file.len()),
+            })?;
+            let mut archive = Self::from_external(file, 0, len)?;
+            archive.container_path = Some(Arc::from(path));
+            return Ok(archive);
+        }
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         let data = {
             let bytes = crate::util::file_system::read_shared(path)?;
@@ -342,12 +426,37 @@ impl MixArchive {
         self.get_by_id(mix_hash(name))
     }
 
+    /// `MixFileSystem__Resolve_First` @ `0x005B4430` (`0x005B44CB..0x005B44FB`)
+    /// probes the midpoint of a signed-ID sorted index and stops at equality.
+    /// The midpoint rule also decides which entry a repeated ID selects.
+    fn entry_by_id(&self, id: i32) -> Option<&MixEntry> {
+        let mut entries = self.entries.as_slice();
+        loop {
+            let mid = entries.len() / 2;
+            let entry = entries.get(mid)?;
+            match entry.id.cmp(&id) {
+                std::cmp::Ordering::Less => entries = &entries[mid + 1..],
+                std::cmp::Ordering::Greater => entries = &entries[..mid],
+                std::cmp::Ordering::Equal => return Some(entry),
+            }
+        }
+    }
+
     /// Look up a file by its pre-computed hash ID.
-    ///
-    /// Uses binary search on the sorted index for O(log n) lookup.
     pub fn get_by_id(&self, id: i32) -> Option<&[u8]> {
-        let index: usize = self.entries.binary_search_by_key(&id, |e| e.id).ok()?;
-        let entry: &MixEntry = &self.entries[index];
+        self.entry_bytes(self.entry_by_id(id)?)
+    }
+
+    /// Bytes of a specific index entry (preserving distinct payloads when an
+    /// archive holds repeated hash IDs).
+    pub fn entry_bytes(&self, entry: &MixEntry) -> Option<&[u8]> {
+        #[cfg(any(
+            all(any(test, feature = "test-support"), feature = "wasm"),
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+        ))]
+        if let MixBytes::External(external) = &self.data.bytes {
+            return self.external_entry(external, entry);
+        }
         let data = self.data.as_slice();
 
         let start = self.body_offset.checked_add(entry.offset as usize)?;
@@ -363,24 +472,39 @@ impl MixArchive {
 
     /// Whether the index lists `id`, readable or not.
     pub fn contains_id(&self, id: i32) -> bool {
-        self.entries.binary_search_by_key(&id, |e| e.id).is_ok()
+        self.entry_by_id(id).is_some()
     }
 
     /// [`Self::get_by_id`] as a share of the archive storage.
     pub fn get_shared_by_id(&self, id: i32) -> Option<SharedBytes> {
-        let index: usize = self.entries.binary_search_by_key(&id, |e| e.id).ok()?;
-        self.entry_view(&self.entries[index]).map(SharedBytes)
+        let entry = self.entry_by_id(id)?;
+        #[cfg(any(
+            all(any(test, feature = "test-support"), feature = "wasm"),
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+        ))]
+        if let MixBytes::External(external) = &self.data.bytes {
+            return self.external_shared(external, entry).map(SharedBytes::from);
+        }
+        self.entry_view(entry).map(SharedBytes)
     }
 
     /// Parse a child MIX archive directly from an entry without copying its bytes.
     pub fn nested_archive_by_id(&self, id: i32) -> Result<Option<Self>, AssetError> {
-        let index: usize = match self.entries.binary_search_by_key(&id, |e| e.id) {
-            Ok(index) => index,
-            Err(_) => return Ok(None),
-        };
-        let Some(data) = self.entry_view(&self.entries[index]) else {
+        let Some(entry) = self.entry_by_id(id) else {
             return Ok(None);
         };
+        let Some(data) = self.entry_view(entry) else {
+            return Ok(None);
+        };
+        #[cfg(any(
+            all(any(test, feature = "test-support"), feature = "wasm"),
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+        ))]
+        if let MixBytes::External(external) = &data.bytes {
+            let mut archive = Self::external_nested(external, &data)?;
+            archive.container_path.clone_from(&self.container_path);
+            return Ok(Some(archive));
+        }
         let mut archive = Self::from_data(data)?;
         archive.container_path.clone_from(&self.container_path);
         Ok(Some(archive))
@@ -405,7 +529,7 @@ impl MixArchive {
     /// Ordinary retail asset loading keeps its permissive index lookup. A
     /// network map additionally forbids aliases, overlapping entries and
     /// hidden body/trailer data. The caller owns allowed padding byte types.
-    pub(crate) fn validate_complete_layout(
+    pub fn validate_complete_layout(
         &self,
         padding_byte_allowed: impl Fn(u8) -> bool,
     ) -> Result<(), AssetError> {
@@ -671,5 +795,106 @@ impl MixArchive {
             return None;
         }
         self.data.subrange(start, end)
+    }
+}
+
+/// MIX archives for tests, shared with other crates' tests through
+/// `test-support`.
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support {
+    use crate::assets::mix_hash::mix_hash;
+
+    /// The bytes of an unencrypted new-format MIX holding `entries`, in order.
+    #[cfg_attr(
+        not(test),
+        expect(clippy::expect_used, reason = "test archives fit the format's sizes")
+    )]
+    pub fn make_new_format_mix_bytes(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let body_size: usize = entries.iter().map(|(_, body)| body.len()).sum();
+        let mut data = Vec::new();
+        data.extend_from_slice(&0u16.to_le_bytes());
+        data.extend_from_slice(&0u16.to_le_bytes());
+        data.extend_from_slice(
+            &u16::try_from(entries.len())
+                .expect("test MIX entry count")
+                .to_le_bytes(),
+        );
+        data.extend_from_slice(
+            &u32::try_from(body_size)
+                .expect("test MIX body size")
+                .to_le_bytes(),
+        );
+
+        let mut offset = 0u32;
+        for (name, body) in entries {
+            data.extend_from_slice(&mix_hash(name).to_le_bytes());
+            data.extend_from_slice(&offset.to_le_bytes());
+            data.extend_from_slice(
+                &u32::try_from(body.len())
+                    .expect("test MIX entry size")
+                    .to_le_bytes(),
+            );
+            offset += u32::try_from(body.len()).expect("test MIX entry offset");
+        }
+        for (_, body) in entries {
+            data.extend_from_slice(body);
+        }
+        data
+    }
+}
+
+#[cfg(all(test, tests_assets))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encrypted_index_discards_each_rsa_blocks_high_byte() {
+        // PKey::Decrypt (0x632870) on little-endian blocks 2 and 1 gives the
+        // key for this one-entry index. Block 2 decrypts with a high byte of 9.
+        let mut archive = vec![0, 0, 2, 0];
+        let mut key_block = [0; 80];
+        key_block[0] = 2;
+        key_block[40] = 1;
+        archive.extend_from_slice(&key_block);
+        archive.extend_from_slice(&[
+            0x21, 0x20, 0xf1, 0x93, 0x17, 0x54, 0x51, 0xba, 0x43, 0x5f, 0xd8, 0x94, 0xf8, 0xc5,
+            0x33, 0xbc, 0xbe, 0x16, 0x3b, 0x8b, 0x09, 0x96, 0x1f, 0x21,
+        ]);
+        archive.extend_from_slice(b"ok");
+
+        let archive = MixArchive::from_bytes(archive).unwrap();
+        assert_eq!(archive.get_by_id(42), Some(b"ok".as_slice()));
+    }
+
+    /// An archive whose index lists one id four times. The native resolver
+    /// (`MixFileSystem__Resolve_First` @ `0x005B4430`) probes the midpoint of
+    /// the sorted index and stops at equality, so the repeated id resolves to
+    /// the entry the midpoint lands on, not the first or the last.
+    #[test]
+    fn a_repeated_id_resolves_to_the_midpoint_the_native_probe_finds() {
+        let mut entries = vec![MixEntry {
+            id: 7,
+            offset: 6,
+            size: 2,
+        }];
+        entries.extend((0..4).map(|index| MixEntry {
+            id: 42,
+            offset: index * 2,
+            size: 2,
+        }));
+        entries.sort_by_key(|entry| entry.id);
+        let archive = MixArchive {
+            entries,
+            body_offset: 0,
+            body_size: 8,
+            flags: 0,
+            data: MixData::from_owned(b"aabbccdd".to_vec()),
+            container_path: None,
+        };
+        // Five entries: the probe lands on index 2, the third of the four.
+        assert_eq!(archive.get_by_id(42), Some(b"bb".as_slice()));
+        assert_eq!(archive.get_by_id(7), Some(b"dd".as_slice()));
+        assert!(archive.contains_id(42));
+        assert!(!archive.contains_id(43));
     }
 }

@@ -1,9 +1,19 @@
 //! The desktop's chooser for Add Mod. The Mods page owns the selection and
-//! passes it to the same importer as files dropped on the window.
+//! passes it to the same importer as files dropped on the window. Android
+//! picks through the activity instead (`App::browse_mod_parts`).
 
+#[cfg(not(target_os = "android"))]
 use std::{io, path::PathBuf};
 
-use winit::window::Window;
+#[cfg(not(target_os = "android"))]
+use crate::app::state::PlatformWindow;
+
+/// Android: the system file manager, through the activity
+/// (`util::mod_actions`); its copy reaches Add Mod later.
+#[cfg(target_os = "android")]
+pub(super) fn available() -> bool {
+    crate::util::mod_actions::available()
+}
 
 #[cfg(any(windows, target_os = "macos"))]
 pub(super) const fn available() -> bool {
@@ -16,7 +26,7 @@ pub(super) fn available() -> bool {
 }
 
 #[cfg(target_os = "macos")]
-pub(super) fn pick(_window: &Window, title: &str) -> io::Result<Vec<PathBuf>> {
+pub(super) fn pick(_window: &PlatformWindow, title: &str) -> io::Result<Vec<PathBuf>> {
     use objc2::MainThreadMarker;
     use objc2_app_kit::{NSModalResponseOK, NSOpenPanel};
     use objc2_foundation::{NSArray, NSString};
@@ -64,18 +74,22 @@ enum Selection {
 }
 
 #[cfg(any(windows, target_os = "linux"))]
-pub(super) fn pick(window: &Window, title: &str) -> io::Result<Vec<PathBuf>> {
+pub(super) fn pick(window: &PlatformWindow, title: &str) -> io::Result<Vec<PathBuf>> {
     pick_kind(window, title, Selection::Zips)
 }
 
 #[cfg(any(windows, target_os = "linux"))]
-pub(super) fn pick_folders(window: &Window, title: &str) -> io::Result<Vec<PathBuf>> {
+pub(super) fn pick_folders(window: &PlatformWindow, title: &str) -> io::Result<Vec<PathBuf>> {
     pick_kind(window, title, Selection::Folders)
 }
 
 #[cfg(windows)]
-fn pick_kind(window: &Window, title: &str, selection: Selection) -> io::Result<Vec<PathBuf>> {
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+fn pick_kind(
+    window: &PlatformWindow,
+    title: &str,
+    selection: Selection,
+) -> io::Result<Vec<PathBuf>> {
+    use raw_window_handle::RawWindowHandle;
     use std::ffi::OsString;
     use std::os::windows::ffi::OsStringExt;
     use windows::Win32::Foundation::{E_UNEXPECTED, ERROR_CANCELLED, HWND};
@@ -154,7 +168,11 @@ fn pick_kind(window: &Window, title: &str, selection: Selection) -> io::Result<V
 }
 
 #[cfg(target_os = "linux")]
-fn pick_kind(_window: &Window, title: &str, selection: Selection) -> io::Result<Vec<PathBuf>> {
+fn pick_kind(
+    _window: &PlatformWindow,
+    title: &str,
+    selection: Selection,
+) -> io::Result<Vec<PathBuf>> {
     use super::system_dialog::DialogTool;
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;

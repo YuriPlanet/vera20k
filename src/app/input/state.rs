@@ -6,6 +6,7 @@
 //! queued commands — lives in the simulation, never here.
 
 use crate::sim::intern::InternedId;
+use crate::sim::production::BuildingPlacementPreview;
 use crate::sim::snapshot::saved_local_view::{
     SavedCursorModes, SavedLocalView, SavedLocalViewError, SavedTargeting,
 };
@@ -63,7 +64,8 @@ pub(crate) struct BuildingPlacementInputView<'a> {
 /// than inferring the target from the failing event's type.
 struct SavedBuildingPlacement {
     target: BuildingPlacementTarget,
-    preview: Option<crate::sim::production::BuildingPlacementPreview>,
+    retry_preview: Option<BuildingPlacementPreview>,
+    pending_preview: Option<BuildingPlacementPreview>,
 }
 
 /// A saved view whose identities and selection timeline were checked against
@@ -203,18 +205,14 @@ pub(crate) struct MatchInputState {
     pub(crate) cursor_visibility: crate::app::input::cursor::CursorVisibility,
     /// The cursor the last drawn frame showed. Native's SetCursor writes are
     /// retained state, and over the sidebar only a LEFTUP dispatch writes one.
-    /// A `Cell` for the reason at `software_cursor_animation`: the draw that
-    /// chooses the cursor notes it there.
-    shown_cursor: std::cell::Cell<Option<crate::app::types::CursorFeedbackKind>>,
+    shown_cursor: Option<crate::app::types::CursorFeedbackKind>,
     /// The drawn software cursor's phase (`MouseClass` `CurrentCursor` /
-    /// `CursorFrame`). A `Cell` because the phase steps where the frame is
-    /// chosen, inside the shell and match draws (`shell_pass`,
-    /// `ui_overlays::build_software_cursor_instances`), and those hold the app
-    /// state by `&`: the sprite they build borrows the cursor's texture and
-    /// the rest of the frame's draw state from it until the frame is drawn.
-    /// Stepping it before the draw under `&mut` would choose the frame apart
-    /// from the targets and planning-node test that pick the sequence.
-    software_cursor_animation: std::cell::Cell<crate::app::input::cursor::CursorAnimation>,
+    /// `CursorFrame`). The phase steps where the frame is chosen, inside the
+    /// shell and match draws (`shell_pass`,
+    /// `ui_overlays::build_software_cursor_instances`), which take the match
+    /// state for writing. Stepping it before the draw would choose the frame
+    /// apart from the targets and planning-node test that pick the sequence.
+    software_cursor_animation: crate::app::input::cursor::CursorAnimation,
     /// The cursor's targets and feedback as last read with the world home
     /// (`sim_host::home_answer`): both walk the live objects, which a draw
     /// beside a lent tick may not read. Cells, like `tactical_tip_seen` and
@@ -233,6 +231,10 @@ pub(crate) struct MatchInputState {
     pub(crate) zoom_level: f32,
     /// Target zoom level — mouse wheel sets this; `zoom_level` eases toward it.
     pub(crate) zoom_target: f32,
+    /// Lower zoom floor for a whole-map video. Only `--features video` sets
+    /// it; the game's wheel range keeps its native 0.5 floor.
+    #[cfg(feature = "video")]
+    pub(crate) zoom_floor_override: Option<f32>,
     /// World-space anchor point for zoom animation. The camera adjusts each frame
     /// so this world point stays at `zoom_anchor_screen` during the zoom ease.
     pub(crate) zoom_anchor_world: [f32; 2],
@@ -247,7 +249,7 @@ pub(crate) struct MatchInputState {
     pub(crate) cursor_x: f32,
     pub(crate) cursor_y: f32,
     /// The match zoom `cursor_x`/`cursor_y` are in; `None` is window pixels.
-    /// `AppState::sync_cursor_space` keeps it matching the current screen.
+    /// [`MatchInputState::sync_cursor_space`] keeps it matching the current screen.
     pub(crate) cursor_zoom: Option<crate::ui::main_menu_dialogs::options::ZoomGeometry>,
     /// Last physical window event, used only to measure confined cursor motion.
     /// The source cursor above remains authoritative; this anchor is neither
@@ -274,12 +276,18 @@ pub(crate) struct MatchInputState {
     pub(crate) planning: crate::app::input::planning_mode::PlanningInputState,
     /// VERA ferry order: the armed drop click and the local routes.
     pub(crate) ferry: super::ferry::FerryState,
+    /// VERA guard zone order: the armed area click and active ground/air guards.
+    pub(crate) guard_zone: super::guard_zone::GuardZoneState,
     /// VERA Auto Repair: the Repair orders sent and not yet seen to land.
     pub(crate) auto_repair: super::auto_repair::AutoRepairState,
     /// VERA primary rotation: the factory groups that take turns.
     pub(crate) primary_rotation: super::primary_rotation::PrimaryRotationState,
     pub(crate) category_navigation:
         crate::app::input::dispatch::selection_navigation::CategoryNavigation,
+    /// Android: when this match's one-shot touch-chat hint is due; `None`
+    /// until the first network frame arms it. Presentation only.
+    #[cfg(target_os = "android")]
+    pub(crate) chat_hint_due: Option<crate::util::time::Instant>,
     /// Original CursorCheat toggle A8F7D8, consumed by tactical tooltips.
     pub(crate) cursor_coordinates: bool,
     /// One-shot Shift+S request, consumed at the next render submission.
@@ -291,6 +299,9 @@ pub(crate) struct MatchInputState {
     /// sticky gesture lives here, beside the other pointer bytes, so the match
     /// teardown ladder resets it with them.
     pub(crate) touch_mapper: crate::app::input::touch::TouchMouseMapper,
+    /// The browser touch HUD's force-fire button: the next order is given as
+    /// with Ctrl held (`dispatch::is_ctrl_held`). Never set elsewhere.
+    pub(crate) touch_force_fire: bool,
     /// The cursor position came from a touch, not a hardware pointer. VERA
     /// internal: edge auto-scroll needs a pointer that can leave the band, and
     /// a lifted finger leaves the synthetic cursor parked. The next real
@@ -337,6 +348,10 @@ pub(crate) struct MatchInputState {
     pub(crate) building_placement_preview: Option<crate::sim::production::BuildingPlacementPreview>,
     pub(crate) foundation_latch: FoundationLatch,
     saved_building_placement: Option<SavedBuildingPlacement>,
+    /// How many placements a click handed to the simulation, and the last
+    /// one's type: what a client module's `PlacementEnded` reports
+    /// (`ui_modules`), however many render frames it missed.
+    building_placement_submits: (u32, Option<String>),
 }
 
 /// `DisplayClass +0x1174`, kept here as the foundation's top-left Cell, and `+0x1181`,
@@ -498,6 +513,42 @@ impl MatchInputState {
         self.last_cursor_window = Some(point);
     }
 
+    /// The pointer in the pixels the current screen paints and hit-tests in:
+    /// the match frame's during a match (source pixels when zoomed), the
+    /// window's elsewhere.
+    pub(crate) fn cursor_position(&self) -> (f32, f32) {
+        (self.cursor_x, self.cursor_y)
+    }
+
+    /// The pointer in window pixels, where the status cards paint even over
+    /// a zoomed match; `zoom` is the match zoom in use.
+    pub(crate) fn window_cursor_position(&self, zoom: Option<ZoomGeometry>) -> (f32, f32) {
+        zoom.map_or((self.cursor_x, self.cursor_y), |zoom| {
+            zoom.source_to_window(self.cursor_x, self.cursor_y)
+        })
+    }
+
+    /// The building-placement section name while targeting places one.
+    /// How many building placements a click handed to the simulation, and
+    /// the last one's type.
+    pub(crate) fn building_placement_submits(&self) -> (u32, Option<&str>) {
+        let (count, kind) = &self.building_placement_submits;
+        (*count, kind.as_deref())
+    }
+
+    pub(crate) fn armed_building_type(&self) -> Option<&str> {
+        self.targeting_mode
+            .as_ref()
+            .and_then(crate::app::types::TargetingMode::as_building_placement)
+    }
+
+    /// The super weapon section name while targeting fires one.
+    pub(crate) fn armed_super_weapon_type(&self) -> Option<&str> {
+        self.targeting_mode
+            .as_ref()
+            .and_then(crate::app::types::TargetingMode::as_super_weapon)
+    }
+
     /// The OS pointer's last position in window pixels, while one is known.
     pub(crate) fn pointer_in_window(&self) -> Option<(f32, f32)> {
         self.last_cursor_window
@@ -561,41 +612,40 @@ impl MatchInputState {
     }
 
     /// Record the cursor a drawn frame shows (`None` is the normal arrow).
-    pub(crate) fn note_shown_cursor(&self, kind: Option<crate::app::types::CursorFeedbackKind>) {
-        self.shown_cursor.set(kind);
+    pub(crate) fn note_shown_cursor(
+        &mut self,
+        kind: Option<crate::app::types::CursorFeedbackKind>,
+    ) {
+        self.shown_cursor = kind;
     }
 
     /// The index of the frame of `sequence` the software cursor draws for
     /// `id` right now, stepping its phase
     /// ([`crate::app::input::cursor::CursorAnimation::frame_index`]).
     pub(crate) fn software_cursor_frame_index(
-        &self,
+        &mut self,
         id: crate::app::types::CursorId,
         sequence: &crate::app::types::SoftwareCursorSequence,
     ) -> Option<usize> {
-        let mut animation = self.software_cursor_animation.get();
-        let index = animation.frame_index(id, sequence);
-        self.software_cursor_animation.set(animation);
-        index
+        self.software_cursor_animation.frame_index(id, sequence)
     }
 
     /// Whether the drawn software cursor's next frame is due.
     pub(crate) fn software_cursor_step_due(&self) -> bool {
-        self.software_cursor_animation.get().step_due()
+        self.software_cursor_animation.step_due()
     }
 
     /// DisplayCancel4AEAD0 resets the cursor shape through its animation
     /// owner (its `SetDefaultCursor(0, 0)`, `0x005BDA80`). The next ordinary
     /// draw starts the default shape at frame 0.
     pub(crate) fn reset_cursor_shape(&mut self) {
-        *self.software_cursor_animation.get_mut() =
-            crate::app::input::cursor::CursorAnimation::new();
+        self.software_cursor_animation = crate::app::input::cursor::CursorAnimation::new();
     }
 
     /// The cursor the last drawn frame showed, which stays where nothing
     /// writes one.
     pub(crate) fn shown_cursor(&self) -> Option<crate::app::types::CursorFeedbackKind> {
-        self.shown_cursor.get()
+        self.shown_cursor
     }
 
     /// The cursor over the sidebar. SBGadget::Action 6ABA40 (flags 8,
@@ -604,7 +654,7 @@ impl MatchInputState {
     /// nothing writes one and the last cursor stays.
     pub(crate) fn sidebar_cursor(&self) -> Option<crate::app::types::CursorFeedbackKind> {
         if self.tactical_mouse.left_held() {
-            self.shown_cursor.get()
+            self.shown_cursor
         } else {
             None
         }
@@ -626,23 +676,24 @@ impl MatchInputState {
         Some(if self.selection_state.is_band_box_active() {
             None
         } else {
-            self.shown_cursor.get()
+            self.shown_cursor
         })
     }
 
     /// Construct the match input owner with the ordinary startup defaults.
     pub(crate) fn new(hotkey_bindings: crate::app::input::hotkeys::HotkeyBindings) -> Self {
         Self {
+            #[cfg(target_os = "android")]
+            chat_hint_due: None,
             cursor_visibility: Default::default(),
             shown_cursor: Default::default(),
-            software_cursor_animation: std::cell::Cell::new(
-                crate::app::input::cursor::CursorAnimation::new(),
-            ),
+            software_cursor_animation: crate::app::input::cursor::CursorAnimation::new(),
             cursor_targets_seen: Default::default(),
             tactical_tip_seen: Default::default(),
             cursor_feedback_seen: Default::default(),
             minimap_press_button: None,
             touch_mapper: crate::app::input::touch::TouchMouseMapper::new(),
+            touch_force_fire: false,
             cursor_from_touch: false,
             selection_state: crate::sim::selection::SelectionState::new(),
             selection_order: Vec::new(),
@@ -659,11 +710,14 @@ impl MatchInputState {
             building_placement_preview: None,
             foundation_latch: FoundationLatch::default(),
             saved_building_placement: None,
+            building_placement_submits: (0, None),
             camera_x: 0.0,
             camera_y: 0.0,
             pending_camera_scroll: Default::default(),
             zoom_level: 1.0,
             zoom_target: 1.0,
+            #[cfg(feature = "video")]
+            zoom_floor_override: None,
             zoom_anchor_world: [0.0, 0.0],
             zoom_anchor_screen: [0.0, 0.0],
             edge_scroll: crate::app::input::camera::EdgeScrollState::default(),
@@ -685,6 +739,7 @@ impl MatchInputState {
             formation_locks: super::formation_lock::FormationLocks::default(),
             planning: Default::default(),
             ferry: Default::default(),
+            guard_zone: Default::default(),
             auto_repair: Default::default(),
             primary_rotation: Default::default(),
             category_navigation: Default::default(),
@@ -824,6 +879,7 @@ impl MatchInputState {
     pub(crate) fn submit_building_placement(
         &mut self,
         sidebar: &mut crate::app::sidebar_projection::SidebarModel,
+        pending_preview: Option<BuildingPlacementPreview>,
     ) {
         if let Some(crate::app::types::TargetingMode::BuildingPlacement(target)) =
             &self.targeting_mode
@@ -833,9 +889,14 @@ impl MatchInputState {
         let mode = self.targeting_mode.take();
         match mode {
             Some(crate::app::types::TargetingMode::BuildingPlacement(target)) => {
+                self.building_placement_submits = (
+                    self.building_placement_submits.0.wrapping_add(1),
+                    Some(target.type_id.clone()),
+                );
                 self.saved_building_placement = Some(SavedBuildingPlacement {
                     target,
-                    preview: self.building_placement_preview.take(),
+                    retry_preview: self.building_placement_preview.take(),
+                    pending_preview,
                 });
             }
             other => self.targeting_mode = other,
@@ -846,12 +907,10 @@ impl MatchInputState {
     /// marks the saved transaction's cells (flag 4) at the click, and
     /// HousePlace (`0x004FB328`, `0x004FB48F`) and PointerExpired
     /// (`0x006DA58C`) unmark them as they drop it.
-    pub(crate) fn pending_building_placement_preview(
-        &self,
-    ) -> Option<&crate::sim::production::BuildingPlacementPreview> {
+    pub(crate) fn pending_building_placement_preview(&self) -> Option<&BuildingPlacementPreview> {
         self.saved_building_placement
             .as_ref()
-            .and_then(|saved| saved.preview.as_ref())
+            .and_then(|saved| saved.pending_preview.as_ref())
     }
 
     /// HousePlace4FB395..4FB49A restores the saved transaction, including an
@@ -866,7 +925,7 @@ impl MatchInputState {
         self.targeting_mode = Some(crate::app::types::TargetingMode::BuildingPlacement(
             saved.target,
         ));
-        self.building_placement_preview = saved.preview;
+        self.building_placement_preview = saved.retry_preview;
         true
     }
 
@@ -919,6 +978,7 @@ impl MatchInputState {
         // These VERA orders belong to this match, even when the next world
         // reuses the same object ids or has the same buildable types.
         self.ferry = Default::default();
+        self.guard_zone = Default::default();
         self.build_repeat = Default::default();
         self.skirmish_spawn = None;
         // The double-click chain belongs to the outgoing tactical view.
@@ -942,7 +1002,7 @@ impl MatchInputState {
             saved_preview_present: self
                 .saved_building_placement
                 .as_ref()
-                .is_some_and(|saved| saved.preview.is_some()),
+                .is_some_and(|saved| saved.retry_preview.is_some()),
         }
     }
 
@@ -1049,9 +1109,11 @@ impl MatchInputState {
     pub(crate) fn clear_command_latches(&mut self) {
         self.formation_line.clear_key();
         self.ferry.disarm();
+        self.guard_zone.disarm();
         // A command-latch clear does not end the local planning mode. Keep
         // its physical release owner so an input lock cannot strand paths.
         self.queued_order_mode = crate::app::types::OrderMode::Move;
+        self.touch_force_fire = false;
     }
 
     /// Capture the app-owned portion of a save at the same boundary as its

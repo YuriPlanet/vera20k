@@ -4,6 +4,11 @@
 use crate::sim::command::{Command, CommandEnvelope, CommandRecord};
 use crate::sim::command_queue::LocalCommandEvent;
 use crate::sim::command_queue::{DoListEvent, SemanticEventHeader};
+use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::world::command_schedule::command_dispatch_mode;
+use crate::sim::world::world_commands::decode_native_command_record;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) enum QueuedCommand {
@@ -72,14 +77,24 @@ impl QueuedCommand {
         }
     }
 
-    pub(super) fn diagnostic_envelope(&self, sim: &super::Simulation) -> CommandEnvelope {
+    pub(super) fn diagnostic_envelope(
+        &self,
+        entities: &EntityStore,
+        session: &ScenarioSession,
+        houses: &Houses,
+    ) -> CommandEnvelope {
         match self {
             Self::Native {
                 record,
                 diagnostic_issue_tick,
-            } => sim
-                .decode_native_command_record(record, *diagnostic_issue_tick)
-                .unwrap_or_else(|| self.replay_envelope()),
+            } => decode_native_command_record(
+                entities,
+                session,
+                houses,
+                record,
+                *diagnostic_issue_tick,
+            )
+            .unwrap_or_else(|| self.replay_envelope()),
             Self::Semantic { envelope, .. } => envelope.clone(),
         }
     }
@@ -87,23 +102,26 @@ impl QueuedCommand {
     /// Project a due gameplay command without replacing its saved metadata.
     /// Execute_DoList64C563/64C579 reads the signed native frame before the
     /// network late-event gate; the carrier's diagnostic ordinal is unrelated.
-    pub(super) fn projected_envelope(&self, sim: &super::Simulation) -> Option<CommandEnvelope> {
+    pub(super) fn projected_envelope(
+        &self,
+        entities: &EntityStore,
+        session: &ScenarioSession,
+        houses: &Houses,
+    ) -> Option<CommandEnvelope> {
         if self.is_processed() {
             return None;
         }
-        let execute_tick = sim.session.tick().saturating_add(1);
+        let execute_tick = session.tick().saturating_add(1);
         match self {
             Self::Native { record, .. } => {
-                let native_frame = sim.session.binary_frame() as i32;
+                let native_frame = session.binary_frame() as i32;
                 if record.frame_stamp() > native_frame
                     || (record.frame_stamp() < native_frame
-                        && sim
-                            .command_dispatch_mode()
-                            .skips_late(Some(record.opcode())))
+                        && command_dispatch_mode(session).skips_late(Some(record.opcode())))
                 {
                     return None;
                 }
-                sim.decode_native_command_record(record, execute_tick)
+                decode_native_command_record(entities, session, houses, record, execute_tick)
             }
             Self::Semantic { envelope, .. } => {
                 (envelope.execute_tick <= execute_tick).then(|| envelope.clone())

@@ -39,12 +39,6 @@ impl MainMenuTypedCode {
     ];
 }
 
-/// The options profile's `[Video]` bytes that `HIRES` and `TOGGLE` point at.
-pub struct VideoCodeFlags<'a> {
-    pub allow_hi_res_modes: &'a mut bool,
-    pub allow_mode_toggle: &'a mut bool,
-}
-
 /// Buffer `0x00A8F7B8` (32 bytes, NUL-terminated) and the two flags no other
 /// owner holds.
 #[derive(Debug, Clone, Default)]
@@ -57,18 +51,16 @@ pub struct MainMenuTypedCodes {
 impl MainMenuTypedCodes {
     /// The retained `THETEAM` flag read by Full_Init's mode-5 TMCJ4F gate
     /// (`0x00A8ED91`, `0x00687B21`).
-    pub(crate) const fn the_team_enabled(&self) -> bool {
+    pub const fn the_team_enabled(&self) -> bool {
         self.the_team
     }
 
     /// One key-down from the Keyboard queue (`0x00531DEB..0x00531F40`); the
     /// caller skips releases (0x800, `0x00531E13`). A match toggles its flag
     /// and returns the code, which `0xE2` answers with one `OptionsChanged`.
-    pub fn key_down(
-        &mut self,
-        virtual_key: u16,
-        video: VideoCodeFlags<'_>,
-    ) -> Option<MainMenuTypedCode> {
+    /// `HIRES` and `TOGGLE` point at the options profile's `[Video]` bytes,
+    /// which the caller toggles for the returned code.
+    pub fn key_down(&mut self, virtual_key: u16) -> Option<MainMenuTypedCode> {
         // Only the low byte is tested (`0x00531E1C`): Shift, Ctrl and Alt
         // bits leave the letter as it is.
         let key = virtual_key as u8;
@@ -92,27 +84,29 @@ impl MainMenuTypedCodes {
             .iter()
             .find(|(_, code)| text.windows(code.len()).any(|window| window == *code))?;
         // 0x00531EB9..0x00531EC8: flag = (flag == 0), then clear the buffer.
-        let flag = self.flag(*code, video);
-        *flag = !*flag;
+        if let Some(flag) = self.flag(*code) {
+            *flag = !*flag;
+        }
         self.buffer = [0; 32];
         Some(*code)
     }
 
     /// `Main__PrepareSession` clears every flag whose row keep byte (+0xC) is
     /// 0, all but `TOGGLE`, before a WOL (`0x0052E21E`) or LAN (`0x0052E35D`)
-    /// session.
-    pub fn clear_for_network_session(&mut self, video: VideoCodeFlags<'_>) {
+    /// session. These are the buffer's own; the caller clears the options
+    /// profile's `HIRES` byte.
+    pub fn clear_for_network_session(&mut self) {
         self.pengo = false;
         self.the_team = false;
-        *video.allow_hi_res_modes = false;
     }
 
-    fn flag<'a>(&'a mut self, code: MainMenuTypedCode, video: VideoCodeFlags<'a>) -> &'a mut bool {
+    /// The flag a code toggles here: `HIRES`'s and `TOGGLE`'s are the options
+    /// profile's.
+    fn flag(&mut self, code: MainMenuTypedCode) -> Option<&mut bool> {
         match code {
-            MainMenuTypedCode::Pengo => &mut self.pengo,
-            MainMenuTypedCode::TheTeam => &mut self.the_team,
-            MainMenuTypedCode::HiRes => video.allow_hi_res_modes,
-            MainMenuTypedCode::Toggle => video.allow_mode_toggle,
+            MainMenuTypedCode::Pengo => Some(&mut self.pengo),
+            MainMenuTypedCode::TheTeam => Some(&mut self.the_team),
+            MainMenuTypedCode::HiRes | MainMenuTypedCode::Toggle => None,
         }
     }
 
@@ -126,70 +120,48 @@ impl MainMenuTypedCodes {
 mod tests {
     use super::*;
 
-    #[derive(Default)]
-    struct Video {
-        hi_res: bool,
-        toggle: bool,
-    }
-
-    impl Video {
-        fn flags(&mut self) -> VideoCodeFlags<'_> {
-            VideoCodeFlags {
-                allow_hi_res_modes: &mut self.hi_res,
-                allow_mode_toggle: &mut self.toggle,
-            }
-        }
-    }
-
-    fn type_text(
-        codes: &mut MainMenuTypedCodes,
-        video: &mut Video,
-        text: &[u8],
-    ) -> Vec<MainMenuTypedCode> {
+    fn type_text(codes: &mut MainMenuTypedCodes, text: &[u8]) -> Vec<MainMenuTypedCode> {
         text.iter()
-            .filter_map(|&key| codes.key_down(u16::from(key), video.flags()))
+            .filter_map(|&key| codes.key_down(u16::from(key)))
             .collect()
     }
 
     #[test]
     fn codes_match_inside_the_buffer_once_and_other_keys_clear_it() {
         let mut codes = MainMenuTypedCodes::default();
-        let mut video = Video::default();
         // A modifier bit leaves the letter; F1 (VK 0x70, 'p') is a letter too.
-        codes.key_down(0x100 | u16::from(b'X'), video.flags());
-        codes.key_down(0x70, video.flags());
+        codes.key_down(0x100 | u16::from(b'X'));
+        codes.key_down(0x70);
         assert_eq!(
-            type_text(&mut codes, &mut video, b"ENGO"),
+            type_text(&mut codes, b"ENGO"),
             [MainMenuTypedCode::Pengo],
             "a match plays one cue"
         );
         assert!(codes.pengo);
         // The match emptied the buffer: GO alone is no code.
-        assert!(type_text(&mut codes, &mut video, b"GO").is_empty());
+        assert!(type_text(&mut codes, b"GO").is_empty());
         // Shift (VK 0x10) is a queued non-letter and clears the buffer.
-        type_text(&mut codes, &mut video, b"HI");
-        codes.key_down(0x10, video.flags());
-        assert!(type_text(&mut codes, &mut video, b"RES").is_empty());
-        assert!(!video.hi_res);
-        type_text(&mut codes, &mut video, b"HIRESTOGGLE");
-        assert!(video.hi_res && video.toggle);
-        // A LAN or WOL session keeps only TOGGLE.
-        codes.clear_for_network_session(video.flags());
-        assert!(!codes.pengo && !video.hi_res && video.toggle);
+        type_text(&mut codes, b"HI");
+        codes.key_down(0x10);
+        assert!(type_text(&mut codes, b"RES").is_empty());
+        // The profile's bytes are the caller's to toggle for these two.
+        assert_eq!(
+            type_text(&mut codes, b"HIRESTOGGLE"),
+            [MainMenuTypedCode::HiRes, MainMenuTypedCode::Toggle]
+        );
+        // A LAN or WOL session clears the buffer's own flags.
+        codes.clear_for_network_session();
+        assert!(!codes.pengo);
     }
 
     #[test]
     fn a_full_buffer_rewrites_only_its_first_byte() {
         let mut codes = MainMenuTypedCodes::default();
-        let mut video = Video::default();
         // 31 letters fill the buffer; the 32nd overwrites byte 0 only, so the
         // P completes PENGO from the old tail.
         let full = b"QENGOQQQQQQQQQQQQQQQQQQQQQQQQQQ";
         assert_eq!(full.len(), 31);
-        assert!(type_text(&mut codes, &mut video, full).is_empty());
-        assert_eq!(
-            type_text(&mut codes, &mut video, b"P"),
-            [MainMenuTypedCode::Pengo]
-        );
+        assert!(type_text(&mut codes, full).is_empty());
+        assert_eq!(type_text(&mut codes, b"P"), [MainMenuTypedCode::Pengo]);
     }
 }

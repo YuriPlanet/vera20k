@@ -7,14 +7,29 @@
 //! the panel's own widgets
 //! ([`crate::app::frontend::menu_page_render::paint_panel_statics`]); the
 //! frame stays here.
+use super::SHELL_CONTROL_DEPTH;
+use super::chrome::push_slide_column;
 #[cfg(test)]
 use super::controls::{frame_segments, group_box_geometry, push_group_or_plain_frame};
 use super::gui_paint::{ButtonArt, ComboArt, FrameArt, GuiStyle, HostRows, SideButtons};
-use crate::render::hud_paint::{HudPaint, Material};
 use super::in_game_shell::{self, InGameShellFrame, ShellFrameArt, ShellFrameOverlay};
-use crate::app::AppState;
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::menu_page_render::{PanelStatic, paint_panel_statics};
+use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
+use crate::app::frontend::shell_layout::ShellLayout;
+use crate::app::frontend::shell_transition::ShellSlideKind;
+use crate::app::frontend::state::FrontendState;
+use crate::app::match_runtime::state::MatchState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
+use crate::app::renderer_state::RendererState;
+use crate::app::saved_games_page::SavedGamesPage;
+use crate::app::state::PlatformState;
+use crate::app::strings::Strings;
+use crate::render::hud_paint::{HudPaint, Material};
+use crate::render::movie_backdrop::WidePage;
 use crate::render::shell_text_reveal::PathAReveal;
+use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::geom::{RETAIL_SCALE, RectPx, ShellScale};
 use crate::ui::shell::in_game_shell::{FOOTER, TITLE};
 use crate::ui::shell::keyboard::{
@@ -23,78 +38,164 @@ use crate::ui::shell::keyboard::{
 };
 use crate::util::time::Instant;
 
-pub(crate) fn render_keyboard_shell(
-    state: &mut AppState,
+pub(crate) fn render_keyboard_shell<R>(
+    platform: &mut PlatformState,
+    renderer: &mut RendererState,
+    shell_art: &ShellArt,
+    frontend: &mut FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
+    dialogs: &DialogController,
+    shell_layout: &ShellLayout,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> anyhow::Result<()> {
     let now = Instant::now();
-    let active = state
-        .frontend
+    let active = frontend
         .keyboard_dialog
         .as_ref()
         .expect("active A3 state")
         .parent
         == KeyboardParent::GameControls;
     // The in-game A3 sits in the active-game shell's pixels.
-    let shell = active
-        .then(|| in_game_shell::current_in_game_shell_layout(state).expect("active A3 frame"));
+    let shell = active.then(|| {
+        in_game_shell::current_in_game_shell_layout(
+            platform,
+            renderer,
+            frontend,
+            match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
+            settings,
+        )
+        .expect("active A3 frame")
+    });
     let (width, height) = shell.map_or(
-        (state.render_width() as i32, state.render_height() as i32),
+        (
+            renderer.render_width(&frontend.screen) as i32,
+            renderer.render_height(&frontend.screen) as i32,
+        ),
         |shell| (shell.width, shell.height),
     );
-    // VERA opens and closes the front-end page in place, like a page of its
-    // Options window (`shell_transition::moves_in_place`, `exits_in_place`):
-    // no slide reaches this draw.
+    // The front-end page slides like its family: the teardown slide keeps
+    // every child blank, and the entry slide suppresses the heading, status
+    // line and Back (`0x00606800`) while the left-side controls paint.
+    let exit_wave = (!active)
+        .then(|| {
+            crate::app::frontend::shell_transition::shell_exit_wave(
+                &frontend.shell_exit,
+                ShellSlideKind::Keyboard,
+            )
+            .cloned()
+        })
+        .flatten();
+    let leaving = exit_wave.is_some();
+    let wave = exit_wave.or_else(|| {
+        (!active)
+            .then(|| frontend.shell_first_paint_slide.clone())
+            .flatten()
+    });
+    let sliding = wave.is_some();
     let title = if active {
-        let dialog = state
-            .frontend
-            .keyboard_dialog
-            .as_mut()
-            .expect("active A3 state");
+        let dialog = frontend.keyboard_dialog.as_mut().expect("active A3 state");
         // The heading's text is resolved as the page opens
         // (`input::keyboard::refresh_title`).
         dialog.title.start(now);
         dialog.title.paint(now)
     } else {
-        // Heading and status line are the family statics.
-        state.frontend.shell_page_title.paint(now)
+        // Heading and status line are the family statics: their reveals
+        // start when the entry slide ends.
+        (!sliding)
+            .then(|| frontend.shell_page_title.paint(now))
+            .flatten()
     };
-    let layout = crate::app::input::keyboard::sync(state).expect("active A3 geometry");
-    let status_label = if active {
+    let layout = crate::app::input::keyboard::sync(
+        platform,
+        renderer,
+        frontend,
+        shell_layout,
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        strings,
+        settings,
+    )
+    .expect("active A3 geometry");
+    let status_label = if active || sliding {
         None
     } else {
-        let help = state
-            .frontend
+        let help = frontend
             .keyboard_dialog
             .as_ref()
             .and_then(|dialog| crate::app::input::dialog_page::help(&dialog.ui, None))
-            .map(|key| state.csf_label(key, ""))
+            .map(|key| strings.label(key, ""))
             .unwrap_or_default();
-        crate::app::frontend::menu_page_render::paint_shell_status_line(state, help, layout.footer)
+        crate::app::frontend::menu_page_render::paint_shell_status_line(
+            &mut frontend.shell_status_line,
+            help,
+            layout.footer,
+        )
     };
-    let dialog = state
-        .frontend
-        .keyboard_dialog
-        .as_ref()
-        .expect("active A3 state");
-    let atlas = state
-        .frontend
-        .skirmish_shell_chrome
-        .as_ref()
-        .expect("A3 control art");
+    let dialog = frontend.keyboard_dialog.as_ref().expect("active A3 state");
+    let atlas = shell_art.skirmish_chrome().expect("A3 control art");
+    let wide_panel = (!active && layout.is_wide()).then(|| {
+        crate::ui::skirmish_shell::compute_layout_on(layout.scale, width as u32, height as u32)
+    });
+    let wide_background = wide_panel.as_ref().map(|common| {
+        super::launcher_options::wide_background(WidePage::Options, common)
+    });
     // In game Back is a node on the right panel's type-2 art.
     let mut side = None;
-    let art = if active {
-        let sidebar = crate::app::presentation::sidebar_render::current_sidebar_chrome(state)
-            .expect("active A3 side art");
+    let mut art = if active {
+        let sidebar = crate::app::presentation::sidebar_render::current_sidebar_chrome(
+            match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
+        )
+        .expect("active A3 side art");
         let shell = shell.expect("active A3 frame");
         side = Some(SideButtons {
             frames: sidebar.in_game_shell.buttons,
-            theme: crate::app::presentation::sidebar_render::current_sidebar_theme(state),
+            theme: crate::app::presentation::sidebar_render::current_sidebar_theme(
+                match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
+            ),
             clip: RectPx::new(0, 0, width, height),
         });
-        in_game_shell::background_instances(sidebar, shell.layout, width, height)
+        in_game_shell::background_instances(
+            renderer,
+            shell_art,
+            shell_layout,
+            match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
+            sidebar,
+            &shell,
+        )
+    } else if let Some(common) = &wide_panel {
+        let mut art = super::launcher_options::wide_panel_instances(atlas, common);
+        if !leaving {
+            super::modals::push_wide_shades(&mut art, atlas, &layout.wide_grounds());
+        }
+        art
     } else {
         super::launcher_options::launcher_background_instances(
             atlas,
@@ -103,9 +204,54 @@ pub(crate) fn render_keyboard_shell(
             layout.scale,
         )
     };
+    if let Some(wave) = wave.as_ref() {
+        push_slide_column(
+            &mut art,
+            atlas,
+            &crate::ui::skirmish_shell::compute_layout_on(
+                layout.scale,
+                width as u32,
+                height as u32,
+            ),
+            &wave.button_draws(),
+            SHELL_CONTROL_DEPTH,
+        );
+    }
+    if leaving {
+        in_game_shell::render_shell_frame(
+            platform,
+            renderer,
+            shell_art,
+            frontend,
+            movie_player,
+            movies,
+            shell_layout,
+            match_state,
+            rules_source,
+            shell_rules,
+            settings,
+            saved_games,
+            encoder,
+            destination,
+            InGameShellFrame {
+                art,
+                controls: Vec::new(),
+                texts: Vec::new(),
+                label: "Keyboard A3",
+            },
+            ShellFrameArt::Launcher,
+            ShellFrameOverlay {
+                wide_background,
+                ..Default::default()
+            },
+            in_game_shell::ShellFrameCursor::Visible,
+        )?;
+        platform.window.request_redraw();
+        return Ok(());
+    }
     let mut paint = HudPaint::default();
-    // The painter's closures read the state while the frame is built.
-    let shared: &AppState = state;
+    // The painter's closures read the owners while the frame is built.
+    let (ime, bit_font) = (&platform.ime, &renderer.bit_font);
     let text_of = |id: i32| -> Option<String> {
         let id = u16::try_from(id).ok()?;
         let (key, fallback) = match id {
@@ -116,19 +262,17 @@ pub(crate) fn render_keyboard_shell(
             // front end's is the family static.
             FOOTER => {
                 let key = crate::app::input::dialog_page::help(&dialog.ui, None)?;
-                return active.then(|| shared.csf_label(key, ""));
+                return active.then(|| strings.label(key, ""));
             }
             _ => match KeyboardControl::from_id(id)? {
                 KeyboardControl::Button(KeyboardButton::Back) => ("GUI:Back", "Back"),
                 KeyboardControl::Button(KeyboardButton::Assign) => ("GUI:Assign", "Assign"),
-                KeyboardControl::Button(KeyboardButton::ResetAll) => {
-                    ("GUI:ResetAll", "Reset All")
-                }
+                KeyboardControl::Button(KeyboardButton::ResetAll) => ("GUI:ResetAll", "Reset All"),
                 KeyboardControl::Description => ("GUI:Description", "Description"),
                 _ => return None,
             },
         };
-        Some(shared.csf_label(key, fallback))
+        Some(strings.label(key, fallback))
     };
     let reveal_of = |id: i32| -> Option<PathAReveal> {
         let window = title.filter(|_| id == i32::from(TITLE))?;
@@ -172,6 +316,8 @@ pub(crate) fn render_keyboard_shell(
         reveal_of: Some(&reveal_of),
         combos: ComboArt::Beveled,
         side,
+        in_game_menu: active,
+        status_strip: shell.map(|shell| shell.layout.closed_status_strip()),
         ..Default::default()
     };
     let root = dialog.ui.root_in(KEYBOARD_PAGE.dialog);
@@ -183,7 +329,16 @@ pub(crate) fn render_keyboard_shell(
         for node in nodes {
             super::gui_paint::paint_gui_into(
                 &mut paint,
-                shared,
+                ime,
+                bit_font,
+                shell_art,
+                dialogs,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
+                strings,
                 Some(atlas),
                 gui,
                 node,
@@ -208,9 +363,12 @@ pub(crate) fn render_keyboard_shell(
         layout.scale,
     );
     paint_ids(&[CAPTURE_FRAME], RETAIL_SCALE);
+    // A slide's column stands in for Back while it runs.
+    if !sliding {
+        paint_ids(&[button(KeyboardButton::Back)], layout.scale);
+    }
     paint_ids(
         &[
-            button(KeyboardButton::Back),
             button(KeyboardButton::Assign),
             button(KeyboardButton::ResetAll),
         ],
@@ -230,7 +388,6 @@ pub(crate) fn render_keyboard_shell(
     );
     // The type-2 Back over the art; the open category list paints over
     // every control and text.
-    let mut art = art;
     paint.drain_lane(Material::Side, &mut art);
     let popup = paint.take_lane(Material::Popup);
     let controls = paint.take_lane(Material::Controls);
@@ -238,14 +395,37 @@ pub(crate) fn render_keyboard_shell(
     // The status line is a family static like the heading: it scales with the
     // page, as on every other family page.
     let status = status_label.map(PanelStatic::status);
-    texts.extend(paint_panel_statics(shared, [None, status], layout.scale));
+    texts.extend(paint_panel_statics(
+        ime,
+        bit_font,
+        shell_art,
+        frontend,
+        dialogs,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        strings,
+        [None, status],
+        layout.scale,
+        super::super::menu_page_render::family_status_strip(layout.scale, width, height),
+    ));
     let overlay = ShellFrameOverlay {
         controls: popup,
         texts: popup_texts,
+        wide_background,
         ..Default::default()
     };
     in_game_shell::render_shell_frame(
-        state,
+        platform,
+        renderer,
+        shell_art,
+        frontend,
+        movie_player,
+        movies,
+        shell_layout,
+        match_state,
+        rules_source,
+        shell_rules,
+        settings,
+        saved_games,
         encoder,
         destination,
         InGameShellFrame {
@@ -262,7 +442,7 @@ pub(crate) fn render_keyboard_shell(
         overlay,
         in_game_shell::ShellFrameCursor::Visible,
     )?;
-    state.platform.window.request_redraw();
+    platform.window.request_redraw();
     Ok(())
 }
 

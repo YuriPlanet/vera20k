@@ -34,6 +34,7 @@ pub(crate) struct FrameClock {
     started: Instant,
     previous: Instant,
     phases: FramePhases,
+    particles: Duration,
 }
 
 impl FrameClock {
@@ -43,6 +44,7 @@ impl FrameClock {
             started: now,
             previous: now,
             phases: FramePhases::default(),
+            particles: Duration::ZERO,
         }
     }
 
@@ -59,15 +61,43 @@ impl FrameClock {
             previous: self.previous,
             current: phase::UNIT_AI,
             phases: FramePhases::default(),
+            in_object_pass: true,
+            particle_depth: 0,
+            particle_started: None,
+            particles: Duration::ZERO,
         }));
         let result = pass();
         if let Some(areas) = AREAS.take() {
             for slot in 0..PHASE_COUNT {
                 self.phases.add(slot, areas.phases.get(slot));
             }
+            self.particles += areas.particles;
             self.previous = areas.previous;
         }
         result
+    }
+
+    /// Run a step outside the live object pass while counting [`particle_area`]
+    /// spans without altering phase slot attribution.
+    pub(crate) fn split_particle_step<T>(&mut self, step: impl FnOnce() -> T) -> T {
+        AREAS.set(Some(AreaClock {
+            previous: self.previous,
+            current: phase::EFFECTS,
+            phases: FramePhases::default(),
+            in_object_pass: false,
+            particle_depth: 0,
+            particle_started: None,
+            particles: Duration::ZERO,
+        }));
+        let result = step();
+        if let Some(areas) = AREAS.take() {
+            self.particles += areas.particles;
+        }
+        result
+    }
+
+    pub(crate) fn particles(&self) -> Duration {
+        self.particles
     }
 
     pub(crate) fn finish(self) -> (FramePhases, Duration) {
@@ -77,8 +107,9 @@ impl FrameClock {
 
 thread_local! {
     /// The running object pass's clock. Only that pass installs one, so an
-    /// unprofiled frame or a worker thread finds nothing here: the main
-    /// thread's wait for its workers is what the slot shows.
+    /// unprofiled frame or a worker thread finds nothing here: a slot shows
+    /// the simulation thread's own share of pooled work and its wait for the
+    /// workers.
     static AREAS: RefCell<Option<AreaClock>> = const { RefCell::new(None) };
 }
 
@@ -88,6 +119,10 @@ struct AreaClock {
     /// The slot the time since `previous` belongs to.
     current: usize,
     phases: FramePhases,
+    in_object_pass: bool,
+    particle_depth: u32,
+    particle_started: Option<Instant>,
+    particles: Duration,
 }
 
 impl AreaClock {
@@ -121,18 +156,68 @@ impl Drop for Area {
 }
 
 /// Count the time until the guard drops toward `slot`. It costs one
-/// thread-local check when nothing is measuring.
+/// thread-local check when nothing is measuring, and no clock read inside
+/// an area of the same slot, whose time it already counts.
 pub(crate) fn area(slot: usize) -> Area {
     Area {
-        outer: AREAS.with_borrow_mut(|areas| areas.as_mut().map(|areas| areas.switch_to(slot))),
+        outer: AREAS.with_borrow_mut(|areas| {
+            areas
+                .as_mut()
+                .filter(|areas| areas.in_object_pass && areas.current != slot)
+                .map(|areas| areas.switch_to(slot))
+        }),
     }
+}
+
+/// A running [`particle_area`]. Accumulates wall time spent ticking particle
+/// systems into the frame's dedicated particle counter without changing phase
+/// slot totals.
+#[must_use = "a particle area ends when this guard is dropped"]
+pub(crate) struct ParticleArea {
+    active: bool,
+}
+
+impl Drop for ParticleArea {
+    fn drop(&mut self) {
+        if self.active {
+            AREAS.with_borrow_mut(|areas| {
+                if let Some(areas) = areas
+                    && areas.particle_depth > 0
+                {
+                    areas.particle_depth -= 1;
+                    if areas.particle_depth == 0
+                        && let Some(started) = areas.particle_started.take()
+                    {
+                        areas.particles += Instant::now().duration_since(started);
+                    }
+                }
+            });
+        }
+    }
+}
+
+/// Count the time until the guard drops toward the frame's particle tick total.
+/// Costs one thread-local check when profiling is off.
+pub(crate) fn particle_area() -> ParticleArea {
+    let active = AREAS.with_borrow_mut(|areas| {
+        let Some(areas) = areas.as_mut() else {
+            return false;
+        };
+        if areas.particle_depth == 0 {
+            areas.particle_started = Some(Instant::now());
+        }
+        areas.particle_depth += 1;
+        true
+    });
+    ParticleArea { active }
 }
 
 /// Slots in the per-frame ledger, in the order `advance_master_frame` runs
 /// them, except that `TEAM_AI` runs between the two stretches `BOMBS` folds
-/// (Kamikaze, then the Disk walk), and that `UNIT_AI` through `EFFECTS` are
-/// parts of the one object pass. Names are stable keys: the dashboard's i18n
-/// table is indexed by them.
+/// (Kamikaze, then the Disk walk), that `UNIT_AI` through `EFFECTS` are
+/// parts of the one object pass, and that `EFFECTS` also takes the
+/// presentation effects' step after `COMBAT`. Names are stable keys: the
+/// dashboard's i18n table is indexed by them.
 pub mod phase {
     pub const COMMANDS_INGRESS: usize = 0;
     pub const COMMANDS_ADMIT: usize = 1;
@@ -290,11 +375,24 @@ pub struct FrameProfile {
     last_phases: Option<FramePhases>,
     /// The most recently completed frame's whole span.
     last_total: Duration,
+    /// Time spent inside particle system AI during the most recently completed
+    /// frame (both shared LogicVector systems and presented LocalAnims systems).
+    last_particles: Option<Duration>,
 }
 
 impl FrameProfile {
     /// Fold one completed simulation frame into the totals.
     pub fn record(&mut self, phases: FramePhases, total: Duration) {
+        self.record_with_particles(phases, total, Duration::ZERO);
+    }
+
+    /// Fold one completed simulation frame and its particle-tick span into the totals.
+    pub fn record_with_particles(
+        &mut self,
+        phases: FramePhases,
+        total: Duration,
+        particles: Duration,
+    ) {
         self.frames += 1;
         for (slot, span) in self.spans_ns.iter_mut().zip(phases.spans) {
             *slot += span.as_nanos();
@@ -303,6 +401,7 @@ impl FrameProfile {
         self.peak_frame_ns = self.peak_frame_ns.max(total.as_nanos());
         self.last_phases = Some(phases);
         self.last_total = total;
+        self.last_particles = Some(particles);
     }
 
     /// Start a fresh match's accounting.
@@ -320,6 +419,11 @@ impl FrameProfile {
     /// `None` until the first measured frame. Derived timing only.
     pub fn last_frame(&self) -> Option<(FramePhases, Duration)> {
         self.last_phases.zip(Some(self.last_total))
+    }
+
+    /// Time spent ticking particle systems in the most recently completed frame.
+    pub fn last_particles(&self) -> Option<Duration> {
+        self.last_particles
     }
 
     /// Per-phase nanoseconds and frames since the last reset. A reader that
@@ -542,6 +646,10 @@ mod tests {
         clock.split_object_pass(|| {
             let building = area(phase::BUILDINGS);
             {
+                // An area inside one of its own slot reads no clock, and one
+                // inside it still gives its time back to that slot.
+                let again = area(phase::BUILDINGS);
+                assert!(again.outer.is_none(), "its slot already counts");
                 let _scan = area(phase::TARGETING);
                 std::thread::sleep(nap);
             }
@@ -559,6 +667,38 @@ mod tests {
         assert!(
             AREAS.with_borrow(Option::is_none),
             "the clock is taken down"
+        );
+    }
+
+    #[test]
+    fn particle_area_and_split_step_accumulate_in_last_particles() {
+        let outside = particle_area();
+        drop(outside);
+
+        let nap = Duration::from_millis(3);
+        let at_least = nap / 2;
+        let mut clock = FrameClock::start();
+        clock.split_object_pass(|| {
+            let _particles = particle_area();
+            std::thread::sleep(nap);
+        });
+        clock.split_particle_step(|| {
+            let _particles = particle_area();
+            std::thread::sleep(nap);
+        });
+        clock.stamp(phase::EFFECTS);
+        let particles = clock.particles();
+        let (phases, total) = clock.finish();
+        assert!(
+            particles >= at_least * 2,
+            "both shared and presented particle work counted"
+        );
+        let mut profile = FrameProfile::default();
+        profile.record_with_particles(phases, total, particles);
+        assert_eq!(profile.last_particles(), Some(particles));
+        assert!(
+            AREAS.with_borrow(Option::is_none),
+            "particle_area clock state is cleaned up"
         );
     }
 

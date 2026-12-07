@@ -74,6 +74,9 @@ struct SlotIndex {
     repeats: usize,
     /// The next append's number.
     next: u64,
+    /// Monotonic count of removals from this vector, allowing callers to skip
+    /// membership hash probes when no removal occurred since a snapshot.
+    removals: u64,
 }
 
 /// An id's first slot, and the kind its registration named.
@@ -149,6 +152,7 @@ impl LogicVector {
         );
         self.order.remove(index);
         self.slots.appended.remove(index);
+        self.slots.removals = self.slots.removals.wrapping_add(1);
         if self.slots.repeats > 0
             && let Some(offset) = self.order[index..].iter().position(|&other| other == id)
         {
@@ -206,6 +210,38 @@ impl LogicVector {
 
     pub fn len(&self) -> usize {
         self.order.len()
+    }
+
+    /// Append number of `id`'s first currently-stored slot, or `None` if absent.
+    /// Used with [`Self::append_watermark`] to distinguish a surviving pre-pass
+    /// slot from an id that was removed and re-appended during the same pass.
+    #[inline]
+    pub(crate) fn first_append_number(&self, id: u64) -> Option<u64> {
+        self.slots.first.get(&id).map(|first| first.number)
+    }
+
+    /// Monotonic removal counter for skipping membership probes when no
+    /// object was removed since a snapshot of [`Self::as_slice`].
+    #[inline]
+    pub(crate) fn removals(&self) -> u64 {
+        self.slots.removals
+    }
+
+    /// Monotonic watermark of the next append slot number (`SlotIndex::next`).
+    /// Passing it to [`Self::next_appended_since`] walks objects appended after
+    /// this point in exact append order, even as earlier slots are removed.
+    #[inline]
+    pub(crate) fn append_watermark(&self) -> u64 {
+        self.slots.next
+    }
+
+    /// Next surviving id whose append number is at least `*mark`, advancing
+    /// `*mark` past it.
+    pub(crate) fn next_appended_since(&self, mark: &mut u64) -> Option<u64> {
+        let index = self.slots.appended.partition_point(|&num| num < *mark);
+        let &num = self.slots.appended.get(index)?;
+        *mark = num.wrapping_add(1);
+        Some(self.order[index])
     }
 
     /// Test-only: force a specific order (e.g. opposite stable-id order).

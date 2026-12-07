@@ -2,7 +2,9 @@
 //! (`0x005C98FE`) and the Diplomacy rows (`0x00658330`): both read the same
 //! House UI name `+0x1602A` and colour it through the House's colour scheme.
 
-use crate::app::AppState;
+use crate::app::match_runtime::state::MatchState;
+use crate::app::strings::Strings;
+use crate::assets::csf_file::CsfFile;
 use crate::map::houses::HouseColorMap;
 use crate::rules::color_scheme::ColorSchemeEntry;
 use crate::sim::intern::InternedId;
@@ -21,14 +23,17 @@ pub(crate) struct HouseUiSources<'a> {
 impl<'a> HouseUiSources<'a> {
     /// The running match's sources. `computer` is the caller's resolved
     /// `TXT_COMPUTER`.
-    pub(crate) fn from_state(state: &'a AppState, computer: &'a str) -> Self {
+    pub(crate) fn from_state(
+        match_state: &'a MatchState,
+        rules: Option<&'a crate::rules::ruleset::RuleSet>,
+        csf: Option<&'a CsfFile>,
+        computer: &'a str,
+    ) -> Self {
         Self {
-            csf: state.process_assets.csf.as_ref(),
+            csf,
             computer,
-            schemes: state
-                .rules()
-                .map_or(&[][..], |rules| rules.color_schemes.as_slice()),
-            colors: &state.match_state.match_presentation.house_color_map,
+            schemes: rules.map_or(&[][..], |rules| rules.color_schemes.as_slice()),
+            colors: &match_state.match_presentation.house_color_map,
         }
     }
 
@@ -83,31 +88,39 @@ impl<'a> HouseUiSources<'a> {
 
 /// The running match's UI name for `owner` (House+0x1602A), as every
 /// House-named message reads it.
-pub(crate) fn house_ui_name(state: &AppState, owner: InternedId) -> Option<String> {
-    let sim = &state.match_state.sim_runtime.presentation()?.simulation;
+pub(crate) fn house_ui_name(
+    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    strings: &Strings,
+    owner: InternedId,
+) -> Option<String> {
+    let sim = &match_state.sim_runtime.presentation()?.simulation;
     let country = sim.houses().get(&owner)?.country();
-    let computer = state.csf_text("TXT_COMPUTER");
+    let computer = strings.text("TXT_COMPUTER");
     Some(
-        HouseUiSources::from_state(state, &computer).ui_name(sim, owner, country, |country| {
-            country_display_name(state, sim, country)
-        }),
+        HouseUiSources::from_state(match_state, rules, strings.table(), &computer).ui_name(
+            sim,
+            owner,
+            country,
+            |country| country_display_name(rules, strings.table(), sim, country),
+        ),
     )
 }
 
 /// A country's display name: its `UIName=` through the string table, else
 /// its plain `Name=`.
 pub(crate) fn country_display_name(
-    state: &AppState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    csf: Option<&CsfFile>,
     sim: &Simulation,
     country: InternedId,
 ) -> Option<String> {
     let country = sim.interner().resolve(country);
-    let (ui_key, plain) = state
-        .rules()
+    let (ui_key, plain) = rules
         .map(|rules| rules.country_display_name_sources(country))
         .unwrap_or((None, None));
     let localized = ui_key
-        .zip(state.process_assets.csf.as_ref())
+        .zip(csf)
         .map(|(key, csf)| csf.text(key).into_owned())
         .filter(|text| Some(text.as_str()) != ui_key);
     localized.or_else(|| plain.map(str::to_string))

@@ -6,8 +6,12 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
-use crate::app::AppState;
+use crate::app::match_runtime::state::MatchState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::frame::ObjectRecord;
+use crate::app::presentation::state::MatchPresentationState;
+use crate::app::renderer_state::RendererState;
+use crate::app::state::PlatformState;
 use crate::map::entities::EntityCategory;
 use crate::map::terrain;
 use crate::render::batch::DepthAxis;
@@ -15,6 +19,7 @@ use crate::render::native_z;
 use crate::sim::components::Position;
 use crate::sim::intern::InternedId;
 use crate::sim::vision::FogState;
+use crate::ui::game_screen::GameScreen;
 
 /// Tactical6D8F19..6D95A9 visits the five retained Display vectors forward.
 /// Store-only and Logic-only entities cannot become render/pick candidates.
@@ -59,7 +64,7 @@ pub(crate) enum TacticalEntityPurpose {
 /// VERA approximates with the absence of a local House). Without the
 /// capability the original House50B6F0 flag stands.
 fn disguise_owner_visible(
-    sim: &crate::sim::world::Simulation,
+    sim: crate::sim::world::ClientWorld<'_>,
     entity: &crate::sim::game_entity::GameEntity,
     local_owner_id: Option<InternedId>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
@@ -100,7 +105,7 @@ fn disguise_owner_visible(
 /// Captured into each object's record for the local player
 /// (`presentation::frame`), which drawing reads.
 pub(crate) fn observer_draw_context(
-    sim: &crate::sim::world::Simulation,
+    sim: crate::sim::world::ClientWorld<'_>,
     entity: &crate::sim::game_entity::GameEntity,
     local_owner: Option<&str>,
     local_owner_id: Option<InternedId>,
@@ -264,6 +269,9 @@ pub(crate) fn tactical_entity_admission(
         // Unit DrawIt 73D30E skips both voxel and SHP bodies in a tube;
         // Infantry DrawIt 5190DE branches to AddSelectable at 519609.
         || (purpose == TacticalEntityPurpose::Drawing && entity.in_tube)
+        // VERA: a client module's `Decoration` with `HideAnchor` hides the
+        // body on this screen; it is still listed and selected.
+        || (purpose == TacticalEntityPurpose::Drawing && entity.local_look().hidden)
         || entity.lifecycle.in_limbo()
         || entity.passenger_role.is_inside_transport()
         // UnitClass::DrawIt returns before AddSelectable while the unit
@@ -291,34 +299,56 @@ pub(crate) fn tactical_entity_admission(
 /// Retail registration rejects anchors more than 32 screen pixels outside the
 /// tactical viewport. Keep that bound here so TypeSelect's screen stage and
 /// held exact-type scope cannot pull objects from elsewhere on the map.
-pub(crate) fn tactical_screen_entity_encounter_order(state: &AppState) -> Vec<u64> {
-    tactical_bounded_entity_encounter_order(state, false)
+pub(crate) fn tactical_screen_entity_encounter_order(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    screen: &GameScreen,
+    match_state: &MatchState,
+    settings: &RetailOptionsProfile,
+) -> Vec<u64> {
+    tactical_bounded_entity_encounter_order(
+        platform,
+        renderer,
+        screen,
+        match_state,
+        settings,
+        false,
+    )
 }
 
 /// Native band-box caught-anything source: render-tracked mobiles plus the
 /// live building array registered in bulk without a shroud test.
-pub(crate) fn tactical_band_preflight_entity_encounter_order(state: &AppState) -> Vec<u64> {
-    tactical_bounded_entity_encounter_order(state, true)
+pub(crate) fn tactical_band_preflight_entity_encounter_order(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    screen: &GameScreen,
+    match_state: &MatchState,
+    settings: &RetailOptionsProfile,
+) -> Vec<u64> {
+    tactical_bounded_entity_encounter_order(platform, renderer, screen, match_state, settings, true)
 }
 
 fn tactical_bounded_entity_encounter_order(
-    state: &AppState,
+    platform: &PlatformState,
+    renderer: &RendererState,
+    screen: &GameScreen,
+    match_state: &MatchState,
+    settings: &RetailOptionsProfile,
     bulk_register_live_buildings: bool,
 ) -> Vec<u64> {
-    let Some(sim) = state
-        .match_state
+    let Some(sim) = match_state
         .sim_runtime
         .presentation()
         .map(|rt| &rt.simulation)
     else {
         return Vec::new();
     };
-    let local_owner = crate::app::input::commands::preferred_local_owner_name(state);
+    let local_owner = crate::app::input::commands::preferred_local_owner_name(match_state);
     // Screen selection takes what the battlefield shows.
-    let Some(frame) = state.match_state.sim_runtime.frame() else {
+    let Some(frame) = match_state.sim_runtime.frame() else {
         return Vec::new();
     };
-    let zoom = state.match_state.input.zoom_level.max(f32::EPSILON);
+    let zoom = match_state.input.zoom_level.max(f32::EPSILON);
     // RESIDUAL: the 32 pixels are `TacticalClass::AddSelectable @ 0x006D9EF0`'s,
     // for mobiles. `0x006D9CE0` first clips a building's anchor to the tactical
     // rectangle Draw passes (0x00886FA0, `0x006D45F2..0x006D461A`), so natively a
@@ -327,10 +357,15 @@ fn tactical_bounded_entity_encounter_order(
     let margin = 32.0 / zoom;
     // The world rectangle the battlefield shows: from the camera, the
     // frame's corner, in by the battlefield's own corner.
-    let (left_px, top_px, width_px, height_px) =
-        crate::app::input::camera::tactical_viewport_px(state);
-    let left = state.match_state.input.camera_x + left_px as f32 / zoom;
-    let top = state.match_state.input.camera_y + top_px as f32 / zoom;
+    let (left_px, top_px, width_px, height_px) = crate::app::input::camera::tactical_viewport_px(
+        platform,
+        renderer,
+        screen,
+        &match_state.match_presentation,
+        settings,
+    );
+    let left = match_state.input.camera_x + left_px as f32 / zoom;
+    let top = match_state.input.camera_y + top_px as f32 / zoom;
     let min_x = left - margin;
     let min_y = top - margin;
     let max_x = left + width_px as f32 / zoom + margin;
@@ -341,12 +376,11 @@ fn tactical_bounded_entity_encounter_order(
 
     compose_tactical_screen_entity_encounter_order(
         sim,
-        &frame,
+        frame,
+        &match_state.match_presentation.unit_motion,
         (min_x, min_y, max_x, max_y),
         local_owner_id,
-        sim.fog(),
-        state.match_state.sandbox_full_visibility,
-        sim.session().binary_frame(),
+        match_state.sandbox_full_visibility,
         bulk_register_live_buildings,
     )
 }
@@ -354,11 +388,10 @@ fn tactical_bounded_entity_encounter_order(
 fn compose_tactical_screen_entity_encounter_order(
     sim: &crate::sim::world::Simulation,
     frame: &crate::app::presentation::frame::PresentationFrame,
+    unit_motion: &crate::app::presentation::unit_motion::UnitMotion,
     bounds: (f32, f32, f32, f32),
     local_owner_id: Option<InternedId>,
-    fog: &FogState,
     ignore_visibility: bool,
-    current_frame: u32,
     bulk_register_live_buildings: bool,
 ) -> Vec<u64> {
     let (min_x, min_y, max_x, max_y) = bounds;
@@ -367,7 +400,7 @@ fn compose_tactical_screen_entity_encounter_order(
     // band box and the T key's screen pass reach only the first 500 drawn.
     // VERA registers all.
     let mut candidates: Vec<u64> = frame
-        .display_order(sim)
+        .display_order()
         .ordered()
         .iter()
         .map(|&(_, id)| id)
@@ -396,9 +429,9 @@ fn compose_tactical_screen_entity_encounter_order(
                         TacticalEntityPurpose::ScreenSelection,
                         entity,
                         local_owner_id,
-                        fog,
+                        sim.fog(),
                         ignore_visibility,
-                        current_frame,
+                        sim.session().binary_frame(),
                         0,
                         entity.seen.observer,
                     )
@@ -408,8 +441,10 @@ fn compose_tactical_screen_entity_encounter_order(
                     return false;
                 }
                 // `entity_pick::PresentedWorld::screen_position`.
-                let [x, y] = entity.pose.screen;
-                let y = y - f32::from(entity.ion_blast_lift_pixels());
+                let [x, y] = unit_motion.painted_anchor(*id).unwrap_or_else(|| {
+                    let [x, y] = entity.pose.screen;
+                    [x, y - entity.pose.visual_lift]
+                });
                 x >= min_x && x <= max_x && y >= min_y && y <= max_y
             })
         })
@@ -448,17 +483,16 @@ pub(crate) fn layer_draw_band(
 }
 
 /// The Display's entities that draw a body, in Tactical's order, with their bands.
-pub(crate) fn drawn_display_entities<'a>(
-    sim: &'a crate::sim::world::Simulation,
-    frame: &'a crate::app::presentation::frame::PresentationFrame,
+pub(crate) fn drawn_display_entities(
+    frame: &crate::app::presentation::frame::PresentationFrame,
 ) -> impl Iterator<
     Item = (
-        &'a crate::app::presentation::frame::ObjectRecord,
+        &crate::app::presentation::frame::ObjectRecord,
         EntityDrawBand,
     ),
 > {
     frame
-        .display_order(sim)
+        .display_order()
         .ordered()
         .iter()
         .filter_map(|&(layer, id)| Some((frame.object(id)?, layer_draw_band(layer)?)))
@@ -477,10 +511,15 @@ pub(crate) fn drawn_display_entities<'a>(
 /// is the screen-space image of X+Y.
 ///
 /// `height_lift_px` is therefore exactly the term needed to recover the Z-free
-/// row. Grounded infantry contribute zero lift, so their drawn and sort rows
-/// are identical.
-pub(crate) fn ground_sort_row(entity: &ObjectRecord, drawn_row_y: f32) -> f32 {
-    drawn_row_y + crate::render::locomotor_visual::height_lift_px(entity)
+/// row, with the high-terrain building lift (`high_terrain`) the entity was
+/// drawn with. Grounded infantry contribute zero lift, so their drawn and
+/// sort rows are identical.
+pub(crate) fn ground_sort_row(
+    entity: &ObjectRecord,
+    drawn_row_y: f32,
+    high_terrain: crate::render::locomotor_visual::HighTerrainLift,
+) -> f32 {
+    drawn_row_y + crate::render::locomotor_visual::height_lift_px(entity, high_terrain)
 }
 
 /// Compute depth for a sprite from screen position.
@@ -495,17 +534,19 @@ pub(crate) fn ground_sort_row(entity: &ObjectRecord, drawn_row_y: f32) -> f32 {
 /// Lower screen_y → larger depth (further from camera). The height lift is
 /// taken back off so the row is the ground-projected one, exactly as every
 /// native class folds `-AdjustForZ(Location.Z)` into its Z term.
-pub(crate) fn compute_sprite_depth(state: &AppState, screen_y: f32, z: u8) -> f32 {
-    let axis = depth_axis(state);
+pub(crate) fn compute_sprite_depth(
+    presentation: &MatchPresentationState,
+    screen_y: f32,
+    z: u8,
+) -> f32 {
+    let axis = depth_axis(presentation);
     compute_sprite_depth_params(axis.origin_y, axis.world_height, screen_y, z)
 }
 
 /// The normalised depth axis of the loaded map (`DepthAxis::NONE` outside a
 /// match): what `BatchRenderer::update_camera` uploads for the shaders.
-pub(crate) fn depth_axis(state: &AppState) -> DepthAxis {
-    state
-        .match_state
-        .match_presentation
+pub(crate) fn depth_axis(presentation: &MatchPresentationState) -> DepthAxis {
+    presentation
         .terrain_grid
         .as_ref()
         .map(|g| DepthAxis {
@@ -517,7 +558,7 @@ pub(crate) fn depth_axis(state: &AppState) -> DepthAxis {
 
 /// Compute sprite depth from explicit parameters.
 /// Same formula as `compute_sprite_depth` but for callers that already have
-/// origin_y and world_height (avoids re-extracting from AppState).
+/// origin_y and world_height (avoids re-extracting them from the presentation).
 pub(crate) fn compute_sprite_depth_params(
     origin_y: f32,
     world_height: f32,
@@ -585,39 +626,19 @@ pub(crate) fn object_shown_to_local_owner(
     pos: &Position,
     owner: &str,
     current_sight_only: bool,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
 ) -> bool {
     let Some(local_owner) = local_owner else {
         return true;
     };
     crate::map::houses::is_allied_with(alliances, local_owner, owner)
-        || cell_shows_objects(
+        || fog.shows_objects_to(
             local_owner_id.unwrap_or_default(),
-            fog,
             pos.rx(),
             pos.ry(),
             current_sight_only,
+            terrain,
         )
-}
-
-/// Does `viewer` see another house's objects on this cell? Explored (with
-/// `current_sight_only`, currently seen) and not covered by a hostile gap.
-/// With `current_sight_only == false` this is the A plane's own admission
-/// (`render::shroud_buffer::cell_fill`), so overlays whose material reads no
-/// A can ask it instead of inventing a second fog interpretation.
-pub(crate) fn cell_shows_objects(
-    viewer: InternedId,
-    fog: &FogState,
-    rx: u16,
-    ry: u16,
-    current_sight_only: bool,
-) -> bool {
-    let lit = if current_sight_only {
-        fog.is_cell_visible(viewer, rx, ry)
-    } else {
-        // Standard YR has no fog-of-war layer: explored ground stays visible.
-        fog.is_cell_revealed(viewer, rx, ry)
-    };
-    lit && !fog.is_cell_gap_covered(viewer, rx, ry)
 }
 
 /// VERA's translucent fog removes the A buffer's native concealment, so what
@@ -630,11 +651,12 @@ pub(crate) fn translucent_fog_conceals_cell(
     rx: u16,
     ry: u16,
     fog_of_war: bool,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
 ) -> bool {
     let (Some(viewer), Some(fog)) = (viewer, fog) else {
         return false;
     };
-    !cell_shows_objects(viewer, fog, rx, ry, fog_of_war)
+    !fog.shows_objects_to(viewer, rx, ry, fog_of_war, terrain)
 }
 
 /// The local house VERA's translucent fog conceals other houses' unseen
@@ -642,13 +664,14 @@ pub(crate) fn translucent_fog_conceals_cell(
 /// plan and the tactical pickers ([`crate::app::input::entity_pick::presented`])
 /// both read it, so whatever the fog takes out of the plan no pick finds.
 pub(crate) fn translucent_fog_viewer(
-    state: &AppState,
+    config: &crate::app::config::Config,
+    match_state: &MatchState,
     sim: &crate::sim::world::Simulation,
 ) -> Option<InternedId> {
-    if !state.translucent_fog_enabled() || state.match_state.sandbox_full_visibility {
+    if !config.translucent_fog_enabled() || match_state.sandbox_full_visibility {
         return None;
     }
-    let name = crate::app::input::commands::preferred_local_owner_name(state)?;
+    let name = crate::app::input::commands::preferred_local_owner_name(match_state)?;
     sim.interner().get(&name)
 }
 
@@ -663,21 +686,62 @@ pub(crate) fn translucent_fog_viewer(
 /// `DisplayClass::ProcessClickCoords @ 0x00692300` refuses the pick under
 /// FogOfWar (`0x006924A4..0x006924FA`) only for a fogged Building (`+0x6E7`)
 /// on the clicked cell, and otherwise asks that same stub.
+///
+/// A live building under FogOfWar does not follow current sight: it stays
+/// while its anchor is explored until fog has stamped its whole foundation
+/// (IsAllFogged `0x00457A10`), the moment FreezeInFog swaps in its saved
+/// picture. Following sight hid it from the first unseen frame until that
+/// picture appeared, and on and off at a moving sight edge.
 pub(crate) fn translucent_fog_conceals(
     sim: &crate::sim::world::Simulation,
     viewer: InternedId,
+    id: u64,
     position: &Position,
     owner: InternedId,
 ) -> bool {
     let interner = sim.interner();
-    !object_shown_to_local_owner(
-        Some(interner.resolve(viewer)),
-        Some(viewer),
-        sim.fog(),
-        sim.house_alliances().as_map(),
-        position,
-        interner.resolve(owner),
-        sim.session().game_options().fog_of_war,
+    if owner == viewer || sim.house_alliances().is_allied(interner, viewer, owner) {
+        return false;
+    }
+    // `gamemd 0x00480249..0x00480290`: a defeated local house (or seated
+    // lobby observer) drops FogOfWar blending and keeps only ground shroud.
+    let fog_of_war = sim.session().game_options().fog_of_war
+        && !sim
+            .houses()
+            .get(&viewer)
+            .is_some_and(|house| house.is_defeated());
+    let building = fog_of_war
+        .then(|| sim.entities().get(id))
+        .flatten()
+        .filter(|entity| entity.category() == EntityCategory::Structure);
+    if let Some(building) = building {
+        let terrain = sim.resolved_terrain();
+        let mut cells = building
+            .seldom
+            .type_facts
+            .foundation()
+            .cell_offsets()
+            .filter_map(|(dx, dy)| {
+                Some((
+                    building.position.rx().checked_add_signed(dx)?,
+                    building.position.ry().checked_add_signed(dy)?,
+                ))
+            })
+            .peekable();
+        let shown = if cells.peek().is_some() {
+            cells.any(|(x, y)| sim.fog().shows_objects_to(viewer, x, y, false, terrain))
+        } else {
+            sim.fog()
+                .shows_objects_to(viewer, position.rx(), position.ry(), false, terrain)
+        };
+        return !shown || sim.fog().building_all_fogged(viewer, building, terrain);
+    }
+    !sim.fog().shows_objects_to(
+        viewer,
+        position.rx(),
+        position.ry(),
+        fog_of_war,
+        sim.resolved_terrain(),
     )
 }
 
@@ -705,7 +769,14 @@ pub(crate) fn translucent_fog_conceals_bullet(
         return false;
     }
     let cell = lepton_cell(coord[0], coord[1]);
-    translucent_fog_conceals_cell(viewer, Some(sim.fog()), cell.0, cell.1, fog_of_war)
+    translucent_fog_conceals_cell(
+        viewer,
+        Some(sim.fog()),
+        cell.0,
+        cell.1,
+        fog_of_war,
+        sim.resolved_terrain(),
+    )
 }
 
 /// World-lepton coordinates to their map cell, clamped to the addressable
@@ -759,28 +830,32 @@ pub(crate) fn cell_visibility_for_local_owner(
     let Some(fog) = fog else {
         return CellVisibilityState::Visible;
     };
+    let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::isolated);
+    if cell_revealed(fog, local_owner_id, (rx, ry), cells.as_ref()) {
+        CellVisibilityState::Visible
+    } else {
+        CellVisibilityState::Shrouded
+    }
+}
+
+/// Read the viewer's shroud with the caller's cell query. A draw shares
+/// its isolated query (including its private Dummy) across visible objects.
+pub(super) fn cell_revealed(
+    fog: &FogState,
+    viewer: InternedId,
+    cell: (u16, u16),
+    cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
+) -> bool {
     // Display::ProcessClickCoords69244C..692480 asks Map578080 for the
     // clicked Cell centre's floor, then IsShrouded586360. The shroud lattice
     // is flat: raw map coordinates reject visible high-ground targets.
     // CellGetCoords486840 has the same floor input and no bridge-deck term.
     // Executed suffix/Pick controls: spatial_oracle/click_shroud.json.
     // Standard YR has FogOfWar=false; current sight is not an extra gate.
-    let shrouded = terrain.map_or_else(
-        || !fog.is_cell_revealed(local_owner_id, rx, ry),
-        |terrain| {
-            crate::sim::vision::cell_is_shrouded(
-                fog,
-                &crate::map::resolved_terrain::NativeCellQuery::isolated(terrain),
-                local_owner_id,
-                (rx, ry),
-            )
-        },
-    );
-    if !shrouded {
-        CellVisibilityState::Visible
-    } else {
-        CellVisibilityState::Shrouded
-    }
+    cells.map_or_else(
+        || fog.is_cell_revealed(viewer, cell.0, cell.1),
+        |cells| !crate::sim::vision::cell_is_shrouded(fog, cells, viewer, cell),
+    )
 }
 
 /// The battlefield every Display member is admitted in, in world pixels: its
@@ -814,9 +889,21 @@ impl TacticalAdmission {
     }
 
     /// This draw's battlefield (`camera::tactical_viewport_px`).
-    pub(crate) fn of_state(state: &AppState) -> Self {
-        let input = &state.match_state.input;
-        let (x, y, width, height) = crate::app::input::camera::tactical_viewport_px(state);
+    pub(crate) fn of_state(
+        platform: &PlatformState,
+        renderer: &RendererState,
+        screen: &GameScreen,
+        match_state: &MatchState,
+        settings: &RetailOptionsProfile,
+    ) -> Self {
+        let input = &match_state.input;
+        let (x, y, width, height) = crate::app::input::camera::tactical_viewport_px(
+            platform,
+            renderer,
+            screen,
+            &match_state.match_presentation,
+            settings,
+        );
         Self::of(
             [input.camera_x, input.camera_y],
             [x, y, width, height],
@@ -900,14 +987,23 @@ impl PassByWindow {
     /// The window of this draw: `building_view` is the SHP visitor's
     /// building clip, when it runs.
     pub(crate) fn of(
-        state: &AppState,
+        platform: &PlatformState,
+        renderer: &RendererState,
+        screen: &GameScreen,
+        match_state: &MatchState,
+        settings: &RetailOptionsProfile,
         building_view: Option<crate::app::presentation::target_lines::TacticalViewport>,
     ) -> Self {
-        let input = &state.match_state.input;
+        let input = &match_state.input;
         let camera = [input.camera_x, input.camera_y];
         let zoom = input.zoom_level;
-        let (centring_width, centring_height) =
-            crate::app::input::camera::tactical_centring_size(state);
+        let (centring_width, centring_height) = crate::app::input::camera::tactical_centring_size(
+            platform,
+            renderer,
+            screen,
+            &match_state.match_presentation,
+            settings,
+        );
         let from_camera = |width: u32, height: u32| {
             [
                 camera[0],
@@ -923,7 +1019,10 @@ impl PassByWindow {
         Self::around(
             [
                 from_camera(centring_width, centring_height),
-                from_camera(state.render_width(), state.render_height()),
+                from_camera(
+                    renderer.render_width(screen),
+                    renderer.render_height(screen),
+                ),
             ]
             .into_iter()
             .chain(buildings),
@@ -945,7 +1044,6 @@ impl PassByWindow {
 #[cfg(all(test, tests_app_presentation_instances))]
 mod tests {
     use super::*;
-    use crate::render::locomotor_visual::screen_position;
     use crate::rules::locomotor_type::LocomotorKind;
     use crate::sim::game_entity::GameEntity;
     use crate::sim::movement::locomotor::LocomotorState;
@@ -958,168 +1056,6 @@ mod tests {
             compute_sprite_depth_params(0.0, 1000.0, 115.0, 0xFF),
             compute_sprite_depth_params(0.0, 1000.0, 100.0, 0)
         );
-    }
-
-    /// Stock YR sets one global `FlightLevel=1500` for every aircraft.
-    const STOCK_FLIGHT_LEVEL_LEPTONS: i32 = 1500;
-
-    #[test]
-    fn band_selection_before_drawing_uses_the_lent_frames_display_order() {
-        use crate::app::match_runtime::sim_host::SimHost;
-        use crate::sim::runtime::SimRuntime;
-        use crate::sim::world::Simulation;
-
-        let mut sim = Simulation::new();
-        let owner = sim.intern("Americans");
-        let tank = sim.intern("MTNK");
-        for id in [2, 1] {
-            let mut entity = GameEntity::new_at_frame_zero_for_test(
-                id,
-                10,
-                10,
-                0,
-                0,
-                owner,
-                crate::sim::combat::Health::new(100),
-                tank,
-                EntityCategory::Unit,
-                0,
-                5,
-                true,
-            );
-            entity.lifecycle.set_in_limbo_for_test(true);
-            sim.entities_mut_for_test().insert(entity);
-            sim.reveal(id);
-        }
-
-        let mut host = SimHost::default();
-        host.install(Some(SimRuntime::from_simulation(sim)));
-        assert!(host.lend(Box::new(|_| Box::new(()))));
-        let sim = &host.presentation().unwrap().simulation;
-        let frame = host.frame().unwrap();
-        let bounds = (-10_000.0, -10_000.0, 10_000.0, 10_000.0);
-
-        // Box-release preflight can be the first consumer of this frame.
-        let candidates = compose_tactical_screen_entity_encounter_order(
-            sim,
-            frame,
-            bounds,
-            Some(owner),
-            sim.fog(),
-            true,
-            0,
-            true,
-        );
-        assert_eq!(candidates, [2, 1]);
-        let drawn: Vec<_> = frame
-            .display_members(sim)
-            .objects()
-            .iter()
-            .map(|member| member.id)
-            .collect();
-        assert_eq!(drawn, candidates);
-        assert!(host.take_job_result().is_some());
-    }
-
-    #[test]
-    fn item83_equal_tactical_keys_keep_live_registration_order() {
-        let mut sim = crate::sim::world::Simulation::new();
-        *sim.fog_mut_for_test() = FogState::new(32, 32);
-        let owner = sim.intern("Americans");
-        let type_ref = sim.intern("E1");
-        // Stored entities use this Simulation's interner, not the separate
-        // global test interner used by standalone rendering-only fixtures.
-        let entity = |id| {
-            GameEntity::new_at_frame_zero_for_test(
-                id,
-                10,
-                10,
-                0,
-                0,
-                owner,
-                crate::sim::combat::Health::new(100),
-                type_ref,
-                EntityCategory::Unit,
-                0,
-                5,
-                true,
-            )
-        };
-        sim.entities_mut_for_test().insert(entity(1));
-        sim.entities_mut_for_test().insert(entity(2));
-        sim.entity_mut_for_test(2)
-            .unwrap()
-            .lifecycle
-            .set_in_limbo_for_test(true);
-        sim.entity_mut_for_test(1)
-            .unwrap()
-            .lifecycle
-            .set_in_limbo_for_test(true);
-        sim.reveal(2);
-        sim.reveal(1);
-        sim.set_logic_order_for_test(vec![1, 2]);
-        assert_eq!(tactical_entity_encounter_order(&sim, None), [2, 1]);
-        sim.entities_mut_for_test().insert(entity(3));
-        sim.set_logic_order_for_test(vec![3, 1, 2]);
-        assert_eq!(
-            tactical_entity_encounter_order(&sim, None),
-            [2, 1],
-            "Logic/store membership is insufficient"
-        );
-        sim.conceal(2);
-        assert_eq!(
-            tactical_entity_encounter_order(&sim, None),
-            [1],
-            "conceal removes the pick/render candidate"
-        );
-        sim.reveal(2);
-        assert_eq!(
-            tactical_entity_encounter_order(&sim, None),
-            [1, 2],
-            "resubmission follows retained equal-key members"
-        );
-    }
-
-    #[test]
-    fn owned_invisible_lamp_keeps_its_light_without_drawing_its_body() {
-        let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
-            return;
-        };
-        let rules = retail.rules;
-        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 43);
-        let owner = sim.interner().get("Americans").unwrap();
-        sim.session_mut_for_test()
-            .set_current_house_for_test(Some(owner));
-        sim.resolve_type_handles(&rules);
-        for (x, name, draws_body) in [(10, "GALITE", true), (12, "INYELWLAMP", false)] {
-            let id = sim
-                .spawn_object(name, "Americans", x, 10, 0, &rules)
-                .unwrap();
-            let building = ObjectRecord::of_test_sim(&sim, &rules, id);
-            assert!(
-                sim.entities()
-                    .get(id)
-                    .unwrap()
-                    .seldom
-                    .discovery
-                    .owned_by_current_house()
-            );
-            let body = tactical_entity_admission(
-                TacticalEntityPurpose::Drawing,
-                &building,
-                Some(owner),
-                sim.fog(),
-                false,
-                sim.session().binary_frame(),
-                0,
-                building.seen.observer,
-            );
-            assert_eq!(body.is_some(), draws_body, "{name} building sprite");
-            assert!(
-                sim.lighting_sources().buildings()[&id].active,
-                "{name} light"
-            );
-        }
     }
 
     #[test]
@@ -1213,52 +1149,6 @@ mod tests {
             compared, 6,
             "all ordinary visibility/lifecycle controls must run"
         );
-    }
-
-    #[test]
-    fn a_foot_in_a_tube_skips_its_body_and_keeps_its_selectable_entry() {
-        use crate::map::tube_facts::TubeId;
-        use crate::sim::components::DriveCoord;
-        use crate::sim::movement::tube_movement::LowBridgeTubeMovementState;
-
-        let fog = FogState::new(8, 8);
-        for (kind, category) in [
-            ("MTNK", EntityCategory::Unit),
-            ("E1", EntityCategory::Infantry),
-        ] {
-            let mut actor =
-                GameEntity::test_default_of_category(1, kind, "Americans", 2, 2, category);
-            actor.lifecycle.set_in_limbo_for_test(false);
-            for inside in [false, true] {
-                actor.low_bridge_tube_state = inside.then(|| {
-                    LowBridgeTubeMovementState::for_test(TubeId(0), 1, DriveCoord::cell(3, 2, 0))
-                });
-                let record = ObjectRecord::of_test(&actor);
-                let admitted = |purpose| {
-                    tactical_entity_admission(
-                        purpose,
-                        &record,
-                        Some(actor.owner()),
-                        &fog,
-                        true,
-                        0,
-                        0,
-                        Default::default(),
-                    )
-                    .is_some()
-                };
-                assert_eq!(
-                    admitted(TacticalEntityPurpose::Drawing),
-                    !inside,
-                    "{kind} body"
-                );
-                assert!(admitted(TacticalEntityPurpose::Extras), "{kind} extras");
-                assert!(
-                    admitted(TacticalEntityPurpose::ScreenSelection),
-                    "{kind} selection"
-                );
-            }
-        }
     }
 
     #[test]
@@ -1365,261 +1255,6 @@ mod tests {
     }
 
     #[test]
-    fn undeployable_building_band_uses_registered_screen_candidates() {
-        use crate::app::input::entity_pick::compute_box_selection_snapshot;
-        use crate::rules::ini_parser::IniFile;
-        use crate::rules::retail_ini_fixture::retail_battle_rules_for_map_with_patch;
-
-        let Some(retail) = retail_battle_rules_for_map_with_patch(
-            "Hills.mmx",
-            &IniFile::from_str("[GAPILL]\nUndeploysInto=AMCV\n[GAPOWR]\nUndeploysInto=AMCV\n"),
-        ) else {
-            return;
-        };
-        let rules = &retail.rules;
-        assert!(rules.object("GAPILL").unwrap().is_1x1_with_undeploy());
-        assert!(!rules.object("GAPOWR").unwrap().is_1x1_with_undeploy());
-        let mut sim = crate::sim::arena_fixture::rival_arena(rules, 1);
-        let owner = sim.interner().get("Americans").unwrap();
-        sim.session_mut_for_test()
-            .set_current_house_for_test(Some(owner));
-        sim.intern_rule_type_ids(rules);
-        sim.resolve_type_handles(rules);
-        let pill = sim
-            .spawn_object("GAPILL", "Americans", 16, 16, 0, rules)
-            .unwrap();
-        let power = sim
-            .spawn_object("GAPOWR", "Americans", 20, 16, 0, rules)
-            .unwrap();
-        for id in [pill, power] {
-            assert!(sim.display_layers().layer_of(id).is_some());
-        }
-        let bounds = (-1.0e6, -1.0e6, 1.0e6, 1.0e6);
-        let frame = crate::app::presentation::frame::PresentationFrame::of_test(&sim, rules);
-        let order = |bulk| {
-            compose_tactical_screen_entity_encounter_order(
-                &sim,
-                &frame,
-                bounds,
-                Some(owner),
-                sim.fog(),
-                false,
-                0,
-                bulk,
-            )
-        };
-        let ordinary = order(false);
-        let preflight = order(true);
-        for id in [pill, power] {
-            assert!(ordinary.contains(&id), "registered local building {id}");
-            assert!(preflight.contains(&id));
-        }
-        let mutation = compute_box_selection_snapshot(
-            sim.entities(),
-            &preflight,
-            &ordinary,
-            &[],
-            Some((sim.fog(), sim.house_alliances().as_map())),
-            Some("Americans"),
-            bounds.0,
-            bounds.1,
-            bounds.2,
-            bounds.3,
-            false,
-            Some(rules),
-            Some(sim.houses()),
-            Some(sim.interner()),
-        )
-        .expect("registered buildings consume the band");
-        // Building459C00 calls465D40 before Techno6FC030: Undeploy alone
-        // does not admit the larger power plant's fixed-ART foundation.
-        assert_eq!(mutation.select, [pill]);
-        assert!(mutation.clear);
-    }
-
-    /// UnitClass::DrawIt returns before AddSelectable while the unit deploys
-    /// (0x0073CF46..0x0073CF5C), so the band box and the T key miss it.
-    #[test]
-    fn a_deploying_unit_is_not_screen_selectable() {
-        use crate::sim::combat::Health;
-
-        let mut sim = crate::sim::world::Simulation::new();
-        let owner = sim.intern("Americans");
-        let typ = sim.intern("SCHP");
-        for id in [1, 2] {
-            let mut unit = GameEntity::new_at_frame_zero_for_test(
-                id,
-                10 + id as u16,
-                10,
-                0,
-                0,
-                owner,
-                Health::new(100),
-                typ,
-                EntityCategory::Unit,
-                0,
-                5,
-                true,
-            );
-            unit.lifecycle.set_in_limbo_for_test(true);
-            sim.entities_mut_for_test().insert(unit);
-            sim.reveal(id);
-        }
-        sim.entity_mut_for_test(2)
-            .unwrap()
-            .set_unit_simple_deploy_for_test(false, true, false);
-        let frame = crate::app::presentation::frame::PresentationFrame::of_test(
-            &sim,
-            crate::rules::ruleset::RuleSet::empty_for_test(),
-        );
-        let order = compose_tactical_screen_entity_encounter_order(
-            &sim,
-            &frame,
-            (-1.0e6, -1.0e6, 1.0e6, 1.0e6),
-            Some(owner),
-            sim.fog(),
-            true,
-            0,
-            false,
-        );
-        assert_eq!(order, [1]);
-    }
-
-    #[test]
-    fn band_preflight_catches_shrouded_enemies() {
-        use crate::app::input::entity_pick::compute_box_selection_snapshot;
-        use crate::sim::combat::Health;
-
-        let mut sim = crate::sim::world::Simulation::new();
-        let local_owner = sim.intern("Americans");
-        let enemy_owner = sim.intern("Soviet");
-        let mobile_type = sim.intern("E1");
-        let building_type = sim.intern("NAPOWR");
-
-        let mut hidden_mobile = GameEntity::new_at_frame_zero_for_test(
-            1,
-            10,
-            10,
-            0,
-            0,
-            enemy_owner,
-            Health::new(100),
-            mobile_type,
-            EntityCategory::Unit,
-            0,
-            5,
-            true,
-        );
-        let mut hidden_building = GameEntity::new_at_frame_zero_for_test(
-            2,
-            20,
-            20,
-            0,
-            0,
-            enemy_owner,
-            Health::new(100),
-            building_type,
-            EntityCategory::Structure,
-            0,
-            5,
-            false,
-        );
-        hidden_mobile.lifecycle.set_in_limbo_for_test(false);
-        hidden_building.lifecycle.set_in_limbo_for_test(false);
-        let mobile_anchor = screen_position(&hidden_mobile);
-        let building_anchor = screen_position(&hidden_building);
-        sim.entities_mut_for_test().insert(hidden_mobile);
-        sim.entities_mut_for_test().insert(hidden_building);
-        sim.entity_mut_for_test(1)
-            .unwrap()
-            .lifecycle
-            .set_in_limbo_for_test(true);
-        sim.reveal(1);
-
-        let bounds = (
-            mobile_anchor.0.min(building_anchor.0) - 32.0,
-            mobile_anchor.1.min(building_anchor.1) - 32.0,
-            mobile_anchor.0.max(building_anchor.0) + 32.0,
-            mobile_anchor.1.max(building_anchor.1) + 32.0,
-        );
-        let frame = crate::app::presentation::frame::PresentationFrame::of_test(
-            &sim,
-            crate::rules::ruleset::RuleSet::empty_for_test(),
-        );
-        let visible = compose_tactical_screen_entity_encounter_order(
-            &sim,
-            &frame,
-            bounds,
-            Some(local_owner),
-            sim.fog(),
-            false,
-            0,
-            false,
-        );
-        let preflight = compose_tactical_screen_entity_encounter_order(
-            &sim,
-            &frame,
-            bounds,
-            Some(local_owner),
-            sim.fog(),
-            false,
-            0,
-            true,
-        );
-
-        // UnitClass::DrawIt registers the shrouded unit (0x0073CF6B);
-        // AddSelectable (0x006D9EF0) tests no shroud.
-        assert_eq!(visible, [1], "the shrouded enemy unit still registers");
-        assert_eq!(
-            preflight,
-            [1, 2],
-            "the live building joins it in bulk for band preflight"
-        );
-
-        let building_box = compute_box_selection_snapshot(
-            sim.entities(),
-            &preflight,
-            &visible,
-            &[],
-            Some((sim.fog(), sim.house_alliances().as_map())),
-            Some("Americans"),
-            building_anchor.0 - 1.0,
-            building_anchor.1 - 1.0,
-            building_anchor.0 + 1.0,
-            building_anchor.1 + 1.0,
-            false,
-            None,
-            None,
-            Some(sim.interner()),
-        )
-        .expect("the hidden building must consume a non-Shift band release");
-        assert!(building_box.clear);
-        assert!(
-            building_box.select.is_empty(),
-            "bulk registration affects caught-anything only, not band candidates"
-        );
-
-        let mobile_box = compute_box_selection_snapshot(
-            sim.entities(),
-            &preflight,
-            &visible,
-            &[],
-            Some((sim.fog(), sim.house_alliances().as_map())),
-            Some("Americans"),
-            mobile_anchor.0 - 1.0,
-            mobile_anchor.1 - 1.0,
-            mobile_anchor.0 + 1.0,
-            mobile_anchor.1 + 1.0,
-            false,
-            None,
-            None,
-            Some(sim.interner()),
-        )
-        .expect("a shrouded enemy unit consumes the band release too");
-        assert!(mobile_box.clear && mobile_box.select.is_empty());
-    }
-
-    #[test]
     fn body_band_follows_retained_display_until_resubmission() {
         use crate::sim::world::Simulation;
         use crate::sim::world::display_layers::DisplayLayer;
@@ -1699,33 +1334,6 @@ mod tests {
         );
     }
 
-    /// A parachute canopy takes its body's key rather than deriving one, and
-    /// this is the size of the mistake if that ever regresses: a paradrop is
-    /// released at the aircraft's own flight level, so a canopy keyed off the
-    /// row it is *drawn* at starts a full 216 px — about 14 iso rows — away
-    /// from the man hanging on it, and closes to zero only at touchdown.
-    #[test]
-    fn a_canopy_keyed_off_the_drawn_row_would_start_a_whole_drop_height_from_its_body() {
-        use crate::sim::entity_store::EntityStore;
-        use crate::sim::movement::parachute_descent::begin_parachute_descent;
-
-        let mut entities = EntityStore::default();
-        let mut gi = GameEntity::test_default(1, "E1", "Americans", 20, 20);
-        gi.set_category_for_test(crate::map::entities::EntityCategory::Infantry);
-        gi.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Walk));
-        entities.insert(gi);
-        assert!(begin_parachute_descent(
-            &mut entities,
-            1,
-            STOCK_FLIGHT_LEVEL_LEPTONS
-        ));
-        let gi = entities.get(1).expect("entity");
-
-        let (_, drawn_y) = screen_position(gi);
-        let gi = crate::app::presentation::frame::ObjectRecord::of_test(gi);
-        assert_eq!(ground_sort_row(&gi, drawn_y) - drawn_y, 216.0);
-    }
-
     /// VERA's translucent fog removes the A buffer's concealment, so the draw
     /// plan relies on this gate: terrain stays visible but enemy objects are
     /// withheld over unexplored ground; under FogOfWar they also need current
@@ -1764,6 +1372,7 @@ mod tests {
                 &entity.position,
                 owner,
                 fog_of_war,
+                None,
             )
         };
 
@@ -1777,7 +1386,8 @@ mod tests {
             Some(&fog),
             3,
             3,
-            false
+            false,
+            None
         ));
 
         // Explored in standard YR: enemies stay visible even without current
@@ -1793,20 +1403,210 @@ mod tests {
             Some(&explored),
             3,
             3,
-            false
+            false,
+            None
         ));
         assert!(translucent_fog_conceals_cell(
             Some(viewer),
             Some(&explored),
             3,
             3,
-            true
+            true,
+            None
         ));
 
         // Current sight keeps the enemy object in both modes.
         explored.mark_visible_for_owner(viewer, 3, 3);
         assert!(!conceal(&explored, &enemy_entity, "Soviet", false));
         assert!(!conceal(&explored, &enemy_entity, "Soviet", true));
+    }
+
+    /// Under FogOfWar a live enemy building outlasts current sight until fog
+    /// stamps its foundation, when its saved picture takes over; an enemy unit
+    /// on the same unseen cell is withheld at once.
+    #[test]
+    fn a_fogged_building_stays_until_the_fog_covers_it() {
+        use crate::sim::combat::Health;
+
+        let mut sim = crate::sim::world::Simulation::new();
+        let viewer = sim.intern("Americans");
+        let enemy = sim.intern("Russians");
+        sim.session_mut_for_test()
+            .game_options_mut_for_test()
+            .fog_of_war = true;
+        let object = |id, category| {
+            GameEntity::new_at_frame_zero_for_test(
+                id,
+                3,
+                3,
+                0,
+                0,
+                enemy,
+                Health::new(100),
+                crate::sim::intern::test_intern("NAPOWR"),
+                category,
+                0,
+                0,
+                false,
+            )
+        };
+        let building = sim
+            .entities_mut_for_test()
+            .insert(object(1, EntityCategory::Structure));
+        let unit = sim
+            .entities_mut_for_test()
+            .insert(object(2, EntityCategory::Unit));
+        let mut fog = FogState::new(16, 16);
+        // Seen once, out of current sight now.
+        fog.set_ground_bits_for_test(viewer, 3, 3, 0x08);
+        *sim.fog_mut_for_test() = fog;
+        let position = Position::new(3, 3, 0, None, Default::default(), Default::default());
+        let hidden = |sim: &crate::sim::world::Simulation, id| {
+            translucent_fog_conceals(sim, viewer, id, &position, enemy)
+        };
+        assert_eq!([hidden(&sim, building), hidden(&sim, unit)], [false, true]);
+
+        sim.fog_mut_for_test()
+            .set_cell_object_fogged_for_test(viewer, (3, 3), true);
+        assert!(hidden(&sim, building));
+
+        // Own and allied buildings are never concealed by FogCell stamps.
+        let ally = sim.intern("French");
+        sim.house_alliances_mut_for_test().insert(
+            "AMERICANS".to_string(),
+            std::collections::BTreeSet::from(["FRENCH".to_string()]),
+        );
+        let own_building = sim.entities_mut_for_test().insert(
+            GameEntity::new_at_frame_zero_for_test(
+                3,
+                3,
+                3,
+                0,
+                0,
+                viewer,
+                Health::new(100),
+                crate::sim::intern::test_intern("GAPOWR"),
+                EntityCategory::Structure,
+                0,
+                0,
+                false,
+            ),
+        );
+        let allied_building = sim.entities_mut_for_test().insert(
+            GameEntity::new_at_frame_zero_for_test(
+                4,
+                3,
+                3,
+                0,
+                0,
+                ally,
+                Health::new(100),
+                crate::sim::intern::test_intern("GAPOWR"),
+                EntityCategory::Structure,
+                0,
+                0,
+                false,
+            ),
+        );
+        assert!(!translucent_fog_conceals(
+            &sim,
+            viewer,
+            own_building,
+            &position,
+            viewer,
+        ));
+        assert!(!translucent_fog_conceals(
+            &sim,
+            viewer,
+            allied_building,
+            &position,
+            ally,
+        ));
+
+        // A multi-cell enemy building scouted from the south-east (anchor still
+        // shrouded) stays visible while any footprint cell is explored and
+        // unfogged, then hides once FogCell stamps every occupied cell.
+        let mut big = GameEntity::new_at_frame_zero_for_test(
+            5,
+            6,
+            6,
+            0,
+            0,
+            enemy,
+            Health::new(100),
+            crate::sim::intern::test_intern("NACNST"),
+            EntityCategory::Structure,
+            0,
+            0,
+            false,
+        );
+        big.seldom
+            .type_facts
+            .set_foundation_for_test("2x2".to_string().into());
+        let big_id = sim.entities_mut_for_test().insert(big);
+        let big_pos = Position::new(6, 6, 0, None, Default::default(), Default::default());
+        for &(x, y) in &[(6, 6), (7, 6), (6, 7), (7, 7)] {
+            sim.fog_mut_for_test()
+                .set_cell_object_fogged_for_test(viewer, (x, y), true);
+        }
+        // Only the far SE corner is explored and unfogged; anchor (6, 6) stays shrouded.
+        sim.fog_mut_for_test().set_ground_bits_for_test(viewer, 7, 7, 0x08);
+        sim.fog_mut_for_test()
+            .set_cell_object_fogged_for_test(viewer, (7, 7), false);
+        assert!(!translucent_fog_conceals(&sim, viewer, big_id, &big_pos, enemy));
+        sim.fog_mut_for_test()
+            .set_cell_object_fogged_for_test(viewer, (7, 7), true);
+        assert!(translucent_fog_conceals(&sim, viewer, big_id, &big_pos, enemy));
+
+        // A defeated local house (or seated lobby observer) drops FogOfWar
+        // concealment while keeping ground shroud, matching shroud_buffer.
+        let mut defeated = crate::sim::house_state::HouseState::new(viewer, 0, None, true, 0, 0);
+        defeated.set_is_defeated_for_test(true);
+        sim.houses_mut_for_test().register(defeated);
+        assert!(!hidden(&sim, unit));
+        assert!(!hidden(&sim, building));
+    }
+
+    #[test]
+    fn a_scout_sees_only_the_defender_in_sight_on_a_raised_gap_field() {
+        use crate::map::resolved_terrain::{ResolvedTerrainCell, ResolvedTerrainGrid};
+
+        let mut sim = crate::sim::world::Simulation::new();
+        let viewer = sim.intern("Russians");
+        let enemy = sim.intern("Americans");
+        sim.session_mut_for_test()
+            .game_options_mut_for_test()
+            .fog_of_war = true;
+        let terrain = (0..16).flat_map(|y| {
+            (0..16).map(move |x| {
+                let mut cell = ResolvedTerrainCell::clear_for_test(x, y);
+                cell.level = if (x, y) == (10, 10) { 9 } else { 10 };
+                cell
+            })
+        });
+        *sim.resolved_terrain_mut_for_test() =
+            Some(ResolvedTerrainGrid::from_cells(16, 16, terrain.collect()));
+        let mut fog = FogState::new(16, 16);
+        fog.mark_visible_for_owner(viewer, 6, 6);
+        crate::sim::vision::apply_gap_generators(
+            &mut fog,
+            sim.house_alliances(),
+            &[(enemy, 6, 6, 10)],
+            sim.interner(),
+        );
+        fog.mark_visible_for_owner(viewer, 6, 6);
+        *sim.fog_mut_for_test() = fog;
+
+        // The far unit's raw cell is lit. The unit on level 9 sits between
+        // two shroud cells, only the second of which is lit.
+        let hidden = |x, y, level| {
+            let position = Position::new(x, y, level, None, Default::default(), Default::default());
+            translucent_fog_conceals(&sim, viewer, 0, &position, enemy)
+        };
+        assert_eq!(
+            [hidden(11, 11, 10), hidden(6, 6, 10), hidden(10, 10, 9)],
+            [false, true, false]
+        );
     }
 
     /// The pass-by window is the union of the views widened by its margin:

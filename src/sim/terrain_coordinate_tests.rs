@@ -5,9 +5,14 @@ use crate::sim::combat::combat_aoe::{
     AoEAirImpact, AoELayerContext, AreaDamageReceiver, TerrainCollectionView,
     apply_aoe_damage_with_terrain,
 };
+use crate::sim::multiplayer_checksum::compute_retail_multiplayer_checksum;
+use crate::sim::native_identity::native_identity_cursor;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::world::Simulation;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::reconstruct_cellclass_dummy_for_map_resize;
+use crate::sim::world::rng_state;
 use crate::util::lepton::CELL_CENTER_LEPTON;
 use std::hash::{Hash, Hasher};
 
@@ -31,7 +36,7 @@ fn retail_signed_terrain_dummy_suffix_survives_save_and_limbo_without_replacemen
     let registry = rules.overlay_registry();
     let ore = registry.id_for_name("TIB01").unwrap();
     let mut sim = Simulation::with_seed(31);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let mut grid = crate::map::resolved_terrain::test_flat_ground_grid(8);
     // Real control and its eight neighbors; source0 and its halo are absent,
@@ -48,7 +53,7 @@ fn retail_signed_terrain_dummy_suffix_survives_save_and_limbo_without_replacemen
         (4, 4),
     ]);
     sim.install_resolved_terrain_for_new_map(grid.clone());
-    sim.overlay_grid = Some(OverlayGrid::from_overlay_entries(
+    *sim.map.overlay_grid = Some(OverlayGrid::from_overlay_entries(
         &[OverlayEntry {
             rx: 0,
             ry: 0,
@@ -58,11 +63,16 @@ fn retail_signed_terrain_dummy_suffix_survives_save_and_limbo_without_replacemen
         8,
         8,
     ));
-    sim.native_unique_ids =
+    *sim.native_unique_ids =
         Some(crate::sim::native_identity::NativeUniqueIdCursor::for_synthetic_simulation());
-    let dummy = sim.resolved_terrain.as_ref().unwrap().shared_cell_dummy();
+    let dummy = sim
+        .map
+        .resolved_terrain
+        .as_ref()
+        .unwrap()
+        .shared_cell_dummy();
     dummy.write_overlay_identity_state(i32::from(ore), 9);
-    let rng = sim.rng_state();
+    let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     let objects = crate::map::overlay::parse_terrain_objects(
         &IniFile::from_str("[Terrain]\n-1=TREE01\n3003=TREE01\n"),
         4,
@@ -94,11 +104,14 @@ fn retail_signed_terrain_dummy_suffix_survives_save_and_limbo_without_replacemen
     );
     assert_eq!(dummy.overlay_identity_state(), (-1, 0));
     assert_eq!(
-        sim.overlay_grid.as_ref().unwrap().cell(0, 0).overlay_id,
+        sim.map.overlay_grid.as_ref().unwrap().cell(0, 0).overlay_id,
         Some(ore),
         "Dummy resource clearing must not write a real slot"
     );
-    assert_eq!(sim.rng_state(), rng);
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+        rng
+    );
     // Compute_Game_Sync_Checksum64DD1B reads raw Location, including the
     // live Display nonmember, rather than recentering Get_Cell_Packed.
     use crate::sim::multiplayer_checksum::{ChecksumObject, RetailChecksumAccumulator};
@@ -107,16 +120,32 @@ fn retail_signed_terrain_dummy_suffix_survives_save_and_limbo_without_replacemen
     expected.fold_object(ChecksumObject::new(896, 896, 0x24, 0));
     let mut draws = sim.scenario_rng.clone();
     expected.fold_value(draws.next_u32());
-    let checksum = sim.compute_retail_multiplayer_checksum().unwrap();
+    let checksum = compute_retail_multiplayer_checksum(
+        &sim.substrate.logic,
+        &sim.substrate.display,
+        &sim.substrate.entities,
+        &sim.substrate.anims,
+        &sim.substrate.voxel_anims,
+        &sim.substrate.spotlights,
+        &sim.substrate.particle_systems,
+        &sim.terrain_objects,
+        &mut sim.scenario_rng,
+        &sim.projectiles,
+        &sim.waves,
+        &sim.houses,
+        sim.map.smudge_grid.as_ref(),
+        sim.session.binary_frame(),
+    )
+    .unwrap();
     assert_eq!(checksum.value, expected.value());
     assert_eq!(checksum.diagnostic_rng_sample, draws.next_u32());
     let plane = crate::sim::movement::bump_crush::build_blocker_neighbor_counts_with_overlays(
         &sim.substrate.entities,
         8,
         8,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         &sim.terrain_objects,
-        sim.overlay_grid.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &sim.interner,
         &rules,
     );
@@ -127,14 +156,20 @@ fn retail_signed_terrain_dummy_suffix_survives_save_and_limbo_without_replacemen
     );
     assert_eq!(plane.count_at(2, 3), 1);
 
-    let cursor = sim.native_identity_cursor();
+    let cursor = native_identity_cursor(sim.native_unique_ids.as_ref());
     let bytes =
         GameSnapshot::save_validated(&sim, 0, rules.simulation_config_hash(), "signed Terrain", 0);
     let mut loaded = GameSnapshot::load(&bytes).unwrap().sim;
     // Same Resize/reset and restoration owners as PreparedLoad::prepare_snapshot;
     // loading restores actual saved heads, never normal Terrain Unlimbo.
     loaded.bind_shared_cell_dummy(SharedCellDummy::fresh());
-    loaded.reconstruct_cellclass_dummy_for_map_resize();
+    reconstruct_cellclass_dummy_for_map_resize(
+        &mut loaded.substrate.raw_cell_occupation,
+        &mut loaded.substrate.base_reservations,
+        loaded.map.resolved_terrain.as_ref(),
+        &loaded.map.shared_cell_dummy,
+        &mut loaded.trigger_runtime,
+    );
     loaded.restore_after_snapshot_load().unwrap();
     loaded.rebuild_caches_after_load(grid, Default::default(), &rules);
     loaded
@@ -142,9 +177,13 @@ fn retail_signed_terrain_dummy_suffix_survives_save_and_limbo_without_replacemen
         .unwrap();
     loaded.resolve_type_handles(&rules);
     assert_eq!(loaded.terrain_objects.get(id), Some(&retained));
-    assert_eq!(loaded.native_identity_cursor(), cursor);
+    assert_eq!(
+        native_identity_cursor(loaded.native_unique_ids.as_ref()),
+        cursor
+    );
     assert_eq!(loaded.terrain_objects.cell_index().len(), 1);
     let dummy = loaded
+        .map
         .resolved_terrain
         .as_ref()
         .unwrap()
@@ -239,6 +278,7 @@ fn bridge_neighbor_terrain_retains_native_surface_coords_through_damage_and_rest
         assert_ne!(hash(&higher), hash(&sim.terrain_objects.objects()[&id]));
 
         let cell = sim
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -256,7 +296,7 @@ fn bridge_neighbor_terrain_retains_native_surface_coords_through_damage_and_rest
             row["after_ground_change"],
             "{input}"
         );
-        let changed_grid = sim.resolved_terrain.as_ref().unwrap().clone();
+        let changed_grid = sim.map.resolved_terrain.as_ref().unwrap().clone();
         let bytes = GameSnapshot::save(&sim, 0, 0, "terrain-coordinate", 0);
         let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
         restored.restore_after_snapshot_load().unwrap();
@@ -287,7 +327,7 @@ fn bridge_neighbor_terrain_retains_native_surface_coords_through_damage_and_rest
             (crate::sim::combat::RAD_NO_ATTACKER, None, warhead_ref),
             AoELayerContext {
                 occupancy: Some(&occupancy),
-                terrain: restored.resolved_terrain.as_mut(),
+                terrain: restored.map.resolved_terrain.as_mut(),
                 air_impact: Some(AoEAirImpact {
                     sub_x: CELL_CENTER_LEPTON,
                     sub_y: CELL_CENTER_LEPTON,

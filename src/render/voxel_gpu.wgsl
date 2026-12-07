@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
 // The encoded-span voxel raster (7DF9C0/7DFAE0) and the shadow stencil
 // (756860), each store placed where the native cursor puts it in the
 // 256-square visibility buffer, then moved to the image's place on a pose
@@ -120,6 +124,17 @@ fn vs_paint(@location(0) voxel: vec3u) -> Store {
     let order = draw.sequence + (y * draw.nx + x) * 256u + step + 1u;
     let pixel = vec2i(i32((cursor >> 8u) & 255u), i32(cursor >> 24u));
     return place(pixel, f32(order) / 16777216.0, index);
+}
+
+// 757980/757BF0 store the colour at two consecutive raw addresses after one
+// successful host depth comparison. A neighbouring row can receive the
+// second store; a second address past 65535 lands outside every valid crop.
+@vertex
+fn vs_buffered(@builtin(vertex_index) second: u32, @builtin(instance_index) instance: u32,
+               @location(0) store: u32) -> Store {
+    let address = (store & 65535u) + second;
+    let pixel = vec2i(i32(address & 255u), i32(address >> 8u));
+    return place(pixel, f32(instance + 1u) / 16777216.0, (store >> 16u) & 255u);
 }
 
 // One marked column, x | y << 8; the second store is the adjacent byte.

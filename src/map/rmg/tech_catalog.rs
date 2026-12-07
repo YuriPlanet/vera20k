@@ -35,13 +35,15 @@ pub fn resolve(names: &[String], art: &IniFile) -> Vec<TechType> {
 /// Structures are the theater's main civilian buildings: civilian types
 /// (`CA`/`CT`/`CI`) that are not capturable and not neutral tech buildings,
 /// of at least 2x2 and at most thirty cells, whose body art exists on this
-/// theater (`has_file` answers for the names
-/// [`crate::rules::art_data::building_body_shp_candidates`] tries) and whose
+/// theater ([`body_art_exists`]) and whose
 /// `Name=` reads as no wall, fence or street prop: authored maps set those
 /// apart from the blocks they line. On a theater `urban_survey.ini` lists,
 /// only the buildings authored maps of that theater put in their towns are
 /// kept: the rest draw Westwood's placeholder cube or another theater's
-/// style there. A survey of 2,576 authored towns found
+/// style there. The theater's `.EXCLUDE` row then takes out the surveyed
+/// types whose art there is not a whole building — that cube, or a facade
+/// drawn on one face — from the towns, the props and the named farms and
+/// landmarks alike. A survey of 2,576 authored towns found
 /// each mostly of one style family (the name without its number), so the list
 /// is a main family drawn from `seed` by family size, then a second one; the
 /// main family leads, inside the eighteen entries the pass may reuse.
@@ -89,6 +91,7 @@ pub fn resolve_vera_urban(
 
     let surveyed = surveyed_urban_names(theater_name);
     let surveyed_props = surveyed_urban_names(&format!("{theater_name}.PROPS")).unwrap_or_default();
+    let excluded = excluded_urban_names(theater_name);
     let mut props = Vec::new();
     let registry = rules.art();
     let mut families: Vec<(String, Vec<UrbanStructure>)> = Vec::new();
@@ -97,6 +100,9 @@ pub fn resolve_vera_urban(
             continue;
         };
         let upper = id.to_ascii_uppercase();
+        if excluded.contains(&upper.as_str()) {
+            continue;
+        }
         if surveyed_props.contains(&upper.as_str()) {
             // One-cell furniture; a letter after the number is a piece of a
             // composite landmark, as below.
@@ -105,18 +111,16 @@ pub fn resolve_vera_urban(
             let piece = bytes.len() >= 2
                 && bytes[bytes.len() - 1].is_ascii_alphabetic()
                 && bytes[bytes.len() - 2].is_ascii_digit();
-            let image_id = registry.resolve_effective_image_id(id, &object.image);
             if footprint.len() == 1
                 && !piece
-                && crate::rules::art_data::building_body_shp_candidates(
-                    Some(registry),
+                && body_art_exists(
+                    registry,
+                    id,
                     &object.image,
-                    &image_id,
                     theater_ext,
                     theater_name,
+                    &has_file,
                 )
-                .iter()
-                .any(|file| has_file(file))
             {
                 props.push(UrbanStructure {
                     name: id.clone(),
@@ -152,17 +156,14 @@ pub fn resolve_vera_urban(
         if w < 2 || h < 2 || footprint.len() > 30 {
             continue;
         }
-        let image_id = registry.resolve_effective_image_id(id, &object.image);
-        let drawn = crate::rules::art_data::building_body_shp_candidates(
-            Some(registry),
+        if !body_art_exists(
+            registry,
+            id,
             &object.image,
-            &image_id,
             theater_ext,
             theater_name,
-        )
-        .iter()
-        .any(|file| has_file(file));
-        if !drawn {
+            &has_file,
+        ) {
             continue;
         }
         // A letter after the number marks one piece of a composite landmark
@@ -235,26 +236,26 @@ pub fn resolve_vera_urban(
     };
     // The farm buildings and monuments of the Countryside and Landmark
     // Extras: the named types the Rules define whose body art exists on this
-    // theater, the test the town buildings above pass.
+    // theater, the test the town buildings above pass; the theater's
+    // placeholder types never.
     let named = |names: &[String]| -> Vec<UrbanStructure> {
         names
             .iter()
+            .filter(|name| !excluded.contains(&name.to_ascii_uppercase().as_str()))
             .filter_map(|name| {
                 let id = rules
                     .building_ids
                     .iter()
                     .find(|id| id.eq_ignore_ascii_case(name))?;
                 let object = rules.object(id)?;
-                let image_id = registry.resolve_effective_image_id(id, &object.image);
-                crate::rules::art_data::building_body_shp_candidates(
-                    Some(registry),
+                body_art_exists(
+                    registry,
+                    id,
                     &object.image,
-                    &image_id,
                     theater_ext,
                     theater_name,
+                    &has_file,
                 )
-                .iter()
-                .any(|file| has_file(file))
                 .then(|| UrbanStructure {
                     name: id.clone(),
                     footprint: Some(footprint_for(art, id)),
@@ -430,6 +431,37 @@ fn spawn_wild(rules: &RuleSet) -> SpawnFoots {
     }
 }
 
+/// Whether building `id`'s body art exists on this theater: `has_file`
+/// answers for the names [`crate::rules::art_data::building_body_shp_candidates`]
+/// tries, or, when its art declares `Picture=`, for the picture's
+/// (docs/en/picture-model-art.md); the SHP names are then never asked.
+fn body_art_exists(
+    registry: &crate::rules::art_data::ArtRegistry,
+    id: &str,
+    rules_image: &str,
+    theater_ext: &str,
+    theater_name: &str,
+    has_file: &impl Fn(&str) -> bool,
+) -> bool {
+    if let Some((section, decl)) = registry.resolve_declared_picture(id, rules_image) {
+        return registry
+            .find_picture(section, decl, theater_name, |file| {
+                has_file(file).then_some(())
+            })
+            .is_some();
+    }
+    let image_id = registry.resolve_effective_image_id(id, rules_image);
+    crate::rules::art_data::building_body_shp_candidates(
+        Some(registry),
+        rules_image,
+        &image_id,
+        theater_ext,
+        theater_name,
+    )
+    .iter()
+    .any(|file| has_file(file))
+}
+
 /// The `TREExx` terrain objects authored towns of a theater stand along
 /// their streets (the same survey): temperate kinds, snow-laden ones on Snow
 /// and palms and cacti on Desert.
@@ -457,6 +489,15 @@ fn surveyed_urban_names(theater_name: &str) -> Option<Vec<&'static str>> {
             .flat_map(str::split_whitespace)
             .collect(),
     )
+}
+
+/// The `[THEATER.EXCLUDE]` row of `urban_survey.ini`: surveyed types whose art
+/// on that theater is not a whole building — Westwood's placeholder cube, or a
+/// facade drawn on one face — though the type has real art on other theaters.
+/// Body art exists for them, so only this row keeps them out of the theater's
+/// towns.
+fn excluded_urban_names(theater_name: &str) -> Vec<&'static str> {
+    surveyed_urban_names(&format!("{theater_name}.EXCLUDE")).unwrap_or_default()
 }
 
 /// Resolve the Ares `[Urban]` lists of `settings` against the processed Rules
@@ -554,6 +595,57 @@ mod tests {
         format!("[BuildingTypes]\n{types}[AI]\nNeutralTechBuildings={list}\n")
     }
 
+    /// Body art declared as `Picture=` exists when the picture's file does,
+    /// and the body SHP names are then never asked; without the key only
+    /// they are (docs/en/picture-model-art.md).
+    #[test]
+    fn a_declared_body_picture_answers_for_the_body_art() {
+        let registry = crate::rules::art_data::ArtRegistry::from_ini(&IniFile::from_str(
+            "[CAPIC]\nPicture=capic.png\n[CASHP]\nFoundation=2x2\n",
+        ));
+        let asked = std::cell::RefCell::new(Vec::new());
+        let has = |present: &'static str| {
+            let asked = &asked;
+            move |file: &str| {
+                asked.borrow_mut().push(file.to_string());
+                file == present
+            }
+        };
+        assert!(body_art_exists(
+            &registry,
+            "CAPIC",
+            "",
+            "tem",
+            "TEMPERATE",
+            &has("capic.png")
+        ));
+        assert_eq!(*asked.borrow(), ["capic.png"]);
+        asked.borrow_mut().clear();
+        assert!(!body_art_exists(
+            &registry,
+            "CAPIC",
+            "",
+            "tem",
+            "TEMPERATE",
+            &has("CTPIC.SHP")
+        ));
+        assert_eq!(
+            *asked.borrow(),
+            ["capic.png", "capic.webp"],
+            "the picture and its WebP twin, no SHP name"
+        );
+        asked.borrow_mut().clear();
+        assert!(body_art_exists(
+            &registry,
+            "CASHP",
+            "",
+            "tem",
+            "TEMPERATE",
+            &has("CTSHP.SHP")
+        ));
+        assert!(asked.borrow().iter().all(|file| !file.ends_with(".png")));
+    }
+
     /// The verified stock YR list and footprints through a narrow INI fixture.
     #[test]
     fn stock_yr_list_resolves_every_type_with_its_art_footprint() {
@@ -628,6 +720,7 @@ mod tests {
         assert_eq!(catalog[0].footprint[11], (3, 2));
     }
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn stock_contract_catalog_matches_selected_retail_startup() {
         let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
             return;
@@ -649,5 +742,73 @@ mod tests {
                 .collect::<Vec<_>>(),
             "selected retail neutral-tech list and every footprint cell"
         );
+    }
+
+    /// The names of a catalog list.
+    fn names(list: &[crate::map::rmg::phases::urban_areas::UrbanStructure]) -> Vec<&str> {
+        list.iter()
+            .map(|structure| structure.name.as_str())
+            .collect()
+    }
+
+    /// The catalog `resolve_vera_urban` builds for `theater` from `CALA01`,
+    /// `CALA04` and `CANWY05`, the first two also named as landmarks, with
+    /// body art present for every file name.
+    fn urban_catalog(
+        theater_ext: &str,
+        theater_name: &str,
+    ) -> crate::map::rmg::phases::urban_areas::UrbanCatalog {
+        let rules_ini = "[BuildingTypes]\n0=CALA01\n1=CALA04\n2=CANWY05\n\
+                         [CALA01]\nName=LA Keegan Produce\n\
+                         [CALA04]\nName=LA Apartments\n\
+                         [CANWY05]\nName=LA Big Apple\n";
+        let art = IniFile::from_str(
+            "[CALA01]\nFoundation=3x3\nNewTheater=yes\n\
+             [CALA04]\nFoundation=4x4\nNewTheater=yes\n\
+             [CANWY05]\nFoundation=4x4\nNewTheater=yes\n",
+        );
+        let mut rules = RuleSet::from_ini(&IniFile::from_str(rules_ini)).unwrap();
+        rules.install_art_fixture(crate::rules::art_data::ArtRegistry::from_ini(&art));
+        let extras = crate::map::rmg::extras::ExtrasSettings {
+            landmarks: vec!["CALA01".to_string(), "CALA04".to_string()],
+            ..Default::default()
+        };
+        resolve_vera_urban(
+            &rules,
+            &art,
+            &[],
+            &extras,
+            theater_ext,
+            theater_name,
+            0,
+            |_| true,
+        )
+    }
+
+    /// `CALA01`'s URBAN body art is Westwood's placeholder cube and
+    /// `CANWY05`'s is a facade drawn on one face (#5657): each theater that
+    /// excludes them leaves them out of its towns, while `CALA01` stays where
+    /// its art is whole.
+    #[test]
+    fn urban_excluded_types_stay_out_of_that_theater_only() {
+        let urban = urban_catalog("urb", "URBAN");
+        assert_eq!(names(&urban.structures), ["CALA04"]);
+        assert_eq!(names(&urban.landmarks), ["CALA04"]);
+        let temperate = urban_catalog("tem", "TEMPERATE");
+        assert!(names(&temperate.structures).contains(&"CALA01"));
+        assert!(!names(&temperate.structures).contains(&"CANWY05"));
+        assert!(names(&temperate.landmarks).contains(&"CALA01"));
+    }
+
+    /// Every exclude entry is a type the theater's survey row lists, so the row
+    /// never names a type the pass could not pick anyway.
+    #[test]
+    fn urban_exclude_rows_name_surveyed_types() {
+        for theater in ["TEMPERATE", "SNOW", "URBAN", "DESERT"] {
+            let surveyed = surveyed_urban_names(theater).unwrap_or_default();
+            for name in excluded_urban_names(theater) {
+                assert!(surveyed.contains(&name), "{theater}: {name}");
+            }
+        }
     }
 }

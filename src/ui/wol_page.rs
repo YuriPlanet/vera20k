@@ -23,31 +23,31 @@ use crate::ui::shell::page;
 use crate::ui::wol_chat::trim_line_end;
 use vera20k_gui::shell::new_edit::NewEdit;
 
-pub(crate) const PAGE_DIALOG: DialogResourceId = DialogResourceId(0x00CF);
-pub(crate) const RECEIVED_DIALOG: DialogResourceId = DialogResourceId(0x011E);
+pub const PAGE_DIALOG: DialogResourceId = DialogResourceId(0x00CF);
+pub const RECEIVED_DIALOG: DialogResourceId = DialogResourceId(0x011E);
 /// `0xCF`'s text to send and `0x11E`'s reply, both `0x540`.
-pub(crate) const TEXT: u16 = 0x540;
+pub const TEXT: u16 = 0x540;
 /// `0xCF`'s name edit.
-pub(crate) const NAME: u16 = 0x5C1;
+pub const NAME: u16 = 0x5C1;
 /// `0xCF`'s transcript (`LBS_NOSEL`).
-pub(crate) const PAGE_TRANSCRIPT: u16 = 0x5B5;
+pub const PAGE_TRANSCRIPT: u16 = 0x5B5;
 /// `0x11E`'s transcript (selectable, `LBS_NOTIFY`).
-pub(crate) const RECEIVED_TRANSCRIPT: u16 = 0x53F;
+pub const RECEIVED_TRANSCRIPT: u16 = 0x53F;
 /// Page (`0xCF`) and Send (`0x11E`).
-pub(crate) const SEND: u16 = 0x5C2;
-pub(crate) const CANCEL: u16 = 2;
+pub const SEND: u16 = 0x5C2;
+pub const CANCEL: u16 = 2;
 /// `0x11E`'s Back.
-pub(crate) const BACK: u16 = 0x686;
+pub const BACK: u16 = 0x686;
 /// `0xCF`'s locate status and `0x11E`'s reply-to name.
-pub(crate) const STATUS: u16 = 0x5C8;
-pub(crate) const REPLY_TO: u16 = 0x718;
+pub const STATUS: u16 = 0x5C8;
+pub const REPLY_TO: u16 = 0x718;
 /// The captions' statics, which gamemd creates without a control id: VERA's
 /// own handles for them in the trees.
-pub(crate) const NAME_CAPTION: u16 = 0xF001;
-pub(crate) const TEXT_CAPTION: u16 = 0xF002;
-pub(crate) const STATUS_CAPTION: u16 = 0xF003;
-pub(crate) const TITLE_CAPTION: u16 = 0xF004;
-pub(crate) const REPLY_TO_CAPTION: u16 = 0xF005;
+pub const NAME_CAPTION: u16 = 0xF001;
+pub const TEXT_CAPTION: u16 = 0xF002;
+pub const STATUS_CAPTION: u16 = 0xF003;
+pub const TITLE_CAPTION: u16 = 0xF004;
+pub const REPLY_TO_CAPTION: u16 = 0xF005;
 
 /// `EM_LIMITTEXT 9` on `0xCF`'s name (`0x0078D855`), which its locates
 /// read into 10 bytes and Send cuts to (`0x0078D39A`). VERA deviation: the
@@ -70,7 +70,7 @@ fn node(kind: NodeKind, id: u16) -> NodeSpec {
 
 /// A static at `align`: a caption with its string key, or a value its
 /// dialog's model shows.
-pub(crate) fn static_text(id: u16, key: Option<&str>, align: ShellAlign) -> NodeSpec {
+pub fn static_text(id: u16, key: Option<&str>, align: ShellAlign) -> NodeSpec {
     let node = node(NodeKind::Text, id).with(Prop::Align, Value::Int(align.0.into()));
     match key {
         Some(key) => node.label(key),
@@ -79,7 +79,7 @@ pub(crate) fn static_text(id: u16, key: Option<&str>, align: ShellAlign) -> Node
 }
 
 /// An owner-draw button and its caption key.
-pub(crate) fn button(id: u16, key: &str) -> NodeSpec {
+pub fn button(id: u16, key: &str) -> NodeSpec {
     node(NodeKind::Button, id).label(key)
 }
 
@@ -87,7 +87,7 @@ pub(crate) fn button(id: u16, key: &str) -> NodeSpec {
 /// to [`NAME_LIMIT`] byte characters (`0x4D1(1)`), the text (no
 /// `EM_LIMITTEXT`: its handler caps it), the transcript and the buttons,
 /// Page `0x5C2` created disabled.
-pub(crate) fn page_spec() -> NodeSpec {
+pub fn page_spec() -> NodeSpec {
     NodeSpec::new(NodeKind::Dialog)
         // SS_RIGHT, then two left-aligned statics and the status.
         .child(static_text(
@@ -123,7 +123,7 @@ pub(crate) fn page_spec() -> NodeSpec {
 
 /// `0x11E`'s widgets (`0x497`): the reply limited to 120 and empty, Send
 /// disabled.
-pub(crate) fn received_spec() -> NodeSpec {
+pub fn received_spec() -> NodeSpec {
     NodeSpec::new(NodeKind::Dialog)
         .child(static_text(
             TITLE_CAPTION,
@@ -173,7 +173,7 @@ fn set_enabled(c: &mut DialogController, dialog: DialogResourceId, id: u16, enab
 
 /// What a `0xCF` handler asks of the WOL service and its owner.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum WolPageAction {
+pub enum WolPageAction {
     /// API+0x60 for the name (a 0x6C-byte record, name at +0x24); the
     /// status `0x5C8` was cleared.
     Locate(String),
@@ -189,86 +189,25 @@ pub(crate) enum WolPageAction {
 /// Dialog `0xCF` while it exists: its rows and status; the rest is its
 /// widgets'.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct WolPageDialog {
-    pub(crate) lines: Vec<LanChatLine>,
+pub struct WolPageDialog {
+    pub lines: Vec<LanChatLine>,
     /// `0x5C8`: the locate result.
-    pub(crate) status: String,
-}
-
-/// The page reply window `{start [0xB76478], duration [0xB76480]}` in
-/// `timeGetTime() >> 4` ticks (`0x006C8C40`). Its writers: the static
-/// initializer `0x0077D160` and the game-start sink `0x007A7B82` (now, 0),
-/// the ANSI page sink in a match `0x007A93B9` (now, 300 = 4800 ms), and the
-/// `0xCF` prefill that uses it up (now, 0).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct PageReplyWindow {
-    start: i32,
-    duration: i32,
-}
-
-/// The ANSI page sink's window in a match (`0x007A93C9`).
-pub(crate) const REPLY_WINDOW_TICKS: i32 = 300;
-
-impl PageReplyWindow {
-    pub(crate) fn arm(&mut self, now: i32, duration: i32) {
-        *self = Self {
-            start: now,
-            duration,
-        };
-    }
-
-    /// `0x0078D8A1..0x0078D8CD`: the ticks left. `start` is never -1 after
-    /// the static initializer, so the elapsed branch always runs.
-    fn remaining(self, now: i32) -> i32 {
-        let elapsed = now.wrapping_sub(self.start);
-        if elapsed >= self.duration {
-            0
-        } else {
-            self.duration - elapsed
-        }
-    }
+    pub status: String,
 }
 
 /// The observer gate `0x0078D52A..0x0078D566`: with `[0xA8B538]` set, a
 /// name `_stricmp`-equal (`0x007C8D20`) to any connection node's.
-pub(crate) fn observer_refuses(out: bool, nodes: &[String], name: &str) -> bool {
+pub fn observer_refuses(out: bool, nodes: &[String], name: &str) -> bool {
     out && nodes.iter().any(|node| node.eq_ignore_ascii_case(name))
-}
-
-/// `timeGetTime() >> 4` (`0x006C8C40`).
-pub(crate) fn reply_window_now(time_get_time_ms: u64) -> i32 {
-    ((time_get_time_ms as u32) >> 4) as i32
 }
 
 /// The `0xCF` handlers on its widgets in `c` ([`PAGE_DIALOG`], the top
 /// dialog). `last` is `[0xB77E8C]`, process global and never reset at open.
 impl WolPageDialog {
-    /// `0x497`'s tail: the name emptied with `0x4B4`, which notifies
-    /// nothing. Focus stays on the dialog (`0x00622B50`'s
-    /// `SetFocus(hDialog)`) unless the reply window has time left: then the
-    /// name is the last pager `[0xB77E30]` (again `0x4B4`), the text edit
-    /// takes the focus, whose notification runs the text handler, and the
-    /// window restarts with no time.
-    pub(crate) fn open(
-        c: &mut DialogController,
-        window: &mut PageReplyWindow,
-        now: i32,
-        last_pager: Option<&str>,
-        last: &mut u16,
-    ) -> (Self, Vec<WolPageAction>) {
-        let mut page = Self::default();
-        let mut actions = Vec::new();
-        if window.remaining(now) > 0 {
-            actions = page.address(c, last_pager.unwrap_or_default(), last);
-            window.arm(now, 0);
-        }
-        (page, actions)
-    }
-
     /// The name set with `0x4B4` and the focus moved to the text edit, as
     /// `0x497` addresses the last pager; VERA's player card addresses its
     /// player the same way.
-    pub(crate) fn address(
+    pub fn address(
         &mut self,
         c: &mut DialogController,
         name: &str,
@@ -329,7 +268,7 @@ impl WolPageDialog {
 
     /// The focus moved from `old` to `new` (a press, or `SetFocus`): the old
     /// control's kill notification, then the new one's.
-    pub(crate) fn focus_moved(
+    pub fn focus_moved(
         &mut self,
         c: &mut DialogController,
         old: Option<u16>,
@@ -362,7 +301,7 @@ impl WolPageDialog {
     /// (`0x006118BF..0x006118DE`) hands straight back to the previous
     /// control. The focused edit keeps the focus and sees its kill and set
     /// notifications.
-    pub(crate) fn press_transcript_row(
+    pub fn press_transcript_row(
         &mut self,
         c: &mut DialogController,
         last: &mut u16,
@@ -378,7 +317,7 @@ impl WolPageDialog {
     /// A key or typed text while an edit has the focus; each admitted
     /// character and each edit notifies. Neither loop runs
     /// `IsDialogMessage`: Escape does nothing.
-    pub(crate) fn input(
+    pub fn input(
         &mut self,
         c: &mut DialogController,
         event: InputEvent,
@@ -416,7 +355,7 @@ impl WolPageDialog {
     }
 
     /// A button released over itself, or Enter's `BM_CLICK`.
-    pub(crate) fn activate(
+    pub fn activate(
         &mut self,
         c: &mut DialogController,
         control: u16,
@@ -457,7 +396,7 @@ impl WolPageDialog {
 
 /// What a `0x11E` handler asks of its owner.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum WolPageReceivedAction {
+pub enum WolPageReceivedAction {
     /// API+0xF8 to the reply-to name, and the echo into its own list.
     Send { name: String, text: Vec<u16> },
     /// Back: `0x007757E0(dlg, 0x5C2)`.
@@ -467,20 +406,20 @@ pub(crate) enum WolPageReceivedAction {
 /// Dialog `0x11E` while it exists: its rows and statics; the reply and the
 /// selection are its widgets' ([`RECEIVED_DIALOG`]).
 #[derive(Debug, Clone, Default)]
-pub(crate) struct WolPageReceived {
-    pub(crate) lines: Vec<LanChatLine>,
+pub struct WolPageReceived {
+    pub lines: Vec<LanChatLine>,
     /// `0x718`.
-    pub(crate) reply_to: String,
+    pub reply_to: String,
     /// `[0xB76E24]`, the selected buddy, as it was at open: only `0x116`
     /// writes it, and nothing under `0x11E` takes input while it exists.
-    pub(crate) fallback: String,
+    pub fallback: String,
     /// Opened by `0x116`'s Page (`0x0079EA23`): modal over the Buddy List
     /// instead of modeless over the empty backdrop.
-    pub(crate) modal: bool,
+    pub modal: bool,
 }
 
 impl WolPageReceived {
-    pub(crate) fn new(fallback: &str, modal: bool) -> Self {
+    pub fn new(fallback: &str, modal: bool) -> Self {
         Self {
             fallback: fallback.to_owned(),
             modal,
@@ -491,7 +430,7 @@ impl WolPageReceived {
     /// `0x0079DA90`: from the selected row (row 0 without one) to the end,
     /// the first row starting `(` with a `)`: the text before that `)`
     /// without its `(`s; else `[0xB76E24]`.
-    pub(crate) fn pager_from_list(&self, c: &DialogController) -> String {
+    pub fn pager_from_list(&self, c: &DialogController) -> String {
         let start = match c.prop(RECEIVED_DIALOG, RECEIVED_TRANSCRIPT, Prop::Selected) {
             Some(Value::Int(row)) => usize::try_from(*row).unwrap_or(0),
             _ => 0,
@@ -509,7 +448,7 @@ impl WolPageReceived {
     }
 
     /// `LBN_SELCHANGE` on `row`: the reply-to follows the selection.
-    pub(crate) fn select(&mut self, c: &mut DialogController, row: usize) {
+    pub fn select(&mut self, c: &mut DialogController, row: usize) {
         if row < self.lines.len() {
             c.set_prop(
                 RECEIVED_DIALOG,
@@ -522,7 +461,7 @@ impl WolPageReceived {
     }
 
     /// A key or typed text while the reply has the focus.
-    pub(crate) fn input(
+    pub fn input(
         &mut self,
         c: &mut DialogController,
         event: InputEvent,
@@ -549,7 +488,7 @@ impl WolPageReceived {
     }
 
     /// Send (`0x0079DB50`'s `0x5C2`) or Back.
-    pub(crate) fn activate(
+    pub fn activate(
         &mut self,
         c: &mut DialogController,
         control: u16,
@@ -671,34 +610,6 @@ mod tests {
         );
     }
 
-    /// A typed name keeps VERA's 24 characters through the edit, both
-    /// locates and Send, cut by character: `ø` is two bytes in UTF-8.
-    #[test]
-    fn a_typed_page_name_keeps_24_characters() {
-        let mut c = page_controller();
-        let mut last = TEXT;
-        let mut page = WolPageDialog::default();
-        press(&mut page, &mut c, NAME, &mut last);
-        let name = format!("Bjørn{}", "x".repeat(19));
-        page.input(&mut c, typed(&format!("{name}y")), &mut last);
-        assert_eq!(text(&c, PAGE_DIALOG, NAME), name);
-        assert_eq!(
-            page.input(&mut c, TAB, &mut last),
-            vec![
-                WolPageAction::Locate(name.clone()),
-                WolPageAction::Locate(name.clone())
-            ]
-        );
-        page.input(&mut c, typed("hi"), &mut last);
-        assert_eq!(
-            page.input(&mut c, ENTER, &mut last),
-            vec![WolPageAction::Send {
-                name,
-                text: "hi".encode_utf16().collect()
-            }]
-        );
-    }
-
     #[test]
     fn tab_from_the_name_locates_twice() {
         let mut c = page_controller();
@@ -718,41 +629,6 @@ mod tests {
         // Tab back from the text field only moves the focus.
         assert!(page.input(&mut c, TAB, &mut last).is_empty());
         assert_eq!(c.focused_control(PAGE_DIALOG), Some(NAME));
-    }
-
-    #[test]
-    fn an_open_inside_the_reply_window_prefills_the_pager_once() {
-        let mut window = PageReplyWindow::default();
-        let mut last = NAME;
-        let open = |window: &mut PageReplyWindow, now, last: &mut u16| {
-            let mut c = page_controller();
-            let (_, actions) = WolPageDialog::open(&mut c, window, now, Some("Tanya"), last);
-            (c, actions)
-        };
-        // The static initializer's window has no time.
-        let (c, actions) = open(&mut window, 50, &mut last);
-        assert!(
-            actions.is_empty()
-                && c.focused_control(PAGE_DIALOG).is_none()
-                && text(&c, PAGE_DIALOG, NAME).is_empty()
-        );
-        window.arm(1_000, REPLY_WINDOW_TICKS);
-        let (c, actions) = open(&mut window, 1_299, &mut last);
-        assert_eq!(text(&c, PAGE_DIALOG, NAME), "Tanya");
-        assert_eq!(c.focused_control(PAGE_DIALOG), Some(TEXT));
-        // The text edit's focus notification sees `last == 0x5C1`.
-        assert_eq!(actions, vec![WolPageAction::Locate("Tanya".into())]);
-        assert_eq!(last, TEXT);
-        assert!(!enabled(&c, PAGE_DIALOG, SEND));
-        // The prefill used the window up.
-        let (c, _) = open(&mut window, 1_300, &mut last);
-        assert!(c.focused_control(PAGE_DIALOG).is_none());
-        window.arm(1_000, REPLY_WINDOW_TICKS);
-        let (c, _) = open(&mut window, 1_300, &mut last);
-        assert!(
-            c.focused_control(PAGE_DIALOG).is_none(),
-            "300 ticks elapsed: no time left"
-        );
     }
 
     #[test]

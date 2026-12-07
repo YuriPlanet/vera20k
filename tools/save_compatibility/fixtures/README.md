@@ -25,6 +25,52 @@ and executes the saved command before it accepts the fixture.
 | `main-06789b62b.sav` | `06789b62b` (pre-release) | `skirmish` |
 | `main-8d55b4a73.sav` | `8d55b4a73` (pre-release) | `skirmish` |
 | `main-8852f7a76.sav` | `8852f7a76` (pre-release) | `skirmish` |
+| `main-bc55c35e7.sav` | `bc55c35e7` (pre-release) | `skirmish` |
+| `main-30e9a0f38.sav` | `30e9a0f38` (pre-release) | `skirmish` |
+| `main-a33fcac81.sav` | `a33fcac81` (Wasm extension modules) | `skirmish` |
+| `main-d17e45e42.sav` | `d17e45e42` (Wasm module control points) | `skirmish` |
+| `main-2e39b88dd.sav` | `2e39b88dd` (Wasm modules and ArtImageSwap) | `skirmish` |
+| `main-2e67ebaa8.sav` | `2e67ebaa8` (pre-release merge) | `skirmish` |
+| `main-fb29ff473.sav` | `fb29ff473` (Wasm modules, ArtImageSwap and NPatch) | `skirmish` |
+| `main-b268ba798.sav` | `b268ba798` (Wasm module control points, ArtImageSwap and NPatch) | `skirmish` |
+| `main-0b918d053.sav` | `0b918d053` (Wasm client modules on the control points) | `skirmish` |
+| `main-c3609b58a.sav` | `c3609b58a` (per-house driver policy, PR #4576) | `skirmish` |
+| `main-a17a144ca.sav` | `a17a144ca` (shared Chronosphere and Temporal warp-out flag) | `temporal` |
+| `npatch-1ec2905bba.sav` | `1ec2905bba` (NPatch launch setting and NPExt fixes) | `skirmish` |
+| `v0.4.3.sav` | `f0e5a0ebb` | `skirmish` |
+| `main-91a672bbb.sav` | `91a672bbb` (Wasm module house production, PR #5410; unit sensor cells, PR #4890) | `skirmish` |
+| `main-3d1927ff9.sav` | `3d1927ff9` (No Harvester Auto-Attack) | `skirmish` |
+| `sparse-349f00aba.sav` | `349f00aba` (sparse building facts) | `skirmish` |
+| `main-384dc4046.sav` | `384dc4046` (one map owner) | `skirmish` |
+| `storms-272bc4f52.sav` | `272bc4f52` (concurrent Lightning Storms, PR #5388) | `skirmish` |
+| `vera-ai-96902ab33.sav` | `96902ab33` (VERA AI) | `skirmish` |
+| `vera-commander-7c6657113.sav` | `7c6657113` (Brutal VERA commander) | `skirmish` |
+| `ra2-drop-640d23603.sav` | `640d23603` (RA2 deployment sound) | `skirmish` |
+| `ra2-drop-164fa3ba3.sav` | `164fa3ba3` (commander and RA2 deployment sound) | `skirmish` |
+| `main-a37147b3f.sav` | `a37147b3f` (extension switches, PR #5524) | `skirmish` |
+| `brutal-queues-e54fc3786.sav` | `e54fc3786` (Brutal VERA player queues) | `commander` |
+| `brutal-queues-a4464d4c8.sav` | `a4464d4c8` (player queues and NPatch side rules) | `commander` |
+| `ra2-ai-7f10b24a6.sav` | `7f10b24a6` (RA2 Mode base defense values) | `skirmish` |
+| `derelicts-d544daedb.sav` | `d544daedb` (derelict building power latch) | `skirmish` |
+| `main-manager-stores.sav` | `b27dea44e8` (manager stores in the snapshot envelope and the Bomb cache removed) | `skirmish` |
+| `derelict-manager-stores.sav` | `f62cad1ae` (derelict power and manager stores) | `skirmish` |
+| `ra2-ai-4a3b3ab31.sav` | `4a3b3ab31` (RA2 Mode base defense values, derelict power and manager stores) | `skirmish` |
+| `main-4ffbf189b5.sav` | `4ffbf189b5` (Phobos airstrike marker owner, PR #5688) | `skirmish` |
+| `main-a91ae1cbb3.sav` | `a91ae1cbb3` (Phobos AlternateFLH weapon offsets, PR #5731) | `skirmish` |
+| `main-9b32d6cbd2.sav` | `9b32d6cbd2` (Phobos custom radiation types, PR #5764) | `skirmish` |
+| `main-f5624a8ba.sav` | `f5624a8bac` (Phobos AutoDeath and PassengerDeletion, PR #5835) | `skirmish` |
+
+The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
+`git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
+modules writers are in PR #5183: fetch `pull/5183/head` before checking out
+`a33fcac81` or `2e39b88dd`. The NPatch writers are in PR #5172: fetch
+`pull/5172/head` before checking out `2e67ebaa8` or `fb29ff473`. The control points writers are in PR #5245: fetch
+`pull/5245/head` before checking out `d17e45e42` or `b268ba798`. The client
+modules writer is in PR #5251: fetch `pull/5251/head` before checking out
+`0b918d053`. Fetch `pull/4576/head` for the driver-policy writer `c3609b58a`. The
+`2e67ebaa8` row is the writer after NPatch left the build flags: its layout
+`0xE5279FB2` stores each processed rules layer's NPatch key reads beside
+Tiberian Sun's web fields, which `30e9a0f38` predated.
 
 The ordinary worlds use `compat.map`, a flat 3×3 terrain and an authored
 APC type. At tick 91 the Americans player has 1,000 credits. The pending
@@ -48,6 +94,47 @@ a `POST` overlay using the same picture. The writer at `eb05f451e` included
 both types' image state in the rules digest before the alternate-theater ART
 flag existed. Its test checks both registries after conversion.
 
+The `1ec2905bba` writer is in PR #5250: fetch `pull/5250/head` before checking
+out the revision. Its `0xC3475E7D` layout is the first with the NPatch launch
+setting and NPExt fields; the sparse-state writer reads it at the same
+positional bytes under layout `0xE0334F41`, and the map owner's writer under
+`0xB3B99F82`.
+
+`v0.4.3.sav` comes from the v0.4.3 release commit and shares that layout. The
+`91a672bbb` writer on main adds the Wasm modules' house production state
+(RFC 0001 0.3.0) and the cell each unit's sensor circle sits at, layout
+`0x990DEC1E`. The `3d1927ff9` writer adds VERA's No Harvester Auto-Attack
+match option, layout `0xD9EF86C1`. The `384dc4046` writer nests the world's
+MapClass fields in one `WorldMap` at the same positional bytes, layout
+`0xB3B99F82`. The concurrent Lightning Storms writer `272bc4f52` is in PR #5388:
+fetch `pull/5388/head` before checking it out. It adds the extra storms,
+layout `0xD7451610`. The VERA AI writer `96902ab33` adds the AI each House
+plays, layout `0xE1C54EBA`. The commander writer at `7c6657113` uses layout
+`0xCB17F74B` and retains each Brutal house’s controller and scouting state.
+The extension-switch writer at `a37147b3f` stores each processed rules
+layer’s Phobos key reads and the Phobos launch setting, layout `0xC6F91C13`.
+Older writers stored neither: their games played with Phobos decided by no
+key and the setting Auto, which the conversion restores. The RA2 Mode AI
+writer `7f10b24a6` adds each BuildingType's base defense values, layout
+`0xB7E15F39`, and `4a3b3ab31` combines them with the derelict power latch and
+envelope manager stores, layout `0xAF527369`. Both are in PR #5673: fetch
+`pull/5673/head` before checking either out. The airstrike marker-owner writer
+`4ffbf189b5` adds the marker owner to the saved airstrike state, layout
+`0xFA6F5E61`; it is the first writer after `4a3b3ab31` that changes the current
+snapshot layout. The Phobos AlternateFLH writer `a91ae1cbb3` adds the sixth
+`AlternateFLH5` port, UnitType extra-turret fields and `AlternateFLH` ART gates
+to `WeaponOffsets` (PR #5731), layout `0x9F613D16`. The Phobos custom radiation
+writer `9b32d6cbd2` keys active radiation sites by identity and records each
+site's cells (`RadiationStateWire` and `RadSite.id`), and stores Phobos'
+fallback Houses in every build (`Projectile.phobos_firer_house` and
+`ProjectilePayload.source_house`), PR #5764, layout `0x914E4CE9`.
+
+The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
+erase head and a clear warp-out flag. The shooter still holds its Attack order.
+Loading and applying the queued tick-92 speed change leaves the unit able to act
+and advances the shooter's erase progress from 1000 to 992. Both sides of the
+link survive the next ordinary save and cold reload.
+
 To reproduce a fixture, create a detached worktree at its writer commit. Run
 the following from that worktree with your current checkout available at
 `/path/to/current`. The helper stages an authored scenario and the revision's
@@ -70,3 +157,11 @@ serialize their type families from a HashMap. Two independent writes put
 Animation first in one file and Vehicle first in the other. Their headers,
 rules hashes and restored results matched. `SHA256SUMS` identifies the
 specific bytes frozen for the tests.
+
+The `commander` case uses the game's compressed save format for a partially paid
+APC in Brutal VERA's vehicle queue.
+The writer and the desktop loading test check that the APC, its progress and
+its unpaid balance survive loading. The production test also exercises a
+script taking over the same queue during construction.
+Two runs can store the processed INI keys in a different order. The checksum
+identifies the committed save.

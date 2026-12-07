@@ -23,9 +23,8 @@
 use std::collections::HashMap;
 
 use super::{
-    CURSOR_TIMER_UNIT_MS, CursorHotspot, CursorId, PlanningBadge, SoftwareCursor,
-    SoftwareCursorFrame, SoftwareCursorSequence, build_cursor_frame, frame_to_canvas_rgba,
-    load_mouse_shape, next_art_id, resolve_hotspot,
+    CURSOR_TIMER_UNIT_MS, CursorHotspot, CursorId, SoftwareCursor, SoftwareCursorFrame,
+    SoftwareCursorSequence, build_cursor_frame, load_mouse_shape, next_art_id, resolve_hotspot,
 };
 use crate::assets::asset_manager::AssetManager;
 use crate::render::batch::BatchRenderer;
@@ -35,7 +34,7 @@ use crate::rules::ares_mouse_cursor::{HOTSPOT_CENTRE, HOTSPOT_FAR, MouseCursor, 
 /// The compiled-table row each stock id draws, and whether it is the row's
 /// radar (`mini`) set; `None` for [`CursorId::Ares`]. The ranges in
 /// `CURSOR_DEFS` are these rows' (`stock_ids_draw_their_rows_through_the_list`).
-pub(crate) const fn vanilla_row(id: CursorId) -> Option<(u16, bool)> {
+pub const fn vanilla_row(id: CursorId) -> Option<(u16, bool)> {
     use CursorId as Id;
     Some(match id {
         Id::Default => (0, false),
@@ -198,13 +197,14 @@ pub(super) fn hotspot(cursor: &MouseCursor) -> CursorHotspot {
 /// (`app::input::ares_cursor::draws_through_list`): every entry of `cursors`
 /// with its main set and, when it has radar frames, its radar set, keyed by
 /// [`CursorId::Ares`]. Frames shared by several entries share one texture.
-pub(crate) fn build_ares_software_cursor(
+pub fn build_ares_software_cursor(
     gpu: &GpuContext,
     batch: &BatchRenderer,
     asset_manager: &AssetManager,
     cursors: &MouseCursors,
+    sizes: crate::render::interface_picture::PictureSizes<'_>,
 ) -> Option<SoftwareCursor> {
-    let (shp, palette) = load_mouse_shape(asset_manager)?;
+    let art = load_mouse_shape(asset_manager, sizes)?;
     let mut frames: HashMap<usize, Option<SoftwareCursorFrame>> = HashMap::new();
     let mut sequences = HashMap::new();
     for (index, cursor) in cursors.iter() {
@@ -222,7 +222,7 @@ pub(crate) fn build_ares_software_cursor(
                 .filter_map(|frame| {
                     frames
                         .entry(frame)
-                        .or_insert_with(|| build_cursor_frame(gpu, batch, &shp, &palette, frame))
+                        .or_insert_with(|| build_cursor_frame(gpu, batch, &art, frame))
                         .clone()
                 })
                 .collect();
@@ -234,7 +234,7 @@ pub(crate) fn build_ares_software_cursor(
                 SoftwareCursorSequence {
                     frames: sequence_frames,
                     interval_ms,
-                    hotspot: resolve_hotspot(hotspot(cursor), &shp),
+                    hotspot: resolve_hotspot(hotspot(cursor), &art),
                 },
             );
         }
@@ -246,18 +246,13 @@ pub(crate) fn build_ares_software_cursor(
     })?;
     let planning_badges = [76, 77].map(|row| {
         let frame = usize::try_from(cursors.get(row)?.frame).ok()?;
-        Some(PlanningBadge {
-            width: i32::from(shp.width),
-            height: i32::from(shp.height),
-            rgba: frame_to_canvas_rgba(&shp, frame, &palette).ok()?,
-        })
+        art.badge(frame)
     });
     Some(SoftwareCursor {
         sequences,
         planning_badges,
         ares: true,
-        shp,
-        palette,
+        art,
         art_id: next_art_id(),
     })
 }
@@ -305,47 +300,5 @@ mod tests {
                 "{id:?}"
             );
         }
-    }
-
-    /// `0x5BDC8C` draws the main set of an entry without radar frames even
-    /// for the radar; a `-1` radar count is one still frame.
-    #[test]
-    fn radar_sets_fall_back_to_the_main_frames() {
-        let cursors = MouseCursors::default();
-        let deploy = cursors.get(index::DEPLOY).unwrap();
-        assert_eq!(layout(deploy, true), layout(deploy, false));
-        let paradrop = cursors.get(index::PARA_DROP).unwrap();
-        assert_eq!(layout(paradrop, true), Some((516, 1, 64)));
-        let mut sequences = HashMap::new();
-        let sequence = || SoftwareCursorSequence {
-            frames: Vec::new(),
-            interval_ms: 0,
-            hotspot: [0.0, 0.0],
-        };
-        sequences.insert(
-            CursorId::Ares {
-                index: index::DEPLOY as u16,
-                mini: false,
-            },
-            sequence(),
-        );
-        sequences.insert(
-            CursorId::Ares {
-                index: 0,
-                mini: false,
-            },
-            sequence(),
-        );
-        let deploy_mini = lookup(
-            &sequences,
-            CursorId::Ares {
-                index: index::DEPLOY as u16,
-                mini: true,
-            },
-        );
-        assert!(std::ptr::eq(
-            deploy_mini.unwrap(),
-            lookup(&sequences, CursorId::Deploy).unwrap()
-        ));
     }
 }

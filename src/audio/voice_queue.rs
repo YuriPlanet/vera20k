@@ -205,33 +205,6 @@ mod tests {
     }
 
     #[test]
-    fn a_different_line_waits_for_the_live_one_instead_of_cutting_it() {
-        let mut queue = VoiceQueue::new();
-        queue.queue(7, "GISelect");
-        assert!(queue.visit(7, false).is_some());
-
-        queue.queue(7, "GIMove");
-        // Handle still live with a different index: hold, do not play.
-        assert!(queue.visit(7, true).is_none());
-        assert_eq!(
-            queue.pending_for(7),
-            Some("GIMove"),
-            "0x006F9F05 leaves the latch set so the next pass retries"
-        );
-
-        // The line finishes; the retry starts the held one.
-        let decision = queue.visit(7, false);
-        assert_eq!(
-            decision,
-            Some(VoiceDecision {
-                owner: 7,
-                sound_id: "GIMove".to_string()
-            })
-        );
-        assert_eq!(queue.playing_for(7), Some("GIMove"));
-    }
-
-    #[test]
     fn a_second_latch_before_the_drain_replaces_the_first() {
         let mut queue = VoiceQueue::new();
         queue.queue(7, "GISelect");

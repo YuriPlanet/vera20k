@@ -207,6 +207,20 @@ fn pause_control(
     events(server, client, &bytes, now_ms).remove(0)
 }
 
+fn speed_control(
+    server: &mut RelayServer,
+    client: &mut ClientSession,
+    id: u64,
+    frames_per_second: u16,
+    now_ms: u64,
+) -> OrderEvent {
+    let mut bytes = Vec::new();
+    client
+        .control_ordering_speed(id, frames_per_second, &mut bytes)
+        .unwrap();
+    events(server, client, &bytes, now_ms).remove(0)
+}
+
 fn pace_report(
     server: &mut RelayServer,
     client: &mut ClientSession,
@@ -998,6 +1012,93 @@ fn a_pause_holds_the_wait_before_speeding_up() {
     assert_eq!(ordering(&server).pace.rate, 30);
     server.advance_clock(150_000, unix(150_000));
     assert_eq!(ordering(&server).pace.rate, 45);
+}
+
+/// VERA (README "Speed"): a player's game speed waits until every player's
+/// game reads it, then appends one entry naming them and runs the clock at
+/// it; their next change waits out the cooldown. Each refusal says why, and
+/// so does every retry of it.
+#[test]
+fn a_game_speed_waits_for_every_player_and_its_cooldown() {
+    let key = SecretKey::new([73; 32]);
+    let (mut server, mut first, mut second) = paced_room(&key);
+    assert!(matches!(
+        speed_control(&mut server, &mut first, 0, 0, 500),
+        OrderEvent::SpeedStatus {
+            supported_sources: 1,
+            request_id: 0,
+            refused: None,
+            ..
+        }
+    ));
+    assert!(matches!(
+        speed_control(&mut server, &mut first, 1, 30, 500),
+        OrderEvent::SpeedStatus {
+            refused: Some(SpeedRefusal::Unavailable),
+            ..
+        }
+    ));
+    assert_eq!(
+        ordering(&server).pace.ceiling,
+        45,
+        "the second game reads none"
+    );
+    speed_control(&mut server, &mut second, 0, 0, 500);
+    assert!(matches!(
+        speed_control(&mut server, &mut first, 2, 30, 600),
+        OrderEvent::SpeedStatus {
+            supported_sources: 3,
+            request_id: 2,
+            refused: None,
+            ..
+        }
+    ));
+    let pace = &ordering(&server).pace;
+    assert_eq!((pace.ceiling, pace.rate), (30, 30));
+    let changed = 600 + SPEED_COOLDOWN_MS;
+    for now_ms in [changed - 1, changed] {
+        assert!(matches!(
+            speed_control(&mut server, &mut first, 3, 45, now_ms),
+            OrderEvent::SpeedStatus {
+                request_id: 3,
+                refused: Some(SpeedRefusal::Cooldown),
+                ..
+            }
+        ));
+    }
+    assert_eq!(ordering(&server).pace.ceiling, 30);
+    speed_control(&mut server, &mut first, 4, 45, changed);
+    assert_eq!(ordering(&server).pace.ceiling, 45);
+    let speeds: Vec<_> = server
+        .rooms
+        .get_mut(&[5; 16])
+        .and_then(|room| room.ordering.as_mut())
+        .unwrap()
+        .full_history()
+        .into_iter()
+        .filter(|record| record[0] == SPEED_EVENT)
+        .map(|record| (u16::from_le_bytes([record[13], record[14]]), record[15]))
+        .collect();
+    assert_eq!(speeds, [(30, 0), (45, 0)]);
+}
+
+/// VERA (README "Speed"): once a player sets a game speed, pacing raises
+/// the clock back to it and no faster.
+#[test]
+fn pacing_raises_the_clock_no_faster_than_the_game_speed_set() {
+    use OrderPace::*;
+    let key = SecretKey::new([73; 32]);
+    let (mut server, mut first, mut second) = paced_room(&key);
+    for peer in [&mut first, &mut second] {
+        speed_control(&mut server, peer, 0, 0, 500);
+    }
+    speed_control(&mut server, &mut first, 1, 30, 500);
+    for peer in [&mut first, &mut second] {
+        pace_report(&mut server, peer, KeepingUp, 30, 1000);
+    }
+    server.advance_clock(1000, unix(1000));
+    server.advance_clock(40_000, unix(40_000));
+    assert_eq!(ordering(&server).pace.rate, 30);
 }
 
 #[test]
@@ -3153,22 +3254,31 @@ fn a_player_silent_for_ten_minutes_departs_through_the_stream() {
     );
 }
 
-/// The silent sources in the STATUS answering `player`'s ordering probe.
-pub(super) fn told_silent(
+/// The STATUS answering `player`'s ordering probe.
+pub(super) fn probe_status(
     server: &mut RelayServer,
     player: &mut ClientSession,
     now_ms: u64,
-) -> u32 {
+) -> OrderStatus {
     let mut bytes = Vec::new();
     let probe = raw_uplink(crate::link::FLAG_PROBE, 1, &[]);
     player.encode(CONTROL, &probe, &mut bytes).unwrap();
     events(server, player, &bytes, now_ms)
         .into_iter()
         .find_map(|event| match event {
-            OrderEvent::Status(status) => Some(status.silent_sources),
+            OrderEvent::Status(status) => Some(status),
             _ => None,
         })
         .expect("a STATUS")
+}
+
+/// The silent sources in the STATUS answering `player`'s ordering probe.
+pub(super) fn told_silent(
+    server: &mut RelayServer,
+    player: &mut ClientSession,
+    now_ms: u64,
+) -> u32 {
+    probe_status(server, player, now_ms).silent_sources
 }
 
 #[test]
@@ -3189,6 +3299,47 @@ fn a_player_silent_for_ten_seconds_is_named_to_the_others_until_heard_again() {
     // Any packet ends it: here the silent player's own probe.
     assert_eq!(told_silent(&mut server, &mut second, silent_at + 1), 0);
     assert_eq!(told_silent(&mut server, &mut first, silent_at + 2), 0);
+}
+
+/// VERA: a player whose game lags for `BEHIND_NOTICE_MS` and then reports
+/// it runs fewer frames than are sealed is named to every player, itself
+/// too, and named silent only while silent, until it has kept up for
+/// `BEHIND_CLEAR_MS`: neither a gap in its reports nor a report right after
+/// one ends it.
+#[test]
+fn a_player_lagging_ten_seconds_and_still_behind_is_named_until_it_keeps_up() {
+    use OrderPace::*;
+    let key = SecretKey::new([73; 32]);
+    let (mut server, mut first, mut second) = paced_room(&key);
+    let named = |server: &mut RelayServer, player: &mut ClientSession, at| {
+        let status = probe_status(server, player, at);
+        (status.silent_sources, status.behind_sources)
+    };
+    for at in (1000..=9000).step_by(1000) {
+        tick_report(&mut server, &mut second, CatchingUp, 35, Some(5_000), at);
+    }
+    // Behind 9 seconds into the lag, then catching up 10 seconds in.
+    tick_report(&mut server, &mut second, Behind, 20, Some(40_000), 10_000);
+    assert_eq!(named(&mut server, &mut first, 10_000), (0, 0));
+    tick_report(
+        &mut server,
+        &mut second,
+        CatchingUp,
+        35,
+        Some(5_000),
+        11_000,
+    );
+    assert_eq!(named(&mut server, &mut first, 11_000), (0, 0));
+    tick_report(&mut server, &mut second, Behind, 20, Some(40_000), 12_000);
+    assert_eq!(named(&mut server, &mut first, 12_000), (0, 0b10));
+    assert_eq!(named(&mut server, &mut second, 12_000), (0, 0b10));
+    assert_eq!(named(&mut server, &mut first, 22_000), (0b10, 0));
+    for at in (23_000..=27_000).step_by(1000) {
+        tick_report(&mut server, &mut second, KeepingUp, 30, Some(5_000), at);
+        assert_eq!(named(&mut server, &mut first, at), (0, 0b10));
+    }
+    tick_report(&mut server, &mut second, KeepingUp, 30, Some(5_000), 28_000);
+    assert_eq!(named(&mut server, &mut first, 28_000), (0, 0));
 }
 
 #[test]
@@ -3557,6 +3708,39 @@ fn startup_sets_aside_only_leftovers_of_ended_matches() {
         journals.create([0x0c; 16], 45, 2).err().unwrap().kind(),
         std::io::ErrorKind::AlreadyExists
     );
+}
+
+#[test]
+fn a_failed_removal_waits_for_the_timed_retry_and_a_later_room_does_not_retry_it() {
+    let directory = TestDirectory::new();
+    let mut journals =
+        crate::journal::JournalDirectory::open(&directory.0, std::time::SystemTime::now()).unwrap();
+    let first = [5; 16];
+    let journal = journals.create(first, 45, 2).unwrap();
+    let room = directory.0.join("05".repeat(16));
+    // A stray file keeps the directory, so its removal fails.
+    std::fs::write(room.join("stray"), b"").unwrap();
+    journals.cleanup(journal, false);
+    assert!(room.is_dir());
+    let held = journals.reserved(&first).unwrap();
+    assert_eq!(journals.total(), held);
+    // The stray file is gone, so the removal would succeed now.
+    std::fs::remove_file(room.join("stray")).unwrap();
+
+    let second = [6; 16];
+    let journal = journals.create(second, 45, 2).unwrap();
+    journals.cleanup(journal, false);
+    assert!(!directory.0.join("06".repeat(16)).exists());
+    // The other room's removal did not run: it waits for the timed retry.
+    assert!(room.is_dir());
+    assert_eq!(journals.reserved(&first), Some(held));
+    assert_eq!(journals.total(), held);
+    assert_eq!(journals.growth(), 0);
+
+    journals.retry(0);
+    assert!(!room.exists());
+    assert_eq!(journals.reserved(&first), None);
+    assert_eq!(journals.total(), 0);
 }
 
 #[test]

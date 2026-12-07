@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
 //! `asset` — headless browser for retail RA2/YR assets, for automated callers.
 //!
 //! Every verb prints JSON to stdout, including failures, so a caller parsing
@@ -33,6 +37,23 @@ impl From<ErrorReport> for RunError {
 fn main() {
     // Logs go to stderr; stdout is reserved for the JSON payload.
     let _ = vera20k::util::logging::init_stderr_logger("warn");
+
+    // Wasm module and MIX packaging verbs take their own arguments and need no
+    // retail install.
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    if let Some((verb, rest)) = argv.split_first()
+        && let Some(result) = vera20k::asset_tools::verb_wasm::run(verb, rest)
+            .or_else(|| vera20k::asset_tools::verb_mix::run(verb, rest))
+    {
+        match result {
+            Ok(report) => println!("{report}"),
+            Err(error) => {
+                print_error(&error, Some("run `asset --help` for the verb list"));
+                std::process::exit(EXIT_FAILED);
+            }
+        }
+        return;
+    }
 
     let cli = match args::parse(std::env::args().skip(1)) {
         Ok(cli) => cli,
@@ -210,6 +231,20 @@ fn run(cli: Cli) -> Result<(), RunError> {
             println!("{}", to_json(&report));
         }
 
+        Verb::ExportPicture { name } => {
+            mount_theater(&mut manager, cli.theater.as_deref())?;
+            let report =
+                vera20k::asset_tools::verb_export_picture::run(&manager, &name, &cli.render)?;
+            println!("{}", to_json(&report));
+        }
+
+        Verb::ExportModel { name } => {
+            mount_theater(&mut manager, cli.theater.as_deref())?;
+            let report =
+                vera20k::asset_tools::verb_export_model::run(&manager, &name, &cli.render)?;
+            println!("{}", to_json(&report));
+        }
+
         Verb::CsfGet { key } => {
             let report = verb_csf::get(&manager, &key, &cli.csf)?;
             println!("{}", to_json(&report));
@@ -270,6 +305,23 @@ fn run(cli: Cli) -> Result<(), RunError> {
         }
     }
 
+    Ok(())
+}
+
+/// `--theater`: mount the theater's archives before the export looks up its
+/// files.
+fn mount_theater(
+    manager: &mut vera20k::assets::asset_manager::AssetManager,
+    theater: Option<&str>,
+) -> Result<(), ErrorReport> {
+    if let Some(theater) = theater
+        && vera20k::map::theater::load_theater(manager, theater).is_none()
+    {
+        return Err(ErrorReport {
+            error: format!("unknown theater {theater}"),
+            hint: Some("TEMPERATE, SNOW, URBAN, DESERT, NEWURBAN or LUNAR".into()),
+        });
+    }
     Ok(())
 }
 

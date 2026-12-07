@@ -135,7 +135,7 @@ fn animated_base_replays_in_fixed_passes_with_strict_order_pixels() {
             0,
             wgpu::LoadOp::Clear(wgpu::Color::WHITE),
         );
-        gpu.queue.submit([encoder.finish()]);
+        let _ = gpu.queue.submit([encoder.finish()]);
         terrain.prepare(&gpu.device, &color, &dv, batch.camera_uniform());
         let (_, _, gpu_ms) = timer.measure(&gpu, |encoder| {
             draw_native_object_pass(
@@ -182,9 +182,9 @@ fn animated_base_replays_in_fixed_passes_with_strict_order_pixels() {
         "colour equals strict parent order"
     );
     assert!(output[1] == expected[1], "Z equals strict parent order");
-    // Ordinary buildings, packed bodies of every selector and Z policy (one
-    // wave: 2 passes, 3 where WebGL2 snapshots apart), Z-tested shadows (a
-    // read-only interval: 3 passes, 4 where WebGL2 reduces it), no-Z shadows
+    // Ordinary buildings, translucent SHP bodies of every selector and Z policy
+    // (one wave: 2 passes on every backend, no stencil pass), Z-tested shadows
+    // (a read-only interval: 3 passes, 4 where WebGL2 reduces it), no-Z shadows
     // (packed), the last sprite: one transaction each, independent of the Anim
     // count. The no-Z shadows' resolve joins the last sprite's pass.
     let (packed, read_only) = if crate::render::gpu::webgl_fallback(&gpu.device) {
@@ -193,7 +193,7 @@ fn animated_base_replays_in_fixed_passes_with_strict_order_pixels() {
         (2, 3)
     };
     assert!(serial > GROUPS * 5, "strict order: {serial}");
-    assert_eq!(staged, 1 + packed + read_only + (packed - 1) + 1);
+    assert_eq!(staged, 1 + 2 + read_only + (packed - 1) + 1);
 }
 
 /// A row of parents that each overlap the last: a shadow falling on the
@@ -285,7 +285,7 @@ fn overlapping_bodies_and_shadows_share_passes_with_strict_order_pixels() {
             40000,
             wgpu::LoadOp::Clear(wgpu::Color::WHITE),
         );
-        gpu.queue.submit([encoder.finish()]);
+        let _ = gpu.queue.submit([encoder.finish()]);
         terrain.prepare(&gpu.device, &color, &dv, batch.camera_uniform());
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         draw_native_object_pass(
@@ -421,12 +421,13 @@ fn effects_between_sprites_replay_in_fixed_passes_with_strict_order_pixels() {
         [0.0; 2],
         1.0,
     );
-    let color = lights.composition_texture();
+    // An owned handle: the replay below draws the lights through `&mut`.
+    let color = lights.composition_texture().clone();
     let cv = lights.composition_view();
     let depth = gpu.target(SIZE, wgpu::TextureFormat::Depth32Float);
     let dv = depth.create_view(&Default::default());
     let mut terrain = TerrainDrawRenderer::new(&gpu.device, &gpu.queue, format, &batch);
-    terrain.prepare(&gpu.device, color, &dv, batch.camera_uniform());
+    terrain.prepare(&gpu.device, &color, &dv, batch.camera_uniform());
     terrain.begin_surface_lines();
     let viewport = SurfaceLineViewport {
         camera: [0; 2],
@@ -475,8 +476,8 @@ fn effects_between_sprites_replay_in_fixed_passes_with_strict_order_pixels() {
                 a: 1.0,
             }),
         );
-        gpu.queue.submit([encoder.finish()]);
-        terrain.prepare(&gpu.device, color, &dv, batch.camera_uniform());
+        let _ = gpu.queue.submit([encoder.finish()]);
+        terrain.prepare(&gpu.device, &color, &dv, batch.camera_uniform());
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         draw_native_object_pass(
             &mut encoder,
@@ -495,11 +496,11 @@ fn effects_between_sprites_replay_in_fixed_passes_with_strict_order_pixels() {
             None,
             batch.default_zshape_bind_group(),
             None,
-            Some(&lights),
+            Some(&mut lights),
         );
         SERIAL.set(false);
         let reads = [
-            gpu.read(&mut encoder, color),
+            gpu.read(&mut encoder, &color),
             gpu.read(&mut encoder, &depth),
         ];
         let passes = terrain.closed_passes();
@@ -518,4 +519,428 @@ fn effects_between_sprites_replay_in_fixed_passes_with_strict_order_pixels() {
     // Staged: buildings, all lights, all stores (one pair), later sprites.
     // The offscreen light and the unsupported index draw nothing.
     assert_eq!(staged, 1 + 1 + 2 + 1);
+}
+
+/// Heavy overlapping translucent smoke plume through production object replay:
+/// mixed 25/50/75% selectors, mixed Z-tested and no-Z draws, transparent
+/// borders, an interleaved opaque fence in the middle of the plume, and a
+/// second disjoint plume, tested at zoom 1.0 (both sRGB formats) and zoomed
+/// 1.5 with fractional camera scroll. Output must be bit-exact to strict
+/// parent order (`SERIAL = true`) in a tiny fixed pass count.
+#[test]
+#[ignore = "requires GPU; overlapping translucent smoke plume matches strict parent order in minimal passes"]
+fn overlapping_translucent_smoke_plume_matches_strict_order_in_minimal_passes() {
+    let gpu = Gpu::new();
+    let tex_w = 64u32;
+    let tex_h = 32u32;
+    let mut indices = vec![0u8; (tex_w * tex_h) as usize];
+    let mut rgba = vec![0u8; (tex_w * tex_h * 4) as usize];
+    for y in 0..tex_h {
+        for x in 0..tex_w {
+            let i = (y * tex_w + x) as usize;
+            let idx = if x < 32 {
+                let dx = x as i32 - 15;
+                let dy = y as i32 - 15;
+                if dx * dx + dy * dy <= 13 * 13 {
+                    1 + ((x * 7 + y * 13) % 60) as u8
+                } else {
+                    0
+                }
+            } else {
+                // Solid opaque block in the right half [32..64, 0..32] for
+                // background Z-writing building and mid-plume fence sprite.
+                61 + ((x + y) % 8) as u8
+            };
+            indices[i] = idx;
+            if idx != 0 {
+                let base = i * 4;
+                rgba[base] = (80 + (idx as u32 * 3) % 150) as u8;
+                rgba[base + 1] = (70 + (idx as u32 * 5) % 160) as u8;
+                rgba[base + 2] = (65 + (idx as u32 * 7) % 170) as u8;
+                rgba[base + 3] = 255;
+            }
+        }
+    }
+
+    let make_scene = |source_palette: u32| -> Vec<OwnedPlannedObject> {
+        let mut parents = Vec::new();
+        let mut add = |pieces| parents.push(parent(parents.len() as u64, pieces));
+        let half_sprite = |pos: [f32; 2], size: [f32; 2], z: f32, right_half: bool| {
+            let mut s = sprite(pos, size, z);
+            s.uv_origin = [if right_half { 0.5 } else { 0.0 }, 0.0];
+            s.uv_size = [size[0] / tex_w as f32, size[1] / tex_h as f32];
+            s.source_palette = source_palette;
+            s
+        };
+        // Background Z-writing building so some Z-tested smoke puffs pass depth
+        // and others are occluded behind it.
+        add(vec![piece(
+            ObjectTexture::ShpPage(0),
+            RenderZPolicy::ReadWrite,
+            half_sprite([120.0, 110.0], [32.0, 32.0], -10.0, true),
+        )]);
+        // 36 heavily overlapping puffs in plume A + 12 overlapping puffs in
+        // disjoint plume B, emitted in interleaved order.
+        for step in 0..36usize {
+            let x = 110.0 + (step % 6) as f32 * 5.0;
+            let y = 100.0 + (step / 6) as f32 * 4.0;
+            let mut puff = half_sprite([x, y], [32.0, 32.0], [-40.0, 20.0, -5.0][step % 3], false);
+            puff.draw_state = DrawState::from_native_selector(0, [2, 4, 6][step % 3]);
+            let render_z = if step % 4 == 0 {
+                RenderZPolicy::None
+            } else {
+                RenderZPolicy::ReadOnly
+            };
+            add(vec![piece(ObjectTexture::ShpPage(0), render_z, puff)]);
+            if step < 12 {
+                let mut disjoint = half_sprite(
+                    [360.0 + step as f32 * 3.0, 120.0],
+                    [32.0, 32.0],
+                    -20.0,
+                    false,
+                );
+                disjoint.draw_state = DrawState::from_native_selector(0, [4, 6][step % 2]);
+                add(vec![piece(
+                    ObjectTexture::ShpPage(0),
+                    RenderZPolicy::ReadOnly,
+                    disjoint,
+                )]);
+            }
+            // Interleaved opaque sprite over the middle of plume A acts as an
+            // exact ordering fence between earlier and later smoke puffs.
+            if step == 17 {
+                add(vec![piece(
+                    ObjectTexture::ShpPage(0),
+                    RenderZPolicy::None,
+                    half_sprite([124.0, 112.0], [16.0, 16.0], 0.0, true),
+                )]);
+            }
+        }
+        parents
+    };
+
+    for (format, zoom, cam_pos, indexed) in [
+        (
+            wgpu::TextureFormat::Bgra8UnormSrgb,
+            1.0f32,
+            [0.0f32, 0.0],
+            false,
+        ),
+        (
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+            1.0f32,
+            [0.0f32, 0.0],
+            true,
+        ),
+        (
+            wgpu::TextureFormat::Bgra8UnormSrgb,
+            1.5f32,
+            [12.25f32, 7.75],
+            false,
+        ),
+    ] {
+        let batch = BatchRenderer::new_with_device(&gpu.device, &gpu.queue, format);
+        let mut cam = camera(SIZE);
+        cam.zoom = zoom;
+        cam.camera_pos = cam_pos;
+        batch.write_camera(&gpu.queue, cam);
+        let color = gpu.target(SIZE, format);
+        let cv = color.create_view(&Default::default());
+        let depth = gpu.target(SIZE, wgpu::TextureFormat::Depth32Float);
+        let dv = depth.create_view(&Default::default());
+        let mut terrain = TerrainDrawRenderer::new(&gpu.device, &gpu.queue, format, &batch);
+        let (atlas, source_palette) = if indexed {
+            let palette = crate::assets::pal_file::Palette::from_rgb(|idx| {
+                [
+                    (80 + (idx as u32 * 3) % 150) as u8,
+                    (70 + (idx as u32 * 5) % 160) as u8,
+                    (65 + (idx as u32 * 7) % 170) as u8,
+                ]
+            });
+            SpriteAtlas::from_test_indexed_page(
+                &gpu.device,
+                &gpu.queue,
+                &batch,
+                [tex_w, tex_h],
+                &indices,
+                &palette,
+            )
+        } else {
+            let smoke_page = SpriteAtlasPage {
+                texture: batch.create_texture_on_device(
+                    &gpu.device,
+                    &gpu.queue,
+                    &rgba,
+                    tex_w,
+                    tex_h,
+                    Some(&indices),
+                ),
+            };
+            (SpriteAtlas::from_test_pages(vec![smoke_page]), 0)
+        };
+        let layers = lower_object_instances(make_scene(source_palette).into());
+        let layer = &layers[2];
+        let mut pool = InstanceBufferPool::new();
+        pool.upload_on_device(&gpu.device, &gpu.queue, "smoke", &layer.instances);
+        let mut replay = |serial: bool| -> (usize, Vec<Vec<u8>>) {
+            SERIAL.set(serial);
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            clear(
+                &mut encoder,
+                &cv,
+                &dv,
+                50000,
+                wgpu::LoadOp::Clear(wgpu::Color {
+                    r: 0.35,
+                    g: 0.45,
+                    b: 0.3,
+                    a: 1.0,
+                }),
+            );
+            let _ = gpu.queue.submit([encoder.finish()]);
+            terrain.prepare(&gpu.device, &color, &dv, batch.camera_uniform());
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            draw_native_object_pass(
+                &mut encoder,
+                ObjectDrawPhase::Display,
+                &cv,
+                &dv,
+                &mut terrain,
+                [0, 0, SIZE[0], SIZE[1]],
+                &batch,
+                pool.get("smoke"),
+                layer,
+                None,
+                None,
+                None,
+                Some(&atlas),
+                None,
+                batch.default_zshape_bind_group(),
+                None,
+                None,
+            );
+            SERIAL.set(false);
+            let reads = [
+                gpu.read(&mut encoder, &color),
+                gpu.read(&mut encoder, &depth),
+            ];
+            let passes = terrain.closed_passes();
+            (passes, gpu.finish(encoder, &reads, SIZE))
+        };
+        let (serial, expected) = replay(true);
+        let (staged, output) = replay(false);
+        assert!(
+            output[0] == expected[0],
+            "colour equals strict parent order (format={format:?}, zoom={zoom}, indexed={indexed})"
+        );
+        assert!(
+            output[1] == expected[1],
+            "Z equals strict parent order (format={format:?}, zoom={zoom}, indexed={indexed})"
+        );
+        // Strict order emits a packed snapshot+resolve pair per smoke puff (48 puffs => ~96+ passes).
+        // Staged replay collapses before/after fence into 2 translucent stages (1 wave each; first
+        // wave's live pass folds into the fence ordinary pass -> 5 passes total!).
+        assert!(
+            serial >= 90,
+            "strict order expected >= 90 passes, got {serial}"
+        );
+        assert!(
+            staged <= 6,
+            "overlapping translucent smoke must collapse passes (got {staged}, serial={serial})"
+        );
+    }
+}
+
+/// Multi-wave handoff (> MAX_REPLAY stacked puffs), multi-atlas page switching,
+/// disjoint-record packing beside replaying windows, negative signed Z, inset
+/// tactical scissor, and near-1.0 zoom (`0.9991`, where `world_block_corner`
+/// shifts by `ZOOM_BLOCK_SHIFT`) must all match strict parent order bit-for-bit.
+#[test]
+#[ignore = "requires GPU; multi-wave, multi-atlas, near-1.0 zoom and negative Z translucent SHP parity"]
+fn multi_wave_multi_atlas_and_near_one_zoom_translucent_shps_match_strict_order() {
+    let gpu = Gpu::new();
+    let format = wgpu::TextureFormat::Bgra8UnormSrgb;
+    let tex_w = 32u32;
+    let tex_h = 32u32;
+    let make_page = |batch: &BatchRenderer, seed: u8| {
+        let mut indices = vec![0u8; (tex_w * tex_h) as usize];
+        let mut rgba = vec![0u8; (tex_w * tex_h * 4) as usize];
+        for y in 0..tex_h {
+            for x in 0..tex_w {
+                let i = (y * tex_w + x) as usize;
+                let dx = x as i32 - 15;
+                let dy = y as i32 - 15;
+                if dx * dx + dy * dy <= 14 * 14 {
+                    let idx = 1 + ((x * 5 + y * 9 + u32::from(seed) * 17) % 60) as u8;
+                    indices[i] = idx;
+                    let b = i * 4;
+                    rgba[b] = (70 + (idx as u32 * 3 + u32::from(seed) * 29) % 170) as u8;
+                    rgba[b + 1] = (60 + (idx as u32 * 5 + u32::from(seed) * 19) % 170) as u8;
+                    rgba[b + 2] = (80 + (idx as u32 * 7 + u32::from(seed) * 11) % 160) as u8;
+                    rgba[b + 3] = 255;
+                }
+            }
+        }
+        SpriteAtlasPage {
+            texture: batch.create_texture_on_device(
+                &gpu.device,
+                &gpu.queue,
+                &rgba,
+                tex_w,
+                tex_h,
+                Some(&indices),
+            ),
+        }
+    };
+
+    let make_scene = || -> Vec<OwnedPlannedObject> {
+        let mut parents = Vec::new();
+        let mut add = |pieces| parents.push(parent(parents.len() as u64, pieces));
+        let puff = |pos: [f32; 2], z: f32, selector: u8| {
+            let mut s = sprite(pos, [32.0, 32.0], z);
+            s.draw_state = DrawState::from_native_selector(0, selector);
+            s
+        };
+        // 56 stacked overlapping puffs on page 0 (> MAX_REPLAY=48 -> forces
+        // multi-wave LiveTail flush between wave 0 and wave 1), including a
+        // negative signed Z candidate and a small-to-large merge bridge.
+        add(vec![piece(
+            ObjectTexture::ShpPage(0),
+            RenderZPolicy::ReadOnly,
+            puff([100.0, 100.0], -40000.0, 4),
+        )]);
+        add(vec![piece(
+            ObjectTexture::ShpPage(0),
+            RenderZPolicy::ReadOnly,
+            puff([134.0, 100.0], -10.0, 2),
+        )]);
+        // Bridges the two disjoint puffs above into one merged window.
+        add(vec![piece(
+            ObjectTexture::ShpPage(0),
+            RenderZPolicy::ReadOnly,
+            puff([116.0, 100.0], -5.0, 6),
+        )]);
+        for i in 0..54usize {
+            let x = 112.0 + (i % 4) as f32 * 3.0;
+            let y = 100.0 + (i / 18) as f32 * 3.0;
+            // Page 1 at i == 25 forces an atlas-page wave break mid-stack.
+            let page = if i == 25 { 1 } else { 0 };
+            add(vec![piece(
+                ObjectTexture::ShpPage(page),
+                if i % 5 == 0 {
+                    RenderZPolicy::None
+                } else {
+                    RenderZPolicy::ReadOnly
+                },
+                puff([x, y], -10.0, [2, 4, 6][i % 3]),
+            )]);
+        }
+        // Disjoint single puffs on page 0 and page 1 (exercising disjoint
+        // packing alongside replaying windows and atlas switching).
+        for j in 0..6usize {
+            let x = 525.0 + j as f32 * 48.0;
+            add(vec![piece(
+                ObjectTexture::ShpPage(j % 2),
+                RenderZPolicy::ReadOnly,
+                puff([x, 120.0], -10.0, [2, 4, 6][j % 3]),
+            )]);
+        }
+        parents
+    };
+
+    for (zoom, cam_pos, tactical, expect_collapsed) in [
+        (1.0f32, [0.0f32, 0.0], [16u32, 16, 900, 700], true),
+        (0.9991f32, [0.5f32, 0.5], [16u32, 16, 900, 700], false),
+    ] {
+        let batch = BatchRenderer::new_with_device(&gpu.device, &gpu.queue, format);
+        let mut cam = camera(SIZE);
+        cam.zoom = zoom;
+        cam.camera_pos = cam_pos;
+        batch.write_camera(&gpu.queue, cam);
+        let color = gpu.target(SIZE, format);
+        let cv = color.create_view(&Default::default());
+        let depth = gpu.target(SIZE, wgpu::TextureFormat::Depth32Float);
+        let dv = depth.create_view(&Default::default());
+        let mut terrain = TerrainDrawRenderer::new(&gpu.device, &gpu.queue, format, &batch);
+        let atlas = SpriteAtlas::from_test_pages(vec![make_page(&batch, 1), make_page(&batch, 7)]);
+        let layers = lower_object_instances(make_scene().into());
+        let layer = &layers[2];
+        let mut pool = InstanceBufferPool::new();
+        pool.upload_on_device(&gpu.device, &gpu.queue, "multi", &layer.instances);
+        let mut replay = |serial: bool| -> (usize, Vec<Vec<u8>>, usize, usize) {
+            SERIAL.set(serial);
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            clear(
+                &mut encoder,
+                &cv,
+                &dv,
+                40000,
+                wgpu::LoadOp::Clear(wgpu::Color {
+                    r: 0.2,
+                    g: 0.3,
+                    b: 0.4,
+                    a: 1.0,
+                }),
+            );
+            let _ = gpu.queue.submit([encoder.finish()]);
+            terrain.prepare(&gpu.device, &color, &dv, batch.camera_uniform());
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            draw_native_object_pass(
+                &mut encoder,
+                ObjectDrawPhase::Display,
+                &cv,
+                &dv,
+                &mut terrain,
+                tactical,
+                &batch,
+                pool.get("multi"),
+                layer,
+                None,
+                None,
+                None,
+                Some(&atlas),
+                None,
+                batch.default_zshape_bind_group(),
+                None,
+                None,
+            );
+            SERIAL.set(false);
+            let reads = [
+                gpu.read(&mut encoder, &color),
+                gpu.read(&mut encoder, &depth),
+            ];
+            let passes = terrain.closed_passes();
+            let packed_stats = terrain.packed_frame_stats();
+            (
+                passes,
+                gpu.finish(encoder, &reads, SIZE),
+                packed_stats.waves,
+                packed_stats.pieces,
+            )
+        };
+        let (serial, expected, _, _) = replay(true);
+        let (staged, output, waves, pieces) = replay(false);
+        assert!(
+            output[0] == expected[0],
+            "colour equals strict parent order (zoom={zoom})"
+        );
+        assert!(
+            output[1] == expected[1],
+            "Z equals strict parent order (zoom={zoom})"
+        );
+        assert_eq!(
+            pieces, 63,
+            "all 63 translucent SHPs accounted in perf stats"
+        );
+        if expect_collapsed {
+            assert!(
+                waves >= 3,
+                "multi-wave + page break exercised ({waves} waves)"
+            );
+            assert!(
+                staged <= 10 && serial >= 120,
+                "multi-wave translucent SHPs collapse passes (staged={staged}, serial={serial})"
+            );
+        }
+    }
 }

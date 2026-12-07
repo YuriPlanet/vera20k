@@ -180,8 +180,8 @@ def cargo_args(args: list[str], label: str | None, focus: tuple[str, list[str]] 
 
 # `cargo test --workspace` builds core's tests with the features the client
 # enables on core. A core-only test run gets the same ones, so both reuse one
-# core test executable and its incremental cache; src/Cargo.toml's
-# dev-dependencies align the dependency features the same way.
+# core test executable and its incremental cache; src/Cargo.toml's dev- and
+# build-dependencies align the dependency features the same way.
 WORKSPACE_CORE_FEATURES = ('dev-overlays', 'test-support')
 
 
@@ -202,11 +202,32 @@ def _selection(options: list[str]) -> tuple[list[str], list[str]]:
     return packages, feature_options
 
 
+# Of these, the ones another crate split from the engine or the client
+# declares: the crates above it enable them on it in `cargo test --workspace`,
+# so its own test run builds it alike.
+WORKSPACE_SPLIT_FEATURES = ('dev-overlays', 'test-support')
+
+
+def _split_crate_features(package: str) -> tuple[str, ...]:
+    """WORKSPACE_SPLIT_FEATURES that PACKAGE, a split crate of this checkout, declares."""
+    from tools.group_tests import manifests
+    try:
+        crates = manifests(Path(__file__).resolve().parents[1])
+    except (OSError, ValueError, KeyError):
+        return ()
+    if package not in crates or package in {'vera20k', 'vera20k-core'}:
+        return ()
+    declared = crates[package][2].get('features', {})
+    return tuple(name for name in WORKSPACE_SPLIT_FEATURES if name in declared)
+
+
 def test_features(command: str, options: list[str], focus: tuple[str, list[str]] | None) -> list[str]:
     packages, feature_options = _selection(options)
     names = []
     if command == 'test' and packages == ['vera20k-core'] and not feature_options:
         names += WORKSPACE_CORE_FEATURES
+    elif command == 'test' and len(packages) == 1 and not feature_options:
+        names += _split_crate_features(packages[0])
     if focus:
         from tools.group_tests import FOCUS_FEATURE, feature
         names += [FOCUS_FEATURE, *map(feature, focus[1])]
@@ -370,6 +391,12 @@ def host_bin_profile(target: Path, executable: Path) -> str | None:
     return None
 
 
+# Loose terrain data copied beside each preserved executable (`<i>/Terrain/`) so a
+# saved game can run after its checkout is gone. Not manifest artifacts; label
+# retirement knows them by this list.
+TERRAIN_SIDECAR = ('vera_ice.mix', 'vera_ice_tiles.ini')
+
+
 def preserved_manifest(store: Path, label: str) -> tuple[Path, Path, list[dict]]:
     """Validate the shared schema-1 owner; selection and retention use it alike."""
     validate_label(label)
@@ -482,6 +509,13 @@ def test_runner_config(record: Path) -> str:
 TEST_SUMMARY = re.compile(rb'^test result: \S+ (\d+) passed; (\d+) failed; (\d+) ignored;')
 
 
+def reap_recorded_test(child: subprocess.Popen) -> None:
+    """Close the pipe and reap the child before the checkout lock is released."""
+    with child:
+        if child.poll() is None:
+            child.kill()
+
+
 def run_recorded_tests(record: Path) -> int:
     """Start the recorded test executables together; report them in Cargo's order.
 
@@ -504,9 +538,11 @@ def run_recorded_tests(record: Path) -> int:
         for i, call in enumerate(calls):
             print(f'Running {call["command"][0]} (build lock released)', file=sys.stderr, flush=True)
             output = outputs.enter_context(tempfile.TemporaryFile()) if i else None
-            children.append((call['command'][0], output, subprocess.Popen(
+            child = subprocess.Popen(
                 call['command'], cwd=call['cwd'], env=call['env'], stdout=output or subprocess.PIPE,
-                stderr=subprocess.STDOUT if output else None)))
+                stderr=subprocess.STDOUT if output else None)
+            outputs.callback(reap_recorded_test, child)
+            children.append((call['command'][0], output, child))
         for executable, output, child in children:
             # The first executable's lines pass through as they arrive.
             sys.stdout.flush()
@@ -525,11 +561,15 @@ def run_recorded_tests(record: Path) -> int:
             if status:
                 print(f'error: test failed: {executable} exited with status {status}', file=sys.stderr, flush=True)
                 failed = 101
-    counts = [sum(map(int, summary.groups())) for summary in counts if summary]
-    if counts and not sum(counts):
+    counts = [tuple(map(int, summary.groups())) for summary in counts if summary]
+    if counts and not any(map(sum, counts)):
         print('error: no test matched: the filter names no test, or none in the test group '
               'that was compiled (tools/README.md, "Test groups")', file=sys.stderr, flush=True)
         failed = 101
+    elif counts and not any(passed + failed_tests for passed, failed_tests, _ in counts):
+        # A match, but nothing ran: a module whose tests are all slow is one.
+        print('warning: every test the filter matched is ignored, so none ran; slow and retail tests '
+              'run with `python -m tools.retail_tests run --filter TEXT`', file=sys.stderr, flush=True)
     return failed
 
 
@@ -707,6 +747,13 @@ def _run(root: Path, args: list[str], label: str | None, timeout: float, policy,
                         destination = staging / str(i) / path.name
                         destination.parent.mkdir()
                         shutil.copy2(path, destination)
+                        # Preserved games/tools can outlive their source checkout.
+                        terrain = root / 'data' / 'Terrain'
+                        if terrain.is_dir():
+                            loose = destination.parent / terrain.name
+                            loose.mkdir()
+                            for name in TERRAIN_SIDECAR:
+                                shutil.copyfile(terrain / name, loose / name)
                         records.append({'source': str(path), 'file': destination.relative_to(staging).as_posix(),
                                         'sha256': hashlib.sha256(destination.read_bytes()).hexdigest()})
                     manifest = {'schema': 1, 'checkout': str(root), 'source': before,

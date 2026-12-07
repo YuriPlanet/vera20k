@@ -9,6 +9,10 @@ use crate::rules::ini_parser::IniFile;
 use crate::sim::capture_manager::MindControlLink;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_state::HouseState;
+use crate::sim::world::shroud_refresh::human_player_client_set;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_state_access::install_session_admission;
+use crate::sim::world::world_commands::can_select_object;
 use serde_json::Value;
 
 const ACTOR: u64 = 70;
@@ -49,7 +53,7 @@ fn fixture(input: &Value) -> (Simulation, RuleSet) {
     )))
     .unwrap();
     let mut sim = Simulation::with_seed(31);
-    sim.resolve_type_handles(&rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     let owner = sim.intern("Americans");
     let mut house = HouseState::new(
         owner,
@@ -109,7 +113,14 @@ fn building_command_capability_matches_native_rally_and_redeploy_gates() {
         // constructor-zero state represents this decision, not negative timers.
         let (sim, rules) = fixture(input);
         assert_eq!(
-            sim.techno_player_controllable(ACTOR, &rules),
+            techno_player_controllable(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.houses,
+                ACTOR,
+                &rules
+            ),
             expected["controllable"].as_bool().unwrap(),
             "{input}"
         );
@@ -139,14 +150,28 @@ fn construction_yard_redeploy_follows_the_admitted_rule() {
         })
         .unwrap();
     let (mut sim, rules) = fixture(&row["input"]);
-    assert!(sim.techno_player_controllable(ACTOR, &rules));
+    assert!(techno_player_controllable(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        ACTOR,
+        &rules
+    ));
 
     let mode = ScenarioGameMode::Skirmish;
     let policy = mode
         .stock_rule_policy(None)
         .with_allows_construction_yard_redeploy(false);
-    sim.install_session_admission(mode, None, policy);
-    assert!(!sim.techno_player_controllable(ACTOR, &rules));
+    install_session_admission(&mut sim.session, &mut sim.mapgen_rng, mode, None, policy);
+    assert!(!techno_player_controllable(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        ACTOR,
+        &rules
+    ));
 }
 
 #[test]
@@ -167,16 +192,34 @@ fn native_player_identity_is_independent_of_the_discovery_policy() {
         .stock_rule_policy(None)
         .with_uses_campaign_discovery(false)
         .with_counts_player_control_as_human(false);
-    sim.install_session_admission(Campaign, None, campaign);
-    assert!(sim.house_is_human_player(scripted));
-    assert_eq!(sim.human_player_clients(scripted), [player]);
+    install_session_admission(
+        &mut sim.session,
+        &mut sim.mapgen_rng,
+        Campaign,
+        None,
+        campaign,
+    );
+    assert!(house_is_human_player(&sim.session, &sim.houses, scripted));
+    assert_eq!(
+        *human_player_client_set(&sim.session, &sim.houses, &sim.reveal_viewers, scripted),
+        [player]
+    );
 
     let skirmish = Skirmish
         .stock_rule_policy(None)
         .with_uses_campaign_discovery(true);
-    sim.install_session_admission(Skirmish, None, skirmish);
-    assert!(!sim.house_is_human_player(scripted));
-    assert!(sim.human_player_clients(scripted).is_empty());
+    install_session_admission(
+        &mut sim.session,
+        &mut sim.mapgen_rng,
+        Skirmish,
+        None,
+        skirmish,
+    );
+    assert!(!house_is_human_player(&sim.session, &sim.houses, scripted));
+    assert!(
+        human_player_client_set(&sim.session, &sim.houses, &sim.reveal_viewers, scripted)
+            .is_empty()
+    );
 }
 
 #[test]
@@ -202,7 +245,16 @@ fn building_mission_only_selection_uses_native_virtual_control_admission() {
             }
             let key = if mission_only { "true" } else { "false" };
             assert_eq!(
-                sim.can_select_object(ACTOR, &rules),
+                can_select_object(
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.session,
+                    &sim.fog,
+                    &sim.house_alliances,
+                    &sim.houses,
+                    ACTOR,
+                    &rules
+                ),
                 row["expected"]["selection_admission"][key]
                     .as_bool()
                     .unwrap(),

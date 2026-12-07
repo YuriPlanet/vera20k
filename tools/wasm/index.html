@@ -28,7 +28,13 @@
   a:hover { color: var(--lilac); }
   code { font: 12.5px var(--mono); color: var(--lilac); }
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  canvas { position: fixed; inset: 0; display: block; width: 100vw; height: 100vh; outline: none; background: var(--black); }
+  /* The game fills the browser window and follows it. winit writes the window's launch size and
+     placement onto the canvas as inline styles (with_inner_size, request_inner_size,
+     set_outer_position), which would pin it at 1024x768 or the saved shell size; the page owns
+     the canvas box instead, and the game sizes its surface from what winit's ResizeObserver
+     reports. The inline min-width and min-height (640x480) still apply. */
+  canvas { position: fixed; inset: 0 !important; display: block; width: 100vw !important; height: 100vh !important;
+    outline: none; background: var(--black); }
 
   /* A storm-violet glow fills the page behind the wordmark; the panel docks on the right. */
   #launcher { position: fixed; inset: 0; z-index: 2; display: grid; grid-template-columns: minmax(0, 1fr) 400px; transition: opacity .35s;
@@ -242,8 +248,8 @@
           <li data-i18n-html="help1">Pick the Yuri’s Revenge install folder: the one that contains <code>ra2md.mix</code> and <code>ra2.mix</code>.</li>
           <li data-i18n-html="help2">Steam / EA app installs usually live under <code>Command and Conquer Red Alert II</code> in the library folder.</li>
           <li data-i18n="help3">Choosing a parent folder is fine — the game folder inside it is found automatically.</li>
-          <li data-i18n="help4">Nothing is uploaded. Game files are read into memory each time; Chrome and Edge remember the folder for next time.</li>
-          <li data-i18n="help5">Needs WebGPU: a recent Chrome or Edge works best. Large installs need plenty of memory.</li>
+          <li data-i18n="help4">Nothing is uploaded. At each start the game files are copied into this site’s browser storage and read from there as the game needs them; Chrome and Edge remember the folder for next time.</li>
+          <li data-i18n="help5">Needs WebGPU: a recent Chrome or Edge works best. Large installs need as much free disk space.</li>
         </ul>
       </div>
     </dialog>

@@ -25,6 +25,25 @@ impl RuleSet {
         self.source_ini_hash.hash(&mut hasher);
         // Eager and authored loads recover the same deck, including wooden rims.
         b"independent-high-bridge-deck-v6".hash(&mut hasher);
+        // NPatch's side-indexed gate lists, wall overlays and random-country
+        // limit change what a match plays. Keep stock data out of the hash:
+        // their empty values and absent limit add no tag.
+        let building_types = &self.general.building_types;
+        if self.npatch()
+            && (!building_types.side_gate_one.is_empty()
+                || !building_types.side_gate_two.is_empty()
+                || !building_types.overlay_walls.is_empty()
+                || building_types.playable_countries.is_some())
+        {
+            b"npatch-side-features-v2".hash(&mut hasher);
+            (
+                &building_types.side_gate_one,
+                &building_types.side_gate_two,
+                &building_types.overlay_walls,
+                building_types.playable_countries,
+            )
+                .hash(&mut hasher);
+        }
         // A previous scenario's list survives RulesClass's Type reset even
         // when the incoming source text omits AIHateDelays.
         if !self.general.ai_hate_delays.is_empty() {
@@ -50,6 +69,9 @@ impl RuleSet {
             &self.general.building_slam,
         ]
         .hash(&mut hasher);
+        if self.ra2() {
+            self.general.building_drop.hash(&mut hasher);
+        }
         b"mind-control-sound-references-v1".hash(&mut hasher);
         (
             &self.mind_control.mind_control_sound,
@@ -131,6 +153,25 @@ impl RuleSet {
             theft_flags.sort_unstable();
             b"infantry-theft-flags-v1".hash(&mut hasher);
             theft_flags.hash(&mut hasher);
+        }
+        // Firestorm's web keys (docs/en/ts-webs.md) keep their values across
+        // passes (WarheadWeb::read_pass), as the theft bytes do. Left out
+        // while no rules set them.
+        let webs = Self::by_upper_id(
+            self.warhead_entries()
+                .filter_map(|(id, warhead)| warhead.web.map(|web| (id, web))),
+        );
+        let web_immune = Self::by_upper_id(
+            self.object_list
+                .iter()
+                .filter(|object| object.is_web_immune)
+                .map(|object| (&object.id, object.category)),
+        );
+        if !webs.is_empty() || !web_immune.is_empty() || self.general.webbed_infantry.is_some() {
+            b"ts-webs-v1".hash(&mut hasher);
+            webs.hash(&mut hasher);
+            web_immune.hash(&mut hasher);
+            self.general.webbed_infantry.hash(&mut hasher);
         }
         // OverlayRead5FE8BE / InitTheater5FE620 retain typed history that a
         // flattened Image key cannot recover; saved resource plans matter too.
@@ -248,8 +289,40 @@ impl RuleSet {
             b"phobos-super-availability-v1".hash(&mut hasher);
             self.phobos_super_weapon_metadata.hash(&mut hasher);
         }
+        if self.kratos {
+            b"kratos-infantry-flh-v1".hash(&mut hasher);
+            Self::by_upper_id(
+                self.object_list
+                    .iter()
+                    .filter(|object| {
+                        object.category == ObjectCategory::Infantry && !object.fearless
+                    })
+                    .map(|object| (&object.id, object.kratos_crawling().arrays())),
+            )
+            .hash(&mut hasher);
+        }
         if self.phobos {
             self.parallel_ai_queues.hash_into(&mut hasher);
+            // Phobos gained-self-heal: the caps and sharing switches change
+            // how much a building heals; the pips are presentation only and
+            // `SelfHealGainType` selects the arm. Tagged so stock data adds
+            // nothing to the digest.
+            b"phobos-self-heal-v1".hash(&mut hasher);
+            self.general.infantry_gain_self_heal_cap.hash(&mut hasher);
+            self.general.units_gain_self_heal_cap.hash(&mut hasher);
+            self.general
+                .gain_self_heal_allow_multiplay_passive
+                .hash(&mut hasher);
+            self.general
+                .gain_self_heal_from_player_control
+                .hash(&mut hasher);
+            self.general.gain_self_heal_from_allies.hash(&mut hasher);
+            Self::by_upper_id(
+                self.object_list
+                    .iter()
+                    .map(|object| (&object.id, object.self_heal_gain_type)),
+            )
+            .hash(&mut hasher);
         }
         if self.ares {
             b"ares-side-defaults-v1".hash(&mut hasher);
@@ -275,18 +348,49 @@ impl RuleSet {
             b"phobos-sidebar-gdi-positions-v1".hash(&mut hasher);
             self.side_gdi_positions.hash(&mut hasher);
         }
-        #[cfg(feature = "phobos")]
-        {
+        if self.phobos {
             b"phobos-radiation-types-v1".hash(&mut hasher);
             self.radiation.radiation_types.hash(&mut hasher);
-            // Bound weapon `RadType=` names, by weapon ID: the map's
-            // iteration order differs between targets.
+            // The remaining global radiation values have no catalog entry of
+            // their own but change the site, its decay, its light and its
+            // damage. Hash them together so a room that only edits one of
+            // them still refuses the start.
+            b"phobos-radiation-globals-v1".hash(&mut hasher);
+            self.radiation
+                .use_global_rad_application_delay
+                .hash(&mut hasher);
+            self.radiation.duration_multiple.hash(&mut hasher);
+            self.radiation.application_delay.hash(&mut hasher);
+            self.radiation.application_delay_building.hash(&mut hasher);
+            self.radiation.level_max.hash(&mut hasher);
+            self.radiation.level_delay.hash(&mut hasher);
+            self.radiation.light_delay.hash(&mut hasher);
+            self.radiation.level_factor.to_bits().hash(&mut hasher);
+            self.radiation.light_factor.to_bits().hash(&mut hasher);
+            self.radiation.tint_factor.to_bits().hash(&mut hasher);
+            self.radiation.color.hash(&mut hasher);
+            self.radiation.site_warhead_detonate.hash(&mut hasher);
+            self.radiation.site_warhead_detonate_full.hash(&mut hasher);
+            self.radiation.has_owner.hash(&mut hasher);
+            self.radiation.has_invoker.hash(&mut hasher);
+            // Bound weapon `RadType=` names and `RadLevel=` values, by weapon
+            // ID: the map's iteration order differs between targets.
             let mut rad_types: Vec<_> = self
                 .weapon_entries()
-                .map(|(id, weapon)| (id, &weapon.rad_type))
+                .map(|(id, weapon)| (id, &weapon.rad_type, weapon.rad_level))
                 .collect();
-            rad_types.sort_unstable_by_key(|&(id, _)| id);
+            rad_types.sort_unstable_by_key(|&(id, _, _)| id);
             rad_types.hash(&mut hasher);
+        }
+        // Shield keys change what a match plays, so a game that authored one
+        // hashes them. A stock game keeps the original digest.
+        let shield_used = !self.shield_types.is_empty()
+            || self.shield_globals != crate::rules::phobos_shields::ShieldGlobals::default()
+            || self
+                .object_list
+                .iter()
+                .any(|object| object.shield_type().is_some());
+        if shield_used {
             b"phobos-shield-types-v1".hash(&mut hasher);
             self.shield_types.hash(&mut hasher);
             self.shield_globals.apply_armor_mult.hash(&mut hasher);
@@ -308,9 +412,27 @@ impl RuleSet {
                 .map(|object| (&object.id, object.shield_type()))
                 .collect::<Vec<_>>()
                 .hash(&mut hasher);
-            b"phobos-digital-display-v1".hash(&mut hasher);
-            self.digital_display_types.hash(&mut hasher);
-            self.digital_display_globals.hash(&mut hasher);
+        }
+        // A warhead's shield overrides and the global decloak fallback change
+        // damage and cloak outcomes. Hash each only when it leaves the stock
+        // value, so a stock game keeps its original digest.
+        let shield_warheads = Self::by_upper_id(
+            self.warhead_entries()
+                .filter(|(_, warhead)| {
+                    warhead.shield != crate::rules::phobos_shields::ShieldWarheadRules::default()
+                })
+                .map(|(id, warhead)| (id, &warhead.shield)),
+        );
+        if !shield_warheads.is_empty() {
+            b"phobos-shield-warheads-v1".hash(&mut hasher);
+            shield_warheads.hash(&mut hasher);
+        }
+        if !self.general.decloak_damaged_targets {
+            b"phobos-decloak-damaged-targets-v1".hash(&mut hasher);
+            false.hash(&mut hasher);
+        }
+        #[cfg(feature = "phobos")]
+        {
             b"phobos-placement-preview-v1".hash(&mut hasher);
             self.placement_preview_globals.hash(&mut hasher);
             self.object_list
@@ -318,9 +440,6 @@ impl RuleSet {
                 .map(|object| {
                     (
                         &object.id,
-                        object.digital_display_types(),
-                        object.digital_display_disable(),
-                        object.digital_display_health_fake_at_disguise(),
                         object.placement_preview(),
                         object.placement_preview_shape(),
                         object.placement_preview_shape_frame(),
@@ -333,12 +452,111 @@ impl RuleSet {
                 .collect::<Vec<_>>()
                 .hash(&mut hasher);
         }
+        let digital_used = !self.digital_display_types.types().is_empty()
+            || self.digital_display_globals
+                != crate::rules::digital_display::DigitalDisplayGlobals::default()
+            || self.object_list.iter().any(|object| {
+                !object.digital_display_types().is_empty()
+                    || object.digital_display_disable()
+                    || object.digital_display_health_fake_at_disguise().is_some()
+            });
+        if digital_used {
+            b"phobos-digital-display-v1".hash(&mut hasher);
+            self.digital_display_types.hash(&mut hasher);
+            self.digital_display_globals.hash(&mut hasher);
+            self.object_list
+                .iter()
+                .map(|object| {
+                    (
+                        &object.id,
+                        object.digital_display_types(),
+                        object.digital_display_disable(),
+                        object.digital_display_health_fake_at_disguise(),
+                    )
+                })
+                .collect::<Vec<_>>()
+                .hash(&mut hasher);
+        }
+        if self.object_list.iter().any(|object| {
+            object.health_bar_permanent()
+                || object.health_bar_hide()
+                || object.health_bar_hide_pips()
+                || object.health_bar_permanent_pip_scale()
+        }) {
+            b"phobos-health-bar-v1".hash(&mut hasher);
+            self.object_list
+                .iter()
+                .map(|object| {
+                    (
+                        &object.id,
+                        object.health_bar_permanent(),
+                        object.health_bar_hide(),
+                        object.health_bar_hide_pips(),
+                        object.health_bar_permanent_pip_scale(),
+                    )
+                })
+                .collect::<Vec<_>>()
+                .hash(&mut hasher);
+        }
         self.object_list
             .iter()
             .filter(|object| object.category == ObjectCategory::Building)
             .map(|object| (object.id.to_ascii_uppercase(), object.building_upgrade()))
             .collect::<BTreeMap<_, _>>()
             .hash(&mut hasher);
+        // Phobos AutoDeath and PassengerDeletion change when a unit dies or
+        // what a transport does to its passengers. Their per-type settings and
+        // the four AutoDeath globals join the digest only when a type uses the
+        // chain, so a stock game keeps its old hash.
+        if self
+            .object_list
+            .iter()
+            .any(|object| object.phobos_auto_death().behavior.is_some())
+        {
+            b"phobos-auto-death-v1".hash(&mut hasher);
+            self.object_list
+                .iter()
+                .map(|object| (&object.id, object.phobos_auto_death()))
+                .collect::<BTreeMap<_, _>>()
+                .hash(&mut hasher);
+            (
+                self.combat_damage.auto_death_allow_limboed,
+                self.combat_damage.auto_death_technos_exist_allow_limboed,
+                self.combat_damage.auto_death_technos_dont_exist_allow_limboed,
+                self.combat_damage
+                    .auto_death_on_owner_change_ignore_revert_on_exit,
+            )
+                .hash(&mut hasher);
+        }
+        if self
+            .object_list
+            .iter()
+            .any(|object| object.phobos_passenger_deletion().is_some())
+        {
+            b"phobos-passenger-deletion-v1".hash(&mut hasher);
+            for object in &self.object_list {
+                let Some(settings) = object.phobos_passenger_deletion() else {
+                    continue;
+                };
+                object.id.hash(&mut hasher);
+                settings.rate.hash(&mut hasher);
+                settings.rate_size_multiply.hash(&mut hasher);
+                settings.use_cost_as_rate.hash(&mut hasher);
+                settings.cost_multiplier.to_bits().hash(&mut hasher);
+                settings.cost_rate_cap.hash(&mut hasher);
+                settings.allowed_houses.bits().hash(&mut hasher);
+                settings.dont_score.hash(&mut hasher);
+                settings.soylent.hash(&mut hasher);
+                settings.soylent_multiplier.to_bits().hash(&mut hasher);
+                settings.soylent_allowed_houses.bits().hash(&mut hasher);
+                settings.display_soylent.hash(&mut hasher);
+                settings.display_soylent_to_houses.bits().hash(&mut hasher);
+                settings.display_soylent_offset.hash(&mut hasher);
+                settings.report_sound.hash(&mut hasher);
+                settings.anim.hash(&mut hasher);
+                settings.under_emp.hash(&mut hasher);
+            }
+        }
         // The process registry is admitted only when its retained capability
         // matches this binary. Include that immutable build identity even if
         // the selected INIs contain no extension keys. The `false` held the
@@ -1322,7 +1540,13 @@ impl RuleSet {
             }
         }
         let general = &self.general;
-        if crate::rules::NPATCH_ENABLED {
+        if self.npatch() {
+            b"npatch-features-v1".hash(&mut hasher);
+        }
+        if self.npatch_fixes() {
+            b"npatch-fixes-v1".hash(&mut hasher);
+        }
+        if self.npatch() {
             general.vehicle_parachute.hash(&mut hasher);
         }
         (
@@ -1420,12 +1644,77 @@ impl RuleSet {
         if self.general.building_production_queue {
             b"building-production-queue".hash(&mut hasher);
         }
+        // VERA improvement: on by default; hash only when switched off so stock
+        // rules keep their existing config hash while explicit `=no` differs.
+        if !self.general.collapse_isolated_fences {
+            b"no-collapse-isolated-fences".hash(&mut hasher);
+        }
+        if !self.general.collapse_detached_bridges {
+            b"no-collapse-detached-bridges".hash(&mut hasher);
+        }
+        if !self.general.pause_uncaptured_tech_anims {
+            b"no-pause-uncaptured-tech-anims".hash(&mut hasher);
+        }
+        if !self.general.stop_sold_gattling_sound {
+            b"no-stop-sold-gattling-sound".hash(&mut hasher);
+        }
+        if !self.general.alternate_single_burst_unit_sides {
+            b"no-alternate-single-burst-unit-sides".hash(&mut hasher);
+        }
+        if !self.general.unselectable_spawned_aircraft {
+            b"no-unselectable-spawned-aircraft".hash(&mut hasher);
+        }
+        if !self.general.reset_scenario_screen_shake {
+            b"no-reset-scenario-screen-shake".hash(&mut hasher);
+        }
+        if !self.general.clear_held_scroll_keys_on_pause {
+            b"no-clear-held-scroll-keys-on-pause".hash(&mut hasher);
+        }
         if self.phobos {
             b"phobos-ai-dehardcode-v1".hash(&mut hasher);
             self.general.ai_fire_sale.hash(&mut hasher);
             self.general.ai_fire_sale_delay.hash(&mut hasher);
             self.general.ai_all_to_hunt.hash(&mut hasher);
             self.general.gather_when_mcv_deploy.hash(&mut hasher);
+            self.general.art_image_swap.hash(&mut hasher);
+            b"phobos-alternate-flh-v1".hash(&mut hasher);
+            self.general.alternate_flh_on_turret.hash(&mut hasher);
+            self.general.alternate_flh_apply_vehicle.hash(&mut hasher);
+            Self::by_upper_id(self.object_list.iter().map(|object| {
+                (
+                    &object.id,
+                    (
+                        object.alternate_flh_on_turret(),
+                        object.alternate_flh_apply_vehicle(),
+                    ),
+                )
+            }))
+            .hash(&mut hasher);
+            let alternate5 = Self::by_upper_id(self.object_list.iter().filter_map(|object| {
+                object
+                    .alternate_fire_flh_five()
+                    .map(|port| (&object.id, port))
+            }));
+            if !alternate5.is_empty() {
+                b"phobos-alternate-flh5-v1".hash(&mut hasher);
+                alternate5.hash(&mut hasher);
+            }
+            let multi_turret = Self::by_upper_id(self.object_list.iter().filter_map(|object| {
+                (object.extra_turret_count() > 0).then(|| {
+                    (
+                        &object.id,
+                        (
+                            object.extra_turret_count(),
+                            object.burst_per_turret(),
+                            object.extra_turret_offsets(),
+                        ),
+                    )
+                })
+            }));
+            if !multi_turret.is_empty() {
+                b"phobos-unit-multi-turret-v1".hash(&mut hasher);
+                multi_turret.hash(&mut hasher);
+            }
             b"phobos-power-surplus-v1".hash(&mut hasher);
             self.general.enable_power_surplus.hash(&mut hasher);
             self.general.power_surplus.hash(&mut hasher);
@@ -1519,6 +1808,7 @@ impl RuleSet {
         self.buildup_assets.hash(&mut hasher);
         self.rubble_assets.hash(&mut hasher);
         self.terrain_assets.hash(&mut hasher);
+        self.alpha_images.hash_declared_pictures(&mut hasher);
         b"art-smudge-config-v2".hash(&mut hasher);
         self.art_registry.fold_smudge_anim_dims(&mut hasher);
         // These effective Bullet values feed FireAt and drawing after load. Hash
@@ -1695,7 +1985,9 @@ impl RuleSet {
                         .map(|port| object.alternate_fire_flh(port))
                         .collect::<Vec<_>>()
                 });
-                let consumed = (art.map_or(0, |art| art.turret_offset), slots, ports);
+                let turret_offset =
+                    art.map_or([0; 3], |art| art.effective_turret_offset(self.phobos()));
+                let consumed = (turret_offset, slots, ports);
                 (object.id.to_ascii_uppercase(), consumed)
             })
             .collect::<BTreeMap<_, _>>()
@@ -1719,8 +2011,11 @@ impl RuleSet {
     /// sizes, the frame count, bounds and middle frame of each animation that
     /// affects play or that a simulation owner waits on, the first weather
     /// bolt's image height, whether a scorching or cratering animation's
-    /// frame is large, and in an Ares game which particle AlphaImage SHPs
-    /// loaded. A file that changes only how something looks (other pixels,
+    /// frame is large, which overlay types without a CellAnim have an image,
+    /// and in an Ares game which particle AlphaImage SHPs loaded. Each is
+    /// the fact itself, whichever file gave it (an SHP, a VXL, a picture or
+    /// a model), so equal facts fold equally whether or not the retail file
+    /// is there. A file that changes only how something looks (other pixels,
     /// another palette, a model's other parts, the file that supplied an
     /// image, the frames of an effect animation that changes nothing but its
     /// picture) leaves the number as it is, so players with such files play
@@ -1742,6 +2037,9 @@ impl RuleSet {
         self.buildup_assets.hash(&mut hasher);
         self.terrain_assets.hash(&mut hasher);
         self.rubble_assets.fold_admissions(&mut hasher);
+        // Which overlays authored placement admits (`authored_overlay`),
+        // from an SHP or a picture alike.
+        self.effect_assets.fold_overlay_admission(&mut hasher);
         // IsVoxel and the tilt matrix behind a shot's origin
         // (`combat::area_rocker`, `combat::fire_coord`).
         self.voxel_assets.fold_loaded(&mut hasher);
@@ -1810,6 +2108,7 @@ impl RuleSet {
         files.extend(self.buildup_assets.folder_files());
         files.extend(self.terrain_assets.folder_files());
         files.extend(self.rubble_assets.folder_files());
+        files.extend(self.effect_assets.overlay_picture_files());
         files.extend(self.voxel_assets.folder_files());
         if self.ares {
             files.extend(

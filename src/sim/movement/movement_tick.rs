@@ -51,7 +51,8 @@ pub(super) fn snapshot_mover(
     entity_id: u64,
     playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
 ) -> Option<MoverSnapshot> {
-    let e = entities.get(entity_id)?;
+    let (slot, e) = entities.get_in_hot_slot(entity_id)?;
+    let mover_facts = entities.mover_facts_at(slot);
     Some(MoverSnapshot {
         category: e.category(),
         speed_type: e.locomotor.as_ref().map(|l| l.speed_type()),
@@ -60,8 +61,8 @@ pub(super) fn snapshot_mover(
             .as_ref()
             .map(|l| l.movement_zone())
             .unwrap_or(MovementZone::Normal),
-        omni_crusher: e.mover_facts.omni_crusher(),
-        regular_crusher: e.mover_facts.regular_crusher(),
+        omni_crusher: mover_facts.omni_crusher(),
+        regular_crusher: mover_facts.regular_crusher(),
         locomotor_kind: e.locomotor.as_ref().map(|l| l.active_kind()),
         allow_zone_hierarchy: playfield_bounds.is_none() || e.in_playfield(),
     })
@@ -353,7 +354,7 @@ fn advance_ordinary_mover(
     entity_id: u64,
     grids: PassGrids<'_>,
     native_frame: u32,
-    interner: &mut crate::sim::intern::StringInterner,
+    interner: &crate::sim::intern::StringInterner,
     rules: &crate::rules::ruleset::RuleSet,
     houses: &crate::sim::houses::Houses,
     effects: &mut MovementPassEffects,
@@ -547,6 +548,22 @@ fn advance_ordinary_mover(
         *walk_per_cell = Some((entity_id, head));
         return;
     }
+    // Firestorm 2.0 Walk `Internal_Process` `0x0066DC8A..0x0066DCAA` (gamemd
+    // 0x75BF85..0x75BFA6): with the head still 17 leptons or more away, an
+    // immobilized owner clears the moving byte and Foot's scold latch and
+    // returns without stepping, keeping its path. Only Firestorm's web term
+    // is ported; the EMP term stays the residual in `walk_step`.
+    if entity.is_webbed(native_frame as i32)
+        && entity.locomotor.as_ref().is_some_and(|loco| {
+            loco.active_kind() == crate::rules::locomotor_type::LocomotorKind::Walk
+        })
+    {
+        if let Some(loco) = entity.locomotor.as_mut() {
+            loco.stop_movement_animation();
+        }
+        entity.navigation.path_runtime_mut().clear_scold_latch();
+        return;
+    }
     let object = interner.object_type(entity.type_ref(), rules);
     let adjusted_speed =
         super::foot_speed::adjusted_speed(entity, object, rules.general.veteran_speed, houses);
@@ -675,6 +692,11 @@ impl MovementPassCache {
             Touched::All => None,
             Touched::Ids(ids) => Some(ids),
         };
+        // With the retained Foot bytes only buildings are sources, so until
+        // the next call the log need not name anything else. A call under
+        // another key rebuilds, so a narrowed log is read only by a plane
+        // that retains them.
+        entities.narrow_touched(TouchReader::BlockerPlane, retained_foot);
         match blocker
             .entry
             .as_mut()
@@ -704,14 +726,17 @@ impl MovementPassCache {
                     // With the retained Foot bytes only a building is a
                     // source (`blocker_plane_source`), and a stored object's
                     // category never changes: a touched object of another
-                    // category without a source still has none. The category
-                    // column says so without loading the entity.
+                    // category has none. The category column says so
+                    // without loading the entity.
                     if retained_foot
                         && entities
                             .category_of(id)
                             .is_some_and(|category| category != EntityCategory::Structure)
-                        && !entry.sources.contains_key(&id)
                     {
+                        debug_assert!(
+                            !entry.sources.contains_key(&id),
+                            "object {id} is a blocker plane source but no building"
+                        );
                         continue;
                     }
                     let now = entities.get(id).and_then(|entity| {
@@ -856,17 +881,17 @@ pub(crate) fn tick_movement_with_grids(
     // This adapter owns only fixture assembly and result transfer. Runtime
     // state is moved, not mirrored; every entity reaches the production host.
     let mut sim = crate::sim::world::Simulation::new();
-    sim.substrate.entities = std::mem::take(entities);
-    sim.substrate.occupancy = std::mem::take(occupancy);
-    sim.substrate.raw_cell_occupation = std::mem::take(raw_cell_occupation);
-    sim.interner = std::mem::take(interner);
-    sim.scenario_rng = rng.clone();
+    *sim.substrate.entities = std::mem::take(entities);
+    *sim.substrate.occupancy = std::mem::take(occupancy);
+    *sim.substrate.raw_cell_occupation = std::mem::take(raw_cell_occupation);
+    *sim.interner = std::mem::take(interner);
+    *sim.scenario_rng = rng.clone();
     sim.session.set_tick_for_test(sim_tick);
     sim.session.set_binary_frame_for_test(native_frame);
     *sim.house_alliances_mut_for_test() = alliances.clone();
-    sim.path_grid = path_grid.cloned().map(std::sync::Arc::new);
-    sim.zone_grid = zone_grid.cloned().map(Into::into);
-    sim.resolved_terrain = resolved_terrain.cloned();
+    *sim.map.path_grid = path_grid.cloned().map(std::sync::Arc::new);
+    *sim.map.zone_grid = zone_grid.cloned().map(Into::into);
+    *sim.map.resolved_terrain = resolved_terrain.cloned();
     sim.set_playfield_bounds_for_test(playfield_bounds);
     sim.set_terrain_speed_config_for_test(terrain_speed_config.clone());
     let order = live_order
@@ -879,11 +904,11 @@ pub(crate) fn tick_movement_with_grids(
                 .expect("fixture reached an unsupported production movement receiver"),
         );
     }
-    *entities = sim.substrate.entities;
-    *occupancy = sim.substrate.occupancy;
-    *raw_cell_occupation = sim.substrate.raw_cell_occupation;
-    *interner = sim.interner;
-    *rng = sim.scenario_rng;
+    *entities = sim.substrate.entities.into_inner();
+    *occupancy = sim.substrate.occupancy.into_inner();
+    *raw_cell_occupation = sim.substrate.raw_cell_occupation.into_inner();
+    *interner = sim.interner.into_inner();
+    *rng = sim.scenario_rng.into_inner();
     sound_events.extend(sim.sound_events.take_for_test());
     stats
 }
@@ -935,14 +960,20 @@ impl PendingMovementPass {
     /// `MoverReentry`), reading the Simulation's current grids and state.
     pub(crate) fn reenter_mover(
         &mut self,
-        sim: &mut crate::sim::world::Simulation,
+        playfield_bounds: Option<PlayfieldBounds>,
+        entities: &mut EntityStore,
+        interner: &crate::sim::intern::StringInterner,
+        houses: &crate::sim::houses::Houses,
+        path_grid: Option<&PathGrid>,
+        terrain: Option<&ResolvedTerrainGrid>,
+        binary_frame: u32,
         reentry: MoverReentry,
         rules: &crate::rules::ruleset::RuleSet,
     ) {
         let grids = PassGrids {
-            path_grid: sim.path_grid.as_deref(),
-            resolved_terrain: sim.resolved_terrain.as_ref(),
-            playfield_bounds: sim.playfield_bounds(),
+            path_grid,
+            resolved_terrain: terrain,
+            playfield_bounds,
         };
         let (entity_id, entry) = match reentry {
             MoverReentry::FootPath(request) => {
@@ -951,13 +982,13 @@ impl PendingMovementPass {
             MoverReentry::AfterTrackEnd(entity_id) => (entity_id, VisitEntry::AfterTrackEnd),
         };
         advance_ordinary_mover(
-            &mut sim.substrate.entities,
+            &mut *entities,
             entity_id,
             grids,
-            sim.session.binary_frame(),
-            &mut sim.interner,
+            binary_frame,
+            interner,
             rules,
-            &sim.houses,
+            houses,
             &mut self.effects,
             entry,
         );
@@ -991,7 +1022,7 @@ pub(crate) fn begin_movement(
     native_frame: u32,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     playfield_bounds: Option<PlayfieldBounds>,
-    interner: &mut crate::sim::intern::StringInterner,
+    interner: &crate::sim::intern::StringInterner,
     rules: &crate::rules::ruleset::RuleSet,
     houses: &crate::sim::houses::Houses,
 ) -> PendingMovementPass {
@@ -1001,6 +1032,29 @@ pub(crate) fn begin_movement(
         playfield_bounds,
     };
     let mut effects = MovementPassEffects::default();
+    // Drive/Ship enter the pass only to hand Process_Movement or its retained
+    // track to the Simulation. Ask their locomotor once here instead of
+    // running Walk's idle-tail preparation and the ordinary-mover dispatch,
+    // which would look the same entity up twice more and find no Walk work.
+    if let Some(actor) = entities.get(entity_id)
+        && let Some(family) = actor
+            .locomotor
+            .as_ref()
+            .and_then(|loco| super::track_process::TrackFamily::from_kind(loco.active_kind()))
+    {
+        effects.stats.movers_total = effects.stats.movers_total.saturating_add(1);
+        if super::track_head::active_track_family(actor).is_some() {
+            effects.native_track = Some(super::track_process::TrackInvocation {
+                entity_id,
+                family,
+                active_gate: true,
+                retry: false,
+            });
+        } else {
+            effects.track_movement = Some((entity_id, family));
+        }
+        return PendingMovementPass { effects };
+    }
     let ordinary_mover = prepare_movement_visit(entities, entity_id);
     if ordinary_mover {
         advance_ordinary_mover(

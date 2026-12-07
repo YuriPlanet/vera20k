@@ -448,15 +448,39 @@ impl SightFacts {
 
 /// Native Foot65C/664 countdown and Techno264 sight height, one logical
 /// native client per viewer. Admission release does not reset either history.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct SightRefreshTimers {
     initial: crate::sim::timer::CdTimer,
-    by_viewer: std::collections::BTreeMap<InternedId, SightRefreshClient>,
+    by_viewer: crate::util::sparse::Sparse<SightRefreshClients>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 struct SightRefreshClient {
     timer: crate::sim::timer::CdTimer,
     last_height: i32,
+}
+/// The clients by viewer. A type of this crate's own, so that it can be
+/// `util::sparse`'s `SparseDefault`; it saves, hashes and compares as the map.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+struct SightRefreshClients(std::collections::BTreeMap<InternedId, SightRefreshClient>);
+impl crate::util::sparse::SparseDefault for SightRefreshClients {
+    fn sparse_default() -> &'static Self {
+        static DEFAULT: std::sync::LazyLock<SightRefreshClients> =
+            std::sync::LazyLock::new(SightRefreshClients::default);
+        &DEFAULT
+    }
+}
+impl PartialEq for SightRefreshTimers {
+    fn eq(&self, other: &Self) -> bool {
+        self.initial == other.initial && *self.by_viewer == *other.by_viewer
+    }
+}
+impl Eq for SightRefreshTimers {}
+impl Hash for SightRefreshTimers {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.initial.hash(state);
+        (*self.by_viewer).hash(state);
+    }
 }
 impl SightRefreshTimers {
     pub(crate) fn at_construction(frame: u32) -> Self {
@@ -467,20 +491,25 @@ impl SightRefreshTimers {
     }
     pub(crate) fn timer(&self, viewer: InternedId) -> crate::sim::timer::CdTimer {
         self.by_viewer
+            .0
             .get(&viewer)
             .map_or(self.initial, |state| state.timer)
     }
     pub(crate) fn last_height(&self, viewer: InternedId) -> i32 {
         // Techno constructor6F2D9C initializes264 independently of sight250.
         self.by_viewer
+            .0
             .get(&viewer)
             .map_or(0, |state| state.last_height)
     }
     fn client_mut(&mut self, viewer: InternedId) -> &mut SightRefreshClient {
-        self.by_viewer.entry(viewer).or_insert(SightRefreshClient {
-            timer: self.initial,
-            last_height: 0,
-        })
+        self.by_viewer
+            .0
+            .entry(viewer)
+            .or_insert(SightRefreshClient {
+                timer: self.initial,
+                last_height: 0,
+            })
     }
     pub(crate) fn set_last_height(&mut self, viewer: InternedId, height: i32) {
         self.client_mut(viewer).last_height = height;
@@ -492,6 +521,58 @@ impl SightRefreshTimers {
     /// The viewer has its own countdown.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn has_timer_for_test(&self, viewer: InternedId) -> bool {
-        self.by_viewer.contains_key(&viewer)
+        self.by_viewer.0.contains_key(&viewer)
+    }
+}
+
+#[cfg(all(test, tests_sim_t_z))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sparse_viewer_clocks_avoid_default_storage_and_roundtrip() {
+        let viewer = InternedId::from_index(7);
+        let mut clocks = SightRefreshTimers::at_construction(33);
+        assert!(!clocks.by_viewer.is_stored());
+        assert_eq!(
+            clocks.timer(viewer),
+            crate::sim::timer::CdTimer::started(33, 0)
+        );
+        assert_eq!(
+            crate::util::save_codec::serialize(&clocks.by_viewer).unwrap(),
+            crate::util::save_codec::serialize(&std::collections::BTreeMap::<
+                InternedId,
+                SightRefreshClient,
+            >::new())
+            .unwrap()
+        );
+
+        clocks.set_last_height(viewer, 208);
+        clocks.reload(viewer, 34);
+        assert!(clocks.by_viewer.is_stored());
+        let plain = (*clocks.by_viewer).0.clone();
+        assert_eq!(
+            crate::util::save_codec::serialize(&clocks.by_viewer).unwrap(),
+            crate::util::save_codec::serialize(&plain).unwrap()
+        );
+        assert_eq!(
+            crate::util::save_codec::layout::describe::<
+                crate::util::sparse::Sparse<SightRefreshClients>,
+            >()
+            .unwrap(),
+            crate::util::save_codec::layout::describe::<
+                std::collections::BTreeMap<InternedId, SightRefreshClient>,
+            >()
+            .unwrap()
+        );
+
+        let bytes = crate::util::save_codec::serialize(&clocks).unwrap();
+        let loaded: SightRefreshTimers = crate::util::save_codec::deserialize(&bytes).unwrap();
+        assert_eq!(loaded, clocks);
+        assert_eq!(
+            loaded.timer(viewer),
+            crate::sim::timer::CdTimer::started(34, 15)
+        );
+        assert_eq!(loaded.last_height(viewer), 208);
     }
 }

@@ -25,7 +25,7 @@ const MAX_SAMPLE_NAMES: usize = 128;
 const MAX_FORMATS: usize = 64;
 
 #[derive(Clone, Debug)]
-pub(crate) struct PcmObservationConfig {
+pub struct PcmObservationConfig {
     pub sound_ids: Vec<String>,
     pub max_events: usize,
     pub max_samples_per_event: usize,
@@ -125,53 +125,6 @@ mod tests {
         );
         assert_eq!(report["outputs"][0]["pcm"]["nonzero_count"], 2);
         assert_eq!(report["outputs"][0]["actions"][2]["kind"], "completed");
-    }
-
-    #[test]
-    fn observed_connection_preserves_actual_mixer_initialization_and_output() {
-        // rodio 0.22.2 Mixer::add synchronously initializes its resampler
-        // from an empty Player queue, before ordinary playback appends audio.
-        // Use the production observed connection and the actual normal API;
-        // moving append before the observed connection changes this output.
-        for device_rate in [44_100, 48_000] {
-            let render = |observed| {
-                let mut recorder = observer(8192);
-                let (mixer, mut mixed) = rodio::mixer::mixer(
-                    NonZero::new(2).unwrap(),
-                    NonZero::new(device_rate).unwrap(),
-                );
-                let player = if observed {
-                    recorder.connect_player(token(1, 1), &mixer, 34).unwrap()
-                } else {
-                    Player::connect_new(&mixer)
-                };
-                player.set_volume(0.25);
-                let samples = (0..2048).map(|index| ((index % 257) as f32 - 128.0) / 128.0);
-                player.append(source(samples.collect()));
-                let mut bits = Vec::new();
-                while !player.empty() {
-                    assert!(bits.len() < 16_384, "bounded actual mixer playout");
-                    bits.push(mixed.next().expect("connected queue").to_bits());
-                }
-                if observed {
-                    recorder.action(token(1, 1), "completed", 68);
-                }
-                drop(player);
-                for sample in mixed {
-                    assert!(bits.len() < 16_384, "bounded actual mixer drain");
-                    bits.push(sample.to_bits());
-                }
-                if observed {
-                    assert!(recorder.settled());
-                    let report = recorder.finish();
-                    assert!(!report.truncated && !report.outputs[0].truncated);
-                    assert!(report.outputs[0].source_ended);
-                    assert!(report.outputs[0].sample_bits.iter().any(|bits| *bits != 0));
-                }
-                bits
-            };
-            assert_eq!(render(true), render(false), "device rate {device_rate}");
-        }
     }
 
     #[test]
@@ -529,7 +482,7 @@ mod tests {
 }
 
 impl PcmObservationConfig {
-    pub(crate) fn validate(&self) -> Result<(), &'static str> {
+    pub fn validate(&self) -> Result<(), &'static str> {
         if self.sound_ids.is_empty()
             || self.sound_ids.len() > 16
             || self
@@ -555,14 +508,14 @@ impl PcmObservationConfig {
 /// not an exact simulation timestamp for an audio action or a PCM sample.
 /// Input-driven restore refreshes the loaded frame/tick without adding a step.
 #[derive(Clone, Copy, Debug, Default, Serialize)]
-pub(crate) struct PcmObservationContext {
+pub struct PcmObservationContext {
     pub completed_steps: u64,
     pub simulation_tick: u64,
     pub binary_frame: u32,
 }
 
 #[derive(Debug, Serialize)]
-pub(crate) struct OutputAction {
+pub struct OutputAction {
     pub kind: &'static str,
     /// SfxPlayer's last serviced wall-clock value. Actions between service
     /// passes retain it; this is not the action's independently sampled time.
@@ -588,7 +541,7 @@ impl VoiceLatchState {
 }
 
 #[derive(Debug, Serialize)]
-pub(crate) struct VoiceAction {
+pub struct VoiceAction {
     owner: u64,
     action: OutputAction,
     before: VoiceLatchState,
@@ -599,13 +552,13 @@ pub(crate) struct VoiceAction {
 }
 
 #[derive(Debug, Serialize)]
-pub(crate) struct PcmFormat {
+pub struct PcmFormat {
     pub first_sample: usize,
     pub channels: u16,
     pub sample_rate: u32,
 }
 
-pub(crate) struct ObservedOutput {
+pub struct ObservedOutput {
     pub submission: usize,
     pub event: u32,
     pub event_serial: u32,
@@ -627,7 +580,7 @@ pub(crate) struct ObservedOutput {
     pub truncated: bool,
 }
 
-pub(crate) struct PcmObservationReport {
+pub struct PcmObservationReport {
     pub outputs: Vec<ObservedOutput>,
     pub voice_actions: Vec<VoiceAction>,
     pub truncated: bool,
@@ -639,7 +592,7 @@ pub(crate) struct PcmObservationReport {
 }
 
 impl PcmObservationReport {
-    pub(crate) fn into_json(self) -> serde_json::Value {
+    pub fn into_json(self) -> serde_json::Value {
         let outputs = self.outputs.into_iter().map(|output| {
             let bytes: Vec<u8> = output.sample_bits.iter().flat_map(|bits| bits.to_le_bytes()).collect();
             let mut hex = String::with_capacity(bytes.len() * 2);

@@ -9,8 +9,18 @@
 use winit::keyboard::KeyCode;
 
 use super::service::WolServiceRequest;
-use crate::app::AppState;
+use crate::app::PlatformState;
+use crate::app::frontend::shell_art::ShellArt;
+use crate::app::frontend::state::FrontendState;
+use crate::app::match_runtime::state::MatchState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
+use crate::app::renderer_state::RendererState;
+use crate::app::shell_wol::WolVisit;
+use crate::app::shell_wol::buddies::WolBuddies;
+use crate::app::strings::Strings;
 use crate::app::web_link;
+use crate::render::gpu::GpuContext;
+use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::geom::RectPx;
 use crate::ui::shell::modal::{WolPlayerCardLayout, wol_player_card_layout_on};
 use crate::ui::wol_lobby::{
@@ -18,7 +28,9 @@ use crate::ui::wol_lobby::{
     CARD_STATUS, PLAYER_BADGE_X, PLAYER_NAME_X, WolCardAction, WolLobbyState, WolPlayerCard,
     badge_name_key,
 };
+use crate::ui::wol_login::WolAccountGlobals;
 use crate::ui::wol_persona::{LOCALE_COUNT, locale_rows};
+use crate::util::config::GameConfig;
 
 /// What the card shows, for the painter.
 pub(crate) struct PlayerCardView {
@@ -36,45 +48,40 @@ pub(crate) struct PlayerCardView {
 
 /// The lobby's widgets while its card is open; a lobby popup over it takes
 /// the input first.
-fn card_ui(state: &AppState) -> Option<&WolLobbyState> {
-    let ui = &state.frontend.wol.as_ref()?.lobby()?.ui;
+fn card_ui(wol: Option<&WolVisit>) -> Option<&WolLobbyState> {
+    let ui = &wol?.lobby()?.ui;
     ui.card.as_ref().filter(|_| ui.popup.is_none())?;
     Some(ui)
 }
 
-fn card(state: &AppState) -> Option<&WolPlayerCard> {
-    card_ui(state)?.card.as_ref()
+fn card(wol: Option<&WolVisit>) -> Option<&WolPlayerCard> {
+    card_ui(wol)?.card.as_ref()
 }
 
-fn card_ui_mut(state: &mut AppState) -> Option<&mut WolLobbyState> {
-    let ui = &mut state.frontend.wol.as_mut()?.lobby_mut()?.ui;
+fn card_ui_mut(wol: Option<&mut WolVisit>) -> Option<&mut WolLobbyState> {
+    let ui = &mut wol?.lobby_mut()?.ui;
     ui.card.as_ref().filter(|_| ui.popup.is_none())?;
     Some(ui)
 }
 
-fn close(state: &mut AppState) {
-    if let Some(lobby) = state
-        .frontend
-        .wol
-        .as_mut()
-        .and_then(|visit| visit.lobby_mut())
-    {
+fn close(frontend: &mut FrontendState, window: &crate::app::state::PlatformWindow) {
+    if let Some(lobby) = frontend.wol.as_mut().and_then(|visit| visit.lobby_mut()) {
         lobby.ui.close_card();
     }
-    state.frontend.shell_status_line.repaint();
-    state.platform.window.request_redraw();
+    frontend.shell_status_line.repaint();
+    window.request_redraw();
 }
 
-pub(crate) fn layout(state: &AppState) -> WolPlayerCardLayout {
+pub(crate) fn layout(wol: Option<&WolVisit>, gpu: &GpuContext) -> WolPlayerCardLayout {
     wol_player_card_layout_on(
-        state.renderer.gpu.config.width as i32,
-        state.renderer.gpu.config.height as i32,
-        super::lobby::popup_scale(state),
+        gpu.config().width as i32,
+        gpu.config().height as i32,
+        super::lobby::popup_scale(wol, gpu),
     )
 }
 
-fn own(state: &AppState, name: &str) -> bool {
-    name.eq_ignore_ascii_case(&state.frontend.wol_account.nickname)
+fn own(account: &WolAccountGlobals, name: &str) -> bool {
+    name.eq_ignore_ascii_case(&account.nickname)
 }
 
 /// Message, or Change Country on your own card, and Add or Remove Buddy,
@@ -93,17 +100,25 @@ fn buttons(layout: &WolPlayerCardLayout, own: bool) -> [(u16, RectPx); 4] {
 
 /// Puts the open card's buttons on its box, the first one by whose card it
 /// is, each taking a press while it can act.
-pub(super) fn sync(state: &mut AppState) {
-    let Some(name) = card(state).map(|card| card.name.clone()) else {
+pub(super) fn sync(
+    shell_art: &ShellArt,
+    frontend: &mut FrontendState,
+    strings: &Strings,
+    gpu: &GpuContext,
+) {
+    let Some(name) = card(frontend.wol.as_ref()).map(|card| card.name.clone()) else {
         return;
     };
-    let placed: Vec<_> = buttons(&layout(state), own(state, &name))
-        .into_iter()
-        .map(|(id, rect)| (id, rect, enabled(state, &name, id)))
-        .collect();
-    let value = country_value(state);
-    let layout = layout(state);
-    let shown = rows(state, &name);
+    let placed: Vec<_> = buttons(
+        &layout(frontend.wol.as_ref(), gpu),
+        own(&frontend.wol_account, &name),
+    )
+    .into_iter()
+    .map(|(id, rect)| (id, rect, enabled(frontend, &name, id)))
+    .collect();
+    let value = country_value(frontend.wol.as_ref(), gpu);
+    let layout = layout(frontend.wol.as_ref(), gpu);
+    let shown = rows(frontend, strings, &name);
     // Each shown row hovers from its caption to its value's end.
     let rows: Vec<RectPx> = (layout.rows.iter().take(shown.len()))
         .map(|(caption, value)| {
@@ -112,14 +127,14 @@ pub(super) fn sync(state: &mut AppState) {
         .collect();
     // The name sits after its badge as in the modern player list, where the
     // lobby's art shows the badge.
-    let badged = super::lobby::player_badge(state, &name).is_some()
-        && super::leaf::art(state, crate::ui::wol_lobby::DIALOG).is_some();
-    let scale = super::lobby::popup_scale(state);
+    let badged = super::lobby::player_badge(&frontend.wol_lobby_globals, &name).is_some()
+        && super::leaf::art(&frontend.wol_art, crate::ui::wol_lobby::DIALOG).is_some();
+    let scale = super::lobby::popup_scale(frontend.wol.as_ref(), gpu);
     // The badge at its own size, 2 pixels into the name's value and centred
     // on it, as the player list draws it.
-    let badge = super::lobby::player_badge(state, &name)
+    let badge = super::lobby::player_badge(&frontend.wol_lobby_globals, &name)
         .filter(|_| badged)
-        .and_then(|file| state.frontend.skirmish_shell_chrome.as_ref()?.wol_badge(file))
+        .and_then(|file| shell_art.skirmish_chrome()?.wol_badge(file))
         .zip(layout.rows.first())
         .map(|(entry, &(_, value))| {
             let base = scale.base_rect(value);
@@ -128,7 +143,7 @@ pub(super) fn sync(state: &mut AppState) {
             let [w, h] = scale.art_size(entry.pixel_size[0], entry.pixel_size[1]);
             RectPx::new(x, y, w.round() as i32, h.round() as i32)
         });
-    let status = status_help(state).unwrap_or_default();
+    let status = status_help(frontend, strings).unwrap_or_default();
     // Each row's caption and value, then the status line.
     let statics = |id: u16| {
         if id == CARD_STATUS {
@@ -149,7 +164,7 @@ pub(super) fn sync(state: &mut AppState) {
             _ => (row.value.as_str(), value),
         })
     };
-    if let Some(ui) = card_ui_mut(state) {
+    if let Some(ui) = card_ui_mut(frontend.wol.as_mut()) {
         ui.sync_card(layout.dialog, &rows, badge, statics, |id| {
             placed
                 .iter()
@@ -163,22 +178,21 @@ pub(super) fn sync(state: &mut AppState) {
 }
 
 /// The buddy mirror's spelling of the player, when they are a buddy.
-fn buddy(state: &AppState, name: &str) -> Option<String> {
-    state
-        .frontend
-        .wol_buddies
+fn buddy(buddies: &WolBuddies, name: &str) -> Option<String> {
+    buddies
         .names()
         .iter()
         .find(|known| known.eq_ignore_ascii_case(name))
         .cloned()
 }
 
-fn enabled(state: &AppState, name: &str, control: u16) -> bool {
-    let local = &state.frontend.wol_account.nickname;
+fn enabled(frontend: &FrontendState, name: &str, control: u16) -> bool {
+    let local = &frontend.wol_account.nickname;
     match control {
-        CARD_COUNTRY => state.frontend.wol.as_ref().is_some_and(|visit| visit.api),
+        CARD_COUNTRY => frontend.wol.as_ref().is_some_and(|visit| visit.api),
         CARD_BUDDY => {
-            buddy(state, name).is_some() || state.frontend.wol_buddies.valid_new(name, local)
+            buddy(&frontend.wol_buddies, name).is_some()
+                || frontend.wol_buddies.valid_new(name, local)
         }
         CARD_PROFILE => web_link::profile_url(name).is_some(),
         _ => true,
@@ -186,8 +200,8 @@ fn enabled(state: &AppState, name: &str, control: u16) -> bool {
 }
 
 /// The player's clan, as the card's Clan row shows it.
-fn clan(state: &AppState, name: &str) -> Option<String> {
-    let member = super::lobby::members(state)
+fn clan(wol: Option<&WolVisit>, name: &str) -> Option<String> {
+    let member = super::lobby::members(wol)
         .iter()
         .find(|member| member.name == name)?;
     match (member.clan_name.is_empty(), member.clan_tag.is_empty()) {
@@ -199,18 +213,17 @@ fn clan(state: &AppState, name: &str) -> Option<String> {
 }
 
 /// Your Country row's value, which the country list hangs below.
-fn country_value(state: &AppState) -> Option<RectPx> {
-    let card = card(state)?;
-    let row = 1 + usize::from(clan(state, &card.name).is_some());
-    let (_, value) = layout(state).rows.get(row).copied()?;
+fn country_value(wol: Option<&WolVisit>, gpu: &GpuContext) -> Option<RectPx> {
+    let card = card(wol)?;
+    let row = 1 + usize::from(clan(wol, &card.name).is_some());
+    let (_, value) = layout(wol, gpu).rows.get(row).copied()?;
     Some(value)
 }
 
 /// The country the lobby holds for you, 0 when it has none.
-fn own_locale(state: &AppState) -> i32 {
-    let nickname = state.frontend.wol_account.nickname.to_ascii_lowercase();
-    state
-        .frontend
+fn own_locale(frontend: &FrontendState) -> i32 {
+    let nickname = frontend.wol_account.nickname.to_ascii_lowercase();
+    frontend
         .wol
         .as_ref()
         .and_then(|visit| visit.locales.get(&nickname))
@@ -219,111 +232,157 @@ fn own_locale(state: &AppState) -> i32 {
 }
 
 /// Change Country: `0xFE`'s rows, every `WOL:Locale%02d`, with yours lit.
-fn open_countries(state: &mut AppState) {
+fn open_countries(frontend: &mut FrontendState, strings: &Strings, gpu: &GpuContext) {
     let rows = locale_rows(
-        (0..LOCALE_COUNT).map(|locale| (locale, state.csf_text(&format!("WOL:Locale{locale:02}")))),
+        (0..LOCALE_COUNT).map(|locale| (locale, strings.text(&format!("WOL:Locale{locale:02}")))),
     );
-    let locale = own_locale(state);
-    if let Some(value) = country_value(state)
-        && let Some(ui) = card_ui_mut(state)
+    let locale = own_locale(frontend);
+    if let Some(value) = country_value(frontend.wol.as_ref(), gpu)
+        && let Some(ui) = card_ui_mut(frontend.wol.as_mut())
     {
         ui.open_countries(rows, locale, value);
     }
-    state.frontend.shell_status_line.repaint();
+    frontend.shell_status_line.repaint();
 }
 
 /// Your pick: VERA.INI keeps it for later sign-ins, and the lobby has it at
 /// once.
-fn choose_country(state: &mut AppState, locale: i32) {
-    let profile = &mut state.persistence.options_profile;
-    if profile.online_locale != locale {
-        profile.online_locale = locale;
-        if let Some(config) = state.platform.game_config.as_ref()
-            && let Err(error) = profile.commit_online_locale(config.paths.settings_dir())
-        {
-            log::warn!("Could not save the online country: {error}");
-        }
+fn choose_country(
+    frontend: &mut FrontendState,
+    game_config: Option<&GameConfig>,
+    settings: &mut RetailOptionsProfile,
+    locale: i32,
+) {
+    if settings.choose_online_locale(locale)
+        && let Some(config) = game_config
+        && let Err(error) = settings.commit_online_locale(config.paths.settings_dir())
+    {
+        log::warn!("Could not save the online country: {error}");
     }
-    super::service::send_locale(state, locale);
+    super::service::send_locale(frontend, locale);
 }
 
 /// Row `row` of your country list picked.
-pub(super) fn country_picked(state: &mut AppState, row: usize) {
-    if let Some(locale) = card_ui(state).and_then(|ui| ui.country_locale(row)) {
-        choose_country(state, locale);
+pub(super) fn country_picked(
+    frontend: &mut FrontendState,
+    game_config: Option<&GameConfig>,
+    settings: &mut RetailOptionsProfile,
+    row: usize,
+) {
+    if let Some(locale) = card_ui(frontend.wol.as_ref()).and_then(|ui| ui.country_locale(row)) {
+        choose_country(frontend, game_config, settings, locale);
     }
 }
 
 /// A press on a modern player row opened `name`'s card. The lobby asks for
 /// a locale it has not heard; gamemd's locale queue `0xB765F8` is not ported.
-pub(super) fn opened(state: &mut AppState, name: &str) {
-    let unheard =
-        state.frontend.wol.as_ref().is_some_and(|visit| {
-            visit.api && !visit.locales.contains_key(&name.to_ascii_lowercase())
-        });
+pub(super) fn opened(
+    mut wol: Option<&mut WolVisit>,
+    window: &crate::app::state::PlatformWindow,
+    name: &str,
+) {
+    let unheard = wol
+        .as_deref()
+        .is_some_and(|visit| visit.api && !visit.locales.contains_key(&name.to_ascii_lowercase()));
     if unheard {
         super::service::request(
-            state,
+            wol.as_deref_mut(),
             WolServiceRequest::RequestLocales {
                 names: vec![name.to_owned()],
             },
         );
     }
-    state.platform.window.request_redraw();
+    window.request_redraw();
 }
 
 /// A press outside the box closes the card (the card's widgets report it;
 /// the open country list takes every press first, ComboDropWin's capture).
-pub(super) fn dismissed(state: &mut AppState) {
-    close(state);
+pub(super) fn dismissed(frontend: &mut FrontendState, window: &crate::app::state::PlatformWindow) {
+    close(frontend, window);
 }
 
 /// Card button `id` released.
-pub(super) fn button(state: &mut AppState, id: u16) {
+pub(super) fn button(
+    frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    platform: &mut PlatformState,
+    match_state: &mut MatchState,
+    strings: &Strings,
+    renderer: &RendererState,
+    id: u16,
+) {
     if let (Some(name), Some(action)) = (
-        card(state).map(|card| card.name.clone()),
+        card(frontend.wol.as_ref()).map(|card| card.name.clone()),
         WolCardAction::of(id),
     ) {
-        act(state, name, action);
+        act(
+            frontend,
+            dialogs,
+            platform,
+            match_state,
+            strings,
+            renderer,
+            name,
+            action,
+        );
     }
 }
 
-fn act(state: &mut AppState, name: String, action: WolCardAction) {
+fn act(
+    frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    platform: &mut PlatformState,
+    match_state: &mut MatchState,
+    strings: &Strings,
+    renderer: &RendererState,
+    name: String,
+    action: WolCardAction,
+) {
     match action {
         WolCardAction::Message => {
-            close(state);
-            super::page::open_page_dialog_to(state, &name);
+            close(frontend, &platform.window);
+            super::page::open_page_dialog(
+                frontend,
+                dialogs,
+                platform,
+                match_state,
+                strings,
+                renderer,
+                Some(&name),
+            );
         }
-        WolCardAction::Country => open_countries(state),
-        WolCardAction::Buddy => match buddy(state, &name) {
-            Some(known) => super::buddies::remove(state, &known),
-            None => super::buddies::add(state, name),
+        WolCardAction::Country => open_countries(frontend, strings, &renderer.gpu),
+        WolCardAction::Buddy => match buddy(&frontend.wol_buddies, &name) {
+            Some(known) => super::buddies::remove(frontend, &known),
+            None => super::buddies::add(frontend, name),
         },
         WolCardAction::Profile => {
             if let Some(url) = web_link::profile_url(&name) {
                 web_link::open_in_browser(&url);
             }
         }
-        WolCardAction::Close => close(state),
+        WolCardAction::Close => close(frontend, &platform.window),
     }
 }
 
 /// The card keeps every key from the chat edit but Escape, which its
 /// widgets take: it closes the open country list, else Close (its Cancel).
-pub(super) fn key_press(state: &AppState, code: Option<KeyCode>) -> bool {
-    card_ui(state).is_some() && code != Some(KeyCode::Escape)
+pub(super) fn key_press(wol: Option<&WolVisit>, code: Option<KeyCode>) -> bool {
+    card_ui(wol).is_some() && code != Some(KeyCode::Escape)
 }
 
 /// The hovered button's help while the card is open, else the help of the
 /// row under the pointer.
-pub(super) fn status_help(state: &AppState) -> Option<String> {
-    let ui = card_ui(state)?;
+pub(super) fn status_help(frontend: &FrontendState, strings: &Strings) -> Option<String> {
+    let ui = card_ui(frontend.wol.as_ref())?;
     let card = ui.card.as_ref()?;
     let open = ui.countries_open();
     let key = match ui.hovered().filter(|_| !open) {
         Some(CARD_MESSAGE) => "VERA:MessageHelp",
         Some(CARD_COUNTRY) => "VERA:ChangeCountryHelp",
-        Some(CARD_BUDDY) if buddy(state, &card.name).is_some() => "VERA:RemoveBuddyHelp",
+        Some(CARD_BUDDY) if buddy(&frontend.wol_buddies, &card.name).is_some() => {
+            "VERA:RemoveBuddyHelp"
+        }
         Some(CARD_BUDDY) => "VERA:AddBuddyHelp",
         Some(CARD_PROFILE) => "VERA:FullProfileHelp",
         _ if open => return Some(String::new()),
@@ -331,13 +390,17 @@ pub(super) fn status_help(state: &AppState) -> Option<String> {
         hovered => {
             let row = hovered.and_then(|id| id.checked_sub(CARD_ROWS));
             let help = row
-                .and_then(|row| rows(state, &card.name).into_iter().nth(usize::from(row)))
+                .and_then(|row| {
+                    rows(frontend, strings, &card.name)
+                        .into_iter()
+                        .nth(usize::from(row))
+                })
                 .and_then(|row| row.help);
             return Some(help.unwrap_or_default());
         }
     };
     Some(crate::i18n::fill(
-        &state.csf_text(key),
+        &strings.text(key),
         &[("name", &card.name)],
     ))
 }
@@ -354,26 +417,25 @@ struct CardRow {
 /// own card always, Unknown without one), the season's rank and OS or
 /// Unranked, and the season's wins and losses. The badge and the season
 /// explain themselves under the pointer.
-fn rows(state: &AppState, name: &str) -> Vec<CardRow> {
-    let label = |key: &str| state.csf_text(key);
+fn rows(frontend: &FrontendState, strings: &Strings, name: &str) -> Vec<CardRow> {
+    let label = |key: &str| strings.text(key);
     let row = |caption: &str, value: String| CardRow {
         caption: label(caption),
         value,
         help: None,
     };
-    let badge_help = super::lobby::player_badge(state, name)
+    let badge_help = super::lobby::player_badge(&frontend.wol_lobby_globals, name)
         .and_then(badge_name_key)
         .map(|key| crate::i18n::fill(&label("VERA:BadgeHelp"), &[("badge", &label(key))]));
     let mut rows = vec![CardRow {
         help: badge_help,
         ..row("VERA:Username", name.to_owned())
     }];
-    rows.extend(clan(state, name).map(|clan| row("GUI:Clan", clan)));
-    let country = super::lobby::locale_name(state, name)
-        .or_else(|| own(state, name).then(|| label("WOL:Locale00")));
+    rows.extend(clan(frontend.wol.as_ref(), name).map(|clan| row("GUI:Clan", clan)));
+    let country = super::lobby::locale_name(frontend.wol.as_ref(), strings, name)
+        .or_else(|| own(&frontend.wol_account, name).then(|| label("WOL:Locale00")));
     rows.extend(country.map(|country| row("VERA:Country", country)));
-    let ladder = state
-        .frontend
+    let ladder = frontend
         .wol_lobby_globals
         .ladder
         .get(&name.to_ascii_lowercase());
@@ -401,18 +463,22 @@ fn rows(state: &AppState, name: &str) -> Vec<CardRow> {
 }
 
 /// The open card's rows and buttons.
-pub(crate) fn view(state: &AppState) -> Option<PlayerCardView> {
-    let card = card(state)?;
+pub(crate) fn view(
+    frontend: &FrontendState,
+    strings: &Strings,
+    gpu: &GpuContext,
+) -> Option<PlayerCardView> {
+    let card = card(frontend.wol.as_ref())?;
     let name = card.name.as_str();
-    let own = own(state, name);
-    let label = |key: &str| state.csf_text(key);
-    let badge = super::lobby::player_badge(state, name);
-    let rows = rows(state, name)
+    let own = own(&frontend.wol_account, name);
+    let label = |key: &str| strings.text(key);
+    let badge = super::lobby::player_badge(&frontend.wol_lobby_globals, name);
+    let rows = rows(frontend, strings, name)
         .into_iter()
         .map(|row| (row.caption, row.value))
         .collect();
-    let layout = layout(state);
-    let buddy = buddy(state, name).is_some();
+    let layout = layout(frontend.wol.as_ref(), gpu);
+    let buddy = buddy(&frontend.wol_buddies, name).is_some();
     let buttons = buttons(&layout, own)
         .into_iter()
         .map(|(id, _)| {
@@ -427,7 +493,7 @@ pub(crate) fn view(state: &AppState) -> Option<PlayerCardView> {
             (id, label(key))
         })
         .collect();
-    let countries = card_ui(state)?.countries_drop_down();
+    let countries = card_ui(frontend.wol.as_ref())?.countries_drop_down();
     Some(PlayerCardView {
         layout,
         badge,

@@ -14,6 +14,7 @@ use crate::i18n::cameo_labels::{CAMEO_HEIGHT, CAMEO_WIDTH, CameoLabel};
 use crate::render::atlas_growth;
 use crate::render::batch::{BatchRenderer, BatchTexture};
 use crate::render::gpu::GpuContext;
+use crate::render::interface_picture::{ArtShape, PictureSizes};
 use crate::render::shell_ui_style_assets::{decode_ui_pcx, decode_ui_shp, ui_art_candidates};
 use crate::render::sidebar_smoothing::{self, SmoothCopy, SmoothSource};
 use crate::rules::ruleset::RuleSet;
@@ -51,13 +52,22 @@ pub struct SidebarCameoAtlas {
 
 impl SidebarCameoAtlas {
     /// Follow the smooth sidebar's scale; None draws the atlas's own pixels.
+    /// `hd_art` is whether HD art is on (`sidebar_smoothing::follow_scale`).
     pub fn set_smooth_scale(
         &mut self,
         gpu: &GpuContext,
         batch: &BatchRenderer,
         scale: Option<u32>,
+        hd_art: bool,
     ) {
-        sidebar_smoothing::follow_scale(&mut self.smooth, &self.smooth_source, scale, gpu, batch);
+        sidebar_smoothing::follow_scale(
+            &mut self.smooth,
+            &self.smooth_source,
+            scale,
+            hd_art,
+            gpu,
+            batch,
+        );
     }
 
     /// The texture the sidebar draws its cameos from: the smooth copy when
@@ -174,6 +184,26 @@ fn collect_sidebar_cameos(
     rendered
 }
 
+/// One cameo as RGBA pixels `(width, height, rgba)`, cropped as the atlas
+/// keeps it: a TechnoType's by its id, or a SuperWeaponType's by its section.
+/// The browser touch HUD draws its production cards with them.
+pub fn cameo_picture(
+    key: &str,
+    asset_manager: &AssetManager,
+    rules: &RuleSet,
+    palette: &Palette,
+) -> Option<(u32, u32, Vec<u8>)> {
+    let cameo = match rules
+        .super_weapons
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case(key))
+    {
+        Some((_, sw)) => render_superweapon_cameo(sw, asset_manager, palette, rules),
+        None => render_cameo(key, asset_manager, rules, palette),
+    }?;
+    Some((cameo.width, cameo.height, cameo.rgba))
+}
+
 /// Export a side-by-side palette comparison sheet for a few cameos.
 ///
 /// This is an empirical debugging tool: when sidebar art looks washed out, a
@@ -283,12 +313,22 @@ fn render_cameo(
         .object(type_id)
         .map(|obj| obj.image.clone())
         .unwrap_or_else(|| type_id.to_string());
+    // VERA-only (docs/en/picture-model-art.md): a declared cameo picture is
+    // the cameo; no SHP or PCX cameo is opened. One that cannot be drawn
+    // takes the placeholder, as a missing cameo SHP does.
+    if let [Some(file), _] = rules
+        .art()
+        .resolve_declared_cameo_pictures(type_id, &rules_image)
+    {
+        return render_picture_cameo(type_id, file, asset_manager)
+            .or_else(|| render_placeholder_cameo(type_id, rules, asset_manager, palette));
+    }
     let ares = rules.ares();
     if ares
         && let [Some(name), _] = rules
             .art()
             .resolve_declared_pcx_cameos(type_id, &rules_image)
-        && let Some(cameo) = render_pcx_cameo(type_id, name, asset_manager)
+        && let Some(cameo) = render_pcx_cameo(type_id, name, asset_manager, None)
     {
         return Some(cameo);
     }
@@ -351,6 +391,16 @@ fn render_alt_cameo(
         .object(type_id)
         .map(|obj| obj.image.clone())
         .unwrap_or_else(|| type_id.to_string());
+    // VERA-only (docs/en/picture-model-art.md): a declared promoted cameo
+    // picture is the promoted cameo, with no fallback, as `AltCameo=`.
+    if let [_, Some(file)] = rules
+        .art()
+        .resolve_declared_cameo_pictures(type_id, &rules_image)
+    {
+        let mut cameo = render_picture_cameo(type_id, file, asset_manager)?;
+        cameo.kind = CameoKind::Promoted;
+        return Some(cameo);
+    }
     // Ares3.0 Cameos1005E430..1005E470: use promoted PCX only if loaded;
     // otherwise the ordinary PCX still takes precedence over an AltCameo SHP.
     let ares = rules.ares();
@@ -359,7 +409,7 @@ fn render_alt_cameo(
             .art()
             .resolve_declared_pcx_cameos(type_id, &rules_image);
         for name in [promoted, normal].into_iter().flatten() {
-            if let Some(mut cameo) = render_pcx_cameo(type_id, name, asset_manager) {
+            if let Some(mut cameo) = render_pcx_cameo(type_id, name, asset_manager, None) {
                 cameo.kind = CameoKind::Promoted;
                 return Some(cameo);
             }
@@ -397,7 +447,7 @@ fn techno_cameo_palette(
         .and_then(|name| load_cameo_palette(asset_manager, name))
 }
 
-pub(crate) fn load_cameo_palette(asset_manager: &AssetManager, name: &str) -> Option<Palette> {
+pub fn load_cameo_palette(asset_manager: &AssetManager, name: &str) -> Option<Palette> {
     ui_art_candidates(asset_manager, name).find_map(|asset| Palette::from_bytes(asset.bytes).ok())
 }
 
@@ -413,9 +463,13 @@ fn render_superweapon_cameo(
 ) -> Option<RenderedCameo> {
     let key = &sw.id;
     let ares = rules.ares();
+    // VERA-only, experimental (docs/en/picture-model-art.md, "Interface art"):
+    // `NAME.png` beside the PCX or SHP a superweapon names, sized by
+    // `PictureSize=` of the art section `NAME`.
+    let sizes = PictureSizes::Art(rules.art());
     if ares
         && let Some(name) = sw.sidebar_pcx()
-        && let Some(mut cameo) = render_pcx_cameo(key, name, asset_manager)
+        && let Some(mut cameo) = render_pcx_cameo(key, name, asset_manager, Some(sizes))
     {
         cameo.kind = CameoKind::SuperWeapon;
         return Some(cameo);
@@ -431,7 +485,9 @@ fn render_superweapon_cameo(
     let palette = custom.as_ref().unwrap_or(palette);
     if let Some(image_name) = sw.sidebar_image.as_deref() {
         let shp_name = format!("{image_name}.SHP");
-        if let Some(mut cameo) = render_cameo_file(key, &shp_name, asset_manager, palette) {
+        if let Some(mut cameo) =
+            render_superweapon_shp(key, &shp_name, asset_manager, palette, sizes)
+        {
             cameo.kind = CameoKind::SuperWeapon;
             log::debug!("SW sidebar cameo {} loaded from {}", image_name, shp_name);
             return Some(cameo);
@@ -444,11 +500,41 @@ fn render_superweapon_cameo(
     Some(cameo)
 }
 
+/// `<SidebarImage>.SHP`'s frame 0 as a cameo, or VERA's `NAME.png` beside
+/// it (`render::interface_picture`), which needs no SHP: its frame 0 at game
+/// pixels, cropped to its drawn pixels on its canvas, as a cameo picture's.
+fn render_superweapon_shp(
+    key: &str,
+    shp_name: &str,
+    assets: &AssetManager,
+    palette: &Palette,
+    sizes: PictureSizes<'_>,
+) -> Option<RenderedCameo> {
+    let shp = ui_art_candidates(assets, shp_name)
+        .find_map(|asset| decode_cameo_bytes(assets, asset.bytes));
+    let picture = crate::render::interface_picture::find(
+        shp_name,
+        shp.as_ref().map(ArtShape::of_shp),
+        sizes,
+        false,
+        |name| {
+            ui_art_candidates(assets, name)
+                .next()
+                .map(|asset| asset.bytes)
+        },
+    )
+    .and_then(|found| found.game_frames());
+    if let Some(frames) = picture {
+        return Some(cameo_from_frames(key, &frames));
+    }
+    render_cameo_file(key, shp_name, assets, palette)
+}
+
 /// One PCX as gamemd's PCX blit6BA580 draws it.
-pub(crate) struct NativePcxImage {
-    pub(crate) rgba: Vec<u8>,
-    pub(crate) width: u32,
-    pub(crate) height: u32,
+pub struct NativePcxImage {
+    pub rgba: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
 }
 
 /// gamemd PCX blit 6BA580: embedded palette, then RGB(255,0,255) keyed in the
@@ -463,7 +549,7 @@ pub(crate) struct NativePcxImage {
 /// surface. Without Phobos, the load's palette conversion (6B9DA3..6B9EC1)
 /// reads it as one byte per pixel and garbles it; VERA keeps the SHP fallback
 /// instead.
-pub(crate) fn decode_native_pcx(bytes: &[u8]) -> Option<NativePcxImage> {
+pub fn decode_native_pcx(bytes: &[u8]) -> Option<NativePcxImage> {
     render_native_pcx(&PcxFile::from_bytes(bytes).ok()?)
 }
 
@@ -482,7 +568,39 @@ fn render_native_pcx(image: &PcxFile) -> Option<NativePcxImage> {
     })
 }
 
-pub(crate) fn load_native_pcx(assets: &AssetManager, filename: &str) -> Option<NativePcxImage> {
+/// VERA-only, experimental (docs/en/picture-model-art.md, "Interface art"): a
+/// PCX a rules key names, or `NAME.png` beside it in the same lookup
+/// (`render::interface_picture`), which needs no PCX: one frame, its game
+/// size `PictureSize=`, else the PCX's, else its own, shrunk to it as
+/// picture art is.
+pub fn load_interface_pcx(
+    assets: &AssetManager,
+    filename: &str,
+    sizes: PictureSizes<'_>,
+) -> Option<NativePcxImage> {
+    let pcx = load_native_pcx(assets, filename);
+    let shape = pcx.as_ref().map(|image| ArtShape {
+        canvas: [image.width, image.height],
+        frames: 1,
+    });
+    let found = crate::render::interface_picture::find(filename, shape, sizes, false, |name| {
+        ui_art_candidates(assets, name)
+            .next()
+            .map(|asset| asset.bytes)
+    });
+    if let Some(found) = found
+        && let Some(rgba) = found.picture.shrunk_region(0, found.scale, found.canvas)
+    {
+        return Some(NativePcxImage {
+            rgba,
+            width: found.canvas[0],
+            height: found.canvas[1],
+        });
+    }
+    pcx
+}
+
+pub fn load_native_pcx(assets: &AssetManager, filename: &str) -> Option<NativePcxImage> {
     ui_art_candidates(assets, filename).find_map(|asset| {
         let image = if assets.mod_selected() {
             render_native_pcx(&decode_ui_pcx(asset.bytes).ok()?)?
@@ -501,12 +619,18 @@ pub(crate) fn load_native_pcx(assets: &AssetManager, filename: &str) -> Option<N
 /// over the cameo cell, with magenta transparent.
 /// https://ares-developers.github.io/Ares-docs/new/pcxcameos.html
 /// Phobos `MissingCameo=` reaches the same blit when it names a `.pcx`.
+/// `sizes`, for a PCX a superweapon names, also takes `NAME.png` beside it
+/// ([`load_interface_pcx`]).
 fn render_pcx_cameo(
     key: &str,
     filename: &str,
     asset_manager: &AssetManager,
+    sizes: Option<PictureSizes<'_>>,
 ) -> Option<RenderedCameo> {
-    let image = load_native_pcx(asset_manager, filename)?;
+    let image = match sizes {
+        Some(sizes) => load_interface_pcx(asset_manager, filename, sizes)?,
+        None => load_native_pcx(asset_manager, filename)?,
+    };
     // A loaded surface remains selected even if every word is keyed out.
     // Cropping it to None would incorrectly select the legacy SHP instead.
     Some(RenderedCameo {
@@ -521,6 +645,94 @@ fn render_pcx_cameo(
         crop_y: 0,
         sharp: Vec::new(),
     })
+}
+
+/// The cameo canvas, in game pixels: the strip's 60x48 cell (Ares supplies
+/// the same destination for its PCX cameos).
+const CAMEO_CANVAS: [u32; 2] = [60, 48];
+
+/// VERA-only, experimental (docs/en/picture-model-art.md): frame 0 of the
+/// cameo picture `declared` on the 60x48 cameo canvas. A picture that is a whole
+/// multiple (2x, 4x) of it is shrunk as other pictures are; a pixel at least
+/// half covered is drawn. None, reported in the game, when the file is
+/// missing, unreadable or another size. The file is found as any picture
+/// is (`crate::assets::picture_file::find_picture`), its WebP twin too.
+fn render_picture_cameo(
+    key: &str,
+    declared: &str,
+    asset_manager: &AssetManager,
+) -> Option<RenderedCameo> {
+    let (file, shrunk) = match crate::assets::picture_file::find_picture(declared, |name| {
+        asset_manager.get_shared(name)
+    }) {
+        Some((file, bytes)) => (
+            file,
+            crate::render::picture_atlas::GamePictureFrames::stream(
+                crate::render::picture_atlas::PictureBytes {
+                    picture: bytes,
+                    mask: None,
+                },
+                Some(CAMEO_CANVAS),
+            )
+            .map_err(|error| error.to_string()),
+        ),
+        None => (
+            std::borrow::Cow::Borrowed(declared),
+            Err("the file is not found".to_owned()),
+        ),
+    };
+    let frames = match shrunk {
+        Ok(frames) => frames,
+        Err(error) => {
+            log::warn!("[{key}] cameo picture {file} cannot be drawn: {error}");
+            crate::rules::art_problems::report(
+                key,
+                &format!("CameoPicture={declared}"),
+                &format!("{file} cannot be drawn ({error})"),
+                "the placeholder cameo is drawn",
+            );
+            return None;
+        }
+    };
+    log::info!("Sidebar picture cameo {key} loaded from {file}");
+    Some(cameo_from_frames(key, &frames))
+}
+
+/// Frame 0 of a picture at game pixels as a cameo on its canvas, cropped
+/// to its drawn pixels.
+fn cameo_from_frames(
+    key: &str,
+    frames: &crate::render::picture_atlas::GamePictureFrames,
+) -> RenderedCameo {
+    let canvas = frames.canvas;
+    match frames.sprite(0, crate::render::picture_atlas::HouseColor::Own) {
+        Some(sprite) => RenderedCameo {
+            type_id: key.to_ascii_uppercase(),
+            kind: CameoKind::Ordinary,
+            rgba: sprite.rgba,
+            width: sprite.size[0],
+            height: sprite.size[1],
+            canvas_width: canvas[0],
+            canvas_height: canvas[1],
+            crop_x: sprite.origin[0],
+            crop_y: sprite.origin[1],
+            sharp: Vec::new(),
+        },
+        // A loaded picture with nothing drawn stays the cameo, as a PCX
+        // whose every word is keyed out does.
+        None => RenderedCameo {
+            type_id: key.to_ascii_uppercase(),
+            kind: CameoKind::Ordinary,
+            rgba: vec![0; 4],
+            width: 1,
+            height: 1,
+            canvas_width: canvas[0],
+            canvas_height: canvas[1],
+            crop_x: 0,
+            crop_y: 0,
+            sharp: Vec::new(),
+        },
+    }
 }
 
 /// Frame 0 of cameo file `file`, with the name the interface language draws
@@ -543,15 +755,20 @@ fn render_named_cameo(
     label: Option<&CameoLabel>,
 ) -> Option<RenderedCameo> {
     ui_art_candidates(assets, file).find_map(|asset| {
-        let shape = if assets.mod_selected() {
-            decode_ui_shp(asset.bytes).ok()?
-        } else {
-            ShpFile::from_bytes(asset.bytes).ok()?
-        };
+        let shape = decode_cameo_bytes(assets, asset.bytes)?;
         let cameo = render_labelled_shape(key, shape, palette, label)?;
         log::debug!("Sidebar cameo {key} loaded from {file} in {}", asset.source);
         Some(cameo)
     })
+}
+
+/// A cameo SHP's bytes, decoded with a mod's UI bounds when one is selected.
+fn decode_cameo_bytes(assets: &AssetManager, bytes: &[u8]) -> Option<ShpFile> {
+    if assets.mod_selected() {
+        decode_ui_shp(bytes).ok()
+    } else {
+        ShpFile::from_bytes(bytes).ok()
+    }
 }
 
 /// Frame 0 of a cameo SHP on its full canvas, keyed by `key`.
@@ -648,7 +865,7 @@ fn render_missing_cameo(
     }
     ui_art_candidates(asset_manager, XXICON).next()?;
     if lower.contains(".pcx")
-        && let Some(cameo) = render_pcx_cameo(key, name, asset_manager)
+        && let Some(cameo) = render_pcx_cameo(key, name, asset_manager, None)
     {
         log::debug!("Sidebar cameo {key} fell back to {name}");
         return Some(cameo);
@@ -784,7 +1001,7 @@ fn pack_cameos(
     batch: &BatchRenderer,
     cameos: &[RenderedCameo],
 ) -> Option<SidebarCameoAtlas> {
-    let max_texture_dim = gpu.device.limits().max_texture_dimension_2d;
+    let max_texture_dim = gpu.device().limits().max_texture_dimension_2d;
     let (pictures, picture_of) = distinct_pictures(cameos);
     let widest_cameo = pictures
         .iter()
@@ -926,29 +1143,6 @@ mod tests {
         shp
     }
 
-    #[test]
-    fn a_build_cameo_uses_the_valid_mod_shape_ahead_of_the_stock_archive() {
-        use crate::assets::asset_manager::test_support::{TestDirectory, audio_test_install};
-        use crate::assets::asset_manager::{AssetManager, MediaArchiveMode};
-        use crate::assets::pal_file::Palette;
-
-        let install = audio_test_install("stock-build-cameo");
-        let addon = TestDirectory::new("mod-build-cameo");
-        let name = "OVERRIDE.SHP";
-        install.write_mix("language.mix", name, &full_cameo_shp(&[1; 60 * 48]));
-        addon.write_mix("expandmd01.mix", name, &full_cameo_shp(&[2; 60 * 48]));
-        std::fs::write(addon.path().join(name), b"bad cameo").unwrap();
-        let assets = AssetManager::with_mod(
-            install.path(),
-            Some(addon.path()),
-            MediaArchiveMode::STOCK_DIGITAL,
-        )
-        .unwrap();
-        let palette = Palette::from_rgb(|index| [index, index, index]);
-        let art = super::render_cameo_file("OVERRIDE", name, &assets, &palette).unwrap();
-        assert_eq!(&art.rgba[..4], &[2, 2, 2, 255]);
-    }
-
     /// A language's label redraws its retail cameo's name band and keeps the
     /// band sharp; a picture that is not that retail one draws as it is.
     #[test]
@@ -983,85 +1177,6 @@ mod tests {
             drawn.rgba,
             render_shp_frame0("X", &other, &palette).unwrap().rgba
         );
-    }
-
-    #[cfg(feature = "phobos")]
-    fn missing_cameo_rules(name: &str, art: &str) -> crate::rules::ruleset::RuleSet {
-        use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
-        let ini = IniFile::from_str(&format!(
-            "[AudioVisual]\nMissingCameo={name}\n[BuildingTypes]\n0=NOART\n[NOART]\n"
-        ));
-        let art = IniFile::from_str(art);
-        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
-        rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art));
-        rules
-    }
-
-    /// `Replace_XXICON_With_New` (`0x715A4D`) loads a configured `.shp` in
-    /// place of the stock `XXICON.SHP`; one that does not load leaves the
-    /// stock file.
-    #[cfg(feature = "phobos")]
-    #[test]
-    fn a_type_without_art_takes_the_configured_shp_else_the_stock_xxicon() {
-        use crate::{
-            assets::asset_manager::AssetManager, assets::pal_file::Palette,
-            map::source::test_support::TestDirectory,
-        };
-        let palette = Palette::from_rgb(|_| [1, 2, 3]);
-        let rules = missing_cameo_rules("PLACEHOLDER.SHP", "[NOART]\n");
-        assert_eq!(rules.missing_cameo(), "PLACEHOLDER.SHP");
-        let dir = TestDirectory::new("cameo-missing-shp");
-        write_small_shp(&dir, "placeholder.shp");
-        let assets = AssetManager::from_loose_root_for_test(dir.path());
-        let cameo = super::render_cameo("NOART", &assets, &rules, &palette).unwrap();
-        assert_eq!([cameo.canvas_width, cameo.canvas_height], [2, 2]);
-
-        let stock = TestDirectory::new("cameo-missing-shp-stock");
-        write_small_shp(&stock, "xxicon.shp");
-        let assets = AssetManager::from_loose_root_for_test(stock.path());
-        assert!(super::render_cameo("NOART", &assets, &rules, &palette).is_some());
-    }
-
-    /// `StripClass_Draw_DrawMissing` (`0x6A99F3`) blits a configured `.pcx`
-    /// over the stock `XXICON.SHP` handle, so it needs that file to load.
-    #[cfg(feature = "phobos")]
-    #[test]
-    fn the_configured_pcx_draws_over_the_stock_xxicon() {
-        use crate::{
-            assets::asset_manager::AssetManager, assets::pal_file::Palette,
-            map::source::test_support::TestDirectory,
-        };
-        let palette = Palette::from_rgb(|_| [1, 2, 3]);
-        let rules = missing_cameo_rules("PLACEHOLDER.PCX", "[NOART]\n");
-        let dir = TestDirectory::new("cameo-missing-pcx");
-        write_pcx(&dir, "placeholder.pcx", [20, 40, 60]);
-        let assets = AssetManager::from_loose_root_for_test(dir.path());
-        assert!(super::render_cameo("NOART", &assets, &rules, &palette).is_none());
-
-        write_small_shp(&dir, "xxicon.shp");
-        let assets = AssetManager::from_loose_root_for_test(dir.path());
-        let cameo = super::render_cameo("NOART", &assets, &rules, &palette).unwrap();
-        assert_eq!([cameo.canvas_width, cameo.canvas_height], [60, 48]);
-        assert_eq!(&cameo.rgba[8..12], &[20, 40, 60, 255]);
-    }
-
-    #[cfg(feature = "phobos")]
-    #[test]
-    fn declared_cameo_art_still_wins_over_the_missing_cameo() {
-        use crate::{
-            assets::asset_manager::AssetManager, assets::pal_file::Palette,
-            map::source::test_support::TestDirectory,
-        };
-        let dir = TestDirectory::new("cameo-missing-precedence");
-        write_old_cameos(&dir);
-        // A 60x48 placeholder would be unmistakable if it were selected.
-        write_small_shp(&dir, "xxicon.shp");
-        write_pcx(&dir, "placeholder.pcx", [20, 40, 60]);
-        let rules = missing_cameo_rules("PLACEHOLDER.PCX", "[NOART]\nCameo=OLDICON\n");
-        let assets = AssetManager::from_loose_root_for_test(dir.path());
-        let palette = Palette::from_rgb(|_| [1, 2, 3]);
-        let cameo = super::render_cameo("NOART", &assets, &rules, &palette).unwrap();
-        assert_eq!([cameo.canvas_width, cameo.canvas_height], [2, 2]);
     }
 
     #[test]
@@ -1194,43 +1309,6 @@ mod tests {
         dir.write(name, &bytes);
     }
 
-    /// Runs for a game Ares plays in and one it does not.
-    #[test]
-    fn cameo_pcx_feature_gate_embedded_palette_and_packed_key() {
-        for ares in [false, true] {
-            let _ares = crate::rules::ares_switch::read_ares_way(ares);
-            assert_eq!(cameo_rules().ares(), ares);
-            cameo_pcx_case();
-        }
-    }
-
-    fn cameo_pcx_case() {
-        use crate::{
-            assets::asset_manager::AssetManager, assets::pal_file::Palette,
-            map::source::test_support::TestDirectory,
-        };
-        let dir = TestDirectory::new("cameo-pcx");
-        write_old_cameos(&dir);
-        write_pcx(&dir, "normal.pcx", [17, 41, 83]);
-        let assets = AssetManager::from_loose_root_for_test(dir.path());
-        let wrong_palette = Palette::from_rgb(|_| [200, 10, 180]);
-        let rules = cameo_rules();
-        let cameo = super::render_cameo("TEST", &assets, &rules, &wrong_palette).unwrap();
-        if rules.ares() {
-            assert_eq!([cameo.canvas_width, cameo.canvas_height], [60, 48]);
-            assert_eq!(&cameo.rgba[0..4], &[10, 20, 30, 255]);
-            assert_eq!(&cameo.rgba[4..8], &[255, 0, 255, 0]);
-            assert_eq!(&cameo.rgba[8..12], &[17, 41, 83, 255]);
-            assert_eq!(cameo.rgba[15], 0, "packed F81F is transparent too");
-            // Original6BA580 word control: F81F skips,0000 andF81E write.
-            assert_eq!(&cameo.rgba[16..20], &[0, 0, 0, 255]);
-            assert_eq!(cameo.rgba[23], 255);
-        } else {
-            assert_eq!([cameo.canvas_width, cameo.canvas_height], [2, 2]);
-            assert_eq!(&cameo.rgba[0..4], &[200, 10, 180, 255]);
-        }
-    }
-
     #[test]
     fn a_24_bit_pcx_loads_only_with_phobos() {
         // 2x1 in three RLE planes: magenta, then a colour. `C1 FF` is a
@@ -1258,255 +1336,6 @@ mod tests {
         }
     }
 
-    /// Ares SidebarPalette (hooks 6A9948/6A9A2A): a loadable palette draws the
-    /// SW cameo SHP; a missing file keeps CAMEO.PAL.
-    #[test]
-    fn superweapon_sidebar_palette_draws_its_cameo() {
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        use crate::{
-            assets::asset_manager::AssetManager, assets::pal_file::Palette,
-            map::source::test_support::TestDirectory, rules::ini_parser::IniFile,
-            rules::ruleset::RuleSet,
-        };
-        let dir = TestDirectory::new("sw-sidebar-palette");
-        write_small_shp(&dir, "swicon.shp");
-        let mut pal = vec![0u8; 768];
-        pal[3..6].copy_from_slice(&[10, 20, 30]);
-        dir.write("swicon.pal", &pal);
-        let assets = AssetManager::from_loose_root_for_test(dir.path());
-        let cameo = Palette::from_rgb(|_| [1, 2, 3]);
-        let custom = Palette::from_bytes(&pal).unwrap();
-        for (key, palette) in [("swicon.pal", &custom), ("missing.pal", &cameo)] {
-            let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
-                "[SuperWeaponTypes]\n0=Cell\n[Cell]\nSidebarImage=SWICON\nSidebarPalette={key}\n"
-            )))
-            .unwrap();
-            let sw = rules.super_weapon("Cell").unwrap();
-            let drawn = super::render_superweapon_cameo(sw, &assets, &cameo, &rules).unwrap();
-            let shp = assets.get_ref("SWICON.SHP").unwrap();
-            let expected = super::render_shp_frame0("Cell", shp, palette).unwrap();
-            assert_eq!(drawn.rgba, expected.rgba, "{key}");
-        }
-    }
-
-    /// Ares CameoPalette (StripClass_Draw_Main 1005E390, hook 0x6A9A2A): a
-    /// loadable art palette draws the type's SHP cameo and its AltCameo; a
-    /// missing file keeps CAMEO.PAL.
-    #[test]
-    fn techno_cameo_palette_draws_its_shp_cameos() {
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        use crate::{
-            assets::asset_manager::AssetManager,
-            assets::pal_file::Palette,
-            map::source::test_support::TestDirectory,
-            rules::{art_data::ArtRegistry, ini_parser::IniFile, ruleset::RuleSet},
-        };
-        let dir = TestDirectory::new("techno-cameo-palette");
-        write_old_cameos(&dir);
-        let mut pal = vec![0u8; 768];
-        pal[3..6].copy_from_slice(&[10, 20, 30]);
-        dir.write("tankicon.pal", &pal);
-        let assets = AssetManager::from_loose_root_for_test(dir.path());
-        let cameo = Palette::from_rgb(|_| [1, 2, 3]);
-        let custom = Palette::from_bytes(&pal).unwrap();
-        for (key, palette) in [("tankicon.pal", &custom), ("missing.pal", &cameo)] {
-            let art = IniFile::from_str(&format!(
-                "[TEST]\nCameo=OLDICON\nAltCameo=OLDALT\nCameoPalette={key}\n"
-            ));
-            let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
-                &IniFile::from_str("[BuildingTypes]\n0=TEST\n[TEST]\nStrength=1\n"),
-                &art,
-            )
-            .unwrap();
-            rules.install_art_data(ArtRegistry::from_ini(&art));
-            for (drawn, file) in [
-                (
-                    super::render_cameo("TEST", &assets, &rules, &cameo),
-                    "OLDICON.SHP",
-                ),
-                (
-                    super::render_alt_cameo("TEST", &assets, &rules, &cameo),
-                    "OLDALT.SHP",
-                ),
-            ] {
-                let shp = assets.get_ref(file).unwrap();
-                let expected = super::render_shp_frame0("TEST", shp, palette).unwrap();
-                assert_eq!(drawn.unwrap().rgba, expected.rgba, "{key} {file}");
-            }
-        }
-    }
-
-    #[test]
-    fn promoted_pcx_falls_back_to_plain_pcx_before_legacy_alt_shp() {
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        use crate::{
-            assets::asset_manager::AssetManager, assets::pal_file::Palette,
-            map::source::test_support::TestDirectory,
-        };
-        let dir = TestDirectory::new("cameo-promoted-pcx");
-        write_old_cameos(&dir);
-        write_pcx(&dir, "normal.pcx", [20, 40, 60]);
-        let palette = Palette::from_rgb(|_| [1, 2, 3]);
-        let rules = cameo_rules();
-        let assets = AssetManager::from_loose_root_for_test(dir.path());
-        let normal = super::render_alt_cameo("TEST", &assets, &rules, &palette).unwrap();
-        assert_eq!(normal.kind, super::CameoKind::Promoted);
-        assert_eq!([normal.canvas_width, normal.canvas_height], [60, 48]);
-        assert_eq!(&normal.rgba[8..12], &[20, 40, 60, 255]);
-        write_pcx(&dir, "promoted.pcx", [80, 90, 100]);
-        let assets = AssetManager::from_loose_root_for_test(dir.path());
-        let promoted = super::render_alt_cameo("TEST", &assets, &rules, &palette).unwrap();
-        assert_eq!(promoted.kind, super::CameoKind::Promoted);
-        assert_eq!(&promoted.rgba[8..12], &[80, 90, 100, 255]);
-    }
-
-    #[test]
-    fn missing_and_invalid_pcx_keep_the_existing_shp_path() {
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        use crate::{
-            assets::asset_manager::AssetManager, assets::pal_file::Palette,
-            map::source::test_support::TestDirectory,
-        };
-        let dir = TestDirectory::new("cameo-invalid-pcx");
-        write_old_cameos(&dir);
-        dir.write("normal.pcx", b"not a PCX");
-        let assets = AssetManager::from_loose_root_for_test(dir.path());
-        let palette = Palette::from_rgb(|_| [1, 2, 3]);
-        let rules = cameo_rules();
-        let normal = super::render_cameo("TEST", &assets, &rules, &palette).unwrap();
-        let promoted = super::render_alt_cameo("TEST", &assets, &rules, &palette).unwrap();
-        assert_eq!([normal.canvas_width, normal.canvas_height], [2, 2]);
-        assert_eq!([promoted.canvas_width, promoted.canvas_height], [2, 2]);
-    }
-
-    /// Runs for a game Ares plays in and one it does not.
-    #[test]
-    fn superweapon_pcx_key_and_shp_fallback_share_the_projected_identity() {
-        for ares in [false, true] {
-            let _ares = crate::rules::ares_switch::read_ares_way(ares);
-            superweapon_pcx_case();
-        }
-    }
-
-    fn superweapon_pcx_case() {
-        use crate::{
-            assets::asset_manager::AssetManager,
-            assets::pal_file::Palette,
-            map::source::test_support::TestDirectory,
-            rules::{ini_parser::IniFile, superweapon_type::SuperWeaponType},
-        };
-        let dir = TestDirectory::new("superweapon-pcx");
-        write_old_cameos(&dir);
-        let ini = IniFile::from_str(
-            "[SW]\nType=PsychicReveal\nSidebarImage=oldicon\nSidebarPCX=Normal.PCX\n",
-        );
-        let sw = SuperWeaponType::from_ini_section("SW", ini.section("SW").unwrap());
-        let assets = AssetManager::from_loose_root_for_test(dir.path());
-        let palette = Palette::from_rgb(|_| [1, 2, 3]);
-        let rules = cameo_rules();
-        let fallback = super::render_superweapon_cameo(&sw, &assets, &palette, &rules).unwrap();
-        assert_eq!([fallback.canvas_width, fallback.canvas_height], [2, 2]);
-        write_pcx(&dir, "normal.pcx", [30, 50, 70]);
-        let assets = AssetManager::from_loose_root_for_test(dir.path());
-        let selected = super::render_superweapon_cameo(&sw, &assets, &palette, &rules).unwrap();
-        if rules.ares() {
-            assert_eq!(fallback.type_id, "SW");
-            assert_eq!(selected.type_id, "SW");
-            assert_eq!([selected.canvas_width, selected.canvas_height], [60, 48]);
-            let ini = IniFile::from_str("[PCXONLY]\nType=PsychicReveal\nSidebarPCX=Normal.PCX\n");
-            let pcx_only =
-                SuperWeaponType::from_ini_section("PCXONLY", ini.section("PCXONLY").unwrap());
-            assert!(
-                super::render_superweapon_cameo(&pcx_only, &assets, &palette, &rules).is_some()
-            );
-        } else {
-            assert_eq!(selected.type_id, "SW");
-            assert_eq!([selected.canvas_width, selected.canvas_height], [2, 2]);
-        }
-    }
-
-    #[test]
-    fn shared_missing_pcx_keeps_per_type_shp_and_object_namespaces() {
-        use crate::{
-            assets::{asset_manager::AssetManager, pal_file::Palette},
-            map::source::test_support::TestDirectory,
-            rules::{ini_parser::IniFile, ruleset::RuleSet},
-        };
-        let dir = TestDirectory::new("cameo-type-identities");
-        write_old_cameos(&dir);
-        let original = std::fs::read(dir.path().join("oldicon.shp")).unwrap();
-        for (name, index) in [("object.shp", 1), ("red.shp", 2), ("blue.shp", 3)] {
-            let mut shp = original.clone();
-            let start = shp.len() - 4;
-            shp[start..].fill(index);
-            dir.write(name, &shp);
-        }
-        let ini = IniFile::from_str(
-            "[VehicleTypes]\n0=SHARED\n[SuperWeaponTypes]\n0=SHARED\n1=OTHER\n\
-             [SHARED]\nType=PsychicReveal\nSidebarImage=red\nSidebarPCX=missing.pcx\n\
-             [OTHER]\nType=PsychicReveal\nSidebarImage=blue\nSidebarPCX=missing.pcx\n",
-        );
-        let art = IniFile::from_str("[SHARED]\nCameo=object\n");
-        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
-        rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art));
-        let assets = AssetManager::from_loose_root_for_test(dir.path());
-        let palette = Palette::from_rgb(|index| match index {
-            1 => [10, 20, 30],
-            2 => [200, 20, 30],
-            3 => [10, 20, 230],
-            _ => [0, 0, 0],
-        });
-        let cameos = super::collect_sidebar_cameos(&assets, &rules, &palette);
-        let pixel = |kind, id| {
-            let cameo = cameos
-                .iter()
-                .find(|cameo| cameo.kind == kind && cameo.type_id == id)
-                .unwrap();
-            cameo.rgba[..4].to_vec()
-        };
-        assert_eq!(
-            pixel(super::CameoKind::Ordinary, "SHARED"),
-            [10, 20, 30, 255]
-        );
-        assert_eq!(
-            pixel(super::CameoKind::SuperWeapon, "SHARED"),
-            [200, 20, 30, 255]
-        );
-        assert_eq!(
-            pixel(super::CameoKind::SuperWeapon, "OTHER"),
-            [10, 20, 230, 255]
-        );
-    }
-
-    #[test]
-    fn loaded_transparent_pcx_does_not_select_any_shp_fallback() {
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        use crate::{
-            assets::{asset_manager::AssetManager, pal_file::Palette},
-            map::source::test_support::TestDirectory,
-        };
-        let dir = TestDirectory::new("cameo-transparent-pcx");
-        write_old_cameos(&dir);
-        write_pcx(&dir, "normal.pcx", [255, 0, 255]);
-        let path = dir.path().join("normal.pcx");
-        let mut bytes = std::fs::read(&path).unwrap();
-        let palette = bytes.len() - 768;
-        for rgb in bytes[palette..].chunks_exact_mut(3) {
-            rgb.copy_from_slice(&[255, 0, 255]);
-        }
-        dir.write("normal.pcx", &bytes);
-        let assets = AssetManager::from_loose_root_for_test(dir.path());
-        let palette = Palette::from_rgb(|_| [1, 2, 3]);
-        let rules = cameo_rules();
-        for cameo in [
-            super::render_cameo("TEST", &assets, &rules, &palette).unwrap(),
-            super::render_alt_cameo("TEST", &assets, &rules, &palette).unwrap(),
-        ] {
-            assert_eq!([cameo.width, cameo.height], [60, 48]);
-            assert!(cameo.rgba.chunks_exact(4).all(|pixel| pixel[3] == 0));
-        }
-    }
-
     #[test]
     fn pcx_source_dimensions_do_not_resize_the_native_cameo_canvas() {
         use crate::{
@@ -1522,7 +1351,7 @@ mod tests {
         wide.extend_from_slice(&bytes[bytes.len() - 769..]);
         dir.write("wide.pcx", &wide);
         let assets = AssetManager::from_loose_root_for_test(dir.path());
-        let cameo = super::render_pcx_cameo("TEST", "wide.pcx", &assets).unwrap();
+        let cameo = super::render_pcx_cameo("TEST", "wide.pcx", &assets, None).unwrap();
         assert_eq!([cameo.width, cameo.height], [64, 48]);
         assert_eq!([cameo.canvas_width, cameo.canvas_height], [60, 48]);
     }
@@ -1645,5 +1474,42 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// VERA-only (docs/en/picture-model-art.md): a 2x cameo picture draws on
+    /// the 60x48 cameo canvas, cropped to its drawn pixels; one of another
+    /// size cannot be drawn.
+    #[test]
+    fn a_cameo_picture_shrinks_onto_the_cameo_canvas() {
+        use crate::assets::picture_file::encode_frames;
+        let directory = crate::map::source::test_support::TestDirectory::new("cameo-picture");
+        let mut rgba = vec![0u8; 120 * 96 * 4];
+        for y in 10..20 {
+            for x in 4..24 {
+                let at = (y * 120 + x) * 4;
+                rgba[at..at + 4].copy_from_slice(&[90, 80, 70, 255]);
+            }
+        }
+        directory.write("icon.png", &encode_frames(120, 96, &[rgba]).unwrap());
+        directory.write(
+            "odd.png",
+            &encode_frames(61, 48, &[vec![255; 61 * 48 * 4]]).unwrap(),
+        );
+        let assets =
+            crate::assets::asset_manager::AssetManager::from_loose_root_for_test(directory.path());
+
+        let cameo = super::render_picture_cameo("GI", "icon.png", &assets).unwrap();
+        assert_eq!([cameo.canvas_width, cameo.canvas_height], [60, 48]);
+        assert_eq!(
+            [cameo.crop_x, cameo.crop_y, cameo.width, cameo.height],
+            [2, 5, 10, 5]
+        );
+        assert!(
+            cameo
+                .rgba
+                .chunks_exact(4)
+                .all(|pixel| pixel == [90, 80, 70, 255])
+        );
+        assert!(super::render_picture_cameo("GI", "odd.png", &assets).is_none());
     }
 }

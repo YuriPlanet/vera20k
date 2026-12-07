@@ -55,7 +55,7 @@ const SCROLLBAR: u16 = 0x7430;
 const LABEL: u16 = 0x7440;
 /// Ares' Urban Areas caption, beside its box like `0x102`'s.
 pub const URBAN_CAPTION: u16 = 0x7450;
-/// The progress text `0x6C6`'s place.
+/// Status text (retail 0x638). VERA widens it for multiline results after generation.
 const PROGRESS: u16 = 0x7451;
 /// The preview static, which hovers with no help: a press on it enlarges
 /// the map (`preview_zoom`).
@@ -67,7 +67,7 @@ const COLUMN: [u16; 9] = [
 ];
 
 const YELLOW: Value = Value::Rgba(Rgba(0xFF, 0xFF, 0, 0xFF));
-/// The disabled owner-draw caption ([`crate::render::shell_paint::SHELL_TEXT_RGB_DISABLED`]).
+/// The disabled owner-draw caption (the renderer's `shell_paint::SHELL_TEXT_RGB_DISABLED`).
 const DISABLED: Value = Value::Rgba(Rgba(0x48, 0, 0, 0xFF));
 
 const ROWS: u16 = AdvancedField::PAGE_SIZE as u16;
@@ -179,7 +179,11 @@ fn rect(
             return (basic && modal.ares)
                 .then(|| checkbox_text_rect(layout.rect(5000), layout.scale));
         }
-        PROGRESS => return Some(layout.rect(0x6C6)),
+        PROGRESS => {
+            // The waiting prompt shares the row with the progress bar. Once
+            // generation ends the report can use the whole band above Generate.
+            return Some(layout.rect(if modal.generating { 0x6C6 } else { PROGRESS }));
+        }
         // The progress well shows only while a map generates.
         RandomMapSetupLayout::PROGRESS_BAR => {
             return modal
@@ -502,6 +506,47 @@ fn shown(controller: &DialogController) -> Option<&Gui> {
     (controller.top_id() == Some(DIALOG)).then(|| controller.gui())
 }
 
+#[cfg(all(test, tests_ui))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn completed_fairness_report_fits_above_generate() {
+        let layout = crate::ui::skirmish_shell::compute_random_map_setup_layout(800, 600);
+        let options = crate::map::rmg::options::RmgOptions {
+            seed: 1,
+            ..Default::default()
+        };
+        let mut modal = RandomMapSetupModalState::open(options, None, false);
+        modal.begin_generate();
+        let wait = rect(&modal, &layout, PROGRESS).unwrap();
+        assert!(wait.x + wait.w <= layout.rect(RandomMapSetupLayout::PROGRESS_BAR).x);
+
+        let (_, area) = completed_fairness_caption();
+        assert!(area.y + area.h <= layout.rect(0x620).y);
+    }
+}
+
+/// The Progress caption of a completed fairness report at 800x600 and the
+/// rect it shows in. The renderer's tests check that its font fits the
+/// caption there (`render::bit_font`).
+#[cfg(any(test, feature = "test-support"))]
+pub fn completed_fairness_caption() -> (String, RectPx) {
+    let layout = crate::ui::skirmish_shell::compute_random_map_setup_layout(800, 600);
+    let options = crate::map::rmg::options::RmgOptions {
+        seed: 1,
+        ..Default::default()
+    };
+    let mut modal = RandomMapSetupModalState::open(options, None, false);
+    modal.begin_generate();
+    modal.finish_generate(None);
+    modal.fairness = Some(Default::default());
+    let caption = progress_text(&modal, &|_, fallback| fallback.to_owned())
+        .expect("a completed fairness report has a caption");
+    let area = rect(&modal, &layout, PROGRESS).expect("the Progress caption shows");
+    (caption, area)
+}
+
 /// Whether something holds the mouse: an open list (`ComboDropWin`
 /// `0x0060E0F1`), a slider since a press on it, or the Advanced scrollbar.
 /// The status line then keeps its text.
@@ -529,30 +574,4 @@ pub fn view(
         .and_then(control)
         .and_then(SetupCombo::from_control);
     (open, gui.pressed().and_then(control))
-}
-
-/// The control the pointer at `x`, `y` hovers on a fresh dialog in the
-/// given view.
-#[cfg(test)]
-pub(crate) fn control_at(
-    layout: &RandomMapSetupLayout,
-    x: i32,
-    y: i32,
-    advanced: bool,
-    extras: bool,
-    ares: bool,
-    advanced_page: usize,
-) -> Option<C> {
-    let options = crate::map::rmg::options::RmgOptions {
-        seed: 1,
-        ..Default::default()
-    };
-    let mut modal = RandomMapSetupModalState::open(options, None, false);
-    (modal.advanced, modal.extras_page) = (advanced, extras.then_some(0));
-    (modal.ares, modal.advanced_page) = (ares, advanced_page);
-    let mut controller = DialogController::default();
-    sync_page(&mut controller, &modal, layout)?;
-    controller.on_pointer_move(x, y);
-    let gui = controller.gui();
-    control_of(&modal, u16::try_from(gui.id_of(gui.hovered()?)?).ok()?)
 }

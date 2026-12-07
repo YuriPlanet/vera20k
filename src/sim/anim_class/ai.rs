@@ -7,17 +7,59 @@ use super::{
     AnimConstructorInput, AnimDrawRuntime, AnimId, AnimObject, AnimOccupationOperation, AnimRemap,
     AnimSpawnError, AnimWorldCoord, TRAILER_DRAW_FLAGS,
 };
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::art_data::AnimTypeRuntimeConfig;
 use crate::rules::overlay_types::TiberiumImageError;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::anim_class::AnimFollowUp;
+use crate::sim::anim_class::AnimStore;
+use crate::sim::anim_class::flaming_guy::anim_flaming_guy_ai;
+use crate::sim::anim_class::lifecycle::anim_absolute_coord;
+use crate::sim::anim_class::lifecycle::destroy_anim;
+use crate::sim::anim_class::spawn::anim_cell_overlay_fields;
+use crate::sim::anim_class::spawn::anim_cell_tiberium_value;
+use crate::sim::anim_class::spawn::effect_anim_constructor;
+use crate::sim::anim_class::spawn::spawn_anim_at_world_with_constructor;
+use crate::sim::building_upgrades::BuildingUpgradeArtNames;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::AnimClassSpawnDescriptor;
+use crate::sim::dirty_cells::DirtyCells;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
+use crate::sim::light_sources::LightingSources;
+use crate::sim::light_sources::retain_anim_cell_light;
+use crate::sim::movement::foot_mark::foot_mark_put;
+use crate::sim::movement::foot_mark::foot_mark_remove;
+use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
+use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::overlay_mark_host::RuntimeOverlayError;
+use crate::sim::particles::gas::spawn_gas_particle;
+use crate::sim::power_system::PowerStates;
+use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::timer::CdTimer;
+use crate::sim::vision::FogState;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::CallFollowUps;
+use crate::sim::world::ExpiryListeners;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectKind;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::WorldMap;
+use crate::sim::world::civilian_side_house;
+use crate::sim::world::effective_shared_cell_dummy;
+use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::lifecycle::ObjectPlacementScope;
+use crate::sim::world::place_smudge_request;
 use crate::sim::world::{SimSoundEvent, Simulation};
 use crate::util::native_x87::{NativeF64Bits, X87Chop53};
 
@@ -83,7 +125,33 @@ impl Simulation {
         // world while it reads the type. Found by the type id's handle, not
         // its name (VERA-only, same config).
         let Some(config_handle) = self.interner.anim_type_config_handle(type_id, rules) else {
-            self.destroy_anim(id, rules);
+            destroy_anim(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.building_upgrade_art_names,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.fog,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.expiry_listeners,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
+                &mut self.dirty_cells,
+                &self.power_states,
+                &mut self.alpha_shapes,
+                id,
+                rules,
+            );
             return Ok(false);
         };
         let config = rules.art().anim_config(config_handle);
@@ -97,7 +165,36 @@ impl Simulation {
         }
         //423B17/423B1E precede the ordinary first-AI, delay and timer gates.
         if config.is_flaming_guy {
-            self.anim_flaming_guy_ai(id, &config, rules, overlay_registry);
+            anim_flaming_guy_ai(
+                self.playfield_bounds(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.building_upgrade_art_names,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.fog,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.expiry_listeners,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
+                &mut self.dirty_cells,
+                &self.power_states,
+                &mut self.alpha_shapes,
+                id,
+                &config,
+                rules,
+                overlay_registry,
+            );
             let Some(reread) = self.anim(id).map(AnimGates::of) else {
                 return Ok(false);
             };
@@ -118,7 +215,14 @@ impl Simulation {
         if config.hide_if_no_ore
             && let Some(overlay_registry) = overlay_registry
         {
-            let value = self.anim_cell_tiberium_value(location, rules, overlay_registry)?;
+            let value = anim_cell_tiberium_value(
+                &self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                self.map.overlay_grid.as_ref(),
+                location,
+                rules,
+                overlay_registry,
+            )?;
             // Phobos' `AnimClass_AI_Early @ 0x423B95` replacement keeps the same
             // gate and compares instead: `GetContainedTiberiumValue() <=
             // abs(HideIfNoOre.Threshold)`. `wrapping_abs` keeps the native
@@ -136,7 +240,7 @@ impl Simulation {
         if config.make_infantry != -1 {
             Self::apply_make_infantry_raw_occupation(
                 &mut self.substrate,
-                &self.resolved_terrain,
+                &self.map.resolved_terrain,
                 location,
                 AnimOccupationOperation::Mark,
             );
@@ -157,20 +261,32 @@ impl Simulation {
 
         // AnimAI4242A6/4242B0 gates only this producer on ObjectAlive and
         // inactive. Bounce above still runs before the retirement gate.
+        // The cadence test reads nothing of the anim, so it is asked before
+        // the delete queue (VERA-only, same answer).
         if let Some(trailer_name) = config.trailer_anim.as_deref()
             && !gates.inactive
-            && !self.substrate.pending_delete.contains_object(&id)
             && trailer_cadence_matches(
                 u64::from(self.session.binary_frame()),
                 config.trailer_seperation,
                 rules.ares(),
             )
+            && !self.substrate.pending_delete.contains_object(&id)
             && rules.art().anim_runtime_config(trailer_name).is_some()
         {
             // The trailer spawns at GetCoords after the body moved the anim.
-            let Some(world_coord) = self.anim_absolute_coord(id) else {
+            let Some(world_coord) = anim_absolute_coord(
+                &self.substrate.entities,
+                &self.substrate.anims,
+                self.map.resolved_terrain.as_ref(),
+                id,
+            ) else {
                 return Ok(false);
             };
+            // Interned here, at the emission, not when the config is read:
+            // this can be the name's first use, and interned ids are saved
+            // and hashed in the order of their first use. The config holds
+            // `TrailerAnim=` as a name, so the gate above probes the art by
+            // it, uppercased on the stack.
             let trailer_type = self.interner.intern(trailer_name);
             let descriptor = AnimClassSpawnDescriptor {
                 type_name: trailer_type,
@@ -192,20 +308,34 @@ impl Simulation {
             // The strict binder binds the parent's whole `TrailerAnim=`
             // closure; the tolerant one stops on a malformed image header, so
             // a mod's trailer can be unbindable here. It is then not spawned.
-            let constructor = self.effect_anim_constructor(rules, trailer_type);
-            match self.spawn_anim_at_world_with_constructor(
+            let constructor =
+                effect_anim_constructor(&self.interner, &self.effect_anims, rules, trailer_type);
+            match spawn_anim_at_world_with_constructor(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
                 rules,
                 descriptor,
                 world_coord,
                 constructor,
-                &mut FrameEffects::default(),
             ) {
                 Ok(_) => {}
-                Err(AnimSpawnError::Tiberium(error)) => {
-                    log::warn!(
-                        "trailer animation refused an invalid Tiberium Image start: {error}"
-                    );
-                }
                 Err(error) => log::warn!("trailer animation not spawned: {error}"),
             }
             let Some(reread) = self.anim(id).map(AnimGates::of) else {
@@ -220,8 +350,14 @@ impl Simulation {
         //The type compare is by config handle: the same answer as the names'
         //case-insensitive compare for this type, which has a config.
         if self.interner.is_drop_zone_anim(config_handle, rules)
-            && self.anim_absolute_coord(id).is_some_and(|world| {
-                Self::map_coord_cell(&self.resolved_terrain, world.x, world.y)
+            && anim_absolute_coord(
+                &self.substrate.entities,
+                &self.substrate.anims,
+                self.map.resolved_terrain.as_ref(),
+                id,
+            )
+            .is_some_and(|world| {
+                Self::map_coord_cell(&self.map.resolved_terrain, world.x, world.y)
                     .and_then(|(x, y)| {
                         self.substrate.occupancy.first_building_on_layer(
                             x,
@@ -241,7 +377,33 @@ impl Simulation {
         // AnimAI42435F rereads after prefix callbacks. All inactive writers
         // share this retirement; a Bouncer may already have landed/retired.
         if gates.inactive {
-            self.destroy_anim(id, rules);
+            destroy_anim(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.building_upgrade_art_names,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.fog,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.expiry_listeners,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
+                &mut self.dirty_cells,
+                &self.power_states,
+                &mut self.alpha_shapes,
+                id,
+                rules,
+            );
             return Ok(false);
         }
         if gates.first_ai_guard {
@@ -263,11 +425,47 @@ impl Simulation {
             };
             anim.runtime.delay_remaining = anim.runtime.delay_remaining.wrapping_sub(1);
             if anim.runtime.delay_remaining == 0 {
-                self.anim_start(id, &config, rules, overlay_registry, frame_effects)?;
+                anim_start(
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &self.interner,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
+                    &mut self.dirty_cells,
+                    &mut self.alpha_shapes,
+                    self.session.binary_frame(),
+                    id,
+                    &config,
+                    rules,
+                    overlay_registry,
+                );
             }
             return Ok(false);
         }
 
+        let current_frame = self.session.binary_frame() as i32;
+        //42449B: power pause follows first-AI/delay gates and precedes timer advance;
+        //4244A9: the Temporal erase pause (+11A) right after it.
+        let waits =
+            gates.paused || gates.rate_reload == 0 || !gates.frame_timer.expired(current_frame);
+        // VERA-only, results unchanged: the retirement test below and this
+        // wait both end the visit with nothing written, and only the
+        // animated-Tiberium compare stands between them. A waiting anim of
+        // any other type leaves here, before the delete queue is asked.
+        if waits && !config.is_animated_tiberium {
+            return Ok(false);
+        }
         // AnimAI4243AE..4243B6 checks Object+90 after first-AI/delay.
         // FlamingGuyAI can retire this receiver before the ordinary tail.
         if self.substrate.pending_delete.contains_object(&id) {
@@ -277,12 +475,22 @@ impl Simulation {
         // GetCoords minus384 in XY. A mismatch writes inactive but falls
         // through this visit's frame/damage work; retirement is next visit.
         if config.is_animated_tiberium {
-            let Some(mut location) = self.anim_absolute_coord(id) else {
+            let Some(mut location) = anim_absolute_coord(
+                &self.substrate.entities,
+                &self.substrate.anims,
+                self.map.resolved_terrain.as_ref(),
+                id,
+            ) else {
                 return Ok(false);
             };
             location.x = location.x.wrapping_sub(384);
             location.y = location.y.wrapping_sub(384);
-            let (overlay, _) = self.anim_cell_overlay_fields(location);
+            let (overlay, _) = anim_cell_overlay_fields(
+                &self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                self.map.overlay_grid.as_ref(),
+                location,
+            );
             let matches = if let Some(overlay) = overlay {
                 let registry = overlay_registry.unwrap_or_else(|| rules.overlay_registry());
                 registry
@@ -302,49 +510,70 @@ impl Simulation {
         }
         let mut action = VisitAction::None;
         let mut random_loop_delay = None;
-        let current_frame = self.session.binary_frame() as i32;
-        //42449B: power pause follows first-AI/delay gates and precedes timer advance;
-        //4244A9: the Temporal erase pause (+11A) right after it.
-        if gates.paused || gates.rate_reload == 0 || !gates.frame_timer.expired(current_frame) {
+        if waits {
             return Ok(false);
         }
-        {
-            let Some(anim) = self.substrate.anims.get_mut(id) else {
-                return Ok(false);
-            };
-            anim.runtime
-                .frame_timer
-                .start(current_frame, i32::from(anim.runtime.rate_reload));
-            anim.runtime.current_frame = anim
-                .runtime
-                .current_frame
-                .wrapping_add(anim.runtime.frame_step);
-        }
-        let bridge_state_changed =
-            self.anim_frame_damage(id, &config, rules, overlay_registry, frame_effects);
-        // AnimAI42464C checks only ObjectAlive after receiver callbacks.
-        // Ordinary Anim retirement queues retained storage; scalar deletion
-        // removes it. Owner expiry's inactive byte is a later-visit gate.
-        if self.anim(id).is_none() || self.substrate.pending_delete.contains_object(&id) {
-            return Ok(bridge_state_changed);
-        }
-        let middle = self.anim(id).is_some_and(|anim| {
-            // `0x0042465D..0x00424687`: the committed stage reaching the
-            // type's middle frame (`+0x298`, zero meaning Start already ran
-            // Middle) calls Middle unless the anim is bouncing (`+0x194`, the
-            // constructor's byte, which a `Next=` switch keeps), before the boundary
-            // tail.
-            middle_frame(&config).is_some_and(|middle| {
-                config.start.wrapping_add(anim.runtime.current_frame) == middle
-            }) && anim.bounce.is_none()
-        });
-        if middle {
-            self.anim_middle(id, &config, rules, overlay_registry);
-        }
         let Some(anim) = self.substrate.anims.get_mut(id) else {
-            return Ok(bridge_state_changed);
+            return Ok(false);
         };
-        let boundary = advance_anim_boundary(anim, &config);
+        anim.runtime
+            .frame_timer
+            .start(current_frame, i32::from(anim.runtime.rate_reload));
+        anim.runtime.current_frame = anim
+            .runtime
+            .current_frame
+            .wrapping_add(anim.runtime.frame_step);
+        // VERA-only, results unchanged: the damage step and Middle are the
+        // only callbacks between this commit and the boundary tail. A visit
+        // with neither reaches the tail on the anim it already holds. One
+        // with either reads the anim again after each, as a callback may
+        // have retired it.
+        let mut bridge_state_changed = false;
+        let boundary = if !deals_frame_damage(config, anim) && !reaches_middle(config, anim) {
+            advance_anim_boundary(anim, config)
+        } else {
+            bridge_state_changed =
+                self.anim_frame_damage(id, config, rules, overlay_registry, frame_effects);
+            // AnimAI42464C checks only ObjectAlive after receiver callbacks.
+            // Ordinary Anim retirement queues retained storage; scalar deletion
+            // removes it. Owner expiry's inactive byte is a later-visit gate.
+            if self.anim(id).is_none() || self.substrate.pending_delete.contains_object(&id) {
+                return Ok(bridge_state_changed);
+            }
+            let middle = self
+                .anim(id)
+                .is_some_and(|anim| reaches_middle(config, anim));
+            if middle {
+                anim_middle(
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &self.interner,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.lifecycle_test_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
+                    &mut self.dirty_cells,
+                    &mut self.alpha_shapes,
+                    self.session.binary_frame(),
+                    id,
+                    config,
+                    rules,
+                    overlay_registry,
+                );
+            }
+            let Some(anim) = self.substrate.anims.get_mut(id) else {
+                return Ok(bridge_state_changed);
+            };
+            advance_anim_boundary(anim, config)
+        };
         match boundary {
             AnimBoundary::Continue | AnimBoundary::Bounce => return Ok(bridge_state_changed),
             AnimBoundary::Loop => {
@@ -376,7 +605,33 @@ impl Simulation {
                 if let Some(anim) = self.substrate.anims.get_mut(id) {
                     anim.completed = true;
                 }
-                self.destroy_anim(id, rules);
+                destroy_anim(
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.building_upgrade_art_names,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &self.session,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.fog,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &mut self.expiry_listeners,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
+                    &mut self.dirty_cells,
+                    &self.power_states,
+                    &mut self.alpha_shapes,
+                    id,
+                    rules,
+                );
             }
             VisitAction::MakeInfantry => {
                 if self.anim_make_infantry(
@@ -389,11 +644,65 @@ impl Simulation {
                     if let Some(anim) = self.substrate.anims.get_mut(id) {
                         anim.completed = true;
                     }
-                    self.destroy_anim(id, rules);
+                    destroy_anim(
+                        self.object_placement_scope_depth(),
+                        &mut self.substrate,
+                        &mut self.interner,
+                        &self.building_upgrade_art_names,
+                        &mut self.terrain_objects,
+                        &self.ore_growth_config,
+                        &mut self.ore_growth_state,
+                        &self.session,
+                        &mut self.scenario_rng,
+                        &mut self.native_unique_ids,
+                        &mut self.fog,
+                        &mut self.lifecycle_test_events,
+                        &mut self.sound_events,
+                        &mut self.projectiles,
+                        &mut self.waves,
+                        &mut self.expiry_listeners,
+                        &mut self.map.resolved_terrain,
+                        &self.map.shared_cell_dummy,
+                        &mut self.map.overlay_grid,
+                        &mut self.map.smudge_grid,
+                        &mut self.dirty_cells,
+                        &self.power_states,
+                        &mut self.alpha_shapes,
+                        id,
+                        rules,
+                    );
                 }
             }
             VisitAction::Next(next) => {
-                self.switch_anim_type(id, next, rules, overlay_registry, frame_effects)?;
+                switch_anim_type(
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.building_upgrade_art_names,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &self.session,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.fog,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &mut self.expiry_listeners,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
+                    &mut self.dirty_cells,
+                    &self.power_states,
+                    &mut self.alpha_shapes,
+                    id,
+                    next,
+                    rules,
+                    overlay_registry,
+                );
             }
         }
         Ok(bridge_state_changed)
@@ -414,11 +723,10 @@ impl Simulation {
         let Some(anim) = self.anim(id) else {
             return false;
         };
-        let damage = f64::from_bits(config.damage.bits());
-        //424513..424532 rejects zero/negative/unordered, then instance+194.
-        if !(damage > 0.0) || anim.bounce.is_some() {
+        if !deals_frame_damage(config, anim) {
             return false;
         }
+        let damage = f64::from_bits(config.damage.bits());
         // 0x00424538..0x0042455E: an owner whose WhatAmI is Terrain (0x24)
         // scales Damage by 5.0 (0x007E3568). A tree owner is kept in
         // `owner_terrain`, never in `owner_entity`.
@@ -496,14 +804,19 @@ impl Simulation {
                 .as_deref()
                 .and_then(|name| rules.weapon(name))
             {
-                return self.ares_anim_weapon_detonation(
+                ares_anim_weapon_detonation(
+                    &self.substrate.entities,
+                    &self.substrate.anims,
+                    &mut self.substrate.call_follow_ups,
+                    &mut self.interner,
+                    &self.map,
                     id,
                     weapon,
                     whole,
-                    rules,
-                    overlay_registry,
-                    effects,
+                    overlay_registry.is_some(),
                 );
+                self.apply_call_follow_ups(rules, effects);
+                return false;
             }
             whole
         } else {
@@ -538,7 +851,12 @@ impl Simulation {
         else {
             return false;
         };
-        let Some(coord) = self.anim_absolute_coord(id) else {
+        let Some(coord) = anim_absolute_coord(
+            &self.substrate.entities,
+            &self.substrate.anims,
+            self.map.resolved_terrain.as_ref(),
+            id,
+        ) else {
             return false;
         };
         let warhead_ref = self.interner.intern(name);
@@ -559,59 +877,66 @@ impl Simulation {
         )
         .bridge_state_changed
     }
+}
 
-    /// Ares AnimClass_Update_DamageDelay's `Weapon=` arm (1000B116..
-    /// 1000B169): BulletTypeExt::CreateBullet of the weapon's Projectile at
-    /// the anim's cell, no owner, the computed damage, the weapon's Warhead
-    /// and Bright, given the weapon, Removed, detonated at the anim's
-    /// GetCoords and Released. That is the bare `DetonateAtCoord`
-    /// Fire_Death_Weapon makes (`ProjectileDetonationReason::DeathWeapon`).
-    /// Returns whether a bridge changed.
-    fn ares_anim_weapon_detonation(
-        &mut self,
-        id: AnimId,
-        weapon: &crate::rules::weapon_type::WeaponType,
-        damage: i32,
-        rules: &RuleSet,
-        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        let (Some(warhead), Some(coord)) =
-            (weapon.warhead.as_deref(), self.anim_absolute_coord(id))
-        else {
-            return false;
-        };
-        let impact = crate::sim::projectile::ProjectileCoord::new(coord.x, coord.y, coord.z);
-        let (rx, ry) = (coord.x.div_euclid(256), coord.y.div_euclid(256));
-        let target = match (u16::try_from(rx), u16::try_from(ry)) {
-            (Ok(rx), Ok(ry)) => crate::sim::projectile::ProjectileTarget::looked_up_cell(
-                self.resolved_terrain.as_ref(),
-                rx,
-                ry,
-            ),
-            _ => crate::sim::projectile::ProjectileTarget::DummyCell,
-        };
-        let payload = crate::sim::projectile::ProjectilePayload::new(
-            damage,
-            self.interner.intern(warhead),
-            weapon
-                .projectile
-                .as_deref()
-                .map(|id| self.interner.intern(id)),
-            weapon.bright,
-        )
-        .with_installed_weapon(Some(self.interner.intern(&weapon.id)));
-        let detonation = crate::sim::projectile::ProjectileDetonation {
-            projectile_id: id,
-            source_id: crate::sim::combat::RAD_NO_ATTACKER,
-            target,
-            impact,
-            payload,
-            reason: crate::sim::projectile::ProjectileDetonationReason::DeathWeapon,
-        };
-        self.commit_logic_projectile_detonations(rules, overlay_registry, &[detonation], effects)
-    }
+/// Ares AnimClass_Update_DamageDelay's `Weapon=` arm (1000B116..
+/// 1000B169): BulletTypeExt::CreateBullet of the weapon's Projectile at
+/// the anim's cell, no owner, the computed damage, the weapon's Warhead
+/// and Bright, given the weapon, Removed, detonated at the anim's
+/// GetCoords and Released. That is the bare `DetonateAtCoord`
+/// Fire_Death_Weapon makes (`ProjectileDetonationReason::DeathWeapon`),
+/// as its last act ([`crate::sim::world::CallFollowUp::LogicDetonation`]),
+/// which the caller applies right after the call. `registry`: whether the
+/// caller passed the overlay types.
+fn ares_anim_weapon_detonation(
+    entities: &EntityStore,
+    anims: &AnimStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &mut StringInterner,
+    map: &WorldMap,
+    id: AnimId,
+    weapon: &crate::rules::weapon_type::WeaponType,
+    damage: i32,
+    registry: bool,
+) {
+    let (Some(warhead), Some(coord)) = (
+        weapon.warhead.as_deref(),
+        anim_absolute_coord(entities, anims, map.resolved_terrain.as_ref(), id),
+    ) else {
+        return;
+    };
+    let impact = crate::sim::projectile::ProjectileCoord::new(coord.x, coord.y, coord.z);
+    let (rx, ry) = (coord.x.div_euclid(256), coord.y.div_euclid(256));
+    let target = match (u16::try_from(rx), u16::try_from(ry)) {
+        (Ok(rx), Ok(ry)) => crate::sim::projectile::ProjectileTarget::looked_up_cell(
+            map.resolved_terrain.as_ref(),
+            rx,
+            ry,
+        ),
+        _ => crate::sim::projectile::ProjectileTarget::DummyCell,
+    };
+    let payload = crate::sim::projectile::ProjectilePayload::new(
+        damage,
+        interner.intern(warhead),
+        weapon.projectile.as_deref().map(|id| interner.intern(id)),
+        weapon.bright,
+    )
+    .with_installed_weapon(Some(interner.intern(&weapon.id)));
+    let detonation = crate::sim::projectile::ProjectileDetonation {
+        projectile_id: id,
+        source_id: crate::sim::combat::RAD_NO_ATTACKER,
+        target,
+        impact,
+        payload,
+        reason: crate::sim::projectile::ProjectileDetonationReason::DeathWeapon,
+    };
+    call_follow_ups.push(crate::sim::world::CallFollowUp::LogicDetonation {
+        detonation,
+        registry,
+    });
+}
 
+impl Simulation {
     /// The end of a `MakeInfantry=` anim's last loop with no `Next=`
     /// (`AnimClass::AI @ 0x00423AC0`, `0x00424932..0x00424B30`), in order:
     /// 1. ClearCellOccupancy (vt+0xF4 = `0x00426300`) at the stored Location
@@ -627,8 +952,10 @@ impl Simulation {
     ///    then Unlimbo (vt+0xD8) at the Location facing `0x60` (`0x00424A42`).
     /// 5. A refused Unlimbo steps the stage (`+0xAC`) back one and keeps the
     ///    anim (`0x00424B23`): its next completed frame tries again with a
-    ///    new object. The refused one stays in limbo, as it does natively.
-    ///    With Ares the refused one is UnInit and the anim ends (below).
+    ///    new object. Natively the refused one stays in limbo for good, one
+    ///    leaked object per completed frame; VERA frees it, as NPatch does
+    ///    (below), and the retry still happens. With Ares the refused one is
+    ///    UnInit and the anim ends (below).
     /// 6. Placed where the anim's cell (GetCoords, `0x005657A0`) carries the
     ///    bridge flag (`+0x140 & 0x100`) and the Location is above the cell's
     ///    GetCoords Z (`0x00486840`), it moves onto the deck: Mark(UP),
@@ -662,7 +989,7 @@ impl Simulation {
         };
         Self::apply_make_infantry_raw_occupation(
             &mut self.substrate,
-            &self.resolved_terrain,
+            &self.map.resolved_terrain,
             location,
             AnimOccupationOperation::Clear,
         );
@@ -682,7 +1009,7 @@ impl Simulation {
                 .is_some_and(|state| state.is_defeated())
         };
         let owner = if owner.is_none_or(|house| defeated(self, house)) {
-            match self.civilian_side_house(rules) {
+            match civilian_side_house(&self.interner, &self.houses, rules) {
                 Some(civilian) => {
                     self.substrate.set_anim_owner_house(id, civilian);
                     Some(civilian)
@@ -740,13 +1067,30 @@ impl Simulation {
                 );
                 return true;
             }
+            // VERA fix, as NPATCH (NPExt bug-fix changelog item 4, issue
+            // #2934): natively the refused creation stays in limbo while the
+            // anim retries with a fresh allocation on every completed frame,
+            // so a mutation over an occupied cell leaks one object per frame
+            // until the game stalls. Every game frees the failed creation:
+            // its stable ID and constructor draw stay spent, and its house's
+            // tracked counts (Remove_Tracking) no longer hold it. The world
+            // loses only the leaked object, its count and its planning
+            // token (docs/en/npatch-fixes-movement-control.md, #2934). The
+            // anim still steps back and retries below.
+            self.discard_constructed_limbo(infantry, rules, frame_effects);
             if let Some(anim) = self.substrate.anims.get_mut(id) {
                 anim.runtime.current_frame = anim.runtime.current_frame.wrapping_sub(1);
             }
             return false;
         }
-        let at = self.anim_absolute_coord(id).unwrap_or(location);
-        let lift = self.resolved_terrain.as_ref().is_some_and(|terrain| {
+        let at = anim_absolute_coord(
+            &self.substrate.entities,
+            &self.substrate.anims,
+            self.map.resolved_terrain.as_ref(),
+            id,
+        )
+        .unwrap_or(location);
+        let lift = self.map.resolved_terrain.as_ref().is_some_and(|terrain| {
             let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
             let cell = cells.lookup_world(at.x, at.y);
             let crate::map::cell_index::NativeCellIdentity::Real(_) = cell else {
@@ -763,11 +1107,43 @@ impl Simulation {
                     .z
         });
         if lift {
-            self.foot_mark_remove(infantry, rules, overlay_registry, frame_effects);
+            foot_mark_remove(
+                self.playfield_bounds(),
+                &mut self.substrate,
+                &self.interner,
+                &mut self.lifecycle_test_events,
+                &mut self.map.zone_grid,
+                &mut self.map.path_grid,
+                &self.map.structure_navigation_cells,
+                &mut self.map.resolved_terrain,
+                &mut self.map.overlay_grid,
+                infantry,
+                rules,
+                overlay_registry,
+            );
             if let Some(entity) = self.substrate.entities.get_mut(infantry) {
                 entity.on_bridge.store(true);
             }
-            self.foot_mark_put(infantry, rules, overlay_registry, frame_effects);
+            foot_mark_put(
+                self.playfield_bounds(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &self.interner,
+                &self.session,
+                &self.fog,
+                &mut self.lifecycle_test_events,
+                &mut self.houses,
+                &mut self.map.zone_grid,
+                &mut self.map.path_grid,
+                &self.map.structure_navigation_cells,
+                &mut self.map.resolved_terrain,
+                &mut self.map.overlay_grid,
+                &mut self.power_states,
+                &self.trigger_runtime,
+                infantry,
+                rules,
+                overlay_registry,
+            );
         }
         let human = self
             .houses
@@ -805,470 +1181,839 @@ impl Simulation {
             delay
         }
     }
+}
 
-    /// Native `AnimClass::Start @ 0x00424CE0` — the anim's sound emitter.
-    ///
-    /// `AnimClass::Start @ 0x00424CE0`: it Marks, then
-    /// `if (Anim+0x198 /* silent */ == 0 && AnimType+0x2F8 != -1)` takes the
-    /// coordinate through vtable `+0x48` and plays it with `VocClass::PlayAt`,
-    /// then calls `AnimClass::Middle @ 0x00424F00` when `AnimType+0x298 == 0`.
-    /// `Middle` is `SpawnsParticle=` looped `NumParticles=` times, `Scorch=`,
-    /// `Crater=`, `ForceBigCraters=`, and plays nothing. Callers: the
-    /// constructor for a zero delay (`0x00422702`), and `AnimClass::AI` when
-    /// the delay countdown reaches zero (`0x004243A1`) or a `Next=` type takes
-    /// over (`0x00424925`).
-    ///
-    /// `AnimType+0x2F8` is one slot: `AnimTypeClass::ReadINI @ 0x00427D00`
-    /// reads `Report=` into it only when `StartSound=` resolved to `-1`
-    /// (`0x00428344..0x004283BC`); `config.start_sound` holds that slot.
-    ///
-    /// Constructor-time starts read the match's overlay types too, so a
-    /// one-frame marking anim (no retail anim has one) marks at construction.
-    pub(super) fn anim_start(
-        &mut self,
-        id: AnimId,
-        config: &AnimTypeRuntimeConfig,
-        rules: &RuleSet,
-        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> Result<(), AnimSpawnError> {
-        let ares = rules.ares_form();
-        let sound_name = self.anim(id).and_then(|anim| {
-            (!anim.no_effects())
-                .then(|| config.start_sound.as_deref())
-                .flatten()
-                .map(|name| rules.sound_name(name))
+/// Native `AnimClass::Start @ 0x00424CE0` — the anim's sound emitter.
+///
+/// `AnimClass::Start @ 0x00424CE0`: it Marks, then
+/// `if (Anim+0x198 /* silent */ == 0 && AnimType+0x2F8 != -1)` takes the
+/// coordinate through vtable `+0x48` and plays it with `VocClass::PlayAt`,
+/// then calls `AnimClass::Middle @ 0x00424F00` when `AnimType+0x298 == 0`.
+/// `Middle` is `SpawnsParticle=` looped `NumParticles=` times, `Scorch=`,
+/// `Crater=`, `ForceBigCraters=`, and plays nothing. Callers: the
+/// constructor for a zero delay (`0x00422702`), and `AnimClass::AI` when
+/// the delay countdown reaches zero (`0x004243A1`) or a `Next=` type takes
+/// over (`0x00424925`).
+///
+/// `AnimType+0x2F8` is one slot: `AnimTypeClass::ReadINI @ 0x00427D00`
+/// reads `Report=` into it only when `StartSound=` resolved to `-1`
+/// (`0x00428344..0x004283BC`); `config.start_sound` holds that slot.
+///
+/// Constructor-time starts read the match's overlay types too, so a
+/// one-frame marking anim (no retail anim has one) marks at construction.
+pub(super) fn anim_start(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    binary_frame: u32,
+    id: AnimId,
+    config: &AnimTypeRuntimeConfig,
+    rules: &RuleSet,
+    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+) {
+    let sound_name = substrate.anims.get(id).and_then(|anim| {
+        (!anim.no_effects())
+            .then(|| config.start_sound.as_deref())
+            .flatten()
+            .map(|name| rules.sound_name(name))
+    });
+    if let Some(sound_name) = sound_name
+        && let Some(world) = anim_absolute_coord(
+            &substrate.entities,
+            &substrate.anims,
+            resolved_terrain.as_ref(),
+            id,
+        )
+    {
+        if let Some(anim) = substrate.anims.get_mut(id) {
+            anim.start_sound_active = true;
+        }
+        sounds.emit(SimSoundEvent::AnimationStarted {
+            anim_id: id,
+            sound_id: sound_name,
+            world,
         });
-        if let Some(sound_name) = sound_name
-            && let Some(world) = self.anim_absolute_coord(id)
-        {
-            if let Some(anim) = self.substrate.anims.get_mut(id) {
-                anim.start_sound_active = true;
-            }
-            self.sound_events.emit(SimSoundEvent::AnimationStarted {
+    } else if substrate
+        .anims
+        .get(id)
+        .is_some_and(|anim| anim.start_sound_active)
+    {
+        // Start424D32 clears the prior start handle when NoEffects is
+        // set or the new type has no StartSound. A late TAction41 flag
+        // never cancels the constructor's sound before this later Start.
+        if let Some(world) = anim_absolute_coord(
+            &substrate.entities,
+            &substrate.anims,
+            resolved_terrain.as_ref(),
+            id,
+        ) {
+            sounds.emit(SimSoundEvent::AnimationStopped {
                 anim_id: id,
-                sound_id: sound_name,
+                stop_sound_id: None,
                 world,
             });
-        } else if self.anim(id).is_some_and(|anim| anim.start_sound_active) {
-            // Start424D32 clears the prior start handle when NoEffects is
-            // set or the new type has no StartSound. A late TAction41 flag
-            // never cancels the constructor's sound before this later Start.
-            if let Some(world) = self.anim_absolute_coord(id) {
-                self.sound_events.emit(SimSoundEvent::AnimationStopped {
-                    anim_id: id,
-                    stop_sound_id: None,
-                    world,
-                });
-            }
-            self.substrate
-                .anims
-                .get_mut(id)
-                .expect("restarting animation remains present")
-                .start_sound_active = false;
         }
-        if middle_frame(config).is_none() {
-            self.anim_middle(id, config, rules, overlay_registry);
-        }
-
-        // AnimClass::Start424D5F..424EF3, original gamemd instructions:
-        // the constructor reaches this before TAction41's late NoEffects.
-        // Middle may run callbacks, so read the live instance/type again.
-        let Some(type_id) = self
-            .anim(id)
-            .filter(|anim| !anim.no_effects())
-            .map(|anim| anim.type_id())
-        else {
-            return Ok(());
-        };
-        if !self
-            .interner
-            .anim_type_config(type_id, rules)
-            .is_some_and(|config| config.tiberium_chain_reaction)
-        {
-            return Ok(());
-        }
-        let Some(coord) = self.anim_absolute_coord(id) else {
-            return Ok(());
-        };
-        let registry = rules.overlay_registry();
-        let cell = {
-            let Some(terrain) = self.resolved_terrain.as_ref() else {
-                return Ok(());
-            };
-            let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-            match crate::sim::movement::ground_pose::query_object_cell(
-                &cells,
-                crate::sim::components::DriveCoord {
-                    x: coord.x,
-                    y: coord.y,
-                    z: coord.z,
-                },
-            ) {
-                receiver @ crate::map::cell_index::NativeCellIdentity::Real(_) => {
-                    let (x, y) = cells.coord(receiver);
-                    (x as u16, y as u16)
-                }
-                crate::map::cell_index::NativeCellIdentity::Dummy => {
-                    if cells.dummy().overlay_fields().0.is_some_and(|overlay| {
-                        registry.flags(overlay).is_some_and(|flags| flags.tiberium)
-                    }) {
-                        log::warn!(
-                            "Anim.Start mineral-bearing shared Dummy mutation is unsupported"
-                        );
-                    }
-                    return Ok(());
-                }
-            }
-        };
-        let resource = self
-            .overlay_grid
-            .as_ref()
-            .filter(|grid| cell.0 < grid.width() && cell.1 < grid.height())
-            .map(|grid| {
-                crate::sim::tiberium::tiberium_cell_view(
-                    grid,
-                    registry,
-                    &rules.tiberium_types,
-                    cell,
-                )
-            })
-            .transpose()?
-            .flatten();
-        let Some(resource) = resource else {
-            return Ok(());
-        };
-        // Retain the selected class across removal; the cleared overlay no
-        // longer identifies its Debris or Color (424DAA..424DC0).
-        let mineral = rules
-            .tiberium_types
-            .get(resource.tiberium_type)
-            .expect("resolved mineral type");
-        Self::reduce_tiberium_at_with_native_context(
-            &self.terrain_objects,
-            &self.ore_growth_config,
-            &mut self.ore_growth_state,
-            &self.session,
-            &mut self.scenario_rng,
-            &self.substrate,
-            &mut self.resolved_terrain,
-            &mut self.overlay_grid,
-            &mut self.dirty_cells,
-            cell,
-            i32::from(resource.overlay_data) + 1,
-            rules,
-            Some(registry),
-        )?;
-        // Reduce480A80 publishes Recalc's caches before the child constructor.
-        // No zone repair belongs to that first Recalc.
-        self.publish_recalculated_cells(rules, &[cell]);
-        let debris = mineral.debris();
-        let throw_debris = if ares {
-            // Ares 3.0 10050D50 (hook 0x424DD3), after the Debris count test:
-            // RandomRanged(0, 99) < Debris.Chance replaces the one-in-three draw.
-            !debris.is_empty()
-                && self.scenario_rng.next_range_i32_inclusive(0, 99)
-                    < mineral.ares().debris_chance()
-        } else {
-            // 424DDF..424DF3 uses one signed raw draw. Only zero is consumed:
-            // abs(raw % 3)==0 also matches wrapped abs(raw)%3==0 at INT_MIN.
-            !debris.is_empty() && self.scenario_rng.next_raw_abs_modulo(3) == 0
-        };
-        if throw_debris {
-            if let Some(mut child_coord) = self.anim_absolute_coord(id) {
-                child_coord.z = child_coord.z.wrapping_add(10);
-                let selected = self
-                    .scenario_rng
-                    .next_range_u32_inclusive(0, (debris.len() - 1) as u32)
-                    as usize;
-                let (rx, ry, sub_x, sub_y, level) = child_coord.to_cell_sub_z();
-                let type_name = self.interner.intern(&debris[selected]);
-                let descriptor = AnimClassSpawnDescriptor {
-                    draw_flags: 0x600,
-                    ..AnimClassSpawnDescriptor::new(type_name, rx, ry, sub_x, sub_y, level)
-                };
-                match self.spawn_anim_at_world_with_constructor(
-                    rules,
-                    descriptor,
-                    child_coord,
-                    AnimConstructorInput::Runtime,
-                    frame_effects,
-                ) {
-                    Ok(child) => {
-                        // 424E72..424E95 assigns Convert and retained Cell
-                        // light AFTER all child constructor/Start callbacks.
-                        if let Ok(entry) = u8::try_from(mineral.color_scheme() / 2) {
-                            self.substrate.anims.set_anim_remap(
-                                child,
-                                AnimRemap::ColorScheme(
-                                    crate::rules::house_colors::HouseColorIndex(entry),
-                                ),
-                            );
-                        }
-                        self.retain_anim_cell_light(child, Some(cell));
-                    }
-                    Err(error @ AnimSpawnError::Tiberium(_)) => return Err(error),
-                    Err(error) => {
-                        log::warn!("Anim.Start mineral Debris failed to construct: {error}")
-                    }
-                }
-            }
-        }
-        // The damage centre is raw Object.Location, whereas the retained Cell
-        // and child above use GetCoords. Zero damage still leaves the suffix.
-        // RESIDUAL: Start returns nothing, so the bridge-change flag is dropped
-        // and a bridge hit here skips that frame's bridge art refresh; only a
-        // TiberiumExplosionDamage above retail's 0 reaches it.
-        // Ares 3.0 10050DA0 (hook 0x424EC5): the mineral's ExplosionWarhead
-        // and ExplosionDamage, else C4Warhead and TiberiumExplosionDamage.
-        let (warhead_name, damage) = if ares {
-            (
-                mineral
-                    .ares()
-                    .explosion_warhead(Some(rules.bridge_warheads.c4_name.as_str())),
-                mineral
-                    .ares()
-                    .explosion_damage(rules.combat_damage.tiberium_explosion_damage),
-            )
-        } else {
-            (
-                Some(rules.bridge_warheads.c4_name.as_str()),
-                rules.combat_damage.tiberium_explosion_damage,
-            )
-        };
-        if let Some(raw) = self.anim(id).map(|anim| anim.world_coord)
-            && let Some(warhead_name) = warhead_name
-            && let Some(warhead) = rules.warhead(warhead_name)
-        {
-            let warhead_ref = self.interner.intern(warhead_name);
-            crate::sim::combat::world_receiver::apply_area_damage(
-                self,
-                rules,
-                Some(registry),
-                crate::sim::projectile::ProjectileCoord::new(raw.x, raw.y, raw.z),
-                damage,
-                warhead,
-                false,
-                (crate::sim::combat::RAD_NO_ATTACKER, None, warhead_ref),
-                frame_effects,
-            );
-        }
-        // Start424EDA/424EE8/424EF3 is a distinct, unconditional second
-        // Recalc -> AssignOrphaned -> hierarchy update, never a second Reduce.
-        if let (Some(grid), Some(terrain)) =
-            (self.overlay_grid.as_mut(), self.resolved_terrain.as_mut())
-        {
-            grid.recalculate_runtime_cell(terrain, registry, cell);
-        }
-        self.publish_cell_and_assign_orphaned_zone(rules, cell, None);
-        Ok(())
+        substrate
+            .anims
+            .get_mut(id)
+            .expect("restarting animation remains present")
+            .start_sound_active = false;
     }
-
-    /// `AnimClass::Middle @ 0x00424F00`: marks the ground under the anim.
-    ///
-    /// The size is the type's middle-frame size (`ArtEntry::frame_width`,
-    /// 30 x 30 without an image). Nothing lands when the anim stands 30
-    /// leptons or more above the ground (`vtable+0x1C8`, `ObjectClass::
-    /// GetHeight @ 0x005F5F40`, measured from the stored Location; anims
-    /// never set OnBridge). The marks land at `GetCoords` (`vtable+0x48`).
-    ///
-    /// Before the mark-height gate,425008..42504B sends SpawnsParticle to
-    /// the shared GasCloudSys NumParticles times at the raw Location.
-    fn anim_middle(
-        &mut self,
-        id: AnimId,
-        config: &AnimTypeRuntimeConfig,
-        rules: &RuleSet,
-        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-    ) {
-        if let Some(kind) = config
-            .spawns_particle
-            .as_deref()
-            .and_then(|name| rules.p_type_id_by_name(name))
-            && let Some(coord) = self.anim(id).map(|anim| anim.world_coord)
-        {
-            let spread = rules.ares_form() && config.ares_spawns_particle_range != [0, 0];
-            if spread {
-                self.ares_spawn_particles_around(id, kind, config, rules);
-            } else {
-                for _ in 0..config.num_particles {
-                    self.spawn_gas_particle(
-                        kind,
-                        glam::IVec3::new(coord.x, coord.y, coord.z),
-                        rules,
-                    );
-                }
-            }
-        }
-        if !(config.scorch || config.crater) {
-            return;
-        }
-        let (Some(stored), Some(coord)) = (
-            self.anim(id).map(|anim| anim.world_coord),
-            self.anim_absolute_coord(id),
-        ) else {
-            return;
-        };
-        let stored = crate::sim::projectile::ProjectileCoord::new(stored.x, stored.y, stored.z);
-        let ground = crate::sim::projectile::projectile_ground_z(
-            self.resolved_terrain.as_ref(),
-            &self.effective_shared_cell_dummy(),
-            stored,
-        );
-        if stored.z.wrapping_sub(ground) >= ANIM_MIDDLE_MAX_HEIGHT {
-            return;
-        }
-        // The middle frame's size is on the ART entry, which the lookup
-        // finds by the name in ASCII uppercase, on the stack.
-        let (width, height) = self
-            .anim(id)
-            .and_then(|anim| rules.art().get(self.interner.resolve(anim.type_id)))
-            .map_or((30, 30), |entry| {
-                (i32::from(entry.frame_width), i32::from(entry.frame_height))
-            });
-        let marks = crate::sim::combat::smudge_dispatch::AnimMiddleMarks {
-            scorch: config.scorch,
-            crater: config.crater,
-            force_big_craters: config.force_big_craters,
-            width,
-            height,
-        };
-        let coord = crate::sim::smudge_grid::SimCoord {
-            x: coord.x,
-            y: coord.y,
-            z: coord.z,
-        };
-        self.commit_smudge_request_inline(
+    if middle_frame(config).is_none() {
+        anim_middle(
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            rng,
+            native_unique_ids_slot,
+            lifecycle_test_events,
+            projectiles,
+            waves,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlay_grid,
+            smudge_grid_slot,
+            dirty_cells,
+            alpha_shapes,
+            binary_frame,
+            id,
+            config,
             rules,
             overlay_registry,
-            crate::sim::combat::SmudgeSpawnRequest::AnimMiddle { coord, marks },
         );
     }
 
-    /// Ares 3.0 AnimClass_Expired_SpawnsParticle (1000AE40, hook 0x425002,
-    /// resuming at 0x42504D): each of the NumParticles particles lands at
-    /// `|RandomRanged(min, max)|` leptons from the anim's GetCoords, at an
-    /// angle drawn within its share of the circle (`RandomRanged(1,
-    /// 0x7FFFFFFF)` times 1/0x7FFFFFFF), keeping the anim's height above the
-    /// floor (`0x00578080`). The arithmetic is the DLL's x87 code; its CRT
-    /// cos/sin are libm's.
-    fn ares_spawn_particles_around(
-        &mut self,
-        id: AnimId,
-        kind: crate::rules::particle_type::ParticleTypeId,
-        config: &AnimTypeRuntimeConfig,
-        rules: &RuleSet,
-    ) {
-        use crate::util::native_x87::NativeF64Bits as Bits;
-        let Some(coord) = self.anim_absolute_coord(id) else {
-            return;
-        };
-        let floor = |sim: &Self, x: i32, y: i32, z: i32| {
-            crate::sim::projectile::projectile_ground_z(
-                sim.resolved_terrain.as_ref(),
-                &sim.effective_shared_cell_dummy(),
-                crate::sim::projectile::ProjectileCoord::new(x, y, z),
-            )
-        };
-        let height = coord.z.wrapping_sub(floor(self, coord.x, coord.y, coord.z));
-        let load = |value: f64| {
-            X87Chop53::load_f64(Bits::from_bits(value.to_bits())).expect("finite constant")
-        };
-        let store = |value| f64::from_bits(X87Chop53::store_f64(value).map_or(0, Bits::bits));
-        let count = config.num_particles;
-        let step =
-            X87Chop53::div(load(6.283185307179586), X87Chop53::load_i32(count)).map_or(0.0, store);
-        let [minimum, maximum] = config.ares_spawns_particle_range;
-        let mut angle = 0.0;
-        for _ in 0..count {
-            let distance = self
-                .scenario_rng
-                .next_range_i32_inclusive(minimum, maximum)
-                .wrapping_abs();
-            let value = self.scenario_rng.next_range_i32_inclusive(1, 0x7FFF_FFFF);
-            let radians = store(X87Chop53::add(
-                X87Chop53::mul(
-                    X87Chop53::mul(X87Chop53::load_i32(value), load(4.656612873077393e-10)),
-                    load(step),
-                ),
-                load(angle),
-            ));
-            let (cos, sin) = (libm::cos(radians), libm::sin(radians));
-            let along = |trig: f64| {
-                ares_truncate_x87(X87Chop53::mul(X87Chop53::load_i32(distance), load(trig)))
-            };
-            let x = along(cos).wrapping_add(coord.x);
-            let y = coord.y.wrapping_sub(along(sin));
-            let z = floor(self, x, y, coord.z).wrapping_add(height);
-            self.spawn_gas_particle(kind, glam::IVec3::new(x, y, z), rules);
-            angle = store(X87Chop53::add(load(angle), load(step)));
-        }
+    // AnimClass::Start424D5F..424EF3, original gamemd instructions:
+    // the constructor reaches this before TAction41's late NoEffects.
+    // Middle may run callbacks, so read the live instance/type again.
+    let Some(type_id) = substrate
+        .anims
+        .get(id)
+        .filter(|anim| !anim.no_effects())
+        .map(|anim| anim.type_id())
+    else {
+        return;
+    };
+    if !interner
+        .anim_type_config(type_id, rules)
+        .is_some_and(|config| config.tiberium_chain_reaction)
+    {
+        return;
     }
+    let (Some(coord), Some(location)) = (
+        anim_absolute_coord(
+            &substrate.entities,
+            &substrate.anims,
+            resolved_terrain.as_ref(),
+            id,
+        ),
+        substrate.anims.get(id).map(|anim| anim.world_coord),
+    ) else {
+        return;
+    };
+    // The tail's reads of the anim are these two: the world runs it after
+    // the turn ([`AnimFollowUp::ChainReaction`]).
+    substrate
+        .anims
+        .push_follow_up(AnimFollowUp::ChainReaction { coord, location });
+}
 
-    pub(super) fn switch_anim_type(
-        &mut self,
-        id: AnimId,
-        next: &str,
-        rules: &RuleSet,
-        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> Result<(), AnimSpawnError> {
-        let Some(config) = rules.art().anim_runtime_config(next) else {
-            self.destroy_anim(id, rules);
-            return Ok(());
+/// What [`begin_chain_reaction`] leaves its world caller once
+/// the mineral was reduced: the strike at the stored Location, then
+/// [`finish_chain_reaction`] for the reduced cell.
+#[derive(Clone, Copy)]
+pub(super) struct ChainReaction<'r> {
+    /// The reduced cell.
+    pub(super) cell: (u16, u16),
+    /// The strike's centre, the raw stored Location.
+    pub(super) coord: crate::sim::projectile::ProjectileCoord,
+    pub(super) damage: i32,
+    /// The strike's warhead and its id, when the name resolves; without
+    /// one there is no strike.
+    pub(super) warhead: Option<(&'r crate::rules::warhead_type::WarheadType, InternedId)>,
+}
+
+/// `AnimClass::Start @ 0x00424D5F..0x00424EF3`'s mineral tail, which
+/// Start leaves for the world ([`AnimFollowUp::ChainReaction`]), up to
+/// its strike: the mineral in the cell under `coord` (GetCoords as Start
+/// read it) is reduced and may throw a Debris anim. A mod's invalid
+/// Tiberium Image stops it.
+///
+/// Answers the strike at `location` (the stored Location) once the
+/// mineral was reduced. The world caller
+/// ([`Simulation::apply_anim_follow_up`]) makes it (`apply_area_damage`,
+/// affects-tiberium false, when the warhead resolves), then
+/// [`finish_chain_reaction`].
+pub(super) fn begin_chain_reaction<'r>(
+    playfield_bounds: Option<PlayfieldBounds>,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    lighting_sources: &mut LightingSources,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    coord: AnimWorldCoord,
+    location: AnimWorldCoord,
+    rules: &'r RuleSet,
+) -> Result<Option<ChainReaction<'r>>, AnimSpawnError> {
+    let ares = rules.ares_form();
+    let registry = rules.overlay_registry();
+    let cell = {
+        let Some(terrain) = map.resolved_terrain.as_ref() else {
+            return Ok(None);
         };
-        let Some((effective_end, effective_loop_end)) = effective_bounds(config) else {
-            self.destroy_anim(id, rules);
-            return Ok(());
-        };
-        let type_id = self.interner.intern(next);
-        let rate_reload = Self::choose_anim_rate(&self.session, &mut self.scenario_rng, config);
-        let frame_timer =
-            CdTimer::started(self.session.binary_frame() as i32, i32::from(rate_reload));
-        let stop_sound_id = config
-            .stop_sound
-            .as_deref()
-            .map(|sound| self.interner.intern(sound));
-        // A remapped anim's new type is a new atlas key.
-        self.substrate.anims.note_look(id);
-        if let Some(anim) = self.substrate.anims.get_mut(id) {
-            anim.type_id = type_id;
-            anim.damage_accumulator = NativeF64Bits::POSITIVE_ZERO;
-            anim.effective_end = effective_end;
-            anim.effective_loop_end = effective_loop_end;
-            anim.stop_sound_id = stop_sound_id;
-            // 0x00424913..0x0042491F: Value (+0xAC) takes Next's Start as
-            // written, though it is otherwise relative to Start, so the first
-            // drawn frame is twice Start; the step (+0xC4) keeps the old
-            // type's direction. Retail Next targets all have Start=0 and no
-            // Reverse=, where this equals a fresh start.
-            anim.runtime.current_frame = config.start;
-            anim.runtime.delay_remaining = 0;
-            anim.runtime.rate_reload = rate_reload;
-            anim.runtime.frame_timer = frame_timer;
-            anim.runtime.loop_remaining = native_loop_remaining(config.loop_count, 1);
-            anim.runtime.first_ai_guard = false;
-            anim.runtime.inactive = false;
+        let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
+        match crate::sim::movement::ground_pose::query_object_cell(
+            &cells,
+            crate::sim::components::DriveCoord {
+                x: coord.x,
+                y: coord.y,
+                z: coord.z,
+            },
+        ) {
+            receiver @ crate::map::cell_index::NativeCellIdentity::Real(_) => {
+                let (x, y) = cells.coord(receiver);
+                (x as u16, y as u16)
+            }
+            crate::map::cell_index::NativeCellIdentity::Dummy => {
+                if cells.dummy().overlay_fields().0.is_some_and(|overlay| {
+                    registry.flags(overlay).is_some_and(|flags| flags.tiberium)
+                }) {
+                    log::warn!("Anim.Start mineral-bearing shared Dummy mutation is unsupported");
+                }
+                return Ok(None);
+            }
         }
-        self.anim_start(id, config, rules, overlay_registry, frame_effects)
+    };
+    let resource = map
+        .overlay_grid
+        .as_ref()
+        .filter(|grid| cell.0 < grid.width() && cell.1 < grid.height())
+        .map(|grid| {
+            crate::sim::tiberium::tiberium_cell_view(grid, registry, &rules.tiberium_types, cell)
+        })
+        .transpose()?
+        .flatten();
+    let Some(resource) = resource else {
+        return Ok(None);
+    };
+    // Retain the selected class across removal; the cleared overlay no
+    // longer identifies its Debris or Color (424DAA..424DC0).
+    let mineral = rules
+        .tiberium_types
+        .get(resource.tiberium_type)
+        .expect("resolved mineral type");
+    Simulation::reduce_tiberium_at_with_native_context(
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        substrate,
+        &mut map.resolved_terrain,
+        &mut map.overlay_grid,
+        dirty_cells,
+        cell,
+        i32::from(resource.overlay_data) + 1,
+        rules,
+        Some(registry),
+    )?;
+    // Reduce480A80 publishes Recalc's caches before the child constructor.
+    // No zone repair belongs to that first Recalc.
+    crate::sim::world::publish_recalculated_cells(
+        playfield_bounds,
+        &substrate.entities,
+        interner,
+        &mut map.zone_grid,
+        &mut map.path_grid,
+        &mut map.structure_navigation_cells,
+        map.resolved_terrain.as_ref(),
+        map.bridge_state.as_ref(),
+        map.overlay_grid.as_ref(),
+        rules,
+        &[cell],
+    );
+    let debris = mineral.debris();
+    let throw_debris = if ares {
+        // Ares 3.0 10050D50 (hook 0x424DD3), after the Debris count test:
+        // RandomRanged(0, 99) < Debris.Chance replaces the one-in-three draw.
+        !debris.is_empty() && rng.next_range_i32_inclusive(0, 99) < mineral.ares().debris_chance()
+    } else {
+        // 424DDF..424DF3 uses one signed raw draw. Only zero is consumed:
+        // abs(raw % 3)==0 also matches wrapped abs(raw)%3==0 at INT_MIN.
+        !debris.is_empty() && rng.next_raw_abs_modulo(3) == 0
+    };
+    if throw_debris {
+        let mut child_coord = coord;
+        child_coord.z = child_coord.z.wrapping_add(10);
+        let selected = rng.next_range_u32_inclusive(0, (debris.len() - 1) as u32) as usize;
+        let (rx, ry, sub_x, sub_y, level) = child_coord.to_cell_sub_z();
+        let type_name = interner.intern(&debris[selected]);
+        let descriptor = AnimClassSpawnDescriptor {
+            draw_flags: 0x600,
+            ..AnimClassSpawnDescriptor::new(type_name, rx, ry, sub_x, sub_y, level)
+        };
+        match spawn_anim_at_world_with_constructor(
+            object_placement_scope.depth(),
+            substrate,
+            interner,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            rng,
+            native_unique_ids_slot,
+            lifecycle_test_events,
+            sounds,
+            projectiles,
+            waves,
+            &mut map.resolved_terrain,
+            &map.shared_cell_dummy,
+            &mut map.overlay_grid,
+            &mut map.smudge_grid,
+            dirty_cells,
+            alpha_shapes,
+            rules,
+            descriptor,
+            child_coord,
+            AnimConstructorInput::Runtime,
+        ) {
+            Ok(child) => {
+                // 424E72..424E95 assigns Convert and retained Cell
+                // light AFTER all child constructor/Start callbacks.
+                if let Ok(entry) = u8::try_from(mineral.color_scheme() / 2) {
+                    substrate.anims.set_anim_remap(
+                        child,
+                        AnimRemap::ColorScheme(crate::rules::house_colors::HouseColorIndex(entry)),
+                    );
+                }
+                retain_anim_cell_light(lighting_sources, child, Some(cell));
+            }
+            Err(error) => {
+                log::warn!("Anim.Start mineral Debris failed to construct: {error}")
+            }
+        }
     }
+    // The damage centre is raw Object.Location, whereas the retained Cell
+    // and child above use GetCoords. Zero damage still leaves the suffix.
+    // Ares 3.0 10050DA0 (hook 0x424EC5): the mineral's ExplosionWarhead
+    // and ExplosionDamage, else C4Warhead and TiberiumExplosionDamage.
+    let (warhead_name, damage) = if ares {
+        (
+            mineral
+                .ares()
+                .explosion_warhead(Some(rules.bridge_warheads.c4_name.as_str())),
+            mineral
+                .ares()
+                .explosion_damage(rules.combat_damage.tiberium_explosion_damage),
+        )
+    } else {
+        (
+            Some(rules.bridge_warheads.c4_name.as_str()),
+            rules.combat_damage.tiberium_explosion_damage,
+        )
+    };
+    let raw = location;
+    let warhead = if let Some(warhead_name) = warhead_name
+        && let Some(warhead) = rules.warhead(warhead_name)
+    {
+        Some((warhead, interner.intern(warhead_name)))
+    } else {
+        None
+    };
+    Ok(Some(ChainReaction {
+        cell,
+        coord: crate::sim::projectile::ProjectileCoord::new(raw.x, raw.y, raw.z),
+        damage,
+        warhead,
+    }))
+}
+
+/// The mineral tail's end after its strike (Start424EDA/424EE8/424EF3):
+/// a distinct, unconditional second Recalc -> AssignOrphaned ->
+/// hierarchy update of the reduced `cell`, never a second Reduce.
+pub(super) fn finish_chain_reaction(
+    playfield_bounds: Option<PlayfieldBounds>,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    map: &mut WorldMap,
+    cell: (u16, u16),
+    rules: &RuleSet,
+) {
+    if let (Some(grid), Some(terrain)) = (map.overlay_grid.as_mut(), map.resolved_terrain.as_mut())
+    {
+        grid.recalculate_runtime_cell(terrain, rules.overlay_registry(), cell);
+    }
+    crate::sim::world::publish_cell_and_assign_orphaned_zone(
+        playfield_bounds,
+        entities,
+        interner,
+        &mut map.zone_grid,
+        &mut map.path_grid,
+        &mut map.structure_navigation_cells,
+        map.resolved_terrain.as_ref(),
+        map.bridge_state.as_ref(),
+        map.overlay_grid.as_ref(),
+        rules,
+        cell,
+        None,
+    );
+}
+
+/// `AnimClass::Middle @ 0x00424F00`: marks the ground under the anim.
+///
+/// The size is the type's middle-frame size (`ArtEntry::frame_width`,
+/// 30 x 30 without an image). Nothing lands when the anim stands 30
+/// leptons or more above the ground (`vtable+0x1C8`, `ObjectClass::
+/// GetHeight @ 0x005F5F40`, measured from the stored Location; anims
+/// never set OnBridge). The marks land at `GetCoords` (`vtable+0x48`).
+///
+/// Before the mark-height gate,425008..42504B sends SpawnsParticle to
+/// the shared GasCloudSys NumParticles times at the raw Location.
+fn anim_middle(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    binary_frame: u32,
+    id: AnimId,
+    config: &AnimTypeRuntimeConfig,
+    rules: &RuleSet,
+    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+) {
+    if let Some(kind) = config
+        .spawns_particle
+        .as_deref()
+        .and_then(|name| rules.p_type_id_by_name(name))
+        && let Some(coord) = substrate.anims.get(id).map(|anim| anim.world_coord)
+    {
+        let spread = rules.ares_form() && config.ares_spawns_particle_range != [0, 0];
+        if spread {
+            ares_spawn_particles_around(
+                substrate,
+                interner,
+                terrain_objects,
+                rng,
+                native_unique_ids_slot,
+                lifecycle_test_events,
+                projectiles,
+                waves,
+                resolved_terrain.as_ref(),
+                shared_cell_dummy,
+                smudge_grid_slot.as_ref(),
+                alpha_shapes,
+                id,
+                kind,
+                config,
+                rules,
+            );
+        } else {
+            for _ in 0..config.num_particles {
+                spawn_gas_particle(
+                    substrate,
+                    interner,
+                    terrain_objects,
+                    rng,
+                    native_unique_ids_slot,
+                    lifecycle_test_events,
+                    projectiles,
+                    waves,
+                    resolved_terrain.as_ref(),
+                    smudge_grid_slot.as_ref(),
+                    alpha_shapes,
+                    kind,
+                    glam::IVec3::new(coord.x, coord.y, coord.z),
+                    rules,
+                );
+            }
+        }
+    }
+    if !(config.scorch || config.crater) {
+        return;
+    }
+    let (Some(stored), Some(coord)) = (
+        substrate.anims.get(id).map(|anim| anim.world_coord),
+        anim_absolute_coord(
+            &substrate.entities,
+            &substrate.anims,
+            resolved_terrain.as_ref(),
+            id,
+        ),
+    ) else {
+        return;
+    };
+    let stored = crate::sim::projectile::ProjectileCoord::new(stored.x, stored.y, stored.z);
+    let ground = crate::sim::projectile::projectile_ground_z(
+        resolved_terrain.as_ref(),
+        &effective_shared_cell_dummy(resolved_terrain.as_ref(), shared_cell_dummy),
+        stored,
+    );
+    if stored.z.wrapping_sub(ground) >= ANIM_MIDDLE_MAX_HEIGHT {
+        return;
+    }
+    // The middle frame's size is on the ART entry, which the lookup
+    // finds by the name in ASCII uppercase, on the stack.
+    let (width, height) = substrate
+        .anims
+        .get(id)
+        .and_then(|anim| rules.art().get(interner.resolve(anim.type_id)))
+        .map_or((30, 30), |entry| {
+            (i32::from(entry.frame_width), i32::from(entry.frame_height))
+        });
+    let marks = crate::sim::combat::smudge_dispatch::AnimMiddleMarks {
+        scorch: config.scorch,
+        crater: config.crater,
+        force_big_craters: config.force_big_craters,
+        width,
+        height,
+    };
+    let coord = crate::sim::smudge_grid::SimCoord {
+        x: coord.x,
+        y: coord.y,
+        z: coord.z,
+    };
+    // The smudge object the marks construct is retired after the turn
+    // ([`AnimFollowUp::RetireSmudge`]).
+    if let Some(smudge) = place_smudge_request(
+        object_placement_scope_depth,
+        &mut substrate.next_stable_object_id,
+        &substrate.occupancy,
+        &substrate.raw_cell_occupation,
+        &substrate.entities,
+        &*terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        rng,
+        native_unique_ids_slot,
+        resolved_terrain,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        binary_frame,
+        rules,
+        overlay_registry,
+        crate::sim::combat::SmudgeSpawnRequest::AnimMiddle { coord, marks },
+    ) {
+        substrate
+            .anims
+            .push_follow_up(AnimFollowUp::RetireSmudge(smudge));
+    }
+}
+
+/// Ares 3.0 AnimClass_Expired_SpawnsParticle (1000AE40, hook 0x425002,
+/// resuming at 0x42504D): each of the NumParticles particles lands at
+/// `|RandomRanged(min, max)|` leptons from the anim's GetCoords, at an
+/// angle drawn within its share of the circle (`RandomRanged(1,
+/// 0x7FFFFFFF)` times 1/0x7FFFFFFF), keeping the anim's height above the
+/// floor (`0x00578080`). The arithmetic is the DLL's x87 code; its CRT
+/// cos/sin are libm's.
+fn ares_spawn_particles_around(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    smudge_grid: Option<&SmudgeGrid>,
+    alpha_shapes: &mut AlphaShapes,
+    id: AnimId,
+    kind: crate::rules::particle_type::ParticleTypeId,
+    config: &AnimTypeRuntimeConfig,
+    rules: &RuleSet,
+) {
+    use crate::util::native_x87::NativeF64Bits as Bits;
+    let Some(coord) = anim_absolute_coord(&substrate.entities, &substrate.anims, terrain, id)
+    else {
+        return;
+    };
+    let floor = |terrain: Option<&ResolvedTerrainGrid>,
+                 shared_cell_dummy: &SharedCellDummy,
+                 x: i32,
+                 y: i32,
+                 z: i32| {
+        crate::sim::projectile::projectile_ground_z(
+            terrain,
+            &effective_shared_cell_dummy(terrain, shared_cell_dummy),
+            crate::sim::projectile::ProjectileCoord::new(x, y, z),
+        )
+    };
+    let height = coord
+        .z
+        .wrapping_sub(floor(terrain, shared_cell_dummy, coord.x, coord.y, coord.z));
+    let load = |value: f64| {
+        X87Chop53::load_f64(Bits::from_bits(value.to_bits())).expect("finite constant")
+    };
+    let store = |value| f64::from_bits(X87Chop53::store_f64(value).map_or(0, Bits::bits));
+    let count = config.num_particles;
+    let step =
+        X87Chop53::div(load(6.283185307179586), X87Chop53::load_i32(count)).map_or(0.0, store);
+    let [minimum, maximum] = config.ares_spawns_particle_range;
+    let mut angle = 0.0;
+    for _ in 0..count {
+        let distance = rng
+            .next_range_i32_inclusive(minimum, maximum)
+            .wrapping_abs();
+        let value = rng.next_range_i32_inclusive(1, 0x7FFF_FFFF);
+        let radians = store(X87Chop53::add(
+            X87Chop53::mul(
+                X87Chop53::mul(X87Chop53::load_i32(value), load(4.656612873077393e-10)),
+                load(step),
+            ),
+            load(angle),
+        ));
+        let (cos, sin) = (libm::cos(radians), libm::sin(radians));
+        let along = |trig: f64| {
+            ares_truncate_x87(X87Chop53::mul(X87Chop53::load_i32(distance), load(trig)))
+        };
+        let x = along(cos).wrapping_add(coord.x);
+        let y = coord.y.wrapping_sub(along(sin));
+        let z = floor(terrain, shared_cell_dummy, x, y, coord.z).wrapping_add(height);
+        spawn_gas_particle(
+            substrate,
+            interner,
+            terrain_objects,
+            rng,
+            native_unique_ids_slot,
+            lifecycle_test_events,
+            projectiles,
+            waves,
+            terrain,
+            smudge_grid,
+            alpha_shapes,
+            kind,
+            glam::IVec3::new(x, y, z),
+            rules,
+        );
+        angle = store(X87Chop53::add(load(angle), load(step)));
+    }
+}
+
+pub(super) fn switch_anim_type(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    expiry_listeners: &mut ExpiryListeners,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    alpha_shapes: &mut AlphaShapes,
+    id: AnimId,
+    next: &str,
+    rules: &RuleSet,
+    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+) {
+    // `Next=` is held as a name and interned only once its config is
+    // found: a switch can be the name's first use, and interned ids are
+    // saved and hashed in the order of their first use.
+    let Some(config) = rules.art().anim_runtime_config(next) else {
+        destroy_anim(
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            building_upgrade_art_names,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            rng,
+            native_unique_ids_slot,
+            fog,
+            lifecycle_test_events,
+            sounds,
+            projectiles,
+            waves,
+            expiry_listeners,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlay_grid,
+            smudge_grid_slot,
+            dirty_cells,
+            power_states,
+            alpha_shapes,
+            id,
+            rules,
+        );
+        return;
+    };
+    let Some((effective_end, effective_loop_end)) = effective_bounds(config) else {
+        destroy_anim(
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            building_upgrade_art_names,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            rng,
+            native_unique_ids_slot,
+            fog,
+            lifecycle_test_events,
+            sounds,
+            projectiles,
+            waves,
+            expiry_listeners,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlay_grid,
+            smudge_grid_slot,
+            dirty_cells,
+            power_states,
+            alpha_shapes,
+            id,
+            rules,
+        );
+        return;
+    };
+    let type_id = interner.intern(next);
+    let rate_reload = Simulation::choose_anim_rate(session, &mut *rng, config);
+    let frame_timer = CdTimer::started(session.binary_frame() as i32, i32::from(rate_reload));
+    let stop_sound_id = config
+        .stop_sound
+        .as_deref()
+        .map(|sound| interner.intern(sound));
+    // A remapped anim's new type is a new atlas key.
+    substrate.anims.note_look(id);
+    if let Some(anim) = substrate.anims.get_mut(id) {
+        anim.type_id = type_id;
+        anim.damage_accumulator = NativeF64Bits::POSITIVE_ZERO;
+        anim.effective_end = effective_end;
+        anim.effective_loop_end = effective_loop_end;
+        anim.stop_sound_id = stop_sound_id;
+        // 0x00424913..0x0042491F: Value (+0xAC) takes Next's Start as
+        // written, though it is otherwise relative to Start, so the first
+        // drawn frame is twice Start; the step (+0xC4) keeps the old
+        // type's direction. Retail Next targets all have Start=0 and no
+        // Reverse=, where this equals a fresh start.
+        anim.runtime.current_frame = config.start;
+        anim.runtime.delay_remaining = 0;
+        anim.runtime.rate_reload = rate_reload;
+        anim.runtime.frame_timer = frame_timer;
+        anim.runtime.loop_remaining = native_loop_remaining(config.loop_count, 1);
+        anim.runtime.first_ai_guard = false;
+        anim.runtime.inactive = false;
+    }
+    anim_start(
+        object_placement_scope_depth,
+        substrate,
+        &*interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        alpha_shapes,
+        session.binary_frame(),
+        id,
+        config,
+        rules,
+        overlay_registry,
+    );
+}
+
+/// The damage step's gate (`AnimClass::AI 0x00424513..0x00424532`): the
+/// type's Damage is above zero (zero, negative and unordered are refused) and
+/// the anim does not bounce (`+0x194`).
+pub(super) fn deals_frame_damage(config: &AnimTypeRuntimeConfig, anim: &AnimObject) -> bool {
+    f64::from_bits(config.damage.bits()) > 0.0 && anim.bounce.is_none()
+}
+
+/// `0x0042465D..0x00424687`: the committed stage reaching the type's middle
+/// frame (`+0x298`, zero meaning Start already ran Middle) calls Middle
+/// unless the anim is bouncing (`+0x194`, the constructor's byte, which a
+/// `Next=` switch keeps), before the boundary tail.
+pub(super) fn reaches_middle(config: &AnimTypeRuntimeConfig, anim: &AnimObject) -> bool {
+    middle_frame(config)
+        .is_some_and(|middle| config.start.wrapping_add(anim.runtime.current_frame) == middle)
+        && anim.bounce.is_none()
 }
 
 /// `AnimClass::Middle @ 0x00424F00`'s height gate (`0x00425057`).
 pub(crate) const ANIM_MIDDLE_MAX_HEIGHT: i32 = 30;
 
-/// The type's middle frame, `AnimTypeClass+0x298`: the raw SHP frame count
-/// halved (`AnimTypeClass::Load_Image @ 0x00427B50`). None when it is zero,
-/// where Start runs Middle instead.
+/// The type's bound middle frame (`AnimTypeClass+0x298` in YR). Start runs
+/// Middle immediately when that frame is zero.
 pub(super) fn middle_frame(config: &AnimTypeRuntimeConfig) -> Option<i32> {
-    // AnimTypeLoad428855 calls generic LoadSHP, not bounds resolver427B50;
-    // an unread type's newly resident header must not replace ctor Middle0.
-    if !config.art_body_read {
-        return None;
-    }
+    // Only a reached YR ART reader can derive Middle from a bare count.
+    // An unread type uses the value its edition's constructor bound.
     config
         .middle_frame
-        .or_else(|| config.raw_shp_frame_count.map(|raw| raw / 2))
+        .or_else(|| {
+            config
+                .raw_shp_frame_count
+                .filter(|_| config.art_body_read)
+                .map(|raw| raw / 2)
+        })
         .filter(|&middle| middle != 0)
 }
 

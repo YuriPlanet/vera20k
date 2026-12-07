@@ -14,19 +14,19 @@ use super::viewport::{
 /// Exact result of the native radar click's
 /// `MapClass::Get_CellClass -> CellClass::Get_Center_Coords` tail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct NativeRadarCameraTarget {
-    pub(crate) cell: (u16, u16),
-    pub(crate) world_leptons: (i32, i32, i32),
-    pub(crate) tracker_hit: Option<u64>,
+pub struct NativeRadarCameraTarget {
+    pub cell: (u16, u16),
+    pub world_leptons: (i32, i32, i32),
+    pub tracker_hit: Option<u64>,
 }
 
 /// `GetObjectAtRadarPixel @ 0x00656750`, before RadarClass applies its
 /// viewport-size clamp. Orders use this cell and retained object identity;
 /// only camera centering uses `NativeRadarCameraTarget`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct NativeRadarInputTarget {
-    pub(crate) cell: (u16, u16),
-    pub(crate) tracker_hit: Option<u64>,
+pub struct NativeRadarInputTarget {
+    pub cell: (u16, u16),
+    pub tracker_hit: Option<u64>,
 }
 
 /// The signed-word clamp in the live RadarClass input owner
@@ -96,7 +96,7 @@ fn signed_tracker_or_inverse_cell(
 /// The pixels one radar point reads. Native reads one generated pixel for
 /// both the object lookup and the empty-click inverse.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct RadarPick {
+pub struct RadarPick {
     /// The geometry whose inverse names an empty click's cell.
     inverse: NativeRadarSurfaceGeometry,
     object_pixel: (i32, i32),
@@ -104,7 +104,7 @@ struct RadarPick {
 }
 
 impl RadarPick {
-    const fn native(surface: NativeRadarSurfaceGeometry, pixel: (i32, i32)) -> Self {
+    pub const fn native(surface: NativeRadarSurfaceGeometry, pixel: (i32, i32)) -> Self {
         Self {
             inverse: surface,
             object_pixel: pixel,
@@ -138,7 +138,7 @@ impl RadarPick {
     }
 }
 
-fn native_input_target_at_pixel(
+pub fn native_input_target_at_pixel(
     pick: RadarPick,
     tracker: &super::tracker::RetainedRadarTracker,
     frame: &impl crate::render::snapshot::SnapshotObjects,
@@ -160,10 +160,10 @@ fn tracker_object_signed_cell(
     let stable_id = tracker.object_at_pixel(pixel.0, pixel.1)?;
     // Original6567EF..656828 dispatches virtual+4C with a null requester,
     // then truncates signed XY toward zero and packs each low word
-    // (captured as `RadarFacts::click_cell`). A moving Foot's navigation
+    // (captured as `RadarFacts::navigation_cell_words`). A moving Foot's navigation
     // head can precede its physical Object+48 cell. Do not perform a Map
     // lookup here: the handler clamps these words first.
-    let cell = frame.object(stable_id)?.radar().click_cell?;
+    let cell = frame.object(stable_id)?.radar().navigation_cell_words?;
     Some((stable_id, cell))
 }
 
@@ -176,7 +176,7 @@ fn native_camera_cell_from_signed(
     (clamped.0 as u16, clamped.1 as u16)
 }
 
-fn native_camera_target_from_signed(
+pub fn native_camera_target_from_signed(
     signed: (i16, i16),
     map_size: (i32, i32),
     tactical_size: (i32, i32),
@@ -224,7 +224,7 @@ impl MinimapRenderer {
     /// Screen-space generated-primary rectangle. `None` under configured
     /// MapClass authority means fail closed; only mapless fixtures retain the
     /// full-aperture adapter.
-    pub(crate) fn content_screen_rect_in_rect(
+    pub fn content_screen_rect_in_rect(
         &self,
         rect_x: f32,
         rect_y: f32,
@@ -247,7 +247,7 @@ impl MinimapRenderer {
     /// pixel, reverse tracker lookup, then exact x87 cell inverse fallback.
     /// `centre` is the middle of the window pixel under `screen`, in the same
     /// layout space; only the HD radar reads it ([`RadarPick::at`]).
-    pub(crate) fn native_input_target_in_rect(
+    pub fn native_input_target_in_rect(
         &self,
         screen: (f32, f32),
         centre: (f32, f32),
@@ -265,7 +265,7 @@ impl MinimapRenderer {
 
     /// RadarClass camera branch `0x00653D7A..0x00653EA0` applies the
     /// viewport-size clamp after the shared radar pick.
-    pub(crate) fn native_click_target_in_rect(
+    pub fn native_click_target_in_rect(
         &self,
         screen_x: f32,
         screen_y: f32,
@@ -294,11 +294,7 @@ impl MinimapRenderer {
 
     /// Resolve an ordinary input point from the installed tracker, including
     /// reverse-hit overlap authority. This reads no raw simulation coordinate.
-    pub(crate) fn native_object_click_point_in_rect(
-        &self,
-        id: u64,
-        rect: [f32; 4],
-    ) -> Option<(f32, f32)> {
+    pub fn native_object_click_point_in_rect(&self, id: u64, rect: [f32; 4]) -> Option<(f32, f32)> {
         let geometry = NativeRadarScreenGeometry::new(self.native_radar_surface?, rect);
         let pixel = self.radar_tracker.clickable_pixel(id, |pixel| {
             geometry.surface_pixel_screen_point(pixel).is_some()
@@ -306,7 +302,7 @@ impl MinimapRenderer {
         geometry.surface_pixel_screen_point(pixel)
     }
 
-    pub(crate) const fn has_playfield_authority(&self) -> bool {
+    pub const fn has_playfield_authority(&self) -> bool {
         self.playfield_bounds.is_some()
     }
 
@@ -346,6 +342,45 @@ impl MinimapRenderer {
     /// copy. The active side's exact sidebar text color is supplied by app
     /// composition; each edge is one generated-surface pixel thick and clips
     /// against the complete retained sidebar surface, not the radar aperture.
+    /// VERA `MapMarker`s on the radar (`ui_modules::field`): a 2x2 dot
+    /// in each marker's tint at its cell's radar pixel (`CellToRadarPixel`),
+    /// in the same screen frame as the camera window. A cell off the
+    /// generated surface shows none.
+    pub fn build_marker_dots_in_rect(
+        &self,
+        camera_x: f32,
+        camera_y: f32,
+        rect_x: f32,
+        rect_y: f32,
+        rect_w: f32,
+        rect_h: f32,
+        markers: impl IntoIterator<Item = ((u16, u16), [f32; 3])>,
+    ) -> Vec<SpriteInstance> {
+        let Some(surface) = self.native_radar_surface else {
+            return Vec::new();
+        };
+        let screen = NativeRadarScreenGeometry::new(
+            surface,
+            [rect_x, rect_y, rect_w, rect_h],
+        );
+        markers
+            .into_iter()
+            .filter_map(|(cell, tint)| {
+                let (x, y) = screen.surface_pixel_screen_point(surface.cell_to_surface_pixel(cell))?;
+                Some(SpriteInstance {
+                    position: [camera_x + x - 1.0, camera_y + y - 1.0],
+                    size: [2.0, 2.0],
+                    uv_origin: [0.0, 0.0],
+                    uv_size: [1.0, 1.0],
+                    depth: super::helpers::MINIMAP_DEPTH,
+                    tint,
+                    alpha: 1.0,
+                    ..Default::default()
+                })
+            })
+            .collect()
+    }
+
     pub fn build_viewport_rect_in_rect(
         &mut self,
         camera_x: f32,
@@ -374,7 +409,8 @@ impl MinimapRenderer {
             world_zoom,
         );
         let transition = self.viewport_state.update(rect);
-        let _native_old_border_visits = transition.dirty_previous_border;
+        self.previous_border_pixels
+            .extend(transition.dirty_previous_border);
         native_viewport_outline_instances(
             (camera_x, camera_y),
             NativeRadarScreenGeometry::new(surface, [rect_x, rect_y, rect_w, rect_h]),
@@ -452,16 +488,6 @@ mod tests {
         }
     }
 
-    fn terrain_cell(rx: u16, ry: u16) -> crate::map::resolved_terrain::ResolvedTerrainCell {
-        crate::map::resolved_terrain::ResolvedTerrainCell {
-            ..crate::map::resolved_terrain::test_flat_cell(rx, ry)
-        }
-    }
-
-    fn click_terrain(width: u16, height: u16) -> crate::map::resolved_terrain::ResolvedTerrainGrid {
-        crate::map::resolved_terrain::test_grid(width, height, terrain_cell)
-    }
-
     #[test]
     fn native_click_clamp_preserves_signed_words_and_strict_branch_equality() {
         let map = (100, 100);
@@ -497,330 +523,6 @@ mod tests {
         assert_eq!(
             clamp_native_radar_click_cell((145, 146), map, tactical),
             (144, 145)
-        );
-    }
-
-    #[test]
-    fn native_click_target_samples_all_active_slopes_at_cell_center() {
-        let mut terrain = click_terrain(64, 64);
-        let expected_contributions = [
-            0, 52, 52, 52, 52, 0, 0, 0, 0, 104, 104, 104, 104, 104, 104, 104, 104, 52, 52, 52, 52,
-        ];
-        for (slope, contribution) in expected_contributions.into_iter().enumerate() {
-            let cell = terrain.cell_mut_for_test(55, 55).unwrap();
-            cell.level = 2;
-            cell.slope_type = slope as u8;
-            let target =
-                native_camera_target_from_signed((55, 55), (100, 100), (632, 570), &terrain)
-                    .unwrap();
-            assert_eq!(target.cell, (55, 55));
-            assert_eq!(target.world_leptons, (14_208, 14_208, 208 + contribution));
-        }
-    }
-
-    #[test]
-    fn native_click_target_uses_ground_slope_for_bridge_and_fails_closed_without_cell() {
-        let mut terrain = click_terrain(64, 64);
-        let cell = terrain.cell_mut_for_test(63, 63).unwrap();
-        cell.level = 3;
-        cell.slope_type = 1;
-        cell.has_bridge_deck = true;
-        cell.bridge_walkable = true;
-        cell.bridge_deck_level = 7;
-        let target =
-            native_camera_target_from_signed((63, 63), (100, 100), (632, 570), &terrain).unwrap();
-        assert_eq!(
-            target.cell,
-            (63, 63),
-            "last real grid cell remains available"
-        );
-        assert_eq!(target.world_leptons, (16_256, 16_256, 364));
-
-        assert_eq!(
-            native_camera_target_from_signed((64, 64), (100, 100), (632, 570), &terrain,),
-            None,
-            "this caller still fails closed instead of routing through the existing shared dummy",
-        );
-        terrain.test_set_native_allocated_cells(&[]);
-        assert_eq!(
-            native_camera_target_from_signed((63, 63), (100, 100), (632, 570), &terrain,),
-            None,
-            "a Size-diamond hole is not a rectangular/level-zero fallback",
-        );
-    }
-
-    #[test]
-    fn native_click_tracker_and_empty_hit_share_the_same_cellclass_center() {
-        let terrain = click_terrain(64, 64);
-        let mut tracker = RetainedRadarTracker::default();
-        tracker.update_object(tracker_update(1, None), false);
-        let mut simulation = crate::sim::world::Simulation::new();
-        let mut entity =
-            crate::sim::game_entity::GameEntity::test_default(1, "MTNK", "Enemy", 55, 55);
-        entity.locomotor = Some(
-            crate::sim::movement::locomotor::LocomotorState::for_test_kind(
-                crate::rules::locomotor_type::LocomotorKind::Drive,
-            ),
-        );
-        simulation.entities_mut_for_test().insert(entity);
-        let rules = crate::rules::ruleset::RuleSet::from_ini(
-            &crate::rules::ini_parser::IniFile::from_str("[General]\n"),
-        )
-        .unwrap();
-        let tracker_signed = tracker_object_signed_cell(
-            &tracker,
-            &crate::app::presentation::frame::PresentationFrame::of_test(&simulation, &rules),
-            (40, 60),
-        )
-        .unwrap()
-        .1;
-        assert_eq!(tracker_signed, (55, 55));
-        let tracker_target =
-            native_camera_target_from_signed(tracker_signed, (100, 100), (632, 570), &terrain);
-        let empty_target =
-            native_camera_target_from_signed((55, 55), (100, 100), (632, 570), &terrain);
-        assert_eq!(tracker_target, empty_target);
-    }
-
-    #[test]
-    #[ignore = "requires retail assets; ordinary moving AMCV radar hit must use its navigation cell"]
-    fn retail_moving_radar_hit_uses_navigation_cell_before_camera_center() {
-        use crate::sim::command::{Command, CommandEnvelope};
-        use crate::sim::world::{FrameEffects, TickLane};
-        use crate::skirmish_launch::{AiDifficulty, LaunchCountry, LaunchStartPosition};
-
-        let root = std::path::PathBuf::from(std::env::var_os("RA2_DIR").unwrap());
-        let mut launch = crate::headless_scenario::battle_session(
-            "GoldSt.mmx",
-            &[(LaunchCountry::France, AiDifficulty::Easy)],
-        );
-        launch.local_player_mut().name = "VERA-OBSERVER".into();
-        launch.local_slot_mut().start_position = LaunchStartPosition::Position(3);
-        launch.opponents[0].start_position = LaunchStartPosition::Position(0);
-        launch.options.unit_count = 0;
-        let mut scene =
-            crate::headless_scenario::load_session(&root, "GoldSt.mmx", 0x1234_5678, launch)
-                .unwrap();
-        let owner = scene.sim().session().current_house().unwrap();
-        let id = scene
-            .sim()
-            .entities()
-            .iter_sorted()
-            .find(|(_, entity)| {
-                entity.owner() == owner && scene.sim().resolve(entity.type_ref()) == "AMCV"
-            })
-            .map(|(id, _)| id)
-            .unwrap();
-        let command = CommandEnvelope::new(
-            owner,
-            scene.sim().session().tick() + 1,
-            Command::Move {
-                entity_id: id,
-                target_rx: 111,
-                target_ry: 27,
-            },
-        );
-        let packet = crate::test_fixture::json("tools/input_oracle/radar_click.json");
-        let row = |name: &str| {
-            packet["rows"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|row| row["input"]["name"] == name)
-                .unwrap()
-        };
-        let mut moving_checked = false;
-        for frame in 0..160 {
-            scene
-                .runtime
-                .advance_frame(
-                    if frame == 0 {
-                        std::slice::from_ref(&command)
-                    } else {
-                        &[]
-                    },
-                    22,
-                    TickLane::Ordinary,
-                    &mut FrameEffects::default(),
-                )
-                .unwrap();
-            let sim = scene.sim();
-            let entity = sim.entities().get(id).unwrap();
-            let navigation = sim.foot_navigation_coordinate(id).unwrap();
-            let navigation_cell = ((navigation.x / 256) as i16, (navigation.y / 256) as i16);
-            if !moving_checked
-                && (entity.position.rx(), entity.position.ry()) == (110, 27)
-                && navigation_cell == (111, 27)
-            {
-                // Independent original Move-produced states; compare the event,
-                // not the fixture's absolute frame or supplied tracker lifetime.
-                assert_native_radar_camera_case(
-                    sim,
-                    &scene.runtime.resources.rules,
-                    id,
-                    row("moving_occupied"),
-                );
-                moving_checked = true;
-            }
-        }
-        assert!(
-            moving_checked,
-            "ordinary Move must distinguish physical and navigation cells"
-        );
-        let stop = CommandEnvelope::new(
-            owner,
-            scene.sim().session().tick() + 1,
-            Command::Stop { entity_id: id },
-        );
-        scene
-            .runtime
-            .advance_frame(
-                &[stop],
-                22,
-                TickLane::Ordinary,
-                &mut FrameEffects::default(),
-            )
-            .unwrap();
-        for _ in 0..3 {
-            assert_native_radar_camera_case(
-                scene.sim(),
-                &scene.runtime.resources.rules,
-                id,
-                row("stopped_occupied"),
-            );
-            scene
-                .runtime
-                .advance_frame(&[], 22, TickLane::Ordinary, &mut FrameEffects::default())
-                .unwrap();
-        }
-        assert_native_radar_camera_case(
-            scene.sim(),
-            &scene.runtime.resources.rules,
-            id,
-            row("empty_physical_ramp"),
-        );
-    }
-
-    fn assert_native_radar_camera_case(
-        sim: &crate::sim::world::Simulation,
-        rules: &crate::rules::ruleset::RuleSet,
-        id: u64,
-        row: &serde_json::Value,
-    ) {
-        let hash = sim.state_hash();
-        let input = &row["input"];
-        let calls = row["calls"].as_array().unwrap();
-        let call = |name: &str| calls.iter().find(|call| call["name"] == name).unwrap();
-        let pair = |value: &serde_json::Value| {
-            (
-                value[0].as_i64().unwrap() as i32,
-                value[1].as_i64().unwrap() as i32,
-            )
-        };
-        let pixel = pair(&row["pixel"]);
-        let surface = NativeRadarSurfaceGeometry::from_raw_rect(
-            input["column_base"].as_i64().unwrap() as i32,
-            input["row_base"].as_i64().unwrap() as i32,
-            input["image_rect"][2].as_i64().unwrap() as i32,
-            input["image_rect"][3].as_i64().unwrap() as i32,
-        )
-        .unwrap();
-        assert_eq!(
-            surface.zoom().to_bits(),
-            input["zoom_bits"].as_u64().unwrap() as u32
-        );
-        let mut tracker = RetainedRadarTracker::default();
-        if input["tracked"] != false {
-            let mut update = tracker_update(id, None);
-            update.origin = pixel;
-            tracker.update_object(update, false);
-        }
-        let input_target = native_input_target_at_pixel(
-            RadarPick::native(surface, pixel),
-            &tracker,
-            &crate::app::presentation::frame::PresentationFrame::of_test(sim, rules),
-        );
-        assert_eq!(
-            input_target.tracker_hit,
-            (input["tracked"] != false).then_some(id)
-        );
-        let signed = (input_target.cell.0 as i16, input_target.cell.1 as i16);
-        let expected = pair(&call("radar_pick")["cell"]);
-        assert_eq!(
-            (i32::from(signed.0), i32::from(signed.1)),
-            expected,
-            "{}",
-            input["name"]
-        );
-        let target = native_camera_target_from_signed(
-            signed,
-            pair(&input["map_size"]),
-            pair(&input["viewport"]),
-            sim.resolved_terrain().unwrap(),
-        )
-        .unwrap();
-        let xyz = &call("cell_center")["xyz"];
-        assert_eq!(
-            target.world_leptons,
-            (
-                xyz[0].as_i64().unwrap() as i32,
-                xyz[1].as_i64().unwrap() as i32,
-                xyz[2].as_i64().unwrap() as i32
-            )
-        );
-        assert_eq!(call("set_view")["xyz"], *xyz);
-        let (x, y, z) = target.world_leptons;
-        let world = crate::util::lepton::absolute_leptons_to_screen(x, y, z);
-        let native_center = pair(&row["after"]["committed"]);
-        // VERA's established world-pixel frame has the common row bias;
-        // original6D6070/6D8B30 store native pixels without that frame origin.
-        let bias = crate::util::lepton::absolute_leptons_to_screen(0, 0, 0);
-        assert_eq!(
-            world,
-            (
-                native_center.0 as f32 + bias.0,
-                native_center.1 as f32 + bias.1
-            )
-        );
-        let viewport = pair(&input["viewport"]);
-        let top_left = crate::app::input::camera::tactical_camera_top_left(
-            world,
-            viewport.0 as f32,
-            viewport.1 as f32,
-            1.0,
-        );
-        let native_top_left = pair(&row["after"]["top_left"]);
-        assert_eq!(
-            top_left,
-            (
-                native_top_left.0 as f32 + bias.0,
-                native_top_left.1 as f32 + bias.1
-            )
-        );
-        assert_eq!(
-            sim.state_hash(),
-            hash,
-            "radar/camera queries must not mutate simulation"
-        );
-    }
-
-    #[test]
-    fn native_click_cellclass_xyz_uses_the_full_6d6070_camera_projection() {
-        // Cell (55,55), Level=2, slope 1 at center: 208 base + 52 slope.
-        // Get_Center_Coords 0x00480A30 passes this complete XYZ to 0x006D6070;
-        // the latter projects/AdjustForZ before writing current and desired to
-        // one identical immediate top-left (represented by Rust's one point).
-        let world = crate::util::lepton::absolute_leptons_to_screen(14_208, 14_208, 260);
-        assert_eq!(world, (0.0, 1_643.0));
-        let camera = crate::app::input::camera::tactical_camera_top_left(world, 856.0, 736.0, 1.0);
-        assert_eq!(camera, (-428.0, 1_275.0));
-        assert_eq!(((world.0 - camera.0), (world.1 - camera.1)), (428.0, 368.0),);
-
-        let level_only = crate::util::lepton::absolute_leptons_to_screen(14_208, 14_208, 208);
-        assert_eq!(level_only, (0.0, 1_650.0));
-        assert_ne!(
-            world, level_only,
-            "the slope contribution cannot be reconstructed from Level"
         );
     }
 
@@ -947,83 +649,5 @@ mod tests {
         let point = geometry.surface_pixel_screen_point(pixel).unwrap();
         assert_eq!(geometry.screen_to_surface_pixel(point), Some(pixel));
         assert_eq!(tracker.object_at_pixel(pixel.0, pixel.1), Some(7));
-    }
-
-    #[test]
-    fn native_tracker_reverse_hit_uses_building_navigation_for_camera_cell() {
-        let mut tracker = RetainedRadarTracker::default();
-        tracker.update_object(tracker_update(1, None), false);
-        tracker.update_object(tracker_update(2, Some((4, 3))), false);
-        assert_eq!(
-            tracker.object_at_pixel(40, 60),
-            Some(2),
-            "native reverse bucket scan"
-        );
-
-        assert_eq!(
-            tracker.clickable_pixel(1, |_| true),
-            None,
-            "the later building covers its only dot"
-        );
-        let pixel = tracker.clickable_pixel(2, |_| true).unwrap();
-        assert_eq!(tracker.object_at_pixel(pixel.0, pixel.1), Some(2));
-        let mut simulation = crate::sim::world::Simulation::new();
-        let mobile = crate::sim::game_entity::GameEntity::test_default(1, "MTNK", "Enemy", 60, 60);
-        simulation.entities_mut_for_test().insert(mobile);
-        let mut building = crate::sim::game_entity::GameEntity::test_default_of_category(
-            2,
-            "BLDG",
-            "Enemy",
-            60,
-            60,
-            crate::map::entities::EntityCategory::Structure,
-        );
-        building
-            .seldom
-            .type_facts
-            .set_foundation_for_test("4x3".to_string().into());
-        building
-            .position
-            .set_sub_x_for_test(crate::util::fixed_math::SimFixed::from_num(200));
-        building
-            .position
-            .set_sub_y_for_test(crate::util::fixed_math::SimFixed::from_num(33));
-        simulation.entities_mut_for_test().insert(building);
-        *simulation.interner_mut_for_test() = crate::sim::intern::test_interner();
-        let rules =
-            crate::rules::ruleset::RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
-                "[BuildingTypes]\n0=BLDG\n[BLDG]\nFoundation=4x3\n",
-            ))
-            .unwrap();
-        let signed = tracker_object_signed_cell(
-            &tracker,
-            &crate::app::presentation::frame::PresentationFrame::of_test(&simulation, &rules),
-            (40, 60),
-        )
-        .map(|(_, cell)| cell);
-        assert_eq!(
-            signed,
-            Some((62, 61)),
-            "4x3 foundation centre truncates after subcell"
-        );
-        assert_eq!(
-            native_camera_cell_from_signed(signed.unwrap(), (100, 100), (632, 570)),
-            (62, 61),
-            "the exact tracker GetCoords cell is the immediate camera centre"
-        );
-
-        let edge = simulation.entity_mut_for_test(2).unwrap();
-        edge.position.set_rx_for_test(u16::MAX);
-        edge.position.set_ry_for_test(u16::MAX);
-        assert_eq!(
-            tracker_object_signed_cell(
-                &tracker,
-                &crate::app::presentation::frame::PresentationFrame::of_test(&simulation, &rules),
-                (40, 60)
-            )
-            .map(|(_, cell)| cell),
-            Some((1, 0)),
-            "GetCoords converts to wrapping native signed cell words"
-        );
     }
 }

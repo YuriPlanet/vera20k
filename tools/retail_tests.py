@@ -12,27 +12,36 @@ result counts as a failure.
 
     python -m tools.retail_tests list [--all]
     python -m tools.retail_tests run [--filter TEXT ...] [-- LIBTEST ARGS]
+    python -m tools.retail_tests ci [-- LIBTEST ARGS]
 
 `--filter` keeps the selected tests whose path contains any TEXT (a batch, such
 as `sim::world::`); arguments after `--` go to the test binaries, such as
-`--test-threads=4`. Exit status: 0 when every selected test passed, 1 when one
-failed or reported no result, 2 when an input, the source scan, the selection or a
-build is unusable. See tools/README.md.
+`--test-threads=4`. `ci` is the CI library test job's run of the tests ignored
+as `slow; CI runs it`, without the retail inputs, so their fixtures print
+SKIPPED as every other test's do there. Exit status: 0 when every selected test
+passed, 1 when one failed or reported no result, 2 when an input, the source
+scan, the selection or a build is unusable. See tools/README.md.
 """
 from __future__ import annotations
 
 import argparse
 from collections import defaultdict
+import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 
 from tools.cargo_run import invoke
+from tools.group_tests import manifests
 from tools.prepare_checkout import INI, game_folder_problem
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGES = ('vera20k-core', 'vera20k')
+# The workspace crates with library tests: those listing test groups
+# (tools/group_tests.py), the client and engine crates and the ones split from them.
+_CRATES = manifests(ROOT)
+PACKAGES = tuple(_CRATES)
 REQUIRE_ENV = {'VERA20K_REQUIRE_RETAIL_INI': '1', 'VERA20K_REQUIRE_RETAIL_ASSETS': '1'}
 # Windows limits a command line to 32,767 characters; each batch of exact
 # names stays well under it.
@@ -54,6 +63,13 @@ RUN = re.compile(r'^(?:slow;|physical\b)|^(?:requires|needs)\b.*(?:retail|RA2_DI
 CLASSES = {name: description for name, description, _ in EXCLUDED}
 CLASSES['run'] = 'selected: needs only RA2_DIR and ini/ (or is slow)'
 CLASSES['other'] = 'ignored for another reason, such as a recorded failure'
+# The reason of a slow test CI still runs: without retail data it passes, by
+# checking what needs none or by printing SKIPPED, as it did before it was
+# left out of ordinary runs. `run` takes it with the rest of the `run` class.
+CI_REASON = 'slow; CI runs it'
+# The library test targets of those crates, as Cargo names them.
+CI_TARGETS = tuple(data.get('lib', {}).get('name', package.replace('-', '_'))
+                   for package, (_, _, data) in _CRATES.items())
 
 IGNORE = re.compile(r'^\s*#\[ignore\s*=\s*"((?:[^"\\]|\\.)*)"\s*\]')
 FN = re.compile(r'^\s*(?:pub(?:\([^)]*\))?\s+)?fn\s+([A-Za-z0-9_]+)')
@@ -136,18 +152,9 @@ def batches(names: list[str]) -> list[list[str]]:
     return result
 
 
-def run(filters: list[str], extra: list[str]) -> int:
-    if problems := prerequisite_problems(ROOT, os.environ):
-        for problem in problems:
-            print(f'retail_tests: {problem}', file=sys.stderr)
-        return 2
-    inventory = scan(ROOT / 'src')
-    selected = [name for name in listed_ignored() if test_class(name, inventory) == 'run'
-                and (not filters or any(text in name for text in filters))]
-    if not selected:
-        raise ValueError('the selection is empty; check --filter')
-    results = {}
-
+def run_batches(selected: list[str], launch, extra: list[str], results: dict[str, str]) -> int:
+    """Run SELECTED with `--exact` in batches through LAUNCH(arguments, on_line),
+    recording each reported result; the status of a batch that reported none."""
     def show(line):
         sys.stdout.write(line)
         sys.stdout.flush()
@@ -159,9 +166,97 @@ def run(filters: list[str], extra: list[str]) -> int:
     for number, group in enumerate(groups, 1):
         print(f'retail_tests: batch {number} of {len(groups)}, {len(group)} tests', flush=True)
         reported = len(results)
-        if (status := cargo_test(['--exact', *group, *extra], show)) and len(results) == reported:
+        if (status := launch(['--exact', *group, *extra], show)) and len(results) == reported:
             print(f'retail_tests: batch {number} ran no test (status {status})', file=sys.stderr)
             unrun = status
+    return unrun
+
+
+def run(filters: list[str], extra: list[str]) -> int:
+    if problems := prerequisite_problems(ROOT, os.environ):
+        for problem in problems:
+            print(f'retail_tests: {problem}', file=sys.stderr)
+        return 2
+    inventory = scan(ROOT / 'src')
+    selected = [name for name in listed_ignored() if test_class(name, inventory) == 'run'
+                and (not filters or any(text in name for text in filters))]
+    if not selected:
+        raise ValueError('the selection is empty; check --filter')
+    results = {}
+    unrun = run_batches(selected, cargo_test, extra, results)
+    return report(selected, results, unrun)
+
+
+def runs_on_ci(name: str, inventory: dict[str, list[tuple[str, str]]]) -> bool:
+    """Whether the listed test NAME is ignored as `slow; CI runs it`."""
+    reasons = {reason for _, reason in inventory.get(name.rsplit('::', 1)[-1], [])}
+    if CI_REASON in reasons and len(reasons) > 1:
+        raise ValueError(f'{name}: ignored functions of that name differ on whether CI runs them; rename one')
+    return reasons == {CI_REASON}
+
+
+def ci_executables() -> list[tuple[Path, Path]]:
+    """(executable, package directory) of every library test target, as
+    `cargo test --workspace --lib` builds them: CI's library test step has built
+    them, so this builds nothing and selects packages the way that step did."""
+    found = {}
+
+    def collect(line):
+        try:
+            message = json.loads(line)
+        except ValueError:
+            return
+        target = message.get('target') or {}
+        if (message.get('reason') == 'compiler-artifact' and message.get('executable')
+                and (message.get('profile') or {}).get('test') and target.get('name') in CI_TARGETS
+                and 'lib' in target.get('kind', [])):
+            found[target['name']] = (Path(message['executable']), Path(message['manifest_path']).parent)
+
+    if status := invoke(['test', '--workspace', '--lib', '--no-run', '--message-format=json'],
+                        cwd=ROOT, isolated_ci=True, on_line=collect):
+        raise ValueError(f'building the library tests failed with status {status}')
+    if missing := [name for name in CI_TARGETS if name not in found]:
+        raise ValueError(f'the build named no library test executable for {", ".join(missing)}')
+    return [found[name] for name in CI_TARGETS]
+
+
+def libtest(executable: Path, directory: Path, arguments: list[str], on_line) -> int:
+    """Run a test executable from its package directory, as Cargo does."""
+    with subprocess.Popen([str(executable), *arguments], cwd=directory, stdout=subprocess.PIPE,
+                          text=True, encoding='utf-8', errors='replace') as child:
+        assert child.stdout is not None
+        for line in child.stdout:
+            on_line(line)
+        return child.wait()
+
+
+def ci(extra: list[str]) -> int:
+    if os.environ.get('GITHUB_ACTIONS') != 'true':
+        print('retail_tests: ci is the CI library test job\'s step (plain Cargo, no retail data); '
+              'locally, run takes these tests with the retail install', file=sys.stderr)
+        return 2
+    inventory = scan(ROOT / 'src')
+    selected, results, unrun = [], {}, 0
+    for executable, directory in ci_executables():
+        names = []
+
+        def collect(line):
+            if line.endswith(': test\n'):
+                names.append(line.removesuffix(': test\n'))
+
+        if status := libtest(executable, directory, ['--list', '--ignored'], collect):
+            raise ValueError(f'listing the ignored tests of {executable.name} failed with status {status}')
+        chosen = [name for name in names if runs_on_ci(name, inventory)]
+        selected += chosen
+        if chosen:
+            unrun = run_batches(chosen, lambda arguments, on_line: libtest(
+                executable, directory, ['--ignored', *arguments], on_line), extra, results) or unrun
+    if not selected:
+        raise ValueError(f'no test is ignored as "{CI_REASON}"')
+    return report(selected, results, unrun)
+
+
+def report(selected: list[str], results: dict[str, str], unrun: int) -> int:
     failed = [name for name in selected if results.get(name) == 'FAILED']
     missing = [name for name in selected if results.get(name) not in ('ok', 'FAILED')]
     print(f'retail_tests: {len(selected)} selected, {sum(results.get(n) == "ok" for n in selected)} passed, '
@@ -196,6 +291,7 @@ def main(argv: list[str] | None = None) -> int:
     running = commands.add_parser('run', help='check the inputs, then build and run the selected tests')
     running.add_argument('--filter', action='append', default=[], metavar='TEXT',
                          help='keep the selected tests whose path contains TEXT; repeatable')
+    commands.add_parser('ci', help=f'CI only: run the tests ignored as "{CI_REASON}" without retail data')
     args, extra = parser.parse_known_args(argv)
     extra = [value for value in extra if value != '--']
     if args.command == 'list':
@@ -203,6 +299,8 @@ def main(argv: list[str] | None = None) -> int:
             parser.error('list takes no test arguments')
         return list_classes(args.all)
     try:
+        if args.command == 'ci':
+            return ci(extra)
         return run(args.filter, extra)
     except (OSError, ValueError) as error:
         print(f'retail_tests: {error}', file=sys.stderr)

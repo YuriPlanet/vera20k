@@ -11,28 +11,28 @@ use crate::ui::shell::descriptor::DialogResourceId;
 use crate::ui::shell::geom::{RectPx, ShellAlign, ShellScale};
 use crate::ui::shell::layout::RectTable;
 use crate::ui::shell::layout_data;
-use crate::ui::shell::menu_page::{MenuPageButtonSpec, MenuPageLayout, MenuPageSpec};
+use crate::ui::shell::menu_page::{self, MenuPageButtonSpec, MenuPageLayout, MenuPageSpec};
 
-pub(crate) const CREATE: u16 = 0x6CC;
-pub(crate) const JOIN: u16 = 0x6CD;
+pub const CREATE: u16 = 0x6CC;
+pub const JOIN: u16 = 0x6CD;
 /// The dedicated Observe button is hidden in the original BB resource.
-pub(crate) const OBSERVE: u16 = 0x6CE;
-pub(crate) const BACK: u16 = 0x5C0;
-pub(crate) const NAME: u16 = 0x541;
+pub const OBSERVE: u16 = 0x6CE;
+pub const BACK: u16 = 0x5C0;
+pub const NAME: u16 = 0x541;
 /// The name edit's limit: 16 units, each a code-page byte in gamemd.
-pub(crate) const NAME_LIMIT: usize = 16;
-pub(crate) const CHAT: u16 = 0x540;
-pub(crate) const GAMES: u16 = 0x549;
-pub(crate) const PLAYERS: u16 = 0x53E;
-pub(crate) const CHAT_LOG: u16 = 0x53F;
-pub(crate) const OBSERVER_IMAGE: u16 = 0x75F;
-pub(crate) const OBSERVER_TOGGLE: u16 = 0x760;
+pub const NAME_LIMIT: usize = 16;
+pub const CHAT: u16 = 0x540;
+pub const GAMES: u16 = 0x549;
+pub const PLAYERS: u16 = 0x53E;
+pub const CHAT_LOG: u16 = 0x53F;
+pub const OBSERVER_IMAGE: u16 = 0x75F;
+pub const OBSERVER_TOGGLE: u16 = 0x760;
 /// The heading `0x694` and the status line `0x695`: kind-1 statics whose
 /// text and reveal the page gives while they show.
-pub(crate) const TITLE: u16 = 0x694;
-pub(crate) const STATUS: u16 = 0x695;
+pub const TITLE: u16 = 0x694;
+pub const STATUS: u16 = 0x695;
 
-pub(crate) const PAGE: MenuPageSpec = MenuPageSpec {
+pub const PAGE: MenuPageSpec = MenuPageSpec {
     dialog: DialogResourceId(0xBB),
     title_key: "GUI:Lobby",
     stacked: &[
@@ -43,7 +43,7 @@ pub(crate) const PAGE: MenuPageSpec = MenuPageSpec {
 };
 
 /// Executed6040B0 against BB's original resource control IDs.
-pub(crate) fn tooltip_key(control: u16) -> Option<&'static str> {
+pub fn tooltip_key(control: u16) -> Option<&'static str> {
     Some(match control {
         CREATE => "STT:LobbyButtonNew",
         JOIN => "STT:LobbyButtonJoin",
@@ -66,7 +66,7 @@ pub(crate) fn tooltip_key(control: u16) -> Option<&'static str> {
 /// toggles on the press (`0x5DDBD0`'s BN_CLICKED off the icon), with the
 /// observer image `0x75F` beside it (a box the page paints as its image,
 /// toggled anywhere on it).
-pub(crate) fn spec() -> NodeSpec {
+pub fn spec() -> NodeSpec {
     let node = |kind: NodeKind, id: u16| {
         NodeSpec::new(kind)
             .id(i32::from(id))
@@ -92,6 +92,7 @@ pub(crate) fn spec() -> NodeSpec {
         .children(crate::ui::shell::page::menu_buttons(&PAGE))
         .child(
             node(NodeKind::Edit, NAME)
+                .with(Prop::ByteOnly, Value::Bool(true))
                 .with(Prop::MaxBytes, Value::Int(NAME_LIMIT as i32))
                 .with(Prop::Rejected, Value::Text(",".into())),
         )
@@ -103,15 +104,15 @@ pub(crate) fn spec() -> NodeSpec {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct LanGameRow {
-    pub(crate) id: u64,
-    pub(crate) name: String,
-    pub(crate) open: bool,
+pub struct LanGameRow {
+    pub id: u64,
+    pub name: String,
+    pub open: bool,
 }
 
 impl LanGameRow {
     ///5DB9B0 passes the name to this localized format; closed rows stay visible.
-    pub(crate) fn label_key(&self) -> &'static str {
+    pub fn label_key(&self) -> &'static str {
         if self.open {
             "TXT_THATGUYS_GAME"
         } else {
@@ -123,22 +124,22 @@ impl LanGameRow {
 /// Display projection only. The app supplies its own row first in the lobby,
 /// or the selected game's ordered roster (native5DAFE0).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct LanPlayerRow {
-    pub(crate) name: String,
-    pub(crate) color: Option<u32>,
-    pub(crate) side_icon: Option<String>,
-    pub(crate) host: bool,
-    pub(crate) accepted: bool,
+pub struct LanPlayerRow {
+    pub name: String,
+    pub color: Option<u32>,
+    pub side_icon: Option<String>,
+    pub host: bool,
+    pub accepted: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct LanChatLine {
-    pub(crate) text: Vec<u16>,
-    pub(crate) color: u32,
+pub struct LanChatLine {
+    pub text: Vec<u16>,
+    pub color: u32,
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum PlayerNameMatch {
+pub enum PlayerNameMatch {
     Exact,
     IgnoreAsciiCase,
 }
@@ -147,7 +148,7 @@ pub(crate) enum PlayerNameMatch {
 /// its multi-select arm compares `WideWstring` exactly through `wcscmp`
 /// (`0x007B67C0` -> `0x007CA5D3`), while LAN's single-select `0x4CA` lookup
 /// uses `_wcsicmp`. Keep that policy explicit at each lobby caller.
-pub(crate) fn saved_player_name_matches(
+pub fn saved_player_name_matches(
     saved_name: &str,
     current_name: &str,
     matching: PlayerNameMatch,
@@ -159,7 +160,7 @@ pub(crate) fn saved_player_name_matches(
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum LanLobbyAction {
+pub enum LanLobbyAction {
     Create {
         observe: bool,
     },
@@ -181,7 +182,7 @@ pub(crate) enum LanLobbyAction {
 
 /// How a game selection came about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LanSelectionChange {
+pub enum LanSelectionChange {
     /// A click on the row already selected.
     Unchanged,
     /// A click on another row.
@@ -204,7 +205,7 @@ fn edit_inputs(code: Option<winit::keyboard::KeyCode>, text: Option<&str>) -> Ve
 /// The chat edit `0x540`'s EN_CHANGE: `0x005EDD00`'s length cap
 /// ([`apply_chat_length_limit`]) on its text. The hosts run it after every
 /// input the edit takes.
-pub(crate) fn cap_chat_edit(gui: &mut Gui, node: NodeId) {
+pub fn cap_chat_edit(gui: &mut Gui, node: NodeId) {
     let mut edit = gui.edit_state(node).unwrap_or_default();
     let before = edit.units.len();
     apply_chat_length_limit(&mut edit);
@@ -217,7 +218,7 @@ pub(crate) fn cap_chat_edit(gui: &mut Gui, node: NodeId) {
 /// parent's `0x501` handler `0x005EDD00` caps the text, reads at most 110
 /// units and clears the edit. The line read, unless it holds no more than
 /// the line end.
-pub(crate) fn submit_chat_edit(gui: &mut Gui, node: NodeId) -> Option<Vec<u16>> {
+pub fn submit_chat_edit(gui: &mut Gui, node: NodeId) -> Option<Vec<u16>> {
     let mut edit = gui.edit_state(node).unwrap_or_default();
     edit.append_enter_line_end();
     apply_chat_length_limit(&mut edit);
@@ -229,7 +230,7 @@ pub(crate) fn submit_chat_edit(gui: &mut Gui, node: NodeId) -> Option<Vec<u16>> 
 /// A key or typed text for `dialog`'s chat edit `0x540` while it holds the
 /// focus (BC/BD's, BC6's): it takes every key but Escape and Tab, capping
 /// its text after each; the line Enter sends.
-pub(crate) fn chat_key(
+pub fn chat_key(
     controller: &mut DialogController,
     dialog: DialogResourceId,
     code: Option<winit::keyboard::KeyCode>,
@@ -259,8 +260,8 @@ pub(crate) fn chat_key(
 /// scroll ([`Gui::log_rows`]); the edit is a gui `Edit`
 /// ([`edit_inputs`], [`cap_chat_edit`], [`submit_chat_edit`]).
 #[derive(Debug, Clone, Default)]
-pub(crate) struct LanChatState {
-    pub(crate) lines: Vec<LanChatLine>,
+pub struct LanChatState {
+    pub lines: Vec<LanChatLine>,
     /// The messages `lines` were wrapped from, newest last, and the width
     /// they were wrapped to: VERA's room re-wraps them when its chat column
     /// changes width with the window ([`Self::rewrap`]).
@@ -272,7 +273,7 @@ impl LanChatState {
     /// Adds `message`, wrapped to `width`; `log` hears each change of the
     /// rows (their count, and how many left the front) for the log's list
     /// ([`Gui::log_rows`]).
-    pub(crate) fn append_message(
+    pub fn append_message(
         &mut self,
         message: LanChatLine,
         width: i32,
@@ -295,7 +296,7 @@ impl LanChatState {
     /// gamemd's logs never change width); whether it did. The log's list
     /// keeps a view at the bottom there, a scrolled one at its top row's
     /// index.
-    pub(crate) fn rewrap(&mut self, width: i32, measure: impl Fn(&[u16]) -> i32) -> bool {
+    pub fn rewrap(&mut self, width: i32, measure: impl Fn(&[u16]) -> i32) -> bool {
         if width == self.width {
             return false;
         }
@@ -320,7 +321,7 @@ impl LanChatState {
 
 /// `list`'s rows changed as `log` reports them (count, dropped from the
 /// front): the transcript list follows them ([`Gui::log_rows`]).
-pub(crate) fn log_to(gui: &mut Gui, list: Option<NodeId>) -> impl FnMut(usize, usize) + '_ {
+pub fn log_to(gui: &mut Gui, list: Option<NodeId>) -> impl FnMut(usize, usize) + '_ {
     move |rows, dropped| {
         if let Some(list) = list {
             let _ = gui.log_rows(list, rows, dropped);
@@ -332,16 +333,16 @@ pub(crate) fn log_to(gui: &mut Gui, list: Option<NodeId>) -> impl FnMut(usize, u
 /// hidden while its player visits the lobby): the draft, and the log's view
 /// as its list kept it, still following the lines that arrive meanwhile.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct ParkedChat {
-    pub(crate) edit: vera20k_gui::shell::new_edit::NewEdit,
-    pub(crate) top: usize,
-    pub(crate) rows: usize,
+pub struct ParkedChat {
+    pub edit: vera20k_gui::shell::new_edit::NewEdit,
+    pub top: usize,
+    pub rows: usize,
 }
 
 impl ParkedChat {
     /// The log's rows changed while parked, `visible` of them showing
     /// ([`vera20k_gui::shell::list::log_top`]).
-    pub(crate) fn log(&mut self, rows: usize, dropped: usize, visible: usize) {
+    pub fn log(&mut self, rows: usize, dropped: usize, visible: usize) {
         let top =
             vera20k_gui::shell::list::log_top(self.rows, Some(self.top), visible, rows, dropped);
         (self.top, self.rows) = (top, rows);
@@ -351,7 +352,7 @@ impl ParkedChat {
 /// The width a chat log's rows wrap to ([`LanChatState::append_message`]):
 /// the log's width in the shell's 800x600 pixels, counted in its text's own
 /// pixels, so smaller text fits more of it.
-pub(crate) fn chat_wrap_width(rect: RectPx, scale: ShellScale, text: f32) -> i32 {
+pub fn chat_wrap_width(rect: RectPx, scale: ShellScale, text: f32) -> i32 {
     (scale.base_rect(rect).w as f32 / text) as i32
 }
 
@@ -363,7 +364,7 @@ const CHAT_ROWS: usize = 501;
 /// when the old count is over 500). An empty text adds nothing. The rows
 /// dropped from the front, for the list's view
 /// ([`vera20k_gui::shell::list::log_top`]).
-pub(crate) fn append_wrapped(
+pub fn append_wrapped(
     lines: &mut Vec<LanChatLine>,
     message: LanChatLine,
     width: i32,
@@ -385,7 +386,7 @@ pub(crate) fn append_wrapped(
 
 /// [`append_wrapped`] into a list whose view the host keeps itself at
 /// `top`, `visible` rows showing (the connection dialog's `0x651`).
-pub(crate) fn append_list_message(
+pub fn append_list_message(
     lines: &mut Vec<LanChatLine>,
     top: &mut usize,
     message: LanChatLine,
@@ -469,25 +470,25 @@ fn chat_graphic_unit(unit: u16) -> bool {
 /// selections are the lobby's (the join target, the roster's by-name rule),
 /// which the tree shows.
 #[derive(Debug, Clone)]
-pub(crate) struct LanLobbyState {
-    pub(crate) chat: LanChatState,
+pub struct LanLobbyState {
+    pub chat: LanChatState,
     /// Excludes the always-present TXT_LOBBY sentinel at displayed index0.
-    pub(crate) games: Vec<LanGameRow>,
-    pub(crate) players: Vec<LanPlayerRow>,
+    pub games: Vec<LanGameRow>,
+    pub players: Vec<LanPlayerRow>,
     /// The selected games row; `0x549` always has one (index 0 the Lobby).
-    pub(crate) selected_game: usize,
-    pub(crate) selected_player: Option<usize>,
-    pub(crate) enabled: bool,
+    pub selected_game: usize,
+    pub selected_player: Option<usize>,
+    pub enabled: bool,
     /// Projected native membership gate<=0; no membership authority lives here.
-    pub(crate) selection_enabled: bool,
+    pub selection_enabled: bool,
     pending_command: bool,
     /// Last emitted edit value, not a second live Session name owner; the
     /// name edit starts with it.
-    pub(crate) notified_name: String,
+    pub notified_name: String,
 }
 
 impl LanLobbyState {
-    pub(crate) fn new(name: &str) -> Self {
+    pub fn new(name: &str) -> Self {
         let units: Vec<u16> = name.encode_utf16().take(NAME_LIMIT).collect();
         Self {
             chat: LanChatState::default(),
@@ -502,15 +503,15 @@ impl LanLobbyState {
         }
     }
 
-    pub(crate) fn game_count(&self) -> usize {
+    pub fn game_count(&self) -> usize {
         self.games.len() + 1
     }
 
-    pub(crate) fn selected_game(&self) -> Option<&LanGameRow> {
+    pub fn selected_game(&self) -> Option<&LanGameRow> {
         self.games.get(self.selected_game.checked_sub(1)?)
     }
 
-    pub(crate) fn replace_games(&mut self, games: Vec<LanGameRow>) -> Option<LanLobbyAction> {
+    pub fn replace_games(&mut self, games: Vec<LanGameRow>) -> Option<LanLobbyAction> {
         let before = self.selected_game;
         self.games = games;
         //5DB9B0 clamps the numeric selection, preserving top index; it does
@@ -526,7 +527,7 @@ impl LanLobbyState {
     /// selected row's name (`0x005E5F10`); after re-adding the rows it selects
     /// the first row with that name, ignoring case (`0x005E6230`: list message
     /// `0x4CA`, `_wcsicmp`), or none.
-    pub(crate) fn replace_players(&mut self, players: Vec<LanPlayerRow>) {
+    pub fn replace_players(&mut self, players: Vec<LanPlayerRow>) {
         let selected = self
             .selected_player
             .and_then(|index| self.players.get(index))
@@ -542,7 +543,7 @@ impl LanLobbyState {
     /// A press on a player row (`0x53E`, style `0x50000151`: single-select,
     /// no `LBS_NOSEL`). `OwnerDraw_ListBox` selects it (`LB_SETCURSEL`,
     /// `0x0061AA3E..0x0061AA69`); the caller plays its GenericClick.
-    pub(crate) fn select_player(&mut self, index: usize) -> bool {
+    pub fn select_player(&mut self, index: usize) -> bool {
         if index >= self.players.len() {
             return false;
         }
@@ -550,7 +551,7 @@ impl LanLobbyState {
         true
     }
 
-    pub(crate) fn set_enabled(&mut self, enabled: bool) {
+    pub fn set_enabled(&mut self, enabled: bool) {
         self.enabled = enabled;
         if enabled {
             self.pending_command = false;
@@ -559,11 +560,11 @@ impl LanLobbyState {
 
     /// The edits take keys and presses: the page is on and no command is
     /// pending.
-    pub(crate) fn takes_keys(&self) -> bool {
+    pub fn takes_keys(&self) -> bool {
         self.enabled && !self.pending_command
     }
 
-    pub(crate) fn select_game(&mut self, index: usize) -> Option<LanLobbyAction> {
+    pub fn select_game(&mut self, index: usize) -> Option<LanLobbyAction> {
         if !self.enabled
             || self.pending_command
             || !self.selection_enabled
@@ -587,7 +588,7 @@ impl LanLobbyState {
 
     /// Control `control` activated, with the player's observer choice
     /// `observer` (the preference owner's).
-    pub(crate) fn activate(&mut self, control: u16, observer: bool) -> Option<LanLobbyAction> {
+    pub fn activate(&mut self, control: u16, observer: bool) -> Option<LanLobbyAction> {
         if !self.enabled || self.pending_command {
             return None;
         }
@@ -620,14 +621,19 @@ impl LanLobbyState {
     /// (`0x4D1` at `0x5DE0E3`), which drops units from 0x100 up
     /// (`0x61525E..0x61526A`). Typed keys reach gamemd, an ANSI program, as
     /// code-page bytes and get in, but input-method characters arrive widened
-    /// (`0x6151F6..0x61520C`) and stay out; VERA offers no input method here
-    /// either. VERA gets keys as text, so the edit keeps the text (typed
-    /// through the code page, [`name_input`]) and admits a character while
-    /// the name's code-page bytes fit in 16 (`MaxBytes`); commas stay out
-    /// (`Rejected`). BB narrows its edit's units by their low byte
-    /// (`0x5DDE07`), which gives back the code-page bytes its ANSI edit was
-    /// typed in; the app saves the text through the code page instead.
-    pub(crate) fn name_edited(&mut self, text: &str) -> (Option<String>, Option<LanLobbyAction>) {
+    /// (`0x6151F6..0x61520C`) and stay out. VERA gets keys as UTF-16 text
+    /// and its edit applies the same filter to it (`ByteOnly`): `é` gets in,
+    /// while an input method's Chinese or an emoji stays out instead of
+    /// turning into `?`. A name set rather than typed keeps what it holds, as
+    /// in gamemd. The edit admits a character while the name's code-page bytes
+    /// fit in 16 (`MaxBytes`); commas stay out (`Rejected`). BB narrows its
+    /// edit's units by their low byte (`0x5DDE07`), which gives back the
+    /// code-page bytes its ANSI edit was typed in; the app saves the text
+    /// through the code page instead. RESIDUAL: gamemd's units are code-page
+    /// bytes, so it also takes a code page's letters beyond Latin-1 (`€` in
+    /// 1252, Cyrillic in 1251); VERA's are Unicode, so those stay out, and the
+    /// wire's low-byte name (`net::lan_messages`) could not carry them.
+    pub fn name_edited(&mut self, text: &str) -> (Option<String>, Option<LanLobbyAction>) {
         let collapse = !text.is_empty() && text.chars().all(|c| c == ' ');
         let value = if collapse { "" } else { text };
         let kept = collapse.then(String::new);
@@ -643,7 +649,7 @@ impl LanLobbyState {
 /// focus between the edits (the chat's at first), the rest goes to the
 /// focused one. The name edit announces its changes, the chat edit caps
 /// its text and sends its line on Enter (`0x5DE360`).
-pub(crate) fn key(
+pub fn key(
     controller: &mut DialogController,
     lobby: &mut LanLobbyState,
     code: Option<winit::keyboard::KeyCode>,
@@ -668,7 +674,7 @@ pub(crate) fn key(
         return actions;
     }
     // Each typed character's EN_CHANGE announces the name (`0x5DDD90`).
-    for input in edit_inputs(code, Some(&name_input(text.unwrap_or_default()))) {
+    for input in edit_inputs(code, text) {
         controller.on_input(input);
         for event in controller.drain_events() {
             if let vera20k_gui::UiEvent::TextChanged { text, .. } = event {
@@ -683,21 +689,11 @@ pub(crate) fn key(
     actions
 }
 
-/// Typed text for the name edit, as the code page passes it (`?` for a
-/// character it cannot hold); a character of two UTF-16 units, such as an
-/// emoji, stays out, so the edit's one-unit keys never split one.
-pub(crate) fn name_input(text: &str) -> String {
-    crate::util::native_string::acp_round_trip(text)
-        .chars()
-        .filter(|c| c.len_utf16() == 1)
-        .collect()
-}
-
 /// One port of the shared5EDD00 chat-length prepass (BB/BC/BD and WOL).
 /// IsLatin1 tests>FF, but the following scan tests>100. DEC ESI wraps when
 /// that scan stops at zero, leaving no cap; keep this unsigned native trap.
 /// The helper's trimmed return is discarded by these LAN dialog callers.
-pub(crate) fn apply_chat_length_limit(edit: &mut vera20k_gui::shell::new_edit::NewEdit) {
+pub fn apply_chat_length_limit(edit: &mut vera20k_gui::shell::new_edit::NewEdit) {
     let cap = if edit.units.iter().all(|unit| *unit <= 0xff) {
         120
     } else {
@@ -714,7 +710,7 @@ pub(crate) fn apply_chat_length_limit(edit: &mut vera20k_gui::shell::new_edit::N
 }
 
 /// BB's captions (statics `0xFFFF`), the lobby paints them.
-pub(crate) const LABELS: [(u16, &str); 3] = [
+pub const LABELS: [(u16, &str); 3] = [
     (0xFF00, "GUI:Games"),
     (0xFF01, "GUI:Players"),
     (0xFF02, "GUI:YourName"),
@@ -724,25 +720,62 @@ pub(crate) const LABELS: [(u16, &str); 3] = [
 /// template places at every size, right-panel controls take the shared
 /// anchors.
 #[derive(Debug, Clone)]
-pub(crate) struct LanLobbyLayout {
-    pub(crate) page: MenuPageLayout,
-    pub(crate) rects: RectTable,
+pub struct LanLobbyLayout {
+    pub page: MenuPageLayout,
+    pub rects: RectTable,
+    /// Whether VERA's send key sits beside the chat edit, and the edit and
+    /// its row move to make room. Off keeps the native BB layout.
+    pub touch_send: bool,
 }
 
 impl LanLobbyLayout {
-    pub(crate) fn new(width: i32, height: i32, scale: ShellScale) -> Self {
+    pub fn new(width: i32, height: i32, scale: ShellScale) -> Self {
         let (page, rects) = layout_data::menu_page(&PAGE, "0xBB", scale, width, height);
-        Self { page, rects }
+        Self {
+            page,
+            rects,
+            touch_send: true,
+        }
+    }
+
+    /// VERA's wide page (`[VERA] WideMainMenu=`): the panel as
+    /// [`menu_page::compute_wide_layout`] docks it, the rest moved to the
+    /// middle of the space left of it. None in a window no wider than 4:3.
+    pub fn wide(width: i32, height: i32) -> Option<Self> {
+        use crate::ui::shell::geom::RETAIL_SCALE;
+        let page = menu_page::compute_wide_layout(&PAGE, width as u32, height as u32)?;
+        let authored = Self::new(800, 600, RETAIL_SCALE);
+        let placed = |(id, rect)| (id, page.wide_content(rect));
+        let rects = authored.rects.iter().map(placed).collect();
+        Some(Self {
+            page,
+            rects,
+            touch_send: true,
+        })
+    }
+
+    /// VERA: the wide page's one ground behind all it has beside the panel.
+    pub fn wide_ground(&self) -> RectPx {
+        let controls = self.rects.iter().map(|(_, rect)| rect);
+        let rects = controls.chain(self.chat_text()).chain(self.chat_send());
+        let pad = (4.0 * self.page.scale.factor()).round() as i32;
+        RectPx::around(rects).unwrap_or_default().outset(pad)
+    }
+
+    /// The layout with VERA's touch send key, for a platform without Enter.
+    pub fn with_touch_send(mut self, on: bool) -> Self {
+        self.touch_send = on;
+        self
     }
 
     /// Control `id`'s window; none for a control BB does not show.
-    pub(crate) fn rect(&self, id: u16) -> Option<RectPx> {
+    pub fn rect(&self, id: u16) -> Option<RectPx> {
         self.rects.get(id).or_else(|| self.page.button_rect(id))
     }
 
     /// Where widget `id` of [`spec`] sits: [`Self::rect`], the heading on
     /// the panel's title and the status line's text in its window.
-    pub(crate) fn widget_rect(&self, id: u16) -> Option<RectPx> {
+    pub fn widget_rect(&self, id: u16) -> Option<RectPx> {
         match id {
             TITLE => Some(self.page.title),
             STATUS => Some(crate::ui::shell::layout::status_text_rect(
@@ -750,6 +783,50 @@ impl LanLobbyLayout {
             )),
             _ => self.rect(id),
         }
+    }
+
+    /// The chat row: the native place, or for a touch platform the room's
+    /// spacing beside VERA's send key, with the log's bottom edge to the input
+    /// row's top edge at 5 authored px.
+    fn chat_row(&self) -> Option<RectPx> {
+        let chat = self.rect(CHAT)?;
+        if !self.touch_send {
+            return Some(chat);
+        }
+        let log = self.rect(CHAT_LOG)?;
+        let scale = self.page.scale;
+        let y = log.y + log.h + (5.0 * scale.factor()).round() as i32;
+        Some(RectPx::new(chat.x, y, chat.w, chat.h))
+    }
+
+    /// VERA's send key beside the chat box, at the LAN room's slot.
+    pub fn chat_send(&self) -> Option<RectPx> {
+        if !self.touch_send {
+            return None;
+        }
+        let chat = self.chat_row()?;
+        let log = self.rect(CHAT_LOG)?;
+        Some(crate::ui::shell::geom::room_chat_send_rect(
+            chat,
+            log,
+            self.page.scale,
+        ))
+    }
+
+    /// The chat edit's rect: the native one, or the room's width and row
+    /// position beside the send key.
+    pub fn chat_text(&self) -> Option<RectPx> {
+        let chat = self.rect(CHAT)?;
+        if !self.touch_send {
+            return Some(chat);
+        }
+        let row = self.chat_row()?;
+        let log = self.rect(CHAT_LOG)?;
+        Some(crate::ui::shell::geom::room_chat_text_rect(
+            row,
+            log,
+            self.page.scale,
+        ))
     }
 }
 
@@ -759,6 +836,22 @@ mod tests {
 
     fn native() -> serde_json::Value {
         crate::test_fixture::json("tools/storage_oracle/lan_lobby.json").clone()
+    }
+
+    /// A touch platform moves the chat row beside VERA's send key and takes
+    /// the key's width out of the edit; the native layout keeps both places.
+    #[test]
+    fn touch_send_moves_the_lobby_chat_row_and_narrows_its_edit() {
+        let native = LanLobbyLayout::new(800, 600, crate::ui::shell::geom::RETAIL_SCALE)
+            .with_touch_send(false);
+        let touch = native.clone().with_touch_send(true);
+        let native_chat = native.chat_text().unwrap();
+        let touch_chat = touch.chat_text().unwrap();
+        let send = touch.chat_send().unwrap();
+        assert!(native.chat_send().is_none());
+        assert!(touch_chat.w < native_chat.w, "the edit leaves the key room");
+        assert!(touch_chat.y > native_chat.y, "the row takes the room's spacing");
+        assert!(send.x >= touch_chat.x + touch_chat.w, "the key follows the edit");
     }
 
     /// A press selects a player row (`0x0061AA3E`); a roster rebuild
@@ -923,28 +1016,6 @@ mod tests {
         key(controller, lobby, None, Some(text))
     }
 
-    #[test]
-    fn name_input_takes_16_code_page_bytes_rejects_commas_and_keeps_literal_spaces() {
-        let (mut controller, _) = bb();
-        let mut lobby = LanLobbyState::new("");
-        controller.set_text(PAGE.dialog, NAME, "");
-        key(
-            &mut controller,
-            &mut lobby,
-            Some(winit::keyboard::KeyCode::Tab),
-            None,
-        );
-        assert_eq!(controller.focused_control(PAGE.dialog), Some(NAME));
-        type_text(&mut controller, &mut lobby, "  A,é€B");
-        assert_eq!(controller.text(PAGE.dialog, NAME), "Aé€B");
-        type_text(&mut controller, &mut lobby, "12345678901234567890");
-        let saved = crate::util::native_string::acp_encode(&controller.text(PAGE.dialog, NAME));
-        assert_eq!(saved.len(), 16);
-        let enter = Some(winit::keyboard::KeyCode::Enter);
-        assert_eq!(key(&mut controller, &mut lobby, enter, None), []);
-        assert_eq!(LanLobbyState::new(" A ").notified_name, " A ");
-    }
-
     /// Typing into a name beyond Latin-1 and deleting it again reports the
     /// name as shown, not its characters' low bytes (`玩家` as `©¶`).
     #[test]
@@ -1011,5 +1082,42 @@ mod tests {
             lobby.activate(CREATE, true),
             Some(LanLobbyAction::Create { observe: true })
         );
+    }
+
+    /// The wide lobby docks the family panel and keeps every control, at its
+    /// size, in the middle of the space beside it, on one ground.
+    #[test]
+    fn the_wide_lobby_centres_its_lists_beside_the_docked_panel() {
+        for (w, h) in [(1280, 720), (1366, 768), (1920, 1080), (1920, 1200)]
+            .into_iter()
+            .chain([(2560, 1440), (3440, 1440), (3840, 2160)])
+        {
+            let wide = LanLobbyLayout::wide(w, h).unwrap();
+            let scale = crate::ui::shell::geom::shell_scale(w, h);
+            let page = LanLobbyLayout::new(w, h, scale);
+            assert!(wide.page.is_wide() && !page.page.is_wide(), "{w}x{h}");
+            let panel_x = wide.page.right_panel.top.x;
+            let step = scale.factor().ceil() as i32 + 1;
+            let ground = wide.wide_ground();
+            assert!(ground.x >= 0 && ground.x + ground.w <= panel_x, "{w}x{h}");
+            assert!(ground.y >= 0, "{w}x{h}");
+            assert!(ground.y + ground.h <= wide.page.lower_strip.y, "{w}x{h}");
+            assert_eq!(wide.rects.iter().count(), page.rects.iter().count());
+            for (id, centred) in page.rects.iter() {
+                let placed = wide.rect(id).unwrap();
+                assert!((placed.x - centred.x).abs() <= step, "{id:#x} at {w}x{h}");
+                assert!((placed.w - centred.w).abs() <= 1, "{id:#x} at {w}x{h}");
+                assert_eq!((placed.y, placed.h), (centred.y, centred.h));
+                assert!(ground.contains(placed.x, placed.y), "{id:#x} at {w}x{h}");
+                assert!(ground.contains(placed.x + placed.w - 1, placed.y + placed.h - 1));
+            }
+            for part in [wide.chat_text().unwrap(), wide.chat_send().unwrap()] {
+                assert!(ground.contains(part.x, part.y), "{w}x{h}");
+                assert!(ground.contains(part.x + part.w - 1, part.y + part.h - 1));
+            }
+        }
+        for (w, h) in [(640, 480), (800, 600), (1024, 768), (1280, 1024)] {
+            assert!(LanLobbyLayout::wide(w, h).is_none(), "{w}x{h}");
+        }
     }
 }

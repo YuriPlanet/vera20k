@@ -2,10 +2,7 @@
 //! resolution, the RNG stream accessors and entity and object store access.
 
 use std::collections::BTreeMap;
-use std::collections::BTreeSet;
 
-use crate::map::resolved_terrain::RealCellBridgeFlags0x1180;
-use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
@@ -19,20 +16,25 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
+use crate::util::forked::Forked;
 
 use super::ChangedLooks;
 #[cfg(any(test, feature = "test-support"))]
 use super::DEFAULT_SIM_SEED;
 use super::FrameChannel;
 use super::LoadObjectLifecycle;
+use super::NavigationRequests;
 use super::ObjectSubstrate;
 use super::Simulation;
 use super::SyncedWorld;
 use super::TypeTechLevels;
+use super::WorldMap;
 use super::disk_laser;
 use super::display_layers;
 use super::every_frame;
 use super::planning;
+use crate::sim::anim_class::AnimStore;
+use crate::sim::particles::ParticleSystemStore;
 
 impl Simulation {
     /// Create a new empty simulation with the test fixtures' seed. Test builds
@@ -59,16 +61,40 @@ impl Simulation {
     ///
     /// [`StringInterner::bind_types`]: crate::sim::intern::StringInterner::bind_types
     pub fn resolve_type_handles(&mut self, rules: &RuleSet) {
-        self.interner.bind_types(rules);
-        self.rule_handles = Some(crate::sim::type_handle_table::ResolvedRuleHandles::resolve(
-            rules,
-            &mut self.interner,
-        ));
-        if !rules.general.move_flash.name.is_empty() {
-            self.interner.intern(&rules.general.move_flash.name);
-        }
+        resolve_type_handles(&mut self.interner, &mut self.rule_handles, rules)
     }
+}
 
+/// Bind the interner's type handles ([`StringInterner::bind_types`]) and
+/// build the pre-resolved rule handles beside them. Call once at sim init
+/// AFTER `intern_rule_type_ids`, and again after load once the RuleSet is
+/// available. Idempotent: the warhead names are already interned on every
+/// re-resolution path, so serialized interner state cannot grow or reorder
+/// (a save made before MoveFlash's name was interned here gains it at the
+/// end on load).
+///
+/// MoveFlash (Rules+0xBB4) enters the interner here, after the rules
+/// types, as it does in every game of a match: a LAN or online flash only
+/// looks its name up (`spawn_move_flash`), since a name only the clicking
+/// game added would renumber that game's later names.
+///
+/// [`StringInterner::bind_types`]: crate::sim::intern::StringInterner::bind_types
+pub fn resolve_type_handles(
+    interner: &mut crate::sim::intern::StringInterner,
+    rule_handles_slot: &mut Option<crate::sim::type_handle_table::ResolvedRuleHandles>,
+    rules: &RuleSet,
+) {
+    interner.bind_types(rules);
+    *rule_handles_slot = Some(crate::sim::type_handle_table::ResolvedRuleHandles::resolve(
+        rules,
+        &mut *interner,
+    ));
+    if !rules.general.move_flash.name.is_empty() {
+        interner.intern(&rules.general.move_flash.name);
+    }
+}
+
+impl Simulation {
     /// Intern every rules type id (infantry, vehicle, aircraft, building,
     /// `[SuperWeaponTypes]`) so `interner.get(type_id)` succeeds for any type
     /// this ruleset references, and a command naming one carries the same id
@@ -76,54 +102,99 @@ impl Simulation {
     /// without ever being granted. Moved from `RuleSet::intern_all_ids` (F04):
     /// interning is sim-side work over rules-owned canonical names.
     pub fn intern_rule_type_ids(&mut self, rules: &RuleSet) {
-        for id in rules
-            .infantry_ids
-            .iter()
-            .chain(&rules.vehicle_ids)
-            .chain(&rules.aircraft_ids)
-            .chain(&rules.building_ids)
-            .chain(&rules.super_weapon_order)
-        {
-            self.interner.intern(id);
-        }
+        intern_rule_type_ids(&mut self.interner, rules)
     }
+}
 
+/// Intern every rules type id (infantry, vehicle, aircraft, building,
+/// `[SuperWeaponTypes]`) so `interner.get(type_id)` succeeds for any type
+/// this ruleset references, and a command naming one carries the same id
+/// in every world built from these rules: the Chrono Warp is clicked
+/// without ever being granted. Moved from `RuleSet::intern_all_ids` (F04):
+/// interning is sim-side work over rules-owned canonical names.
+pub fn intern_rule_type_ids(interner: &mut crate::sim::intern::StringInterner, rules: &RuleSet) {
+    for id in rules
+        .infantry_ids
+        .iter()
+        .chain(&rules.vehicle_ids)
+        .chain(&rules.aircraft_ids)
+        .chain(&rules.building_ids)
+        .chain(&rules.super_weapon_order)
+    {
+        interner.intern(id);
+    }
+}
+
+impl Simulation {
     /// Resolve the rules-owned ordered AnimType lists in this world's interner.
     /// These IDs are derived, never portable between independently constructed
     /// worlds. Native ReadGeneral owns the list names/order; both map binding
     /// and snapshot restoration project those names through this one writer.
     pub fn resolve_rule_animation_lists(&mut self, rules: &RuleSet) {
-        self.bridge_explosions = rules
-            .bridge_rules
-            .explosions
-            .iter()
-            .map(|name| self.interner.intern(name))
-            .collect();
-        self.metallic_debris = rules
-            .general
-            .metallic_debris
-            .iter()
-            .map(|name| self.interner.intern(name))
-            .collect();
+        resolve_rule_animation_lists(
+            &mut self.interner,
+            &mut self.bridge_explosions,
+            &mut self.metallic_debris,
+            rules,
+        )
     }
+}
 
+/// Resolve the rules-owned ordered AnimType lists in this world's interner.
+/// These IDs are derived, never portable between independently constructed
+/// worlds. Native ReadGeneral owns the list names/order; both map binding
+/// and snapshot restoration project those names through this one writer.
+pub fn resolve_rule_animation_lists(
+    interner: &mut crate::sim::intern::StringInterner,
+    bridge_explosions: &mut Vec<InternedId>,
+    metallic_debris: &mut Vec<InternedId>,
+    rules: &RuleSet,
+) {
+    *bridge_explosions = rules
+        .bridge_rules
+        .explosions
+        .iter()
+        .map(|name| interner.intern(name))
+        .collect();
+    *metallic_debris = rules
+        .general
+        .metallic_debris
+        .iter()
+        .map(|name| interner.intern(name))
+        .collect();
+}
+
+impl Simulation {
     /// Pre-resolved rule handles for combat comparisons.
     ///
     /// # Panics
     /// Panics if `resolve_type_handles` has not run (init and load both call it
     /// before any combat tick).
     pub fn rule_handles(&self) -> crate::sim::type_handle_table::ResolvedRuleHandles {
-        self.rule_handles.expect(
-            "Simulation::resolve_type_handles must run at sim init \
-             before combat reads warhead handles",
-        )
+        rule_handles(&self.rule_handles)
     }
+}
 
+/// Pre-resolved rule handles for combat comparisons.
+///
+/// # Panics
+/// Panics if `resolve_type_handles` has not run (init and load both call it
+/// before any combat tick).
+pub fn rule_handles(
+    rule_handles_slot: &Option<crate::sim::type_handle_table::ResolvedRuleHandles>,
+) -> crate::sim::type_handle_table::ResolvedRuleHandles {
+    rule_handles_slot.expect(
+        "Simulation::resolve_type_handles must run at sim init \
+         before combat reads warhead handles",
+    )
+}
+
+impl Simulation {
     /// The rule handles, or `None` before `resolve_type_handles` has run.
     pub(crate) fn resolved_rule_handles(
         &self,
     ) -> Option<crate::sim::type_handle_table::ResolvedRuleHandles> {
-        self.rule_handles
+        *self.rule_handles
     }
 
     /// Resolve an entity's type to its `ObjectType` through the interner's
@@ -158,9 +229,9 @@ impl Simulation {
         let mut session = ScenarioSession::from_descriptor(desc);
         session.record_random_seed(seed);
         let mut simulation = Self::construct(session);
-        simulation.native_unique_ids =
+        *simulation.native_unique_ids =
             Some(crate::sim::native_identity::NativeUniqueIdCursor::for_synthetic_simulation());
-        simulation.state_hash_interval = None;
+        *simulation.state_hash_interval = None;
         simulation
     }
 
@@ -179,99 +250,80 @@ impl Simulation {
             movement_pass_cache: Default::default(),
             reveal_viewers: Default::default(),
             civilian_house_memo: Default::default(),
+            kill_witnesses: Default::default(),
+            fire_answers: Default::default(),
+            commander_profiles: Default::default(),
             expiry_listeners: Default::default(),
-            path_batch: None,
+            path_batch: Forked::new(None),
             idle_sleep: Default::default(),
-            scan_batch: None,
+            scan_batch: Forked::new(None),
             effect_anims: Default::default(),
-            interner: crate::sim::intern::StringInterner::new(),
-            type_tech_levels: TypeTechLevels::default(),
-            rule_handles: None,
-            production: ProductionState::default(),
+            turn_streams: Default::default(),
+            interner: Forked::new(crate::sim::intern::StringInterner::new()),
+            type_tech_levels: Forked::new(TypeTechLevels::default()),
+            rule_handles: Forked::new(None),
+            production: Forked::new(ProductionState::default()),
             terrain_objects: Default::default(),
-            ore_growth_config: crate::sim::ore_growth::OreGrowthConfig::disabled(),
-            ore_growth_state: crate::sim::ore_growth::OreGrowthState::new(0, 0),
-            session,
-            #[cfg(feature = "debug-tools")]
+            ore_growth_config: Forked::new(crate::sim::ore_growth::OreGrowthConfig::disabled()),
+            ore_growth_state: Forked::new(crate::sim::ore_growth::OreGrowthState::new(0, 0)),
+            session: Forked::new(session),
             debug_tools: Default::default(),
-            frame_profiling: false,
+            frame_profiling: Forked::new(false),
             frame_profile: Default::default(),
-            object_placement_scope_depth: 0,
-            buildup_bypass: false,
-            #[cfg(feature = "phobos")]
-            reflected_warhead: None,
-            ares_made_up_rules: None,
-            scenario_rng: SimRng::new(seed),
-            main_rng: SimRng::new(seed),
-            mapgen_rng: SimRng::new(0),
-            native_unique_ids: None,
-            authored_tiberium_value_total: None,
+            object_placement_scope: Forked::new(Default::default()),
+            buildup_bypass: Forked::new(false),
+            reflected_warhead: Default::default(),
+            ares_made_up_rules: Forked::new(None),
+            scenario_rng: Forked::new(SimRng::new(seed)),
+            main_rng: Forked::new(SimRng::new(seed)),
+            mapgen_rng: Forked::new(SimRng::new(0)),
+            native_unique_ids: Forked::new(None),
+            authored_tiberium_value_total: Forked::new(None),
             post_load_particle_system_constructed: Default::default(),
-            native_map_tubes: crate::map::tubes::NativeMapTubes::default(),
-            load_objects: LoadObjectLifecycle::default(),
-            fog: FogState::default(),
+            native_map_tubes: Forked::new(crate::map::tubes::NativeMapTubes::default()),
+            load_objects: Forked::new(LoadObjectLifecycle::default()),
+            fog: Forked::new(FogState::default()),
             house_alliances: Default::default(),
             substrate: ObjectSubstrate::new(),
-            lifecycle_outputs: FrameChannel::default(),
+            lifecycle_outputs: Forked::new(FrameChannel::default()),
             unit_voice_visit_interest: Default::default(),
-            mission_spawned_entities: false,
-            ice_zones_stale: false,
-            ownership_changed_since_output: false,
-            frame_overlay_updates: Vec::new(),
-            frame_overlay_removals: Vec::new(),
+            mission_spawned_entities: Forked::new(false),
+            navigation_requests: Forked::new(NavigationRequests::default()),
+            ownership_changed_since_output: Forked::new(false),
+            frame_overlay_updates: Forked::new(Vec::new()),
+            frame_overlay_removals: Forked::new(Vec::new()),
             terminal_score_snapshot: Default::default(),
-            #[cfg(any(test, feature = "test-support"))]
-            lifecycle_test_events: Vec::new(),
-            #[cfg(test)]
-            receiver_fixture: None,
-            trigger_effects: Vec::new(),
-            revision: 0,
-            #[cfg(any(test, feature = "test-support"))]
-            frame_step_trace: Vec::new(),
-            #[cfg(any(test, feature = "test-support"))]
-            house_ai_activation_order_test_trace: Vec::new(),
-            sound_events: FrameChannel::default(),
-            lighting_sources: crate::sim::light_sources::LightingSources::default(),
-            fire_events: FrameChannel::default(),
-            combat_light_requests: FrameChannel::default(),
-            screen_shake_updates: FrameChannel::default(),
-            projectiles: crate::sim::projectile::ProjectileStore::new(),
-            #[cfg(feature = "phobos")]
+            lifecycle_test_events: Default::default(),
+            receiver_fixture: Default::default(),
+            trigger_effects: Forked::new(FrameChannel::default()),
+            revision: Forked::new(0),
+            frame_step_trace: Default::default(),
+            house_ai_activation_order_test_trace: Default::default(),
+            sound_events: Forked::new(FrameChannel::default()),
+            lighting_sources: Forked::new(crate::sim::light_sources::LightingSources::default()),
+            fire_events: Forked::new(FrameChannel::default()),
+            combat_light_requests: Forked::new(FrameChannel::default()),
+            screen_shake_updates: Forked::new(FrameChannel::default()),
+            projectiles: Forked::new(crate::sim::projectile::ProjectileStore::new()),
             warhead_anim_runtime: Default::default(),
-            waves: crate::sim::wave::WaveStore::new(),
-            active_wave_links: BTreeMap::new(),
-            object_custom_sounds: BTreeMap::new(),
-            #[cfg(any(test, feature = "test-support"))]
-            bale_events: Vec::new(),
-            #[cfg(any(test, feature = "test-support"))]
-            bunker_wall_events: Vec::new(),
-            team_script_vm: TeamScriptVm::default(),
-            houses: crate::sim::houses::Houses::default(),
-            zone_grid: None,
-            path_grid: None,
-            structure_navigation_cells: BTreeSet::new(),
-            resolved_terrain: None,
-            shared_cell_dummy: SharedCellDummy::fresh(),
-            native_local_cell_cursor: None,
-            native_allocated_cell_cursor: None,
-            real_cell_bridge_flags_0x1180: RealCellBridgeFlags0x1180::default(),
-            dynamic_terrain_cells: Default::default(),
-            ice_cracks: Vec::new(),
-            terrain_dent: None,
-            bridge_state: None,
-            pending_bridge_collapses: Default::default(),
-            overlay_grid: None,
-            crate_authority: crate::sim::crates::CrateAuthority::default(),
-            smudge_grid: None,
-            radiation: crate::sim::radiation::RadiationState::default(),
-            bombs: crate::sim::bomb::BombList::default(),
-            kamikaze: crate::sim::kamikaze::KamikazeTracker::default(),
-            disk_lasers: disk_laser::DiskLasers::default(),
-            playfield_bounds: None,
-            playfield_size_height: None,
-            playfield_revision: 0,
-            bridge_explosions: Vec::new(),
-            metallic_debris: Vec::new(),
+            waves: Forked::new(crate::sim::wave::WaveStore::new()),
+            active_wave_links: Forked::new(Default::default()),
+            object_custom_sounds: Forked::new(BTreeMap::new()),
+            bale_events: Default::default(),
+            bunker_wall_events: Default::default(),
+            team_script_vm: Forked::new(TeamScriptVm::default()),
+            auto_death_objects: Forked::new(Vec::new()),
+            houses: Forked::new(crate::sim::houses::Houses::default()),
+            map: WorldMap::new(),
+            radiation: Forked::new(crate::sim::radiation::RadiationState::default()),
+            bombs: Forked::new(crate::sim::bomb::BombList::default()),
+            kamikaze: Forked::new(crate::sim::kamikaze::KamikazeTracker::default()),
+            disk_lasers: Forked::new(disk_laser::DiskLasers::default()),
+            playfield_bounds: Forked::new(None),
+            playfield_size_height: Forked::new(None),
+            playfield_revision: Forked::new(0),
+            bridge_explosions: Forked::new(Vec::new()),
+            metallic_debris: Forked::new(Vec::new()),
             dirty_cells: Default::default(),
             power_states: Default::default(),
             building_upgrade_art_names: Default::default(),
@@ -283,31 +335,34 @@ impl Simulation {
             ares_chrono_warps: Default::default(),
             ares_firestorm: Default::default(),
             ares_tunnels: Default::default(),
-            ion_blasts: Vec::new(),
+            ion_blasts: Forked::new(Default::default()),
             alpha_shapes: Default::default(),
-            terrain_speed_config: terrain_speed::TerrainSpeedConfig::default(),
-            input_delay_ticks: u64::from(crate::util::config::default_input_delay_ticks()),
-            quit_requested: false,
-            executed_exit_owner: None,
-            departed_senders: Vec::new(),
-            connection_lost: false,
-            frame_sync_checksum: None,
+            terrain_speed_config: Forked::new(terrain_speed::TerrainSpeedConfig::default()),
+            input_delay_ticks: Forked::new(u64::from(
+                crate::util::config::default_input_delay_ticks(),
+            )),
+            quit_requested: Forked::new(false),
+            executed_exit_owner: Forked::new(None),
+            departed_senders: Forked::new(Vec::new()),
+            connection_lost: Forked::new(false),
+            frame_sync_checksum: Forked::new(None),
             state_hash_interval: every_frame(),
             pending_commands: Default::default(),
             local_commands: Default::default(),
             dispatch_reserved_slots: Default::default(),
-            frame_command_admissions: Vec::new(),
-            frame_continuation: None,
-            planning: planning::PlanningState::default(),
-            replaying_recorded_commands: false,
-            trigger_runtime: TriggerRuntime::default(),
+            frame_command_admissions: Forked::new(Vec::new()),
+            frame_continuation: Forked::new(None),
+            planning: Forked::new(planning::PlanningState::default()),
+            replaying_recorded_commands: Forked::new(false),
+            trigger_runtime: Forked::new(TriggerRuntime::default()),
+            ext_modules: Default::default(),
         };
         debug_assert_eq!(out.scenario_rng.state(), out.main_rng.state());
         // Authoritative map bounds are session state, known at construction —
         // vision must never run against a zero-dim first-tick window. Fixture
         // sims built without a descriptor (zero bounds) keep the lazy
         // derivation as a fallback inside the vision recompute.
-        out.fog = FogState::new(out.session.map_width(), out.session.map_height());
+        *out.fog = FogState::new(out.session.map_width(), out.session.map_height());
         out
     }
 
@@ -318,13 +373,47 @@ impl Simulation {
     // sub-cell rotation and paradrop sub-cell; destruction smudge, survivor and
     // debris and the smudge type pick; the overlay/wall damage roll; ore growth
     // and spread (queue, direction, variant, TIBTRE); the building damage-fire
-    // type and start frame.
+    // type and start frame; a Smoke system's children's AI
+    // (`ParticleSystemStore::system_and_rng_mut`).
+    #[cfg(all(test, tests_sim_world_p_s))]
     pub(crate) fn bridge_rng(&mut self) -> &mut SimRng {
         &mut self.scenario_rng
     } // bridge collapse/debris/explosion
+    /// Particle/smoke/gas/fire lifetime/offset/dir/insert draws: Scenario's,
+    /// or while presentation particles are made or run
+    /// (`crate::sim::particles::spawn::begin_presenting_particles`), their own stream, so the shared one
+    /// stays as the other games have it.
+    #[cfg(test)]
     pub(crate) fn particle_rng(&mut self) -> &mut SimRng {
-        &mut self.scenario_rng
-    } // particle/smoke/gas/fire lifetime/offset/dir/insert
+        particle_rng(&mut self.substrate.particle_systems, &mut self.scenario_rng)
+    }
+}
+
+/// Particle/smoke/gas/fire lifetime/offset/dir/insert draws: Scenario's,
+/// or while presentation particles are made or run
+/// (`crate::sim::particles::spawn::begin_presenting_particles`), their own stream, so the shared one
+/// stays as the other games have it.
+pub(crate) fn particle_rng<'w>(
+    particle_systems: &'w mut ParticleSystemStore,
+    rng: &'w mut SimRng,
+) -> &'w mut SimRng {
+    particle_stream(particle_systems, rng)
+}
+
+/// [`Self::particle_rng`]'s stream, not yet taken for writing, for a
+/// consumer that draws only on some visits (the Smoke AI).
+pub(crate) fn particle_stream<'w>(
+    particle_systems: &'w mut ParticleSystemStore,
+    rng: &'w mut SimRng,
+) -> &'w mut SimRng {
+    if particle_systems.presenting() {
+        particle_systems.presented_rng()
+    } else {
+        &mut *rng
+    }
+}
+
+impl Simulation {
     pub(crate) fn superweapon_rng(&mut self) -> &mut SimRng {
         &mut self.scenario_rng
     } // lightning-storm scatter/bolt
@@ -332,9 +421,18 @@ impl Simulation {
     /// the frontend. The app stores this clone until the next successful Start
     /// reseeds the gameplay pair.
     pub fn clone_scenario_rng(&self) -> SimRng {
-        self.scenario_rng.clone()
+        clone_scenario_rng(&self.scenario_rng)
     }
+}
 
+/// Capture the process-continuity Scenario cursor when gameplay returns to
+/// the frontend. The app stores this clone until the next successful Start
+/// reseeds the gameplay pair.
+pub fn clone_scenario_rng(rng: &SimRng) -> SimRng {
+    (*rng).clone()
+}
+
+impl Simulation {
     // --- Main/global process stream (`main_rng`) ---
     // Its owning modules draw the same generator through `&mut`: terrain-load
     // variants (`terrain_load_draws`), selection_voice, Gattling Report, death
@@ -357,25 +455,51 @@ impl Simulation {
         &self.substrate.entities
     }
 
+    /// The authoritative bomb records. Read access for systems above sim/.
+    pub fn bombs(&self) -> &crate::sim::bomb::BombList {
+        &self.bombs
+    }
+
+    /// Whether `carrier` holds a planted bomb.
+    pub fn has_bomb(&self, carrier: u64) -> bool {
+        self.bombs.has_bomb(carrier)
+    }
+
+    /// The planted bomb on `carrier`, if any.
+    pub fn bomb_record(&self, carrier: u64) -> Option<&crate::sim::bomb::Bomb> {
+        self.bombs.record(carrier)
+    }
+
     /// The objects that may draw differently since the last take, leaving
     /// none: for the presentation's atlas check, which then checks only
     /// those. The simulation never reads these logs.
     pub fn take_looks(&mut self) -> ChangedLooks {
-        ChangedLooks {
-            entities: self.substrate.entities.take_looks(),
-            anims: self.substrate.anims.take_looks(),
-        }
+        take_looks(&mut self.substrate.entities, &mut self.substrate.anims)
     }
+}
 
+/// The objects that may draw differently since the last take, leaving
+/// none: for the presentation's atlas check, which then checks only
+/// those. The simulation never reads these logs.
+pub fn take_looks(entities: &mut EntityStore, anims: &mut AnimStore) -> ChangedLooks {
+    ChangedLooks {
+        entities: entities.take_looks(),
+        anims: anims.take_looks(),
+    }
+}
+
+impl Simulation {
     /// The copy of the world drawing reads while this one ticks elsewhere
-    /// (docs/sim-thread.md). It shares no storage with this world:
+    /// (docs/en/sim-thread.md). It shares no storage with this world:
     ///
     /// - it holds no objects (its entity store is [`EntityStore::detached`];
     ///   the presentation frame holds their draw records), and none of the
-    ///   state only gameplay reads (the zone and path grids, the team script
-    ///   VM, the movement pass's kept products, the reveal pass's answers,
-    ///   the Houses' spatial threat grids, the AI's base reservations and the
-    ///   structures' navigation cells);
+    ///   state only gameplay reads (the triggers and the pointer-expiry index,
+    ///   both refusing reads in debug builds like the entity store, the zone
+    ///   and path grids, the team script VM, the movement pass's kept
+    ///   products, the reveal pass's answers, the Houses' spatial threat
+    ///   grids, the AI's base reservations and the structures' navigation
+    ///   cells);
     /// - its fog is only what `viewer`, the local player, sees
     ///   ([`FogState::presentation_copy`]);
     /// - its terrain, overlays, smudges, terrain objects, interner and
@@ -389,18 +513,28 @@ impl Simulation {
         reuse: Option<Simulation>,
     ) -> Simulation {
         // What the copy leaves out.
-        let mut fog = std::mem::take(&mut self.fog);
-        let entities = std::mem::replace(&mut self.substrate.entities, EntityStore::detached());
-        let zone_grid = self.zone_grid.take();
-        let path_grid = self.path_grid.take();
-        let team_script_vm = std::mem::take(&mut self.team_script_vm);
-        let movement_pass_cache = std::mem::take(&mut self.movement_pass_cache);
-        let reveal_viewers = std::mem::take(&mut self.reveal_viewers);
+        let mut fog = std::mem::take(&mut *self.fog);
+        let entities = std::mem::replace(&mut *self.substrate.entities, EntityStore::detached());
+        // In the scale benchmark's battle the triggers took half the copy's
+        // time and the expiry index a seventh.
+        let trigger_runtime = std::mem::replace(
+            &mut *self.trigger_runtime,
+            crate::sim::trigger_runtime::TriggerRuntime::detached(),
+        );
+        let expiry_listeners = std::mem::replace(
+            &mut *self.expiry_listeners,
+            super::expiry_listeners::ExpiryListeners::detached(),
+        );
+        let zone_grid = self.map.zone_grid.take();
+        let path_grid = self.map.path_grid.take();
+        let team_script_vm = std::mem::take(&mut *self.team_script_vm);
+        let movement_pass_cache = std::mem::take(&mut *self.movement_pass_cache);
+        let reveal_viewers = std::mem::take(&mut *self.reveal_viewers);
         // CellClass +0xDC, one word per reserved cell: a city map's thousands
         // of buildings reserve tens of thousands, which cloned took most of
         // the copy. Only the AI's base planning reads them.
-        let base_reservations = std::mem::take(&mut self.substrate.base_reservations);
-        let structure_navigation_cells = std::mem::take(&mut self.structure_navigation_cells);
+        let base_reservations = std::mem::take(&mut *self.substrate.base_reservations);
+        let structure_navigation_cells = std::mem::take(&mut *self.map.structure_navigation_cells);
         // Each House's spatial threat grid (a large map's is 66,564 dwords,
         // thirty Houses about 8 MB) is AI state only gameplay reads.
         let spatial_threats: Vec<_> = self
@@ -408,63 +542,181 @@ impl Simulation {
             .values_mut()
             .map(HouseState::take_spatial_threat)
             .collect();
+        // The other large bodies the copy carries but no draw writes: a House
+        // array and the substrate stores whose clone ran on the main thread's
+        // critical path. Each is taken out and cloned on the pool below; the
+        // placeholders are empty and cost no clone here.
+        let houses = std::mem::take(&mut *self.houses);
+        let production = std::mem::take(&mut *self.production);
+        let logic = std::mem::take(&mut *self.substrate.logic);
+        let display = std::mem::take(&mut *self.substrate.display);
+        let voxel_anims = std::mem::take(&mut *self.substrate.voxel_anims);
+        let spotlights = std::mem::take(&mut *self.substrate.spotlights);
+        let particle_systems = std::mem::take(&mut *self.substrate.particle_systems);
+        let pending_delete = std::mem::take(&mut *self.substrate.pending_delete);
         #[cfg(any(test, feature = "test-support"))]
         let test_recorders = (
-            std::mem::take(&mut self.lifecycle_test_events),
-            std::mem::take(&mut self.frame_step_trace),
-            std::mem::take(&mut self.house_ai_activation_order_test_trace),
+            std::mem::take(&mut *self.lifecycle_test_events),
+            std::mem::take(&mut *self.frame_step_trace),
+            std::mem::take(&mut *self.house_ai_activation_order_test_trace),
         );
         // What it syncs. The previous copy's other parts are freed on the
         // pool, and the syncs run there beside the clone of the rest.
-        let mut synced = SyncedWorld::take(self);
+        let mut synced = SyncedWorld::take(
+            &mut self.substrate.occupancy,
+            &mut self.substrate.raw_cell_occupation,
+            &mut self.substrate.hidden_occupation,
+            &mut self.substrate.air_slots,
+            &mut self.interner,
+            &mut self.terrain_objects,
+            &mut self.map.resolved_terrain,
+            &mut self.map.overlay_grid,
+            &mut self.map.smudge_grid,
+        );
         let (mut theirs, old_fog) = reuse.map_or_else(Default::default, |mut old| {
-            let theirs = SyncedWorld::take(&mut old);
-            let old_fog = std::mem::take(&mut old.fog);
+            let theirs = SyncedWorld::take(
+                &mut old.substrate.occupancy,
+                &mut old.substrate.raw_cell_occupation,
+                &mut old.substrate.hidden_occupation,
+                &mut old.substrate.air_slots,
+                &mut old.interner,
+                &mut old.terrain_objects,
+                &mut old.map.resolved_terrain,
+                &mut old.map.overlay_grid,
+                &mut old.map.smudge_grid,
+            );
+            let old_fog = std::mem::take(&mut *old.fog);
             crate::sim::parallel::drop_on_pool(old);
             (theirs, old_fog)
         });
+        // The Anim store, which took half the clone of the rest in the scale
+        // benchmark's battle, is cloned beside it.
+        let anims = std::mem::take(&mut *self.substrate.anims);
         let mut copy = None;
         let mut fog_copy = None;
+        let mut anims_copy = None;
+        let mut houses_copy = None;
+        let mut production_copy = None;
+        let mut logic_copy = None;
+        let mut display_copy = None;
+        let mut voxel_copy = None;
+        let mut spotlights_copy = None;
+        let mut particle_copy = None;
+        let mut pending_copy = None;
         let this = &*self;
         let fog_ref = &mut fog;
-        // The three parts share only reads, so they run at once: the syncs
-        // and the viewer's fog on the pool, the clone of the rest here.
+        let anims_ref = &anims;
+        let houses_ref = &houses;
+        let production_ref = &production;
+        let logic_ref = &logic;
+        let display_ref = &display;
+        let voxel_ref = &voxel_anims;
+        let spotlights_ref = &spotlights;
+        let particle_ref = &particle_systems;
+        let pending_ref = &pending_delete;
+        // The parts share only reads, so they run at once: the syncs, the
+        // viewer's fog, the anims, the House array and the substrate stores
+        // on the pool, the clone of the small rest here.
         crate::sim::parallel::alongside(
             || synced.sync_into(&mut theirs),
             || {
                 crate::sim::parallel::alongside(
-                    || fog_copy = Some(fog_ref.presentation_copy(viewer, old_fog)),
-                    || copy = Some(this.clone()),
+                    || {
+                        houses_copy = Some(houses_ref.presentation_copy());
+                        production_copy = Some(production_ref.clone());
+                        logic_copy = Some(logic_ref.clone());
+                        display_copy = Some(display_ref.clone());
+                        voxel_copy = Some(voxel_ref.clone());
+                        spotlights_copy = Some(spotlights_ref.clone());
+                        particle_copy = Some(particle_ref.clone());
+                        pending_copy = Some(pending_ref.clone());
+                    },
+                    || {
+                        crate::sim::parallel::alongside(
+                            || {
+                                fog_copy = Some(fog_ref.presentation_copy(viewer, old_fog));
+                                anims_copy = Some(anims_ref.clone());
+                            },
+                            || copy = Some(this.clone()),
+                        )
+                    },
                 )
             },
         );
+        // Put the live world's House bodies back before restoring their
+        // threat grids and before its sync writes into them.
+        *self.houses = houses;
         for (house, grid) in self.houses.values_mut().zip(spatial_threats) {
             house.restore_spatial_threat(grid);
         }
         let mut copy = copy.expect("cloned beside the syncs");
         let fog_copy = fog_copy.expect("fog copied beside the clone");
-        synced.put(self);
-        theirs.put(&mut copy);
-        copy.fog = fog_copy;
-        copy.house_alliances = self
+        *self.production = production;
+        *self.substrate.logic = logic;
+        *self.substrate.display = display;
+        *self.substrate.voxel_anims = voxel_anims;
+        *self.substrate.spotlights = spotlights;
+        *self.substrate.particle_systems = particle_systems;
+        *self.substrate.pending_delete = pending_delete;
+        synced.put(
+            &mut self.substrate.occupancy,
+            &mut self.substrate.raw_cell_occupation,
+            &mut self.substrate.hidden_occupation,
+            &mut self.substrate.air_slots,
+            &mut self.interner,
+            &mut self.terrain_objects,
+            &mut self.map.resolved_terrain,
+            &mut self.map.overlay_grid,
+            &mut self.map.smudge_grid,
+        );
+        *copy.houses = houses_copy.expect("houses cloned beside the rest");
+        *copy.production = production_copy.expect("production cloned beside the rest");
+        *copy.substrate.logic = logic_copy.expect("logic order cloned beside the rest");
+        *copy.substrate.display = display_copy.expect("display layers cloned beside the rest");
+        *copy.substrate.voxel_anims = voxel_copy.expect("voxel anims cloned beside the rest");
+        *copy.substrate.spotlights = spotlights_copy.expect("spotlights cloned beside the rest");
+        *copy.substrate.particle_systems =
+            particle_copy.expect("particle systems cloned beside the rest");
+        *copy.substrate.pending_delete =
+            pending_copy.expect("pending deletes cloned beside the rest");
+        {
+            let sim = &mut copy;
+            theirs.put(
+                &mut sim.substrate.occupancy,
+                &mut sim.substrate.raw_cell_occupation,
+                &mut sim.substrate.hidden_occupation,
+                &mut sim.substrate.air_slots,
+                &mut sim.interner,
+                &mut sim.terrain_objects,
+                &mut sim.map.resolved_terrain,
+                &mut sim.map.overlay_grid,
+                &mut sim.map.smudge_grid,
+            );
+        }
+        *copy.fog = fog_copy;
+        *copy.substrate.anims = anims_copy.expect("anims cloned beside the rest");
+        *copy.house_alliances = self
             .house_alliances
             .detached(&self.interner, &copy.interner);
-        copy.shared_cell_dummy = copy.shared_cell_dummy.fork_query_identity();
-        self.fog = fog;
-        self.substrate.entities = entities;
-        self.zone_grid = zone_grid;
-        self.path_grid = path_grid;
-        self.team_script_vm = team_script_vm;
-        self.movement_pass_cache = movement_pass_cache;
-        self.reveal_viewers = reveal_viewers;
-        self.substrate.base_reservations = base_reservations;
-        self.structure_navigation_cells = structure_navigation_cells;
+        *copy.map.shared_cell_dummy = copy.map.shared_cell_dummy.fork_query_identity();
+        *self.fog = fog;
+        *self.substrate.anims = anims;
+        *self.substrate.entities = entities;
+        *self.trigger_runtime = trigger_runtime;
+        *self.expiry_listeners = expiry_listeners;
+        *self.map.zone_grid = zone_grid;
+        *self.map.path_grid = path_grid;
+        *self.team_script_vm = team_script_vm;
+        *self.movement_pass_cache = movement_pass_cache;
+        *self.reveal_viewers = reveal_viewers;
+        *self.substrate.base_reservations = base_reservations;
+        *self.map.structure_navigation_cells = structure_navigation_cells;
         #[cfg(any(test, feature = "test-support"))]
         {
             (
-                self.lifecycle_test_events,
-                self.frame_step_trace,
-                self.house_ai_activation_order_test_trace,
+                *self.lifecycle_test_events,
+                *self.frame_step_trace,
+                *self.house_ai_activation_order_test_trace,
             ) = test_recorders;
         }
         copy
@@ -500,11 +752,6 @@ impl Simulation {
         &mut self.substrate.entities
     }
 
-    #[cfg(test)]
-    pub(crate) fn ground_occupation_bits_for_test(&self, rx: u16, ry: u16) -> u8 {
-        self.substrate.raw_cell_occupation.ground_bits(rx, ry)
-    }
-
     /// Borrow one fixture actor, recording the same touch as a simulation writer.
     #[cfg(any(test, feature = "test-support"))]
     pub fn entity_mut_for_test(
@@ -513,15 +760,18 @@ impl Simulation {
     ) -> Option<&mut crate::sim::game_entity::GameEntity> {
         self.substrate.entities.get_mut(stable_id)
     }
+}
 
-    /// Disjoint access to the entity store (mutable) and the interner (shared)
-    /// for callers that need both at once.
-    pub(in crate::sim) fn entities_mut_and_interner(
-        &mut self,
-    ) -> (&mut EntityStore, &crate::sim::intern::StringInterner) {
-        (&mut self.substrate.entities, &self.interner)
-    }
+/// Disjoint access to the entity store (mutable) and the interner (shared)
+/// for callers that need both at once.
+pub(in crate::sim) fn entities_mut_and_interner<'w>(
+    entities: &'w mut EntityStore,
+    interner: &'w crate::sim::intern::StringInterner,
+) -> (&'w mut EntityStore, &'w crate::sim::intern::StringInterner) {
+    (&mut *entities, interner)
+}
 
+impl Simulation {
     /// Resolve an InternedId back to its display string.
     #[inline]
     pub fn resolve(&self, id: crate::sim::intern::InternedId) -> &str {
@@ -534,6 +784,15 @@ impl Simulation {
         &mut self,
         cells: impl IntoIterator<Item = (u16, u16)>,
     ) {
-        self.dirty_cells.mark_radar(cells);
+        mark_radar_terrain_dirty_for_test(&mut self.dirty_cells, cells)
     }
+}
+
+/// Client-crate fixture for a pending radar batch.
+#[cfg(any(test, feature = "test-support"))]
+pub fn mark_radar_terrain_dirty_for_test(
+    dirty_cells: &mut crate::sim::dirty_cells::DirtyCells,
+    cells: impl IntoIterator<Item = (u16, u16)>,
+) {
+    dirty_cells.mark_radar(cells);
 }

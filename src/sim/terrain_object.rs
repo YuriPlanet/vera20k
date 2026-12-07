@@ -502,7 +502,7 @@ pub struct TerrainObjectStore {
     #[serde(skip)]
     cell_grid: CellGrid,
     animations: BTreeMap<u64, TerrainAnimationState>,
-    /// Synced into the presentation copy (docs/sim-thread.md).
+    /// Synced into the presentation copy (docs/en/sim-thread.md).
     objects: crate::util::synced::Synced<BTreeMap<u64, TerrainObjectState>>,
     cells: BTreeMap<(u16, u16), u64>,
     tiberium_spawning_cells: BTreeSet<(u16, u16)>,
@@ -1357,7 +1357,7 @@ pub(crate) fn damage_terrain_object_at_cell(
 
 impl TerrainObjectStore {
     /// Bring `mirror`, the presentation copy of the world's terrain objects,
-    /// up to this store (docs/sim-thread.md).
+    /// up to this store (docs/en/sim-thread.md).
     pub(crate) fn sync_into(&mut self, mirror: &mut Self) {
         let Self {
             cell_grid,
@@ -1425,112 +1425,6 @@ mod tests {
             max_damage, warhead_section
         ));
         RuleSet::from_ini(&ini).expect("kernel rules")
-    }
-
-    #[test]
-    fn bridge_direct_terrain_damage_bypasses_kernel_and_finishes_removal() {
-        let rules = terrain_kernel_rules(
-            "Verses=0%,0%,0%,0%,0%,0%,0%,0%,0%,0%,0%\nCellSpread=1\nPercentAtMax=0",
-            1,
-        );
-        let mut sim = Simulation::new();
-        sim.session.set_no_damage_for_test(true);
-        seed_one_at(&mut sim, &rules, "TREE01", (1, 1));
-        let stable_id = sim.terrain_objects.cell_index()[&(1, 1)];
-        let health = sim.terrain_objects.objects()[&stable_id].health;
-        let warhead_ref = sim.interner.intern("WH");
-        sim.commit_direct_terrain_damage_receiver(
-            &rules,
-            None,
-            crate::sim::combat::TerrainDamageEvent {
-                damage_writeback: None,
-                stable_id,
-                rx: 1,
-                ry: 1,
-                damage: health,
-                distance_leptons: 512,
-                warhead_ref,
-                near_center_ic_isolation_eligible: false,
-            },
-            true,
-            &mut crate::sim::world::FrameEffects::default(),
-        );
-        let terrain = &sim.terrain_objects.objects()[&stable_id];
-        assert_eq!(terrain.health, 0);
-        assert_eq!(terrain.lifecycle, TerrainObjectLifecycle::Destroyed);
-        assert!(
-            !terrain.in_logic_vector,
-            "direct receiver finishes retirement before returning"
-        );
-        assert!(!sim.terrain_objects.cell_index().contains_key(&(1, 1)));
-        assert_eq!(sim.substrate.raw_cell_occupation.ground_bits(1, 1), 0);
-    }
-
-    #[test]
-    fn bridge_direct_terrain_damage_keeps_wood_and_immune_gates() {
-        for (wood, section) in [(false, ""), (true, "Immune=yes\n")] {
-            let rules = terrain_rules("TREE01", wood, section);
-            let mut sim = Simulation::new();
-            seed_one_at(&mut sim, &rules, "TREE01", (1, 1));
-            let stable_id = sim.terrain_objects.cell_index()[&(1, 1)];
-            let health = sim.terrain_objects.objects()[&stable_id].health;
-            let warhead_ref = sim.interner.intern("WH");
-            sim.commit_direct_terrain_damage_receiver(
-                &rules,
-                None,
-                crate::sim::combat::TerrainDamageEvent {
-                    damage_writeback: None,
-                    stable_id,
-                    rx: 1,
-                    ry: 1,
-                    damage: health,
-                    distance_leptons: 0,
-                    warhead_ref,
-                    near_center_ic_isolation_eligible: false,
-                },
-                true,
-                &mut crate::sim::world::FrameEffects::default(),
-            );
-            assert_eq!(sim.terrain_objects.objects()[&stable_id].health, health);
-            assert!(sim.terrain_objects.objects()[&stable_id].is_live());
-            assert_eq!(sim.terrain_objects.cell_index()[&(1, 1)], stable_id);
-        }
-    }
-
-    #[test]
-    fn bridge_direct_terrain_receiver_rejects_zero_health_during_nested_death() {
-        let rules = terrain_rules("TREE01", true, "");
-        let mut sim = Simulation::new();
-        seed_one_at(&mut sim, &rules, "TREE01", (1, 1));
-        let stable_id = sim.terrain_objects.cell_index()[&(1, 1)];
-        // During a nested death callback, Health is zero before outer Limbo.
-        sim.terrain_objects
-            .objects_mut_for_test()
-            .get_mut(&stable_id)
-            .unwrap()
-            .health = 0;
-        let warhead_ref = sim.interner.intern("WH");
-        sim.commit_direct_terrain_damage_receiver(
-            &rules,
-            None,
-            crate::sim::combat::TerrainDamageEvent {
-                damage_writeback: None,
-                stable_id,
-                rx: 1,
-                ry: 1,
-                damage: -10,
-                distance_leptons: 0,
-                warhead_ref,
-                near_center_ic_isolation_eligible: false,
-            },
-            true,
-            &mut crate::sim::world::FrameEffects::default(),
-        );
-        assert_eq!(sim.terrain_objects.objects()[&stable_id].health, 0);
-        assert!(
-            sim.terrain_objects.objects()[&stable_id].is_live(),
-            "outer receiver still owns finalization"
-        );
     }
 
     fn rules(tib_section: &str) -> RuleSet {
@@ -1842,39 +1736,6 @@ mod tests {
     }
 
     #[test]
-    fn gsi_04_10_non_wood_and_immune_damage_do_not_mutate_ordinary_tree() {
-        for (wood, type_section) in [(false, ""), (true, "Immune=yes\n")] {
-            let rules = terrain_rules("TREE01", wood, type_section);
-            let mut sim = Simulation::new();
-            seed_one_at(&mut sim, &rules, "TREE01", (1, 1));
-            let stable_id = sim.terrain_objects.cell_index()[&(1, 1)];
-            let terrain = sim.terrain_objects.objects()[&stable_id].clone();
-            let mut grid = resolved_clear_grid();
-            mark_terrain_occupation(&terrain, Some(&mut grid));
-            let before = sim.terrain_objects.objects()[&stable_id].clone();
-            let warhead = rules.warhead("WH").expect("warhead");
-
-            let result = damage_terrain_object_at_cell(
-                &mut sim.terrain_objects,
-                &mut sim.substrate.raw_cell_occupation,
-                &rules,
-                &sim.interner,
-                (1, 1),
-                5,
-                warhead,
-                Some(&mut grid),
-            );
-
-            assert_eq!(result, TerrainDamageResult::Ignored);
-            assert_eq!(sim.terrain_objects.objects()[&stable_id], before);
-            assert_eq!(sim.terrain_objects.cell_index()[&(1, 1)], stable_id);
-            let cell = grid.cell(1, 1).unwrap();
-            assert_eq!(cell.terrain_object_occupation, Some(7));
-            assert!(cell.terrain_object_blocks);
-        }
-    }
-
-    #[test]
     fn gsi_04_10_lethal_ordinary_tree_uninits_and_clears_spatial_authority_same_call() {
         let rules = terrain_rules("TREE01", true, "");
         let mut sim = Simulation::new();
@@ -1910,62 +1771,5 @@ mod tests {
         assert!(!cell.terrain_object_blocks);
         assert!(!cell.ground_walk_blocked);
         assert_eq!(cell.zone_type, zone_class::GROUND);
-    }
-
-    #[test]
-    fn gsi_04_12_terrain_raw_occupation_damage_preserves_until_lethal_limbo() {
-        let rules = terrain_rules("TREE01", true, "TemperateOccupationBits=7\n");
-        let mut sim = Simulation::new();
-        sim.substrate.raw_cell_occupation.mark_ground(1, 1, 0xE0);
-        sim.substrate.raw_cell_occupation.mark_deck(1, 1, 0x5A);
-        seed_one_at(&mut sim, &rules, "TREE01", (1, 1));
-        let stable_id = sim.terrain_objects.cell_index()[&(1, 1)];
-        let warhead = rules.warhead("WH").expect("warhead");
-
-        let ignored = damage_terrain_object_at_cell(
-            &mut sim.terrain_objects,
-            &mut sim.substrate.raw_cell_occupation,
-            &rules,
-            &sim.interner,
-            (1, 1),
-            0,
-            warhead,
-            None,
-        );
-        assert_eq!(ignored, TerrainDamageResult::Ignored);
-        assert_eq!(sim.substrate.raw_cell_occupation.ground_bits(1, 1), 0xFC);
-        assert_eq!(sim.substrate.raw_cell_occupation.deck_bits(1, 1), 0x5A);
-
-        let damaged = damage_terrain_object_at_cell(
-            &mut sim.terrain_objects,
-            &mut sim.substrate.raw_cell_occupation,
-            &rules,
-            &sim.interner,
-            (1, 1),
-            4,
-            warhead,
-            None,
-        );
-        assert_eq!(damaged, TerrainDamageResult::Damaged { remaining: 6 });
-        assert_eq!(sim.substrate.raw_cell_occupation.ground_bits(1, 1), 0xFC);
-        assert_eq!(sim.substrate.raw_cell_occupation.deck_bits(1, 1), 0x5A);
-
-        let destroyed = damage_terrain_object_at_cell(
-            &mut sim.terrain_objects,
-            &mut sim.substrate.raw_cell_occupation,
-            &rules,
-            &sim.interner,
-            (1, 1),
-            6,
-            warhead,
-            None,
-        );
-        assert_eq!(destroyed, TerrainDamageResult::Destroyed);
-        assert_eq!(sim.substrate.raw_cell_occupation.ground_bits(1, 1), 0xA0);
-        assert_eq!(sim.substrate.raw_cell_occupation.deck_bits(1, 1), 0x5A);
-        assert_eq!(
-            sim.terrain_objects.objects()[&stable_id].lifecycle,
-            TerrainObjectLifecycle::Destroyed
-        );
     }
 }

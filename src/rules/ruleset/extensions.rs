@@ -20,11 +20,26 @@ impl RuleSet {
 
     /// CollectSelectedIDs732D47 -> Ares10041990/10041A3F gates the
     /// DeploysInto/UndeploysInto seeds. A stock game keeps retail behavior.
+    ///
+    /// NPATCH (NPExt bug-fix changelog item 45, issue #2980) drops the seeds:
+    /// native `TypeSelect__BuildSeedTypeIDs @ 0x00732D10` adds each selected
+    /// type's counterpart (Type+0x404/+0x408), so T with an MCV selected also
+    /// gathers Construction Yards and the reverse. Ares's explicit key wins.
     pub fn type_select_uses_deploy(&self) -> bool {
         if self.ares {
             self.ares_global_controls.type_select_use_deploy()
         } else {
-            true
+            !self.npatch_fixes()
+        }
+    }
+
+    /// `[General] PrismSupportModifier=`, the percent each supporter adds:
+    /// native's compounded value, or NPATCH's retained one (issue #2928).
+    pub fn prism_support_modifier(&self) -> i32 {
+        if self.npatch_fixes() {
+            self.general.prism_support.npatch_modifier
+        } else {
+            self.general.prism_support.modifier
         }
     }
 
@@ -226,13 +241,11 @@ impl RuleSet {
 
     /// Phobos `[ShieldTypes]` entry by name (case-insensitive, first spelling
     /// retained). No entry in a build without the capability.
-    #[cfg(feature = "phobos")]
     pub fn shield_type(&self, name: &str) -> Option<&crate::rules::phobos_shields::ShieldType> {
         self.shield_types.entry(name)
     }
 
     /// Phobos shield globals (`[CombatDamage]`/`[AudioVisual]`).
-    #[cfg(feature = "phobos")]
     pub fn shield_globals(&self) -> &crate::rules::phobos_shields::ShieldGlobals {
         &self.shield_globals
     }
@@ -252,7 +265,6 @@ impl RuleSet {
     }
 
     /// Phobos `[DigitalDisplayTypes]` catalog.
-    #[cfg(feature = "phobos")]
     pub fn digital_display_types(
         &self,
     ) -> &crate::rules::digital_display::DigitalDisplayTypeCatalog {
@@ -279,7 +291,6 @@ impl RuleSet {
     }
 
     /// Phobos DigitalDisplay globals (`[AudioVisual]`).
-    #[cfg(feature = "phobos")]
     pub fn digital_display_globals(&self) -> &crate::rules::digital_display::DigitalDisplayGlobals {
         &self.digital_display_globals
     }
@@ -288,7 +299,6 @@ impl RuleSet {
     /// `DigitalDisplayTypes=` wins; unknown names are skipped; otherwise the
     /// category's `[AudioVisual]` default list applies. Yields catalog
     /// indices in list order without allocating.
-    #[cfg(feature = "phobos")]
     pub fn digital_display_indices<'a>(
         &'a self,
         object: &'a crate::rules::object_type::ObjectType,

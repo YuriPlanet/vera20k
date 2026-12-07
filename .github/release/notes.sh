@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Write the release notes for the Release workflow (.github/workflows/release.yml)
 # to file $1: a short list of what changed since the previous release, then a few
-# lines on which installer to run, since a release holds only the three
+# lines on which installer to run, since a release holds only the
 # installers, and a link to the license. Both of its paths use them: a dev
 # build, and a release promoted from a dev build (PROMOTED_FROM set to the dev
 # build's tag).
@@ -48,8 +48,9 @@ if [ -n "$base" ]; then
     if [ -z "$title" ]; then
       title="$(git log -1 --format=%s "$sha")"
     fi
+    # Capitalize ASCII initials and preserve UTF-8 bytes, including on macOS awk.
     changes+=("$(sed -E 's/^[a-z]+(\([^)]*\))?!?: //; s/ \(#[0-9]+\)$//' <<< "$title" \
-      | awk '{ print toupper(substr($0, 1, 1)) substr($0, 2) }')")
+      | LC_ALL=C awk '{ print toupper(substr($0, 1, 1)) substr($0, 2) }')")
   done < <(git rev-list --first-parent "$base..$COMMIT")
 fi
 
@@ -74,9 +75,9 @@ You need your own copy of Yuri's Revenge.
 
 - **Windows:** run the `-setup.exe`. If SmartScreen warns, click More info, then Run anyway.
 - **macOS:** open the `macos-arm64.dmg` (Apple Silicon) or `macos-x64.dmg` (Intel) and drag VERA20K into Applications.
-- **Linux:** make the `.AppImage` executable and start it.
+- **Linux:** make the `linux-x64.AppImage` (most PCs) or `linux-arm64.AppImage` (64-bit ARM systems, such as a Raspberry Pi 5 with 64-bit Raspberry Pi OS) executable and start it.
 EOF
   echo
-  echo "Free software under the [GNU GPL version 3]($repo_url/blob/$COMMIT/LICENSE-GPL)."
+  echo "Source code is free software under the [GNU GPL version 3]($repo_url/blob/$COMMIT/LICENSE-GPL) (see [LEGAL.md]($repo_url/blob/$COMMIT/LEGAL.md))."
 } > "$out"
 cat "$out"

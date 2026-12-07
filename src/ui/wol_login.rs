@@ -25,51 +25,42 @@ use crate::ui::wol_account::{
     WolAccountForm, valid_name,
 };
 
-pub(crate) const DIALOG: DialogResourceId = DialogResourceId(0x010F);
-pub(crate) const LOGIN: u16 = 0x0539;
-pub(crate) const FORGET: u16 = 0x06EB;
-pub(crate) const MANAGE: u16 = 0x06EC;
-pub(crate) const BACK: u16 = 0x0686;
+pub const DIALOG: DialogResourceId = DialogResourceId(0x010F);
+pub const LOGIN: u16 = 0x0539;
+pub const FORGET: u16 = 0x06EB;
+pub const MANAGE: u16 = 0x06EC;
+pub const BACK: u16 = 0x0686;
 /// The nickname combo `0x628`'s NewEdit, which holds the typed nickname.
-pub(crate) const NICKNAME: u16 = 0x0628;
+pub const NICKNAME: u16 = 0x0628;
 /// The same combo's face and drop list. Not a gamemd control id: it only
 /// names the node, as the edit takes `0x628`.
-pub(crate) const NICKNAME_DROP: u16 = 0x7FF4;
-pub(crate) const PASSWORD: u16 = 0x072C;
-pub(crate) const REMEMBER: u16 = 0x072D;
+pub const NICKNAME_DROP: u16 = 0x7FF4;
+pub const PASSWORD: u16 = 0x072C;
+pub const REMEMBER: u16 = 0x072D;
 /// VERA's account page puts Sign In and Play where gamemd's Login stands, Create Account
 /// and Forgot Password where its Forget Account and Manage Account stand,
 /// and Delete Account below them. Not gamemd controls: the ids only name
 /// their rects.
-pub(crate) const CREATE_ACCOUNT: u16 = 0x7FF0;
-pub(crate) const FORGOT_PASSWORD: u16 = 0x7FF1;
-pub(crate) const DELETE_ACCOUNT: u16 = 0x7FF2;
-pub(crate) const PLAY: u16 = 0x7FF3;
-/// VERA online's entry chooser: Play as Guest and Sign In and Play, on its
-/// box over the page ([`WolLoginLayout::entry_choice`]). Not gamemd
-/// controls: the ids only name their rects.
-pub(crate) const PLAY_AS_GUEST: u16 = 0x7FF5;
-pub(crate) const SIGN_IN_AND_PLAY: u16 = 0x7FF6;
-/// The chooser's box, which holds its welcome and player count (shown
-/// larger, over a shadow) and its two buttons. Not gamemd controls: the
-/// ids only name their rects.
-pub(crate) const CHOICE_BOX: u16 = 0x7FC0;
-pub(crate) const CHOICE_HEADING: u16 = 0x7FC1;
-pub(crate) const CHOICE_COUNT: u16 = 0x7FC2;
+pub const CREATE_ACCOUNT: u16 = 0x7FF0;
+pub const FORGOT_PASSWORD: u16 = 0x7FF1;
+pub const DELETE_ACCOUNT: u16 = 0x7FF2;
+pub const PLAY: u16 = 0x7FF3;
+/// VERA Online's guest action on the same rail as account login.
+pub const PLAY_AS_GUEST: u16 = 0x7FF5;
 /// The statics the page keeps the text of: `GUI:LoginName` and
 /// `GUI:Password`; VERA online's heading, status line, field captions and
 /// counts. Not gamemd controls: the ids only name their rects.
-pub(crate) const LABELS: [u16; 2] = [0x7FD0, 0x7FD1];
-pub(crate) const LABEL_KEYS: [&str; 2] = ["GUI:LoginName", "GUI:Password"];
-pub(crate) const HEADING_TEXT: u16 = 0x7FD2;
-pub(crate) const STATUS_TEXT: u16 = 0x7FD3;
-pub(crate) const CAPTIONS_TEXT: [u16; 2] = [0x7FD4, 0x7FD5];
-pub(crate) const COUNTS_TEXT: [u16; 2] = [0x7FD6, 0x7FD7];
+pub const LABELS: [u16; 2] = [0x7FD0, 0x7FD1];
+pub const LABEL_KEYS: [&str; 2] = ["GUI:LoginName", "GUI:Password"];
+pub const HEADING_TEXT: u16 = 0x7FD2;
+pub const STATUS_TEXT: u16 = 0x7FD3;
+pub const CAPTIONS_TEXT: [u16; 2] = [0x7FD4, 0x7FD5];
+pub const COUNTS_TEXT: [u16; 2] = [0x7FD6, 0x7FD7];
 /// VERA online's status line and counts, beside the shell's yellow captions.
 const ONLINE_TEXT_RGB: vera20k_gui::Rgba = vera20k_gui::Rgba(204, 204, 204, 255);
 /// EM_LIMITTEXT / CB_LIMITTEXT at `0x0079A925..0x0079A94E`.
-pub(crate) const NICKNAME_LIMIT: usize = 9;
-pub(crate) const PASSWORD_LIMIT: usize = 8;
+pub const NICKNAME_LIMIT: usize = 9;
+pub const PASSWORD_LIMIT: usize = 8;
 /// Login is enabled only for a password of exactly this length.
 const PASSWORD_LENGTH: usize = 8;
 /// The combo lists stored slots 1..31 (`lParam < 0x20`); every lookup scans
@@ -98,7 +89,7 @@ const fn button(
 /// RT_DIALOG `0x10F` as a family page: Login, Forget Account (disabled
 /// counts, `0x0060A180`) and Manage Account stacked by template tops, Back
 /// on the bottom row. Help keys from the executed `0x006040B0`.
-pub(crate) const PAGE: MenuPageSpec = MenuPageSpec {
+pub const PAGE: MenuPageSpec = MenuPageSpec {
     dialog: DIALOG,
     title_key: "GUI:LoginScreen",
     stacked: &[
@@ -121,13 +112,13 @@ pub(crate) const PAGE: MenuPageSpec = MenuPageSpec {
     back: button(BACK, 257, "GUI:Back", "STT:WOLLoginBack", Some(2)),
 };
 
-/// The account path, after the entry chooser's Sign In and Play: Sign In and
+/// Vera Online's sign-in form and its right-side actions.
 /// Play signs in with the page's form, then Create Account, Forgot Password
-/// and Delete Account, each opening its popup (docs/lobby-protocol.md
-/// "Accounts"), and Back returns to the chooser. The fourth takes My Info's
-/// stacked place (`wol_my_info`), the others the native three's. The page's
+/// and Delete Account, each opening its popup (docs/en/lobby-protocol.md
+/// "Accounts"). Back returns to the main menu. The page's
 /// left side holds the sign-in form (`[0x10F.Online]`).
 const ONLINE_PAGE: MenuPageSpec = MenuPageSpec {
+    title_key: "VERA:OnlineTitle",
     stacked: &[
         button(
             PLAY,
@@ -137,22 +128,29 @@ const ONLINE_PAGE: MenuPageSpec = MenuPageSpec {
             None,
         ),
         button(
-            CREATE_ACCOUNT,
+            PLAY_AS_GUEST,
             150,
+            "VERA:PlayAsGuest",
+            "VERA:PlayAsGuest",
+            None,
+        ),
+        button(
+            CREATE_ACCOUNT,
+            177,
             "VERA:CreateAccount",
             "VERA:CreateAccountHelp",
             None,
         ),
         button(
             FORGOT_PASSWORD,
-            177,
+            204,
             "VERA:ForgotPassword",
             "VERA:ForgotPasswordHelp",
             None,
         ),
         button(
             DELETE_ACCOUNT,
-            204,
+            231,
             "VERA:DeleteAccount",
             "VERA:DeleteAccountHelp",
             None,
@@ -165,17 +163,8 @@ const ONLINE_PAGE: MenuPageSpec = MenuPageSpec {
     ..PAGE
 };
 
-/// VERA online opens on the entry chooser: its two actions stand on its box
-/// over the page; Back, which leaves WOL with the welcome Main Menu's help,
-/// remains in the shell.
-const ENTRY_PAGE: MenuPageSpec = MenuPageSpec {
-    title_key: "VERA:OnlineTitle",
-    stacked: &[],
-    ..ONLINE_PAGE
-};
-
 /// Status help of `0x10F`'s children (executed `0x006040B0`).
-pub(crate) fn tooltip_key(control: u16) -> Option<&'static str> {
+pub fn tooltip_key(control: u16) -> Option<&'static str> {
     Some(match control {
         NICKNAME => "STT:WOLLoginNickname",
         PASSWORD => "STT:WOLLoginPassword",
@@ -186,10 +175,10 @@ pub(crate) fn tooltip_key(control: u16) -> Option<&'static str> {
 
 /// One WOLAPI stored credential (API+0x90 slot): nickname and password.
 #[derive(Clone, PartialEq, Eq)]
-pub(crate) struct WolCredential {
-    pub(crate) slot: u32,
-    pub(crate) nickname: String,
-    pub(crate) password: String,
+pub struct WolCredential {
+    pub slot: u32,
+    pub nickname: String,
+    pub password: String,
 }
 
 impl std::fmt::Debug for WolCredential {
@@ -208,19 +197,19 @@ impl std::fmt::Debug for WolCredential {
 /// written only by `0x72D`'s click) and the changed-password byte
 /// `0x84A238` (static data 1).
 #[derive(Clone, PartialEq, Eq)]
-pub(crate) struct WolAccountGlobals {
-    pub(crate) nickname: String,
-    pub(crate) password: String,
-    pub(crate) remember: bool,
-    pub(crate) changed: bool,
+pub struct WolAccountGlobals {
+    pub nickname: String,
+    pub password: String,
+    pub remember: bool,
+    pub changed: bool,
     /// The nickname belongs to the current automatic guest session.
-    pub(crate) generated_guest: bool,
+    pub generated_guest: bool,
     /// `[0xB73E40]`'s buffer exists. It starts null; `WOL_Main` entry
     /// assigns it from `GetAutoLogin` (`0x0077B33F`), whose result is always
     /// allocated (`0x007B4630` allocates even for null), and the string
     /// clear `0x007B5340` frees it again. The compare `0x007B4780` tells an
     /// empty allocated nickname from a null one.
-    pub(crate) nickname_allocated: bool,
+    pub nickname_allocated: bool,
 }
 
 impl std::fmt::Debug for WolAccountGlobals {
@@ -235,17 +224,15 @@ impl std::fmt::Debug for WolAccountGlobals {
 
 /// Which login controls the player sees. The legacy WOL flow opens independently.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LoginPolicy {
+pub enum LoginPolicy {
     Legacy,
-    ChooseEntry,
     Account,
 }
 
 impl LoginPolicy {
-    pub(crate) fn page_spec(self) -> &'static MenuPageSpec {
+    pub fn page_spec(self) -> &'static MenuPageSpec {
         match self {
             Self::Legacy => &PAGE,
-            Self::ChooseEntry => &ENTRY_PAGE,
             Self::Account => &ONLINE_PAGE,
         }
     }
@@ -255,7 +242,7 @@ impl WolAccountGlobals {
     /// `0x007B4780(GetAutoLogin(), [0xB73E40])`: the AutoLogin string is
     /// always allocated, so it equals a null nickname never and an
     /// allocated one by `strcmp`.
-    pub(crate) fn auto_login_names(&self, auto_login: &str) -> bool {
+    pub fn auto_login_names(&self, auto_login: &str) -> bool {
         (self.nickname_allocated || !self.nickname.is_empty()) && auto_login == self.nickname
     }
 
@@ -288,10 +275,7 @@ impl Default for WolAccountGlobals {
 }
 
 /// `strcmpi` over the stored slots 1..32: the first nonempty match.
-pub(crate) fn lookup<'a>(
-    credentials: &'a [WolCredential],
-    nickname: &str,
-) -> Option<&'a WolCredential> {
+pub fn lookup<'a>(credentials: &'a [WolCredential], nickname: &str) -> Option<&'a WolCredential> {
     credentials.iter().find(|credential| {
         LOOKUP_SLOTS.contains(&credential.slot)
             && !credential.nickname.is_empty()
@@ -305,14 +289,14 @@ fn login_ok(nickname: &str, password: &str) -> bool {
 
 /// One combo row: its text and item data (the slot).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct WolLoginRow {
-    pub(crate) nickname: String,
-    pub(crate) slot: u32,
+pub struct WolLoginRow {
+    pub nickname: String,
+    pub slot: u32,
 }
 
 /// What a `0x10F` input asks its owner to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum WolLoginAction {
+pub enum WolLoginAction {
     /// The dialog closes with `0x539` (Login) or 2 (Back): the teardown slide
     /// runs and `0x00787010` continues with the result.
     Close(u16),
@@ -330,7 +314,7 @@ pub(crate) enum WolLoginAction {
 
 /// One key or typed character into the top dialog's focused NewEdit; true
 /// when its text changed (EN_CHANGE).
-pub(crate) fn typed(ui: &mut DialogController, event: InputEvent) -> bool {
+pub fn typed(ui: &mut DialogController, event: InputEvent) -> bool {
     ui.on_input(event);
     ui.drain_events()
         .iter()
@@ -358,10 +342,8 @@ fn edit(id: u16, limit: usize) -> NodeSpec {
 /// password NewEdit is `ES_PASSWORD`, painted masked
 /// (`0x00614FDC..0x00615009`); OwnerDraw_CheckBox `0x006163A0` admits only
 /// its 18x18 icon and toggles on the press. VERA online's page has its
-/// sign-in form's fields and Remember password in their place, and the entry
-/// chooser's two buttons: one tree for both online steps, each control shown
-/// only where the step's layout gives it a rect.
-pub(crate) fn spec(policy: LoginPolicy) -> NodeSpec {
+/// sign-in form's fields and Remember password in their place.
+pub fn spec(policy: LoginPolicy) -> NodeSpec {
     let online = policy != LoginPolicy::Legacy;
     let panel = if online { &ONLINE_PAGE } else { &PAGE };
     // Enter clicks Login, or VERA online's Sign In and Play.
@@ -382,24 +364,8 @@ pub(crate) fn spec(policy: LoginPolicy) -> NodeSpec {
             .enumerate();
         let grey =
             |id| text(id, ShellAlign::H_CENTER).with(Prop::Color, Value::Rgba(ONLINE_TEXT_RGB));
-        // The chooser's buttons are its Tab stops; Left and Right move
-        // between them too ([`WolLoginState::edit_key`]).
-        let choice = |id: u16, key| {
-            NodeSpec::new(NodeKind::Button)
-                .id(id.into())
-                .label(key)
-                .with(Prop::TabStop, Value::Bool(true))
-        };
-        let centred = ShellAlign::H_CENTER | ShellAlign::V_CENTER;
-        let chooser = NodeSpec::new(NodeKind::Panel)
-            .id(CHOICE_BOX.into())
-            .child(text(CHOICE_HEADING, centred))
-            .child(text(CHOICE_COUNT, centred))
-            .child(choice(PLAY_AS_GUEST, "VERA:PlayAsGuest"))
-            .child(choice(SIGN_IN_AND_PLAY, "VERA:SignInAndPlay"));
         return NodeSpec::new(NodeKind::Dialog)
             .children(buttons)
-            .child(chooser)
             .children(fields.map(|(index, kind)| kind.spec(index)))
             .child(check(FORM_REMEMBER, "VERA:RememberPassword"))
             .child(text(HEADING_TEXT, ShellAlign::H_CENTER))
@@ -432,7 +398,7 @@ pub(crate) fn spec(policy: LoginPolicy) -> NodeSpec {
 }
 
 /// Builds `0x10F`'s controls once.
-pub(crate) fn build(ui: &mut DialogController, policy: LoginPolicy) {
+pub fn build(ui: &mut DialogController, policy: LoginPolicy) {
     if let Some(root) = ui.root_in(DIALOG) {
         page::ensure_built(ui.gui_mut(), root, || spec(policy));
     }
@@ -457,10 +423,10 @@ fn enable(
 
 /// What `0x10F` works on: the shell's widgets, the process account globals
 /// and the visit's credential store.
-pub(crate) struct LoginCx<'a> {
-    pub(crate) ui: &'a mut DialogController,
-    pub(crate) globals: &'a mut WolAccountGlobals,
-    pub(crate) credentials: &'a [WolCredential],
+pub struct LoginCx<'a> {
+    pub ui: &'a mut DialogController,
+    pub globals: &'a mut WolAccountGlobals,
+    pub credentials: &'a [WolCredential],
 }
 
 impl LoginCx<'_> {
@@ -510,22 +476,22 @@ impl LoginCx<'_> {
 
 /// Dialog `0x10F` while it exists.
 #[derive(Debug, Clone)]
-pub(crate) struct WolLoginState {
-    pub(crate) policy: LoginPolicy,
-    pub(crate) rows: Vec<WolLoginRow>,
+pub struct WolLoginState {
+    pub policy: LoginPolicy,
+    pub rows: Vec<WolLoginRow>,
     /// VERA online: the account this computer signs in to without its
     /// password.
-    pub(crate) remembered: Option<String>,
+    pub remembered: Option<String>,
     /// VERA online: the page's sign-in form.
-    pub(crate) form: Option<WolAccountForm>,
+    pub form: Option<WolAccountForm>,
     /// VERA online: the open popup.
-    pub(crate) account: Option<WolAccountForm>,
+    pub account: Option<WolAccountForm>,
 }
 
 impl WolLoginState {
     /// `0x497` (`0x0079A8E2..`), then `0x00787010`'s focus choice
     /// (`0x00787429..0x00787459`). Writes the globals as the proc does.
-    pub(crate) fn open(cx: &mut LoginCx<'_>) -> Self {
+    pub fn open(cx: &mut LoginCx<'_>) -> Self {
         build(cx.ui, LoginPolicy::Legacy);
         let rows = cx
             .credentials
@@ -572,8 +538,7 @@ impl WolLoginState {
         state
     }
 
-    /// VERA online: the page opens on the entry chooser, Play as Guest
-    /// focused. The account form starts from the last account username, and
+    /// VERA online opens directly with the last account username, and
     /// so do the popups its buttons open; a numbered guest name of the last
     /// visit is no account's and is dropped. `remembered` is the account
     /// this computer signs in to without its password; it fills an empty
@@ -582,11 +547,7 @@ impl WolLoginState {
     /// LastValid fills an empty nickname at WOL entry
     /// (`0x0077B322..0x0077B399`). VERA: online visits never read that
     /// file, so VERA.INI keeps the name instead.
-    pub(crate) fn open_online(
-        cx: &mut LoginCx<'_>,
-        remembered: Option<&str>,
-        last: Option<&str>,
-    ) -> Self {
+    pub fn open_online(cx: &mut LoginCx<'_>, remembered: Option<&str>, last: Option<&str>) -> Self {
         let globals = &mut *cx.globals;
         if std::mem::take(&mut globals.generated_guest) {
             globals.nickname.clear();
@@ -598,13 +559,17 @@ impl WolLoginState {
         {
             globals.nickname = name.to_owned();
         }
-        build(cx.ui, LoginPolicy::ChooseEntry);
-        focus_choice(cx.ui, PLAY_AS_GUEST);
+        build(cx.ui, LoginPolicy::Account);
+        crate::util::android_autofill::cancel();
+        let form = WolAccountForm::sign_in(cx.ui, &cx.globals.nickname, remembered);
+        if remembered.is_none() {
+            crate::util::android_credentials::request();
+        }
         let state = Self {
-            policy: LoginPolicy::ChooseEntry,
+            policy: LoginPolicy::Account,
             rows: Vec::new(),
             remembered: remembered.map(str::to_owned),
-            form: None,
+            form: Some(form),
             account: None,
         };
         state.refresh(cx);
@@ -614,7 +579,7 @@ impl WolLoginState {
     /// What the tree shows from the model: Play and the popup's OK enabled
     /// while their forms are right, and the combo's rows with the global
     /// nickname's selected, where its list opens.
-    pub(crate) fn refresh(&self, cx: &mut LoginCx<'_>) {
+    pub fn refresh(&self, cx: &mut LoginCx<'_>) {
         for (form, dialog, ok) in [(&self.form, DIALOG, PLAY), (&self.account, POPUP, FORM_OK)] {
             if let Some(enabled) = form.as_ref().map(|form| form.ok_enabled(cx.ui)) {
                 cx.ui
@@ -640,17 +605,10 @@ impl WolLoginState {
         );
     }
 
-    /// VERA online: the entry chooser shows, not yet the account form.
-    pub(crate) fn choosing_entry(&self) -> bool {
-        self.policy == LoginPolicy::ChooseEntry
-    }
-
-    /// A button takes clicks while it exists, shows and is enabled: the
-    /// chooser's two while it shows, the account buttons on the account
-    /// page only.
-    pub(crate) fn button_enabled(&self, ui: &DialogController, control: u16) -> bool {
+    /// A button takes clicks only when it is present and enabled.
+    pub fn button_enabled(&self, ui: &DialogController, control: u16) -> bool {
         match control {
-            PLAY_AS_GUEST | SIGN_IN_AND_PLAY => self.choosing_entry(),
+            PLAY_AS_GUEST => self.policy == LoginPolicy::Account,
             PLAY | CREATE_ACCOUNT | FORGOT_PASSWORD | DELETE_ACCOUNT
                 if self.policy != LoginPolicy::Account =>
             {
@@ -665,7 +623,7 @@ impl WolLoginState {
     }
 
     /// VERA online: the sign-in form's username as typed.
-    pub(crate) fn online_name(&self, ui: &DialogController) -> String {
+    pub fn online_name(&self, ui: &DialogController) -> String {
         self.form
             .as_ref()
             .map(|form| form.field_text(ui, 0))
@@ -690,6 +648,7 @@ impl WolLoginState {
             }
             AccountFormAction::Send(request) => Some(WolLoginAction::Send(request)),
             AccountFormAction::Close => {
+                crate::util::android_autofill::cancel();
                 self.close_account(cx.ui);
                 None
             }
@@ -698,7 +657,7 @@ impl WolLoginState {
 
     /// The pointer's control events (their cues already played): a button's
     /// click, Remember's toggle, a row picked from the nickname list.
-    pub(crate) fn handle(
+    pub fn handle(
         &mut self,
         cx: &mut LoginCx<'_>,
         events: Vec<PageEvent>,
@@ -736,7 +695,7 @@ impl WolLoginState {
     }
 
     /// CBN_SELCHANGE on `0x628` (`0x0079A26A..0x0079A3E0`).
-    pub(crate) fn select_row(&mut self, cx: &mut LoginCx<'_>, index: usize) {
+    pub fn select_row(&mut self, cx: &mut LoginCx<'_>, index: usize) {
         let globals = &mut *cx.globals;
         globals.nickname.clear();
         globals.password.clear();
@@ -763,17 +722,8 @@ impl WolLoginState {
         cx.loaded(checked);
     }
 
-    /// Activate a button. Disabled windows take no click. VERA online: the
-    /// chooser's Play as Guest enters at once under a numbered guest name,
-    /// and Sign In and Play opens the account page, whose Back returns to the
-    /// chooser; there Sign In and Play signs in with the page's form, and
-    /// every other button but Back opens its popup, which starts from the
-    /// form's username.
-    pub(crate) fn activate(
-        &mut self,
-        cx: &mut LoginCx<'_>,
-        control: u16,
-    ) -> Option<WolLoginAction> {
+    /// Play as Guest starts a numbered guest session, while Login uses the form.
+    pub fn activate(&mut self, cx: &mut LoginCx<'_>, control: u16) -> Option<WolLoginAction> {
         if !self.button_enabled(cx.ui, control) {
             return None;
         }
@@ -783,6 +733,8 @@ impl WolLoginState {
         };
         let form = match control {
             PLAY_AS_GUEST => {
+                crate::util::android_credentials::cancel();
+                crate::util::android_autofill::cancel();
                 let globals = &mut *cx.globals;
                 globals.nickname = crate::ui::wol_account::guest_nickname();
                 globals.password.clear();
@@ -790,36 +742,38 @@ impl WolLoginState {
                 globals.generated_guest = true;
                 return Some(WolLoginAction::Close(LOGIN));
             }
-            SIGN_IN_AND_PLAY => {
-                self.policy = LoginPolicy::Account;
-                self.form = Some(WolAccountForm::sign_in(
-                    cx.ui,
-                    &cx.globals.nickname,
-                    self.remembered.as_deref(),
-                ));
-                cx.ui.drop_pointer_in(DIALOG);
-                return None;
-            }
-            BACK if self.policy == LoginPolicy::Account => {
-                self.form = None;
-                self.policy = LoginPolicy::ChooseEntry;
-                cx.ui.drop_pointer_in(DIALOG);
-                focus_choice(cx.ui, PLAY_AS_GUEST);
-                return None;
+            BACK => {
+                crate::util::android_credentials::cancel();
+                return Some(WolLoginAction::Close(2));
             }
             PLAY => {
                 let action = self.form.as_mut()?.activate(cx.ui, FORM_OK);
                 return self.form_action(cx, action);
             }
             LOGIN => return Some(WolLoginAction::Close(LOGIN)),
-            BACK => return Some(WolLoginAction::Close(2)),
             MANAGE => return Some(WolLoginAction::Manage),
             FORGET => return self.forget(cx),
-            CREATE_ACCOUNT => WolAccountForm::register(cx.ui, &last),
-            FORGOT_PASSWORD => WolAccountForm::forgot(cx.ui, &last),
-            DELETE_ACCOUNT => WolAccountForm::delete(cx.ui, &last),
+            CREATE_ACCOUNT => {
+                crate::util::android_credentials::cancel();
+                // Android's password provider starts a new registration dataset.
+                let name = if cfg!(target_os = "android") {
+                    ""
+                } else {
+                    &last
+                };
+                WolAccountForm::register(cx.ui, name)
+            }
+            FORGOT_PASSWORD => {
+                crate::util::android_credentials::cancel();
+                WolAccountForm::forgot(cx.ui, &last)
+            }
+            DELETE_ACCOUNT => {
+                crate::util::android_credentials::cancel();
+                WolAccountForm::delete(cx.ui, &last)
+            }
             _ => return None,
         };
+        crate::util::android_autofill::cancel();
         self.account = Some(form);
         None
     }
@@ -836,7 +790,7 @@ impl WolLoginState {
     /// closed; the service forgets the account's remembered sign-in itself,
     /// and the sign-in form stops offering it, starting over when it shows
     /// that name.
-    pub(crate) fn account_deleted(&mut self, ui: &mut DialogController, name: &str) {
+    pub fn account_deleted(&mut self, ui: &mut DialogController, name: &str) {
         if self.remembers(name) {
             self.remembered = None;
         }
@@ -853,12 +807,14 @@ impl WolLoginState {
 
     /// Submit the account form, as gamemd's Login closes the page with the
     /// account globals set. A remembered sign-in has an empty password.
-    pub(crate) fn sign_in(
+    pub fn sign_in(
         &mut self,
         cx: &mut LoginCx<'_>,
         sign_in: AccountSignIn,
         remember: bool,
     ) -> WolLoginAction {
+        crate::util::android_credentials::cancel();
+        crate::util::android_autofill::await_authentication();
         self.close_account(cx.ui);
         cx.globals.generated_guest = false;
         cx.globals.nickname = sign_in.name;
@@ -870,11 +826,7 @@ impl WolLoginState {
     /// VERA online: a confirmed account or a new password signs in at once.
     /// A new password keeps this computer's remembered sign-in of the
     /// account.
-    pub(crate) fn signed_up(
-        &mut self,
-        cx: &mut LoginCx<'_>,
-        sign_in: AccountSignIn,
-    ) -> WolLoginAction {
+    pub fn signed_up(&mut self, cx: &mut LoginCx<'_>, sign_in: AccountSignIn) -> WolLoginAction {
         let remember = self.remembers(&sign_in.name);
         self.sign_in(cx, sign_in, remember)
     }
@@ -905,11 +857,8 @@ impl WolLoginState {
     /// Typed text, a character at a time as WM_CHAR brings it, into the
     /// focused NewEdit: each change is the proc's EN_CHANGE or
     /// CBN_EDITCHANGE. VERA online: the open popup's or else the sign-in
-    /// form's focused field takes it; the entry chooser has no field.
-    pub(crate) fn insert_text(&mut self, cx: &mut LoginCx<'_>, text: &str) {
-        if self.choosing_entry() {
-            return;
-        }
+    /// form's focused field takes it.
+    pub fn insert_text(&mut self, cx: &mut LoginCx<'_>, text: &str) {
         match self.account.as_mut().or(self.form.as_mut()) {
             Some(form) => form.insert_text(cx.ui, text),
             None => text
@@ -924,17 +873,13 @@ impl WolLoginState {
     /// (`0x0079AD1E..`); Escape is consumed by the NewEdit, the proc having no
     /// IDCANCEL case, and leaves an open nickname list open. VERA online: an
     /// open popup's OK and Cancel take them; otherwise Escape is Back, and
-    /// Enter clicks the chooser's focused button or Sign In and Play.
-    pub(crate) fn dialog_key(&mut self, cx: &mut LoginCx<'_>, key: Key) -> Option<WolLoginAction> {
+    /// Enter activates the sign-in button.
+    pub fn dialog_key(&mut self, cx: &mut LoginCx<'_>, key: Key) -> Option<WolLoginAction> {
         if key == Key::Escape && self.account.is_none() {
             return match self.policy {
                 LoginPolicy::Legacy => None,
                 _ => self.activate(cx, BACK),
             };
-        }
-        if key == Key::Enter && self.choosing_entry() {
-            let focused = choice_focus(cx.ui);
-            return self.activate(cx, focused);
         }
         self.refresh(cx);
         // On the login pages Enter is the default button even while the
@@ -952,20 +897,7 @@ impl WolLoginState {
     /// (`0x00600C70`): the two edits are the only enabled WS_TABSTOP
     /// children, and the online forms' fields theirs. An open popup takes
     /// every key.
-    pub(crate) fn edit_key(&mut self, cx: &mut LoginCx<'_>, key: Key) {
-        if self.choosing_entry() {
-            // The chooser's two buttons: Left and Right pick one, Tab
-            // either way moves to the other.
-            let to = match key {
-                Key::Left => PLAY_AS_GUEST,
-                Key::Right => SIGN_IN_AND_PLAY,
-                Key::Tab | Key::BackTab if choice_focus(cx.ui) == PLAY_AS_GUEST => SIGN_IN_AND_PLAY,
-                Key::Tab | Key::BackTab => PLAY_AS_GUEST,
-                _ => return,
-            };
-            focus_choice(cx.ui, to);
-            return;
-        }
+    pub fn edit_key(&mut self, cx: &mut LoginCx<'_>, key: Key) {
         if let Some(form) = self.account.as_mut() {
             form.edit_key(cx.ui, key);
         } else if let Some(form) = self.form.as_mut() {
@@ -974,61 +906,50 @@ impl WolLoginState {
             cx.changed(InputEvent::Key(key));
         }
     }
-
-    /// The pointer moved: a chooser button under it takes the keyboard
-    /// focus, so the lit button is the one Enter clicks.
-    pub(crate) fn pointer_moved(&self, ui: &mut DialogController) {
-        if !self.choosing_entry() {
-            return;
-        }
-        let hovered = ui
-            .hovered_node_in(DIALOG)
-            .and_then(|node| ui.gui().id_of(node))
-            .and_then(|id| u16::try_from(id).ok());
-        if let Some(id @ (PLAY_AS_GUEST | SIGN_IN_AND_PLAY)) = hovered {
-            focus_choice(ui, id);
-        }
-    }
-}
-
-/// The chooser button holding the keyboard focus; Play as Guest when none
-/// does.
-fn choice_focus(ui: &DialogController) -> u16 {
-    let gui = ui.gui();
-    gui.focused_control()
-        .and_then(|node| gui.id_of(node))
-        .and_then(|id| u16::try_from(id).ok())
-        .filter(|id| matches!(*id, PLAY_AS_GUEST | SIGN_IN_AND_PLAY))
-        .unwrap_or(PLAY_AS_GUEST)
-}
-
-/// Gives chooser button `id` the page's keyboard focus, off the edits.
-fn focus_choice(ui: &mut DialogController, id: u16) {
-    if let Some(node) = ui.control(DIALOG, id) {
-        let _ = ui.gui_mut().focus_control(node);
-    }
 }
 
 /// `0x10F` at the current screen: the family right panel, the left side at
 /// the executed relayout places (`0x0060C0C0` keeps them at every size).
 #[derive(Debug, Clone)]
-pub(crate) struct WolLoginLayout {
-    pub(crate) policy: LoginPolicy,
-    pub(crate) page: MenuPageLayout,
+pub struct WolLoginLayout {
+    pub policy: LoginPolicy,
+    pub page: MenuPageLayout,
     /// gamemd's fields (`[0x10F]`), or VERA online's left side
     /// (`[0x10F.Online]`): the welcome heading with the sign-in form's
     /// status line under it, a caption over each field, Remember password
     /// and the lobby's activity, on [`POPUP_AREA`]'s centre line.
-    pub(crate) rects: RectTable,
+    pub rects: RectTable,
 }
 
 /// VERA online: the account popups centre on the page's left side, in the
 /// shell's authored 800x600 units, clear of the art's frame and the button
 /// column, not on the whole page.
-pub(crate) const POPUP_AREA: RectPx = RectPx::new(36, 36, 560, 504);
+pub const POPUP_AREA: RectPx = RectPx::new(36, 36, 560, 504);
 
 impl WolLoginLayout {
-    pub(crate) fn page_spec(&self) -> &'static MenuPageSpec {
+    /// VERA: this page, laid out on [`crate::ui::shell::menu_page::wide_scale`],
+    /// as a wide one, its controls in the middle of the space left of the
+    /// panel.
+    pub fn widened(self) -> Self {
+        let page = self.page.widened();
+        let rects = self.rects.placed(|rect| page.wide_shifted(rect));
+        Self {
+            page,
+            rects,
+            ..self
+        }
+    }
+
+    /// [`POPUP_AREA`] on this page, which a wide one moves with its form.
+    pub fn popup_area(&self) -> RectPx {
+        let shift = match self.page.is_wide() {
+            true => self.page.wide_shift(),
+            false => 0,
+        };
+        POPUP_AREA.translate(-shift, 0)
+    }
+
+    pub fn page_spec(&self) -> &'static MenuPageSpec {
         self.policy.page_spec()
     }
 
@@ -1036,13 +957,13 @@ impl WolLoginLayout {
         self.rects.get(NICKNAME_DROP).unwrap_or_default()
     }
 
-    pub(crate) fn nickname_text_rect(&self) -> RectPx {
+    pub fn nickname_text_rect(&self) -> RectPx {
         crate::ui::skirmish_shell::combo_text_rect(self.nickname_face(), self.page.scale)
     }
 
     /// The drop list's rows. ComboDrop's internals are untraced: the list
     /// fills the template height below the face.
-    pub(crate) fn drop_rows(&self) -> i32 {
+    pub fn drop_rows(&self) -> i32 {
         let combo = layout_data::entry_of("0x10F", NICKNAME_DROP)
             .map_or(0, |e| child_window(0, 0, 0, e.rect.h).h);
         ((combo - COMBO_FACE_H - 1) / COMBO_DROPDOWN_ROW_H).max(1)
@@ -1050,35 +971,17 @@ impl WolLoginLayout {
 
     /// The combo's NewEdit takes every press on the face but the arrow zone
     /// (`combo_arrow_hit_rect`), which opens the list.
-    pub(crate) fn nickname_hit(&self) -> RectPx {
+    pub fn nickname_hit(&self) -> RectPx {
         self.page.scale.derive_rect(self.nickname_face(), |face| {
             RectPx::new(face.x, face.y, face.w - COMBO_ARROW_RESERVE_W + 1, face.h)
-        })
-    }
-
-    /// VERA online's entry chooser over the page, while it shows.
-    pub(crate) fn entry_choice(&self) -> Option<crate::ui::shell::modal::WolEntryChoiceLayout> {
-        (self.policy == LoginPolicy::ChooseEntry).then(|| {
-            crate::ui::shell::modal::wol_entry_choice_layout_on(POPUP_AREA, self.page.scale)
         })
     }
 
     /// Where control `id` stands: a button, the combo's NewEdit (in the
     /// face's text area) and face, the password, Remember and the labels, or
     /// the online sign-in form's fields ([`WolAccountForm::field_id`]),
-    /// Remember password ([`FORM_REMEMBER`]) and statics, or the entry
-    /// chooser's two buttons. A control of the other online step has none.
-    pub(crate) fn rect_of(&self, id: u16) -> Option<RectPx> {
-        if let Some(choice) = self.entry_choice() {
-            match id {
-                CHOICE_BOX => return Some(choice.dialog),
-                CHOICE_HEADING => return Some(choice.heading),
-                CHOICE_COUNT => return Some(choice.players_online),
-                PLAY_AS_GUEST => return Some(choice.guest),
-                SIGN_IN_AND_PLAY => return Some(choice.account),
-                _ => {}
-            }
-        }
+    /// Remember password ([`FORM_REMEMBER`]) and statics.
+    pub fn rect_of(&self, id: u16) -> Option<RectPx> {
         let gamemd = self.policy == LoginPolicy::Legacy;
         self.page.button_rect(id).or_else(|| match id {
             NICKNAME if gamemd => Some(self.nickname_text_rect()),
@@ -1086,13 +989,11 @@ impl WolLoginLayout {
         })
     }
 
-    pub(crate) fn new(width: i32, height: i32, scale: ShellScale, policy: LoginPolicy) -> Self {
+    pub fn new(width: i32, height: i32, scale: ShellScale, policy: LoginPolicy) -> Self {
         let (page, mut rects) =
             layout_data::menu_page(policy.page_spec(), "0x10F", scale, width, height);
         match policy {
             LoginPolicy::Legacy => {}
-            // The chooser's box stands alone over the art.
-            LoginPolicy::ChooseEntry => rects = RectTable::default(),
             LoginPolicy::Account => {
                 rects = layout_data::place("0x10F.Online", scale, width, height);
             }
@@ -1402,7 +1303,6 @@ mod tests {
         use crate::ui::shell::modal::wol_account_form_layout_on;
         let mut page = Page::new(WolAccountGlobals::default(), Vec::new());
         let mut login = WolLoginState::open_online(&mut page.cx(), None, None);
-        login.activate(&mut page.cx(), SIGN_IN_AND_PLAY);
         login.activate(&mut page.cx(), CREATE_ACCOUNT);
         let rects = wol_account_form_layout_on(POPUP_AREA, 4, crate::ui::shell::geom::RETAIL_SCALE);
         let root = page.ui.root_in(POPUP).unwrap();
@@ -1467,336 +1367,25 @@ mod tests {
     }
 
     #[test]
-    fn online_buttons_open_their_popups_from_the_forms_username() {
-        use crate::ui::wol_account::FormKind;
-        let globals = WolAccountGlobals {
-            nickname: "Boris".into(),
-            password: "previous-secret".into(),
-            remember: true,
-            ..Default::default()
-        };
-        let mut page = Page::new(globals, Vec::new());
-        let mut login = WolLoginState::open_online(&mut page.cx(), Some("Tanya"), None);
-        assert!(page.globals.password.is_empty() && !page.globals.remember);
-        login.activate(&mut page.cx(), SIGN_IN_AND_PLAY);
-        // The form starts from the last username with its password focused;
-        // the username takes a name's characters only.
-        assert_eq!(login.online_name(&page.ui), "Boris");
-        login.edit_key(&mut page.cx(), Key::BackTab);
-        login.insert_text(&mut page.cx(), " 2!");
-        assert_eq!(login.online_name(&page.ui), "Boris2");
-        for (button, kind) in [
-            (CREATE_ACCOUNT, FormKind::Register),
-            (FORGOT_PASSWORD, FormKind::Forgot),
-            (DELETE_ACCOUNT, FormKind::Delete),
-        ] {
-            assert!(login.button_enabled(&page.ui, button));
-            assert_eq!(login.activate(&mut page.cx(), button), None);
-            let form = login.account.as_ref().unwrap();
-            assert_eq!(
-                (form.kind, form.field_text(&page.ui, 0).as_str()),
-                (kind, "Boris2")
-            );
-        }
-        // Escape is the popup's Cancel.
-        assert_eq!(login.dialog_key(&mut page.cx(), Key::Escape), None);
-        assert!(login.account.is_none() && page.ui.top_id() == Some(DIALOG));
-        // Without a username Play has nothing to sign in under.
-        for _ in 0.."Boris2".len() {
-            login.edit_key(&mut page.cx(), Key::Backspace);
-        }
-        assert!(!login.button_enabled(&page.ui, PLAY));
-        assert_eq!(login.dialog_key(&mut page.cx(), Key::Enter), None);
-    }
-
-    #[test]
-    fn play_signs_in_as_a_guest_an_account_or_the_remembered_sign_in() {
-        let close = Some(WolLoginAction::Close(LOGIN));
-        // Guest entry starts a session with one activation, even with a
-        // saved account: Enter clicks the focused Play as Guest.
-        let mut page = Page::new(WolAccountGlobals::default(), Vec::new());
-        let mut login = WolLoginState::open_online(&mut page.cx(), Some("Tanya"), Some("Boris"));
-        assert!(login.choosing_entry() && login.form.is_none());
-        assert_eq!(login.dialog_key(&mut page.cx(), Key::Enter), close);
-        assert!(login.form.is_none());
-        let globals = &page.globals;
-        let suffix = globals.nickname.strip_prefix("Guest").unwrap();
-        assert!(suffix.len() == 5 && suffix.bytes().all(|byte| byte.is_ascii_digit()));
-        assert!(globals.generated_guest && globals.password.is_empty() && !globals.remember);
-        // Returning to sign-in restores the account name instead of the
-        // guest alias; with its password typed, the name signs in.
-        let mut login = WolLoginState::open_online(&mut page.cx(), None, Some("Boris"));
-        login.activate(&mut page.cx(), SIGN_IN_AND_PLAY);
-        assert!(!login.button_enabled(&page.ui, PLAY));
-        login.insert_text(&mut page.cx(), "s3cret-pw");
-        assert_eq!(login.activate(&mut page.cx(), PLAY), close);
-        assert_eq!(
-            (
-                page.globals.nickname.as_str(),
-                page.globals.password.as_str()
-            ),
-            ("Boris", "s3cret-pw")
-        );
-        // The remembered account signs in without its password.
-        page.globals = WolAccountGlobals::default();
-        let mut login = WolLoginState::open_online(&mut page.cx(), Some("Tanya"), None);
-        login.activate(&mut page.cx(), SIGN_IN_AND_PLAY);
-        assert_eq!(login.activate(&mut page.cx(), PLAY), close);
-        assert_eq!(
-            (
-                page.globals.nickname.as_str(),
-                page.globals.password.as_str()
-            ),
-            ("Tanya", "")
-        );
-        assert!(page.globals.remember);
-        // Unticking Remember password, on its box only, forgets it at once.
-        let mut login = WolLoginState::open_online(&mut page.cx(), Some("Tanya"), None);
-        login.activate(&mut page.cx(), SIGN_IN_AND_PLAY);
-        let remember = WolLoginLayout::new(
-            800,
-            600,
-            crate::ui::shell::geom::RETAIL_SCALE,
-            LoginPolicy::Account,
-        )
-        .rect_of(FORM_REMEMBER)
-        .unwrap();
-        let caption = (remember.x + 30, remember.y + 5);
-        assert_eq!(page.click(&mut login, caption), None);
-        assert!(
-            page.on(FORM_REMEMBER, Prop::Checked),
-            "the caption does not toggle"
-        );
-        assert_eq!(
-            page.click(&mut login, inside(remember)),
-            Some(WolLoginAction::ForgetSignIn)
-        );
-        assert!(!page.on(FORM_REMEMBER, Prop::Checked) && login.remembered.is_none());
-        // A press on a field gives it the keys.
-        let name_field = WolLoginLayout::new(
-            800,
-            600,
-            crate::ui::shell::geom::RETAIL_SCALE,
-            LoginPolicy::Account,
-        )
-        .rect_of(WolAccountForm::field_id(0))
-        .unwrap();
-        page.click(&mut login, inside(name_field));
-        login.insert_text(&mut page.cx(), "2");
-        assert_eq!(login.online_name(&page.ui), "Tanya2");
-    }
-
-    #[test]
-    fn a_new_password_keeps_the_remembered_sign_in() {
-        let mut page = Page::new(WolAccountGlobals::default(), Vec::new());
-        let mut login = WolLoginState::open_online(&mut page.cx(), Some("Tanya"), None);
-        assert_eq!(page.globals.nickname, "Tanya", "it fills an empty username");
-        login.activate(&mut page.cx(), SIGN_IN_AND_PLAY);
-        let reset = |name: &str| AccountSignIn {
-            name: name.into(),
-            password: "n3w-password".into(),
-        };
-        login.signed_up(&mut page.cx(), reset("tanya"));
-        assert!(page.globals.remember && page.globals.password == "n3w-password");
-        login.signed_up(&mut page.cx(), reset("Boris"));
-        assert!(
-            !page.globals.remember,
-            "another account was never remembered"
-        );
-        // Another account's sign-in form keeps its name and typed password.
-        login.form = Some(WolAccountForm::sign_in(
-            &mut page.ui,
-            "Boris",
-            Some("Tanya"),
-        ));
-        let form = login.form.as_mut().unwrap();
-        form.insert_text(&mut page.ui, "another-password");
-        login.account_deleted(&mut page.ui, "TANYA");
-        assert_eq!(login.online_name(&page.ui), "Boris");
-        assert_eq!(
-            login.form.as_ref().unwrap().field_text(&page.ui, 1),
-            "another-password"
-        );
-        login.signed_up(&mut page.cx(), reset("Tanya"));
-        assert!(!page.globals.remember, "a deleted account is forgotten");
-    }
-
-    #[test]
-    fn the_last_online_name_fills_an_empty_login_after_a_remembered_account() {
-        // The last sign-in's name comes back in the sign-in form; gamemd's
-        // Login is no button of this page.
-        let mut page = Page::new(WolAccountGlobals::default(), Vec::new());
-        let mut login = WolLoginState::open_online(&mut page.cx(), None, Some("Boris"));
-        assert_eq!(page.globals.nickname, "Boris");
-        assert_eq!(login.activate(&mut page.cx(), LOGIN), None);
-        login.activate(&mut page.cx(), SIGN_IN_AND_PLAY);
-        let form = login.form.as_ref().unwrap();
-        assert!(!form.remembered && form.field_text(&page.ui, 0) == "Boris");
-        // A remembered account still comes first.
-        page.globals = WolAccountGlobals::default();
-        WolLoginState::open_online(&mut page.cx(), Some("Tanya"), Some("Boris"));
-        assert_eq!(page.globals.nickname, "Tanya");
-        // A name typed earlier this run stays, and a saved name the lobby
-        // would refuse fills nothing.
-        page.globals = WolAccountGlobals {
-            nickname: "Alpha".into(),
-            ..Default::default()
-        };
-        WolLoginState::open_online(&mut page.cx(), None, Some("Boris"));
-        assert_eq!(page.globals.nickname, "Alpha");
-        page.globals = WolAccountGlobals::default();
-        WolLoginState::open_online(&mut page.cx(), None, Some("[New Player]"));
-        assert!(page.globals.nickname.is_empty());
-    }
-
-    #[test]
-    fn entry_choices_use_the_painted_buttons_and_back_restores_the_chooser() {
+    fn guest_is_below_login_and_back_or_escape_closes_the_online_form() {
         let mut page = Page::new(WolAccountGlobals::default(), Vec::new());
         let mut login = WolLoginState::open_online(&mut page.cx(), Some("Tanya"), None);
         let scale = crate::ui::shell::geom::shell_scale(1280, 720);
         let layout = WolLoginLayout::new(1280, 720, scale, login.policy);
-        let choice = layout.entry_choice().unwrap();
-        let center_x = |rect: RectPx| 2 * rect.x + rect.w;
-        for line in [choice.heading, choice.players_online] {
-            assert!((center_x(line) - center_x(choice.dialog)).abs() <= 2);
-        }
-        assert!(choice.heading.y + choice.heading.h <= choice.players_online.y);
-        for (button, rect) in [
-            (PLAY_AS_GUEST, choice.guest),
-            (SIGN_IN_AND_PLAY, choice.account),
-        ] {
-            assert_eq!(
-                page.hit(&layout, rect.x + rect.w / 2, rect.y + rect.h / 2),
-                Some(button)
-            );
-        }
-        assert!(choice.guest.x + choice.guest.w <= choice.account.x);
-        assert_eq!(layout.rect_of(WolAccountForm::field_id(0)), None);
-        assert!(!login.button_enabled(&page.ui, CREATE_ACCOUNT));
-        login.activate(&mut page.cx(), SIGN_IN_AND_PLAY);
-        assert_eq!(login.activate(&mut page.cx(), BACK), None);
-        assert!(login.choosing_entry());
-        // Tab moves to Sign In and Play, which Enter clicks.
-        login.edit_key(&mut page.cx(), Key::Tab);
-        assert_eq!(login.dialog_key(&mut page.cx(), Key::Enter), None);
-        assert_eq!(login.policy, LoginPolicy::Account);
-        assert!(
-            login.button_enabled(&page.ui, CREATE_ACCOUNT)
-                && login.form.as_ref().unwrap().remembered
+        let guest = layout.page.button_rect(PLAY_AS_GUEST).unwrap();
+        let sign_in = layout.page.button_rect(PLAY).unwrap();
+        assert!(guest.y >= sign_in.y + sign_in.h);
+        assert_eq!(
+            page.hit(&layout, guest.x + guest.w / 2, guest.y + guest.h / 2),
+            Some(PLAY_AS_GUEST)
         );
-        // Escape is Back, on the chooser too, where it leaves WOL.
-        assert_eq!(login.dialog_key(&mut page.cx(), Key::Escape), None);
-        assert!(login.choosing_entry());
+        assert_eq!(
+            login.activate(&mut page.cx(), BACK),
+            Some(WolLoginAction::Close(2))
+        );
         assert_eq!(
             login.dialog_key(&mut page.cx(), Key::Escape),
             Some(WolLoginAction::Close(2))
-        );
-    }
-
-    #[test]
-    fn online_page_offers_play_the_sign_in_form_and_the_account_buttons() {
-        let layout = WolLoginLayout::new(
-            800,
-            600,
-            crate::ui::shell::geom::RETAIL_SCALE,
-            LoginPolicy::Account,
-        );
-        let native = WolLoginLayout::new(
-            800,
-            600,
-            crate::ui::shell::geom::RETAIL_SCALE,
-            LoginPolicy::Legacy,
-        );
-        assert_eq!(
-            layout
-                .page
-                .buttons
-                .iter()
-                .map(|button| button.id)
-                .collect::<Vec<_>>(),
-            [PLAY, CREATE_ACCOUNT, FORGOT_PASSWORD, DELETE_ACCOUNT, BACK]
-        );
-        // Play, Create Account and Forgot Password stand where gamemd's three
-        // buttons do, Delete Account on the next 42-pixel tile below.
-        for (button, native_button) in [
-            (PLAY, LOGIN),
-            (CREATE_ACCOUNT, FORGET),
-            (FORGOT_PASSWORD, MANAGE),
-        ] {
-            assert_eq!(
-                layout.page.button_rect(button),
-                native.page.button_rect(native_button)
-            );
-        }
-        assert_eq!(
-            layout.page.button_rect(DELETE_ACCOUNT),
-            Some(RectPx::new(644, 325, 156, 42))
-        );
-        assert_eq!(
-            layout.page_spec().button(PLAY).unwrap().csf_key,
-            "VERA:SignInAndPlay"
-        );
-        let help = |id| layout.page_spec().button(id).map(|spec| spec.tooltip_key);
-        assert_eq!(help(PLAY), Some("VERA:AccountSignInPrompt"));
-        assert_eq!(help(BACK), Some("STT:WOLWelcomeBack"));
-        // The sign-in form's fields are as tall as gamemd's password field;
-        // each stands under its caption, at the same left edge.
-        let rect = |id| layout.rect_of(id).unwrap();
-        assert_eq!(native.rect_of(FORM_REMEMBER), None);
-        let mut page = Page::new(WolAccountGlobals::default(), Vec::new());
-        WolLoginState::open_online(&mut page.cx(), None, None);
-        for index in 0..2 {
-            let (caption, edit) = (
-                rect(CAPTIONS_TEXT[index]),
-                rect(WolAccountForm::field_id(index)),
-            );
-            assert_eq!(edit.h, native.rect_of(PASSWORD).unwrap().h);
-            assert_eq!((caption.x, caption.w), (edit.x, edit.w));
-            assert!(caption.y + caption.h <= edit.y);
-            assert_eq!(
-                page.hit(&layout, edit.x + 1, edit.y + 1),
-                Some(WolAccountForm::field_id(index))
-            );
-            assert_eq!(page.hit(&layout, caption.x + 1, caption.y + 1), None);
-        }
-        let remember = rect(FORM_REMEMBER);
-        assert_eq!(
-            page.hit(&layout, remember.x + 1, remember.y + 1),
-            Some(FORM_REMEMBER)
-        );
-        // Top to bottom: the heading, the status line saying what to do, the
-        // two captioned fields, Remember password and the counts, clear of
-        // the buttons and the page's own status line.
-        let rows = [
-            HEADING_TEXT,
-            STATUS_TEXT,
-            CAPTIONS_TEXT[0],
-            WolAccountForm::field_id(0),
-            CAPTIONS_TEXT[1],
-            WolAccountForm::field_id(1),
-            FORM_REMEMBER,
-            COUNTS_TEXT[0],
-            COUNTS_TEXT[1],
-        ]
-        .map(rect);
-        for pair in rows.windows(2) {
-            assert!(pair[0].y + pair[0].h <= pair[1].y, "{pair:?}");
-        }
-        for row in rows {
-            assert!(row.x + row.w < layout.page.right_panel.top.x, "{row:?}");
-            assert!(row.y + row.h < layout.page.status_help.y, "{row:?}");
-        }
-        // Every row shares the popups' centre line, and the column centres
-        // in the art's height as the popups do.
-        let centre = |rect: RectPx| 2 * rect.x + rect.w;
-        for row in rows {
-            assert_eq!(centre(row), centre(POPUP_AREA), "{row:?}");
-        }
-        let last = rect(COUNTS_TEXT[1]);
-        let middle = rect(HEADING_TEXT).y + last.y + last.h;
-        assert!(
-            (middle - (2 * POPUP_AREA.y + POPUP_AREA.h)).abs() <= 8,
-            "{middle}"
         );
     }
 

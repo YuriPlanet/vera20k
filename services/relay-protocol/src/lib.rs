@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
 //! Authenticated datagram routing and fixed-clock opaque command ordering for
 //! VERA clients. This transport owns no simulation state.
 //!
@@ -40,8 +44,8 @@ pub use sequenced::watch::{
 pub use sequenced::{
     ABSENT_MS, CHECKSUM_INTERVAL, CONTINUOUS_FLOOR, CertificatePacing, FRAME_RATES,
     MAX_FRAME_BATCHES, ORDERING_BATCH_CAPACITY, OrderEntry, OrderError, OrderEvent, OrderPace,
-    OrderStatus, OrderingCertificate, PaceLag, SUSTAIN_PERCENT, admits_rate, paced_rates,
-    turn_frames, turn_ms,
+    OrderStatus, OrderingCertificate, PaceLag, SUSTAIN_PERCENT, SpeedRefusal, admits_rate,
+    paced_rates, turn_frames, turn_ms,
 };
 
 type HmacSha256 = Hmac<Sha256>;
@@ -69,7 +73,7 @@ const KEY_DOMAIN: &[u8] = b"VERA20k relay packet key v2\0";
 const COOKIE_DOMAIN: &[u8] = b"VERA20k relay source v2\0";
 const INGRESS_PER_SECOND: u64 = 16_384;
 // Room for the lobby's 320 sessions and an hour's 640 new guests
-// (docs/lobby-protocol.md), whose tickets live 300 seconds, each at their own
+// (docs/en/lobby-protocol.md), whose tickets live 300 seconds, each at their own
 // rate. A handshake costs a few HMACs.
 const HANDSHAKES_PER_SECOND: u64 = 8192;
 const PLAYER_HANDSHAKES_PER_SECOND: u64 = 8;
@@ -856,6 +860,8 @@ pub struct OrderingCounts {
     pub slowdowns: u64,
     /// Times the clock tried a faster rate again.
     pub raises: u64,
+    /// VERA: times a player set a match's game speed (README "Speed").
+    pub speed_changes: u64,
     /// Pace reports from a player catching up or behind. Each player reports
     /// once a second, so this is about the seconds players spent catching up.
     pub catching_up_s: u64,

@@ -5,6 +5,10 @@ use super::*;
 use crate::map::entities::EntityCategory;
 use crate::rules::rule_policy::RulePolicy;
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+use crate::sim::team_script_vm::create_team;
+use crate::sim::team_script_vm::team_add_member;
+use crate::sim::world::house_by_country_index;
+use crate::sim::world::intern_rule_type_ids;
 use crate::sim::{combat::Health, game_entity::GameEntity, house_state::HouseState};
 use serde_json::Value;
 
@@ -38,7 +42,7 @@ fn all_to_hunt_action_matches_original_selector_mode_timer_and_ordinary_foot() {
     for control in controls {
         let input = &control["input"];
         let mut sim = Simulation::with_seed(31);
-        sim.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         let houses: Vec<_> = native["country_priors"]
             .as_array()
@@ -139,10 +143,10 @@ fn all_to_hunt_action_matches_original_selector_mode_timer_and_ordinary_foot() {
             })
             .collect();
         let rng = &native["rng_full_seed31"];
-        sim.scenario_rng =
+        *sim.scenario_rng =
             SimRng::from_native_state_hex_for_test(rng["scenario"].as_str().unwrap());
-        sim.main_rng = SimRng::from_native_state_hex_for_test(rng["main"].as_str().unwrap());
-        sim.mapgen_rng = SimRng::from_native_state_hex_for_test(rng["mapgen"].as_str().unwrap());
+        *sim.main_rng = SimRng::from_native_state_hex_for_test(rng["main"].as_str().unwrap());
+        *sim.mapgen_rng = SimRng::from_native_state_hex_for_test(rng["mapgen"].as_str().unwrap());
         let action = sim.trigger_runtime.definitions.trigger_types[typ].actions[0].clone();
         let actual = sim.apply_live_trigger_action(
             &action,
@@ -224,11 +228,13 @@ fn all_to_hunt_action_matches_original_selector_mode_timer_and_ordinary_foot() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn all_to_hunt_retail_all06_elapsed_enable_chain_releases_existing_gattling_team() {
     all06_elapsed_enable_chain(true);
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn all_to_hunt_retail_all06_scan_miss_marches_toward_the_player_base() {
     all06_elapsed_enable_chain(false);
 }
@@ -320,14 +326,19 @@ fn all06_elapsed_enable_chain(with_enemy: bool) {
         &rules,
         Some(&map.ini),
     );
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(false));
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
     let owner = sim.interner.get("YuriCountry").unwrap();
     assert_eq!(
-        sim.house_by_country_index(crate::rules::ruleset::CountryIdx(9), &rules),
+        house_by_country_index(
+            &sim.interner,
+            &sim.houses,
+            crate::rules::ruleset::CountryIdx(9),
+            &rules
+        ),
         Some(owner)
     );
     assert!(
@@ -340,10 +351,37 @@ fn all06_elapsed_enable_chain(with_enemy: bool) {
                 ))
     );
     let cropped = super::tests::trigger_fixture_map(&body);
-    sim.initialize_trigger_definitions(&cropped, &teams, None, None, None);
-    sim.install_team_ai_registry(&teams, &rules);
-    sim.install_authored_cell_trigger_tags(&cropped);
-    sim.classify_map_triggers(&rules);
+    initialize_trigger_definitions(
+        &sim.session,
+        &mut sim.trigger_runtime,
+        &cropped,
+        &teams,
+        None,
+        None,
+        None,
+    );
+    install_team_ai_registry(
+        &mut sim.interner,
+        &mut sim.team_script_vm,
+        &mut sim.trigger_runtime,
+        &teams,
+        &rules,
+    );
+    install_authored_cell_trigger_tags(
+        &sim.session,
+        &mut sim.scenario_rng,
+        &sim.map.resolved_terrain,
+        &mut sim.trigger_runtime,
+        &cropped,
+    );
+    classify_map_triggers(
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.houses,
+        &mut sim.trigger_runtime,
+        &rules,
+    );
     // Explicit prerequisite: Wave4 has already arrived. ALL06 starts with no
     // Yuri Foot; its whole reinforcement sequence and physical terrain are
     // outside this cropped integration. Use its real Team/TF/Script and the
@@ -365,14 +403,51 @@ fn all06_elapsed_enable_chain(with_enemy: bool) {
         }
     }
     let typ = sim.interner.get(selected["id"].as_str().unwrap()).unwrap();
-    let team = sim.create_team(typ, Some(owner), &rules).unwrap();
+    let team = create_team(
+        sim.object_placement_scope_depth(),
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.team_script_vm,
+        &sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        &mut sim.trigger_runtime,
+        typ,
+        Some(owner),
+        &rules,
+    )
+    .unwrap();
     let actors: Vec<_> = [(10, 10), (12, 10), (14, 10)]
         .into_iter()
         .map(|(x, y)| {
             let id = sim
                 .spawn_object("YTNK", "YuriCountry", x, y, 0, &rules)
                 .unwrap();
-            assert!(sim.team_add_member(team, id, false, &rules, &mut FrameEffects::default()));
+            assert!(team_add_member(
+                sim.playfield_bounds(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &mut sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.type_tech_levels,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.object_placement_scope,
+                &sim.fog,
+                &sim.house_alliances,
+                &mut sim.team_script_vm,
+                &sim.houses,
+                &sim.map,
+                &sim.ares_firestorm,
+                &mut sim.trigger_runtime,
+                team,
+                id,
+                false,
+                &rules
+            ));
             id
         })
         .collect();

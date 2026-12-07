@@ -1,5 +1,7 @@
 //! A real ground Bullet applies ROF, then normal ObjectAI expires it.
 use crate::rules::ruleset::RuleSet;
+use crate::sim::game_entity::attach_effect::receiver::validate_attached_stats_after_restore;
+use crate::sim::world::intern_rule_type_ids;
 use crate::sim::{
     combat::{TargetKind, world_fire::FireVisit},
     rng::SimRng,
@@ -56,7 +58,7 @@ fn attached_rof_parent_hit_fireat_expiry_and_restore_share_one_owner() {
         NativeF64Bits::from_bits(0x3ffc_0000_0000_0000)
     );
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     let firer = sim
         .spawn_object("FIRER", "Americans", 10, 10, 0, &rules)
         .unwrap();
@@ -67,7 +69,7 @@ fn attached_rof_parent_hit_fireat_expiry_and_restore_share_one_owner() {
         .spawn_object("DUMMY", "Russians", 10, 12, 0, &rules)
         .unwrap();
     sim.resolve_type_handles(&rules);
-    sim.scenario_rng = SimRng::new(31);
+    *sim.scenario_rng = SimRng::new(31);
     shoot(&mut sim, &rules, firer, dummy);
     let ordinary_timer = sim.entities().get(firer).unwrap().seldom.rearm_timer;
     assert!((45..=47).contains(&ordinary_timer.duration()));
@@ -83,7 +85,7 @@ fn attached_rof_parent_hit_fireat_expiry_and_restore_share_one_owner() {
         settings.rof_multiplier()
     );
     sim.session.set_binary_frame_for_test(46);
-    sim.scenario_rng = SimRng::new(31);
+    *sim.scenario_rng = SimRng::new(31);
     shoot(&mut sim, &rules, firer, dummy);
     let affected_timer = sim.entities().get(firer).unwrap().seldom.rearm_timer;
     assert!(
@@ -96,9 +98,13 @@ fn attached_rof_parent_hit_fireat_expiry_and_restore_share_one_owner() {
         .unwrap()
         .sim;
     loaded.restore_after_snapshot_load().unwrap();
-    loaded
-        .validate_attached_stats_after_restore(&rules)
-        .unwrap();
+    validate_attached_stats_after_restore(
+        &loaded.substrate.entities,
+        &loaded.substrate.pending_delete,
+        &loaded.interner,
+        &rules,
+    )
+    .unwrap();
     assert_eq!(
         loaded.entities().get(firer).unwrap().seldom.rearm_timer,
         affected_timer
@@ -115,9 +121,13 @@ fn attached_rof_parent_hit_fireat_expiry_and_restore_share_one_owner() {
         .rof_multiplier = NativeF64Bits::ONE;
     assert_ne!(loaded.state_hash(), hash);
     assert!(
-        loaded
-            .validate_attached_stats_after_restore(&rules)
-            .is_err()
+        validate_attached_stats_after_restore(
+            &loaded.substrate.entities,
+            &loaded.substrate.pending_delete,
+            &loaded.interner,
+            &rules
+        )
+        .is_err()
     );
 
     for frame in [47, 48] {
@@ -136,7 +146,7 @@ fn attached_rof_parent_hit_fireat_expiry_and_restore_share_one_owner() {
     );
     sim.session
         .set_binary_frame_for_test(46 + affected_timer.duration() as u32);
-    sim.scenario_rng = SimRng::new(31);
+    *sim.scenario_rng = SimRng::new(31);
     shoot(&mut sim, &rules, firer, dummy);
     assert!(
         (45..=47).contains(

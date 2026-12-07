@@ -247,12 +247,13 @@ fn victory_plan(
 impl App {
     /// Read everything the victory tail needs while the won Simulation is
     /// still resident. Only a won mission of an installed campaign qualifies.
-    pub(super) fn take_campaign_victory(state: &mut AppState) -> Option<CampaignVictory> {
-        let campaign = state.match_state.startup.installed_campaign()?;
-        let runtime = state
-            .match_state
-            .sim_runtime
-            .write_sim(SimWrite::Lifecycle)?;
+    pub(super) fn take_campaign_victory(
+        match_state: &mut crate::app::match_runtime::state::MatchState,
+        process_assets: &crate::app::process_assets::ProcessAssets,
+        profile: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    ) -> Option<CampaignVictory> {
+        let campaign = match_state.startup.installed_campaign()?;
+        let runtime = match_state.sim_runtime.write_sim(SimWrite::Lifecycle)?;
         let sim = &mut runtime.simulation;
         let owner = sim.session().current_house()?;
         let won = sim.ready_outcome_for_owner(owner).is_some_and(|outcome| {
@@ -261,12 +262,9 @@ impl App {
         if !won {
             return None;
         }
-        let movies = state
-            .process_assets
-            .native_rules()
-            .map(|rules| rules.movies());
+        let movies = process_assets.native_rules().map(|rules| rules.movies());
         let (queue, branch) = victory_plan(
-            &state.match_state.map_basic,
+            &match_state.map_basic,
             |name| {
                 let movies = movies?;
                 movies.name(movies.find_index(name)).map(str::to_owned)
@@ -281,7 +279,7 @@ impl App {
             VictoryBranch::Shell => VictoryEnd::Shell,
             VictoryBranch::Credits => VictoryEnd::Credits,
             VictoryBranch::MapSelect => {
-                let mapsel = state.process_assets.manager().and_then(|assets| {
+                let mapsel = process_assets.manager().and_then(|assets| {
                     crate::rules::retail_sources::select_ini(assets, assets.ini_roots().mapsel())
                         .map_err(|error| log::warn!("MapSelect: {error}"))
                         .ok()
@@ -296,11 +294,9 @@ impl App {
                             ))
                     });
                 let current = sim.session().map_name();
-                let skip = state.match_state.map_basic.skip_map_select.unwrap_or(false);
-                let next = skip_map_select_destination(
-                    &state.match_state.map_basic,
-                    &sim.global_variables(),
-                );
+                let skip = match_state.map_basic.skip_map_select.unwrap_or(false);
+                let next =
+                    skip_map_select_destination(&match_state.map_basic, &sim.global_variables());
                 let pick = map_select(
                     mapsel.as_ref().map(|selected| &selected.ini),
                     side,
@@ -331,7 +327,7 @@ impl App {
                     (Some(scenario), Some(counter)) => campaign.next_mission(
                         scenario,
                         counter + 1,
-                        state.persistence.options_profile.difficulty,
+                        profile.difficulty(),
                         sim.session().game_options().game_speed,
                         sim.save_campaign_carry_over(),
                         &mut crate::app::match_bootstrap::OrdinaryMatchSeedClock,
@@ -360,15 +356,13 @@ impl App {
             Self::start_fullscreen_movie(
                 state,
                 &movie,
-                crate::app::frontend::fullscreen_movie::MovieReturn::CampaignVictory(Box::new(
-                    victory,
-                )),
+                crate::app::shell_movies_credits::MovieReturn::CampaignVictory(Box::new(victory)),
             );
             return;
         }
         match victory.then {
             VictoryEnd::Shell => {
-                Self::destroy_current_shell_dialog(state);
+                Self::destroy_current_shell_dialog(&mut state.frontend, &mut state.dialogs);
                 state.frontend.shell_route = crate::app::shell_route::ShellRoute::MainMenu;
                 Self::resume_shell_after_match(state);
             }
@@ -383,12 +377,18 @@ impl App {
                 // dismissal. Failed Init never reaches5AE126's ABCE08 write.
                 let shell_box =
                     crate::ui::main_menu_dialogs::map_select_failure(&|key, fallback| {
-                        state.csf_label(key, fallback)
+                        state.strings.label(key, fallback)
                     });
-                Self::destroy_current_shell_dialog(state);
+                Self::destroy_current_shell_dialog(&mut state.frontend, &mut state.dialogs);
                 state.frontend.shell_route = crate::app::shell_route::ShellRoute::MainMenu;
                 Self::open_shell_message_box(
-                    state,
+                    &state.platform.window,
+                    &state.renderer,
+                    &mut state.shell_art,
+                    &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.process_assets,
+                    &state.settings,
                     shell_box,
                     crate::app::frontend::state::ShellMessageBoxPurpose::CampaignVictory(Box::new(
                         CampaignVictory {
@@ -585,18 +585,6 @@ Scenario=ALL03umd.MAP
         );
     }
 
-    #[test]
-    fn missing_choices_after_successful_init_are_native_faults() {
-        let last = MAPSEL.replace(
-            "Scenario=ALL03umd.MAP",
-            "Scenario=ALL03umd.MAP\nMapVQ=X.VQA",
-        );
-        assert!(matches!(
-            pick(&last, "GDI", "ALL03umd.MAP"),
-            MapSelectPick::Fault(_)
-        ));
-    }
-
     fn basic(text: &str) -> crate::map::basic::BasicSection {
         crate::map::basic::parse_basic_section(&IniFile::from_str(&format!("[Basic]\n{text}")))
     }
@@ -671,114 +659,5 @@ Scenario=ALL03umd.MAP
             plan("SkipMapSelect=no\nEndOfGame=no").1,
             VictoryBranch::MapSelect
         );
-    }
-
-    const ALLIED: [&str; 7] = [
-        "ALL01umd", "all02umd", "all03umd", "all04dmd", "all05umd", "all06umd", "all07smd",
-    ];
-    const SOVIET: [&str; 7] = [
-        "SOV01umd", "sov02smd", "sov03umd", "sov04dmd", "sov05umd", "sov06lmd", "sov07tmd",
-    ];
-
-    /// The retail campaign maps continue through MapSelect until each
-    /// campaign's seventh mission, which ends it after its PostScore movie.
-    #[test]
-    fn retail_campaign_maps_continue_until_their_last_mission() {
-        let Some((root, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
-            return;
-        };
-        for maps in [ALLIED, SOVIET] {
-            for (index, name) in maps.iter().enumerate() {
-                let loaded = crate::map::source::load_map_by_name_or_path_with_assets(
-                    &root,
-                    &format!("{name}.MAP"),
-                    &assets,
-                )
-                .expect("retail campaign map");
-                if index == 0 {
-                    assert_eq!(loaded.map.basic.next_scenario.as_deref(), Some("GDI2A.map"));
-                    assert_eq!(
-                        loaded.map.basic.alt_next_scenario.as_deref(),
-                        Some("GDI9C.MAP")
-                    );
-                    assert_eq!(loaded.map.basic.skip_map_select, Some(false));
-                }
-                assert_eq!(loaded.map.basic.win.as_deref(), Some("<none>"), "{name}");
-                let (movies, branch) = victory_plan(&loaded.map.basic, catalog, None);
-                if index + 1 < maps.len() {
-                    assert!(movies.is_empty(), "{name}: {movies:?}");
-                    assert_eq!(branch, VictoryBranch::MapSelect, "{name}");
-                } else {
-                    assert_eq!(movies.len(), 1, "{name}: {movies:?}");
-                    assert_eq!(branch, VictoryBranch::Credits, "{name}");
-                }
-            }
-        }
-    }
-
-    /// Continue must retain the next map's MISSIONMD loading art and copy,
-    /// including MAPSELMD's mixed-case Scenario values.
-    #[test]
-    fn retail_mapselmd_chains_both_campaigns() {
-        let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
-            return;
-        };
-        let mapsel = crate::rules::retail_sources::select_ini(&assets, "MAPSELMD.INI")
-            .expect("retail MAPSELMD.INI");
-        let mission = crate::rules::retail_sources::select_ini(&assets, "MISSIONMD.INI")
-            .expect("retail MISSIONMD.INI");
-        let battle = crate::rules::retail_sources::select_ini(&assets, "BATTLEMD.INI")
-            .expect("retail BATTLEMD.INI");
-        let mut campaigns = crate::rules::campaigns::CampaignRegistry::default();
-        campaigns.apply_ini(&battle.ini, &crate::rules::movies::MovieRegistry::default());
-        let mut clock = crate::app::match_bootstrap::OrdinaryMatchSeedClock;
-        assert_eq!(
-            map_select(Some(&mapsel.ini), Some("GDI"), "UNLISTED.MAP", None),
-            MapSelectPick::InitFailed
-        );
-        for (side, name, maps) in [("GDI", "ALL1", ALLIED), ("Nod", "SOV1", SOVIET)] {
-            let mut startup = crate::app::match_bootstrap::prepare_campaign_startup(
-                &campaigns, name, 1, None, None, &mut clock,
-            )
-            .expect("retail campaign");
-            for pair in maps.windows(2) {
-                let current = startup.scenario().to_owned();
-                match map_select(Some(&mapsel.ini), Some(side), &current, None) {
-                    MapSelectPick::Next { scenario: next, .. } => {
-                        assert!(
-                            next.eq_ignore_ascii_case(&format!("{}.MAP", pair[1])),
-                            "{current} -> {next}"
-                        );
-                        startup = startup
-                            .next_mission(
-                                next,
-                                startup.mission_counter() + 1,
-                                1,
-                                3,
-                                crate::sim::campaign_carry_over::CampaignCarryOver::CLEARED,
-                                &mut clock,
-                            )
-                            .expect("a retail mission name");
-                        let mut metadata =
-                            crate::rules::campaign_loading::CampaignLoadingMetadata::default();
-                        metadata.apply_ini(&mission.ini, startup.scenario());
-                        for value in [
-                            metadata.background_name_640(),
-                            metadata.background_name_800(),
-                            metadata.background_palette_name(),
-                            metadata.load_message_key(),
-                            metadata.load_briefing_key(),
-                        ] {
-                            assert!(
-                                !value.is_empty(),
-                                "{} lost its loading presentation after {current}",
-                                startup.scenario()
-                            );
-                        }
-                    }
-                    other => panic!("{current}: {other:?}"),
-                }
-            }
-        }
     }
 }

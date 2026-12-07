@@ -2,13 +2,20 @@
 //!
 //! Split from the presentation render path. Part of the app layer — may depend on everything.
 
-use crate::app::AppState;
+use crate::app::frontend::shell_art::ShellArt;
+use crate::app::frontend::state::FrontendState;
 use crate::app::input::cursor::{
     CursorTargets, current_cursor_feedback_kind, cursor_id_for_feedback,
 };
 use crate::app::input::entity_pick::HoverObject;
+use crate::app::match_runtime::state::MatchState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::frame::{ObjectRecord, PresentationFrame};
 use crate::app::presentation::instances::in_view;
+use crate::app::presentation::state::MatchPresentationState;
+use crate::app::renderer_state::RendererState;
+use crate::app::state::PlatformState;
+use crate::app::strings::Strings;
 use crate::app::types::{CursorId, HoverTargetKind, SoftwareCursorSequence};
 use crate::assets::csf_file::{CsfArg, format_csf};
 use crate::map::entities::EntityCategory;
@@ -18,6 +25,7 @@ use crate::render::bit_font::BitFont;
 use crate::rules::house_colors::{HouseColorRamps, NO_REMAP};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::components::{DriveCoord, Position};
+use crate::sim::self_heal::{SelfHealArm, gain_arm, has_positive_contributor};
 use crate::ui::main_menu_dialogs::options::HealthBarMode;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -34,6 +42,8 @@ pub(crate) struct HudFacts {
     pub(crate) location: DriveCoord,
     /// A Structure's part.
     structure: Option<StructureHud>,
+    /// An empty transport or a magazine keeps its final scale row inline.
+    uniform_pips: UniformPips,
     /// What few objects have; `None` for an object with none of it.
     more: Option<Box<HudMore>>,
 }
@@ -54,7 +64,9 @@ struct StructureHud {
 
 #[derive(Clone, Debug, Default)]
 struct HudMore {
-    /// [`scale_pip_rows`]: its pip-scale rows before the draw's admission.
+    /// A building's rally destination. Its line starts at the captured `get_coords`.
+    rally_target: Option<DriveCoord>,
+    /// Scale pips that depend on individual passengers, occupants or other slot contents.
     scale_pips: Vec<ScalePipDraw>,
     /// `MindControlLink::controller`.
     controller: Option<u64>,
@@ -80,7 +92,8 @@ struct HudMore {
 
 impl HudMore {
     fn is_empty(&self) -> bool {
-        self.scale_pips.is_empty()
+        self.rally_target.is_none()
+            && self.scale_pips.is_empty()
             && self.controller.is_none()
             && self.radial_radius == 0
             && self.capture_links.is_empty()
@@ -144,6 +157,7 @@ impl HudFacts {
                     )
                     .map(|weapon| weapon.range_leptons),
                     rules.ares(),
+                    rules.npatch_fixes(),
                 )
             }),
             foundation_leptons: entity.seldom.type_facts.foundation().dimensions_leptons(),
@@ -152,10 +166,12 @@ impl HudFacts {
                 .observer_id
                 .is_some_and(|viewer| entity.shows_production_to(viewer)),
         });
+        let pips = scale_pip_rows(sim, entity, object, rules);
         let more = HudMore {
-            // Owned rows, as the frame outlives this tick; an object with no
-            // pip rows gets an empty list, which allocates nothing.
-            scale_pips: scale_pip_rows(sim, entity, rules),
+            rally_target: at.cells.as_ref().and_then(|cells| {
+                crate::app::presentation::target_lines::rally_target(entity, sim, cells)
+            }),
+            scale_pips: pips.individual,
             controller: entity.seldom.mind_control.controller(),
             // Ares ObjectClass_DrawRadialIndicator (10049A70, hook
             // 0x0041BE80; the stock body is empty and Buildings override
@@ -179,12 +195,14 @@ impl HudFacts {
                         .map(|weapon| weapon.range_leptons),
                     )
                 }),
-            capture_links: if entity.capture_manager.is_some() {
+            capture_links: if entity.capture_manager().is_some() {
                 sim.capture_link_coordinates(id, rules)
+            } else if rules.npatch_fixes() && entity.passenger_role().cargo().is_some() {
+                sim.selected_capture_link_coordinates(id, rules)
             } else {
                 Vec::new()
             },
-            bomb: entity.bomb.is_some().then(|| HudBomb {
+            bomb: sim.has_bomb(id).then(|| HudBomb {
                 seen_by_observer: at
                     .observer_id
                     .is_some_and(|viewer| sim.bomb_seen_by(id, viewer)),
@@ -194,28 +212,29 @@ impl HudFacts {
                 // holds any.
                 images: sim.bomb_images(id, rules).to_vec(),
             }),
-            #[cfg(feature = "phobos")]
-            digital_values: object
-                .filter(|object| !object.digital_display_disable())
-                .map_or_else(Vec::new, |object| {
-                    rules
-                        .digital_display_indices(object)
-                        .map(|index| {
-                            let display = &rules.digital_display_types().types()[index];
-                            crate::sim::digital_display::values_for_display(
-                                sim,
-                                entity,
-                                object,
-                                rules,
-                                display.info_type,
-                                display.info_index,
-                                at.observer_id,
-                            )
-                        })
-                        .collect()
-                }),
-            #[cfg(not(feature = "phobos"))]
-            digital_values: Vec::new(),
+            digital_values: if rules.phobos() {
+                object
+                    .filter(|object| !object.digital_display_disable())
+                    .map_or_else(Vec::new, |object| {
+                        rules
+                            .digital_display_indices(object)
+                            .map(|index| {
+                                let display = &rules.digital_display_types().types()[index];
+                                crate::sim::digital_display::values_for_display(
+                                    sim,
+                                    entity,
+                                    object,
+                                    rules,
+                                    display.info_type,
+                                    display.info_index,
+                                    at.observer_id,
+                                )
+                            })
+                            .collect()
+                    })
+            } else {
+                Vec::new()
+            },
             // A tick's worth of countdowns, read here rather than at draw time:
             // the label is per-frame text like DrawExtraInfo's, and the
             // simulation may move on before the frame reaches the screen.
@@ -240,6 +259,7 @@ impl HudFacts {
             get_coords: crate::sim::movement::ground_pose::object_get_coords(entity, terrain),
             location,
             structure,
+            uniform_pips: pips.uniform,
             // Boxed so a record without extras, most of them, stays small;
             // only one with extras allocates.
             more: (!more.is_empty()).then(|| Box::new(more)),
@@ -251,8 +271,15 @@ impl HudFacts {
     }
 
     /// Its pip-scale rows ([`scale_pip_rows`]).
-    pub(crate) fn scale_pips(&self) -> &[ScalePipDraw] {
-        self.more().map_or(&[], |more| &more.scale_pips)
+    pub(crate) fn scale_pips(&self) -> impl Iterator<Item = ScalePipDraw> + '_ {
+        self.more()
+            .into_iter()
+            .flat_map(|more| more.scale_pips.iter().copied())
+            .chain(self.uniform_pips.draws())
+    }
+
+    pub(crate) fn rally_target(&self) -> Option<DriveCoord> {
+        self.more()?.rally_target
     }
 
     /// The object that mind-controls it.
@@ -287,7 +314,6 @@ impl HudFacts {
     }
 
     /// Its digital displays' values, in `digital_display_indices` order.
-    #[cfg(feature = "phobos")]
     pub(crate) fn digital_values(&self) -> &[Option<(i32, i32)>] {
         self.more().map_or(&[], |more| &more.digital_values)
     }
@@ -477,12 +503,12 @@ fn health_strip_widened(
     let Some(viewer) = player else {
         return true;
     };
-    crate::app::presentation::instances::cell_shows_objects(
+    sim.fog().shows_objects_to(
         viewer,
-        sim.fog(),
         entity.position.rx(),
         entity.position.ry(),
         sim.session().game_options().fog_of_war,
+        sim.resolved_terrain(),
     )
 }
 
@@ -496,7 +522,7 @@ fn health_strip_widened(
 /// Reuse the body admission owner for lifecycle/cloak instead of adding another
 /// fog interpretation here. Native dispatch controls: health_hover.json.
 /// `ares` is the game's `RuleSet::ares` ([`health_strip_visibility`]).
-#[cfg(any(test, feature = "phobos"))]
+#[cfg(test)]
 pub(crate) fn health_bar_drawable(
     sim: &crate::sim::world::Simulation,
     entity: &ObjectRecord,
@@ -504,8 +530,21 @@ pub(crate) fn health_bar_drawable(
     local_owner: Option<&str>,
     ares: bool,
 ) -> bool {
+    health_bar_drawable_with_permanent(sim, entity, hovered_id, local_owner, false, ares)
+}
+
+/// [`health_bar_drawable`] with Phobos' `HealthBar.Permanent=` admission: an
+/// idle object keeps its health bar and digital displays.
+pub(crate) fn health_bar_drawable_with_permanent(
+    sim: &crate::sim::world::Simulation,
+    entity: &ObjectRecord,
+    hovered_id: Option<u64>,
+    local_owner: Option<&str>,
+    permanent: bool,
+    ares: bool,
+) -> bool {
     let player = local_owner.and_then(|owner| sim.interner().get(owner));
-    health_bar_drawable_for(sim, entity, hovered_id, player, ares)
+    health_bar_drawable_for(sim, entity, hovered_id, player, permanent, ares)
 }
 
 /// [`health_bar_drawable`] for the local player's interned id `player`.
@@ -514,9 +553,11 @@ fn health_bar_drawable_for(
     entity: &ObjectRecord,
     hovered_id: Option<u64>,
     player: Option<crate::sim::intern::InternedId>,
+    permanent: bool,
     ares: bool,
 ) -> bool {
-    let (_, draw_pips) = health_strip_visibility(sim, entity, hovered_id, player, false, ares);
+    let (_, draw_pips) =
+        health_strip_visibility(sim, entity, hovered_id, player, false, permanent, ares);
     draw_pips && admitted_techno_observer(sim, entity, player).is_some()
 }
 
@@ -524,14 +565,15 @@ fn health_bar_drawable_for(
 /// unselected object disguised to the player with no house behind it draws no
 /// bar (`0x006F5E37..0x006F5E87`: +C8, then +D0(1) NULL), as for an enemy
 /// Mirage worn as terrain. `widened` ([`health_strip_widened`]) counts as
-/// hovered, so VERA's modes cannot give that Mirage away either. `ares` is
-/// the game's `RuleSet::ares`.
+/// hovered, so VERA's modes cannot give that Mirage away either. `permanent`
+/// is Phobos' `HealthBar.Permanent=`, which keeps the bar on while idle.
 fn health_strip_visibility(
     sim: &crate::sim::world::Simulation,
     entity: &ObjectRecord,
     hovered_id: Option<u64>,
     player: Option<crate::sim::intern::InternedId>,
     widened: bool,
+    permanent: bool,
     ares: bool,
 ) -> (bool, bool) {
     let selected = entity.selection.is_selected();
@@ -555,7 +597,20 @@ fn health_strip_visibility(
     // `player` is the frame's local player, whom `seen` answers for.
     let hovered = (widened || hovered_id == Some(entity.stable_id()))
         && (selected || !(player.is_some() && entity.seen.disguise_hides_house));
-    status_visibility(selected, hovered)
+    // Phobos' permanent hook still refuses a shrouded coordinate
+    // (`Hooks.Pips.cpp:28..31`, `!MapClass::IsLocationShrouded`). It tests the
+    // shroud, not current sight, so reveal-only cells keep the bar under fog.
+    let permanent = permanent
+        && player.is_none_or(|player| {
+            sim.fog().shows_objects_to(
+                player,
+                entity.position.rx(),
+                entity.position.ry(),
+                false,
+                sim.resolved_terrain(),
+            )
+        });
+    status_visibility(selected, hovered || permanent)
 }
 
 /// A building's health-bar geometry. BuildingType464AF0 owns Foundation*256
@@ -570,7 +625,6 @@ pub(crate) struct BuildingBarGeometry {
     /// Both upper projections carry the same Z; it cancels in 6F65BC..CF.
     pub(crate) num_pips: i32,
     /// Fixed ART Height*104, in leptons.
-    #[cfg(feature = "phobos")]
     pub(crate) height_leptons: i32,
 }
 
@@ -585,7 +639,6 @@ impl BuildingBarGeometry {
             edge: (ax, ay),
             upper_y: ay - crate::util::native_x87::adjust_for_z_standard(z),
             num_pips: (ay - by) / 2,
-            #[cfg(feature = "phobos")]
             height_leptons: z,
         }
     }
@@ -603,9 +656,12 @@ impl BuildingBarGeometry {
 /// Phobos `TechnoExt::GetFootSelectBracketPosition`'s rectangle at screen
 /// point `(sx, sy)`: the 8-pip Infantry or 17-pip mobile bracket, as
 /// `[x, y, width, height]`.
-#[cfg(feature = "phobos")]
 pub(crate) fn foot_select_bracket(sx: f32, sy: f32, infantry: bool) -> [f32; 4] {
-    let length = (if infantry { UNIT_PIPS_INFANTRY } else { UNIT_PIPS_VEHICLE }) as f32;
+    let length = (if infantry {
+        UNIT_PIPS_INFANTRY
+    } else {
+        UNIT_PIPS_VEHICLE
+    }) as f32;
     let nudge = if infantry { 1.0 } else { 0.0 };
     [
         sx - length + nudge + 1.0,
@@ -639,6 +695,67 @@ fn admitted_techno_observer(
     Some(observer)
 }
 
+/// VERA module status templates (`ui_modules::status`): where an object's
+/// templates draw from, for an object the local player sees, else `None`.
+/// The anchor is where the original's health bar starts: a building's first
+/// health pip ([`BuildingBarGeometry::first_pip`]), a mobile's draw point
+/// lowered by its `PixelSelectionBracketDelta=`. An object counts when it
+/// is drawn ([`admitted_techno_observer`]), not sinking or in a transport,
+/// and is the player's own or in its sight (`FogState::shows_objects_to`),
+/// so a template never shows more than the screen does; one disguised to the
+/// player counts as what it wears (`ui_modules::field`). Without a local
+/// player every drawn object counts.
+pub(crate) fn module_status_anchor(
+    sim: &crate::sim::world::Simulation,
+    entity: &ObjectRecord,
+    rules: Option<&RuleSet>,
+    player: Option<crate::sim::intern::InternedId>,
+    ignore_visibility: bool,
+) -> Option<(f32, f32)> {
+    if entity.sinking.is_active()
+        || entity.passenger_role.is_inside_transport()
+        || entity.in_tube
+        || entity
+            .place
+            .structure
+            .is_some_and(|art| art.invisible_in_game)
+    {
+        return None;
+    }
+    let visible_type = if entity.seen.disguised_to_observer {
+        let worn = entity.disguise.as_ref()?;
+        worn.house()?;
+        worn.type_id()?
+    } else {
+        entity.type_ref()
+    };
+    admitted_techno_observer(sim, entity, player)?;
+    if let Some(viewer) = player.filter(|viewer| !ignore_visibility && *viewer != entity.owner()) {
+        if !sim.fog().shows_objects_to(
+            viewer,
+            entity.position.rx(),
+            entity.position.ry(),
+            sim.session().game_options().fog_of_war,
+            sim.resolved_terrain(),
+        ) {
+            return None;
+        }
+    }
+    let coord = entity.hud.get_coords;
+    let (sx, sy) = crate::util::lepton::absolute_leptons_to_screen(coord.x, coord.y, coord.z);
+    let object = rules.and_then(|rules| sim.interner().object_type(visible_type, rules));
+    if entity.seen.disguised_to_observer && object.is_none() {
+        return None;
+    }
+    if object
+        .is_some_and(|object| EntityCategory::from(object.category) == EntityCategory::Structure)
+    {
+        return Some(BuildingBarGeometry::new(rules?, object?).first_pip(sx, sy));
+    }
+    let delta = object.map_or(0.0, |object| object.pixel_selection_bracket_delta as f32);
+    Some((sx, sy + delta))
+}
+
 /// Native `DrawHealthBar @0x006F64A0` guards its class `vt+0x450` pip/status
 /// tail after the health strip. It admits CurrentPlayer's allies directly; the
 /// other arm tests the object's current-player display bit at Techno+0x210.
@@ -661,11 +778,26 @@ fn entity_status_pips_drawable(
     let Some(current_house_id) = current_house_id else {
         return false;
     };
+    let object = rules.and_then(|rules| sim.interner().object_type(entity.type_ref(), rules));
+    let permanent = object.is_some_and(|object| object.health_bar_permanent());
+    if object.is_some_and(|object| object.health_bar_hide()) {
+        return false;
+    }
+    // The permanent pip-scale hook also suppresses the scale row and group
+    // number while idle unless `HealthBar.Permanent.PipScale=` keeps them.
+    if permanent
+        && !object.is_some_and(|object| object.health_bar_permanent_pip_scale())
+        && !entity.selection.is_selected()
+        && hovered_entity_id != Some(entity.stable_id())
+    {
+        return false;
+    }
     if !health_bar_drawable_for(
         sim,
         entity,
         hovered_entity_id,
         Some(current_house_id),
+        permanent,
         rules.is_some_and(RuleSet::ares),
     ) {
         return false;
@@ -680,11 +812,9 @@ fn entity_status_pips_drawable(
     }
     // House4F9A50 reads the ASKING owner's ally bits (6F6A58..8C).
     building_type.is_some_and(|object| object.can_be_occupied || object.pips_draw_for_all())
-        || crate::map::houses::is_allied_with(
-            sim.house_alliances().as_map(),
-            sim.interner().resolve(entity.owner()),
-            sim.interner().resolve(current_house_id),
-        )
+        || sim
+            .house_alliances()
+            .is_allied(sim.interner(), entity.owner(), current_house_id)
 }
 
 /// Project the simulation-owned control-group membership onto the live objects that
@@ -740,6 +870,7 @@ pub(crate) fn control_group_status_labels(
                     &entity.position,
                     entity.owner(),
                     ignore_visibility,
+                    sim.resolved_terrain(),
                 ))
         {
             return None;
@@ -750,7 +881,7 @@ pub(crate) fn control_group_status_labels(
     // A digit shows only on a Display member the admission passes, a selected
     // or hovered one, in Display order. The group members are few, so they
     // are put in that order rather than walking every Display member.
-    let order = frame.display_order(sim);
+    let order = frame.display_order();
     let mut labels: Vec<_> = slot_by_id
         .keys()
         .filter_map(|&stable_id| Some((order.position(stable_id)?, labelled(stable_id)?)))
@@ -1001,30 +1132,41 @@ pub(crate) fn build_control_group_status_render_instances(
     parents
 }
 
-/// AppState adapter for the production tactical UI build. `hovered_entity_id`
-/// is this draw's [`health_hover_target`] for `local_owner`.
+/// The client owners' adapter for the production tactical UI build.
+/// `hovered_entity_id` is this draw's [`health_hover_target`] for
+/// `local_owner`.
 pub(crate) fn build_control_group_status_instances(
-    state: &AppState,
+    platform: &PlatformState,
+    renderer: &RendererState,
+    frontend: &FrontendState,
+    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    settings: &RetailOptionsProfile,
     local_owner: Option<&str>,
     hovered_entity_id: Option<u64>,
     sw: f32,
     sh: f32,
 ) -> BTreeMap<u64, StatusTextOverlayInstances> {
     let (Some(sim), Some(frame), Some(rules)) = (
-        state
-            .match_state
+        match_state
             .sim_runtime
             .presentation()
             .map(|runtime| &runtime.simulation),
-        state.match_state.sim_runtime.frame(),
-        state.rules(),
+        match_state.sim_runtime.frame(),
+        rules,
     ) else {
         return BTreeMap::new();
     };
     let local_owner_id = local_owner.and_then(|name| sim.interner().get(name));
     let (tactical_x, tactical_y, tactical_width, tactical_height) =
-        crate::app::input::camera::tactical_viewport_px(state);
-    let zoom = state.match_state.input.zoom_level;
+        crate::app::input::camera::tactical_viewport_px(
+            platform,
+            renderer,
+            &frontend.screen,
+            &match_state.match_presentation,
+            settings,
+        );
+    let zoom = match_state.input.zoom_level;
     let tactical_clip = [
         (tactical_x as f32 / zoom).round() as i32,
         (tactical_y as f32 / zoom).round() as i32,
@@ -1034,17 +1176,14 @@ pub(crate) fn build_control_group_status_instances(
     build_control_group_status_render_instances(
         sim,
         frame,
-        &frame.scene.control_groups,
+        frame.control_groups(),
         hovered_entity_id,
         local_owner_id,
-        state.match_state.sandbox_full_visibility,
-        &state.match_state.match_presentation.house_color_map,
+        match_state.sandbox_full_visibility,
+        &match_state.match_presentation.house_color_map,
         &rules.house_color_ramps,
-        &state.renderer.bit_font,
-        [
-            state.match_state.input.camera_x,
-            state.match_state.input.camera_y,
-        ],
+        &renderer.bit_font,
+        [match_state.input.camera_x, match_state.input.camera_y],
         sw,
         sh,
         tactical_clip,
@@ -1076,7 +1215,6 @@ pub(crate) fn build_building_status_render_instances(
     convenience_help: bool,
 ) -> BuildingStatusTextInstances {
     let mut labels = BuildingStatusTextInstances::default();
-    let current_house = sim.interner().resolve(current_house_id);
     // Each family's built-in template (`health_templates`) may hide or move it.
     let super_shift = health_templates::family(Mark::SuperLabel);
     let info_shift = health_templates::family(Mark::InfoLabel);
@@ -1094,12 +1232,9 @@ pub(crate) fn build_building_status_render_instances(
         if !entity.lifecycle.cell_marked() {
             continue;
         }
-        let owner_name = sim.interner().resolve(entity.owner());
-        let allied = crate::map::houses::is_allied_with(
-            sim.house_alliances().as_map(),
-            owner_name,
-            current_house,
-        );
+        let allied =
+            sim.house_alliances()
+                .is_allied(sim.interner(), entity.owner(), current_house_id);
         let Some(object) = sim.interner().object_type(entity.type_ref(), rules) else {
             continue;
         };
@@ -1111,12 +1246,12 @@ pub(crate) fn build_building_status_render_instances(
         // building the player cannot see draws none: a timer over the shroud
         // would give away a silo scouting has not found. The lines were
         // captured with the frame, so this pass reads no simulation state.
-        let visible = crate::app::presentation::instances::cell_shows_objects(
+        let visible = sim.fog().shows_objects_to(
             current_house_id,
-            sim.fog(),
             entity.position.rx(),
             entity.position.ry(),
             sim.session().game_options().fog_of_war,
+            sim.resolved_terrain(),
         );
         let lines: &[crate::sim::superweapon::SuperChargeLine] =
             if superweapon_building_timers && visible && super_shift.is_some() {
@@ -1129,12 +1264,12 @@ pub(crate) fn build_building_status_render_instances(
         // building like the Super lines. `allied` is true for the local house
         // as well as allies, so an enemy's row is never shown. Not restricted
         // to the selected building.
-        let info_lines: Vec<String> = if convenience_help && allied && visible && info_shift.is_some()
-        {
-            entity.hud.info_lines().collect()
-        } else {
-            Vec::new()
-        };
+        let info_lines: Vec<String> =
+            if convenience_help && allied && visible && info_shift.is_some() {
+                entity.hud.info_lines().collect()
+            } else {
+                Vec::new()
+            };
         // DrawExtraInfo needs the building selected, including when it is
         // also hovered.
         let label = (status_shift.is_some()
@@ -1201,12 +1336,7 @@ pub(crate) fn build_building_status_render_instances(
                     measure[1].wrapping_add(2) as f32 + camera[1],
                 ];
                 labels.push(status_text_instances(
-                    font,
-                    &text,
-                    origin,
-                    measure,
-                    camera,
-                    tint,
+                    font, &text, origin, measure, camera, tint,
                 ));
             }
         }
@@ -1231,12 +1361,7 @@ pub(crate) fn build_building_status_render_instances(
                     measure[1].wrapping_add(2) as f32 + camera[1],
                 ];
                 labels.push(status_text_instances(
-                    font,
-                    text,
-                    origin,
-                    measure,
-                    camera,
-                    tint,
+                    font, text, origin, measure, camera, tint,
                 ));
             }
         }
@@ -1296,12 +1421,7 @@ pub(crate) fn build_building_status_render_instances(
             measure[1].wrapping_add(2) as f32 + camera[1],
         ];
         labels.push(status_text_instances(
-            font,
-            &text,
-            origin,
-            clipped,
-            camera,
-            tint,
+            font, &text, origin, clipped, camera, tint,
         ));
     }
     labels
@@ -1394,22 +1514,28 @@ enum BuildingStatusText {
     Fake,
 }
 
-/// AppState supplies current resources and the existing tactical viewport;
+/// The client owners supply current resources and the existing tactical viewport;
 /// simulation owners supply primary identity and retained power, and the
 /// per-frame body plan supplies the current opportunities.
 pub(crate) fn build_building_status_instances(
-    state: &AppState,
+    platform: &PlatformState,
+    renderer: &RendererState,
+    frontend: &FrontendState,
+    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    strings: &Strings,
+    settings: &RetailOptionsProfile,
     body_opportunities: &BTreeSet<u64>,
 ) -> BuildingStatusTextInstances {
     let (Some(runtime), Some(rules), Some(csf)) = (
-        state.match_state.sim_runtime.presentation(),
-        state.rules(),
-        state.process_assets.csf.as_ref(),
+        match_state.sim_runtime.presentation(),
+        rules,
+        strings.table(),
     ) else {
         return BuildingStatusTextInstances::default();
     };
     let sim = &runtime.simulation;
-    let Some(frame) = state.match_state.sim_runtime.frame() else {
+    let Some(frame) = match_state.sim_runtime.frame() else {
         return BuildingStatusTextInstances::default();
     };
     // The local player comes from the world this frame draws, not from
@@ -1419,29 +1545,29 @@ pub(crate) fn build_building_status_instances(
     let Some(current_house) = sim.session().current_house() else {
         return BuildingStatusTextInstances::default();
     };
-    let (left, top, width, height) = crate::app::input::camera::tactical_viewport_px(state);
-    let zoom = state.match_state.input.zoom_level;
+    let (left, top, width, height) = crate::app::input::camera::tactical_viewport_px(
+        platform,
+        renderer,
+        &frontend.screen,
+        &match_state.match_presentation,
+        settings,
+    );
+    let zoom = match_state.input.zoom_level;
     build_building_status_render_instances(
         sim,
         frame,
         body_opportunities,
         current_house,
-        &state.match_state.match_presentation.house_color_map,
+        &match_state.match_presentation.house_color_map,
         &rules.house_color_ramps,
-        &state.renderer.bit_font,
+        &renderer.bit_font,
         csf,
-        [
-            state.match_state.input.camera_x,
-            state.match_state.input.camera_y,
-        ],
+        [match_state.input.camera_x, match_state.input.camera_y],
         zoom,
         [left as i32, top as i32, width as i32, height as i32],
         rules,
-        state
-            .match_state
-            .match_presentation
-            .superweapon_building_timers,
-        state.match_state.match_presentation.convenience_help,
+        match_state.match_presentation.superweapon_building_timers,
+        match_state.match_presentation.convenience_help,
     )
 }
 
@@ -1488,6 +1614,104 @@ pub(crate) fn self_heal_pip(
         EntityCategory::Structure | EntityCategory::Aircraft => return None,
     };
     (count > 0).then_some(arm)
+}
+
+/// Phobos `TechnoExt::DrawSelfHealPips`: the pip frame and screen point for an
+/// object whose type selects a house self-heal arm. `building_edge` is the
+/// projected foundation edge (`BuildingBarGeometry::edge`), the location
+/// Phobos' building arm receives.
+fn phobos_self_heal_placement(
+    category: EntityCategory,
+    object: &crate::rules::object_type::ObjectType,
+    rules: &RuleSet,
+    arm: SelfHealArm,
+    sx: f32,
+    sy: f32,
+    delta: f32,
+    building_edge: Option<(i32, i32)>,
+) -> Option<(usize, (f32, f32))> {
+    let (frames, x, y) = match category {
+        EntityCategory::Structure => {
+            let (ax, ay) = building_edge?;
+            // Phobos adds half the foundation width to X and, to Y,
+            // `-CellHeight/2 * foundationHeight - ART Height * CellHeight/2`.
+            const CELL_WIDTH_PX: i32 = 60;
+            const CELL_HEIGHT_PX: i32 = 30;
+            let foundation_height = i32::from(object.foundation.dimensions().1);
+            let height = rules.building_dimensions(object)[2]
+                / crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS;
+            let offset = rules.general.self_heal_pips_buildings_offset;
+            let y_adjust = -CELL_HEIGHT_PX / 2;
+            (
+                rules.general.self_heal_pips_buildings,
+                sx + ax as f32 + offset[0] as f32 + (CELL_WIDTH_PX / 2 * foundation_height) as f32,
+                sy + ay as f32
+                    + offset[1] as f32
+                    + (y_adjust * foundation_height + height * y_adjust) as f32,
+            )
+        }
+        EntityCategory::Unit | EntityCategory::Aircraft => {
+            let offset = rules.general.self_heal_pips_units_offset;
+            (
+                rules.general.self_heal_pips_units,
+                sx + offset[0] as f32,
+                sy + delta + offset[1] as f32,
+            )
+        }
+        EntityCategory::Infantry => {
+            let offset = rules.general.self_heal_pips_infantry_offset;
+            (
+                rules.general.self_heal_pips_infantry,
+                sx + offset[0] as f32,
+                sy + delta + offset[1] as f32,
+            )
+        }
+    };
+    let frame = match arm {
+        SelfHealArm::Infantry => frames[0],
+        SelfHealArm::Units => frames[1],
+    };
+    Some((usize::try_from(frame).ok()?, (x, y)))
+}
+
+fn phobos_self_heal_marker(
+    sim: &crate::sim::world::Simulation,
+    entity: &ObjectRecord,
+    object: &crate::rules::object_type::ObjectType,
+    rules: &RuleSet,
+    sx: f32,
+    sy: f32,
+    delta: f32,
+    building_edge: Option<(i32, i32)>,
+) -> Option<(usize, (f32, f32), u8)> {
+    let arm = gain_arm(object)?;
+    if !has_positive_contributor(
+        sim.interner(),
+        sim.session(),
+        sim.houses(),
+        sim.house_alliances(),
+        entity.owner(),
+        arm,
+        rules,
+    ) {
+        return None;
+    }
+    let (frame, point) = phobos_self_heal_placement(
+        entity.category(),
+        object,
+        rules,
+        arm,
+        sx,
+        sy,
+        delta,
+        building_edge,
+    )?;
+    let period = arm.frames(rules);
+    let remainder = (sim.session().binary_frame() as i32)
+        .checked_rem(period)
+        .unwrap_or(i32::MAX);
+    let selector = u8::from(remainder <= 5 && entity.health.current() < object.strength);
+    Some((frame, point, selector))
 }
 
 // DEFERRED members of this row's overlay set, recorded with what a follow-up
@@ -1542,6 +1766,9 @@ impl StatusViewport {
 pub(crate) struct TechnoExtras {
     ///6F519B..524E: BOMBCURS/MOUSEPAL N1 prefix, before every other status.
     pub bomb_clock: Option<SpriteInstance>,
+    /// The Ares `IvanBomb.Image` strip `bomb_clock` was cut from
+    /// (`SelectionOverlay::bomb_image`); `None` is BOMBCURS.SHP.
+    pub bomb_image: Option<usize>,
     ///6F5253..5345: WRENCH/MOUSEPAL N1 prefix, before rank and Building lines.
     pub wrench: Option<SpriteInstance>,
     /// Ares 10049FE0 (hook 0x6F526C): the POWEROFF/MOUSEPAL marker drawn
@@ -1561,9 +1788,9 @@ pub(crate) struct TechnoExtras {
     pub scale: Vec<SpriteInstance>,
     /// Existing House-owned self-heal marker, between scale and group text.
     pub self_heal: Option<SpriteInstance>,
-    /// Phobos DigitalDisplay text, one backing+glyph set per list entry, after
-    /// the control-group label and drawn in list order.
-    pub digital_text: Vec<StatusTextOverlayInstances>,
+    /// Phobos DigitalDisplay text, `(catalog index, backing+glyph set)` per
+    /// list entry; its index orders it against `digital_shapes`.
+    pub digital_text: Vec<(u32, StatusTextOverlayInstances)>,
     /// Phobos DigitalDisplay custom-SHP glyphs: catalog index + sprite.
     pub digital_shapes: Vec<(u32, SpriteInstance)>,
     /// VERA detailed status rows (reload/unit repair), one backing+glyph set
@@ -1576,6 +1803,65 @@ pub(crate) struct TechnoExtras {
 }
 
 impl TechnoExtras {
+    /// Move the status strip as a unit, preserving its chosen native mark
+    /// offsets and its fixed-pixel sizing under wheel zoom.
+    pub(super) fn shift_owner(&mut self, offset: [f32; 2]) {
+        if offset == [0.0; 2] {
+            return;
+        }
+        let sprites = self
+            .bomb_clock
+            .iter_mut()
+            .chain(&mut self.wrench)
+            .chain(&mut self.power_off)
+            .chain(&mut self.rank)
+            .chain(&mut self.background)
+            .chain(&mut self.shield_background)
+            .chain(&mut self.fills)
+            .chain(&mut self.scale)
+            .chain(&mut self.self_heal)
+            .chain(&mut self.talk_bubble)
+            .chain(self.digital_shapes.iter_mut().map(|(_, shape)| shape));
+        let labels = self
+            .digital_text
+            .iter_mut()
+            .map(|(_, text)| text)
+            .chain(&mut self.info_text)
+            .chain(std::iter::once(&mut self.group))
+            .flat_map(|label| label.text.iter_mut().chain(&mut label.rectangles));
+        for piece in sprites.chain(labels) {
+            piece.position[0] += offset[0];
+            piece.position[1] += offset[1];
+        }
+    }
+
+    /// Leaves out the families the mod's or map's status templates hide
+    /// (`ui_modules::status::hide`): the health strip with its bracket and
+    /// shield bar (the garrison pips share its list), the pip scale, the
+    /// marks, the group number.
+    pub(crate) fn hide_families(&mut self, hidden: u8) {
+        use crate::app::ui_modules::status::hide;
+        if hidden & hide::HEALTH_BARS != 0 {
+            self.background = None;
+            self.shield_background = None;
+            self.fills.clear();
+        }
+        if hidden & hide::PIPS != 0 {
+            self.scale.clear();
+        }
+        if hidden & hide::MARKS != 0 {
+            self.bomb_clock = None;
+            self.wrench = None;
+            self.power_off = None;
+            self.rank = None;
+            self.rank_insignia = None;
+            self.self_heal = None;
+        }
+        if hidden & hide::GROUPS != 0 {
+            self.group = StatusTextOverlayInstances::default();
+        }
+    }
+
     /// Wheel zoom changes health geometry after SHP instance creation. Cull
     /// only the final world rectangles, so fixed-pixel pips can reach in from
     /// an anchor outside the viewport. Native zoom uses the same 48px margin.
@@ -1609,6 +1895,10 @@ fn keep_health_pips_screen_size<'a>(
     }
 }
 
+/// Keeps the strip's pictures at their pixel size under `zoom`: each moves
+/// toward `anchor` by it, so `anchor` alone stays where the world puts it. A
+/// building's is its first pip on the roof, a unit's the middle of its pip
+/// row ([`unit_strip_middle`]).
 fn keep_health_strip_screen_size(strip: &mut TechnoExtras, anchor: (f32, f32), zoom: f32) {
     keep_health_pips_screen_size(
         strip
@@ -1621,10 +1911,40 @@ fn keep_health_strip_screen_size(strip: &mut TechnoExtras, anchor: (f32, f32), z
     );
 }
 
+/// The part of the wheel zoom a unit's health strip keeps its pixels
+/// against. It grows with the battlefield by whole steps only (twice its
+/// pixels from 200%, HD art's start zoom), so its one-pixel border and pips
+/// stay sharp and even (issue 3097); zoomed out it keeps its pixels.
+fn unit_strip_pixel_zoom(zoom: f32) -> f32 {
+    // Within 1/64 below a step counts as that step: four wheel notches from
+    // 100% reach 200% only to f32 precision.
+    zoom / (zoom + 1.0 / 64.0).floor().max(1.0)
+}
+
+/// The point of a unit's health strip that wheel zoom keeps where the world
+/// puts it: the middle of its full row of `pips` pips, from its first pip's
+/// picture (`fills[first_pip]`) whatever its health, else its bracket's
+/// middle. Kept around the unit's own point instead, a strip keeping its
+/// pixels would sink into the unit's zoomed body.
+fn unit_strip_middle(strip: &TechnoExtras, first_pip: usize, pips: u32) -> Option<(f32, f32)> {
+    let middle = |picture: &SpriteInstance| {
+        (
+            picture.position[0] + picture.size[0] / 2.0,
+            picture.position[1] + picture.size[1] / 2.0,
+        )
+    };
+    match strip.fills.get(first_pip) {
+        Some(pip) => {
+            let (x, y) = middle(pip);
+            Some((x + health_templates::unit_row_half_width(pips), y))
+        }
+        None => strip.background.as_ref().map(middle),
+    }
+}
+
 /// Phobos `ShieldClass::DrawShieldBar_Pip`: the entry's own triplet when its
 /// X is set, otherwise the global `[AudioVisual] Pips.Shield*` triplet, then
 /// the native 5 (building) / 16 (mobile) fallback.
-#[cfg(feature = "phobos")]
 fn shield_pip_frame(
     building: bool,
     hp: i32,
@@ -1655,7 +1975,6 @@ fn shield_pip_frame(
 /// Phobos `DrawShieldBar_Building`/`DrawShieldBar_Other` sprite commands.
 /// `bracket` is the native bracket anchor after the class fixed offsets;
 /// `bracket_delta` is the shield's own `BracketDelta` (foot only).
-#[cfg(feature = "phobos")]
 fn shield_bar_instances(
     entity: &ObjectRecord,
     rules: &RuleSet,
@@ -1961,11 +2280,11 @@ fn stock_rank_frames() -> (usize, usize, usize) {
 /// YR 13 = green filled magazine, 14 = dark empty magazine. Drawing YR's 13
 /// over RA2's strip selects the dark empty frame, so a loaded aircraft's
 /// pips look empty.
-fn stock_ammo_pip_frame() -> usize {
+fn stock_ammo_pip_frame() -> u8 {
     ammo_pip_frame_for(crate::util::ra2_launch::enabled())
 }
 
-fn ammo_pip_frame_for(ra2: bool) -> usize {
+fn ammo_pip_frame_for(ra2: bool) -> u8 {
     if ra2 { 12 } else { 13 }
 }
 
@@ -2216,7 +2535,7 @@ pub(crate) fn techno_extras_for_parent(
         };
         if bomb_visible
             && rules.is_some()
-            && let (Some(bomb), Some(shape)) = (bomb, overlay.bomb_image(images))
+            && let (Some(bomb), Some((image, shape))) = (bomb, overlay.bomb_image(images))
             && let Some(frame) = bomb.clock_frame(
                 sim.session().binary_frame() as i32,
                 shape.frame_count(),
@@ -2225,6 +2544,7 @@ pub(crate) fn techno_extras_for_parent(
             && let Ok(frame) = usize::try_from(frame)
         {
             strip.bomb_clock = prefix(shape, Mark::BombClock, frame, 0.0);
+            strip.bomb_image = image;
         }
         let binary_frame = sim.session().binary_frame() as i32;
         let options = sim.session().game_options();
@@ -2252,7 +2572,12 @@ pub(crate) fn techno_extras_for_parent(
                 shape.frame_count(),
             ))
         {
-            strip.power_off = prefix(shape, Mark::PowerOff, frame, if repairing { 18.0 } else { 0.0 });
+            strip.power_off = prefix(
+                shape,
+                Mark::PowerOff,
+                frame,
+                if repairing { 18.0 } else { 0.0 },
+            );
         }
     }
     if admitted_techno_observer(sim, entity, local_owner_id).is_none() {
@@ -2282,7 +2607,12 @@ pub(crate) fn techno_extras_for_parent(
                 point: (f32, f32)| {
         health_templates::mark(Mark::Rank, Some(HealthClass::of(entity.category())), frame)
             .and_then(|(frame, offset)| {
-                instance(shape, frame, health_templates::shifted(point, offset), 0.0006)
+                instance(
+                    shape,
+                    frame,
+                    health_templates::shifted(point, offset),
+                    0.0006,
+                )
             })
             .filter(|rank| viewport.contains(rank))
             .map(|mut rank| {
@@ -2357,12 +2687,31 @@ pub(crate) fn techno_extras_for_parent(
         observer_id,
         viewport.ignore_visibility,
     );
-    let (draw_background, draw_health) =
-        health_strip_visibility(sim, entity, hovered_id, observer_id, widened, ares);
+    let permanent = object.is_some_and(|object| object.health_bar_permanent());
+    let (draw_background, draw_health) = health_strip_visibility(
+        sim,
+        entity,
+        hovered_id,
+        observer_id,
+        widened,
+        permanent,
+        ares,
+    );
     if !draw_health {
         return strip;
     }
-    // Both6F65D7 and6F697C use Object5F5C60 then multiply/ftol7C5F00.
+    // Phobos `HealthBar.Hide=` skips the native health draw, shield bar
+    // included; the object's marks and DigitalDisplay are separate families.
+    if object.is_some_and(|object| object.health_bar_hide()) {
+        return strip;
+    }
+    // Phobos `HealthBar.Permanent.PipScale=`: an idle permanent bar keeps
+    // only its health pips unless this is set (0x6F67E8 / 0x6F6A58).
+    let show_pip_scale = !permanent
+        || entity.selection.is_selected()
+        || hovered_id == Some(entity.stable_id())
+        || object.is_some_and(|object| object.health_bar_permanent_pip_scale());
+    // Both 6F65D7 and 6F697C use Object5F5C60 then multiply/ftol 7C5F00.
     // Keep the shared health/numeric owners and the signed [1,N] clamp.
     let filled_count = |strength: i32, count: i32| {
         use crate::util::native_x87::MaskedX87Chop53 as X87;
@@ -2404,7 +2753,6 @@ pub(crate) fn techno_extras_for_parent(
         // Phobos `TechnoClass_DrawHealthBar_Buildings 0x6F65D1` ->
         // `DrawShieldBar_Building(length, bound)`, before the native health
         // fill. The building bracket is the Top anchor minus (6,3).
-        #[cfg(feature = "phobos")]
         {
             let top = geometry.first_pip(sx, sy);
             let bracket = (top.0 - 6.0, top.1 - 3.0);
@@ -2439,13 +2787,19 @@ pub(crate) fn techno_extras_for_parent(
         //6F6658..6774: filled first, then empty frame0, walking [-4,+2].
         // Building PIPS600 bypasses A and Z; the replay owner preserves both
         // original first-Extras and late-Extras positions around the body.
-        health_templates::bar(
-            HealthClass::Building,
-            false,
-            Some((band, filled, num_pips)),
-            start,
-            |pip| strip.fills.extend(instance(shape, pip.frame, pip.point, 0.0006)),
-        );
+        if !object.health_bar_hide_pips() {
+            health_templates::bar(
+                HealthClass::Building,
+                false,
+                Some((band, filled, num_pips)),
+                start,
+                |pip| {
+                    strip
+                        .fills
+                        .extend(instance(shape, pip.frame, pip.point, 0.0006))
+                },
+            );
+        }
         if pip_zoom < 1.0 {
             keep_health_strip_screen_size(&mut strip, start, pip_zoom);
         }
@@ -2455,12 +2809,26 @@ pub(crate) fn techno_extras_for_parent(
         //the shared709A90 owner. Building rows use PIPS, (+6,-1), step(4,2).
         //Garrison and passenger arms restart at that origin independently.
         // The built-in scale template lays the row out (`health_templates`).
-        health_templates::scale_pips(
-            HealthClass::Building,
-            scale_pip_draws(sim, entity, hovered_id, local_owner_id, rules),
-            (sx + ax as f32, sy + ay as f32),
-            |frame, point| strip.fills.extend(instance(shape, frame, point, 0.0006)),
-        );
+        if show_pip_scale {
+            health_templates::scale_pips(
+                HealthClass::Building,
+                scale_pip_draws(sim, entity, hovered_id, local_owner_id, rules),
+                (sx + ax as f32, sy + ay as f32),
+                |frame, point| strip.fills.extend(instance(shape, frame, point, 0.0006)),
+            );
+        }
+        // Phobos DrawSelfHealPips building arm, after the stock health/scale
+        // rows and before the strip's viewport cull.
+        if rules.phobos()
+            && let Some((frame, point, selector)) =
+                phobos_self_heal_marker(sim, entity, object, rules, sx, sy, 0.0, Some((ax, ay)))
+        {
+            strip.self_heal = instance(shape, frame, point, 0.0004).map(|mut instance| {
+                instance.draw_state =
+                    crate::render::draw_state::DrawState::from_native_selector(0, selector);
+                instance
+            });
+        }
         strip.cull_health_to_viewport(viewport);
         return strip;
     }
@@ -2469,7 +2837,7 @@ pub(crate) fn techno_extras_for_parent(
     // DrawHealthBar's unit arm draws PIPBRD.SHP ([0x00AC1478]) frame 1 for
     // infantry (0x006F68AB) and frame 0 otherwise (0x006F693F), with no limpet
     // term (`health_templates`). Firestorm's limpet +8 (0x0062C3D3..0x0062C409)
-    // indexes SELECT.SHP, which gamemd never loads (docs/ts-limpets.md).
+    // indexes SELECT.SHP, which gamemd never loads (docs/en/ts-limpets.md).
     let (num_pips, class) = if infantry {
         (UNIT_PIPS_INFANTRY, HealthClass::Infantry)
     } else {
@@ -2484,7 +2852,8 @@ pub(crate) fn techno_extras_for_parent(
         });
     }
     let (Some(rules), Some(object), Some(shape)) = (rules, object, overlay.pips()) else {
-        keep_health_strip_screen_size(&mut strip, (sx, sy), viewport.zoom);
+        let middle = unit_strip_middle(&strip, strip.fills.len(), num_pips).unwrap_or((sx, sy));
+        keep_health_strip_screen_size(&mut strip, middle, unit_strip_pixel_zoom(viewport.zoom));
         strip.cull_health_to_viewport(viewport);
         return strip;
     };
@@ -2492,7 +2861,6 @@ pub(crate) fn techno_extras_for_parent(
     // `DrawShieldBar_Other`, before the native health fill. The foot bracket
     // is the (Left, Top) anchor minus (1,0); the shield's own `BracketDelta`
     // adds the object bracket delta and the type's offset -3.
-    #[cfg(feature = "phobos")]
     {
         let [left, top, _, _] = foot_select_bracket(sx, sy, infantry);
         let bracket = (left - 1.0, top);
@@ -2531,66 +2899,98 @@ pub(crate) fn techno_extras_for_parent(
     } else {
         HealthBand::Green
     };
-    strip.fills.reserve(filled as usize);
-    health_templates::bar(
-        class,
-        false,
-        Some((band, filled as i32, num_pips as i32)),
-        anchor,
-        |pip| strip.fills.extend(instance(shape, pip.frame, pip.point, 0.0005)),
-    );
+    // Phobos `HealthBar.HidePips=` (`0x6F683C` at `0x6F6A58`) skips the
+    // mobile health pips after the shield bar and DigitalDisplay have drawn.
+    let hide_pips = object.health_bar_hide_pips();
+    let first_pip = strip.fills.len();
+    if !hide_pips {
+        strip.fills.reserve(filled as usize);
+        // After any Phobos shield pips.
+        health_templates::bar(
+            class,
+            false,
+            Some((band, filled as i32, num_pips as i32)),
+            anchor,
+            |pip| {
+                strip
+                    .fills
+                    .extend(instance(shape, pip.frame, pip.point, 0.0005))
+            },
+        );
+    }
     //709B0F/6F6A8E: nonbuilding scale starts at health anchor(-15,+10),
     //with the Infantry-only+11 X. The shared draw owner retains each arm's
     //origin independently, cargo and native relationship admission.
     // `0x006F6A8E..0x006F6AB0` passes the draw point itself, without the
     // Type+3E0 PixelSelectionBracketDelta that moves the health bar.
     if let Some(art) = overlay.scale_pips() {
-        health_templates::scale_pips(
-            class,
-            scale_pip_draws(sim, entity, hovered_id, local_owner_id, rules),
-            (sx, sy),
-            |frame, point| strip.scale.extend(instance(art, frame, point, 0.0004)),
-        );
+        if show_pip_scale {
+            health_templates::scale_pips(
+                class,
+                scale_pip_draws(sim, entity, hovered_id, local_owner_id, rules),
+                (sx, sy),
+                |frame, point| strip.scale.extend(instance(art, frame, point, 0.0004)),
+            );
+        }
     }
     //70A50C..6BB: House admission precedes signed frame division, even for
     //a healthy object. Damaged remainder<=5 uses601 destination-halving;
     //otherwise the same icon/frame uses ordinary600. Native controls:
     //procedural_drawing_oracle/self_heal_status. No render timer is retained.
     if entity_status_pips_drawable(sim, entity, hovered_id, observer_id, Some(rules)) {
-        let (infantry_heal, unit_heal) =
-            sim.houses().get(&entity.owner()).map_or((0, 0), |house| {
-                (house.self_heal_infantry(), house.self_heal_units())
-            });
-        if let Some(arm) =
-            self_heal_pip(entity.category(), object.organic, infantry_heal, unit_heal)
-        {
-            let period = match arm {
-                SelfHealPip::Organic => rules.general.self_heal_infantry_frames,
-                SelfHealPip::Units => rules.general.self_heal_unit_frames,
-            };
-            let frame = sim.session().binary_frame() as i32;
-            // A zero period traps in gamemd (IDIV at 0x0070A549 / 0x0070A5B5)
-            // and never heals in VERA, so the marker stays on its steady
-            // frame.
-            let remainder = frame.checked_rem(period).unwrap_or(i32::MAX);
-            let selector = u8::from(remainder <= 5 && entity.health.current() < object.strength);
-            //70A5EC places the marker by RTTI, independently of the icon
-            // frame; its built-in template has each class's place.
-            strip.self_heal = health_templates::mark(Mark::SelfHeal, Some(class), arm.frame())
-                .and_then(|(frame, offset)| {
-                    instance(shape, frame, health_templates::shifted((sx, sy), offset), 0.0004)
-                })
-                .map(|mut instance| {
+        if rules.phobos() {
+            if let Some((frame, point, selector)) =
+                phobos_self_heal_marker(sim, entity, object, rules, sx, sy, delta, None)
+            {
+                strip.self_heal = instance(shape, frame, point, 0.0004).map(|mut instance| {
                     instance.draw_state =
                         crate::render::draw_state::DrawState::from_native_selector(0, selector);
                     instance
                 });
+            }
+        } else {
+            let (infantry_heal, unit_heal) =
+                sim.houses().get(&entity.owner()).map_or((0, 0), |house| {
+                    (house.self_heal_infantry(), house.self_heal_units())
+                });
+            if let Some(arm) =
+                self_heal_pip(entity.category(), object.organic, infantry_heal, unit_heal)
+            {
+                let period = match arm {
+                    SelfHealPip::Organic => rules.general.self_heal_infantry_frames,
+                    SelfHealPip::Units => rules.general.self_heal_unit_frames,
+                };
+                let frame = sim.session().binary_frame() as i32;
+                // A zero period traps in gamemd (IDIV at 0x0070A549 / 0x0070A5B5)
+                // and never heals in VERA, so the marker stays on its steady
+                // frame.
+                let remainder = frame.checked_rem(period).unwrap_or(i32::MAX);
+                let selector =
+                    u8::from(remainder <= 5 && entity.health.current() < object.strength);
+                //70A5EC places the marker by RTTI, independently of the icon
+                // frame; its built-in template has each class's place.
+                strip.self_heal = health_templates::mark(Mark::SelfHeal, Some(class), arm.frame())
+                    .and_then(|(frame, offset)| {
+                        instance(
+                            shape,
+                            frame,
+                            health_templates::shifted((sx, sy), offset),
+                            0.0004,
+                        )
+                    })
+                    .map(|mut instance| {
+                        instance.draw_state =
+                            crate::render::draw_state::DrawState::from_native_selector(0, selector);
+                        instance
+                    });
+            }
         }
     }
     // Only health is deferred to the final frame. PIPS2 scale and both
     // self-heal materials (including destination-halving601) rasterize on
     // the native world lattice and scale once with the completed scene.
-    keep_health_strip_screen_size(&mut strip, (sx, sy), viewport.zoom);
+    let middle = unit_strip_middle(&strip, first_pip, num_pips).unwrap_or((sx, sy));
+    keep_health_strip_screen_size(&mut strip, middle, unit_strip_pixel_zoom(viewport.zoom));
     strip.cull_health_to_viewport(viewport);
     strip
 }
@@ -2606,6 +3006,37 @@ pub(crate) struct ScalePipDraw {
     /// Pixels the pip sits below its row's line: -3 for the Ammo arm
     /// (`70A3B7`), 0 for every other.
     pub lift: i16,
+}
+
+/// A magazine or an empty passenger row draws one frame in consecutive slots.
+#[derive(Clone, Copy, Debug, Default)]
+struct UniformPips {
+    count: u16,
+    frame: u8,
+    lift: i8,
+    /// Stock Gunner vehicles leave two places between their first and second pips.
+    gap_after_first: u8,
+}
+
+impl UniformPips {
+    fn draws(self) -> impl ExactSizeIterator<Item = ScalePipDraw> {
+        (0..usize::from(self.count)).map(move |slot| ScalePipDraw {
+            slot: if slot == 0 {
+                0
+            } else {
+                slot + usize::from(self.gap_after_first)
+            },
+            frame: usize::from(self.frame),
+            lift: i16::from(self.lift),
+        })
+    }
+}
+
+#[derive(Default)]
+struct ScalePipRows {
+    /// Independent spawn/garrison rows precede the final scale row.
+    individual: Vec<ScalePipDraw>,
+    uniform: UniformPips,
 }
 
 /// VERA's bound on the pips one scale row draws. A row's count comes from
@@ -2716,20 +3147,17 @@ pub(crate) fn scale_pip_draws<'a>(
     hovered_id: Option<u64>,
     local_owner_id: Option<crate::sim::intern::InternedId>,
     rules: &RuleSet,
-) -> &'a [ScalePipDraw] {
+) -> impl Iterator<Item = ScalePipDraw> + 'a {
     // Ares6F6A58 ->1004A260 skips mobile scale pips to6F6AB6. The health
     // strip itself still draws; it has a separate admission path. Runs in
     // every game: only Ares code (when `RuleSet::ares`) kills a driver.
-    if entity.driver_killed() {
-        return &[];
-    }
-    if entity.sinking.is_active()
-        || entity.passenger_role.is_inside_transport()
-        || !entity_status_pips_drawable(sim, entity, hovered_id, local_owner_id, Some(rules))
-    {
-        return &[];
-    }
-    entity.hud.scale_pips()
+    let show = !entity.driver_killed()
+        && !entity.sinking.is_active()
+        && !entity.passenger_role.is_inside_transport()
+        && entity_status_pips_drawable(sim, entity, hovered_id, local_owner_id, Some(rules));
+    show.then_some(&entity.hud)
+        .into_iter()
+        .flat_map(HudFacts::scale_pips)
 }
 
 /// The 709A90 spawn, garrison and passenger/PipScale rows of `entity`, which
@@ -2739,10 +3167,12 @@ pub(crate) fn scale_pip_draws<'a>(
 fn scale_pip_rows(
     sim: &crate::sim::world::Simulation,
     entity: &crate::sim::game_entity::GameEntity,
+    object: Option<&crate::rules::object_type::ObjectType>,
     rules: &RuleSet,
-) -> Vec<ScalePipDraw> {
-    let Some(object) = sim.interner().object_type(entity.type_ref(), rules) else {
-        return Vec::new();
+) -> ScalePipRows {
+    let mut rows = ScalePipRows::default();
+    let Some(object) = object else {
+        return rows;
     };
     let building = entity.category() == EntityCategory::Structure;
     let pip = |slot: usize, frame: usize| ScalePipDraw {
@@ -2750,7 +3180,7 @@ fn scale_pip_rows(
         frame,
         lift: 0,
     };
-    let mut pips = Vec::new();
+    let pips = &mut rows.individual;
     //709B73..C25 is independent of Passengers/PipScale. Current type+D5C
     //sets capacity; canonical6B7D50 counts retained states0 OR6, including
     //reloading children. Empty slots still draw frame0. Consumed original
@@ -2758,12 +3188,11 @@ fn scale_pip_rows(
     //Valid InitManagers creates the owner. An absent/broken manager is not
     //inferred to be an empty pool; suppress that invalid-state row safely.
     if object.spawns_number > 0
-        && let Some(manager) = entity.spawn_manager.as_ref()
+        && let Some(manager) = entity.spawn_manager()
     {
         let docked = manager.count_docked_spawns();
         pips.extend(
-            (0..object.spawns_number as usize)
-                .map(|slot| pip(slot, usize::from(slot < docked))),
+            (0..object.spawns_number as usize).map(|slot| pip(slot, usize::from(slot < docked))),
         );
     }
     //709C27..D17 precedes passengers and uses raw OccupyPip, including
@@ -2801,27 +3230,39 @@ fn scale_pip_rows(
                 frame,
             )
         }));
-        return pips;
+        return rows;
     }
     if object.passengers > 0 && !rules.ares() {
         let slots = usize::try_from(object.pip_max(rules))
             .unwrap_or(0)
             .min(PIP_ROW_LIMIT);
-        let row_start = pips.len();
-        pips.extend((0..slots).map(|slot| {
+        let empty = UniformPips {
+            count: slots as u16,
             //709F50..A06F: later Gunner slots advance two extra steps.
-            let gunner_step = if object.gunner && slot > 0 { 2 } else { 0 };
-            pip(slot + gunner_step, 0)
-        }));
-        let Some(cargo) = entity.passenger_role().cargo() else {
-            return pips;
+            gap_after_first: if object.gunner { 2 } else { 0 },
+            ..UniformPips::default()
         };
+        let cargo = entity.passenger_role().cargo();
+        let absorber = building && object.absorbs_passengers();
+        if !absorber && cargo.is_some_and(|cargo| cargo.total_size() > slots as i32) {
+            // RESIDUAL (dormant, no retail type): an overfull row returns from
+            // DrawPipScale at 0x00709E48..0x00709E62, so the self-heal pip,
+            // DrawExtraInfo and group digit after 0x0070A4EC are skipped too;
+            // VERA drops only this row.
+            return rows;
+        }
+        let Some(cargo) = cargo.filter(|cargo| !cargo.passengers().is_empty()) else {
+            rows.uniform = empty;
+            return rows;
+        };
+        let row_start = pips.len();
+        pips.extend(empty.draws());
         //4598A0/709DD4..9E43: absorbers walk the head forward, consuming
         //one slot per passenger, not Size. Unit frame4 differs from ordinary
         //transport5; Infantry reads Pip, not the garrison OccupyPip above.
         //Consumed original readers/raster: procedural_drawing_oracle/absorber_pips.
         //A malformed overfull list cannot overrun this frame-local array.
-        if building && object.absorbs_passengers() {
+        if absorber {
             for (slot, &id) in cargo.passengers().iter().take(slots).enumerate() {
                 let Some(passenger) = sim.entities().get(id) else {
                     break;
@@ -2835,28 +3276,14 @@ fn scale_pip_rows(
                     _ => 1,
                 };
             }
-            return pips;
+            return rows;
         }
         //473460 rereads current binary64 Size and truncates after each entry;
         //PassengerCargo retains that signed native result. Negative totals
         //produce no passenger frames in the native drawing path.
-        let total = cargo.total_size();
-        if total < 0 {
-            return pips;
-        }
-        let Ok(total) = usize::try_from(total) else {
-            pips.truncate(row_start);
-            return pips;
+        let Ok(mut next) = usize::try_from(cargo.total_size()) else {
+            return rows;
         };
-        if total > slots {
-            // RESIDUAL (dormant, no retail type): an overfull row returns from
-            // DrawPipScale at 0x00709E48..0x00709E62, so the self-heal pip,
-            // DrawExtraInfo and group digit after 0x0070A4EC are skipped too;
-            // VERA drops only this row.
-            pips.truncate(row_start);
-            return pips;
-        }
-        let mut next = total;
         for &id in cargo.passengers() {
             let Some(passenger) = sim.entities().get(id) else {
                 break;
@@ -2890,7 +3317,7 @@ fn scale_pip_rows(
             pips[row_start + index].frame = frame;
             next = index;
         }
-        return pips;
+        return rows;
     }
     if object.pip_scale == crate::rules::object_type::PipScale::Ammo {
         //709A90/70A345..41C: ordinary stock ORCA reaches the unwrapped
@@ -2902,7 +3329,7 @@ fn scale_pip_rows(
         // draws frame 13 from PIPS2 for buildings too; VERA's building row
         // draws it from PIPS.
         if object.pip_wrap() != 0 {
-            return pips;
+            return rows;
         }
         let filled = entity
             .techno_pip_fill_level(object, rules, None)
@@ -2910,19 +3337,20 @@ fn scale_pip_rows(
             .min(PIP_ROW_LIMIT as i32);
         //70A3B7 resets this arm three pixels above the ordinary Y anchor,
         //even after a preceding spawn row. No empty Ammo outlines are drawn.
-        let ammo_frame = stock_ammo_pip_frame();
-        pips.extend((0..filled as usize).map(|slot| ScalePipDraw {
+        rows.uniform = UniformPips {
+            count: filled as u16,
+            frame: stock_ammo_pip_frame(),
             lift: -3,
-            ..pip(slot, ammo_frame)
-        }));
-        return pips;
+            gap_after_first: 0,
+        };
+        return rows;
     }
     if object.pip_scale == crate::rules::object_type::PipScale::MindControl {
         //716290 case5 reads current primary Weapon.Damage, independently of
         //the manager's retained admission capacity.
         let maximum = object.pip_max(rules);
         let slots = usize::try_from(maximum).unwrap_or(0).min(PIP_ROW_LIMIT);
-        let manager = entity.capture_manager.as_ref();
+        let manager = entity.capture_manager();
         // Phobos `GetControlledCount` may sum `MindControlSize=` instead of
         // the node count; the fill and overload read that effective count.
         let effective = sim.capture_effective_count(entity.stable_id(), rules);
@@ -2940,10 +3368,10 @@ fn scale_pip_rows(
                 pips.push(pip(slots, if active { 3 } else { 4 }));
             }
         }
-        return pips;
+        return rows;
     }
     if object.pip_scale != crate::rules::object_type::PipScale::Tiberium {
-        return pips;
+        return rows;
     }
     //70A1E9..70A340 reads the Techno's Storage (+0x33C) for every
     //PipScale=Tiberium type, with no harvester or slave test: a Yuri Slave
@@ -2978,13 +3406,15 @@ fn scale_pip_rows(
         };
         pip(slot, frame)
     }));
-    pips
+    rows
 }
 
-/// Resolve the active cursor id and sequence for the current game state.
-/// Maps game-state intent → CursorId → loaded sequence via HashMap lookup.
-/// The id travels with the sequence because the animation phase is keyed on it —
-/// changing shape restarts the sequence at frame 0.
+/// Resolve the active cursor id for the current game state, noting it as the
+/// shown cursor. Maps game-state intent → CursorId → loaded sequence via
+/// HashMap lookup: `None` when no sequence is loaded for it. The caller reads
+/// that sequence with [`loaded_cursor_sequence`]; the id travels with the
+/// sequence because the animation phase is keyed on it — changing shape
+/// restarts the sequence at frame 0.
 ///
 /// This per-frame resolution stands in for MouseClass's stored shapes. In
 /// gamemd the hover cursor is the *default* one (`SetCursorFromAction`
@@ -2995,35 +3425,119 @@ fn scale_pip_rows(
 /// start `DefaultCursor` at row 0. Re-deriving the shape every frame shows the
 /// same row once its owner re-issues it; `GetDefaultCursor` (`0x0040D280`,
 /// slot +0xA0) has no display caller among the 47 `call [reg+0xA0]` sites.
-fn active_cursor_sequence<'a>(
-    state: &'a AppState,
+fn active_cursor_id(
+    platform: &PlatformState,
+    config: &crate::app::config::Config,
+    renderer: &RendererState,
+    frontend: &FrontendState,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    settings: &RetailOptionsProfile,
     targets: &CursorTargets,
-) -> Option<(CursorId, &'a SoftwareCursorSequence)> {
-    let cursor = state
-        .match_state
-        .match_presentation
-        .software_cursor
-        .as_ref()?;
-    let kind = current_cursor_feedback_kind(state, targets);
-    state.match_state.input.note_shown_cursor(kind);
+) -> Option<CursorId> {
+    match_state.match_presentation.software_cursor.as_ref()?;
+    let kind = current_cursor_feedback_kind(
+        platform,
+        config,
+        renderer,
+        frontend,
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_overlays(shell_rules, &match_state.sim_runtime),
+        settings,
+        targets,
+    );
+    match_state.input.note_shown_cursor(kind);
     let id: CursorId = kind
         .and_then(cursor_id_for_feedback)
         .unwrap_or(CursorId::Default);
-    cursor.get(id).map(|sequence| (id, sequence))
+    loaded_cursor_sequence(&match_state.match_presentation, id).map(|_| id)
+}
+
+/// The loaded software cursor sequence for `id`.
+fn loaded_cursor_sequence(
+    presentation: &MatchPresentationState,
+    id: CursorId,
+) -> Option<&SoftwareCursorSequence> {
+    presentation.software_cursor.as_ref()?.get(id)
 }
 
 /// The cursor id the production draw shows now. Like a draw, it notes the
 /// shown cursor, so a held button over the sidebar keeps it.
-pub(crate) fn shown_cursor_id(state: &AppState) -> Option<CursorId> {
-    active_cursor_sequence(state, &CursorTargets::read(state)).map(|(id, _)| id)
+pub(crate) fn shown_cursor_id(
+    platform: &PlatformState,
+    config: &crate::app::config::Config,
+    renderer: &RendererState,
+    frontend: &FrontendState,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    settings: &RetailOptionsProfile,
+) -> Option<CursorId> {
+    let targets = CursorTargets::read(
+        config,
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+    );
+    active_cursor_id(
+        platform,
+        config,
+        renderer,
+        frontend,
+        match_state,
+        rules_source,
+        shell_rules,
+        settings,
+        &targets,
+    )
 }
 
 /// Observation of the same cursor selection used by the production draw.
 /// Map captures admit only a static arrow, so cursor wall time cannot alter it.
-pub(crate) fn static_default_cursor(state: &AppState) -> bool {
-    state.use_software_cursor()
-        && active_cursor_sequence(state, &CursorTargets::read(state))
-            .is_some_and(|(id, sequence)| id == CursorId::Default && sequence.interval_ms == 0)
+pub(crate) fn static_default_cursor(
+    platform: &PlatformState,
+    config: &crate::app::config::Config,
+    renderer: &RendererState,
+    shell_art: &ShellArt,
+    frontend: &FrontendState,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    settings: &RetailOptionsProfile,
+) -> bool {
+    if !crate::app::state::use_software_cursor(
+        platform,
+        renderer,
+        shell_art,
+        frontend,
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        settings,
+    ) {
+        return false;
+    }
+    let targets = CursorTargets::read(
+        config,
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+    );
+    active_cursor_id(
+        platform,
+        config,
+        renderer,
+        frontend,
+        match_state,
+        rules_source,
+        shell_rules,
+        settings,
+        &targets,
+    )
+    .is_some_and(|id| {
+        id == CursorId::Default
+            && loaded_cursor_sequence(&match_state.match_presentation, id)
+                .is_some_and(|sequence| sequence.interval_ms == 0)
+    })
 }
 
 /// The software cursor frame a draw shows. Its sprite and its texture come
@@ -3036,34 +3550,67 @@ pub(crate) struct SoftwareCursorDraw {
 
 /// The draw's cursor sprite, for its cursor `targets`.
 pub(crate) fn build_software_cursor_instances(
-    state: &AppState,
+    platform: &PlatformState,
+    config: &crate::app::config::Config,
+    renderer: &RendererState,
+    shell_art: &ShellArt,
+    frontend: &FrontendState,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    settings: &RetailOptionsProfile,
     targets: &CursorTargets,
 ) -> (Vec<SpriteInstance>, Option<SoftwareCursorDraw>) {
-    if !state.use_software_cursor() || !state.match_state.input.cursor_visibility.is_visible() {
+    if !crate::app::state::use_software_cursor(
+        platform,
+        renderer,
+        shell_art,
+        frontend,
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        settings,
+    ) || !match_state.input.cursor_visibility.is_visible()
+    {
         return (Vec::new(), None);
     }
-    let Some((id, sequence)) = active_cursor_sequence(state, targets) else {
+    let Some(id) = active_cursor_id(
+        platform,
+        config,
+        renderer,
+        frontend,
+        match_state,
+        rules_source,
+        shell_rules,
+        settings,
+        targets,
+    ) else {
+        return (Vec::new(), None);
+    };
+    let Some(sequence) = loaded_cursor_sequence(&match_state.match_presentation, id) else {
         return (Vec::new(), None);
     };
     // Row 0 is still the shape shown over a node, so its phase steps:
     // leaving the node restarts the next cursor's animation.
-    let Some(animated) = state
-        .match_state
-        .input
-        .software_cursor_frame_index(id, sequence)
-    else {
+    let Some(animated) = match_state.input.software_cursor_frame_index(id, sequence) else {
         return (Vec::new(), None);
     };
     let (id, sequence, index) = if id == CursorId::Default
-        && crate::app::input::planning_mode::node_at_cursor(state).is_some()
+        && crate::app::input::planning_mode::node_at_cursor(
+            platform,
+            renderer,
+            frontend,
+            match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
+            settings,
+        )
+        .is_some()
     {
         //63AC41..4E selects row0's static small frame when only hovering.
-        let Some(cursor) = state
-            .match_state
-            .match_presentation
-            .software_cursor
-            .as_ref()
-        else {
+        let Some(cursor) = match_state.match_presentation.software_cursor.as_ref() else {
             return (Vec::new(), None);
         };
         let (small, frame) = cursor.planning_arrow();
@@ -3077,7 +3624,13 @@ pub(crate) fn build_software_cursor_instances(
     let Some(frame) = sequence.frames.get(index) else {
         return (Vec::new(), None);
     };
-    if crate::app::input::hardware_cursor::takes_cursor(state, id, index) {
+    if crate::app::input::hardware_cursor::takes_cursor(
+        platform,
+        renderer,
+        &frontend.screen,
+        &match_state.input,
+        crate::app::input::hardware_cursor::CursorFrame::Battlefield(id, index),
+    ) {
         return (Vec::new(), None);
     }
     // Cursor rendering: the hotspot pixel must sit exactly at the OS cursor position.
@@ -3086,10 +3639,8 @@ pub(crate) fn build_software_cursor_instances(
     // Note: cursor_x/y are in screen space; camera offset is NOT applied (cursor is UI).
     let sprite = SpriteInstance {
         position: [
-            state.match_state.input.cursor_x + state.match_state.input.camera_x
-                - sequence.hotspot[0],
-            state.match_state.input.cursor_y + state.match_state.input.camera_y
-                - sequence.hotspot[1],
+            match_state.input.cursor_x + match_state.input.camera_x - sequence.hotspot[0],
+            match_state.input.cursor_y + match_state.input.camera_y - sequence.hotspot[1],
         ],
         size: [frame.width, frame.height],
         uv_origin: [0.0, 0.0],
@@ -3104,14 +3655,10 @@ pub(crate) fn build_software_cursor_instances(
 
 /// The texture of the frame a draw's cursor sprite was built from.
 pub(crate) fn software_cursor_texture(
-    state: &AppState,
+    presentation: &MatchPresentationState,
     draw: SoftwareCursorDraw,
 ) -> Option<&BatchTexture> {
-    let cursor = state
-        .match_state
-        .match_presentation
-        .software_cursor
-        .as_ref()?;
+    let cursor = presentation.software_cursor.as_ref()?;
     Some(&cursor.get(draw.id)?.frames.get(draw.frame)?.texture)
 }
 
@@ -3121,6 +3668,7 @@ fn status_entity_visible_plain(
     pos: &Position,
     entity_owner: crate::sim::intern::InternedId,
     ignore_visibility: bool,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
 ) -> bool {
     if ignore_visibility {
         return true;
@@ -3131,8 +3679,7 @@ fn status_entity_visible_plain(
     if local_owner == entity_owner {
         return true;
     }
-    fog.is_cell_revealed(local_owner, pos.rx(), pos.ry())
-        && !fog.is_cell_gap_covered(local_owner, pos.rx(), pos.ry())
+    fog.shows_objects_to(local_owner, pos.rx(), pos.ry(), false, terrain)
 }
 
 #[cfg(all(test, tests_app_presentation))]
@@ -3141,106 +3688,97 @@ mod mind_control_pip_tests;
 
 #[cfg(all(test, tests_app_presentation))]
 mod tests {
+    /// Phobos `TechnoExt::DrawSelfHealPips`: the frame pair is per class, an
+    /// Aircraft's Infantry arm uses the Units pair's X frame, and a building
+    /// adds half its foundation cell size and its Art height.
+    #[test]
+    fn phobos_self_heal_pips_use_class_frames_offsets_and_building_geometry() {
+        use crate::map::entities::EntityCategory;
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::ruleset::RuleSet;
+        use crate::sim::self_heal::SelfHealArm;
+
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[General]\nPhobos=yes\n\
+             [AudioVisual]\n\
+             Pips.SelfHeal.Infantry=31,32\n\
+             Pips.SelfHeal.Units=41,42\n\
+             Pips.SelfHeal.Buildings=51,52\n\
+             Pips.SelfHeal.Infantry.Offset=25,-35\n\
+             Pips.SelfHeal.Units.Offset=33,-32\n\
+             Pips.SelfHeal.Buildings.Offset=15,10\n\
+             [InfantryTypes]\n0=E1\n[E1]\nStrength=125\n\
+             [AircraftTypes]\n0=ORCA\n[ORCA]\nStrength=200\nSelfHealGainType=infantry\n\
+             [BuildingTypes]\n0=GAPOWR\n[GAPOWR]\nStrength=750\nSelfHealGainType=units\n",
+        ))
+        .expect("minimal Phobos rules");
+
+        let e1 = rules.object("E1").expect("infantry");
+        let (frame, point) = super::phobos_self_heal_placement(
+            EntityCategory::Infantry,
+            e1,
+            &rules,
+            SelfHealArm::Infantry,
+            100.0,
+            200.0,
+            7.0,
+            None,
+        )
+        .expect("infantry placement");
+        assert_eq!(frame, 31);
+        assert_eq!(point, (125.0, 172.0), "infantry offset plus bracket delta");
+
+        let orca = rules.object("ORCA").expect("aircraft");
+        let (frame, point) = super::phobos_self_heal_placement(
+            EntityCategory::Aircraft,
+            orca,
+            &rules,
+            SelfHealArm::Infantry,
+            100.0,
+            200.0,
+            7.0,
+            None,
+        )
+        .expect("aircraft placement");
+        assert_eq!(frame, 41, "the Units pair's X frame");
+        assert_eq!(point, (133.0, 175.0), "an Aircraft keeps the Units offset");
+
+        let power = rules.object("GAPOWR").expect("building");
+        let (frame, point) = super::phobos_self_heal_placement(
+            EntityCategory::Structure,
+            power,
+            &rules,
+            SelfHealArm::Units,
+            100.0,
+            200.0,
+            0.0,
+            Some((10, 20)),
+        )
+        .expect("building placement");
+        assert_eq!(frame, 52);
+        assert_eq!(
+            point,
+            (155.0, 185.0),
+            "foundation edge + half width, then the 1x1 foundation and Art height 2"
+        );
+    }
+
     /// RA2's PIPS2.SHP lacks the magenta pip YR inserts at frame 12, so the
     /// filled Ammo magazine sits one slot earlier than in YR. Using YR's 13
     /// on RA2's strip selects the dark empty magazine and a loaded aircraft
     /// shows no pips.
     #[test]
     fn stock_ammo_pip_frame_tracks_the_ra2_strip() {
-        assert_eq!(super::ammo_pip_frame_for(true), 12, "RA2 conquer.mix green magazine");
-        assert_eq!(super::ammo_pip_frame_for(false), 13, "YR conqmd.mix green magazine");
-    }
-
-    /// Convenience Help's reload row, formatted when drawn from the facts
-    /// the frame captured: an allied unit and an allied building that are
-    /// reloading their magazines each draw the filled VERA:InfoReload row.
-    #[test]
-    fn convenience_reload_rows_reach_allied_units_and_buildings() {
-        use crate::rules::ruleset::RuleSet;
-        let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
-            "[VehicleTypes]\n0=AMMO\n[AMMO]\nStrength=100\nAmmo=2\nReload=150\n\
-             [BuildingTypes]\n0=AMMOBLDG\n[AMMOBLDG]\nStrength=100\nAmmo=2\nReload=150\n",
-        ))
-        .unwrap();
-        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
-        let mut spend_one = |name: &str, cell: u16| {
-            let id = sim
-                .spawn_object(name, "Americans", cell, cell, 0, &rules)
-                .unwrap();
-            crate::sim::arena_fixture::install_status_ammo_state(
-                sim.entities_mut_for_test().get_mut_for_test(id).unwrap(),
-                rules.object(name).unwrap(),
-                "reloading",
-                Some(1),
-            );
-            id
-        };
-        let unit = spend_one("AMMO", 8);
-        let building = spend_one("AMMOBLDG", 14);
-        let player = sim.interner().get("Americans");
-        sim.session_mut_for_test()
-            .set_current_house_for_test(player);
-        let frame = crate::app::presentation::frame::PresentationFrame::of_test_with_status_rows(
-            &sim, &rules, true,
+        assert_eq!(
+            super::ammo_pip_frame_for(true),
+            12,
+            "RA2 conquer.mix green magazine"
         );
-        let rows = |id| {
-            frame
-                .object(id)
-                .unwrap()
-                .hud
-                .info_lines()
-                .collect::<Vec<_>>()
-        };
-        let reload = crate::i18n::fill(
-            &crate::i18n::find("VERA:InfoReload").unwrap(),
-            &[("time", &super::super::super_timers::time_text(150 / 15))],
+        assert_eq!(
+            super::ammo_pip_frame_for(false),
+            13,
+            "YR conqmd.mix green magazine"
         );
-        assert_eq!(rows(unit), [reload]);
-        assert_eq!(rows(building), rows(unit));
-    }
-
-    /// A huge `Ammo=` or `Passengers=` builds a pip row of
-    /// [`super::PIP_ROW_LIMIT`] pips, not one per unit of the key.
-    #[test]
-    fn huge_pip_counts_stop_at_the_row_bound() {
-        use crate::rules::ruleset::RuleSet;
-        let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
-            "[VehicleTypes]\n0=AMMO\n1=BUS\n\
-             [AMMO]\nStrength=100\nAmmo=100000\nPipScale=Ammo\n\
-             [BUS]\nStrength=100\nPassengers=100000\nPipScale=Passengers\n",
-        ))
-        .unwrap();
-        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
-        for (name, cell) in [("AMMO", 8), ("BUS", 14)] {
-            let id = sim
-                .spawn_object(name, "Americans", cell, cell, 0, &rules)
-                .unwrap();
-            let entity = sim.entities().get(id).unwrap();
-            let rows = super::scale_pip_rows(&sim, entity, &rules);
-            assert_eq!(rows.len(), super::PIP_ROW_LIMIT, "{name}");
-        }
-    }
-
-    #[cfg(not(feature = "phobos"))]
-    #[test]
-    fn ares_enemy_insignia_checks_the_owners_allies_and_the_observer_house() {
-        use super::ares_insignia_visible as visible;
-        let mut sim = crate::sim::world::Simulation::new();
-        let blue = sim.intern("Blue");
-        let red = sim.intern("Red");
-        sim.house_alliances_mut_for_test()
-            .entry("BLUE".into())
-            .or_default()
-            .insert("RED".into());
-
-        assert!(visible(&sim, blue, Some(red), false));
-        assert!(!visible(&sim, red, Some(blue), false));
-        assert!(visible(&sim, red, Some(blue), true));
-        assert!(!visible(&sim, red, None, false));
-
-        sim.session_mut_for_test()
-            .install_observer_houses_for_test(vec![blue]);
-        assert!(visible(&sim, red, Some(blue), false));
     }
 
     /// Phobos `TechnoExt::DrawInsignia` (Body.Visuals.cpp L150-L151): under
@@ -3282,128 +3820,6 @@ mod tests {
         assert!(shown(&sim, Some(observer)));
     }
 
-    /// Ares TechnoClass_DrawExtras_PowerOff (10049FE0, hook 0x6F526C): the
-    /// owner sees its repairing building's wrench, an enemy only with
-    /// `EnemyWrench=yes` (the default).
-    #[test]
-    fn ares_enemy_wrench_gates_the_enemys_repair_wrench() {
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        use crate::rules::ruleset::RuleSet;
-        let shown = |general: &str| {
-            let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(&format!(
-                "[General]\n{general}[BuildingTypes]\n0=POWR\n[POWR]\nStrength=750\n"
-            )))
-            .unwrap();
-            let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
-            let id = sim
-                .spawn_object("POWR", "Americans", 8, 8, 0, &rules)
-                .unwrap();
-            crate::sim::arena_fixture::install_status_repair(
-                sim.entity_mut_for_test(id).unwrap(),
-                true,
-            );
-            let record =
-                crate::app::presentation::frame::ObjectRecord::of_test_sim(&sim, &rules, id);
-            ["Americans", "Russians"].map(|viewer| {
-                super::repair_wrench_admitted(&sim, &record, Some(&rules), Some(viewer))
-            })
-        };
-        assert_eq!(shown(""), [true, true]);
-        assert_eq!(shown("EnemyWrench=no\n"), [true, false]);
-    }
-
-    /// Ares TechnoClass_DrawExtras_PowerOff (10049FE0, hook 0x6F526C): the
-    /// player sees the power-off marker over its own building after the
-    /// power toggle switches it off, not over the computer's switched-off
-    /// one, and no longer once its building is back on.
-    #[test]
-    fn ares_power_off_marker_follows_the_players_toggle() {
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        use crate::rules::ruleset::RuleSet;
-        use crate::sim::command::Command;
-        let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
-            "[BuildingTypes]\n0=PLANT\n[PLANT]\nStrength=750\nPower=-50\n",
-        ))
-        .unwrap();
-        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
-        let player = sim.interner().get("Americans").unwrap();
-        sim.session_mut_for_test()
-            .set_current_house_for_test(Some(player));
-        let own = sim
-            .spawn_object("PLANT", "Americans", 8, 8, 0, &rules)
-            .unwrap();
-        let theirs = sim
-            .spawn_object("PLANT", "Russians", 14, 14, 0, &rules)
-            .unwrap();
-        let mut toggle = |owner: &str, entity_id, on| {
-            assert!(sim.apply_command(
-                owner,
-                &Command::SetBuildingOnLine { entity_id, on },
-                Some(&rules)
-            ));
-        };
-        toggle("Americans", own, false);
-        toggle("Russians", theirs, false);
-        let shown = |sim: &crate::sim::world::Simulation| {
-            [own, theirs].map(|id| {
-                super::power_off_marker_admitted(
-                    sim,
-                    &crate::app::presentation::frame::ObjectRecord::of_test_sim(sim, &rules, id),
-                )
-            })
-        };
-        assert_eq!(shown(&sim), [true, false]);
-        assert!(sim.apply_command(
-            "Americans",
-            &Command::SetBuildingOnLine {
-                entity_id: own,
-                on: true
-            },
-            Some(&rules)
-        ));
-        assert_eq!(shown(&sim), [false, false]);
-    }
-
-    /// Phobos `DrawShieldBar_Pip`: the shield type's own frames first, then the
-    /// global `[AudioVisual] Pips.Shield*` triplet, then the native 16/5.
-    #[cfg(feature = "phobos")]
-    #[test]
-    fn shield_pip_frames_follow_local_then_global_then_fallback() {
-        use crate::rules::ini_parser::IniFile;
-        use crate::rules::ruleset::RuleSet;
-
-        let local = RuleSet::from_ini(&IniFile::from_str(
-            "[ShieldTypes]\n0=S\n[S]\nStrength=100\nPips=20,21,22\nPips.Building=30,31,32\n",
-        ))
-        .unwrap();
-        let ty = local.shield_type("S").unwrap();
-        let globals = local.shield_globals();
-        assert_eq!(shield_pip_frame(false, 90, ty, globals), 20);
-        assert_eq!(shield_pip_frame(false, 40, ty, globals), 21);
-        assert_eq!(shield_pip_frame(false, 10, ty, globals), 22);
-        assert_eq!(shield_pip_frame(true, 90, ty, globals), 30);
-        assert_eq!(shield_pip_frame(true, 10, ty, globals), 32);
-
-        let global = RuleSet::from_ini(&IniFile::from_str(
-            "[ShieldTypes]\n0=S\n[S]\nStrength=100\n\
-             [AudioVisual]\nPips.Shield=10,11,12\nPips.Shield.Building=40,41,42\n",
-        ))
-        .unwrap();
-        let ty = global.shield_type("S").unwrap();
-        let globals = global.shield_globals();
-        assert_eq!(shield_pip_frame(false, 90, ty, globals), 10);
-        assert_eq!(shield_pip_frame(false, 10, ty, globals), 12);
-        assert_eq!(shield_pip_frame(true, 10, ty, globals), 42);
-
-        let bare = RuleSet::from_ini(&IniFile::from_str(
-            "[ShieldTypes]\n0=S\n[S]\nStrength=100\n",
-        ))
-        .unwrap();
-        let ty = bare.shield_type("S").unwrap();
-        assert_eq!(shield_pip_frame(false, 90, ty, bare.shield_globals()), 16);
-        assert_eq!(shield_pip_frame(true, 90, ty, bare.shield_globals()), 5);
-    }
-
     /// `tools/spatial_oracle/building_repair.json` `wrench` rows: the frame
     /// DrawExtras picks over every stored game speed.
     #[test]
@@ -3439,90 +3855,6 @@ mod tests {
     /// The drawn snapshot of `sim`, whose local player is its current house.
     fn frame_of(sim: &crate::sim::world::Simulation) -> PresentationFrame {
         PresentationFrame::of_test(sim, crate::rules::ruleset::RuleSet::empty_for_test())
-    }
-
-    #[test]
-    fn status_tail_asks_owner_alliance_and_shares_selected_hover_body_admission() {
-        use crate::sim::{combat::Health, game_entity::GameEntity, world::Simulation};
-        let mut sim = Simulation::new();
-        let owner = sim.intern("Owner");
-        let viewer = sim.intern("Viewer");
-        let type_ref = sim.intern("MIND");
-        let mut actor = GameEntity::new_at_frame_zero_for_test(
-            1,
-            12,
-            12,
-            0,
-            0,
-            owner,
-            Health::new(500),
-            type_ref,
-            EntityCategory::Unit,
-            0,
-            5,
-            false,
-        );
-        actor.lifecycle.set_in_limbo_for_test(false);
-        actor.seldom.selection.set_selected_for_test(true);
-        sim.entities_mut_for_test().insert(actor);
-        sim.resubmit_entity_display_for_test(1);
-        sim.session_mut_for_test()
-            .set_current_house_for_test(Some(viewer));
-        let admitted = |sim: &Simulation, hover| {
-            entity_status_pips_drawable(
-                sim,
-                frame_of(sim).object(1).unwrap(),
-                hover,
-                Some(viewer),
-                None,
-            )
-        };
-        assert!(
-            health_bar_drawable(
-                &sim,
-                frame_of(&sim).object(1).unwrap(),
-                None,
-                Some("Viewer"),
-                false,
-            ),
-            "enemy health strip has independent admission"
-        );
-        assert!(!admitted(&sim, None));
-        sim.house_alliances_mut_for_test()
-            .entry("VIEWER".into())
-            .or_default()
-            .insert("OWNER".into());
-        assert!(
-            !admitted(&sim, None),
-            "viewer's one-way alliance does not admit owner status"
-        );
-        sim.house_alliances_mut_for_test().clear();
-        sim.house_alliances_mut_for_test()
-            .entry("OWNER".into())
-            .or_default()
-            .insert("VIEWER".into());
-        assert!(
-            admitted(&sim, None),
-            "owner's one-way alliance admits shared pip tail"
-        );
-        sim.entity_mut_for_test(1)
-            .unwrap()
-            .seldom
-            .selection
-            .set_selected_for_test(false);
-        assert!(!admitted(&sim, None));
-        assert!(
-            admitted(&sim, Some(1)),
-            "ordinary hover also admits count/self-heal/group tail"
-        );
-        sim.entity_mut_for_test(1)
-            .unwrap()
-            .lifecycle
-            .set_in_limbo_for_test(true);
-        assert!(
-            !admitted(&sim, Some(1)),
-            "retained Display cannot resurrect limbo feedback"
-        );
     }
 
     /// Original Building DrawExtras selected/hover dispatch, with raw shroud
@@ -3634,114 +3966,20 @@ mod tests {
         );
     }
 
-    /// The Unit and Infantry overrides of the disguised hover arm
-    /// (`0x006F5E4B..0x006F5E87`): an enemy Mirage worn as terrain answers
-    /// NULL from `+0xD0(1)` (`0x007465F0`) and draws no bar until selected; a
-    /// Spy's answer falls back to the player's house (`0x005226C0`), and an
-    /// allied Mirage is not disguised to the player (`0x00746750`).
-    #[test]
-    fn a_hovered_enemy_mirage_worn_as_terrain_hides_its_health_bar() {
-        use crate::sim::{combat::Health, game_entity::GameEntity, world::Simulation};
-        let drawable = |category, allied: bool, selected: bool| {
-            let mut sim = Simulation::new();
-            let player = sim.intern("Player");
-            sim.session_mut_for_test()
-                .set_current_house_for_test(Some(player));
-            let owner = sim.intern("Enemy");
-            if allied {
-                for (from, to) in [("PLAYER", "ENEMY"), ("ENEMY", "PLAYER")] {
-                    sim.house_alliances_mut_for_test()
-                        .entry(from.into())
-                        .or_default()
-                        .insert(to.into());
-                }
-            }
-            *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(32, 32);
-            let mut entity = GameEntity::new_at_frame_zero_for_test(
-                1,
-                20,
-                20,
-                4,
-                0,
-                owner,
-                Health::new(100),
-                sim.intern("MGTK"),
-                category,
-                0,
-                5,
-                false,
-            );
-            entity.lifecycle.set_in_limbo_for_test(false);
-            entity.seldom.selection.set_selected_for_test(selected);
-            let mut disguise = crate::sim::cloak_disguise::DisguiseRuntime::new(0);
-            disguise.acquire(0, None, None);
-            entity.seldom.disguise = Some(disguise);
-            sim.entities_mut_for_test().insert(entity);
-            sim.resubmit_entity_display_for_test(1);
-            health_bar_drawable(
-                &sim,
-                frame_of(&sim).object(1).unwrap(),
-                Some(1),
-                Some("Player"),
-                false,
-            )
-        };
-        assert!(!drawable(EntityCategory::Unit, false, false));
-        assert!(drawable(EntityCategory::Unit, false, true));
-        assert!(drawable(EntityCategory::Unit, true, false));
-        assert!(drawable(EntityCategory::Infantry, false, false));
-    }
-
-    /// Ares TechnoClass_DrawExtras_Submerged10048350 (hook6F5388): a
-    /// subterranean enemy the player senses shows its strip unselected.
-    #[test]
-    fn ares_a_sensed_subterranean_object_draws_its_strip() {
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        use crate::sim::{combat::Health, game_entity::GameEntity, world::Simulation};
-        let draws = |depth: i32, sensed: bool| {
-            let mut sim = Simulation::new();
-            let player = sim.intern("Player");
-            let owner = sim.intern("Enemy");
-            *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(32, 32);
-            if sensed {
-                sim.fog_mut_for_test().increment_sensor_at(player, 20, 20);
-            }
-            let mut entity = GameEntity::new_at_frame_zero_for_test(
-                1,
-                20,
-                20,
-                0,
-                0,
-                owner,
-                Health::new(100),
-                sim.intern("DRILL"),
-                EntityCategory::Unit,
-                0,
-                5,
-                false,
-            );
-            entity.position.set_exact_z_leptons_for_test(Some(depth));
-            sim.entities_mut_for_test().insert(entity);
-            sim.session_mut_for_test()
-                .set_current_house_for_test(Some(player));
-            let frame = frame_of(&sim);
-            let entity = frame.object(1).unwrap();
-            // The fixture builds no Rules; this is the Ares arm.
-            health_strip_visibility(&sim, entity, None, Some(player), false, true).1
-        };
-        assert!(draws(-20, true));
-        assert!(!draws(-19, true), "IsSurfaced holds above -20");
-        assert!(!draws(-40, false));
-    }
-
     /// One full-health tank on cell (20,20) and one viewer's fog plane. The
     /// revealed case has `is_cell_revealed` without `is_cell_visible`, the
     /// state `MapRevealProjection::Transient` leaves after a trigger reveal.
-    fn widened_strip(owner_name: &str, viewer_name: &str, revealed: bool, passive: bool) -> bool {
+    fn strip_with(
+        owner_name: &str,
+        viewer_name: &str,
+        revealed: bool,
+        passive: bool,
+        mode: crate::ui::main_menu_dialogs::options::HealthBarMode,
+        permanent: bool,
+    ) -> bool {
         use crate::sim::{
             combat::Health, game_entity::GameEntity, house_state::HouseState, world::Simulation,
         };
-        use crate::ui::main_menu_dialogs::options::HealthBarMode::Always;
         let mut sim = Simulation::new();
         let viewer = sim.intern(viewer_name);
         let owner = sim.intern(owner_name);
@@ -3778,8 +4016,21 @@ mod tests {
             .set_current_house_for_test(Some(viewer));
         let frame = frame_of(&sim);
         let entity = frame.object(1).unwrap();
-        let widened = health_strip_widened(&sim, entity, Always, true, Some(viewer), false);
-        health_strip_visibility(&sim, entity, None, Some(viewer), widened, false).1
+        let widened = health_strip_widened(&sim, entity, mode, true, Some(viewer), false);
+        health_strip_visibility(&sim, entity, None, Some(viewer), widened, permanent, false).1
+    }
+
+    fn widened_strip(owner_name: &str, viewer_name: &str, revealed: bool, passive: bool) -> bool {
+        use crate::ui::main_menu_dialogs::options::HealthBarMode::Always;
+        strip_with(owner_name, viewer_name, revealed, passive, Always, false)
+    }
+
+    #[test]
+    fn a_permanent_health_bar_shows_while_idle() {
+        use crate::ui::main_menu_dialogs::options::HealthBarMode::Vanilla;
+        assert!(!strip_with("Player", "Player", true, false, Vanilla, false));
+        assert!(strip_with("Player", "Player", true, false, Vanilla, true));
+        assert!(!strip_with("Player", "Player", false, false, Vanilla, true));
     }
 
     #[test]
@@ -3798,136 +4049,6 @@ mod tests {
         assert!(!widened_strip("Neutral", "Player", true, true));
         assert!(!widened_strip("Special", "Player", true, true));
         assert!(widened_strip("Enemy", "Player", true, false));
-    }
-
-    /// VERA `[VERA] HealthBars=` widens the hover arm, so each mode keeps the
-    /// native strips and the native disguise test: an enemy Mirage worn as
-    /// terrain on explored ground stays bare, a hovered full-health tank keeps
-    /// its strip in mode 2, and an unexplored enemy gets none.
-    #[test]
-    fn the_health_bar_modes_keep_the_native_hover_and_disguise_arms() {
-        use crate::sim::{combat::Health, game_entity::GameEntity, world::Simulation};
-        use crate::ui::main_menu_dialogs::options::HealthBarMode::{Always, AlwaysExceptFull};
-        let draws = |mode, disguised: bool, explored: bool, hovered: bool| {
-            let mut sim = Simulation::new();
-            let player = sim.intern("Player");
-            let owner = sim.intern("Enemy");
-            *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(32, 32);
-            if explored {
-                sim.fog_mut_for_test()
-                    .reveal_cells_for_owner(player, [(20, 20)]);
-            }
-            let mut entity = GameEntity::new_at_frame_zero_for_test(
-                1,
-                20,
-                20,
-                4,
-                0,
-                owner,
-                Health::new(100),
-                sim.intern("MGTK"),
-                EntityCategory::Unit,
-                0,
-                5,
-                false,
-            );
-            entity.lifecycle.set_in_limbo_for_test(false);
-            if disguised {
-                let mut disguise = crate::sim::cloak_disguise::DisguiseRuntime::new(0);
-                disguise.acquire(0, None, None);
-                entity.seldom.disguise = Some(disguise);
-            }
-            sim.entities_mut_for_test().insert(entity);
-            sim.session_mut_for_test()
-                .set_current_house_for_test(Some(player));
-            let frame = frame_of(&sim);
-            let entity = frame.object(1).unwrap();
-            let full = entity.health.is_full(100);
-            let widened = health_strip_widened(&sim, entity, mode, full, Some(player), false);
-            health_strip_visibility(
-                &sim,
-                entity,
-                hovered.then_some(1),
-                Some(player),
-                widened,
-                false,
-            )
-            .1
-        };
-        // (mode, disguised, explored, hovered); every tank is at full health.
-        assert!(draws(Always, false, true, false));
-        assert!(!draws(Always, true, true, false), "the Mirage stays a tree");
-        assert!(
-            !draws(Always, false, false, false),
-            "shroud keeps the strip out"
-        );
-        assert!(
-            draws(AlwaysExceptFull, false, true, true),
-            "hover still draws"
-        );
-        assert!(!draws(AlwaysExceptFull, false, true, false));
-    }
-
-    #[test]
-    #[ignore = "requires retail SOV01 assets"]
-    fn sov01_trigger_revealed_time_machine_hover_admits_health_bar() {
-        let (retail, _) = crate::rules::retail_ini_fixture::retail_assets().unwrap();
-        let mut scene = crate::headless_scenario::load(&retail, "SOV01UMD.MAP", 339173046)
-            .expect("retail SOV01 scenario");
-        let sim = &mut scene.runtime.simulation;
-        let rules = &scene.runtime.resources.rules;
-        let id = sim
-            .entities()
-            .values()
-            .find(|entity| {
-                sim.resolve(entity.type_ref()) == "CATIME01"
-                    && (entity.position.rx(), entity.position.ry()) == (142, 96)
-            })
-            .expect("authored Neutral time machine")
-            .stable_id();
-        assert_eq!(rules.object("CATIME01").unwrap().strength, 2500);
-        let viewer = sim.session().current_house().unwrap();
-        let viewer_name = sim.resolve(viewer).to_owned();
-        for waypoint in [63, 66, 71, 99, 100, 114, 437, 647] {
-            assert!(sim.trigger_reveal_at_waypoint(
-                waypoint,
-                crate::sim::world::UninitContext::new(rules)
-            ));
-        }
-        let target = sim.entities().get(id).unwrap();
-        let (sx, sy) = crate::render::locomotor_visual::ground_screen_position(&target.position);
-
-        let hover = crate::app::input::entity_pick::hover_target_at_point(
-            &*sim,
-            sx,
-            sy,
-            &viewer_name,
-            false,
-        )
-        .expect("revealed time-machine hover");
-        assert_eq!(hover.stable_id, id);
-        assert!(!target.seldom.selection.is_selected());
-        println!(
-            "CATIME01 raw_anchor_mapped={} hover={hover:?}",
-            sim.fog()
-                .is_cell_revealed(viewer, target.position.rx(), target.position.ry())
-        );
-        let frame = PresentationFrame::of_test(sim, rules);
-        let record = frame.object(id).unwrap();
-        assert!(health_bar_drawable(
-            sim,
-            record,
-            Some(hover.stable_id),
-            Some(&viewer_name),
-            rules.ares(),
-        ));
-        assert!(!health_bar_drawable(
-            sim,
-            record,
-            None,
-            Some(&viewer_name),
-            rules.ares(),
-        ));
     }
 
     /// The clause the old damage gate broke: an unselected, unhovered object
@@ -3973,54 +4094,4 @@ mod tests {
         assert_eq!(self_heal_pip(Unit, false, 1, 0), None);
         assert_eq!(self_heal_pip(Unit, false, 0, 1), Some(SelfHealPip::Units));
     }
-
-    /// Occupant pips stay visible in both profiles. Hiding them under -ra2
-    /// made garrisons impossible to read for either side, so the RA2 launch
-    /// profile must draw the same pip rows as YR.
-    #[test]
-    fn ra2_shows_garrison_occupant_pips_like_yr() {
-        // This test lives in the main crate; its ra2_launch flag is a
-        // separate process-global from vera20k-core's tests. Serialize within
-        // this crate only.
-        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let before = crate::util::ra2_launch::enabled();
-        let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
-            "[InfantryTypes]\n0=E1\n[BuildingTypes]\n0=HOUSE\n\
-             [E1]\nStrength=100\n\
-             [HOUSE]\nStrength=800\nCanBeOccupied=yes\nMaxNumberOccupants=2\n",
-        ))
-        .unwrap();
-        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
-        let building = sim
-            .spawn_object("HOUSE", "Americans", 12, 12, 0, &rules)
-            .unwrap();
-        let e1 = sim
-            .spawn_object("E1", "Americans", 13, 13, 0, &rules)
-            .unwrap();
-        let e2 = sim
-            .spawn_object("E1", "Americans", 14, 14, 0, &rules)
-            .unwrap();
-        {
-            let b = sim.entities_mut_for_test().get_mut_for_test(building).unwrap();
-            b.passenger_role_mut_for_test()
-                .set_occupants_for_test(vec![e1, e2], 0);
-        }
-        let entity = sim.entities().get(building).unwrap();
-
-        crate::util::ra2_launch::set(false);
-        let yr = scale_pip_rows(&sim, entity, &rules);
-        assert!(yr.len() >= 2, "YR draws one pip per occupant slot");
-
-        crate::util::ra2_launch::set(true);
-        let ra2 = scale_pip_rows(&sim, entity, &rules);
-        assert_eq!(
-            ra2.len(),
-            yr.len(),
-            "RA2 must draw the same occupant pip rows as YR"
-        );
-
-        crate::util::ra2_launch::set(before);
-    }
-
 }

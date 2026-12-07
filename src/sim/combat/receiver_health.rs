@@ -44,7 +44,34 @@ struct ReceiverHealthHost<'world, 'input, 'effects> {
     reached_exact_zero: bool,
 }
 
+impl ReceiverHealthHost<'_, '_, '_> {
+    /// A module `TakeDamage` occurrence of `damage` on this receiver: the
+    /// source, the warhead and the subject's position.
+    fn take_damage_event(&self, damage: i32) -> crate::sim::ext_modules::ModuleEvent {
+        use vera20k_wasm_ext::triggers::EVENT_TAKE_DAMAGE;
+        let event = self.event;
+        let warhead = self
+            .rules
+            .warhead_index(self.world.interner.resolve(event.warhead_ref))
+            .map_or(-1, |index| index as i32);
+        crate::sim::ext_modules::ModuleEvent {
+            other: if event.attacker_id == RAD_NO_ATTACKER {
+                0
+            } else {
+                event.attacker_id
+            },
+            value: i64::from(damage),
+            id: warhead,
+            at_subject: true,
+            ..crate::sim::ext_modules::ModuleEvent::new(EVENT_TAKE_DAMAGE, event.target_id)
+        }
+    }
+}
+
 impl super::object_health::ObjectHealthHost for ReceiverHealthHost<'_, '_, '_> {
+    fn npatch_fixes(&self) -> bool {
+        self.rules.npatch_fixes()
+    }
     fn object(&self) -> Option<&GameEntity> {
         self.world.substrate.entities.get(self.event.target_id)
     }
@@ -65,7 +92,8 @@ impl super::object_health::ObjectHealthHost for ReceiverHealthHost<'_, '_, '_> {
 
     fn write_damage(&mut self, damage: i32) {
         if self.execute_world_callbacks {
-            self.caller_damage.write(self.world, self.rules, damage);
+            self.caller_damage
+                .write(&mut self.world.voxel_type_damage, self.rules, damage);
         }
     }
 
@@ -105,6 +133,60 @@ impl super::object_health::ObjectHealthHost for ReceiverHealthHost<'_, '_, '_> {
         )
     }
 
+    /// Wasm module `TakeDamage` decision (RFC 0001 6f): the final damage
+    /// before Strength is written; see `sim::ext_modules::decide`.
+    fn decide_damage(&mut self, damage: i32) -> i32 {
+        use vera20k_wasm_ext::triggers::EVENT_TAKE_DAMAGE;
+        if !self.execute_world_callbacks
+            || !self.world.trigger_runtime.module_decides(EVENT_TAKE_DAMAGE)
+        {
+            return damage;
+        }
+        let event = self.take_damage_event(damage);
+        let ask = crate::sim::ext_modules::DecideAsk::new(event, i64::from(damage), |answer| {
+            Some(answer.clamp(0, i64::from(i32::MAX)))
+        });
+        self.world
+            .decide(self.rules, ask)
+            .answer
+            .and_then(|answer| i32::try_from(answer).ok())
+            .unwrap_or(damage)
+    }
+
+    /// Wasm module `TakeDamage` (RFC 0001 appendix 4.3): after the Strength
+    /// write, with the source, the warhead and the damage written; then
+    /// `FatalDamage` when the write left 0, before Kill and Destroy (which
+    /// read the live Strength again, 5F5752..579A).
+    fn committed(&mut self, damage: i32) {
+        use vera20k_wasm_ext::triggers::{EVENT_FATAL_DAMAGE, EVENT_TAKE_DAMAGE};
+        if !self.execute_world_callbacks {
+            return;
+        }
+        if self.world.trigger_runtime.module_listens(EVENT_TAKE_DAMAGE) {
+            let event = self.take_damage_event(damage);
+            self.world
+                .raise_module_event(self.rules, &mut self.effects, event);
+        }
+        if self
+            .world
+            .trigger_runtime
+            .module_listens(EVENT_FATAL_DAMAGE)
+            && self
+                .world
+                .substrate
+                .entities
+                .get(self.event.target_id)
+                .is_some_and(|target| target.health.current() == 0)
+        {
+            let event = crate::sim::ext_modules::ModuleEvent {
+                kind: EVENT_FATAL_DAMAGE,
+                ..self.take_damage_event(damage)
+            };
+            self.world
+                .raise_module_event(self.rules, &mut self.effects, event);
+        }
+    }
+
     fn invoke(&mut self, callback: super::object_health::HealthCallback) {
         use super::object_health::HealthCallback;
         let id = self.event.target_id;
@@ -126,7 +208,7 @@ impl super::object_health::ObjectHealthHost for ReceiverHealthHost<'_, '_, '_> {
             }
             HealthCallback::Tag { kind, with_source } => {
                 if self.execute_world_callbacks
-                    && super::world_receiver::callbacks_enabled(self.world)
+                    && super::world_receiver::callbacks_enabled(&self.world.receiver_fixture)
                 {
                     self.world.dispatch_object_tag_event(
                         id,
@@ -165,8 +247,18 @@ impl super::object_health::ObjectHealthHost for ReceiverHealthHost<'_, '_, '_> {
                 } else {
                     super::KillSource::Techno((attacker != RAD_NO_ATTACKER).then_some(attacker))
                 };
-                self.world
-                    .record_the_kill(id, source, super::KillCallback::Terminal, context);
+                // The lethal warhead for a Wasm module `Killed` record.
+                let warhead = self
+                    .rules
+                    .warhead_index(self.world.interner.resolve(self.event.warhead_ref))
+                    .map_or(-1, |index| index as i32);
+                self.world.record_the_kill_by_warhead(
+                    id,
+                    source,
+                    super::KillCallback::Terminal,
+                    warhead,
+                    context,
+                );
             }
             HealthCallback::Destroy => {
                 if self.execute_world_callbacks {
@@ -174,7 +266,7 @@ impl super::object_health::ObjectHealthHost for ReceiverHealthHost<'_, '_, '_> {
                     // here, before Techno's PostMortem branch. It books no
                     // loss: the Kill above already called RecordKill.
                     Simulation::close_kill_record(&mut self.world.substrate, id);
-                    if super::world_receiver::callbacks_enabled(self.world) {
+                    if super::world_receiver::callbacks_enabled(&self.world.receiver_fixture) {
                         self.world.detach_all(id, true, context);
                     }
                 }
@@ -269,9 +361,9 @@ pub(super) fn commit_receiver_health(
     };
     let mut packet = receive_outcome.hp_delta;
     let mut host = ReceiverHealthHost {
-        world,
+        world: &mut *world,
         event,
-        caller_damage,
+        caller_damage: &mut *caller_damage,
         rules,
         effects: effects.reborrow(),
         execute_world_callbacks,
@@ -292,13 +384,12 @@ pub(super) fn commit_receiver_health(
     let reached_exact_zero = host.reached_exact_zero;
     // Techno701DF8 reads the caller's word after Object and its callbacks.
     let final_packet = if execute_world_callbacks {
-        host.caller_damage.read(host.world, rules)
+        caller_damage.read(&world.voxel_type_damage, rules)
     } else if receive_outcome.apply_object_damage {
         packet
     } else {
         receive_outcome.post_object_damage.unwrap_or(packet)
     };
-    let world = host.world;
     let reached_survivor_postlude = receive_outcome.reached_survivor_postlude;
     let live_source_owner = (attacker_id != RAD_NO_ATTACKER)
         .then(|| {
@@ -332,7 +423,10 @@ pub(super) fn commit_receiver_health(
                 delta,
                 world.session.rule_policy(),
                 rules.ares_form(),
-                rules.general.ai_nearest_enemy,
+                crate::sim::house_strategy::NearestEnemy::of(
+                    rules,
+                    world.map.resolved_terrain.as_ref(),
+                ),
             );
         }
         Some(delta)

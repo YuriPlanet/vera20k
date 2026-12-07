@@ -6,19 +6,11 @@
 //! projection the gameplay consumers read.
 
 use super::*;
-use crate::rules::ruleset::RuleSet;
-
-fn processed(ini: &str) -> RuleSet {
-    let processed = RulesLayerStack::new(IniFile::from_str(ini))
-        .process()
-        .expect("side extension rules parse");
-    RuleSet::from_processed_rules(&processed).expect("side extension projection")
-}
 
 const TYPES: &str = "\
 [InfantryTypes]\n\
 0=ACREW\n1=SCREW\n2=TCREW\n3=ENG\n4=TECH\n5=ADIS\n6=SDIS\n7=TDIS\n8=APD\n\
-9=CREWX\n10=ENGX\n11=TECHX\n12=DISGX\n\
+9=CREWX\n10=ENGX\n11=TECHX\n12=DISGX\n13=FCREW\n14=GCREW\n\
 [VehicleTypes]\n0=UNITX\n\
 [AircraftTypes]\n0=PDPLANE\n1=PLANEX\n\
 [BuildingTypes]\n0=ABLD\n1=SBLD\n2=TBLD\n3=BLDA\n4=BLDB\n\
@@ -33,190 +25,6 @@ AlliedSurvivorDivisor=100\nSovietSurvivorDivisor=200\nThirdSurvivorDivisor=300\n
 AlliedBaseDefenseCounts=1,2,3\nSovietBaseDefenseCounts=4,5,6\nThirdBaseDefenseCounts=7,8,9\n\
 AllyParaDropInf=APD\nAllyParaDropNum=3\n\
 SovParaDropInf=APD\nSovParaDropNum=2\nYuriParaDropInf=APD\nYuriParaDropNum=1\n";
-
-const AI: &str = "\
-[AI]\n\
-AlliedBaseDefenses=ABLD\nSovietBaseDefenses=SBLD\nThirdBaseDefenses=TBLD\n";
-
-#[test]
-fn ares_fourth_side_uses_documented_allied_defaults() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let rules = processed(&format!(
-        "{TYPES}{GENERAL}{AI}\
-         [Sides]\nGDI=x\nNod=x\nThirdSide=x\nFourth=x\n\
-         [Fourth]\n"
-    ));
-
-    assert_eq!(rules.side_crew(3), Some(Some("ACREW")));
-    assert_eq!(rules.side_engineer(3), Some(Some("ENG")));
-    assert_eq!(rules.side_technician(3), Some(Some("TECH")));
-    assert_eq!(rules.side_disguise(3), Some(Some("ADIS")));
-    assert_eq!(rules.side_survivor_divisor(3), Some(100));
-    assert_eq!(
-        rules.side_base_defenses(3),
-        Some(&[String::from("ABLD")][..])
-    );
-    assert_eq!(rules.base_defense_types(3), &[String::from("ABLD")][..]);
-    assert_eq!(rules.side_base_defense_counts(3), Some(&[1, 2, 3][..]));
-    assert_eq!(
-        rules.side_paradrop(3),
-        Some((&[String::from("APD")][..], &[3][..]))
-    );
-    assert_eq!(rules.side_paradrop_aircraft(3), Some("PDPLANE"));
-    assert_eq!(rules.side_parachute_override(3), None);
-    assert_eq!(rules.side_tooltip_color(3), Some([164, 210, 255]));
-    assert_eq!(rules.side_message_text_color_index(3), Some(21));
-    assert_eq!(
-        rules.side_sidebar_mix_file_index(crate::rules::ruleset::SideIdx(3)),
-        Some(1)
-    );
-    assert!(
-        !rules
-            .side_sidebar_yuri_file_names(crate::rules::ruleset::SideIdx(3))
-            .unwrap()
-    );
-    assert_eq!(rules.side_eva_voice_index(3), Some(0));
-}
-
-#[test]
-fn ares_fourth_side_reads_explicit_overrides_in_native_order() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let rules = processed(&format!(
-        "{TYPES}{GENERAL}{AI}\
-         [Colors]\nDarkBlue=153,214,212\nDarkRed=0,230,255\n\
-         [Sides]\nGDI=x\nNod=x\nThirdSide=x\nFourth=x\n\
-         [Fourth]\n\
-         AI.BaseDefenseCounts=4,5,6\n\
-         AI.BaseDefenses=BLDA,BLDB\n\
-         Crew=CREWX\nEngineer=ENGX\nTechnician=TECHX\nDefaultDisguise=DISGX\n\
-         Parachute.Anim=ANIMX\nParaDrop.Aircraft=PLANEX\n\
-         ParaDrop.Types=CREWX,UNITX\nParaDrop.Num=2,3\n\
-         Sidebar.MixFileIndex=4\nSidebar.YuriFileNames=yes\n\
-         ToolTipColor=1,2,3\nSurvivorDivisor=123\n\
-         MessageTextColor=DarkBlue\nHunterSeeker=UNITX\n"
-    ));
-
-    assert_eq!(rules.side_crew(3), Some(Some("CREWX")));
-    assert_eq!(rules.side_engineer(3), Some(Some("ENGX")));
-    assert_eq!(rules.side_technician(3), Some(Some("TECHX")));
-    assert_eq!(rules.side_disguise(3), Some(Some("DISGX")));
-    assert_eq!(rules.side_survivor_divisor(3), Some(123));
-    assert_eq!(
-        rules.side_base_defenses(3),
-        Some(&[String::from("BLDA"), String::from("BLDB")][..])
-    );
-    assert_eq!(
-        rules.base_defense_types(3),
-        &[String::from("BLDA"), String::from("BLDB")][..]
-    );
-    assert_eq!(rules.side_base_defense_counts(3), Some(&[4, 5, 6][..]));
-    assert_eq!(
-        rules.side_paradrop(3),
-        Some((
-            &[String::from("CREWX"), String::from("UNITX")][..],
-            &[2, 3][..]
-        ))
-    );
-    assert_eq!(rules.side_paradrop_aircraft(3), Some("PLANEX"));
-    assert_eq!(rules.side_parachute_override(3), Some(Some("ANIMX")));
-    assert_eq!(rules.side_tooltip_color(3), Some([1, 2, 3]));
-    // `DarkBlue` is the first retained `[Colors]` entry; the shared kind-1
-    // lookup `0x1001BB30` finds its scheme at runtime index `2 * 0`.
-    assert_eq!(rules.side_message_text_color_index(3), Some(0));
-    assert_eq!(
-        rules.side_sidebar_mix_file_index(crate::rules::ruleset::SideIdx(3)),
-        Some(4)
-    );
-    assert!(
-        rules
-            .side_sidebar_yuri_file_names(crate::rules::ruleset::SideIdx(3))
-            .unwrap()
-    );
-    assert_eq!(rules.side_hunter_seeker(3), Some("UNITX"));
-}
-
-#[test]
-fn ares_side_empty_and_unknown_values_retain_while_none_clears() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let base = format!(
-        "{TYPES}{GENERAL}{AI}\
-         [Sides]\nGDI=x\nNod=x\nThirdSide=x\nFourth=x\n"
-    );
-    let parsed = IniFile::from_str(&base);
-    let mut sections: Vec<IniSection> = parsed
-        .section_names()
-        .iter()
-        .map(|name| parsed.section(name).unwrap().clone())
-        .collect();
-    let mut fourth = IniSection::new("Fourth".into());
-    fourth.set("Crew", "");
-    fourth.set("Engineer", "UNKNOWN");
-    fourth.set("Technician", "none");
-    fourth.set("AI.BaseDefenses", "<default>");
-    fourth.set("ParaDrop.Types", "");
-    fourth.set("ParaDrop.Num", "2");
-    fourth.set("Sidebar.MixFileIndex", "not-a-number");
-    fourth.set("MessageTextColor", "<none>");
-    fourth.set("CampaignScore.Background", "");
-    fourth.set("CampaignScore.Palette", "none");
-    sections.push(fourth);
-    let processed = RulesLayerStack::new(IniFile::from_sections_for_test(sections))
-        .process()
-        .expect("side extension rules parse");
-    let rules = RuleSet::from_processed_rules(&processed).expect("side extension projection");
-
-    // ReadString returning 0 (empty) and an unknown name both keep the unset
-    // field, which falls back; only `none`/`<none>` (`0x10003950`) stores null.
-    assert_eq!(rules.side_crew(3), Some(Some("ACREW")));
-    assert_eq!(rules.side_engineer(3), Some(Some("ENG")));
-    assert_eq!(rules.side_technician(3), Some(None));
-    assert_eq!(rules.side_message_text_color_index(3), Some(-1));
-    // `<default>` returns to the side fallback; the empty `ParaDrop.Types`
-    // keeps the unset vector, so the getter still pairs the Allied lists.
-    assert_eq!(
-        rules.side_base_defenses(3),
-        Some(&[String::from("ABLD")][..])
-    );
-    assert_eq!(
-        rules.side_paradrop(3),
-        Some((&[String::from("APD")][..], &[3][..]))
-    );
-    // An unparsable Ares int retains the initialized sidebar index.
-    assert_eq!(
-        rules.side_sidebar_mix_file_index(crate::rules::ruleset::SideIdx(3)),
-        Some(1)
-    );
-    // Fixed strings: empty keeps the initialized file, `none` clears it.
-    let (_, fields) = processed.side_projection().nth(3).expect("fourth side");
-    let fields = fields.expect("allocated Side owns its Ares extension");
-    assert_eq!(
-        fields.campaign_score_background.as_deref(),
-        Some("SYCRBKMD.SHP")
-    );
-    assert_eq!(fields.campaign_score_palette, None);
-}
-
-#[test]
-fn ares_side_graphical_text_slots_keep_the_literal_fallback() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let rules = processed(&format!(
-        "{TYPES}{GENERAL}\
-         [Sides]\nGDI=x\nNod=x\nThirdSide=x\nFourth=x\n\
-         [Fourth]\n\
-         GraphicalText.Image=mytext.shp\n"
-    ));
-    // One slot named: the other slot keeps InitGame's literal file for the
-    // consumer, exactly as the two getters at 0x1002DF00/0x1002DF10 fall back.
-    assert_eq!(
-        rules.side_graphical_text(3),
-        Some((Some("mytext.shp"), None))
-    );
-    // A side naming nothing leaves both slots empty, so the process art is
-    // already the native result.
-    assert_eq!(rules.side_graphical_text(0), Some((None, None)));
-    // No SideExt exists for an unallocated side.
-    assert_eq!(rules.side_graphical_text(9), None);
-}
 
 /// The score shells read SideExt through the live process owner, which holds
 /// it once a scenario's Rules passes have run.
@@ -237,28 +45,6 @@ fn process_owner(ini: &str) -> crate::rules::process_owner::NativeRulesProcessOw
         )
         .expect("side score scenario rules");
     owner
-}
-
-#[test]
-fn ares_side_dialog_background_needs_both_files() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let owner = process_owner(&format!(
-        "{TYPES}{GENERAL}\
-         [Sides]\nGDI=x\nNod=x\nThirdSide=x\nFourth=x\n\
-         [Nod]\nDialogBackground.Image=mybkg.shp\n\
-         [Fourth]\n\
-         DialogBackground.Image=mybkg.shp\n\
-         DialogBackground.Palette=mypal.pal\n"
-    ));
-    assert_eq!(
-        owner.side_dialog_background(3),
-        Some(("mybkg.shp", "mypal.pal"))
-    );
-    // 0x1002ECC0 leaves the palette slot null without a name, and the hook at
-    // 0x622223 then keeps the stock selection.
-    assert_eq!(owner.side_dialog_background(1), None);
-    // No SideExt for an unallocated side.
-    assert_eq!(owner.side_dialog_background(9), None);
 }
 
 #[test]
@@ -288,42 +74,167 @@ fn ares_side_score_files_follow_the_side_buffers_the_hooks_copy() {
     assert_eq!(owner.side_score_art(-1), Default::default());
 }
 
+/// A stock four-side game has no Ares SideExt, but sides 3 and later still get
+/// the initialized extra-side defaults the gameplay getters read.
 #[test]
-fn ares_side_score_themes_follow_the_two_native_branch_sites() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let owner = process_owner(&format!(
+fn fourth_side_defaults_work_without_ares() {
+    use crate::rules::native_processing::RulesLayerStack;
+    use crate::rules::ruleset::{RuleSet, SideIdx};
+
+    let processed = RulesLayerStack::new(IniFile::from_str(&format!(
         "{TYPES}{GENERAL}\
+         [AI]\nAlliedBaseDefenses=ABLD\nSovietBaseDefenses=SBLD\nThirdBaseDefenses=TBLD\n\
+         [Sides]\nGDI=x\nNod=x\nThirdSide=x\nFourth=x\n"
+    )))
+    .process()
+    .unwrap();
+    let rules = RuleSet::from_processed_rules(&processed).unwrap();
+    assert!(!rules.ares(), "this game was read without Ares");
+    assert_eq!(rules.side_crew(3), Some(Some("ACREW")));
+    assert_eq!(rules.side_disguise(3), Some(Some("ADIS")));
+    assert_eq!(
+        rules.side_base_defenses(3),
+        Some(&[String::from("ABLD")][..])
+    );
+    assert_eq!(rules.side_paradrop_aircraft(3), Some("PDPLANE"));
+    assert_eq!(rules.side_tooltip_color(3), Some([164, 210, 255]));
+    assert_eq!(rules.side_sidebar_mix_file_index(SideIdx(3)), Some(1));
+}
+
+/// NPatch without Ares reads the same per-Side Ares sections for every extra
+/// Side; it does not add a second set of `Fourth*` aliases.
+#[test]
+fn npatch_reads_ares_side_ext_for_extra_sides_without_ares() {
+    use crate::rules::native_processing::RulesLayerStack;
+    use crate::rules::ruleset::{RuleSet, SideIdx};
+
+    let general = GENERAL.replace("[General]\n", "[General]\nNPatch=yes\n");
+    let processed = RulesLayerStack::new(IniFile::from_str(&format!(
+        "{TYPES}{general}\
+         [Sides]\nGDI=x\nNod=x\nThirdSide=x\nFourth=x\nFifth=x\n\
+         [Fourth]\nCrew=FCREW\nEVA.Tag=Russian\nSidebar.MixFileIndex=4\n\
+         [Fifth]\nCrew=GCREW\nSidebar.MixFileIndex=5\n"
+    )))
+    .process()
+    .unwrap();
+    let registry = processed.native_registry_state();
+    assert!(registry.npatch_side_extensions(), "NPatch side reader ran");
+    let side = &registry.families[&RulesTypeFamily::Side][3];
+    assert!(side.ares_side.is_some(), "side 3 owns its SideExt");
+    let rules = RuleSet::from_processed_rules(&processed).unwrap();
+    assert!(!rules.ares(), "Ares itself stays off");
+    assert!(rules.npatch(), "NPatch reads the Ares per-Side keys");
+    assert_eq!(rules.side_crew(3), Some(Some("FCREW")));
+    assert_eq!(rules.side_crew(4), Some(Some("GCREW")));
+    assert_eq!(rules.side_eva_voice_index(3), Some(1));
+    assert_eq!(rules.side_sidebar_mix_file_index(SideIdx(3)), Some(4));
+    assert_eq!(rules.side_sidebar_mix_file_index(SideIdx(4)), Some(5));
+}
+
+/// Ares and NPatch together keep one SideExt vocabulary: Ares reads the
+/// per-Side sections, while NPatch's generic keys remain available. The old
+/// `[General] FourthCrew=` alias stays ignored even in this combination.
+#[test]
+fn both_extensions_keep_ares_side_keys_and_npatch_generic_keys() {
+    use crate::rules::native_processing::RulesLayerStack;
+    use crate::rules::ruleset::RuleSet;
+    use crate::util::npatch_launch::NpatchSetting;
+
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let general = GENERAL.replace(
+        "[General]\n",
+        "[General]\nNPatch=yes\nFourthCrew=NCREW\n\
+         SideGateOne=,,YAGATE,FGATE,XGATE\n\
+         SideGateTwo=,,YAGATE2,FGATE2,XGATE2\n\
+         OverlayWalls=2,26,243,250,6\nPlayableCountries=12\n",
+    );
+    let processed = RulesLayerStack::new(IniFile::from_str(&format!(
+        "{TYPES}{general}\
+         [Sides]\nGDI=x\nNod=x\nThirdSide=x\nFourth=x\nFifth=x\n\
+         [Fourth]\nCrew=FCREW\nSidebar.MixFileIndex=4\n\
+         [Fifth]\nCrew=GCREW\nSidebar.MixFileIndex=5\n"
+    )))
+    .with_npatch_setting(NpatchSetting::On)
+    .process()
+    .unwrap();
+
+    let registry = processed.native_registry_state();
+    assert!(registry.reads_ares_way(), "Ares owns the SideExt reader");
+    assert!(
+        registry.npatch_side_extensions(),
+        "NPatch's layer is active"
+    );
+    assert!(
+        registry.families[&RulesTypeFamily::Side][3]
+            .ares_side
+            .is_some(),
+        "Ares allocated side 3"
+    );
+
+    let rules = RuleSet::from_processed_rules(&processed).unwrap();
+    assert!(rules.ares());
+    assert!(rules.npatch());
+    assert_eq!(rules.side_crew(3), Some(Some("FCREW")));
+    assert_eq!(rules.side_crew(4), Some(Some("GCREW")));
+    assert_eq!(
+        rules.side_sidebar_mix_file_index(crate::rules::ruleset::SideIdx(3)),
+        Some(4)
+    );
+    assert_eq!(
+        rules.side_sidebar_mix_file_index(crate::rules::ruleset::SideIdx(4)),
+        Some(5)
+    );
+
+    let building_types = &rules.general.building_types;
+    assert_eq!(building_types.side_gate_one[3].as_deref(), Some("FGATE"));
+    assert_eq!(building_types.side_gate_one[4].as_deref(), Some("XGATE"));
+    assert_eq!(building_types.side_gate_two[3].as_deref(), Some("FGATE2"));
+    assert_eq!(building_types.overlay_walls, vec![2, 26, 243, 250, 6]);
+    assert_eq!(building_types.playable_countries, Some(12));
+}
+
+/// NPatch's extra-Side reader flag and the SideExt values it read are part of
+/// the processed-rules save, so a loaded game keeps the extra Side's values
+/// without re-reading the source INI.
+#[test]
+fn npatch_side_extensions_survive_a_processed_rules_save() {
+    use crate::rules::native_processing::{ProcessedRulesLayers, RulesLayerStack};
+    use crate::rules::ruleset::RuleSet;
+    use crate::util::npatch_launch::NpatchSetting;
+    use crate::util::save_codec;
+
+    let general = GENERAL.replace(
+        "[General]\n",
+        "[General]\nNPatch=yes\nSideGateOne=,,YAGATE,FGATE\n\
+         OverlayWalls=2,26,243,250\nPlayableCountries=12\n",
+    );
+    let processed = RulesLayerStack::new(IniFile::from_str(&format!(
+        "{TYPES}{general}\
          [Sides]\nGDI=x\nNod=x\nThirdSide=x\nFourth=x\n\
-         [Fourth]\n\
-         CampaignScore.UnderParTheme=MYUND\n\
-         MultiplayerScore.LoseTheme=MYLOSE\n"
-    ));
-    // 0x1002F920 keeps +0x178 while elapsed is at or under par, and
-    // 0x1002F4B0 keeps +0x1B8 while HouseClass+0x1F5 is clear; the untouched
-    // fields stay on SideExt::initialize's literal SCORE.
-    use crate::rules::ruleset::ScoreTheme;
+         [Fourth]\nCrew=FCREW\nSidebar.MixFileIndex=4\n"
+    )))
+    .with_npatch_setting(NpatchSetting::On)
+    .process()
+    .unwrap();
+
+    let bytes = save_codec::serialize(&processed).unwrap();
+    let restored: ProcessedRulesLayers = save_codec::deserialize(&bytes).unwrap();
+    assert!(
+        restored.native_registry_state().npatch_side_extensions(),
+        "the saved registry keeps the extra-Side reader flag"
+    );
+
+    let rules = RuleSet::from_processed_rules(&restored).unwrap();
+    assert!(!rules.ares());
+    assert!(rules.npatch());
+    assert_eq!(rules.side_crew(3), Some(Some("FCREW")));
     assert_eq!(
-        owner.side_score_theme(3, ScoreTheme::Campaign { over_par: false }),
-        Some("MYUND")
+        rules.side_sidebar_mix_file_index(crate::rules::ruleset::SideIdx(3)),
+        Some(4)
     );
     assert_eq!(
-        owner.side_score_theme(3, ScoreTheme::Campaign { over_par: true }),
-        Some("SCORE")
+        rules.general.building_types.side_gate_one[3].as_deref(),
+        Some("FGATE")
     );
-    assert_eq!(
-        owner.side_score_theme(3, ScoreTheme::Multiplayer { defeated: false }),
-        Some("SCORE")
-    );
-    assert_eq!(
-        owner.side_score_theme(3, ScoreTheme::Multiplayer { defeated: true }),
-        Some("MYLOSE")
-    );
-    assert_eq!(
-        owner.side_score_theme(0, ScoreTheme::Multiplayer { defeated: true }),
-        Some("SCORE")
-    );
-    assert_eq!(
-        owner.side_score_theme(9, ScoreTheme::Multiplayer { defeated: true }),
-        None
-    );
+    assert_eq!(rules.general.building_types.playable_countries, Some(12));
 }

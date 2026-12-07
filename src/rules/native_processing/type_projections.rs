@@ -508,6 +508,19 @@ impl ProcessedRulesLayers {
             })
     }
 
+    /// Original RA2's base defense values (`[AntiAir, AntiArmor,
+    /// AntiInfantry]`) of every BuildingType after the last Rules pass; all 0
+    /// outside RA2 Mode (`RulesPassProcessor::derive_ra2_base_defense_values`).
+    pub(crate) fn ra2_base_defense_states(&self) -> impl Iterator<Item = (&str, [i32; 3])> {
+        self.native_type_construction_trace
+            .registry_state()
+            .families
+            .get(&RulesTypeFamily::Building)
+            .into_iter()
+            .flatten()
+            .map(|member| (member.native_stored_id.as_str(), member.ra2_base_defense))
+    }
+
     /// Ares insignia state after every reached TechnoType ReadINI pass.
     pub(crate) fn techno_ares_insignia_states(
         &self,
@@ -1073,6 +1086,7 @@ impl ProcessedRulesLayers {
             &[String],
             &[NativeF64Bits; 11],
             Option<&AresWarheadVerses>,
+            Option<crate::rules::warhead_type::WarheadWeb>,
         ),
     > {
         self.native_type_construction_trace
@@ -1091,6 +1105,7 @@ impl ProcessedRulesLayers {
                     member.warhead_anim.debris_types.as_slice(),
                     &member.warhead_verses,
                     member.ares_verses.as_ref(),
+                    member.warhead_anim.web,
                 )
             })
     }

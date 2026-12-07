@@ -2,6 +2,12 @@
 //! command scheduling, camera, cursor, entity picking, sidebar gadget input,
 //! in-game options input, tooltips, and messages.
 
+#[cfg(any(target_os = "android", test))]
+pub mod android_back;
+#[cfg(any(target_os = "android", test))]
+pub mod android_mouse;
+#[cfg(any(target_os = "android", test))]
+pub mod android_stylus;
 pub(crate) mod autoload;
 pub(crate) mod smart_command;
 pub(crate) mod build_repeat;
@@ -21,6 +27,7 @@ pub(crate) mod dispatch;
 pub(crate) mod entity_pick;
 pub(crate) mod auto_repair;
 pub(crate) mod ferry;
+pub(crate) mod guard_zone;
 pub(crate) mod primary_rotation;
 pub(crate) mod formation_line;
 pub(crate) mod formation_lock;
@@ -37,7 +44,6 @@ pub(crate) mod radar;
 pub(crate) mod sidebar_eva;
 pub(crate) mod state;
 pub(crate) mod superweapon_cameo;
-pub(crate) mod page_user;
 pub(crate) mod taunt;
 pub(crate) mod beacon;
 pub(crate) mod power_mode;

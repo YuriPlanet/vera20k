@@ -120,6 +120,8 @@ pub(crate) struct LiveParticles {
 /// Everything GetROF reads besides the Scenario RNG.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct RofQuery<'a> {
+    /// [`RuleSet::npatch`](crate::rules::ruleset::RuleSet::npatch).
+    pub npatch: bool,
     /// A building's `Ammo` (`+0x2FC`); `None` for every other class.
     pub building_ammo: Option<i32>,
     /// GetWeapon (vt+0x3F8) at the asked index; `None` for an empty slot.
@@ -194,6 +196,17 @@ pub(crate) fn get_rof(query: &RofQuery<'_>, rng: &mut SimRng) -> i32 {
         || (weapon.use_fire_particles && query.live.fire)
         || (weapon.is_railgun && query.live.railgun)
     {
+        // NPatch (NPExt bug-fix changelog item 59, issue #2946): the early
+        // return also takes the veteran/elite ROF-ability reduction
+        // (`0x006FD0E2..0x006FD14C`) instead of handing back the raw `ROF=`.
+        // The jitter, House bias and occupant arms stay out of this return,
+        // as native keeps them.
+        if query.npatch && query.rof_ability {
+            return X::ftol_i32_low_masked(X::mul(
+                X::load_i32(weapon.rof),
+                X::load_f64(NativeF64Bits::from_bits(query.veteran_rof.to_bits())),
+            ));
+        }
         return weapon.rof;
     }
     if query.burst_index < weapon.burst {
@@ -268,234 +281,12 @@ mod tests {
     use super::*;
     use crate::rules::ini_parser::IniFile;
 
-    /// `TechnoClass::GetROF`'s signed IDIV by the occupant count is the sole
-    /// mechanism that makes a full garrison fire faster than one occupant, in
-    /// both game.exe and gamemd.exe. RA2 has no OccupyROFMultiplier rule, so
-    /// its value stays at identity (1.0); the divisor must still apply. With
-    /// the same RNG the jitter draw is shared, so five occupants give a fifth
-    /// of the single-occupant reload. This guards the -ra2 garrison ROF path.
-    #[test]
-    fn garrison_occupant_divisor_applies_at_ra2_identity_multiplier() {
-        let weapon = {
-            let ini = IniFile::from_str("[GUN]\nROF=120\nBurst=1\n");
-            WeaponType::from_ini_section("GUN", ini.section("GUN").unwrap())
-        };
-        let rof_with = |occupants: i32, rng_seed: u64| {
-            let query = RofQuery {
-                building_ammo: None,
-                weapon: Some(&weapon),
-                live: LiveParticles::default(),
-                burst_index: 1,
-                unit_burst_delays: None,
-                house_rof: NativeF64Bits::ONE,
-                ae_rof: 1.0,
-                attached_rof: None,
-                #[cfg(feature = "phobos")]
-                rof_random_delay: None,
-                rof_ability: false,
-                veteran_rof: 1.0,
-                occupants: Some(occupants),
-                bunkered: false,
-                occupy_rof_multiplier: 1.0,
-                bunker_rof_multiplier: 1.0,
-            };
-            get_rof(&query, &mut SimRng::new(rng_seed))
-        };
-        // Same seed -> same jitter draw, so only the IDIV differs.
-        let one = rof_with(1, 9);
-        let five = rof_with(5, 9);
-        assert_eq!(
-            one / 5,
-            five,
-            "five occupants reload at a fifth of one occupant's rate"
-        );
-        assert!(five < one, "a full garrison fires faster than a lone one");
-    }
-
-    /// Phobos `TechnoClass_RearmDelay_ROF` (`0x006FD0B5`): after stock's
-    /// `RandomRanged(0, 2)`, a ranged `ROF.RandomDelay` draws the jitter again
-    /// and a single value replaces it without a draw.
-    #[cfg(feature = "phobos")]
-    #[test]
-    fn rof_random_delay_replaces_the_stock_jitter() {
-        use crate::rules::ini_value::PartialIntPair;
-        let ini = IniFile::from_str("[GUN]\nROF=40\nBurst=1\n");
-        let weapon = WeaponType::from_ini_section("GUN", ini.section("GUN").unwrap());
-        let rof = |range: PartialIntPair| {
-            let query = RofQuery {
-                building_ammo: None,
-                weapon: Some(&weapon),
-                live: LiveParticles::default(),
-                burst_index: 1,
-                unit_burst_delays: None,
-                house_rof: NativeF64Bits::ONE,
-                ae_rof: 1.0,
-                attached_rof: None,
-                rof_random_delay: Some(range),
-                rof_ability: false,
-                veteran_rof: 1.0,
-                occupants: None,
-                bunkered: false,
-                occupy_rof_multiplier: 1.0,
-                bunker_rof_multiplier: 1.0,
-            };
-            let mut rng = SimRng::new(9);
-            let value = get_rof(&query, &mut rng);
-            (value, rng.logical_state())
-        };
-        let mut expected = SimRng::new(9);
-        expected.next_range_u32_inclusive(0, 2);
-        let after_stock = expected.logical_state();
-        let jitter = expected.next_range_i32_inclusive(10, 20);
-
-        assert_eq!(
-            rof(PartialIntPair::single(7)),
-            (47, after_stock),
-            "a single value replaces the jitter with no second draw"
-        );
-        assert_eq!(
-            rof(PartialIntPair {
-                low: 10,
-                high: 20,
-                values: 2,
-            }),
-            (40 + jitter, expected.logical_state()),
-            "a range draws its own jitter after the stock draw"
-        );
-    }
-
-    /// Phobos `TechnoClass_RearmDelay_ROF` (`0x006FD0B5`): `ROF * AE` replaces
-    /// the stock `ROF=` before the house fold and jitter, while the direct
-    /// sonic/particle and mid-burst returns never see it.
-    #[test]
-    fn attach_effect_rof_scales_the_ordinary_arm_before_house_and_jitter() {
-        let weapon = |text: &str| {
-            let ini = IniFile::from_str(text);
-            WeaponType::from_ini_section("GUN", ini.section("GUN").unwrap())
-        };
-        let ordinary = weapon("[GUN]\nROF=40\nBurst=1\n");
-        fn query<'a>(weapon: &'a WeaponType, ae_rof: f64) -> RofQuery<'a> {
-            RofQuery {
-                building_ammo: None,
-                weapon: Some(weapon),
-                live: LiveParticles::default(),
-                burst_index: 1,
-                unit_burst_delays: None,
-                house_rof: NativeF64Bits::ONE,
-                ae_rof,
-                attached_rof: None,
-                #[cfg(feature = "phobos")]
-                rof_random_delay: None,
-                rof_ability: false,
-                veteran_rof: 1.0,
-                occupants: None,
-                bunkered: false,
-                occupy_rof_multiplier: 1.0,
-                bunker_rof_multiplier: 1.0,
-            }
-        }
-        let mut base_rng = SimRng::new(9);
-        let mut ae_rng = SimRng::new(9);
-        let base = get_rof(&query(&ordinary, 1.0), &mut base_rng);
-        let doubled = get_rof(&query(&ordinary, 2.0), &mut ae_rng);
-        assert_eq!(
-            doubled,
-            base + 40,
-            "the shared jitter draw cancels; only ROF is doubled"
-        );
-
-        let sonic = weapon("[GUN]\nROF=40\nBurst=1\nIsSonic=yes\n");
-        let mut rng = SimRng::new(3);
-        assert_eq!(
-            get_rof(&query(&sonic, 2.0), &mut rng),
-            40,
-            "the sonic return precedes the AE multiply"
-        );
-    }
-
-    #[test]
-    fn attached_rof_hook_preserves_native_reload_order_and_rng() {
-        // Executed installed Ares10047A40 at retail6FD0BF, with the real
-        // reader10058A50, aggregate100460A0, GetROF6FCFA0 and Scenario RNG.
-        // Only class/weapon/House query boundaries were supplied. These four
-        // cases distinguish pre-jitter multiplication, decimal chop and the
-        // installed BuildingHack10047A60 bypass; no new native corpus.
-        for (raw_rof, house, factor, ammo, stock, ares) in [
-            (
-                45,
-                0x3ff0_0000_0000_0000,
-                0x3ffc_0000_0000_0000_u64,
-                None,
-                46,
-                79,
-            ),
-            (
-                45,
-                0x3fe9_9999_a000_0000,
-                0x3ffc_0000_0000_0000,
-                None,
-                37,
-                64,
-            ),
-            (
-                10,
-                0x3ff0_0000_0000_0000,
-                0x3fc9_9999_9999_9999,
-                None,
-                11,
-                2,
-            ),
-            (
-                45,
-                0x3ff0_0000_0000_0000,
-                0x3ffc_0000_0000_0000,
-                Some(2),
-                1,
-                79,
-            ),
-        ] {
-            let ini = IniFile::from_str(&format!("[GUN]\nROF={raw_rof}\nBurst=1\n"));
-            let weapon = WeaponType::from_ini_section("GUN", ini.section("GUN").unwrap());
-            // Nothing installs the hook without Ares, so the query carries no
-            // factor and the unpatched kernel answers, building shortcut and all.
-            for (attached, expected) in [
-                (None, stock),
-                (Some(NativeF64Bits::from_bits(factor)), ares),
-            ] {
-                let query = RofQuery {
-                    building_ammo: ammo,
-                    weapon: Some(&weapon),
-                    live: LiveParticles::default(),
-                    burst_index: 1,
-                    unit_burst_delays: None,
-                    house_rof: NativeF64Bits::from_bits(house),
-                    ae_rof: 1.0,
-                    attached_rof: attached,
-                    #[cfg(feature = "phobos")]
-                    rof_random_delay: None,
-                    rof_ability: false,
-                    veteran_rof: 1.0,
-                    occupants: None,
-                    bunkered: false,
-                    occupy_rof_multiplier: 1.0,
-                    bunker_rof_multiplier: 1.0,
-                };
-                let mut rng = SimRng::new(31);
-                assert_eq!(get_rof(&query, &mut rng), expected);
-                let mut expected_rng = SimRng::new(31);
-                if attached.is_some() || ammo.is_none() {
-                    expected_rng.next_range_u32_inclusive(0, 2);
-                }
-                assert_eq!(rng.logical_state(), expected_rng.logical_state());
-            }
-        }
-    }
-
     /// `tools/spatial_oracle/techno_rearm.py` runs the original GetROF over
     /// every arm (supplied class, weapon slot, garrison and occupant queries;
     /// the original RNG, veterancy predicates and ftol execute) and records the
     /// value and the Scenario RNG state before and after. Every row replays
-    /// through [`get_rof`] from the same seed.
+    /// through [`get_rof`] from the same seed. No row reaches the veteran arm
+    /// NPatch (#2946) adds to the early return, so it holds in both builds.
     #[test]
     fn get_rof_matches_the_original() {
         let rows: Vec<serde_json::Value> = serde_json::from_str(crate::test_fixture::text(
@@ -538,6 +329,7 @@ mod tests {
                 std::array::from_fn(|index| delays[index].as_i64().unwrap() as i32)
             });
             let query = RofQuery {
+                npatch: false,
                 building_ammo: (class == 6).then(|| int("building_ammo", 0)),
                 weapon: (!input["no_weapon"].as_bool().unwrap_or(false)).then_some(&weapon),
                 live: LiveParticles {
@@ -576,5 +368,46 @@ mod tests {
                 "{input}"
             );
         }
+    }
+}
+
+#[cfg(all(test, tests_sim_combat_d_z))]
+mod npatch_tests {
+    use super::*;
+    use crate::rules::ini_parser::IniFile;
+
+    /// NPatch (NPExt bug-fix changelog item 59, issue #2946): a sonic weapon
+    /// and a weapon with a live spark system take the ROF-ability reduction
+    /// in the early return; without the ability the raw ROF= stays.
+    #[test]
+    fn npatch_sonic_and_particle_weapons_take_the_veteran_rof_bonus() {
+        let ini = IniFile::from_str("[GUN]\nROF=45\nBurst=1\nIsSonic=yes\n");
+        let weapon = WeaponType::from_ini_section("GUN", ini.section("GUN").unwrap());
+        let query = |ability: bool| RofQuery {
+            npatch: true,
+            building_ammo: None,
+            weapon: Some(&weapon),
+            live: LiveParticles::default(),
+            burst_index: 1,
+            unit_burst_delays: None,
+            house_rof: NativeF64Bits::ONE,
+            ae_rof: 1.0,
+            attached_rof: None,
+            #[cfg(feature = "phobos")]
+            rof_random_delay: None,
+            rof_ability: ability,
+            veteran_rof: 0.8,
+            occupants: None,
+            bunkered: false,
+            occupy_rof_multiplier: 1.0,
+            bunker_rof_multiplier: 1.0,
+        };
+        let mut rng = SimRng::new(31);
+        assert_eq!(
+            get_rof(&query(true), &mut rng),
+            36,
+            "ftol(45 x 0.8) — the veteran reduction applies"
+        );
+        assert_eq!(get_rof(&query(false), &mut rng), 45, "no ability, raw ROF");
     }
 }

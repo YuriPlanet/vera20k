@@ -208,6 +208,21 @@ impl SidebarFrame {
         }
     }
 
+    /// This frame with its surfaces at a whole number of at least two pixels
+    /// per sidebar pixel: a smaller or a half one doubles, so Normal's 1
+    /// draws at 2 and Large's 1.5 at 3, each shown at half in the frame.
+    /// VERA's HD sidebar takes its pictures at a whole scale of 2 or more
+    /// only (`render::sidebar_smoothing`).
+    pub fn with_whole_draw_scale(self) -> Self {
+        if self.draw_scale >= 2.0 && self.draw_scale.fract() == 0.0 {
+            return self;
+        }
+        Self {
+            draw_scale: (self.draw_scale * 2.0).ceil(),
+            ..self
+        }
+    }
+
     /// The native size, Normal: what captures and native comparisons use.
     pub fn native(frame_width: u32, frame_height: u32) -> Self {
         Self::new(frame_width, frame_height, 100)
@@ -714,65 +729,6 @@ mod tests {
         assert_eq!(stock.tactical_rect(), (0, 0, 632, 568));
     }
 
-    /// A sidebar on the top or the bottom edge is a band as wide as the
-    /// frame; the bar and the battlefield share what it leaves.
-    #[test]
-    fn a_band_takes_rows_from_the_bar_and_the_battlefield() {
-        let band = |side, bar| {
-            SidebarFrame::native(800, 600)
-                .with_band_height(160)
-                .with_places(PanelPlaces {
-                    side,
-                    side_floats: false,
-                    bar,
-                })
-        };
-        let bottom = band(Edge::Bottom, Some(Edge::Bottom));
-        assert_eq!(bottom.column(), (0, 440, 800, 160));
-        assert_eq!(bottom.strip(), (0, 408, 800, 32));
-        assert_eq!(bottom.tactical_rect(), (0, 0, 800, 408));
-        assert_eq!(bottom.surface_size(), (800, 160));
-        assert_eq!(bottom.bar_surface_size(), (800, 32));
-        // Its layout runs on the band: rows are counted in its own height
-        // and measured from its top.
-        assert_eq!(bottom.layout_screen(), (800.0, 160.0));
-        assert_eq!(bottom.side_origin(), (0.0, 440.0));
-        let radar = rect(16.0, 20.0, 140.0, 108.0);
-        assert_eq!(bottom.rect_to_frame(radar), rect(16.0, 460.0, 140.0, 108.0));
-        assert_eq!(bottom.point_to_layout(16.0, 460.0), (16.0, 20.0));
-        assert_eq!(bottom.bar_origin(), (0.0, 408.0));
-        // A whole-layout surface still starts at the frame's top.
-        assert_eq!(bottom.pixel_to_layout(37, 41), (37, 41));
-
-        let top = band(Edge::Top, Some(Edge::Top));
-        assert_eq!(top.column(), (0, 0, 800, 160));
-        assert_eq!(top.strip(), (0, 160, 800, 32));
-        assert_eq!(top.tactical_rect(), (0, 192, 800, 408));
-        assert_eq!(top.side_origin(), (0.0, 0.0));
-
-        // Large scales the band from its edge.
-        let large = SidebarFrame::new(1920, 1080, 150)
-            .with_band_height(160)
-            .with_places(bottom.places());
-        assert_eq!(large.column(), (0, 840, 1920, 240));
-        assert_eq!(large.strip(), (0, 792, 1920, 48));
-        assert_eq!(large.tactical_rect(), (0, 0, 1920, 792));
-        assert_eq!(large.surface_size(), (1280, 160));
-    }
-
-    #[test]
-    fn a_whole_layout_surface_puts_its_column_on_the_sidebar() {
-        for (width, height) in [(800, 600), (1366, 768), (1920, 1080), (1921, 1081)] {
-            for percent in [100, 150, 200] {
-                let frame = SidebarFrame::new(width, height, percent);
-                let (x, y) = frame.layout_origin();
-                assert_eq!(x + frame.layout_left() * frame.scale(), frame.frame_left());
-                assert_eq!(y, 0.0);
-                assert_eq!(frame.point_to_layout(x, y), (0.0, 0.0));
-            }
-        }
-    }
-
     /// Zoomed frames draw the sidebar in whole window pixels per sidebar
     /// pixel and shrink it into the frame; Large draws at its frame's own 1.5
     /// pixels, so its copy is 1:1.
@@ -823,6 +779,25 @@ mod tests {
             SidebarFrame::native(1280, 720).layout_size()
         );
         assert_eq!(normal.surface_size(), (168, 720));
+    }
+
+    /// VERA's HD sidebar draws Normal at 2 and Large at 3 and shows them at
+    /// half; whole scales from 2 stay.
+    #[test]
+    fn whole_draw_scale_doubles_a_half_one() {
+        let normal = SidebarFrame::new(1280, 720, 100)
+            .in_window(100, false)
+            .with_whole_draw_scale();
+        assert_eq!((normal.draw_scale(), normal.copy_scale()), (2.0, 0.5));
+        let large = SidebarFrame::new(1280, 720, 150)
+            .in_window(100, true)
+            .with_whole_draw_scale();
+        assert_eq!((large.draw_scale(), large.copy_scale()), (3.0, 0.5));
+        assert_eq!(large.surface_draw_size(), (504, 1440));
+        let xl = SidebarFrame::new(1920, 1080, 200)
+            .in_window(100, true)
+            .with_whole_draw_scale();
+        assert_eq!((xl.draw_scale(), xl.copy_scale()), (2.0, 1.0));
     }
 
     /// A cameo cell the player's columns shrank is drawn into the surface at

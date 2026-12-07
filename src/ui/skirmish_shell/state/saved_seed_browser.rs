@@ -204,7 +204,8 @@ fn spec(mode: SavedSeedMode) -> NodeSpec {
             button((CONVERT, "VERA:ConvertSave")),
             "VERA:ConvertSaveHelp",
         ))
-        .children([(LOAD, "GUI:Load"), (DELETE, "GUI:Delete")].map(button))
+        .child(button((LOAD, "GUI:Load")))
+        .child(help(button((DELETE, "GUI:Delete")), "VERA:DeleteSaveHelp"))
         .child(help(button((BACK, "GUI:Back")), PAGE.back.tooltip_key))
 }
 
@@ -280,6 +281,13 @@ impl<I> SavedSeedBrowserState<I> {
         self.ui
             .pressed_node_in(dialog(id))
             .is_some_and(|node| Some(node) == self.node(id))
+    }
+
+    /// Android: the browser's own widget tree, whose focused `Edit` takes the
+    /// platform's text (`app::input::ime`).
+    #[cfg(target_os = "android")]
+    pub fn ime_ui(&self) -> &DialogController {
+        &self.ui
     }
 
     /// The description edit as NewEdit paints it: the first shown unit is

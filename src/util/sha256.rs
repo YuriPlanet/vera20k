@@ -195,7 +195,7 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     digest_hex(sha256_bytes(bytes))
 }
 
-pub(crate) fn sha256_bytes(bytes: &[u8]) -> [u8; 32] {
+pub fn sha256_bytes(bytes: &[u8]) -> [u8; 32] {
     let mut sha = Sha256::new();
     sha.update(bytes);
     sha.finalize()

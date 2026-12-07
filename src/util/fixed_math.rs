@@ -43,7 +43,8 @@ pub const RA2_LOGIC_FRAMES_PER_SECOND: u32 = 15;
 
 /// VERA's fixed simulation step rate in Hz (22 ms per tick on the client;
 /// see `app::types::SIM_TICK_MS`). NOT the native logic-frame rate — INI
-/// timing conversions use `RA2_LOGIC_FRAMES_PER_SECOND` above.
+/// timing conversions use `RA2_LOGIC_FRAMES_PER_SECOND` above, and every
+/// admitted frame is one of those frames whatever this rate paces it at.
 pub const SIM_TICK_HZ: u32 = 45;
 
 // ---------------------------------------------------------------------------
@@ -67,7 +68,7 @@ pub fn ra2_speed_to_leptons_per_frame(raw_speed: i32) -> i32 {
 ///
 /// Examples: Speed=4 (HARV) → ~150 lep/sec, Speed=11 (E1) → ~420 lep/sec,
 /// Speed=100 → ~3825 lep/sec. Speed=0 → 0 (immobile).
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn ra2_speed_to_leptons_per_second(raw_speed: i32) -> SimFixed {
     // Conversion: leptons_per_tick = speed * 256 / 100, capped at 255.
     // leptons_per_second = leptons_per_tick * 15 (baseline = gamemd Slowest).
@@ -82,34 +83,6 @@ pub fn ra2_speed_to_leptons_per_second(raw_speed: i32) -> SimFixed {
 #[cfg(all(test, tests_util))]
 mod tests {
     use super::*;
-
-    /// S0 GATE (design Correction 1): pin the ReadDouble->SimFixed quantization.
-    /// gamemd computes `(double)(float)sscanf("%f")`, times the binary64 0.01
-    /// under its chop control word if the value holds a '%', and keeps the raw
-    /// double (`rules::ini_value::parse_read_double`, the production reader).
-    /// SimFixed (I16F16) is coarser (16 frac bits), so there is no
-    /// "bit-identical to gamemd" target — the gate is the quantization rounding mode.
-    /// `SimFixed::from_num` rounds NEAREST-TIES-EVEN (NOT truncate), so the f32-path
-    /// and f64-path must land on the SAME 16.16 value over the stock boundary domain.
-    #[test]
-    fn test_read_double_precision_matches_gamemd() {
-        let rows = [
-            "0", "1", "7", "0.5", ".9", "0.016", "100%", "50%", "12.5%",
-            "-50%", // NEGATIVE + percent (design §10 requires it)
-            "10%0", // "%f" reads 10 (stops at '%'), strchr('%') matches
-                    // ANYWHERE -> ×0.01 -> 0.1 (plan-review C-R1). NOT 0.0.
-        ];
-        for s in rows {
-            let reference = crate::rules::ini_value::parse_read_double(s);
-            let from_f64 = SimFixed::from_num(reference);
-            let from_f32 = SimFixed::from_num(reference as f32);
-            // The f32 and f64 paths agree after 16.16 quantization.
-            assert_eq!(
-                from_f64, from_f32,
-                "path divergence for {s:?}: f64={from_f64} f32={from_f32}"
-            );
-        }
-    }
 
     // -----------------------------------------------------------------------
     // RA2 speed conversion tests

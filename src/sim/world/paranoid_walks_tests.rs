@@ -3,7 +3,9 @@
 //! and runs Paranoid on both, one walking every map in every bracket as
 //! native does, and compares the worlds they end in.
 use super::*;
+use crate::sim::house_diplomacy::computer_paranoid;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::gap_generator::building_operational_state;
 
 /// [`super::reveal_to_all_tests::world_on`] under the retail Battle rules,
 /// whose mode INI sets `AlliesAllowed=yes`: the human current house
@@ -28,7 +30,30 @@ fn walks(setup: impl Fn(&RuleSet, &mut Simulation)) -> Option<(usize, usize)> {
         setup(&rules, &mut sim);
         WALK_EVERY_MAP.set(every);
         let ((), calls) = trace_reveal_calls(|| {
-            sim.computer_paranoid(&rules, None, &mut FrameEffects::default())
+            computer_paranoid(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.object_placement_scope,
+                &mut sim.fog,
+                &mut sim.house_alliances,
+                &mut sim.sound_events,
+                &sim.projectiles,
+                &sim.team_script_vm,
+                &mut sim.houses,
+                &mut sim.reveal_viewers,
+                &sim.map,
+                &mut sim.dirty_cells,
+                &mut sim.power_states,
+                &sim.trigger_runtime,
+                &rules,
+                None,
+                &mut FrameEffects::default(),
+            );
+            sim.apply_call_follow_ups_for_test(&rules);
         });
         WALK_EVERY_MAP.set(false);
         assert_eq!(
@@ -47,23 +72,54 @@ fn walks(setup: impl Fn(&RuleSet, &mut Simulation)) -> Option<(usize, usize)> {
     Some((walks, every_walks))
 }
 
+/// A powered Russian Gap Generator.
+fn gap_generator(rules: &RuleSet, sim: &mut Simulation) {
+    let gap = sim
+        .spawn_object("GAGAP", "Russians", 48, 45, 0, rules)
+        .unwrap();
+    crate::sim::power_system::tick_power_states(
+        &mut sim.power_states,
+        &mut sim.substrate.entities,
+        rules,
+        &sim.interner,
+        sim.session.binary_frame(),
+    );
+    assert_eq!(
+        building_operational_state(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.power_states,
+            sim.session.binary_frame(),
+            gap,
+            rules
+        ),
+        Some(true)
+    );
+}
+
 /// A Russian Gap Generator turns friendly on each new ally's map
 /// (`0x006FB170`/`0x006FB470` take the friendly arm) as the Reactor's sight
 /// opens there, and the brackets after leave the maps they settled unwalked.
 #[test]
 fn paranoid_skips_settled_maps_around_a_gap_generator() {
+    let Some((walks, every)) = walks(gap_generator) else {
+        return;
+    };
+    assert!(walks < every, "{walks} of {every} walks");
+}
+
+/// With `Russians` a Wasm module seat (RFC 0001 6i), its map, whose
+/// alliance reads each bracket changes, hears no cell notifications, so it
+/// does not make the brackets walk every map.
+#[test]
+fn paranoid_skips_settled_maps_beside_a_seat_map() {
     let Some((walks, every)) = walks(|rules, sim| {
-        let gap = sim
-            .spawn_object("GAGAP", "Russians", 48, 45, 0, rules)
-            .unwrap();
-        crate::sim::power_system::tick_power_states(
-            &mut sim.power_states,
-            &mut sim.substrate.entities,
-            rules,
-            &sim.interner,
-            sim.session.binary_frame(),
-        );
-        assert_eq!(sim.building_operational_state(gap, rules), Some(true));
+        gap_generator(rules, sim);
+        let russians = sim.interner.get("Russians").unwrap();
+        let index = sim.houses.index_of(russians).unwrap();
+        assert_eq!(sim.houses.seat_module_houses([index]), [russians]);
+        sim.admit_module_seat_sight(russians, rules);
+        assert!(sim.fog.by_owner().contains_key(&russians));
     }) else {
         return;
     };
@@ -91,7 +147,7 @@ fn paranoid_counts_reveal_to_all_sight_in_every_bracket() {
 fn paranoid_leaves_a_held_dummy_cell_where_native_does() {
     walks(|rules, sim| {
         // Only the Size64x64 diamond is real, as a map load leaves it.
-        let terrain = sim.resolved_terrain.as_mut().unwrap();
+        let terrain = sim.map.resolved_terrain.as_mut().unwrap();
         let diamond: Vec<_> = terrain
             .native_cell_iterator(64)
             .map(|cell| (cell.rx, cell.ry))

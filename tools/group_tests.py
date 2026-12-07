@@ -19,16 +19,14 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
+import os
 from pathlib import Path
 import re
 import sys
 import tomllib
 
-# Package name -> (manifest, crate root file), relative to the checkout.
-CRATES = {
-    'vera20k-core': ('src/Cargo.toml', 'src/core_lib.rs'),
-    'vera20k': ('Cargo.toml', 'src/lib.rs'),
-}
+# The workspace crates whose manifests carry `[package.metadata.test-groups]`,
+# found from the root manifest's package and `[workspace] members`.
 FOCUS_FEATURE = 'test-focus'
 # A test module that code outside every group uses keeps a cfg without a group
 # and says so on the same line.
@@ -36,7 +34,7 @@ SHARED_MARK = '// shared by test groups'
 
 _ATTRIBUTE = re.compile(r'^([ \t]*)#\[cfg\(', re.M)
 _MOD = re.compile(r'\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*[;{]')
-_TOP_MOD = re.compile(r'^(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;', re.M)
+_TOP_MOD = re.compile(r'^(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;', re.M)
 _GROUP_TERM = re.compile(r'tests_\w+|any\(\s*tests_\w+(?:\s*,\s*tests_\w+)*\s*,?\s*\)')
 # rustfmt's defaults: max_width and attr_fn_like_width.
 _MAX_WIDTH, _ARGUMENTS_WIDTH = 100, 70
@@ -61,6 +59,10 @@ class Crate:
     top_modules: frozenset[str]
     prefixes: tuple[tuple[str, str], ...]  # (module path prefix, group), longest first
     features: frozenset[str]
+    manifest: str = ''      # relative to the checkout
+    crate_root: str = ''    # the library's root file, relative to the checkout
+    build_script: str = ''  # relative to the checkout; empty without one
+    library: str = ''       # the library target's name, as Cargo names it
 
     @property
     def groups(self) -> list[str]:
@@ -82,17 +84,55 @@ class Crate:
         return sorted({own} | {group for prefix, group in self.prefixes if prefix.startswith(text)})
 
 
+def manifests(root: Path) -> dict[str, tuple[str, str, dict]]:
+    """Package -> (manifest, library root file, parsed manifest) of each workspace
+    crate that lists test groups, paths relative to the checkout."""
+    workspace = tomllib.loads((root / 'Cargo.toml').read_text(encoding='utf-8'))
+    # The members in their listed order, then the root package (the client).
+    members = [*workspace.get('workspace', {}).get('members', []), '.']
+    found = {}
+    for member in members:
+        manifest = Path(member) / 'Cargo.toml'
+        if not (root / manifest).is_file():
+            continue
+        data = tomllib.loads((root / manifest).read_text(encoding='utf-8'))
+        package = data.get('package', {})
+        if 'test-groups' not in package.get('metadata', {}):
+            continue
+        library = Path(member) / data.get('lib', {}).get('path', 'src/lib.rs')
+        found[package['name']] = (manifest.as_posix(), library.as_posix(), data)
+    return found
+
+
 def load(root: Path) -> dict[str, Crate]:
     crates = {}
-    for package, (manifest, crate_root) in CRATES.items():
-        data = tomllib.loads((root / manifest).read_text(encoding='utf-8'))
-        table = data.get('package', {}).get('metadata', {}).get('test-groups', {})
+    for package, (manifest, crate_root, data) in manifests(root).items():
+        table = data['package']['metadata']['test-groups']
         prefixes = sorted(((prefix, group) for group, owned in table.items() for prefix in owned),
                           key=lambda item: -len(item[0]))
+        member = Path(manifest).parent
+        build = data['package'].get('build', 'build.rs' if (root / member / 'build.rs').is_file() else '')
         crates[package] = Crate(
             package, frozenset(_TOP_MOD.findall((root / crate_root).read_text(encoding='utf-8'))),
-            tuple(prefixes), frozenset(data.get('features', {})))
+            tuple(prefixes), frozenset(data.get('features', {})), manifest, crate_root,
+            os.path.normpath(member / build).replace(os.sep, '/') if build else '',
+            data.get('lib', {}).get('name', package.replace('-', '_')))
     return crates
+
+
+def undiscovered(root: Path, crates: dict[str, Crate]) -> list[str]:
+    """Manifests under src/ that list test groups but are no workspace member
+    the tools read (Cargo still builds a path dependency inside the workspace)."""
+    known = {crate.manifest for crate in crates.values()}
+    found = []
+    for path in sorted((root / 'src').rglob('Cargo.toml')):
+        relative = path.relative_to(root).as_posix()
+        if relative in known:
+            continue
+        data = tomllib.loads(path.read_text(encoding='utf-8'))
+        if 'test-groups' in data.get('package', {}).get('metadata', {}):
+            found.append(relative)
+    return found
 
 
 def module_path(relative: Path) -> str:
@@ -165,12 +205,15 @@ def _attribute_end(text: str, start: int) -> int | None:
 
 
 def test_modules(root: Path, crates: dict[str, Crate]) -> list[TestMod]:
-    """Every `mod` item behind a cfg that requires `test`, in either crate."""
+    """Every `mod` item behind a cfg that requires `test`, in any crate."""
     owner = {top: crate for crate in crates.values() for top in crate.top_modules}
-    roots = {crate_root: package for package, (_, crate_root) in CRATES.items()}
+    roots = {crate.crate_root: crate.package for crate in crates.values()}
+    scripts = {crate.build_script for crate in crates.values()}
     found = []
     for path in sorted((root / 'src').rglob('*.rs')):
         relative = path.relative_to(root)
+        if relative.as_posix() in scripts:
+            continue
         top = relative.parts[1].removesuffix('.rs')
         if relative.as_posix() in roots:
             package, base = roots[relative.as_posix()], ''
@@ -178,7 +221,7 @@ def test_modules(root: Path, crates: dict[str, Crate]) -> list[TestMod]:
             package, base = owner[top].package, module_path(relative)
         else:
             continue
-        text = path.read_text(encoding='utf-8')
+        text = path.read_bytes().decode('utf-8')
         for match in _ATTRIBUTE.finditer(text):
             start = match.end(1)
             end = _attribute_end(text, start)
@@ -188,7 +231,7 @@ def test_modules(root: Path, crates: dict[str, Crate]) -> list[TestMod]:
             # The item follows on this line or after further attributes and comments.
             rest = text[end:]
             line_end = rest.find('\n')
-            trailer = rest if line_end < 0 else rest[:line_end]
+            trailer = (rest if line_end < 0 else rest[:line_end]).rstrip('\r')
             position = 0
             while True:
                 skipped = re.compile(r'\s*(?://[^\n]*|#\[)').match(rest, position)
@@ -239,7 +282,8 @@ def group_terms(mod: TestMod, own: str, borrowers: list[str] | None = None) -> l
 def problems(root: Path, crates: dict[str, Crate] | None = None) -> list[str]:
     """What keeps a focused build from compiling exactly its group's tests."""
     crates = crates or load(root)
-    found = []
+    found = [f'{manifest}: lists test groups but is not in [workspace] members'
+             for manifest in undiscovered(root, crates)]
     used: dict[str, set[str]] = {package: set() for package in crates}
     for crate in crates.values():
         wanted = {feature(group) for group in crate.groups}
@@ -257,7 +301,7 @@ def problems(root: Path, crates: dict[str, Crate] | None = None) -> list[str]:
         where = f'{mod.path.relative_to(root).as_posix()}:{mod.line}'
         group = crate.group_of(mod.module)
         if group is None:
-            found.append(f'{where}: no test group owns {mod.module}; add a prefix to {CRATES[mod.package][0]}')
+            found.append(f'{where}: no test group owns {mod.module}; add a prefix to {crate.manifest}')
             continue
         used[mod.package].add(group)
         known = {cfg_name(name) for name in crate.groups}
@@ -350,8 +394,8 @@ def main(argv: list[str] | None = None) -> int:
         for crate in crates.values():
             for group in crate.groups:
                 owned = ', '.join(prefix for prefix, name in sorted(crate.prefixes) if name == group)
-                print(f'{crate.package:13} {group:22} {counts.get((crate.package, group), 0):5}  {owned}')
-            print(f'{crate.package:13} {"(shared)":22} {counts.get((crate.package, None), 0):5}')
+                print(f'{crate.package:20} {group:22} {counts.get((crate.package, group), 0):5}  {owned}')
+            print(f'{crate.package:20} {"(shared)":22} {counts.get((crate.package, None), 0):5}')
         return 0
     found = problems(root, crates)
     for problem in found:

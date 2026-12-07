@@ -154,7 +154,7 @@ fn emit(
     let local_owner = sim.session().current_house();
     let viewer = local_owner.map(|owner| sim.interner().resolve(owner));
     let mut observer = super::super::helpers::observer_draw_context(
-        sim,
+        sim.client_world(),
         building,
         viewer,
         local_owner,
@@ -212,6 +212,7 @@ fn emit(
     let mut parents = PlannedObjects::default();
     build_display_effect_instances(
         &DisplayEffectInputs {
+            unit_motion: None,
             sim,
             frame: &frame,
             rules,

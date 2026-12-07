@@ -101,7 +101,7 @@ impl CdTimer {
         }
     }
 
-    #[cfg(any(test, feature = "test-support"))]
+    /// Whether the countdown is paused: its remainder then holds still.
     #[inline]
     pub const fn is_paused(self) -> bool {
         self.start_frame == PAUSED_START_FRAME

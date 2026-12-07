@@ -2,11 +2,16 @@
 
 use super::TargetKind;
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
 use crate::sim::movement::{ground_pose, motion_query, owner_current_speed};
 use crate::sim::projectile::ProjectileCoord;
 use crate::sim::projectile::launch::{LaunchSpeedProjectile, lead_aim, weapon_launch_speed};
-use crate::sim::world::Simulation;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::voxel_anim::VoxelAnimStore;
 
 /// Techno70BCB0 reads the firer's TarCom+2B4, gets that target's virtual+58,
 /// and leads a moving Unit along its current body facing. FireAt6FE62F and
@@ -27,7 +32,13 @@ use crate::sim::world::Simulation;
 /// Its mapless/off-map fallback remains an existing coverage limit; retained
 /// shared-Dummy Cell identity belongs to the separate Cell Attack chain.
 pub fn led_target_coordinate(
-    world: &Simulation,
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
     rules: &RuleSet,
     firer_id: u64,
     tarcom: Option<TargetKind>,
@@ -37,8 +48,10 @@ pub fn led_target_coordinate(
         Some(TargetKind::Cell(rx, ry)) => {
             let coord = ground_pose::target_get_target_coords(
                 TargetKind::Cell(rx, ry),
-                world,
-                world.resolved_terrain.as_ref(),
+                entities,
+                voxel_anims,
+                terrain_objects,
+                terrain,
             )
             .expect("Cell target coordinates are defined");
             return ProjectileCoord::new(coord.x, coord.y, coord.z);
@@ -50,8 +63,10 @@ pub fn led_target_coordinate(
     // and Terrain (vtable7F522C+58). Terrain retains its constructor XYZ.
     let target_coords = ground_pose::target_get_target_coords(
         TargetKind::Entity(target_id),
-        world,
-        world.resolved_terrain.as_ref(),
+        entities,
+        voxel_anims,
+        terrain_objects,
+        terrain,
     )
     .unwrap_or_else(|| {
         panic!("70BCB0 TarCom {target_id} expired without clearing firer {firer_id}")
@@ -59,7 +74,7 @@ pub fn led_target_coordinate(
     let target_coord = ProjectileCoord::new(target_coords.x, target_coords.y, target_coords.z);
     // Only a Unit can reach 70BD44's moving-target lead. A resolved Terrain
     // Object returns its +58 point without asking for a locomotor or weapon.
-    let Some(target) = world.substrate.entities.get(target_id) else {
+    let Some(target) = entities.get(target_id) else {
         return target_coord;
     };
     if target.category() != EntityCategory::Unit || motion_query::is_moving(target) != Some(true) {
@@ -68,36 +83,24 @@ pub fn led_target_coordinate(
 
     // 70BD44..70BD74 samples the live Foot getter, Object::Distance, then
     // GetCurrentWeapon.
-    let target_type = world.interner.object_type(target.type_ref(), rules);
-    let target_speed = owner_current_speed(
-        target,
-        target_type,
-        rules.general.veteran_speed,
-        &world.houses,
-    );
-    let firer = world
-        .substrate
-        .entities
+    let target_type = interner.object_type(target.type_ref(), rules);
+    let target_speed =
+        owner_current_speed(target, target_type, rules.general.veteran_speed, houses);
+    let firer = entities
         .get(firer_id)
         .unwrap_or_else(|| panic!("70BCB0 firer {firer_id} must remain live during its query"));
-    let firer_coords = ground_pose::object_get_coords(firer, world.resolved_terrain.as_ref());
+    let firer_coords = ground_pose::object_get_coords(firer, terrain);
     let distance = crate::util::native_x87::object_distance(
         [firer_coords.x, firer_coords.y, firer_coords.z],
         [target_coords.x, target_coords.y, target_coords.z],
         None,
     );
-    let Some(current_weapon) = world
-        .interner
-        .object_type(firer.type_ref(), rules)
-        .and_then(|firer_type| {
-            super::combat_weapon::current_weapon(
-                firer,
-                firer_type,
-                &world.substrate.entities,
-                rules,
-                &world.interner,
-            )
-        })
+    let Some(current_weapon) =
+        interner
+            .object_type(firer.type_ref(), rules)
+            .and_then(|firer_type| {
+                super::combat_weapon::current_weapon(firer, firer_type, entities, rules, interner)
+            })
     else {
         return target_coord;
     };
@@ -111,7 +114,7 @@ pub fn led_target_coordinate(
             });
     lead_aim(
         target_coord,
-        target.body_facing_current(world.session.binary_frame()),
+        target.body_facing_current(binary_frame),
         distance,
         weapon_launch_speed(
             current_weapon.speed,
@@ -138,6 +141,7 @@ mod tests {
             .spawn_object("MTNK", "Americans", 8, 10, 0, rules)
             .expect("retail MTNK in the existing arena");
         world
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -161,13 +165,25 @@ mod tests {
         let retained = world.terrain_objects.objects()[&tree].world_coord();
         let target = Some(TargetKind::Entity(tree));
         assert_eq!(
-            led_target_coordinate(&world, rules, firer, target),
+            led_target_coordinate(
+                &world.substrate.entities,
+                &world.substrate.voxel_anims,
+                &world.interner,
+                &world.terrain_objects,
+                &world.houses,
+                world.map.resolved_terrain.as_ref(),
+                world.session.binary_frame(),
+                rules,
+                firer,
+                target
+            ),
             retained
         );
 
         // Terrain+58 forwards its retained Object+48, rather than sampling
         // the new ground height as a Cell target would.
         world
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -175,33 +191,54 @@ mod tests {
             .unwrap()
             .level = 7;
         let before_hash = world.state_hash();
-        let before_rng = world.rng_state();
+        let before_rng =
+            crate::sim::world::rng_state(&world.scenario_rng, &world.main_rng, &world.mapgen_rng);
         let before_dummy = world
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
             .shared_cell_dummy()
             .snapshot();
         assert_eq!(
-            led_target_coordinate(&world, rules, firer, target),
+            led_target_coordinate(
+                &world.substrate.entities,
+                &world.substrate.voxel_anims,
+                &world.interner,
+                &world.terrain_objects,
+                &world.houses,
+                world.map.resolved_terrain.as_ref(),
+                world.session.binary_frame(),
+                rules,
+                firer,
+                target
+            ),
             retained
         );
         // Terrain's +4C4104F0 forwards +48 independently of requester;
         // retain the same Object point after the ground under it changes.
         for requester in [None, Some(firer)] {
-            let nav = world
-                .navigation_target_coordinate(
-                    crate::sim::components::NavTargetRef::object(tree),
-                    requester,
-                    rules,
-                )
-                .expect("real Terrain navigation receiver");
+            let nav = crate::sim::movement::navcom::navigation_target_coordinate(
+                &world.substrate.entities,
+                &world.substrate.voxel_anims,
+                &world.interner,
+                &world.terrain_objects,
+                world.map.resolved_terrain.as_ref(),
+                crate::sim::components::NavTargetRef::object(tree),
+                requester,
+                rules,
+            )
+            .expect("real Terrain navigation receiver");
             assert_eq!([nav.x, nav.y, nav.z], [retained.x, retained.y, retained.z]);
         }
         assert_eq!(world.state_hash(), before_hash);
-        assert_eq!(world.rng_state(), before_rng);
+        assert_eq!(
+            crate::sim::world::rng_state(&world.scenario_rng, &world.main_rng, &world.mapgen_rng),
+            before_rng
+        );
         assert_eq!(
             world
+                .map
                 .resolved_terrain
                 .as_ref()
                 .unwrap()

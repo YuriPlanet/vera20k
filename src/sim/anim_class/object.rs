@@ -150,6 +150,13 @@ pub struct AnimObject {
     /// independent drawing and admits451B40, even after the slot is cleared.
     #[serde(default)]
     pub(super) building_anim: bool,
+    /// Phobos `AnimExt::Invoker` (`Ext/Anim/Body.h:28`): the Techno whose
+    /// `SetInvoker` named this anim.
+    #[serde(default)]
+    pub(super) invoker: Option<u64>,
+    /// Phobos `AnimExt::InvokerHouse` (`Ext/Anim/Body.h:29`).
+    #[serde(default)]
+    pub(super) invoker_house: Option<InternedId>,
     /// Derived reverse index of Building+5C8's damage-fire slot, rebuilt on
     /// load. It survives owner expiry until the Anim's own UnInit broadcast.
     #[serde(skip)]
@@ -522,6 +529,8 @@ impl AnimObject {
             owner_entity: None,
             building_slot: None,
             building_anim: false,
+            invoker: None,
+            invoker_house: None,
             damage_fire_slot: None,
             completed: false,
             start_sound_active: false,
@@ -537,10 +546,26 @@ impl AnimObject {
         }
     }
 
+    /// Mark the fixture's anim as a presentation anim outside the Anim array.
+    #[cfg(test)]
+    pub(crate) fn mark_presentation_for_test(&mut self) {
+        self.presentation = Some(None);
+    }
+
     /// The owning House (`AnimClass+0x180`).
     #[cfg(test)]
     pub fn owner_house(&self) -> Option<InternedId> {
         self.owner_house
+    }
+
+    /// Phobos `AnimExt::Invoker` (`Ext/Anim/Body.h:28`).
+    pub fn invoker(&self) -> Option<u64> {
+        self.invoker
+    }
+
+    /// Phobos `AnimExt::InvokerHouse` (`Ext/Anim/Body.h:29`).
+    pub fn invoker_house(&self) -> Option<InternedId> {
+        self.invoker_house
     }
 
     /// The bullet whose expiry ends this anim (`AnimClass+0x17C`).
@@ -602,6 +627,11 @@ impl AnimObject {
             b"anim-owner-house-bullet-v1".hash(hasher);
             self.owner_house.hash(hasher);
             self.attached_bullet.hash(hasher);
+        }
+        if self.invoker.is_some() || self.invoker_house.is_some() {
+            b"anim-invoker-v1".hash(hasher);
+            self.invoker.hash(hasher);
+            self.invoker_house.hash(hasher);
         }
         if let Some(state) = &self.flaming_guy {
             b"anim-flaming-guy-v1".hash(hasher);

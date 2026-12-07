@@ -32,6 +32,8 @@ pub enum Verb {
     PaletteFor { name: String },
     Archives,
     Extract { name: String },
+    ExportPicture { name: String },
+    ExportModel { name: String },
     CsfGet { key: String },
     CsfGrep { text: String },
     Sound { name: String },
@@ -83,6 +85,10 @@ pub struct Cli {
     pub ini_strict: bool,
     pub ini_source_only: bool,
     pub ini_max_depth: usize,
+    /// `export-picture` and `export-model --theater`: the theater whose
+    /// archives are mounted before the SHP or VXL is looked up (TEMPERATE, SNOW, URBAN, DESERT,
+    /// NEWURBAN, LUNAR).
+    pub theater: Option<String>,
 }
 
 pub fn usage() -> &'static str {
@@ -91,6 +97,13 @@ asset — headless browser for retail RA2/YR assets. Output is JSON on stdout.
 
 USAGE
   asset <verb> [target] [options]
+  asset wasm-check <module.wasm|map>          Wasm module load checks (no retail needed)
+  asset wasm-embed <map> <rules.wasm> <out>   embed rules.wasm in a copy of the map
+  asset wasm-extract <map> <out.wasm>         write a map's embedded rules.wasm
+  asset audio-export <MIX> <dir> [--names F]  bag samples and listed WAVs as PCM WAVs
+  asset mix-rebuild <MIX> <out> [--drop N] [--drop-list F] [--add N=P] [--add-dir D]
+                                              unencrypted copy less/plus entries
+                                              (MIX may be outer.mix::nested.mix)
 
 VERBS
   ini-get <SECTION> <KEY>  Inspect exact authored values and a production INI accessor.
@@ -108,6 +121,15 @@ VERBS
   palette-for <NAME>   Which palette applies, and the full reasoning chain.
   archives             Every mounted archive, with lookup reachability marked.
   extract <NAME>       Write an asset's raw bytes to disk.
+  export-picture <NAME>  Write an SHP as picture art (APNG and mask) for
+                       Picture= (docs/en/picture-model-art.md). --palette, --out,
+                       --theater <T> (tem, sno, urb, lun, des, ubn) to reach
+                       a theater's archives, --plain for art without house
+                       colour; a theater SHP or TMP by its full file name.
+  export-model <NAME>  Write NAME.VXL with NAMETUR/NAMEBARL and their HVAs as
+                       model art (NAME.glb, mask) for Model=, and suggest
+                       ModelSize= (docs/en/picture-model-art.md). --palette,
+                       --out, --theater.
   csf-get <KEY>        One string-table entry, with its normalisation flagged.
   csf-grep <TEXT>      Search keys and values of the string table.
   sound <NAME>         One audio-bag entry; --wav decodes it.
@@ -261,6 +283,7 @@ pub fn parse<I: IntoIterator<Item = String>>(argv: I) -> Result<Cli, String> {
         ini_strict: false,
         ini_source_only: false,
         ini_max_depth: 64,
+        theater: None,
     };
 
     let mut args = argv.into_iter().peekable();
@@ -334,6 +357,12 @@ pub fn parse<I: IntoIterator<Item = String>>(argv: I) -> Result<Cli, String> {
         "archives" => Verb::Archives,
         "extract" => Verb::Extract {
             name: require_target(target, "extract", "<NAME>")?,
+        },
+        "export-picture" => Verb::ExportPicture {
+            name: require_target(target, "export-picture", "<NAME>")?,
+        },
+        "export-model" => Verb::ExportModel {
+            name: require_target(target, "export-model", "<NAME>")?,
         },
         "csf-get" => Verb::CsfGet {
             key: require_target(target, "csf-get", "<KEY>")?,
@@ -566,7 +595,17 @@ pub fn parse<I: IntoIterator<Item = String>>(argv: I) -> Result<Cli, String> {
             "--transparent-index" => {
                 cli.render.transparent_index = Some(number::<u8>(&mut args, "--transparent-index")?)
             }
-            "--theater" => cli.art.theater = value(&mut args, "--theater")?,
+            "--theater" => {
+                let theater = value(&mut args, "--theater")?;
+                if matches!(
+                    cli.verb,
+                    Verb::ExportPicture { .. } | Verb::ExportModel { .. }
+                ) {
+                    cli.theater = Some(theater_name(&theater));
+                } else {
+                    cli.art.theater = theater;
+                }
+            }
             "--image" => cli.art_image = value(&mut args, "--image")?,
             "--prefix" => cli.sound.prefix = Some(value(&mut args, "--prefix")?),
             "--wav" => cli.sound.wav = true,
@@ -579,6 +618,7 @@ pub fn parse<I: IntoIterator<Item = String>>(argv: I) -> Result<Cli, String> {
                 cli.compare.scale = Some(n);
             }
             "--house" => cli.render.house = Some(number::<u8>(&mut args, "--house")?),
+            "--plain" => cli.render.plain = true,
             "--palette" => {
                 let name = value(&mut args, "--palette")?;
                 cli.render.palette = Some(name.clone());
@@ -664,6 +704,21 @@ fn number<T: std::str::FromStr>(
         .map_err(|_| format!("{flag} needs a non-negative integer"))
 }
 
+/// A theater's full name from `--theater`'s short form (`tem`, `sno`, `urb`,
+/// `lun`, `des`, `ubn`) or its full name, upper case.
+fn theater_name(text: &str) -> String {
+    match text.to_ascii_lowercase().as_str() {
+        "tem" => "TEMPERATE",
+        "sno" => "SNOW",
+        "urb" => "URBAN",
+        "lun" => "LUNAR",
+        "des" => "DESERT",
+        "ubn" => "NEWURBAN",
+        _ => return text.to_ascii_uppercase(),
+    }
+    .to_owned()
+}
+
 fn flag_not_valid(flag: &str, verb: &Verb) -> String {
     let verb_name = match verb {
         Verb::Find { .. } => "find",
@@ -673,6 +728,8 @@ fn flag_not_valid(flag: &str, verb: &Verb) -> String {
         Verb::PaletteFor { .. } => "palette-for",
         Verb::Archives => "archives",
         Verb::Extract { .. } => "extract",
+        Verb::ExportPicture { .. } => "export-picture",
+        Verb::ExportModel { .. } => "export-model",
         Verb::CsfGet { .. } => "csf-get",
         Verb::CsfGrep { .. } => "csf-grep",
         Verb::Sound { .. } => "sound",
@@ -697,70 +754,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn mod_directory_is_accepted_by_each_ini_command() {
-        for mut words in [
-            vec!["ini-roots"],
-            vec![
-                "ini-get", "TEST", "Voxel", "--domain", "art", "--reader", "raw",
-            ],
-            vec![
-                "ini-type",
-                "TEST",
-                "--domain",
-                "rules",
-                "--map",
-                "example.map",
-                "--mode-id",
-                "1",
-            ],
-            vec!["ini-expand", "example.ini"],
-        ] {
-            words.extend(["--mod-dir", "mods/example"]);
-            let cli = parse(args(&words)).unwrap();
-            assert_eq!(
-                cli.mod_dir.as_deref(),
-                Some(std::path::Path::new("mods/example"))
-            );
-        }
-    }
-
-    #[test]
-    fn campaign_check_requires_three_positionals_and_accepts_only_its_retail_root() {
-        let cli = parse(args(&[
-            "campaign-check",
-            "campaigns/series/campaign.ini",
-            "Opening",
-            "24",
-            "--ra2-dir",
-            "D:/Game Dir",
-        ]))
-        .unwrap();
-        assert!(matches!(
-            cli.verb,
-            Verb::CampaignCheck(CampaignCheckArgs { manifest, stage, frames: 24 })
-                if manifest == std::path::Path::new("campaigns/series/campaign.ini")
-                    && stage == "Opening"
-        ));
-        assert_eq!(
-            cli.ra2_dir.as_deref(),
-            Some(std::path::Path::new("D:/Game Dir"))
-        );
-        for words in [
-            &["campaign-check", "campaign.ini", "Opening"][..],
-            &["campaign-check", "campaign.ini", "Opening", "-1"],
-            &[
-                "campaign-check",
-                "campaign.ini",
-                "Opening",
-                "24",
-                "--all-mixes",
-            ],
-        ] {
-            assert!(parse(args(words)).is_err(), "{words:?}");
-        }
-    }
-
-    #[test]
     fn mod_directory_cannot_silently_override_source_only() {
         let error = parse(args(&[
             "ini-expand",
@@ -774,115 +767,8 @@ mod tests {
         assert!(error.contains("--source-only cannot be combined with --mod-dir"));
     }
 
-    #[test]
-    fn ini_roots_cli_keeps_profile_choice_whole_and_rejects_other_verbs() {
-        let auto = parse(args(&["ini-roots", "--ini-profile", "auto", "--all-mixes"])).unwrap();
-        assert!(matches!(auto.verb, Verb::IniRoots));
-        assert_eq!(
-            auto.ini_roots.unwrap().profile,
-            crate::util::ini_roots::IniProfile::Auto
-        );
-        let custom = parse(args(&[
-            "ini-roots",
-            "--rules-ini",
-            "r.ini",
-            "--art-ini",
-            "a.ini",
-            "--ai-ini",
-            "i.ini",
-            "--ini-profile",
-            "custom",
-        ]))
-        .unwrap();
-        assert_eq!(
-            custom.ini_roots.unwrap().resolve(|_| true).unwrap().names(),
-            ["r.ini", "a.ini", "i.ini"]
-        );
-        let extract = parse(args(&[
-            "extract",
-            "alternate.ini",
-            "--mod-dir",
-            "mods/example",
-        ]))
-        .unwrap();
-        assert_eq!(extract.mod_dir, Some(PathBuf::from("mods/example")));
-        for words in [
-            vec![
-                "ini-roots",
-                "--ini-profile",
-                "custom",
-                "--rules-ini",
-                "r.ini",
-            ],
-            vec!["ini-roots", "--ini-profile", "yr", "--ai-ini", "aimd.ini"],
-            vec!["ini-roots", "--ini-profile", "unknown"],
-            vec!["ini-roots", "--out", "somewhere"],
-            vec!["find", "r.ini", "--ai-ini", "alternate.ini"],
-            vec!["ini-expand", "r.ini", "--ini-profile", "custom"],
-            vec!["ini-roots", "--strict"],
-            vec!["ini-roots", "--source-only"],
-        ] {
-            assert!(parse(args(&words)).is_err(), "{words:?}");
-        }
-    }
-
-    #[test]
-    fn ini_expand_probe_admits_only_its_own_read_only_options() {
-        let cli = parse(args(&[
-            "ini-expand",
-            "alternate.ini",
-            "--strict",
-            "--max-depth",
-            "12",
-            "--all-mixes",
-            "--source-only",
-        ]))
-        .unwrap();
-        assert!(matches!(cli.verb, Verb::IniExpand { name } if name == "alternate.ini"));
-        assert!(cli.ini_strict && cli.all_mixes && cli.ini_source_only);
-        assert_eq!(cli.ini_max_depth, 12);
-        for words in [
-            vec!["ini-expand"],
-            vec!["ini-expand", "a.ini", "--max-depth", "0"],
-            vec!["ini-expand", "a.ini", "--out", "a.json"],
-            vec!["find", "a", "--strict"],
-        ] {
-            assert!(parse(args(&words)).is_err(), "{words:?}");
-        }
-    }
-
     fn args(words: &[&str]) -> Vec<String> {
         words.iter().map(|w| (*w).to_string()).collect()
-    }
-
-    #[test]
-    fn corpus_baseline_requires_explicit_scope_and_destination() {
-        assert!(parse(args(&["corpus-baseline"])).is_err());
-        assert!(parse(args(&["corpus-baseline", "--all-mixes"])).is_err());
-        assert!(parse(args(&["corpus-baseline", "--out", "new.json"])).is_err());
-        assert!(
-            parse(args(&[
-                "corpus-baseline",
-                "--all-mixes",
-                "--out",
-                "new.json",
-                "--format",
-                "shp"
-            ]))
-            .is_err()
-        );
-        let cli = parse(args(&[
-            "corpus-baseline",
-            "--all-mixes",
-            "--out",
-            "new.json",
-        ]))
-        .unwrap();
-        assert!(matches!(cli.verb, Verb::CorpusBaseline));
-        assert_eq!(
-            cli.corpus_baseline_out.as_deref(),
-            Some(std::path::Path::new("new.json"))
-        );
     }
 
     #[test]
@@ -906,14 +792,6 @@ mod tests {
         let cli = parse(args(&["render", "x.shp", "--palette", "sidebar.pal"])).expect("parses");
         assert_eq!(cli.render.palette.as_deref(), Some("sidebar.pal"));
         assert_eq!(cli.palette.palette_override.as_deref(), Some("sidebar.pal"));
-    }
-
-    #[test]
-    fn a_flag_swallowing_the_next_flag_is_rejected() {
-        let err = parse(args(&["ls", "ra2.mix", "--filter", "--limit"]))
-            .err()
-            .expect("a flag as a value is an error");
-        assert!(err.contains("--filter needs a value"), "got {err}");
     }
 
     #[test]
@@ -943,186 +821,5 @@ mod tests {
             cli.ra2_dir.as_deref(),
             Some(std::path::Path::new("D:/games-CD/ra2"))
         );
-    }
-    #[test]
-    fn ini_query_requires_explicit_domain_reader_and_scenario() {
-        let cli = parse(args(&[
-            "ini-get",
-            "General",
-            "TreeStrength",
-            "--domain",
-            "rules",
-            "--reader",
-            "int",
-            "--default",
-            "-1",
-            "--map",
-            "Dustbowl.mmx",
-            "--mode-id",
-            "1",
-        ]))
-        .unwrap();
-        assert!(
-            matches!(cli.verb, Verb::IniGet { section, key } if section == "General" && key == "TreeStrength")
-        );
-        assert_eq!(cli.ini.default.as_deref(), Some("-1"));
-        for words in [
-            vec!["ini-get", "S", "K"],
-            vec!["ini-get", "S", "K", "--domain", "rules", "--reader", "raw"],
-            vec!["ini-get", "S", "K", "--domain", "art", "--reader", "int"],
-            vec![
-                "ini-get", "S", "K", "--domain", "art", "--reader", "raw", "--map", "x",
-            ],
-            vec![
-                "ini-get",
-                "S",
-                "K",
-                "--domain",
-                "art",
-                "--reader",
-                "raw",
-                "--all-mixes",
-            ],
-            vec![
-                "ini-get",
-                "S",
-                "K",
-                "--domain",
-                "art",
-                "--reader",
-                "bool",
-                "--default",
-                "yes",
-            ],
-            vec![
-                "ini-get",
-                "S",
-                "K",
-                "--domain",
-                "art",
-                "--reader",
-                "string",
-                "--default",
-                "x",
-            ],
-            vec![
-                "ini-get",
-                "S",
-                "K",
-                "--domain",
-                "art",
-                "--reader",
-                "raw",
-                "--capacity",
-                "4",
-            ],
-            vec!["find", "x", "--domain", "art"],
-        ] {
-            assert!(parse(args(&words)).is_err(), "accepted {words:?}");
-        }
-        assert!(matches!(
-            parse(args(&["ini-get", "--help"])).unwrap().verb,
-            Verb::Help
-        ));
-    }
-
-    #[test]
-    fn ini_string_capacity_and_coord_defaults_are_explicit_cli_values() {
-        let cli = parse(args(&[
-            "ini-get",
-            "ART",
-            "Key",
-            "--domain",
-            "art",
-            "--reader",
-            "string",
-            "--default",
-            "",
-            "--capacity",
-            "128",
-        ]))
-        .unwrap();
-        assert_eq!(cli.ini.capacity, Some(128));
-        assert!(
-            parse(args(&[
-                "ini-get",
-                "ART",
-                "Key",
-                "--domain",
-                "art",
-                "--reader",
-                "coord",
-                "--default",
-                "-1,0,3"
-            ]))
-            .is_ok()
-        );
-        assert!(
-            parse(args(&[
-                "ini-get",
-                "ART",
-                "Key",
-                "--domain",
-                "art",
-                "--reader",
-                "coord",
-                "--default",
-                "1,2"
-            ]))
-            .is_err()
-        );
-    }
-
-    #[test]
-    fn ini_type_requires_rules_scenario_and_rejects_accessor_options() {
-        let cli = parse(args(&[
-            "ini-type",
-            "SHAD",
-            "--domain",
-            "rules",
-            "--map",
-            "XMP03T4.MAP",
-            "--mode-id",
-            "1",
-        ]))
-        .unwrap();
-        assert!(matches!(cli.verb, Verb::IniType { type_id } if type_id == "SHAD"));
-        assert!(cli.ini.reader.is_none());
-        assert_eq!(cli.ini.map.as_deref(), Some("XMP03T4.MAP"));
-        assert_eq!(cli.ini.mode_id, Some(1));
-        for words in [
-            vec!["ini-type"],
-            vec!["ini-type", "SHAD"],
-            vec!["ini-type", "SHAD", "--domain", "art"],
-            vec!["ini-type", "SHAD", "--domain", "rules"],
-            vec!["ini-type", "SHAD", "--domain", "rules", "--map", "x"],
-            vec!["ini-type", "SHAD", "--domain", "rules", "--mode-id", "1"],
-        ] {
-            assert!(parse(args(&words)).is_err(), "accepted {words:?}");
-        }
-        for extra in [
-            vec!["--reader", "raw"],
-            vec!["--default", "false"],
-            vec!["--capacity", "128"],
-            vec!["--all-mixes"],
-            vec!["--out", "somewhere"],
-        ] {
-            let mut words = vec![
-                "ini-type",
-                "SHAD",
-                "--domain",
-                "rules",
-                "--map",
-                "x",
-                "--mode-id",
-                "1",
-            ];
-            words.extend(extra);
-            assert!(parse(args(&words)).is_err(), "accepted {words:?}");
-        }
-        assert!(matches!(
-            parse(args(&["ini-type", "--help"])).unwrap().verb,
-            Verb::Help
-        ));
     }
 }

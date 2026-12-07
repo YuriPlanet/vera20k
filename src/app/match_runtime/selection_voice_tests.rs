@@ -154,7 +154,7 @@ fn pack_voice_destroyed_before_a_head_is_forgotten_by_the_production_consumer() 
     let requests = sim.take_sound_events_for_test();
     sound_dispatch::dispatch_sim_sound_events(
         requests,
-        &sim,
+        sim.client_world(),
         &retail.rules,
         Some("Local"),
         &mut |_| false,
@@ -164,7 +164,7 @@ fn pack_voice_destroyed_before_a_head_is_forgotten_by_the_production_consumer() 
     playback.consume(
         &mut player,
         &events.drain(),
-        Some(&sim),
+        Some(sim.client_world()),
         Some(retail.rules.sound_names()),
         Some("Local"),
     );
@@ -185,7 +185,7 @@ fn pack_voice_destroyed_before_a_head_is_forgotten_by_the_production_consumer() 
     let destruction = sim.take_sound_events_for_test();
     sound_dispatch::dispatch_sim_sound_events(
         destruction,
-        &sim,
+        sim.client_world(),
         &retail.rules,
         Some("Local"),
         &mut |_| false,
@@ -195,7 +195,7 @@ fn pack_voice_destroyed_before_a_head_is_forgotten_by_the_production_consumer() 
     playback.consume(
         &mut player,
         &events.drain(),
-        Some(&sim),
+        Some(sim.client_world()),
         Some(retail.rules.sound_names()),
         Some("Local"),
     );
@@ -204,7 +204,7 @@ fn pack_voice_destroyed_before_a_head_is_forgotten_by_the_production_consumer() 
     playback.consume(
         &mut player,
         &[GameSoundEvent::UnitVoiceVisit { owner: 1 }],
-        Some(&sim),
+        Some(sim.client_world()),
         Some(retail.rules.sound_names()),
         Some("Local"),
     );
@@ -476,7 +476,8 @@ fn selection_main_continuation_survives_in_scenario_snapshot_handoff() {
     // This is the player world's in-scenario process-state handoff.
     // It retains the current cursor, including voices after the saved frame;
     // Scenario's post-read reset remains independent of that continuation.
-    restored.retain_player_load_process_for_test(crate::sim::world::SnapshotProcessState::Live(&sim));
+    restored
+        .retain_player_load_process_for_test(crate::sim::world::SnapshotProcessState::Live(&sim));
     assert_eq!(restored.main_rng().logical_state(), live_rng.main);
     assert_eq!(restored.mapgen_rng().logical_state(), live_rng.mapgen);
     assert_eq!(

@@ -15,6 +15,8 @@ pub(crate) enum ShellRoute {
     MoviesAndCredits,
     /// Movie list `0x129`, reached from Movies & Credits.
     MovieList,
+    /// Recent skirmish and multiplayer replay files.
+    Replays,
     /// VERA's Mods page (`ui::mods_shell`), reached from the main menu.
     Mods,
     /// Campaign selection `0x94`, reached from Single Player.

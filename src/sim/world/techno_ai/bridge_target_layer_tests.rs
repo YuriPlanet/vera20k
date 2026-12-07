@@ -12,6 +12,10 @@ use crate::sim::movement::locomotor::{LocomotorState, MovementLayer};
 use crate::sim::occupancy::{CellListInsertion, OccupancyGrid};
 use crate::sim::timer::CdTimer;
 use crate::sim::world::bridge_test_evidence::restored_retail;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_map_services::install_playfield_from_map_header;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use crate::util::fixed_math::SimFixed;
 use serde_json::{Value, json};
 
@@ -45,7 +49,7 @@ fn supplied_world(rules: &RuleSet, case: &Value) -> Simulation {
         input["area_delay"]
     );
     let mut sim = Simulation::with_seed(31);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     let cells = (0..25)
         .flat_map(|y| {
             (0..25).map(move |x| {
@@ -63,18 +67,33 @@ fn supplied_world(rules: &RuleSet, case: &Value) -> Simulation {
             .collect::<Vec<_>>(),
     );
     terrain.shared_cell_dummy().stamp_coord(111, -222);
-    sim.install_resolved_terrain_for_new_map(terrain);
-    sim.install_playfield_from_map_header(&crate::map::map_file::MapHeader {
-        theater: "TEMPERATE".into(),
-        fill: "Clear".into(),
-        level: 6,
-        width: 20,
-        height: 20,
-        local_left: 0,
-        local_top: 0,
-        local_width: 20,
-        local_height: 20,
-    });
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
+        terrain,
+    );
+    install_playfield_from_map_header(
+        &mut sim.playfield_bounds,
+        &mut sim.playfield_size_height,
+        &mut sim.playfield_revision,
+        &crate::map::map_file::MapHeader {
+            theater: "TEMPERATE".into(),
+            fill: "Clear".into(),
+            level: 6,
+            width: 20,
+            height: 20,
+            local_left: 0,
+            local_top: 0,
+            local_width: 20,
+            local_height: 20,
+        },
+    );
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
     sim.session.set_binary_frame_for_test(173);
@@ -104,17 +123,20 @@ fn supplied_world(rules: &RuleSet, case: &Value) -> Simulation {
         entity.lifecycle.set_cell_marked_for_test(true);
         entity.set_in_playfield(true);
         entity.locomotor = Some(LocomotorState::from_object_type(obj, 0));
-        entity
-            .passive_scan
-            .set_passive_scan_timer_for_test(MissionTimer::armed(0, 0));
-        entity.passive_scan.set_last_target_scan_frame_for_test(0);
         entity.position.set_exact_z_leptons_for_test(Some(624));
         sim.substrate.entities.insert(entity);
+        let scan = sim
+            .substrate
+            .entities
+            .passive_scan_mut_for_test(id)
+            .unwrap();
+        scan.set_passive_scan_timer_for_test(MissionTimer::armed(0, 0));
+        scan.set_last_target_scan_frame_for_test(0);
         sim.substrate
             .mission_assign_exact(id, MissionId::from_known(MissionType::Guard), 0)
             .unwrap();
     }
-    sim.resolve_type_handles(rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
     sim
 }
 
@@ -122,11 +144,11 @@ fn supply_step(sim: &mut Simulation, rules: &RuleSet, input: &Value) {
     use crate::sim::combat::TargetKind;
     sim.session
         .set_binary_frame_for_test(input["frame"].as_u64().unwrap_or(173) as u32);
-    sim.substrate.occupancy = OccupancyGrid::new();
+    *sim.substrate.occupancy = OccupancyGrid::new();
     for (index, id, x) in [(0, 1, 10), (1, 2, 12)] {
         let deck = input["on_bridge"][index].as_i64().unwrap_or(0) != 0;
         let flags = input["flags"][index].as_u64().unwrap_or(0x100) as u32;
-        let terrain = sim.resolved_terrain.as_mut().unwrap();
+        let terrain = sim.map.resolved_terrain.as_mut().unwrap();
         let cell = crate::map::cell_index::NativeCellIdentity::Real(20 * 25 + x);
         terrain.write_native_cell_flags(cell, flags);
         let entity = sim.substrate.entities.get_mut(id).unwrap();
@@ -156,7 +178,7 @@ fn supply_step(sim: &mut Simulation, rules: &RuleSet, input: &Value) {
         let alternate = sim.substrate.entities.get_mut(3).unwrap();
         alternate.position.set_ry_for_test(y);
         alternate.position.set_exact_z_leptons_for_test(Some(624));
-        let terrain = sim.resolved_terrain.as_mut().unwrap();
+        let terrain = sim.map.resolved_terrain.as_mut().unwrap();
         terrain.write_native_cell_flags(
             crate::map::cell_index::NativeCellIdentity::Real(usize::from(y) * 25 + 12),
             input["alternative_flags"].as_u64().unwrap_or(0x100) as u32,
@@ -209,8 +231,11 @@ fn supply_step(sim: &mut Simulation, rules: &RuleSet, input: &Value) {
         ));
     }
     if let Some(timer) = input["timer"].as_array() {
-        source
-            .passive_scan
+        let source_id = source.stable_id();
+        sim.substrate
+            .entities
+            .passive_scan_mut_for_test(source_id)
+            .unwrap()
             .set_passive_scan_timer_for_test(MissionTimer::armed(
                 timer[0].as_i64().unwrap() as u32,
                 timer[2].as_i64().unwrap() as u32,
@@ -236,30 +261,36 @@ fn assert_state(sim: &Simulation, state: &Value, label: &str) {
         Some(TargetKind::Entity(3)) => "alternative",
         other => panic!("unexpected {other:?}"),
     };
+    let scan = sim
+        .substrate
+        .entities
+        .passive_scan(source.stable_id())
+        .unwrap();
     assert_eq!(json!(name), state["target"], "{label}: target");
     assert_eq!(
-        json!(u8::from(source.passive_scan.acquired())),
+        json!(u8::from(scan.acquired())),
         state["passive"],
         "{label}: passive"
     );
     assert_eq!(
-        json!(source.passive_scan.last_scan_frame() as i32),
+        json!(scan.last_scan_frame() as i32),
         state["last_scan"],
         "{label}: last_scan"
     );
     assert_eq!(
-        json!(source.passive_scan.timer().start_frame() as i32),
+        json!(scan.timer().start_frame() as i32),
         state["timer"][0],
         "{label}: timer anchor"
     );
     assert_eq!(
-        json!(source.passive_scan.timer().duration() as i32),
+        json!(scan.timer().duration() as i32),
         state["timer"][2],
         "{label}: timer duration"
     );
     assert_eq!(
         json!(
-            sim.resolved_terrain
+            sim.map
+                .resolved_terrain
                 .as_ref()
                 .unwrap()
                 .shared_cell_dummy()
@@ -271,27 +302,13 @@ fn assert_state(sim: &Simulation, state: &Value, label: &str) {
     );
     // Native +184 is inactive scratch residue, not represented timer state.
     assert_eq!(
-        json!(
-            sim.substrate
-                .entities
-                .get(2)
-                .unwrap()
-                .estimated_health
-                .get()
-        ),
+        json!(sim.substrate.entities.estimated_health(2).unwrap().get()),
         state["estimated_health"],
         "{label}: estimate debit"
     );
     if !state["alternative_estimated_health"].is_null() {
         assert_eq!(
-            json!(
-                sim.substrate
-                    .entities
-                    .get(3)
-                    .unwrap()
-                    .estimated_health
-                    .get()
-            ),
+            json!(sim.substrate.entities.estimated_health(3).unwrap().get()),
             state["alternative_estimated_health"],
             "{label}: alternate debit"
         );
@@ -376,9 +393,8 @@ fn move_retail_fv(
         .simulation
         .substrate
         .entities
-        .get_mut(id)
+        .passive_scan_mut_for_test(id)
         .unwrap()
-        .passive_scan
         .set_passive_scan_timer_for_test(MissionTimer::armed(
             runtime.simulation.session.binary_frame(),
             1_000_000,
@@ -479,19 +495,24 @@ fn assert_retail_target_state_restored(live: &Simulation, restored: &Simulation,
         let after = restored.substrate.entities.get(id);
         assert_eq!(before.is_some(), after.is_some(), "restored actor {id}");
         if let (Some(before), Some(after)) = (before, after) {
+            let before_hot = live.substrate.entities.hot_of(id).unwrap();
+            let after_hot = restored.substrate.entities.hot_of(id).unwrap();
             assert_eq!(json!(before.position), json!(after.position));
             assert_eq!(before.on_bridge(), after.on_bridge());
-            assert_eq!(before.passive_scan.timer(), after.passive_scan.timer());
+            assert_eq!(
+                before_hot.passive_scan().timer(),
+                after_hot.passive_scan().timer()
+            );
             assert_eq!(
                 before.seldom.rearm_timer.timer(),
                 after.seldom.rearm_timer.timer()
             );
             assert_eq!(json!(before.attack_target), json!(after.attack_target));
             assert_eq!(
-                before.passive_scan.acquired(),
-                after.passive_scan.acquired()
+                before_hot.passive_scan().acquired(),
+                after_hot.passive_scan().acquired()
             );
-            assert_eq!(before.estimated_health, after.estimated_health);
+            assert_eq!(before_hot.estimated_health(), after_hot.estimated_health());
             assert_eq!(before.health.current(), after.health.current());
             assert_eq!(
                 before.lifecycle.object_alive(),
@@ -503,12 +524,14 @@ fn assert_retail_target_state_restored(live: &Simulation, restored: &Simulation,
     }
     for xy in [(64, 69), (66, 69)] {
         let before = live
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
             .cell(xy.0, xy.1)
             .unwrap();
         let after = restored
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -536,7 +559,13 @@ pub(super) fn retail_hills_collapsed_scene(
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|_| crate::test_fixture::game_config().unwrap().paths.ra2_dir);
     let mut scenario = crate::headless_scenario::load(&retail, "Hills.mmx", 0x0B21_D6E5).unwrap();
-    let pristine = scenario.sim().resolved_terrain.as_ref().unwrap().clone();
+    let pristine = scenario
+        .sim()
+        .map
+        .resolved_terrain
+        .as_ref()
+        .unwrap()
+        .clone();
     observe(scenario.sim(), "initial_loaded");
     for xy in [(64, 69), (66, 69)] {
         let cell = pristine.cell(xy.0, xy.1).unwrap();
@@ -602,13 +631,20 @@ pub(super) fn retail_hills_collapsed_scene(
                 runtime.simulation.session.binary_frame(),
             )
             .unwrap();
+        runtime
+            .simulation
+            .substrate
+            .entities
+            .passive_scan_mut_for_test(source)
+            .unwrap()
+            .timer_mut_for_test()
+            .clear();
         let entity = runtime
             .simulation
             .substrate
             .entities
             .get_mut(source)
             .unwrap();
-        entity.passive_scan.timer_mut_for_test().clear();
         // Native composed deck-to-ground rearm boundary: ready weapons
         // reject earlier in T58; the busy deck source reaches Evaluate's G27.
         // The reverse direction rejects in InRange before G27.
@@ -641,9 +677,8 @@ pub(super) fn retail_hills_collapsed_scene(
                 .simulation
                 .substrate
                 .entities
-                .get(source)
+                .passive_scan(source)
                 .unwrap()
-                .passive_scan
                 .acquired()
         );
     }
@@ -748,9 +783,14 @@ fn collapse_retail_scene(
     };
     let mut collapsed = false;
     for _ in 0..8 {
-        collapsed|=crate::sim::world::bridge_orchestrator::apply_bridge_damage_events_with_overlay_registry(&mut runtime.simulation, &runtime.resources.rules, &[event], &mut crate::sim::world::FrameEffects::default());
+        collapsed |= crate::sim::world::bridge_orchestrator::apply_bridge_damage_events(
+            &mut runtime.simulation,
+            &runtime.resources.rules,
+            &[event],
+        );
         if !runtime
             .simulation
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -766,6 +806,7 @@ fn collapse_retail_scene(
     assert!(
         !runtime
             .simulation
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -789,6 +830,7 @@ fn collapse_retail_scene(
     for restored in [&first, &second] {
         assert!(
             !restored
+                .map
                 .resolved_terrain
                 .as_ref()
                 .unwrap()

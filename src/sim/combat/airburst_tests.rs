@@ -6,6 +6,7 @@ use super::*;
 use crate::sim::projectile::{ProjectileCoord, ProjectileDetonationReason};
 #[cfg(not(feature = "phobos"))]
 use crate::sim::rng::SimRng;
+use crate::sim::world::intern_rule_type_ids;
 #[cfg(not(feature = "phobos"))]
 use crate::sim::world::{FrameEffects, UninitContext};
 #[cfg(not(feature = "phobos"))]
@@ -48,7 +49,7 @@ fn scene(z: i32) -> (Simulation, RuleSet, u64, ProjectileDetonation) {
 #[cfg(not(feature = "phobos"))]
 fn scene_with(z: i32, rules: RuleSet) -> (Simulation, RuleSet, u64, ProjectileDetonation) {
     let mut world = crate::sim::arena_fixture::rival_arena(&rules, 31);
-    world.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut world.interner, &rules);
     world.resolve_type_handles(&rules);
     world.session.set_binary_frame_for_test(100);
     let source = world
@@ -97,7 +98,7 @@ fn stock_airburst_tail_matches_native_children_rng_and_cleanup() {
     .unwrap();
     let native = &rows[0];
     let (mut world, rules, source, request) = scene(600);
-    world.scenario_rng =
+    *world.scenario_rng =
         SimRng::from_native_state_hex_for_test(native["rng_before"]["scenario"].as_str().unwrap());
     let main = world.main_rng.native_state_hex();
     let mapgen = world.mapgen_rng.native_state_hex();
@@ -247,13 +248,22 @@ fn stock_airburst_reads_live_source_and_requires_a_represented_parent() {
     let before = world.projectiles.iter().count();
     let rng = world.scenario_rng.native_state_hex();
     emit(
-        &mut world,
+        &mut world.substrate,
+        &mut world.interner,
+        &world.terrain_objects,
+        &mut world.scenario_rng,
+        &mut world.native_unique_ids,
+        &world.house_alliances,
+        &world.projectiles,
+        &world.map,
         &rules,
         &ProjectileDetonation {
             projectile_id: u64::MAX,
             ..request
         },
     );
+    assert!(world.substrate.call_follow_ups.is_empty());
+    world.apply_call_follow_ups_for_test(&rules);
     assert_eq!(world.projectiles.iter().count(), before);
     assert_eq!(world.scenario_rng.native_state_hex(), rng);
 }

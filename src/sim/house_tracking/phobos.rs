@@ -2,6 +2,8 @@
 //! Source: https://github.com/Phobos-developers/Phobos/tree/661f8bcafbe82ec9592972277dbcfd57ddaddf83/src/Ext/House
 
 use super::*;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
 
 /// TechnoExt::HasBeenPlacedOnMap, written by the Unlimbo hook at 0x006F6D85.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -60,109 +62,179 @@ impl HouseTracking {
             .or_default();
         *count = count.wrapping_add(delta);
     }
+
+    /// `RemoveFromLimboTracking` for one delivered building: its type's
+    /// separate limbo counter drops by one.
+    pub(crate) fn remove_limbo_delivered_tracking(
+        &mut self,
+        category: EntityCategory,
+        type_id: InternedId,
+    ) {
+        let count = self.phobos_limbo_counts[category_index(category)]
+            .entry(type_id)
+            .or_default();
+        *count = count.wrapping_add(-1);
+    }
 }
 
-impl Simulation {
-    /// ScenarioClass_ReadINI_StartTracking @ 0x00687B18 seeds limboed Foot
-    /// objects after the authored readers, ignoring discarded map Buildings.
-    pub(crate) fn begin_phobos_map_objects(&mut self) {
-        self.substrate.phobos_limbo_control.enabled = false;
-        for house in self.houses.values_mut() {
-            house.tracking_mut(WRITE).phobos_limbo_counts = Default::default();
-        }
+impl HouseState {
+    /// `RemoveFromLimboTracking` for a delivered building.
+    pub(crate) fn remove_limbo_delivered_tracking(
+        &mut self,
+        category: EntityCategory,
+        type_id: InternedId,
+    ) {
+        self.tracking_mut(WRITE)
+            .remove_limbo_delivered_tracking(category, type_id);
     }
+}
 
-    pub(crate) fn finish_phobos_map_objects(&mut self) {
-        for entity in self.substrate.entities.values_sorted() {
-            if entity.category().is_foot()
-                && entity.lifecycle.in_limbo()
-                && let Some(house) = self.houses.get_mut(&entity.owner())
-            {
-                house
-                    .tracking_mut(WRITE)
-                    .change_phobos_limbo_count(entity, 1);
-            }
-        }
-        self.substrate.phobos_limbo_control.enabled = true;
+/// ScenarioClass_ReadINI_StartTracking @ 0x00687B18 seeds limboed Foot
+/// objects after the authored readers, ignoring discarded map Buildings.
+pub(crate) fn begin_phobos_map_objects(
+    phobos_limbo_control: &mut crate::sim::world::gated::PhobosLimboControl,
+    houses: &mut Houses,
+    _active: bool,
+) {
+    phobos_limbo_control.enabled = false;
+    for house in houses.values_mut() {
+        house.tracking_mut(WRITE).phobos_limbo_counts = Default::default();
     }
+}
 
-    /// TechnoClass_Unlimbo_RemoveTracking @ 0x006F6D85 precedes Added_To_Game.
-    /// First placement never subtracts: construction alone added no limbo count.
-    pub(crate) fn phobos_tracking_before_unlimbo(&mut self, id: u64) {
-        if let Some(entity) = self.substrate.entities.get_mut(id) {
-            if self.substrate.phobos_limbo_control.enabled
-                && entity.seldom.phobos_placement.has_been_placed
-                && let Some(house) = self.houses.get_mut(&entity.owner())
-            {
-                house
-                    .tracking_mut(WRITE)
-                    .change_phobos_limbo_count(entity, -1);
-            }
-            entity.seldom.phobos_placement.has_been_placed = true;
-        }
+pub(crate) fn finish_phobos_map_objects(
+    entities: &EntityStore,
+    phobos_limbo_control: &mut crate::sim::world::gated::PhobosLimboControl,
+    houses: &mut Houses,
+    active: bool,
+) {
+    if !active {
+        phobos_limbo_control.enabled = false;
+        return;
     }
-
-    /// TechnoClass_Limbo_AddTracking @ 0x006F6BC9 precedes Removed_From_Game.
-    /// UnInit's nested Limbo calls must not turn deleted objects into presence.
-    pub(crate) fn phobos_tracking_before_limbo(&mut self, id: u64) {
-        let control = &self.substrate.phobos_limbo_control;
-        if control.enabled
-            && control.deletion_depth == 0
-            && let Some(entity) = self.substrate.entities.get(id)
-            && let Some(house) = self.houses.get_mut(&entity.owner())
+    for entity in entities.values_sorted() {
+        if entity.category().is_foot()
+            && entity.lifecycle.in_limbo()
+            && let Some(house) = houses.get_mut(&entity.owner())
         {
             house
                 .tracking_mut(WRITE)
                 .change_phobos_limbo_count(entity, 1);
         }
     }
+    phobos_limbo_control.enabled = true;
+}
 
-    /// TechnoClass_UnInit_Wrapper at Foot call 0x004DE60B / Building vt 0x007E3FB4.
-    /// Like Phobos, decrement a limboed object even if it was never placed;
-    /// signed counter history must not be rebuilt from the surviving objects.
-    pub(crate) fn phobos_tracking_begin_uninit(&mut self, id: u64) {
-        if self.substrate.phobos_limbo_control.enabled
-            && let Some(entity) = self.substrate.entities.get(id)
-            && entity.lifecycle.in_limbo()
-            && let Some(house) = self.houses.get_mut(&entity.owner())
+/// TechnoClass_Unlimbo_RemoveTracking @ 0x006F6D85 precedes Added_To_Game.
+/// First placement never subtracts: construction alone added no limbo count.
+pub(crate) fn phobos_tracking_before_unlimbo(
+    entities: &mut EntityStore,
+    phobos_limbo_control: &crate::sim::world::gated::PhobosLimboControl,
+    houses: &mut Houses,
+    auto_death: bool,
+    auto_death_objects: &mut Vec<u64>,
+    id: u64,
+) {
+    if let Some(entity) = entities.get_mut(id) {
+        if phobos_limbo_control.enabled
+            && entity.seldom.phobos_placement.has_been_placed
+            && let Some(house) = houses.get_mut(&entity.owner())
         {
             house
                 .tracking_mut(WRITE)
                 .change_phobos_limbo_count(entity, -1);
         }
-        self.substrate.phobos_limbo_control.deletion_depth += 1;
-    }
-
-    pub(crate) fn phobos_tracking_end_uninit(&mut self) {
-        self.substrate.phobos_limbo_control.deletion_depth -= 1;
-    }
-
-    /// TechnoClass_Captured_UpdateTracking @ 0x007015C9 transfers limbo counts
-    /// while the old owner is still installed, before stock Remove/Add_Tracking.
-    pub(crate) fn phobos_tracking_change_owner(&mut self, id: u64, new_owner: InternedId) {
-        if self.substrate.phobos_limbo_control.enabled
-            && let Some(entity) = self.substrate.entities.get(id)
-            && entity.lifecycle.in_limbo()
-        {
-            if let Some(house) = self.houses.get_mut(&entity.owner()) {
-                house
-                    .tracking_mut(WRITE)
-                    .change_phobos_limbo_count(entity, -1);
-            }
-            if let Some(house) = self.houses.get_mut(&new_owner) {
-                house
-                    .tracking_mut(WRITE)
-                    .change_phobos_limbo_count(entity, 1);
+        // `TechnoClass_Unlimbo_RemoveTracking @ 0x006F6D85`: the first
+        // placement also registers a type with `AutoDeath.Behavior=` in
+        // `ScenarioExt::AutoDeathObjects`, so a later limbo still receives
+        // the scenario sweep.
+        if !entity.seldom.phobos_placement.has_been_placed && !auto_death_objects.contains(&id) {
+            if auto_death {
+                auto_death_objects.push(id);
             }
         }
-        // The same 0x007015C9 hook requests both Foot houses independently
-        // of limbo and Ares prerequisite-alternate membership.
-        if let Some(entity) = self.substrate.entities.get(id)
-            && entity.category().is_foot()
-        {
-            let old_owner = entity.owner();
-            self.houses.request_house_tech_tree_recheck(old_owner);
-            self.houses.request_house_tech_tree_recheck(new_owner);
+        entity.seldom.phobos_placement.has_been_placed = true;
+    }
+}
+
+/// TechnoClass_Limbo_AddTracking @ 0x006F6BC9 precedes Removed_From_Game.
+/// UnInit's nested Limbo calls must not turn deleted objects into presence.
+pub(crate) fn phobos_tracking_before_limbo(
+    entities: &EntityStore,
+    phobos_limbo_control: &crate::sim::world::gated::PhobosLimboControl,
+    houses: &mut Houses,
+    id: u64,
+) {
+    let control = phobos_limbo_control;
+    if control.enabled
+        && control.deletion_depth == 0
+        && let Some(entity) = entities.get(id)
+        && let Some(house) = houses.get_mut(&entity.owner())
+    {
+        house
+            .tracking_mut(WRITE)
+            .change_phobos_limbo_count(entity, 1);
+    }
+}
+
+/// TechnoClass_UnInit_Wrapper at Foot call 0x004DE60B / Building vt 0x007E3FB4.
+/// Like Phobos, decrement a limboed object even if it was never placed;
+/// signed counter history must not be rebuilt from the surviving objects.
+pub(crate) fn phobos_tracking_begin_uninit(
+    entities: &EntityStore,
+    phobos_limbo_control: &mut crate::sim::world::gated::PhobosLimboControl,
+    houses: &mut Houses,
+    id: u64,
+) {
+    if phobos_limbo_control.enabled
+        && let Some(entity) = entities.get(id)
+        && entity.lifecycle.in_limbo()
+        && let Some(house) = houses.get_mut(&entity.owner())
+    {
+        house
+            .tracking_mut(WRITE)
+            .change_phobos_limbo_count(entity, -1);
+    }
+    phobos_limbo_control.deletion_depth += 1;
+}
+
+pub(crate) fn phobos_tracking_end_uninit(
+    phobos_limbo_control: &mut crate::sim::world::gated::PhobosLimboControl,
+) {
+    phobos_limbo_control.deletion_depth -= 1;
+}
+
+/// TechnoClass_Captured_UpdateTracking @ 0x007015C9 transfers limbo counts
+/// while the old owner is still installed, before stock Remove/Add_Tracking.
+pub(crate) fn phobos_tracking_change_owner(
+    entities: &EntityStore,
+    phobos_limbo_control: &crate::sim::world::gated::PhobosLimboControl,
+    houses: &mut Houses,
+    id: u64,
+    new_owner: InternedId,
+) {
+    if phobos_limbo_control.enabled
+        && let Some(entity) = entities.get(id)
+        && entity.lifecycle.in_limbo()
+    {
+        if let Some(house) = houses.get_mut(&entity.owner()) {
+            house
+                .tracking_mut(WRITE)
+                .change_phobos_limbo_count(entity, -1);
         }
+        if let Some(house) = houses.get_mut(&new_owner) {
+            house
+                .tracking_mut(WRITE)
+                .change_phobos_limbo_count(entity, 1);
+        }
+    }
+    // The same 0x007015C9 hook requests both Foot houses independently
+    // of limbo and Ares prerequisite-alternate membership.
+    if let Some(entity) = entities.get(id)
+        && entity.category().is_foot()
+    {
+        let old_owner = entity.owner();
+        houses.request_house_tech_tree_recheck(old_owner);
+        houses.request_house_tech_tree_recheck(new_owner);
     }
 }

@@ -5,6 +5,7 @@
 use std::hash::Hash;
 
 use crate::rules::ini_parser::{IniFile, IniSection};
+use crate::rules::phobos_switch::phobos_read;
 use crate::util::fixed_math::SimFixed;
 use crate::util::native_x87::{NativeF32Bits, NativeF64Bits};
 
@@ -211,8 +212,21 @@ pub struct GeneralBuildingTypes {
     pub nod_regular_power: Option<String>,
     /// `NodAdvancedPower=` (`Rules+0x8A4`).
     pub nod_advanced_power: Option<String>,
-    /// `ThirdPowerPlant=` (`Rules+0x8A8`).
+    /// NPatch `ThirdPowerPlant=` (`Rules+0x8A8`).
     pub third_power_plant: Option<String>,
+    /// NPatch's side-indexed gate lists for sides 2 and later. Each entry is
+    /// indexed by the native Side index; an empty token means that side has no
+    /// gate in this slot.
+    pub side_gate_one: Vec<Option<String>>,
+    pub side_gate_two: Vec<Option<String>>,
+    /// NPatch `[General] OverlayWalls=`: entries are indexed by Side; the
+    /// first four are the GDI, Nod, third and fourth side wall overlays and
+    /// later entries extend the same mapping to later sides. All entries also
+    /// answer ordinary wall queries. Empty keeps the stock overlay choices.
+    pub overlay_walls: Vec<u8>,
+    /// NPatch `[General] PlayableCountries=`: the highest Country index a
+    /// Random draw may reach. `None` keeps the stock `9`.
+    pub playable_countries: Option<u32>,
 }
 
 impl GeneralBuildingTypes {
@@ -234,6 +248,48 @@ impl GeneralBuildingTypes {
                 name.as_deref()
                     .is_some_and(|name| name.eq_ignore_ascii_case(type_id))
             })
+    }
+
+    /// NPatch `SideGateOne=`/`SideGateTwo=`: the side-indexed gate lists.
+    pub fn stands_on_side_wall(&self, side: usize, type_id: &str) -> bool {
+        [
+            self.gate_for_side(side, false),
+            self.gate_for_side(side, true),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|name| name.eq_ignore_ascii_case(type_id))
+    }
+
+    fn gate_for_side(&self, side: usize, second: bool) -> Option<&str> {
+        let listed = if second {
+            &self.side_gate_two
+        } else {
+            &self.side_gate_one
+        };
+        listed.get(side).and_then(Option::as_deref)
+    }
+
+    /// NPatch `OverlayWalls=` side mapping: entries are indexed by Side;
+    /// missing entries fall back to the stock GAWALL, NAWALL, Yuri wall and
+    /// fourth wall choices.
+    pub fn wall_overlay_for_side(&self, side: usize) -> u8 {
+        const DEFAULTS: [u8; 4] = [2, 26, 243, 250];
+        self.overlay_walls
+            .get(side)
+            .copied()
+            .unwrap_or(DEFAULTS[side.min(3)])
+    }
+
+    /// NPatch's effective wall-overlay set: the configured `OverlayWalls=`
+    /// list, or the stock fourth-side-aware defaults when the key is absent.
+    pub fn is_wall_overlay(&self, overlay_id: u8) -> bool {
+        if self.overlay_walls.is_empty() {
+            const DEFAULTS: [u8; 4] = [2, 26, 243, 250];
+            DEFAULTS.contains(&overlay_id)
+        } else {
+            self.overlay_walls.contains(&overlay_id)
+        }
     }
 }
 
@@ -283,6 +339,11 @@ pub struct PrismSupportRules {
     /// adds to the shot. Original gamemd uses the scaled integer as the
     /// ReadDouble default; Ares converts that default back to a fraction.
     pub modifier: i32,
+    /// NPATCH (NPExt bug-fix changelog item 5, issue #2928): the modifier a
+    /// keyless `[General]` pass retains, alongside native's compounded
+    /// [`Self::modifier`]. [`RuleSet::prism_support_modifier`] chooses.
+    #[serde(default)]
+    pub npatch_modifier: i32,
     /// `PrismSupportMax=` (`Rules+0x4A0`), the supporters one shot recruits.
     pub max: i32,
     /// `PrismSupportDelay=` (`Rules+0x4A4`), a supporter's downtime in frames.
@@ -298,6 +359,7 @@ impl Default for PrismSupportRules {
     fn default() -> Self {
         Self {
             modifier: 100,
+            npatch_modifier: 100,
             max: 8,
             delay: 100,
             duration: 15,
@@ -334,8 +396,20 @@ impl PrismSupportRules {
             X87::load_f64(NativeF64Bits::from_bits(percent.to_bits())),
             X87::load_f64(NativeF64Bits::from_bits(100.0_f64.to_bits())),
         ));
+        // NPATCH (NPExt bug-fix changelog item 5, issue #2928) without Ares:
+        // a `[General]` pass that omits the key keeps the retained percentage
+        // exactly instead of compounding it. Ares's round trip above still
+        // chops most values by one per keyless pass (a modded 130% reads 129).
+        // The NPatch value travels beside the native one so the switch can be
+        // read after the passes decided it.
+        let npatch_modifier = if general.is_present("PrismSupportModifier") {
+            modifier
+        } else {
+            self.npatch_modifier
+        };
         Self {
             modifier,
+            npatch_modifier,
             max: general.read_int("PrismSupportMax", self.max),
             delay: general.read_int("PrismSupportDelay", self.delay),
             duration: general.read_int("PrismSupportDuration", self.duration),
@@ -580,40 +654,31 @@ pub struct RadiationRules {
     /// Phobos `[Radiation] UseGlobalRadApplicationDelay` (default true): when
     /// true every radiation type shares the global `RadApplicationDelay`
     /// gate, and the per-type delay is not consulted.
-    #[cfg(feature = "phobos")]
     pub use_global_rad_application_delay: bool,
     /// Phobos `[Radiation] RadApplicationDelay.Building` (default 0). Above 0
-    /// it enables radiation damage to buildings; the building damage chain is
-    /// not implemented, so the value is retained only.
-    #[cfg(feature = "phobos")]
+    /// it enables radiation damage to buildings.
     pub application_delay_building: i32,
     /// Phobos `[Radiation] RadBuildingDamageMaxCount` (default -1: no limit).
-    /// Retained only, like the building delay above.
-    #[cfg(feature = "phobos")]
+    /// Phobos' building hook tests a per-site counter it never increments, so
+    /// the key is retained without an observable effect.
     pub building_damage_max_count: i32,
     /// Phobos `[Radiation] RadSiteWarhead.Detonate` (default false): makes
-    /// `RadSiteWarhead` detonate on affected objects. Retained only.
-    #[cfg(feature = "phobos")]
+    /// `RadSiteWarhead` detonate on affected objects.
     pub site_warhead_detonate: bool,
     /// Phobos `[Radiation] RadSiteWarhead.Detonate.Full` (default true): full
-    /// warhead detonation instead of area damage when detonating. Retained
-    /// only.
-    #[cfg(feature = "phobos")]
+    /// warhead detonation instead of area damage when detonating.
     pub site_warhead_detonate_full: bool,
     /// Phobos `[Radiation] RadHasOwner` (default false): radiation damage
-    /// counts as dealt by the house that fired the projectile. Retained only.
-    #[cfg(feature = "phobos")]
+    /// counts as dealt by the house that fired the projectile.
     pub has_owner: bool,
     /// Phobos `[Radiation] RadHasInvoker` (default false): radiation damage
     /// counts as dealt by the firing TechnoType and grants it experience.
-    /// Retained only.
-    #[cfg(feature = "phobos")]
     pub has_invoker: bool,
     /// Phobos `[RadiationTypes]` catalog with the default `Radiation` entry,
-    /// read per Rules pass by the ordered Process owner. Empty in builds
-    /// without the capability. Reached through
-    /// [`crate::rules::phobos_radiation::effective_radiation`], never directly.
-    #[cfg(feature = "phobos")]
+    /// read per Rules pass by the ordered Process owner. Always present; a
+    /// game without the Phobos switch resolves its sites through the globals.
+    /// Reached through [`crate::rules::phobos_radiation::effective_radiation`],
+    /// never directly.
     pub(crate) radiation_types: crate::rules::phobos_radiation::RadiationTypeCatalog,
 }
 
@@ -633,21 +698,13 @@ impl Default for RadiationRules {
             color: (0, 0, 0),
             site_warhead: String::new(),
             // Phobos [Radiation] globals (RulesExt::Global() defaults).
-            #[cfg(feature = "phobos")]
             use_global_rad_application_delay: true,
-            #[cfg(feature = "phobos")]
             application_delay_building: 0,
-            #[cfg(feature = "phobos")]
             building_damage_max_count: -1,
-            #[cfg(feature = "phobos")]
             site_warhead_detonate: false,
-            #[cfg(feature = "phobos")]
             site_warhead_detonate_full: true,
-            #[cfg(feature = "phobos")]
             has_owner: false,
-            #[cfg(feature = "phobos")]
             has_invoker: false,
-            #[cfg(feature = "phobos")]
             radiation_types: crate::rules::phobos_radiation::RadiationTypeCatalog::default(),
         }
     }
@@ -661,6 +718,18 @@ impl RadiationRules {
         };
         let [red, green, blue] =
             section.read_color_rgb("RadColor", [d.color.0, d.color.1, d.color.2], None);
+        let use_global_rad_application_delay =
+            phobos_read(|| section.read_bool("UseGlobalRadApplicationDelay", true));
+        let application_delay_building =
+            phobos_read(|| section.read_int("RadApplicationDelay.Building", 0));
+        let building_damage_max_count =
+            phobos_read(|| section.read_int("RadBuildingDamageMaxCount", -1));
+        let site_warhead_detonate =
+            phobos_read(|| section.read_bool("RadSiteWarhead.Detonate", false));
+        let site_warhead_detonate_full =
+            phobos_read(|| section.read_bool("RadSiteWarhead.Detonate.Full", true));
+        let has_owner = phobos_read(|| section.read_bool("RadHasOwner", false));
+        let has_invoker = phobos_read(|| section.read_bool("RadHasInvoker", false));
         Self {
             duration_multiple: section.read_int("RadDurationMultiple", d.duration_multiple),
             // Delays are used as divisors/modulo periods — clamp to >= 1 so a
@@ -683,22 +752,13 @@ impl RadiationRules {
             color: (red, green, blue),
             // Only the ordered Process owner reads it (`RulesTypeReferences`).
             site_warhead: d.site_warhead,
-            #[cfg(feature = "phobos")]
-            use_global_rad_application_delay: section
-                .read_bool("UseGlobalRadApplicationDelay", true),
-            #[cfg(feature = "phobos")]
-            application_delay_building: section.read_int("RadApplicationDelay.Building", 0),
-            #[cfg(feature = "phobos")]
-            building_damage_max_count: section.read_int("RadBuildingDamageMaxCount", -1),
-            #[cfg(feature = "phobos")]
-            site_warhead_detonate: section.read_bool("RadSiteWarhead.Detonate", false),
-            #[cfg(feature = "phobos")]
-            site_warhead_detonate_full: section.read_bool("RadSiteWarhead.Detonate.Full", true),
-            #[cfg(feature = "phobos")]
-            has_owner: section.read_bool("RadHasOwner", false),
-            #[cfg(feature = "phobos")]
-            has_invoker: section.read_bool("RadHasInvoker", false),
-            #[cfg(feature = "phobos")]
+            use_global_rad_application_delay,
+            application_delay_building,
+            building_damage_max_count,
+            site_warhead_detonate,
+            site_warhead_detonate_full,
+            has_owner,
+            has_invoker,
             radiation_types: crate::rules::phobos_radiation::RadiationTypeCatalog::default(),
         }
     }

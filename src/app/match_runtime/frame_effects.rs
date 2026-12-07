@@ -12,7 +12,7 @@ use crate::audio::sfx::SfxPlayer;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::selection::SelectionState;
 use crate::sim::world::{
-    FrameClient, LocalPlanningBoundary, NetworkCommandBoundary, NetworkCommandError,
+    ClientWorld, FrameClient, LocalPlanningBoundary, NetworkCommandBoundary, NetworkCommandError,
     OutcomeWaitBoundary, SimSoundEvent, Simulation, SoundBoundary, TacticalRadarBoundary,
 };
 
@@ -38,8 +38,8 @@ type TacticalRadarSetter<'a> =
     dyn FnMut(bool, Option<&mut SfxPlayer>, &RuleSet) -> Option<GameSoundEvent> + 'a;
 /// MainTick55DBCD's campaign save, given the strip and the elapsed clock this
 /// boundary also lends to Strip6A8F42's request clear and to scenario pauses.
-type CampaignSave<'a> = dyn FnMut(&Simulation, &mut SidebarModel, &mut super::frame_pacer::ScenarioElapsedClock)
-    + 'a;
+type CampaignSave<'a> =
+    dyn FnMut(&Simulation, &mut SidebarModel, &mut super::frame_pacer::ScenarioElapsedClock) + 'a;
 
 struct ScenarioPauseOwners<'a> {
     clock: &'a mut super::scenario_pause::ScenarioPauseClock,
@@ -155,7 +155,7 @@ impl<'a> FrameClientBoundary<'a> {
         self
     }
 
-    fn consume_queued_audio(&mut self, sim: &Simulation, rules: &RuleSet) {
+    fn consume_queued_audio(&mut self, sim: ClientWorld<'_>, rules: &RuleSet) {
         let events = self.output.drain();
         if let Some((sfx, inputs)) = self.playback.as_mut() {
             inputs.consume(
@@ -452,7 +452,7 @@ impl NetworkCommandBoundary for FrameClientBoundary<'_> {
 impl LocalPlanningBoundary for FrameClientBoundary<'_> {
     fn leave_planning(
         &mut self,
-        sim: &Simulation,
+        sim: ClientWorld<'_>,
         rules: &RuleSet,
     ) -> Option<crate::sim::command::CommandEnvelope> {
         let (planning, selection) = self.planning.as_mut()?;
@@ -467,7 +467,7 @@ impl LocalPlanningBoundary for FrameClientBoundary<'_> {
 }
 
 impl SoundBoundary for FrameClientBoundary<'_> {
-    fn consume(&mut self, sim: &Simulation, rules: &RuleSet, events: &[SimSoundEvent]) {
+    fn consume(&mut self, sim: ClientWorld<'_>, rules: &RuleSet, events: &[SimSoundEvent]) {
         let delivered = self.delivered;
         let pending = events
             .get(delivered..)
@@ -503,7 +503,7 @@ impl SoundBoundary for FrameClientBoundary<'_> {
 
     fn update_looping_sound(
         &mut self,
-        sim: &Simulation,
+        sim: ClientWorld<'_>,
         owner: u64,
         world: crate::sim::anim_class::AnimWorldCoord,
     ) {
@@ -514,7 +514,7 @@ impl SoundBoundary for FrameClientBoundary<'_> {
 }
 
 impl TacticalRadarBoundary for FrameClientBoundary<'_> {
-    fn set_available(&mut self, sim: &Simulation, rules: &RuleSet, available: bool) {
+    fn set_available(&mut self, sim: ClientWorld<'_>, rules: &RuleSet, available: bool) {
         // House508F4F/4FC21B -> Radar656DF0 ->656BE0 is synchronous.
         // Earlier death sounds and637A10's queued EndPlanningModeSound
         // must reach the existing SFX owner before the availability cue.
@@ -584,24 +584,30 @@ mod tactical_radar_tests {
         let mut planning = PlanningInputState::default();
         let mut selection = SelectionState::new();
         let mut sounds = SoundEventQueue::new();
-        planning.set_active(true, Some(&sim), Some(&rules), &mut selection, &mut sounds);
+        planning.set_active(
+            true,
+            Some(sim.client_world()),
+            Some(&rules),
+            &mut selection,
+            &mut sounds,
+        );
         let _ = sounds.drain();
         let mut boundary = FrameClientBoundary::new(None, None, &mut sounds, &mut admit)
             .with_tactical_radar(&mut setter)
             .with_planning(&mut planning, &mut selection);
-        boundary.set_available(&sim, &rules, false);
+        boundary.set_available(sim.client_world(), &rules, false);
         assert_eq!(*observed.borrow(), ["prefix", "setter"]);
         assert_eq!(boundary.delivered(), 1);
 
         //637A10 queues UI audio without a new SimSound fact. A second
         //consume of the same prefix alone would return without draining it.
-        boundary.leave_planning(&sim, &rules);
+        boundary.leave_planning(sim.client_world(), &rules);
         let expected = rules.general.end_planning_mode_sound.as_ref().unwrap();
         assert!(matches!(
             boundary.output.iter().collect::<Vec<_>>().as_slice(),
             [crate::audio::events::GameSoundEvent::UiSound { sound_id }] if sound_id.name_in(&rules) == expected
         ));
-        boundary.set_available(&sim, &rules, true);
+        boundary.set_available(sim.client_world(), &rules, true);
         assert!(boundary.output.is_empty());
         assert_eq!(boundary.delivered(), 1);
         assert_eq!(*observed.borrow(), ["prefix", "setter", "setter"]);
@@ -640,7 +646,7 @@ mod radar_persistence_tests {
             // Action55 flushes this boundary before complete_tick increments
             // the simulation frame, which may already have been presented.
             boundary.consume(
-                &sim,
+                sim.client_world(),
                 &rules,
                 &[SimSoundEvent::RadarEvent {
                     radar: RadarEventRequest::new(RadarEventType::Noncombat, 147, 99),

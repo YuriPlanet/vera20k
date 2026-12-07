@@ -17,7 +17,10 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::{KillCallback, KillSource};
 use crate::sim::house_state::HouseState;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::native_identity::native_identity_cursor;
+use crate::sim::trigger_runtime::lifecycle::shared_trigger_tag;
 use crate::sim::world::UninitContext;
+use crate::sim::world::intern_rule_type_ids;
 use serde_json::{Value, json};
 
 fn definitions(case: &Value) -> MapFile {
@@ -135,7 +138,7 @@ fn scene(case: &Value, corpus: &Value) -> (Simulation, RuleSet, u64) {
     let id = sim
         .spawn_object(type_name, "OLD", 10, 10, 0, &rules)
         .unwrap();
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let entity = sim.substrate.entities.get_mut(id).unwrap();
     let mission = if case["input"]["ordinary_record_kill"]
@@ -172,13 +175,34 @@ fn scene(case: &Value, corpus: &Value) -> (Simulation, RuleSet, u64) {
     });
     assert_eq!(json!(slot3), case["before"]["slot3"]);
     let map = definitions(case);
-    sim.initialize_trigger_definitions(&map, &Default::default(), None, None, None);
-    sim.classify_map_triggers(&rules);
+    initialize_trigger_definitions(
+        &sim.session,
+        &mut sim.trigger_runtime,
+        &map,
+        &Default::default(),
+        None,
+        None,
+        None,
+    );
+    classify_map_triggers(
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.houses,
+        &mut sim.trigger_runtime,
+        &rules,
+    );
     if let Some(tag) = case["input"]["definitions"]["Tags"]
         .as_object()
         .and_then(|tags| tags.keys().next())
     {
-        sim.attach_object_trigger_tag(id, Some(tag));
+        attach_object_trigger_tag(
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.trigger_runtime,
+            id,
+            Some(tag),
+        );
     }
     (sim, rules, id)
 }
@@ -253,7 +277,7 @@ fn sale_completion_tag_callbacks_match_original_histories() {
             sim.main_rng.native_state_hex(),
             sim.mapgen_rng.native_state_hex(),
         );
-        let identity = sim.native_identity_cursor().unwrap();
+        let identity = native_identity_cursor(sim.native_unique_ids.as_ref()).unwrap();
         if let Some(action) = case["input"]["stop_before_action"].as_i64() {
             sim.trigger_runtime.stop_before_action = Some(action as i32);
             let stopped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -339,7 +363,7 @@ fn sale_completion_tag_callbacks_match_original_histories() {
             "{name}: all three RNG states"
         );
         assert_eq!(
-            u64::from(sim.native_identity_cursor().unwrap() - identity),
+            u64::from(native_identity_cursor(sim.native_unique_ids.as_ref()).unwrap() - identity),
             case["identity_delta"].as_u64().unwrap(),
             "{name}: object identities"
         );
@@ -413,7 +437,12 @@ fn restore130_after_owner_transfer_matches_native_blocked_and_cleared_cells() {
         assert_eq!(initial_techno_state(&sim, &[id]), case["captured"]);
 
         let tag_type = sim.trigger_runtime.definitions.tag_type("OWNER").unwrap();
-        let tag = sim.shared_trigger_tag(tag_type);
+        let tag = shared_trigger_tag(
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.trigger_runtime,
+            tag_type,
+        );
         let live = sim.trigger_runtime.tag(tag).unwrap().triggers[0];
         let action = sim
             .trigger_runtime
@@ -446,7 +475,12 @@ fn restore130_after_owner_transfer_matches_native_blocked_and_cleared_cells() {
         assert_eq!(initial_techno_state(&sim, &[id]), case["before_restore"]);
 
         let tag_type = sim.trigger_runtime.definitions.tag_type("RESTORE").unwrap();
-        let tag = sim.shared_trigger_tag(tag_type);
+        let tag = shared_trigger_tag(
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.trigger_runtime,
+            tag_type,
+        );
         let live = sim.trigger_runtime.tag(tag).unwrap().triggers[0];
         let action = sim
             .trigger_runtime
@@ -459,12 +493,12 @@ fn restore130_after_owner_transfer_matches_native_blocked_and_cleared_cells() {
             .clone();
         // Adopt the measured original boundary, including setup's earlier
         // draws, rather than deriving expected RNG from the Rust setup.
-        sim.scenario_rng = SimRng::from_native_state_hex_for_test(
+        *sim.scenario_rng = SimRng::from_native_state_hex_for_test(
             case["rng_before"]["scenario"].as_str().unwrap(),
         );
-        sim.main_rng =
+        *sim.main_rng =
             SimRng::from_native_state_hex_for_test(case["rng_before"]["main"].as_str().unwrap());
-        sim.mapgen_rng =
+        *sim.mapgen_rng =
             SimRng::from_native_state_hex_for_test(case["rng_before"]["mapgen"].as_str().unwrap());
         let returned = sim.apply_live_trigger_action(
             &action,

@@ -10,6 +10,14 @@
 
 use super::CarrierLink;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ModuleEvent;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
+use crate::sim::passenger::remove_gunner;
+use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::{
     FrameEffects, PlacementEvidence, RevealOutcome, RevealPosition, RevealRequest, Simulation,
     UninitContext,
@@ -78,7 +86,17 @@ pub fn depart_cargo_head(
     if emptied {
         // Foot4DE710 also calls the empty-hold reset when RemoveFirst returns
         // null. Keep that lifecycle effect before reporting NoCargo.
-        sim.remove_gunner(rules, transport_id, removed.map(|(id, _)| id));
+        remove_gunner(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.houses,
+            &mut sim.power_states,
+            rules,
+            transport_id,
+            removed.map(|(id, _)| id),
+        );
     }
     let (passenger_id, passenger_size) = removed.ok_or(DepartureFailure::NoCargo)?;
     if route == DepartureRoute::Hospital
@@ -100,55 +118,88 @@ pub fn depart_cargo_head(
         open_topped: prior.is_some_and(|link| link.open_topped),
     };
     let result = attempt(sim, passenger_id, effects);
-    if let Err(failure) = result.as_ref()
+    // Wasm module `TransportExited` and `PassengerRemoved` (RFC 0001
+    // appendix 4.3), once the route placed the passenger.
+    if result.is_ok() {
+        for event in ModuleEvent::passenger_removed(transport_id, passenger_id, passenger_size) {
+            sim.raise_module_event(rules, effects, event);
+        }
+    }
+    // The retry: the passenger's link (`restore_departure_link`), then
+    // AddPassenger (`0x004733A0`) with its Limbo of the passenger, and what
+    // follows it (`restore_departure_hold`).
+    if let Err(&failure) = result.as_ref()
         && route != DepartureRoute::Hospital
     {
-        restore_departure(
-            sim,
+        if failure.already_revealed() {
+            // Defensive legacy repair of an already-broken cargo/limbo invariant.
+            let _ = sim.techno_limbo_with_context(
+                passenger_id,
+                UninitContext::new(rules).with_effects(effects),
+            );
+        }
+        restore_departure_link(&mut sim.substrate, link, passenger_id, route, failure);
+        let _ = sim.techno_limbo_with_context(
+            passenger_id,
+            UninitContext::new(rules).with_effects(effects),
+        );
+        restore_departure_hold(
+            &sim.interner,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.substrate,
+            &sim.houses,
             rules,
-            link,
+            link.transport_id,
             passenger_id,
             passenger_size,
             route,
-            *failure,
-            effects,
+            failure,
         );
     }
     result
 }
 
-fn restore_departure(
-    sim: &mut Simulation,
-    rules: &RuleSet,
+impl DepartureFailure {
+    /// A reveal that found the passenger already revealed: before its retry,
+    /// [`depart_cargo_head`] Limbos the passenger once more.
+    fn already_revealed(self) -> bool {
+        matches!(
+            self,
+            Self::GroundReveal(RevealOutcome::AlreadyRevealed)
+                | Self::ParachuteReveal(RevealOutcome::AlreadyRevealed)
+        )
+    }
+
+    /// A ground departure's answer from the Reveal its caller made with
+    /// [`release_unloading_passenger`]'s request: `Ok` once the passenger is
+    /// revealed, else [`Self::GroundReveal`] with the outcome.
+    pub(crate) fn from_ground_reveal(outcome: RevealOutcome) -> Result<(), Self> {
+        match outcome {
+            RevealOutcome::Revealed { .. } => Ok(()),
+            other => Err(Self::GroundReveal(other)),
+        }
+    }
+}
+
+/// A refused departure's passenger before the retry's Limbo and AddPassenger,
+/// which [`depart_cargo_head`] makes after this: by route and failure phase,
+/// its radio contacts cleared, its parachute fall finished and its carrier
+/// link put back.
+fn restore_departure_link(
+    substrate: &mut ObjectSubstrate,
     link: CarrierLink,
     passenger_id: u64,
-    passenger_size: f64,
     route: DepartureRoute,
     failure: DepartureFailure,
-    effects: &mut FrameEffects<'_>,
 ) {
-    let reveal_outcome = match failure {
-        DepartureFailure::GroundReveal(outcome) | DepartureFailure::ParachuteReveal(outcome) => {
-            Some(outcome)
-        }
-        _ => None,
-    };
-    if reveal_outcome == Some(RevealOutcome::AlreadyRevealed) {
-        // Defensive legacy repair of an already-broken cargo/limbo invariant.
-        let _ = sim.techno_limbo_with_context(
-            passenger_id,
-            UninitContext::new(rules).with_effects(effects),
-        );
-    }
     match route {
         DepartureRoute::Paradrop => match failure {
-            DepartureFailure::MissingPassenger => {
-                sim.substrate.clear_radio_contacts_for(passenger_id)
-            }
+            DepartureFailure::MissingPassenger => substrate.clear_radio_contacts_for(passenger_id),
             DepartureFailure::NotReady | DepartureFailure::Placement => {}
             DepartureFailure::ParachuteAttach | DepartureFailure::ParachuteReveal(_) => {
-                sim.substrate.clear_radio_contacts_for(passenger_id);
-                if let Some(passenger) = sim.substrate.entities.get_mut(passenger_id) {
+                substrate.clear_radio_contacts_for(passenger_id);
+                if let Some(passenger) = substrate.entities.get_mut(passenger_id) {
                     if matches!(failure, DepartureFailure::ParachuteReveal(_)) {
                         passenger.finish_fall();
                     }
@@ -175,28 +226,42 @@ fn restore_departure(
                 ),
                 "invalid ground departure phase"
             );
-            if let Some(passenger) = sim.substrate.entities.get_mut(passenger_id) {
+            if let Some(passenger) = substrate.entities.get_mut(passenger_id) {
                 passenger.passenger_role_mut().set_carrier_link(link);
             }
         }
     }
-    let transport_id = link.transport_id;
-    let _ = sim.add_cargo_passenger_chain(
+}
+
+/// The retry's AddPassenger (`0x004733A0`) after its Limbo of the passenger,
+/// which [`depart_cargo_head`] makes first: the passenger goes back to the
+/// head of `transport_id`'s hold with its recorded size. Then an absorber
+/// forgets the passenger's discovery, and a vehicle, or a landed aircraft
+/// refused before Reveal, takes it as its gunner (Scenario RNG).
+fn restore_departure_hold(
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    scenario_rng: &mut SimRng,
+    substrate: &mut ObjectSubstrate,
+    houses: &Houses,
+    rules: &RuleSet,
+    transport_id: u64,
+    passenger_id: u64,
+    passenger_size: f64,
+    route: DepartureRoute,
+    failure: DepartureFailure,
+) {
+    let _ = super::add_cargo_passenger_chain(
+        &mut substrate.entities,
         transport_id,
         &[(passenger_id, passenger_size)],
-        UninitContext::new(rules).with_effects(effects),
     );
     if route == DepartureRoute::Absorber {
         // Mission_Unload's failed Unlimbo path first re-adds the passenger,
         // then dispatches infantry vtable+0x11C (`TechnoClass::
         // ClearDiscoveryOnConceal @ 0x006F4A40`), which preserves the
         // discovery latch for human-controlled owners and clears it for AI.
-        Simulation::techno_clear_discovery_on_conceal(
-            &sim.session,
-            &mut sim.substrate,
-            &sim.houses,
-            passenger_id,
-        );
+        Simulation::techno_clear_discovery_on_conceal(session, substrate, houses, passenger_id);
     }
     // Vehicle failures always re-adopt the current passenger's IFVMode. The
     // landed-aircraft compatibility path did so only before Reveal; retain that
@@ -206,11 +271,11 @@ fn restore_departure(
             && !matches!(failure, DepartureFailure::GroundReveal(_)))
     {
         super::receive_gunner(
-            &sim.interner,
-            &sim.session,
-            &mut sim.scenario_rng,
-            &mut sim.substrate,
-            &sim.houses,
+            interner,
+            session,
+            scenario_rng,
+            substrate,
+            houses,
             rules,
             transport_id,
             passenger_id,
@@ -221,32 +286,96 @@ fn restore_departure(
 /// The spot a caller already placed the passenger in at an exit cell: the
 /// passenger's `sub_cell` offset inside `(rx, ry)` at level `z`.
 pub fn exit_cell_position(
-    sim: &Simulation,
+    entities: &EntityStore,
     passenger_id: u64,
     rx: u16,
     ry: u16,
     z: u8,
 ) -> RevealPosition {
-    let sub_cell = sim
-        .substrate
-        .entities
+    let sub_cell = entities
         .get(passenger_id)
         .and_then(|passenger| passenger.sub_cell());
     let (sub_x, sub_y) = lepton::subcell_lepton_offset(sub_cell);
     RevealPosition::new(rx, ry, z, None, sub_x, sub_y)
 }
 
-/// Reveal a cargo passenger at `position` under the caller's Unlimbo
-/// evidence. A caller that raises A8E7AC around the Unlimbo (Mission_Unload
-/// `0x0073DA48..0x0073DB79`, the absorber `0x0044DA40..0x0044DB9D`) skips
-/// Object's class +1AC query (`0x005F4F1B..0x005F4F22`) and passes
-/// `MarkSucceeded`. The landed aircraft raises none and passes the class
-/// admission ([`Simulation::unlimbo_class_entry`]). The passenger's role is
-/// cleared here. The shared admitted Unlimbo owns barrel elevation,
-/// Techno6F6ED2 spatial threat publication and Foot4D72F4's type coefficient
-/// copy before departure queues its Move. Original reader/kernel and
-/// coefficient-copy execution: tools/spatial_oracle/astar_threat_inputs.json
-/// and astar_mtnk_inputs.json.
+/// [`depart_cargo_head`] for a test outside the simulation: the head leaves
+/// at exit cell `(rx, ry)` and level `z` ([`exit_cell_position`]), revealed
+/// as a caller that raised A8E7AC reveals it ([`reveal_unloaded_passenger`]).
+#[cfg(any(test, feature = "test-support"))]
+pub fn depart_cargo_head_at_for_test(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    transport_id: u64,
+    route: DepartureRoute,
+    rx: u16,
+    ry: u16,
+    z: u8,
+) -> Result<(), DepartureFailure> {
+    depart_cargo_head(
+        sim,
+        rules,
+        transport_id,
+        route,
+        |sim, passenger, _| {
+            let position = exit_cell_position(&sim.substrate.entities, passenger, rx, ry, z);
+            reveal_unloaded_passenger(
+                sim,
+                rules,
+                transport_id,
+                passenger,
+                position,
+                PlacementEvidence::MarkSucceeded,
+                None,
+                &mut FrameEffects::default(),
+            )
+        },
+        &mut FrameEffects::default(),
+    )
+}
+
+/// A cargo passenger's release for its Reveal at `position` under the
+/// caller's Unlimbo evidence: the passenger's role is cleared here, and the
+/// answer is the request the caller then makes that Reveal with
+/// ([`Simulation::try_reveal_entity_with_context`], whose outcome
+/// [`DepartureFailure::from_ground_reveal`] reads). A caller that raises
+/// A8E7AC around the Unlimbo (Mission_Unload `0x0073DA48..0x0073DB79`, the
+/// absorber `0x0044DA40..0x0044DB9D`) skips Object's class +1AC query
+/// (`0x005F4F1B..0x005F4F22`) and passes `MarkSucceeded`. The landed aircraft
+/// raises none and passes the class admission
+/// ([`crate::sim::world::unlimbo_class_entry`]). The shared admitted Unlimbo
+/// owns barrel elevation, Techno6F6ED2 spatial threat publication and
+/// Foot4D72F4's type coefficient copy before departure queues its Move.
+/// Original reader/kernel and coefficient-copy execution:
+/// tools/spatial_oracle/astar_threat_inputs.json and astar_mtnk_inputs.json.
+#[must_use = "try_reveal_entity_with_context the passenger with it, then from_ground_reveal"]
+pub(crate) fn release_unloading_passenger(
+    entities: &mut EntityStore,
+    transport_id: u64,
+    passenger_id: u64,
+    position: RevealPosition,
+    placement: PlacementEvidence,
+) -> RevealRequest {
+    if let Some(passenger) = entities.get_mut(passenger_id) {
+        debug_assert_eq!(
+            passenger.passenger_role().inside_transport_id(),
+            Some(transport_id)
+        );
+        passenger.passenger_role_mut().clear_carrier_relation();
+    }
+    RevealRequest {
+        position,
+        placement,
+        logic_eligible: true,
+    }
+}
+
+/// For tests: [`release_unloading_passenger`], its Reveal and
+/// [`DepartureFailure::from_ground_reveal`], as the production unloads make
+/// them in their departure attempts: `transport_unload`'s
+/// `eject_head_passenger`, `building_mission_unload_absorber` and
+/// `eject_from_aircraft`, and [`Simulation::carryall_unload`].
+#[cfg(any(test, feature = "test-support"))]
 pub fn reveal_unloaded_passenger(
     sim: &mut Simulation,
     rules: &RuleSet,
@@ -257,26 +386,19 @@ pub fn reveal_unloaded_passenger(
     unlimbo_facing: Option<u8>,
     effects: &mut FrameEffects<'_>,
 ) -> Result<(), DepartureFailure> {
-    if let Some(passenger) = sim.substrate.entities.get_mut(passenger_id) {
-        debug_assert_eq!(
-            passenger.passenger_role().inside_transport_id(),
-            Some(transport_id)
-        );
-        passenger.passenger_role_mut().clear_carrier_relation();
-    }
+    let request = release_unloading_passenger(
+        &mut sim.substrate.entities,
+        transport_id,
+        passenger_id,
+        position,
+        placement,
+    );
     let outcome = sim.try_reveal_entity_with_context(
         passenger_id,
-        RevealRequest {
-            position,
-            placement,
-            logic_eligible: true,
-        },
+        request,
         UninitContext::new(rules)
             .with_effects(effects)
             .with_unlimbo_facing(unlimbo_facing),
     );
-    match outcome {
-        RevealOutcome::Revealed { .. } => Ok(()),
-        other => Err(DepartureFailure::GroundReveal(other)),
-    }
+    DepartureFailure::from_ground_reveal(outcome)
 }

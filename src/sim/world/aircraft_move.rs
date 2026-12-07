@@ -3,12 +3,38 @@
 //! state 0 search `AircraftClass::Find_Attack_Cell @ 0x00418E20`. Both read
 //! live objects and NavCom reservations; the search and the Rate epilogue
 //! draw Scenario RNG. Executable witnesses: tools/spatial_oracle/aircraft_move.*.
-use super::{FrameEffects, Simulation};
+use super::{FrameEffects, Simulation, UninitContext};
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::aircraft::carryall::carryall_board_unit;
+use crate::sim::aircraft::carryall::carryall_tote_target;
 use crate::sim::aircraft::{enter_idle_mode_for, move_mission};
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::NavTargetRef;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionType;
+use crate::sim::movement::foot_mark::foot_mark_put;
+use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::{ground_pose, motion_query, nav_target_coordinate};
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::passenger::add_cargo_members;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::team_script_vm::member_team_is_moving_outside_playfield;
+use crate::sim::team_script_vm::team_assign_mission_target;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::aircraft_fire_location::aircraft_cell_free_for_landing;
+use crate::sim::world::aircraft_fire_location::aircraft_nav_claims;
+use crate::sim::world::aircraft_fire_location::fire_location_center;
+use crate::sim::world::fly_landing::foot_land_zone_clear;
+use crate::sim::world::fly_orders::aircraft_locomotor_move_to;
+use crate::sim::world::lifecycle::object_placement_scope_active;
 
 #[cfg(test)] // shared by test groups
 #[path = "aircraft_move_tests.rs"]
@@ -80,105 +106,274 @@ impl Simulation {
         target: Option<NavTargetRef>,
         rules: &RuleSet,
     ) -> Option<NavTargetRef> {
-        let target = target?;
-        if self.object_placement_scope_active() || self.member_team_is_moving_outside_playfield(id)
-        {
+        aircraft_find_attack_cell(
+            self.playfield_bounds(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            self.object_placement_scope.depth(),
+            &mut self.scenario_rng,
+            &self.team_script_vm,
+            self.map.zone_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
+            id,
+            target,
+            rules,
+        )
+    }
+}
+
+/// `AircraftClass::Find_Attack_Cell @ 0x00418E20`: `target` itself when
+/// it is NULL, or when its landing zone is clear (`IsLandZoneClear`,
+/// vt+0x550) and the cell of its `vt+0x4C` coordinate (no requester) is
+/// free for landing apart from this aircraft (`0x00419B00(.., 0)`).
+/// Otherwise the first cell both admit on rings 0..31 around the cell of
+/// its center (vt+0x48): each ring draws a Scenario `RandomRanged(0, 7)`
+/// start (`0x00418F4F`) and steps its eight directions (`(start + i) <<
+/// 13`, the Walk/Fly polar step), skipping cells outside the playfield
+/// and repeats of the last cell it tried. `target` again when none is.
+///
+/// Before searching, native preserves `target` during the shared
+/// placement scope or when the shared Team6EC300 predicate finds a
+/// formed action3 waypoint outside the height-aware playfield.
+pub(crate) fn aircraft_find_attack_cell(
+    playfield_bounds: Option<PlayfieldBounds>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    object_placement_scope_depth: u32,
+    rng: &mut SimRng,
+    teams: &TeamScriptVm,
+    zone_grid: Option<&ZoneGrid>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    id: u64,
+    target: Option<NavTargetRef>,
+    rules: &RuleSet,
+) -> Option<NavTargetRef> {
+    let target = target?;
+    if object_placement_scope_active(object_placement_scope_depth)
+        || member_team_is_moving_outside_playfield(
+            playfield_bounds,
+            session,
+            teams,
+            resolved_terrain,
+            id,
+        )
+    {
+        return Some(target);
+    }
+    let mut claims = None;
+    // The search asks the land zone about every candidate cell, and the
+    // live aircraft hold the same reservations throughout it: the search
+    // changes nothing, so the set it reads once answers them all.
+    let aircraft_claims =
+        resolved_terrain.map(|terrain| aircraft_nav_claims(entities, id, terrain));
+    if foot_land_zone_clear(
+        playfield_bounds,
+        occupancy,
+        raw_occupation,
+        entities,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        zone_grid,
+        resolved_terrain,
+        overlays,
+        id,
+        target,
+        rules,
+        aircraft_claims.as_ref(),
+    ) {
+        let coord = nav_target_coordinate(
+            target,
+            None,
+            entities,
+            voxel_anims,
+            terrain_objects,
+            resolved_terrain,
+            Some((rules, interner)),
+        )
+        .expect("live Find_Attack_Cell target");
+        let cell = ((coord.x / 256) as i16, (coord.y / 256) as i16);
+        if aircraft_cell_free_for_landing(
+            playfield_bounds,
+            occupancy,
+            entities,
+            interner,
+            resolved_terrain,
+            id,
+            cell,
+            false,
+            rules,
+            &mut claims,
+        ) {
             return Some(target);
         }
-        let mut claims = None;
-        if self.foot_land_zone_clear(id, target, rules) {
-            let coord = nav_target_coordinate(
-                target,
-                None,
-                self,
-                self.resolved_terrain.as_ref(),
-                Some((rules, &self.interner)),
-            )
-            .expect("live Find_Attack_Cell target");
-            let cell = ((coord.x / 256) as i16, (coord.y / 256) as i16);
-            if self.aircraft_cell_free_for_landing(id, cell, false, rules, &mut claims) {
-                return Some(target);
+    }
+    let center = fire_location_center(
+        entities,
+        voxel_anims,
+        terrain_objects,
+        resolved_terrain,
+        target,
+    )
+    .expect("live Find_Attack_Cell target");
+    let center = [
+        i32::from((center.x / 256) as i16),
+        i32::from((center.y / 256) as i16),
+    ];
+    for ring in 0..ATTACK_CELL_SEARCH_LEPTONS / 256 {
+        let start = rng.next_range_i32_inclusive(0, 7);
+        let mut previous = (0, 0);
+        for step in 0..8 {
+            let [x, y] = crate::util::native_trig::facing_step_world_xy(
+                center,
+                (start.wrapping_add(step) << 13) as u16,
+                ring,
+            );
+            let candidate = (x as i16, y as i16);
+            if !crate::sim::cell_rect::cell_is_in_playfield_height_aware(
+                (i32::from(candidate.0), i32::from(candidate.1)),
+                playfield_bounds,
+                resolved_terrain,
+            ) {
+                continue;
             }
-        }
-        let center = self
-            .fire_location_center(target)
-            .expect("live Find_Attack_Cell target");
-        let center = [
-            i32::from((center.x / 256) as i16),
-            i32::from((center.y / 256) as i16),
-        ];
-        for ring in 0..ATTACK_CELL_SEARCH_LEPTONS / 256 {
-            let start = self.scenario_rng.next_range_i32_inclusive(0, 7);
-            let mut previous = (0, 0);
-            for step in 0..8 {
-                let [x, y] = crate::util::native_trig::facing_step_world_xy(
-                    center,
-                    (start.wrapping_add(step) << 13) as u16,
-                    ring,
-                );
-                let candidate = (x as i16, y as i16);
-                if !crate::sim::cell_rect::cell_is_in_playfield_height_aware(
-                    (i32::from(candidate.0), i32::from(candidate.1)),
-                    self.playfield_bounds,
-                    self.resolved_terrain.as_ref(),
+            if candidate != previous {
+                let cell = resolved_terrain.map_or(candidate, |t| {
+                    t.native_cell_coord(t.native_cell_identity(candidate))
+                });
+                let cell = NavTargetRef::cell(cell.0 as u16, cell.1 as u16);
+                if foot_land_zone_clear(
+                    playfield_bounds,
+                    occupancy,
+                    raw_occupation,
+                    entities,
+                    voxel_anims,
+                    interner,
+                    terrain_objects,
+                    zone_grid,
+                    resolved_terrain,
+                    overlays,
+                    id,
+                    cell,
+                    rules,
+                    aircraft_claims.as_ref(),
+                ) && aircraft_cell_free_for_landing(
+                    playfield_bounds,
+                    occupancy,
+                    entities,
+                    interner,
+                    resolved_terrain,
+                    id,
+                    candidate,
+                    false,
+                    rules,
+                    &mut claims,
                 ) {
-                    continue;
+                    return Some(cell);
                 }
-                if candidate != previous {
-                    let cell = self.resolved_terrain.as_ref().map_or(candidate, |t| {
-                        t.native_cell_coord(t.native_cell_identity(candidate))
-                    });
-                    let cell = NavTargetRef::cell(cell.0 as u16, cell.1 as u16);
-                    if self.foot_land_zone_clear(id, cell, rules)
-                        && self.aircraft_cell_free_for_landing(
-                            id,
-                            candidate,
-                            false,
-                            rules,
-                            &mut claims,
-                        )
-                    {
-                        return Some(cell);
-                    }
-                }
-                previous = candidate;
             }
+            previous = candidate;
         }
-        Some(target)
     }
+    Some(target)
+}
 
-    /// The cell of the NavCom's `vt+0x4C` coordinate (this aircraft asking),
-    /// over 256 toward zero, as Mission_Move states 2 and 4 read it.
-    /// `Mission_Move @ 0x004166E0`'s NavCom (`+0x5A4`) in state 2 (`0x004167CE`) and
-    /// state 4 (`0x004169CD`).
-    fn aircraft_nav_cell(&self, id: u64, rules: &RuleSet) -> Option<(i16, i16)> {
-        let nav = self.substrate.entities.get(id)?.navigation.nav_com()?;
-        let coord = nav_target_coordinate(
-            nav,
-            Some(id),
-            self,
-            self.resolved_terrain.as_ref(),
-            Some((rules, &self.interner)),
-        )
-        .expect("live aircraft NavCom coordinate");
-        Some(((coord.x / 256) as i16, (coord.y / 256) as i16))
-    }
+/// The cell of the NavCom's `vt+0x4C` coordinate (this aircraft asking),
+/// over 256 toward zero, as Mission_Move states 2 and 4 read it.
+/// `Mission_Move @ 0x004166E0`'s NavCom (`+0x5A4`) in state 2 (`0x004167CE`) and
+/// state 4 (`0x004169CD`).
+fn aircraft_nav_cell(
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    rules: &RuleSet,
+) -> Option<(i16, i16)> {
+    let nav = entities.get(id)?.navigation.nav_com()?;
+    let coord = nav_target_coordinate(
+        nav,
+        Some(id),
+        entities,
+        voxel_anims,
+        terrain_objects,
+        terrain,
+        Some((rules, interner)),
+    )
+    .expect("live aircraft NavCom coordinate");
+    Some(((coord.x / 256) as i16, (coord.y / 256) as i16))
+}
 
-    /// Mission_Move's own-cell test: the NavCom's cell is the aircraft's
-    /// (`vt+0x1B8`, `0x0041BEA0`: its coordinate over 256 toward zero).
-    pub(crate) fn aircraft_nav_cell_is_own(&self, id: u64, rules: &RuleSet) -> bool {
-        let coord =
-            ground_pose::position_world_coord(&self.substrate.entities.get(id).unwrap().position);
-        self.aircraft_nav_cell(id, rules) == Some(((coord.x / 256) as i16, (coord.y / 256) as i16))
-    }
+/// Mission_Move's own-cell test: the NavCom's cell is the aircraft's
+/// (`vt+0x1B8`, `0x0041BEA0`: its coordinate over 256 toward zero).
+pub(crate) fn aircraft_nav_cell_is_own(
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    let coord = ground_pose::position_world_coord(&entities.get(id).unwrap().position);
+    aircraft_nav_cell(
+        entities,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        terrain,
+        id,
+        rules,
+    ) == Some(((coord.x / 256) as i16, (coord.y / 256) as i16))
+}
 
-    /// Mission_Move's `Is_Cell_Free_For_Landing(NavCom cell, 1)`.
-    pub(crate) fn aircraft_nav_cell_free(&self, id: u64, rules: &RuleSet) -> bool {
-        let cell = self
-            .aircraft_nav_cell(id, rules)
-            .expect("Mission_Move asks with a NavCom");
-        self.aircraft_cell_free_for_landing(id, cell, true, rules, &mut None)
-    }
+/// Mission_Move's `Is_Cell_Free_For_Landing(NavCom cell, 1)`.
+pub(crate) fn aircraft_nav_cell_free(
+    playfield_bounds: Option<PlayfieldBounds>,
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    let cell = aircraft_nav_cell(
+        entities,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        terrain,
+        id,
+        rules,
+    )
+    .expect("Mission_Move asks with a NavCom");
+    aircraft_cell_free_for_landing(
+        playfield_bounds,
+        occupancy,
+        entities,
+        interner,
+        terrain,
+        id,
+        cell,
+        true,
+        rules,
+        &mut None,
+    )
 }
 
 /// A Mission_Move visit's world.
@@ -224,13 +419,31 @@ impl move_mission::MoveHost for WorldMove<'_> {
         let coord = nav_target_coordinate(
             self.nav().expect("state 1 moves with a NavCom"),
             Some(self.id),
-            self.sim,
-            self.sim.resolved_terrain.as_ref(),
+            &self.sim.substrate.entities,
+            &self.sim.substrate.voxel_anims,
+            &self.sim.terrain_objects,
+            self.sim.map.resolved_terrain.as_ref(),
             Some((self.rules, &self.sim.interner)),
         )
         .expect("live aircraft NavCom coordinate");
-        self.sim
-            .aircraft_locomotor_move_to(self.id, coord, self.rules);
+        aircraft_locomotor_move_to(
+            self.sim.playfield_bounds(),
+            self.sim.playfield_size_height(),
+            &mut self.sim.substrate,
+            &mut self.sim.interner,
+            &self.sim.terrain_objects,
+            &self.sim.session,
+            &mut self.sim.scenario_rng,
+            &mut self.sim.sound_events,
+            &self.sim.houses,
+            self.sim.map.zone_grid.as_ref(),
+            &self.sim.map.path_grid,
+            &self.sim.map.resolved_terrain,
+            self.sim.map.overlay_grid.as_ref(),
+            self.id,
+            coord,
+            self.rules,
+        );
     }
 
     fn is_moving(&mut self) -> bool {
@@ -238,11 +451,29 @@ impl move_mission::MoveHost for WorldMove<'_> {
     }
 
     fn nav_cell_is_own(&mut self) -> bool {
-        self.sim.aircraft_nav_cell_is_own(self.id, self.rules)
+        aircraft_nav_cell_is_own(
+            &self.sim.substrate.entities,
+            &self.sim.substrate.voxel_anims,
+            &self.sim.interner,
+            &self.sim.terrain_objects,
+            self.sim.map.resolved_terrain.as_ref(),
+            self.id,
+            self.rules,
+        )
     }
 
     fn nav_cell_free(&mut self) -> bool {
-        self.sim.aircraft_nav_cell_free(self.id, self.rules)
+        aircraft_nav_cell_free(
+            self.sim.playfield_bounds(),
+            &self.sim.substrate.occupancy,
+            &self.sim.substrate.entities,
+            &self.sim.substrate.voxel_anims,
+            &self.sim.interner,
+            &self.sim.terrain_objects,
+            self.sim.map.resolved_terrain.as_ref(),
+            self.id,
+            self.rules,
+        )
     }
 
     fn epilogue(&mut self) -> i32 {
@@ -274,7 +505,13 @@ impl crate::sim::aircraft::carryall::CarryallMoveHost for WorldMove<'_> {
     }
 
     fn tote_target(&mut self) -> Option<u64> {
-        self.sim.carryall_tote_target(self.id, self.rules)
+        carryall_tote_target(
+            &self.sim.substrate.entities,
+            &self.sim.interner,
+            &self.sim.house_alliances,
+            self.id,
+            self.rules,
+        )
     }
 
     fn contact(&mut self) -> Option<u64> {
@@ -323,28 +560,81 @@ impl crate::sim::aircraft::carryall::CarryallMoveHost for WorldMove<'_> {
         move_mission::MoveHost::assign_attack_cell(self);
         // `0x00416EE4..0x00416EF5` rereads the team and the NavCom after the
         // destination setter.
-        if let Some((team, _)) = self.sim.team_script_vm.team_for_member(self.id) {
+        if let Some(team) = self.sim.team_script_vm.team_of(self.id) {
             let target = self
                 .nav()
                 .map(|nav| crate::sim::combat::TargetKind::from(nav).into());
+            team_assign_mission_target(
+                self.sim.playfield_bounds(),
+                &self.sim.substrate.occupancy,
+                &mut self.sim.substrate.entities,
+                &mut self.sim.substrate.call_follow_ups,
+                &self.sim.substrate.voxel_anims,
+                &self.sim.interner,
+                &self.sim.terrain_objects,
+                &self.sim.session,
+                &self.sim.house_alliances,
+                &mut self.sim.team_script_vm,
+                &self.sim.houses,
+                self.sim.map.resolved_terrain.as_ref(),
+                self.sim.map.overlay_grid.as_ref(),
+                team,
+                target,
+                self.rules,
+            );
             self.sim
-                .team_assign_mission_target(team, target, self.rules, &mut self.effects);
+                .apply_call_follow_ups(self.rules, &mut self.effects);
         }
     }
 
     fn move_to_nav_center(&mut self) {
         let nav = self.nav().expect("state 1 moves with a NavCom");
-        let coord = self
-            .sim
-            .fire_location_center(nav)
-            .expect("live aircraft NavCom coordinate");
-        self.sim
-            .aircraft_locomotor_move_to(self.id, coord, self.rules);
+        let coord = fire_location_center(
+            &self.sim.substrate.entities,
+            &self.sim.substrate.voxel_anims,
+            &self.sim.terrain_objects,
+            self.sim.map.resolved_terrain.as_ref(),
+            nav,
+        )
+        .expect("live aircraft NavCom coordinate");
+        aircraft_locomotor_move_to(
+            self.sim.playfield_bounds(),
+            self.sim.playfield_size_height(),
+            &mut self.sim.substrate,
+            &mut self.sim.interner,
+            &self.sim.terrain_objects,
+            &self.sim.session,
+            &mut self.sim.scenario_rng,
+            &mut self.sim.sound_events,
+            &self.sim.houses,
+            self.sim.map.zone_grid.as_ref(),
+            &self.sim.map.path_grid,
+            &self.sim.map.resolved_terrain,
+            self.sim.map.overlay_grid.as_ref(),
+            self.id,
+            coord,
+            self.rules,
+        );
     }
 
     fn land_zone_clear(&mut self) -> bool {
         let nav = self.nav().expect("asked with a Cell NavCom");
-        self.sim.foot_land_zone_clear(self.id, nav, self.rules)
+        foot_land_zone_clear(
+            self.sim.playfield_bounds(),
+            &self.sim.substrate.occupancy,
+            &self.sim.substrate.raw_cell_occupation,
+            &self.sim.substrate.entities,
+            &self.sim.substrate.voxel_anims,
+            &self.sim.interner,
+            &self.sim.terrain_objects,
+            self.sim.map.zone_grid.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
+            self.sim.map.overlay_grid.as_ref(),
+            self.id,
+            nav,
+            self.rules,
+            None,
+        )
     }
 
     fn descending(&mut self) -> bool {
@@ -397,18 +687,40 @@ impl crate::sim::aircraft::carryall::CarryallMoveHost for WorldMove<'_> {
 
     fn mark(&mut self, down: bool) {
         if down {
-            self.sim.foot_mark_put(
+            foot_mark_put(
+                self.sim.playfield_bounds(),
+                self.sim.object_placement_scope_depth(),
+                &mut self.sim.substrate,
+                &self.sim.interner,
+                &self.sim.session,
+                &self.sim.fog,
+                &mut self.sim.lifecycle_test_events,
+                &mut self.sim.houses,
+                &mut self.sim.map.zone_grid,
+                &mut self.sim.map.path_grid,
+                &self.sim.map.structure_navigation_cells,
+                &mut self.sim.map.resolved_terrain,
+                &mut self.sim.map.overlay_grid,
+                &mut self.sim.power_states,
+                &self.sim.trigger_runtime,
                 self.id,
                 self.rules,
                 Some(self.rules.overlay_registry()),
-                &mut self.effects,
             );
         } else {
-            self.sim.foot_mark_remove(
+            foot_mark_remove(
+                self.sim.playfield_bounds(),
+                &mut self.sim.substrate,
+                &self.sim.interner,
+                &mut self.sim.lifecycle_test_events,
+                &mut self.sim.map.zone_grid,
+                &mut self.sim.map.path_grid,
+                &self.sim.map.structure_navigation_cells,
+                &mut self.sim.map.resolved_terrain,
+                &mut self.sim.map.overlay_grid,
                 self.id,
                 self.rules,
                 Some(self.rules.overlay_registry()),
-                &mut self.effects,
             );
         }
     }
@@ -426,9 +738,14 @@ impl crate::sim::aircraft::carryall::CarryallMoveHost for WorldMove<'_> {
         let entity = self.sim.substrate.entities.get(self.id)?;
         let at = ground_pose::position_world_coord(&entity.position);
         let cell = ((at.x / 256) as i16, (at.y / 256) as i16);
-        let bridge = self.sim.resolved_terrain.as_ref().is_some_and(|terrain| {
-            terrain.native_cell_flags(terrain.native_cell_identity(cell)) & 0x100 != 0
-        });
+        let bridge = self
+            .sim
+            .map
+            .resolved_terrain
+            .as_ref()
+            .is_some_and(|terrain| {
+                terrain.native_cell_flags(terrain.native_cell_identity(cell)) & 0x100 != 0
+            });
         let layer = if bridge {
             crate::sim::movement::locomotor::MovementLayer::Bridge
         } else {
@@ -443,9 +760,21 @@ impl crate::sim::aircraft::carryall::CarryallMoveHost for WorldMove<'_> {
         )
     }
 
+    /// State 3's pickup (`0x00417275..0x004172A6`): the Unit's Limbo
+    /// (vt+0xD4), [`carryall_board_unit`], then `CargoClass::AddPassenger @
+    /// 0x004733A0` into the Carryall's hold, which Limbos the Unit again.
     fn pick_up(&mut self, unit: u64) {
-        self.sim
-            .carryall_pick_up(self.id, unit, self.rules, &mut self.effects);
+        let mut context = UninitContext::new(self.rules).with_effects(&mut self.effects);
+        let _ = self.sim.techno_limbo_with_context(unit, context.reborrow());
+        if let Some(size) = carryall_board_unit(
+            &mut self.sim.substrate.entities,
+            &self.sim.interner,
+            unit,
+            self.rules,
+        ) {
+            let _ = self.sim.techno_limbo_with_context(unit, context);
+            let _ = add_cargo_members(&mut self.sim.substrate.entities, self.id, &[(unit, size)]);
+        }
     }
 
     fn epilogue(&mut self) -> i32 {

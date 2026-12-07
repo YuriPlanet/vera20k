@@ -8,65 +8,141 @@ use super::{
     ACTION_END_SCENARIO, ACTION_FORCE_TRIGGER, ACTION_JUMP_CAMERA, ACTION_PLAY_SOUND,
     ACTION_PLAY_SOUND_AT_WAYPOINT, ACTION_SET_ALTERNATE_BASE, ACTION_SET_GLOBAL, ACTION_SET_LOCAL,
     ACTION_SET_SUPER_CHARGE_PERCENTAGE, DefinitionReference, RuntimeAction, TagAttachment,
-    TagEventInput, ThemeRequest, TriggerActionContext, TriggerEffect, parse_visible_map_area,
+    ThemeRequest, TriggerActionContext, TriggerEffect, parse_visible_map_area,
 };
 use crate::map::resolved_terrain::NativeCellQuery;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ini_value::crt_atoi;
+use crate::sim::anim_class::trigger_drop_zone_flare;
+use crate::sim::anim_class::trigger_meteor_shower;
+use crate::sim::anim_class::trigger_play_anim_at_waypoint;
+use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::dirty_cells::DirtyCells;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ModuleEvent;
+use crate::sim::house_diplomacy::make_enemy;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
+use crate::sim::light_sources::publish_global_lighting;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::particles::spawn::trigger_create_particle_system_at_waypoint;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::power_system::PowerStates;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::superweapon::chrono_screen::start_chrono_screen;
+use crate::sim::team_script_vm::trigger_create_team;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::trigger_runtime::ares::ares_execute_action;
+use crate::sim::trigger_runtime::lifecycle::trigger_difficulty;
+use crate::sim::vision::FogState;
+use crate::sim::world::DiscoveryFollowUps;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::emit_trigger_sound;
+use crate::sim::world::grow_shroud;
+use crate::sim::world::home_camera_coordinate;
+use crate::sim::world::house_by_trigger_selector;
+use crate::sim::world::house_cheer;
+use crate::sim::world::request_player_outcome;
+use crate::sim::world::reveal_talk_bubble_actor;
+use crate::sim::world::set_spotlight_behavior;
+use crate::sim::world::trigger_chemical_strike;
+use crate::sim::world::trigger_conceal_area;
+use crate::sim::world::trigger_explosion_at_waypoint;
+use crate::sim::world::trigger_nuke_strike;
+use crate::sim::world::trigger_play_sound_at_random_waypoint;
+use crate::sim::world::trigger_play_voxel_anim_at_waypoint;
+use crate::sim::world::trigger_reveal_at_waypoint;
+use crate::sim::world::trigger_waypoint_coord;
+use crate::sim::world::trigger_waypoint_location;
 use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
 use std::collections::BTreeSet;
 
-impl Simulation {
-    /// `TalkBubble::SetObjectAndFrame @ 0x0070F120`, called by trigger
-    /// action 105 and team script action 52. A null object or frame 0 clears
-    /// the bubble (`0x0070F194..0x0070F1CC`); otherwise it shows `frame` over
-    /// `actor` for `TalkBubbleTime` (Rules `+0x1800`).
-    pub(crate) fn talk_bubble_set_object_and_frame(
-        &mut self,
-        actor: Option<u64>,
-        frame: i32,
-        context: crate::sim::world::UninitContext<'_>,
-    ) {
-        let actor = actor.filter(|_| frame != 0);
-        let duration = if actor.is_some() {
-            context.rules().general.talk_bubble_time
-        } else {
-            0
-        };
-        //70F134/13A/173 commits the request BEFORE Map callbacks. A nested
-        //105 from discovery must win.
-        self.publish_trigger_effects(vec![TriggerEffect::TalkBubble {
+/// `TalkBubble::SetObjectAndFrame @ 0x0070F120`, called by trigger
+/// action 105 and team script action 52. A null object or frame 0 clears
+/// the bubble (`0x0070F194..0x0070F1CC`); otherwise it shows `frame` over
+/// `actor` for `TalkBubbleTime` (Rules `+0x1800`).
+pub(crate) fn talk_bubble_set_object_and_frame(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    discovery_follow_ups: &mut DiscoveryFollowUps,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &mut FogState,
+    trigger_effects: &mut FrameChannel<crate::sim::trigger_runtime::TriggerEffect>,
+    houses: &mut Houses,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    actor: Option<u64>,
+    frame: i32,
+    context: crate::sim::world::UninitContext<'_>,
+) {
+    let actor = actor.filter(|_| frame != 0);
+    let duration = if actor.is_some() {
+        context.rules().general.talk_bubble_time
+    } else {
+        0
+    };
+    //70F134/13A/173 commits the request BEFORE Map callbacks. A nested
+    //105 from discovery must win.
+    trigger_effects.emit_all(vec![TriggerEffect::TalkBubble {
+        actor,
+        value: if actor.is_some() { frame } else { 0 },
+        duration,
+    }]);
+    if let Some(actor) = actor {
+        //70F159..70F189: flags0/0/0/1/1, current player (not the Team
+        //owner), literal radius2, including negative values.
+        reveal_talk_bubble_actor(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            occupancy,
+            entities,
+            discovery_follow_ups,
+            interner,
+            session,
+            fog,
+            houses,
+            path_grid_slot,
+            resolved_terrain,
+            dirty_cells,
+            power_states,
+            triggers,
             actor,
-            value: if actor.is_some() { frame } else { 0 },
-            duration,
-        }]);
-        if let Some(actor) = actor {
-            //70F159..70F189: flags0/0/0/1/1, current player (not the Team
-            //owner), literal radius2, including negative values.
-            self.reveal_talk_bubble_actor(actor, context);
-        }
+            context,
+        );
+    }
+}
+
+/// Shared country selection in6E0AA0/6E0B60/6E3120/6E3180..6E32A0.
+///0x2325 (8997) invokes original726910's retained live+2C getter, not Spring's
+///incoming authored House. The special/Country lookup has one world owner.
+/// Executed controls: trigger_all_change_house.json (Steam gamemd).
+pub(super) fn live_action_house(
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    triggers: &TriggerRuntime,
+    live: usize,
+    value: i32,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> Option<crate::sim::intern::InternedId> {
+    if value == 0x2325 {
+        triggers.trigger(live)?.retained_house
+    } else if value == -1 {
+        None
+    } else {
+        house_by_trigger_selector(interner, session, houses, value, rules)
     }
 }
 
 impl Simulation {
-    /// Shared country selection in6E0AA0/6E0B60/6E3120/6E3180..6E32A0.
-    ///0x2325 (8997) invokes original726910's retained live+2C getter, not Spring's
-    ///incoming authored House. The special/Country lookup has one world owner.
-    /// Executed controls: trigger_all_change_house.json (Steam gamemd).
-    pub(super) fn live_action_house(
-        &self,
-        live: usize,
-        value: i32,
-        rules: &crate::rules::ruleset::RuleSet,
-    ) -> Option<crate::sim::intern::InternedId> {
-        if value == 0x2325 {
-            self.trigger_runtime.trigger(live)?.retained_house
-        } else if value == -1 {
-            None
-        } else {
-            self.house_by_trigger_selector(value, rules)
-        }
-    }
-
     /// Action36/6E0B60..6E0C91, Steam gamemd. Two forward mutable
     /// Techno-array passes put Powered/PoweredSpecial Buildings last, then
     /// run their original4549B0 dispatcher even for a same-owner callback.
@@ -105,16 +181,22 @@ impl Simulation {
         }
         found
     }
+}
 
-    ///Tag6E5380: identity membership of a live Trigger in the Tag's chain.
-    pub(super) fn tag_contains_live_trigger(&self, attachment: TagAttachment, live: usize) -> bool {
-        self.trigger_runtime
-            .attachments
-            .get(&attachment)
-            .and_then(|&tag| self.trigger_runtime.tag(tag))
-            .is_some_and(|tag| tag.triggers.contains(&live))
-    }
+///Tag6E5380: identity membership of a live Trigger in the Tag's chain.
+pub(super) fn tag_contains_live_trigger(
+    triggers: &TriggerRuntime,
+    attachment: TagAttachment,
+    live: usize,
+) -> bool {
+    triggers
+        .attachments
+        .get(&attachment)
+        .and_then(|&tag| triggers.tag(tag))
+        .is_some_and(|tag| tag.triggers.contains(&live))
+}
 
+impl Simulation {
     ///TActionCreateBuilding6E4200. Cell486840 runs BEFORE Type+8C45E880;
     ///130's corresponding lookup is after construction. Both callers use
     ///the unique458A80 foundation-clearing placement and ordinary lifecycle.
@@ -130,7 +212,7 @@ impl Simulation {
         let Some(at) = self.session.waypoint_cell(waypoint) else {
             return false;
         };
-        let coord = self.resolved_terrain.as_ref().and_then(|terrain| {
+        let coord = self.map.resolved_terrain.as_ref().and_then(|terrain| {
             let cells = NativeCellQuery::canonical(terrain);
             crate::sim::cell_kernel::native_cell_own_coords(cells.lookup(at), &cells).map(
                 |(x, y, z)| crate::sim::components::DriveCoord {
@@ -186,10 +268,13 @@ impl Simulation {
             overlay_registry,
             frame_effects,
         );
+        // Wasm module `Birth` (RFC 0001 appendix 4.3) after 6E4200's
+        // Grand_Opening.
+        self.raise_module_event(rules, frame_effects, ModuleEvent::birth(created, None));
         true
     }
 
-    pub(super) fn apply_live_trigger_action(
+    pub(crate) fn apply_live_trigger_action(
         &mut self,
         action: &RuntimeAction,
         context: TriggerActionContext,
@@ -209,46 +294,41 @@ impl Simulation {
         // Force22 must stay outside Execute's large nonrecursive action frame.
         // Even a finite authored chain otherwise multiplies that frame until a
         // client with a smaller thread stack aborts before the depth guard.
-        // Execute6DF0E7..6DF134 (original instructions) iterates the live registry in order and ignores Spring's
-        // result. Re-read its live length after every synchronous callback.
-        // 6DF112..6DF119 passes Spring7265C0 a NULL object and the empty
-        // Cell [B0E680], never this Spring's own object or Cell.
         if action.entry.kind == ACTION_FORCE_TRIGGER {
             if let Some(DefinitionReference::Trigger(target)) = action.reference {
-                let mut ordinal = 0;
-                while ordinal < self.trigger_runtime.trigger_order.len() {
-                    let live = self.trigger_runtime.trigger_order[ordinal];
-                    if self
-                        .trigger_runtime
-                        .trigger(live)
-                        .is_some_and(|trigger| trigger.type_index == target)
-                    {
-                        self.spring_live_trigger(
-                            live,
-                            TagEventInput::default(),
-                            effects,
-                            rules,
-                            overlay_registry,
-                            frame_effects,
-                        );
-                    }
-                    ordinal += 1;
+                super::dispatch::TriggerDispatch {
+                    world: self,
+                    effects,
+                    rules,
+                    overlay_registry,
+                    frame_effects,
                 }
+                .run_forced_triggers(target, 0);
             }
             return true;
         }
-        self.execute_live_trigger_action(
+        let handled = self.execute_live_trigger_action(
             action,
             context,
             effects,
             rules,
             overlay_registry,
             frame_effects,
-        )
+        );
+        // Execute's arms leave the notes their calls leave (an explosion's
+        // area damage, a strike's bullets) for this drain, right after
+        // Execute returns, as each arm's own drain did before its return:
+        // Execute's large frame then stays off the recursion an area
+        // damage's Tag callbacks start (Execute42 -> AreaDamage ->
+        // ObjectHealth -> Tag -> Spring), as Force22's does above.
+        self.apply_call_follow_ups(rules, frame_effects);
+        handled
     }
 
     // Keep this frame out of the Force22 recursion path, also in optimized
-    // builds. The common dispatcher above owns tracing and forced dispatch.
+    // builds. The common dispatcher above owns tracing, forced dispatch and
+    // the drain of the notes an arm's calls leave; an arm drains only between
+    // two calls.
     #[inline(never)]
     fn execute_live_trigger_action(
         &mut self,
@@ -263,13 +343,21 @@ impl Simulation {
         // own kinds before the stock switch.
         let ares = rules.ares_form();
         if ares
-            && let Some(handled) = self.ares_execute_action(
+            && let Some(handled) = ares_execute_action(
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                &self.session,
+                &self.houses,
+                &self.map,
+                &mut self.power_states,
+                &self.trigger_runtime,
                 action,
                 context,
                 effects,
                 rules,
                 overlay_registry,
-                frame_effects,
             )
         {
             return handled;
@@ -287,7 +375,15 @@ impl Simulation {
                 let (Some(live), Some(value)) = (context.live_index, value) else {
                     return false;
                 };
-                let Some(owner) = self.live_action_house(live, value, rules) else {
+                let Some(owner) = live_action_house(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    &self.trigger_runtime,
+                    live,
+                    value,
+                    rules,
+                ) else {
                     return false;
                 };
                 crate::sim::house_strategy::all_to_hunt(
@@ -306,10 +402,16 @@ impl Simulation {
                 let (Some(live), Some(value)) = (context.live_index, value) else {
                     return false;
                 };
-                let Some(house) = self
-                    .live_action_house(live, value, rules)
-                    .and_then(|owner| self.houses.get_mut(&owner))
-                else {
+                let Some(house) = live_action_house(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    &self.trigger_runtime,
+                    live,
+                    value,
+                    rules,
+                )
+                .and_then(|owner| self.houses.get_mut(&owner)) else {
                     return false;
                 };
                 house.set_ai_triggers_active(action.kind == 74);
@@ -323,10 +425,16 @@ impl Simulation {
                 let (Some(live), Some(value)) = (context.live_index, value) else {
                     return false;
                 };
-                let Some(house) = self
-                    .live_action_house(live, value, rules)
-                    .and_then(|owner| self.houses.get_mut(&owner))
-                else {
+                let Some(house) = live_action_house(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    &self.trigger_runtime,
+                    live,
+                    value,
+                    rules,
+                )
+                .and_then(|owner| self.houses.get_mut(&owner)) else {
                     return false;
                 };
                 house.strategy_emergency_mut().set_state_four();
@@ -383,11 +491,69 @@ impl Simulation {
                 else {
                     return false;
                 };
-                let Some(target) = self.live_action_house(live, value, rules) else {
+                let Some(target) = live_action_house(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    &self.trigger_runtime,
+                    live,
+                    value,
+                    rules,
+                ) else {
                     return false;
                 };
-                self.make_enemy(source, target, rules, frame_effects, false);
-                self.make_enemy(target, source, rules, frame_effects, false);
+                make_enemy(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.session,
+                    &mut self.fog,
+                    &mut self.house_alliances,
+                    &mut self.sound_events,
+                    &self.projectiles,
+                    &self.team_script_vm,
+                    &mut self.houses,
+                    &mut self.reveal_viewers,
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.dirty_cells,
+                    &mut self.power_states,
+                    &self.trigger_runtime,
+                    source,
+                    target,
+                    rules,
+                    frame_effects,
+                    false,
+                );
+                make_enemy(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.session,
+                    &mut self.fog,
+                    &mut self.house_alliances,
+                    &mut self.sound_events,
+                    &self.projectiles,
+                    &self.team_script_vm,
+                    &mut self.houses,
+                    &mut self.reveal_viewers,
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.dirty_cells,
+                    &mut self.power_states,
+                    &self.trigger_runtime,
+                    target,
+                    source,
+                    rules,
+                    frame_effects,
+                    false,
+                );
             }
             23..=27 => {
                 use crate::sim::scenario_session::ScenarioTimerAction;
@@ -429,7 +595,15 @@ impl Simulation {
                 let (Some(live), Some(value)) = (context.live_index, value) else {
                     return false;
                 };
-                let Some(owner) = self.live_action_house(live, value, rules) else {
+                let Some(owner) = live_action_house(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    &self.trigger_runtime,
+                    live,
+                    value,
+                    rules,
+                ) else {
                     return false;
                 };
                 if let Some(house) = self.houses.get_mut(&owner) {
@@ -445,11 +619,35 @@ impl Simulation {
                 //with the existing input/display/audio service boundaries.
                 //Movie admission belongs to that shared app owner; Execute
                 //still returns AL1 even for an absent movie name.
+                if frame_effects.holds_for_trigger_movie()
+                    && self.session.can_suspend_for_campaign_movie()
+                    && self.trigger_runtime.spring_depth != 0
+                {
+                    self.trigger_runtime.movie.waiting = true;
+                }
                 effects.push(TriggerEffect::FullscreenMovie {
                     index: value.unwrap_or(0),
                 });
             }
-            31 => self.grow_shroud(
+            31 => grow_shroud(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &self.substrate.display,
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &mut self.substrate.discovery_follow_ups,
+                &self.interner,
+                &self.session,
+                &mut self.fog,
+                &self.house_alliances,
+                &mut self.houses,
+                &mut self.reveal_viewers,
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
+                &mut self.dirty_cells,
+                &mut self.power_states,
+                &self.trigger_runtime,
                 crate::sim::world::UninitContext::new(rules).with_effects(frame_effects),
             ),
             51 => {
@@ -465,10 +663,45 @@ impl Simulation {
                 let (Some(live), Some(value)) = (context.live_index, value) else {
                     return false;
                 };
-                let Some(owner) = self.live_action_house(live, value, rules) else {
+                let Some(owner) = live_action_house(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    &self.trigger_runtime,
+                    live,
+                    value,
+                    rules,
+                ) else {
                     return false;
                 };
-                self.house_cheer(owner, rules, frame_effects);
+                house_cheer(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &mut self.scenario_rng,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &self.team_script_vm,
+                    &self.houses,
+                    self.map.zone_grid.as_ref(),
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    self.map.overlay_grid.as_ref(),
+                    &self.super_weapons,
+                    &self.ares_firestorm,
+                    &self.trigger_runtime,
+                    owner,
+                    rules,
+                    frame_effects,
+                );
             }
             52 => {
                 //Execute6DEFBC..6DF04E: forward live Building array; no House filter.
@@ -494,9 +727,23 @@ impl Simulation {
                         })
                         .and_then(|e| e.building.building_light.light());
                     if let Some(light) = light
-                        && self.tag_contains_live_trigger(TagAttachment::Object(id), live)
+                        && tag_contains_live_trigger(
+                            &self.trigger_runtime,
+                            TagAttachment::Object(id),
+                            live,
+                        )
                     {
-                        self.set_spotlight_behavior(light, value.unwrap_or(0));
+                        set_spotlight_behavior(
+                            &self.substrate.occupancy,
+                            &self.substrate.entities,
+                            &mut self.substrate.spotlights,
+                            &self.interner,
+                            &self.house_alliances,
+                            self.map.resolved_terrain.as_ref(),
+                            &self.map.shared_cell_dummy,
+                            light,
+                            value.unwrap_or(0),
+                        );
                         matched = true;
                     }
                     ordinal += 1;
@@ -519,7 +766,13 @@ impl Simulation {
                             && entity.lifecycle.cell_marked()
                             && !entity.lifecycle.in_limbo()
                     });
-                    if eligible && self.tag_contains_live_trigger(TagAttachment::Object(id), live) {
+                    if eligible
+                        && tag_contains_live_trigger(
+                            &self.trigger_runtime,
+                            TagAttachment::Object(id),
+                            live,
+                        )
+                    {
                         crate::sim::production::sell_back(
                             self,
                             rules,
@@ -551,11 +804,46 @@ impl Simulation {
                             && !entity.lifecycle.in_limbo()
                             && entity.building_online() != online
                     });
-                    if eligible && self.tag_contains_live_trigger(TagAttachment::Object(id), live) {
-                        if online {
-                            self.go_building_online(id, rules, frame_effects);
+                    if eligible
+                        && tag_contains_live_trigger(
+                            &self.trigger_runtime,
+                            TagAttachment::Object(id),
+                            live,
+                        )
+                    {
+                        let turned = if online {
+                            set_building_online(
+                                &mut self.substrate,
+                                &self.interner,
+                                &self.session,
+                                &mut self.fog,
+                                &self.house_alliances,
+                                &mut self.lifecycle_outputs,
+                                &mut self.lighting_sources,
+                                &mut self.houses,
+                                &self.map,
+                                &mut self.power_states,
+                                id,
+                                rules,
+                            )
                         } else {
-                            self.go_building_offline(id, rules, frame_effects);
+                            set_building_offline(
+                                &mut self.substrate,
+                                &self.interner,
+                                &self.session,
+                                &mut self.fog,
+                                &self.house_alliances,
+                                &mut self.lifecycle_outputs,
+                                &mut self.lighting_sources,
+                                &mut self.houses,
+                                &self.map,
+                                &mut self.power_states,
+                                id,
+                                rules,
+                            )
+                        };
+                        if turned {
+                            self.apply_call_follow_ups(rules, frame_effects);
                         }
                         matched = true;
                     }
@@ -578,7 +866,11 @@ impl Simulation {
                         entity.lifecycle.object_alive()
                             && entity.lifecycle.cell_marked()
                             && !entity.lifecycle.in_limbo()
-                            && self.tag_contains_live_trigger(TagAttachment::Object(id), live)
+                            && tag_contains_live_trigger(
+                                &self.trigger_runtime,
+                                TagAttachment::Object(id),
+                                live,
+                            )
                     });
                     if eligible {
                         self.substrate
@@ -626,7 +918,8 @@ impl Simulation {
                                         Some(MissionType::Sleep | MissionType::Harmless)
                                     )
                                     && context.live_index.is_some_and(|live| {
-                                        self.tag_contains_live_trigger(
+                                        tag_contains_live_trigger(
+                                            &self.trigger_runtime,
                                             TagAttachment::Object(id),
                                             live,
                                         )
@@ -700,7 +993,11 @@ impl Simulation {
                             .then_some(entity.health.current())
                         });
                         let Some(health) = health.filter(|_| {
-                            self.tag_contains_live_trigger(TagAttachment::Object(id), live)
+                            tag_contains_live_trigger(
+                                &self.trigger_runtime,
+                                TagAttachment::Object(id),
+                                live,
+                            )
                         }) else {
                             ordinal += 1;
                             continue;
@@ -754,7 +1051,7 @@ impl Simulation {
                 //Static initializer6DCF10 makes B0E680==(0,0). For a real
                 //incoming Cell, the same587180 owner as Action63 retries at
                 //most four times. No authored waypoint substitutes for Cell.
-                if context.input.cell != (0, 0) && self.resolved_terrain.is_some() {
+                if context.input.cell != (0, 0) && self.map.resolved_terrain.is_some() {
                     let mut driver =
                         crate::sim::world::bridge_orchestrator::BridgeDamageDrivers::new(
                             self,
@@ -819,11 +1116,16 @@ impl Simulation {
                             && e.lifecycle.cell_marked()
                             && !e.lifecycle.in_limbo()
                     });
-                    if eligible && self.tag_contains_live_trigger(TagAttachment::Object(id), live) {
+                    if eligible
+                        && tag_contains_live_trigger(
+                            &self.trigger_runtime,
+                            TagAttachment::Object(id),
+                            live,
+                        )
+                    {
                         crate::sim::passenger::garrison_eject::sell_building_occupants(
                             self,
                             rules,
-                            overlay_registry,
                             id,
                             crate::sim::passenger::garrison_eject::GarrisonEjectMode::Release,
                             frame_effects,
@@ -841,7 +1143,15 @@ impl Simulation {
                 let (Some(live), Some(value)) = (context.live_index, value) else {
                     return false;
                 };
-                let owner = self.live_action_house(live, value, rules);
+                let owner = live_action_house(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    &self.trigger_runtime,
+                    live,
+                    value,
+                    rules,
+                );
                 let Some(owner) = owner else {
                     return false;
                 };
@@ -860,7 +1170,15 @@ impl Simulation {
                 let (Some(live), Some(value)) = (context.live_index, value) else {
                     return false;
                 };
-                let owner = self.live_action_house(live, value, rules);
+                let owner = live_action_house(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    &self.trigger_runtime,
+                    live,
+                    value,
+                    rules,
+                );
                 let Some(owner) = owner else {
                     return false;
                 };
@@ -884,7 +1202,15 @@ impl Simulation {
                 else {
                     return false;
                 };
-                let Some(selected) = self.live_action_house(live, value, rules) else {
+                let Some(selected) = live_action_house(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    &self.trigger_runtime,
+                    live,
+                    value,
+                    rules,
+                ) else {
                     return false;
                 };
                 // 0x006DE168/0x006DE171 push EBP, null here: no announcement.
@@ -896,6 +1222,7 @@ impl Simulation {
                     frame_effects,
                     false,
                 );
+                self.apply_call_follow_ups(rules, frame_effects);
                 self.make_ally(
                     selected,
                     owner,
@@ -914,17 +1241,37 @@ impl Simulation {
                 else {
                     return false;
                 };
-                let Some(selected) = self.live_action_house(live, value, rules) else {
+                let Some(selected) = live_action_house(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    &self.trigger_runtime,
+                    live,
+                    value,
+                    rules,
+                ) else {
                     return false;
                 };
-                self.control_house_buildings(
+                // 50D290/50D2D0 walk the source House's buildings backwards:
+                // ChangeOwner, then the +2E0/+2CC writes, for each one.
+                let mut walk = crate::sim::capture_manager::HouseControlWalk::new(
+                    &self.houses,
                     owner,
                     selected,
                     action.kind == 124,
-                    rules,
-                    overlay_registry,
-                    frame_effects,
                 );
+                while let Some((id, destination)) =
+                    walk.next(&self.houses, &self.substrate.entities)
+                {
+                    self.change_owner_with_rules(
+                        id,
+                        destination,
+                        rules,
+                        overlay_registry,
+                        frame_effects,
+                    );
+                    walk.after_change_owner(&mut self.substrate.entities, id);
+                }
             }
             36 => {
                 let (Some(live), Some(owner), Some(value)) =
@@ -932,7 +1279,15 @@ impl Simulation {
                 else {
                     return false;
                 };
-                let Some(target) = self.live_action_house(live, value, rules) else {
+                let Some(target) = live_action_house(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    &self.trigger_runtime,
+                    live,
+                    value,
+                    rules,
+                ) else {
                     return false;
                 };
                 return self.trigger_change_all_house_objects(
@@ -949,7 +1304,15 @@ impl Simulation {
                 let (Some(live_index), Some(value)) = (context.live_index, value) else {
                     return false;
                 };
-                let target = self.live_action_house(live_index, value, rules);
+                let target = live_action_house(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    &self.trigger_runtime,
+                    live_index,
+                    value,
+                    rules,
+                );
                 let Some(target) = target else {
                     return false;
                 };
@@ -961,8 +1324,11 @@ impl Simulation {
                             && entity.lifecycle.cell_marked()
                             && !entity.lifecycle.in_limbo()
                     });
-                    let attached =
-                        self.tag_contains_live_trigger(TagAttachment::Object(id), live_index);
+                    let attached = tag_contains_live_trigger(
+                        &self.trigger_runtime,
+                        TagAttachment::Object(id),
+                        live_index,
+                    );
                     if eligible && attached {
                         //Native announce=false; same-owner early return still
                         //counts as a matched candidate. Shared owner updates
@@ -994,7 +1360,7 @@ impl Simulation {
                 let type_id = self
                     .interner
                     .intern(&self.trigger_runtime.definitions.team_types[team]);
-                self.destroy_teams_of_type(type_id, rules, frame_effects);
+                self.destroy_teams_of_type(type_id, rules);
             }
             104 => {
                 //6DF562 ->6F1F30 ->6EF5F0: signed+90 writes each member's
@@ -1020,9 +1386,19 @@ impl Simulation {
                     .interner
                     .intern(&self.trigger_runtime.definitions.team_types[team]);
                 if action.kind == 4 {
-                    return self
-                        .trigger_create_team(team_id, rules, overlay_registry, frame_effects)
-                        .is_some();
+                    return trigger_create_team(
+                        &self.interner,
+                        &self.session,
+                        &mut self.object_placement_scope,
+                        &mut self.scenario_rng,
+                        &mut self.team_script_vm,
+                        &self.houses,
+                        &self.map,
+                        &mut self.trigger_runtime,
+                        team_id,
+                        rules,
+                    )
+                    .is_some();
                 }
                 // Action7@6DEBAE calls65D8E0 with the TeamType waypoint. Action80
                 //6DEBD0 passes its+44 override to the same65D8E0 owner;
@@ -1077,7 +1453,22 @@ impl Simulation {
                 let Some(waypoint) = value else {
                     return false;
                 };
-                return self.trigger_reveal_at_waypoint(
+                return trigger_reveal_at_waypoint(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &self.substrate.occupancy,
+                    &mut self.substrate.entities,
+                    &mut self.substrate.discovery_follow_ups,
+                    &self.interner,
+                    &self.session,
+                    &mut self.fog,
+                    &mut self.houses,
+                    &self.map.path_grid,
+                    self.map.resolved_terrain.as_ref(),
+                    &mut self.dirty_cells,
+                    &mut self.power_states,
+                    &self.trigger_runtime,
                     waypoint,
                     crate::sim::world::UninitContext::new(rules).with_effects(frame_effects),
                 );
@@ -1097,12 +1488,32 @@ impl Simulation {
                     return false;
                 };
                 return crate::sim::crates::place_crate(
-                    self,
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &self.session,
+                    &self.debug_tools,
+                    &mut self.object_placement_scope,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.load_objects,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.lighting_sources,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &self.houses,
+                    &mut self.map,
+                    &mut self.dirty_cells,
+                    &mut self.alpha_shapes,
                     rules,
                     registry,
                     cell,
                     (value != 20).then_some(value as u8),
-                    frame_effects,
                 )
                 .unwrap_or_else(|error| {
                     log::error!("Trigger crate placement failed: {error}");
@@ -1113,10 +1524,30 @@ impl Simulation {
                 let Some(waypoint) = value else {
                     return false;
                 };
-                return self.trigger_conceal_at_waypoint(
+                // Execute1016DE8B7 ->6E1A70: Map567F70 conceals each
+                // represented map's circle, then Map578100 updates that map
+                // before the next one.
+                let mut conceal_context =
+                    crate::sim::world::UninitContext::new(rules).with_effects(frame_effects);
+                let mut area = match trigger_conceal_area(
+                    &self.session,
+                    &self.fog,
+                    &self.houses,
+                    &self.map,
                     waypoint,
-                    crate::sim::world::UninitContext::new(rules).with_effects(frame_effects),
-                );
+                    &conceal_context,
+                ) {
+                    std::ops::ControlFlow::Continue(area) => area,
+                    std::ops::ControlFlow::Break(handled) => return handled,
+                };
+                while let Some(viewer) = area.conceal_next_map(
+                    &mut self.fog,
+                    self.map.resolved_terrain.as_ref(),
+                    &conceal_context,
+                ) {
+                    self.update_shroud_edges(viewer, conceal_context.reborrow());
+                }
+                return true;
             }
             18 => {
                 let Some(waypoint) = value else {
@@ -1132,11 +1563,12 @@ impl Simulation {
                 // of +90, centre pan2000, volume1.0, no handle. -1 returns at
                 //75093B.
                 if let Some(sound_id) = sound {
-                    self.emit_trigger_sound(
+                    emit_trigger_sound(
+                        &mut self.sound_events,
                         sound_id,
                         super::super::world::TriggerSoundTarget::Centered,
                     );
-                    frame_effects.flush_sound(self, rules);
+                    frame_effects.flush_sound(|| self.client_world(), rules);
                 }
             }
             55 => {
@@ -1156,7 +1588,7 @@ impl Simulation {
                             cell.1 as u16,
                         ),
                     });
-                    frame_effects.flush_sound(self, rules);
+                    frame_effects.flush_sound(|| self.client_world(), rules);
                 }
             }
             100 | 117 => {
@@ -1221,20 +1653,27 @@ impl Simulation {
                 let Some(cell) = self.session.waypoint_cell(waypoint as i32) else {
                     return false;
                 };
-                return self
-                    .chronoshift_house_to(owner, cell, rules, overlay_registry, frame_effects)
-                    .map_or_else(
-                        |error| {
-                            log::debug!("Action128: {error}");
-                            false
-                        },
-                        |_| true,
-                    );
+                let shifted =
+                    self.chronoshift_house_to(owner, cell, rules, overlay_registry, frame_effects);
+                return shifted.map_or_else(
+                    |error| {
+                        log::debug!("Action128: {error}");
+                        false
+                    },
+                    |_| true,
+                );
             }
             127 => {
                 // Execute6DFABF -> ChronoScreen53B460. A nonpositive duration
                 // is a no-op there; the action still returns success.
-                self.start_chrono_screen(value.unwrap_or(0), effects);
+                start_chrono_screen(
+                    &mut self.session,
+                    &mut self.lighting_sources,
+                    &self.lightning_storm,
+                    &self.psychic_dominator,
+                    value.unwrap_or(0),
+                    effects,
+                );
             }
             131 => {
                 // FlashBuildings6E4560..6E45DE: incoming House's live
@@ -1260,8 +1699,8 @@ impl Simulation {
                     let matches = self.substrate.entities.get(id).is_some_and(|entity| {
                         self.resolve(entity.type_ref()) == action.inline_type_name()
                     });
-                    if matches && let Some(entity) = self.substrate.entities.get_mut(id) {
-                        entity.flashing.start(value.unwrap_or(0));
+                    if matches && let Some(flashing) = self.substrate.entities.flashing_mut(id) {
+                        flashing.start(value.unwrap_or(0));
                     }
                 }
             }
@@ -1282,7 +1721,7 @@ impl Simulation {
                 } else {
                     self.sound_events.emit(SimSoundEvent::TriggerEva { index });
                 }
-                frame_effects.flush_sound(self, rules);
+                frame_effects.flush_sound(|| self.client_world(), rules);
             }
             59 => {
                 let (Some(registry), Some(waypoint)) = (overlay_registry, value) else {
@@ -1295,8 +1734,8 @@ impl Simulation {
                     &self.session,
                     &mut self.scenario_rng,
                     &self.substrate,
-                    &mut self.resolved_terrain,
-                    &mut self.overlay_grid,
+                    &mut self.map.resolved_terrain,
+                    &mut self.map.overlay_grid,
                     &mut self.dirty_cells,
                     waypoint,
                     rules,
@@ -1308,10 +1747,12 @@ impl Simulation {
                 self.session.set_vein_growth(value.unwrap_or(0));
             }
             110 => {
-                effects.extend(self.session.pause_scenario(value.unwrap_or(0)));
+                effects.extend(Vec::from(self.session.pause_scenario(value.unwrap_or(0))));
                 // ScenarioPause684060 pauses elapsed time and Vox inline,
                 // before a following result action or House's Vox poll.
-                frame_effects.consume_prefix_effects(effects);
+                if let Some(mut consumed) = frame_effects.prefix_effects_consumer() {
+                    effects.retain(|effect| !consumed(effect));
+                }
             }
             87 => {
                 // Steam gamemd, Execute6DDBD5..6DDBF3.
@@ -1336,7 +1777,18 @@ impl Simulation {
                 let (Some(index), Some(waypoint)) = (value, action.waypoint_index) else {
                     return false;
                 };
-                return self.trigger_create_particle_system_at_waypoint(
+                return trigger_create_particle_system_at_waypoint(
+                    &mut self.substrate,
+                    &self.interner,
+                    &mut self.terrain_objects,
+                    &self.session,
+                    &mut self.native_unique_ids,
+                    &mut self.lifecycle_test_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.smudge_grid.as_ref(),
+                    &mut self.alpha_shapes,
                     index,
                     waypoint as i32,
                     rules,
@@ -1401,50 +1853,164 @@ impl Simulation {
                 let Some(waypoint) = action.waypoint_index else {
                     return false;
                 };
-                return self.trigger_drop_zone_flare(rules, waypoint as i32);
+                return trigger_drop_zone_flare(
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &self.session,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
+                    &mut self.dirty_cells,
+                    &mut self.alpha_shapes,
+                    rules,
+                    waypoint as i32,
+                );
             }
             98 => {
-                return self.trigger_play_sound_at_random_waypoint(sound, rules, frame_effects);
+                return trigger_play_sound_at_random_waypoint(
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.session,
+                    &mut self.scenario_rng,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.sound_events,
+                    &self.houses,
+                    self.map.resolved_terrain.as_ref(),
+                    &self.super_weapons,
+                    sound,
+                    rules,
+                    frame_effects,
+                );
             }
             41 => {
                 let (Some(index), Some(waypoint)) = (value, action.waypoint_index) else {
                     return false;
                 };
-                return self.trigger_play_anim_at_waypoint(
+                return trigger_play_anim_at_waypoint(
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &self.session,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &mut self.houses,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
+                    &mut self.dirty_cells,
+                    &mut self.alpha_shapes,
                     rules,
                     index,
                     waypoint as i32,
                     context.incoming_house,
-                    frame_effects,
                 );
             }
             43 => {
                 let (Some(index), Some(waypoint)) = (value, action.waypoint_index) else {
                     return false;
                 };
-                return self.trigger_play_voxel_anim_at_waypoint(rules, index, waypoint as i32);
+                return trigger_play_voxel_anim_at_waypoint(
+                    &mut self.substrate,
+                    &self.interner,
+                    &mut self.terrain_objects,
+                    &self.session,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.lifecycle_test_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &self.map.resolved_terrain,
+                    self.map.smudge_grid.as_ref(),
+                    &mut self.alpha_shapes,
+                    rules,
+                    index,
+                    waypoint as i32,
+                );
             }
             58 => {
                 let (Some(intensity), Some(waypoint)) = (value, action.waypoint_index) else {
                     return false;
                 };
-                return self.trigger_meteor_shower(rules, intensity, waypoint as i32);
+                return trigger_meteor_shower(
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &self.session,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
+                    &mut self.dirty_cells,
+                    &mut self.alpha_shapes,
+                    rules,
+                    intensity,
+                    waypoint as i32,
+                );
             }
             42 => {
                 let (Some(index), Some(waypoint)) = (value, action.waypoint_index) else {
                     return false;
                 };
-                let Some(changed) = self.trigger_explosion_at_waypoint(
+                if trigger_explosion_at_waypoint(
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &self.session,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.combat_light_requests,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &mut self.houses,
+                    &self.effect_anims,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
+                    &mut self.dirty_cells,
+                    &self.lightning_storm,
+                    &mut self.alpha_shapes,
                     rules,
                     index,
                     waypoint as i32,
-                    overlay_registry,
-                    frame_effects,
-                ) else {
+                )
+                .is_none()
+                {
                     return false;
-                };
-                if changed {
-                    effects.push(TriggerEffect::BridgeStateChanged);
                 }
             }
             94 => {
@@ -1457,25 +2023,52 @@ impl Simulation {
                 let Some(waypoint) = action.waypoint_index else {
                     return false;
                 };
-                return self.trigger_nuke_strike(rules, waypoint as i32);
+                return trigger_nuke_strike(
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &self.session,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
+                    &mut self.dirty_cells,
+                    &mut self.alpha_shapes,
+                    rules,
+                    waypoint as i32,
+                );
             }
             96 => {
                 let Some(waypoint) = action.waypoint_index else {
                     return false;
                 };
-                return self.trigger_chemical_strike(rules, waypoint as i32);
+                return trigger_chemical_strike(
+                    self.playfield_bounds(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &mut self.native_unique_ids,
+                    self.map.resolved_terrain.as_ref(),
+                    &self.map.shared_cell_dummy,
+                    rules,
+                    waypoint as i32,
+                );
             }
             109 => {
                 let Some(waypoint) = action.waypoint_index else {
                     return false;
                 };
-                return crate::sim::superweapon::iron_curtain::at_waypoint(
-                    self,
-                    rules,
-                    waypoint as i32,
-                    overlay_registry,
-                    frame_effects,
-                );
+                return self.trigger_iron_curtain_at_waypoint(rules, waypoint as i32);
             }
             46 | 47 => {
                 let locked = action.kind == 46;
@@ -1496,7 +2089,7 @@ impl Simulation {
             }
             ACTION_ENABLE_TRIGGER | ACTION_DISABLE_TRIGGER => {
                 if let Some(DefinitionReference::Trigger(target)) = reference {
-                    let difficulty = self.trigger_difficulty();
+                    let difficulty = trigger_difficulty(&self.session, &self.trigger_runtime);
                     let mut ordinal = 0;
                     while ordinal < self.trigger_runtime.trigger_order.len() {
                         let live = self.trigger_runtime.trigger_order[ordinal];
@@ -1561,13 +2154,19 @@ impl Simulation {
                     .session
                     .lighting_mut()
                     .retint_normal_component((action.kind - 142) as usize, value);
-                self.publish_global_lighting(crate::sim::light_sources::PaletteUpdate::Normal(rgb));
+                publish_global_lighting(
+                    &self.session,
+                    &mut self.lighting_sources,
+                    &self.lightning_storm,
+                    &self.psychic_dominator,
+                    crate::sim::light_sources::PaletteUpdate::Normal(rgb),
+                );
             }
             73 => {
                 let Some(value) = value else {
                     return false;
                 };
-                let storm = crate::sim::superweapon::lightning_storm::raging(self);
+                let storm = crate::sim::superweapon::lightning_storm::raging(&self.lightning_storm);
                 self.session.lighting_mut().set_ambient_light(value, storm);
             }
             64..=66 => {
@@ -1580,7 +2179,11 @@ impl Simulation {
                 // impacts; stock C4=Super is not Bright, so materializes no
                 // light. Do not force a screen/nuke flash from the action name.
                 // Native: trigger_map_lighting.json flash_controls (+meta).
-                let Some([x, y, z]) = self.trigger_waypoint_location(waypoint) else {
+                let Some([x, y, z]) = trigger_waypoint_location(
+                    &self.session,
+                    self.map.resolved_terrain.as_ref(),
+                    waypoint,
+                ) else {
                     return false;
                 };
                 let warhead_ref = self.interner.intern(&rules.bridge_warheads.c4_name);
@@ -1641,12 +2244,21 @@ impl Simulation {
                 // the frame hash, including House50DF30's Dummy effects.
                 let coord = {
                     let network = self.session.execution_topology().is_lockstep();
-                    let cells = self.resolved_terrain.as_ref().map(|terrain| {
+                    let cells = self.map.resolved_terrain.as_ref().map(|terrain| {
                         crate::map::resolved_terrain::NativeCellQuery::for_local_input(
                             terrain, network,
                         )
                     });
-                    self.home_camera_coordinate(rules, cells.as_ref())
+                    home_camera_coordinate(
+                        &self.substrate.entities,
+                        &self.interner,
+                        &self.production,
+                        &self.session,
+                        &self.houses,
+                        self.map.resolved_terrain.as_ref(),
+                        rules,
+                        cells.as_ref(),
+                    )
                 };
                 effects.push(TriggerEffect::HomeCamera { coord });
             }
@@ -1655,10 +2267,13 @@ impl Simulation {
                 // ground/bridge state before FocusOn/CenterMap. Presentation
                 // receives the immutable coordinate; the shared simulation
                 // query also retains any process CellClass Dummy writes.
-                let Some(coord) = action
-                    .waypoint_index
-                    .and_then(|index| self.trigger_waypoint_coord(index as i32))
-                else {
+                let Some(coord) = action.waypoint_index.and_then(|index| {
+                    trigger_waypoint_coord(
+                        &self.session,
+                        self.map.resolved_terrain.as_ref(),
+                        index as i32,
+                    )
+                }) else {
                     return false;
                 };
                 let velocity = if action.kind == ACTION_CENTER_CAMERA {
@@ -1696,7 +2311,23 @@ impl Simulation {
                 // Commit earlier cues to the one frame-output queue before
                 // the bubble's own cue and reveal.
                 self.publish_trigger_effects(std::mem::take(effects));
-                self.talk_bubble_set_object_and_frame(
+                talk_bubble_set_object_and_frame(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &self.substrate.occupancy,
+                    &mut self.substrate.entities,
+                    &mut self.substrate.discovery_follow_ups,
+                    &self.interner,
+                    &self.session,
+                    &mut self.fog,
+                    &mut self.trigger_effects,
+                    &mut self.houses,
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
+                    &mut self.dirty_cells,
+                    &mut self.power_states,
+                    &self.trigger_runtime,
                     actor,
                     value.unwrap_or(0),
                     crate::sim::world::UninitContext::new(rules).with_effects(frame_effects),
@@ -1824,7 +2455,30 @@ impl Simulation {
                 let Some(cell) = self.session.waypoint_cell(waypoint as i32) else {
                     return false;
                 };
-                crate::sim::superweapon::lightning_storm::create_cloud_bolt(self, rules, cell);
+                crate::sim::superweapon::lightning_storm::create_cloud_bolt(
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &self.session,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
+                    &mut self.dirty_cells,
+                    &mut self.lightning_storm,
+                    &mut self.alpha_shapes,
+                    rules,
+                    cell,
+                );
             }
             44 => {
                 // Active YR Execute6DED1C..6DED52 calls LightningStorm,
@@ -1832,14 +2486,26 @@ impl Simulation {
                 // only the active byte; a countdown still admits this call.
                 // Start539EB0 gets +90 duration, Rules+1794 deferment, the
                 // zero EmptyCell (initializer6DCF10), and NULL House.
-                if crate::sim::superweapon::lightning_storm::raging(self) {
+                if crate::sim::superweapon::lightning_storm::raging(&self.lightning_storm) {
                     return false;
                 }
                 let Some(duration) = value else {
                     return false;
                 };
                 crate::sim::superweapon::lightning_storm::start(
-                    self,
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    &self.interner,
+                    &mut self.session,
+                    &mut self.scenario_rng,
+                    &self.house_alliances,
+                    &mut self.sound_events,
+                    &mut self.lighting_sources,
+                    &mut self.houses,
+                    self.map.resolved_terrain.as_ref(),
+                    &mut self.power_states,
+                    &mut self.lightning_storm,
+                    &self.psychic_dominator,
                     rules,
                     duration,
                     rules.general.lightning_deferment,
@@ -1851,7 +2517,7 @@ impl Simulation {
                 // Execute6DED61..6DED7C refuses an inactive/counting-down
                 // storm; Stop53A090 merely requests its eventual end. No
                 // immediate cloud deletion, timer write, RNG draw or detach.
-                if !crate::sim::superweapon::lightning_storm::raging(self) {
+                if !crate::sim::superweapon::lightning_storm::raging(&self.lightning_storm) {
                     return false;
                 }
                 crate::sim::superweapon::lightning_storm::request_end(&mut self.lightning_storm);
@@ -1866,14 +2532,30 @@ impl Simulation {
                 let Some(waypoint) = action.waypoint_index else {
                     return false;
                 };
-                if crate::sim::superweapon::lightning_storm::raging(self) {
+                if crate::sim::superweapon::lightning_storm::raging(&self.lightning_storm) {
                     return false;
                 }
-                let Some([x, y, _]) = self.trigger_waypoint_coord(waypoint as i32) else {
+                let Some([x, y, _]) = trigger_waypoint_coord(
+                    &self.session,
+                    self.map.resolved_terrain.as_ref(),
+                    waypoint as i32,
+                ) else {
                     return false;
                 };
                 crate::sim::superweapon::lightning_storm::start(
-                    self,
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    &self.interner,
+                    &mut self.session,
+                    &mut self.scenario_rng,
+                    &self.house_alliances,
+                    &mut self.sound_events,
+                    &mut self.lighting_sources,
+                    &mut self.houses,
+                    self.map.resolved_terrain.as_ref(),
+                    &mut self.power_states,
+                    &mut self.lightning_storm,
+                    &self.psychic_dominator,
                     rules,
                     rules.general.lightning_storm_duration,
                     rules.general.lightning_deferment,
@@ -1935,7 +2617,21 @@ impl Simulation {
                     ACTION_END_SCENARIO => PlayerOutcomeRequest::EndScenario,
                     _ => unreachable!("matched native outcome action"),
                 };
-                return self.request_player_outcome(request, rules, frame_effects);
+                return request_player_outcome(
+                    &self.substrate.entities,
+                    &self.interner,
+                    &mut self.session,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.trigger_effects,
+                    &mut self.sound_events,
+                    &mut self.houses,
+                    self.map.resolved_terrain.as_ref(),
+                    &self.super_weapons,
+                    request,
+                    rules,
+                    frame_effects,
+                );
             }
             // RESIDUAL (dormant, no retail map uses action 49 or 50): action 49, Zoom In (`0x006DEEB8`),
             // sets Tactical's zoom factor from Rules, locks input (0x00A8ED9C), hides the cursor,
@@ -1944,5 +2640,48 @@ impl Simulation {
             _ => return false,
         }
         true
+    }
+}
+
+#[cfg(test)]
+use super::TagEventInput;
+use crate::sim::building_power::set_building_offline;
+use crate::sim::building_power::set_building_online;
+
+#[cfg(test)]
+impl Simulation {
+    /// Action `kind` with `value` (`[Actions] A=1,kind,0,value,0,0,0,0,A`),
+    /// run by itself through [`Self::apply_live_trigger_action`] with no live
+    /// trigger, House or overlay registry: for tests outside
+    /// `trigger_runtime` that check an action's production path against its
+    /// native run.
+    pub(crate) fn run_trigger_action_for_test(
+        &mut self,
+        kind: i32,
+        value: &str,
+        rules: &crate::rules::ruleset::RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> bool {
+        let ini = crate::rules::ini_parser::IniFile::from_str(&format!(
+            "[Actions]\nA=1,{kind},0,{value},0,0,0,0,A\n"
+        ));
+        let entry = crate::map::actions::parse_actions(&ini)
+            .remove("A")
+            .expect("the action line parses")
+            .entries()[0]
+            .clone();
+        let action = super::RuntimeDefinitions::default().resolve_action(entry, None, None, None);
+        self.apply_live_trigger_action(
+            &action,
+            TriggerActionContext {
+                live_index: None,
+                incoming_house: None,
+                input: TagEventInput::default(),
+            },
+            &mut Vec::new(),
+            rules,
+            None,
+            frame_effects,
+        )
     }
 }

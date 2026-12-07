@@ -4,7 +4,7 @@
 //! `Weeder=`) and any other building answers 0. DrawPipScalePips draws no
 //! Tiberium pips for a Building (`0x00709B4E..0x00709B68`), so this base query
 //! does not reproduce that override. No RNG or timers; the one state
-//! write is [`GameEntity::add_storage_bales`], AddAmount on the hold the
+//! write is [`ObjectSubstrate::add_storage_bales`], AddAmount on the hold the
 //! Tiberium pips read.
 
 use super::GameEntity;
@@ -33,19 +33,8 @@ impl GameEntity {
     /// Storage per Techno, which both the Harvest missions fill (Unit and
     /// Infantry `Mission_Harvest`) and the pips read.
     pub fn storage_bales(&self) -> &[crate::sim::miner::CargoBale] {
-        self.miner
-            .as_ref()
+        self.miner()
             .map_or_else(|| self.seldom.slave.cargo(), |miner| miner.cargo())
-    }
-
-    /// StorageClass::AddAmount (`0x006C9690`) on the Storage that
-    /// [`Self::storage_bales`] reads. The Full reinforcement fill
-    /// (CreateMembers `0x0065DE7B`) is its whole-hold caller.
-    pub(crate) fn add_storage_bales(&mut self, bale: crate::sim::miner::CargoBale, amount: u16) {
-        match self.miner.as_mut() {
-            Some(miner) => miner.add_bales(bale, amount),
-            None => self.seldom.slave.add_bales(bale, amount),
-        }
     }
 
     /// Base GetPipFillLevel708C30, virtual+2B8. This reads the existing
@@ -74,7 +63,7 @@ impl GameEntity {
                 maximum,
             ),
             PipScale::MindControl => {
-                let Some(manager) = self.capture_manager.as_ref() else {
+                let Some(manager) = self.capture_manager() else {
                     return 0;
                 };
                 (controlled_count.unwrap_or_else(|| manager.count()), maximum)
@@ -113,3 +102,24 @@ impl GameEntity {
 #[cfg(all(test, tests_sim_c_g))]
 #[path = "pip_fill_tests.rs"]
 mod tests;
+
+impl crate::sim::world::ObjectSubstrate {
+    /// StorageClass::AddAmount (`0x006C9690`) on the Storage that
+    /// [`GameEntity::storage_bales`] reads. The Full reinforcement fill
+    /// (CreateMembers `0x0065DE7B`) is its whole-hold caller.
+    ///
+    /// The Miner arm runs on the authoritative record; a Techno without one
+    /// fills its SlaveLink instead.
+    pub(crate) fn add_storage_bales(
+        &mut self,
+        id: u64,
+        bale: crate::sim::miner::CargoBale,
+        amount: u16,
+    ) {
+        if self.has_miner(id) {
+            self.update_miner(id, |miner| miner.add_bales(bale, amount));
+        } else if let Some(entity) = self.entities.get_mut(id) {
+            entity.seldom.slave.add_bales(bale, amount);
+        }
+    }
+}

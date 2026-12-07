@@ -110,7 +110,7 @@ fn receive_production_generation(
             .expect("production random-map worker receipt")
         {
             RandomMapUpdate::Started => entries += 1,
-            RandomMapUpdate::Progress(_) => {}
+            RandomMapUpdate::Progress { .. } => {}
             RandomMapUpdate::Finished(generated) => {
                 assert_eq!(entries, 1, "each production worker enters generation once");
                 return (entries, *generated);
@@ -139,13 +139,12 @@ fn gsi_04_12_random_map_ui_to_sed_launch_lifecycle_converges() {
     )
     .expect("active-retail AssetManager");
     let audio = crate::rules::audio_sources::AudioDefinitions::select(&assets);
-    let (_, _, mut native_rules) = crate::rules::retail_sources::load_startup_rules(
+    let mut native_rules = crate::rules::retail_sources::load_startup_rules(
         &assets,
         std::sync::Arc::clone(audio.sounds()),
         std::sync::Arc::clone(audio.eva()),
     )
-    .expect("retail startup Rules")
-    .into_parts();
+    .expect("retail startup Rules");
     let unique = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .expect("clock after epoch")

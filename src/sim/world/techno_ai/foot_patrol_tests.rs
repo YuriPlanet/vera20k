@@ -4,6 +4,10 @@ use crate::rules::ini_parser::IniFile;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId};
 use crate::sim::scenario_session::ScenarioGameMode;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;
+use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
 /// Parsed MISSION column -> concrete scenario placement -> ordinary object-AI
 /// frames. This cropped arena does not claim an original ScenarioLoad replay.
 #[test]
@@ -14,8 +18,8 @@ fn map_authored_patrol_acquires_and_returns_during_ordinary_frames() {
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 19);
     sim.session.set_game_mode(ScenarioGameMode::Skirmish);
     sim.session.game_options_mut_for_test().short_game = false;
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     let placements = crate::map::entities::parse_map_entities(
         &IniFile::from_str("[Units]\n0=Americans,MTNK,256,10,10,0,Patrol,None,0,-1,0,0,1,1\n"),
         4,
@@ -123,8 +127,8 @@ fn stock_sniper_patrol_scans_then_approaches_through_the_existing_owners() {
         let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
         sim.session.set_game_mode(ScenarioGameMode::Skirmish);
         sim.session.game_options_mut_for_test().short_game = false;
-        sim.intern_rule_type_ids(&rules);
-        sim.resolve_type_handles(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
+        resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
         let id = sim
             .spawn_object(kind, "Americans", 10, 10, 0, &rules)
             .unwrap();
@@ -177,8 +181,8 @@ fn continuation_world(state: u32) -> (Simulation, RuleSet, u64, u64) {
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 1);
     sim.session.set_game_mode(ScenarioGameMode::Skirmish);
     sim.session.game_options_mut_for_test().short_game = false;
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     let id = sim
         .spawn_object("MOVER", "Americans", 10, 10, 0, &rules)
         .unwrap();
@@ -186,6 +190,7 @@ fn continuation_world(state: u32) -> (Simulation, RuleSet, u64, u64) {
         .spawn_object("MOVER", "Russians", 12, 10, 0, &rules)
         .unwrap();
     let post = sim
+        .map
         .resolved_terrain
         .as_ref()
         .unwrap()
@@ -216,15 +221,37 @@ fn patrol_saved_pursuit_and_return_continue_in_independent_worlds() {
         let (mut live, rules, id, _) = continuation_world(state);
         // Native Load689470 resets Scenario RNG to Seed(0). The reference
         // side starts at that same post-load cursor, not its saved Seed(1).
-        live.scenario_rng = crate::sim::rng::SimRng::new(0);
-        let terrain = live.resolved_terrain.as_ref().unwrap().clone();
+        *live.scenario_rng = crate::sim::rng::SimRng::new(0);
+        let terrain = live.map.resolved_terrain.as_ref().unwrap().clone();
         let bytes = crate::sim::snapshot::GameSnapshot::save(&live, 0, 0, "patrol.map", 0);
         let mut restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
             .unwrap()
             .sim;
         restored.restore_after_snapshot_load().unwrap();
-        restored.rebuild_caches_after_load(terrain, Default::default(), &rules);
-        assert!(restored.rebuild_dynamic_navigation(&rules));
+        rebuild_caches_after_load(
+            &mut restored.interner,
+            &restored.terrain_objects,
+            &mut restored.map.resolved_terrain,
+            &restored.map.shared_cell_dummy,
+            &mut restored.bridge_explosions,
+            &mut restored.metallic_debris,
+            &mut restored.terrain_speed_config,
+            terrain,
+            Default::default(),
+            &rules,
+        );
+        assert!(rebuild_dynamic_navigation(
+            restored.playfield_bounds(),
+            &restored.substrate.entities,
+            &restored.interner,
+            &mut restored.map.zone_grid,
+            &mut restored.map.path_grid,
+            &mut restored.map.structure_navigation_cells,
+            restored.map.resolved_terrain.as_ref(),
+            restored.map.bridge_state.as_ref(),
+            restored.map.overlay_grid.as_ref(),
+            &rules
+        ));
         assert_eq!(
             restored
                 .substrate
@@ -237,8 +264,9 @@ fn patrol_saved_pursuit_and_return_continue_in_independent_worlds() {
         );
         assert!(
             !live
+                .map
                 .shared_cell_dummy
-                .same_identity(&restored.shared_cell_dummy)
+                .same_identity(&restored.map.shared_cell_dummy)
         );
         // State1 uses actual Approach on the retained quarry; state2 scans
         // an unarmed actor, then hands back the archive. No query seam.

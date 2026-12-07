@@ -14,13 +14,14 @@
 //! switches the least expendable back on while the surplus covers them.
 //!
 //! Scenario draws: none. Each switch is `GoOffline @ 0x00452360` /
-//! `GoOnline @ 0x00452260` ([`Simulation::go_building_offline`],
-//! [`Simulation::go_building_online`]), which invalidate the House power.
+//! `GoOnline @ 0x00452260` ([`set_building_offline`],
+//! [`set_building_online`]), which invalidate the House power.
 
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::building_power::set_building_offline;
+use crate::sim::building_power::set_building_online;
 use crate::sim::intern::InternedId;
-use crate::sim::power_system::native_building_power_drain;
 use crate::sim::world::{FrameEffects, Simulation};
 
 impl Simulation {
@@ -66,7 +67,7 @@ impl Simulation {
                     return None;
                 }
                 let object = self.object_type(building.type_ref(), rules)?;
-                let drain = native_building_power_drain(object.power);
+                let drain = object.power_drain();
                 if !object.toggle_power
                     || drain <= 0
                     || building.building_art.stuff_enabled() != low_power
@@ -89,7 +90,22 @@ impl Simulation {
         if low_power {
             for &(_, _, id, drain) in candidates.iter().rev() {
                 surplus = surplus.wrapping_add(drain);
-                self.go_building_offline(id, rules, effects);
+                if set_building_offline(
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.session,
+                    &mut self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_outputs,
+                    &mut self.lighting_sources,
+                    &mut self.houses,
+                    &self.map,
+                    &mut self.power_states,
+                    id,
+                    rules,
+                ) {
+                    self.apply_call_follow_ups(rules, effects);
+                }
                 if surplus >= 0 {
                     break;
                 }
@@ -98,7 +114,22 @@ impl Simulation {
             for &(_, _, id, drain) in &candidates {
                 let left = surplus.wrapping_sub(drain);
                 if left >= 0 {
-                    self.go_building_online(id, rules, effects);
+                    if set_building_online(
+                        &mut self.substrate,
+                        &self.interner,
+                        &self.session,
+                        &mut self.fog,
+                        &self.house_alliances,
+                        &mut self.lifecycle_outputs,
+                        &mut self.lighting_sources,
+                        &mut self.houses,
+                        &self.map,
+                        &mut self.power_states,
+                        id,
+                        rules,
+                    ) {
+                        self.apply_call_follow_ups(rules, effects);
+                    }
                     surplus = left;
                 }
             }

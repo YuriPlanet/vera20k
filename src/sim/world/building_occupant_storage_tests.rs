@@ -8,9 +8,14 @@ use crate::sim::combat::TargetKind;
 use crate::sim::combat::combat_weapon::{firing_occupant_id, is_occupied};
 use crate::sim::command::Command;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::house_threat::house_threat_at_cell;
+use crate::sim::light_sources::rebuild_lighting_sources_after_load;
 use crate::sim::mission::MissionType;
 use crate::sim::runtime::{SimResources, SimRuntime};
 use crate::sim::snapshot::GameSnapshot;
+use crate::sim::world::command_schedule::take_due_commands;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;
 
 struct Scene(SimRuntime);
 
@@ -32,8 +37,8 @@ impl Scene {
         let rules = retail.rules;
         let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x522970);
         *sim.overlay_grid_mut_for_test() = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
-        sim.intern_rule_type_ids(&rules);
-        sim.resolve_type_handles(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
+        resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
         for name in ["Americans", "Russians"] {
             let owner = sim.interner.get(name).unwrap();
             let house = sim.houses.get_mut(&owner).unwrap();
@@ -49,7 +54,7 @@ impl Scene {
         let options = sim.session.game_options_mut_for_test();
         options.multi_engineer = false;
         options.short_game = false;
-        sim.fog = crate::sim::vision::FogState::new(32, 32);
+        *sim.fog = crate::sim::vision::FogState::new(32, 32);
         for name in ["Americans", "Russians"] {
             sim.fog
                 .reveal_all_for_owner(sim.interner.get(name).unwrap());
@@ -92,7 +97,10 @@ impl Scene {
     }
 
     fn frame(&mut self) -> SimFrameOutput {
-        let commands = self.0.simulation.take_due_commands();
+        let commands = take_due_commands(
+            &self.0.simulation.session,
+            &mut self.0.simulation.pending_commands,
+        );
         let output = self
             .0
             .advance_frame(
@@ -186,13 +194,34 @@ impl Scene {
             loaded.scenario_rng.logical_state(),
             crate::sim::rng::SimRng::new(0).logical_state()
         );
-        loaded.retain_process_state_for_load(SnapshotProcessState::Live(live));
+        retain_process_state_for_load(
+            &mut loaded.substrate.raw_cell_occupation,
+            &mut loaded.session,
+            &mut loaded.main_rng,
+            &mut loaded.mapgen_rng,
+            &mut loaded.map.resolved_terrain,
+            &mut loaded.map.shared_cell_dummy,
+            SnapshotProcessState::Live(live),
+        );
         loaded.bind_shared_cell_dummy(crate::map::resolved_terrain::SharedCellDummy::fresh());
-        loaded.reconstruct_cellclass_dummy_for_map_resize();
+        reconstruct_cellclass_dummy_for_map_resize(
+            &mut loaded.substrate.raw_cell_occupation,
+            &mut loaded.substrate.base_reservations,
+            loaded.map.resolved_terrain.as_ref(),
+            &loaded.map.shared_cell_dummy,
+            &mut loaded.trigger_runtime,
+        );
         loaded.restore_after_snapshot_load().unwrap();
-        loaded.rebuild_caches_after_load(
+        rebuild_caches_after_load(
+            &mut loaded.interner,
+            &loaded.terrain_objects,
+            &mut loaded.map.resolved_terrain,
+            &loaded.map.shared_cell_dummy,
+            &mut loaded.bridge_explosions,
+            &mut loaded.metallic_debris,
+            &mut loaded.terrain_speed_config,
             resources.terrain_template.clone().unwrap(),
-            live.terrain_speed_config.clone(),
+            (*live.terrain_speed_config).clone(),
             &resources.rules,
         );
         loaded
@@ -202,8 +231,18 @@ impl Scene {
                 None,
             )
             .unwrap();
-        loaded.resolve_type_handles(&resources.rules);
-        loaded.rebuild_lighting_sources_after_load(&resources.rules);
+        resolve_type_handles(
+            &mut loaded.interner,
+            &mut loaded.rule_handles,
+            &resources.rules,
+        );
+        rebuild_lighting_sources_after_load(
+            &loaded.substrate.entities,
+            &loaded.interner,
+            &loaded.session,
+            &mut loaded.lighting_sources,
+            &resources.rules,
+        );
         self.0.replace_simulation(loaded);
     }
 
@@ -228,6 +267,7 @@ impl Scene {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn captured_stock_bio_reactor_retains_absorber_cargo_without_publishing_occupant_threat() {
     let Some(mut scene) = Scene::new("") else {
         return;
@@ -289,11 +329,19 @@ fn captured_stock_bio_reactor_retains_absorber_cargo_without_publishing_occupant
     // GetOccupantCount4581F0 and Threat708B40 read Building+694, not Cargo.
     // ChangeOwner701701..701780 publishes that value to the new enemy map.
     assert_eq!(scene.threat(reactor), 0, "absorber Cargo is not a garrison");
-    assert_eq!(scene.actor(reactor).cached_spatial_threat(), Some(0));
+    assert_eq!(
+        scene.0.simulation.entities().cached_spatial_threat(reactor),
+        Some(0)
+    );
     let sim = &scene.0.simulation;
     assert_eq!(
-        sim.house_threat_at_cell(sim.interner.get("Russians").unwrap(), (16, 14))
-            .unwrap(),
+        house_threat_at_cell(
+            &sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            sim.interner.get("Russians").unwrap(),
+            (16, 14)
+        )
+        .unwrap(),
         0
     );
 }

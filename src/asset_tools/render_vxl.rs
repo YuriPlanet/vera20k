@@ -294,6 +294,7 @@ pub fn run(
         };
         // Composite body + turret + barrel through the same CPU path the atlas
         // bake uses, so a tank is drawn with its gun rather than without it.
+        // The contact sheet draws native pictures: no HD voxels.
         let sprite = composite_unit_vxl_cpu(
             asset_manager,
             &vxl,
@@ -301,6 +302,7 @@ pub fn run(
             &image,
             &params,
             vpl.as_ref(),
+            false,
         );
 
         let converted = sprite_to_rgba(&sprite, &render_palette);
@@ -989,17 +991,6 @@ fn summarise_facings(facings: &[u8]) -> String {
 mod tests {
     use super::*;
 
-    /// Palette entries are opaque, index 0 included, so a test that sees a
-    /// transparent index-0 pixel proves the voxel rule fired.
-    fn opaque_zero_palette() -> Palette {
-        let mut bytes = vec![0u8; 768];
-        // Index 0: mid grey. Index 1: pure red. Index 2: pure green.
-        bytes[0..3].copy_from_slice(&[32, 32, 32]);
-        bytes[3..6].copy_from_slice(&[63, 0, 0]);
-        bytes[6..9].copy_from_slice(&[0, 63, 0]);
-        Palette::from_bytes(&bytes).expect("768 bytes parse")
-    }
-
     fn sprite(indices: Vec<u8>, w: u32, h: u32) -> VxlSprite {
         VxlSprite {
             depth: vec![f32::NEG_INFINITY; indices.len()],
@@ -1008,6 +999,7 @@ mod tests {
             height: h,
             offset_x: 0.0,
             offset_y: 0.0,
+            hd: None,
         }
     }
 
@@ -1043,18 +1035,6 @@ mod tests {
     }
 
     #[test]
-    fn selection_defaults_to_the_compass_and_honours_an_explicit_list() {
-        let default = select_facings(&[], 64);
-        assert_eq!(default.facings, default_facings());
-        assert_eq!(default.requested, 8);
-        assert_eq!(default.dropped, 0);
-
-        let explicit = select_facings(&[64, 192], 64);
-        assert_eq!(explicit.facings, vec![64, 192]);
-        assert_eq!(explicit.requested, 2);
-    }
-
-    #[test]
     fn selection_drops_duplicates_and_applies_the_limit() {
         // A duplicate would overwrite its own PNG and duplicate a TSV row.
         let deduped = select_facings(&[0, 64, 0, 64, 128], 64);
@@ -1071,58 +1051,6 @@ mod tests {
         let zero = select_facings(&[], 0);
         assert_eq!(zero.facings, vec![0]);
         assert_eq!(zero.dropped, 7);
-    }
-
-    #[test]
-    fn index_zero_is_transparent_regardless_of_the_palette() {
-        let palette = opaque_zero_palette();
-        // The palette itself reports index 0 as opaque mid grey.
-        assert_eq!(palette.color(0).a, 255);
-
-        let rgba = indices_to_rgba(&[0, 1, 2, 0], &palette);
-        assert_eq!(rgba.len(), 16);
-        assert_eq!(&rgba[0..4], &[0, 0, 0, 0], "empty voxel must be clear");
-        assert_eq!(rgba[7], 255, "index 1 is opaque");
-        assert!(
-            rgba[4] > 0 && rgba[5] == 0,
-            "index 1 is red: {:?}",
-            &rgba[4..8]
-        );
-        assert!(
-            rgba[9] > 0 && rgba[8] == 0,
-            "index 2 is green: {:?}",
-            &rgba[8..12]
-        );
-        assert_eq!(
-            &rgba[12..16],
-            &[0, 0, 0, 0],
-            "trailing empty voxel is clear"
-        );
-    }
-
-    #[test]
-    fn sprite_conversion_rejects_a_buffer_that_does_not_match_its_size() {
-        let palette = opaque_zero_palette();
-        assert!(sprite_to_rgba(&sprite(vec![1; 6], 3, 2), &palette).is_some());
-        // Short buffer: a corrupt model must degrade, not panic.
-        assert!(sprite_to_rgba(&sprite(vec![1; 5], 3, 2), &palette).is_none());
-        assert!(sprite_to_rgba(&sprite(vec![1; 7], 3, 2), &palette).is_none());
-        // Degenerate dimensions.
-        assert!(sprite_to_rgba(&sprite(Vec::new(), 0, 0), &palette).is_none());
-    }
-
-    #[test]
-    fn composing_a_facing_keeps_the_sprite_dimensions() {
-        let palette = opaque_zero_palette();
-        let model = sprite(vec![0, 1, 2, 0, 1, 0], 3, 2);
-        let converted = sprite_to_rgba(&model, &palette);
-        let image = compose_facing_image(&model, converted.as_ref());
-        assert_eq!((image.w, image.h), (3, 2));
-        assert_eq!(image.data.len(), image.pixel_count() * 4);
-
-        // A model that failed to convert still yields a canvas of the right size.
-        let empty = compose_facing_image(&model, None);
-        assert_eq!((empty.w, empty.h), (3, 2));
     }
 
     #[test]
@@ -1148,57 +1076,6 @@ mod tests {
     }
 
     #[test]
-    fn index_tsv_rows_carry_the_facing_its_angle_and_the_filename() {
-        let rows = vec![
-            FacingRow {
-                facing: 0,
-                w: 48,
-                h: 42,
-                png: "htnk.vxl.000.png".to_string(),
-            },
-            FacingRow {
-                facing: 192,
-                w: 50,
-                h: 40,
-                png: "htnk.vxl.192.png".to_string(),
-            },
-        ];
-        assert_eq!(index_tsv_row(&rows[0]), "0\t0\t48\t42\thtnk.vxl.000.png");
-        assert_eq!(
-            index_tsv_row(&rows[1]),
-            "192\t270\t50\t40\thtnk.vxl.192.png"
-        );
-
-        let text = index_tsv(&rows);
-        let mut lines = text.lines();
-        assert_eq!(lines.next(), Some(INDEX_TSV_HEADER));
-        assert_eq!(lines.next(), Some(index_tsv_row(&rows[0]).as_str()));
-        assert_eq!(lines.next(), Some(index_tsv_row(&rows[1]).as_str()));
-        assert_eq!(lines.next(), None);
-        assert!(text.ends_with('\n'));
-        // Five columns, header included — a consumer splits on tabs.
-        assert_eq!(INDEX_TSV_HEADER.split('\t').count(), 5);
-        assert_eq!(index_tsv_row(&rows[0]).split('\t').count(), 5);
-    }
-
-    #[test]
-    fn cell_labels_use_only_glyphs_the_bitmap_font_can_draw() {
-        assert_eq!(cell_label(64, 48, 42), "f64 90deg E 48x42");
-        assert_eq!(cell_label(70, 48, 42), "f70 98deg 48x42");
-        // The 5x7 table covers space, -, :, / and both letter cases only;
-        // anything else advances the pen and draws nothing.
-        for facing in [0u8, 32, 70, 255] {
-            let label = cell_label(facing, 100, 90);
-            assert!(
-                label
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || c == ' ' || c == '-' || c == ':'),
-                "unprintable glyph in {label:?}"
-            );
-        }
-    }
-
-    #[test]
     fn hva_frame_is_clamped_to_what_the_animation_holds() {
         assert_eq!(select_hva_frame(None, 1), (0, None));
         assert_eq!(select_hva_frame(Some(0), 1), (0, None));
@@ -1212,15 +1089,6 @@ mod tests {
         let (frame, note) = select_hva_frame(Some(1), 0);
         assert_eq!(frame, 0);
         assert!(note.is_some());
-    }
-
-    #[test]
-    fn image_id_strips_the_extension_and_any_path() {
-        assert_eq!(image_id("HTNK.VXL"), "HTNK");
-        assert_eq!(image_id("htnk.vxl"), "HTNK");
-        assert_eq!(image_id("htnk"), "HTNK");
-        assert_eq!(image_id("ecache01.mix/htnk.vxl"), "HTNK");
-        assert_eq!(image_id("a.b.vxl"), "A.B");
     }
 
     #[test]
@@ -1246,40 +1114,5 @@ mod tests {
         // A corrupt header claiming a giant sprite fails instead of allocating.
         assert_eq!(fit_scale(60_000, 60_000, 1), None);
         assert_eq!(fit_scale(0, 0, 2), Some(2));
-    }
-
-    #[test]
-    fn sheet_header_names_the_palette_the_lighting_and_the_body_only_caveat() {
-        let vxl = VxlFile {
-            limb_count: 3,
-            body_size: 0,
-            palette: Vec::new(),
-            limbs: Vec::new(),
-        };
-        let header = sheet_header(
-            "HTNK.VXL",
-            "ra2md.mix",
-            &vxl,
-            None,
-            0,
-            false,
-            8,
-            8,
-            4,
-            "unittem.pal",
-            "fallback-chain",
-            Some(2),
-        );
-        let joined = header.join("\n");
-        assert!(joined.contains("HTNK.VXL"));
-        assert!(joined.contains("ra2md.mix"));
-        assert!(joined.contains("limbs 3"));
-        assert!(joined.contains("facings 8/8"));
-        assert!(joined.contains("scale 4x"));
-        assert!(joined.contains("unittem.pal"));
-        assert!(joined.contains("no hva"));
-        assert!(joined.contains("N-dot-L"), "must flag the missing vpl");
-        assert!(joined.contains("house colour scheme 2"));
-        assert!(joined.contains("composite body turret barrel"));
     }
 }

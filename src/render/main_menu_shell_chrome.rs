@@ -20,6 +20,7 @@ use crate::render::chrome_atlas::{
     read_palette, read_ui_shp, shp_file_piece, shp_piece,
 };
 use crate::render::gpu::GpuContext;
+use crate::render::movie_backdrop::MovieBackdrop;
 
 /// SDBTNANM.SHP frames baked for the first-paint slide ramp. The reveal animates
 /// "active" buttons through frames 5..=10 and "inactive" slots through 11..=16,
@@ -199,7 +200,7 @@ fn load_main_menu_button_frames(assets: &AssetManager) -> Result<Vec<ChromePiece
 
 /// The installer reports both missing sources together. Keep palette fallback,
 /// shape validation and frame decoding shared with the actual menu loader.
-pub(crate) fn inspect_main_menu_button_art(assets: &AssetManager) -> Vec<String> {
+pub fn inspect_main_menu_button_art(assets: &AssetManager) -> Vec<String> {
     let palette = read_main_menu_button_palette(assets);
     let shp = read_main_menu_button_shape(assets);
     match (palette, shp) {
@@ -252,11 +253,12 @@ pub struct CampaignShellArt {
     /// The background one RGB565 unit darker: what the difficulty trackbar
     /// saves and restores under itself (`0x00621B80`, colour 0 at alpha 0).
     pub background_dark: Option<MainMenuShellChromeEntry>,
-    pub allied: Vec<MainMenuShellChromeEntry>,
-    pub soviet: Vec<MainMenuShellChromeEntry>,
-    /// Boot Camp emblem frames. Empty under YR (no boot camp); populated
-    /// under `-ra2` from FSBCLG.SHP / FSBCSM.SHP.
-    pub bootcamp: Vec<MainMenuShellChromeEntry>,
+    /// Each emblem slot's frames (`ui::campaign_shell::EMBLEMS`): Allied and
+    /// Soviet, Boot Camp only under `-ra2` (FSBCLG.SHP / FSBCSM.SHP), or the
+    /// Ares buttons' images. Empty where no emblem shows.
+    pub emblems: [Vec<MainMenuShellChromeEntry>; 4],
+    /// VERA: the background blurred, for a wide page without a picture.
+    pub wide_background: Option<crate::render::movie_backdrop::MovieBackdrop>,
     /// TRAKGRIP.PCX, the 12x22 trackbar thumb.
     pub slider_thumb: Option<MainMenuShellChromeEntry>,
     /// The trackbar's two bevel boxes (`0x006208F0`) on a canvas two pixels
@@ -278,14 +280,53 @@ pub fn campaign_art_names(small: bool) -> [&'static str; 3] {
 /// the same order; both screen sizes use these.
 pub const CAMPAIGN_ART_PALETTES: [&str; 3] = ["FSALG.PAL", "FSSLG.PAL", "FSBKGDLG.PAL"];
 
+/// An Ares campaign button's art: `CampaignN.Image` through `.Palette`.
+pub struct AresEmblemArt<'a> {
+    pub image: &'a str,
+    pub palette: &'a str,
+}
+
 /// `slider` is the difficulty trackbar's control size for this screen.
+/// `ares` holds each slot's Ares emblem art when the menu is Ares's. `wide`
+/// (`[VERA] WideMainMenu=`) adds the blurred background.
 pub fn build_campaign_shell_art(
     gpu: &GpuContext,
     batch: &BatchRenderer,
     assets: &AssetManager,
     small: bool,
     slider: (u32, u32),
+    ares: Option<[Option<AresEmblemArt<'_>>; 4]>,
+    wide: bool,
 ) -> Option<CampaignShellArt> {
+    if let Some(emblems) = ares {
+        let background_pal = load_palette(assets, CAMPAIGN_ART_PALETTES[2])?;
+        let mut art = ChromeArt::new(assets, "campaign shell");
+        // Hooks 0x603A2E and 0x60378B: the slot's own image at every screen
+        // size, through its own palette, or the shell's SHELL.PAL convert
+        // when that palette did not load (0x6037FE).
+        for (slot, emblem) in emblems.iter().enumerate() {
+            let Some(emblem) = emblem else {
+                continue;
+            };
+            let own = (!emblem.palette.is_empty())
+                .then(|| read_palette(assets, emblem.palette).ok())
+                .flatten();
+            if let Some(palette) = own.or_else(|| load_palette(assets, "SHELL.PAL")) {
+                art.shp_run(emblem.image, &palette, &format!("emblem{slot}"), usize::MAX);
+            }
+        }
+        let background = campaign_art_names(small)[2];
+        return finish_campaign_shell_art(
+            gpu,
+            batch,
+            assets,
+            art,
+            background,
+            &background_pal,
+            slider,
+            wide,
+        );
+    }
     let [allied_pal, soviet_pal, background_pal] = if crate::util::ra2_launch::enabled() {
         // Original RA2 ships the campaign emblems and background in ra2.mix ->
         // neutral.mix, coloured by the single shared FSSCRN.PAL beside them.
@@ -306,17 +347,43 @@ pub fn build_campaign_shell_art(
     let soviet_pal = soviet_pal?;
     let background_pal = background_pal?;
     let mut art = ChromeArt::new(assets, "campaign shell");
-    art.shp_run(allied, &allied_pal, "allied", usize::MAX);
-    art.shp_run(soviet, &soviet_pal, "soviet", usize::MAX);
+    art.shp_run(allied, &allied_pal, "emblem0", usize::MAX);
+    art.shp_run(soviet, &soviet_pal, "emblem1", usize::MAX);
     // Original RA2 has a third Boot Camp emblem (control 0x6EB) between Allied
     // and Soviet. YR has no boot camp, so leave it empty there. FSBCLG/FSBCSM
     // are the large/small shapes in ra2.mix -> neutral.mix, coloured by the
     // same campaign palette as the other emblems.
     if crate::util::ra2_launch::enabled() {
         let bootcamp_shape = if small { "FSBCSM.SHP" } else { "FSBCLG.SHP" };
-        art.shp_run(bootcamp_shape, &allied_pal, "bootcamp", usize::MAX);
+        art.shp_run(bootcamp_shape, &allied_pal, "emblem2", usize::MAX);
     }
-    if let Some(piece) = shp_file_piece(assets, background, "background", &background_pal, 0) {
+    finish_campaign_shell_art(
+        gpu,
+        batch,
+        assets,
+        art,
+        background,
+        &background_pal,
+        slider,
+        wide,
+    )
+}
+
+/// The background, the slider's art and the packing, after the emblems.
+#[allow(clippy::too_many_arguments)]
+fn finish_campaign_shell_art(
+    gpu: &GpuContext,
+    batch: &BatchRenderer,
+    assets: &AssetManager,
+    mut art: ChromeArt<'_>,
+    background: &str,
+    background_pal: &Palette,
+    slider: (u32, u32),
+    wide: bool,
+) -> Option<CampaignShellArt> {
+    let mut wide_background = None;
+    if let Some(piece) = shp_file_piece(assets, background, "background", background_pal, 0) {
+        wide_background = wide.then(|| MovieBackdrop::still(gpu, batch, &piece));
         art.push(blended_black(&piece, "background:dark".into(), 0));
         art.push(piece);
     }
@@ -332,9 +399,8 @@ pub fn build_campaign_shell_art(
     let (texture, labels) = art.pack(gpu, batch, ATLAS_NAME)?;
     Some(CampaignShellArt {
         texture,
-        allied: labels.run("allied"),
-        soviet: labels.run("soviet"),
-        bootcamp: labels.run("bootcamp"),
+        emblems: std::array::from_fn(|slot| labels.run(&format!("emblem{slot}"))),
+        wide_background,
         background: labels.get("background"),
         background_dark: labels.get("background:dark"),
         slider_thumb: labels.get("trakgrip.pcx"),
@@ -346,6 +412,11 @@ pub fn build_campaign_shell_art(
 /// `0x10E`, the icon glossary images.
 pub struct WolPageArt {
     pub texture: BatchTexture,
+    /// VERA: the background blurred, for a wide page without a picture.
+    pub wide_background: Option<crate::render::movie_backdrop::MovieBackdrop>,
+    /// VERA: built for `[VERA] WideMainMenu=`, with [`Self::wide_background`];
+    /// the page loads its art again when the option changes.
+    pub wide: bool,
     /// Frame 0 of the page's background shape through its own palette:
     /// MultiplaySelection for `0x10E` (`0x0072C7E0`), LoginScreen for
     /// `0x10F` (`0x0072C600`). Both loaders load the shape only when the
@@ -359,6 +430,8 @@ pub struct WolPageArt {
 /// band bars.
 pub struct ScoreArt {
     pub texture: BatchTexture,
+    /// VERA: the background blurred, for a wide page without a picture.
+    pub wide_background: Option<MovieBackdrop>,
     pub background: Option<MainMenuShellChromeEntry>,
     /// The background at 37.5 % (`0x00621B80`, colour 0, weight `0x9F`): what
     /// the proc's `WM_PAINT` leaves behind the table.
@@ -379,6 +452,12 @@ pub struct CampaignScoreFrameStrip {
 /// control `0x72B`.
 pub struct CampaignScoreArt {
     pub texture: BatchTexture,
+    /// VERA: the background blurred, for a wide page without a picture.
+    pub wide_background: Option<MovieBackdrop>,
+    /// VERA: built for the wide page ([`build_campaign_score_art`]'s `wide`),
+    /// for the side `side`; the window's change in shape loads it again.
+    pub wide: bool,
+    pub side: i32,
     pub background: MainMenuShellChromeEntry,
     /// Every frame from the side/resolution-specific campaign score panel SHP.
     pub scrt: Option<CampaignScoreFrameStrip>,
@@ -406,6 +485,100 @@ pub fn campaign_score_art_names(
     }
 }
 
+/// Whether each pixel of `piece`, standing at `(x, y)` on `background`,
+/// repeats what is under it. None where it does not all stand on it.
+fn repeated_background(
+    piece: &ChromePiece,
+    background: &ChromePiece,
+    (x, y): (usize, usize),
+) -> Option<Vec<bool>> {
+    let (w, h) = (piece.width as usize, piece.height as usize);
+    let across = background.width as usize;
+    if w == 0 || x + w > across || y + h > background.height as usize {
+        return None;
+    }
+    let under = background.rgba.chunks_exact(across * 4).skip(y);
+    let rows = piece.rgba.chunks_exact(w * 4).zip(under);
+    let repeated = rows.flat_map(|(row, under)| {
+        let under = under[x * 4..].chunks_exact(4);
+        row.chunks_exact(4).zip(under).map(|(pixel, under)| pixel == under)
+    });
+    Some(repeated.collect())
+}
+
+/// The pixels of `open`, `w` across, that join its left, right or bottom
+/// edge: those around SCRT, which hangs from the top, not inside it.
+fn joined_to_edges(open: &[bool], w: usize) -> Vec<bool> {
+    let h = open.len() / w;
+    let mut joined = vec![false; open.len()];
+    let sides = (0..h).flat_map(|y| [y * w, y * w + w - 1]);
+    let mut next: Vec<usize> = sides.chain((h.max(1) - 1) * w..h * w).collect();
+    while let Some(at) = next.pop() {
+        if !open[at] || joined[at] {
+            continue;
+        }
+        joined[at] = true;
+        let x = at % w;
+        next.extend((x > 0).then(|| at - 1));
+        next.extend((x + 1 < w).then(|| at + 1));
+        next.extend((at >= w).then(|| at - w));
+        next.extend((at + w < open.len()).then(|| at + w));
+    }
+    joined
+}
+
+fn clear_pixels(piece: &mut ChromePiece, cut: impl Iterator<Item = bool>) {
+    for (pixel, cut) in piece.rgba.chunks_exact_mut(4).zip(cut) {
+        if cut {
+            pixel[3] = 0;
+        }
+    }
+}
+
+/// VERA: SCRT and SCRA are opaque, with SCRBK around the machine painted
+/// into them. Clears that from both, so that a wide page's picture shows
+/// there as it does beside them: the pixels that repeat SCRBK, where they
+/// join SCRT's edges, and in SCRA where SCRT's resting frame has them too.
+fn clear_baked_background(
+    background: &ChromePiece,
+    scrt: &mut [ChromePiece],
+    scra: &mut [ChromePiece],
+    (emblem_x, emblem_y): (usize, usize),
+) {
+    let mut resting = None;
+    for frame in scrt {
+        let Some(repeated) = repeated_background(frame, background, (SCRT_X, 0)) else {
+            continue;
+        };
+        let around = joined_to_edges(&repeated, frame.width as usize);
+        clear_pixels(frame, around.iter().copied());
+        resting.get_or_insert((around, frame.width as usize, frame.height as usize));
+    }
+    let Some((around, across, down)) = resting else {
+        return;
+    };
+    for frame in scra {
+        let (w, h) = (frame.width as usize, frame.height as usize);
+        let Some(x) = emblem_x.checked_sub(SCRT_X) else {
+            continue;
+        };
+        let Some(repeated) = repeated_background(frame, background, (emblem_x, emblem_y))
+            .filter(|_| x + w <= across && emblem_y + h <= down)
+        else {
+            continue;
+        };
+        let cut = repeated.iter().enumerate().map(|(at, &repeated)| {
+            repeated && around[(emblem_y + at / w) * across + x + at % w]
+        });
+        clear_pixels(frame, cut);
+    }
+}
+
+/// SCRT's left edge on the 632-wide SCRBK.
+const SCRT_X: usize = 80;
+
+/// `wide` is for a VERA wide page ([`clear_baked_background`]), with the
+/// background blurred beside it.
 pub fn build_campaign_score_art(
     gpu: &GpuContext,
     batch: &BatchRenderer,
@@ -413,29 +586,43 @@ pub fn build_campaign_score_art(
     side: i32,
     screen_w: u32,
     art: crate::rules::ruleset::SideScoreArt<'_>,
+    wide: bool,
 ) -> Option<CampaignScoreArt> {
     let (background_name, scrt_name, scra_name, palette_name) =
         campaign_score_art_names(side, screen_w);
     let background_name = score_name(art.campaign_background, background_name);
     let palette = load_palette(assets, score_name(art.campaign_palette, palette_name))?;
     let background = shp_file_piece(assets, background_name, background_name, &palette, 0)?;
-    let (texture, mut entries) = pack_chrome_atlas(gpu, batch, ATLAS_NAME, &[background])?;
-    // SCRT and SCRA are distinct native SHPs. Keep their strips in separate
-    // atlases so every frame remains independently addressable.
-    let strip = |name: &str| {
+    let frames = |name: &str| {
         let mut frames = ChromeArt::new(assets, "campaign score");
         if frames.shp_run(name, &palette, name, usize::MAX) == 0 {
             log::warn!("Could not load campaign score shape frames {name}");
-            return None;
         }
-        let (texture, frames) = pack_chrome_atlas(gpu, batch, ATLAS_NAME, &frames.pieces)?;
+        frames.pieces
+    };
+    let mut scrt = frames(score_name(art.campaign_transition, scrt_name));
+    let mut scra = frames(score_name(art.campaign_animation, scra_name));
+    if wide && screen_w != 640 {
+        let emblem = crate::ui::campaign_score_shell::campaign_score_art_rect(800, 600, side);
+        let emblem = (emblem.x as usize, emblem.y as usize);
+        clear_baked_background(&background, &mut scrt, &mut scra, emblem);
+    }
+    let wide_background = wide.then(|| MovieBackdrop::still(gpu, batch, &background));
+    let (texture, mut entries) = pack_chrome_atlas(gpu, batch, ATLAS_NAME, &[background])?;
+    // SCRT and SCRA are distinct native SHPs. Keep their strips in separate
+    // atlases so every frame remains independently addressable.
+    let strip = |frames: &[ChromePiece]| {
+        let (texture, frames) = pack_chrome_atlas(gpu, batch, ATLAS_NAME, frames)?;
         Some(CampaignScoreFrameStrip { texture, frames })
     };
     Some(CampaignScoreArt {
         texture,
+        wide_background,
+        wide,
+        side,
         background: entries.pop()?,
-        scrt: strip(score_name(art.campaign_transition, scrt_name)),
-        scra: strip(score_name(art.campaign_animation, scra_name)),
+        scrt: strip(&scrt),
+        scra: strip(&scra),
     })
 }
 
@@ -459,10 +646,12 @@ fn score_name<'a>(name: Option<&'a str>, stock: &'a str) -> &'a str {
 /// Band `band`'s bar: the side's `MultiplayerScore.Bars=` pattern with the first
 /// `~~` replaced by the two-digit band number (`Game_GetMultiplayerScoreScreenBar`
 /// `0x1002F300`), else the stock name by side (tables `0x00844B24`, `0x00844B4C`,
-/// `0x00844B74`); any other side has none.
-pub fn score_bar_name(bars: Option<&str>, side: i32, band: usize) -> Option<String> {
+/// `0x00844B74`); any other side has none. `start` is the first substituted
+/// number: the native `01`, or NPatch's `00` for the fourth Side.
+pub fn score_bar_name(bars: Option<&str>, start: u32, side: i32, band: usize) -> Option<String> {
     if let Some(pattern) = bars {
-        return Some(pattern.replacen("~~", &format!("{:02}", band + 1), 1));
+        let number = start.saturating_add(u32::try_from(band).unwrap_or(u32::MAX));
+        return Some(pattern.replacen("~~", &format!("{number:02}"), 1));
     }
     let side = match side {
         0 => 'a',
@@ -485,6 +674,7 @@ fn background_piece(assets: &AssetManager, (shape, palette): (&str, &str)) -> Op
     )
 }
 
+/// `wide` (`[VERA] WideMainMenu=`) adds the blurred background.
 pub fn build_score_art(
     gpu: &GpuContext,
     batch: &BatchRenderer,
@@ -492,19 +682,26 @@ pub fn build_score_art(
     side: i32,
     screen_w: u32,
     art: crate::rules::ruleset::SideScoreArt<'_>,
+    wide: bool,
 ) -> Option<ScoreArt> {
     let (shape, palette) = score_art_names(side, screen_w);
     let shape = score_name(art.multiplayer_background, shape);
     let palette = score_name(art.multiplayer_palette, palette);
     let mut pieces = ChromeArt::new(assets, "score");
+    let mut wide_background = None;
     if let Some(piece) = background_piece(assets, (shape, palette)) {
+        wide_background = wide.then(|| MovieBackdrop::still(gpu, batch, &piece));
         pieces.push(blended_black(&piece, "background:shaded".into(), 0x9F));
         pieces.push(piece);
     } else {
         log::warn!("Missing score background {shape}");
     }
-    for band in 0..10 {
-        let Some(file) = score_bar_name(art.multiplayer_bars, side, band) else {
+    let first_bar = art.multiplayer_bars_start.unwrap_or(1);
+    // NPatch's extra Side ships MP04SCRNLBAR00..10, eleven bands; the stock
+    // and Ares tables hold ten (01..10).
+    let bar_count = if first_bar == 0 { 11 } else { 10 };
+    for band in 0..bar_count {
+        let Some(file) = score_bar_name(art.multiplayer_bars, first_bar, side, band) else {
             break;
         };
         // Kind-2 image statics key magenta (`0x006153E0`).
@@ -517,13 +714,15 @@ pub fn build_score_art(
     let (texture, labels) = pieces.pack(gpu, batch, ATLAS_NAME)?;
     Some(ScoreArt {
         texture,
+        wide_background,
         background: labels.get("background"),
         background_shaded: labels.get("background:shaded"),
         bars: std::array::from_fn(|band| labels.get(&format!("bar:{band}"))),
     })
 }
 
-/// `background` is the page's `(shape, palette)` file pair.
+/// `background` is the page's `(shape, palette)` file pair. `wide`
+/// (`[VERA] WideMainMenu=`) adds it blurred.
 pub fn build_wol_page_art(
     gpu: &GpuContext,
     batch: &BatchRenderer,
@@ -531,11 +730,14 @@ pub fn build_wol_page_art(
     screen_w: u32,
     background: (&str, &str),
     icon_files: &[&str],
+    wide: bool,
 ) -> Option<WolPageArt> {
     let mut art = ChromeArt::new(assets, "Westwood Online page");
+    let mut wide_background = None;
     if screen_w == 800
         && let Some(piece) = background_piece(assets, background)
     {
+        wide_background = wide.then(|| MovieBackdrop::still(gpu, batch, &piece));
         art.push(piece);
     }
     for file in icon_files {
@@ -548,6 +750,8 @@ pub fn build_wol_page_art(
     let (texture, labels) = art.pack(gpu, batch, ATLAS_NAME)?;
     Some(WolPageArt {
         texture,
+        wide_background,
+        wide,
         background: labels.get("background"),
         icons: art
             .pieces
@@ -667,23 +871,32 @@ mod tests {
         assert_eq!(score_art_names(2, 1024), ("MPYSCRNL.SHP", "MPYSCRN.PAL"));
         assert_eq!(score_art_names(4, 800), ("MPYSCRNL.SHP", "MPYSCRN.PAL"));
         assert_eq!(
-            score_bar_name(None, 0, 0).as_deref(),
+            score_bar_name(None, 1, 0, 0).as_deref(),
             Some("mpascrnlbar01.pcx")
         );
         assert_eq!(
-            score_bar_name(None, 2, 9).as_deref(),
+            score_bar_name(None, 1, 2, 9).as_deref(),
             Some("mpyscrnlbar10.pcx")
         );
-        assert_eq!(score_bar_name(None, 3, 0), None);
+        assert_eq!(score_bar_name(None, 1, 3, 0), None);
         // The side's own pattern receives the band number at its first `~~`,
         // and a pattern without the marker keeps every band on one file.
         assert_eq!(
-            score_bar_name(Some("MyBars~~.pcx"), 7, 2).as_deref(),
+            score_bar_name(Some("MyBars~~.pcx"), 1, 7, 2).as_deref(),
             Some("MyBars03.pcx")
         );
         assert_eq!(
-            score_bar_name(Some("only.pcx"), 7, 5).as_deref(),
+            score_bar_name(Some("only.pcx"), 1, 7, 5).as_deref(),
             Some("only.pcx")
+        );
+        // NPatch's extra Side names its eleven bars 00 through 10.
+        assert_eq!(
+            score_bar_name(Some("MP04SCRNLBAR~~.PCX"), 0, 3, 0).as_deref(),
+            Some("MP04SCRNLBAR00.PCX")
+        );
+        assert_eq!(
+            score_bar_name(Some("MP04SCRNLBAR~~.PCX"), 0, 3, 10).as_deref(),
+            Some("MP04SCRNLBAR10.PCX")
         );
     }
 
@@ -731,5 +944,47 @@ mod tests {
             assert_eq!(after[1] >> 2, (before[1] >> 2).saturating_sub(1));
             assert_eq!(after[2] >> 3, (before[2] >> 3).saturating_sub(1));
         }
+    }
+
+    /// VERA: only the background around the machine is cleared. What repeats
+    /// it inside the machine stays, and the emblem keeps what covers SCRT.
+    #[test]
+    fn only_the_background_around_the_score_machine_is_cleared() {
+        let piece = |width: usize, height: usize, value: &dyn Fn(usize, usize) -> u8| ChromePiece {
+            label: String::new(),
+            width: width as u32,
+            height: height as u32,
+            rgba: (0..width * height)
+                .flat_map(|at| [value(at % width, at / width), 0, 0, 255])
+                .collect(),
+        };
+        let background = piece(100, 10, &|_, _| 7);
+        // A ring of 9 hanging from the top, the background's 7 in its middle.
+        let ring = |x: usize, y: usize| match (x, y) {
+            (4, 2) => 7,
+            (3..=5, 0..=3) => 9,
+            _ => 7,
+        };
+        let mut scrt = [piece(9, 6, &ring), piece(9, 6, &|_, _| 9)];
+        // The emblem repeats the background over the ring's left side, in its
+        // middle and beside it, and lights one pixel beside it.
+        let emblem = |x: usize, y: usize| if (x, y) == (0, 2) { 5 } else { 7 };
+        let mut scra = [piece(4, 3, &emblem)];
+        clear_baked_background(&background, &mut scrt, &mut scra, (SCRT_X + 2, 1));
+        let opaque = |piece: &ChromePiece, x: usize, y: usize| {
+            piece.rgba[(y * piece.width as usize + x) * 4 + 3] == 255
+        };
+        for (x, y) in (0..6).flat_map(|y| (0..9).map(move |x| (x, y))) {
+            let machine = (3..=5).contains(&x) && y <= 3;
+            assert_eq!(opaque(&scrt[0], x, y), machine, "({x}, {y})");
+        }
+        assert!(scrt[1].rgba.chunks_exact(4).all(|pixel| pixel[3] == 255));
+        for (x, y) in (0..3).flat_map(|y| (0..4).map(move |x| (x, y))) {
+            assert_eq!(opaque(&scra[0], x, y), x > 0 || y == 2, "({x}, {y})");
+        }
+        // Art of another size is left alone.
+        let mut scrt = [piece(30, 6, &|_, _| 7)];
+        clear_baked_background(&background, &mut scrt, &mut [], (SCRT_X, 0));
+        assert!(scrt[0].rgba.chunks_exact(4).all(|pixel| pixel[3] == 255));
     }
 }

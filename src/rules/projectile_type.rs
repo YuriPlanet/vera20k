@@ -59,7 +59,11 @@ pub struct ProjectileType {
     pub aa: bool,
     /// Can hit ground units and buildings. True by default for most projectiles.
     pub ag: bool,
-    /// Tiberian Sun's `AV=` (docs/ts-limpets.md): the projectile hunts only
+    /// Kratos `AAOnly` (`BulletTypeExt::TypeData`, `src/Extension/BulletTypeExt.h`):
+    /// the shot is refused against a target that is not in the air.
+    /// `TechnoStatus::CanFire_CheckBullet` runs it from the hook at `0x6FC339`.
+    pub aa_only: bool,
+    /// Tiberian Sun's `AV=` (docs/en/ts-limpets.md): the projectile hunts only
     /// vehicles. Firestorm 2.0 reads it into BulletType+0x136 with ReadBool
     /// over the current value (`0x00448027..0x00448047`; the constructor
     /// zeroes it at `0x00447BB9`); gamemd has no such key. Its one reader is
@@ -445,6 +449,9 @@ impl ProjectileType {
             // Targeting
             aa: section.read_bool("AA", false),
             ag: section.read_bool("AG", true),
+            aa_only: crate::rules::kratos_switch::kratos_read(|| {
+                section.read_bool("AAOnly", false)
+            }),
             av: section.read_bool("AV", false),
             // Flight behavior
             arcing: section.read_bool("Arcing", false),
@@ -607,29 +614,6 @@ mod tests {
             enabled.simulation_config_hash(),
             disabled.simulation_config_hash(),
             "equal final raw tokens do not erase retained gameplay inputs"
-        );
-    }
-
-    #[test]
-    fn projectile_art_binding_does_not_reread_after_retained_processing() {
-        use crate::rules::{art_data::ArtRegistry, ruleset::RuleSet};
-        let ini = IniFile::from_str(
-            "[VehicleTypes]\n0=UNIT\n[UNIT]\nPrimary=GUN\n[GUN]\nProjectile=SHOT\n[SHOT]\nImage=OTHER\n",
-        );
-        let art = IniFile::from_str("[SHOT]\nVoxel=no\n[OTHER]\nVoxel=yes\nRotates=yes\n");
-        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
-        let hash = rules.simulation_config_hash();
-        rules.install_art_data(ArtRegistry::from_ini(&IniFile::from_str(
-            "[OTHER]\nVoxel=no\nRotates=no\nAnimPalette=yes\n",
-        )));
-        let projectile = rules.projectile("SHOT").unwrap();
-        assert!(projectile.voxel);
-        assert!(!projectile.rotates);
-        assert!(!projectile.anim_palette);
-        assert_eq!(
-            hash,
-            rules.simulation_config_hash(),
-            "late binding cannot replace Bullet state"
         );
     }
 

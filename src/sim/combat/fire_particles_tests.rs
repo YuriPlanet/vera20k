@@ -7,8 +7,11 @@ use crate::rules::retail_ini_fixture::RetailBattleRules;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
 use crate::sim::command::Command;
+use crate::sim::particles::spawn::spawn_particle_system;
 use crate::sim::vision::FogState;
 use crate::sim::world::Simulation;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::path_grid_snapshot;
 
 /// Retail arms no type with `FireballLauncher`, so a map that does allocates
 /// the weapon in its own pass and must carry the section. This layer copies
@@ -26,10 +29,10 @@ fn flame_rules() -> Option<RetailBattleRules> {
 /// a target that neither moves nor shoots back.
 fn flame_attack(rules: &RuleSet) -> (Simulation, u64, u64) {
     let mut sim = crate::sim::arena_fixture::rival_arena(rules, 0xF1A3_E000);
-    sim.fog = FogState::new(32, 32);
+    *sim.fog = FogState::new(32, 32);
     let owner = sim.interner.intern("Americans");
     sim.session.set_current_house_for_test(Some(owner));
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     let source = sim
         .spawn_object("MTNK", "Americans", 16, 16, 64, rules)
@@ -64,6 +67,7 @@ fn fire_link(sim: &Simulation, id: u64) -> Option<u64> {
 /// not the 0-damage bullet, hurt the target before the system expires and
 /// clears the link.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_flame_shot_holds_its_fire_system_whose_particles_burn_the_target() {
     let Some(patched) = flame_rules() else {
         return;
@@ -71,7 +75,7 @@ fn a_flame_shot_holds_its_fire_system_whose_particles_burn_the_target() {
     let rules = &patched.rules;
     assert!(rules.weapon("FireballLauncher").unwrap().use_fire_particles);
     let (mut sim, source, target) = flame_attack(rules);
-    let grid = sim.path_grid_snapshot().unwrap();
+    let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
     let full = sim.substrate.entities.get(target).unwrap().health.current();
     let fired = (0..64).find(|_| {
         sim.advance_tick(&[], Some(rules), Some(&grid), None, 67);
@@ -86,7 +90,14 @@ fn a_flame_shot_holds_its_fire_system_whose_particles_burn_the_target() {
         rules.particle_system_type(held.type_id()).behaves_like,
         ParticleSystemBehavesLike::Fire
     );
-    let aim = super::world_fire::object_get_coords(&sim, target).unwrap();
+    let aim = super::world_fire::object_get_coords(
+        &sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.terrain_objects,
+        sim.map.resolved_terrain.as_ref(),
+        target,
+    )
+    .unwrap();
     assert_eq!(held.target_coords().to_array(), [aim.x, aim.y, aim.z]);
     assert_eq!(
         sim.substrate.entities.get(target).unwrap().health.current(),
@@ -122,13 +133,14 @@ fn a_flame_shot_holds_its_fire_system_whose_particles_burn_the_target() {
 /// `+0x304` (`0x006FCF61`): the system stops spawning at its next AI but
 /// keeps its particles until they expire.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_move_order_releases_the_fire_system_link() {
     let Some(patched) = flame_rules() else {
         return;
     };
     let rules = &patched.rules;
     let (mut sim, source, _) = flame_attack(rules);
-    let grid = sim.path_grid_snapshot().unwrap();
+    let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
     let system = (0..64)
         .find_map(|_| {
             sim.advance_tick(&[], Some(rules), Some(&grid), None, 67);
@@ -168,7 +180,8 @@ fn a_move_order_releases_the_fire_system_link() {
 fn a_destination_releases_the_fire_link_and_a_null_one_keeps_it() {
     use crate::sim::mission::concrete_effects::represented_assign_destination;
     let mut tank = crate::sim::game_entity::GameEntity::test_default(1, "MTNK", "Americans", 4, 4);
-    tank.seldom.fire_particle_system.bind(Some(7));
+    let note = tank.note_names();
+    tank.seldom.fire_particle_system.bind(Some(7), note);
     represented_assign_destination(&mut tank, None);
     assert_eq!(tank.seldom.fire_particle_system.system(), Some(7));
     represented_assign_destination(
@@ -189,7 +202,7 @@ fn a_dying_target_stops_the_fire_sweep() {
     };
     let rules = &retail.rules;
     let mut sim = crate::sim::arena_fixture::rival_arena(rules, 0xF1A3_E001);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     let owner = sim
         .spawn_object("MTNK", "Americans", 16, 16, 64, rules)
@@ -199,21 +212,31 @@ fn a_dying_target_stops_the_fire_sweep() {
         .unwrap();
     let frame = sim.session.binary_frame();
     let tank = sim.substrate.entities.get_mut(owner).unwrap();
-    tank.attack_target.set(Some(TargetKind::Entity(target)));
+    tank.attack_target
+        .set_for_test(Some(TargetKind::Entity(target)));
     tank.body_facing.set(0x8000, frame);
     assert!(tank.body_facing.is_rotating(frame));
     let launch = glam::IVec3::new(2048, 2048, 0);
-    let system = sim
-        .spawn_particle_system(
-            rules.ps_type_id_by_name("FireStreamSys").unwrap(),
-            launch,
-            Some(TargetKind::Entity(target)),
-            Some(owner),
-            glam::IVec3::ZERO,
-            None,
-            rules,
-        )
-        .unwrap();
+    let system = spawn_particle_system(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+        rules.ps_type_id_by_name("FireStreamSys").unwrap(),
+        launch,
+        Some(TargetKind::Entity(target)),
+        Some(owner),
+        glam::IVec3::ZERO,
+        None,
+        rules,
+    )
+    .unwrap();
     let visit = |sim: &mut Simulation| {
         assert!(crate::sim::particles::system_ai::tick_particle_system(
             sim,

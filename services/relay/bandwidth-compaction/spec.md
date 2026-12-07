@@ -123,7 +123,7 @@
 每条 entry 以一个标签字节开头：
 
 ```
-tag u8:  bit0..3  kind（3 BATCH、4 FRAME_END、5 DEPARTURE、9 PAUSE、10 RATE、11 DESYNC，其他值 Malformed）
+tag u8:  bit0..3  kind（3 BATCH、4 FRAME_END、5 DEPARTURE、9 PAUSE、10 RATE、11 DESYNC、13 SPEED，其他值 Malformed）
          bit4..5  帧号编码：0 = 与上一条相同（第一条与 base_frame 相同）；1 = 上一条 + 1；2 = 后跟 varint 增量（上一条 + d，d ≥ 2）；3 保留（Malformed）
          bit6     仅 BATCH：1 = 批次 ID 是"本包内同一来源上一条 BATCH 的 ID + 1"；0 = 后跟 varint 绝对值
          bit7     保留，必须为 0
@@ -139,6 +139,7 @@ tag u8:  bit0..3  kind（3 BATCH、4 FRAME_END、5 DEPARTURE、9 PAUSE、10 RATE
 | PAUSE（9） | `[epoch varint][paused u8][source u8]` |
 | RATE（10） | `[fps u16][source u8]` |
 | DESYNC（11） | `[sample_frame u32][outlier u8][checksum u32][other u8][checksum u32]` |
+| SPEED（13，VERA） | `[fps u16][source u8]`：玩家设定的游戏速度（relay README "Speed"） |
 
 ### 5.3 解码规则（任何一条不满足，整个 PACK 按 Malformed 丢弃）
 
@@ -297,6 +298,7 @@ MAC 长度是一个常量 `HOP_TAG_LEN`。改成 8 时格式其他部分不变�
 - ERROR（event 6）：`[6][code u8][expected varint]`。
 - ordering READY（event 0）、PAUSE_STATUS（event 8）里的 u64 字段同样改为 varint。
 - READY_REQUEST、PULL、PAUSE、LEAVE 等请求里的 u64 字段同样改为 varint。
+- VERA 的 SPEED 请求（request 9）`[9][request_id varint][fps u16]` 和 SPEED_STATUS（event 16）`[16][supported u32][active u32][request_id varint][refused u8]` 一开始就用 varint（relay README "Speed"）。
 - 证书（66 / 67 B）和开局协议摘要（32 B）保持定长。
 
 ---

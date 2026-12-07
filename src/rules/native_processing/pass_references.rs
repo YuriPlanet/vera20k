@@ -161,8 +161,8 @@ impl RulesPassProcessor {
             // NPSE extension read (`0xC30FF8..0xC3101F`): the canopy an
             // airdropped non-infantry object takes. The extension's General
             // reader runs after the stock reads, so its FindOrAllocate lands
-            // after every vanilla General pointer; an ordinary build skips it
-            // entirely (below) and neither allocates nor retains the type.
+            // after every vanilla General pointer; every build reads it now
+            // (below), marked as an NPatch read.
             ("VehicleParachute", RulesTypeFamily::Animation, false),
         ];
 
@@ -194,6 +194,49 @@ impl RulesPassProcessor {
         // absent/empty read keeps the prior vector. Counts are raw frames.
         if let Some(delays) = section.read_int_list("AIHateDelays") {
             self.rules_ai_hate_delays = delays;
+        }
+        // NPatch `[General] OverlayWalls=`: entries map the Side wall
+        // overlays; later entries extend that mapping to later Sides and all
+        // entries answer ordinary wall queries. Values outside the overlay
+        // index domain are refused instead of wrapping an u8.
+        if let Some(walls) =
+            crate::rules::npatch_switch::npatch_read(|| section.read_int_list("OverlayWalls"))
+        {
+            if let Ok(walls) = walls
+                .into_iter()
+                .map(u8::try_from)
+                .collect::<Result<Vec<_>, _>>()
+            {
+                self.rules_building_types.overlay_walls = walls;
+            }
+        }
+        // NPatch `SideGateOne=`/`SideGateTwo=`: side-indexed gate lists.
+        // Empty comma slots keep the index, so a later side does not shift.
+        if crate::rules::npatch_switch::npatch_read(|| section.raw_value("SideGateOne").is_some()) {
+            let value = crate::rules::npatch_switch::npatch_read(|| {
+                section.read_string("SideGateOne", "", 0x800)
+            });
+            self.rules_building_types.side_gate_one = comma_side_gates(&value);
+        }
+        if crate::rules::npatch_switch::npatch_read(|| section.raw_value("SideGateTwo").is_some()) {
+            let value = crate::rules::npatch_switch::npatch_read(|| {
+                section.read_string("SideGateTwo", "", 0x800)
+            });
+            self.rules_building_types.side_gate_two = comma_side_gates(&value);
+        }
+        // NPatch `[General] PlayableCountries=`: the highest Country index a
+        // Random draw may reach. A negative value keeps the stock answer.
+        let current_playable = self
+            .rules_building_types
+            .playable_countries
+            .map_or(9, |value| i32::try_from(value).unwrap_or(9));
+        if crate::rules::npatch_switch::npatch_read(|| {
+            section.raw_value("PlayableCountries").is_some()
+        }) {
+            let value = crate::rules::npatch_switch::npatch_read(|| {
+                section.read_int("PlayableCountries", current_playable)
+            });
+            self.rules_building_types.playable_countries = u32::try_from(value).ok();
         }
         // ReadGeneral66EBD4..66EBEE: exact-case signed ReadInt5276D0,
         // current Rules+580 as default, no clamp. Ctor665D92 stores1.
@@ -297,16 +340,42 @@ impl RulesPassProcessor {
         // while every other key and the whole YR path stay on [General].
         // (Derived from rules.ini [AudioVisual] vs rulesmd.ini [General].)
         const RA2_AUDIOVISUAL_MOVED_KEYS: &[&str] = &[
-            "BarrelDebris", "BarrelExplode", "BarrelParticle", "Behind",
-            "BombParachute", "BridgeExplosions", "ChronoBeam", "ChronoBlast",
-            "ChronoBlastDest", "ChronoPlacement", "ChronoSparkle1",
-            "DamageFireTypes", "DeadBodies", "DropPod", "DropZoneAnim",
-            "EMPulseSparkles", "FlamingInfantry", "InfantryExplode",
-            "InfantryHeadPop", "InfantryNuked", "IonBeam", "IonBlast",
-            "IronCurtainInvokeAnim", "MetallicDebris", "MoveFlash",
-            "NukeTakeOff", "OreTwinkle", "Parachute", "Wake", "WarpAway",
-            "WarpIn", "WarpOut", "WeaponNullifyAnim", "WeatherConBoltExplosion",
-            "WeatherConBolts", "WeatherConClouds",
+            "BarrelDebris",
+            "BarrelExplode",
+            "BarrelParticle",
+            "Behind",
+            "BombParachute",
+            "BridgeExplosions",
+            "ChronoBeam",
+            "ChronoBlast",
+            "ChronoBlastDest",
+            "ChronoPlacement",
+            "ChronoSparkle1",
+            "DamageFireTypes",
+            "DeadBodies",
+            "DropPod",
+            "DropZoneAnim",
+            "EMPulseSparkles",
+            "FlamingInfantry",
+            "InfantryExplode",
+            "InfantryHeadPop",
+            "InfantryNuked",
+            "IonBeam",
+            "IonBlast",
+            "IronCurtainInvokeAnim",
+            "MetallicDebris",
+            "MoveFlash",
+            "NukeTakeOff",
+            "OreTwinkle",
+            "Parachute",
+            "Wake",
+            "WarpAway",
+            "WarpIn",
+            "WarpOut",
+            "WeaponNullifyAnim",
+            "WeatherConBoltExplosion",
+            "WeatherConBolts",
+            "WeatherConClouds",
         ];
         let ra2_av = crate::util::ra2_launch::enabled()
             .then(|| pass.section("AudioVisual"))
@@ -320,11 +389,11 @@ impl RulesPassProcessor {
             } else {
                 section
             };
-            // An ordinary build never reads the NPSE extension, so it neither
-            // allocates the canopy's AnimType nor keeps the pointer.
-            if key == "VehicleParachute" && !crate::rules::NPATCH_ENABLED {
-                continue;
-            }
+            // NPSE's General reader runs after the stock reads, so its
+            // FindOrAllocate lands after every vanilla General pointer. Every
+            // build reads it now, marked as an NPatch read, so the key turns
+            // the per-game switch on (`npatch_switch`).
+            let _npatch = (key == "VehicleParachute").then(crate::rules::ares_switch::npatch_reads);
             if ares_way
                 && key != "DefaultMirageDisguises"
                 && ARES_GENERAL_LISTS.iter().any(|&(name, _)| name == key)
@@ -605,7 +674,6 @@ impl RulesPassProcessor {
     /// Phobos `RadTypeClass::LoadFromINIList` + each type's `LoadFromINI`,
     /// reached on every Rules pass: the pass's `[RadiationTypes]` list
     /// appends entries and every retained type re-reads its own section.
-    #[cfg(feature = "phobos")]
     pub(super) fn allocate_radiation_types(&mut self, pass: &IniFile) {
         if let Some(catalog) = self.phobos_radiation_types.as_mut() {
             catalog.apply_pass(pass);
@@ -613,8 +681,10 @@ impl RulesPassProcessor {
     }
 
     /// Phobos `ShieldTypeClass::LoadFromINIList` + each type's `LoadFromINI`.
-    #[cfg(feature = "phobos")]
     pub(super) fn allocate_shield_types(&mut self, pass: &IniFile) {
+        if pass.section("ShieldTypes").is_some() && self.phobos_shield_types.is_none() {
+            self.phobos_shield_types = Some(Default::default());
+        }
         if let Some(catalog) = self.phobos_shield_types.as_mut() {
             catalog.apply_pass(pass);
         }
@@ -631,8 +701,12 @@ impl RulesPassProcessor {
 
     /// Phobos `DigitalDisplayTypeClass::LoadFromINIList` + each type's
     /// `LoadFromINI`, reached on every Rules pass.
-    #[cfg(feature = "phobos")]
     pub(super) fn allocate_digital_display_types(&mut self, pass: &IniFile) {
+        if pass.section("DigitalDisplayTypes").is_some()
+            && self.phobos_digital_display_types.is_none()
+        {
+            self.phobos_digital_display_types = Some(Default::default());
+        }
         if let Some(catalog) = self.phobos_digital_display_types.as_mut() {
             catalog.apply_pass(pass);
         }
@@ -792,6 +866,15 @@ impl RulesPassProcessor {
         for key in ["SmallFire", "LargeFire"] {
             let _ = self.resolve_scalar_from(section, key, RulesTypeFamily::Animation, 0x80);
         }
+        // Firestorm 2.0's WebbedInfantry (`docs/en/ts-webs.md`): ReadString into
+        // 0x80 bytes and AnimType FindOrMake (`0x005D39A0`), an empty value
+        // keeping the pointer. gamemd has no such read, so VERA reads it after
+        // every AudioVisual key gamemd reads: an INI without the key
+        // allocates nothing.
+        let webbed =
+            self.resolve_scalar_from(section, "WebbedInfantry", RulesTypeFamily::Animation, 0x80);
+        self.rules_type_references
+            .read_pointer("WebbedInfantry", webbed);
     }
 
     pub(super) fn process_special_weapons(&mut self, pass: &IniFile) {
@@ -816,4 +899,20 @@ impl RulesPassProcessor {
         }
         self.process_warhead_family(pass);
     }
+}
+
+/// Split a side-indexed gate list. Empty tokens keep their slot; at most
+/// `u8::MAX + 1` sides fit the native Side index.
+fn comma_side_gates(value: &str) -> Vec<Option<String>> {
+    if value.trim().is_empty() {
+        return Vec::new();
+    }
+    value
+        .split(',')
+        .take(usize::from(u8::MAX) + 1)
+        .map(|name| {
+            let name = name.trim();
+            (!name.is_empty()).then(|| name.to_owned())
+        })
+        .collect()
 }

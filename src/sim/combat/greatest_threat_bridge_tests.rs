@@ -6,6 +6,7 @@ use crate::map::resolved_terrain::test_flat_cell;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::intern::test_interner;
 use crate::sim::occupancy::CellListInsertion;
+use crate::sim::world::intern_rule_type_ids;
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -253,7 +254,7 @@ fn original_dead_missing_cell_candidate_runs_fire_probe_before_health_rejection(
         .find(|case| case["direct_evaluate"] == true)
         .unwrap()["steps"][0];
     let mut world = Simulation::with_seed(31);
-    world.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut world.interner, &rules);
     world.session.set_binary_frame_for_test(173);
     let obj = rules.object("FV").unwrap();
     for (id, owner, x, y, hp) in [(1, "Americans", 10, 20, 200), (2, "Russians", 41, 41, 0)] {
@@ -299,7 +300,7 @@ fn original_dead_missing_cell_candidate_runs_fire_probe_before_health_rejection(
     );
     terrain.test_set_native_allocated_cells(&[(10, 20)]);
     world.install_resolved_terrain_for_new_map(terrain);
-    let terrain = world.resolved_terrain.as_ref().unwrap();
+    let terrain = world.map.resolved_terrain.as_ref().unwrap();
     let dummy = terrain.shared_cell_dummy();
     dummy.stamp_coord(111, -222);
     let firer = world.substrate.entities.get(1).unwrap();
@@ -323,17 +324,68 @@ fn original_dead_missing_cell_candidate_runs_fire_probe_before_health_rejection(
         zone_grid: None,
         mask: 1,
         scan_coord: [0, 0, 0],
-        standing: ScannerStanding::resolve(Some(&world), &snapshot),
+        standing: ScannerStanding::resolve(
+            Some(ScanWorld {
+                playfield_bounds: world.playfield_bounds(),
+                playfield_size_height: world.playfield_size_height(),
+                display: &world.substrate.display,
+                occupancy: &world.substrate.occupancy,
+                raw_occupation: &world.substrate.raw_cell_occupation,
+                entities: &world.substrate.entities,
+                bombs: &world.bombs,
+                voxel_anims: &world.substrate.voxel_anims,
+                interner: &world.interner,
+                type_tech_levels: &world.type_tech_levels,
+                terrain_objects: &world.terrain_objects,
+                session: &world.session,
+                rng: &world.scenario_rng,
+                alliances: &world.house_alliances,
+                active_wave_links: &world.active_wave_links,
+                teams: &world.team_script_vm,
+                houses: &world.houses,
+                zone_grid: world.map.zone_grid.as_ref(),
+                path_grid: world.map.path_grid.as_deref(),
+                terrain: world.map.resolved_terrain.as_ref(),
+                overlays: world.map.overlay_grid.as_ref(),
+                power_states: &world.power_states,
+            }),
+            &snapshot,
+        ),
         cells: &world.substrate.occupancy,
         healer: false,
         engineer: false,
         berserk: false,
         psycho: false,
         controller_house: None,
-        fire_world: Some(&world),
+        fire_world: Some(ScanWorld {
+            playfield_bounds: world.playfield_bounds(),
+            playfield_size_height: world.playfield_size_height(),
+            display: &world.substrate.display,
+            occupancy: &world.substrate.occupancy,
+            raw_occupation: &world.substrate.raw_cell_occupation,
+            entities: &world.substrate.entities,
+            bombs: &world.bombs,
+            voxel_anims: &world.substrate.voxel_anims,
+            interner: &world.interner,
+            type_tech_levels: &world.type_tech_levels,
+            terrain_objects: &world.terrain_objects,
+            session: &world.session,
+            rng: &world.scenario_rng,
+            alliances: &world.house_alliances,
+            active_wave_links: &world.active_wave_links,
+            teams: &world.team_script_vm,
+            houses: &world.houses,
+            zone_grid: world.map.zone_grid.as_ref(),
+            path_grid: world.map.path_grid.as_deref(),
+            terrain: world.map.resolved_terrain.as_ref(),
+            overlays: world.map.overlay_grid.as_ref(),
+            power_states: &world.power_states,
+        }),
         scanner_facts: attacker_facts(firer, obj),
         harvester_immune: false,
         harvester_unit_ids: Vec::new(),
+        frame: 0,
+        scanner_web_duration: None,
     };
     let walk = WalkArgs {
         flags: 0x8042,
@@ -367,7 +419,19 @@ fn original_dead_missing_cell_candidate_runs_fire_probe_before_health_rejection(
     );
     assert_eq!(
         FireSubject {
-            world: &world,
+            occupancy: &world.substrate.occupancy,
+            entities: &world.substrate.entities,
+            bombs: &world.bombs,
+            voxel_anims: &world.substrate.voxel_anims,
+            interner: &world.interner,
+            terrain_objects: &world.terrain_objects,
+            session: &world.session,
+            alliances: &world.house_alliances,
+            active_wave_links: &world.active_wave_links,
+            houses: &world.houses,
+            terrain: world.map.resolved_terrain.as_ref(),
+            overlays: world.map.overlay_grid.as_ref(),
+            power_states: &world.power_states,
             rules: &rules,
             fog: None,
             firer,

@@ -1,5 +1,7 @@
 //! E1's first stationary Move with a map-authored JumpJet flag and its retail Walk.
 use crate::rules::{ini_parser::IniFile, locomotor_type::LocomotorKind, ruleset::RuleSet};
+use crate::sim::movement::walk_admission::walk_failed_path_receiver;
+use crate::sim::world::intern_rule_type_ids;
 use crate::sim::{mission::MissionId, world::Simulation};
 
 fn mapped_gi() -> Option<(Simulation, RuleSet, u64)> {
@@ -12,7 +14,7 @@ fn mapped_gi() -> Option<(Simulation, RuleSet, u64)> {
     assert_eq!(object.locomotor, LocomotorKind::Walk);
     // Retail layered rules on the existing flat entry map, not a Hills map load.
     let (mut sim, _, _) = crate::sim::world::entry_test_fixture::fixture();
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let owner = sim.intern("Americans");
     sim.houses
@@ -43,6 +45,7 @@ fn mapped_gi() -> Option<(Simulation, RuleSet, u64)> {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_e1_jumpjet_flag_keeps_walk_through_first_short_move() {
     let Some((mut sim, rules, id)) = mapped_gi() else {
         return;
@@ -78,6 +81,26 @@ fn retail_e1_jumpjet_flag_keeps_walk_through_first_short_move() {
     assert!(locomotor.walk_destination().is_none());
 }
 
+/// The failed-path receiver with what it leaves applied, as its callers do.
+fn failed_path_receiver(sim: &mut Simulation, id: u64, rules: &RuleSet) {
+    walk_failed_path_receiver(
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        id,
+        rules,
+    )
+    .unwrap();
+    sim.apply_call_follow_ups_for_test(rules);
+}
+
 #[test]
 fn retail_e1_jumpjet_flag_failed_path_receiver_preserves_foot_prefix() {
     use crate::rules::mission_data::MissionType;
@@ -87,8 +110,7 @@ fn retail_e1_jumpjet_flag_failed_path_receiver_preserves_foot_prefix() {
     // Original gamemd.exe Infantry+4F4 @00521DD0 only discards GetClassID
     // after Foot4DC030: Move preserves navigation; Hunt clears it.
     let before = sim.state_hash();
-    sim.walk_failed_path_receiver(id, &rules, &mut crate::sim::world::FrameEffects::default())
-        .unwrap();
+    failed_path_receiver(&mut sim, id, &rules);
     assert_eq!(sim.state_hash(), before);
     sim.substrate
         .mission_assign_exact(
@@ -97,8 +119,7 @@ fn retail_e1_jumpjet_flag_failed_path_receiver_preserves_foot_prefix() {
             sim.session.binary_frame(),
         )
         .unwrap();
-    sim.walk_failed_path_receiver(id, &rules, &mut crate::sim::world::FrameEffects::default())
-        .unwrap();
+    failed_path_receiver(&mut sim, id, &rules);
     let actor = sim.entities().get(id).unwrap();
     assert!(actor.navigation.nav_com().is_none());
     assert!(actor.attack_target.target().is_none());
@@ -119,6 +140,7 @@ fn retail_e1_jumpjet_flag_failed_path_receiver_preserves_foot_prefix() {
 /// Infantry51AF28 asks a grounded human infantryman's source. A nearby
 /// tunnel selects Walk even for a long move; HoverAttack overrides that choice.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn grounded_jumpjet_infantry_walks_from_a_tunnel_mouth_unless_it_hover_attacks() {
     use crate::map::resolved_terrain::ResolvedTerrainGrid;
     use crate::map::tube_facts::{TubeFact, TubeId};
@@ -145,7 +167,7 @@ fn grounded_jumpjet_infantry_walks_from_a_tunnel_mouth_unless_it_hover_attacks()
             cells,
             vec![TubeFact::explicit(entrance, (15, 10), 0, vec![0; 4])],
         ));
-        sim.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         let owner = sim.intern("Americans");
         sim.houses

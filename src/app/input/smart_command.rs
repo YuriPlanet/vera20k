@@ -12,9 +12,16 @@
 //! search and "分散" assignment are convenience heuristics whose balance has
 //! not been considered for networked play.
 
-use crate::app::AppState;
+use crate::app::PlatformState;
+use crate::app::diagnostics::state::DiagnosticsState;
+use crate::app::frontend::state::FrontendState;
 use crate::app::input::commands::{preferred_local_owner_name, schedule_command};
 use crate::app::input::dispatch::selected_stable_ids_in_order;
+use crate::app::match_runtime::state::MatchState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
+use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
+use crate::app::ui_sound::UiSounds;
 use crate::map::entities::EntityCategory;
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
@@ -496,7 +503,7 @@ fn plan_mode(sim: &Simulation, rules: &RuleSet, actors: &[Actor], mode: SmartMod
                 }
                 // Match the native `IvanBomb` cursor: a target already carrying
                 // a bomb, or one that is not `Bombable=`, is refused outright.
-                if entity.bomb.is_some() {
+                if sim.has_bomb(id) {
                     continue;
                 }
                 let Some(object) = object_of(sim, entity, rules) else {
@@ -554,14 +561,13 @@ fn plan_mode(sim: &Simulation, rules: &RuleSet, actors: &[Actor], mode: SmartMod
                     else {
                         return false;
                     };
-                    crate::sim::passenger::can_dock_occupier_garrison(
+                    sim.can_dock_occupier_garrison(
                         p,
                         b,
                         po,
                         bo,
                         b.passenger_role().occupants(),
                         rules,
-                        sim,
                     )
                 })
                 .map(|(actor, target)| Command::CaptureBuilding {
@@ -581,7 +587,12 @@ fn plan_mode(sim: &Simulation, rules: &RuleSet, actors: &[Actor], mode: SmartMod
             spread(actors, &targets, 1)
                 .into_iter()
                 .filter(|&(actor, _target)| {
-                    crate::sim::docking::bunker_link::can_auto_deploy_here(sim, actor, rules)
+                    crate::sim::docking::bunker_link::can_auto_deploy_here(
+                        sim.entities(),
+                        sim.interner(),
+                        actor,
+                        rules,
+                    )
                 })
                 .map(|(actor, target)| Command::MegaMission {
                     entity_id: actor,
@@ -612,15 +623,26 @@ fn plan_mode(sim: &Simulation, rules: &RuleSet, actors: &[Actor], mode: SmartMod
 
 /// The Ctrl+D press. Single-player only; resolves one mode from the whole
 /// selection and schedules its orders with the shared unified feedback line.
-pub(crate) fn hotkey_pressed(state: &mut AppState) {
-    if !state.match_state.session_mode().is_single_player() {
+pub(crate) fn hotkey_pressed(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    diag: &DiagnosticsState,
+    frontend: &FrontendState,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
+) {
+    if !match_state.session_mode().is_single_player() {
         return;
     }
-    let Some(owner) = preferred_local_owner_name(state) else {
+    let Some(owner) = preferred_local_owner_name(match_state) else {
         return;
     };
     let orders = {
-        let Some(runtime) = state.match_state.sim_runtime.runtime() else {
+        let Some(runtime) = match_state.sim_runtime.runtime() else {
             return;
         };
         let sim = &runtime.simulation;
@@ -628,8 +650,8 @@ pub(crate) fn hotkey_pressed(state: &mut AppState) {
         let selected = selected_stable_ids_in_order(
             Some(sim),
             Some(rules),
-            &state.match_state.input.selection_order,
-            state.match_state.input.selection_order_pending,
+            &match_state.input.selection_order,
+            match_state.input.selection_order_pending,
         );
         let actors = surface_selection(sim, rules, &selected);
         match detect_mode(sim, rules, &actors) {
@@ -642,9 +664,34 @@ pub(crate) fn hotkey_pressed(state: &mut AppState) {
     }
     let count = orders.len();
     for order in orders {
-        schedule_command(state, &owner, order);
+        schedule_command(
+            platform,
+            renderer,
+            diag,
+            frontend,
+            match_state,
+            rules_source,
+            shell_rules,
+            strings,
+            sounds,
+            settings,
+            &owner,
+            order,
+        );
     }
-    crate::app::input::messages::post_eva_auto_loaded(state, count);
+    crate::app::input::messages::post_eva_auto_loaded(
+        platform,
+        renderer,
+        diag,
+        frontend,
+        match_state,
+        rules_source,
+        shell_rules,
+        strings,
+        sounds,
+        settings,
+        count,
+    );
     log::info!("Smart command: issued {count} orders");
 }
 

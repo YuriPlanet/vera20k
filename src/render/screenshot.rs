@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 
-pub(crate) const READBACK_TIMEOUT: Duration = Duration::from_secs(15);
+pub const READBACK_TIMEOUT: Duration = Duration::from_secs(15);
 
 struct PresentedFrameSlots<T> {
     presented: Option<T>,
@@ -73,9 +73,11 @@ impl<T> PresentedFrameSlots<T> {
 
 /// Last cursor-free composition committed to successful presentation.
 #[derive(Default)]
-pub(crate) struct PresentedFrameCache {
-    // Shell draw lists borrow their source atlases while this derived GPU cache
-    // is staged. Keep this presentation-only mutation inside its single owner.
+pub struct PresentedFrameCache {
+    // A `RefCell`: the shell composition stages it through the
+    // `&RendererState` every shell page's paint holds, while the page's draw
+    // lists borrow their source atlases from the same state. Keep this
+    // presentation-only mutation inside its single owner.
     state: RefCell<PresentedFrameCacheState>,
 }
 
@@ -110,7 +112,7 @@ struct InPlaceComposition {
 
 /// A requested screenshot's composition at the client's size
 /// ([`PresentedFrameCache::previous_composition`]).
-pub(crate) struct PreviousComposition {
+pub struct PreviousComposition {
     texture: wgpu::Texture,
     shake_offset_px: [i32; 2],
     copied: bool,
@@ -120,12 +122,12 @@ impl PreviousComposition {
     /// The client-sized copy this frame made of the composition, which later
     /// passes may draw over before [`Self::read_back`]; `None` when the
     /// retained composition is read as it is.
-    pub(crate) fn copy(&self) -> Option<&wgpu::Texture> {
+    pub fn copy(&self) -> Option<&wgpu::Texture> {
         self.copied.then_some(&self.texture)
     }
 
     /// Queue the readback, moved by its frame's committed shake snapshot.
-    pub(crate) fn read_back(
+    pub fn read_back(
         self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
@@ -159,7 +161,7 @@ impl PresentedFrameCache {
     ///
     /// gamemd.exe provenance: active YR `ScreenCaptureCommandClass::Execute`
     /// at 0x00537BC0 hides WWMouse while copying the presented client surface.
-    pub(crate) fn stage_pre_cursor_composition(
+    pub fn stage_pre_cursor_composition(
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
@@ -210,7 +212,7 @@ impl PresentedFrameCache {
     /// [`Self::stage_pre_cursor_composition`] for a battle frame: `current`
     /// holds the completed composition and the cursor goes over its copies,
     /// so nothing is copied unless a reader asks.
-    pub(crate) fn stage_in_place_composition(
+    pub fn stage_in_place_composition(
         &self,
         current: &wgpu::Texture,
         format: wgpu::TextureFormat,
@@ -234,11 +236,7 @@ impl PresentedFrameCache {
     /// Save a presented battle frame into the retained slot. Encode it before
     /// the next battle draw replaces the frame: a screenshot reads the frame
     /// presented before its own.
-    pub(crate) fn retain_presented(
-        &self,
-        device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
-    ) {
+    pub fn retain_presented(&self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder) {
         let mut state = self.state.borrow_mut();
         let Some(source) = state.presented_in_place.take() else {
             return;
@@ -277,7 +275,7 @@ impl PresentedFrameCache {
     /// target; a shaken one is copied there too, to be moved, and so is one
     /// that is to be drawn over (`copy`). `None` without a request or a
     /// presented composition.
-    pub(crate) fn previous_composition(
+    pub fn previous_composition(
         &self,
         requested: bool,
         copy: bool,
@@ -324,7 +322,7 @@ impl PresentedFrameCache {
 
     /// Commit the staged composition only after its cursor-bearing counterpart
     /// has been submitted and presented.
-    pub(crate) fn commit_presented(&self, shake_offset_px: [i32; 2]) {
+    pub fn commit_presented(&self, shake_offset_px: [i32; 2]) {
         let mut state = self.state.borrow_mut();
         let in_place = state.staged_in_place.take();
         if in_place.is_some() || state.slots.staging_valid {
@@ -338,7 +336,7 @@ impl PresentedFrameCache {
     /// painting a `frame`-sized top-left corner of `destination`.
     /// The saved-load mode-2 paint (621E90) copies existing AlternateSurface;
     /// this shares screenshot retention and its ordinary upscale projection.
-    pub(crate) fn encode_previous_composition(
+    pub fn encode_previous_composition(
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
@@ -358,8 +356,14 @@ impl PresentedFrameCache {
 }
 
 impl PresentedFrameCacheState {
-    /// A zoomed match frame keeps its source size here: the retained source
-    /// fills the frame's corner, and the frame's own zoom pass scales both.
+    /// The retained composition is a match frame at the window's pixels (the
+    /// frame's rect there, `docs/en/zoom-one-pass.md`) or an active-game shell's
+    /// at frame pixels. Into a `frame` the cache's own size it is copied.
+    /// Into the whole client it goes through the zoom pass: a match
+    /// composition between the bars (`UpscalePass::present`), a shell's
+    /// scaled (`UpscalePass::draw_texture`). Into a frame-pixel corner (a
+    /// shell painting over the match) a match composition is taken back to
+    /// frame pixels (`UpscalePass::shrink`).
     fn encode_previous_composition(
         &self,
         device: &wgpu::Device,
@@ -383,31 +387,42 @@ impl PresentedFrameCacheState {
                 destination.as_image_copy(),
                 source.size(),
             );
+            return Ok(true);
+        }
+        let upscale =
+            upscale.context("cursor-free source differs from the frame without a zoom pass")?;
+        let geometry = upscale.geometry();
+        let composition = geometry.frame_size();
+        let shell = (upscale.src_width(), upscale.src_height());
+        if frame == (destination.width(), destination.height()) {
+            if (self.width, self.height) == composition {
+                upscale.present(encoder, source, destination);
+            } else {
+                ensure!(
+                    (self.width, self.height) == shell,
+                    "cursor-free cache is {}x{}, zoom source is {}x{}",
+                    self.width,
+                    self.height,
+                    shell.0,
+                    shell.1
+                );
+                upscale.draw_texture(
+                    device,
+                    encoder,
+                    source,
+                    &destination.create_view(&Default::default()),
+                );
+            }
         } else {
             ensure!(
-                frame == (destination.width(), destination.height()),
+                frame == shell && (self.width, self.height) == composition,
                 "cursor-free cache is {}x{}, the frame is {}x{}",
                 self.width,
                 self.height,
                 frame.0,
                 frame.1
             );
-            let upscale = upscale
-                .context("cursor-free source differs from client size without a zoom pass")?;
-            ensure!(
-                upscale.src_width() == self.width && upscale.src_height() == self.height,
-                "cursor-free cache is {}x{}, zoom source is {}x{}",
-                self.width,
-                self.height,
-                upscale.src_width(),
-                upscale.src_height()
-            );
-            upscale.draw_texture(
-                device,
-                encoder,
-                source,
-                &destination.create_view(&Default::default()),
-            );
+            upscale.shrink(device, encoder, source, destination);
         }
         Ok(true)
     }
@@ -433,6 +448,7 @@ impl PresentedFrameCacheState {
 
         let create = |label| {
             device.create_texture(&wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
                 label: Some(label),
                 size: wgpu::Extent3d {
                     width,
@@ -480,6 +496,7 @@ impl PresentedFrameCacheState {
             return;
         }
         self.client_readback_texture = Some(device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("Cursor-free client screenshot target"),
             size: wgpu::Extent3d {
                 width,
@@ -503,7 +520,7 @@ impl PresentedFrameCacheState {
 
 /// Write one final client-frame readback using the active retail naming and PCX
 /// contract. `pixels` must be tightly packed, top-left-origin BGRA8.
-pub(crate) fn write_retail_screenshot(
+pub fn write_retail_screenshot(
     width: u32,
     height: u32,
     format: wgpu::TextureFormat,
@@ -635,7 +652,7 @@ mod tests {
                 multiview_mask: None,
             });
         }
-        gpu.queue.submit([encoder.finish()]);
+        let _ = gpu.queue.submit([encoder.finish()]);
         cache.commit_presented([0, 0]);
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         // A staged successor is not the visible frame until present commits it.

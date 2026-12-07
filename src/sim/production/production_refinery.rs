@@ -3,14 +3,27 @@
 //! Extracted from production_placement.rs for file-size limits.
 
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::find_nearby_cell::NearbySearchOptions;
+use crate::sim::find_nearby_cell::nearby_wheel_cell;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::LiveReadyInputProvider;
+use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::terrain_cell_level;
 use crate::sim::world::{PlacementEvidence, Simulation};
 
 /// Native primary FreeUnit facing byte. Under the project facing convention,
@@ -41,69 +54,69 @@ const FREE_UNIT_FALLBACK_ATTEMPTS: [NearbySearchOptions; 2] = [
 /// Grand_Opening446AE3..446B10 (gamemd) suppresses a human-controlled
 /// House's FreeUnit when its retained nonzero start quote is no greater than
 /// BuildingType::GetCost45ED50. Zero is the nonproduction constructor sentinel.
-/// The original spatial FreeUnit corpus bounds placement below.
-pub(crate) fn spawn_building_free_unit(
-    sim: &mut Simulation,
+/// The original spatial FreeUnit corpus bounds placement below. Answers the
+/// building's site for the free unit, which the caller spawns
+/// ([`try_spawn_building_free_unit`]).
+#[must_use = "spawn the free unit there (try_spawn_building_free_unit)"]
+pub(crate) fn building_free_unit_site(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
     stable_id: u64,
     rules: &RuleSet,
-    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-    effects: &mut FrameEffects<'_>,
-) -> bool {
-    let Some((owner_id, type_ref, rx, ry, width, height)) =
-        sim.substrate.entities.get(stable_id).and_then(|entity| {
-            if entity.category() != EntityCategory::Structure || entity.death.is_dying() {
-                return None;
-            }
-            let object = sim.object_type(entity.type_ref(), rules)?;
-            let human = sim
-                .houses
-                .get(&entity.owner())
-                .is_some_and(|house| house.is_controlled_by_human(sim.session.rule_policy()));
-            if human
-                && entity.production_start_price() != 0
-                && entity.production_start_price() <= rules.type_cost(object)
-            {
-                return None;
-            }
-            let (width, height) = entity.seldom.type_facts.foundation().dimensions();
-            Some((
-                entity.owner(),
-                entity.type_ref(),
-                entity.position.rx(),
-                entity.position.ry(),
-                width,
-                height,
-            ))
+) -> Option<FreeUnitSite> {
+    entities.get(stable_id).and_then(|entity| {
+        if entity.category() != EntityCategory::Structure || entity.death.is_dying() {
+            return None;
+        }
+        let object = interner.object_type(entity.type_ref(), rules)?;
+        let human = houses
+            .get(&entity.owner())
+            .is_some_and(|house| house.uses_player_rules(session.rule_policy()));
+        if human
+            && entity.production_start_price() != 0
+            && entity.production_start_price() <= rules.type_cost(object)
+        {
+            return None;
+        }
+        let (width, height) = entity.seldom.type_facts.foundation().dimensions();
+        Some(FreeUnitSite {
+            owner: entity.owner(),
+            building_type: entity.type_ref(),
+            rx: entity.position.rx(),
+            ry: entity.position.ry(),
+            width,
+            height,
         })
-    else {
-        return false;
-    };
-    try_spawn_building_free_unit(
-        sim,
-        rules,
-        owner_id,
-        type_ref,
-        rx,
-        ry,
-        width,
-        height,
-        overlay_registry,
-        effects,
-    )
+    })
 }
 
-fn try_spawn_building_free_unit(
-    sim: &mut Simulation,
-    rules: &RuleSet,
+/// A building's owner, type, cell and foundation, for its FreeUnit.
+pub(crate) struct FreeUnitSite {
     owner: InternedId,
     building_type: InternedId,
-    building_rx: u16,
-    building_ry: u16,
+    rx: u16,
+    ry: u16,
     width: u16,
     height: u16,
+}
+
+pub(crate) fn try_spawn_building_free_unit(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    site: FreeUnitSite,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     effects: &mut FrameEffects<'_>,
 ) -> bool {
+    let FreeUnitSite {
+        owner,
+        building_type,
+        rx: building_rx,
+        ry: building_ry,
+        width,
+        height,
+    } = site;
     let Some(free_unit_type) = rules.building_free_unit(sim.interner.resolve(building_type)) else {
         return false;
     };
@@ -119,7 +132,8 @@ fn try_spawn_building_free_unit(
     // placement commits. Each attempt supplies its own coordinate, and the
     // object is not on the map until one does.
     let (initial_rx, initial_ry) = primary.unwrap_or(search_seed);
-    let initial_z = sim.terrain_cell_level(initial_rx, initial_ry).unwrap_or(0);
+    let initial_z =
+        terrain_cell_level(sim.map.resolved_terrain.as_ref(), initial_rx, initial_ry).unwrap_or(0);
     let Some(free_unit_id) = sim.construct_object_limbo_at_height(
         free_unit_type,
         owner,
@@ -169,9 +183,23 @@ fn try_spawn_building_free_unit(
     // refused, and each search runs here — after the primary has failed — rather
     // than being precomputed, so it sees the occupancy the placement will meet.
     for options in FREE_UNIT_FALLBACK_ATTEMPTS {
-        let Some((fallback_rx, fallback_ry)) =
-            find_free_unit_nearby_cell(sim, rules, free_unit_type, search_seed, options)
-        else {
+        let Some((fallback_rx, fallback_ry)) = find_free_unit_nearby_cell(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.terrain_objects,
+            sim.map.zone_grid.as_ref(),
+            sim.map.path_grid.as_deref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            sim.session.binary_frame(),
+            rules,
+            free_unit_type,
+            search_seed,
+            options,
+        ) else {
             continue;
         };
         if try_place_free_unit(
@@ -237,7 +265,7 @@ fn try_place_free_unit(
             rx,
             ry,
             facing,
-            sim.terrain_cell_level(rx, ry).unwrap_or(0),
+            terrain_cell_level(sim.map.resolved_terrain.as_ref(), rx, ry).unwrap_or(0),
             PlacementEvidence::EvaluateMark,
             rules,
             overlay_registry,
@@ -267,7 +295,13 @@ fn try_place_free_unit(
         MissionType::Harvest
     };
     let now = sim.session.binary_frame();
-    let _ = sim.mission_queue_exact(
+    let _ = mission_queue_exact(
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
         free_unit_id,
         MissionId::from_known(mission),
         0,
@@ -327,14 +361,39 @@ fn primary_free_unit_cell(
 /// buildings, except a FirestormWall one (`0x00483D8E`; none in retail), so
 /// the seed answers the zone of the ground around it.
 fn find_free_unit_nearby_cell(
-    sim: &Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid: Option<&PathGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
     rules: &RuleSet,
     free_unit_type: &str,
     seed: (u16, u16),
     options: NearbySearchOptions,
 ) -> Option<(u16, u16)> {
     let free_unit = rules.object(free_unit_type)?;
-    sim.nearby_wheel_cell(seed, free_unit.movement_zone, options)
+    nearby_wheel_cell(
+        playfield_bounds,
+        playfield_size_height,
+        occupancy,
+        raw_occupation,
+        entities,
+        terrain_objects,
+        zone_grid,
+        path_grid,
+        terrain,
+        overlays,
+        binary_frame,
+        seed,
+        free_unit.movement_zone,
+        options,
+    )
 }
 
 #[cfg(all(test, tests_sim_production))]

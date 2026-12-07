@@ -25,7 +25,6 @@ use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::components::DriveCoord;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::mission::{MissionId, MissionType};
-use crate::sim::movement::FacingClass;
 use crate::sim::movement::locomotor::{LocomotorState, MovementLayer};
 use crate::sim::movement::tube_movement::LowBridgeTubeMovementState;
 use crate::sim::particles::{Particle, ParticleSystem};
@@ -130,8 +129,8 @@ fn insert_house_with_counts(
 
 /// The house rung's defeat pass, past frame zero as the gate requires.
 fn check_defeat_now(sim: &mut Simulation, rules: Option<&RuleSet>) {
-    sim.session
-        .set_binary_frame_for_test(sim.session.binary_frame().max(1));
+    let session = &mut *sim.session;
+    session.set_binary_frame_for_test(session.binary_frame().max(1));
     sim.check_defeat(rules, None);
 }
 
@@ -240,7 +239,7 @@ fn gsi_04_10_clear_terrain(width: u16, height: u16) -> ResolvedTerrainGrid {
 /// Supply rectangular bounds for synthetic cell-list and lifecycle fixtures.
 fn install_rectangular_test_playfield(sim: &mut Simulation, width: u16, height: u16) {
     let span = i32::from(width.max(height));
-    sim.playfield_bounds = Some(crate::map::playfield::PlayfieldBounds {
+    *sim.playfield_bounds = Some(crate::map::playfield::PlayfieldBounds {
         base: 0,
         off_fc: -span,
         off_100: -span,
@@ -255,7 +254,7 @@ fn install_rectangular_test_map(sim: &mut Simulation, width: u16, height: u16) {
     install_rectangular_test_playfield(sim, width, height);
     let bounds = sim.playfield_bounds.as_mut().unwrap();
     bounds.base = i32::from(width);
-    sim.playfield_size_height = Some(i32::from(height));
+    *sim.playfield_size_height = Some(i32::from(height));
 }
 
 fn combat_test_rules() -> RuleSet {
@@ -269,29 +268,6 @@ fn combat_test_rules_with_override(extra: &str) -> RuleSet {
 /// [`combat_test_rules`] with the tank on Drive, so an order drives it.
 fn driving_combat_test_rules() -> RuleSet {
     combat_rules_with_keys("", "Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n", "")
-}
-
-/// [`driving_combat_test_rules`] with E1 walking and animated, as retail
-/// `[E1]` is: without `Locomotor=` a type installs its constructor's Teleport
-/// seed, and without a death sequence a corpse neither refuses to fire
-/// (`0x0051C8B8`) nor leaves.
-fn walking_combat_test_rules() -> RuleSet {
-    let art = IniFile::from_str(
-        "[GACNST]\nFoundation=4x3\n\
-         [E1]\nSequence=E1Sequence\n\
-         [E1Sequence]\nReady=0,1,1\nGuard=0,1,1\nProne=86,1,6\nWalk=8,6,6\n\
-         FireUp=164,6,6\nFireProne=212,6,6\nDie1=56,15,0\n",
-    );
-    // ReadSequenceData523D00 reads the sequence in the rules' ART pass, so this
-    // ART goes to that pass and is then installed, as the scenario loader does.
-    let mut rules = combat_rules_with_art(
-        "Locomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\n",
-        "Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n",
-        "",
-        &art,
-    );
-    rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art));
-    rules
 }
 
 fn combat_rules_with_keys(infantry_keys: &str, tank_keys: &str, extra: &str) -> RuleSet {

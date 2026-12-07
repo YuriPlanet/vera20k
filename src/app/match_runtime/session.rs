@@ -100,7 +100,7 @@ enum ModeHolder {
     World,
 }
 
-/// Also each row of the online options' `vacancies` (docs/lobby-protocol.md),
+/// Also each row of the online options' `vacancies` (docs/en/lobby-protocol.md),
 /// whose lobby refuses any other value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -196,7 +196,7 @@ pub(crate) struct PeerChoicesChange {
 
 /// Decoded full-options fields5E4F97..5E513F. Filename remains solely in
 /// the launch; player_capacity is rawA8BB0C, not effective831700 row capacity.
-/// Online it is the options' `map_metadata` (docs/lobby-protocol.md), whose
+/// Online it is the options' `map_metadata` (docs/en/lobby-protocol.md), whose
 /// lobby refuses any other key.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct NetworkMapMetadata {
@@ -389,6 +389,9 @@ pub(crate) enum NetworkSendRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct NetworkSession {
+    official_ruleset: Option<crate::rules::room_inis::OfficialRuleset>,
+    room_inis: Option<crate::rules::room_inis::RoomIniManifest>,
+    verified_inis: Option<std::sync::Arc<crate::rules::room_inis::RoomIniPack>>,
     campaign_room: Option<crate::app::shell_network_setup::campaign_room::CampaignRoom>,
     /// The WOL game channel's kind (`0x0077D940`/`0x0077D970`), fixed for
     /// the setup it hosts.
@@ -444,9 +447,17 @@ pub(crate) struct MatchSession {
     /// (`0x004C7F4F`) the event value. FF reads it at init and Resume;
     /// MaxAhead pacing is transport.
     latency_fudge: i32,
+    /// PregameSetup 0x005E74D4 writes process staging A8E960. Campaign map
+    /// reads and player saves change the live Scenario field independently.
+    staged_tiberium: crate::sim::scenario_session::TiberiumFlags,
     /// FF Resume's two event limiters (`0xA8EE40` latency, `0xA8EE30`
     /// speed): function statics that outlive every menu and match.
     pause_event_limiters: PauseEventLimiters,
+    /// Number of matches finished this session — the score screen's `Game: n`.
+    /// gamemd increments the same counter as it tears the scenario down.
+    finished_games: u32,
+    /// Process-lifetime monotonic identity source; zero is permanently reserved.
+    next_match_correlation: u64,
 }
 
 /// One native wall-clock countdown `{start, clock, duration}` in 16 ms
@@ -511,12 +522,40 @@ impl Default for MatchSession {
             multiplayer_settings_initialized: false,
             lobby_color_count: crate::skirmish_launch::HOUSE_COLOR_COUNT,
             latency_fudge: 0,
+            staged_tiberium: crate::sim::scenario_session::TiberiumFlags::COLD,
             pause_event_limiters: PauseEventLimiters::default(),
+            finished_games: 0,
+            next_match_correlation: 1,
         }
     }
 }
 
 impl MatchSession {
+    /// A match finished: count it for the score screen's `Game: n`.
+    pub(crate) fn finish_game(&mut self) {
+        self.finished_games = self.finished_games.saturating_add(1);
+    }
+
+    /// The score screen's `Game: n`: the matches finished this session.
+    pub(crate) fn finished_games(&self) -> u32 {
+        self.finished_games
+    }
+
+    /// The next match's process-lifetime identity
+    /// ([`crate::app::match_bootstrap::allocate_match_correlation`]).
+    pub(crate) fn next_match_correlation(
+        &mut self,
+    ) -> Result<
+        crate::app::match_bootstrap::MatchCorrelationId,
+        crate::app::match_bootstrap::MatchCorrelationError,
+    > {
+        crate::app::match_bootstrap::allocate_match_correlation(&mut self.next_match_correlation)
+    }
+
+    pub(crate) fn staged_tiberium(&self) -> crate::sim::scenario_session::TiberiumFlags {
+        self.staged_tiberium
+    }
+
     /// SessionClass__ReadMultiPlayerSettings 698161..6981DA consumes a Main
     /// RandomRanged(0,32768) before reading PortPool, even with an explicit
     /// PortPool key. Keep this shared stream effect at its process lifetime.
@@ -636,6 +675,9 @@ impl MatchSession {
         self.host = false;
         self.offline_player_name = None;
         self.network = Some(NetworkSession {
+            official_ruleset: None,
+            room_inis: None,
+            verified_inis: None,
             campaign_room: None,
             room: NetworkRoom::default(),
             wol_start: WolStartTerms::default(),
@@ -681,6 +723,12 @@ impl MatchSession {
             .opponents
             .sort_by_key(|opponent| opponent.raw_slot_index);
         launch.use_live_house_rows();
+        // A Teams count this build does not offer leaves Teams Off, so the
+        // session never holds a count the room cannot seat.
+        launch.options.teams = launch
+            .options
+            .teams
+            .filter(|teams| crate::skirmish_launch::ROOM_TEAMS.contains(teams));
         let network = self.network.as_mut().expect("network mode owns a visit");
         anyhow::ensure!(
             !matches!(network.phase, NetworkPhase::Frozen { .. }),
@@ -807,7 +855,8 @@ impl MatchSession {
     /// agreement digests. A co-op campaign plays the original game's; a room
     /// plays its setup's `HostRules`: its host's, none in Quick Match
     /// (`live_service` drops what its host sends), each player's own in a
-    /// launcher's room. None before a setup; Err for a host's retired rules.
+    /// launcher's room unless its `[Relay] Room` file gives its host's. None
+    /// before a setup; Err for a host's retired rules.
     pub(crate) fn network_personal_rules(
         &self,
     ) -> Option<Result<crate::rules::personal_rules::PersonalRules, String>> {
@@ -815,6 +864,123 @@ impl MatchSession {
             return Some(Ok(Default::default()));
         }
         Some(self.network_setup()?.options.host_rules.personal_rules())
+    }
+
+    pub(crate) fn record_room_inis(
+        &self,
+    ) -> anyhow::Result<Option<crate::rules::room_inis::RecordedRoomRules>> {
+        let Some(pack) = self.verified_room_inis() else {
+            return Ok(None);
+        };
+        let mode = &self
+            .network_setup()
+            .ok_or_else(|| anyhow::anyhow!("no recorded room setup"))?
+            .mode
+            .override_file;
+        crate::rules::room_inis::RecordedRoomRules::capture(pack, mode, self.official_ruleset())
+            .map(Some)
+    }
+
+    pub(crate) fn apply_published_mode(
+        &mut self,
+        published: &crate::skirmish_launch::SkirmishLaunchMode,
+    ) -> anyhow::Result<()> {
+        let campaign = self.campaign_room().is_some();
+        let local = &mut self.editable_network_setup()?.mode;
+        if campaign {
+            // Authored online starts publish and freeze the stock Battle mode.
+            *local = published.clone();
+        } else if local.id == published.id {
+            local.apply_official_settings(published);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn room_ini_inputs(&self) -> crate::app::process_assets::RoomIniInputs<'_> {
+        crate::app::process_assets::RoomIniInputs {
+            mode: self
+                .network_setup()
+                .map(|setup| setup.mode.override_file.as_str()),
+            manifest: self.room_inis(),
+            official: self.official_ruleset(),
+            verified: self.verified_room_inis().map(|pack| pack.as_ref()),
+            computers: self.network_seats_computers(),
+        }
+    }
+
+    pub(crate) fn official_ruleset(&self) -> Option<&crate::rules::room_inis::OfficialRuleset> {
+        self.network.as_ref()?.official_ruleset.as_ref()
+    }
+
+    pub(crate) fn select_official_ruleset(
+        &mut self,
+        pin: crate::rules::room_inis::OfficialRuleset,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.network_return_context() == Some(NetworkReturnContext::Wol),
+            "the lobby selects official online rules"
+        );
+        let setup = self
+            .network_setup()
+            .ok_or_else(|| anyhow::anyhow!("no online room"))?;
+        pin.validate(&setup.mode.override_file)?;
+        self.replace_room_manifest(Some(pin.manifest()))?;
+        self.network.as_mut().unwrap().official_ruleset = Some(pin);
+        Ok(())
+    }
+
+    pub(crate) fn select_lan_inis(
+        &mut self,
+        manifest: Option<crate::rules::room_inis::RoomIniManifest>,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.network_return_context() == Some(NetworkReturnContext::LanLobby),
+            "only LAN rooms accept host gameplay INIs"
+        );
+        self.replace_room_manifest(manifest)
+    }
+
+    fn replace_room_manifest(
+        &mut self,
+        manifest: Option<crate::rules::room_inis::RoomIniManifest>,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            manifest.as_ref().is_none_or(|m| m.valid()),
+            "invalid room rules manifest"
+        );
+        let network = self
+            .network
+            .as_mut()
+            .ok_or_else(|| anyhow::anyhow!("no room"))?;
+        network.official_ruleset = None;
+        if network.room_inis != manifest {
+            network.room_inis = manifest;
+            network.verified_inis = None;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn room_inis(&self) -> Option<&crate::rules::room_inis::RoomIniManifest> {
+        self.network.as_ref()?.room_inis.as_ref()
+    }
+
+    pub(crate) fn verified_room_inis(
+        &self,
+    ) -> Option<&std::sync::Arc<crate::rules::room_inis::RoomIniPack>> {
+        self.network.as_ref()?.verified_inis.as_ref()
+    }
+
+    pub(crate) fn accept_room_inis(
+        &mut self,
+        pack: std::sync::Arc<crate::rules::room_inis::RoomIniPack>,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.room_inis() == Some(&pack.manifest),
+            "room rules changed before transfer completed"
+        );
+        pack.manifest.verify(&pack.bytes)?;
+        self.network.as_mut().unwrap().verified_inis = Some(pack);
+        Ok(())
     }
 
     pub(crate) fn network_authored_start(
@@ -1253,7 +1419,9 @@ fn native_network_row_defaults(
         color_index: 0,
         color_random: true,
         start_position: crate::skirmish_launch::LaunchStartPosition::Auto,
-        team: if ai && mode.allies_allowed {
+        // RA2 Mode's computers start on no team, as in its skirmish shell
+        // (`inactive_ai_team_default`): game.exe's lobbies have no teams.
+        team: if ai && mode.allies_allowed && !crate::util::ra2_launch::enabled() {
             crate::skirmish_launch::LaunchTeam::Team(3)
         } else if !ai && mode.must_ally {
             crate::skirmish_launch::LaunchTeam::Team(0)

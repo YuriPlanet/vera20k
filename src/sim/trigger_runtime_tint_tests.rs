@@ -4,6 +4,7 @@
 use super::*;
 use crate::map::map_file::MapFile;
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+use crate::sim::light_sources::palette_constructor_rgb;
 use crate::sim::light_sources::{LightingEvent, PaletteUpdate};
 use crate::sim::scenario_session::{ScenarioLightingProfile, ScenarioLightingState};
 use crate::sim::snapshot::GameSnapshot;
@@ -117,18 +118,27 @@ fn ordered_tag_rgb_actions_then_the_production_fade_keep_distinct_palette_operat
     let map = MapFile::from_bytes(b"[Map]\nTheater=TEMPERATE\nSize=0,0,2,1\nLocalSize=0,0,2,1\n[IsoMapPack5]\n1=DwALABwBAAIA/////wAAABEAAA==\n[Basic]\nNewINIFormat=4\n[Triggers]\nRGB=Neutral,<none>,RGB,0,1,1,1,0\n[Events]\nRGB=1,13,0,0\n[Actions]\nRGB=3,142,0,120,0,0,0,0,A,143,0,80,0,0,0,0,A,144,0,60,0,0,0,0,A\n[Tags]\nRGBTAG=0,RGB,RGB\n").unwrap();
     let rules = RuleSet::from_ini(&IniFile::empty()).unwrap();
     let mut sim = Simulation::with_seed(0);
-    sim.initialize_trigger_definitions(
+    initialize_trigger_definitions(
+        &sim.session,
+        &mut sim.trigger_runtime,
         &map,
         &crate::rules::team_ai_ini::TeamAiIniRegistry::default(),
         None,
         None,
         None,
     );
-    sim.classify_map_triggers(crate::rules::ruleset::RuleSet::empty_for_test());
+    classify_map_triggers(
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.houses,
+        &mut sim.trigger_runtime,
+        crate::rules::ruleset::RuleSet::empty_for_test(),
+    );
     sim.session.publish_started();
     sim.session.set_map_width_for_test(32);
     sim.session.set_map_height_for_test(32);
-    sim.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
+    *sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
         32,
         32,
         crate::map::resolved_terrain::test_flat_cell,
@@ -200,7 +210,7 @@ fn palette_constructor_priority_matches_eight_original_suffix_controls() {
     ] {
         let mut sim = Simulation::with_seed(0);
         if storm {
-            sim.lightning_storm =
+            *sim.lightning_storm =
                 crate::sim::superweapon::lightning_storm::LightningStorm::raging_for_test(
                     crate::sim::intern::InternedId::default(),
                     (0, 0),
@@ -212,7 +222,7 @@ fn palette_constructor_priority_matches_eight_original_suffix_controls() {
         if chrono {
             sim.session.start_chrono_screen_state(10);
         }
-        sim.psychic_dominator =
+        *sim.psychic_dominator =
             crate::sim::superweapon::psychic_dominator::PsychicDominatorState::for_test(
                 dom,
                 (0, 0),
@@ -220,7 +230,7 @@ fn palette_constructor_priority_matches_eight_original_suffix_controls() {
                 None,
             );
         assert_eq!(
-            sim.palette_constructor_rgb(),
+            palette_constructor_rgb(&sim.session, &sim.lightning_storm, &sim.psychic_dominator),
             expected,
             "{storm}/{nuke}/{chrono}/{dom}"
         );

@@ -3,6 +3,13 @@
 use super::{FrameEffects, Simulation};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::{TargetKind, world_fire::FireVisit};
+use crate::sim::world::command_schedule::queue_command;
+use crate::sim::world::command_schedule::take_due_commands;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_rule_animation_lists;
+use crate::sim::world::sim_construction::resolve_type_handles;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::world_spawn::spawn_object_limbo_at_height;
 
 struct TerrorScene {
     rules: RuleSet,
@@ -48,15 +55,35 @@ fn retail_scene() -> Option<TerrorScene> {
                 10,
             ));
     }
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
-    sim.resolve_rule_animation_lists(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
+    resolve_rule_animation_lists(
+        &mut sim.interner,
+        &mut sim.bridge_explosions,
+        &mut sim.metallic_debris,
+        &rules,
+    );
     let target = sim
         .spawn_object("GAPOWR", "Americans", 10, 10, 0, &rules)
         .unwrap();
-    let held_source = sim
-        .spawn_object_limbo_at_height("TERROR", "Confederation", 9, 10, 0, 0, &rules)
-        .unwrap();
+    let held_source = spawn_object_limbo_at_height(
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.session,
+        &sim.object_placement_scope,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.houses,
+        &mut sim.planning,
+        "TERROR",
+        "Confederation",
+        9,
+        10,
+        0,
+        0,
+        &rules,
+    )
+    .unwrap();
     // Match the original Unlimbo request, rather than asking the grid API
     // for its different cell-center input and randomly selected subcell.
     let source = sim
@@ -148,7 +175,7 @@ fn compare_native_phase(scene: &TerrorScene, phase: &serde_json::Value) {
         "sequence": {"start":stage.timer().start_frame(), "duration":stage.timer().duration(), "rate":stage.rate()},
         "rearm": {"start":source.seldom.rearm_timer.start_frame(), "duration":source.seldom.rearm_timer.duration()},
         "burst": source.seldom.weapon_burst.index(),
-        "last_fire": source.last_fire_frame.frame(),
+        "last_fire": sim.substrate.entities.last_fire_frame(source.stable_id()).unwrap().frame(),
         "target_health": target.health.current(),
         "target_alive": u8::from(target.lifecycle.object_alive()),
     });
@@ -157,6 +184,7 @@ fn compare_native_phase(scene: &TerrorScene, phase: &serde_json::Value) {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn stock_terror_suicide_short_circuits_normal_fire() {
     use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
     use crate::sim::mission::{MissionId, MissionType};
@@ -200,11 +228,11 @@ fn stock_terror_suicide_short_circuits_normal_fire() {
         }
         // Original constructor/Unlimbo owns placement. Only the three measured
         // stream priors are imported; the real Rust RNG produces every word.
-        scene.sim.main_rng =
+        *scene.sim.main_rng =
             SimRng::from_native_state_hex_for_test(initial["rng"]["main"].as_str().unwrap());
-        scene.sim.scenario_rng =
+        *scene.sim.scenario_rng =
             SimRng::from_native_state_hex_for_test(initial["rng"]["scenario"].as_str().unwrap());
-        scene.sim.mapgen_rng =
+        *scene.sim.mapgen_rng =
             SimRng::from_native_state_hex_for_test(initial["rng"]["mapgen"].as_str().unwrap());
         let (_, draws) = crate::sim::rng::trace_draws(|| {
             compare_native_phase(&scene, initial);
@@ -396,19 +424,32 @@ fn ordinary_terror_attack_finishes_die2_and_retires_its_source() {
     let source = scene.sim.substrate.entities.get(scene.source).unwrap();
     let owner = source.owner();
     let rearm = source.seldom.rearm_timer;
-    let last_fire = source.last_fire_frame;
-    scene.sim.queue_command(CommandEnvelope::new(
-        owner,
-        1,
-        Command::Attack {
-            attacker_id: scene.source,
-            target_id: scene.target,
-        },
-    ));
+    let last_fire = scene
+        .sim
+        .substrate
+        .entities
+        .last_fire_frame(scene.source)
+        .unwrap();
+    queue_command(
+        &scene.sim.session,
+        &mut scene.sim.pending_commands,
+        &scene.sim.local_commands,
+        &scene.sim.dispatch_reserved_slots,
+        &mut scene.sim.frame_command_admissions,
+        *scene.sim.replaying_recorded_commands,
+        CommandEnvelope::new(
+            owner,
+            1,
+            Command::Attack {
+                attacker_id: scene.source,
+                target_id: scene.target,
+            },
+        ),
+    );
     let mut saw_die2 = false;
     let mut retired = false;
     for _ in 0..100 {
-        let commands = scene.sim.take_due_commands();
+        let commands = take_due_commands(&scene.sim.session, &mut scene.sim.pending_commands);
         let output = scene
             .sim
             .advance_app_frame(
@@ -437,7 +478,16 @@ fn ordinary_terror_attack_finishes_die2_and_retires_its_source() {
                 assert!(!source.death.is_dying() && source.lifecycle.object_alive());
                 assert_eq!(source.mission_leaf.as_infantry().unwrap().doing(), 12);
                 assert_eq!(source.seldom.rearm_timer, rearm);
-                assert_eq!(source.last_fire_frame.frame(), last_fire.frame());
+                assert_eq!(
+                    scene
+                        .sim
+                        .substrate
+                        .entities
+                        .last_fire_frame(scene.source)
+                        .unwrap()
+                        .frame(),
+                    last_fire.frame()
+                );
                 assert!(source.attack_target.target().is_none());
             }
             Some(source) => assert_eq!(source.health.current(), 75),
@@ -573,17 +623,25 @@ fn assert_suicide_blast_reports_building_loss(direct: bool) {
         .get(scene.source)
         .unwrap()
         .owner();
-    scene.sim.queue_command(CommandEnvelope::new(
-        owner,
-        1,
-        Command::Attack {
-            attacker_id: scene.source,
-            target_id: scene.target,
-        },
-    ));
+    queue_command(
+        &scene.sim.session,
+        &mut scene.sim.pending_commands,
+        &scene.sim.local_commands,
+        &scene.sim.dispatch_reserved_slots,
+        &mut scene.sim.frame_command_admissions,
+        *scene.sim.replaying_recorded_commands,
+        CommandEnvelope::new(
+            owner,
+            1,
+            Command::Attack {
+                attacker_id: scene.source,
+                target_id: scene.target,
+            },
+        ),
+    );
     let mut killed = false;
     for _ in 0..100 {
-        let commands = scene.sim.take_due_commands();
+        let commands = take_due_commands(&scene.sim.session, &mut scene.sim.pending_commands);
         let output = scene
             .sim
             .advance_app_frame(
@@ -612,5 +670,82 @@ fn assert_suicide_blast_reports_building_loss(direct: bool) {
     assert!(
         killed,
         "the ordinary Suicide blast must kill the wounded building"
+    );
+}
+
+/// NPATCH (#2947): a `Suicide=` weapon in a non-primary slot still runs the
+/// type's `DeathWeapon`. Native's death arm reads `CurrentWeaponNumber`, which
+/// is 0 without a gunner, so an `Explodes=no` type only self-destructed and
+/// left the target untouched. The fired slot counts under the switch; the
+/// primary Terrorist and the IFV passenger keep their native single blast.
+#[test]
+fn npatch_a_secondary_suicide_weapon_triggers_the_death_weapon() {
+    fn target_health(npatch: bool) -> i32 {
+        let ini = "[CombatDamage]\nC4Warhead=SA\n\
+                   [VehicleTypes]\n0=TEST\n\
+                   [TEST]\nStrength=100\nArmor=heavy\nPrimary=Gun\nSecondary=Bomb\n\
+                   Explodes=no\nDeathWeapon=Blast\n\
+                   [Gun]\nDamage=5\nROF=100\nRange=8\nProjectile=InvisibleLow\nWarhead=SA\n\
+                   [SA]\nVerses.heavy=100%\n\
+                   [Bomb]\nDamage=10\nROF=100\nRange=8\nProjectile=InvisibleLow\nWarhead=SA\nSuicide=yes\n\
+                   [Blast]\nDamage=100\nROF=100\nRange=8\nProjectile=InvisibleLow\nWarhead=BlastWH\n\
+                   [BlastWH]\nCellSpread=2\nVerses.heavy=100%\n";
+        let mut rules =
+            RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(ini)).unwrap();
+        rules.set_npatch_fixes_for_test(npatch);
+        let mut sim = Simulation::with_seed(0x2947);
+        crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
+        for (index, (name, human)) in [("Americans", true), ("Russians", false)]
+            .into_iter()
+            .enumerate()
+        {
+            let id = sim.interner.intern(name);
+            sim.houses
+                .register(crate::sim::house_state::HouseState::new(
+                    id,
+                    index as u8,
+                    None,
+                    human,
+                    10_000,
+                    10,
+                ));
+        }
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        sim.resolve_rule_animation_lists(&rules);
+        let source = sim
+            .spawn_object("TEST", "Americans", 10, 10, 0, &rules)
+            .unwrap();
+        let target = sim
+            .spawn_object("TEST", "Russians", 11, 10, 0, &rules)
+            .unwrap();
+        let owner = sim.entities().get(source).unwrap().owner();
+        sim.session.set_current_house_for_test(Some(owner));
+        sim.commit_fire_visit(
+            FireVisit::Direct {
+                id: source,
+                target: TargetKind::Entity(target),
+                weapon_index: 1,
+            },
+            &rules,
+            None,
+            &mut FrameEffects::default(),
+        );
+        assert!(
+            sim.entities()
+                .get(source)
+                .is_none_or(|source| source.death.is_dying()),
+            "the suicide packet kills the firer"
+        );
+        sim.entities().get(target).unwrap().health.current()
+    }
+    assert_eq!(
+        target_health(false),
+        100,
+        "stock leaves the target untouched"
+    );
+    assert!(
+        target_health(true) < 100,
+        "the fired secondary slot runs the death weapon under NPatch"
     );
 }

@@ -3,6 +3,7 @@ use crate::sim::arena_fixture;
 use crate::sim::combat::veterancy::RANK_ELITE_U16;
 use crate::sim::passenger::{BoardingArm, board_passenger};
 use crate::sim::radio::{self, RadioMessage, RadioPayload, RadioResponse};
+use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::{FrameEffects, Simulation};
 
 fn armory_rules(extra: &str) -> RuleSet {
@@ -17,7 +18,7 @@ fn armory_rules(extra: &str) -> RuleSet {
 
 fn armory_arena(rules: &RuleSet) -> (Simulation, u64) {
     let mut sim = arena_fixture::rival_arena(rules, 60);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     let armory = sim
         .spawn_object("ARMR", "Americans", 20, 10, 0, rules)
@@ -93,11 +94,25 @@ fn armory_promotes_trainee_to_elite_and_spends_one_ammo() {
         .unwrap();
 
     assert_eq!(
-        sim.entities().get(armory).unwrap().ammo().unwrap().current(),
+        sim.entities()
+            .get(armory)
+            .unwrap()
+            .ammo()
+            .unwrap()
+            .current(),
         6
     );
     assert_eq!(
-        radio::receive::can_load_query(&sim, armory, trainee, &rules),
+        radio::receive::can_load_query(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.house_alliances,
+            &sim.ares_tunnels,
+            armory,
+            trainee,
+            &rules
+        ),
         RadioResponse::Roger
     );
     board_trainee(&mut sim, &rules, armory, trainee);
@@ -109,7 +124,12 @@ fn armory_promotes_trainee_to_elite_and_spends_one_ammo() {
         "Armory trainee must leave at Elite (three stars)"
     );
     assert_eq!(
-        sim.entities().get(armory).unwrap().ammo().unwrap().current(),
+        sim.entities()
+            .get(armory)
+            .unwrap()
+            .ammo()
+            .unwrap()
+            .current(),
         5,
         "one promotion spends one Ammo"
     );
@@ -125,11 +145,25 @@ fn armory_without_ammo_key_promotes_exactly_one_trainee() {
         .spawn_object("E1", "Americans", 12, 10, 0, &rules)
         .unwrap();
     assert_eq!(
-        sim.entities().get(armory).unwrap().ammo().unwrap().current(),
+        sim.entities()
+            .get(armory)
+            .unwrap()
+            .ammo()
+            .unwrap()
+            .current(),
         -1
     );
     assert_eq!(
-        radio::receive::can_load_query(&sim, armory, first, &rules),
+        radio::receive::can_load_query(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.house_alliances,
+            &sim.ares_tunnels,
+            armory,
+            first,
+            &rules
+        ),
         RadioResponse::Roger
     );
     board_trainee(&mut sim, &rules, armory, first);
@@ -139,7 +173,12 @@ fn armory_without_ammo_key_promotes_exactly_one_trainee() {
         RANK_ELITE_U16
     );
     assert_eq!(
-        sim.entities().get(armory).unwrap().ammo().unwrap().current(),
+        sim.entities()
+            .get(armory)
+            .unwrap()
+            .ammo()
+            .unwrap()
+            .current(),
         0
     );
 
@@ -147,7 +186,16 @@ fn armory_without_ammo_key_promotes_exactly_one_trainee() {
         .spawn_object("E1", "Americans", 14, 10, 0, &rules)
         .unwrap();
     assert_eq!(
-        radio::receive::can_load_query(&sim, armory, second, &rules),
+        radio::receive::can_load_query(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.house_alliances,
+            &sim.ares_tunnels,
+            armory,
+            second,
+            &rules
+        ),
         RadioResponse::Negatory,
         "the implicit single promotion is spent"
     );
@@ -162,7 +210,16 @@ fn armory_with_zero_ammo_refuses_trainees() {
         .spawn_object("E1", "Americans", 12, 10, 0, &rules)
         .unwrap();
     assert_eq!(
-        radio::receive::can_load_query(&sim, armory, trainee, &rules),
+        radio::receive::can_load_query(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.house_alliances,
+            &sim.ares_tunnels,
+            armory,
+            trainee,
+            &rules
+        ),
         RadioResponse::Negatory
     );
 }

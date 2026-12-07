@@ -9,6 +9,10 @@
 //! `[0xB053B4]`/`[0xB053B8]`) and ARTMD, which `0x00679EE0` re-reads fresh
 //! before its hash. The hashes are therefore the same at every computation
 //! in one process.
+//!
+//! VERA: each file's CRC is also held against the original game's
+//! ([`NativeIniCrcs::not_original`]), so a game whose own files keep it out
+//! of the original game's rooms can name them.
 
 use crate::rules::ini_parser::IniFile;
 
@@ -23,6 +27,74 @@ pub struct NativeIniHashes {
 }
 
 impl NativeIniHashes {
+    /// `[0xB77E04] ^ [0xB77E08] ^ [0xB77E00]`, the hash exInfo publishes
+    /// (`0x0077E7A0`) and admission compares (`0x0079BB16..0x0079BBAE`).
+    pub fn combined(&self) -> i32 {
+        (self.art ^ self.ai ^ self.rules) as i32
+    }
+}
+
+/// GetCRC (`0x00476D80`) of each INI the [`NativeIniHashes`] read, before
+/// `0x00679D90` adds the rules terms.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeIniCrcs {
+    /// The rules root (`0x00679DA5`).
+    pub rules_root: u32,
+    /// The mode INIs of the ids `1..=count`, in id order (`0x00679DD2`).
+    pub modes: Vec<u32>,
+    /// CoopCampMD (`0x00679E4D`), `None` when it did not load.
+    pub cooperative: Option<u32>,
+    /// AIMD after its digest-checked load (`0x00679ED0`).
+    pub ai: u32,
+    /// ARTMD (`0x00679EC0`).
+    pub art: u32,
+}
+
+/// One INI the hashes read ([`NativeIniCrcs::not_original`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NativeIni {
+    RulesRoot,
+    /// The mode roster, which names more or fewer modes than the original
+    /// game's nine.
+    ModeRoster,
+    /// The mode INI of this id.
+    Mode(i32),
+    Cooperative,
+    Ai,
+    Art,
+}
+
+/// VERA: the CRCs of the original game's files: Yuri's Revenge with its
+/// 1.001 patch, as retail installs ship it. `0x00476D80` executed on the
+/// retail files with the game's load arguments
+/// (`tools/storage_oracle/ini_crc.json`, its composite run).
+struct OriginalCrcs {
+    rules_root: u32,
+    modes: [u32; 9],
+    cooperative: u32,
+    ai: u32,
+    art: u32,
+}
+
+const ORIGINAL: OriginalCrcs = OriginalCrcs {
+    rules_root: 1_495_999_151,
+    modes: [
+        983_498_540,
+        2_638_512_693,
+        215_891_646,
+        3_531_810_957,
+        4_148_280_286,
+        2_753_766_925,
+        2_884_981_489,
+        504_274_563,
+        3_571_027_598,
+    ],
+    cooperative: 3_497_705_931,
+    ai: 2_492_678_718,
+    art: 4_072_061_547,
+};
+
+impl NativeIniCrcs {
     /// `rules_root` and `art` are the fresh loads; `ai` is AIMD as loaded,
     /// its `[Digest]` still present. `mode_inis` holds the mode INIs of the
     /// ids `1..=count` in id order (`0x005D5ED0`, `0x005D5F30`), an empty
@@ -35,30 +107,67 @@ impl NativeIniHashes {
         ai: &IniFile,
         art: &IniFile,
     ) -> Self {
-        // 0x00679D90: the three terms are 32-bit wrapping adds.
-        let rules = mode_inis
-            .into_iter()
-            .fold(rules_root.native_crc(), |sum, mode| {
-                sum.wrapping_add(mode.native_crc())
-            })
-            .wrapping_add(cooperative.map_or(0, IniFile::native_crc));
         Self {
-            rules,
+            rules_root: rules_root.native_crc(),
+            modes: mode_inis.into_iter().map(IniFile::native_crc).collect(),
+            cooperative: cooperative.map(IniFile::native_crc),
             ai: ai.digest_checked_crc(),
-            art: art.native_crc(),
+            // VERA: without VERA's drawing keys, as the art digest
+            // (`art_data::art_native_crc`), so a picture or model pack's art
+            // INI opens the same rooms as the original's. Retail art holds
+            // none of them: its CRC is GetCRC's (`0x00476D80`).
+            art: crate::rules::art_data::art_native_crc(art),
         }
     }
 
-    /// `[0xB77E04] ^ [0xB77E08] ^ [0xB77E00]`, the hash exInfo publishes
-    /// (`0x0077E7A0`) and admission compares (`0x0079BB16..0x0079BBAE`).
-    pub fn combined(&self) -> i32 {
-        (self.art ^ self.ai ^ self.rules) as i32
+    pub fn hashes(&self) -> NativeIniHashes {
+        // 0x00679D90: the three terms are 32-bit wrapping adds.
+        let rules = self
+            .modes
+            .iter()
+            .fold(self.rules_root, |sum, mode| sum.wrapping_add(*mode))
+            .wrapping_add(self.cooperative.unwrap_or(0));
+        NativeIniHashes {
+            rules,
+            ai: self.ai,
+            art: self.art,
+        }
+    }
+
+    /// VERA: the INIs whose CRC is not the original game's, in the order
+    /// the hashes read them. A game with any has another join hash than the
+    /// original game, so neither can join the other's rooms.
+    pub fn not_original(&self) -> Vec<NativeIni> {
+        let mut differ = Vec::new();
+        if self.rules_root != ORIGINAL.rules_root {
+            differ.push(NativeIni::RulesRoot);
+        }
+        if self.modes.len() == ORIGINAL.modes.len() {
+            differ.extend(
+                (1..)
+                    .zip(self.modes.iter().zip(ORIGINAL.modes))
+                    .filter(|(_, (crc, original))| **crc != *original)
+                    .map(|(id, _)| NativeIni::Mode(id)),
+            );
+        } else {
+            differ.push(NativeIni::ModeRoster);
+        }
+        if self.cooperative != Some(ORIGINAL.cooperative) {
+            differ.push(NativeIni::Cooperative);
+        }
+        if self.ai != ORIGINAL.ai {
+            differ.push(NativeIni::Ai);
+        }
+        if self.art != ORIGINAL.art {
+            differ.push(NativeIni::Art);
+        }
+        differ
     }
 }
 
 #[cfg(all(test, tests_rules_a_n))]
 mod tests {
-    use super::NativeIniHashes;
+    use super::{NativeIni, NativeIniCrcs};
     use crate::rules::ini_parser::IniFile;
 
     fn corpus() -> serde_json::Value {
@@ -134,13 +243,14 @@ mod tests {
         let mode_inis: Vec<IniFile> = (1..=modes.len())
             .map(|id| retail(modes[&id.to_string()]["file"].as_str().unwrap()).unwrap())
             .collect();
-        let hashes = NativeIniHashes::compute(
+        let hashes = NativeIniCrcs::compute(
             &rules,
             &mode_inis,
             retail("COOPCAMPMD.INI").as_ref(),
             &retail("AIMD.INI").unwrap(),
             &retail("ARTMD.INI").unwrap(),
-        );
+        )
+        .hashes();
         let composite = &corpus["composite"];
         let value = |key: &str| composite[key]["unsigned"].as_u64().unwrap() as u32;
         assert_eq!(
@@ -152,6 +262,43 @@ mod tests {
             composite["rules_xor_ai_xor_art"]["signed"]
                 .as_i64()
                 .unwrap() as i32
+        );
+    }
+
+    /// The original game's files are the ones the native composite run
+    /// read, file by file: none of them differs, and another rules root or
+    /// a missing mode is named.
+    #[test]
+    fn the_original_game_is_the_native_runs_files() {
+        let corpus = corpus();
+        let composite = &corpus["composite"];
+        let crc = |row: &serde_json::Value| row["crc_unsigned"].as_u64().unwrap() as u32;
+        let components = composite["components"].as_array().unwrap();
+        let component = |name: &str| components.iter().find(|row| row["component"] == name);
+        let mut modes: Vec<_> = components
+            .iter()
+            .filter(|row| row["component"] == "mode")
+            .collect();
+        modes.sort_by_key(|row| row["mode"].as_u64());
+        let mut original = NativeIniCrcs {
+            rules_root: crc(component("rules").unwrap()),
+            modes: modes.into_iter().map(crc).collect(),
+            cooperative: component("coopcamp").map(crc),
+            ai: composite["ai"]["unsigned"].as_u64().unwrap() as u32,
+            art: composite["art"]["unsigned"].as_u64().unwrap() as u32,
+        };
+        assert_eq!(original.not_original(), []);
+        assert_eq!(
+            original.hashes().combined(),
+            composite["rules_xor_ai_xor_art"]["signed"]
+                .as_i64()
+                .unwrap() as i32
+        );
+        original.rules_root ^= 1;
+        original.modes.pop();
+        assert_eq!(
+            original.not_original(),
+            [NativeIni::RulesRoot, NativeIni::ModeRoster]
         );
     }
 }

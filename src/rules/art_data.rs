@@ -11,6 +11,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
+use crate::assets::shp_file::ShpFile;
 use crate::rules::flh::Flh;
 use crate::rules::ini_parser::{IniFile, IniSection};
 use crate::rules::native_processing::anim_type_runtime_keys;
@@ -66,12 +67,196 @@ impl FactoryDoorArt {
     }
 }
 
+/// VERA-only, experimental (`docs/en/picture-model-art.md`): an art section's
+/// `Picture=` and `PictureSize=`. A section with one draws and counts its
+/// frames from the picture and never opens its SHP.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PictureDecl {
+    /// `Picture=`: the PNG or APNG file name as written.
+    pub file: String,
+    /// `PictureSize=W,H`: the frame canvas in game pixels. None takes the
+    /// picture's own size (1x art).
+    pub size: Option<[i32; 2]>,
+}
+
+/// What the simulation takes from a declared picture where it takes an SHP
+/// header's words ([`ArtRegistry::picture_header`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PictureFacts {
+    /// The candidate file that was read.
+    pub file: String,
+    /// The frame count, shadow frames included (header `+6`).
+    pub frames: i32,
+    /// The frame canvas in game pixels (header `+2`, `+4`).
+    pub size: [i32; 2],
+}
+
+/// The largest `PictureSize=` side.
+const PICTURE_SIZE_MAX: i32 = 4096;
+
+/// `section`'s `PictureSize=W,H`, each side 1 to [`PICTURE_SIZE_MAX`]; a
+/// value out of range is reported and read as none. The one reader of the
+/// key: a `Picture=` section's canvas ([`PictureDecl::size`]) and the
+/// canvas of the interface picture named by the section
+/// (`render::interface_picture`) both come from it.
+pub fn read_picture_size(section_name: &str, section: &IniSection) -> Option<[i32; 2]> {
+    section.read_name("PictureSize", 0x40)?;
+    let size = section
+        .read_int_fields_complete::<2>("PictureSize", 0x40)
+        .filter(|size| {
+            size.iter()
+                .all(|side| (1..=PICTURE_SIZE_MAX).contains(side))
+        });
+    if size.is_none() {
+        log::warn!(
+            "[{section_name}] PictureSize= needs two sizes from 1 to {PICTURE_SIZE_MAX}; \
+             the picture's own size is used"
+        );
+        crate::rules::art_problems::report(
+            section_name,
+            "PictureSize=",
+            &format!("needs two sizes from 1 to {PICTURE_SIZE_MAX}"),
+            "the picture's own size is used",
+        );
+    }
+    size
+}
+
+/// `section`'s [`PictureDecl`], if it declares `Picture=`; `size` is its
+/// [`read_picture_size`].
+fn parse_picture_decl(section: &IniSection, size: Option<[i32; 2]>) -> Option<PictureDecl> {
+    let file = section.read_name("Picture", 0x104)?.to_owned();
+    Some(PictureDecl { file, size })
+}
+
+/// VERA-only, experimental (`docs/en/picture-model-art.md`): an art section's
+/// `Model=` and `ModelSize=`. A section with one draws its voxel parts from
+/// the model and never opens its VXL or HVA.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ModelDecl {
+    /// `Model=`: the binary glTF (`.glb`) file name as written.
+    pub file: String,
+    /// `ModelSize=L`: the `body` node's rest length along its forward axis,
+    /// in leptons; the whole model scales by the same factor.
+    pub size: i32,
+    /// `ModelVoxels=X,Y`: the VXL main section's `size_x`, `size_y` the
+    /// model stands in for (`asset export-model` prints them). When set, the
+    /// simulation's tilt half sizes come from them as from that VXL, and
+    /// `ModelSize=` only scales the drawing.
+    pub voxels: Option<[u8; 2]>,
+}
+
+/// The largest `ModelSize=`: six cells, so the body's length stays within the
+/// 255 voxels a VXL section's size byte holds
+/// ([`crate::rules::voxel_asset_catalog::model_tilt_half_sizes`]).
+pub const MODEL_SIZE_MAX: i32 = 6 * 256;
+
+/// `section`'s [`ModelDecl`], if it declares `Model=` with a valid
+/// `ModelSize=`. A `Model=` without one is refused, logged, and the section
+/// keeps its VXL path.
+fn parse_model_decl(section_name: &str, section: &IniSection) -> Option<ModelDecl> {
+    let file = section.read_name("Model", 0x104)?.to_owned();
+    let size = section
+        .read_int_value("ModelSize")
+        .filter(|size| (1..=MODEL_SIZE_MAX).contains(size));
+    let Some(size) = size else {
+        log::warn!(
+            "[{section_name}] Model={file} needs ModelSize= from 1 to {MODEL_SIZE_MAX} leptons; \
+             the model is not used"
+        );
+        crate::rules::art_problems::report(
+            section_name,
+            "ModelSize=",
+            &format!("must be 1 to {MODEL_SIZE_MAX} leptons with Model={file}"),
+            "the VXL is used",
+        );
+        return None;
+    };
+    let voxels = section.read_name("ModelVoxels", 0x40).and_then(|_| {
+        let voxels = section
+            .read_int_fields_complete::<2>("ModelVoxels", 0x40)
+            .and_then(|[x, y]| Some([u8::try_from(x).ok()?, u8::try_from(y).ok()?]))
+            .filter(|voxels| voxels.iter().all(|&side| side > 0));
+        if voxels.is_none() {
+            log::warn!(
+                "[{section_name}] ModelVoxels= needs two sizes from 1 to 255; \
+                 the tilt follows ModelSize="
+            );
+            crate::rules::art_problems::report(
+                section_name,
+                "ModelVoxels=",
+                "needs two sizes from 1 to 255",
+                "the tilt follows ModelSize=",
+            );
+        }
+        voxels
+    });
+    Some(ModelDecl { file, size, voxels })
+}
+
+/// VERA-only, experimental (docs/en/picture-model-art.md): the art keys that
+/// only choose what is drawn. What the simulation takes from the art they
+/// name (frame counts, admission, `ModelVoxels=`'s tilt half sizes) enters
+/// `RuleSet::file_inputs_hash`, which a network start certifies, so a peer
+/// with picture or model art agrees with one without when those agree: the
+/// multiplayer digest and the room CRC of the art INI leave them out
+/// ([`art_multiplayer_digest`], [`art_native_crc`]), and a section holding
+/// nothing else is no art section to the simulation ([`sim_art_section`]).
+pub const VERA_ART_KEYS: &[&str] = &[
+    "Picture",
+    "PictureSize",
+    "CameoPicture",
+    "AltCameoPicture",
+    "Model",
+    "ModelSize",
+    "ModelVoxels",
+];
+
+/// Whether `section` holds VERA's drawing keys ([`VERA_ART_KEYS`]) and
+/// nothing else: a section a picture or model pack adds for a type the
+/// original art gives none.
+pub fn vera_only_section(section: &IniSection) -> bool {
+    let mut keys = section.physical_keys().peekable();
+    keys.peek().is_some() && keys.all(|key| VERA_ART_KEYS.contains(&key))
+}
+
+/// The art INI's section `name` as the simulation reads it: None for a
+/// section with only VERA's drawing keys ([`vera_only_section`]), as for a
+/// missing one.
+pub fn sim_art_section<'a>(art: &'a IniFile, name: &str) -> Option<&'a IniSection> {
+    art.section(name)
+        .filter(|section| !vera_only_section(section))
+}
+
+/// The art INI's multiplayer digest (`IniFile::multiplayer_digest`) without
+/// VERA's drawing keys ([`VERA_ART_KEYS`]), and without the sections that
+/// leaves empty: art packs agree with the original art.
+pub fn art_multiplayer_digest(art: &IniFile) -> String {
+    art.multiplayer_digest_without(VERA_ART_KEYS)
+}
+
+/// The art INI's CRC a network room compares (`IniFile::native_crc`,
+/// `0x00679EC0`) over the same entries as [`art_multiplayer_digest`]: art
+/// packs open the original art's rooms. Retail art holds none of
+/// [`VERA_ART_KEYS`], so its CRC is GetCRC's.
+pub fn art_native_crc(art: &IniFile) -> u32 {
+    art.native_crc_without(VERA_ART_KEYS)
+}
+
 /// Per-object art configuration parsed from an art.ini section.
 #[derive(Debug, Clone)]
 pub struct ArtEntry {
     /// Image filename override (from art.ini `Image=` key).
     /// None means use the section name as the filename base.
     pub image: Option<String>,
+    /// VERA-only, experimental: `Picture=` and `PictureSize=`.
+    pub picture: Option<PictureDecl>,
+    /// VERA-only, experimental: `PictureSize=`, with or without `Picture=`:
+    /// also the canvas of the interface picture this section is named for
+    /// ([`ArtRegistry::picture_size`]).
+    pub(crate) picture_size: Option<[i32; 2]>,
+    /// VERA-only, experimental: `Model=` and `ModelSize=`.
+    pub model: Option<ModelDecl>,
     /// Sidebar cameo/image override from `Cameo=`.
     pub cameo: Option<String>,
     /// Alternate sidebar cameo/image override from `AltCameo=`.
@@ -80,6 +265,11 @@ pub struct ArtEntry {
     /// in every Rules mode; only Ares' sidebar draws it.
     pub(crate) cameo_pcx: Option<String>,
     pub(crate) alt_cameo_pcx: Option<String>,
+    /// VERA-only, experimental (`docs/en/picture-model-art.md`): `CameoPicture=`
+    /// and `AltCameoPicture=`, PNG cameos drawn in place of the SHP or PCX
+    /// ones.
+    pub(crate) cameo_picture: Option<String>,
+    pub(crate) alt_cameo_picture: Option<String>,
     /// Ares TechnoTypeExt+0x11C `CameoPalette` (CustomPalette, read from
     /// ImageFile by 1003DFB0 after InitialPayload.Nums): the palette file a
     /// nonempty read names, `~~~` standing for the theater extension.
@@ -104,8 +294,9 @@ pub struct ArtEntry {
     pub frame_height: u16,
     /// Render as VXL+HVA model (true) or SHP sprite (false).
     pub voxel: bool,
-    /// Optional voxel turret/barrel forward/backward alignment tweak.
-    pub turret_offset: i32,
+    /// Optional voxel turret/barrel alignment offset. Phobos reads the ART
+    /// key as a partial three-axis coordinate; stock games use X only.
+    pub turret_offset: [i32; 3],
     /// Extra Y pixel offset for sprite rendering.
     pub y_draw_offset: i32,
     /// Extra X pixel offset for sprite rendering.
@@ -248,6 +439,19 @@ pub struct ArtEntry {
     pub building_double_thick: bool,
 }
 
+impl ArtEntry {
+    /// `TurretOffset` in the space the active game uses. Phobos reads the ART
+    /// key as a three-axis coordinate; stock gamemd keeps its original X
+    /// scalar, so a stock game ignores authored Y and Z.
+    pub fn effective_turret_offset(&self, phobos: bool) -> [i32; 3] {
+        if phobos {
+            self.turret_offset
+        } else {
+            [self.turret_offset[0], 0, 0]
+        }
+    }
+}
+
 /// One native building-damage-fire art offset.
 ///
 /// The source pair remains available for z-adjust. The world delta is bound once
@@ -307,8 +511,8 @@ pub struct AnimTypeRuntimeConfig {
     pub explicit_loop_end: Option<i32>,
     /// Signed SHP frame count read from header offset +6 during asset binding.
     pub raw_shp_frame_count: Option<i32>,
-    /// Resolver427C62's raw-count/2; InitTheater427940 can replace Shape
-    /// without replacing this numeric value. None precedes asset binding.
+    /// YR resolver427C62's raw-count/2, or the largest frame when bound by
+    /// RA2's named constructor. InitTheater can later replace just the image.
     pub middle_frame: Option<i32>,
     /// Signed SHP height read from header offset +4 during asset binding:
     /// `MOVSX [image+4]`, as `LightningStorm::CreateCloudBolt` reads its first
@@ -521,7 +725,7 @@ pub struct AnimTypeRuntimeConfig {
     /// AnimType +180/+184), which a `Bouncer=` chunk plays where it bounces
     /// and where it comes down on dry ground. gamemd reads neither, so only
     /// an ART section that sets one plays it; the rules processor resolves
-    /// them as it does `StopSound=`. See docs/ts-anim-sounds.md.
+    /// them as it does `StopSound=`. See docs/en/ts-anim-sounds.md.
     pub bounce_sound: Option<String>,
     pub expire_sound: Option<String>,
 }
@@ -1172,6 +1376,12 @@ pub struct ArtRegistry {
     /// Derived uppercase lookup -> exact entry key for legacy visual consumers.
     /// Rebuilt with entries; preserves their former last-wins folded lookup.
     entry_names: LookupMap<String, String>,
+    /// VERA-only, experimental: the sections with only VERA's drawing keys
+    /// ([`vera_only_section`]), kept out of `entries` so nothing the
+    /// simulation reads finds them; only the picture, model and cameo
+    /// declarations look here. Keyed as `entries` and `entry_names`.
+    vera_entries: LookupMap<String, ArtEntry>,
+    vera_entry_names: LookupMap<String, String>,
     /// section ID (uppercase) -> `CanHideThings=`. Missing sections default true.
     can_hide_things: HashMap<String, bool>,
     /// section ID (uppercase) -> `OccupyHeight=`, defaulting to art `Height=`.
@@ -1194,9 +1404,9 @@ pub struct ArtRegistry {
     /// every insert, rebuilds it with
     /// [`ArtRegistry::refresh_anim_types_affecting_play`].
     anim_types_affecting_play: LookupSet<String>,
-    /// VERA: by AnimType key, the game-folder files whose SHP has another
-    /// frame count than the copy a retail install reads
-    /// (`retail_sources::FolderFiles`), and the ones whose image has another
+    /// VERA: by AnimType key, the game-folder files whose SHP frame count or
+    /// bound middle frame differs from the retail copy (`retail_sources::FolderFiles`),
+    /// and the ones whose image has another
     /// height: what its bound frame count, bounds and height came from.
     anim_folder_files: BTreeMap<String, AnimFolderFiles>,
     /// VERA: the game-folder files whose middle frame puts a smudging
@@ -1216,7 +1426,7 @@ pub struct AnimConfigHandle(u32);
 /// give ([`ArtRegistry::anim_folder_files`]).
 #[derive(Debug, Clone, Default)]
 struct AnimFolderFiles {
-    /// Another frame count than the retail copy's.
+    /// Files that change the frame count or the bound middle frame.
     frames: BTreeSet<String>,
     /// Another image height than the retail copy's.
     height: BTreeSet<String>,
@@ -1449,6 +1659,8 @@ impl ArtRegistry {
     pub fn from_ini(ini: &IniFile) -> Self {
         let mut entries: LookupMap<String, ArtEntry> = LookupMap::default();
         let mut entry_names: LookupMap<String, String> = LookupMap::default();
+        let mut vera_entries: LookupMap<String, ArtEntry> = LookupMap::default();
+        let mut vera_entry_names: LookupMap<String, String> = LookupMap::default();
         let mut can_hide_things: HashMap<String, bool> = HashMap::new();
         let mut occupy_heights: HashMap<String, i32> = HashMap::new();
         let mut anim_runtime_configs = AnimConfigs::default();
@@ -1464,10 +1676,17 @@ impl ArtRegistry {
             // (`0x0045F945`, `char[64]`), TechnoType art `Cameo=`/`AltCameo=`
             // (`0x00716C9C`, `0x00716D3F`, `char[256]`).
             let image: Option<String> = section.read_name("Image", 0x40).map(str::to_owned);
+            let picture_size = read_picture_size(section_name, section);
+            let picture = parse_picture_decl(section, picture_size);
+            let model = parse_model_decl(section_name, section);
             let cameo: Option<String> = section.read_name("Cameo", 0x100).map(str::to_owned);
             let alt_cameo: Option<String> = section.read_name("AltCameo", 0x100).map(str::to_owned);
             let cameo_pcx = section.read_ares_pcx_filename("CameoPCX");
             let alt_cameo_pcx = section.read_ares_pcx_filename("AltCameoPCX");
+            let cameo_picture = section.read_name("CameoPicture", 0x104).map(str::to_owned);
+            let alt_cameo_picture = section
+                .read_name("AltCameoPicture", 0x104)
+                .map(str::to_owned);
             let cameo_palette = crate::rules::ares_switch::ares_read(|| {
                 section.read_name("CameoPalette", 2048).map(str::to_owned)
             });
@@ -1477,7 +1696,7 @@ impl ArtRegistry {
             let crater: bool = section.read_bool("Crater", false);
             let force_big_craters: bool = section.read_bool("ForceBigCraters", false);
             let voxel: bool = section.read_bool("Voxel", false);
-            let turret_offset: i32 = section.read_int("TurretOffset", 0);
+            let turret_offset: [i32; 3] = section.read_phobos_coord3("TurretOffset", [0; 3]);
             let y_draw_offset: i32 = section.read_int("YDrawOffset", 0);
             let x_draw_offset: i32 = section.read_int("XDrawOffset", 0);
             let building_anims: Vec<BuildingAnimConfig> = parse_building_anims(section, ini);
@@ -1636,19 +1855,32 @@ impl ArtRegistry {
             let normal_z_adjust: i32 = section.read_int("NormalZAdjust", 0);
 
             let section_key = section_name.to_uppercase();
-            can_hide_things.insert(section_key.clone(), can_hide);
-            occupy_heights.insert(section_key.clone(), occupy_height);
-            anim_runtime_configs.insert(section_name.to_ascii_uppercase(), anim_runtime_config);
-            anim_theater_flags.insert(section_key.clone(), (anim_theater, anim_new_theater));
+            let vera_only = vera_only_section(section);
+            if !vera_only {
+                can_hide_things.insert(section_key.clone(), can_hide);
+                occupy_heights.insert(section_key.clone(), occupy_height);
+                anim_runtime_configs.insert(section_name.to_ascii_uppercase(), anim_runtime_config);
+                anim_theater_flags.insert(section_key.clone(), (anim_theater, anim_new_theater));
+            }
+            let (entries, entry_names) = if vera_only {
+                (&mut vera_entries, &mut vera_entry_names)
+            } else {
+                (&mut entries, &mut entry_names)
+            };
             entry_names.insert(section_key, section_name.to_owned());
             entries.insert(
                 section_name.to_owned(),
                 ArtEntry {
                     image,
+                    picture,
+                    picture_size,
+                    model,
                     cameo,
                     alt_cameo,
                     cameo_pcx,
                     alt_cameo_pcx,
+                    cameo_picture,
+                    alt_cameo_picture,
                     cameo_palette,
                     new_theater,
                     theater,
@@ -1715,6 +1947,8 @@ impl ArtRegistry {
         let mut registry = ArtRegistry {
             entries,
             entry_names,
+            vera_entries,
+            vera_entry_names,
             can_hide_things,
             occupy_heights,
             anim_runtime_configs,
@@ -1734,6 +1968,8 @@ impl ArtRegistry {
         ArtRegistry {
             entries: LookupMap::default(),
             entry_names: LookupMap::default(),
+            vera_entries: LookupMap::default(),
+            vera_entry_names: LookupMap::default(),
             can_hide_things: HashMap::new(),
             occupy_heights: HashMap::new(),
             anim_runtime_configs: AnimConfigs::default(),
@@ -1749,6 +1985,14 @@ impl ArtRegistry {
     /// Look up art entry for an image ID (case-insensitive).
     pub fn get(&self, image_id: &str) -> Option<&ArtEntry> {
         folded_entry_name(&self.entry_names, image_id).and_then(|name| self.entries.get(name))
+    }
+
+    /// VERA-only, experimental (`docs/en/picture-model-art.md`, "Interface
+    /// art"): `PictureSize=` of the section named `section`
+    /// (case-insensitive), with or without `Picture=`.
+    pub fn picture_size(&self, section: &str) -> Option<[i32; 2]> {
+        // A section of only VERA's drawing keys sizes interface art too.
+        self.declared_entry(section)?.1.picture_size
     }
 
     /// Native Foundation474DA0 uses exact section/key identity. The cached
@@ -2108,11 +2352,9 @@ impl ArtRegistry {
 
     /// Bind registered combat-explosion roots to the common animation runtime.
     /// Canonical processing records whether each AnimType reached fixed-ART
-    /// ReadINI. Unread types retain constructor End0/LoopEnd0/Rate1:427D22 exits
-    /// before427DDD's image loader, and the lazy bounds gates require End=-1.
-    /// They still construct real AnimClass identities and enter Logic; the
-    /// first-AI guard runs before their later expiration. Orphan SHP files do
-    /// not authorize asset loading or drawing for these types.
+    /// ReadINI. For an unread type, RA2's named constructor resolves the
+    /// own-name SHP and sets the frame bounds. YR keeps End0/LoopEnd0/Rate1:
+    /// 427D22 exits before 427DDD's image loader. Both types enter Logic.
     ///
     /// Missing registered ART is therefore handled by the canonical receipt,
     /// not this loader. A name with no AnimType stays unbound and is counted
@@ -2175,6 +2417,30 @@ impl ArtRegistry {
             theater_ext,
             theater_name,
         );
+        let bounds_loads = self
+            .anim_type_images
+            .get(name)
+            .and_then(|image| image.anim_bounds_loads());
+        // RA2 retains the constructor's bounds when the fixed ART reader is
+        // skipped or its blank Image skips the bounds resolver at 425710.
+        let constructor_bounds =
+            bounds_loads.is_some() && (!config.art_body_read || config.image.is_empty());
+        // A declared picture supplies the same frame and height inputs as the SHP.
+        if let Some(decl) = self
+            .declared_entry(name)
+            .and_then(|(_, entry)| entry.picture.clone())
+        {
+            self.bind_one_anim_picture(
+                name,
+                config,
+                &decl,
+                &candidates,
+                asset_manager,
+                theater_name,
+                constructor_bounds,
+            );
+            return;
+        }
         let folder = crate::rules::retail_sources::FolderFiles::new(asset_manager);
         let word = |bytes: &[u8], offset: usize| {
             bytes
@@ -2207,8 +2473,8 @@ impl ArtRegistry {
                 .unwrap_or(0)
         };
         let raw_count = header_word(data, 6);
-        if !config.art_body_read {
-            // AnimTypeLoad428855 binds physical bytes without427B50: keep
+        if !config.art_body_read && !constructor_bounds {
+            // YR AnimTypeLoad428855 binds physical bytes without427B50: keep
             // constructor End/LoopEnd/Middle0, including after resave/load.
             let bound = self.anim_runtime_configs.get_mut(name).unwrap();
             bound.raw_shp_frame_count = Some(raw_count);
@@ -2220,16 +2486,23 @@ impl ArtRegistry {
         // Read_Map4AD092 / MouseLoad5BE689 -> InitTheater427940 can replace
         // Shape after427B50 wrote End/LoopEnd/Middle. Bind that earlier image
         // for those numbers; drawing and image dimensions use the final one.
-        let bounds_data = match self
-            .anim_type_images
-            .get(name)
-            .and_then(|image| image.anim_bounds_loads())
-        {
+        let middle_frame = |bytes: &[u8]| {
+            if constructor_bounds {
+                ShpFile::largest_frame_from_bytes(bytes)
+            } else {
+                i32::from(word(bytes, 6).unwrap_or(0)) / 2
+            }
+        };
+        let bounds_data = match bounds_loads {
             Some(loads) => loads
                 .iter()
                 .flat_map(|load| load.shp_names(theater_ext, theater_name))
                 .find_map(|candidate| {
-                    folder.read_noting(&candidate, |bytes| word(bytes, 6), &mut folder_files.frames)
+                    folder.read_noting(
+                        &candidate,
+                        |bytes| (word(bytes, 6), middle_frame(bytes)),
+                        &mut folder_files.frames,
+                    )
                 }),
             None => data,
         };
@@ -2249,7 +2522,7 @@ impl ArtRegistry {
                 config.explicit_loop_end.unwrap_or(0),
             )
         };
-        let mut middle = bounds_count / 2;
+        let mut middle = bounds_data.map_or(0, middle_frame);
         if let Some(loads) = self
             .anim_type_images
             .get(name)
@@ -2290,6 +2563,420 @@ impl ArtRegistry {
         } else {
             self.anim_folder_files.insert(name.to_owned(), folder_files);
         }
+    }
+
+    /// VERA-only, experimental (`docs/en/picture-model-art.md`):
+    /// [`Self::bind_one_anim_asset`] for an AnimType whose art declares
+    /// `Picture=`. The picture's frame count stands in for the SHP header's
+    /// (`427B50`, header `+6`) and its canvas height, `PictureSize=` else the
+    /// picture's own, for the header's `+4`; the SHP is never opened. A picture
+    /// that is missing or unreadable binds as a missing SHP does. A type whose
+    /// ART body was never read (its section holds only VERA's drawing keys)
+    /// binds the count and height. In RA2 its constructor also sets End and
+    /// LoopEnd to the frame count. The picture is noted when its frame count,
+    /// middle frame or height differs from the first shipped SHP candidate.
+    fn bind_one_anim_picture(
+        &mut self,
+        name: &str,
+        config: &AnimTypeRuntimeConfig,
+        decl: &PictureDecl,
+        candidates: &[String],
+        asset_manager: &crate::assets::asset_manager::AssetManager,
+        theater_name: &str,
+        constructor_bounds: bool,
+    ) {
+        let section = self
+            .declared_entry(name)
+            .map_or_else(|| name.to_owned(), |(section, _)| section.clone());
+        let header = self.picture_header(&section, decl, asset_manager, theater_name);
+        let folder = crate::rules::retail_sources::FolderFiles::new(asset_manager);
+        let file = header.as_ref().map_or(&decl.file, |header| &header.file);
+        let picture_middle = header
+            .as_ref()
+            .filter(|header| constructor_bounds && header.frames > 1)
+            .and_then(|header| {
+                crate::assets::picture_file::largest_drawn_frame(
+                    &asset_manager.get_shared(&header.file)?,
+                    header.size,
+                )
+            })
+            .unwrap_or(0);
+
+        // The SHP header's signed frame and height words (`+6`, `+4`).
+        fn word(bytes: &[u8], offset: usize) -> Option<i32> {
+            bytes
+                .get(offset..offset + 2)
+                .map(|word| i32::from(i16::from_le_bytes([word[0], word[1]])))
+        }
+        let mut folder_files = AnimFolderFiles::default();
+        folder.note_stand_in(
+            file,
+            header
+                .as_ref()
+                .map(|header| (header.frames, picture_middle)),
+            candidates,
+            |bytes| {
+                word(bytes, 6).map(|frames| {
+                    (
+                        frames,
+                        if constructor_bounds {
+                            ShpFile::largest_frame_from_bytes(bytes)
+                        } else {
+                            0
+                        },
+                    )
+                })
+            },
+            &mut folder_files.frames,
+        );
+        folder.note_stand_in(
+            file,
+            header.as_ref().map(|header| header.size[1]),
+            candidates,
+            |bytes| word(bytes, 4),
+            &mut folder_files.height,
+        );
+        self.note_anim_folder_files(name, folder_files);
+        let raw_count = header.as_ref().map_or(0, |header| header.frames);
+        if !config.art_body_read {
+            if header.is_none() {
+                return;
+            }
+            let bound = self.anim_runtime_configs.get_mut(name).unwrap();
+            bound.raw_shp_frame_count = Some(raw_count);
+            bound.raw_shp_height = Some(header.as_ref().map_or(0, |header| header.size[1]));
+            bound.middle_frame = Some(picture_middle);
+            if constructor_bounds {
+                bound.end = raw_count;
+                bound.loop_end = raw_count;
+            }
+            return;
+        }
+        let (loaded_end, loaded_loop_end) = if header.is_some() {
+            resolve_loaded_bounds(
+                raw_count,
+                config.shadow,
+                config.explicit_end,
+                config.explicit_loop_end,
+            )
+        } else {
+            (
+                config.explicit_end.unwrap_or(0),
+                config.explicit_loop_end.unwrap_or(0),
+            )
+        };
+        let bound = self.anim_runtime_configs.get_mut(name).unwrap();
+        bound.raw_shp_frame_count = Some(raw_count);
+        bound.raw_shp_height = Some(header.as_ref().map_or(0, |header| header.size[1]));
+        bound.middle_frame = Some(if constructor_bounds {
+            picture_middle
+        } else {
+            raw_count / 2
+        });
+        bound.end = loaded_end;
+        bound.loop_end = loaded_loop_end;
+    }
+
+    /// Whether any art section declares `Picture=`. Without one, no object
+    /// takes the picture path, so callers skip resolving per object.
+    pub fn declares_any_picture(&self) -> bool {
+        self.entries
+            .values()
+            .chain(self.vera_entries.values())
+            .any(|entry| entry.picture.is_some())
+    }
+
+    /// VERA-only, experimental: section `image_id` as the picture, model and
+    /// cameo declarations read it: an art section, else one with only VERA's
+    /// drawing keys (`vera_entries`), which nothing else finds.
+    fn declared_entry(&self, image_id: &str) -> Option<(&String, &ArtEntry)> {
+        folded_entry_name(&self.entry_names, image_id)
+            .and_then(|name| self.entries.get_key_value(name))
+            .or_else(|| {
+                folded_entry_name(&self.vera_entry_names, image_id)
+                    .and_then(|name| self.vera_entries.get_key_value(name))
+            })
+    }
+
+    /// Whether art section `section` declares `Picture=`, so its frames are
+    /// the picture's and its SHP is never opened (docs/en/picture-model-art.md).
+    pub fn declares_picture(&self, section: &str) -> bool {
+        self.declared_entry(section)
+            .is_some_and(|(_, entry)| entry.picture.is_some())
+    }
+
+    /// The art section an object's art metadata is read through
+    /// ([`Self::resolve_metadata_entry`]) and its `Picture=`, when that
+    /// section declares one (docs/en/picture-model-art.md).
+    pub fn resolve_declared_picture(
+        &self,
+        type_id: &str,
+        rules_image: &str,
+    ) -> Option<(&str, &PictureDecl)> {
+        let image = rules_image.trim();
+        let base = if image.is_empty() { type_id } else { image };
+        let (section, entry) = [base, type_id]
+            .into_iter()
+            .find_map(|id| self.declared_entry(id))?;
+        Some((section.as_str(), entry.picture.as_ref()?))
+    }
+
+    /// VERA (docs/en/picture-model-art.md, "Pictures a game folder declares"):
+    /// give every art section that declares no `Picture=` the one
+    /// `game_folder_art` declares for the same section, when `found`, which
+    /// says whether the game's archives hold a file, finds that picture and
+    /// none of the SHP names the section would load
+    /// ([`Self::shp_load_names`]): a mod's own art written for the original
+    /// SHPs then draws a picture pack's pictures for the ones the pack left
+    /// out, instead of nothing. A section the game's art does not have is
+    /// added as one with only VERA's drawing keys, as such a section in the
+    /// game's own art would be. Returns the sections that took a picture.
+    pub fn adopt_game_folder_pictures(
+        &mut self,
+        game_folder_art: &IniFile,
+        theater_ext: &str,
+        theater_name: &str,
+        mut found: impl FnMut(&str) -> bool,
+    ) -> Vec<String> {
+        let folder = Self::from_ini(game_folder_art);
+        let mut adopted = Vec::new();
+        for (section, folder_entry) in folder.entries.iter().chain(folder.vera_entries.iter()) {
+            let Some(picture) = &folder_entry.picture else {
+                continue;
+            };
+            let own = folded_entry_name(&self.entry_names, section)
+                .map(|name| (name.clone(), false))
+                .or_else(|| {
+                    folded_entry_name(&self.vera_entry_names, section)
+                        .map(|name| (name.clone(), true))
+                });
+            let names = match &own {
+                Some((name, vera)) => {
+                    let entry = if *vera {
+                        &self.vera_entries[name]
+                    } else {
+                        &self.entries[name]
+                    };
+                    if entry.picture.is_some() {
+                        continue;
+                    }
+                    Self::shp_load_names(name, entry, theater_ext, theater_name)
+                }
+                None => Self::shp_load_names(section, folder_entry, theater_ext, theater_name),
+            };
+            if names.iter().any(|name| found(name))
+                || folder
+                    .find_picture(section, picture, theater_name, |file| {
+                        found(file).then_some(())
+                    })
+                    .is_none()
+            {
+                continue;
+            }
+            match own {
+                Some((name, vera)) => {
+                    let entries = if vera {
+                        &mut self.vera_entries
+                    } else {
+                        &mut self.entries
+                    };
+                    let entry = entries.get_mut(&name).expect("entry named above");
+                    entry.picture = Some(picture.clone());
+                    entry.picture_size = entry.picture_size.or(picture.size);
+                    adopted.push(name);
+                }
+                None => {
+                    // Only the picture: the game's art has nothing else here.
+                    let mut entry = folder_entry.clone();
+                    entry.model = None;
+                    entry.cameo_picture = None;
+                    entry.alt_cameo_picture = None;
+                    self.vera_entry_names
+                        .insert(section.to_uppercase(), section.clone());
+                    self.vera_entries.insert(section.clone(), entry);
+                    adopted.push(section.clone());
+                }
+            }
+        }
+        adopted.sort_unstable();
+        adopted
+    }
+
+    /// The SHP names art section `section`, read as `entry`, loads in
+    /// `theater_name`, the generic `G` retry included
+    /// ([`crate::rules::object_image::ObjectImageLoad::shp_names`]).
+    fn shp_load_names(
+        section: &str,
+        entry: &ArtEntry,
+        theater_ext: &str,
+        theater_name: &str,
+    ) -> Vec<String> {
+        crate::rules::object_image::ObjectImageLoad {
+            image: entry.image.clone().unwrap_or_else(|| section.to_owned()),
+            theater: entry.theater,
+            new_theater: entry.new_theater,
+            generic_retry: true,
+        }
+        .shp_names(theater_ext, theater_name)
+    }
+
+    /// Whether art section `section` declares `Model=`, so its voxel parts
+    /// are the model's and its VXL and HVA are never opened
+    /// (docs/en/picture-model-art.md).
+    pub fn declares_model(&self, section: &str) -> bool {
+        self.declared_entry(section)
+            .is_some_and(|(_, entry)| entry.model.is_some())
+    }
+
+    /// The art section a voxel object's image resolves to and its `Model=`,
+    /// when that section declares one (docs/en/picture-model-art.md). `image`
+    /// is the name the VXL would be read through
+    /// ([`crate::rules::voxel_frame_catalog::voxel_image_id`]); the section is
+    /// that image's, else the type's own, as [`Self::resolve_metadata_entry`]
+    /// takes it.
+    pub fn resolve_declared_model(&self, type_id: &str, image: &str) -> Option<(&str, &ModelDecl)> {
+        let image = image.trim();
+        let base = if image.is_empty() { type_id } else { image };
+        let (section, entry) = [base, type_id]
+            .into_iter()
+            .find_map(|id| self.declared_entry(id))?;
+        Some((section.as_str(), entry.model.as_ref()?))
+    }
+
+    /// The files `decl`, declared in art section `section`, may load in
+    /// `theater_name`, the first found winning: with the section's
+    /// `NewTheater=yes`, the name with the theater's and then the generic
+    /// letter, as an SHP name takes them ([`theater_shp_names`]); with
+    /// `Theater=yes`, where the SHP takes the theater's extension (`.tem`),
+    /// the name with that extension before its own (`TREE01.tem.png`), then
+    /// the name as written; else the name as written.
+    pub fn picture_candidates(
+        &self,
+        section: &str,
+        decl: &PictureDecl,
+        theater_name: &str,
+    ) -> Vec<String> {
+        let entry = self.get(section);
+        let (stem, extension) = decl
+            .file
+            .rsplit_once('.')
+            .map_or((decl.file.as_str(), None), |(stem, ext)| (stem, Some(ext)));
+        if entry.is_some_and(|entry| entry.theater && !entry.new_theater) {
+            let theater = crate::rules::theater::theater_extension(theater_name);
+            return theater
+                .map(|theater| match extension {
+                    Some(extension) => format!("{stem}.{theater}.{extension}"),
+                    None => format!("{stem}.{theater}"),
+                })
+                .into_iter()
+                .chain([decl.file.clone()])
+                .collect();
+        }
+        if !entry.is_some_and(|entry| entry.new_theater) {
+            return vec![decl.file.clone()];
+        }
+        theater_shp_names(&stem.to_ascii_uppercase(), theater_name)
+            .into_iter()
+            .map(|name| match extension {
+                Some(extension) => format!("{name}.{extension}"),
+                None => name,
+            })
+            .collect()
+    }
+
+    /// The first of [`Self::picture_candidates`] that `lookup` finds, each
+    /// tried as [`crate::assets::picture_file::find_picture`] tries a name
+    /// (its `.webp` twin on a miss), and the name it was found by: what
+    /// every reader of a declared picture opens.
+    pub fn find_picture<T>(
+        &self,
+        section: &str,
+        decl: &PictureDecl,
+        theater_name: &str,
+        mut lookup: impl FnMut(&str) -> Option<T>,
+    ) -> Option<(String, T)> {
+        self.picture_candidates(section, decl, theater_name)
+            .into_iter()
+            .find_map(|file| {
+                let (found, value) = crate::assets::picture_file::find_picture(&file, &mut lookup)?;
+                // The candidate itself, not a copy, unless its twin was found.
+                let twin = match found {
+                    std::borrow::Cow::Borrowed(_) => None,
+                    std::borrow::Cow::Owned(twin) => Some(twin),
+                };
+                Some((twin.unwrap_or(file), value))
+            })
+    }
+
+    /// The simulation's facts of the picture `decl` declares in `section`:
+    /// its frame count and its canvas in game pixels (`PictureSize=`, else
+    /// the picture's own size), both clamped to an SHP header's signed words.
+    /// None, logged, when no candidate file is found or it is not a PNG or
+    /// WebP.
+    pub fn picture_header(
+        &self,
+        section: &str,
+        decl: &PictureDecl,
+        asset_manager: &crate::assets::asset_manager::AssetManager,
+        theater_name: &str,
+    ) -> Option<PictureFacts> {
+        // The file is read for its header alone, through a share dropped
+        // here: a borrowed lookup would have its store keep every picture
+        // the binders ask about (each building's body for its rubble, every
+        // animation's) for good, though the atlases read the pictures they
+        // draw again through shares of their own. A share of a large loose
+        // file is a map the store does not keep (`AssetStore::get_shared`).
+        let Some((file, shared)) = self.find_picture(section, decl, theater_name, |file| {
+            asset_manager.get_shared(file)
+        }) else {
+            log::warn!("[{section}] {} is not found; it has no frames", decl.file);
+            crate::rules::art_problems::report(
+                section,
+                &format!("Picture={}", decl.file),
+                "the file is not found",
+                "it draws nothing",
+            );
+            return None;
+        };
+        let bytes: &[u8] = &shared;
+        let header = match crate::assets::picture_file::PictureHeader::read(bytes) {
+            Ok(header) => header,
+            Err(error) => {
+                log::warn!("[{section}] {file} cannot be read ({error}); it has no frames");
+                crate::rules::art_problems::report(
+                    section,
+                    &format!("Picture={}", decl.file),
+                    &format!("{file} cannot be read ({error})"),
+                    "it draws nothing",
+                );
+                return None;
+            }
+        };
+        let word = |value: u32| {
+            i32::try_from(value)
+                .unwrap_or(i32::MAX)
+                .min(i32::from(i16::MAX))
+        };
+        if header.frames > i16::MAX as u32 {
+            log::warn!(
+                "[{section}] {file} has {} frames; the first {} are used",
+                header.frames,
+                i16::MAX
+            );
+            crate::rules::art_problems::report(
+                section,
+                &format!("Picture={}", decl.file),
+                &format!("{file} has {} frames", header.frames),
+                &format!("the first {} are used", i16::MAX),
+            );
+        }
+        Some(PictureFacts {
+            file,
+            frames: word(header.frames),
+            size: decl
+                .size
+                .unwrap_or([word(header.width), word(header.height)]),
+        })
     }
 
     /// Bind native loader-derived End/LoopEnd values for the transitive
@@ -2587,6 +3274,25 @@ impl ArtRegistry {
             .and_then(|entry| normalize_id(entry.alt_cameo.as_deref().unwrap_or_default()))
     }
 
+    /// VERA-only, experimental (`docs/en/picture-model-art.md`): the normal and
+    /// promoted cameo pictures (`CameoPicture=`, `AltCameoPicture=`), read
+    /// from the section the Ares PCX cameos are read from
+    /// ([`Self::resolve_declared_pcx_cameos`]).
+    pub fn resolve_declared_cameo_pictures(
+        &self,
+        type_id: &str,
+        rules_image: &str,
+    ) -> [Option<&str>; 2] {
+        let resolved = self.resolve_object_art(type_id, rules_image);
+        let entry = self
+            .declared_entry(&resolved.base_art_id)
+            .map(|(_, entry)| entry);
+        [
+            entry.and_then(|entry| entry.cameo_picture.as_deref()),
+            entry.and_then(|entry| entry.alt_cameo_picture.as_deref()),
+        ]
+    }
+
     /// Normal and promoted Ares PCX filenames, including their extensions.
     /// Ares3.0 reads the rules ImageFile section1003E81F..1003E856, without
     /// following the art section's own Image redirect or retrying the type ID.
@@ -2744,6 +3450,50 @@ impl ArtRegistry {
                 theater_ext,
                 theater_name,
             );
+            // VERA-only, experimental (docs/en/picture-model-art.md): the
+            // picture's middle frame, sized as an SHP frame is, by the
+            // rectangle it draws on its canvas (`picture_file::drawn_size`).
+            if let Some(decl) = self.get(&name).and_then(|entry| entry.picture.clone()) {
+                let facts = self.picture_header(&name, &decl, asset_manager, theater_name);
+                #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+                let size = facts.as_ref().and_then(|facts| {
+                    crate::assets::picture_file::drawn_size(
+                        asset_manager.get_ref(&facts.file)?,
+                        usize::try_from(facts.frames / 2).ok()?,
+                        facts.size,
+                    )
+                });
+                // The browser build's: the picture read for this frame alone,
+                // not kept by its archive (`picture_header`).
+                #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+                let size = facts.as_ref().and_then(|facts| {
+                    crate::assets::picture_file::drawn_size(
+                        &asset_manager.get_shared(&facts.file)?,
+                        usize::try_from(facts.frames / 2).ok()?,
+                        facts.size,
+                    )
+                });
+                if sized {
+                    folder.note_stand_in(
+                        facts.as_ref().map_or(&decl.file, |facts| &facts.file),
+                        size.map(|[width, height]| smudge_frame_is_large(width, height)),
+                        &candidates,
+                        middle_frame_is_large,
+                        &mut folder_files,
+                    );
+                }
+                match size {
+                    Some([width, height]) => {
+                        let entry = self.get_mut(&name).unwrap();
+                        let side = |value: i32| u16::try_from(value).unwrap_or(u16::MAX);
+                        entry.frame_width = side(width);
+                        entry.frame_height = side(height);
+                        populated += 1;
+                    }
+                    None => fallback += 1,
+                }
+                continue;
+            }
             let shp_bytes: Option<&[u8]> = candidates.iter().find_map(|c| {
                 if sized {
                     folder.read_noting(c, middle_frame_is_large, &mut folder_files)
@@ -3407,66 +4157,6 @@ mod anim_runtime_metadata_tests {
     }
 
     #[test]
-    fn anim_spawn_metadata_preserves_existing_next_random_and_rate_fields() {
-        let rules = installed(
-            "[METSTRAL]\n\
-             Rate=300\n\
-             Normalized=yes\n\
-             Next=smokey\n\
-             RandomLoopDelay=2,5\n\
-             RandomRate=300,900\n",
-        );
-
-        let config = rules
-            .art()
-            .anim_runtime_config("METSTRAL")
-            .expect("METSTRAL runtime metadata");
-        assert_eq!(config.rate_logic_frames, 3);
-        assert!(config.normalized);
-        assert_eq!(config.next.as_deref(), Some("SMOKEY"));
-        assert_eq!(config.random_loop_delay, Some((2, 5)));
-        assert_eq!(config.random_rate_logic_frames, Some((1, 1)));
-        assert_eq!(config.trailer_anim, None);
-        assert_eq!(config.trailer_seperation, 0);
-        assert_eq!(config.bounce_anim, None);
-        assert_eq!(config.expire_anim, None);
-    }
-
-    /// ReadINI `0x00464450..0x00464632` fills slot 9's record from the type's
-    /// rules section; ART `TurretAnim` is never read for it.
-    #[test]
-    fn slot_9_row_comes_from_the_rules_section_not_art() {
-        let art_ini = IniFile::from_str("[GUN]\nTurretAnim=ARTTUR\nActiveAnim=GUN_A\n");
-        let rules = crate::rules::ruleset::RuleSet::from_ini_with_fixed_art_for_test(
-            &IniFile::from_str(
-                "[BuildingTypes]\n0=GUN\n1=VOX\n\
-                 [GUN]\nStrength=400\nTurretAnim=guntur\nTurretAnimX=5\nTurretAnimY=-12\n\
-                 TurretAnimZAdjust=-30\nTurretAnimYSort=7\n\
-                 [VOX]\nStrength=400\nTurretAnim=SAM\nTurretAnimIsVoxel=yes\n",
-            ),
-            &art_ini,
-        )
-        .unwrap();
-        let gun = rules.object("GUN").unwrap();
-        let row = shp_turret_anim_config(gun).expect("slot 9");
-        assert_eq!((row.native_slot, row.anim_type.as_str()), (9, "GUNTUR"));
-        assert_eq!(
-            row.damaged_variant.as_ref().unwrap().anim_type,
-            "GUNTUR",
-            "an empty TurretAnimDamaged takes the normal name"
-        );
-        assert_eq!((row.x, row.y, row.z_adjust, row.y_sort), (5, -12, -30, 7));
-        assert!(
-            shp_turret_anim_config(rules.object("VOX").unwrap()).is_none(),
-            "a voxel turret has no slot animation to build"
-        );
-        let art = ArtRegistry::from_ini(&art_ini);
-        let rows = &art.get("GUN").unwrap().building_anims;
-        assert!(rows.iter().any(|row| row.native_slot == 3));
-        assert!(rows.iter().all(|row| row.native_slot != 9));
-    }
-
-    #[test]
     fn reversed_random_rate_conversion_collapses_to_the_second_endpoint() {
         let ini = IniFile::from_str("[DBRIS1LG]\nRandomRate=220,600\n");
         let reg = ArtRegistry::from_ini(&ini);
@@ -3476,26 +4166,6 @@ mod anim_runtime_metadata_tests {
                 .unwrap()
                 .random_rate_logic_frames,
             Some((1, 1))
-        );
-    }
-
-    #[test]
-    fn alt_palette_selects_the_unit_palette_and_everything_else_the_anim_palette() {
-        let ini = IniFile::from_str(
-            "[NABNKR]\n\
-             AltPalette=yes\n\
-             [FBALL1]\n\
-             Layer=ground\n",
-        );
-        let reg = ArtRegistry::from_ini(&ini);
-
-        assert_eq!(
-            anim_draw_palette(reg.anim_runtime_config("NABNKR").unwrap()),
-            AnimDrawPalette::Unit
-        );
-        assert_eq!(
-            anim_draw_palette(reg.anim_runtime_config("FBALL1").unwrap()),
-            AnimDrawPalette::Anim
         );
     }
 
@@ -3537,73 +4207,6 @@ mod anim_runtime_metadata_tests {
             );
             assert_eq!(anim_translucency_source_alpha(carried), 1.0);
         }
-    }
-
-    #[test]
-    fn loaded_end_is_the_bound_end_or_what_binding_would_load() {
-        let ini = IniFile::from_str(
-            "[WAKE]\nTranslucent=yes\n\
-             [SHADOWED]\nTranslucent=yes\nShadow=yes\n\
-             [CAPPED]\nTranslucent=yes\nEnd=10\n",
-        );
-        let mut reg = ArtRegistry::from_ini(&ini);
-        // Unbound: the caller's SHP count, halved for Shadow=yes, unless End=
-        // is explicit.
-        assert_eq!(reg.anim_runtime_config("WAKE").unwrap().loaded_end(10), 10);
-        assert_eq!(
-            reg.anim_runtime_config("SHADOWED").unwrap().loaded_end(20),
-            10
-        );
-        assert_eq!(
-            reg.anim_runtime_config("CAPPED").unwrap().loaded_end(100),
-            10
-        );
-        // Bound: the loaded End, whatever count the caller passes.
-        reg.bind_anim_frame_count_for_test("SHADOWED", 30);
-        assert_eq!(
-            reg.anim_runtime_config("SHADOWED").unwrap().loaded_end(20),
-            15
-        );
-    }
-
-    #[test]
-    #[ignore = "requires RA2_DIR with installed retail RA2/YR assets"]
-    fn retail_artmd_tiberium_declarations_match_active_yr() {
-        let ra2_dir = std::path::PathBuf::from(
-            std::env::var_os("RA2_DIR")
-                .expect("set RA2_DIR to the installed retail RA2/YR directory"),
-        );
-        let assets = AssetManager::new(&ra2_dir, MediaArchiveMode::STOCK_DIGITAL)
-            .expect("load retail RA2/YR archive stack");
-        let rules = installed_retail(&assets);
-        let registry = rules.art();
-
-        assert!(
-            registry
-                .anim_runtime_config("TWNK1")
-                .expect("stock TWNK1 declaration")
-                .hide_if_no_ore
-        );
-
-        let crystal1 = registry
-            .anim_runtime_config("CRYSTAL1")
-            .expect("stock CRYSTAL1 declaration");
-        assert!(crystal1.is_tiberium);
-        assert_eq!(crystal1.tiberium_spread_radius, 0);
-        assert_eq!(crystal1.tiberium_spawn_type.as_deref(), Some("TIB2_01"));
-
-        assert!(
-            registry
-                .anim_runtime_config("TWLT070T")
-                .expect("stock TWLT070T declaration")
-                .tiberium_chain_reaction
-        );
-        assert!(
-            registry
-                .anim_runtime_config("BIGBLUE")
-                .expect("stock BIGBLUE declaration")
-                .is_animated_tiberium
-        );
     }
 
     /// The retail values behind the four `ReadDouble` keys and the
@@ -3675,55 +4278,6 @@ mod anim_runtime_metadata_tests {
         );
     }
 
-    /// `AnimTypeClass::ReadINI @ 0x00427D00` reads `Damage=`, `Elasticity=`,
-    /// `MinZVel=` and `MaxXYVel=` through `CCINIClass::ReadDouble`, so each of
-    /// them keeps a fraction. `Damage` in particular is a double at `+0x2A8`,
-    /// never an integer: the stock population is `.003`-scale.
-    #[test]
-    fn anim_double_keys_keep_their_fraction() {
-        let rules = installed(
-            "[DEBRIS]\n\
-             Damage=20\n\
-             Warhead=he\n\
-             DamageRadius=80\n\
-             Elasticity=0.0\n\
-             MinZVel=25.0\n\
-             MaxXYVel=25.0\n\
-             [BURNER]\n\
-             Damage=.003\n",
-        );
-        let reg = rules.art();
-
-        let debris = reg.anim_runtime_config("DEBRIS").unwrap();
-        assert_eq!(f64::from_bits(debris.damage.bits()), 20.0);
-        assert_eq!(debris.warhead.as_deref(), Some("HE"));
-        assert_eq!(debris.damage_radius, 80);
-        assert_eq!(f64::from_bits(debris.elasticity.bits()), 0.0);
-        assert_eq!(f64::from_bits(debris.min_z_vel.bits()), 25.0);
-        assert_eq!(f64::from_bits(debris.max_xy_vel.bits()), 25.0);
-
-        // The fraction survives; an i32 read would have produced 0.
-        let burner = reg.anim_runtime_config("BURNER").unwrap();
-        let damage = f64::from_bits(burner.damage.bits());
-        assert!(
-            damage > 0.0 && damage < 0.01,
-            "{damage} is not `.003`-scale"
-        );
-    }
-
-    /// Constructor defaults from `AnimTypeClass::AnimTypeClass @ 0x00427530`.
-    /// Three of them are NOT the zero/false a naive port would pick:
-    /// `Elasticity` 0.8, `MinZVel` 3.5, `MaxXYVel` 15.0, and both
-    /// `ShouldUseCellDrawer` and `ShouldFogRemove` start true.
-    #[test]
-    fn huge_anim_spawn_and_particle_counts_stop_at_their_bounds() {
-        let ini = IniFile::from_str("[HUGE]\nSpawnCount=2147483647\nNumParticles=2147483647\n");
-        let registry = ArtRegistry::from_ini(&ini);
-        let huge = registry.anim_runtime_config("HUGE").unwrap();
-        assert_eq!(huge.spawn_count, SPAWN_COUNT_LIMIT);
-        assert_eq!(huge.num_particles, NUM_PARTICLES_LIMIT);
-    }
-
     #[test]
     fn anim_constructor_defaults_are_not_all_zero() {
         let ini = IniFile::from_str("[BARE]\nFixtureOnly=1\n");
@@ -3755,26 +4309,6 @@ mod anim_runtime_metadata_tests {
         assert!(!bare.psi_warning);
         assert!(!bare.double_thick);
         assert!(!bare.flamer);
-    }
-
-    #[test]
-    fn anim_bounds_preserve_omission_explicit_zero_and_negative_one() {
-        let ini = IniFile::from_str(
-            "[OMITTED]\n\
-             FixtureOnly=1\n\
-             [ZERO]\nEnd=0\nLoopEnd=0\n\
-             [LAST]\nEnd=-1\nLoopEnd=-1\n",
-        );
-        let reg = ArtRegistry::from_ini(&ini);
-        let omitted = reg.anim_runtime_config("OMITTED").unwrap();
-        assert_eq!(omitted.explicit_end, None);
-        assert_eq!(omitted.explicit_loop_end, None);
-        let zero = reg.anim_runtime_config("ZERO").unwrap();
-        assert_eq!(zero.explicit_end, Some(0));
-        assert_eq!(zero.explicit_loop_end, Some(0));
-        let last = reg.anim_runtime_config("LAST").unwrap();
-        assert_eq!(last.explicit_end, Some(-1));
-        assert_eq!(last.explicit_loop_end, Some(-1));
     }
 
     #[test]

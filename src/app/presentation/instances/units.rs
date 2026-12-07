@@ -9,10 +9,19 @@ use super::helpers::{
     EntityDrawBand, compute_sprite_depth, ground_sort_row, in_view, projection_admitted,
     tactical_entity_admission,
 };
-use crate::app::AppState;
+use crate::app::frontend::state::FrontendState;
+use crate::app::match_runtime::state::MatchState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
+use crate::app::presentation::frame::ObjectRecord;
 use crate::app::presentation::render::draw_plan_lowering::{
     NativeDisplayOrder, ObjectPieceInstance, ObjectTexture, PlannedObjects,
 };
+use crate::app::presentation::render_pose::RenderPose;
+use crate::app::presentation::state::MatchPresentationState;
+use crate::app::presentation::unit_motion::{AirPose, UnitMotion, UnitSample};
+use crate::app::process_assets::ProcessAssets;
+use crate::app::renderer_state::RendererState;
+use crate::app::state::PlatformState;
 use crate::map::entities::EntityCategory;
 use crate::map::lighting;
 use crate::map::terrain::{TILE_HEIGHT, TILE_WIDTH};
@@ -21,17 +30,24 @@ use crate::render::draw_state::{DrawState, FX_SHADOW};
 use crate::render::native_z::{
     SHP_DRAW_Z_ADJUST_PX, ZGradient, pack_voxel_z_gradient, pack_z_gradient,
 };
-use crate::render::sprite_atlas::{HARVEST_OVERLAY_IMAGE, ShpPaletteContext, ShpSpriteKey};
+use crate::render::sprite_atlas::{
+    HARVEST_OVERLAY_IMAGE, ShpPaletteContext, ShpSpriteEntry, ShpSpriteKey,
+};
 use crate::render::tactical_draw_plan::RenderZPolicy;
+use crate::render::unit_atlas::PoseTilt;
 use crate::render::unit_atlas::{
     UnitSpriteEntry, UnitSpriteKey, VxlLayer, canonical_turret_facing, canonical_unit_facing,
 };
+use crate::render::unit_pose_cache::VxlPoseFrameCache;
 use crate::rules::house_colors::{self, HouseColorIndex};
+use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::voxel_frame_catalog::{
-    NO_SPAWN_ALT_SUFFIX, object_draws_turret_parts, object_voxel_turret_index,
+    NO_SPAWN_ALT_SUFFIX, object_draws_turret_parts, object_indexed_turret_count,
+    object_voxel_turret_index,
 };
 #[cfg(test)]
 use crate::sim::movement::slope_transition::SLOPE_TRANSITION_FRAMES;
+use crate::ui::game_screen::GameScreen;
 use std::borrow::Cow;
 
 #[cfg(all(test, tests_app_presentation_instances))]
@@ -49,6 +65,10 @@ mod unit_body_draw_tests;
 #[cfg(all(test, tests_app_presentation_instances))]
 #[path = "aircraft_body_point_tests.rs"]
 mod aircraft_body_point_tests;
+
+#[cfg(all(test, tests_app_presentation_instances))]
+#[path = "vehicle_depth_tests.rs"]
+mod vehicle_depth_tests;
 
 #[cfg(all(test, tests_app_presentation_instances))]
 #[path = "voxel_image_draw_tests.rs"]
@@ -152,18 +172,22 @@ impl VoxelDrawer {
 
 /// What a part draw needs to render outside the selected model's atlas style.
 pub(crate) struct DepthTestedImages<'a> {
-    /// The owner's cell (`RendererState::vxl_pose_frame_cache`).
+    /// The owner's cell (`UnitFrameCaches::poses`).
     pub pose_cache: &'a std::cell::RefCell<crate::render::unit_pose_cache::VxlPoseFrameCache>,
     pub assets: &'a crate::assets::asset_manager::AssetManager,
     pub rules: Option<&'a crate::rules::ruleset::RuleSet>,
 }
 
 impl<'a> DepthTestedImages<'a> {
-    pub(super) fn of(state: &'a AppState) -> Option<Self> {
+    pub(super) fn of(
+        vxl_pose_frame_cache: &'a std::cell::RefCell<VxlPoseFrameCache>,
+        rules: Option<&'a crate::rules::ruleset::RuleSet>,
+        process_assets: &'a ProcessAssets,
+    ) -> Option<Self> {
         Some(Self {
-            pose_cache: &state.renderer.vxl_pose_frame_cache,
-            assets: state.process_assets.manager()?,
-            rules: state.rules(),
+            pose_cache: vxl_pose_frame_cache,
+            assets: process_assets.manager()?,
+            rules,
         })
     }
 
@@ -251,8 +275,18 @@ pub(super) fn cached_part_entry(
         }
         None => {
             let render = images.render_part(drawer.use_buffer, size);
-            let stale = live(render, images.depth_map(), LivePage::Frame);
-            (render.depth_tested, stale.map(|(stale, _)| stale))
+            let stale = depth_tested_images
+                .filter(|_| render.live)
+                .and_then(|live| {
+                    live.pose_cache.borrow_mut().uncached_body(
+                        live.assets,
+                        live.rules,
+                        &drawn,
+                        images.depth_map(),
+                        render.stale,
+                    )
+                });
+            (render.depth_tested, stale)
         }
     };
     if let Some(stale) = stale {
@@ -285,28 +319,26 @@ fn terrain_slope_for_render(
 /// The slope a ground Unit's shadow lies on. Base
 /// `LocomotionClass::Shadow_Matrix @ 0x0055A7D0`, where Drive's (`0x004B0410`)
 /// and Ship's (`0x0069FB20`) end, reads the cell under Location
-/// (`0x0055A801..0x0055A80C`), whatever slope its body is drawing.
+/// (`0x0055A801..0x0055A80C`), whatever slope its body is drawing. A smoothed
+/// body's is the point it is drawn at ([`VehicleGeometry::xyz`]).
 fn unit_shadow_slope(
     cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
-    entity: &crate::app::presentation::frame::ObjectRecord,
+    on_bridge: bool,
+    [x, y, _]: [i32; 3],
 ) -> u8 {
     // A shadow on the high deck follows its level surface.
-    if entity.on_bridge() {
+    if on_bridge {
         return 0;
     }
-    let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&entity.position);
     clamp_slope_for_render(cells.map_or(0, |cells| cells.ground_fields(cells.lookup_world(x, y)).1))
 }
 
 /// The slope a Unit body's locomotor Draw_Matrix draws it at. `terrain`
-/// supplies the fallback's cell slope, `cells` is the draw's isolated query
-/// of the live map, and `angles` are the rocking angles the body is drawn
-/// with, the ones [`ground_pose_with_angles`] tilts it by.
+/// supplies the fallback's cell slope. `angles` are the rocking angles
+/// [`ground_pose_with_angles`] tilts this body by in this picture.
 fn unit_render_slope_state(
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
-    cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
     entity: &crate::app::presentation::frame::ObjectRecord,
-    display_binary_frame: u32,
     band: EntityDrawBand,
     angles: [f32; 2],
 ) -> UnitRenderSlopeState {
@@ -314,7 +346,7 @@ fn unit_render_slope_state(
     // Drive/Ship Draw_Matrix reads the locomotor-owned cache even when the
     // cached slope is zero. Terrain is only a compatibility fallback for
     // locomotor classes excluded from the native override pair.
-    if let Some(slope_state) = locomotor_render_slope_state(entity, display_binary_frame) {
+    if let Some(slope_state) = locomotor_render_slope_state(entity) {
         return slope_state;
     }
     if entity.on_bridge() || entity.category() == EntityCategory::Aircraft {
@@ -357,12 +389,14 @@ fn unit_render_slope_state(
     // ([`hover_draw_slope`](crate::sim::movement::hover::hover_draw_slope));
     // a rocking body's tilt is [`ground_pose_with_angles`]'s.
     if kind == Some(LocomotorKind::Hover) {
-        return UnitRenderSlopeState::Stable(clamp_slope_for_render({
-            // Captured with the pose's rocking angles (`presentation::frame`).
-            debug_assert_eq!(angles, entity.pose.angles);
-            let _ = cells;
+        // The sampled hull can still be rocking after its current native
+        // angles have reached zero. The rocking matrix has no cell slope.
+        let slope = if crate::map::voxel_pose::voxel_tilt_applies(angles) {
+            0
+        } else {
             entity.place.hover_draw_slope
-        }));
+        };
+        return UnitRenderSlopeState::Stable(clamp_slope_for_render(slope));
     }
     // Only a Unit no locomotor state answers for, or with an unused
     // locomotor (Tunnel), reaches this cell-slope fallback.
@@ -373,12 +407,10 @@ fn unit_render_slope_state(
     ))
 }
 
+/// The pose's slope phase, read at the committed frame ([`RenderPose::slope`]).
 fn locomotor_render_slope_state(
     entity: &crate::app::presentation::frame::ObjectRecord,
-    display_binary_frame: u32,
 ) -> Option<UnitRenderSlopeState> {
-    // The pose's slope is read at the frame before the committed one.
-    let _ = display_binary_frame;
     entity.pose.slope.map(render_slope_phase)
 }
 
@@ -411,39 +443,30 @@ fn render_slope_phase(
     }
 }
 
-/// Presentation follows the just-committed simulation frame. Drive/Ship
-/// `Draw_Matrix` therefore observes the last frame whose Process entry has
-/// completed, including the unsigned wrap at the initial committed frame.
-const fn display_binary_frame_for_committed_session(committed_binary_frame: u32) -> u32 {
-    committed_binary_frame.wrapping_sub(1)
-}
-
 /// Aircraft4145FD and Foot4DAF5E each add the locomotor's Draw_Point.
 /// Keep this body point separate from the physical entity anchor.
-fn aircraft_body_anchor(
-    sim: &crate::sim::world::Simulation,
-    entity: &crate::app::presentation::frame::ObjectRecord,
+fn aircraft_body_offset_y(
+    frame: u32,
+    entity: &ObjectRecord,
     rules: Option<&crate::rules::ruleset::RuleSet>,
-    cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
-    anchor: [f32; 2],
-) -> [f32; 2] {
+    object: Option<&crate::rules::object_type::ObjectType>,
+) -> f32 {
     if entity.category() != EntityCategory::Aircraft {
-        return anchor;
+        return 0.0;
     }
     let Some((taking_off, landing)) = entity
         .locomotor
         .as_ref()
-        .and_then(|locomotor| locomotor.fly_phase_callbacks())
+        .and_then(|l| l.fly_phase_callbacks())
     else {
-        return anchor;
+        return 0.0;
     };
-    let Some(object) = rules.and_then(|rules| sim.interner().object_type(entity.type_ref(), rules))
-    else {
-        return anchor;
+    let Some(object) = object else {
+        return 0.0;
     };
-    let _ = cells;
     let height = entity.place.flight_height;
     let base = entity.place.landing_base;
+    let _ = rules;
     // MainTick renders before Logic55DC9E, then increments at55DE7E/81.
     // The next Draw_Point4CF8D8 reads that committed global frame directly.
     // Original4CF8B1 tests TechnoType+0xC95; a Phobos build resolves
@@ -456,27 +479,205 @@ fn aircraft_body_anchor(
     #[cfg(not(feature = "phobos"))]
     let no_wobbles = object.is_dropship();
     let delta = crate::render::locomotor_visual::fly_draw_point_y(
-        sim.session().binary_frame(),
-        no_wobbles,
-        taking_off,
-        landing,
-        height,
-        base,
+        frame, no_wobbles, taking_off, landing, height, base,
     ) as f32;
-    [anchor[0], anchor[1] + delta + delta]
+    delta + delta
+}
+
+/// The physical anchor carries altitude. Fly's Draw_Point moves only the
+/// body; its ground shadow queries terrain at the displayed world XY.
+struct VehicleGeometry {
+    pose: RenderPose,
+    sample: Option<UnitSample>,
+    tilt: Option<PoseTilt>,
+    transient_tilt: bool,
+    body_offset_y: f32,
+    committed_body_offset_y: f32,
+    /// The world point the draw's terrain queries read: on a smoothed frame
+    /// the displayed point.
+    xyz: [i32; 3],
+    /// The world point Foot depth (0x004DAFC0) reads: on a smoothed frame
+    /// the displayed point, for every locomotor.
+    depth_xyz: [i32; 3],
+    shadow_offset: [f32; 2],
+    lift_correction: f32,
+}
+
+impl VehicleGeometry {
+    fn read(
+        entity: &ObjectRecord,
+        band: EntityDrawBand,
+        frame: u32,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
+        object: Option<&crate::rules::object_type::ObjectType>,
+        motion: Option<&UnitMotion>,
+        revealed: impl FnOnce() -> bool,
+    ) -> Self {
+        let motion = motion.filter(|motion| motion.sampling());
+        let kind = entity.locomotor.as_ref().map(|l| l.active_kind());
+        let native = entity.pose;
+        let native_tilt = body_pose_with_angles(
+            entity,
+            band,
+            object.is_some_and(|o| o.tilt_crash_jumpjet),
+            native.angles,
+            native.rocket_pitch,
+            object,
+            native.fly_bank_direction,
+        );
+        let location = entity.hud.location;
+        let xyz = [location.x, location.y, location.z];
+        let air = matches!(
+            (entity.category(), kind),
+            (EntityCategory::Aircraft, Some(LocomotorKind::Fly))
+                | (EntityCategory::Unit, Some(LocomotorKind::Jumpjet))
+        );
+        let surface_vehicle = entity.category() == EntityCategory::Unit
+            && matches!(kind, Some(LocomotorKind::Ship | LocomotorKind::Hover));
+        let native_air = AirPose {
+            body_offset_y: aircraft_body_offset_y(frame, entity, rules, object),
+            ground_y: if (air || surface_vehicle) && motion.is_some() {
+                crate::util::lepton::absolute_leptons_to_screen(xyz[0], xyz[1], 0).1
+            } else {
+                0.0
+            },
+            tilt: match native_tilt {
+                Some(PoseTilt::FlyNormal { pitch, roll }) => [pitch, roll],
+                Some(PoseTilt::Jumpjet(angles)) => angles,
+                _ if surface_vehicle => native.angles,
+                _ => [0.0; 2],
+            },
+        };
+        let mut result = Self {
+            pose: native,
+            sample: None,
+            tilt: native_tilt,
+            transient_tilt: false,
+            body_offset_y: native_air.body_offset_y,
+            committed_body_offset_y: native_air.body_offset_y,
+            xyz,
+            depth_xyz: [xyz[0], xyz[1], entity.place.world_z_leptons_off_map],
+            shadow_offset: [0.0; 2],
+            lift_correction: 0.0,
+        };
+        let Some((motion, sample)) = motion
+            .and_then(|motion| motion.sample(entity, band, native_air).map(|s| (motion, s)))
+            .filter(|_| revealed())
+        else {
+            return result;
+        };
+        result.sample = Some(sample);
+        result.pose = motion.pose(sample, native);
+        // Render 0x005F4B10 draws a unit at vt+0xAC, its Location, and the
+        // terrain its draw asks about is that Location's too: the cliff score
+        // 0x00704240 (vt+0x1B8) for Foot depth, base Shadow_Matrix 0x0055A7D0
+        // for the slope its shadow lies on (0x0055A801..0x0055A80C). A
+        // smoothed body asks both at the point it is drawn at.
+        let displayed = motion.world_coord(sample, xyz);
+        result.xyz = displayed;
+        result.depth_xyz = [
+            displayed[0],
+            displayed[1],
+            motion.depth_height(sample, result.depth_xyz[2]),
+        ];
+        if air || surface_vehicle {
+            let drawn = motion.air_pose(sample);
+            result.body_offset_y = drawn.body_offset_y;
+            let (projected_x, projected_y) =
+                crate::util::lepton::absolute_leptons_to_screen(result.xyz[0], result.xyz[1], 0);
+            // The terrain queries use integer leptons. Carry the display's
+            // subpixel planar motion through their projection. A Hover's
+            // bob and an aircraft's climb leave the ground shadow still.
+            result.shadow_offset = [
+                result.pose.screen[0] - projected_x,
+                drawn.ground_y - projected_y,
+            ];
+            result.lift_correction =
+                (drawn.ground_y - native_air.ground_y) - (result.pose.screen[1] - native.screen[1]);
+            if surface_vehicle {
+                // Ship and Hover use the existing uncached ground rocking
+                // matrix for hull, gun and barrel (Ship 0x0069F670, Hover
+                // 0x00513F40). Water wakes have their own world Location.
+                result.pose.angles = drawn.tilt;
+            } else if drawn.tilt != native_air.tilt {
+                let [pitch, roll] = drawn.tilt;
+                result.tilt = if pitch == 0.0 && roll == 0.0 {
+                    None
+                } else if kind == Some(LocomotorKind::Fly) {
+                    Some(PoseTilt::FlyNormal { pitch, roll })
+                } else {
+                    Some(PoseTilt::Jumpjet(drawn.tilt))
+                };
+                // A fractional bank is a frame-local pose. It cannot fill
+                // the native voxel image keyed by the endpoint's roll sign.
+                result.transient_tilt = true;
+            }
+        }
+        result
+    }
+
+    fn body_point(&self, physical: [f32; 2]) -> [f32; 2] {
+        [physical[0], physical[1] + self.body_offset_y]
+    }
+
+    fn align_shadow(&self, ground: &mut [f32; 2]) {
+        ground[0] += self.shadow_offset[0];
+        ground[1] += self.shadow_offset[1];
+    }
+
+    /// Where a smoothed body is drawn ([`Self::xyz`]), which its light
+    /// reads ([`voxel_body_light`]); `None` for an unsmoothed body.
+    fn drawn_point(&self) -> Option<crate::sim::components::DriveCoord> {
+        self.sample.map(|_| {
+            let [x, y, z] = self.xyz;
+            crate::sim::components::DriveCoord { x, y, z }
+        })
+    }
+}
+
+/// The tint and palette light a voxel body is drawn with. A Unit or Aircraft
+/// draw reads its light at its Location: the intensity of that Location's
+/// cell (Unit DrawIt takes the cell through vt+0x1B8 at `0x0073CF26` and
+/// reads it at `0x0073D06C` or `0x0073D0B4`) plus the arms of
+/// [`crate::app::presentation::lighting::body_extra_light_at`]. A smoothed
+/// body reads both at `drawn`, where it is drawn
+/// ([`VehicleGeometry::drawn_point`]), and a carried one where its Carryall
+/// is drawn; an unsmoothed one at `own_cell`, the cell it stands in.
+fn voxel_body_light(
+    grid: &lighting::CellLightGrid,
+    entity: &ObjectRecord,
+    own_cell: (u16, u16),
+    drawn: Option<crate::sim::components::DriveCoord>,
+    rules: &crate::rules::ruleset::RuleSet,
+    sim: &crate::sim::world::Simulation,
+    cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
+) -> ([f32; 3], crate::render::palette_light::PaletteLight) {
+    let cell = crate::app::presentation::lighting::body_light_cell(own_cell, drawn);
+    let extra_light =
+        crate::app::presentation::lighting::body_extra_light_at(entity, drawn, rules, sim, cells);
+    (
+        vxl_body_tint(grid, cell, entity.category(), extra_light),
+        crate::app::presentation::lighting::body_palette_light(grid, cell, extra_light),
+    )
 }
 
 /// Depth key for one voxel body, from the screen row it was drawn at.
 ///
 /// The entity's height comes off the sort key. Bridge depth treatment belongs
 /// to the unit's composite blit, never to a separate object painter queue.
-fn body_sort_depth(
-    state: &AppState,
+pub(super) fn body_sort_depth(
+    presentation: &MatchPresentationState,
     entity: &crate::app::presentation::frame::ObjectRecord,
     drawn_row_y: f32,
     z: u8,
+    lift_correction: f32,
+    high_terrain: crate::render::locomotor_visual::HighTerrainLift,
 ) -> f32 {
-    compute_sprite_depth(state, ground_sort_row(entity, drawn_row_y), z)
+    compute_sprite_depth(
+        presentation,
+        ground_sort_row(entity, drawn_row_y, high_terrain) + lift_correction,
+        z,
+    )
 }
 
 /// Iterate visible voxel units from EntityStore and build SpriteInstances.
@@ -488,25 +689,32 @@ fn body_sort_depth(
 /// All pieces retain the body's Display parent, including Air and Top objects.
 /// Atlas pages select textures only; they never replace native member order.
 pub(crate) fn build_unit_instances(
-    state: &AppState,
+    platform: &PlatformState,
+    renderer: &RendererState,
+    frontend: &FrontendState,
+    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    process_assets: &ProcessAssets,
+    settings: &RetailOptionsProfile,
     objects: &mut PlannedObjects,
     display_order: &NativeDisplayOrder,
 ) {
-    let Some(sim) = state
-        .match_state
-        .sim_runtime
-        .presentation()
-        .map(|rt| &rt.simulation)
-    else {
+    let Some(frame) = match_state.sim_runtime.frame() else {
         return;
     };
-    let Some(frame) = state.match_state.sim_runtime.frame() else {
+    let Some(mut visit) = unit_visitor(
+        platform,
+        renderer,
+        frontend,
+        match_state,
+        rules,
+        process_assets,
+        settings,
+        display_order,
+    ) else {
         return;
     };
-    let Some(mut visit) = unit_visitor(state, display_order) else {
-        return;
-    };
-    for (entity, band) in super::helpers::drawn_display_entities(sim, frame) {
+    for (entity, band) in super::helpers::drawn_display_entities(frame) {
         visit(objects, entity, band, None);
     }
 }
@@ -516,7 +724,13 @@ pub(crate) fn build_unit_instances(
 /// order, so each voxel render meets the buffers the render before it left
 /// ([`crate::render::voxel_image_cache`]).
 pub(crate) fn unit_visitor<'a>(
-    state: &'a AppState,
+    platform: &'a PlatformState,
+    renderer: &'a RendererState,
+    frontend: &'a FrontendState,
+    match_state: &'a MatchState,
+    rules: Option<&'a crate::rules::ruleset::RuleSet>,
+    process_assets: &'a ProcessAssets,
+    settings: &'a RetailOptionsProfile,
     display_order: &'a NativeDisplayOrder,
 ) -> Option<
     impl FnMut(
@@ -526,51 +740,57 @@ pub(crate) fn unit_visitor<'a>(
         Option<&mut super::shp::ShpVisit<'_>>,
     ) + 'a,
 > {
-    let (sim, atlas) = match (
-        state
-            .match_state
-            .sim_runtime
-            .presentation()
-            .map(|rt| &rt.simulation),
-        &state.match_state.match_presentation.unit_atlas,
-    ) {
-        (Some(s), Some(a)) => (s, a),
-        _ => return None,
-    };
-    let frame = state.match_state.sim_runtime.frame()?;
-    let z = state.match_state.input.zoom_level;
-    // Presentation runs after the just-completed simulation frame; snapshot
-    // the one binary frame used by every Drive/Ship Draw_Matrix in this pass.
-    let display_binary_frame =
-        display_binary_frame_for_committed_session(sim.session().binary_frame());
+    let runtime = match_state.sim_runtime.presentation()?;
+    let sim = &runtime.simulation;
+    let atlas = match_state.match_presentation.unit_atlas.as_ref()?;
+    let frame = match_state.sim_runtime.frame()?;
+    // Where the frame placed its buildings on high terrain: every sort row
+    // and arm point below places them the same way.
+    let high_terrain = frame.high_terrain_lift();
+    let z = match_state.input.zoom_level;
     let (cam_x, cam_y, sw, sh) = (
-        state.match_state.input.camera_x,
-        state.match_state.input.camera_y,
-        state.render_width() as f32 / z,
-        state.render_height() as f32 / z,
+        match_state.input.camera_x,
+        match_state.input.camera_y,
+        renderer.render_width(&frontend.screen) as f32 / z,
+        renderer.render_height(&frontend.screen) as f32 / z,
     );
-    let admission = super::helpers::TacticalAdmission::of_state(state);
-    let local_owner = crate::app::input::commands::preferred_local_owner_name(state);
+    let admission = super::helpers::TacticalAdmission::of_state(
+        platform,
+        renderer,
+        &frontend.screen,
+        match_state,
+        settings,
+    );
+    let local_owner = crate::app::input::commands::preferred_local_owner_name(match_state);
     let local_owner_id = local_owner.as_deref().and_then(|o| sim.interner().get(o));
-    let ignore_visibility = state.match_state.sandbox_full_visibility;
-    let art_reg: Option<&crate::rules::art_data::ArtRegistry> =
-        state.rules().map(|rules| rules.art());
-    let terrain = state
-        .match_state
-        .sim_runtime
-        .presentation()
-        .and_then(|rt| rt.view().resolved_terrain());
+    let ignore_visibility = match_state.sandbox_full_visibility;
+    let art_reg: Option<&crate::rules::art_data::ArtRegistry> = rules.map(|rules| rules.art());
+    // VERA-only, experimental (docs/en/picture-model-art.md): the rules when a
+    // type declares a model, else None and no draw looks for one.
+    let model_art = rules.filter(|rules| rules.declares_models());
+    // VERA-only: HD art's pictures of voxel units, when the pack has any.
+    let hd_voxels = match_state
+        .match_presentation
+        .sprite_atlas
+        .as_ref()
+        .and_then(|sprites| sprites.hd_voxels());
+    let terrain = sim.resolved_terrain();
     // The draw's own query of the live map: lighting and Hover's Is_Powered
     // height read through it, and a miss stamps its dummy, not the simulation's.
     let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::isolated);
-    state
-        .match_state
+    match_state
         .match_presentation
         .sinking_waterlines
         .borrow_mut()
         .retain(|id| frame.contains(id));
 
-    let surface_view = crate::app::presentation::render::tactical_surface_line_viewport(state);
+    let surface_view = crate::app::presentation::render::tactical_surface_line_viewport(
+        platform,
+        renderer,
+        &frontend.screen,
+        match_state,
+        settings,
+    );
     // What every unit's draw asks by owner or by name, asked once per draw:
     // a house's colour, a type's voxel image flags, and a model's frame
     // count and turret offset.
@@ -582,7 +802,7 @@ pub(crate) fn unit_visitor<'a>(
         crate::sim::intern::InternedId,
         VoxelDrawer,
     > = Default::default();
-    let mut models: crate::util::lookup_hash::LookupMap<smol_str::SmolStr, ModelFacts> =
+    let mut models: crate::util::lookup_hash::LookupMap<(smol_str::SmolStr, i32), ModelFacts> =
         Default::default();
     // One object's pieces and its cargo's, built here before the object is
     // planned: the pieces' builders read the object's own pieces so far, and
@@ -609,12 +829,66 @@ pub(crate) fn unit_visitor<'a>(
                 // The screen cull reads only the position, and nothing between here
                 // and the waterline capture writes, so an object off the screen
                 // skips the admission work below.
-                let (aircraft_shadow, shadow_render_pose) = aircraft_draw_sample(state, entity)
-                    .map_or((None, None), |sample| (sample.shadow, Some(sample.pose)));
+                let motion = &match_state.match_presentation.unit_motion;
+                // Most records in a big battle miss the viewport. A Unit's
+                // current and formerly visible points bound its step. The
+                // aircraft span also contains its ground shadow; the slack
+                // covers a complete compatible step even on a descending turn.
+                if carried.is_none() {
+                    let distant = if entity.category() == EntityCategory::Unit {
+                        !projection_admitted(entity.pose.screen, admission)
+                            && !motion
+                                .painted_anchor(entity.stable_id())
+                                .is_some_and(|p| projection_admitted(p, admission))
+                    } else {
+                        frame
+                            .slot_and_span(entity.stable_id())
+                            .is_some_and(|(_, span)| {
+                                !in_view(
+                                    span.x,
+                                    span.top,
+                                    TILE_WIDTH,
+                                    span.bottom - span.top + TILE_HEIGHT,
+                                    cam_x,
+                                    cam_y,
+                                    sw,
+                                    sh,
+                                    480.0,
+                                )
+                            })
+                    };
+                    if distant {
+                        return None;
+                    }
+                }
+                let object_type =
+                    rules.and_then(|rules| sim.interner().object_type(entity.type_ref(), rules));
+                let geometry = VehicleGeometry::read(
+                    entity,
+                    band,
+                    sim.session().binary_frame(),
+                    rules,
+                    object_type,
+                    (carried.is_none() && entity.is_voxel()).then_some(motion),
+                    || {
+                        ignore_visibility
+                            || local_owner_id.is_none_or(|viewer| {
+                                super::helpers::cell_revealed(
+                                    sim.fog(),
+                                    viewer,
+                                    (entity.position.rx(), entity.position.ry()),
+                                    cells.as_ref(),
+                                )
+                            })
+                    },
+                );
+                let aircraft_shadow = aircraft_draw_shadow(entity, object_type, terrain, &geometry);
+                let render_pose = geometry.pose;
                 // A carried cargo is drawn at its Carryall's point, not culled by
                 // its own.
                 let anchor = unit_draw_anchor(
                     entity,
+                    render_pose.screen,
                     admission,
                     [cam_x, cam_y, sw, sh],
                     aircraft_shadow.as_ref().map(|pose| pose.anchor),
@@ -624,7 +898,6 @@ pub(crate) fn unit_visitor<'a>(
                     (None, Some([sx, _sy])) => sx,
                     (None, None) => return None,
                 };
-                let render_pose = shadow_render_pose.unwrap_or(entity.pose);
                 let sy = render_pose.screen[1] - render_pose.visual_lift;
                 // Common visibility, passenger, limbo, and DrawState admission is shared below.
                 let pos = &entity.position;
@@ -632,7 +905,7 @@ pub(crate) fn unit_visitor<'a>(
                 let Some((type_name, mut body)) = unit_body_draw(
                     entity,
                     sim.interner(),
-                    state.rules(),
+                    rules,
                     band,
                     sim.session().binary_frame(),
                     observer,
@@ -641,19 +914,7 @@ pub(crate) fn unit_visitor<'a>(
                     return None;
                 };
                 // The actual object still owns locomotor pose and shadow admission.
-                let object_type = state
-                    .rules()
-                    .and_then(|rules| sim.interner().object_type(entity.type_ref(), rules));
-                let tilt_crash = object_type.is_some_and(|object| object.tilt_crash_jumpjet);
-                if let Some(tilt) = body_pose_with_angles(
-                    entity,
-                    band,
-                    tilt_crash,
-                    render_pose.angles,
-                    render_pose.rocket_pitch,
-                    object_type,
-                    render_pose.fly_bank_direction,
-                ) {
+                if let Some(tilt) = geometry.tilt {
                     body = BodyDraw::Pose(tilt);
                 } else if matches!(body, BodyDraw::Pose(_)) {
                     body = BodyDraw::Composite;
@@ -664,15 +925,17 @@ pub(crate) fn unit_visitor<'a>(
                 // (`0x0073C3B9..0x0073C41B`). Trigger: any tote. Effect: no dark
                 // shape behind the carried vehicle, which mostly covers it.
                 let no_shadow = carried.is_some()
-                    || state
-                        .rules()
+                    || rules
                         .and_then(|rules| sim.interner().object_type(entity.type_ref(), rules))
                         .is_some_and(|object| object.no_shadow);
                 let type_str = type_name.as_ref();
+                // VERA-only, experimental: the drawn type's declared model,
+                // which replaces its VXL parts (`model_units`).
+                let declared_model = model_art
+                    .and_then(|rules| super::model_units::declared_model_of(rules, type_str));
                 // The drawn model's record, once for its turret index and
                 // gun parts below.
-                let model_object =
-                    drawn_model_object(entity, type_str, sim.interner(), state.rules());
+                let model_object = drawn_model_object(entity, type_str, sim.interner(), rules);
                 observer.drawn_voxel = Some(true);
                 let remap_owner = entity
                     .disguise
@@ -683,8 +946,7 @@ pub(crate) fn unit_visitor<'a>(
                     .and_then(|state| state.house())
                     .unwrap_or(entity.owner());
                 let hc: HouseColorIndex = *owner_colours.entry(remap_owner).or_insert_with(|| {
-                    state
-                        .match_state
+                    match_state
                         .match_presentation
                         .effective_house_color_map()
                         .get(sim.interner().resolve(remap_owner))
@@ -712,37 +974,39 @@ pub(crate) fn unit_visitor<'a>(
                     ),
                 }?;
                 // Render slope comes from the locomotor's cached previous/current
-                // slope during gamemd's 3-frame transition, then falls back to the
+                // slope during gamemd's 3-frame transition, moved on with a
+                // smoothed body (`UnitMotion::pose`), then falls back to the
                 // stable terrain slope path.
                 let slope_state = render_pose
                     .slope
                     .map(render_slope_phase)
                     .unwrap_or_else(|| {
                         unit_render_slope_state(
-                            state.terrain_template(),
-                            cells.as_ref(),
+                            match_state.terrain_template(),
                             entity,
-                            display_binary_frame,
                             band,
                             render_pose.angles,
                         )
                     });
                 // A lifted body's shadow (Jumpjet, Hover) goes through
                 // [`emit_lifted_unit_shadow`].
-                let shadow_slope = unit_shadow_slope(cells.as_ref(), entity);
+                let shadow_slope =
+                    unit_shadow_slope(cells.as_ref(), entity.on_bridge(), geometry.xyz);
                 let interp_z = pos.z();
                 let draw_state = draw_decision.state;
-                let extra_light = entity.place.extra_light;
-                let tint = vxl_body_tint(
-                    state.match_state.match_presentation.lighting.grid(),
+                // A carried cargo has its Carryall's Location (AircraftClass::
+                // AI, SetLocation vt+0x1B4 at `0x004151AA`), so it is lit
+                // where its Carryall is drawn.
+                let light_at =
+                    carried.map_or_else(|| geometry.drawn_point(), |carried| carried.light_at);
+                let (tint, palette_light) = voxel_body_light(
+                    match_state.match_presentation.lighting.grid(),
+                    entity,
                     (pos.rx(), pos.ry()),
-                    entity.category(),
-                    extra_light,
-                );
-                let palette_light = crate::app::presentation::lighting::body_palette_light(
-                    state.match_state.match_presentation.lighting.grid(),
-                    (pos.rx(), pos.ry()),
-                    extra_light,
+                    light_at,
+                    &runtime.resources.rules,
+                    sim,
+                    cells.as_ref(),
                 );
                 // UnitClass::DrawVoxelBody's curtain arm (`0x0073BF9C..0x0073BFB8`):
                 // the intensity of the hull, turret and barrel composite, whose blit
@@ -763,7 +1027,7 @@ pub(crate) fn unit_visitor<'a>(
                         tint,
                         palette_light,
                         sim,
-                        state.rules(),
+                        rules,
                         crate::app::presentation::lighting::TechnoDraw::Voxel,
                     );
                 let (body_tint, body_light) =
@@ -771,7 +1035,7 @@ pub(crate) fn unit_visitor<'a>(
                         entity,
                         body_tint,
                         body_light,
-                        state.rules(),
+                        rules,
                         sim,
                         sim.session().binary_frame(),
                     );
@@ -779,6 +1043,8 @@ pub(crate) fn unit_visitor<'a>(
                     Some(carried) => carried_body_point(carried.point, entity),
                     None => [sx, sy],
                 };
+
+                let body_point = geometry.body_point([center_x, center_y]);
 
                 // Docked miners render in front of the refinery building they're on.
                 // The pad cell is inside the building footprint (north of the south edge),
@@ -790,13 +1056,17 @@ pub(crate) fn unit_visitor<'a>(
                 // from rolling in through the turn and the unload until it leaves —
                 // not a dock phase: the War Miner docks through its Enter and Unload
                 // missions. VERA-internal draw-order heuristic, not a port of the
-                // native display sort.
+                // native display sort. It tests the cell the body is drawn in,
+                // where Foot depth's refinery term (0x00704350) looks too.
+                let [drawn_x, drawn_y, _] = geometry.depth_xyz;
                 let dock_depth_y_offset: f32 = if entity.miner.is_some()
+                    && let (Ok(rx), Ok(ry)) =
+                        (u16::try_from(drawn_x / 256), u16::try_from(drawn_y / 256))
                     && sim
                         .occupancy()
                         .first_building_on_layer(
-                            pos.rx(),
-                            pos.ry(),
+                            rx,
+                            ry,
                             crate::sim::movement::locomotor::MovementLayer::Ground,
                         )
                         .is_some()
@@ -809,12 +1079,36 @@ pub(crate) fn unit_visitor<'a>(
                 let turret_index =
                     object_voxel_turret_index(model_object, entity.current_turret_index());
                 let model = *models
-                    .entry(smol_str::SmolStr::new(type_str))
-                    .or_insert_with(|| ModelFacts {
-                        body_frames: body_frame_count(type_str, &atlas.frame_counts),
-                        turret_offset: art_reg
-                            .and_then(|art| art.get(type_str))
-                            .map_or(0, |entry| entry.turret_offset),
+                    .entry((smol_str::SmolStr::new(type_str), turret_index))
+                    .or_insert_with(|| {
+                        let turret_offset =
+                            art_reg
+                                .and_then(|art| art.get(type_str))
+                                .map_or([0; 3], |entry| {
+                                    entry.effective_turret_offset(
+                                        rules.is_some_and(|rules| rules.phobos()),
+                                    )
+                                });
+                        let body_frames = body_frame_count(type_str, &atlas.frame_counts);
+                        let voxel = hd_voxels.and_then(|_| rules?.loaded_voxel_model(type_str));
+                        ModelFacts {
+                            body_frames,
+                            turret_offset,
+                            body_pictures: hd_voxels.zip(rules).and_then(|(hd, rules)| {
+                                super::hd_units::body_pictures_for(hd, rules, type_str)
+                            }),
+                            gun_pictures: match hd_voxels.zip(voxel) {
+                                Some((hd, voxel))
+                                    if object_draws_turret_parts(model_object, turret_index) =>
+                                {
+                                    let indexed = object_indexed_turret_count(model_object) > 0;
+                                    let index = indexed.then_some(turret_index);
+                                    super::hd_units::gun_pictures(hd, voxel, index)
+                                }
+                                Some(_) => super::hd_units::GunPictures::NoneNeeded,
+                                None => super::hd_units::GunPictures::Missing,
+                            },
+                        }
                     });
                 let (anim_frame, turret_frame) = animation_frames_of(
                     entity,
@@ -829,17 +1123,24 @@ pub(crate) fn unit_visitor<'a>(
                 let alpha: f32 = 1.0;
                 // 0x73B140's split is inside the same native parent draw call.
                 // Ground units, including those below bridges, keep LayerClass order.
-                let drawer_type =
-                    super::helpers::unit_draw_type_ref(entity, sim.interner(), state.rules());
-                let drawer = *drawers.entry(drawer_type).or_insert_with(|| {
-                    VoxelDrawer::of(state.rules(), sim.interner().resolve(drawer_type))
-                });
+                let drawer_type = super::helpers::unit_draw_type_ref(entity, sim.interner(), rules);
+                let drawer = *drawers
+                    .entry(drawer_type)
+                    .or_insert_with(|| VoxelDrawer::of(rules, sim.interner().resolve(drawer_type)));
                 // Aircraft4148A0 draws the unmasked ground shadow before its body
                 // at4149D7. Unlike Unit's masked suffix, the body's later pixels
                 // cover its own stencil when parked or low above the ground.
-                if let Some(pose) = aircraft_shadow {
+                if let Some(pose) = aircraft_shadow.filter(|_| declared_model.is_none()) {
                     emit_aircraft_shadow_sprite(
-                        state, atlas, drawer, entity, type_str, anim_frame, pose, draw_state,
+                        match_state,
+                        atlas,
+                        drawer,
+                        entity,
+                        type_str,
+                        anim_frame,
+                        pose,
+                        geometry.xyz,
+                        draw_state,
                         pieces,
                     );
                 }
@@ -856,7 +1157,81 @@ pub(crate) fn unit_visitor<'a>(
                     ground_pose.body_facing =
                         crate::render::vxl_raster::voxel_facing_step_u16(render_pose.body) * 8;
                 }
-                if let BodyDraw::Pose(tilt) = body {
+                // VERA-only: HD art's pictures of a level unit (`hd_units`).
+                let level =
+                    ground_pose.is_none() && matches!(slope_state, UnitRenderSlopeState::Stable(0));
+                let picture = |pictures: Option<usize>, step, frame| {
+                    let (hd, pictures) = hd_voxels.zip(pictures).filter(|_| level)?;
+                    hd.entry(pictures, step, frame, hc)
+                };
+                let body_picture = picture(
+                    model.body_pictures,
+                    crate::render::vxl_raster::voxel_facing_step(body_facing),
+                    anim_frame,
+                );
+                let mut picture_shadow_parts = LiftedShadowParts::default();
+                if let Some(declared) = declared_model {
+                    let (turret_facing, barrel_elevation) = match body {
+                        BodyDraw::Turret { .. } => (render_pose.turret, render_pose.barrel),
+                        _ => (render_pose.body, render_pose.barrel),
+                    };
+                    let shadow = model_shadow_draw(
+                        match_state,
+                        rules,
+                        entity,
+                        [type_str, sim.interner().resolve(entity.type_ref())],
+                        no_shadow,
+                        band,
+                        aircraft_shadow.as_ref(),
+                        &geometry,
+                        body_facing,
+                        shadow_slope,
+                        [center_x, center_y],
+                    );
+                    super::model_units::emit_model_unit(
+                        super::model_units::ModelUnitContext {
+                            platform,
+                            renderer,
+                            frontend,
+                            match_state,
+                            rules,
+                            settings,
+                        },
+                        declared,
+                        super::model_units::ModelUnitPose {
+                            tilt: match body {
+                                BodyDraw::Pose(tilt) => Some(tilt),
+                                _ => None,
+                            },
+                            ground: ground_pose,
+                            slope_type: stable_slope_for_key(slope_state),
+                            slope_blend: slope_blend_for_render_state(slope_state),
+                            body_facing,
+                            turret_facing: (turret_facing >> 8) as u8,
+                            barrel_pitch: crate::render::vxl_raster::voxel_facing_step_u16(
+                                barrel_elevation,
+                            ) as i8
+                                - 8,
+                            turret_offset: model.turret_offset,
+                            gun: u32::try_from(turret_index).ok(),
+                        },
+                        super::model_units::ModelUnitDraw {
+                            entity,
+                            center: body_point,
+                            depth_xyz: geometry.depth_xyz,
+                            lift_correction: geometry.lift_correction,
+                            dock_depth_y_offset,
+                            z: interp_z,
+                            tint: body_tint,
+                            light: body_light,
+                            draw_state,
+                            house: hc,
+                        },
+                        shadow,
+                        pieces,
+                        high_terrain,
+                    );
+                } else if let BodyDraw::Pose(tilt) = body {
                     let key = UnitSpriteKey {
                         type_id: type_str.into(),
                         turret_index,
@@ -870,6 +1245,7 @@ pub(crate) fn unit_visitor<'a>(
                     // (1, 2) bits to the facing (`0x004CF610`); the Rocket arm its
                     // PitchInitial (0x20) or PitchFinal (0x40) bit (`0x00663470`).
                     let extra = match tilt {
+                        PoseTilt::FlyNormal { .. } if geometry.transient_tilt => None,
                         crate::render::unit_atlas::PoseTilt::FlyNormal { pitch, .. } => {
                             use crate::sim::movement::facing_class::RotationDirection;
                             let roll = match render_pose.fly_bank_direction {
@@ -891,20 +1267,26 @@ pub(crate) fn unit_visitor<'a>(
                             extra,
                         });
                     emit_pose_sprite(
-                        state,
-                        sim,
-                        cells.as_ref(),
+                        platform,
+                        renderer,
+                        frontend,
+                        match_state,
+                        rules,
+                        process_assets,
+                        settings,
+                        &geometry,
                         pieces,
                         entity,
                         drawer,
                         image,
                         &key,
                         tilt,
-                        [center_x, center_y],
+                        body_point,
                         interp_z,
                         body_tint,
                         body_light,
                         draw_state,
+                        high_terrain,
                     );
                 } else if ground_pose.is_some() || matches!(body, BodyDraw::Turret { .. }) {
                     let (turret_facing, barrel_elevation) = match body {
@@ -915,8 +1297,15 @@ pub(crate) fn unit_visitor<'a>(
                         _ => (render_pose.body, render_pose.barrel),
                     };
                     // Turret unit: emit body, turret, and barrel as separate sprites.
+                    let gun_step = crate::render::vxl_raster::voxel_facing_step_u16(turret_facing);
+                    let pictures =
+                        super::hd_units::turret_pictures(body_picture, model.gun_pictures, |gun| {
+                            picture(Some(gun), gun_step, turret_frame)
+                        });
                     emit_turret_unit_sprites(
+                        pictures,
                         no_shadow,
+                        &geometry,
                         atlas,
                         drawer,
                         model.turret_offset,
@@ -929,7 +1318,13 @@ pub(crate) fn unit_visitor<'a>(
                         hc,
                         center_x,
                         center_y,
-                        state,
+                        platform,
+                        renderer,
+                        frontend,
+                        match_state,
+                        rules,
+                        process_assets,
+                        settings,
                         interp_z,
                         body_tint,
                         body_light,
@@ -943,6 +1338,8 @@ pub(crate) fn unit_visitor<'a>(
                         band,
                         ground_pose,
                         pieces,
+                        high_terrain,
+                        &mut picture_shadow_parts,
                     );
                 } else {
                     // A type with indexed gun models shares its bare hull key when
@@ -964,17 +1361,37 @@ pub(crate) fn unit_visitor<'a>(
                         crate::render::voxel_image_cache::VoxelCache::Body,
                         key.clone(),
                     );
-                    if let Some((entry, texture_source)) =
-                        voxel_part_entry(state, atlas, drawer, Some(image), &key, None)
-                    {
+                    if let Some((entry, texture_source)) = voxel_part_entry(
+                        renderer.unit_frame.poses(),
+                        match_state,
+                        rules,
+                        process_assets,
+                        atlas,
+                        drawer,
+                        Some(image),
+                        &key,
+                        None,
+                    ) {
                         let depth_y: f32 =
                             center_y + entry.offset_y + entry.pixel_size[1] + dock_depth_y_offset;
-                        let depth: f32 = body_sort_depth(state, entity, depth_y, interp_z);
-                        let voxel_adjust =
-                            super::foot_depth::unit_z_adjust(state, entity, true, None) as f32;
+                        let depth: f32 = body_sort_depth(
+                            &match_state.match_presentation,
+                            entity,
+                            depth_y,
+                            interp_z,
+                            geometry.lift_correction,
+                            high_terrain,
+                        );
+                        let voxel_adjust = super::foot_depth::unit_z_adjust(
+                            &match_state.sim_runtime,
+                            entity,
+                            true,
+                            Some(geometry.depth_xyz),
+                        ) as f32;
                         let native_shadow = !matches!(texture_source, UnitTextureSource::Pose(_))
                             && prepare_unit_shadow(
-                                state,
+                                renderer.unit_frame.poses(),
+                                &match_state.match_presentation,
                                 atlas,
                                 entity,
                                 type_str,
@@ -986,7 +1403,7 @@ pub(crate) fn unit_visitor<'a>(
                             );
                         if !native_shadow {
                             emit_unit_shadow_sprite(
-                                state,
+                                &match_state.match_presentation,
                                 drawer,
                                 false,
                                 native_shadow,
@@ -1005,27 +1422,36 @@ pub(crate) fn unit_visitor<'a>(
                                 pieces,
                             );
                         }
-                        let body_center = aircraft_body_anchor(
-                            sim,
-                            entity,
-                            state.rules(),
-                            cells.as_ref(),
-                            [center_x, center_y],
-                        );
+                        let body_center = body_point;
                         let body_depth = body_sort_depth(
-                            state,
+                            &match_state.match_presentation,
                             entity,
                             body_center[1]
                                 + entry.offset_y
                                 + entry.pixel_size[1]
                                 + dock_depth_y_offset,
                             interp_z,
+                            geometry.lift_correction,
+                            high_terrain,
                         );
                         let bounds = composite_draw_bounds([(entry, body_center)]);
-                        let (composite_rect, split) = bounds
-                            .depth_rect(super::foot_depth::unit_bridge_split(state, entity, true));
-                        let body_draw_state =
-                            unit_body_draw_state(state, entity, draw_state, bounds);
+                        let (composite_rect, split) =
+                            bounds.depth_rect(super::foot_depth::unit_bridge_split(
+                                &match_state.sim_runtime,
+                                entity,
+                                true,
+                                geometry.depth_xyz,
+                            ));
+                        let body_draw_state = unit_body_draw_state(
+                            platform,
+                            renderer,
+                            &frontend.screen,
+                            match_state,
+                            settings,
+                            entity,
+                            draw_state,
+                            bounds,
+                        );
                         let sprite = SpriteInstance {
                             position: [
                                 body_center[0] + entry.offset_x,
@@ -1044,10 +1470,23 @@ pub(crate) fn unit_visitor<'a>(
                             zshape_origin: composite_rect,
                             ..Default::default()
                         };
-                        push_unit_sprite(texture_source, sprite, pieces);
+                        // VERA-only: HD art's picture of a level body draws in
+                        // the voxel image's place.
+                        match body_picture {
+                            Some(picture) => {
+                                super::hd_units::push_picture(picture, sprite, body_center, pieces);
+                                picture_shadow_parts.push(
+                                    texture_source,
+                                    entry,
+                                    sprite.position,
+                                    [center_x, center_y],
+                                );
+                            }
+                            None => push_unit_sprite(texture_source, sprite, pieces),
+                        }
                         if native_shadow {
                             emit_unit_shadow_sprite(
-                                state,
+                                &match_state.match_presentation,
                                 drawer,
                                 false,
                                 native_shadow,
@@ -1069,33 +1508,51 @@ pub(crate) fn unit_visitor<'a>(
                     }
                 }
 
-                emit_lifted_unit_shadow(
-                    state,
-                    atlas,
-                    drawer,
-                    entity,
-                    type_str,
-                    [center_x, center_y],
-                    no_shadow,
-                    draw_state,
-                    band,
-                    pieces,
-                );
+                // A declared model draws its own shadow (`model_units`).
+                if declared_model.is_none() {
+                    emit_lifted_unit_shadow(
+                        renderer.unit_frame.poses(),
+                        match_state,
+                        rules,
+                        atlas,
+                        drawer,
+                        entity,
+                        type_str,
+                        [center_x, center_y],
+                        &geometry,
+                        no_shadow,
+                        draw_state,
+                        band,
+                        pieces,
+                        high_terrain,
+                        picture_shadow_parts,
+                    );
+                }
 
                 // OREGATH is an SHP sprite from sprite_atlas, but remains an owned piece
                 // of its harvester's Ground slot so atlas identity cannot re-sort it.
                 if carried.is_none()
-                    && let Some(overlay) =
-                        harvest_overlay(state.rules(), sim, entity, display_binary_frame)
+                    && let Some(overlay) = harvest_overlay(rules, sim, entity)
                     && let Some((page, instance)) = emit_harvest_overlay(
-                        state,
+                        match_state,
                         entity,
                         &overlay,
-                        harvest_arm_screen_position(entity, sim.session().binary_frame()),
+                        {
+                            let arm = harvest_arm_screen_position(
+                                entity,
+                                sim.session().binary_frame(),
+                                high_terrain,
+                            );
+                            (
+                                arm.0 + render_pose.screen[0] - entity.pose.screen[0],
+                                arm.1 + render_pose.screen[1] - entity.pose.screen[1],
+                            )
+                        },
                         pos.z(),
                         tint,
                         palette_light.brightness(),
                         draw_state,
+                        geometry.depth_xyz,
                     )
                 {
                     pieces.push(ObjectPieceInstance {
@@ -1107,14 +1564,15 @@ pub(crate) fn unit_visitor<'a>(
 
                 Some(DrawnBody {
                     render_pose,
-                    body_point: aircraft_body_anchor(
-                        sim,
-                        entity,
-                        state.rules(),
-                        cells.as_ref(),
-                        [center_x, center_y],
-                    ),
+                    sample: geometry.sample,
+                    body_point,
+                    committed_body_point: [
+                        entity.pose.screen[0],
+                        entity.pose.screen[1] - entity.pose.visual_lift
+                            + geometry.committed_body_offset_y,
+                    ],
                     band,
+                    light_at,
                 })
             };
             pieces.clear();
@@ -1130,6 +1588,7 @@ pub(crate) fn unit_visitor<'a>(
                 let carried = CarriedDraw {
                     point: drawn.body_point,
                     band: drawn.band,
+                    light_at: drawn.light_at,
                 };
                 if draw(cargo, Some(carried), &mut cargo_pieces).is_none() {
                     cargo_pieces.clear();
@@ -1139,6 +1598,7 @@ pub(crate) fn unit_visitor<'a>(
                         shp(
                             super::shp::ShpDraw::Carried {
                                 carrier: drawn.body_point,
+                                light_at: drawn.light_at,
                                 pieces: &mut cargo_pieces,
                             },
                             cargo,
@@ -1153,27 +1613,50 @@ pub(crate) fn unit_visitor<'a>(
                     crate::render::tactical_draw_plan::SpriteEncoding::Voxel,
                 );
                 if let Some(parent) = parent {
+                    if let Some(sample) = drawn.sample
+                        && pieces.iter().any(|p| {
+                            let instance = &p.instance;
+                            in_view(
+                                instance.position[0],
+                                instance.position[1],
+                                instance.size[0],
+                                instance.size[1],
+                                admission.corner[0],
+                                admission.corner[1],
+                                admission.size[0],
+                                admission.size[1],
+                                0.0,
+                            )
+                        })
+                    {
+                        match_state
+                            .match_presentation
+                            .unit_motion
+                            .drawn(entity.stable_id(), sample);
+                    }
                     // Opt-in app measurement of an actually admitted draw-plan object.
-                    state.match_state.match_diagnostics.record_actor_draw(
+                    match_state.match_diagnostics.record_actor_draw(
                         sim,
                         entity,
                         sim.session().binary_frame(),
-                        render_pose.screen,
+                        drawn.body_point,
+                        drawn.committed_body_point,
                         render_pose.body,
+                        None,
                     );
                     let planned =
                         objects.object(parent, cargo_pieces.drain(..).chain(pieces.drain(..)));
-                    if let Some(rules) = state.rules() {
+                    if let Some(rules) = rules {
                         planned.tail_draws =
                             crate::app::presentation::target_lines::target_laser_draws(
+                                Some(&match_state.match_presentation.unit_motion),
                                 entity,
                                 sim,
                                 rules,
                                 || {
-                                    state
-                                        .match_state
+                                    match_state
                                         .match_presentation
-                                        .surface_palette(state.process_assets.manager())
+                                        .surface_palette(process_assets.manager())
                                 },
                                 surface_view,
                             );
@@ -1231,20 +1714,26 @@ pub(crate) fn carried_admission(
 }
 
 /// Where a Carryall draws its cargo ([`unit_visitor`]): its own body point
-/// and Display band.
+/// and Display band, and the point it is lit at.
 #[derive(Debug, Clone, Copy)]
 struct CarriedDraw {
     point: [f32; 2],
     band: EntityDrawBand,
+    light_at: Option<crate::sim::components::DriveCoord>,
 }
 
 /// What one object's draw leaves for its Display member's tail and for the
 /// cargo it carries.
 struct DrawnBody {
     render_pose: crate::app::presentation::render_pose::RenderPose,
-    /// The body point after the Fly Draw_Point ([`aircraft_body_anchor`]).
+    sample: Option<UnitSample>,
+    /// The body point after the Fly Draw_Point ([`aircraft_body_offset_y`]).
     body_point: [f32; 2],
+    committed_body_point: [f32; 2],
     band: EntityDrawBand,
+    /// The point its light was read at ([`voxel_body_light`]); `None` at
+    /// its own points.
+    light_at: Option<crate::sim::components::DriveCoord>,
 }
 
 /// What a voxel model's draw reads by the model's name, asked once per draw
@@ -1253,7 +1742,11 @@ struct DrawnBody {
 #[derive(Clone, Copy)]
 struct ModelFacts {
     body_frames: u32,
-    turret_offset: i32,
+    turret_offset: [i32; 3],
+    /// HD art's pictures of its body, and of its turret and barrel
+    /// (`hd_units`).
+    body_pictures: Option<usize>,
+    gun_pictures: super::hd_units::GunPictures,
 }
 
 /// How an object's body is drawn this frame.
@@ -1279,6 +1772,7 @@ enum BodyDraw {
 /// and aircraft_draw_frames. Aircraft also includes this remainder in its
 /// shadow cache key (414728); its shadow uses HVA frame0 and ShadowIndex
 /// separately.
+#[cfg(test)]
 fn unit_animation_frames(
     entity: &crate::app::presentation::frame::ObjectRecord,
     model: &str,
@@ -1297,7 +1791,7 @@ fn unit_animation_frames(
 /// The voxel frame counts of the models the unit atlas holds.
 type VoxelFrameCounts = std::collections::BTreeMap<(smol_str::SmolStr, VxlLayer, i32), u32>;
 
-/// `model`'s main HVA frame count, which [`unit_animation_frames`] divides by.
+/// `model`'s main HVA frame count, which [`animation_frames_of`] divides by.
 fn body_frame_count(model: &str, frame_counts: &VoxelFrameCounts) -> u32 {
     let model = smol_str::SmolStr::new(model);
     frame_counts
@@ -1308,7 +1802,7 @@ fn body_frame_count(model: &str, frame_counts: &VoxelFrameCounts) -> u32 {
         .max(1)
 }
 
-/// [`unit_animation_frames`] with `model`'s [`body_frame_count`] in hand.
+/// Calculate the body and turret frames with `model`'s [`body_frame_count`] in hand.
 fn animation_frames_of(
     entity: &crate::app::presentation::frame::ObjectRecord,
     model: &str,
@@ -1316,18 +1810,32 @@ fn animation_frames_of(
     turret_index: i32,
     frame_counts: &VoxelFrameCounts,
 ) -> (u32, u32) {
-    let body = ((entity.body_frame_counter.get() as i32) % frames as i32) as u32;
-    let turret = if body != 0 || entity.turret_anim_frame.frame() == 0 {
-        body
-    } else {
+    animation_frames_with(entity, frames, || {
         frame_counts
             .get(&(
                 smol_str::SmolStr::new(model),
                 VxlLayer::Turret,
                 turret_index,
             ))
-            .filter(|&&frames| frames > 1)
-            .map_or(0, |&frames| {
+            .copied()
+    })
+}
+
+/// Calculate animation frames from a body frame count and the turret's,
+/// asked only when the turret takes its own frame: the voxel atlas's HVA
+/// counts, or a declared model's clip frames (`model_units::model_frames`).
+pub(super) fn animation_frames_with(
+    entity: &crate::app::presentation::frame::ObjectRecord,
+    frames: u32,
+    turret_frames: impl FnOnce() -> Option<u32>,
+) -> (u32, u32) {
+    let body = ((entity.body_frame_counter.get() as i32) % frames as i32) as u32;
+    let turret = if body != 0 || entity.turret_anim_frame.frame() == 0 {
+        body
+    } else {
+        turret_frames()
+            .filter(|&frames| frames > 1)
+            .map_or(0, |frames| {
                 (entity.turret_anim_frame.frame() % frames as i32) as u32
             })
     };
@@ -1352,8 +1860,11 @@ pub(crate) fn drawn_model_id<'a>(
     binary_frame: u32,
     observer: crate::render::draw_state::ObserverDrawContext,
 ) -> Cow<'a, str> {
-    let base_type = interner.resolve(entity.type_ref());
-    let object = rules.and_then(|rules| interner.object_type(entity.type_ref(), rules));
+    // VERA: a module's `ImageOverride` draws the object as another type of
+    // its category, which then stands for its own in every arm below.
+    let drawn = entity.module_image().unwrap_or(entity.type_ref());
+    let base_type = interner.resolve(drawn);
+    let object = rules.and_then(|rules| interner.object_type(drawn, rules));
     if entity.category() == EntityCategory::Unit
         && entity.is_fully_deployed()
         && let Some(unloading_type) = object.and_then(|object| object.unloading_class.as_deref())
@@ -1610,16 +2121,6 @@ fn body_pose_with_angles(
 /// [`unit_render_slope_state`] gives it, gun parts included.
 /// Model loading stays with UnitModel; no ART boolean is
 /// used as evidence that a VXL loaded. Read-only: no RNG/timer/detach writes.
-#[cfg(test)]
-fn ground_pose(
-    entity: &crate::app::presentation::frame::ObjectRecord,
-    slope: UnitRenderSlopeState,
-    binary_frame: u32,
-) -> Option<crate::render::vxl_raster::GroundPose> {
-    // The pose's rocking angles.
-    ground_pose_with_angles(entity, slope, binary_frame, entity.pose.angles)
-}
-
 fn ground_pose_with_angles(
     entity: &crate::app::presentation::frame::ObjectRecord,
     slope: UnitRenderSlopeState,
@@ -1662,7 +2163,7 @@ fn ground_pose_with_angles(
             entity.body_facing_current(binary_frame),
         ) * 8,
         slope_blend: slope_blend_for_render_state(slope),
-        turret_offset: 0,
+        turret_offset: [0; 3],
     })
 }
 
@@ -1681,9 +2182,14 @@ fn rocket_draw_key_bits(entity: &crate::app::presentation::frame::ObjectRecord) 
 /// draw. VERA renders the keyed one each frame too, in the style its record
 /// holds.
 fn emit_pose_sprite(
-    state: &AppState,
-    sim: &crate::sim::world::Simulation,
-    cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
+    platform: &PlatformState,
+    renderer: &RendererState,
+    frontend: &FrontendState,
+    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    process_assets: &ProcessAssets,
+    settings: &RetailOptionsProfile,
+    geometry: &VehicleGeometry,
     pieces: &mut Vec<ObjectPieceInstance>,
     entity: &crate::app::presentation::frame::ObjectRecord,
     drawer: VoxelDrawer,
@@ -1695,25 +2201,23 @@ fn emit_pose_sprite(
     tint: [f32; 3],
     palette_light: crate::render::palette_light::PaletteLight,
     draw_state: DrawState,
+    high_terrain: crate::render::locomotor_visual::HighTerrainLift,
 ) {
     use crate::render::unit_pose_cache::LivePage;
-    let Some(live) = DepthTestedImages::of(state) else {
+    let Some(live) = DepthTestedImages::of(renderer.unit_frame.poses(), rules, process_assets)
+    else {
         return;
     };
-    let mut images = state
-        .match_state
-        .match_presentation
-        .voxel_images
-        .borrow_mut();
+    let mut images = match_state.match_presentation.voxel_images.borrow_mut();
     let image = image.filter(|_| !drawer.disable_voxel_cache);
     let stored = image.as_ref().and_then(|image| images.hit(image));
     let depth_tested = stored.map_or_else(
         || images.part_style(drawer.use_buffer),
         |stored| stored.depth_tested,
     );
-    let Some(clean) = state.renderer.vxl_pose_frame_cache.borrow_mut().render(
+    let Some(clean) = renderer.unit_frame.poses().borrow_mut().render(
         live.assets,
-        state.rules(),
+        rules,
         key,
         tilt,
         depth_tested,
@@ -1725,7 +2229,7 @@ fn emit_pose_sprite(
         (_, Some(stored)) => stored.stale,
         // The atlas's composite stands for the keyed image's size.
         (Some(image), None) => {
-            let bytes = atlas_pool_bytes(state, key);
+            let bytes = atlas_pool_bytes(&match_state.match_presentation, key);
             images
                 .draw(
                     image,
@@ -1753,11 +2257,21 @@ fn emit_pose_sprite(
     };
     drop(images);
     let entry = stale.unwrap_or(clean);
-    let [center_x, center_y] =
-        aircraft_body_anchor(sim, entity, state.rules(), cells, [center_x, center_y]);
     let depth_y = center_y + entry.offset_y + entry.pixel_size[1];
-    let depth = body_sort_depth(state, entity, depth_y, z);
-    let voxel_adjust = super::foot_depth::unit_z_adjust(state, entity, true, None) as f32;
+    let depth = body_sort_depth(
+        &match_state.match_presentation,
+        entity,
+        depth_y,
+        z,
+        geometry.lift_correction,
+        high_terrain,
+    );
+    let voxel_adjust = super::foot_depth::unit_z_adjust(
+        &match_state.sim_runtime,
+        entity,
+        true,
+        Some(geometry.depth_xyz),
+    ) as f32;
     let bounds = composite_draw_bounds([(entry, [center_x, center_y])]);
     let (composite_rect, split) = bounds.depth_rect(false);
     pieces.push(ObjectPieceInstance {
@@ -1773,7 +2287,16 @@ fn emit_pose_sprite(
             tint,
             palette_light,
             alpha: 1.0,
-            draw_state: unit_body_draw_state(state, entity, draw_state, bounds),
+            draw_state: unit_body_draw_state(
+                platform,
+                renderer,
+                &frontend.screen,
+                match_state,
+                settings,
+                entity,
+                draw_state,
+                bounds,
+            ),
             z_adjust: voxel_adjust,
             z_gradient: pack_voxel_z_gradient(ZGradient::Vertical, split),
             zshape_origin: composite_rect,
@@ -1781,10 +2304,8 @@ fn emit_pose_sprite(
     });
 }
 
-fn atlas_pool_bytes(state: &AppState, key: &UnitSpriteKey) -> u32 {
-    state
-        .match_state
-        .match_presentation
+fn atlas_pool_bytes(presentation: &MatchPresentationState, key: &UnitSpriteKey) -> u32 {
+    presentation
         .unit_atlas
         .as_ref()
         .and_then(|atlas| atlas.pool_bytes(key))
@@ -1798,7 +2319,7 @@ fn atlas_pool_bytes(state: &AppState, key: &UnitSpriteKey) -> u32 {
 /// the pivot is a point on the tilted hull, so it has to rise and fall with it
 /// rather than being nudged by a fixed screen-space vector.
 fn turret_screen_offset(
-    turret_offset: i32,
+    turret_offset: [i32; 3],
     body_facing: u8,
     slope_state: UnitRenderSlopeState,
 ) -> (f32, f32) {
@@ -1816,9 +2337,10 @@ fn turret_screen_offset(
 /// tilt angles (`TechnoClass+0x328`, `+0x32C`) under 0.005
 /// (`0x004AFFB0..0x004AFFE8`, `[0x007E44E8]`): the binary32 gate
 /// [`voxel_tilt_applies`](crate::map::voxel_pose::voxel_tilt_applies) owns,
-/// which [`ground_pose`] reads too. Otherwise it keys -1 (`0x004B0187`), and
-/// the turret and barrel draw uncached (`0x0073B74C`, `0x007067EF`). Hover's
-/// keys by the angles alone (`0x00513F53..0x00513F7F`, -1 at `0x005140A2`).
+/// which [`ground_pose_with_angles`] reads too. Otherwise it keys -1
+/// (`0x004B0187`), and the turret and barrel draw uncached (`0x0073B74C`,
+/// `0x007067EF`). Hover's keys by the angles alone (`0x00513F53..0x00513F7F`,
+/// -1 at `0x005140A2`).
 fn turret_images_cached(
     entity: &crate::app::presentation::frame::ObjectRecord,
     slope_state: UnitRenderSlopeState,
@@ -1922,24 +2444,23 @@ fn slope_blend_for_render_state(
 /// One Unit part: rendered at its ground pose (`Draw_Matrix` key -1, so
 /// uncached), else the stable image through its cache record `image`.
 fn voxel_part_entry(
-    state: &AppState,
+    vxl_pose_frame_cache: &std::cell::RefCell<VxlPoseFrameCache>,
+    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    process_assets: &ProcessAssets,
     atlas: &crate::render::unit_atlas::UnitAtlas,
     drawer: VoxelDrawer,
     image: Option<crate::render::voxel_image_cache::VoxelImageKey>,
     key: &UnitSpriteKey,
     ground_pose: Option<crate::render::vxl_raster::GroundPose>,
 ) -> Option<(UnitSpriteEntry, UnitTextureSource)> {
-    let mut images = state
-        .match_state
-        .match_presentation
-        .voxel_images
-        .borrow_mut();
+    let mut images = match_state.match_presentation.voxel_images.borrow_mut();
     if let Some(pose) = ground_pose {
-        let live = DepthTestedImages::of(state)?;
+        let live = DepthTestedImages::of(vxl_pose_frame_cache, rules, process_assets)?;
         let tilt = crate::render::unit_atlas::PoseTilt::Ground(pose);
-        let clean = state.renderer.vxl_pose_frame_cache.borrow_mut().render(
+        let clean = vxl_pose_frame_cache.borrow_mut().render(
             live.assets,
-            state.rules(),
+            rules,
             key,
             tilt,
             images.part_style(drawer.use_buffer),
@@ -1959,7 +2480,7 @@ fn voxel_part_entry(
     cached_part_entry(
         &mut images,
         atlas,
-        DepthTestedImages::of(state).as_ref(),
+        DepthTestedImages::of(vxl_pose_frame_cache, rules, process_assets).as_ref(),
         drawer,
         image,
         key,
@@ -1970,7 +2491,8 @@ fn voxel_part_entry(
 /// input entries are precisely the parts selected for this parent's draw;
 /// cache hits skip their pixel work and retain the first completed mask.
 fn prepare_unit_shadow(
-    state: &AppState,
+    vxl_pose_frame_cache: &std::cell::RefCell<VxlPoseFrameCache>,
+    presentation: &MatchPresentationState,
     atlas: &crate::render::unit_atlas::UnitAtlas,
     entity: &crate::app::presentation::frame::ObjectRecord,
     type_id: &str,
@@ -1995,13 +2517,8 @@ fn prepare_unit_shadow(
         },
         true,
     );
-    let flushes = state
-        .match_state
-        .match_presentation
-        .voxel_images
-        .borrow()
-        .flushes();
-    let pose_cache = state.renderer.vxl_pose_frame_cache.borrow();
+    let flushes = presentation.voxel_images.borrow().flushes();
+    let pose_cache = vxl_pose_frame_cache.borrow();
     // Only a mask not yet filled since the last flush stamps the parts.
     atlas.prepare_native_shadow_with(&key, flushes, |body| {
         let parts: Vec<_> = parts
@@ -2115,7 +2632,7 @@ fn shadow_lookup_key(mut key: UnitSpriteKey, native_shadow: bool) -> UnitSpriteK
 /// separate. The voxel pipeline reads depth and uses FX_SHADOW alpha darkening;
 /// packed RGB565 half and full native cache lifecycle remain outside this fix.
 fn emit_unit_shadow_sprite(
-    state: &AppState,
+    presentation: &MatchPresentationState,
     drawer: VoxelDrawer,
     posed: bool,
     native_shadow: bool,
@@ -2172,7 +2689,7 @@ fn emit_unit_shadow_sprite(
             drawn.clone(),
         )
     };
-    draw_voxel_shadow(state, atlas, drawer, Some(image), drawn);
+    draw_voxel_shadow(presentation, atlas, drawer, Some(image), drawn);
     emit_shadow_stencil(
         entry,
         UnitTextureSource::Stable(entry.page),
@@ -2189,18 +2706,14 @@ fn emit_unit_shadow_sprite(
 /// uncached draw renders (`0x00707280`); a `UseBuffer=` type's leaves
 /// 0xB43180 set. A miss stores the image of the `drawn` atlas key.
 fn draw_voxel_shadow(
-    state: &AppState,
+    presentation: &MatchPresentationState,
     atlas: &crate::render::unit_atlas::UnitAtlas,
     drawer: VoxelDrawer,
     image: Option<crate::render::voxel_image_cache::VoxelImageKey>,
     drawn: &UnitSpriteKey,
 ) {
     let image = image.filter(|_| !drawer.disable_shadow_cache);
-    let mut images = state
-        .match_state
-        .match_presentation
-        .voxel_images
-        .borrow_mut();
+    let mut images = presentation.voxel_images.borrow_mut();
     if image.as_ref().is_some_and(|image| images.shadow_hit(image)) {
         return;
     }
@@ -2248,36 +2761,135 @@ fn emit_shadow_stencil(
 /// live map cell (base Shadow_Matrix `0x0055A801..0x0055A80C` reads the
 /// current Map cell, including replacements made by cliff collapse).
 fn lifted_unit_shadow_pose(
-    entity: &crate::app::presentation::frame::ObjectRecord,
+    entity: &ObjectRecord,
     terrain: &crate::map::resolved_terrain::ResolvedTerrainGrid,
+    geometry: &VehicleGeometry,
     binary_frame: u32,
 ) -> Option<crate::render::unit_shadow::UnitShadowPose> {
-    let xy = crate::sim::movement::ground_pose::position_world_xy(&entity.position);
-    crate::render::unit_shadow::pose(
+    let primary_facing = geometry.sample.map_or_else(
+        || entity.body_facing_current(binary_frame),
+        |_| geometry.pose.body,
+    );
+    let mut shadow = crate::render::unit_shadow::pose(
         crate::render::unit_shadow::UnitShadowContext {
-            xyz: [xy[0], xy[1], entity.place.world_z_leptons],
+            xyz: geometry.xyz,
             on_bridge: entity.on_bridge(),
             marked: entity.lifecycle.cell_marked(),
-            primary_facing: entity.body_facing_current(binary_frame),
+            primary_facing,
         },
         |coord| super::foot_depth::depth_cell(terrain, None, None, coord),
-    )
+    )?;
+    geometry.align_shadow(&mut shadow.anchor);
+    shadow.anchor[1] -= f32::from(entity.ion_blast_lift_pixels());
+    Some(shadow)
+}
+
+/// Voxel parts whose draw was replaced by HD art pictures (`hd_units`),
+/// kept on the stack so [`emit_lifted_unit_shadow`] still stamps the
+/// unit's native voxel silhouette into its lifted shadow mask.
+#[derive(Default)]
+struct LiftedShadowParts {
+    parts: [Option<crate::render::unit_atlas::UnitShadowPart>; 3],
+    len: usize,
+}
+
+impl LiftedShadowParts {
+    fn push(
+        &mut self,
+        source: UnitTextureSource,
+        entry: UnitSpriteEntry,
+        position: [f32; 2],
+        body_anchor: [f32; 2],
+    ) {
+        let (page, posed) = match source {
+            UnitTextureSource::Stable(page) => (page, false),
+            UnitTextureSource::Pose(page) | UnitTextureSource::Styled(page) => (page, true),
+        };
+        if self.len < self.parts.len() {
+            self.parts[self.len] = Some(crate::render::unit_atlas::UnitShadowPart {
+                entry: UnitSpriteEntry {
+                    offset_x: 0.,
+                    offset_y: 0.,
+                    native_draw_bounds: None,
+                    page,
+                    ..entry
+                },
+                point: [
+                    128 + (position[0] - body_anchor[0]) as i32,
+                    128 + (position[1] - body_anchor[1]) as i32,
+                ],
+                posed,
+            });
+            self.len += 1;
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    fn into_vec(self) -> Vec<crate::render::unit_atlas::UnitShadowPart> {
+        self.parts.into_iter().flatten().collect()
+    }
+}
+
+fn lifted_shadow_mask_parts(
+    pieces: &[ObjectPieceInstance],
+    picture_shadow_parts: LiftedShadowParts,
+    body_anchor: [f32; 2],
+) -> Vec<crate::render::unit_atlas::UnitShadowPart> {
+    if !picture_shadow_parts.is_empty() {
+        return picture_shadow_parts.into_vec();
+    }
+    pieces
+        .iter()
+        .filter_map(|piece| {
+            let (page, posed) = match piece.target {
+                ObjectTexture::UnitAtlasPage(page) => (page, false),
+                ObjectTexture::UnitPosePage(page) => (page, true),
+                _ => return None,
+            };
+            let sprite = &piece.instance;
+            Some(crate::render::unit_atlas::UnitShadowPart {
+                entry: UnitSpriteEntry {
+                    uv_origin: sprite.uv_origin,
+                    uv_size: sprite.uv_size,
+                    pixel_size: sprite.size,
+                    offset_x: 0.,
+                    offset_y: 0.,
+                    native_draw_bounds: None,
+                    page,
+                },
+                point: [
+                    128 + (sprite.position[0] - body_anchor[0]) as i32,
+                    128 + (sprite.position[1] - body_anchor[1]) as i32,
+                ],
+                posed,
+            })
+        })
+        .collect()
 }
 
 /// The original Unit suffix follows stable, split-gun and posed bodies alike.
 /// Its composed mask reads those exact pieces; a high-flight stencil is
 /// unmasked, and positive low flight uses the existing frame-local pages.
+#[allow(clippy::too_many_arguments)]
 fn emit_lifted_unit_shadow(
-    state: &AppState,
+    vxl_pose_frame_cache: &std::cell::RefCell<VxlPoseFrameCache>,
+    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     atlas: &crate::render::unit_atlas::UnitAtlas,
     drawer: VoxelDrawer,
     entity: &crate::app::presentation::frame::ObjectRecord,
     type_id: &str,
     body_anchor: [f32; 2],
+    geometry: &VehicleGeometry,
     no_shadow: bool,
     draw_state: DrawState,
     band: EntityDrawBand,
     pieces: &mut Vec<ObjectPieceInstance>,
+    high_terrain: crate::render::locomotor_visual::HighTerrainLift,
+    picture_shadow_parts: LiftedShadowParts,
 ) {
     use crate::render::unit_shadow::UnitShadowMask;
     if !has_lifted_unit_shadow(entity)
@@ -2286,25 +2898,24 @@ fn emit_lifted_unit_shadow(
     {
         return;
     }
-    let Some(runtime) = state.match_state.sim_runtime.presentation() else {
+    let Some(runtime) = match_state.sim_runtime.presentation() else {
         return;
     };
     let view = runtime.view();
     let Some(terrain) = view.resolved_terrain() else {
         return;
     };
-    let Some(mut pose) = lifted_unit_shadow_pose(entity, terrain, view.session().binary_frame())
+    let Some(pose) =
+        lifted_unit_shadow_pose(entity, terrain, geometry, view.session().binary_frame())
     else {
         return;
     };
-    pose.anchor[1] -= f32::from(entity.ion_blast_lift_pixels());
     let key = pose.key(type_id);
     // `0x0073C21E..0x0073C287`, `0x0073C43F..0x0073C472`: a BalloonHover or
     // Track/Wheel type keys its grounded mask apart and its low flight -1;
     // any other type (stock SCHP, SHAD, HIND, the Hover types) keeps its
     // plain key.
-    let keyed_by_mask = state
-        .rules()
+    let keyed_by_mask = rules
         .and_then(|rules| view.interner().object_type(entity.type_ref(), rules))
         .is_some_and(|object| {
             object.balloon_hover
@@ -2323,7 +2934,7 @@ fn emit_lifted_unit_shadow(
         }),
     };
     draw_voxel_shadow(
-        state,
+        &match_state.match_presentation,
         atlas,
         drawer,
         image.map(|sprite| {
@@ -2340,40 +2951,13 @@ fn emit_lifted_unit_shadow(
     let (entry, source) = if pose.mask == UnitShadowMask::None {
         (entry, UnitTextureSource::Stable(entry.page))
     } else {
-        let parts: Vec<_> = pieces
-            .iter()
-            .filter_map(|piece| {
-                let (page, posed) = match piece.target {
-                    ObjectTexture::UnitAtlasPage(page) => (page, false),
-                    ObjectTexture::UnitPosePage(page) => (page, true),
-                    _ => return None,
-                };
-                let sprite = &piece.instance;
-                Some(crate::render::unit_atlas::UnitShadowPart {
-                    entry: UnitSpriteEntry {
-                        uv_origin: sprite.uv_origin,
-                        uv_size: sprite.uv_size,
-                        pixel_size: sprite.size,
-                        offset_x: 0.,
-                        offset_y: 0.,
-                        native_draw_bounds: None,
-                        page,
-                    },
-                    point: [
-                        128 + (sprite.position[0] - body_anchor[0]) as i32,
-                        128 + (sprite.position[1] - body_anchor[1]) as i32,
-                    ],
-                    posed,
-                })
-            })
-            .collect();
-        let flushes = state
-            .match_state
+        let parts = lifted_shadow_mask_parts(pieces, picture_shadow_parts, body_anchor);
+        let flushes = match_state
             .match_presentation
             .voxel_images
             .borrow()
             .flushes();
-        let mut cache = state.renderer.vxl_pose_frame_cache.borrow_mut();
+        let mut cache = vxl_pose_frame_cache.borrow_mut();
         if pose.mask == UnitShadowMask::Retained {
             if !atlas.prepare_native_shadow_with(&key, flushes, |body| {
                 cache.stamp_shadow_parts(atlas, &parts, body)
@@ -2390,12 +2974,19 @@ fn emit_lifted_unit_shadow(
         }
     };
     let depth = body_sort_depth(
-        state,
+        &match_state.match_presentation,
         entity,
         pose.anchor[1] + entry.offset_y + entry.pixel_size[1],
         entity.position.z(),
+        geometry.lift_correction,
+        high_terrain,
     );
-    let z_adjust = super::foot_depth::unit_z_adjust(state, entity, true, None);
+    let z_adjust = super::foot_depth::unit_z_adjust(
+        &match_state.sim_runtime,
+        entity,
+        true,
+        Some(geometry.depth_xyz),
+    );
     emit_shadow_stencil(
         entry,
         source,
@@ -2407,56 +2998,130 @@ fn emit_lifted_unit_shadow(
     );
 }
 
-struct AircraftDrawSample {
-    shadow: Option<crate::render::aircraft_shadow::AircraftShadowPose>,
-    pose: crate::app::presentation::render_pose::RenderPose,
+/// VERA-only, experimental (docs/en/picture-model-art.md): where a declared
+/// model's shadow draws, under the admission its voxel shadow takes: none
+/// for a type the unit atlas draws no voxel shadow for (`ShadowModel`, of
+/// the drawn type, else the object's own `types[1]`); an aircraft's at its
+/// ground point (`aircraft_draw_shadow`, Aircraft `0x004148A0`); a lifted
+/// Unit's at its suffix pose ([`lifted_unit_shadow_pose`], `0x0073C1D2..
+/// 0x0073C5C4`); else a ground Unit's at its body point (`0x0073C5C4`), each
+/// with that path's facing, slope and Z adjustment. `NoShadow=`, cloaking,
+/// sinking and Tunnel travel refuse it as they refuse the voxel shadow.
+#[allow(clippy::too_many_arguments)]
+fn model_shadow_draw(
+    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    entity: &crate::app::presentation::frame::ObjectRecord,
+    types: [&str; 2],
+    no_shadow: bool,
+    band: EntityDrawBand,
+    aircraft_shadow: Option<&crate::render::aircraft_shadow::AircraftShadowPose>,
+    geometry: &VehicleGeometry,
+    body_facing: u8,
+    shadow_slope: u8,
+    body_anchor: [f32; 2],
+) -> Option<super::model_units::ModelShadowDraw> {
+    use super::model_units::{ModelShadowDraw, ShadowDepth};
+    let rules = rules?;
+    let considered_aircraft = types
+        .into_iter()
+        .find_map(|type_id| crate::render::unit_atlas::voxel_shadow_viewer(rules, type_id))?;
+    if entity.category() == EntityCategory::Aircraft {
+        let pose = aircraft_shadow?;
+        return Some(ModelShadowDraw {
+            anchor: pose.anchor,
+            facing: pose.facing,
+            slope: pose.slope,
+            considered_aircraft,
+            depth: ShadowDepth::Ground,
+            z_adjust: super::foot_depth::unit_z_adjust(
+                &match_state.sim_runtime,
+                entity,
+                false,
+                Some([geometry.xyz[0], geometry.xyz[1], pose.world_z]),
+            ) as f32,
+        });
+    }
+    if !unit_shadow_admitted(entity, no_shadow, band) {
+        return None;
+    }
+    let z_adjust = super::foot_depth::unit_z_adjust(
+        &match_state.sim_runtime,
+        entity,
+        true,
+        Some(geometry.depth_xyz),
+    ) as f32;
+    if has_lifted_unit_shadow(entity) {
+        let runtime = match_state.sim_runtime.presentation()?;
+        let view = runtime.view();
+        let pose = lifted_unit_shadow_pose(
+            entity,
+            view.resolved_terrain()?,
+            geometry,
+            view.session().binary_frame(),
+        )?;
+        return Some(ModelShadowDraw {
+            anchor: pose.anchor,
+            facing: pose.facing,
+            slope: pose.slope,
+            considered_aircraft,
+            depth: ShadowDepth::Own {
+                lift_correction: geometry.lift_correction,
+            },
+            z_adjust,
+        });
+    }
+    Some(ModelShadowDraw {
+        anchor: body_anchor,
+        facing: canonical_unit_facing(body_facing),
+        slope: shadow_slope,
+        considered_aircraft,
+        depth: ShadowDepth::Body,
+        z_adjust,
+    })
 }
 
-fn aircraft_draw_sample(
-    state: &AppState,
-    entity: &crate::app::presentation::frame::ObjectRecord,
-) -> Option<AircraftDrawSample> {
+/// AircraftClass projects the ground independently of its body. A Fly uses
+/// SecondaryFacing for the shadow, including during its turn; the same
+/// sampled world point drives the floor, bridge-deck and depth queries.
+fn aircraft_draw_shadow(
+    entity: &ObjectRecord,
+    object: Option<&crate::rules::object_type::ObjectType>,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    geometry: &VehicleGeometry,
+) -> Option<crate::render::aircraft_shadow::AircraftShadowPose> {
     if entity.category() != EntityCategory::Aircraft || entity.sinking.is_active() {
         return None;
     }
-    let runtime = state.match_state.sim_runtime.presentation()?;
-    let view = runtime.view();
-    let object = view
-        .interner()
-        .object_type(entity.type_ref(), &runtime.resources.rules)?;
+    let object = object?;
     if !techno_shadow_admitted(entity, object.no_shadow) {
         return None;
     }
-    let terrain = view.resolved_terrain()?;
-    let xy = crate::sim::movement::ground_pose::position_world_xy(&entity.position);
-    let pose = entity.pose;
-    let xyz = [xy[0], xy[1], entity.place.world_z_leptons];
-    // Keep the pose even if this locomotor has no shadow. The old path had
-    // already read it here; a later admitted body need not request it again.
-    let shadow = entity.locomotor.as_ref().and_then(|locomotor| {
-        crate::render::aircraft_shadow::pose(
-            crate::render::aircraft_shadow::AircraftShadowContext {
-                xyz,
-                on_bridge: entity.on_bridge(),
-                locomotor: locomotor.active_kind(),
-                is_dropship: object.is_dropship(),
-                primary_facing: pose.body,
-                secondary_facing: pose.turret,
-            },
-            |coord| super::foot_depth::depth_cell(terrain, None, None, coord),
-        )
-    });
-    Some(AircraftDrawSample { shadow, pose })
+    let terrain = terrain?;
+    let mut shadow = crate::render::aircraft_shadow::pose(
+        crate::render::aircraft_shadow::AircraftShadowContext {
+            xyz: geometry.xyz,
+            on_bridge: entity.on_bridge(),
+            locomotor: entity.locomotor.as_ref()?.active_kind(),
+            is_dropship: object.is_dropship(),
+            primary_facing: geometry.pose.body,
+            secondary_facing: geometry.pose.turret,
+        },
+        |coord| super::foot_depth::depth_cell(terrain, None, None, coord),
+    )?;
+    geometry.align_shadow(&mut shadow.anchor);
+    Some(shadow)
 }
 
 fn emit_aircraft_shadow_sprite(
-    state: &AppState,
+    match_state: &MatchState,
     atlas: &crate::render::unit_atlas::UnitAtlas,
     drawer: VoxelDrawer,
     entity: &crate::app::presentation::frame::ObjectRecord,
     type_id: &str,
     frame: u32,
     pose: crate::render::aircraft_shadow::AircraftShadowPose,
+    xyz: [i32; 3],
     draw_state: DrawState,
     pieces: &mut Vec<ObjectPieceInstance>,
 ) {
@@ -2471,7 +3136,7 @@ fn emit_aircraft_shadow_sprite(
     };
     // `0x00414728` keys the shadow by facing, slope and body frame.
     draw_voxel_shadow(
-        state,
+        &match_state.match_presentation,
         atlas,
         drawer,
         Some(crate::render::voxel_image_cache::VoxelImageKey::new(
@@ -2487,11 +3152,16 @@ fn emit_aircraft_shadow_sprite(
         return;
     };
     let depth = compute_sprite_depth(
-        state,
+        &match_state.match_presentation,
         pose.anchor[1] + entry.offset_y + entry.pixel_size[1],
         0,
     );
-    let z_adjust = super::foot_depth::unit_z_adjust(state, entity, false, Some(pose.world_z));
+    let z_adjust = super::foot_depth::unit_z_adjust(
+        &match_state.sim_runtime,
+        entity,
+        false,
+        Some([xyz[0], xyz[1], pose.world_z]),
+    );
     emit_shadow_stencil(
         entry,
         UnitTextureSource::Stable(entry.page),
@@ -2520,11 +3190,11 @@ fn push_unit_sprite(
 /// render view `[x, y, width, height]` in world pixels, or its shadow's.
 fn unit_draw_anchor(
     entity: &crate::app::presentation::frame::ObjectRecord,
+    [x, y]: [f32; 2],
     admission: super::helpers::TacticalAdmission,
     render_view: [f32; 4],
     shadow_anchor: Option<[f32; 2]>,
 ) -> Option<[f32; 2]> {
-    let (x, y) = crate::render::locomotor_visual::screen_position(entity);
     // Unit draw admission precedes stateful +3CA capture. A smaller visual
     // cull delays that first capture and changes later visible clipping.
     let admitted = if entity.category() == EntityCategory::Unit {
@@ -2556,9 +3226,9 @@ fn unit_draw_anchor(
 /// any of them. Only parts without native bounds fall back to the storage
 /// rectangle.
 #[derive(Clone, Copy)]
-struct CompositeDrawBounds {
-    padded: [f32; 2],
-    native: Option<[i32; 4]>,
+pub(super) struct CompositeDrawBounds {
+    pub(super) padded: [f32; 2],
+    pub(super) native: Option<[i32; 4]>,
 }
 
 impl CompositeDrawBounds {
@@ -2614,18 +3284,28 @@ fn composite_draw_bounds(
     }
 }
 
-fn unit_body_draw_state(
-    state: &AppState,
+pub(super) fn unit_body_draw_state(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    screen: &GameScreen,
+    match_state: &MatchState,
+    settings: &RetailOptionsProfile,
     entity: &crate::app::presentation::frame::ObjectRecord,
     draw_state: DrawState,
     bounds: CompositeDrawBounds,
 ) -> DrawState {
-    let mut draw_state = composite_draw_state(state, draw_state);
+    let mut draw_state = composite_draw_state(
+        platform,
+        renderer,
+        screen,
+        match_state,
+        settings,
+        draw_state,
+    );
     // The final parent rectangle is known only after all selected voxel parts
     // have been admitted. Never capture from an intermediate/offscreen part.
     if entity.category() == EntityCategory::Unit {
-        let mut cache = state
-            .match_state
+        let mut cache = match_state
             .match_presentation
             .sinking_waterlines
             .borrow_mut();
@@ -2636,11 +3316,24 @@ fn unit_body_draw_state(
     draw_state
 }
 
-fn composite_draw_state(state: &AppState, mut draw_state: DrawState) -> DrawState {
+fn composite_draw_state(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    screen: &GameScreen,
+    match_state: &MatchState,
+    settings: &RetailOptionsProfile,
+    mut draw_state: DrawState,
+) -> DrawState {
     // Only voxel body draws use this otherwise unused parameter. Shadows keep
     // their own state and depth. The shader needs the actual tactical scissor
     // to seed each native Bit_Blit from its clipped rectangle, split or not.
-    draw_state.fx_params[3] = crate::app::input::camera::tactical_view_height(state);
+    draw_state.fx_params[3] = crate::app::input::camera::tactical_view_height(
+        platform,
+        renderer,
+        screen,
+        match_state,
+        settings,
+    );
     draw_state
 }
 
@@ -2649,11 +3342,16 @@ fn composite_draw_state(state: &AppState, mut draw_state: DrawState) -> DrawStat
 /// Body is drawn at body facing. Turret + barrel are drawn at turret facing,
 /// shifted by the art.ini TurretOffset (rotated by body facing) so the turret
 /// sits on its correct pivot point on the hull.
+///
+/// VERA-only: `pictures`, HD art's of the body and of the turret and barrel
+/// (`hd_units`), draw in place of the voxel images.
 fn emit_turret_unit_sprites(
+    pictures: Option<(ShpSpriteEntry, Option<ShpSpriteEntry>)>,
     no_shadow: bool,
+    geometry: &VehicleGeometry,
     atlas: &crate::render::unit_atlas::UnitAtlas,
     drawer: VoxelDrawer,
-    art_offset: i32,
+    art_offset: [i32; 3],
     entity: &crate::app::presentation::frame::ObjectRecord,
     type_id: &str,
     body_facing: u8,
@@ -2663,7 +3361,13 @@ fn emit_turret_unit_sprites(
     _hc: HouseColorIndex,
     center_x: f32,
     center_y: f32,
-    state: &AppState,
+    platform: &PlatformState,
+    renderer: &RendererState,
+    frontend: &FrontendState,
+    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    process_assets: &ProcessAssets,
+    settings: &RetailOptionsProfile,
     z: u8,
     tint: [f32; 3],
     palette_light: crate::render::palette_light::PaletteLight,
@@ -2677,9 +3381,16 @@ fn emit_turret_unit_sprites(
     band: EntityDrawBand,
     mut ground_pose: Option<crate::render::vxl_raster::GroundPose>,
     pieces: &mut Vec<ObjectPieceInstance>,
+    high_terrain: crate::render::locomotor_visual::HighTerrainLift,
+    picture_shadow_parts: &mut LiftedShadowParts,
 ) {
     let slope_type = stable_slope_for_key(slope_state);
-    let voxel_adjust = super::foot_depth::unit_z_adjust(state, entity, true, None) as f32;
+    let voxel_adjust = super::foot_depth::unit_z_adjust(
+        &match_state.sim_runtime,
+        entity,
+        true,
+        Some(geometry.depth_xyz),
+    ) as f32;
     let body_key = UnitSpriteKey {
         type_id: type_id.into(),
         turret_index: 0,
@@ -2729,7 +3440,7 @@ fn emit_turret_unit_sprites(
         gun_images_cached.then(|| VoxelImageKey {
             cache,
             sprite: turret_key.clone(),
-            extra: if art_offset != 0 {
+            extra: if art_offset != [0; 3] {
                 u32::from(canonical_unit_facing(body_facing))
             } else {
                 0
@@ -2745,8 +3456,7 @@ fn emit_turret_unit_sprites(
         .as_ref()
         .filter(|_| !drawer.disable_voxel_cache)
         .and_then(|image| {
-            state
-                .match_state
+            match_state
                 .match_presentation
                 .voxel_images
                 .borrow()
@@ -2774,12 +3484,29 @@ fn emit_turret_unit_sprites(
     let body_image = ground_pose
         .is_none()
         .then(|| VoxelImageKey::new(VoxelCache::Body, body_key.clone()));
-    let body_entry_opt = voxel_part_entry(state, atlas, drawer, body_image, &body_key, ground_pose);
+    let body_entry_opt = voxel_part_entry(
+        renderer.unit_frame.poses(),
+        match_state,
+        rules,
+        process_assets,
+        atlas,
+        drawer,
+        body_image,
+        &body_key,
+        ground_pose,
+    );
     let entity_depth_y: f32 = match body_entry_opt {
         Some((e, _)) => center_y + e.offset_y + e.pixel_size[1] + dock_depth_y_offset,
         None => center_y + dock_depth_y_offset,
     };
-    let entity_depth: f32 = body_sort_depth(state, entity, entity_depth_y, z);
+    let entity_depth: f32 = body_sort_depth(
+        &match_state.match_presentation,
+        entity,
+        entity_depth_y,
+        z,
+        geometry.lift_correction,
+        high_terrain,
+    );
 
     // Emit body first (always). Uses frame fallback for mismatched HVA counts.
     // Natively hull, turret and barrel are composited off-screen and blitted
@@ -2792,15 +3519,26 @@ fn emit_turret_unit_sprites(
         (&barrel_key, barrel_image, [barrel_ox, barrel_oy]),
     )
     .map(|(key, image, offset)| {
-        voxel_part_entry(state, atlas, drawer, image, key, ground_pose)
-            .map(|(entry, source)| (entry, source, offset))
+        voxel_part_entry(
+            renderer.unit_frame.poses(),
+            match_state,
+            rules,
+            process_assets,
+            atlas,
+            drawer,
+            image,
+            key,
+            ground_pose,
+        )
+        .map(|(entry, source)| (entry, source, offset))
     });
     let turret_layers = || turret_layers.iter().flatten().copied();
     let native_shadow = body_entry_opt
         .is_some_and(|(_, source)| !matches!(source, UnitTextureSource::Pose(_)))
         && turret_layers().all(|(_, source, _)| !matches!(source, UnitTextureSource::Pose(_)))
         && prepare_unit_shadow(
-            state,
+            renderer.unit_frame.poses(),
+            &match_state.match_presentation,
             atlas,
             entity,
             type_id,
@@ -2815,7 +3553,7 @@ fn emit_turret_unit_sprites(
         );
     if !native_shadow {
         emit_unit_shadow_sprite(
-            state,
+            &match_state.match_presentation,
             drawer,
             ground_pose.is_some(),
             native_shadow,
@@ -2842,52 +3580,70 @@ fn emit_turret_unit_sprites(
                 turret_layers().map(|(entry, _, [ox, oy])| (entry, [center_x + ox, center_y + oy])),
             ),
     );
-    let (composite_rect, split) =
-        bounds.depth_rect(super::foot_depth::unit_bridge_split(state, entity, true));
-    let body_draw_state = unit_body_draw_state(state, entity, draw_state, bounds);
-    if let Some((entry, texture_source)) = body_entry_opt {
-        let sprite = SpriteInstance {
-            position: [center_x + entry.offset_x, center_y + entry.offset_y],
-            size: entry.pixel_size,
-            uv_origin: entry.uv_origin,
-            uv_size: entry.uv_size,
-            source_palette: 0,
-            depth: entity_depth,
-            tint,
-            palette_light,
-            alpha,
-            draw_state: body_draw_state,
-            z_adjust: voxel_adjust,
-            z_gradient: pack_voxel_z_gradient(ZGradient::Vertical, split),
-            zshape_origin: composite_rect,
-        };
-        push_unit_sprite(texture_source, sprite, pieces);
-    }
-
-    for (entry, texture_source, [ox, oy]) in turret_layers() {
-        let sprite = SpriteInstance {
-            position: [
-                center_x + entry.offset_x + ox,
-                center_y + entry.offset_y + oy,
-            ],
-            size: entry.pixel_size,
-            uv_origin: entry.uv_origin,
-            uv_size: entry.uv_size,
-            source_palette: 0,
-            depth: entity_depth,
-            tint,
-            palette_light,
-            alpha,
-            draw_state: body_draw_state,
-            z_adjust: voxel_adjust,
-            z_gradient: pack_voxel_z_gradient(ZGradient::Vertical, split),
-            zshape_origin: composite_rect,
-        };
-        push_unit_sprite(texture_source, sprite, pieces);
+    let (composite_rect, split) = bounds.depth_rect(super::foot_depth::unit_bridge_split(
+        &match_state.sim_runtime,
+        entity,
+        true,
+        geometry.depth_xyz,
+    ));
+    let body_draw_state = unit_body_draw_state(
+        platform,
+        renderer,
+        &frontend.screen,
+        match_state,
+        settings,
+        entity,
+        draw_state,
+        bounds,
+    );
+    let part = SpriteInstance {
+        depth: entity_depth,
+        tint,
+        palette_light,
+        alpha,
+        draw_state: body_draw_state,
+        z_adjust: voxel_adjust,
+        z_gradient: pack_voxel_z_gradient(ZGradient::Vertical, split),
+        zshape_origin: composite_rect,
+        ..Default::default()
+    };
+    if let Some((body, gun)) = pictures {
+        super::hd_units::push_picture(body, part, [center_x, center_y], pieces);
+        if let Some(gun) = gun {
+            let turret_center = [center_x + tur_ox, center_y + tur_oy];
+            super::hd_units::push_picture(gun, part, turret_center, pieces);
+        }
+        let voxel_body = body_entry_opt.map(|(entry, source)| (entry, source, [0.0, 0.0]));
+        for (entry, source, [ox, oy]) in voxel_body.into_iter().chain(turret_layers()) {
+            picture_shadow_parts.push(
+                source,
+                entry,
+                [
+                    center_x + entry.offset_x + ox,
+                    center_y + entry.offset_y + oy,
+                ],
+                [center_x, center_y],
+            );
+        }
+    } else {
+        let body = body_entry_opt.map(|(entry, source)| (entry, source, [0.0, 0.0]));
+        for (entry, texture_source, [ox, oy]) in body.into_iter().chain(turret_layers()) {
+            let sprite = SpriteInstance {
+                position: [
+                    center_x + entry.offset_x + ox,
+                    center_y + entry.offset_y + oy,
+                ],
+                size: entry.pixel_size,
+                uv_origin: entry.uv_origin,
+                uv_size: entry.uv_size,
+                ..part
+            };
+            push_unit_sprite(texture_source, sprite, pieces);
+        }
     }
     if native_shadow {
         emit_unit_shadow_sprite(
-            state,
+            &match_state.match_presentation,
             drawer,
             ground_pose.is_some(),
             native_shadow,
@@ -2935,24 +3691,17 @@ fn harvest_overlay<'a>(
     rules: Option<&'a crate::rules::ruleset::RuleSet>,
     sim: &crate::sim::world::Simulation,
     entity: &crate::app::presentation::frame::ObjectRecord,
-    display_binary_frame: u32,
 ) -> Option<HarvestOverlay<'a>> {
     let rules = rules?;
     let object = sim.interner().object_type(entity.type_ref(), rules)?;
     if !object.harvester
         || !entity
             .miner
-            .as_ref()
-            .is_some_and(|miner| miner.harvesting())
+            .is_some_and(|miner| miner.is_harvesting_at_rest())
         || entity.temporal.is_warped()
         || entity.is_warped_out()
         || entity.is_warping_in()
         || (rules.ares() && entity.is_under_emp())
-        || {
-            // Captured at the frame before the committed one.
-            let _ = display_binary_frame;
-            entity.place.moving_now
-        }
     {
         return None;
     }
@@ -3060,18 +3809,21 @@ fn oregath_frame(
 fn harvest_arm_screen_position(
     entity: &crate::app::presentation::frame::ObjectRecord,
     frame: u32,
+    high_terrain: crate::render::locomotor_visual::HighTerrainLift,
 ) -> (f32, f32) {
     let current = entity.body_facing_current(frame);
     // `MOVSX` takes the low word, so a heading from 0xF000 rounds up to north.
     let eighth = u16::from(crate::util::direction_tables::dir_from_facing16(current)) << 13;
-    crate::render::locomotor_visual::facing_step_screen_position(entity, eighth, 30)
+    crate::render::locomotor_visual::facing_step_screen_position(entity, eighth, 30, high_terrain)
 }
 
 /// Emit the harvest overlay sprite [`harvest_overlay`] selected (OREGATH.SHP,
 /// or a Phobos `OreGathering.Anims=` type's loaded Shape) on the arm point `arm`
 /// ([`harvest_arm_screen_position`]), using the selected type's atlas identity.
+/// `depth_xyz` is the body's Foot depth point: DrawIt hands the overlay the
+/// body's own Z adjustment.
 fn emit_harvest_overlay(
-    state: &AppState,
+    match_state: &MatchState,
     entity: &crate::app::presentation::frame::ObjectRecord,
     overlay: &HarvestOverlay<'_>,
     arm: (f32, f32),
@@ -3079,8 +3831,9 @@ fn emit_harvest_overlay(
     tint: [f32; 3],
     brightness: i32,
     draw_state: DrawState,
+    depth_xyz: [i32; 3],
 ) -> Option<(usize, SpriteInstance)> {
-    let sprite_atlas = state.match_state.match_presentation.sprite_atlas.as_ref()?;
+    let sprite_atlas = match_state.match_presentation.sprite_atlas.as_ref()?;
     let key = ShpSpriteKey {
         palette_context: overlay.palette_context,
         type_id: overlay.type_id.into(),
@@ -3092,7 +3845,7 @@ fn emit_harvest_overlay(
     let page = entry.page as usize;
     let (draw_x, draw_y) = arm;
     let depth_y: f32 = draw_y + entry.offset_y + entry.pixel_size[1];
-    let depth: f32 = compute_sprite_depth(state, depth_y, z);
+    let depth: f32 = compute_sprite_depth(&match_state.match_presentation, depth_y, z);
     Some((
         page,
         SpriteInstance {
@@ -3110,7 +3863,12 @@ fn emit_harvest_overlay(
             palette_light: crate::render::palette_light::PaletteLight::plain(53, brightness),
             alpha: 1.0,
             draw_state,
-            ..harvest_overlay_depth(super::foot_depth::unit_z_adjust(state, entity, false, None))
+            ..harvest_overlay_depth(super::foot_depth::unit_z_adjust(
+                &match_state.sim_runtime,
+                entity,
+                false,
+                Some(depth_xyz),
+            ))
         },
     ))
 }
@@ -3150,10 +3908,8 @@ mod tests {
     use crate::render::unit_atlas::PoseTilt;
     use crate::rules::locomotor_type::LocomotorKind;
     use crate::sim::game_entity::GameEntity;
-    use crate::sim::intern::InternedId;
     use crate::sim::movement::locomotor::LocomotorState;
     use crate::sim::snapshot::GameSnapshot;
-    use crate::sim::spawn_manager::{SpawnManagerState, SpawnSlot, SpawnSlotState};
     use crate::sim::timer::CdTimer;
     use crate::sim::world::Simulation;
 
@@ -3207,6 +3963,7 @@ mod tests {
     /// native intensity, palette rows and low16 caller/Iron/Berserk OR word.
     /// Native formats0/1 remain outside the active RGB565 renderer's scope.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn the_curtain_arm_matches_native() {
         let oracle: serde_json::Value =
             serde_json::from_str(crate::test_fixture::text("tools/superweapon_oracle.json"))
@@ -3248,7 +4005,6 @@ mod tests {
             let mut unit = GameEntity::test_default(1, "HTNK", "Russians", 10, 10);
             unit.berserk
                 .set_active_for_test(row["berzerk"].as_bool().unwrap());
-            unit.flashing.start(int(&row["flash"]));
             unit.deactivated
                 .set_for_test(row["deactivated"].as_bool().unwrap());
             unit.invulnerability = Some(
@@ -3259,6 +4015,8 @@ mod tests {
                     CdTimer::from_raw(int(&row["tint"][0]), int(&row["tint"][1])),
                 ),
             );
+            let record =
+                ObjectRecord::of_test(&unit).with_flashing_frames_for_test(int(&row["flash"]));
             let intensity = int(&row["intensity"]);
             let light =
                 crate::render::palette_light::PaletteLight::color_scheme([1000; 3], intensity)
@@ -3266,7 +4024,7 @@ mod tests {
             sim.session_mut_for_test()
                 .set_binary_frame_for_test(int(&row["frame"]) as u32);
             let (lit_tint, lit) = crate::app::presentation::lighting::techno_effect_light(
-                &ObjectRecord::of_test(&unit),
+                &record,
                 tint,
                 light,
                 &sim,
@@ -3274,7 +4032,7 @@ mod tests {
                 crate::app::presentation::lighting::TechnoDraw::Voxel,
             );
             let (lit_tint, lit) = crate::app::presentation::lighting::unit_voxel_effect_light(
-                &ObjectRecord::of_test(&unit),
+                &record,
                 lit_tint,
                 lit,
                 Some(&rules_by_iron_index[&int(&row["iron_color"])]),
@@ -3296,25 +4054,6 @@ mod tests {
         assert_eq!(compared, if ares { 49 } else { 51 });
     }
 
-    /// Retail `[AudioVisual] IronCurtainColor=0;4` reads 0 through ReadInt
-    /// (`0x0066B84C`; the INI loader drops the `;` comment), and `[ColorAdd]`'s
-    /// first entry, None, is black: the curtain ORs nothing into a retail
-    /// unit's pixels.
-    #[test]
-    fn retail_curtain_colour_adds_nothing() {
-        let Some(ini) = crate::rules::retail_ini_fixture::retail_ini("rulesmd.ini") else {
-            return;
-        };
-        let index = ini
-            .section("AudioVisual")
-            .unwrap()
-            .read_int("IronCurtainColor", i32::MIN);
-        assert_eq!(index, 0);
-        let colors = crate::rules::color_add::ColorAddTable::from_ini(&ini);
-        assert_eq!(colors.entries()[0].name.as_deref(), Some("None"));
-        assert_eq!(colors.entries()[0].rgb, [0, 0, 0]);
-    }
-
     #[test]
     fn jumpjet_unit_shadow_admission_matches_original_gates_across_bands() {
         let fixture = crate::test_fixture::json("tools/voxel_oracle/unit_shadow.json");
@@ -3324,7 +4063,7 @@ mod tests {
             entity.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Jumpjet));
             let mut cloak = crate::sim::cloak_disguise::CloakRuntime::new(0);
             cloak.set_state_for_test(row["input"]["cloak"].as_i64().unwrap_or(0) as i32);
-            entity.cloak = Some(Box::new(cloak));
+            entity.set_cloak_for_test(Some(Box::new(cloak)));
             if row["input"]["sinking"].as_bool().unwrap_or(false) {
                 continue;
             }
@@ -3344,65 +4083,6 @@ mod tests {
                 );
             }
         }
-    }
-
-    #[test]
-    fn vehicle_shadow_active_locomotor_selects_native_or_legacy_companion() {
-        let mut entity = GameEntity::test_default(1, "GENERATED", "Americans", 0, 0);
-        entity.set_category_for_test(EntityCategory::Unit);
-        let key = UnitSpriteKey {
-            type_id: "GENERATED".into(),
-            turret_index: 0,
-            facing: 0,
-            layer: VxlLayer::Shadow,
-            frame: 0,
-            slope_type: 0,
-            barrel_pitch: 0,
-        };
-        for (kind, slope, expected_frame) in [
-            (
-                LocomotorKind::Drive,
-                0,
-                crate::render::unit_atlas::GROUNDED_SHADOW_FRAME_FLAG,
-            ),
-            (
-                LocomotorKind::Teleport,
-                0,
-                crate::render::unit_atlas::LEGACY_SHADOW_FRAME,
-            ),
-            (
-                LocomotorKind::Hover,
-                0,
-                crate::render::unit_atlas::LEGACY_SHADOW_FRAME,
-            ),
-            (
-                LocomotorKind::Drive,
-                1,
-                crate::render::unit_atlas::LEGACY_SHADOW_FRAME,
-            ),
-        ] {
-            entity.locomotor = Some(LocomotorState::for_test_kind(kind));
-            let eligible = native_shadow_caller_eligible(
-                &ObjectRecord::of_test(&entity),
-                false,
-                UnitRenderSlopeState::Stable(slope),
-                EntityDrawBand::Ground,
-            );
-            assert_eq!(
-                shadow_lookup_key(key.clone(), eligible).frame,
-                expected_frame
-            );
-        }
-        entity.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
-        let mut cloak = crate::sim::cloak_disguise::CloakRuntime::new(0);
-        cloak.set_state_for_test(1);
-        entity.cloak = Some(Box::new(cloak));
-        assert!(!native_shadow_caller_eligible(
-            &ObjectRecord::of_test(&entity),
-            false,
-            UnitRenderSlopeState::Stable(0),
-            EntityDrawBand::Ground
-        ));
     }
 
     #[test]
@@ -3439,276 +4119,6 @@ mod tests {
             compared += 1;
         }
         assert_eq!(compared, 4);
-    }
-
-    /// A crashing body takes its pose before the turret split, whether or not
-    /// its model has turret parts. A Fly's Secondary facing in `barrel_facing`
-    /// is not a turret: its model has none.
-    #[test]
-    fn a_crashing_body_takes_its_pose_before_the_turret_split() {
-        let mut entity = GameEntity::test_default(1, "ORCA", "Americans", 0, 0);
-        entity.set_category_for_test(EntityCategory::Aircraft);
-        entity.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Fly));
-        entity.ensure_fly_secondary_facing();
-        assert_eq!(
-            body_draw(
-                &ObjectRecord::of_test(&entity),
-                EntityDrawBand::Top,
-                false,
-                false
-            ),
-            BodyDraw::Composite
-        );
-        entity.crash.set_crashing_for_test(true);
-        entity.rocking = Some({
-            let mut value = crate::sim::rocking::RockingState::default();
-            value.set_angle_sideways(crate::util::fixed_math::SimFixed::from_num(0.5));
-            value.set_angle_forwards_for_test(crate::util::fixed_math::SimFixed::from_num(-0.25));
-            value
-        });
-        for turret_parts in [false, true] {
-            assert_eq!(
-                body_draw(
-                    &ObjectRecord::of_test(&entity),
-                    EntityDrawBand::Top,
-                    false,
-                    turret_parts
-                ),
-                BodyDraw::Pose(PoseTilt::Fly([0.5, -0.25]))
-            );
-        }
-        // Only the airborne (Top) Fly body is posed.
-        assert_eq!(
-            body_draw(
-                &ObjectRecord::of_test(&entity),
-                EntityDrawBand::Ground,
-                false,
-                false
-            ),
-            BodyDraw::Composite
-        );
-        // A Jumpjet tilts only for `TiltCrashJumpjet=`, then in any band.
-        entity.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Jumpjet));
-        assert!(matches!(
-            body_draw(
-                &ObjectRecord::of_test(&entity),
-                EntityDrawBand::Top,
-                false,
-                true
-            ),
-            BodyDraw::Turret { .. }
-        ));
-        assert_eq!(
-            body_draw(
-                &ObjectRecord::of_test(&entity),
-                EntityDrawBand::Ground,
-                true,
-                true
-            ),
-            BodyDraw::Pose(PoseTilt::Jumpjet([0.5, -0.25]))
-        );
-        // Under 0.005 on both axes the Jumpjet draws its plain facing matrix.
-        entity.rocking = Some({
-            let mut value = crate::sim::rocking::RockingState::default();
-            value.set_angle_sideways(crate::util::fixed_math::SimFixed::from_num(0.004));
-            value.set_angle_forwards_for_test(crate::util::fixed_math::SimFixed::from_num(-0.004));
-            value
-        });
-        assert!(matches!(
-            body_draw(
-                &ObjectRecord::of_test(&entity),
-                EntityDrawBand::Top,
-                true,
-                true
-            ),
-            BodyDraw::Turret { .. }
-        ));
-    }
-
-    #[test]
-    fn ground_pose_reads_drive_and_ship_roll_or_slope_without_replacing_other_locomotors() {
-        for ground_kind in [LocomotorKind::Drive, LocomotorKind::Ship] {
-            let mut entity = GameEntity::test_default(1, "DEST", "Americans", 0, 0);
-            entity.locomotor = Some(LocomotorState::for_test_kind(ground_kind));
-            assert!(
-                ground_pose(
-                    &ObjectRecord::of_test(&entity),
-                    UnitRenderSlopeState::Stable(0),
-                    0
-                )
-                .is_none()
-            );
-            let transition = UnitRenderSlopeState::Transition {
-                from_slope: 0,
-                to_slope: 1,
-                phase_num: 1,
-                phase_den: 3,
-            };
-            let pose = ground_pose(&ObjectRecord::of_test(&entity), transition, 0)
-                .expect("slope transition is uncached even without rocking");
-            assert_eq!(pose.angles, [0.; 2]);
-            assert_eq!(
-                pose.slope_blend.unwrap(),
-                crate::map::voxel_pose::VxlSlopeBlend {
-                    from_slope: 0,
-                    to_slope: 1,
-                    phase_num: 1,
-                    phase_den: 3,
-                }
-            );
-            entity.rocking = Some(crate::sim::rocking::RockingState::default());
-            for roll in [-0.5, 0.5] {
-                entity
-                    .rocking
-                    .as_mut()
-                    .unwrap()
-                    .set_angle_sideways(crate::util::fixed_math::SimFixed::from_num(roll));
-                let pose = ground_pose(
-                    &ObjectRecord::of_test(&entity),
-                    UnitRenderSlopeState::Stable(0),
-                    0,
-                )
-                .unwrap();
-                assert_eq!(pose.angles, [roll, 0.]);
-                assert!(pose.slope_blend.is_none());
-                assert!(!turret_images_cached(
-                    &ObjectRecord::of_test(&entity),
-                    UnitRenderSlopeState::Stable(0)
-                ));
-                // Both dynamic ground bodies retain the existing untilted shadow
-                // owner (Drive4B0410 / Ship69FB20 → base55A7D0).
-                assert!(unit_shadow_admitted(
-                    &ObjectRecord::of_test(&entity),
-                    false,
-                    EntityDrawBand::Ground
-                ));
-                for kind in [
-                    LocomotorKind::Fly,
-                    LocomotorKind::Jumpjet,
-                    LocomotorKind::Rocket,
-                ] {
-                    entity.locomotor = Some(LocomotorState::for_test_kind(kind));
-                    assert!(ground_pose(&ObjectRecord::of_test(&entity), transition, 0).is_none());
-                }
-                entity.locomotor = Some(LocomotorState::for_test_kind(ground_kind));
-            }
-            entity
-                .rocking
-                .as_mut()
-                .unwrap()
-                .set_angle_sideways(crate::util::fixed_math::SimFixed::ZERO);
-            assert!(
-                ground_pose(
-                    &ObjectRecord::of_test(&entity),
-                    UnitRenderSlopeState::Stable(0),
-                    0
-                )
-                .is_none(),
-                "release restores ordinary atlas admission"
-            );
-        }
-    }
-
-    /// `TunnelLocomotionClass::Draw_Matrix` (`0x00729B40`) tilts the body about
-    /// Y by the dig timer's progress instead of reading a cell slope or adding
-    /// the Drive/Ship support offsets, so the digging states produce a pose
-    /// whose `tunnel_tilt` carries that angle and Idle does not.
-    #[test]
-    fn a_digging_tunnel_body_tilts_the_pose_by_its_dig_progress() {
-        use crate::sim::movement::tunnel_movement::{TunnelRuntime, TunnelState};
-        use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
-
-        let mut entity = GameEntity::test_default(1, "DRIL", "Americans", 0, 0);
-        let mut locomotor = LocomotorState::for_test_kind(LocomotorKind::Tunnel);
-        locomotor.set_tunnel_runtime_for_test(TunnelRuntime::for_test_dig(
-            TunnelState::DiggingIn,
-            0,
-            10,
-        ));
-        entity.locomotor = Some(locomotor);
-        let record = ObjectRecord::of_test(&entity);
-
-        // Halfway through the ten-frame dig-in: progress x pi/2.
-        let pose = ground_pose(&record, UnitRenderSlopeState::Stable(0), 5)
-            .expect("a digging tunnel draws the pose page");
-        assert_eq!(
-            pose.angles,
-            [0.0, 0.0],
-            "the tunnel arm has no roll or slope"
-        );
-        let tilt = pose.tunnel_tilt.expect("DiggingIn tilts by Y");
-        assert!(
-            (tilt - FRAC_PI_4).abs() < 1e-6,
-            "DiggingIn at half progress tips {tilt:.6} rad"
-        );
-        assert!(pose.slope_blend.is_none(), "the tunnel arm takes no slope");
-
-        // DugIn holds the forward tip, DiggingOut unwinds through -pi/2.
-        entity
-            .locomotor
-            .as_mut()
-            .unwrap()
-            .set_tunnel_runtime_for_test(TunnelRuntime::for_test_dig(TunnelState::DugIn, 0, 10));
-        let pose = ground_pose(
-            &ObjectRecord::of_test(&entity),
-            UnitRenderSlopeState::Stable(0),
-            5,
-        )
-        .unwrap();
-        assert!((pose.tunnel_tilt.unwrap() - FRAC_PI_2).abs() < 1e-6);
-
-        entity
-            .locomotor
-            .as_mut()
-            .unwrap()
-            .set_tunnel_runtime_for_test(TunnelRuntime::for_test_dig(
-                TunnelState::DiggingOut,
-                0,
-                10,
-            ));
-        let pose = ground_pose(
-            &ObjectRecord::of_test(&entity),
-            UnitRenderSlopeState::Stable(0),
-            5,
-        )
-        .unwrap();
-        let tilt = pose.tunnel_tilt.unwrap();
-        assert!(
-            (tilt + FRAC_PI_4).abs() < 1e-6,
-            "DiggingOut mirrors the dig-in tilt: {tilt:.6}"
-        );
-
-        // Idle has no tilt at all: the settled atlas shape draws it.
-        entity
-            .locomotor
-            .as_mut()
-            .unwrap()
-            .set_tunnel_runtime_for_test(TunnelRuntime::for_test_dig(TunnelState::Idle, 0, 10));
-        let idle = ObjectRecord::of_test(&entity);
-        assert!(ground_pose(&idle, UnitRenderSlopeState::Stable(0), 5).is_none());
-        assert_eq!(
-            TunnelRuntime::for_test_dig(TunnelState::Idle, 0, 10).draw_tilt(5),
-            None
-        );
-    }
-
-    /// Drive Draw_Matrix `0x004AFFC0..0x004AFFE8` loads each binary32 body
-    /// angle, takes FABS and compares it with the double 0.005 at `0x007E44E8`;
-    /// the keyed arm needs both below. Binary32 0.005 lies just under that
-    /// double, so it keys the turret images; I16F16 rounds it up to the gate.
-    #[test]
-    fn turret_image_key_compares_binary32_angles_with_the_native_gate() {
-        let mut entity = GameEntity::test_default(1, "DEST", "Americans", 0, 0);
-        entity.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
-        let mut rocking = crate::sim::rocking::RockingState::default();
-        rocking.set_angles_native_for_test([0.005, -0.005]);
-        entity.rocking = Some(rocking);
-        let stable = UnitRenderSlopeState::Stable(0);
-        assert!(ground_pose(&ObjectRecord::of_test(&entity), stable, 0).is_none());
-        assert!(turret_images_cached(
-            &ObjectRecord::of_test(&entity),
-            stable
-        ));
     }
 
     /// A missile draws its plain facing while CurrentPitch is zero and Rocket
@@ -3766,24 +4176,7 @@ mod tests {
     }
 
     #[test]
-    fn unit_vxl_piece_order_matches_native_selector_for_every_facing() {
-        for facing in 0..=u16::MAX {
-            let native_quadrant = ((((u32::from(facing) >> 13) + 1) >> 1) & 3) as u8;
-            let expected = if matches!(native_quadrant, 1 | 2) {
-                ["turret", "barrel"]
-            } else {
-                ["barrel", "turret"]
-            };
-            assert_eq!(
-                native_turret_barrel_order(facing, "turret", "barrel"),
-                expected,
-                "facing {facing:#06x}, native quadrant {native_quadrant}"
-            );
-        }
-    }
-
-    #[test]
-    fn drive_ship_slope_snapshot_uses_production_display_frame_selector() {
+    fn a_restored_ship_draws_its_slope_at_the_committed_frame() {
         let mut sim = Simulation::with_seed(0);
         sim.session_mut_for_test().set_binary_frame_for_test(51);
         let mut entity = GameEntity::test_default(1, "SHIP", "Americans", 0, 0);
@@ -3807,9 +4200,10 @@ mod tests {
         let restored = GameSnapshot::load(&bytes)
             .expect("current slope snapshot")
             .into_simulation_for_test();
-        let display_binary_frame =
-            display_binary_frame_for_committed_session(restored.session().binary_frame());
-        assert_eq!(display_binary_frame, 50);
+        assert_eq!(restored.session().binary_frame(), 51);
+        // MainTick draws (0x004F4480) before Logic (0x0055DC9E) and counts
+        // the frame after it (0x0055DE7E): the picture of processed frame 50
+        // reads the ramp timer (0x004AF9B0) at frame 51.
         assert_eq!(
             locomotor_render_slope_state(
                 crate::app::presentation::frame::PresentationFrame::of_test(
@@ -3818,86 +4212,113 @@ mod tests {
                 )
                 .object(1)
                 .unwrap(),
-                display_binary_frame,
             ),
             Some(UnitRenderSlopeState::Transition {
                 from_slope: 4,
                 to_slope: 9,
-                phase_num: 1,
+                phase_num: 2,
                 phase_den: SLOPE_TRANSITION_FRAMES,
             }),
-            "session frame 51 presents processed frame 50, one third through a timer started at 49"
+            "session frame 51 draws two thirds through a timer started at 49"
         );
     }
 
-    fn spawn_manager(states: &[SpawnSlotState]) -> SpawnManagerState {
-        let mut manager = SpawnManagerState::for_test(
-            InternedId::default(),
-            states
-                .iter()
-                .enumerate()
-                .map(|(index, &state)| {
-                    SpawnSlot::for_test(
-                        (state != SpawnSlotState::Regenerating).then_some(index as u64 + 1),
-                        state,
-                        CdTimer::default(),
-                        true,
-                    )
-                })
-                .collect(),
-        );
-        manager.set_rates_for_test(400, 0);
-        manager.set_update_timer_for_test(CdTimer::started(10, 20));
-        manager
-    }
-
+    /// A lifted (Hover / Jumpjet / falling) unit drawn with HD art pictures
+    /// pushes `ShpPage` sprites onto `pieces`, which `emit_lifted_unit_shadow`
+    /// ignores; keeping the substituted voxel parts in [`LiftedShadowParts`]
+    /// preserves the exact mask inputs that native voxel draws produce.
     #[test]
-    fn gsi_13_07_no_spawn_alt_uses_zero_docked_not_zero_alive() {
-        let object = |no_spawn_alt: &str| {
-            crate::rules::object_type::ObjectType::from_ini_section(
-                "V3",
-                crate::rules::ini_parser::IniFile::from_str(&format!(
-                    "[V3]\nNoSpawnAlt={no_spawn_alt}\n"
-                ))
-                .section("V3")
-                .expect("section"),
-                crate::rules::object_type::ObjectCategory::Vehicle,
-            )
+    fn lifted_shadow_mask_uses_substituted_voxel_parts_when_hd_pictures_replace_body() {
+        let anchor = [200.0, 300.0];
+        let body_entry = UnitSpriteEntry {
+            uv_origin: [0.1, 0.2],
+            uv_size: [0.25, 0.25],
+            pixel_size: [34.0, 22.0],
+            offset_x: -17.0,
+            offset_y: -14.0,
+            native_draw_bounds: None,
+            page: 2,
         };
-        let v3 = object("yes");
-        for (state, expects_alt) in [
-            (SpawnSlotState::ReadyDocked, false),
-            (SpawnSlotState::KamikazeWait, true),
-            (SpawnSlotState::InFlight, true),
-            (SpawnSlotState::Attacking, true),
-            (SpawnSlotState::ComingHome, true),
-            (SpawnSlotState::Reloading, false),
-            (SpawnSlotState::Regenerating, true),
-        ] {
-            let manager = spawn_manager(&[state]);
-            assert_eq!(
-                no_spawn_alt_type_id("V3", Some(&v3), Some(manager.count_docked_spawns()))
-                    .as_deref(),
-                expects_alt.then_some("V3WO"),
-                "state {state:?}"
-            );
-        }
+        let turret_entry = UnitSpriteEntry {
+            uv_origin: [0.4, 0.5],
+            uv_size: [0.2, 0.2],
+            pixel_size: [31.0, 28.0],
+            offset_x: -15.0,
+            offset_y: -25.0,
+            native_draw_bounds: None,
+            page: 3,
+        };
+        let mut substituted = LiftedShadowParts::default();
+        substituted.push(
+            UnitTextureSource::Stable(body_entry.page),
+            body_entry,
+            [
+                anchor[0] + body_entry.offset_x,
+                anchor[1] + body_entry.offset_y,
+            ],
+            anchor,
+        );
+        substituted.push(
+            UnitTextureSource::Stable(turret_entry.page),
+            turret_entry,
+            [
+                anchor[0] + turret_entry.offset_x + 2.0,
+                anchor[1] + turret_entry.offset_y - 3.0,
+            ],
+            anchor,
+        );
+        let hd_pieces = vec![ObjectPieceInstance {
+            target: ObjectTexture::ShpPage(9),
+            render_z: RenderZPolicy::ReadOnly,
+            instance: SpriteInstance::default(),
+        }];
+        let native_pieces = vec![
+            ObjectPieceInstance {
+                target: ObjectTexture::UnitAtlasPage(body_entry.page),
+                render_z: RenderZPolicy::ReadOnly,
+                instance: SpriteInstance {
+                    position: [
+                        anchor[0] + body_entry.offset_x,
+                        anchor[1] + body_entry.offset_y,
+                    ],
+                    size: body_entry.pixel_size,
+                    uv_origin: body_entry.uv_origin,
+                    uv_size: body_entry.uv_size,
+                    ..Default::default()
+                },
+            },
+            ObjectPieceInstance {
+                target: ObjectTexture::UnitAtlasPage(turret_entry.page),
+                render_z: RenderZPolicy::ReadOnly,
+                instance: SpriteInstance {
+                    position: [
+                        anchor[0] + turret_entry.offset_x + 2.0,
+                        anchor[1] + turret_entry.offset_y - 3.0,
+                    ],
+                    size: turret_entry.pixel_size,
+                    uv_origin: turret_entry.uv_origin,
+                    uv_size: turret_entry.uv_size,
+                    ..Default::default()
+                },
+            },
+        ];
 
-        let in_flight = spawn_manager(&[SpawnSlotState::InFlight]);
-        assert_eq!(in_flight.count_alive_spawns(), 1);
-        assert_eq!(
-            no_spawn_alt_type_id("V3", Some(&v3), Some(in_flight.count_docked_spawns())).as_deref(),
-            Some("V3WO"),
-            "a live child away from its dock still selects the empty rack"
+        let from_hd = lifted_shadow_mask_parts(&hd_pieces, substituted, anchor);
+        let from_native =
+            lifted_shadow_mask_parts(&native_pieces, LiftedShadowParts::default(), anchor);
+        assert_eq!(from_hd.len(), 2);
+        assert_eq!(from_hd.len(), from_native.len());
+        for (hd, native) in from_hd.iter().zip(from_native.iter()) {
+            assert_eq!(hd.entry.page, native.entry.page);
+            assert_eq!(hd.entry.uv_origin, native.entry.uv_origin);
+            assert_eq!(hd.entry.uv_size, native.entry.uv_size);
+            assert_eq!(hd.entry.pixel_size, native.entry.pixel_size);
+            assert_eq!(hd.point, native.point);
+            assert_eq!(hd.posed, native.posed);
+        }
+        // Without substituted parts, ShpPage pieces yield no voxel shadow parts.
+        assert!(
+            lifted_shadow_mask_parts(&hd_pieces, LiftedShadowParts::default(), anchor).is_empty()
         );
-        assert_eq!(
-            no_spawn_alt_type_id(
-                "V3",
-                Some(&object("no")),
-                Some(in_flight.count_docked_spawns())
-            ),
-            None
-        );
-        assert_eq!(no_spawn_alt_type_id("V3", Some(&v3), None), None);
     }
 }

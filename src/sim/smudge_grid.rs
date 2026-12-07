@@ -60,7 +60,9 @@ impl SmudgeObject {
 
 /// Split borrows of the existing ID owners at one runtime constructor. The
 /// dispatch commits exactly one producer request, which can construct at most
-/// one Smudge, then Simulation immediately runs the common UnInit callbacks.
+/// one Smudge. Simulation then runs the common UnInit callbacks at once
+/// (`commit_smudge_request_inline`), or, for an anim's Middle, after the
+/// anim's turn ([`crate::sim::anim_class::AnimFollowUp::RetireSmudge`]).
 pub(crate) struct SmudgeConstruction<'a> {
     stable_ids: &'a mut crate::sim::world::StableIdCursor,
     entities: &'a crate::sim::entity_store::EntityStore,
@@ -139,7 +141,7 @@ pub struct SmudgeCell {
 pub struct SmudgeGrid {
     width: u16,
     height: u16,
-    /// Synced in chunks into the presentation copy (docs/sim-thread.md).
+    /// Synced in chunks into the presentation copy (docs/en/sim-thread.md).
     cells: ChunkedVec<SmudgeCell>,
     /// Generic Object/SmudgeClass vector membership lasts through UnInit.
     /// Never joins Logic; scalar destruction removes only the object.
@@ -932,7 +934,7 @@ pub(crate) mod oracle_fixture {
 
 impl SmudgeGrid {
     /// Bring `mirror`, the presentation copy of the world's grid, up to
-    /// this one (docs/sim-thread.md).
+    /// this one (docs/en/sim-thread.md).
     pub(crate) fn sync_into(&mut self, mirror: &mut Self) {
         let Self {
             width,

@@ -18,23 +18,25 @@
 //! A zoomed match draws the surfaces at the window's pixels instead
 //! (`SidebarFrame::in_window`): each sidebar pixel a block of whole window
 //! pixels. Their cameras stay in sidebar pixels, so every draw lands where
-//! it did and covers its pixels' blocks. The frame copy shrinks them to the
-//! frame's pixels; after the zoom scales the frame into the window, the
-//! window copy (`draw_window_copy`) puts them there at full size, except
-//! under the UI drawn over them in the frame.
+//! it did and covers its pixels' blocks. The match composition is at the
+//! window's pixels too (`docs/en/zoom-one-pass.md`), so the copy puts them
+//! there at full size, and the UI drawn after it goes over them.
 //!
 //! The column's text always draws at the window's pixels: in the surface
 //! where its pixels are the window's, over the copy where they are not
 //! ([`column_text`]).
 
-use crate::app::AppState;
+use crate::app::match_runtime::state::MatchState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
+use crate::app::renderer_state::RendererState;
+use crate::app::state::PlatformState;
 use crate::render::batch::{BatchRenderer, CameraUniform};
 use crate::render::bit_font::TextRaster;
-use crate::render::scaled_copy::{MaskSource, MaskedCopy, ScaledSurface, WindowMask};
+use crate::render::scaled_copy::ScaledSurface;
 use crate::render::terrain_draw::{
     PackedCompositePiece, PackedSpriteKind, PackedSurface, TerrainDrawRenderer,
 };
-use crate::ui::main_menu_dialogs::options::ZoomGeometry;
+use crate::ui::game_screen::GameScreen;
 use crate::ui::sidebar::SidebarFrame;
 
 /// A part of the sidebar with a surface of its own.
@@ -57,7 +59,6 @@ pub(crate) struct SidebarSurface {
     /// ([`column_text`]).
     text_camera_buffer: wgpu::Buffer,
     text_camera: wgpu::BindGroup,
-    window: MaskedCopy,
     /// The UI camera [`Self::write_cameras`] last wrote.
     written_ui: Option<CameraUniform>,
     /// What the surfaces were last drawn from ([`Self::redraw_for`]).
@@ -122,8 +123,6 @@ struct PartSurface {
     surface: ScaledSurface,
     camera_buffer: wgpu::Buffer,
     camera: wgpu::BindGroup,
-    /// Its placement in the window (`draw_window_copy`).
-    window_placement: wgpu::Buffer,
 }
 
 impl SidebarSurface {
@@ -136,32 +135,46 @@ impl SidebarSurface {
         batch: &BatchRenderer,
         frame: SidebarFrame,
     ) -> Self {
-        let window = MaskedCopy::new(device, "Sidebar Window Copy", format, WindowMask::Depth);
-        let part = |label, size| {
+        let part = |label, size, framed: bool| {
             let (camera_buffer, camera) = batch.create_ui_camera(device);
+            let surface = ScaledSurface::new(
+                device,
+                label,
+                format,
+                size,
+                Some(wgpu::TextureFormat::Depth32Float),
+            );
+            #[cfg(any(
+                test,
+                target_os = "android",
+                all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+            ))]
+            let surface = if framed {
+                surface.with_framed(device, Some(wgpu::TextureFormat::Depth32Float))
+            } else {
+                surface
+            };
+            #[cfg(not(any(
+                test,
+                target_os = "android",
+                all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+            )))]
+            let _ = framed;
             PartSurface {
-                surface: ScaledSurface::new(
-                    device,
-                    label,
-                    format,
-                    size,
-                    Some(wgpu::TextureFormat::Depth32Float),
-                ),
+                surface,
                 camera_buffer,
                 camera,
-                window_placement: window.placement_buffer(device),
             }
         };
         let (text_camera_buffer, text_camera) = batch.create_ui_camera(device);
         let surface = Self {
-            column: part("Sidebar Surface", frame.surface_draw_size()),
-            bar: part("Command Bar Surface", frame.bar_draw_size()),
+            column: part("Sidebar Surface", frame.surface_draw_size(), true),
+            bar: part("Command Bar Surface", frame.bar_draw_size(), false),
             frame,
             packed: None,
-            column_camera: batch.ui_camera_uniform(),
+            column_camera: sidebar_ui(batch.ui_camera_uniform()),
             text_camera_buffer,
             text_camera,
-            window,
             written_ui: None,
             drawn: None,
         };
@@ -257,15 +270,20 @@ impl SidebarSurface {
         })
     }
 
+    /// Place both copies in the match composition, at the window's pixels:
+    /// each surface pixel covers [`SidebarFrame::window_copy_scale`]
+    /// composition pixels. Without a match zoom that is the frame's copy.
     fn place(&self, queue: &wgpu::Queue) {
         let frame = self.frame;
-        let (scale, sharp) = (frame.copy_scale(), frame.copy_is_sharp());
+        let (scale, sharp) = (frame.window_copy_scale(), frame.window_copy_is_sharp());
+        let window = window_scale(frame);
+        let at = |(x, y): (f32, f32)| (x * window, y * window);
         self.column
             .surface
-            .place(queue, frame.side_origin(), scale, sharp);
+            .place(queue, at(frame.side_origin()), scale, sharp);
         self.bar
             .surface
-            .place(queue, frame.bar_origin(), scale, sharp);
+            .place(queue, at(frame.bar_origin()), scale, sharp);
     }
 
     /// Point each part's camera at its surface: the UI camera `ui`, sized to
@@ -274,6 +292,7 @@ impl SidebarSurface {
     /// origin. The bar's corner also shifts the camera row `vs_depth` reads;
     /// that moves all of the bar's layers alike, so their order stands.
     pub(crate) fn write_cameras(&mut self, queue: &wgpu::Queue, ui: CameraUniform) {
+        let ui = sidebar_ui(ui);
         if self.written_ui == Some(ui) {
             return;
         }
@@ -464,80 +483,133 @@ impl SidebarSurface {
         })
     }
 
-    /// Copy both surfaces into a frame `pass`: the sidebar into its column,
-    /// the bar into the strip left of it. The scissor is left on the strip.
-    pub(crate) fn composite(&self, pass: &mut wgpu::RenderPass<'_>) {
-        let (x, y, width, height) = self.frame.column();
-        self.column.surface.draw(pass, None, [x, y, width, height]);
+    /// Copy both surfaces into a match composition `pass`: the sidebar into
+    /// its column, the bar into the strip left of it, each at the
+    /// composition's pixels, `scale` per frame pixel, cut to `target`, the
+    /// composition's size (`RendererState::frame_to_composition`). The
+    /// scissor is left on the strip.
+    pub(crate) fn composite(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        scale: f32,
+        target: (u32, u32),
+    ) {
+        let rect = |rect| crate::app::renderer_state::scale_frame_rect(scale, target, rect);
+        self.column
+            .surface
+            .draw(pass, None, rect(self.frame.column()));
         // A layout without a bar has no strip to copy into.
         if self.frame.has_bar() {
-            let (x, y, width, height) = self.frame.strip();
-            self.bar.surface.draw(pass, None, [x, y, width, height]);
+            self.bar.surface.draw(pass, None, rect(self.frame.strip()));
         }
     }
 
-    /// Copy both surfaces into the window `view` at its own pixels, over the
-    /// frame `zoom` scaled there, wherever `frame_depth`, the frame's depth,
-    /// shows no UI drawn after [`Self::composite`]. Only when the surfaces
-    /// hold more pixels than the frame shows of them.
-    pub(crate) fn draw_window_copy(
+    /// The touch HUD's copy: only `area` of the column (frame pixels),
+    /// where its radar aperture sits, clipped to a rounded rectangle with a
+    /// border matching Android's `TouchHud.kt` controls (`cornerRadius = 9f`,
+    /// `setStroke(1, hudPalette.border)`).
+    #[cfg(any(
+        test,
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    ))]
+    pub(crate) fn composite_area(
         &self,
-        device: &wgpu::Device,
         queue: &wgpu::Queue,
-        encoder: &mut wgpu::CommandEncoder,
-        view: &wgpu::TextureView,
-        zoom: ZoomGeometry,
-        frame_depth: &wgpu::TextureView,
+        pass: &mut wgpu::RenderPass<'_>,
+        scale: f32,
+        target: (u32, u32),
+        area: crate::ui::sidebar::Rect,
+        side: &str,
     ) {
-        let frame = self.frame;
-        if !frame.has_window_copy() {
-            return;
-        }
-        self.window.place_frame(
-            queue,
-            (zoom.origin.0 as f32, zoom.origin.1 as f32),
-            zoom.scale(),
-        );
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("Sidebar Window Copy"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view,
-                resolve_target: None,
-                depth_slice: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Load,
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            depth_stencil_attachment: None,
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
-        });
-        for (part, (x, y), rect) in [
-            (&self.column, frame.side_origin(), frame.column()),
-            (&self.bar, frame.bar_origin(), frame.strip()),
-        ]
-        .into_iter()
-        .filter(|(_, _, rect)| rect.3 > 0)
-        {
-            self.window.place(
-                queue,
-                &part.window_placement,
-                zoom.source_to_window(x, y),
-                frame.window_copy_scale(),
-                frame.window_copy_is_sharp(),
-            );
-            self.window.draw(
-                device,
-                &mut pass,
-                part.surface.color_view(),
-                &part.window_placement,
-                MaskSource::Depth(frame_depth),
-                zoom.window_rect(rect),
-            );
-        }
+        let rect = area_to_target_rect(scale, target, area);
+        self.column
+            .surface
+            .draw_framed(queue, pass, rect, touch_hud_frame(side));
     }
+
+    /// The frame the surfaces are laid out for.
+    #[cfg(any(
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    ))]
+    pub(crate) fn frame(&self) -> SidebarFrame {
+        self.frame
+    }
+}
+
+/// The radar frame in the local side's touch-HUD border colour. The allied
+/// frame is the original cold steel; custom/unknown sides use it too.
+#[cfg(any(
+    test,
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+pub(crate) fn touch_hud_frame(side: &str) -> crate::render::scaled_copy::RoundedFrame {
+    let border_rgba = match side {
+        "soviet" => [198, 124, 118, 150],
+        "yuri" => [174, 134, 198, 150],
+        _ => TOUCH_HUD_RADAR_FRAME.border_rgba,
+    };
+    crate::render::scaled_copy::RoundedFrame {
+        border_rgba,
+        ..TOUCH_HUD_RADAR_FRAME
+    }
+}
+
+/// Default (allied) rounded frame matching `TouchHud.kt`'s `hudBackground`:
+/// 9 px corner radius, 1 px inner stroke in `HudPalette.Allied.border`.
+#[cfg(any(
+    test,
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+pub(crate) const TOUCH_HUD_RADAR_FRAME: crate::render::scaled_copy::RoundedFrame =
+    crate::render::scaled_copy::RoundedFrame {
+        corner_radius: 9.0,
+        border_width: 1.0,
+        border_rgba: [112, 165, 170, 150],
+    };
+
+/// Scale a frame-space rect into target composition pixels, rounding inward
+/// (with a small epsilon so exact integers remain exact) so fractional scales
+/// never pull in pixels outside the radar aperture.
+#[cfg(any(
+    test,
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+pub(crate) fn area_to_target_rect(
+    scale: f32,
+    target: (u32, u32),
+    area: crate::ui::sidebar::Rect,
+) -> [u32; 4] {
+    const EPS: f32 = 1e-3;
+    let max_w = target.0 as f32;
+    let max_h = target.1 as f32;
+    let left = (area.x * scale - EPS).ceil().clamp(0.0, max_w) as u32;
+    let top = (area.y * scale - EPS).ceil().clamp(0.0, max_h) as u32;
+    let right = ((area.x + area.w) * scale + EPS).floor().clamp(0.0, max_w) as u32;
+    let bottom = ((area.y + area.h) * scale + EPS).floor().clamp(0.0, max_h) as u32;
+    [
+        left,
+        top,
+        right.saturating_sub(left),
+        bottom.saturating_sub(top),
+    ]
+}
+
+/// The UI camera `ui` for the sidebar's surfaces: they draw in sidebar
+/// pixels at their own size, whatever the match zoom scales the frame's by.
+fn sidebar_ui(ui: CameraUniform) -> CameraUniform {
+    CameraUniform { zoom: 1.0, ..ui }
+}
+
+/// Window pixels per frame pixel: the match zoom `frame` was made for
+/// (`SidebarFrame::in_window`), as its window copy scale over its frame copy
+/// scale.
+fn window_scale(frame: SidebarFrame) -> f32 {
+    frame.window_copy_scale() / frame.copy_scale()
 }
 
 /// The column's text layers in their draw order: the queue counts
@@ -554,11 +626,11 @@ pub(crate) enum ColumnText {
     /// pixels, through the raster while they are finer than the sidebar's
     /// ([`SidebarSurface::text_camera`]).
     Surface(Option<TextRaster>),
-    /// Over the column's copy in the frame (`dispatch_draw_passes`), in the
-    /// frame's pixels with its UI camera.
+    /// Over the column's copy in the composition (`dispatch_draw_passes`),
+    /// in the frame's pixels with its UI camera.
     Frame(TextRaster),
-    /// Over the column's window copy after the zoom
-    /// (`window_ui::draw_battlefield`), in the window's pixels.
+    /// Over the column's copy in the window, after the composition went
+    /// there (`window_ui::draw_battlefield`), in the window's pixels.
     Window(TextRaster),
 }
 
@@ -578,15 +650,27 @@ impl ColumnText {
 /// each surface pixel shows as one window pixel. Otherwise (the Large size,
 /// or a zoom between whole steps) the column's copy would resample it, so
 /// it goes over the copy: in the window after the zoom, or in the frame
-/// without one or under the in-match page, where the battlefield's text
+/// without one or under the Surrender box, where the battlefield's text
 /// stays too. Over the copy, the build clock (`0x006A9E97`) no longer blends
 /// over the queue counts gamemd draws before it.
-pub(crate) fn column_text(state: &AppState) -> ColumnText {
-    let input = &state.match_state.input;
+pub(crate) fn column_text(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    screen: &GameScreen,
+    match_state: &MatchState,
+    settings: &RetailOptionsProfile,
+) -> ColumnText {
+    let input = &match_state.input;
     place_column_text(
-        state.sidebar_frame(),
+        crate::app::state::sidebar_frame(
+            platform,
+            settings,
+            renderer,
+            screen,
+            &match_state.match_presentation.sidebar_layout_spec,
+        ),
         [input.camera_x, input.camera_y],
-        crate::app::presentation::window_ui::battlefield_raster(state),
+        crate::app::presentation::window_ui::battlefield_raster(renderer, screen, match_state),
     )
 }
 
@@ -621,45 +705,6 @@ fn place_column_text(
             camera,
         }),
     }
-}
-
-/// The window copy for this frame, after the zoom pass scaled the match frame
-/// into `view` (`app::frame`). Not under the in-match dialogs: they draw over
-/// the frame without depth (`in_match_page_draw`).
-pub(crate) fn draw_window_copy(
-    state: &AppState,
-    encoder: &mut wgpu::CommandEncoder,
-    view: &wgpu::TextureView,
-) {
-    use crate::ui::pause_menu::InGameMenuState;
-    let (Some(zoom), Some(surface)) = (
-        state.match_zoom_pass(),
-        state.renderer.sidebar_surface.as_ref(),
-    ) else {
-        return;
-    };
-    if matches!(
-        state.match_state.match_presentation.in_game_menu,
-        InGameMenuState::Page | InGameMenuState::Surrender
-    ) {
-        return;
-    }
-    // The frame pass's depth (`dispatch_draw_passes`): the wheel zoom's
-    // frame target, or the zoom pass's.
-    let frame_depth = state
-        .renderer
-        .world_zoom_pass
-        .as_ref()
-        .map_or(zoom.depth_view(), |world| world.frame_depth_view());
-    let gpu = &state.renderer.gpu;
-    surface.draw_window_copy(
-        &gpu.device,
-        &gpu.queue,
-        encoder,
-        view,
-        zoom.geometry(),
-        frame_depth,
-    );
 }
 
 #[cfg(all(test, tests_app_presentation))]
@@ -723,8 +768,9 @@ mod tests {
         );
     }
 
-    /// Run `draw`, then composite the surfaces into a frame pass with a depth
-    /// attachment, as the match does, and read the frame back as BGRA.
+    /// Run `draw`, then composite the surfaces into a match composition pass
+    /// with a depth attachment, as the match does, and read it back as BGRA:
+    /// the `frame_size` frame at the window's pixels its zoom gives.
     fn composite(
         gpu: &Gpu,
         surface: &SidebarSurface,
@@ -732,8 +778,14 @@ mod tests {
         frame_size: (u32, u32),
         draw: impl FnOnce(&mut wgpu::CommandEncoder),
     ) -> Vec<u8> {
+        let scale = window_scale(surface.frame);
+        let frame_size = (
+            (frame_size.0 as f32 * scale).round() as u32,
+            (frame_size.1 as f32 * scale).round() as u32,
+        );
         let target = |format: wgpu::TextureFormat, usage: wgpu::TextureUsages| {
             gpu.device.create_texture(&wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
                 label: None,
                 size: extent(frame_size),
                 mip_level_count: 1,
@@ -782,7 +834,7 @@ mod tests {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            surface.composite(&mut pass);
+            surface.composite(&mut pass, scale, frame_size);
         }
         let readback = crate::render::frame_readback::PendingTextureReadback::encode(
             &gpu.device,
@@ -802,6 +854,13 @@ mod tests {
     fn pixel(pixels: &[u8], width: u32, x: u32, y: u32) -> [u8; 4] {
         let at = ((y * width + x) * 4) as usize;
         pixels[at..at + 4].try_into().unwrap()
+    }
+
+    /// The top-left composition pixel of frame pixel `(x, y)` in a
+    /// [`composite`] of a `width`-wide frame at `scale`, a whole zoom.
+    fn frame_pixel(pixels: &[u8], width: u32, scale: f32, x: u32, y: u32) -> [u8; 4] {
+        let scale = scale as u32;
+        pixel(pixels, width * scale, x * scale, y * scale)
     }
 
     /// The column's text draws in the surface where the surface pixels are the
@@ -883,205 +942,36 @@ mod tests {
     }
 
     /// Zoomed to 300%, the surfaces draw 3x3 window pixels per sidebar
-    /// pixel. The window copy shows each of them where the zoomed frame put
-    /// its block, except under UI drawn over the frame after its copy; the
-    /// frame's copy averages each block back to the sidebar pixel.
+    /// pixel, and the copy puts every one of them in the match composition,
+    /// which is at the window's pixels.
     #[test]
     #[ignore = "requires a wgpu adapter; executes the production sidebar copies"]
-    fn zoomed_window_copy_shows_every_surface_pixel_except_under_later_ui() {
-        use crate::ui::main_menu_dialogs::options::{FrameShape, ZoomGeometry};
+    fn zoomed_copy_shows_every_surface_pixel() {
         const SRGB: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8UnormSrgb;
         let gpu = gpu();
-        let zoom = ZoomGeometry::new(1200, 900, 300, FrameShape::Window);
-        let frame = SidebarFrame::native(400, 300).in_window(zoom.percent, false);
+        let frame = SidebarFrame::native(400, 300).in_window(300, false);
         let batch = BatchRenderer::new_with_device(&gpu.device, &gpu.queue, SRGB);
         let surface = SidebarSurface::new(&gpu.device, &gpu.queue, SRGB, &batch, frame);
-        // The column's left 84 sidebar pixels are whole blocks; the rest and
-        // the bar differ at every surface pixel. No texel is the marker.
-        let column = |x: u32, y: u32| {
-            if x < 252 {
-                [(x / 3 * 3) as u8, (y / 3) as u8, 200, 255]
-            } else {
-                [x as u8, (y * 7) as u8, (x + y) as u8 | 1, 255]
-            }
-        };
+        // The column and the bar differ at every surface pixel.
+        let column = |x: u32, y: u32| [x as u8, (y * 7) as u8, (x + y) as u8 | 1, 255];
         let bar = |x: u32, y: u32| [(x / 3) as u8, (y * 5) as u8, (x + 2 * y) as u8 | 1, 255];
         fill(&gpu, &surface, SidebarPart::Column, column);
         fill(&gpu, &surface, SidebarPart::Bar, bar);
-        let target = |size, format, usage| {
-            gpu.device.create_texture(&wgpu::TextureDescriptor {
-                label: None,
-                size: extent(size),
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | usage,
-                view_formats: &[],
-            })
-        };
-        let frame_color = target((400, 300), SRGB, wgpu::TextureUsages::COPY_SRC);
-        let frame_depth = target(
-            (400, 300),
-            wgpu::TextureFormat::Depth32Float,
-            wgpu::TextureUsages::TEXTURE_BINDING,
-        );
-        let window = target((1200, 900), SRGB, wgpu::TextureUsages::COPY_SRC);
-        let frame_view = frame_color.create_view(&Default::default());
-        let depth_view = frame_depth.create_view(&Default::default());
-        let window_view = window.create_view(&Default::default());
-        // A one-pixel tooltip over the column after the copy, at frame (332, 40).
-        let (camera_buffer, camera) = batch.create_ui_camera(&gpu.device);
-        let ui = CameraUniform {
-            screen_size: [400.0, 300.0],
-            camera_pos: [0.0, 0.0],
-            zoom: 1.0,
-            ..batch.ui_camera_uniform()
-        };
-        gpu.queue
-            .write_buffer(&camera_buffer, 0, bytemuck::bytes_of(&ui));
-        let red =
-            batch.create_texture_on_device(&gpu.device, &gpu.queue, &[255, 0, 0, 255], 1, 1, None);
-        let tooltip = crate::render::batch::SpriteInstance {
-            position: [332.0, 40.0],
-            size: [1.0; 2],
-            uv_size: [1.0; 2],
-            tint: [1.0; 3],
-            alpha: 1.0,
-            depth: 0.5,
-            ..Default::default()
-        };
-        let tooltip = gpu
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: None,
-                contents: bytemuck::bytes_of(&tooltip),
-                usage: wgpu::BufferUsages::VERTEX,
-            });
-        let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: None,
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &frame_view,
-                    resolve_target: None,
-                    depth_slice: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &depth_view,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(1.0),
-                        store: wgpu::StoreOp::Store,
-                    }),
-                    stencil_ops: None,
-                }),
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            surface.composite(&mut pass);
-            pass.set_scissor_rect(0, 0, 400, 300);
-            pass.set_pipeline(batch.overlay_pipeline());
-            pass.set_bind_group(0, &camera, &[]);
-            pass.set_bind_group(1, &red.bind_group, &[]);
-            pass.set_vertex_buffer(0, tooltip.slice(..));
-            pass.draw(0..6, 0..1);
-        }
-        // The zoom pass's output stands in as the marker colour.
-        drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: None,
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &window_view,
-                resolve_target: None,
-                depth_slice: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::BLUE),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            depth_stencil_attachment: None,
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
-        }));
-        surface.draw_window_copy(
-            &gpu.device,
-            &gpu.queue,
-            &mut encoder,
-            &window_view,
-            zoom,
-            &depth_view,
-        );
-        let read = |encoder: &mut wgpu::CommandEncoder, texture: &wgpu::Texture, (w, h)| {
-            crate::render::frame_readback::PendingTextureReadback::encode(
-                &gpu.device,
-                encoder,
-                texture,
-                SRGB,
-                w,
-                h,
-            )
-            .unwrap()
-        };
-        let frame_read = read(&mut encoder, &frame_color, (400, 300));
-        let window_read = read(&mut encoder, &window, (1200, 900));
-        let submission = gpu.queue.submit([encoder.finish()]);
-        let timeout = Duration::from_secs(20);
-        let frame_pixels = frame_read
-            .finish(&gpu.device, submission.clone(), timeout)
-            .unwrap();
-        let window_pixels = window_read
-            .finish(&gpu.device, submission, timeout)
-            .unwrap();
-        const MARKER: [u8; 4] = [255, 0, 0, 255];
+        let pixels = composite(&gpu, &surface, SRGB, (400, 300), |_| {});
         for y in 0..900 {
             for x in 0..504 {
-                let under_tooltip = (300..303).contains(&x) && (120..123).contains(&y);
-                let expected = if under_tooltip { MARKER } else { column(x, y) };
-                assert_eq!(
-                    pixel(&window_pixels, 1200, 696 + x, y),
-                    expected,
-                    "({x}, {y})"
-                );
+                assert_eq!(pixel(&pixels, 1200, 696 + x, y), column(x, y), "({x}, {y})");
             }
         }
         for y in 0..96 {
             for x in 0..696 {
                 assert_eq!(
-                    pixel(&window_pixels, 1200, x, 804 + y),
+                    pixel(&pixels, 1200, x, 804 + y),
                     bar(x, y),
                     "bar ({x}, {y})"
                 );
             }
         }
-        assert_eq!(pixel(&window_pixels, 1200, 695, 0), MARKER);
-        for y in 0..300 {
-            for x in 0..84 {
-                assert_eq!(pixel(&frame_pixels, 400, 232 + x, y), column(x * 3, y * 3));
-            }
-        }
-    }
-
-    #[test]
-    fn window_copies_leave_the_zoom_its_shared_edge_pixels() {
-        use crate::ui::main_menu_dialogs::options::{FrameShape, ZoomGeometry};
-        // At 250% an odd frame edge falls mid-pixel: that pixel keeps the
-        // zoom's blend of both sides.
-        let zoom = ZoomGeometry::new(1001, 751, 250, FrameShape::Window);
-        assert_eq!(
-            (zoom.src_width, zoom.src_height, zoom.origin),
-            (400, 300, (0, 0))
-        );
-        assert_eq!(zoom.window_rect((233, 0, 167, 300)), [583, 0, 417, 750]);
-        assert_eq!(zoom.window_rect((0, 268, 233, 32)), [0, 670, 582, 80]);
-        // At a whole zoom it is the frame rect's blocks, inside the border.
-        let whole = ZoomGeometry::new(1202, 901, 300, FrameShape::Window);
-        assert_eq!(whole.origin, (1, 0));
-        assert_eq!(whole.window_rect((232, 0, 168, 300)), [697, 0, 504, 900]);
     }
 
     #[test]
@@ -1177,8 +1067,8 @@ mod tests {
             };
             55
         ];
-        // Zoomed to 300%, each piece covers its pixels' 3x3 blocks, so the
-        // frame copy averages back to the same frame.
+        // Zoomed to 300%, each piece covers its pixels' 3x3 blocks, which the
+        // copy shows at the window's pixels.
         let zoomed = frame.in_window(300, false);
         for (frame, mask, synthetic) in [
             (frame, &retail, false),
@@ -1324,7 +1214,13 @@ mod tests {
                         [255; 4]
                     };
                     assert_eq!(
-                        pixel(&pixels, 400, frame.frame_left() as u32 + x, y),
+                        frame_pixel(
+                            &pixels,
+                            400,
+                            window_scale(frame),
+                            frame.frame_left() as u32 + x,
+                            y
+                        ),
                         expected,
                         "scale={} synthetic={synthetic} ({x},{y})",
                         frame.draw_scale()
@@ -1482,6 +1378,203 @@ mod tests {
         assert_eq!(
             surface.column_area(&quad(16.0, 49.0)),
             Some([48, 147, 420, 324])
+        );
+    }
+
+    #[test]
+    fn area_to_target_rect_keeps_exact_aperture_without_bezel_bleed() {
+        use crate::ui::sidebar::Rect;
+        // OPD2413 touch HUD: sidebar_percent = 150 (scale 1.5), frame_scale = 2.0.
+        // minimap_rect (22, 7, 140, 108) -> frame (33.0, 10.5, 210.0, 162.0) -> window (66, 21, 420, 324).
+        let opd = Rect {
+            x: 33.0,
+            y: 10.5,
+            w: 210.0,
+            h: 162.0,
+        };
+        assert_eq!(
+            area_to_target_rect(2.0, (3392, 2400), opd),
+            [66, 21, 420, 324]
+        );
+
+        // Fractional window scale rounds inward so outer housing pixels never leak in.
+        let frac = Rect {
+            x: 22.0,
+            y: 7.0,
+            w: 140.0,
+            h: 108.0,
+        };
+        assert_eq!(
+            area_to_target_rect(1.25, (1280, 720), frac),
+            [28, 9, 174, 134]
+        );
+
+        // Touch HUD sharpen + whole_draw_scale keeps OPD2413 (150% @ 200% zoom)
+        // at exact 3x surface pixels (1:1 sharp copy, uniform 3 px borders) and
+        // upgrades unzoomed fractional phones (e.g. 137% @ 100%) to whole 3x.
+        let opd_frame = SidebarFrame::new(1696, 1200, 150)
+            .in_window(200, true)
+            .with_whole_draw_scale();
+        assert_eq!(opd_frame.draw_scale(), 3.0);
+        assert_eq!(opd_frame.window_copy_scale(), 1.0);
+        assert!(opd_frame.window_copy_is_sharp());
+        let phone_frame = SidebarFrame::new(1280, 720, 137)
+            .in_window(100, true)
+            .with_whole_draw_scale();
+        assert_eq!(phone_frame.draw_scale(), 3.0);
+    }
+
+    #[test]
+    fn touch_hud_frame_border_follows_the_side() {
+        assert_eq!(
+            touch_hud_frame("allied").border_rgba,
+            TOUCH_HUD_RADAR_FRAME.border_rgba
+        );
+        assert_eq!(touch_hud_frame("soviet").border_rgba, [198, 124, 118, 150]);
+        assert_eq!(touch_hud_frame("yuri").border_rgba, [174, 134, 198, 150]);
+        assert_eq!(
+            touch_hud_frame("custom").border_rgba,
+            TOUCH_HUD_RADAR_FRAME.border_rgba
+        );
+    }
+
+    /// Touch HUD `composite_area` clips square corners so the battlefield shows
+    /// through, and draws the 1 px TouchHud-coloured rounded border inside.
+    #[test]
+    #[ignore = "requires a wgpu adapter; renders framed radar copy"]
+    fn composite_area_clips_rounded_corners_and_draws_hud_border() {
+        use crate::ui::sidebar::Rect;
+
+        const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8UnormSrgb;
+        let gpu = gpu();
+        let batch = BatchRenderer::new_with_device(&gpu.device, &gpu.queue, FORMAT);
+        let frame = SidebarFrame::native(400, 300);
+        let surface = SidebarSurface::new(&gpu.device, &gpu.queue, FORMAT, &batch, frame);
+        let area = Rect {
+            x: 240.0,
+            y: 20.0,
+            w: 140.0,
+            h: 108.0,
+        };
+        let target_size = (400u32, 300u32);
+        let make_target = |format: wgpu::TextureFormat, usage: wgpu::TextureUsages| {
+            gpu.device.create_texture(&wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
+                label: None,
+                size: extent(target_size),
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | usage,
+                view_formats: &[],
+            })
+        };
+        let color = make_target(FORMAT, wgpu::TextureUsages::COPY_SRC);
+        let depth = make_target(
+            wgpu::TextureFormat::Depth32Float,
+            wgpu::TextureUsages::empty(),
+        );
+        let color_view = color.create_view(&Default::default());
+        let depth_view = depth.create_view(&Default::default());
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        // Fill column surface with solid dark blue (radar interior).
+        {
+            let _pass = surface.begin_pass(
+                SidebarPart::Column,
+                &mut encoder,
+                wgpu::Color {
+                    r: 0.0,
+                    g: 0.0,
+                    b: 0.05,
+                    a: 1.0,
+                },
+            );
+        }
+        // Clear target with bright green (battlefield), then composite framed area.
+        let battlefield_clear = wgpu::Color {
+            r: 0.01,
+            g: 0.5,
+            b: 0.01,
+            a: 1.0,
+        };
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: None,
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &color_view,
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(battlefield_clear),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &depth_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            surface.composite_area(&gpu.queue, &mut pass, 1.0, target_size, area, "allied");
+        }
+        let readback = crate::render::frame_readback::PendingTextureReadback::encode(
+            &gpu.device,
+            &mut encoder,
+            &color,
+            FORMAT,
+            target_size.0,
+            target_size.1,
+        )
+        .unwrap();
+        let submission = gpu.queue.submit([encoder.finish()]);
+        let pixels = readback
+            .finish(&gpu.device, submission, Duration::from_secs(20))
+            .unwrap();
+
+        let battlefield = pixel(&pixels, 400, 10, 10);
+        let interior = pixel(&pixels, 400, 310, 74);
+        let top_left_corner = pixel(&pixels, 400, 240, 20);
+        let bottom_right_corner = pixel(&pixels, 400, 379, 127);
+        let top_border = pixel(&pixels, 400, 310, 20);
+        let below_top_border = pixel(&pixels, 400, 310, 21);
+        let right_border = pixel(&pixels, 400, 379, 74);
+        let inside_right_border = pixel(&pixels, 400, 378, 74);
+
+        // Square corners outside the 9 px rounded arc keep the battlefield untouched.
+        assert_eq!(
+            top_left_corner, battlefield,
+            "top-left corner must show battlefield"
+        );
+        assert_eq!(
+            bottom_right_corner, battlefield,
+            "bottom-right corner must show battlefield"
+        );
+        // Interior stays pure radar colour (not battlefield).
+        assert_ne!(interior, battlefield);
+        assert_eq!(
+            below_top_border, interior,
+            "1 px inside top edge must be radar interior"
+        );
+        assert_eq!(
+            inside_right_border, interior,
+            "1 px inside right edge must be radar interior"
+        );
+        // 1 px border pixels on straight edges are blended with the teal TouchHud stroke.
+        // Readback is BGRA: [B, G, R, A].
+        assert!(
+            top_border[1] > interior[1] + 50 && top_border[2] > interior[2] + 30,
+            "top border {top_border:?} should show teal HUD stroke over interior {interior:?}"
+        );
+        assert_eq!(
+            right_border, top_border,
+            "right border should match top border"
         );
     }
 }

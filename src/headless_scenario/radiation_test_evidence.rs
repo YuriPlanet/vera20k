@@ -312,7 +312,12 @@ pub fn visit_paid_deso_light_lifecycle(
         }
         let mut phase = None;
         for event in &output.lighting_events {
-            if let LightingEvent::Radiation { center: at, source } = event {
+            if let LightingEvent::Radiation {
+                site: _,
+                center: at,
+                source,
+            } = event
+            {
                 assert_eq!(*at, center, "one ordinary local radiation site");
                 if let Some(source) = source {
                     let site = scene
@@ -406,7 +411,11 @@ fn assert_paid_deso_lifecycle(profile_path: &'static str) {
         if let Some(output) = output {
             frames += 1;
             assert!(output.tick.frame_committed);
-            assert_eq!(scene.sim().session.total_sim_ms(), frames * 22);
+            assert_eq!(
+                scene.sim().session.total_sim_ms(),
+                frames * 1000 / u64::from(crate::util::fixed_math::RA2_LOGIC_FRAMES_PER_SECOND),
+                "frame {frames}"
+            );
         }
         if let Some(phase) = phase {
             phases.push(phase.to_owned());

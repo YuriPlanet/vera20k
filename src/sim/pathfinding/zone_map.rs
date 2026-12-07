@@ -127,12 +127,6 @@ impl ZoneMap {
         &self.zone_ids
     }
 
-    /// Mutable ground-layer zone IDs (test fixtures only).
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn zone_ids_mut(&mut self) -> &mut Vec<ZoneId> {
-        &mut self.zone_ids
-    }
-
     /// Look up the zone ID for a cell at the given layer in the reduced
     /// PathGrid zone labels, not native GetZoneID (that is
     /// [`ZoneGrid::get_zone_id_native`]). The bridge layer reads a redirect
@@ -994,7 +988,7 @@ impl ZoneGrid {
     /// have a later native repair callback use this to make the new class/height
     /// visible to earlier ordered neighbor repairs.
     /// Whether the cell's retained class and level already match `terrain`;
-    /// a shared copy (docs/sim-thread.md) is then left shared.
+    /// a shared copy (docs/en/sim-thread.md) is then left shared.
     pub(crate) fn base_cell_attributes_current(
         &self,
         terrain: &ResolvedTerrainGrid,
@@ -1062,20 +1056,6 @@ impl ZoneGrid {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn base_topology_mut_for_test(&mut self) -> &mut zone_build::BaseZoneTopology {
         self.base_topology_mut()
-    }
-
-    /// Supplied raw Map+18 row premise in native query fixtures. This does
-    /// not claim to reproduce the topology producer or its cluster numbering.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn test_supply_uniform_raw_zone_rows(&mut self, zone: ZoneId) {
-        self.invalidate_navigation_history();
-        self.rebuilt_unchanged = None;
-        for row in &mut self.base_topology.raw_zone_ids_by_row {
-            row.fill(zone);
-        }
-        for index in 0..self.base_topology.zone_ids.len() {
-            self.project_adopted_base_cell(index);
-        }
     }
 
     pub(crate) fn base_and_hierarchy_mut(

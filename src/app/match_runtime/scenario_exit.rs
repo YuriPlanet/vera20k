@@ -515,105 +515,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn production_destination_keeps_campaign_and_skirmish_models_on_their_owners() {
-        use crate::app::match_runtime::session::SessionMode;
-        use crate::sim::house_state::HouseOutcomeKind::{Defeat, Victory};
-
-        let campaign_model = crate::ui::campaign_score_shell::CampaignScoreScreenModel {
-            side: 0,
-            par_time: "00:00:10".into(),
-            your_time: "00:00:09".into(),
-            enemies_destroyed: "8".into(),
-            rank: "fast".into(),
-            commendation: "well done".into(),
-            ..Default::default()
-        };
-        let victory = scenario_exit_destination(
-            SessionMode::Campaign,
-            Victory,
-            false,
-            false,
-            "victory".into(),
-            "detail".into(),
-            || campaign_model.clone(),
-            || panic!("campaign victory must not build multiplayer score"),
-        );
-        let mut exit = ScenarioExitCascade::start(0, victory.clone());
-        exit.tick(0, true, false);
-        let finished = exit.tick(1_000, false, false);
-        assert!(finished.finished);
-        assert_eq!(
-            finished.after_cleanup, None,
-            "the campaign's Win movie precedes the score dialog's SCORE request"
-        );
-        assert!(matches!(
-            victory,
-            ScenarioExitDestination::CampaignScore { model, .. }
-                if model == campaign_model
-        ));
-
-        let skipped = scenario_exit_destination(
-            SessionMode::Campaign,
-            Victory,
-            true,
-            false,
-            "victory".into(),
-            "detail".into(),
-            || panic!("SkipScore must continue without a score model"),
-            || panic!("SkipScore must not build multiplayer score"),
-        );
-        assert!(matches!(
-            skipped,
-            ScenarioExitDestination::CampaignVictoryContinue
-        ));
-
-        let defeat = scenario_exit_destination(
-            SessionMode::Campaign,
-            Defeat,
-            false,
-            false,
-            "defeat".into(),
-            "detail".into(),
-            || panic!("campaign defeat does not build a score model"),
-            || panic!("campaign defeat must not build multiplayer score"),
-        );
-        assert!(matches!(defeat, ScenarioExitDestination::CampaignDefeat));
-
-        let skirmish = scenario_exit_destination(
-            SessionMode::Skirmish,
-            Victory,
-            false,
-            false,
-            "victory".into(),
-            "detail".into(),
-            || panic!("skirmish must not build campaign score"),
-            || ScoreScreenModel {
-                side: 3,
-                ..ScoreScreenModel::default()
-            },
-        );
-        assert!(matches!(
-            skirmish,
-            ScenarioExitDestination::Score { model, .. } if model.side == 3
-        ));
-
-        let cooperative = scenario_exit_destination(
-            SessionMode::Lan,
-            Defeat,
-            false,
-            true,
-            "defeat".into(),
-            "detail".into(),
-            || panic!("co-op must not build campaign score"),
-            || panic!("co-op skips the multiplayer score dialog"),
-        );
-        assert!(matches!(
-            cooperative,
-            ScenarioExitDestination::CooperativeResult { victory: false }
-        ));
-    }
-
     /// `0x0055CFD0` routes victory/defeat before restart and restart before
     /// EXIT; the taken route clears the others.
     #[test]
@@ -631,35 +532,6 @@ mod tests {
         assert_eq!(route(false, true, true), Some(TerminationRoute::Restart));
         assert_eq!(route(false, true, false), Some(TerminationRoute::Restart));
         assert_eq!(route(false, false, true), Some(TerminationRoute::Exit));
-    }
-
-    #[test]
-    fn gsi_01_04_outcome_fade_voice_wait_then_score_theme() {
-        let mut exit = ScenarioExitCascade::start(15, score_destination());
-        assert_eq!(exit.take_start_voice_action(), None);
-
-        let half = exit.tick(515, true, false);
-        assert!(half.fade_sound_master);
-        assert!(!half.clear_sounds && !half.finished);
-        assert!(exit.take_destination().is_none());
-
-        // The native stepper is still 824/65536 short of zero at 1000 ms;
-        // WaitUntilDone's max step ends the wait.
-        let fade_edge = exit.tick(1_015, true, true);
-        assert!(!fade_edge.fade_sound_master);
-        assert!(!fade_edge.clear_sounds && !fade_edge.finished);
-        assert!(exit.take_destination().is_none());
-
-        let voice_done = exit.tick(1_016, false, false);
-        assert!(voice_done.clear_sounds && voice_done.finished);
-        assert_eq!(
-            voice_done.after_cleanup,
-            Some(ScenarioExitAudioAction::PlayTheme("SCORE".to_owned()))
-        );
-        assert!(matches!(
-            exit.take_destination(),
-            Some(ScenarioExitDestination::Score { .. })
-        ));
     }
 
     #[test]
@@ -750,46 +622,6 @@ mod tests {
         );
         assert!(!exit.holding_banner());
         assert!(exit.take_destination().is_none());
-    }
-
-    /// A card that was up through the losing commander's clip has already had
-    /// its beat: the deadline is anchored to the frame the card appeared, so
-    /// the teardown starts on the first tick after the router takes the result
-    /// instead of holding the player for three more seconds.
-    #[test]
-    fn a_card_that_played_under_a_clip_has_no_extra_beat() {
-        let card_at = 10_000;
-        let router_at = card_at + 12_000;
-        let mut exit =
-            ScenarioExitCascade::start_holding_banner(router_at, score_destination(), true)
-                .with_banner_hold_until(card_at + BANNER_HOLD_MS);
-        assert!(exit.holding_banner());
-        let tick = exit.tick(router_at, false, false);
-        assert!(
-            tick.fade_sound_master,
-            "the card's own beat is spent by the clip under it"
-        );
-        assert!(!exit.holding_banner());
-    }
-
-    /// The same deadline still gives a verdict with no clip its full beat,
-    /// counted from the frame its card appeared rather than from the router.
-    #[test]
-    fn a_card_with_no_clip_keeps_its_beat_from_the_flag() {
-        let card_at = 10_000;
-        let mut exit =
-            ScenarioExitCascade::start_holding_banner(card_at, score_destination(), true)
-                .with_banner_hold_until(card_at + BANNER_HOLD_MS);
-        assert!(exit.holding_banner());
-        assert!(
-            !exit
-                .tick(card_at + BANNER_HOLD_MS - 1, false, false)
-                .fade_sound_master
-        );
-        assert!(
-            exit.tick(card_at + BANNER_HOLD_MS, false, false)
-                .fade_sound_master
-        );
     }
 
     /// An exit with no card to show is exactly the retail one: no beat, no

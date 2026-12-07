@@ -7,12 +7,21 @@
 //! its ReceiveDamage calls are recorded as the native stubs record theirs.
 
 use super::fire::{FireHit, FireWorld, OwnerFacts, OwnerSweep, wobble_target};
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::intern::StringInterner;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::occupancy::CellObjectMember;
+use crate::sim::particles::spawn::spawn_particle_system;
 use crate::sim::rng::SimRng;
-use crate::sim::world::{Simulation, UninitContext};
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::Simulation;
+use crate::sim::world::intern_rule_type_ids;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::set_logic_order_for_test;
 use glam::IVec3;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -34,7 +43,17 @@ struct Replay<'a> {
 }
 
 impl FireWorld for Replay<'_> {
-    fn owner(&mut self, _: &Simulation, _: &RuleSet, owner: Option<u64>) -> Option<OwnerFacts> {
+    fn owner(
+        &mut self,
+        _entities: &EntityStore,
+        _voxel_anims: &VoxelAnimStore,
+        _interner: &StringInterner,
+        _terrain_objects: &TerrainObjectStore,
+        _terrain: Option<&ResolvedTerrainGrid>,
+        _binary_frame: u32,
+        _: &RuleSet,
+        owner: Option<u64>,
+    ) -> Option<OwnerFacts> {
         assert!(owner.is_some(), "FireAt's system keeps its owner");
         let script = &self.case["script"][self.visit - 1];
         let alive = script["alive"].as_bool().unwrap();
@@ -89,7 +108,7 @@ fn fire_system_matches_native_sweep_spawns_particles_and_damage_to_retirement() 
         let name = case["name"].as_str().unwrap();
         let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 1, 64);
         sim.session.set_binary_frame_for_test(first_frame);
-        sim.intern_rule_type_ids(rules);
+        intern_rule_type_ids(&mut sim.interner, rules);
         sim.resolve_type_handles(rules);
 
         // Real objects at the stubs' Locations, in the same cells.
@@ -107,7 +126,7 @@ fn fire_system_matches_native_sweep_spawns_particles_and_damage_to_retirement() 
                 .unwrap();
             let location = crate::sim::movement::ground_pose::object_location(
                 sim.substrate.entities.get(id).unwrap(),
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
             );
             assert_eq!([location.x, location.y, location.z], at.to_array());
             id
@@ -125,25 +144,41 @@ fn fire_system_matches_native_sweep_spawns_particles_and_damage_to_retirement() 
             }
             names.insert(id, object["name"].as_str().unwrap());
         }
-        sim.set_logic_order_for_test(Vec::new());
-        sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(1000));
-        sim.scenario_rng =
+        set_logic_order_for_test(
+            &mut sim.substrate,
+            &mut sim.terrain_objects,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            sim.map.smudge_grid.as_ref(),
+            Vec::new(),
+        );
+        *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(1000));
+        *sim.scenario_rng =
             SimRng::from_native_state_hex_for_test(case["initial_scenario_rng"].as_str().unwrap());
         let target = xyz(&case["target"]);
-        let id = sim
-            .spawn_particle_system(
-                type_id,
-                xyz(&case["flh"]),
-                Some(TargetKind::Cell(
-                    (target.x >> 8) as u16,
-                    (target.y >> 8) as u16,
-                )),
-                Some(owner),
-                IVec3::ZERO,
-                None,
-                rules,
-            )
-            .unwrap();
+        let id = spawn_particle_system(
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.terrain_objects,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.smudge_grid.as_ref(),
+            &mut sim.alpha_shapes,
+            type_id,
+            xyz(&case["flh"]),
+            Some(TargetKind::Cell(
+                (target.x >> 8) as u16,
+                (target.y >> 8) as u16,
+            )),
+            Some(owner),
+            IVec3::ZERO,
+            None,
+            rules,
+        )
+        .unwrap();
 
         let mut world = Replay {
             case,
@@ -162,7 +197,8 @@ fn fire_system_matches_native_sweep_spawns_particles_and_damage_to_retirement() 
                 .is_some_and(|system| system.in_logic_vector())
             {
                 super::fire::tick_system_with(&mut sim, rules, id, &mut world);
-                super::system_ai::finish_system_visit(&mut sim, id, UninitContext::new(rules));
+                super::system_ai::finish_system_visit(&mut sim.substrate, id);
+                sim.apply_call_follow_ups_for_test(rules);
             }
             assert_eq!(
                 world.swept,

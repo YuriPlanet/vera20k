@@ -107,6 +107,11 @@ fn needed_bridge_body_names(overlay_names: &BTreeMap<u8, String>) -> HashSet<&st
         .collect()
 }
 
+// The browser build hands the overlay atlas's rubble shadows over in a crate type.
+#[cfg_attr(
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
+    allow(private_interfaces)
+)]
 pub fn build_bridge_atlas(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -118,19 +123,50 @@ pub fn build_bridge_atlas(
     theater_ext: &str,
     theater_name: &str,
     overlay_registry: &OverlayTypeRegistry,
+    art: &crate::rules::art_data::ArtRegistry,
     rubble_arts: &[crate::rules::building_rubble::RubbleArt],
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    rubble_shadows: Vec<Option<crate::render::picture_atlas::StoredPictureFrame>>,
 ) -> Option<BridgeAtlas> {
+    let any_picture = art.declares_any_picture();
+    let mut pictures = crate::render::picture_atlas::PictureSources::default();
     let body_names = needed_bridge_body_names(overlay_names);
     // Tactical CellContent6D6D10 at6D70BC..6D719F admits every stored
     // overlay with a nonempty shadow rect, including ordinary rocks. Original
     // GetShadowRect47FDE0 / DrawOverlayShadow47F510 have no Wall filter.
     let names: HashSet<_> = overlay_names.values().collect();
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     let mut rendered = Vec::new();
+    // The browser build's: bodies cropped to their drawn texels and sprites
+    // of the same texels packed once ([`BridgeSprites`]).
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    let mut rendered = BridgeSprites::default();
     for name in names {
         let flags = overlay_registry
             .flags_by_name(name)
             .cloned()
             .unwrap_or_default();
+        // VERA-only (docs/en/picture-model-art.md): a type whose art declares
+        // `Picture=` takes its bridge body and shadow frames from the
+        // picture, by the SHP's frame rules; its SHP is never opened.
+        if let Some((section, decl)) = any_picture
+            .then(|| overlay_registry.declared_picture(name, art))
+            .flatten()
+        {
+            let source = crate::render::picture_atlas::PictureSource {
+                section: section.to_owned(),
+                decl: decl.clone(),
+            };
+            if let Some(frames) = pictures.frames(&source, art, asset_manager, theater_name) {
+                rendered.extend(render_bridge_picture(
+                    frames,
+                    name,
+                    &flags,
+                    body_names.contains(name.as_str()),
+                ));
+            }
+            continue;
+        }
         let Some((_, shp)) = load_overlay_shape(
             asset_manager,
             overlay_registry,
@@ -182,16 +218,78 @@ pub fn build_bridge_atlas(
             }
         }
     }
+    // The browser build lets the bridge pictures go before the rubble
+    // pictures are decoded: wasm memory never shrinks, and this cache
+    // otherwise lives on through the pack.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    drop(pictures);
     // Cell47F64B uses its recorded BuildingType's image, independently of
     // the overlay image whose rectangle admits the outer Tactical sweep.
     let mut loaded_rubble = HashSet::new();
+    // VERA-only (docs/en/picture-model-art.md): the declared body pictures,
+    // decoded side by side.
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    let mut rubble_pictures =
+        crate::render::picture_atlas::rubble_pictures(rubble_arts, asset_manager).into_iter();
+    // The browser build's: each art's shadow stencil as the overlay atlas
+    // read it beside its rubble frame, or, when that atlas read none (a map
+    // without overlays or terrain objects builds none), read here a file at
+    // a time.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    let mut rubble_shadows: Box<
+        dyn Iterator<Item = Option<crate::render::picture_atlas::StoredPictureFrame>> + '_,
+    > = if rubble_shadows.len() == rubble_arts.len() {
+        Box::new(rubble_shadows.into_iter())
+    } else {
+        Box::new(
+            crate::render::picture_atlas::rubble_pictures(rubble_arts, asset_manager)
+                .zip(rubble_arts)
+                .map(|(picture, art)| {
+                    picture.and_then(|frames| frames.stored_frame(usize::from(art.shadow_frame)))
+                }),
+        )
+    };
     for art in rubble_arts {
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        let picture = rubble_pictures.next().flatten();
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let shadow = rubble_shadows.next().flatten();
         let key = BridgeAtlasKey {
             name: crate::render::overlay_atlas::rubble_image_name(&art.shp),
             frame: art.shadow_frame,
             kind: BridgeFrameKind::Shadow,
         };
         if !loaded_rubble.insert(key.clone()) {
+            continue;
+        }
+        // VERA-only (docs/en/picture-model-art.md): a declared body picture's
+        // physical shadow frame (0x0045F1D0's count/2 + 3) is the stencil;
+        // its SHP is never opened.
+        if art.picture.is_some() {
+            #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+            rendered.extend(
+                picture
+                    .and_then(|frames| frames.stored_frame(usize::from(art.shadow_frame)))
+                    .map(|frame| RenderedBridge {
+                        key,
+                        rgba: shadow_stencil_to_rgba(&frame.sprite.indices),
+                        source_indices: frame.sprite.indices,
+                        width: frame.sprite.size[0],
+                        height: frame.sprite.size[1],
+                        offset_x: frame.offset[0],
+                        offset_y: frame.offset[1],
+                    }),
+            );
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            rendered.extend(shadow.map(|frame| RenderedBridge {
+                key,
+                rgba: picture_stencil_to_rgba(&frame.sprite.indices),
+                source_indices: frame.sprite.indices,
+                width: frame.sprite.size[0],
+                height: frame.sprite.size[1],
+                offset_x: frame.offset[0],
+                offset_y: frame.offset[1],
+            }));
             continue;
         }
         let Some(shp) = asset_manager
@@ -208,6 +306,13 @@ pub fn build_bridge_atlas(
         return None;
     }
 
+    // The browser build's pack takes the sprites, to free each one's
+    // buffers once its texels are on the atlas.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    {
+        Some(pack_bridge_sprites(device, queue, batch, rendered))
+    }
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     Some(pack_bridge_sprites(device, queue, batch, &rendered))
 }
 
@@ -220,6 +325,24 @@ fn shadow_stencil_to_rgba(stencil: &[u8]) -> Vec<u8> {
         rgba.extend_from_slice(&[0, 0, 0, alpha]);
     }
     rgba
+}
+
+/// VERA-only (docs/en/picture-model-art.md): a picture shadow stencil's RGBA
+/// preview, [`shadow_stencil_to_rgba`]'s.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+fn picture_stencil_to_rgba(stencil: &[u8]) -> Vec<u8> {
+    shadow_stencil_to_rgba(stencil)
+}
+
+/// The browser build's picture shadow stencils carry none:
+/// [`pack_bridge_sprites`] writes the preview straight onto the atlas from
+/// their indices, so the sprites waiting for the pack hold one byte a texel
+/// instead of five (rubble shadows are whole building shadows), and wasm
+/// memory never shrinks. An SHP stencil keeps its preview
+/// ([`shadow_stencil_to_rgba`]), as on the desktop.
+#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+fn picture_stencil_to_rgba(_stencil: &[u8]) -> Vec<u8> {
+    Vec::new()
 }
 
 fn render_bridge_sprite(
@@ -282,6 +405,106 @@ fn render_bridge_sprite(
     })
 }
 
+/// VERA-only (docs/en/picture-model-art.md): [`render_bridge_sprite`]'s body
+/// and shadow frames of overlay `name` from a declared picture: every frame
+/// as a whole-canvas body for a high bridge, and the shadow stencils of the
+/// raw states, frame `count/2 + state` (crate data 0 only).
+fn render_bridge_picture(
+    frames: &crate::render::picture_atlas::GamePictureFrames,
+    name: &str,
+    flags: &OverlayTypeFlags,
+    body: bool,
+) -> Vec<RenderedBridge> {
+    let count = frames.frame_count().min(256);
+    let [full_w, full_h] = frames.canvas;
+    let mut sprites = Vec::new();
+    if body {
+        for frame in 0..count {
+            let Some(sprite) = frames.sprite(frame, crate::render::picture_atlas::HouseColor::Own)
+            else {
+                continue;
+            };
+            #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+            {
+                let mut rgba = vec![0u8; (full_w * full_h * 4) as usize];
+                let mut indices = vec![0u8; (full_w * full_h) as usize];
+                let width = sprite.size[0] as usize;
+                for y in 0..sprite.size[1] {
+                    let source = (y * sprite.size[0]) as usize;
+                    let destination = ((sprite.origin[1] + y) * full_w + sprite.origin[0]) as usize;
+                    rgba[destination * 4..(destination + width) * 4]
+                        .copy_from_slice(&sprite.rgba[source * 4..(source + width) * 4]);
+                    indices[destination..destination + width]
+                        .copy_from_slice(&sprite.indices[source..source + width]);
+                }
+                sprites.push(RenderedBridge {
+                    key: BridgeAtlasKey {
+                        name: name.to_owned(),
+                        frame: frame as u16,
+                        kind: BridgeFrameKind::Body,
+                    },
+                    rgba,
+                    source_indices: indices,
+                    width: full_w,
+                    height: full_h,
+                    offset_x: -((full_w / 2) as f32),
+                    offset_y: -((full_h / 2) as f32) + flags.y_draw_offset(),
+                });
+            }
+            // The browser build's: the frame's drawn rectangle as the picture
+            // crops it, placed where it lies on the canvas, instead of the
+            // whole canvas around it. A whole bridge picture's canvases would
+            // otherwise wait for the pack together, and wasm memory never
+            // shrinks. Every texel left out is index 0 and alpha 0, which the
+            // body's blitters discard (`zsprite_shader.wgsl` `fs_write`,
+            // `terrain_edit.wgsl` `own_pixel`), and a body walks its Z with
+            // the flat gradient, one step a row from the screen row itself,
+            // so its first row seeds nothing the crop changes
+            // (`native_z.wgsl` `native_row_z`, entry 0). The original's
+            // CC_Draw_Shape draws an SHP frame's stored rectangle the same
+            // way.
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            sprites.push(RenderedBridge {
+                key: BridgeAtlasKey {
+                    name: name.to_owned(),
+                    frame: frame as u16,
+                    kind: BridgeFrameKind::Body,
+                },
+                width: sprite.size[0],
+                height: sprite.size[1],
+                offset_x: -((full_w / 2) as f32) + sprite.origin[0] as f32,
+                offset_y: -((full_h / 2) as f32) + flags.y_draw_offset() + sprite.origin[1] as f32,
+                rgba: sprite.rgba,
+                source_indices: sprite.indices,
+            });
+        }
+    }
+    let states = if flags.crate_type {
+        1
+    } else {
+        count - count / 2
+    };
+    for state in 0..states {
+        let Some(frame) = frames.stored_frame(count / 2 + state) else {
+            continue;
+        };
+        sprites.push(RenderedBridge {
+            key: BridgeAtlasKey {
+                name: name.to_owned(),
+                frame: state as u16,
+                kind: BridgeFrameKind::Shadow,
+            },
+            rgba: picture_stencil_to_rgba(&frame.sprite.indices),
+            source_indices: frame.sprite.indices,
+            width: frame.sprite.size[0],
+            height: frame.sprite.size[1],
+            offset_x: frame.offset[0],
+            offset_y: frame.offset[1] + flags.y_draw_offset(),
+        });
+    }
+    sprites
+}
+
 /// Shared SHP stencil extraction for the Cell shadow sweep. Pixel darkening,
 /// signed depth admission and stores stay in TerrainDrawRenderer.
 fn render_shadow_sprite(
@@ -307,6 +530,7 @@ fn render_shadow_sprite(
     })
 }
 
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 fn pack_bridge_sprites(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -389,6 +613,219 @@ fn pack_bridge_sprites(
     }
 }
 
+/// The browser build's sprites waiting for the pack (and its host tests').
+///
+/// Two things made its bridge atlas take some 170 MiB of wasm memory, which
+/// never shrinks, while it was built with an HD art pack: every picture body
+/// frame on its whole canvas (mostly transparent), and a body image that two
+/// overlay types draw (a high bridge's two directions can name one file)
+/// once for each. The atlas is as large as what it holds, and its RGBA, its
+/// indices and their upload copies were all held at once. Here a picture
+/// body is its frame's drawn rectangle (`render_bridge_picture`) and a
+/// picture sprite whose texels another picture sprite already has is drawn
+/// from that one's place, so neither the sprites nor the atlas hold those
+/// texels.
+///
+/// SHP sprites ([`Self::push`]) are held and packed as the desktop build
+/// holds them: whole-canvas bodies, each sprite its own texels. Picture
+/// sprites come through [`Self::extend`], which every picture path of
+/// `build_bridge_atlas` calls and no SHP path does.
+#[cfg(any(
+    all(test, feature = "wasm"),
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+#[derive(Default)]
+struct BridgeSprites {
+    /// The sprites the atlas holds, in the order they came.
+    packed: Vec<RenderedBridge>,
+    /// The picture keys drawn from a packed picture sprite of the same
+    /// texels: each key, its own offsets and the packed sprite's place in
+    /// `packed`.
+    shared: Vec<(BridgeAtlasKey, [f32; 2], usize)>,
+    /// The packed picture sprites by a hash of each one's texels, to find
+    /// the same ones. SHP sprites are not in it.
+    by_texels: HashMap<u64, Vec<usize>>,
+}
+
+#[cfg(any(
+    all(test, feature = "wasm"),
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+impl BridgeSprites {
+    /// An SHP sprite, held as the desktop build holds it.
+    fn push(&mut self, sprite: RenderedBridge) {
+        self.packed.push(sprite);
+    }
+
+    /// Picture sprites (docs/en/picture-model-art.md), each drawn from a packed
+    /// picture sprite of the same texels when there is one.
+    fn extend(&mut self, sprites: impl IntoIterator<Item = RenderedBridge>) {
+        for sprite in sprites {
+            self.push_picture(sprite);
+        }
+    }
+
+    fn push_picture(&mut self, sprite: RenderedBridge) {
+        let hash = {
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::hash::DefaultHasher::new();
+            (sprite.width, sprite.height).hash(&mut hasher);
+            sprite.rgba.hash(&mut hasher);
+            sprite.source_indices.hash(&mut hasher);
+            hasher.finish()
+        };
+        let packed = &mut self.packed;
+        let same = self.by_texels.get(&hash).and_then(|candidates| {
+            candidates.iter().copied().find(|&index| {
+                let other = &packed[index];
+                (other.width, other.height) == (sprite.width, sprite.height)
+                    && other.rgba == sprite.rgba
+                    && other.source_indices == sprite.source_indices
+            })
+        });
+        match same {
+            Some(index) => {
+                self.shared
+                    .push((sprite.key, [sprite.offset_x, sprite.offset_y], index));
+            }
+            None => {
+                self.by_texels.entry(hash).or_default().push(packed.len());
+                packed.push(sprite);
+            }
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.packed.is_empty()
+    }
+}
+
+/// The browser build's [`pack_bridge_sprites`]: each packed sprite's texels
+/// written onto the atlas and its buffers freed then, before the upload
+/// copies the atlas, and each shared key given its packed sprite's place.
+#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+fn pack_bridge_sprites(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    batch: &BatchRenderer,
+    sprites: BridgeSprites,
+) -> BridgeAtlas {
+    let mut packed: Vec<Option<RenderedBridge>> = sprites.packed.into_iter().map(Some).collect();
+    let max_texture_dim: u32 = device.limits().max_texture_dimension_2d;
+    let sizes: Vec<[u32; 2]> = packed
+        .iter()
+        .flatten()
+        .map(|sprite| [sprite.width, sprite.height])
+        .collect();
+    let plan = atlas_growth::plan_initial_shelves(
+        &sizes,
+        atlas_growth::InitialShelfPolicy {
+            padding: atlas_growth::SPRITE_PADDING,
+            max_dim: max_texture_dim,
+            split_pages: false,
+        },
+    );
+    let atlas_width = plan.width;
+    let atlas_height = plan.single_page_height().min(max_texture_dim);
+
+    let mut rgba: Vec<u8> = vec![0u8; (atlas_width * atlas_height * 4) as usize];
+    let mut source_indices = vec![0u8; (atlas_width * atlas_height) as usize];
+    let mut entries = HashMap::<_, HashMap<_, _>>::new();
+    let aw: f32 = atlas_width as f32;
+    let ah: f32 = atlas_height as f32;
+    let entry = |[px, py]: [u32; 2], [w, h]: [u32; 2], [offset_x, offset_y]: [f32; 2]| {
+        OverlaySpriteEntry {
+            uv_origin: [px as f32 / aw, py as f32 / ah],
+            uv_size: [w as f32 / aw, h as f32 / ah],
+            pixel_size: [w as f32, h as f32],
+            offset_x,
+            offset_y,
+            // Bridge bodies/proxies use their independent draw path.
+            draw_point_offset: [0; 2],
+            extended: false,
+        }
+    };
+    let mut origins: Vec<Option<[u32; 2]>> = vec![None; packed.len()];
+
+    for placed in &plan.placements {
+        let [px, py] = placed.origin;
+        let Some(spr) = packed[placed.index].take() else {
+            continue;
+        };
+        let w: u32 = spr.width;
+        let h: u32 = spr.height;
+        for y in 0..h {
+            let src_start: usize = (y * w * 4) as usize;
+            let src_end: usize = src_start + (w * 4) as usize;
+            let dst_start: usize = (((py + y) * atlas_width + px) * 4) as usize;
+            let dst_end: usize = dst_start + (w * 4) as usize;
+            if dst_end > rgba.len() || src_end / 4 > spr.source_indices.len() {
+                continue;
+            }
+            let row = &spr.source_indices[src_start / 4..src_end / 4];
+            if spr.rgba.is_empty() {
+                // A picture stencil carries no RGBA (`picture_stencil_to_rgba`): its
+                // preview, black with full alpha where the index is drawn,
+                // is written from the indices.
+                for (texel, &index) in rgba[dst_start..dst_end].chunks_exact_mut(4).zip(row) {
+                    texel[3] = if index == 0 { 0 } else { 255 };
+                }
+            } else if src_end <= spr.rgba.len() {
+                rgba[dst_start..dst_end].copy_from_slice(&spr.rgba[src_start..src_end]);
+            } else {
+                continue;
+            }
+            source_indices[dst_start / 4..dst_end / 4].copy_from_slice(row);
+        }
+        entries.entry(spr.key.name.clone()).or_default().insert(
+            (spr.key.kind, spr.key.frame),
+            entry(placed.origin, [w, h], [spr.offset_x, spr.offset_y]),
+        );
+        origins[placed.index] = Some(placed.origin);
+        // `spr` goes here: its texels are on the atlas.
+    }
+    for (key, offsets, index) in &sprites.shared {
+        let Some(origin) = origins[*index] else {
+            continue;
+        };
+        entries.entry(key.name.clone()).or_default().insert(
+            (key.kind, key.frame),
+            entry(origin, sizes[*index], *offsets),
+        );
+    }
+    drop(packed);
+
+    let texture = batch.create_texture_on_device(
+        device,
+        queue,
+        &rgba,
+        atlas_width,
+        atlas_height,
+        Some(&source_indices),
+    );
+    log::info!(
+        "Bridge atlas: {atlas_width}x{atlas_height} px ({} MiB with its indices), {} sprites: {} packed, {} drawn from the same texels",
+        (u64::from(atlas_width) * u64::from(atlas_height) * 5) >> 20,
+        sizes.len() + sprites.shared.len(),
+        sizes.len(),
+        sprites.shared.len()
+    );
+    drop((rgba, source_indices));
+    let shadow_extent = ArtExtent::of(entries.values().flat_map(|frames| {
+        frames
+            .iter()
+            .filter(|((kind, _), _)| *kind == BridgeFrameKind::Shadow)
+            .map(|(_, entry)| entry)
+    }));
+    BridgeAtlas {
+        texture,
+        entries,
+        shadow_extent,
+    }
+}
+
 #[cfg(all(test, tests_render_a_r))]
 mod tests {
     use std::fmt::Write as _;
@@ -441,5 +878,76 @@ mod tests {
                 "non-zero stencil byte at {offset} must darken, not tint"
             );
         }
+    }
+
+    #[cfg(feature = "wasm")]
+    fn body(name: &str, indices: &[u8], width: u32, offset: [f32; 2]) -> RenderedBridge {
+        RenderedBridge {
+            key: BridgeAtlasKey {
+                name: name.to_owned(),
+                frame: 0,
+                kind: BridgeFrameKind::Body,
+            },
+            rgba: indices
+                .iter()
+                .flat_map(|&index| [index, index, index, if index == 0 { 0 } else { 255 }])
+                .collect(),
+            source_indices: indices.to_vec(),
+            width,
+            height: indices.len() as u32 / width,
+            offset_x: offset[0],
+            offset_y: offset[1],
+        }
+    }
+
+    #[cfg(feature = "wasm")]
+    #[test]
+    fn browser_picture_bodies_of_the_same_texels_are_packed_once_with_their_own_offsets() {
+        let mut sprites = BridgeSprites::default();
+        sprites.extend([
+            body("BRIDGE1", &[0, 3, 0, 4], 2, [0.0, 0.0]),
+            // The same image under another name and draw offset.
+            body("BRIDGE2", &[0, 3, 0, 4], 2, [0.0, -15.0]),
+            body("BRIDGEB1", &[0, 3, 0, 5], 2, [0.0, 0.0]),
+        ]);
+        assert!(!sprites.is_empty());
+        let packed = &sprites.packed;
+        assert_eq!(
+            packed
+                .iter()
+                .map(|sprite| sprite.key.name.as_str())
+                .collect::<Vec<_>>(),
+            ["BRIDGE1", "BRIDGEB1"]
+        );
+        let [(key, offsets, index)] = &sprites.shared[..] else {
+            panic!("one shared key: {:?}", sprites.shared.len());
+        };
+        assert_eq!((key.name.as_str(), *index), ("BRIDGE2", 0));
+        assert_eq!(*offsets, [0.0, -15.0]);
+        assert_eq!((packed[0].offset_x, packed[0].offset_y), (0.0, 0.0));
+    }
+
+    #[cfg(feature = "wasm")]
+    #[test]
+    fn browser_shp_sprites_are_held_as_on_the_desktop() {
+        // An SHP body on its whole canvas, drawing one texel, twice under
+        // two names, and an SHP shadow stencil with its RGBA preview.
+        let canvas = [0, 0, 0, 6];
+        let mut shadow = body("TROCK05", &[0, 1], 2, [-1.0, -1.0]);
+        shadow.key.kind = BridgeFrameKind::Shadow;
+        shadow.rgba = shadow_stencil_to_rgba(&shadow.source_indices);
+        let mut sprites = BridgeSprites::default();
+        sprites.push(body("BRIDGE1", &canvas, 2, [-1.0, -16.0]));
+        sprites.push(body("BRIDGE2", &canvas, 2, [-1.0, -16.0]));
+        sprites.push(shadow);
+        assert!(sprites.shared.is_empty(), "no SHP sprite borrows texels");
+        let packed = &sprites.packed;
+        assert_eq!(packed.len(), 3);
+        for body in &packed[..2] {
+            assert_eq!((body.width, body.height), (2, 2), "not cropped");
+            assert_eq!((body.offset_x, body.offset_y), (-1.0, -16.0));
+            assert_eq!(body.source_indices, canvas);
+        }
+        assert_eq!(packed[2].rgba, [0, 0, 0, 0, 0, 0, 0, 255]);
     }
 }

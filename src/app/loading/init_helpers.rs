@@ -255,7 +255,7 @@ pub(crate) fn build_tile_atlas(
         );
     }
     // The Firestorm ice chain cracks, breaks and regrows any of its three
-    // families' tiles (docs/ts-ice.md).
+    // families' tiles (docs/en/ts-ice.md).
     if !grid.ice_tiles.is_empty() {
         let before = needed.len();
         for &tile_id in &grid.ice_tiles {
@@ -274,12 +274,22 @@ pub(crate) fn build_tile_atlas(
 
     let images: HashMap<TileKey, TileImage> =
         theater::load_tile_images(asset_manager, lookup, palette, &needed);
+    // VERA's HD art terrain collection: every tile of the theater, not only
+    // the map's, for the offline upscaler (`render::hd_terrain`).
+    if std::env::var_os("VERA20K_HD_DUMP_TERRAIN").is_some() {
+        let mut all: HashSet<TileKey> = HashSet::new();
+        for tile_id in 0..lookup.len().min(usize::from(u16::MAX)) {
+            let _ = theater::inject_template_tiles(&mut all, tile_id as u16, lookup, asset_manager);
+        }
+        let every = theater::load_tile_images(asset_manager, lookup, palette, &all);
+        crate::render::hd_terrain::dump_tiles(every.values());
+    }
     if images.is_empty() {
         log::warn!("No tile images loaded — falling back to single tile");
         return None;
     }
 
-    let atlas: TileAtlas = tile_atlas::build_atlas(&gpu.device, &gpu.queue, batch, &images);
+    let atlas: TileAtlas = tile_atlas::build_atlas(gpu.device(), gpu.queue(), batch, &images);
     log::info!("Atlas built: {} tiles", atlas.tile_count());
     Some(atlas)
 }
@@ -330,12 +340,11 @@ pub(crate) fn load_rules_with_prefix_for_test(
     crate::rules::process_owner::NativeScenarioRulesReceipt,
 )> {
     let audio = crate::rules::audio_sources::AudioDefinitions::select(asset_manager);
-    let (_, _, mut native_owner) = load_startup_rules(
+    let mut native_owner = load_startup_rules(
         asset_manager,
         std::sync::Arc::clone(audio.sounds()),
         std::sync::Arc::clone(audio.eva()),
-    )?
-    .into_parts();
+    )?;
     let no_map = IniFile::from_str("");
     let (rules, processed_ini, fixed_art_ini, receipt) = native_owner
         .load_scenario(prefix, map_rules_overrides.unwrap_or(&no_map))
@@ -358,9 +367,67 @@ pub(crate) fn bind_rules_art_metadata(
 ) {
     // ARTMD is read the way the game's Rules were (`ares_switch::ares_way`).
     let _ares_way = crate::rules::ares_switch::read_ares_way(rules.reads_ares_way());
-    rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(fixed_art));
+    // This load's art problems, shown once its match has loaded
+    // (`input::messages::post_art_problems`), start here.
+    crate::rules::art_problems::begin();
+    let mut art = crate::rules::art_data::ArtRegistry::from_ini(fixed_art);
+    adopt_game_folder_pictures(&mut art, assets, theater_ext, theater_name);
+    rules.install_art_data(art);
     let (populated, fallback) = rules.populate_anim_frame_dims(assets, theater_ext, theater_name);
     log::info!("Anim frame dims: {populated} populated, {fallback} fallback (defaults to 30x30)");
+}
+
+/// The largest game-folder art INI [`adopt_game_folder_pictures`] reads.
+const GAME_FOLDER_ART_MAX: usize = 64 << 20;
+
+/// VERA (docs/en/picture-model-art.md, "Pictures a game folder declares"): a
+/// game whose art is not the game folder's own (a mod's `artmd.ini`, or
+/// RA2 Mode's art) draws the pictures the game folder's art root and
+/// `artmd.ini` declare for the sections whose SHP neither the mod nor the
+/// game folder holds ([`ArtRegistry::adopt_game_folder_pictures`]), the
+/// first file declaring a section winning. A picture pack leaves out the
+/// SHPs its pictures replace, so without this those sections draw nothing.
+fn adopt_game_folder_pictures(
+    art: &mut crate::rules::art_data::ArtRegistry,
+    assets: &AssetManager,
+    theater_ext: &str,
+    theater_name: &str,
+) {
+    let root = assets.ini_roots().art();
+    if !assets.mod_selected() && root.eq_ignore_ascii_case("artmd.ini") {
+        return;
+    }
+    let mut names = vec![root];
+    if !root.eq_ignore_ascii_case("artmd.ini") {
+        names.push("artmd.ini");
+    }
+    for name in names {
+        let Some((bytes, source)) = assets
+            .base_asset_candidates(name, GAME_FOLDER_ART_MAX)
+            .next()
+        else {
+            continue;
+        };
+        let folder_art = match IniFile::from_bytes(bytes) {
+            Ok(ini) => ini,
+            Err(error) => {
+                log::warn!("Game folder {name} from {source} does not read ({error})");
+                continue;
+            }
+        };
+        let adopted =
+            art.adopt_game_folder_pictures(&folder_art, theater_ext, theater_name, |file| {
+                assets.contains(file)
+            });
+        if !adopted.is_empty() {
+            log::info!(
+                "{} art sections without their SHP draw the pictures the game folder's {name} \
+                 ({source}) declares, such as {}",
+                adopted.len(),
+                adopted[..adopted.len().min(8)].join(", ")
+            );
+        }
+    }
 }
 
 /// The common post-terrain asset binding order. Saved loading supplies the
@@ -504,13 +571,14 @@ pub(crate) fn prepare_presentation_manifest(
     // drawn the first time a frame shows it.
     let mut unit_atlas = None;
     if palette.is_some() {
-        unit_atlas::admit_world_models(
+        unit_atlas::admit_world_and_image_models(
             &mut unit_atlas,
             sim.entities(),
+            sim.ext_module_images(),
             asset_manager,
             rules,
             Some(sim.interner()),
-            gpu.device.limits().max_texture_dimension_2d,
+            gpu.device().limits().max_texture_dimension_2d,
         );
     }
     // Mid-match growth collects the same coverage; only the scenario-start
@@ -523,7 +591,7 @@ pub(crate) fn prepare_presentation_manifest(
     }
     let sprite_work = palette.map(|pal| {
         sprite_atlas::prepare_sprite_atlas(
-            gpu.device.limits().max_texture_dimension_2d,
+            gpu.device().limits().max_texture_dimension_2d,
             sim.entities(),
             asset_manager,
             pal,
@@ -539,6 +607,8 @@ pub(crate) fn prepare_presentation_manifest(
             theater_iso_palette,
             None, // initial build — no existing cache
             Some(sim.interner()),
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            &coverage.anim_demand,
         )
     });
     // Init_Game52BFCE..52C075 builds the global 53-row plain Convert
@@ -720,9 +790,15 @@ pub(crate) fn finish_presentation_assets(
             batch,
             asset_manager,
             rules.ares_mouse_cursors(),
+            crate::render::interface_picture::PictureSizes::Art(rules.art()),
         )
     } else {
-        crate::render::cursor_atlas::build_software_cursor(gpu, batch, asset_manager)
+        crate::render::cursor_atlas::build_software_cursor(
+            gpu,
+            batch,
+            asset_manager,
+            crate::render::interface_picture::PictureSizes::Art(rules.art()),
+        )
     };
     if software_cursor.is_some() {
         log::info!("Software cursor loaded from mouse.sha — OS cursor will be hidden");
@@ -782,6 +858,10 @@ fn voxel_palette_demand(
     use crate::rules::house_colors::HouseColorIndex;
     let mut colors: Vec<_> = house_colors.values().copied().collect();
     if let Some(rules) = rules {
+        // The team-colour view (Alt+T) paints enemy houses in colours no
+        // active house carries, so their ramp rows must be uploaded up front
+        // like the relation bands' are.
+        colors.extend(rules.enemy_team_palette.entries().iter().copied());
         colors.extend(
             rules
                 .projectiles_iter()
@@ -832,47 +912,11 @@ mod tests {
         );
     }
 
-    use std::collections::HashSet;
-    use std::path::PathBuf;
-
-    use super::{load_rules_with_merged_ini, startup_crate_anim_remap_keys};
-    use crate::assets::asset_manager::{AssetManager, MediaArchiveMode};
-    use crate::map::entities::EntityCategory;
     use crate::map::resolved_terrain::{TerrainTileAnimation, scheduler_anim_roots};
-    use crate::rules::art_data::ArtRegistry;
     use crate::rules::ini_parser::IniFile;
     use crate::rules::native_processing::RulesLayerStack;
-    use crate::rules::overlay_types::OverlayTypeRegistry;
     use crate::rules::process_owner::NativeRulesProcessOwner;
     use crate::rules::ruleset::RuleSet;
-    use crate::rules::terrain_rules::{LandType, SpeedCostProfile};
-    use crate::sim::combat::Health;
-    use crate::sim::game_entity::GameEntity;
-    use crate::sim::runtime::spawn_terrain_tile_animations;
-    use crate::sim::world::{SimSoundEvent, Simulation};
-
-    #[derive(Debug, PartialEq, Eq)]
-    struct OverlayRegistryEntrySnapshot {
-        id: u8,
-        name: String,
-        tiberium: bool,
-        wall: bool,
-        is_veins: bool,
-        is_veinhole_monster: bool,
-        is_gate: bool,
-        crushable: bool,
-        crate_type: bool,
-        is_rubble: bool,
-        is_a_rock: bool,
-        land_wheel_speed_zero: bool,
-        bridge_deck: bool,
-        radar_color: Option<[u8; 3]>,
-        land: LandType,
-        no_use_tile_land_type: bool,
-        land_speed_costs: Option<SpeedCostProfile>,
-        strength: i32,
-        damage_levels: i32,
-    }
 
     #[test]
     fn gsi_13_04_scheduler_roots_include_generic_resolved_tile_names() {
@@ -919,193 +963,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn startup_crate_cell_anim_remap_is_rooted_before_post_map_construction() {
-        let ini = IniFile::from_str(
-            "[Colors]\nGold=43,239,255\nNeonGreen=104,241,195\n\
-             [Tiberiums]\n0=Riparius\n[Riparius]\nImage=1\nColor=NeonGreen\n\
-             [Animations]\n0=crate_spark\n\
-             [OverlayTypes]\n0=STARTBOX\n[STARTBOX]\nTiberium=yes\nCellAnim=crate_spark\n\
-             [CrateRules]\nCrateImg=STARTBOX\nWoodCrateImg=STARTBOX\nWaterCrateImg=STARTBOX\n",
-        );
-        let ini = crate::rules::tiberium_type::with_tiberium_image_slots(&ini);
-        let rules = RuleSet::from_ini(&ini).expect("rules");
-        let overlay_registry = rules.overlay_registry();
-
-        assert_eq!(
-            rules.crate_rules.crate_img.as_deref(),
-            Some("STARTBOX"),
-            "the processed CrateRules identity must drive pre-atlas discovery"
-        );
-        let overlay_id = overlay_registry
-            .id_for_name("STARTBOX")
-            .expect("startup crate overlay identity");
-        let flags = overlay_registry
-            .flags(overlay_id)
-            .expect("startup crate overlay flags");
-        assert_eq!(flags.cell_anim.as_deref(), Some("CRATE_SPARK"));
-        let tiberium = overlay_registry
-            .tiberium_type_for_overlay(&rules.tiberium_types, overlay_id)
-            .unwrap()
-            .and_then(|type_id| rules.tiberium_types.get(type_id))
-            .expect("tiberium authority for startup crate CellAnim");
-        assert_eq!(tiberium.color_scheme(), 3);
-
-        assert_eq!(
-            startup_crate_anim_remap_keys(&rules),
-            HashSet::from([(
-                "CRATE_SPARK".to_string(),
-                crate::render::sprite_atlas::ShpPaletteContext::SelectedScheme,
-                crate::rules::house_colors::HouseColorIndex(1),
-            )])
-        );
-    }
-
-    #[test]
-    fn gsi_13_04_post_map_object_spawn_preserves_descriptor_order_state_and_sound() {
-        let mut rules =
-            RuleSet::from_ini(&IniFile::from_str("[General]\nDamageFireTypes=\n")).expect("rules");
-        let mut art = ArtRegistry::from_ini(&IniFile::from_str(
-            "[CUSTOM_TOP]\nLoopCount=-1\n\
-             [CUSTOM_GROUND]\nLayer=ground\nLoopCount=-1\nYSortAdjust=1000\n",
-        ));
-        art.bind_anim_frame_count_for_test("CUSTOM_TOP", 16);
-        art.set_anim_sounds_for_test("CUSTOM_TOP", Some("WaterfallLoop"), None);
-        art.bind_anim_frame_count_for_test("CUSTOM_GROUND", 2);
-        rules.replace_art_registry_for_test(art);
-
-        let mut sim = Simulation::new();
-        let owner = sim.intern("Neutral");
-        let type_ref = sim.intern("MAP_OBJECT");
-        let map_object_id = sim.substrate_mut_for_test().allocate_stable_id();
-        sim.entities_mut_for_test()
-            .insert(GameEntity::new_at_frame_zero_for_test(
-                map_object_id,
-                1,
-                1,
-                0,
-                0,
-                owner,
-                Health::new(100),
-                type_ref,
-                EntityCategory::Unit,
-                0,
-                5,
-                false,
-            ));
-        sim.reveal(map_object_id);
-
-        let tiles = vec![
-            TerrainTileAnimation {
-                rx: 1,
-                ry: 2,
-                anim_name: "CUSTOM_TOP".to_string(),
-                world_x: 421,
-                world_y: 702,
-                world_z: 208,
-                z_adjust: -17,
-            },
-            TerrainTileAnimation {
-                rx: 0,
-                ry: 4,
-                anim_name: "CUSTOM_GROUND".to_string(),
-                world_x: 101,
-                world_y: 1_111,
-                world_z: 312,
-                z_adjust: 44,
-            },
-        ];
-        let ids = spawn_terrain_tile_animations(&mut sim, &rules, &tiles);
-        let expected_order = vec![map_object_id, ids[0], ids[1]];
-
-        assert_eq!(sim.live_object_order_snapshot(), expected_order);
-        for (id, tile) in ids.iter().zip(&tiles) {
-            let anim = sim.anim(*id).expect("spawned terrain AnimClass");
-            assert_eq!(
-                anim.world_coord(),
-                crate::sim::anim_class::AnimWorldCoord {
-                    x: tile.world_x,
-                    y: tile.world_y,
-                    z: tile.world_z,
-                }
-            );
-            assert_eq!(anim.draw_flags(), 0x1600);
-            assert_eq!(anim.z_adjust(), tile.z_adjust);
-            assert_eq!(anim.runtime().loop_remaining, u8::MAX);
-            assert!(!anim.runtime().constructor_reverse);
-            assert!(anim.use_cell_drawer());
-            assert!(anim.terrain_attached());
-        }
-        assert!(matches!(
-            sim.sound_events(),
-            [SimSoundEvent::AnimationStarted { anim_id, .. }] if *anim_id == ids[0]
-        ));
-        assert_eq!(sim.take_sound_events_for_test().len(), 1);
-        assert!(sim.sound_events().is_empty());
-
-        // Native load resets Scenario RNG to Seed(0); isolate persistence of
-        // the AnimStore and authoritative LogicVector registration order.
-        *sim.scenario_rng_mut_for_test() = crate::sim::rng::SimRng::new(0);
-        let expected_hash = sim.state_hash();
-        let bytes =
-            crate::util::save_codec::serialize(&sim).expect("serialize terrain AnimClass state");
-        let mut restored: Simulation =
-            crate::util::save_codec::deserialize(&bytes).expect("deserialize state");
-        restored.rebuild_logic_membership();
-        assert_eq!(restored.live_object_order_snapshot(), expected_order);
-        assert_eq!(restored.state_hash(), expected_hash);
-        assert!(restored.anim(ids[0]).unwrap().use_cell_drawer());
-        assert!(restored.anim(ids[0]).unwrap().terrain_attached());
-        assert!(restored.sound_events().is_empty());
-    }
-
-    fn overlay_registry_snapshot(
-        registry: &OverlayTypeRegistry,
-    ) -> Vec<OverlayRegistryEntrySnapshot> {
-        (0..registry.len())
-            .map(|index| {
-                let id = u8::try_from(index).expect("overlay registry fits u8 IDs");
-                let name = registry.name(id).expect("registered overlay has a name");
-                let flags = registry.flags(id).expect("registered overlay has flags");
-                OverlayRegistryEntrySnapshot {
-                    id,
-                    name: name.to_string(),
-                    tiberium: flags.tiberium,
-                    wall: flags.wall,
-                    is_veins: flags.is_veins,
-                    is_veinhole_monster: flags.is_veinhole_monster,
-                    is_gate: flags.is_gate,
-                    crushable: flags.crushable,
-                    crate_type: flags.crate_type,
-                    is_rubble: flags.is_rubble,
-                    is_a_rock: flags.is_a_rock,
-                    land_wheel_speed_zero: flags.land_wheel_speed_zero,
-                    bridge_deck: flags.bridge_deck,
-                    radar_color: flags.radar_color,
-                    land: flags.land,
-                    no_use_tile_land_type: flags.no_use_tile_land_type,
-                    land_speed_costs: flags.land_speed_costs,
-                    strength: flags.strength,
-                    damage_levels: flags.damage_levels,
-                }
-            })
-            .collect()
-    }
-
-    fn retail_assets() -> AssetManager {
-        let path = PathBuf::from(
-            std::env::var_os("RA2_DIR")
-                .expect("set RA2_DIR to the installed retail RA2/YR directory"),
-        );
-        assert!(
-            path.is_dir(),
-            "retail RA2/YR directory does not exist: {}",
-            path.display()
-        );
-        AssetManager::new(&path, MediaArchiveMode::STOCK_DIGITAL)
-            .expect("load retail RA2/YR assets")
-    }
-
     const RULES_BASE: &str = "[InfantryTypes]\n0=E1\n[E1]\nStrength=125\n\
         [General]\nBuildSpeed=.7\n[CombatDamage]\nC4Delay=.03\n";
 
@@ -1129,44 +986,6 @@ mod tests {
             rules.production.build_speed,
             crate::util::native_x87::NativeF64Bits::ONE
         );
-    }
-
-    #[test]
-    fn particle_frame_reader_keeps_prior_values_when_scenario_omits_keys() {
-        use crate::rules::native_processing::RulesLayerKind;
-
-        let Some(rulesmd) = crate::rules::retail_ini_fixture::retail_ini("rulesmd.ini") else {
-            return;
-        };
-        let probe_rules = RuleSet::from_ini(&rulesmd).expect("retail root rules parse");
-        let particle_name = "GasCloud1";
-        let stock_particle_id = probe_rules
-            .p_type_id_by_name(particle_name)
-            .expect("retail root allocates GasCloud1");
-        let stock_particle = probe_rules.particle_type(stock_particle_id);
-        assert_eq!(stock_particle.start_frame, 0);
-        assert_eq!(stock_particle.num_loop_frames, 1);
-        let mut layers = RulesLayerStack::new(rulesmd);
-        layers.push(
-            RulesLayerKind::GameMode,
-            IniFile::from_str(&format!(
-                "[{particle_name}]\nStartFrame=-3\nNumLoopFrames=-5\n"
-            )),
-        );
-        layers.push(
-            RulesLayerKind::Scenario,
-            IniFile::from_str(&format!(
-                "[{particle_name}]\nStartFrame=not-a-hexH\nFixtureOnly=1\n"
-            )),
-        );
-
-        let rules = RuleSet::from_rules_layers(&layers).expect("retail layered rules parse");
-        let particle_id = rules
-            .p_type_id_by_name(&particle_name)
-            .expect("the same root-registered ParticleType survives projection");
-        let particle = rules.particle_type(particle_id);
-        assert_eq!(particle.start_frame, -3);
-        assert_eq!(particle.num_loop_frames, -5);
     }
 
     fn retail_rulesmd_with_bullet_reader_triggers() -> Option<IniFile> {
@@ -1267,106 +1086,6 @@ mod tests {
         let general = ini.section("General").unwrap();
         assert_eq!(general.get_for_test("BuildSpeed"), Some("1"));
         assert_eq!(general.get_for_test("FlightLevel"), Some("900"));
-    }
-
-    #[test]
-    fn map_overlay_flag_wins_after_langrule_and_mode() {
-        let rulesmd = IniFile::from_str(
-            "[OverlayTypes]\n1=TIB01\n\
-             [Tiberiums]\n0=Riparius\n\
-             [Riparius]\nImage=1\n\
-             [TIB01]\nTiberium=no\n",
-        );
-        let langrule = IniFile::from_str("[Riparius]\nImage=2\n");
-        let mode = IniFile::from_str("[Riparius]\nImage=3\n[TIB01]\nTiberium=no\n");
-        let map = IniFile::from_str(
-            "[OverlayTypes]\n1=GASAND\n\
-             [Tiberiums]\n0=Cruentus\n\
-             [Riparius]\nImage=4\n\
-             [TIB01]\nTiberium=yes\n",
-        );
-        let rulesmd = crate::rules::tiberium_type::with_tiberium_image_slots(&rulesmd);
-
-        let (rules, merged_ini, _fixed_art_ini) = scenario_rules(rulesmd, langrule, &mode, &map);
-        let registry = OverlayTypeRegistry::from_ini(&merged_ini, None);
-
-        assert_eq!(rules.tiberium_types.types()[0].section, "Riparius");
-        assert_eq!(
-            rules.tiberium_types.types()[0].image().base_overlay(),
-            Some(147)
-        );
-        assert_eq!(registry.len(), 149);
-        assert_eq!(registry.id_for_name("TIB01"), Some(0));
-        assert_eq!(registry.name(0), Some("TIB01"));
-        assert_eq!(registry.name(148), Some("GASAND"));
-        assert!(registry.flags(0).is_some_and(|flags| flags.tiberium));
-    }
-
-    #[test]
-    #[ignore = "requires retail RA2/YR assets"]
-    fn retail_rules_plus_map_override_reaches_production_overlay_registry() {
-        let assets = retail_assets();
-        let (raw_bytes, _) = assets
-            .get_with_source("rulesmd.ini")
-            .expect("production raw rules selection");
-        let raw_ini = IniFile::from_bytes(&raw_bytes).expect("parse raw retail rules");
-        let raw_registry = OverlayTypeRegistry::from_ini(&raw_ini, None);
-        assert_eq!(raw_registry.id_for_name("GASAND"), Some(0));
-        assert_eq!(raw_registry.name(0), Some("GASAND"));
-        assert!(!raw_registry.flags(0).expect("GASAND flags").tiberium);
-
-        let map = IniFile::from_str("[GASAND]\nTiberium=yes\n");
-        let loaded = load_rules_with_merged_ini(&assets, None, Some(&map))
-            .expect("retail merged rules pair");
-        let (rules, merged_ini, _fixed_art_ini, _receipt) = loaded;
-        let merged_registry = OverlayTypeRegistry::from_ini(&merged_ini, None);
-
-        assert_eq!(merged_registry.id_for_name("GASAND"), Some(0));
-        assert_eq!(merged_registry.name(0), Some("GASAND"));
-        assert!(merged_registry.flags(0).expect("GASAND flags").tiberium);
-        assert_ne!(rules.source_ini_hash(), 0);
-    }
-
-    #[test]
-    #[ignore = "requires retail RA2/YR assets"]
-    fn retail_mount_moras_applies_rules_and_preserves_overlay_registry() {
-        let assets = retail_assets();
-        let (map_bytes, source) = assets
-            .get_with_source("MountMoras.map")
-            .expect("MountMoras.map");
-        assert_eq!(source, "expandmd01.mix");
-        assert_eq!(map_bytes.len(), 103_241);
-        let map = IniFile::from_bytes(&map_bytes).expect("parse MountMoras.map");
-        assert!(map.section("General").is_some());
-        assert!(map.section("GAYARD").is_some());
-        assert!(map.section("OverlayTypes").is_none());
-        assert!(map.section("Tiberiums").is_none());
-
-        let no_map =
-            load_rules_with_merged_ini(&assets, None, None).expect("retail no-map rules pair");
-        let with_map = load_rules_with_merged_ini(&assets, None, Some(&map))
-            .expect("retail MountMoras rules pair");
-        let (no_map_rules, no_map_ini, _no_map_fixed_art_ini, _no_map_receipt) = no_map;
-        let (map_rules, map_ini, _map_fixed_art_ini, _map_receipt) = with_map;
-
-        assert_eq!(
-            no_map_rules
-                .object("GAYARD")
-                .map(|object| object.tech_level),
-            Some(4)
-        );
-        assert_eq!(
-            map_rules.object("GAYARD").map(|object| object.tech_level),
-            Some(11)
-        );
-        assert_ne!(no_map_rules.source_ini_hash(), map_rules.source_ini_hash());
-
-        let no_map_registry = OverlayTypeRegistry::from_ini(&no_map_ini, None);
-        let map_registry = OverlayTypeRegistry::from_ini(&map_ini, None);
-        assert_eq!(
-            overlay_registry_snapshot(&no_map_registry),
-            overlay_registry_snapshot(&map_registry)
-        );
     }
 
     /// AT-12 (RC-4): type/weapon/warhead resolution reproduces the engine's

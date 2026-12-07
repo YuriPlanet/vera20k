@@ -10,7 +10,10 @@
 //!
 //! A store may also keep a narrower log of the same kind, noted only where
 //! one kind of fact is written: the entity and anim stores' look logs, which
-//! the presentation's atlas check reads (`Simulation::take_looks`).
+//! the presentation's atlas check reads (`Simulation::take_looks`). A reader
+//! whose product reads only some objects may narrow its own log to them
+//! (`TouchLogs::set_narrow`): the blocker plane, while only buildings are its
+//! sources.
 
 /// What a reader takes from a log.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,6 +42,19 @@ struct TouchLog {
     /// Set when ids are not enough: a fresh, cloned or restored store, an
     /// all-object mutable walk, or an overflowed log.
     all: bool,
+    /// Set by a reader that derives nothing from the objects its store calls
+    /// broad ([`TouchLogs::note_kind`]): their hand-outs are not noted.
+    narrow: bool,
+    /// For a store that notes by slot ([`TouchLogs::note_kind_at`]): each
+    /// slot's last id `ids` took from it and the take that was in, so a
+    /// slot's repeated hand-outs of one id are logged once per take. An
+    /// insert, a removal or a slot move can log the id again, which readers
+    /// take as they took repeats. Slots may move, so an entry speaks only for
+    /// its own id.
+    logged_at: Vec<(u64, u32)>,
+    /// The take the log is filling, from 1; entries of earlier ones are
+    /// stale.
+    take: u32,
 }
 
 impl TouchLog {
@@ -48,12 +64,16 @@ impl TouchLog {
         Self {
             ids: Vec::new(),
             all: true,
+            narrow: false,
+            logged_at: Vec::new(),
+            take: 1,
         }
     }
 
     /// Note that `id` was handed out mutably; `stored` is the store's size.
-    fn note(&mut self, id: u64, stored: usize) {
-        if self.all || self.ids.last() == Some(&id) {
+    /// A broad id is not noted in a narrow log.
+    fn note(&mut self, id: u64, broad: bool, stored: usize) {
+        if self.all || (broad && self.narrow) || self.ids.last() == Some(&id) {
             return;
         }
         // Nobody is taking the log (nothing moving for a long stretch): stop
@@ -65,6 +85,26 @@ impl TouchLog {
         self.ids.push(id);
     }
 
+    /// [`Self::note`] of `id`, kept in `slot`: an id this take already
+    /// logged from that slot is not logged again.
+    fn note_at(&mut self, id: u64, slot: usize, broad: bool, stored: usize) {
+        if self.all || (broad && self.narrow) || self.ids.last() == Some(&id) {
+            return;
+        }
+        if self.logged_at.get(slot) == Some(&(id, self.take)) {
+            return;
+        }
+        if self.ids.len() > stored.saturating_mul(4) + 4096 {
+            self.note_all();
+            return;
+        }
+        self.ids.push(id);
+        if self.logged_at.len() <= slot {
+            self.logged_at.resize(slot + 1, (0, 0));
+        }
+        self.logged_at[slot] = (id, self.take);
+    }
+
     /// Note that every object may have changed.
     fn note_all(&mut self) {
         self.ids = Vec::new();
@@ -73,18 +113,15 @@ impl TouchLog {
 
     /// Take the log, leaving it empty.
     fn take(&mut self) -> Touched {
-        let log = std::mem::replace(
-            self,
-            Self {
-                ids: Vec::new(),
-                all: false,
-            },
-        );
-        if log.all {
-            Touched::All
-        } else {
-            Touched::Ids(log.ids)
+        let ids = std::mem::take(&mut self.ids);
+        let all = std::mem::replace(&mut self.all, false);
+        // A new take, which no entry has logged in yet.
+        self.take = self.take.wrapping_add(1);
+        if self.take == 0 {
+            self.logged_at.clear();
+            self.take = 1;
         }
+        if all { Touched::All } else { Touched::Ids(ids) }
     }
 }
 
@@ -114,13 +151,42 @@ impl<const N: usize> TouchLogs<N> {
 
     /// Note that `id` was handed out mutably; `stored` is the store's size.
     pub(crate) fn note(&mut self, id: u64, stored: usize) {
+        self.note_kind(id, false, stored);
+    }
+
+    /// [`Self::note`] where the store knows whether `id` is `broad`: an
+    /// object a narrow log's reader derives nothing from
+    /// ([`Self::set_narrow`]), so that log leaves it out. The entity store
+    /// calls every object but a building broad.
+    pub(crate) fn note_kind(&mut self, id: u64, broad: bool, stored: usize) {
         #[cfg(any(test, feature = "test-support"))]
         {
             self.hand_outs += 1;
         }
         for log in &mut self.logs {
-            log.note(id, stored);
+            log.note(id, broad, stored);
         }
+    }
+
+    /// [`Self::note_kind`] by a store that keeps `id` in `slot`: each log
+    /// takes it once until its reader next takes the log, as a repeat tells
+    /// the reader nothing more.
+    pub(crate) fn note_kind_at(&mut self, id: u64, slot: usize, broad: bool, stored: usize) {
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            self.hand_outs += 1;
+        }
+        for log in &mut self.logs {
+            log.note_at(id, slot, broad, stored);
+        }
+    }
+
+    /// Whether reader `reader`'s log leaves out broad ids from now on. Only
+    /// a reader whose product reads no broad object may narrow its log, and
+    /// it must widen it before deriving from one again: the ids noted while
+    /// narrow name no broad object.
+    pub(crate) fn set_narrow(&mut self, reader: usize, narrow: bool) {
+        self.logs[reader].narrow = narrow;
     }
 
     /// Note that every object may have changed.

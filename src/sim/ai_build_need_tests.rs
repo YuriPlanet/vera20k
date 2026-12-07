@@ -156,7 +156,15 @@ fn a_house_with_a_refinery_and_a_miner_needs_nothing() {
         ),
         (1, 1)
     );
-    assert!(!check_build_need(&sim, &rules, owner));
+    assert!(!check_build_need(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.production,
+        &sim.session,
+        &sim.houses,
+        &rules,
+        owner
+    ));
 }
 
 /// Without a refinery a yard's house can make money only above the
@@ -168,14 +176,37 @@ fn a_house_must_rebuild_a_refinery_it_cannot_pay_for() {
     spawn(&mut sim, &rules, "YARD", "AIHouse", (10, 10));
     for (credits, need) in [(1999, true), (2000, false), (2001, false)] {
         set_credits(&mut sim, owner, credits);
-        assert_eq!(check_build_need(&sim, &rules, owner), need, "{credits}");
+        assert_eq!(
+            check_build_need(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.production,
+                &sim.session,
+                &sim.houses,
+                &rules,
+                owner
+            ),
+            need,
+            "{credits}"
+        );
     }
     sim.houses
         .get_mut(&owner)
         .unwrap()
         .set_is_human_for_test(true);
     set_credits(&mut sim, owner, 0);
-    assert!(!check_build_need(&sim, &rules, owner), "a human house");
+    assert!(
+        !check_build_need(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.production,
+            &sim.session,
+            &sim.houses,
+            &rules,
+            owner
+        ),
+        "a human house"
+    );
 }
 
 /// A country without a `HarvesterUnit=` type (retail Yuri's) makes money with
@@ -193,7 +224,15 @@ fn a_country_without_a_harvester_type_earns_with_any_gatherer() {
         spawn(&mut sim, &rules, "YARD", "AIHouse", (10, 10));
         spawn(&mut sim, &rules, "HARV", "AIHouse", (20, 20));
         assert_eq!(
-            check_build_need(&sim, &rules, owner),
+            check_build_need(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.production,
+                &sim.session,
+                &sim.houses,
+                &rules,
+                owner
+            ),
             harvester_type,
             "harvester type {harvester_type}"
         );
@@ -212,7 +251,18 @@ fn the_need_waits_for_the_refinery_the_yard_is_building() {
         .unwrap()
         .ai_production_mut()
         .set_for_test(0, refinery, true);
-    assert!(check_build_need(&sim, &rules, owner), "no factory holds it");
+    assert!(
+        check_build_need(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.production,
+            &sim.session,
+            &sim.houses,
+            &rules,
+            owner
+        ),
+        "no factory holds it"
+    );
     yard_builds(&mut sim, &rules, owner, yard, "REFN");
     for (owed, need) in [(1000, false), (1500, false), (1501, true)] {
         sim.production
@@ -220,7 +270,19 @@ fn the_need_waits_for_the_refinery_the_yard_is_building() {
             .test_building_factory_mut(yard)
             .unwrap()
             .set_balance_for_test(owed);
-        assert_eq!(check_build_need(&sim, &rules, owner), need, "{owed}");
+        assert_eq!(
+            check_build_need(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.production,
+                &sim.session,
+                &sim.houses,
+                &rules,
+                owner
+            ),
+            need,
+            "{owed}"
+        );
     }
 }
 
@@ -240,7 +302,18 @@ fn the_need_waits_for_the_harvester_the_war_factory_is_building() {
         .unwrap()
         .ai_unit_choices_mut()
         .set(UnitChoiceKind::Unit, harvester);
-    assert!(check_build_need(&sim, &rules, owner), "no factory holds it");
+    assert!(
+        check_build_need(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.production,
+            &sim.session,
+            &sim.houses,
+            &rules,
+            owner
+        ),
+        "no factory holds it"
+    );
     crate::sim::production::factory_ai(
         &mut sim,
         &rules,
@@ -254,7 +327,19 @@ fn the_need_waits_for_the_harvester_the_war_factory_is_building() {
             .test_building_factory_mut(factory)
             .expect("the war factory builds the harvester")
             .set_balance_for_test(owed);
-        assert_eq!(check_build_need(&sim, &rules, owner), need, "{owed}");
+        assert_eq!(
+            check_build_need(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.production,
+                &sim.session,
+                &sim.houses,
+                &rules,
+                owner
+            ),
+            need,
+            "{owed}"
+        );
     }
 }
 
@@ -291,7 +376,15 @@ fn another_houses_refinery_building_up_first_holds_the_need() {
         }
         // No miner and 0 credits: the harvester's price is beyond them.
         assert_eq!(
-            check_build_need(&sim, &rules, owner),
+            check_build_need(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.production,
+                &sim.session,
+                &sim.houses,
+                &rules,
+                owner
+            ),
             !first,
             "first {first}"
         );
@@ -334,7 +427,15 @@ fn the_rebuild_sells_from_the_last_node_until_it_can_pay() {
         .and_then(|factory| factory.object())
         .and_then(|object| object.entity_id)
         .unwrap();
-    assert!(check_build_need(&sim, &rules, owner));
+    assert!(check_build_need(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.production,
+        &sim.session,
+        &sim.houses,
+        &rules,
+        owner
+    ));
 
     manage_build_queue(&mut sim, &rules, owner, None, &mut FrameEffects::default());
 
@@ -391,7 +492,15 @@ fn a_house_with_a_refinery_and_a_war_factory_rebuilds_its_harvester() {
         ],
     );
     assert_eq!(sim.houses[&owner].tracking().war_factories(), 1);
-    assert!(check_build_need(&sim, &rules, owner));
+    assert!(check_build_need(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.production,
+        &sim.session,
+        &sim.houses,
+        &rules,
+        owner
+    ));
 
     manage_build_queue(&mut sim, &rules, owner, None, &mut FrameEffects::default());
 
@@ -507,7 +616,15 @@ fn a_house_whose_yard_node_is_open_rebuilds_nothing_and_hunts() {
             .building_factory(factory)
             .is_some()
     );
-    assert!(check_build_need(&sim, &rules, owner));
+    assert!(check_build_need(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.production,
+        &sim.session,
+        &sim.houses,
+        &rules,
+        owner
+    ));
 
     manage_build_queue(&mut sim, &rules, owner, None, &mut FrameEffects::default());
 
@@ -567,7 +684,15 @@ fn the_strategy_rebuilds_after_the_missing_factorys_sell_off() {
         owner,
         &[("PLAIN", (14, 10)), ("PLAIN", (18, 10))],
     );
-    assert!(check_build_need(&sim, &rules, owner));
+    assert!(check_build_need(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.production,
+        &sim.session,
+        &sim.houses,
+        &rules,
+        owner
+    ));
     // Past the emergency block's 900 frames after the (constructor's) last
     // attack at frame 0, which would hold the house in state three.
     sim.session.set_binary_frame_for_test(1000);
@@ -635,4 +760,101 @@ fn retail_countries_have_their_economy_types() {
         );
     }
     assert!(rules.build_refinery_types.len() >= 2);
+}
+
+/// Original RA2's Check_Build_Need (game.exe `0x004E8D80`) prices both
+/// entries of `BuildRefinery=` (`0x004E8FB9..0x004E8FF7`) and of
+/// `HarvesterUnit=` (`0x004E8E87..0x004E8EC5`) by index, ownable or not, and
+/// needs a rebuild only below both; gamemd prices the country's first
+/// buildable refinery or ownable harvester. Each list's second type here is
+/// Russian and cheaper.
+#[test]
+fn ra2_needs_a_rebuild_only_below_both_listed_prices() {
+    let ini = RULES
+        .replace("HarvesterUnit=HARV\n", "HarvesterUnit=HARV,CMIN\n")
+        .replace("BuildRefinery=REFN\n", "BuildRefinery=REFN,REF2\n")
+        .replace("0=HARV\n1=MCV\n", "0=HARV\n1=MCV\n2=CMIN\n")
+        .replace("5=BUNKER\n", "5=BUNKER\n6=REF2\n")
+        .replace(
+            "[Clear]",
+            "[CMIN]\nStrength=600\nHarvester=yes\nResourceGatherer=yes\nCost=1000\n\
+             Owner=Russians\nSpeed=4\nLocomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
+             [REF2]\nStrength=1000\nRefinery=yes\nResourceDestination=yes\nCost=1000\n\
+             Owner=Russians\n[Clear]",
+        );
+    for ra2 in [false, true] {
+        let mut rules = rules_from(&ini);
+        rules.set_ra2_for_test(ra2);
+        // Without a refinery: 1200 is short of REFN's 2000 only.
+        let (mut sim, rules, owner) = fixture_with(rules, 1200);
+        let need = |sim: &Simulation| {
+            check_build_need(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.production,
+                &sim.session,
+                &sim.houses,
+                &rules,
+                owner,
+            )
+        };
+        assert_eq!(need(&sim), !ra2, "ra2 {ra2}: no refinery, 1200");
+        set_credits(&mut sim, owner, 999);
+        assert!(need(&sim), "ra2 {ra2}: no refinery, 999");
+        // With one: 1200 is short of HARV's 1400 only.
+        spawn(&mut sim, &rules, "REFN", "AIHouse", (14, 10));
+        set_credits(&mut sim, owner, 1200);
+        assert_eq!(need(&sim), !ra2, "ra2 {ra2}: a refinery, 1200");
+        set_credits(&mut sim, owner, 999);
+        assert!(need(&sim), "ra2 {ra2}: a refinery, 999");
+    }
+}
+
+/// Original RA2's Manage_Build_Queue (game.exe `0x004E90F0`) sells every
+/// node building without CanSell (`0x004E91D5..0x004E9309`), so the
+/// `Unsellable=` bunker goes first and its refund counts, and drops every
+/// later node of the refinery's type once it plans the refinery
+/// (`0x004E9584..0x004E9622`), here the lost refinery's.
+#[test]
+fn ra2_rebuild_sells_any_node_building_and_drops_later_refinery_nodes() {
+    let mut rules = rules();
+    rules.set_ra2_for_test(true);
+    let (mut sim, rules, owner) = fixture_with(rules, 1000);
+    let ids = plan(
+        &mut sim,
+        &rules,
+        owner,
+        &[
+            ("YARD", (10, 10)),
+            ("PLAIN", (14, 10)),
+            ("BUNKER", (18, 10)),
+        ],
+    );
+    let lost = BasePlanNode {
+        filled: false,
+        ..node(&rules, "REFN", (30, 10))
+    };
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .base_plan_mut()
+        .nodes_mut_for_test()
+        .insert(1, lost);
+
+    manage_build_queue(&mut sim, &rules, owner, None, &mut FrameEffects::default());
+
+    // 1000 + 900 is not above 2000; 1000 + 1500 is.
+    let sold: Vec<bool> = ids.iter().map(|&id| selling(&sim, id)).collect();
+    assert_eq!(sold, [false, true, true]);
+    assert_eq!(
+        plan_types(&sim, &rules, owner),
+        [
+            ("YARD".into(), (10, 10)),
+            ("REFN".into(), (0, 0)),
+            ("PLAIN".into(), (14, 10)),
+            ("BUNKER".into(), (18, 10)),
+        ]
+    );
+    assert_eq!(sim.houses[&owner].ai_production().mode(), 1);
+    assert!(!hunting(&sim, owner));
 }

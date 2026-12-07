@@ -35,6 +35,41 @@ released_saves! {
     main_06789b62b: "main-06789b62b", 0x82C3_2EA4, Skirmish;
     main_8d55b4a73: "main-8d55b4a73", 0xF612_7DC1, Skirmish;
     main_8852f7a76: "main-8852f7a76", 0x9441_E8D8, Skirmish;
+    main_bc55c35e7: "main-bc55c35e7", 0x9F1B_D701, Skirmish;
+    main_30e9a0f38: "main-30e9a0f38", 0xF215_BF3A, Skirmish;
+    main_a33fcac81: "main-a33fcac81", 0xE18E_A373, Skirmish;
+    main_d17e45e42: "main-d17e45e42", 0x919A_B3CD, Skirmish;
+    main_2e39b88dd: "main-2e39b88dd", 0xB65C_0664, Skirmish;
+    main_2e67ebaa8: "main-2e67ebaa8", 0xE527_9FB2, Skirmish;
+    main_fb29ff473: "main-fb29ff473", 0xBA51_A42C, Skirmish;
+    main_b268ba798: "main-b268ba798", 0xC66C_E753, Skirmish;
+    main_0b918d053: "main-0b918d053", 0x9909_B4E7, Skirmish;
+    main_c3609b58a: "main-c3609b58a", 0xD5A9_6CCA, Skirmish;
+    main_a17a144ca: "main-a17a144ca", 0xC0BB_86C8, Skirmish;
+    npatch_1ec2905bba: "npatch-1ec2905bba", 0xC347_5E7D, Skirmish;
+    v0_4_3: "v0.4.3", 0xC347_5E7D, Skirmish;
+    main_91a672bbb: "main-91a672bbb", 0x990D_EC1E, Skirmish;
+    main_3d1927ff9: "main-3d1927ff9", 0xD9EF_86C1, Skirmish;
+    sparse_349f00aba: "sparse-349f00aba", 0xE033_4F41, Skirmish;
+    main_384dc4046: "main-384dc4046", 0xB3B9_9F82, Skirmish;
+    storms_272bc4f52: "storms-272bc4f52", 0xD745_1610, Skirmish;
+    vera_ai_96902ab33: "vera-ai-96902ab33", 0xE1C5_4EBA, Skirmish;
+    vera_commander_7c6657113: "vera-commander-7c6657113", 0xCB17_F74B, Skirmish;
+    ra2_drop_640d23603: "ra2-drop-640d23603", 0xDD5A_65C7, Skirmish;
+    ra2_drop_164fa3ba3: "ra2-drop-164fa3ba3", 0xBB2B_A4EA, Skirmish;
+    main_a37147b3f: "main-a37147b3f", 0xC6F9_1C13, Skirmish;
+    current_npatch_side: "current-npatch-side", 0xE1B2_6E8B, Skirmish;
+    brutal_queues_e54fc3786: "brutal-queues-e54fc3786", 0xCBE3_C4AD, Skirmish;
+    brutal_queues_a4464d4c8: "brutal-queues-a4464d4c8", 0x9528_E5DF, Skirmish;
+    ra2_ai_7f10b24a6: "ra2-ai-7f10b24a6", 0xB7E1_5F39, Skirmish;
+    derelicts_d544daedb: "derelicts-d544daedb", 0xDF56_0DF7, Skirmish;
+    main_manager_stores: "main-manager-stores", 0xA98C_3390, Skirmish;
+    derelict_manager_stores: "derelict-manager-stores", 0xE4D8_B70C, Skirmish;
+    ra2_ai_4a3b3ab31: "ra2-ai-4a3b3ab31", 0xAF52_7369, Skirmish;
+    main_4ffbf189b5: "main-4ffbf189b5", 0xFA6F_5E61, Skirmish;
+    main_a91ae1cbb3: "main-a91ae1cbb3", 0x9F61_3D16, Skirmish;
+    main_9b32d6cbd2: "main-9b32d6cbd2", 0x914E_4CE9, Skirmish;
+    main_f5624a8ba: "main-f5624a8ba", 0x84A0_D500, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";
@@ -93,11 +128,8 @@ fn fixture(release: &str) -> Vec<u8> {
 #[test]
 fn current_writer_has_a_frozen_player_save() {
     let latest = RELEASES.last().unwrap();
-    let header = GameSnapshot::read_metadata(&fixture(latest)).unwrap();
-    assert!(
-        header.is_compatible(),
-        "the current writer changed; add its frozen save and keep every older row"
-    );
+    let header = GameSnapshot::read_header(&fixture(latest))
+        .expect("the current writer must admit its frozen player-save header");
     // A stock snapshot-layout build has no test-support. With its output set,
     // a cfg-only change to the actual player's wire layout fails this row.
     if let Ok(stock) = std::env::var("VERA20K_STOCK_WRITER_LAYOUT") {
@@ -193,6 +225,122 @@ fn exercise(
     );
 }
 
+#[test]
+fn ra2_save_with_unbound_impact_hash_restores_the_current_animation() {
+    crate::test_fixture::on_game_stack(|| {
+        // The pre-fix RA2 writer used the same empty construction receipt as YR.
+        crate::util::ra2_launch::set_override(false);
+        let directory = TestDirectory::new("ra2-constructor-save");
+        directory.write(
+            "temperat.ini",
+            b"[TileSet0000]\nFileName=clear\nTilesInSet=1\n",
+        );
+        let mut assets = theater_assets(&directory);
+        let initial = IniFile::from_str(
+            "[VehicleTypes]\n0=APC\n[APC]\nStrength=100\nSpeed=4\n[Animations]\n0=COMPATGLOW\n",
+        );
+        let art = IniFile::from_str("[COMPATGLOW]\n; no native ART keys\n");
+        let mut owner = NativeRulesProcessOwner::from_cold_start_sources(
+            initial,
+            None,
+            art,
+            Default::default(),
+            Default::default(),
+        )
+        .unwrap();
+        owner
+            .load_scenario(
+                crate::rules::process_owner::NativeScenarioRulesPrefix::NonCampaign(None),
+                &IniFile::empty(),
+            )
+            .unwrap();
+        crate::util::ra2_launch::set_override(true);
+        let mut rules = owner
+            .project_saved_scenario_rules(owner.saved_scenario_rules().unwrap())
+            .unwrap();
+        assert!(rules.ra2());
+        init_helpers::bind_rules_art_metadata(
+            &mut rules,
+            owner.fixed_art(),
+            &assets,
+            "tem",
+            "TEMPERATE",
+        );
+        init_helpers::bind_rules_asset_closure(
+            &mut rules,
+            &["COMPATGLOW".into()],
+            &[],
+            &assets,
+            "tem",
+            "TEMPERATE",
+            crate::rules::terrain_asset_catalog::TerrainAssetLoadPhase::Saved,
+        )
+        .unwrap();
+        assert_eq!(
+            rules.art().anim_runtime_config("COMPATGLOW").unwrap().end,
+            0
+        );
+        let old_hash = rules.simulation_config_hash();
+
+        // Borrow the authored map, world and UI state from a frozen player save.
+        // Save the RA2 rules and their old digest in this writer's current layout.
+        let original =
+            crate::sim::snapshot::migration::migrate_named(fixture("v0.4.0"), "fixture").unwrap();
+        let mut snapshot = GameSnapshot::load_with_resources(&original).unwrap();
+        let player_view = snapshot.take_local_view().unwrap();
+        let donor = snapshot.take_scenario_resources().unwrap();
+        let sim = snapshot.into_simulation_for_test();
+        let resources = SimResources::new(rules);
+        let saved = SavedScenarioResourcesRef::capture(
+            &resources,
+            owner.saved_scenario_rules().unwrap(),
+            owner.fixed_art().content_hash(),
+            donor.terrain().clone(),
+            donor.map().clone(),
+        );
+        let repository = SaveRepository::at(directory.path().join("saves"));
+        let view = SavedGamePreparationView {
+            repository: &repository,
+            current_simulation: None,
+            frontend_main: &MainRng::new(1),
+            rules_owner: &owner,
+            tile_cache: &TileVariantSelectorCache::default(),
+            lighting: &Default::default(),
+            load_clock: &|| 1000,
+        };
+        let mut load = |hash| {
+            let bytes = GameSnapshot::save_validated_with_presentation(
+                &sim,
+                donor.map().map_hash(),
+                hash,
+                "RA2 impact",
+                123,
+                &[],
+                &[],
+                None,
+                None,
+                Some(&player_view),
+                Some(&saved),
+            )
+            .unwrap();
+            assets.prepare_saved_load(|assets| {
+                PreparedSavedGame::prepare_resources(&bytes, &view, assets)
+            })
+        };
+        let loaded = load(old_hash).unwrap();
+        let current = &loaded.resources.rules;
+        assert_eq!(
+            current.art().anim_runtime_config("COMPATGLOW").unwrap().end,
+            1
+        );
+        assert_ne!(old_hash, current.simulation_config_hash());
+        assert!(
+            matches!(load(old_hash ^ 1), Err(PreparedLoadError::Snapshot(SnapshotError::RulesMismatch { found, .. })) if found == (old_hash ^ 1))
+        );
+        crate::util::ra2_launch::clear_override();
+    });
+}
+
 fn resume_and_save_again(release: &str, layout: u32, mode: ScenarioGameMode) {
     let check_world = |sim: &Simulation| {
         assert!(sim.alpha_shape_slots_for_test().is_empty(), "{release}");
@@ -200,6 +348,46 @@ fn resume_and_save_again(release: &str, layout: u32, mode: ScenarioGameMode) {
         assert_eq!(sim.session().game_mode(), mode, "{release}");
         let player = sim.session().current_house().expect("fixture has a player");
         assert_eq!(sim.interner().resolve(player), "Americans", "{release}");
+        if release.starts_with("brutal-queues-") {
+            use crate::sim::production::{PRODUCTION_STEPS, ProductionCategory};
+
+            let owner = sim.interner().get("AIHouse").unwrap();
+            let factory = sim
+                .production()
+                .factories()
+                .view(owner, ProductionCategory::Vehicle)
+                .unwrap();
+            let product = factory.object.unwrap();
+            assert_eq!(sim.interner().resolve(product.type_id), "APC");
+            assert!(
+                sim.entities()
+                    .get(product.entity_id.unwrap())
+                    .unwrap()
+                    .lifecycle
+                    .in_limbo()
+            );
+            assert!((1..PRODUCTION_STEPS).contains(&factory.progress));
+            assert!((1..900).contains(&sim.houses()[&owner].economy().spent_credits()));
+        }
+        if release == "main-a17a144ca" {
+            let (tank_id, tank) = sim
+                .entities()
+                .iter_sorted()
+                .find(|(_, entity)| sim.interner().resolve(entity.type_ref()) == "APC")
+                .unwrap();
+            let head = tank.temporal.chain_head().expect("the saved erase head");
+            let firer = sim.entities().get(head).expect("the saved shooter");
+            assert!(!tank.is_warped_out() && !tank.ai_frozen());
+            assert_eq!(firer.temporal.warp_target(), Some(tank_id));
+            assert_eq!(
+                firer.temporal.warp_remaining(),
+                Some(if sim.session().tick() == 91 {
+                    1000
+                } else {
+                    992
+                })
+            );
+        }
     };
     exercise(
         release,
@@ -207,6 +395,7 @@ fn resume_and_save_again(release: &str, layout: u32, mode: ScenarioGameMode) {
         |runtime| {
             check_world(&runtime.simulation);
             assert_eq!(runtime.resources.rules.object("APC").unwrap().image, "APC");
+            assert!(!runtime.resources.rules.kratos(), "{release}");
             assert_eq!(runtime.simulation.session().tick(), 91, "{release}");
             assert_eq!(
                 runtime.simulation.session().game_options().game_speed,
@@ -270,6 +459,16 @@ fn resume_changed_digest(name: &str, layout: u32, check: impl Fn(&crate::rules::
     );
 }
 
+// Both historical APC fixtures are Short Games with no base. Keep their house
+// out of the defeat pass while running the ticks that exercise its saved units.
+fn keep_fixture_apcs_alive(sim: &mut Simulation) {
+    assert!(sim.session().game_options().short_game);
+    let player = sim.session().current_house().expect("saved APC house");
+    let house = sim.houses_mut_for_test().get_mut(&player).unwrap();
+    assert_eq!(house.tracking().buildings(), 0);
+    house.make_multiplay_passive();
+}
+
 #[test]
 fn released_alpha_shapes_retain_their_owners_and_purge_only_the_expired_glow() {
     crate::test_fixture::on_game_stack(|| {
@@ -290,6 +489,7 @@ fn released_alpha_shapes_retain_their_owners_and_purge_only_the_expired_glow() {
                         (2, [-31, 44], "COMPATGLOW", false, false),
                     ]
                 );
+                keep_fixture_apcs_alive(&mut runtime.simulation);
                 let commands = runtime.simulation.take_due_commands();
                 runtime.advance_frame_for_tooling(&commands, 67).unwrap();
                 remaining(&runtime.simulation);
@@ -333,6 +533,7 @@ fn check_released_transit() {
                     .active_tube()
                     .is_some()
             );
+            keep_fixture_apcs_alive(&mut runtime.simulation);
             for _ in 0..400 {
                 let commands = runtime.simulation.take_due_commands();
                 runtime.advance_frame_for_tooling(&commands, 67).unwrap();
@@ -406,19 +607,36 @@ pub(super) fn resume_player_file(
                 | 0xAFC7_F643
                 | 0x82C3_2EA4
                 | 0xF612_7DC1
+                | 0xE033_4F41
         ) {
             // Both newly saved flags default to false in historical worlds,
             // as the ice timer, cracks, sinking flag, pending dent, limpets and
             // debris sounds read as none.
             // Every original body byte survives in order, including any
             // animation-listener flag already present in the eb05f451e layout.
+            // The manager-store writer drops the six entity caches and appends
+            // its table block; those bytes are peeled off before the body
+            // comparison so every other historical byte is still audited.
             let original_body =
                 &original[crate::util::save_codec::serialize(&header).unwrap().len()..];
             let converted_body =
                 &converted[crate::util::save_codec::serialize(&converted_header)
                     .unwrap()
                     .len()..];
-            let mut source = original_body.iter().copied().peekable();
+            let store_block = GameSnapshot::manager_store_block_len(&converted).unwrap();
+            let converted_body = &converted_body[..converted_body.len() - store_block];
+            let removed =
+                GameSnapshot::removed_manager_cache_spans(&original, header.layout).unwrap();
+            let header_len = original.len() - original_body.len();
+            let mut surviving = Vec::with_capacity(original_body.len());
+            let mut cursor = 0;
+            for (start, width) in removed {
+                let start = start - header_len;
+                surviving.extend_from_slice(&original_body[cursor..start]);
+                cursor = start + width;
+            }
+            surviving.extend_from_slice(&original_body[cursor..]);
+            let mut source = surviving.iter().copied().peekable();
             for byte in converted_body {
                 if source.next_if_eq(byte).is_none() {
                     assert_eq!(*byte, 0, "conversion changed the historical world");

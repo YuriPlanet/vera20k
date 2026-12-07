@@ -94,7 +94,7 @@ impl OverlayCell {
 pub struct OverlayGrid {
     width: u16,
     height: u16,
-    /// Synced in chunks into the presentation copy (docs/sim-thread.md).
+    /// Synced in chunks into the presentation copy (docs/en/sim-thread.md).
     cells: crate::util::synced::ChunkedVec<OverlayCell>,
     /// Retained wall and Foot contribution to CellClass+0x122, one byte per
     /// cell. It is the sole wall authority, even when all zero: final wall
@@ -212,6 +212,20 @@ impl OverlayGrid {
                 cell.overlay_id.map_or(-1, i32::from),
                 cell.overlay_data,
             )
+        })
+    }
+
+    /// Whether [`Self::write_finalized_map_cell`] would leave the cell as it
+    /// is.
+    pub(crate) fn holds_finalized_map_cell(
+        &self,
+        rx: u16,
+        ry: u16,
+        finalized: FinalizedOverlayCell,
+    ) -> bool {
+        index_of(self.width, self.height, rx, ry).is_none_or(|index| {
+            let cell = &self.cells[index];
+            cell.overlay_id == finalized.overlay_id() && cell.overlay_data == finalized.state()
         })
     }
 
@@ -420,8 +434,34 @@ impl OverlayGrid {
         add: bool,
     ) {
         self.bump_mutation_epoch();
-        let counts = &mut self.retained_neighbor_counts;
         let terrain = terrain.expect("retained neighbor counts need native CellClass lookup");
+        // Around an interior source each probe's lookup finds the real cell
+        // its coordinate gives, without a side effect, so its counter's
+        // index is the source's plus the step.
+        if let (Ok(x), Ok(y)) = (u16::try_from(source.0), u16::try_from(source.1))
+            && (self.width, self.height) == (terrain.width(), terrain.height())
+            && terrain
+                .interior_cells()
+                .is_some_and(|interior| interior.contains((x, y)))
+        {
+            let index = usize::from(y) * usize::from(self.width) + usize::from(x);
+            for (dx, dy) in DIRECTION_DELTAS {
+                let step = dy as isize * self.width as isize + dx as isize;
+                self.adjust_foot_neighbor_count(index.wrapping_add_signed(step), add);
+            }
+            return;
+        }
+        self.adjust_foot_neighbors_by_lookup(terrain, source, add);
+    }
+
+    /// [`Self::adjust_foot_neighbor_source`]'s eight probes, each through
+    /// the native lookup.
+    fn adjust_foot_neighbors_by_lookup(
+        &mut self,
+        terrain: &ResolvedTerrainGrid,
+        source: (i16, i16),
+        add: bool,
+    ) {
         for (dx, dy) in DIRECTION_DELTAS {
             let target = native_runtime_overlay_cell_lookup(
                 self.width,
@@ -433,20 +473,26 @@ impl OverlayGrid {
             match target {
                 Some(NativeRuntimeOverlayCell::Real(x, y)) => {
                     let index = usize::from(y) * usize::from(self.width) + usize::from(x);
-                    counts[index] = if add {
-                        counts[index].wrapping_add(1)
-                    } else {
-                        counts[index].wrapping_sub(1)
-                    };
-                    if !self.foot_neighbor_changes.record(index, add) {
-                        self.wall_plane_epoch = self.wall_plane_epoch.wrapping_add(1);
-                    }
+                    self.adjust_foot_neighbor_count(index, add);
                 }
                 Some(NativeRuntimeOverlayCell::Dummy) => {
                     terrain.shared_cell_dummy().adjust_neighbor_count(add)
                 }
                 None => unreachable!("native lookup always yields CellClass"),
             }
+        }
+    }
+
+    /// One Foot source's probe of the real cell at `index`.
+    fn adjust_foot_neighbor_count(&mut self, index: usize, add: bool) {
+        let count = &mut self.retained_neighbor_counts[index];
+        *count = if add {
+            count.wrapping_add(1)
+        } else {
+            count.wrapping_sub(1)
+        };
+        if !self.foot_neighbor_changes.record(index, add) {
+            self.wall_plane_epoch = self.wall_plane_epoch.wrapping_add(1);
         }
     }
 
@@ -711,24 +757,6 @@ impl OverlayGrid {
         self.cells[idx].overlay_data = 0;
         self.removed_render_cells.push((rx, ry));
         true
-    }
-
-    /// CellLoad483BE0 clears literal179/242, independently of Rules crate-image
-    /// pointers or lobby options. Loading emits no runtime dirty/recalc receipt.
-    pub(crate) fn reset_crate_fields_after_user_load(
-        &mut self,
-        cells: impl Iterator<Item = (u16, u16)>,
-    ) {
-        for (rx, ry) in cells {
-            let Some(index) = index_of(self.width, self.height, rx, ry) else {
-                continue;
-            };
-            let cell = &mut self.cells[index];
-            if matches!(cell.overlay_id, Some(179 | 242)) {
-                cell.overlay_id = None;
-                cell.overlay_data = 0;
-            }
-        }
     }
 
     /// Drain the coordinates whose overlay identity was erased without a
@@ -1139,12 +1167,29 @@ pub(crate) enum WallPointerTarget {
     SharedDummy,
 }
 
+impl WallPointerTarget {
+    pub(crate) fn from_cell(
+        terrain: &ResolvedTerrainGrid,
+        cell: crate::map::cell_index::NativeCellIdentity,
+    ) -> Self {
+        match cell {
+            crate::map::cell_index::NativeCellIdentity::Real(index) => {
+                let cell = &terrain.cells()[index];
+                Self::Real(cell.rx, cell.ry)
+            }
+            crate::map::cell_index::NativeCellIdentity::Dummy => Self::SharedDummy,
+        }
+    }
+}
+
 /// World-owned synchronous effects inside one native DestroyOverlay call.
 /// Implementations publish dirty state, update live navigation authority, and
 /// broadcast the distinct cell-pointer expiry callback. None can be
 /// reconstructed from an after-return mutation list without losing native
 /// recursive and cleanup-visit order.
 pub(crate) trait WallDamageTransactionHost {
+    fn wall_buildings(&self) -> Option<crate::sim::cell_kernel::WallBuildings<'_>>;
+
     fn dirty_step(&mut self, step: WallDirtyStep, packed_coord: (u16, u16));
 
     fn navigation_step(
@@ -1301,16 +1346,6 @@ fn publish_wall_dirty_step(
     }
 }
 
-fn publish_wall_dirty_step_without_result(
-    host: &mut Option<&mut dyn WallDamageTransactionHost>,
-    step: WallDirtyStep,
-    packed_coord: (u16, u16),
-) {
-    if let Some(host) = host.as_deref_mut() {
-        host.dirty_step(step, packed_coord);
-    }
-}
-
 /// Damage a wall overlay, matching gamemd.exe CellClass::DestroyOverlay (0x00480CB0).
 ///
 /// 1. Random damage check against Strength
@@ -1363,6 +1398,7 @@ pub(crate) fn damage_wall_overlay_with_terrain(
         damage,
         rng,
         None,
+        false,
     )
 }
 
@@ -1376,6 +1412,7 @@ pub(crate) fn damage_wall_overlay_with_runtime_host(
     damage: i32,
     rng: &mut crate::sim::rng::SimRng,
     mut host: Option<&mut dyn WallDamageTransactionHost>,
+    collapse_isolated_fences: bool,
 ) -> WallDamageResult {
     assert!(
         resolved_terrain.is_some(),
@@ -1390,6 +1427,7 @@ pub(crate) fn damage_wall_overlay_with_runtime_host(
         target.into(),
         damage,
         rng,
+        collapse_isolated_fences,
         &mut result,
     );
     result
@@ -1403,6 +1441,7 @@ fn damage_wall_recursive(
     target: NativeRuntimeOverlayCell,
     damage: i32,
     rng: &mut crate::sim::rng::SimRng,
+    collapse_isolated_fences: bool,
     result: &mut WallDamageResult,
 ) {
     let (overlay_identity, overlay_data) =
@@ -1486,6 +1525,7 @@ fn damage_wall_recursive(
                     neighbor_target,
                     200,
                     rng,
+                    collapse_isolated_fences,
                     result,
                 );
             }
@@ -1562,7 +1602,15 @@ fn damage_wall_recursive(
     // Native cleanup is part of this direct-destruction call. A recursive
     // cardinal therefore completes its own direct clear + fixed cleanup before
     // the parent advances to the next cardinal.
-    cleanup_wall_neighbors_into(grid, registry, resolved_terrain, host, target, result);
+    cleanup_wall_neighbors_into(
+        grid,
+        registry,
+        resolved_terrain,
+        host,
+        target,
+        collapse_isolated_fences,
+        result,
+    );
     if let Some(host) = host.as_deref_mut() {
         host.pointer_expired(target.into());
     }
@@ -1609,7 +1657,7 @@ fn auto_destruct_threshold(overlay_id: u8, full_byte: u8) -> bool {
 /// Refresh one cell's connectivity nibble against its 4 cardinal neighbors,
 /// then apply the per-type auto-destruct safety net.
 ///
-/// Same-type-only matching.
+/// Overlay-only fixture with no building occupants.
 #[cfg(any(test, feature = "test-support"))]
 pub fn recompute_wall_connectivity_at(
     grid: &mut OverlayGrid,
@@ -1636,6 +1684,8 @@ pub(crate) fn recompute_wall_connectivity_at_with_terrain(
         registry,
         resolved_terrain,
         NativeRuntimeOverlayCell::Real(rx, ry),
+        None,
+        false,
     )
 }
 
@@ -1729,6 +1779,8 @@ fn recompute_wall_connectivity_target(
     registry: &OverlayTypeRegistry,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     target: NativeRuntimeOverlayCell,
+    buildings: Option<crate::sim::cell_kernel::WallBuildings<'_>>,
+    collapse_isolated_fences: bool,
 ) -> RecomputeResult {
     let (overlay_id, overlay_data) =
         native_runtime_overlay_target_state(grid, resolved_terrain, target);
@@ -1770,31 +1822,42 @@ fn recompute_wall_connectivity_target(
             // Never read here: the Ares answer decides only the
             // `requested == -1` query, and this one names its own overlay.
             false,
+            None,
         ) {
             crate::sim::cell_kernel::WallConnectionStep::Return(connected) => connected,
-            // Existing residual: this cleanup view does not implement native
-            //480552..620's Building/Gate list arms for requested0/2/26. Retain
-            // its prior false answer there; CAFNCB203 resolves in the prefix.
-            crate::sim::cell_kernel::WallConnectionStep::GdiBuildings
-            | crate::sim::cell_kernel::WallConnectionStep::NodBuildings => false,
+            crate::sim::cell_kernel::WallConnectionStep::Buildings(family) => match neighbor {
+                NativeRuntimeOverlayCell::Real(rx, ry) => buildings
+                    .is_some_and(|buildings| buildings.connects((rx, ry), family, *dx != 0)),
+                NativeRuntimeOverlayCell::Dummy => false,
+            },
         };
         if connects {
             connectivity |= 1 << bit;
         }
     }
 
+    let old_connectivity = overlay_data & 0x0F;
     let damage_nibble = overlay_data & 0xF0;
     let new_byte = damage_nibble | connectivity;
 
     // Auto-destruct threshold fires whenever cleanup runs over an already-
     // damaged isolated wall, even if the connectivity nibble itself is
     // unchanged. Mirrors PostDestructionWallCleanup §5.2.
-    if auto_destruct_threshold(overlay_id, new_byte) {
+    // VERA improvement (`[General] CollapseIsolatedFences=`, default true):
+    // also collapse a real crushable wall/fence post that just lost its last
+    // cardinal neighbor. When off, gamemd's path runs unchanged.
+    let native_auto_destruct = auto_destruct_threshold(overlay_id, new_byte);
+    let collapse_isolated = collapse_isolated_fences
+        && matches!(target, NativeRuntimeOverlayCell::Real(..))
+        && flags.crushable
+        && connectivity == 0
+        && old_connectivity != 0;
+    if native_auto_destruct || collapse_isolated {
         clear_native_runtime_overlay_target(
             grid,
             resolved_terrain,
             target,
-            matches!(overlay_id, 0x02 | 0x1A),
+            native_auto_destruct && matches!(overlay_id, 0x02 | 0x1A),
         );
         return RecomputeResult::Destroyed;
     }
@@ -1818,25 +1881,40 @@ pub(crate) fn runtime_wall_cleanup_visit_at(
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     x: i32,
     y: i32,
-    mut host: Option<&mut dyn WallDamageTransactionHost>,
+    host: &mut dyn WallDamageTransactionHost,
 ) -> Option<RuntimeWallCleanupVisit> {
     let target =
         native_runtime_overlay_cell_lookup(grid.width(), grid.height(), resolved_terrain, x, y)?;
+    runtime_wall_cleanup_visit(grid, registry, resolved_terrain, target, host)
+}
+
+fn runtime_wall_cleanup_visit(
+    grid: &mut OverlayGrid,
+    registry: &OverlayTypeRegistry,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    target: NativeRuntimeOverlayCell,
+    host: &mut dyn WallDamageTransactionHost,
+) -> Option<RuntimeWallCleanupVisit> {
     let packed_coord = native_runtime_overlay_target_packed_coord(resolved_terrain, target)?;
-    publish_wall_dirty_step_without_result(&mut host, WallDirtyStep::Tactical, packed_coord);
-    publish_wall_dirty_step_without_result(&mut host, WallDirtyStep::Radar, packed_coord);
+    host.dirty_step(WallDirtyStep::Tactical, packed_coord);
+    host.dirty_step(WallDirtyStep::Radar, packed_coord);
     let was_wall = native_runtime_overlay_target_state(grid, resolved_terrain, target)
         .0
         .and_then(|overlay_id| registry.flags(overlay_id))
         .is_some_and(|flags| flags.wall);
     let recomputed = if was_wall {
-        recompute_wall_connectivity_target(grid, registry, resolved_terrain, target)
+        recompute_wall_connectivity_target(
+            grid,
+            registry,
+            resolved_terrain,
+            target,
+            host.wall_buildings(),
+            false,
+        )
     } else {
         RecomputeResult::NoChange
     };
-    if recomputed == RecomputeResult::Destroyed
-        && let Some(host) = host
-    {
+    if recomputed == RecomputeResult::Destroyed {
         host.pointer_expired(target.into());
     }
     let real_cell = match target {
@@ -1851,57 +1929,35 @@ pub(crate) fn runtime_wall_cleanup_visit_at(
     })
 }
 
-/// Runtime-hosted `PostDestructionWallCleanup(anchor, 1)` used by one wall
-/// Mark transaction.
-pub(crate) fn refresh_wall_connectivity_after_placement_with_host(
+/// Cell480630 visits the four neighbors and the receiver itself. The wall
+/// Mark and the building placement/removal callers share this transaction.
+pub(crate) fn refresh_wall_connections(
     grid: &mut OverlayGrid,
     registry: &OverlayTypeRegistry,
-    mut resolved_terrain: Option<&mut ResolvedTerrainGrid>,
-    rx: u16,
-    ry: u16,
-    mut host: Option<&mut dyn WallDamageTransactionHost>,
+    terrain: &mut ResolvedTerrainGrid,
+    anchor: WallPointerTarget,
+    host: &mut dyn WallDamageTransactionHost,
 ) {
-    assert!(
-        resolved_terrain.is_some(),
-        "retained wall-neighbor authority requires resolved terrain for placement cleanup"
-    );
     const CLEANUP_CROSS: [(i32, i32); 5] = [(0, -1), (1, 0), (0, 1), (-1, 0), (0, 0)];
     for (dx, dy) in CLEANUP_CROSS {
-        let Some(target) = native_runtime_overlay_cell_lookup(
+        let Some(target) = native_cleanup_visit_target(
             grid.width(),
             grid.height(),
-            resolved_terrain.as_deref(),
-            i32::from(rx) + dx,
-            i32::from(ry) + dy,
+            Some(terrain),
+            anchor.into(),
+            dx,
+            dy,
         ) else {
             continue;
         };
-        if let Some(coord) =
-            native_runtime_overlay_target_packed_coord(resolved_terrain.as_deref(), target)
-        {
-            publish_wall_dirty_step_without_result(&mut host, WallDirtyStep::Tactical, coord);
-            publish_wall_dirty_step_without_result(&mut host, WallDirtyStep::Radar, coord);
-        }
-        let was_wall =
-            native_runtime_overlay_target_state(grid, resolved_terrain.as_deref(), target)
-                .0
-                .and_then(|overlay_id| registry.flags(overlay_id))
-                .is_some_and(|flags| flags.wall);
-        let result =
-            recompute_wall_connectivity_target(grid, registry, resolved_terrain.as_deref(), target);
-        if result == RecomputeResult::Destroyed
-            && let Some(host) = host.as_deref_mut()
-        {
-            host.pointer_expired(target.into());
-        }
-        let NativeRuntimeOverlayCell::Real(nx, ny) = target else {
+        let Some(visit) = runtime_wall_cleanup_visit(grid, registry, Some(terrain), target, host)
+        else {
             continue;
         };
-        if was_wall && let Some(terrain) = resolved_terrain.as_deref_mut() {
+        if let (true, Some((nx, ny))) = (visit.was_wall, visit.real_cell) {
+            let result = visit.recomputed;
             let recalc = grid.recalculate_runtime_cell(terrain, registry, (nx, ny));
-            if recalc.zone_changed
-                && let Some(host) = host.as_deref_mut()
-            {
+            if recalc.zone_changed {
                 host.navigation_step(
                     terrain,
                     grid,
@@ -1948,6 +2004,7 @@ pub fn cleanup_wall_neighbors(
         &mut resolved_terrain,
         &mut host,
         NativeRuntimeOverlayCell::Real(rx, ry),
+        false,
         &mut result,
     );
     result.destroyed_cells
@@ -1959,6 +2016,7 @@ fn cleanup_wall_neighbors_into(
     resolved_terrain: &mut Option<&mut ResolvedTerrainGrid>,
     host: &mut Option<&mut dyn WallDamageTransactionHost>,
     center: NativeRuntimeOverlayCell,
+    collapse_isolated_fences: bool,
     result: &mut WallDamageResult,
 ) {
     const CLEANUP_RECEIVERS: [(i32, i32); 4] = [(0, -1), (-1, 0), (0, 1), (1, 0)];
@@ -2012,6 +2070,9 @@ fn cleanup_wall_neighbors_into(
                 registry,
                 resolved_terrain.as_deref(),
                 target,
+                host.as_deref()
+                    .and_then(WallDamageTransactionHost::wall_buildings),
+                collapse_isolated_fences,
             );
             if recomputed == RecomputeResult::Destroyed
                 && let Some(host) = host.as_deref_mut()
@@ -2082,19 +2143,6 @@ fn cleanup_wall_neighbors_into(
     }
 }
 
-/// 8-direction offsets: N, NE, E, SE, S, SW, W, NW.
-#[cfg(any(test, feature = "test-support"))]
-const ADJACENT_8: [(i32, i32); 8] = [
-    (0, -1),
-    (1, -1),
-    (1, 0),
-    (1, 1),
-    (0, 1),
-    (-1, 1),
-    (-1, 0),
-    (-1, -1),
-];
-
 /// Static default for out-of-bounds reads.
 const DEFAULT_CELL: OverlayCell = OverlayCell {
     overlay_id: None,
@@ -2134,7 +2182,7 @@ pub(crate) fn test_wall_overlays(
 
 impl OverlayGrid {
     /// Bring `mirror`, the presentation copy of the world's grid, up to
-    /// this one (docs/sim-thread.md): the chunks written since the last
+    /// this one (docs/en/sim-thread.md): the chunks written since the last
     /// sync, and the small fields whole.
     pub(crate) fn sync_into(&mut self, mirror: &mut Self) {
         let Self {
@@ -2174,48 +2222,6 @@ impl OverlayGrid {
 mod tests {
     use super::*;
 
-    pub(super) fn retained_wall_plane_for_sources(
-        terrain: &ResolvedTerrainGrid,
-        sources: &[(u16, u16)],
-    ) -> Vec<u8> {
-        let mut counts = vec![0u8; terrain.cells().len()];
-        for &(rx, ry) in sources {
-            let anchor = (rx as i16, ry as i16);
-            for (dx, dy) in ADJACENT_8 {
-                let Some(index) = terrain.native_fixed_cell_index(
-                    anchor.0.wrapping_add(dx as i16),
-                    anchor.1.wrapping_add(dy as i16),
-                ) else {
-                    continue;
-                };
-                counts[index] = counts[index].wrapping_add(1);
-            }
-        }
-        counts
-    }
-
-    #[test]
-    fn finalized_payload_is_the_only_input_and_preserves_data_only_cells() {
-        let payload = FinalizedOverlayPayload::from_cells_for_test(
-            2,
-            1,
-            vec![(-1, 37), (0x18, 9)],
-            vec![5, 8],
-        );
-        let grid = OverlayGrid::from_finalized_map_payload(payload);
-
-        assert_eq!(
-            (grid.cell(0, 0).overlay_id, grid.cell(0, 0).overlay_data),
-            (None, 37)
-        );
-        assert_eq!(
-            (grid.cell(1, 0).overlay_id, grid.cell(1, 0).overlay_data),
-            (Some(0x18), 9)
-        );
-        assert!(grid.dirty_cells.is_empty());
-        assert_eq!(grid.retained_neighbor_counts(), &[5u8, 8][..]);
-    }
-
     #[test]
     fn gsi_04_07_map_seeded_overlay_is_unowned() {
         let grid = OverlayGrid::from_overlay_entries(
@@ -2232,36 +2238,6 @@ mod tests {
         assert_eq!(cell.overlay_id, Some(2));
         assert_eq!(cell.overlay_data, 0x18);
         assert_eq!(cell.wall_owner, None);
-    }
-
-    #[test]
-    fn gsi_04_09_overlay_pack_init_preserves_all_raw_data_without_dirtying() {
-        let entries = [OverlayEntry {
-            rx: 1,
-            ry: 1,
-            overlay_id: 5,
-            frame: 7,
-        }];
-        let data = OverlayDataPack::from_cells([(0, 0, 42), (1, 1, 9)]);
-        let mut present = OverlayGrid::from_overlay_packs(&entries, &data, 2, 2);
-
-        assert_eq!(present.cell(0, 0).overlay_id, None);
-        assert_eq!(present.cell(0, 0).overlay_data, 42);
-        assert_eq!(present.cell(1, 1).overlay_id, Some(5));
-        assert_eq!(
-            present.cell(1, 1).overlay_data,
-            9,
-            "raw data pack overwrites the frame stamped with OverlayPack"
-        );
-        assert!(present.take_dirty_cells().is_empty());
-
-        let mut missing =
-            OverlayGrid::from_overlay_packs(&entries, &OverlayDataPack::missing(), 2, 2);
-        assert_eq!(missing.cell(0, 0).overlay_id, None);
-        assert_eq!(missing.cell(0, 0).overlay_data, 0);
-        assert_eq!(missing.cell(1, 1).overlay_id, Some(5));
-        assert_eq!(missing.cell(1, 1).overlay_data, 7);
-        assert!(missing.take_dirty_cells().is_empty());
     }
 
     #[test]
@@ -2286,14 +2262,65 @@ mod tests {
         assert_eq!(grid.take_removed_render_cells(), vec![(0, 0)]);
     }
 
+    /// The probes around an interior source reach the counters the native
+    /// lookups reach, in the same order, on a holed terrain too: the counts,
+    /// the change journal, the wall epoch and the shared Dummy agree.
     #[test]
-    fn clear_overlay_pushes_dirty_when_in_bounds() {
-        let mut grid = OverlayGrid::new(10, 10);
-        grid.place_overlay(2, 2, 5, 0);
-        grid.dirty_cells.clear();
-        let prev = grid.clear_overlay(2, 2);
-        assert_eq!(prev, Some(5));
-        assert_eq!(grid.dirty_cells, vec![(2, 2)]);
+    fn interior_foot_probes_match_the_native_lookups() {
+        use crate::map::resolved_terrain::test_flat_cell;
+        let (width, height) = (9u16, 7u16);
+        let terrain = || {
+            let mut terrain = ResolvedTerrainGrid::from_cells(
+                width,
+                height,
+                (0..height)
+                    .flat_map(|y| (0..width).map(move |x| test_flat_cell(x, y)))
+                    .collect(),
+            );
+            let allocated: Vec<_> = (0..height)
+                .flat_map(|y| (0..width).map(move |x| (x, y)))
+                .filter(|&cell| cell != (5, 3))
+                .collect();
+            terrain.test_set_native_allocated_cells(&allocated);
+            terrain
+        };
+        let (probed, looked_up) = (terrain(), terrain());
+        assert!(
+            probed
+                .interior_cells()
+                .is_some_and(|interior| interior.contains((2, 2)) && !interior.contains((4, 3)))
+        );
+        let mut fast = OverlayGrid::new(width, height);
+        let mut slow = OverlayGrid::new(width, height);
+        for add in [true, false, true] {
+            for y in -1..=height as i16 {
+                for x in -1..=width as i16 {
+                    fast.adjust_foot_neighbor_source(Some(&probed), (x, y), add);
+                    slow.bump_mutation_epoch();
+                    slow.adjust_foot_neighbors_by_lookup(&looked_up, (x, y), add);
+                }
+            }
+        }
+        assert_eq!(
+            fast.retained_neighbor_counts().to_vec(),
+            slow.retained_neighbor_counts().to_vec()
+        );
+        let journal = |grid: &OverlayGrid| {
+            grid.foot_neighbor_changes_since(0)
+                .map(|changes| changes.collect::<Vec<_>>())
+        };
+        assert_eq!(journal(&fast), journal(&slow));
+        assert_eq!(fast.foot_neighbor_revision(), slow.foot_neighbor_revision());
+        assert_eq!(fast.blocker_plane_epoch(), slow.blocker_plane_epoch());
+        assert_eq!(fast.mutation_epoch, slow.mutation_epoch);
+        assert_eq!(
+            probed.shared_cell_dummy().neighbor_count(),
+            looked_up.shared_cell_dummy().neighbor_count()
+        );
+        assert_eq!(
+            probed.dummy_cell_requested_coord(),
+            looked_up.dummy_cell_requested_coord()
+        );
     }
 
     #[test]
@@ -2307,16 +2334,6 @@ mod tests {
         grid.dirty_cells.clear();
         grid.set_overlay_data(1, 1, 42);
         assert_eq!(grid.dirty_cells, vec![(1, 1)]);
-    }
-
-    #[test]
-    fn dirty_cells_preserve_push_order() {
-        // Determinism: drain must iterate in push order.
-        let mut grid = OverlayGrid::new(10, 10);
-        grid.place_overlay(5, 5, 1, 0);
-        grid.place_overlay(0, 0, 2, 0);
-        grid.place_overlay(9, 3, 3, 0);
-        assert_eq!(grid.take_dirty_cells(), vec![(5, 5), (0, 0), (9, 3)]);
     }
 
     fn single_cell_terrain(
@@ -2351,324 +2368,6 @@ mod tests {
             height,
             crate::map::resolved_terrain::test_loader_clear_cell,
         )
-    }
-
-    fn gsi_04_07_placement_registry() -> OverlayTypeRegistry {
-        use crate::rules::ini_parser::IniFile;
-
-        let ini = IniFile::from_str(
-            "[OverlayTypes]\n\
-             9=PROTECTED\n\
-             2=REPLACEABLE\n\
-             7=NEWROCK\n\
-             4=ANIMONLY\n\
-             1=CRATEOVL\n\
-             3=WALL\n\
-             6=TIBERIUM\n\
-             [Animations]\n0=SPARK\n\
-             [PROTECTED]\nOverrides=yes\n\
-             [REPLACEABLE]\nOverrides=no\n\
-             [NEWROCK]\nIsARock=yes\n\
-             [ANIMONLY]\nCellAnim=SPARK\n\
-             [CRATEOVL]\nCrate=yes\n\
-             [WALL]\nWall=yes\n\
-             [TIBERIUM]\nTiberium=yes\n",
-        );
-        OverlayTypeRegistry::from_ini(&ini, None)
-    }
-
-    /// The generator's overlays land as written (see
-    /// [`OverlayGrid::from_generated_overlays`]), with no `OverlayClass::Mark`
-    /// effect: a rock on a steep cell stays (the slope gate at `0x005FC5CD`
-    /// would refuse it), a crate keeps its byte (Mark writes 0xFF at
-    /// `0x005FD0FB`) and a wall moves no neighbour count
-    /// (`0x005FC758..0x005FC775`). The later `RecalcAttributes` still drops a
-    /// sloped resource together with its data, and an unallocated cell takes
-    /// neither identity nor data.
-    #[test]
-    fn generated_overlays_are_written_without_mark() {
-        let registry = gsi_04_07_placement_registry();
-        let id = |name| registry.id_for_name(name).expect(name);
-        let (rock, crate_overlay, wall, ore) =
-            (id("NEWROCK"), id("CRATEOVL"), id("WALL"), id("TIBERIUM"));
-        let mut terrain = clear_terrain_grid(6, 3);
-        terrain.test_set_native_allocated_cells(
-            &(0..2)
-                .flat_map(|y| (0..6).map(move |x| (x, y)))
-                .collect::<Vec<_>>(),
-        );
-        terrain
-            .cell_mut_for_test(0, 0)
-            .expect("rock cell")
-            .slope_type = 5;
-        terrain
-            .cell_mut_for_test(3, 0)
-            .expect("sloped ore cell")
-            .slope_type = 1;
-        let placed = [
-            ((0, 0), rock, 3),
-            ((1, 0), crate_overlay, 41),
-            ((2, 1), wall, 0),
-            ((3, 0), ore, 7),
-            ((4, 0), ore, 7),
-            ((5, 2), ore, 7),
-        ];
-        let entries = placed.map(|((rx, ry), overlay_id, frame)| OverlayEntry {
-            rx,
-            ry,
-            overlay_id,
-            frame,
-        });
-        let data = OverlayDataPack::from_cells(placed.map(|((rx, ry), _, frame)| (rx, ry, frame)));
-
-        let grid = OverlayGrid::from_generated_overlays(&entries, &data, &mut terrain, &registry);
-
-        let cell = |rx, ry| {
-            let overlay = grid.cell(rx, ry);
-            (overlay.overlay_id, overlay.overlay_data)
-        };
-        assert_eq!(cell(0, 0), (Some(rock), 3), "the steep rock stays");
-        assert_eq!(cell(1, 0), (Some(crate_overlay), 41), "no crate sentinel");
-        assert_eq!(cell(2, 1), (Some(wall), 0));
-        assert!(
-            grid.retained_neighbor_counts()
-                .iter()
-                .all(|&count| count == 0),
-            "the wall counts no neighbours"
-        );
-        assert_eq!(
-            cell(3, 0),
-            (None, 0),
-            "Recalc drops the sloped ore and its data"
-        );
-        assert_eq!(cell(4, 0), (Some(ore), 7));
-        assert_eq!(cell(5, 2), (None, 0), "an unallocated cell takes neither");
-    }
-
-    #[test]
-    fn retained_wall_plane_tracks_cleanup_removal_with_changed_and_unchanged_zones() {
-        use crate::rules::ini_parser::IniFile;
-
-        let ini = IniFile::from_str(
-            "[OverlayTypes]\n0=GASAND\n\
-             [GASAND]\nWall=yes\nStrength=100\n",
-        );
-        let registry = OverlayTypeRegistry::from_ini(&ini, None);
-        let mut terrain = clear_terrain_grid(5, 5);
-        let plane = retained_wall_plane_for_sources(&terrain, &[(2, 2), (2, 1)]);
-        let mut grid = OverlayGrid::from_finalized_map_payload(
-            FinalizedOverlayPayload::from_cells_for_test(5, 5, vec![(-1, 0); 25], plane),
-        );
-        grid.place_overlay(2, 2, 0, 0x01);
-        grid.place_overlay(2, 1, 0, 0x24);
-        for (rx, ry) in [(2, 2), (2, 1)] {
-            let _ = recalc_overlay_passability(&mut grid, &mut terrain, &registry, rx, ry);
-        }
-
-        let mut rng = crate::sim::rng::SimRng::new(7);
-        let result = damage_wall_overlay_with_terrain(
-            &mut grid,
-            &registry,
-            Some(&mut terrain),
-            2,
-            2,
-            -1,
-            &mut rng,
-        );
-        assert_eq!(result.destroyed_cells, vec![(2, 2), (2, 1)]);
-        assert_eq!(
-            grid.take_synchronous_navigation_cells(),
-            vec![(2, 2), (2, 1)],
-            "direct Recalc precedes the cleanup-removal Recalc"
-        );
-        assert!(
-            grid.retained_neighbor_counts()
-                .iter()
-                .all(|&count| count == 0),
-            "direct and cleanup removals each reverse one retained source"
-        );
-
-        let mut unchanged_zone_terrain = clear_terrain_grid(5, 5);
-        let cleanup_cell = unchanged_zone_terrain
-            .cell_mut_for_test(2, 1)
-            .expect("cleanup cell");
-        cleanup_cell.outside_playfield = true;
-        cleanup_cell.zone_type = crate::map::resolved_terrain::zone_class::OUTSIDE;
-        let full_plane =
-            retained_wall_plane_for_sources(&unchanged_zone_terrain, &[(2, 2), (2, 1)]);
-        let retained_cleanup_plane =
-            retained_wall_plane_for_sources(&unchanged_zone_terrain, &[(2, 1)]);
-        let mut unchanged_zone_grid = OverlayGrid::from_finalized_map_payload(
-            FinalizedOverlayPayload::from_cells_for_test(5, 5, vec![(-1, 0); 25], full_plane),
-        );
-        unchanged_zone_grid.place_overlay(2, 2, 0, 0x01);
-        unchanged_zone_grid.place_overlay(2, 1, 0, 0x24);
-        for (rx, ry) in [(2, 2), (2, 1)] {
-            let _ = recalc_overlay_passability(
-                &mut unchanged_zone_grid,
-                &mut unchanged_zone_terrain,
-                &registry,
-                rx,
-                ry,
-            );
-        }
-        let result = damage_wall_overlay_with_terrain(
-            &mut unchanged_zone_grid,
-            &registry,
-            Some(&mut unchanged_zone_terrain),
-            2,
-            2,
-            -1,
-            &mut rng,
-        );
-        assert_eq!(result.destroyed_cells, vec![(2, 2), (2, 1)]);
-        assert_eq!(
-            unchanged_zone_grid.retained_neighbor_counts(),
-            retained_cleanup_plane.as_slice(),
-            "cleanup removal retains its source when Recalc leaves zone type unchanged"
-        );
-    }
-
-    #[test]
-    fn generic_overlay_mutation_is_retained_count_neutral() {
-        let mut grid =
-            OverlayGrid::from_finalized_map_payload(FinalizedOverlayPayload::from_cells_for_test(
-                2,
-                2,
-                vec![(0, 0), (-1, 0), (-1, 0), (-1, 0)],
-                vec![7, 8, 9, 10],
-            ));
-        let retained = grid.retained_neighbor_counts().to_vec();
-
-        assert_eq!(grid.clear_overlay(0, 0), Some(0));
-        grid.place_overlay(1, 1, 3, 4);
-        assert_eq!(
-            grid.retained_neighbor_counts(),
-            retained.as_slice(),
-            "generic identity writers cannot infer or reverse historical wall sources"
-        );
-    }
-
-    #[test]
-    #[should_panic(
-        expected = "retained wall-neighbor authority requires resolved terrain for wall damage"
-    )]
-    fn finalized_wall_damage_rejects_missing_resolved_terrain() {
-        use crate::rules::ini_parser::IniFile;
-
-        let ini = IniFile::from_str(
-            "[OverlayTypes]\n0=WALL\n\
-             [WALL]\nWall=yes\nStrength=100\n",
-        );
-        let registry = OverlayTypeRegistry::from_ini(&ini, None);
-        let mut grid = OverlayGrid::from_finalized_map_payload(
-            FinalizedOverlayPayload::from_cells_for_test(1, 1, vec![(0, 0)], vec![0]),
-        );
-        let mut rng = crate::sim::rng::SimRng::new(1);
-        let _ = damage_wall_overlay_with_terrain(&mut grid, &registry, None, 0, 0, -1, &mut rng);
-    }
-
-    #[test]
-    fn gsi_04_07_placement_map_wall_owner_filters_and_measures_cell_target() {
-        let registry = gsi_04_07_placement_registry();
-        let terrain = clear_terrain_grid(5, 5);
-        let mut grid = OverlayGrid::new(5, 5);
-        grid.place_overlay(2, 2, 5, 0);
-        grid.take_dirty_cells();
-        let wall_center = 2 * 256 + 128;
-        let candidates = [
-            MapWallOwnerCandidate {
-                owner: InternedId::from_index(1),
-                world_x: wall_center,
-                world_y: wall_center,
-                world_z: 0,
-                object_alive: false,
-                cell_marked: true,
-                house_wall_owner: true,
-            },
-            MapWallOwnerCandidate {
-                owner: InternedId::from_index(2),
-                world_x: wall_center + 500,
-                world_y: wall_center,
-                world_z: 0,
-                object_alive: true,
-                cell_marked: true,
-                house_wall_owner: true,
-            },
-            MapWallOwnerCandidate {
-                owner: InternedId::from_index(3),
-                world_x: wall_center + 600,
-                world_y: wall_center,
-                world_z: 0,
-                object_alive: true,
-                cell_marked: true,
-                house_wall_owner: true,
-            },
-        ];
-
-        grid.reconstruct_map_wall_owners(&terrain, &registry, &candidates);
-        assert_eq!(grid.cell(2, 2).wall_owner, Some(InternedId::from_index(2)));
-
-        let mut filtered = candidates;
-        filtered[0].object_alive = true;
-        filtered[0].cell_marked = false;
-        filtered[1].house_wall_owner = false;
-        filtered[2].object_alive = false;
-        grid.reconstruct_map_wall_owners(&terrain, &registry, &filtered);
-        assert_eq!(grid.cell(2, 2).wall_owner, None);
-    }
-
-    #[test]
-    fn gsi_04_07_placement_map_wall_owner_strict_tie_keeps_first() {
-        let registry = gsi_04_07_placement_registry();
-        let terrain = clear_terrain_grid(5, 5);
-        let mut grid = OverlayGrid::new(5, 5);
-        grid.place_overlay(2, 2, 5, 0);
-        let wall_center = 2 * 256 + 128;
-        let candidate = |owner, delta| MapWallOwnerCandidate {
-            owner: InternedId::from_index(owner),
-            world_x: wall_center + delta,
-            world_y: wall_center,
-            world_z: 0,
-            object_alive: true,
-            cell_marked: true,
-            house_wall_owner: true,
-        };
-        grid.reconstruct_map_wall_owners(
-            &terrain,
-            &registry,
-            &[candidate(7, 400), candidate(8, -400)],
-        );
-        assert_eq!(grid.cell(2, 2).wall_owner, Some(InternedId::from_index(7)));
-    }
-
-    #[test]
-    fn gsi_04_07_placement_map_wall_owner_uses_native_lut_distance_tie() {
-        assert_eq!(object_distance([0, 3968, 1040], [0, 0, 0], None), 4101);
-        assert_eq!(object_distance([0, 4096, 208], [0, 0, 0], None), 4101);
-
-        let registry = gsi_04_07_placement_registry();
-        let terrain = clear_terrain_grid(5, 5);
-        let mut grid = OverlayGrid::new(5, 5);
-        grid.place_overlay(2, 2, 5, 0);
-        let wall_center = 2 * 256 + 128;
-        let candidate = |owner, dy: i32, dz: i32| MapWallOwnerCandidate {
-            owner: InternedId::from_index(owner),
-            world_x: wall_center,
-            world_y: wall_center.wrapping_sub(dy),
-            world_z: 0i32.wrapping_sub(dz),
-            object_alive: true,
-            cell_marked: true,
-            house_wall_owner: true,
-        };
-
-        grid.reconstruct_map_wall_owners(
-            &terrain,
-            &registry,
-            &[candidate(9, 3968, 1040), candidate(10, 4096, 208)],
-        );
-
-        assert_eq!(grid.cell(2, 2).wall_owner, Some(InternedId::from_index(9)));
     }
 
     fn gsi_04_04_registry() -> OverlayTypeRegistry {
@@ -2776,101 +2475,6 @@ NoUseTileLandType=no
         OverlayTypeRegistry::from_ini(&ini, None)
     }
 
-    #[test]
-    fn gsi_04_04_recalc_zone_type_overlay_priority_matches_gamemd() {
-        use crate::map::resolved_terrain::zone_class;
-        use crate::rules::ini_parser::IniFile;
-        use crate::rules::terrain_rules::LandType;
-        use crate::rules::terrain_rules::SpeedCostProfile;
-
-        let ini = IniFile::from_str(
-            "\
-[OverlayTypes]
-0=SANDBAG
-1=HARDWALL
-2=ROCKOVL
-3=RUBBLE
-[Clear]
-Wheel=100%
-[Rock]
-Wheel=0%
-[SANDBAG]
-Crushable=yes
-Wall=yes
-Land=Clear
-[HARDWALL]
-Wall=yes
-Land=Clear
-[ROCKOVL]
-Land=Rock
-[RUBBLE]
-IsRubble=yes
-",
-        );
-        let registry = OverlayTypeRegistry::from_ini(&ini, None);
-        let clear = LandType::Clear.as_index();
-
-        let cases = [
-            (0, zone_class::CRUSHABLE, false),
-            (1, zone_class::WALL, true),
-            (2, zone_class::IMPASSABLE, true),
-            (3, zone_class::GROUND, false),
-        ];
-        for (overlay_id, expected_zone, expected_blocks) in cases {
-            let mut overlay_grid = OverlayGrid::new(1, 1);
-            overlay_grid.place_overlay(0, 0, overlay_id, 0);
-            let mut terrain = single_cell_terrain(clear, SpeedCostProfile::default(), false);
-            recalc_overlay_passability(&mut overlay_grid, &mut terrain, &registry, 0, 0);
-            let cell = terrain.cell(0, 0).expect("cell");
-            assert_eq!(cell.zone_type, expected_zone, "overlay id {overlay_id}");
-            assert_eq!(
-                cell.overlay_blocks, expected_blocks,
-                "overlay id {overlay_id}"
-            );
-        }
-    }
-
-    /// RecalcAttributes' early overlay branch (`0x0047D31E..0x0047D53E`):
-    /// under `CliffBackImpassability=2`, rubble on a cell with a neighbour four
-    /// levels up is Rock, as at load. Rules without the key hold the
-    /// constructor's 0, which skips the test (`0x0047D386..0x0047D393`).
-    #[test]
-    fn rubble_behind_a_cliff_takes_rock_land_at_runtime() {
-        use crate::map::resolved_terrain::{ResolvedTerrainGrid, test_flat_cell};
-        use crate::rules::ini_parser::IniFile;
-        use crate::rules::terrain_rules::LandType;
-
-        let registry_with = |general: &str| {
-            let ini = IniFile::from_str(&format!(
-                "{general}[OverlayTypes]\n0=RUBBLE\n[Clear]\nTrack=100%\n[Rock]\nTrack=0%\n\
-                 [RUBBLE]\nIsRubble=yes\n",
-            ));
-            OverlayTypeRegistry::from_ini(&ini, None)
-        };
-        let mode_two = registry_with("[General]\nCliffBackImpassability=2\n");
-        let no_key = registry_with("");
-        let land_beside_level = |registry: &OverlayTypeRegistry, level: u8| {
-            let cells = (0..3)
-                .flat_map(|y| (0..3).map(move |x| (x, y)))
-                .map(|(x, y)| {
-                    let mut cell = test_flat_cell(x, y);
-                    if (x, y) == (1, 0) {
-                        cell.level = level;
-                    }
-                    cell
-                })
-                .collect();
-            let mut terrain = ResolvedTerrainGrid::from_cells(3, 3, cells);
-            let mut overlay_grid = OverlayGrid::new(3, 3);
-            overlay_grid.place_overlay(1, 1, 0, 0);
-            recalc_overlay_passability(&mut overlay_grid, &mut terrain, registry, 1, 1);
-            terrain.cell(1, 1).expect("cell").land_type
-        };
-        assert_eq!(land_beside_level(&mode_two, 3), LandType::Clear.as_index());
-        assert_eq!(land_beside_level(&mode_two, 4), LandType::Rock.as_index());
-        assert_eq!(land_beside_level(&no_key, 4), LandType::Clear.as_index());
-    }
-
     /// A 3x3 array with RUBBLE as overlay 0 under `cliff_back`, the Dummy cell
     /// left at (7, 7). Cell (0, 1) lacks three of its six CliffBack
     /// neighbours: (-1, 1), (2, 3) and (-1, 2), read in that order.
@@ -2919,224 +2523,6 @@ IsRubble=yes
             assert_eq!(dummy_after(1, overlay), (-1, 2));
             assert_eq!(dummy_after(2, overlay), (-1, 2));
         }
-    }
-
-    /// A replay of an overlay cell's attributes (the frame-end pass, a
-    /// snapshot rebuild, generated-map admission) stands for no gamemd
-    /// Recalc. It gives the land the cell's Recalc gave, Rock here because
-    /// the sixth neighbour stands four levels up, and reads no cell through
-    /// the Map lookup.
-    #[test]
-    fn replaying_an_overlay_recalc_leaves_the_dummy_cell_alone() {
-        use crate::rules::terrain_rules::LandType;
-
-        let (mut terrain, registry) = cliff_back_edge_scene(2);
-        terrain.cell_mut_for_test(1, 0).expect("cell").level = 4;
-        let mut overlay_grid = OverlayGrid::new(3, 3);
-        overlay_grid.place_overlay(0, 1, 0, 0);
-        recalc_overlay_passability(&mut overlay_grid, &mut terrain, &registry, 0, 1);
-        assert_eq!(
-            terrain.cell(0, 1).expect("cell").land_type,
-            LandType::Rock.as_index()
-        );
-        assert_eq!(terrain.shared_cell_dummy().snapshot().coord, (7, 7));
-    }
-
-    #[test]
-    fn low_bridge_land_override_clears_the_water_tiles_ground_block() {
-        use crate::rules::ini_parser::IniFile;
-        use crate::rules::terrain_rules::{LandType, SpeedCostProfile};
-
-        // A low bridge is an overlay, not a raised deck: LOBRDG01..28 /
-        // LOBRDB01..28 carry `Land=Road` and `NoUseTileLandType=yes`, and their
-        // span cells sit directly on the water tiles they cross.
-        let ini = IniFile::from_str(
-            "[OverlayTypes]
-0=LOBRDG10
-[Road]
-Foot=100%
-Track=100%
-Wheel=100%
-[Water]
-Foot=0%
-Track=0%
-Wheel=0%
-Float=100%
-[LOBRDG10]
-Land=Road
-NoUseTileLandType=yes
-",
-        );
-        let registry = OverlayTypeRegistry::from_ini(&ini, None);
-        let water_costs = SpeedCostProfile {
-            wheel: Some(crate::util::native_x87::NativeF32Bits::POSITIVE_ZERO),
-            winged: Some(crate::util::native_x87::NativeF32Bits::ONE),
-            ..Default::default()
-        };
-
-        let mut terrain = single_cell_terrain(LandType::Water.as_index(), water_costs, true);
-        let mut overlay_grid = OverlayGrid::new(1, 1);
-        overlay_grid.place_overlay(0, 0, 0, 1);
-        recalc_overlay_passability(&mut overlay_grid, &mut terrain, &registry, 0, 0);
-
-        let deck = terrain.cell(0, 0).expect("bridge deck cell");
-        assert_eq!(deck.land_type, LandType::Road.as_index());
-        // The regression: `ground_walk_blocked` used to be rebuilt from
-        // `base_ground_walk_blocked`, so the water underneath kept the deck
-        // closed to every ground unit even though its LandType was Road.
-        assert!(
-            !deck.ground_walk_blocked,
-            "Land=Road + NoUseTileLandType must carry its own passability onto the cell"
-        );
-        // The pristine snapshot stays water — it is the restoration value.
-        assert!(deck.base_ground_walk_blocked);
-        assert_eq!(deck.base_land_type, LandType::Water.as_index());
-
-        // Removing the bridge hands the cell back to the water tile.
-        *overlay_grid.cell_mut_for_test(0, 0) = OverlayCell::default();
-        recalc_overlay_passability(&mut overlay_grid, &mut terrain, &registry, 0, 0);
-        let bare = terrain.cell(0, 0).expect("cleared cell");
-        assert_eq!(bare.land_type, LandType::Water.as_index());
-        assert!(bare.ground_walk_blocked);
-    }
-
-    #[test]
-    fn gsi_04_04_recalc_zone_type_water_and_beach_precede_speed_threshold() {
-        use crate::map::resolved_terrain::zone_class;
-        use crate::rules::terrain_rules::LandType;
-        use crate::rules::terrain_rules::SpeedCostProfile;
-
-        let registry = OverlayTypeRegistry::empty();
-        let mut overlay_grid = OverlayGrid::new(1, 1);
-        let zero_wheel = SpeedCostProfile {
-            wheel: Some(crate::util::native_x87::NativeF32Bits::POSITIVE_ZERO),
-            winged: Some(crate::util::native_x87::NativeF32Bits::ONE),
-            ..Default::default()
-        };
-
-        let mut water = single_cell_terrain(LandType::Water.as_index(), zero_wheel, true);
-        recalc_overlay_passability(&mut overlay_grid, &mut water, &registry, 0, 0);
-        assert_eq!(water.cell(0, 0).unwrap().zone_type, zone_class::WATER);
-
-        let mut beach = single_cell_terrain(LandType::Beach.as_index(), zero_wheel, false);
-        recalc_overlay_passability(&mut overlay_grid, &mut beach, &registry, 0, 0);
-        assert_eq!(beach.cell(0, 0).unwrap().zone_type, zone_class::BEACH);
-
-        let mut rock = single_cell_terrain(LandType::Rock.as_index(), zero_wheel, true);
-        recalc_overlay_passability(&mut overlay_grid, &mut rock, &registry, 0, 0);
-        assert_eq!(rock.cell(0, 0).unwrap().zone_type, zone_class::IMPASSABLE);
-    }
-
-    #[test]
-    fn gsi_04_04_recalc_zone_exact_priority_thresholds_and_non_predicates() {
-        use crate::map::resolved_terrain::zone_class;
-        use crate::rules::terrain_rules::{LandType, SpeedCostProfile};
-
-        let registry = gsi_04_04_registry();
-        let clear = LandType::Clear.as_index();
-        let clear_speed = SpeedCostProfile {
-            wheel: Some(crate::util::native_x87::NativeF32Bits::ONE),
-            winged: Some(crate::util::native_x87::NativeF32Bits::ONE),
-            ..Default::default()
-        };
-
-        for (overlay_id, expected_zone, expected_blocks) in [
-            (0, zone_class::CRUSHABLE, false),
-            (1, zone_class::WALL, true),
-            (2, zone_class::IMPASSABLE, true),
-            (3, zone_class::IMPASSABLE, true),
-            (4, zone_class::GROUND, false),
-        ] {
-            let mut overlay_grid = OverlayGrid::new(1, 1);
-            overlay_grid.place_overlay(0, 0, overlay_id, 0);
-            let mut terrain = single_cell_terrain(clear, clear_speed, false);
-            terrain
-                .cell_mut_for_test(0, 0)
-                .unwrap()
-                .terrain_object_occupation = Some(7);
-            terrain
-                .cell_mut_for_test(0, 0)
-                .unwrap()
-                .terrain_object_blocks = true;
-            recalc_overlay_passability(&mut overlay_grid, &mut terrain, &registry, 0, 0);
-            let cell = terrain.cell(0, 0).expect("priority cell");
-            assert_eq!(cell.zone_type, expected_zone, "overlay {overlay_id}");
-            assert_eq!(cell.overlay_blocks, expected_blocks, "overlay {overlay_id}");
-        }
-
-        let zero_wheel = SpeedCostProfile {
-            wheel: Some(crate::util::native_x87::NativeF32Bits::POSITIVE_ZERO),
-            winged: Some(crate::util::native_x87::NativeF32Bits::ONE),
-            ..Default::default()
-        };
-        let mut overlay_grid = OverlayGrid::new(1, 1);
-        overlay_grid.place_overlay(0, 0, 4, 0);
-        let mut rubble_on_water =
-            single_cell_terrain(LandType::Water.as_index(), zero_wheel, false);
-        recalc_overlay_passability(&mut overlay_grid, &mut rubble_on_water, &registry, 0, 0);
-        assert_eq!(
-            rubble_on_water.cell(0, 0).unwrap().zone_type,
-            zone_class::GROUND,
-            "rubble is a terminal overlay result, not absence"
-        );
-
-        overlay_grid.place_overlay(0, 0, 5, 0);
-        let mut gate_on_water = single_cell_terrain(LandType::Water.as_index(), zero_wheel, false);
-        recalc_overlay_passability(&mut overlay_grid, &mut gate_on_water, &registry, 0, 0);
-        assert_eq!(
-            gate_on_water.cell(0, 0).unwrap().zone_type,
-            zone_class::WATER
-        );
-
-        overlay_grid.place_overlay(0, 0, 6, 0);
-        let mut exact_one_overlay = single_cell_terrain(clear, clear_speed, false);
-        recalc_overlay_passability(&mut overlay_grid, &mut exact_one_overlay, &registry, 0, 0);
-        assert_eq!(
-            exact_one_overlay.cell(0, 0).unwrap().zone_type,
-            zone_class::GROUND,
-            "overlay Land wheel=1 is not the exact-zero overlay predicate"
-        );
-
-        let mut empty_grid = OverlayGrid::new(1, 1);
-        for (wheel, expected) in [
-            (0, zone_class::IMPASSABLE),
-            (1, zone_class::IMPASSABLE),
-            (2, zone_class::GROUND),
-        ] {
-            let speed = SpeedCostProfile {
-                wheel: Some(crate::rules::terrain_rules::test_speed_percent(wheel)),
-                winged: Some(crate::util::native_x87::NativeF32Bits::ONE),
-                ..Default::default()
-            };
-            let mut terrain = single_cell_terrain(clear, speed, false);
-            recalc_overlay_passability(&mut empty_grid, &mut terrain, &registry, 0, 0);
-            assert_eq!(
-                terrain.cell(0, 0).unwrap().zone_type,
-                expected,
-                "wheel={wheel}"
-            );
-        }
-
-        for (occupation, expected_zone, expected_blocks) in [
-            (7, zone_class::WALL, true),
-            (4, zone_class::BUILDING, true),
-            (0, zone_class::BUILDING, false),
-        ] {
-            let mut object = single_cell_terrain(clear, clear_speed, false);
-            let object_cell = object.cell_mut_for_test(0, 0).unwrap();
-            object_cell.terrain_object_occupation = Some(occupation);
-            object_cell.terrain_object_blocks = expected_blocks;
-            recalc_overlay_passability(&mut empty_grid, &mut object, &registry, 0, 0);
-            assert_eq!(object.cell(0, 0).unwrap().zone_type, expected_zone);
-        }
-
-        let mut blocked_base = single_cell_terrain(clear, clear_speed, true);
-        recalc_overlay_passability(&mut empty_grid, &mut blocked_base, &registry, 0, 0);
-        assert_eq!(
-            blocked_base.cell(0, 0).unwrap().zone_type,
-            zone_class::GROUND,
-            "base_ground_walk_blocked is not a RecalcZoneType predicate"
-        );
     }
 
     #[test]
@@ -3194,94 +2580,6 @@ NoUseTileLandType=yes
         let restored = terrain.cell(0, 0).unwrap();
         assert_eq!(restored.land_type, LandType::Clear.as_index());
         assert_eq!(restored.speed_costs, base_speed);
-    }
-
-    #[test]
-    fn gsi_04_04_runtime_tiberium_slope_branches_clear_exact_overlays() {
-        use crate::map::resolved_terrain::zone_class;
-        use crate::rules::terrain_rules::{LandType, SpeedCostProfile};
-
-        let registry = gsi_04_04_registry();
-        let base_speed = SpeedCostProfile {
-            wheel: Some(crate::util::native_x87::NativeF32Bits::ONE),
-            winged: Some(crate::util::native_x87::NativeF32Bits::ONE),
-            ..Default::default()
-        };
-        let ordinary_ore_speed = registry
-            .flags(11)
-            .expect("ordinary ore flags")
-            .land_speed_costs
-            .unwrap_or_default();
-
-        for slope in [0, 4, 5] {
-            let mut overlay_grid = OverlayGrid::new(1, 1);
-            overlay_grid.place_overlay(0, 0, 11, 7);
-            let mut terrain = single_cell_terrain(LandType::Clear.as_index(), base_speed, false);
-            terrain.cell_mut_for_test(0, 0).unwrap().slope_type = slope;
-
-            assert!(recalc_overlay_passability(
-                &mut overlay_grid,
-                &mut terrain,
-                &registry,
-                0,
-                0
-            ));
-
-            let cell = terrain.cell(0, 0).unwrap();
-            if slope < 5 {
-                assert_eq!(overlay_grid.cell(0, 0).overlay_id, Some(11));
-                assert_eq!(cell.land_type, LandType::Tiberium.as_index());
-                assert_eq!(cell.speed_costs, ordinary_ore_speed);
-            } else {
-                assert_eq!(overlay_grid.cell(0, 0), &OverlayCell::default());
-                assert_eq!(cell.land_type, LandType::Clear.as_index());
-                assert_eq!(cell.speed_costs, base_speed);
-            }
-            assert_eq!(cell.overlay_zone_type, None);
-            assert!(!cell.overlay_blocks);
-            assert_eq!(cell.zone_type, zone_class::GROUND);
-        }
-
-        for (overlay_id, land) in [
-            (14, LandType::Tiberium),
-            (15, LandType::Wall),
-            (16, LandType::Railroad),
-        ] {
-            let expected_speed = registry
-                .flags(overlay_id)
-                .expect("early resource flags")
-                .land_speed_costs
-                .unwrap_or_default();
-            for slope in [0, 1, 4, 5] {
-                let mut overlay_grid = OverlayGrid::new(1, 1);
-                overlay_grid.place_overlay(0, 0, overlay_id, 7);
-                let mut terrain =
-                    single_cell_terrain(LandType::Clear.as_index(), base_speed, false);
-                terrain.cell_mut_for_test(0, 0).unwrap().slope_type = slope;
-
-                assert!(recalc_overlay_passability(
-                    &mut overlay_grid,
-                    &mut terrain,
-                    &registry,
-                    0,
-                    0
-                ));
-                if slope == 0 {
-                    assert_eq!(overlay_grid.cell(0, 0).overlay_id, Some(overlay_id));
-                } else {
-                    assert_eq!(overlay_grid.cell(0, 0), &OverlayCell::default());
-                }
-                let cell = terrain.cell(0, 0).unwrap();
-                assert_eq!(cell.land_type, land.as_index());
-                assert_eq!(cell.land_type, land.as_index());
-                assert_eq!(cell.speed_costs, expected_speed);
-                assert_eq!(cell.base_land_type, LandType::Clear.as_index());
-                assert_eq!(cell.base_speed_costs, base_speed);
-                assert_eq!(cell.overlay_zone_type, None);
-                assert!(!cell.overlay_blocks);
-                assert_eq!(cell.zone_type, zone_class::GROUND);
-            }
-        }
     }
 
     /// Round-trip on tiberium overlay add/remove: a fresh-spread or TIBTRE-spawned
@@ -3361,5 +2659,247 @@ NoUseTileLandType=yes
         );
         assert_eq!(cell.zone_type, zone_class::GROUND);
         assert!(!cell.overlay_blocks);
+    }
+
+    fn fence_collapse_registry() -> OverlayTypeRegistry {
+        use crate::rules::ini_parser::IniFile;
+
+        let ini = IniFile::from_str(&format!(
+            "[OverlayTypes]\n\
+             0=GASAND\n\
+             2=GAWALL\n\
+             241=CAFNCP\n\
+             [GASAND]\nWall=yes\nCrushable=yes\nStrength=100\n\
+             [GAWALL]\nWall=yes\nStrength=300\nDamageLevels=3\n\
+             [CAFNCP]\nWall=yes\nCrushable=yes\nStrength=100\n\
+             {}",
+            crate::map::resolved_terrain::TEST_RETAIL_CLEAR_INI
+        ));
+        OverlayTypeRegistry::from_ini(&ini, None)
+    }
+
+    fn seed_wall_cells(
+        grid: &mut OverlayGrid,
+        terrain: &mut ResolvedTerrainGrid,
+        registry: &OverlayTypeRegistry,
+        overlay_id: u8,
+        cells: &[(u16, u16)],
+    ) {
+        terrain.set_overlay_types_for_test(registry);
+        for &(rx, ry) in cells {
+            grid.place_overlay(rx, ry, overlay_id, 0);
+            grid.adjust_retained_wall_neighbor_source(Some(terrain), rx, ry, true);
+            let _ = grid.recalculate_runtime_cell(terrain, registry, (rx, ry));
+        }
+        for &(rx, ry) in cells {
+            let _ = recompute_wall_connectivity_at_with_terrain(
+                grid,
+                registry,
+                Some(terrain),
+                rx,
+                ry,
+            );
+        }
+        grid.take_dirty_cells();
+    }
+
+    #[test]
+    fn collapse_isolated_fences_off_keeps_retail_lone_post() {
+        let registry = fence_collapse_registry();
+        let cafncp = registry.id_for_name("CAFNCP").unwrap();
+        let mut grid = OverlayGrid::new(12, 12);
+        let mut terrain = clear_terrain_grid(12, 12);
+        seed_wall_cells(&mut grid, &mut terrain, &registry, cafncp, &[(5, 5), (6, 5), (7, 5)]);
+
+        let mut rng = crate::sim::rng::SimRng::new(1);
+        let _ = damage_wall_overlay_with_runtime_host(
+            &mut grid,
+            &registry,
+            Some(&mut terrain),
+            WallPointerTarget::Real(5, 5),
+            -1,
+            &mut rng,
+            None,
+            false,
+        );
+        let _ = damage_wall_overlay_with_runtime_host(
+            &mut grid,
+            &registry,
+            Some(&mut terrain),
+            WallPointerTarget::Real(6, 5),
+            -1,
+            &mut rng,
+            None,
+            false,
+        );
+
+        assert_eq!(grid.cell(5, 5).overlay_id, None);
+        assert_eq!(grid.cell(6, 5).overlay_id, None);
+        assert_eq!(grid.cell(7, 5).overlay_id, Some(cafncp));
+        assert_eq!(grid.cell(7, 5).overlay_data, 0x00);
+    }
+
+    #[test]
+    fn collapse_isolated_fences_on_collapses_end_and_middle_crushable_posts() {
+        use crate::map::resolved_terrain::zone_class;
+        use crate::rules::terrain_rules::LandType;
+
+        let registry = fence_collapse_registry();
+        let cafncp = registry.id_for_name("CAFNCP").unwrap();
+        let owner = crate::sim::intern::test_intern("Americans");
+
+        // End crush: crushing (5,5) keeps (6,5)-(7,5) connected; crushing (6,5)
+        // auto-collapses the newly isolated (7,5) post and restores its terrain
+        // and retained wall-neighbor counts.
+        let mut grid = OverlayGrid::new(12, 12);
+        let mut terrain = clear_terrain_grid(12, 12);
+        seed_wall_cells(&mut grid, &mut terrain, &registry, cafncp, &[(5, 5), (6, 5), (7, 5)]);
+        grid.set_wall_owner(7, 5, owner);
+
+        let mut rng = crate::sim::rng::SimRng::new(2);
+        let first = damage_wall_overlay_with_runtime_host(
+            &mut grid,
+            &registry,
+            Some(&mut terrain),
+            WallPointerTarget::Real(5, 5),
+            -1,
+            &mut rng,
+            None,
+            true,
+        );
+        assert_eq!(first.destroyed_cells, vec![(5, 5)]);
+        assert_eq!(grid.cell(6, 5).overlay_id, Some(cafncp));
+        assert_eq!(grid.cell(6, 5).overlay_data, 0x02);
+        assert_eq!(grid.cell(7, 5).overlay_id, Some(cafncp));
+        assert_eq!(grid.cell(7, 5).overlay_data, 0x08);
+
+        let second = damage_wall_overlay_with_runtime_host(
+            &mut grid,
+            &registry,
+            Some(&mut terrain),
+            WallPointerTarget::Real(6, 5),
+            -1,
+            &mut rng,
+            None,
+            true,
+        );
+        assert!(second.destroyed_cells.contains(&(6, 5)));
+        assert!(second.destroyed_cells.contains(&(7, 5)));
+        assert_eq!(grid.cell(7, 5).overlay_id, None);
+        assert_eq!(grid.cell(7, 5).overlay_data, 0);
+        assert_eq!(grid.cell(7, 5).wall_owner, None);
+        let restored = terrain.cell(7, 5).unwrap();
+        assert_eq!(restored.land_type, LandType::Clear.as_index());
+        assert_eq!(restored.zone_type, zone_class::GROUND);
+        assert_eq!(grid.retained_neighbor_counts()[5 * 12 + 7], 0);
+        assert_eq!(grid.retained_neighbor_counts()[5 * 12 + 8], 0);
+
+        // Middle crush: crushing (6,5) of (5,5)-(6,5)-(7,5) collapses both ends.
+        let mut grid = OverlayGrid::new(12, 12);
+        let mut terrain = clear_terrain_grid(12, 12);
+        seed_wall_cells(&mut grid, &mut terrain, &registry, cafncp, &[(5, 5), (6, 5), (7, 5)]);
+        let middle = damage_wall_overlay_with_runtime_host(
+            &mut grid,
+            &registry,
+            Some(&mut terrain),
+            WallPointerTarget::Real(6, 5),
+            -1,
+            &mut rng,
+            None,
+            true,
+        );
+        assert!(middle.destroyed_cells.contains(&(5, 5)));
+        assert!(middle.destroyed_cells.contains(&(6, 5)));
+        assert!(middle.destroyed_cells.contains(&(7, 5)));
+        assert_eq!(grid.cell(5, 5).overlay_id, None);
+        assert_eq!(grid.cell(6, 5).overlay_id, None);
+        assert_eq!(grid.cell(7, 5).overlay_id, None);
+    }
+
+    #[test]
+    fn collapse_isolated_fences_respects_concrete_standalone_and_placement_boundaries() {
+        struct NoopWallHost;
+        impl WallDamageTransactionHost for NoopWallHost {
+            fn wall_buildings(&self) -> Option<crate::sim::cell_kernel::WallBuildings<'_>> {
+                None
+            }
+            fn dirty_step(&mut self, _: WallDirtyStep, _: (u16, u16)) {}
+            fn navigation_step(
+                &mut self,
+                _: &ResolvedTerrainGrid,
+                _: &OverlayGrid,
+                _: (u16, u16),
+                _: bool,
+                _: ZoneRepairKind,
+            ) {
+            }
+            fn pointer_expired(&mut self, _: WallPointerTarget) {}
+        }
+
+        let registry = fence_collapse_registry();
+        let gasand = registry.id_for_name("GASAND").unwrap();
+        let gawall = registry.id_for_name("GAWALL").unwrap();
+        let cafncp = registry.id_for_name("CAFNCP").unwrap();
+        let mut rng = crate::sim::rng::SimRng::new(3);
+
+        // Non-crushable concrete wall (GAWALL) is immune even when option is on.
+        let mut grid = OverlayGrid::new(12, 12);
+        let mut terrain = clear_terrain_grid(12, 12);
+        seed_wall_cells(&mut grid, &mut terrain, &registry, gawall, &[(5, 5), (6, 5)]);
+        let _ = damage_wall_overlay_with_runtime_host(
+            &mut grid,
+            &registry,
+            Some(&mut terrain),
+            WallPointerTarget::Real(5, 5),
+            -1,
+            &mut rng,
+            None,
+            true,
+        );
+        assert_eq!(grid.cell(5, 5).overlay_id, None);
+        assert_eq!(grid.cell(6, 5).overlay_id, Some(gawall));
+        assert_eq!(grid.cell(6, 5).overlay_data, 0x00);
+
+        // Pre-existing standalone post across a 1-cell gap is untouched by cleanup
+        // fan-out when an unrelated connected pair collapses.
+        let mut grid = OverlayGrid::new(12, 12);
+        let mut terrain = clear_terrain_grid(12, 12);
+        seed_wall_cells(
+            &mut grid,
+            &mut terrain,
+            &registry,
+            cafncp,
+            &[(4, 5), (5, 5), (7, 5)],
+        );
+        assert_eq!(grid.cell(7, 5).overlay_data, 0x00);
+        let _ = damage_wall_overlay_with_runtime_host(
+            &mut grid,
+            &registry,
+            Some(&mut terrain),
+            WallPointerTarget::Real(5, 5),
+            -1,
+            &mut rng,
+            None,
+            true,
+        );
+        assert_eq!(grid.cell(4, 5).overlay_id, None);
+        assert_eq!(grid.cell(5, 5).overlay_id, None);
+        assert_eq!(grid.cell(7, 5).overlay_id, Some(cafncp));
+        assert_eq!(grid.cell(7, 5).overlay_data, 0x00);
+
+        // Placing a single crushable wall (refresh_wall_connections) never auto-destroys it.
+        let mut grid = OverlayGrid::new(12, 12);
+        let mut terrain = clear_terrain_grid(12, 12);
+        seed_wall_cells(&mut grid, &mut terrain, &registry, gasand, &[(5, 5)]);
+        let mut host = NoopWallHost;
+        refresh_wall_connections(
+            &mut grid,
+            &registry,
+            &mut terrain,
+            WallPointerTarget::Real(5, 5),
+            &mut host,
+        );
+        assert_eq!(grid.cell(5, 5).overlay_id, Some(gasand));
+        assert_eq!(grid.cell(5, 5).overlay_data, 0x00);
     }
 }

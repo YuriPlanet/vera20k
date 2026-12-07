@@ -10,7 +10,7 @@ use super::{HvaFile, Vec3, VxlFile, VxlRenderParams, VxlSprite};
 use crate::util::native_affine::{ftol, load, matrix_product, store, transform_point};
 use crate::util::native_x87::X87Chop53 as Fpu;
 
-pub(crate) fn supported(vxl: &VxlFile, params: &VxlRenderParams) -> bool {
+pub fn supported(vxl: &VxlFile, params: &VxlRenderParams) -> bool {
     params.scale == 1.0
         && params.frame == 0
         && params.slope_type < 17
@@ -24,7 +24,7 @@ mod tests;
 
 /// Native clear visibility buffer and crop. ShadowIndex selects one section
 /// at HVA frame zero; ConsideredAircraft selects the original half-size viewer.
-pub(crate) fn render(
+pub fn render(
     vxl: &VxlFile,
     hva: Option<&HvaFile>,
     params: &VxlRenderParams,
@@ -66,7 +66,7 @@ fn draw_matrix(
 }
 
 /// Fractional center retained by 754510 for 756860's body-surface queries.
-pub(crate) fn center(
+pub fn center(
     vxl: &VxlFile,
     hva: Option<&HvaFile>,
     params: &VxlRenderParams,
@@ -92,7 +92,7 @@ fn center_of_bounds(lo: Vec3, hi: Vec3) -> Option<[f32; 2]> {
 
 ///7568ED..756905 adds the caller's integer offset BEFORE ftol. Truncation
 /// across zero is not translation-invariant (e.g. center -0.5, offset 1).
-pub(crate) fn body_sample_offset(center: [f32; 2], offset: [i32; 2]) -> Option<[i32; 2]> {
+pub fn body_sample_offset(center: [f32; 2], offset: [i32; 2]) -> Option<[i32; 2]> {
     let mut result = [0; 2];
     for axis in 0..2 {
         let c = load(center[axis])?;
@@ -104,7 +104,7 @@ pub(crate) fn body_sample_offset(center: [f32; 2], offset: [i32; 2]) -> Option<[
 /// 756860's raster of one section's stencil before its stores: the 8.8
 /// origin and column steps, and the crop.
 #[derive(Debug, Clone)]
-pub(crate) struct StencilRaster {
+pub struct StencilRaster {
     pub limb: usize,
     pub origin: [u16; 2],
     pub step_x: [u16; 2],
@@ -116,7 +116,7 @@ pub(crate) struct StencilRaster {
 /// crop the 256-square buffer holds.
 /// `VoxelAnimClass::DrawIt` passes 753F90 the bounce body's drawing matrix
 /// directly, with the identity viewer and no HVA (`0x00749CE8`).
-pub(crate) fn prepare_matrix(
+pub fn prepare_matrix(
     vxl: &VxlFile,
     matrix: super::Mat4,
     shadow_index: i32,
@@ -181,7 +181,7 @@ pub(crate) fn prepare_matrix(
 /// The columns 756860 marks, those whose start offset is not -1, as
 /// `x | y << 8` in its order. None when an offset cannot be read, which
 /// fails its raster.
-pub(crate) fn stencil_columns(limb: &super::VxlLimb) -> Option<Vec<u32>> {
+pub fn stencil_columns(limb: &super::VxlLimb) -> Option<Vec<u32>> {
     let spans = limb.native_spans.as_ref()?;
     let nx = usize::from(limb.size_x);
     let mut columns = Vec::new();
@@ -201,7 +201,7 @@ pub(crate) fn stencil_columns(limb: &super::VxlLimb) -> Option<Vec<u32>> {
 
 /// The visibility-map byte 756860 marks first for `column` (`x | y << 8`):
 /// the high bytes of its separately wrapped 8.8 Y and X words.
-pub(crate) fn stencil_address(raster: &StencilRaster, column: u32) -> u16 {
+pub fn stencil_address(raster: &StencilRaster, column: u32) -> u16 {
     let (x, y) = ((column & 0xff) as u16, (column >> 8) as u16);
     let [word_x, word_y]: [u16; 2] = std::array::from_fn(|axis| {
         raster.origin[axis]
@@ -214,7 +214,7 @@ pub(crate) fn stencil_address(raster: &StencilRaster, column: u32) -> u16 {
 /// `raster`'s stencil: two adjacent bytes at each marked column. None when
 /// a column's offset cannot be read or its second byte falls past the
 /// buffer.
-pub(crate) fn render_raster(vxl: &VxlFile, raster: &StencilRaster) -> Option<VxlSprite> {
+pub fn render_raster(vxl: &VxlFile, raster: &StencilRaster) -> Option<VxlSprite> {
     let mut visibility = vec![0u8; 65536];
     for column in stencil_columns(vxl.limbs.get(raster.limb)?)? {
         let address = usize::from(stencil_address(raster, column));
@@ -235,11 +235,12 @@ pub(crate) fn render_raster(vxl: &VxlFile, raster: &StencilRaster) -> Option<Vxl
         height: h as u32,
         offset_x: ox as f32,
         offset_y: oy as f32,
+        hd: None,
     })
 }
 
 /// [`prepare_matrix`]'s stencil, rasterized.
-pub(crate) fn render_matrix(
+pub fn render_matrix(
     vxl: &VxlFile,
     matrix: super::Mat4,
     shadow_index: i32,
@@ -252,7 +253,7 @@ pub(crate) fn render_matrix(
 }
 
 /// [`render_matrix`] as an image for the GPU raster.
-pub(crate) fn matrix_image(
+pub fn matrix_image(
     vxl: &VxlFile,
     matrix: super::Mat4,
     shadow_index: i32,
@@ -313,7 +314,7 @@ fn projected_quad(
 /// crop_origin + trunc(center) == 128 + output_offset.
 /// Thus the exact sample for each cropped stencil byte uses this shared
 /// Unit-surface coordinate, including the second horizontal pixel.
-pub(crate) fn mask_body(
+pub fn mask_body(
     pixels: &mut [u8],
     width: u32,
     offset: [i32; 2],

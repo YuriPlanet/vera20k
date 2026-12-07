@@ -1,7 +1,9 @@
 //! Shared Options audio setters: native5FA4A0/5FA510/5FA590.
 //! D5 previews and active B8 use profile -> output -> optional beep ordering.
 
-use crate::app::AppState;
+use crate::app::audio_runtime::AppAudioRuntime;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
+use crate::app::ui_sound::{UiSound, UiSounds};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AudioVolume {
@@ -10,89 +12,43 @@ pub(crate) enum AudioVolume {
     Voice,
 }
 
-pub(crate) trait AudioVolumeOperations {
-    fn launcher_audio_available(&self) -> bool;
-    fn store_score_volume(&mut self, volume: f32);
-    fn apply_score_output(&mut self, volume: f32);
-    fn store_sound_volume(&mut self, volume: f32);
-    fn apply_sound_output(&mut self, volume: f32);
-    fn store_voice_volume(&mut self, volume: f32);
-    fn apply_voice_output(&mut self, volume: f32);
-    fn play_generic_beep(&mut self, local_multiplier: f32);
-}
-
-/// Live events require the common audio gate. Accepted Back setters remain
-/// unconditional and cue-silent (55FAA0 and6B68C3..6B69B5).
+/// A live volume event requires the common audio gate; the Sound and Voice
+/// previews then put their GenericBeep in `sounds`, for the caller to play
+/// right after. Accepted Back setters are [`set_volume`]: unconditional and
+/// cue-silent (55FAA0 and6B68C3..6B69B5).
 pub(crate) fn apply_volume(
-    operations: &mut impl AudioVolumeOperations,
+    audio: &mut AppAudioRuntime,
+    sounds: &mut UiSounds,
+    settings: &mut RetailOptionsProfile,
     channel: AudioVolume,
     volume: f32,
-    preview: bool,
 ) {
-    if preview && !operations.launcher_audio_available() {
+    if !audio.launcher_audio_available() {
         return;
     }
-    match channel {
-        AudioVolume::Score => {
-            operations.store_score_volume(volume);
-            operations.apply_score_output(volume);
-        }
-        AudioVolume::Sound => {
-            operations.store_sound_volume(volume);
-            operations.apply_sound_output(volume);
-            if preview {
-                operations.play_generic_beep(1.0);
-            }
-        }
-        AudioVolume::Voice => {
-            operations.store_voice_volume(volume);
-            operations.apply_voice_output(volume);
-            if preview {
-                operations.play_generic_beep(volume);
-            }
-        }
+    set_volume(audio, settings, channel, volume);
+    let beep = match channel {
+        AudioVolume::Score => None,
+        AudioVolume::Sound => Some(1.0),
+        AudioVolume::Voice => Some(volume),
+    };
+    if let Some(local_multiplier) = beep {
+        sounds.push(UiSound::GenericBeep(local_multiplier));
     }
 }
 
-impl AudioVolumeOperations for AppState {
-    fn launcher_audio_available(&self) -> bool {
-        self.audio.launcher_audio_available
-    }
-    fn store_score_volume(&mut self, volume: f32) {
-        self.persistence
-            .options_profile
-            .set_score_volume(f64::from(volume));
-    }
-    fn apply_score_output(&mut self, _volume: f32) {
+/// Store a channel's volume in the profile, then set its output from it.
+pub(crate) fn set_volume(
+    audio: &mut AppAudioRuntime,
+    settings: &mut RetailOptionsProfile,
+    channel: AudioVolume,
+    volume: f32,
+) {
+    let stored = settings.store_volume(channel, volume);
+    match channel {
         // The preceding store owns the upper-only clamp for both consumers.
-        self.audio
-            .set_score_volume(self.persistence.options_profile.score_volume);
-    }
-    fn store_sound_volume(&mut self, volume: f32) {
-        self.persistence.options_profile.sound_volume = volume;
-    }
-    fn apply_sound_output(&mut self, volume: f32) {
-        self.audio.set_sound_volume(f64::from(volume));
-    }
-    fn store_voice_volume(&mut self, volume: f32) {
-        self.persistence.options_profile.voice_volume = volume;
-    }
-    fn apply_voice_output(&mut self, volume: f32) {
-        self.audio.set_voice_volume(f64::from(volume));
-    }
-    fn play_generic_beep(&mut self, local_multiplier: f32) {
-        let sound = self
-            .rules()
-            .and_then(|rules| rules.general.generic_beep_sound.clone());
-        let Some(sound) = sound else {
-            return;
-        };
-        let Some(sfx) = self.audio.sfx_player.as_mut() else {
-            return;
-        };
-        let Some(catalog) = self.process_assets.audio_catalog() else {
-            return;
-        };
-        sfx.play_sound_with_volume(&sound, local_multiplier, catalog.sounds());
+        AudioVolume::Score => audio.set_score_volume(stored),
+        AudioVolume::Sound => audio.set_sound_volume(f64::from(stored)),
+        AudioVolume::Voice => audio.set_voice_volume(f64::from(stored)),
     }
 }

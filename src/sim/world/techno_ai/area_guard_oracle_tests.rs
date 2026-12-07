@@ -11,6 +11,10 @@ use crate::sim::command::{
     Command, CommandRecord, MegaMissionOrder, MegaMissionRecord, MegaMissionTarget,
 };
 use crate::sim::snapshot::GameSnapshot;
+use crate::sim::world::command_schedule::pending_command_snapshot;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::command_schedule::take_frame_commands_for_test;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 
 fn corpus() -> &'static Value {
     crate::test_fixture::json("tools/input_oracle/area_guard.json")
@@ -58,7 +62,7 @@ fn fixture(row: &Value, state: &Value, rules: &RuleSet) -> SuppliedFootFixture {
     install_recorded_cell_coordinates(&mut f);
     // Extend the shared fixture only with independent, pre-case Cell input
     // observations. A destination result never supplies its own height input.
-    let mut terrain = f.sim.resolved_terrain.as_ref().unwrap().clone();
+    let mut terrain = f.sim.map.resolved_terrain.as_ref().unwrap().clone();
     for receipt in corpus()["histories"]["post_cells"].as_array().unwrap() {
         let before = &receipt["before"];
         let (x, y) = f.cells[before["pointer"].as_str().unwrap()];
@@ -81,7 +85,9 @@ fn fixture(row: &Value, state: &Value, rules: &RuleSet) -> SuppliedFootFixture {
         let coordinate = crate::sim::movement::nav_target_coordinate(
             NavTargetRef::cell(x, y),
             None,
-            &f.sim,
+            &f.sim.substrate.entities,
+            &f.sim.substrate.voxel_anims,
+            &f.sim.terrain_objects,
             Some(&terrain),
             Some((rules, &f.sim.interner)),
         )
@@ -91,7 +97,17 @@ fn fixture(row: &Value, state: &Value, rules: &RuleSet) -> SuppliedFootFixture {
             xyz(&receipt["returned_xyz"])
         );
     }
-    f.sim.install_resolved_terrain_for_new_map(terrain);
+    install_resolved_terrain_for_new_map(
+        &mut f.sim.terrain_objects,
+        &mut f.sim.houses,
+        &mut f.sim.movement_pass_cache,
+        &mut f.sim.map.resolved_terrain,
+        &mut f.sim.map.shared_cell_dummy,
+        &mut f.sim.map.real_cell_bridge_flags_0x1180,
+        &mut f.sim.map.dynamic_terrain_cells,
+        &mut f.sim.map.ice_cracks,
+        terrain,
+    );
     f.sim
         .session
         .set_binary_frame_for_test(state["frame"].as_u64().unwrap() as u32);
@@ -190,12 +206,6 @@ fn fixture(row: &Value, state: &Value, rules: &RuleSet) -> SuppliedFootFixture {
         path.set_retries_left_for_test(signed(&before["navigation"]["retry"]) as u32);
         assert_eq!(before["loco_head"], json!([0, 0, 0]));
         assert_eq!(before["navigation"]["destination"], json!([0, 0, 0]));
-        actor
-            .passive_scan
-            .set_passive_scan_timer_for_test(MissionTimer::armed(
-                signed(&before["targeting_timer"][0]) as u32,
-                signed(&before["targeting_timer"][2]) as u32,
-            ));
         assert_eq!(before["scan"], 0);
         actor.set_on_bridge(before["on_bridge"] != 0);
         actor
@@ -211,6 +221,15 @@ fn fixture(row: &Value, state: &Value, rules: &RuleSet) -> SuppliedFootFixture {
                 .set_infantry_doing_verified(signed(&before["doing"]))
                 .unwrap();
         }
+        f.sim
+            .substrate
+            .entities
+            .passive_scan_mut_for_test(id)
+            .unwrap()
+            .set_passive_scan_timer_for_test(MissionTimer::armed(
+                signed(&before["targeting_timer"][0]) as u32,
+                signed(&before["targeting_timer"][2]) as u32,
+            ));
     }
     f
 }
@@ -496,8 +515,20 @@ fn area_guard_snapshot_retains_pending_order_post_and_retask_references() {
     let mut restored = GameSnapshot::load(&saved).unwrap().sim;
     restored.restore_after_snapshot_load().unwrap();
     assert_eq!(
-        restored.pending_command_snapshot(),
-        f.sim.pending_command_snapshot()
+        pending_command_snapshot(
+            &restored.substrate.entities,
+            &restored.session,
+            &restored.houses,
+            &restored.pending_commands,
+            &restored.local_commands
+        ),
+        pending_command_snapshot(
+            &f.sim.substrate.entities,
+            &f.sim.session,
+            &f.sim.houses,
+            &f.sim.pending_commands,
+            &f.sim.local_commands
+        )
     );
     // The Scenario reset and process RNG policy belong to the load owner.
     // Compare persisted references here; neither a no-load RNG continuation
@@ -518,7 +549,16 @@ fn area_guard_snapshot_retains_pending_order_post_and_retask_references() {
     let owner = f.sim.interner.resolve(owner).to_owned();
     // This receiver-only checkpoint excludes world AI; extract its scheduled
     // tail command explicitly instead of draining production frame ingress.
-    let pending = f.sim.take_frame_commands_for_test();
+    let pending = take_frame_commands_for_test(
+        &f.sim.substrate.entities,
+        &f.sim.session,
+        &f.sim.houses,
+        &mut f.sim.pending_commands,
+        &mut f.sim.local_commands,
+        &f.sim.dispatch_reserved_slots,
+        &mut f.sim.frame_command_admissions,
+        *f.sim.replaying_recorded_commands,
+    );
     assert_eq!(pending.len(), 1);
     assert!(
         f.sim
@@ -535,5 +575,14 @@ fn area_guard_snapshot_retains_pending_order_post_and_retask_references() {
     assert!(actor.archive_target().is_some());
     assert!(actor.seldom.suspended_attack_target.target().is_none());
     assert!(actor.navigation.suspended_nav_com().is_none());
-    assert!(restored.pending_command_snapshot().is_empty());
+    assert!(
+        pending_command_snapshot(
+            &restored.substrate.entities,
+            &restored.session,
+            &restored.houses,
+            &restored.pending_commands,
+            &restored.local_commands
+        )
+        .is_empty()
+    );
 }

@@ -37,7 +37,7 @@ use crate::sim::ion_blast_ripple::{
 
 /// One blast DrawAll draws, in logical pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct IonBlastDraw {
+pub struct IonBlastDraw {
     /// The frame's top-left: the blast's point less (256, 128).
     pub origin: [i32; 2],
     /// The tactical view less its bottom 7 rows: x, y, width, height.
@@ -176,6 +176,7 @@ impl IonBlastGpu {
             depth_or_array_layers: FRAME_COUNT as u32,
         };
         let texture = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: Some(wgpu::TextureViewDimension::D2Array),
             label: Some("IonBlast ripple frames"),
             size,
             mip_level_count: 1,
@@ -237,14 +238,14 @@ impl TerrainDrawRenderer {
     /// them once per process at start-up: `Init_Game` (`0x0052C946`) ->
     /// `Init_Bulk_Data` (`0x00531758`) -> `0x0053D330`, gated by
     /// `0x00AA014C`.
-    pub(crate) fn generate_ion_blast_frames(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+    pub fn generate_ion_blast_frames(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
         let frames = RippleFrames::shared();
         self.ion_blasts.bind_frames(device, queue, frames.bytes());
     }
 
     /// DrawAll's blasts for this frame, in its order. A frame without one
     /// uploads nothing.
-    pub(crate) fn prepare_ion_blasts(
+    pub fn prepare_ion_blasts(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -321,8 +322,8 @@ impl TerrainDrawRenderer {
     }
 
     /// Replace the generated frames with fixture ones.
-    #[cfg(test)]
-    pub(crate) fn bind_ion_blast_frames_for_test(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn bind_ion_blast_frames_for_test(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -332,13 +333,13 @@ impl TerrainDrawRenderer {
     }
 
     /// Whether this frame draws a ripple.
-    pub(crate) fn has_ion_blasts(&self) -> bool {
+    pub fn has_ion_blasts(&self) -> bool {
         !self.ion_blasts.prepared.is_empty()
     }
 
     /// Each blast's snapshot and edit, in DrawAll's order. The caller has
     /// ended its pass over the same attachments.
-    pub(crate) fn draw_ion_blasts(
+    pub fn draw_ion_blasts(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         color: &wgpu::TextureView,

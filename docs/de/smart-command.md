@@ -1,0 +1,66 @@
+---
+layout: default
+title: "Smart-Befehl Strg+D"
+lang: de
+---
+
+# Smart-Befehl Strg+D
+
+*Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
+
+Strg+D ist ein praktischer Einzelspieler-Hotkey, der zu einer von neun Aktionen aus der *gesamten* aktuellen Auswahl führt. Es handelt sich um eine Erstanbieterfunktion in jedem Build (kein `--features` erforderlich) und wird als `AutoLoad` in der Kategorie `vera20k` der Tastaturseite registriert, sodass es wie ein im Retail erhältlicher Hotkey zurückgesetzt oder gelöscht werden kann (`AutoLoad=0` hält es gelöscht). Strg+D wird als Neuladestandard installiert, wenn keiner der Namen über eine gespeicherte Bindung verfügt.
+
+Der Schlüssel gibt immer nur gewöhnliche `Command`s aus – die gleichen, die ein Mausklick erzeugen würde –, sodass eine Wiedergabe, ein Speichervorgang oder ein anderer Client identische Befehle sieht. Der Simulationszustand wird niemals direkt verändert. Bei der Zulassung (Kapazität, Allianz, Bunkerplätze, Eiserner Vorhang, …) handelt es sich um eine eigene schreibgeschützte Abfrage der Engine, sodass ein Auftrag nur dann gesendet wird, wenn der native Klick auch akzeptiert würde.
+
+**Nur Einzelspieler.** In der Kampagne und im Gefecht (`session_mode().is_single_player()`) funktioniert der Schlüssel; im LAN/WOL macht es nichts. Die Zielsuche und die „分散“-Zuweisung sind praktische Heuristiken, deren Ausgewogenheit für das Spielen im Netzwerk nicht berücksichtigt wurde.
+
+## Designhaltung und zukünftiger Spielraum
+
+Unsere Position zu dieser Taste ist bewusst und es lohnt sich, darauf hinzuweisen, da ein Ein-Tasten-Befehl „Tu das Offensichtliche“ andernfalls wie ein unfairer Vorteil aussehen kann:
+
+- **Im Einzelspielermodus ist es eine reine Annehmlichkeit.** In Kampagnen und Scharmützeln befehligt ein Spieler große Gruppen; Durch das Zusammenfassen von neun sich wiederholenden Mikroaktionen in einer Taste entfällt die Plackerei, nicht das Geschick. Es gibt nur die gewöhnlichen Befehle aus, die ein Mausklick ausführen würde, gewährt also keine Fähigkeit, die das Spiel nicht bereits zulässt.
+- **Im Mehrspielermodus sollte es sich um einen Opt-In-Schalter und nicht um eine stille Regel handeln.** Die Tür wird absichtlich offen gelassen: Wenn sie aktiviert ist, können verbündete Spieler im PVE zusammenarbeiten (gemeinsames Laden, Garnisonieren, Reaktorspeisung, gegenseitiges Laden der Spulen); deaktiviert, bleibt es aus PVP heraus, wo ein Batch-Mikrobefehl das Gleichgewicht beeinträchtigen könnte. Der aktuelle Build ist nur für Einzelspieler verfügbar. Der Multiplayer-Wechsel ist eine zukünftige, explizite Spieler/Server-Wahl – niemals etwas, das hinter dem Rücken eines Spielers aktiviert wird.
+- **Die neun Modi sind ein Startsatz, keine Obergrenze.** Da jeder Modus nur eine Auswahl gewöhnlicher `Command`s ist, kann derselbe Versand erweitert werden, um Ares- und Phobos-Fähigkeiten (ihre eigene Garnison, Angriff, Lieferung und Infiltrationsverhalten) abzudecken, ohne die Architektur zu ändern. Neue Modi werden als separate, sich gegenseitig ausschließende Rollen in `role_of` / `plan_mode` hinzugefügt.
+
+## Moduserkennung (gegenseitig ausschließend)
+
+Der Modus wird aus den Gemeinsamkeiten aller ausgewählten Einheiten ausgewählt. Jede Einheit erhält eine Rolle aufgrund der spezifischsten Fähigkeit, und die Aktion wird nur ausgelöst, wenn *alle* Rollen übereinstimmen – eine gemischte Gruppe tut nichts (außer Transportbeladung). Der Befehl ist wichtig, da die Engine `infiltrate = infiltrate | c4 | engineer | agent` projiziert:
+
+| Priorität | Ausgewählte Einheiten haben alle | Aktion | Ausgegebener Befehl |
+|---|---|---|---|
+| 1 | ein Träger **und** eine befahrbare Einheit (gemischt) | ausgewogene Transportladung | `MegaMission` + `Enter` |
+| 2 | `Engineer=yes` | Reparatur / Eroberung von Gebäuden in der Nähe | `CaptureBuilding` |
+| 3 | `C4=yes` | Sabotage von feindlichen Gebäuden in der Nähe | `PlantC4` |
+| 4 | `Agent=yes` | in der Nähe befindliche feindliche Gebäude infiltrieren | `CaptureBuilding` |
+| 5 | `Ivan=yes` | Bomben an nahe gelegenen Objekten anbringen | `Attack` |
+| 6 | Sprengkopf der Sekundärwaffe `ElectricAssault=yes` | in der Nähe befindliche befreundete Spulen aufladen | `Attack` |
+| 7 | `Infiltrate=yes` (und keines der oben genannten) | in der Nähe befindliche feindliche Gebäude infiltrieren | `CaptureBuilding` |
+| 8 | `Occupier=yes`, kein Reaktor in Reichweite | Garnison in der Nähe von Strukturen | `CaptureBuilding` |
+| 9 | Panzer (`Bunkerable=yes`) | Betreten Sie den nächstgelegenen Tankbunker | `MegaMission` + `Enter` |
+| 10 | andere Infanterie | in der Nähe befindlichen Bioreaktor füttern | `MegaMission` + `Enter` |
+
+Einzelschützen sind sowohl `Occupier=yes` als auch einfache Infanterie. Wenn sich ein Bioreaktor mit einem **freien `Passengers=`-Slot** innerhalb seiner (engen) 4-Zellen-Reichweite befindet, werden die Modi 8/10 zu „Reaktor“ statt zu „Garnison“ aufgelöst – ein direkter Reaktor gewinnt über ein Garnisonsgebäude weiter draußen, sodass er nicht mehr übersprungen wird. Ein voller Reaktor ist überhaupt kein Ziel: Er schaltet weder den Modus um, noch empfängt er Befehle, sodass die Soldaten ihre Garnisonsordnung einhalten, anstatt endlos in der Warteschlange zu stehen, um einen vollen Laderaum zu versorgen. Der Befehle pro Reaktor sind auf die verbleibende freie Kapazität begrenzt.
+
+## Ziele und Reichweiten
+
+| Aktion | Ziele | Bereich (Zellen) | Notizen |
+|---|---|---|---|
+| Transportladung | ausgewählte Träger | 30 | Original-AutoLoad-Guthaben |
+| Ingenieur / Spion / Infiltrieren / Garnison / Reaktor | passende Gebäude | 10 (Reaktor 4) | Jeder ausgewählte Akteur erhält auf einmal einen Auftrag, der gleichmäßig über die Gebäude verteilt wird. Reaktoren sind auf ihre verbleibenden `Passengers=` Plätze begrenzt und volle Reaktoren erhalten keinen Befehle |
+| C4 | feindliche `C4=yes` Gebäude | 10 | ein Akteur pro Ziel, damit sich Bomben nicht stapeln |
+| Gebühr | freundliche `Overpowerable=yes` Spulen | 10 | bis zu drei Ladegeräte pro Spule |
+| Tankbunker | leere `Bunker=yes` Strukturen | 5 | absichtlich eng, damit kein Panzer die Karte überquert; ein Tank pro Bunker |
+| Ivan-Bombe | bombardierbarer lebender Feind Techno, keine Bombe bereits angebracht | 10 | eine Bombe pro Ziel; bombardiert niemals den Pflanzer oder einen Verbündeten |
+
+Bereiche sind in Kartenzellen angegeben (1 Zelle = 256 Leptonen). Ziele müssen innerhalb des Radius von mindestens einem ausgewählten Akteur liegen.
+
+## Rückmeldung
+
+Strg+D postet eine einheitliche EVA-Zeile, die durch die Option „Detaillierter EVA-Text“ gesteuert wird: `VERA:EvaAutoLoaded = Quick actioned {count} units` (zh-CN: `快捷操作了 {count} 个单位`). Bei der Zählung handelt es sich um die Anzahl der tatsächlich geplanten Befehle, niemals um eine Schätzung.
+
+## Durchführung
+
+- `src/app/input/smart_command.rs` – Moduserkennung, Zielaufzählung, gleichmäßig verteilte Zuweisung und Befehlsgenerierung.
+- `src/app/input/autoload.rs` – der von Modus 1 wiederverwendete Transport-Ladeplaner.
+- `src/app/input/dispatch.rs` – leitet `HotkeyCommand::AutoLoad` an den Smart-Befehl weiter.
+- Siehe [VeraX](verax.md) für den Erweiterungs-Namespace, aus dem dieser Hotkey verschoben wurde.

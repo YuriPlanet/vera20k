@@ -1,3 +1,11 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// The xBR smoothing helpers (`smooth_corner`, `smooth_chrome`) are derived from
+// FFmpeg's `libavfilter/vf_xbr.c` (GPL-3.0-or-later; see `src/render/xbr.rs`):
+// Copyright (c) 2011, 2012 Hyllian/Jararaca <sergiogdb@gmail.com>
+// Copyright (c) 2014 Arwa Arif <arwaarif1994@gmail.com>
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply to VERA20K-authored portions where applicable; see LEGAL.md.
+
 // Camera uniform: viewport size, scroll position, and depth parameters.
 struct Camera {
     screen_size: vec2f,
@@ -44,9 +52,12 @@ struct VertexOutput {
     @location(13) @interpolate(flat) source_palette: u32,
 };
 
+// `on_frame`: the instance is already placed on the target's own pixel
+// lattice (`vs_frame`), so it is projected as it is.
 fn vertex_impl(
     idx: u32,
     instance: Instance,
+    on_frame: bool,
 ) -> VertexOutput {
     // Quad vertex positions: (0,0) top-left to (1,1) bottom-right.
     var quad_pos = array<vec2f, 6>(
@@ -63,9 +74,15 @@ fn vertex_impl(
     // UV range stretches every sprite independently, distorting pixel spacing
     // and misaligning neighboring terrain texels. Nearest sampling needs no
     // extra coverage; shared world boundaries project to the same screen edge.
-    let is_zoomed: bool = abs(camera.zoom - 1.0) >= 0.001;
-    let raw_pos: vec2f = (instance.position + local * instance.size - camera.camera_pos) * camera.zoom;
-    let pixel_pos: vec2f = select(raw_pos, floor(raw_pos + vec2f(0.5, 0.5)), !is_zoomed);
+    // Corners snap to whole world pixels, then scale by the zoom, so each
+    // world pixel is one zoom-sized block (docs/en/zoom-one-pass.md); at zoom 1
+    // this is the plain rounding to target pixels.
+    let world_rel: vec2f = instance.position + local * instance.size - camera.camera_pos;
+    let pixel_pos: vec2f = select(
+        world_block_corner(world_rel),
+        world_rel * camera.zoom,
+        on_frame,
+    );
 
     // Convert pixel coordinates to clip space.
     // Screen: (0,0) = top-left, (screen_size) = bottom-right.
@@ -88,13 +105,21 @@ fn vertex_impl(
 
 @vertex
 fn vs_main(@builtin(vertex_index) idx: u32, instance: Instance) -> VertexOutput {
-    return vertex_impl(idx, instance);
+    return vertex_impl(idx, instance, false);
+}
+
+// Frame health strips (`object_extras::defer_health_to_frame`): their
+// producer puts every corner on a whole target pixel under a zoomed world
+// camera, which the world-pixel snap would move.
+@vertex
+fn vs_frame(@builtin(vertex_index) idx: u32, instance: Instance) -> VertexOutput {
+    return vertex_impl(idx, instance, true);
 }
 
 // Shared native storage conversion is used only by pipelines that test Z.
 @vertex
 fn vs_depth(@builtin(vertex_index) idx: u32, instance: Instance) -> VertexOutput {
-    var output = vertex_impl(idx, instance);
+    var output = vertex_impl(idx, instance, false);
     output.position.z = compatibility_depth_on_native_axis(
         instance.depth,
         native_z_origin_row(camera.camera_pos.y + camera.native_z_origin_y, camera.native_z_pan),
@@ -365,4 +390,71 @@ fn fs_shell_smooth(input: VertexOutput) -> @location(0) vec4f {
     let index: u32 = textureLoad(source_indices, source_texel(input.uv), 0).r;
     let encoded = vec4f(srgb_encode(color.rgb), color.a);
     return shade_color(input, encoded, index, tactical_a_at(input.position.xy));
+}
+
+// VERA (`render::ui_pictures`): a client module layer that shows a picture
+// file is drawn through the composition's encoded view
+// (`BatchRenderer::draw_ui_encoded`), so a partly covered pixel blends with
+// what is under it on the stored bytes, as an image editor's normal layer
+// does, not on linear light. An opaque pixel stores what `fs_main` stores
+// for the layer: the encoded colour times the tint (`palette_light` at the
+// UI's neutral A).
+@fragment
+fn fs_ui_encoded(input: VertexOutput) -> @location(0) vec4f {
+    let index: u32 = textureLoad(source_indices, source_texel(input.uv), 0).r;
+    let color = sampled_source_color(input.uv, index, input.source_palette);
+    if (color.a < 0.01) {
+        discard;
+    }
+    return apply_fx(
+        vec4f(clamp(color.rgb * input.tint, vec3f(0.0), vec3f(1.0)), color.a * input.alpha),
+        input.fx_flags,
+        input.fx_params,
+    );
+}
+
+// A picture file's texels for one target pixel, through the encoded view as
+// `fs_ui_encoded`. At a whole scale the pixel lies in one texel and takes it
+// as it is; between (150%) it takes the texels under it weighted by how much
+// of it each covers, so every picture pixel keeps its width where nearest
+// sampling would make some wider than others. Colours are averaged by their
+// coverage (premultiplied) on the encoded values, as an editor resamples,
+// within the quad's own texels; nothing is discarded, a clear texel adds
+// nothing to the blend.
+@fragment
+fn fs_ui_picture(input: VertexOutput) -> @location(0) vec4f {
+    let dims = vec2f(textureDimensions(t_sprite));
+    let texel = input.uv * dims;
+    let across = dpdx(texel);
+    let down = dpdy(texel);
+    let reach = 0.5 * vec2f(abs(across.x) + abs(down.x), abs(across.y) + abs(down.y));
+    let low = texel - reach;
+    let high = texel + reach;
+    let first = vec2i(floor(low));
+    let rect = input.source_rect * dims.xyxy;
+    let rect_low = vec2i(floor(rect.xy + vec2f(0.5)));
+    let rect_high = max(vec2i(floor(rect.xy + rect.zw + vec2f(0.5))) - vec2i(1), rect_low);
+    var sum = vec4f(0.0);
+    var weight = 0.0;
+    for (var dy = 0; dy < 3; dy++) {
+        let y = first.y + dy;
+        let wy = min(high.y, f32(y + 1)) - max(low.y, f32(y));
+        for (var dx = 0; dx < 3; dx++) {
+            let x = first.x + dx;
+            let wx = min(high.x, f32(x + 1)) - max(low.x, f32(x));
+            if (wx > 0.0 && wy > 0.0) {
+                let sample = textureLoad(t_sprite, clamp(vec2i(x, y), rect_low, rect_high), 0);
+                let w = wx * wy;
+                sum += vec4f(srgb_encode(sample.rgb) * sample.a, sample.a) * w;
+                weight += w;
+            }
+        }
+    }
+    let alpha = sum.a / max(weight, 1e-6);
+    let rgb = select(vec3f(0.0), sum.rgb / max(sum.a, 1e-6), sum.a > 0.0);
+    return apply_fx(
+        vec4f(clamp(rgb * input.tint, vec3f(0.0), vec3f(1.0)), alpha * input.alpha),
+        input.fx_flags,
+        input.fx_params,
+    );
 }

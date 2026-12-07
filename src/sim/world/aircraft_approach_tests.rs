@@ -5,6 +5,8 @@ use crate::rules::ini_parser::IniFile;
 use crate::sim::combat::{build_attacker_snapshot, fire_coord};
 use crate::sim::movement::FacingClass;
 use crate::sim::snapshot::GameSnapshot;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_state_access::set_next_stable_object_id_for_test;
 use crate::util::native_x87::NativeF64Bits;
 use serde_json::{Value, json};
 
@@ -44,7 +46,7 @@ fn fixture(input: &Value) -> (Simulation, RuleSet) {
         true,
     );
     sim.substrate.entities.insert(manager);
-    sim.set_next_stable_object_id_for_test(1000);
+    set_next_stable_object_id_for_test(&mut sim.substrate.next_stable_object_id, 1000);
     Simulation::initialize_airstrike(&sim.interner, &mut sim.substrate, 999, &manager_rules);
     // The oracle's target mark is Object+0x74, which IsHighFlying reads.
     let marked = input["target_marked"].as_bool().unwrap_or(true);
@@ -93,12 +95,16 @@ fn assert_flh(sim: &Simulation, rules: &RuleSet, row: &Value) {
     let entity = sim.substrate.entities.get(1).unwrap();
     let snapshot = build_attacker_snapshot(entity, entity.attack_target.target().unwrap(), None);
     let point = fire_coord::fire_coordinate(
-        sim,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        sim.map.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
         rules,
         &fire_coord::FireSource::from(&snapshot),
         rules.object("TEST").unwrap(),
         0,
-        entity.seldom.weapon_burst.index() as u8,
+        entity.seldom.weapon_burst.index(),
         Default::default(),
     )
     .coord;
@@ -148,7 +154,7 @@ fn aircraft_approach_matches_original_dispatch_and_restored_continuation() {
         let mut restored = GameSnapshot::load(&saved).unwrap().sim;
         restored.restore_after_snapshot_load().unwrap();
         // Snapshot-envelope seed policy is separate from persisted mission inputs.
-        restored.scenario_rng = sim.scenario_rng.clone();
+        *restored.scenario_rng = (*sim.scenario_rng).clone();
         assert_eq!(sim.state_hash(), restored.state_hash());
         for world in [&mut sim, &mut restored] {
             // GetFLH reads the headings before this visit changes SecondaryFacing.
@@ -185,7 +191,7 @@ fn aircraft_initial_attack_reaches_live_search_on_the_next_due_visit() {
     let saved = GameSnapshot::save(&sim, 0, 0, "initial attack before search", 0);
     let mut restored = GameSnapshot::load(&saved).unwrap().sim;
     restored.restore_after_snapshot_load().unwrap();
-    restored.scenario_rng = sim.scenario_rng.clone();
+    *restored.scenario_rng = (*sim.scenario_rng).clone();
     for world in [&mut sim, &mut restored] {
         let before = world.state_hash();
         crate::sim::aircraft::tick_aircraft_missions(world, &rules);

@@ -20,9 +20,9 @@ use crate::assets::client_install::ClientInstall;
 use crate::assets::error::AssetError;
 use crate::assets::mix_archive::{MixArchive, SharedBytes};
 use crate::assets::mix_hash::mix_hash;
+use crate::assets::mod_definition::{ModDefinition, ResourceConfig};
 use crate::util::archive_names::ArchiveNames;
 use crate::util::ini_roots::{IniProfile, IniRootConfig};
-use crate::util::mod_definition::{ModDefinition, ResourceConfig};
 
 #[cfg(all(test, tests_assets))]
 #[path = "asset_manager_ares_sidebar_tests.rs"]
@@ -45,12 +45,41 @@ struct NamedArchive {
     archive: MixArchive,
 }
 
+/// The size from which [`LooseAsset::shared`] maps a loose file rather than
+/// reading it: pictures, not the small INIs profile and editor owners
+/// rewrite while the game runs.
+#[cfg(not(any(
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
+    target_os = "wasi"
+)))]
+const MAPPED_LOOSE_BYTES: u64 = 1 << 20;
+
+/// Whether [`LooseAsset::shared`] maps a loose file of `len` bytes at `path`:
+/// one from [`MAPPED_LOOSE_BYTES`], and on a phone a picture (PNG or WebP) of
+/// a memory page or more.
+/// Pictures are art nothing rewrites while the game runs, and the sprite
+/// atlas's picture budget keeps every one it drew to draw its frames again
+/// (`render/sprite_atlas_budget.rs`): mapped, their pages are the file's,
+/// which the system takes back when it needs them, not the app's memory.
+#[cfg(not(any(
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
+    target_os = "wasi"
+)))]
+fn mapped_loose(path: &std::path::Path, len: u64) -> bool {
+    const PAGE: u64 = 16 << 10;
+    let picture = path.extension().is_some_and(|extension| {
+        extension.eq_ignore_ascii_case("png") || extension.eq_ignore_ascii_case("webp")
+    });
+    len >= MAPPED_LOOSE_BYTES || (cfg!(target_os = "android") && picture && len >= PAGE)
+}
+
 #[cfg_attr(any(test, feature = "test-support"), derive(Clone))]
 struct LooseAsset {
     path: PathBuf,
     source_name: String,
     bytes: OnceLock<Option<Arc<[u8]>>>,
     installation_copy: Option<Box<LooseAsset>>,
+    case_collision: bool,
 }
 
 impl LooseAsset {
@@ -66,33 +95,33 @@ impl LooseAsset {
         })
     }
 
-    fn read_snapshot(&self, maximum: Option<usize>) -> Result<Option<Arc<[u8]>>, AssetError> {
-        let read = || -> Result<Vec<u8>, AssetError> {
-            let Some(maximum) = maximum else {
-                return Ok(crate::util::file_system::read(&self.path)?);
-            };
-            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-            {
-                let bytes = crate::util::file_system::read_shared(&self.path)?;
-                check_asset_read_limit(bytes.len() as u64, maximum)?;
-                Ok(bytes.to_vec())
-            }
-            #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-            {
-                use std::io::Read;
-                let file = std::fs::File::open(&self.path)?;
-                check_asset_read_limit(file.metadata()?.len(), maximum)?;
-                let mut bytes = Vec::new();
-                // A file can grow after metadata inspection. Never allocate or
-                // read the rest of that growth before refusing the source.
-                file.take((maximum as u64).saturating_add(1))
-                    .read_to_end(&mut bytes)?;
-                check_asset_read_limit(bytes.len() as u64, maximum)?;
-                Ok(bytes)
-            }
+    fn read(&self, maximum: Option<usize>) -> Result<Arc<[u8]>, AssetError> {
+        let Some(maximum) = maximum else {
+            return Ok(crate::util::file_system::read(&self.path)?.into());
         };
-        match read() {
-            Ok(bytes) => Ok(Some(bytes.into())),
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        {
+            crate::util::file_system::read_shared_admitted(&self.path, |len| {
+                check_asset_read_limit(len, maximum)
+            })
+        }
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        {
+            use std::io::Read;
+            let file = std::fs::File::open(&self.path)?;
+            check_asset_read_limit(file.metadata()?.len(), maximum)?;
+            let mut bytes = Vec::new();
+            // The file can grow after metadata inspection, so bound the read.
+            file.take((maximum as u64).saturating_add(1))
+                .read_to_end(&mut bytes)?;
+            check_asset_read_limit(bytes.len() as u64, maximum)?;
+            Ok(bytes.into())
+        }
+    }
+
+    fn read_snapshot(&self, maximum: Option<usize>) -> Result<Option<Arc<[u8]>>, AssetError> {
+        match self.read(maximum) {
+            Ok(bytes) => Ok(Some(bytes)),
             Err(AssetError::Io(err)) => {
                 log::debug!("Skipping loose {}: {}", self.path.display(), err);
                 Ok(None)
@@ -103,6 +132,30 @@ impl LooseAsset {
 
     fn bytes(&self) -> Option<&[u8]> {
         self.snapshot().as_deref()
+    }
+
+    /// The file's bytes for a reader that keeps its own share: the snapshot
+    /// when a borrowed lookup made one; else a file of
+    /// [`MAPPED_LOOSE_BYTES`] or more mapped and not kept here, and a
+    /// smaller one read once into the snapshot, as before. An HD art pack's
+    /// pictures run to hundreds of MiB, read for a header and kept by the
+    /// atlas to stream frames from, so a snapshot of each large one would
+    /// hold them all in the process's own memory, which a phone counts
+    /// against the app.
+    fn shared(&self) -> Option<SharedBytes> {
+        if let Some(snapshot) = self.bytes.get() {
+            return snapshot.clone().map(Into::into);
+        }
+        #[cfg(not(any(
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
+            target_os = "wasi"
+        )))]
+        if std::fs::metadata(&self.path).is_ok_and(|meta| mapped_loose(&self.path, meta.len()))
+            && let Ok(mapped) = SharedBytes::map_file(&self.path)
+        {
+            return Some(mapped);
+        }
+        self.snapshot().clone().map(Into::into)
     }
 
     fn bytes_bounded(&self, maximum: usize) -> Result<Option<&[u8]>, AssetError> {
@@ -137,6 +190,33 @@ struct AssetLocation {
     entry_id: i32,
 }
 
+/// The game composes this store with its bound room INIs. Archive lookup only
+/// needs their physical bytes and optional replacement root names.
+pub trait RoomIniSources {
+    fn raw(&self, name: &str) -> Option<Option<&[u8]>>;
+    fn gameplay_roots(&self) -> Option<&crate::util::ini_roots::IniRoots>;
+}
+
+/// Room INIs a store has none of: the stores the asset readers open for
+/// themselves, which never bind a room. The game's store binds the rules'
+/// room INIs, a layer above this crate; vera20k-core names it
+/// `assets::asset_manager::AssetManager`.
+#[derive(Debug, Clone, Copy)]
+pub enum NoRoomInis {}
+
+impl RoomIniSources for NoRoomInis {
+    fn raw(&self, _name: &str) -> Option<Option<&[u8]>> {
+        match *self {}
+    }
+
+    fn gameplay_roots(&self) -> Option<&crate::util::ini_roots::IniRoots> {
+        match *self {}
+    }
+}
+
+/// The store this crate opens for itself and its tests.
+pub(crate) type AssetManager = AssetStore<NoRoomInis>;
+
 /// Where a named archive comes from (`AssetManager::locate_named_archive`).
 enum NamedArchiveLocation {
     Registered,
@@ -150,7 +230,7 @@ enum NamedArchiveLocation {
     },
 }
 
-/// VERA: names read from fixed archives alone ([`AssetManager::pin_names`]).
+/// VERA: names read from fixed archives alone ([`AssetStore::pin_names`]).
 #[derive(Clone)]
 pub struct PinnedNames {
     /// Every pinned name, by its lookup id.
@@ -196,7 +276,7 @@ impl PinnedNames {
     }
 }
 
-/// One archive [`AssetManager::theater_archives_unmounted`] finds.
+/// One archive [`AssetStore::theater_archives_unmounted`] finds.
 pub struct UnmountedArchive<'a> {
     /// The name mounting would register it under (`ra2md.mix -> isosnomd.mix`).
     pub source: String,
@@ -236,7 +316,7 @@ pub struct AssetResolutionRef<'a> {
 /// the bytes borrowed from its snapshot. A MIX member is identified by its
 /// archive and entry ID.
 #[derive(Clone, Copy)]
-pub(crate) enum ResolvedAssetFile<'a> {
+pub enum ResolvedAssetFile<'a> {
     Loose {
         path: &'a Path,
         entry: AssetResolutionRef<'a>,
@@ -248,6 +328,32 @@ impl<'a> ResolvedAssetFile<'a> {
     fn entry(self) -> AssetResolutionRef<'a> {
         match self {
             Self::Loose { entry, .. } | Self::Mix(entry) => entry,
+        }
+    }
+}
+
+/// The browser build's [`ResolvedAssetFile`] for a one-shot reader (a map
+/// read for its metadata): a MIX member read for this caller alone, so its
+/// archive does not keep it in wasm memory, which never shrinks
+/// ([`AssetStore::resolve_file_unkept_with_limit`]).
+#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+pub enum UnkeptAssetFile<'a> {
+    /// A loose winner, as borrowed: the manager's snapshot holds it anyway.
+    Loose(ResolvedAssetFile<'a>),
+    Mix {
+        bytes: SharedBytes,
+        source_archive: &'a str,
+        entry_id: i32,
+    },
+}
+
+#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+impl<'a> UnkeptAssetFile<'a> {
+    /// The archive or loose source that holds the file.
+    pub fn source_archive(&self) -> &'a str {
+        match *self {
+            Self::Loose(file) => file.entry().source_archive,
+            Self::Mix { source_archive, .. } => source_archive,
         }
     }
 }
@@ -373,7 +479,8 @@ pub struct MixFileLoad {
 /// Pick by invalidation semantics, not convenience: provenance/evidence reads
 /// and theater-dependent assets want current-resolution; anything mirroring
 /// the native `LoadFileFromMIX` contract wants the sticky path.
-pub struct AssetManager {
+pub struct AssetStore<Room> {
+    pub room_inis: Option<Arc<Room>>,
     /// Loaded MIX archives in search priority order.
     archives: Vec<NamedArchive>,
     /// `-ra2`: MD archives deferred until after the base stack is mounted, so
@@ -410,7 +517,7 @@ pub struct AssetManager {
     active_sidebar_archives: Vec<String>,
     /// Path to the RA2 installation directory.
     ra2_dir: PathBuf,
-    /// VERA: the mod folder in use (docs/modding.md), read as if its files
+    /// VERA: the mod folder in use (docs/en/modding.md), read as if its files
     /// had been copied on top of the installation directory: a file here
     /// takes the place of the installation's file of the same name. `None`
     /// is the original game.
@@ -419,6 +526,19 @@ pub struct AssetManager {
     /// VERA: the player's Ares setting this game opened with
     /// (`util::ares_launch::AresSetting`).
     ares_setting: crate::util::ares_launch::AresSetting,
+    /// VERA: the player's Kratos setting this game opened with
+    /// (`util::kratos_launch::KratosSetting`). It decides `RuleSet::kratos`
+    /// in every game whose rules this manager selects.
+    kratos_setting: crate::util::kratos_launch::KratosSetting,
+    /// VERA: the player's NPatch setting this game opened with
+    /// (`util::npatch_launch::NpatchSetting`). It decides `RuleSet::npatch`
+    /// and `RuleSet::npatch_fixes` in every game whose rules this manager
+    /// selects.
+    npatch_setting: crate::util::npatch_launch::NpatchSetting,
+    /// VERA: the player's Phobos setting this game opened with
+    /// (`util::phobos_launch::PhobosSetting`). It decides `RuleSet::phobos` in
+    /// every game whose rules this manager selects.
+    phobos_setting: crate::util::phobos_launch::PhobosSetting,
     /// VERA: names every lookup reads from fixed archives alone
     /// ([`Self::pin_names`]); `None` reads all names as found.
     pinned_names: Option<PinnedNames>,
@@ -430,7 +550,7 @@ pub struct AssetManager {
 /// snapshots as the original. Production code holds one manager and never
 /// copies it.
 #[cfg(any(test, feature = "test-support"))]
-impl Clone for AssetManager {
+impl<Room> Clone for AssetStore<Room> {
     fn clone(&self) -> Self {
         Self {
             archives: self.archives.clone(),
@@ -443,6 +563,7 @@ impl Clone for AssetManager {
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .clone(),
             ),
+            room_inis: self.room_inis.clone(),
             loose_files: self.loose_files.clone(),
             audio_pairs: self.audio_pairs.clone(),
             ini_roots: self.ini_roots.clone(),
@@ -454,6 +575,9 @@ impl Clone for AssetManager {
             mod_dir: self.mod_dir.clone(),
             client_install: self.client_install.clone(),
             ares_setting: self.ares_setting,
+            kratos_setting: self.kratos_setting,
+            npatch_setting: self.npatch_setting,
+            phobos_setting: self.phobos_setting,
             pinned_names: self.pinned_names.clone(),
         }
     }
@@ -462,6 +586,7 @@ impl Clone for AssetManager {
 /// Reversible current-resolution authority for a fallible VERA save candidate.
 /// Archive bytes remain shared through MixArchive's retained backing storage.
 struct SavedLoadLookupAuthority {
+    pinned_names: Option<PinnedNames>,
     archives: Vec<NamedArchive>,
     active_theater: Option<String>,
     active_theater_archives: Vec<String>,
@@ -548,7 +673,7 @@ pub const MASTER_ARCHIVES: [&str; 2] = ["ra2md.mix", "ra2.mix"];
 /// (e.g. `ra2md`, `expandmd01`, `sidec02md`, `isogenmd`). Base counterparts are
 /// `ra2`, `expand01`, `sidec02`, `isogen`. `langmd` maps to `language`, handled
 /// separately below because it is not a simple suffix trim.
-pub(crate) fn is_md_startup_archive(name: &str) -> bool {
+pub fn is_md_startup_archive(name: &str) -> bool {
     let stem = name
         .rsplit_once('.')
         .map_or(name, |(stem, _)| stem)
@@ -584,47 +709,60 @@ pub fn holds_master_archives(dir: &Path) -> bool {
 
 /// Use the selected folder's authored loader settings when it has them.
 /// Otherwise recognize a classic RA2 folder by its files, or a launcher
-/// folder by its client catalog. Other file names are declared, never guessed.
+/// folder by its client catalog, then apply its static YR filename declarations.
 pub fn mod_resources(
     dir: &crate::util::mod_package::ModFolder,
     definition: &ModDefinition,
     base: &IniRootConfig,
+) -> Result<ResourceConfig, String> {
+    mod_resources_for_media(dir, definition, base, MediaArchiveMode::STOCK_DIGITAL)
+}
+
+/// Resolve the selected mod for the same numbered or CD media branch that
+/// will mount its map and movie archives.
+pub fn mod_resources_for_media(
+    dir: &crate::util::mod_package::ModFolder,
+    definition: &ModDefinition,
+    base: &IniRootConfig,
+    media_mode: MediaArchiveMode,
 ) -> Result<ResourceConfig, String> {
     let mut resources = definition.resources(base);
     resources.mod_folder = Some(dir.clone());
     if definition.declares_loading() {
         return Ok(resources);
     }
-    let Some(client) = ClientInstall::read(dir)? else {
-        if base.profile != IniProfile::Custom
-            && super::numbered_mod_resources::uses_classic_ra2(dir)?
-        {
-            // This mod uses the original game's file family. Missing members
-            // come from the same RA2 family in the normal installation VFS.
-            let ini = &mut resources.ini;
-            ini.profile = IniProfile::Custom;
-            ini.rules = Some("rules.ini".into());
-            ini.art = Some("art.ini".into());
-            ini.ai = Some("ai.ini".into());
-            ini.modes.get_or_insert_with(|| "mpmodes.ini".into());
-            ini.map_catalog.get_or_insert_with(|| "missions.pkt".into());
-            resources.archives.expansion_prefix = "expand".into();
-            resources.archives.multiplayer = "multi.mix".into();
-        }
-        return Ok(resources);
-    };
-    let has_file = |name| {
-        crate::util::case_insensitive_path::find(dir, name)
-            .is_some_and(crate::util::file_system::is_file)
-    };
-    // The Windows launcher uses this pair to inject the extension. Its
-    // presence selects VERA's own Ares reader, with no executable load.
-    resources.requires_ares = has_file("ares.dll") && has_file("ares.dll.inj");
-    resources.client_install = Some(Arc::new(client));
+    let (client, dlls) = ClientInstall::read_with_resource_dlls(dir)?;
+    if let Some(client) = client {
+        let has_file = |name| {
+            crate::util::case_insensitive_path::find(dir, name)
+                .is_some_and(crate::util::file_system::is_file)
+        };
+        // The Windows launcher uses this pair to inject the extension. Its
+        // presence selects VERA's own Ares reader, with no executable load.
+        resources.requires_ares = has_file("ares.dll") && has_file("ares.dll.inj");
+        resources.client_install = Some(Arc::new(client));
+    } else if base.profile != IniProfile::Custom
+        && super::numbered_mod_resources::uses_classic_ra2(dir)?
+    {
+        // This mod uses the original game's file family. Missing members
+        // come from the same RA2 family in the normal installation VFS.
+        let ini = &mut resources.ini;
+        ini.profile = IniProfile::Custom;
+        ini.rules = Some("rules.ini".into());
+        ini.art = Some("art.ini".into());
+        ini.ai = Some("ai.ini".into());
+        ini.modes.get_or_insert_with(|| "mpmodes.ini".into());
+        ini.map_catalog.get_or_insert_with(|| "missions.pkt".into());
+        resources.archives.expansion_prefix = "expand".into();
+        resources.archives.multiplayer = "multi.mix".into();
+    }
+    if base.profile != IniProfile::Ra2 && !crate::util::ra2_launch::enabled() {
+        super::mod_filenames::apply(dir, &dlls, &mut resources, media_mode)?;
+    }
     Ok(resources)
 }
 
-impl AssetManager {
+impl<Room: RoomIniSources> AssetStore<Room> {
     pub fn client_install(&self) -> Option<&ClientInstall> {
         self.client_install.as_deref()
     }
@@ -669,6 +807,14 @@ impl AssetManager {
     }
 
     pub fn ini_roots(&self) -> &crate::util::ini_roots::IniRoots {
+        self.room_inis
+            .as_ref()
+            .and_then(|room| room.gameplay_roots())
+            .unwrap_or(&self.ini_roots)
+    }
+
+    /// The configured installation, including while a network match is using an official release.
+    pub fn installed_ini_roots(&self) -> &crate::util::ini_roots::IniRoots {
         &self.ini_roots
     }
 
@@ -685,10 +831,45 @@ impl AssetManager {
     /// or an archive, `retail_sources::game_folder_file`), is read from the
     /// selected mod's folder rather than the installation's.
     pub fn from_mod_folder(&self, file: &str) -> bool {
-        self.mod_dir.as_deref().is_some_and(|dir| {
-            self.loose_asset(file)
-                .is_some_and(|asset| asset.path.starts_with(dir))
-        })
+        self.mod_loose_asset(file).is_some()
+    }
+
+    /// VERA: whether the copy of `name` the game reads ([`Self::resolve_ref`])
+    /// is the selected mod's: a loose file in its folder, or a file inside an
+    /// archive read from there.
+    pub fn mod_supplies(&self, name: &str) -> bool {
+        let Some(folder) = self.mod_dir() else {
+            return false;
+        };
+        match self.resolve_file(name) {
+            Some(ResolvedAssetFile::Loose { path, .. }) => path.starts_with(folder),
+            Some(ResolvedAssetFile::Mix(_)) => self
+                .lookup_asset_entry(name)
+                .and_then(|(named, _)| named.archive.container_path())
+                .is_some_and(|path| path.starts_with(folder)),
+            None => false,
+        }
+    }
+
+    /// Read a loose file from the selected mod using the asset catalogue's
+    /// case-insensitive lookup. Ambiguous spellings, unreadable files and
+    /// oversized files are errors.
+    pub fn read_mod_file_bounded(
+        &self,
+        name: &str,
+        maximum: usize,
+    ) -> Result<Option<Arc<[u8]>>, AssetError> {
+        let Some(asset) = self.mod_loose_asset(name) else {
+            return Ok(None);
+        };
+        // Room agreement ignores ASCII case. If two spellings exist, the
+        // same digest can cover different bytes at the winning spelling.
+        if asset.case_collision {
+            return Err(AssetError::AmbiguousLooseName {
+                name: name.to_owned(),
+            });
+        }
+        asset.read(Some(maximum)).map(Some)
     }
 
     /// The selected overlay for this provider, including asset tools that do
@@ -722,6 +903,38 @@ impl AssetManager {
     /// The player's Ares setting this game opened with.
     pub fn ares_setting(&self) -> crate::util::ares_launch::AresSetting {
         self.ares_setting
+    }
+
+    /// The player's Kratos setting this game opened with.
+    pub fn kratos_setting(&self) -> crate::util::kratos_launch::KratosSetting {
+        self.kratos_setting
+    }
+
+    /// The player's NPatch setting this game opened with.
+    pub fn npatch_setting(&self) -> crate::util::npatch_launch::NpatchSetting {
+        self.npatch_setting
+    }
+
+    /// The player's Phobos setting this game opened with.
+    pub fn phobos_setting(&self) -> crate::util::phobos_launch::PhobosSetting {
+        self.phobos_setting
+    }
+
+    /// Read the launch's Kratos setting before the game's rules are selected.
+    /// A launch does this once, from the Options profile, as it sets the Ares
+    /// setting when it opens its archives.
+    pub fn set_kratos_setting(&mut self, setting: crate::util::kratos_launch::KratosSetting) {
+        self.kratos_setting = setting;
+    }
+
+    /// Read the launch's NPatch setting before the game's rules are selected.
+    pub fn set_npatch_setting(&mut self, setting: crate::util::npatch_launch::NpatchSetting) {
+        self.npatch_setting = setting;
+    }
+
+    /// Read the launch's Phobos setting before the game's rules are selected.
+    pub fn set_phobos_setting(&mut self, setting: crate::util::phobos_launch::PhobosSetting) {
+        self.phobos_setting = setting;
     }
 
     /// Whether the Ares setting Auto mounts `ares.mix` for this game: a mod
@@ -767,6 +980,7 @@ impl AssetManager {
             archive_catalog: Vec::new(),
             lookup_index: HashMap::new(),
             mix_file_cache: Mutex::new(HashMap::new()),
+            room_inis: None,
             loose_files,
             audio_pairs: Vec::new(),
             ini_roots: Default::default(),
@@ -779,6 +993,9 @@ impl AssetManager {
                 .map(|dir| crate::util::mod_package::ModFolder::loose(dir.to_path_buf())),
             client_install: None,
             ares_setting: Default::default(),
+            kratos_setting: Default::default(),
+            npatch_setting: Default::default(),
+            phobos_setting: Default::default(),
             pinned_names: None,
         })
     }
@@ -786,6 +1003,15 @@ impl AssetManager {
     #[cfg(any(test, feature = "test-support"))]
     pub fn from_loose_root_for_test(ra2_dir: &Path) -> Self {
         let mut manager = Self::from_ini_probe_root(ra2_dir).expect("open loose test root");
+        manager.select_audio_pair();
+        manager
+    }
+
+    /// [`Self::from_loose_root_for_test`] with a selected mod's loose folder
+    /// read on top, as [`Self::with_mod`] reads one ([`Self::mod_selected`]).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn from_loose_roots_with_mod_for_test(ra2_dir: &Path, mod_dir: &Path) -> Self {
+        let mut manager = Self::from_roots(ra2_dir, Some(mod_dir)).expect("open loose test roots");
         manager.select_audio_pair();
         manager
     }
@@ -804,7 +1030,7 @@ impl AssetManager {
         Self::with_mod(ra2_dir, None, media_mode)
     }
 
-    /// VERA: [`AssetManager::new`] with a mod folder's files read as if they
+    /// VERA: [`AssetStore::new`] with a mod folder's files read as if they
     /// had been copied on top of `ra2_dir`. gamemd has one folder; a mod made
     /// to be copied into it resolves the same from its own folder. Only a
     /// selected mod mounts `ares.mix`; with no mod selected it stays unused.
@@ -823,7 +1049,7 @@ impl AssetManager {
         )
     }
 
-    /// VERA: [`AssetManager::with_mod`] under the player's Ares setting
+    /// VERA: [`AssetStore::with_mod`] under the player's Ares setting
     /// (`util::ares_launch::AresSetting`), which can make the game an Ares
     /// game, or not, whatever its mod ships. `archive_names` selects names
     /// for the existing native archive slots without changing their order.
@@ -893,11 +1119,7 @@ impl AssetManager {
         // — a ra2 launch plays the base game, not a mod's md expansion stack.
         let ra2_names = ArchiveNames::ra2();
         let ra2_mode = crate::util::ra2_launch::enabled();
-        let archive_names = if ra2_mode {
-            &ra2_names
-        } else {
-            archive_names
-        };
+        let archive_names = if ra2_mode { &ra2_names } else { archive_names };
         // RA2 shipped movies/maps as a numbered family from the discs
         // (MOVIES01.., MAPS01..), not YR's single index-3 slot. The wildcard
         // mode mounts the whole family, so use it for a ra2 launch unless the
@@ -1013,6 +1235,7 @@ impl AssetManager {
     /// mounts at 0x0052C59C. `CCFile::Open @ 0x00473D10` chooses loose before registered
     /// MIXes; missing pair members must not become available from later mounts.
     fn select_audio_pair(&mut self) {
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         let select = |name: &str| {
             let file = self.resolve_file(name)?;
             let entry = file.entry();
@@ -1021,6 +1244,29 @@ impl AssetManager {
                 entry_id: entry.entry_id,
                 loose_name: matches!(file, ResolvedAssetFile::Loose { .. })
                     .then(|| name.to_owned()),
+            })
+        };
+        // The browser build picks the same winner without reading a MIX
+        // member: a read only to learn where the bag lies grew wasm memory,
+        // which never shrinks, by the whole bag. An entry that cannot be
+        // read is told when the pair loads (`load_reread_audio_pair`).
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let select = |name: &str| {
+            if let Some(loose) = self.loose_asset(name)
+                && loose.bytes().is_some()
+            {
+                return Some(SelectedAudioFile {
+                    source_archive: loose.source_name.clone(),
+                    entry_id: mix_hash(name),
+                    loose_name: Some(name.to_owned()),
+                });
+            }
+            let (named, entry_id) = self.lookup_asset_entry(name)?;
+            named.archive.get_reread_by_id(entry_id)?;
+            Some(SelectedAudioFile {
+                source_archive: named.name.clone(),
+                entry_id,
+                loose_name: None,
             })
         };
         // Installed hook4011C0 -> Audio_Load1005ADD0: audio, ares, audio01..99.
@@ -1043,6 +1289,7 @@ impl AssetManager {
             .collect();
     }
 
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     fn selected_audio_ref<'a>(
         &'a self,
         selected: &'a SelectedAudioFile,
@@ -1061,6 +1308,82 @@ impl AssetManager {
             bytes,
             source_archive: &selected.source_archive,
             entry_id: selected.entry_id,
+        })
+    }
+
+    /// The browser build's [`Self::selected_audio_ref`]: the same file where
+    /// it lies, read nothing now and kept by no archive, so an audio bag
+    /// (100 MiB and more in the retail archives) never stays in wasm memory,
+    /// which never shrinks, whole.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    fn selected_audio_reread(
+        &self,
+        selected: &SelectedAudioFile,
+    ) -> Option<crate::assets::mix_archive::Reread> {
+        if let Some(name) = selected.loose_name.as_deref() {
+            return self.loose_asset(name)?.snapshot().clone().map(Into::into);
+        }
+        self.archives
+            .iter()
+            .chain(self.archive_catalog.iter())
+            .find(|archive| archive.name == selected.source_archive)?
+            .archive
+            .get_reread_by_id(selected.entry_id)
+    }
+
+    /// The browser build's [`load_audio_index_pair`] of a selected pair, with
+    /// the same sources and the same outcomes: the index read once and
+    /// parsed, the bag read a piece at a time for its length and SHA-256 (the
+    /// identity the desktop hashes from the whole bag), then a sample at a
+    /// time as sounds decode. An error names a file that cannot be read, as
+    /// `missing` does in [`Self::load_audio_index`], or is that pair's
+    /// `ParseError` for an index that does not parse.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    fn load_reread_audio_pair(
+        &self,
+        idx: &SelectedAudioFile,
+        bag: &SelectedAudioFile,
+        layout_ares: bool,
+        missing: impl Fn(&SelectedAudioFile) -> AssetError,
+    ) -> Result<LoadedAudioIndex, AssetError> {
+        let idx_bytes = self
+            .selected_audio_reread(idx)
+            .and_then(|file| file.read())
+            .ok_or_else(|| missing(idx))?;
+        let bag_file = self
+            .selected_audio_reread(bag)
+            .ok_or_else(|| missing(bag))?;
+        let mut digest = crate::util::sha256::Sha256::new();
+        if !bag_file.read_chunks(|piece| digest.update(piece)) {
+            return Err(missing(bag));
+        }
+        let sources = AudioIndexSources {
+            idx: AudioSourceIdentity {
+                source_archive: idx.source_archive.clone(),
+                entry_id: idx.entry_id,
+                payload_len: idx_bytes.len(),
+                source_sha256: crate::util::sha256::sha256_hex(&idx_bytes),
+            },
+            bag: AudioSourceIdentity {
+                source_archive: bag.source_archive.clone(),
+                entry_id: bag.entry_id,
+                payload_len: bag_file.len(),
+                source_sha256: crate::util::sha256::digest_hex(digest.finalize()),
+            },
+        };
+        let index = if layout_ares {
+            AudioIndex::from_ares_idx_reread(&idx_bytes, bag_file)
+        } else {
+            AudioIndex::from_idx_reread(&idx_bytes, bag_file)
+        };
+        let index = index.ok_or_else(|| AssetError::ParseError {
+            format: "audio.idx".to_owned(),
+            detail: format!("unsupported or truncated index from {}", idx.source_archive),
+        })?;
+        Ok(LoadedAudioIndex {
+            index,
+            sources,
+            additional_sources: Vec::new(),
         })
     }
 
@@ -1084,9 +1407,17 @@ impl AssetManager {
             let (Some(idx), Some(bag)) = (&pair.idx, &pair.bag) else {
                 return Ok(None);
             };
-            let idx_bytes = self.selected_audio_ref(idx).ok_or_else(|| missing(idx))?;
-            let bag_bytes = self.selected_audio_ref(bag).ok_or_else(|| missing(bag))?;
-            return load_audio_index_pair(idx_bytes, bag_bytes).map(Some);
+            #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+            {
+                let idx_bytes = self.selected_audio_ref(idx).ok_or_else(|| missing(idx))?;
+                let bag_bytes = self.selected_audio_ref(bag).ok_or_else(|| missing(bag))?;
+                return load_audio_index_pair(idx_bytes, bag_bytes).map(Some);
+            }
+            // The browser build's: as `load_audio_index_pair`, the bag not held.
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            return self
+                .load_reread_audio_pair(idx, bag, false, &missing)
+                .map(Some);
         }
         {
             let mut indexes = Vec::new();
@@ -1095,27 +1426,44 @@ impl AssetManager {
                 let (Some(idx), Some(bag)) = (&pair.idx, &pair.bag) else {
                     continue;
                 };
-                let Some(idx_bytes) = self.selected_audio_ref(idx) else {
-                    log::warn!("Ares audio pair skipped: {}", missing(idx));
-                    continue;
-                };
-                let Some(bag_bytes) = self.selected_audio_ref(bag) else {
-                    log::warn!("Ares audio pair skipped: {}", missing(bag));
-                    continue;
-                };
-                // Open1005AA00 rejects only this pair on short reads. The outer
-                // append loop continues, including when audio itself is absent.
-                let Some(index) =
-                    AudioIndex::from_ares_idx_bag(idx_bytes.bytes, bag_bytes.bytes.to_vec())
-                else {
-                    log::warn!(
+                // The browser build's: the same pair and outcomes, the bag
+                // not held (`load_reread_audio_pair`).
+                #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+                match self.load_reread_audio_pair(idx, bag, true, &missing) {
+                    Ok(loaded) => {
+                        sources.push(loaded.sources);
+                        indexes.push(loaded.index);
+                    }
+                    Err(AssetError::ParseError { .. }) => log::warn!(
                         "Ares audio pair skipped: malformed index from {}",
-                        idx_bytes.source_archive
-                    );
-                    continue;
-                };
-                sources.push(audio_index_sources(idx_bytes, bag_bytes));
-                indexes.push(index);
+                        idx.source_archive
+                    ),
+                    Err(error) => log::warn!("Ares audio pair skipped: {error}"),
+                }
+                #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+                {
+                    let Some(idx_bytes) = self.selected_audio_ref(idx) else {
+                        log::warn!("Ares audio pair skipped: {}", missing(idx));
+                        continue;
+                    };
+                    let Some(bag_bytes) = self.selected_audio_ref(bag) else {
+                        log::warn!("Ares audio pair skipped: {}", missing(bag));
+                        continue;
+                    };
+                    // Open1005AA00 rejects only this pair on short reads. The outer
+                    // append loop continues, including when audio itself is absent.
+                    let Some(index) =
+                        AudioIndex::from_ares_idx_bag(idx_bytes.bytes, bag_bytes.bytes.to_vec())
+                    else {
+                        log::warn!(
+                            "Ares audio pair skipped: malformed index from {}",
+                            idx_bytes.source_archive
+                        );
+                        continue;
+                    };
+                    sources.push(audio_index_sources(idx_bytes, bag_bytes));
+                    indexes.push(index);
+                }
             }
             let mut sources = sources.into_iter();
             let Some(first) = sources.next() else {
@@ -1131,17 +1479,31 @@ impl AssetManager {
 
     /// Look up a file by name across all loaded archives.
     pub fn get(&self, name: &str) -> Option<Vec<u8>> {
+        if let Some(file) = self.room_inis.as_ref().and_then(|room| room.raw(name)) {
+            return file.map(<[u8]>::to_vec);
+        }
         if let Some((loose, bytes)) = self.loose_bytes(name) {
             log::trace!("Found loose '{}' at {}", name, loose.path.display());
             return Some(bytes.to_vec());
         }
         let (named, entry_id) = self.lookup_asset_entry(name)?;
         log::trace!("Found '{}' in {}", name, named.name);
+        // The browser build copies from a share: an entry of an archive read
+        // on demand is then not kept beside the caller's own copy (a theater
+        // load reads every TMP of the theater this way). A failed read is
+        // remembered, so the lookup below reads nothing again.
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        if let Some(data) = named.archive.get_shared_by_id(entry_id) {
+            return Some(data.to_vec());
+        }
         named.archive.get_by_id(entry_id).map(|data| data.to_vec())
     }
 
     /// Look up a file by name without copying the asset bytes.
     pub fn get_ref(&self, name: &str) -> Option<&[u8]> {
+        if let Some(file) = self.room_inis.as_ref().and_then(|room| room.raw(name)) {
+            return file;
+        }
         if let Some((loose, bytes)) = self.loose_bytes(name) {
             log::trace!("Found loose '{}' at {}", name, loose.path.display());
             return Some(bytes);
@@ -1154,6 +1516,19 @@ impl AssetManager {
     /// [`Self::get_ref`]'s file as a share of its storage, for a reader that
     /// outlives the borrow (a theme song the audio device streams).
     pub fn get_shared(&self, name: &str) -> Option<SharedBytes> {
+        if let Some(bytes) = self.loose_asset(name).and_then(LooseAsset::shared) {
+            return Some(bytes);
+        }
+        let (named, entry_id) = self.lookup_asset_entry(name)?;
+        named.archive.get_shared_by_id(entry_id)
+    }
+
+    /// The browser build's: [`Self::get_shared`]'s file as a
+    /// [`crate::assets::mix_archive::Reread`], for a reader that reads it
+    /// again later without keeping it in wasm memory, which never shrinks,
+    /// meanwhile (a declared model decoded when first drawn).
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    pub fn get_reread(&self, name: &str) -> Option<crate::assets::mix_archive::Reread> {
         if let Some(bytes) = self
             .loose_asset(name)
             .and_then(|loose| loose.snapshot().clone())
@@ -1161,7 +1536,7 @@ impl AssetManager {
             return Some(bytes.into());
         }
         let (named, entry_id) = self.lookup_asset_entry(name)?;
-        named.archive.get_shared_by_id(entry_id)
+        named.archive.get_reread_by_id(entry_id)
     }
 
     /// Registered archive fallback for mutable loose-file owners. These callers
@@ -1186,6 +1561,13 @@ impl AssetManager {
 
     /// Resolve one file through the normal first-match archive lookup.
     pub fn resolve_ref(&self, name: &str) -> Option<AssetResolutionRef<'_>> {
+        if let Some(file) = self.room_inis.as_ref().and_then(|room| room.raw(name)) {
+            return file.map(|bytes| AssetResolutionRef {
+                bytes,
+                source_archive: "room",
+                entry_id: mix_hash(name),
+            });
+        }
         self.resolve_file(name).map(ResolvedAssetFile::entry)
     }
 
@@ -1202,6 +1584,29 @@ impl AssetManager {
         name: &str,
         maximum: usize,
     ) -> Result<Option<AssetResolutionRef<'_>>, AssetError> {
+        if let Some(file) = self.room_inis.as_ref().and_then(|room| room.raw(name)) {
+            if let Some(bytes) = file
+                && bytes.len() > maximum
+            {
+                return Err(AssetError::ReadLimitExceeded {
+                    maximum,
+                    actual: bytes.len() as u64,
+                });
+            }
+            return Ok(file.map(|bytes| AssetResolutionRef {
+                bytes,
+                source_archive: "room",
+                entry_id: mix_hash(name),
+            }));
+        }
+        self.local_ref_bounded(name, maximum)
+    }
+
+    pub fn local_ref_bounded(
+        &self,
+        name: &str,
+        maximum: usize,
+    ) -> Result<Option<AssetResolutionRef<'_>>, AssetError> {
         Ok(self
             .resolve_file_with_limit(name, Some(maximum))?
             .map(ResolvedAssetFile::entry))
@@ -1213,7 +1618,7 @@ impl AssetManager {
         &'a self,
         name: &str,
         maximum: usize,
-    ) -> impl Iterator<Item = (&'a [u8], &'a str)> + use<'a> {
+    ) -> impl Iterator<Item = (&'a [u8], &'a str)> + use<'a, Room> {
         self.presentation_asset_candidates(name, maximum, true)
     }
 
@@ -1222,7 +1627,7 @@ impl AssetManager {
         &'a self,
         name: &str,
         maximum: usize,
-    ) -> impl Iterator<Item = (&'a [u8], &'a str)> + use<'a> {
+    ) -> impl Iterator<Item = (&'a [u8], &'a str)> + use<'a, Room> {
         self.presentation_asset_candidates(name, maximum, false)
     }
 
@@ -1231,7 +1636,7 @@ impl AssetManager {
         name: &str,
         maximum: usize,
         from_selected_mod: bool,
-    ) -> impl Iterator<Item = (&'a [u8], &'a str)> + use<'a> {
+    ) -> impl Iterator<Item = (&'a [u8], &'a str)> + use<'a, Room> {
         let from_mod = |path: &Path| self.mod_dir().is_some_and(|root| path.starts_with(root));
         let loose = self
             .loose_asset(name)
@@ -1261,7 +1666,7 @@ impl AssetManager {
 
     /// Select the bytes and their physical source together, within the caller's
     /// optional read limit. An unreadable loose file can fall back to MIX.
-    pub(crate) fn resolve_file_with_limit(
+    pub fn resolve_file_with_limit(
         &self,
         name: &str,
         maximum: Option<usize>,
@@ -1298,6 +1703,47 @@ impl AssetManager {
         })))
     }
 
+    /// The browser build's [`Self::resolve_file_with_limit`]: the same winner
+    /// and the same bytes, a MIX member's read as a share its archive does
+    /// not keep (an entry kept already is that share).
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    pub fn resolve_file_unkept_with_limit(
+        &self,
+        name: &str,
+        maximum: Option<usize>,
+    ) -> Result<Option<UnkeptAssetFile<'_>>, AssetError> {
+        if let Some(loose) = self.loose_asset(name) {
+            let bytes = match maximum {
+                Some(maximum) => loose.bytes_bounded(maximum)?,
+                None => loose.bytes(),
+            };
+            if let Some(bytes) = bytes {
+                return Ok(Some(UnkeptAssetFile::Loose(ResolvedAssetFile::Loose {
+                    path: &loose.path,
+                    entry: AssetResolutionRef {
+                        bytes,
+                        source_archive: &loose.source_name,
+                        entry_id: mix_hash(name),
+                    },
+                })));
+            }
+        }
+        let Some((named, entry_id)) = self.lookup_asset_entry(name) else {
+            return Ok(None);
+        };
+        let Some(bytes) = named.archive.get_shared_by_id(entry_id) else {
+            return Ok(None);
+        };
+        if let Some(maximum) = maximum {
+            check_asset_read_limit(bytes.len() as u64, maximum)?;
+        }
+        Ok(Some(UnkeptAssetFile::Mix {
+            bytes,
+            source_archive: &named.name,
+            entry_id,
+        }))
+    }
+
     /// Load through retail's `LoadFileFromMIX @ 0x005B40B0` boundary.
     /// Retail provenance: Sticky CRC file cache — `LoadFileFromMIX` @ `0x005B40B0`.
     /// Retail provenance: Availability probing — `CCFileClass__IsAvailable_MixThenRaw` @ `0x00473C50`.
@@ -1326,7 +1772,13 @@ impl AssetManager {
         } else {
             let (named, entry_id) = self.lookup_asset_entry(name)?;
             MixFileLoad {
+                #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
                 bytes: Arc::from(named.archive.get_by_id(entry_id)?),
+                // The browser build caches the share itself: an entry of an
+                // archive read on demand is then held once, here, not also
+                // kept by the archive for borrowed lookups.
+                #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+                bytes: named.archive.get_shared_by_id(entry_id)?.into_arc(),
                 source_archive: Arc::from(named.name.as_str()),
                 #[cfg(test)]
                 entry_id,
@@ -1518,6 +1970,7 @@ impl AssetManager {
         prepare: impl FnOnce(&mut Self) -> Result<T, E>,
     ) -> Result<T, E> {
         let previous = SavedLoadLookupAuthority {
+            pinned_names: self.pinned_names.clone(),
             archives: self.archives.clone(),
             active_theater: self.active_theater.clone(),
             active_theater_archives: self.active_theater_archives.clone(),
@@ -1553,6 +2006,7 @@ impl AssetManager {
             }
             self.archive_catalog
                 .retain(|cached| !previous.archives.iter().any(|old| old.name == cached.name));
+            self.pinned_names = previous.pinned_names;
             self.archives = previous.archives;
             self.active_theater = previous.active_theater;
             self.active_theater_archives = previous.active_theater_archives;
@@ -1740,19 +2194,27 @@ impl AssetManager {
         found
     }
 
-    /// VERA: what [`Self::resolve_ref`] would read for `name` with `unmounted`
-    /// (from [`Self::theater_archives_unmounted`]) mounted after the registered
-    /// archives: a loose file, else the first archive whose index lists the
-    /// name, even one that cannot read it, as `lookup_index` decides.
+    /// The installed file (mod folders included), independent of the active
+    /// map's terrain pins. Lobby agreement compares this same installation
+    /// before and after a map preview or match.
+    pub fn installed_file(&self, name: &str) -> Option<(&str, &[u8])> {
+        self.resolve_ref_with_unmounted(name, &[])
+    }
+
+    /// VERA: compare installed files with this theater's archives searched
+    /// after the registered archives. A loose file wins, else the first MIX
+    /// whose index lists the name, even one that cannot read it.
     pub fn resolve_ref_with_unmounted<'a>(
         &'a self,
         name: &str,
         unmounted: &'a [UnmountedArchive<'a>],
     ) -> Option<(&'a str, &'a [u8])> {
-        if let Some((loose, bytes)) = self.loose_bytes(name) {
+        if let Some(loose) = self.installed_loose_asset(name)
+            && let Some(bytes) = loose.bytes()
+        {
             return Some((loose.source_name.as_str(), bytes));
         }
-        if let Some((named, entry_id)) = self.lookup_asset_entry(name) {
+        if let Some((named, entry_id)) = self.lookup_registered_entry(name) {
             return named
                 .archive
                 .get_by_id(entry_id)
@@ -1829,6 +2291,10 @@ impl AssetManager {
         if let Some((pinned, id)) = self.pinned(name) {
             return Some((&pinned.archives[*pinned.found.get(&id)?], id));
         }
+        self.lookup_registered_entry(name)
+    }
+
+    fn lookup_registered_entry(&self, name: &str) -> Option<(&NamedArchive, i32)> {
         let location = self.lookup_location_for_name(name)?;
         let archive = self.archives.get(location.archive_index)?;
         Some((archive, location.entry_id))
@@ -2304,7 +2770,7 @@ impl AssetManager {
     ///
     /// `SessionClass__ScanMultiplayerMapFiles @ 0x00699980` performs this
     /// registration before deriving and opening the archive's embedded PKT.
-    pub(crate) fn register_loose_yro_archive(&mut self, path: &Path) -> Result<bool, AssetError> {
+    pub fn register_loose_yro_archive(&mut self, path: &Path) -> Result<bool, AssetError> {
         if !retail_enumerated_file(path)
             || !path
                 .extension()
@@ -2336,7 +2802,7 @@ impl AssetManager {
     }
 
     fn open_loose_root(ra2_dir: &Path) -> Result<HashMap<String, LooseAsset>, AssetError> {
-        let mut files = HashMap::new();
+        let mut files: HashMap<String, LooseAsset> = HashMap::new();
 
         for entry in crate::util::file_system::read_dir(ra2_dir)? {
             let entry = entry?;
@@ -2350,12 +2816,15 @@ impl AssetManager {
             let key = file_name.to_ascii_lowercase();
             // Two spellings of one name exist only on a case-sensitive file
             // system: keep the first in byte order, not in directory order.
-            if files
-                .get(&key)
-                .is_some_and(|kept: &LooseAsset| kept.path.file_name() <= path.file_name())
-            {
-                continue;
-            }
+            let case_collision = if let Some(kept) = files.get_mut(&key) {
+                if kept.path.file_name() <= path.file_name() {
+                    kept.case_collision = true;
+                    continue;
+                }
+                true
+            } else {
+                false
+            };
 
             files.insert(
                 key,
@@ -2364,6 +2833,7 @@ impl AssetManager {
                     source_name: format!("loose:{}", path.display()),
                     bytes: OnceLock::new(),
                     installation_copy: None,
+                    case_collision,
                 },
             );
         }
@@ -2375,8 +2845,18 @@ impl AssetManager {
         if self.pinned(name).is_some() {
             return None;
         }
+        self.installed_loose_asset(name)
+    }
+
+    fn installed_loose_asset(&self, name: &str) -> Option<&LooseAsset> {
         let key = loose_lookup_key(name)?;
         self.loose_files.get(&key)
+    }
+
+    fn mod_loose_asset(&self, name: &str) -> Option<&LooseAsset> {
+        let directory = self.mod_dir()?;
+        self.installed_loose_asset(name)
+            .filter(|asset| asset.path.parent() == Some(directory))
     }
 
     /// Unreadable catalogued files must not hide a readable MIX fallback.
@@ -2436,7 +2916,7 @@ fn loose_lookup_key(name: &str) -> Option<String> {
 /// Whether a retail directory listing keeps `path`: a regular file without the
 /// hidden, system, directory or temporary attribute (`0x116`). The asset search
 /// and the scenario listings share it.
-pub(crate) fn retail_enumerated_file(path: &Path) -> bool {
+pub fn retail_enumerated_file(path: &Path) -> bool {
     let Ok(metadata) = crate::util::file_system::metadata(path) else {
         return false;
     };
@@ -2567,7 +3047,7 @@ pub mod test_support {
     pub fn write_audio_archive(dir: &TestDirectory, name: &str, idx: &[u8], bag: &[u8]) {
         std::fs::write(
             dir.path().join(name),
-            crate::map::source::test_support::make_new_format_mix_bytes(&[
+            crate::assets::mix_archive::test_support::make_new_format_mix_bytes(&[
                 ("audio.idx", idx),
                 ("audio.bag", bag),
             ]),
@@ -2578,9 +3058,7 @@ pub mod test_support {
 
 #[cfg(all(test, tests_assets))]
 mod tests {
-    use super::test_support::{
-        TestDirectory, audio_test_install, make_new_format_mix_bytes, write_audio_archive,
-    };
+    use super::test_support::{TestDirectory, audio_test_install, make_new_format_mix_bytes};
     use super::*;
 
     fn empty_manager(ra2_dir: &Path) -> AssetManager {
@@ -2590,134 +3068,6 @@ mod tests {
     fn make_new_format_mix(name: &str, body: &[u8]) -> MixArchive {
         MixArchive::from_bytes(make_new_format_mix_bytes(name, body))
             .expect("new-format test mix should parse")
-    }
-
-    #[test]
-    fn an_install_folder_holds_both_masters_in_any_case() {
-        let dir = TestDirectory::new("masters");
-        std::fs::write(dir.path().join("RA2MD.MIX"), b"").unwrap();
-        assert!(!holds_master_archives(dir.path()));
-        std::fs::write(dir.path().join("Ra2.mix"), b"").unwrap();
-        assert!(holds_master_archives(dir.path()));
-        assert!(!holds_master_archives(&dir.path().join("missing")));
-    }
-
-    #[test]
-    fn audio_pair_cannot_appear_from_a_later_bulk_mount() {
-        let dir = audio_test_install("late-audio");
-        let idx = crate::assets::audio_bag::test_support::build_idx(&[("late", 0, 2, 22050, 4)]);
-        write_audio_archive(&dir, "conqmd.mix", &idx, &[1, 2]);
-        let manager = AssetManager::new(dir.path(), MediaArchiveMode::STOCK_DIGITAL).unwrap();
-        assert!(
-            manager.resolve_ref("audio.idx").is_some(),
-            "bulk mount is live"
-        );
-        assert!(
-            manager.load_audio_index().unwrap().is_none(),
-            "startup pair stays absent"
-        );
-    }
-
-    #[test]
-    fn ra2_music_archive_preserves_yr_winners_and_optional_fallback() {
-        for (has_md, has_base) in [(true, true), (false, true), (true, false), (false, false)] {
-            let dir = audio_test_install("theme-archives");
-            if has_md {
-                dir.write_mix("thememd.mix", "shared.wav", b"YR music");
-            }
-            if has_base {
-                dir.write_mix("THEME.MIX", "shared.wav", b"RA2 music");
-            }
-            let manager = AssetManager::new(dir.path(), MediaArchiveMode::STOCK_DIGITAL).unwrap();
-            let names = manager.registered_archive_names();
-            assert_eq!(
-                names.iter().filter(|name| *name == "thememd.mix").count(),
-                usize::from(has_md)
-            );
-            assert_eq!(
-                names.iter().filter(|name| *name == "theme.mix").count(),
-                usize::from(has_base)
-            );
-            match manager.resolve_ref("shared.wav") {
-                Some(source) if has_md => {
-                    assert_eq!(source.source_archive, "thememd.mix");
-                    assert_eq!(source.bytes, b"YR music");
-                }
-                Some(source) if has_base => {
-                    assert_eq!(source.source_archive, "theme.mix");
-                    assert_eq!(source.bytes, b"RA2 music");
-                }
-                None => assert!(!has_md && !has_base),
-                _ => panic!("unexpected music source"),
-            }
-        }
-    }
-
-    #[test]
-    fn audio_pair_members_select_independently_and_keep_consumed_loose_bytes() {
-        for loose_idx in [false, true] {
-            let dir = audio_test_install("split-audio");
-            let idx =
-                crate::assets::audio_bag::test_support::build_idx(&[("sample", 0, 2, 22050, 4)]);
-            let bag = [1, 2];
-            let (loose_name, loose_bytes, mixed_name, mixed_bytes): (&str, &[u8], &str, &[u8]) =
-                if loose_idx {
-                    ("audio.idx", &idx, "audio.bag", &bag)
-                } else {
-                    ("audio.bag", &bag, "audio.idx", &idx)
-                };
-            std::fs::write(dir.path().join(loose_name), loose_bytes).unwrap();
-            dir.write_mix("audiomd.mix", mixed_name, mixed_bytes);
-            let manager = AssetManager::new(dir.path(), MediaArchiveMode::STOCK_DIGITAL).unwrap();
-            // The retained loose snapshot is the consumed startup source, even
-            // if the physical file changes before the process requests parsing.
-            std::fs::write(dir.path().join(loose_name), b"changed after startup").unwrap();
-            let loaded = manager.load_audio_index().unwrap().unwrap();
-            assert!(loaded.index.get("sample").is_some());
-            assert_eq!(
-                loaded.sources.idx.source_sha256,
-                crate::util::sha256::sha256_hex(&idx)
-            );
-            assert_eq!(
-                loaded.sources.bag.source_sha256,
-                crate::util::sha256::sha256_hex(&bag)
-            );
-            assert_eq!(loaded.sources.idx.payload_len, idx.len());
-            assert_eq!(loaded.sources.bag.payload_len, bag.len());
-            assert_eq!(loaded.sources.idx.entry_id, mix_hash("audio.idx"));
-            assert_eq!(loaded.sources.bag.entry_id, mix_hash("audio.bag"));
-            let (loose, mixed) = if loose_idx {
-                (&loaded.sources.idx, &loaded.sources.bag)
-            } else {
-                (&loaded.sources.bag, &loaded.sources.idx)
-            };
-            assert_eq!(
-                loose.source_archive,
-                format!("loose:{}", dir.path().join(loose_name).display())
-            );
-            assert_eq!(mixed.source_archive, "audiomd.mix");
-        }
-    }
-
-    #[test]
-    fn malformed_selected_audio_index_does_not_retry_base_archive() {
-        let dir = audio_test_install("invalid-audio");
-        let base =
-            crate::assets::audio_bag::test_support::build_idx(&[("base_only", 0, 2, 22050, 4)]);
-        write_audio_archive(&dir, "audiomd.mix", b"truncated", &[1, 2]);
-        write_audio_archive(&dir, "audio.mix", &base, &[3, 4]);
-        let manager = AssetManager::new(dir.path(), MediaArchiveMode::STOCK_DIGITAL).unwrap();
-        if manager.ships_ares() {
-            assert!(
-                manager.load_audio_index().unwrap().is_none(),
-                "Ares skips the malformed pair without opening another audio archive"
-            );
-        } else {
-            assert!(matches!(
-                manager.load_audio_index(),
-                Err(AssetError::ParseError { .. })
-            ));
-        }
     }
 
     #[test]
@@ -2739,6 +3089,35 @@ mod tests {
         assert!(
             !manager.contains("taunts\\tauam01.wav"),
             "the startup loose catalog stays top-level"
+        );
+    }
+
+    /// A share of a loose file of 1 MiB or more maps it and the store keeps
+    /// nothing; a smaller one is read once into the snapshot, so a second
+    /// share or an existence check does not read the disk again.
+    #[test]
+    fn large_loose_files_are_shared_mapped_and_small_ones_from_the_snapshot() {
+        let dir = TestDirectory::new("shared-loose");
+        let big = vec![7u8; 1 << 20];
+        std::fs::write(dir.path().join("big.png"), &big).unwrap();
+        std::fs::write(dir.path().join("small.png"), b"small").unwrap();
+        let manager = empty_manager(dir.path());
+        assert_eq!(manager.get_shared("BIG.PNG").as_deref(), Some(&big[..]));
+        assert_eq!(
+            manager.get_shared("small.png").as_deref(),
+            Some(&b"small"[..])
+        );
+        let kept = |name| manager.loose_asset(name).unwrap().bytes.get().is_some();
+        #[cfg(not(any(
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
+            target_os = "wasi"
+        )))]
+        assert!(!kept("big.png"));
+        assert!(kept("small.png"));
+        std::fs::write(dir.path().join("small.png"), b"other").unwrap();
+        assert_eq!(
+            manager.get_shared("small.png").as_deref(),
+            Some(&b"small"[..])
         );
     }
 
@@ -2787,85 +3166,6 @@ mod tests {
     }
 
     #[test]
-    fn bounded_resolution_keeps_unreadable_loose_fallback_and_archive_borrows() {
-        let dir = TestDirectory::new("bounded-mix-winner");
-        let path = dir.path().join("child.ini");
-        std::fs::write(&path, b"loose").unwrap();
-        let mut manager = empty_manager(dir.path());
-        for (name, bytes) in [("first.mix", &b"archived"[..]), ("second.mix", &b"ok"[..])] {
-            manager.archives.push(NamedArchive {
-                name: name.into(),
-                archive: make_new_format_mix("child.ini", bytes),
-            });
-        }
-        manager.rebuild_indexes();
-        std::fs::remove_file(&path).unwrap();
-        assert!(matches!(
-            manager.resolve_ref_bounded("child.ini", 2),
-            Err(AssetError::ReadLimitExceeded { actual: 8, .. })
-        ));
-        let bounded = manager
-            .resolve_ref_bounded("child.ini", 8)
-            .unwrap()
-            .unwrap();
-        let ordinary = manager.resolve_ref("child.ini").unwrap();
-        assert_eq!(bounded.bytes, b"archived");
-        assert!(std::ptr::eq(bounded.bytes, ordinary.bytes));
-        assert_eq!(bounded.source_archive, "first.mix");
-        assert_eq!(bounded.entry_id, ordinary.entry_id);
-        assert!(
-            manager
-                .resolve_ref_bounded("missing.ini", 0)
-                .unwrap()
-                .is_none()
-        );
-    }
-
-    /// A case-sensitive file system can hold two spellings of one loose file;
-    /// the catalog keeps the first in byte order whatever the directory order.
-    #[test]
-    fn two_spellings_of_a_loose_file_keep_the_first_in_byte_order() {
-        let dir = TestDirectory::new("loose-spellings");
-        for name in ["rulesmd.ini", "RulesMD.ini", "RULESMD.INI"] {
-            std::fs::write(dir.path().join(name), name).expect("loose spelling");
-        }
-        if std::fs::read_dir(dir.path()).unwrap().count() < 3 {
-            return; // A case-insensitive file system holds one spelling.
-        }
-        let manager = empty_manager(dir.path());
-        assert_eq!(manager.get_ref("rulesmd.ini"), Some(&b"RULESMD.INI"[..]));
-    }
-
-    #[test]
-    fn loose_payloads_are_lazy_stable_and_do_not_lock_writable_files() {
-        let dir = TestDirectory::new("mutable-loose");
-        for name in ["SAVE0001.SED", "RandMap.Sed", "RandMap.img", "RandMap.PCX"] {
-            std::fs::write(dir.path().join(name), b"old payload").expect("initial file");
-        }
-        std::fs::write(dir.path().join("empty.bin"), b"").expect("empty file");
-        let manager = empty_manager(dir.path());
-        assert!(manager.contains("RANDMAP.PCX"));
-        assert!(
-            manager
-                .loose_files
-                .values()
-                .all(|file| file.bytes.get().is_none())
-        );
-
-        for name in ["SAVE0001.SED", "RandMap.Sed", "RandMap.img", "RandMap.PCX"] {
-            let path = dir.path().join(name);
-            std::fs::write(&path, b"first lookup").expect("write after catalog creation");
-            let borrowed = manager.get_ref(name).expect("loose payload");
-            assert_eq!(borrowed, b"first lookup");
-            std::fs::write(&path, b"new").expect("truncate while borrowed payload lives");
-            assert_eq!(std::fs::read(&path).expect("current disk bytes"), b"new");
-            assert_eq!(borrowed, b"first lookup", "owned borrow remains stable");
-            assert_eq!(manager.get_ref(name), Some(borrowed));
-        }
-        assert_eq!(manager.get_ref("empty.bin"), Some(&b""[..]));
-    }
-
-    #[test]
     fn unreadable_loose_snapshot_falls_through_all_byte_apis_to_mix() {
         let dir = TestDirectory::new("unreadable-loose");
         let path = dir.path().join("duplicate.shp");
@@ -2898,171 +3198,6 @@ mod tests {
             .expect("sticky fallback");
         assert_eq!(&*cached.bytes, b"archived");
         assert_eq!(&*cached.source_archive, "first.mix");
-    }
-
-    #[test]
-    fn numbered_media_uses_media_plus_one_and_movie_family_fallback() {
-        let directory = TestDirectory::new("numbered-media");
-        directory.write_mix("MAPSMD03.MIX", "md-map.bin", b"md");
-        directory.write_mix("MAPS03.MIX", "base-map.bin", b"base");
-        directory.write_mix("MOVIES03.MIX", "movie.bin", b"movie");
-
-        let mut manager = empty_manager(directory.path());
-        let mode = MediaArchiveMode::Numbered { media_index: 2 };
-        manager
-            .mount_native_map_media(mode)
-            .expect("numbered map media");
-        manager
-            .mount_native_movie_media(mode)
-            .expect("numbered movie fallback");
-
-        assert_eq!(
-            manager.loaded_archive_names(),
-            vec![
-                "mapsmd03.mix".to_string(),
-                "maps03.mix".to_string(),
-                "movies03.mix".to_string(),
-            ]
-        );
-    }
-
-    #[test]
-    fn cd_map_wildcard_uses_md_family_in_native_name_order() {
-        let directory = TestDirectory::new("cd-map-media");
-        directory.write_mix("MAPSMD01.MIX", "one.bin", b"one");
-        directory.write_mix("mapsmd03.mix", "three.bin", b"three");
-        directory.write_mix("MAPS01.MIX", "base.bin", b"base");
-        directory.write_mix("mapsmd02.mix", "two.bin", b"two");
-
-        let mut manager = empty_manager(directory.path());
-        manager
-            .mount_native_map_media(MediaArchiveMode::CdWildcard)
-            .expect("CD wildcard map media");
-
-        // APFS lists these 01, 03, 02.
-        assert_eq!(
-            manager.loaded_archive_names(),
-            ["MAPSMD01.MIX", "mapsmd02.mix", "mapsmd03.mix"]
-        );
-    }
-
-    #[test]
-    fn a_mod_folder_reads_as_if_copied_on_top_of_the_installation() {
-        let install = audio_test_install("mod-under");
-        std::fs::write(install.path().join("rulesmd.ini"), b"game rules").unwrap();
-        std::fs::write(install.path().join("artmd.ini"), b"game art").unwrap();
-        install.write_mix("expandmd50.mix", "unit.shp", b"game unit");
-        let mod_dir = TestDirectory::new("mod-over");
-        std::fs::write(mod_dir.path().join("RULESMD.INI"), b"mod rules").unwrap();
-        mod_dir.write_mix("ExpandMD50.mix", "unit.shp", b"mod unit");
-        mod_dir.write_mix("expandmd60.mix", "new.vxl", b"mod model");
-        std::fs::create_dir(mod_dir.path().join("Taunts")).unwrap();
-        std::fs::write(
-            mod_dir.path().join("Taunts").join("tauam01.wav"),
-            b"mod taunt",
-        )
-        .unwrap();
-
-        let stock = MediaArchiveMode::STOCK_DIGITAL;
-        let modded = AssetManager::with_mod(install.path(), Some(mod_dir.path()), stock).unwrap();
-        assert_eq!(modded.get_ref("rulesmd.ini"), Some(&b"mod rules"[..]));
-        assert_eq!(modded.get_ref("artmd.ini"), Some(&b"game art"[..]));
-        // The mod's archive stands where the installation's of that name did.
-        assert_eq!(modded.get_ref("unit.shp"), Some(&b"mod unit"[..]));
-        assert_eq!(modded.get_ref("new.vxl"), Some(&b"mod model"[..]));
-        assert_eq!(
-            modded.read_install_file("taunts\\tauam01.wav").as_deref(),
-            Some(&b"mod taunt"[..])
-        );
-
-        let original = AssetManager::new(install.path(), stock).unwrap();
-        assert_eq!(original.get_ref("rulesmd.ini"), Some(&b"game rules"[..]));
-        assert_eq!(original.get_ref("unit.shp"), Some(&b"game unit"[..]));
-        assert_eq!(original.get_ref("new.vxl"), None);
-    }
-
-    /// A client folder loads with stock names even beside a complete renamed
-    /// family: other names are declared in `mod.ini`, never guessed.
-    #[test]
-    fn a_client_folder_keeps_stock_names_beside_a_renamed_family() {
-        use crate::map::source::test_support::make_new_format_mix_bytes;
-        use crate::util::mod_package::ModFolder;
-        let files = TestDirectory::new("client-stock-names");
-        std::fs::create_dir_all(files.path().join("Resources")).unwrap();
-        std::fs::write(
-            files.path().join("Resources/ClientDefinitions.ini"),
-            "[Settings]\nMPMapsPath=maps.ini\n",
-        )
-        .unwrap();
-        std::fs::write(files.path().join("maps.ini"), "[GameModes]\n").unwrap();
-        std::fs::write(
-            files.path().join("expandalt99.mix"),
-            make_new_format_mix_bytes(&[
-                ("rulesalt.ini", b"[General]\n"),
-                ("artalt.ini", b"[Unit]\n"),
-                ("aialt.ini", b"[AI]\n"),
-            ]),
-        )
-        .unwrap();
-        let select = |definition: &str| {
-            mod_resources(
-                &ModFolder::loose(files.path().to_owned()),
-                &ModDefinition::parse(definition).unwrap(),
-                &IniRootConfig::default(),
-            )
-            .unwrap()
-        };
-        let stock = select("");
-        assert!(stock.client_install.is_some());
-        assert_eq!(stock.archives, ArchiveNames::default());
-        let declared = select("[Archives]\nExpansionPrefix=expandalt\n");
-        assert_eq!(declared.archives.expansion_prefix, "expandalt");
-    }
-
-    #[test]
-    fn selected_classic_mod_uses_its_rules_and_modes_and_the_base_ai() {
-        use crate::util::{ares_launch::AresSetting, mod_package::ModFolder};
-        let install = audio_test_install("classic-base");
-        install.write_mix("local.mix", "ai.ini", b"[AITriggerTypes]\n");
-        let files = TestDirectory::new("classic-mod");
-        for (name, data) in [
-            ("RuLeS.INI", "[General]\n"),
-            ("ART.ini", "[Vehicle]\n"),
-            (
-                "MPModes.ini",
-                "[Battle]\n1=GUI:Battle,STT:ModeBattle,Alt.ini,standard,true\n",
-            ),
-        ] {
-            std::fs::write(files.path().join(name), data).unwrap();
-        }
-        files.write_mix("Expand50.mix", "Alt.ini", b"[General]\nCrateMinimum=7\n");
-        let folder = ModFolder::loose(files.path().to_owned());
-        let request = mod_resources(
-            &folder,
-            &ModDefinition::default(),
-            &IniRootConfig::default(),
-        )
-        .unwrap();
-        let assets = AssetManager::with_mod_and_ares(
-            install.path(),
-            Some(&folder),
-            MediaArchiveMode::STOCK_DIGITAL,
-            AresSetting::Auto,
-            &request.archives,
-        )
-        .unwrap()
-        .with_resource_config(&request)
-        .unwrap();
-        let roots = assets.ini_roots();
-        assert_eq!(roots.names(), ["rules.ini", "art.ini", "ai.ini"]);
-        assert_eq!(assets.get_ref(roots.ai()), Some(&b"[AITriggerTypes]\n"[..]));
-        assert!(
-            String::from_utf8_lossy(assets.get_ref(roots.modes()).unwrap()).contains("Alt.ini")
-        );
-        assert_eq!(
-            assets.get_ref("Alt.ini"),
-            Some(&b"[General]\nCrateMinimum=7\n"[..])
-        );
     }
 
     /// VERA's Ares setting: Auto ignores the installation's `ares.mix` with
@@ -3111,97 +3246,6 @@ mod tests {
     }
 
     #[test]
-    fn startup_mounts_ecache_then_elocal_archives_between_expansions_and_core() {
-        let install = audio_test_install("ecache-elocal");
-        install.write_mix("expandmd01.mix", "shared.shp", b"expansion");
-        install.write_mix("ECACHE01.MIX", "shared.shp", b"ecache one");
-        install.write_mix("ecachemd02.mix", "cache.shp", b"ecache two");
-        install.write_mix("elocal99.mix", "cache.shp", b"elocal");
-        let mod_dir = TestDirectory::new("ecache-elocal-mod");
-        mod_dir.write_mix("ecachemod.mix", "mod.vxl", b"mod model");
-
-        let stock = MediaArchiveMode::STOCK_DIGITAL;
-        let manager = AssetManager::with_mod(install.path(), Some(mod_dir.path()), stock).unwrap();
-        // An expansion archive is registered first and keeps a shared name.
-        assert_eq!(manager.get_ref("shared.shp"), Some(&b"expansion"[..]));
-        // ECACHE before ELOCAL, each family in listing order; a mod folder's
-        // archives list with the installation's.
-        assert_eq!(manager.get_ref("cache.shp"), Some(&b"ecache two"[..]));
-        assert_eq!(manager.get_ref("mod.vxl"), Some(&b"mod model"[..]));
-        let names = manager.loaded_archive_names();
-        let at = |name: &str| {
-            names
-                .iter()
-                .position(|loaded| loaded.eq_ignore_ascii_case(name))
-                .unwrap_or_else(|| panic!("{name} is registered: {names:?}"))
-        };
-        assert!(at("expandmd01.mix") < at("ECACHE01.MIX"));
-        assert!(at("ECACHE01.MIX") < at("ecachemd02.mix"));
-        assert!(at("ecachemod.mix") < at("elocal99.mix"));
-        assert!(at("elocal99.mix") < at("conqmd.mix"));
-    }
-
-    #[test]
-    fn cd_wildcard_lists_a_mod_folder_merged_into_the_installation() {
-        let install = TestDirectory::new("cd-mod-under");
-        install.write_mix("MAPSMD01.MIX", "one.bin", b"one");
-        install.write_mix("mapsmd03.mix", "three.bin", b"three");
-        let mod_dir = TestDirectory::new("cd-mod-over");
-        mod_dir.write_mix("mapsmd02.mix", "two.bin", b"two");
-        mod_dir.write_mix("MAPSMD03.MIX", "mod-three.bin", b"mod three");
-
-        let mut manager = AssetManager::from_roots(install.path(), Some(mod_dir.path())).unwrap();
-        manager
-            .mount_native_map_media(MediaArchiveMode::CdWildcard)
-            .expect("CD wildcard map media");
-
-        assert_eq!(
-            manager.loaded_archive_names(),
-            ["MAPSMD01.MIX", "mapsmd02.mix", "MAPSMD03.MIX"]
-        );
-        assert_eq!(manager.get_ref("three.bin"), None);
-        assert_eq!(manager.get_ref("mod-three.bin"), Some(&b"mod three"[..]));
-    }
-
-    #[test]
-    fn cd_movie_probe_order_selects_movmd_before_movies_family() {
-        let directory = TestDirectory::new("cd-movie-media");
-        directory.write_mix("MOVIES01.MIX", "base-movie.bin", b"base");
-        directory.write_mix("MOVMD03.MIX", "md-three.bin", b"three");
-        directory.write_mix("MOVMD04.MIX", "md-four.bin", b"four");
-
-        let mut manager = empty_manager(directory.path());
-        manager
-            .mount_native_movie_media(MediaArchiveMode::CdWildcard)
-            .expect("CD wildcard movie media");
-
-        // In native name order, which APFS reverses here.
-        let expected = ["MOVMD03.MIX", "MOVMD04.MIX"];
-
-        assert_eq!(manager.loaded_archive_names(), expected);
-    }
-
-    #[test]
-    fn loose_yro_is_absent_until_scenario_time_registration() {
-        let directory = TestDirectory::new("scenario-yro");
-        directory.write_mix("CUSTOM.YRO", "custom.map", b"[Basic]\nName=Custom");
-        let yro_path = directory.path().join("CUSTOM.YRO");
-
-        let mut manager = empty_manager(directory.path());
-        assert!(manager.lookup_asset_entry("custom.map").is_none());
-
-        assert!(
-            manager
-                .register_loose_yro_archive(&yro_path)
-                .expect("register scenario YRO")
-        );
-        assert_eq!(
-            manager.get_ref("custom.map"),
-            Some(&b"[Basic]\nName=Custom"[..])
-        );
-    }
-
-    #[test]
     fn rejected_saved_load_restores_lookup_authority_and_keeps_resident_bytes() {
         let directory = TestDirectory::new("saved-theater-rollback");
         directory.write_mix("temperat.mix", "tile.bin", b"temperate");
@@ -3239,185 +3283,6 @@ mod tests {
     }
 
     #[test]
-    fn loading_archives_register_md_then_base_once_at_resource_setup() {
-        let mut manager = AssetManager {
-            archives: vec![NamedArchive {
-                name: "base.mix".to_string(),
-                archive: make_new_format_mix("base.bin", b"base"),
-            }],
-            // Deliberately reverse catalogue order: the setup function's named
-            // construction order, not discovery order, controls registration.
-            archive_catalog: vec![
-                NamedArchive {
-                    name: "master.mix -> load.mix".to_string(),
-                    archive: make_new_format_mix("loading.bin", b"base-loading"),
-                },
-                NamedArchive {
-                    name: "master.mix -> loadmd.mix".to_string(),
-                    archive: make_new_format_mix("loading.bin", b"md-loading"),
-                },
-            ],
-            deferred_md_archives: Vec::new(),
-            lookup_index: HashMap::new(),
-            mix_file_cache: Mutex::new(HashMap::new()),
-            loose_files: HashMap::new(),
-            audio_pairs: Vec::new(),
-            ini_roots: Default::default(),
-            archive_names: Default::default(),
-            active_theater: None,
-            active_theater_archives: Vec::new(),
-            active_sidebar_archives: Vec::new(),
-            ra2_dir: PathBuf::new(),
-            mod_dir: None,
-            client_install: None,
-            ares_setting: Default::default(),
-            pinned_names: None,
-        };
-        manager.rebuild_indexes();
-
-        assert!(
-            manager
-                .register_loading_archives()
-                .expect("register loading archives")
-        );
-        assert_eq!(
-            manager.loaded_archive_names(),
-            vec![
-                "base.mix".to_string(),
-                "master.mix -> loadmd.mix".to_string(),
-                "master.mix -> load.mix".to_string(),
-            ]
-        );
-        assert_eq!(manager.get_ref("loading.bin"), Some(&b"md-loading"[..]));
-
-        assert!(
-            manager
-                .register_loading_archives()
-                .expect("repeat loading setup")
-        );
-        assert_eq!(manager.archives.len(), 3);
-    }
-
-    #[test]
-    fn loading_archive_setup_returns_at_each_missing_archive_boundary() {
-        let directory = TestDirectory::new("loading-archive-failure");
-        let mut missing_md = empty_manager(directory.path());
-        missing_md.archive_catalog.push(NamedArchive {
-            name: "master.mix -> load.mix".to_string(),
-            archive: make_new_format_mix("base-loading.bin", b"base"),
-        });
-        assert!(
-            !missing_md
-                .register_loading_archives()
-                .expect("missing MD archive is not an I/O failure")
-        );
-        assert!(missing_md.archives.is_empty());
-
-        let mut missing_base = empty_manager(directory.path());
-        missing_base.archive_catalog.push(NamedArchive {
-            name: "master.mix -> loadmd.mix".to_string(),
-            archive: make_new_format_mix("md-loading.bin", b"md"),
-        });
-        assert!(
-            !missing_base
-                .register_loading_archives()
-                .expect("missing base archive is not an I/O failure")
-        );
-        assert_eq!(
-            missing_base.loaded_archive_names(),
-            vec!["master.mix -> loadmd.mix".to_string()]
-        );
-    }
-
-    #[test]
-    fn load_file_from_mix_cache_survives_theater_replacement_and_normalizes_case() {
-        let mut manager = AssetManager {
-            archives: vec![NamedArchive {
-                name: "base.mix".to_string(),
-                archive: make_new_format_mix("base.bin", b"base"),
-            }],
-            archive_catalog: vec![
-                NamedArchive {
-                    name: "master.mix -> snow.mix".to_string(),
-                    archive: make_new_format_mix("weather.bin", b"snow"),
-                },
-                NamedArchive {
-                    name: "master.mix -> temperat.mix".to_string(),
-                    archive: make_new_format_mix("weather.bin", b"temperate"),
-                },
-            ],
-            deferred_md_archives: Vec::new(),
-            lookup_index: HashMap::new(),
-            mix_file_cache: Mutex::new(HashMap::new()),
-            loose_files: HashMap::new(),
-            audio_pairs: Vec::new(),
-            ini_roots: Default::default(),
-            archive_names: Default::default(),
-            active_theater: None,
-            active_theater_archives: Vec::new(),
-            active_sidebar_archives: Vec::new(),
-            ra2_dir: PathBuf::new(),
-            mod_dir: None,
-            client_install: None,
-            ares_setting: Default::default(),
-            pinned_names: None,
-        };
-        manager.rebuild_indexes();
-        manager
-            .activate_theater_archives("SNOW", &["snow.mix"])
-            .expect("activate snow");
-
-        let first = manager
-            .load_file_from_mix("Weather.Bin")
-            .expect("first MIX load");
-        assert_eq!(&*first.bytes, b"snow");
-
-        manager
-            .activate_theater_archives("TEMPERATE", &["temperat.mix"])
-            .expect("replace theater");
-        assert_eq!(
-            manager
-                .resolve_ref("WEATHER.BIN")
-                .map(|result| result.bytes),
-            Some(&b"temperate"[..])
-        );
-
-        let cached = manager
-            .load_file_from_mix("WEATHER.BIN")
-            .expect("cached MIX load");
-        assert_eq!(&*cached.bytes, b"snow");
-        assert!(Arc::ptr_eq(&first.bytes, &cached.bytes));
-        assert_eq!(cached.source_archive.as_ref(), "master.mix -> snow.mix");
-    }
-
-    #[test]
-    fn first_registered_crc_duplicate_wins() {
-        let directory = TestDirectory::new("first-registered-crc-duplicate");
-        let mut manager = empty_manager(directory.path());
-        manager.append_registered_archive(NamedArchive {
-            name: "first.mix".to_string(),
-            archive: make_new_format_mix("audio.idx", b"first"),
-        });
-        manager.append_registered_archive(NamedArchive {
-            name: "second.mix".to_string(),
-            archive: make_new_format_mix("audio.idx", b"second"),
-        });
-
-        let (bytes, source) = manager
-            .get_with_source("audio.idx")
-            .expect("indexed lookup should find audio.idx");
-        assert_eq!(bytes, b"first");
-        assert_eq!(source, "first.mix");
-
-        let resolved = manager
-            .resolve_ref("audio.idx")
-            .expect("observational resolution should preserve first match");
-        assert_eq!(resolved.bytes, b"first");
-        assert_eq!(resolved.source_archive, "first.mix");
-        assert_eq!(resolved.entry_id, mix_hash("audio.idx"));
-    }
-
-    #[test]
     fn archive_lookup_matches_nested_leaf_aliases() {
         let mut manager = AssetManager {
             archives: vec![NamedArchive {
@@ -3428,6 +3293,7 @@ mod tests {
             deferred_md_archives: Vec::new(),
             lookup_index: HashMap::new(),
             mix_file_cache: Mutex::new(HashMap::new()),
+            room_inis: None,
             loose_files: HashMap::new(),
             audio_pairs: Vec::new(),
             ini_roots: Default::default(),
@@ -3439,6 +3305,9 @@ mod tests {
             mod_dir: None,
             client_install: None,
             ares_setting: Default::default(),
+            kratos_setting: Default::default(),
+            npatch_setting: Default::default(),
+            phobos_setting: Default::default(),
             pinned_names: None,
         };
         manager.rebuild_indexes();
@@ -3458,104 +3327,6 @@ mod tests {
     }
 
     #[test]
-    fn registering_nested_archive_appends_without_displacing_first_winner() {
-        let nested_bytes = make_new_format_mix_bytes("duplicate.bin", b"late");
-        let mut manager = AssetManager {
-            archives: vec![
-                NamedArchive {
-                    name: "early.mix".to_string(),
-                    archive: make_new_format_mix("duplicate.bin", b"early"),
-                },
-                NamedArchive {
-                    name: "master.mix".to_string(),
-                    archive: make_new_format_mix("audio.mix", &nested_bytes),
-                },
-            ],
-            archive_catalog: Vec::new(),
-            deferred_md_archives: Vec::new(),
-            lookup_index: HashMap::new(),
-            mix_file_cache: Mutex::new(HashMap::new()),
-            loose_files: HashMap::new(),
-            audio_pairs: Vec::new(),
-            ini_roots: Default::default(),
-            archive_names: Default::default(),
-            active_theater: None,
-            active_theater_archives: Vec::new(),
-            active_sidebar_archives: Vec::new(),
-            ra2_dir: PathBuf::new(),
-            mod_dir: None,
-            client_install: None,
-            ares_setting: Default::default(),
-            pinned_names: None,
-        };
-        manager.rebuild_indexes();
-        manager.catalog_named_nested_archives();
-
-        manager
-            .load_nested("audio.mix")
-            .expect("named child archive should register");
-
-        assert_eq!(manager.loaded_archive_names()[2], "master.mix -> audio.mix");
-        let (bytes, source) = manager
-            .get_with_source("duplicate.bin")
-            .expect("duplicate should resolve");
-        assert_eq!(bytes, b"early");
-        assert_eq!(source, "early.mix");
-    }
-
-    #[test]
-    fn neutral_archive_registration_preserves_md_first_winner() {
-        let mut manager = AssetManager {
-            archives: Vec::new(),
-            archive_catalog: vec![
-                NamedArchive {
-                    name: "ra2md.mix -> ntrlmd.mix".to_string(),
-                    archive: make_new_format_mix("duplicate.shp", b"yr"),
-                },
-                NamedArchive {
-                    name: "ra2.mix -> neutral.mix".to_string(),
-                    archive: make_new_format_mix("duplicate.shp", b"base"),
-                },
-            ],
-            deferred_md_archives: Vec::new(),
-            lookup_index: HashMap::new(),
-            mix_file_cache: Mutex::new(HashMap::new()),
-            loose_files: HashMap::new(),
-            audio_pairs: Vec::new(),
-            ini_roots: Default::default(),
-            archive_names: Default::default(),
-            active_theater: None,
-            active_theater_archives: Vec::new(),
-            active_sidebar_archives: Vec::new(),
-            ra2_dir: PathBuf::new(),
-            mod_dir: None,
-            client_install: None,
-            ares_setting: Default::default(),
-            pinned_names: None,
-        };
-        manager.rebuild_indexes();
-
-        assert!(
-            manager
-                .register_neutral_archives()
-                .expect("register neutral pair")
-        );
-        assert_eq!(
-            manager.loaded_archive_names(),
-            [
-                "ra2md.mix -> ntrlmd.mix".to_string(),
-                "ra2.mix -> neutral.mix".to_string(),
-            ]
-        );
-
-        let loaded = manager
-            .load_file_from_mix("DUPLICATE.SHP")
-            .expect("registered neutral asset");
-        assert_eq!(&*loaded.bytes, b"yr");
-        assert_eq!(loaded.source_archive.as_ref(), "ra2md.mix -> ntrlmd.mix");
-    }
-
-    #[test]
     fn neutral_archive_registration_stops_when_md_archive_is_missing() {
         let mut manager = AssetManager {
             archives: Vec::new(),
@@ -3566,6 +3337,7 @@ mod tests {
             deferred_md_archives: Vec::new(),
             lookup_index: HashMap::new(),
             mix_file_cache: Mutex::new(HashMap::new()),
+            room_inis: None,
             loose_files: HashMap::new(),
             audio_pairs: Vec::new(),
             ini_roots: Default::default(),
@@ -3577,6 +3349,9 @@ mod tests {
             mod_dir: None,
             client_install: None,
             ares_setting: Default::default(),
+            kratos_setting: Default::default(),
+            npatch_setting: Default::default(),
+            phobos_setting: Default::default(),
             pinned_names: None,
         };
         manager.rebuild_indexes();
@@ -3587,165 +3362,6 @@ mod tests {
                 .expect("missing MD archive is the native optional path")
         );
         assert!(manager.load_file_from_mix("BASE-ONLY.SHP").is_none());
-    }
-
-    #[test]
-    fn load_file_from_mix_fills_from_loose_before_mix_and_stays_sticky() {
-        let mut manager = AssetManager {
-            archives: vec![NamedArchive {
-                name: "first.mix".to_string(),
-                archive: make_new_format_mix("ra2md.csf", b"archived"),
-            }],
-            archive_catalog: Vec::new(),
-            deferred_md_archives: Vec::new(),
-            lookup_index: HashMap::new(),
-            mix_file_cache: Mutex::new(HashMap::new()),
-            loose_files: HashMap::from([(
-                "ra2md.csf".to_string(),
-                LooseAsset {
-                    path: PathBuf::from("RA2MD.CSF"),
-                    source_name: "loose:RA2MD.CSF".to_string(),
-                    bytes: OnceLock::from(Some(Arc::from(&b"loose"[..]))),
-                    installation_copy: None,
-                },
-            )]),
-            audio_pairs: Vec::new(),
-            ini_roots: Default::default(),
-            archive_names: Default::default(),
-            active_theater: None,
-            active_theater_archives: Vec::new(),
-            active_sidebar_archives: Vec::new(),
-            ra2_dir: PathBuf::new(),
-            mod_dir: None,
-            client_install: None,
-            ares_setting: Default::default(),
-            pinned_names: None,
-        };
-        manager.rebuild_indexes();
-
-        assert!(manager.contains("Ra2Md.CsF"));
-        let (bytes, source) = manager
-            .get_with_source("Ra2Md.CsF")
-            .expect("case-insensitive loose file should resolve");
-        assert_eq!(bytes, b"loose");
-        assert_eq!(source, "loose:RA2MD.CSF");
-
-        let first = manager
-            .load_file_from_mix("RA2MD.CSF")
-            .expect("loose file should fill cache before registered MIX");
-        assert_eq!(&*first.bytes, b"loose");
-        assert_eq!(first.source_archive.as_ref(), "loose:RA2MD.CSF");
-        assert_eq!(first.entry_id, mix_hash("RA2MD.CSF"));
-
-        manager.loose_files.clear();
-        assert_eq!(
-            manager.resolve_ref("RA2MD.CSF").map(|found| found.bytes),
-            Some(&b"archived"[..])
-        );
-        let cached = manager
-            .load_file_from_mix("ra2md.csf")
-            .expect("cached loose winner");
-        assert_eq!(&*cached.bytes, b"loose");
-        assert!(Arc::ptr_eq(&first.bytes, &cached.bytes));
-        assert_eq!(cached.source_archive.as_ref(), "loose:RA2MD.CSF");
-    }
-
-    #[test]
-    fn theater_group_replaces_old_archives_and_repeated_identity_is_noop() {
-        let mut manager = AssetManager {
-            archives: vec![NamedArchive {
-                name: "base.mix".to_string(),
-                archive: make_new_format_mix("base.bin", b"base"),
-            }],
-            archive_catalog: vec![
-                NamedArchive {
-                    name: "master.mix -> snow.mix".to_string(),
-                    archive: make_new_format_mix("snow.bin", b"snow"),
-                },
-                NamedArchive {
-                    name: "master.mix -> temperat.mix".to_string(),
-                    archive: make_new_format_mix("temperate.bin", b"temperate"),
-                },
-            ],
-            deferred_md_archives: Vec::new(),
-            lookup_index: HashMap::new(),
-            mix_file_cache: Mutex::new(HashMap::new()),
-            loose_files: HashMap::new(),
-            audio_pairs: Vec::new(),
-            ini_roots: Default::default(),
-            archive_names: Default::default(),
-            active_theater: None,
-            active_theater_archives: Vec::new(),
-            active_sidebar_archives: Vec::new(),
-            ra2_dir: PathBuf::new(),
-            mod_dir: None,
-            client_install: None,
-            ares_setting: Default::default(),
-            pinned_names: None,
-        };
-        manager.rebuild_indexes();
-
-        manager
-            .activate_theater_archives("SNOW", &["snow.mix"])
-            .expect("snow group");
-        assert!(manager.contains("snow.bin"));
-        assert_eq!(manager.archives.len(), 2);
-
-        manager
-            .activate_theater_archives("snow", &["snow.mix"])
-            .expect("same theater is a no-op");
-        assert_eq!(manager.archives.len(), 2);
-
-        manager
-            .activate_theater_archives("TEMPERATE", &["temperat.mix"])
-            .expect("temperate group");
-        assert!(!manager.contains("snow.bin"));
-        assert!(manager.contains("temperate.bin"));
-        assert_eq!(manager.archives.len(), 2);
-    }
-
-    #[test]
-    fn theater_group_skips_malformed_middle_slot_and_commits_new_identity() {
-        let directory = TestDirectory::new("theater-middle-failure");
-        directory.write_mix("snow.mix", "snow.bin", b"snow");
-        directory.write_mix("temperat.mix", "temperate.bin", b"temperate");
-        std::fs::write(directory.path().join("tem.mix"), b"not a MIX")
-            .expect("write malformed middle archive");
-        directory.write_mix("isotemmd.mix", "iso-md.bin", b"iso-md");
-
-        let mut manager = empty_manager(directory.path());
-        manager
-            .activate_theater_archives("SNOW", &["snow.mix"])
-            .expect("activate initial snow group");
-        manager
-            .activate_theater_archives(
-                "TEMPERATE",
-                &["temperat.mix", "tem.mix", "isotemmd.mix", "isotemp.mix"],
-            )
-            .expect("malformed optional slot is skipped");
-
-        assert_eq!(manager.active_theater.as_deref(), Some("TEMPERATE"));
-        assert_eq!(
-            manager.active_theater_archives,
-            ["temperat.mix", "isotemmd.mix"]
-        );
-        assert_eq!(
-            manager.registered_archive_names(),
-            ["temperat.mix", "isotemmd.mix"]
-        );
-        assert!(!manager.contains("snow.bin"));
-        assert_eq!(manager.get_ref("iso-md.bin"), Some(&b"iso-md"[..]));
-
-        manager
-            .activate_theater_archives(
-                "temperate",
-                &["temperat.mix", "tem.mix", "isotemmd.mix", "isotemp.mix"],
-            )
-            .expect("same theater is a no-op");
-        assert_eq!(
-            manager.registered_archive_names(),
-            ["temperat.mix", "isotemmd.mix"]
-        );
     }
 }
 

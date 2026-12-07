@@ -10,12 +10,12 @@
 
 use crate::util::native_x87::adjust_for_z_standard;
 
-pub(crate) type CellCoord = [i16; 2];
+pub type CellCoord = [i16; 2];
 
 /// Values read by the native depth helpers. `coord` is the resolved CellClass's
 /// stored coordinate, which can differ from the request under fixed-slot aliasing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct DepthCell {
+pub struct DepthCell {
     pub coord: CellCoord,
     pub level: i8,
     pub fixed_deck_z: Option<i32>,
@@ -49,14 +49,14 @@ impl Default for DepthCell {
 }
 
 impl DepthCell {
-    pub(crate) fn deck_z(self, floor: i32) -> i32 {
+    pub fn deck_z(self, floor: i32) -> i32 {
         self.fixed_deck_z
             .unwrap_or_else(|| floor.wrapping_add(crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS))
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct FootDepthContext {
+pub struct FootDepthContext {
     /// Native ObjectClass +0x1B8 coordinate, truncated from raw location leptons.
     pub cell: CellCoord,
     pub on_bridge: bool,
@@ -85,7 +85,7 @@ impl Default for FootDepthContext {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct FootDepthCoefficients {
+pub struct FootDepthCoefficients {
     pub cliff: i32,
     pub column: i32,
     pub tunnel: i32,
@@ -105,7 +105,7 @@ impl Default for FootDepthCoefficients {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct FootDepthTerms {
+pub struct FootDepthTerms {
     pub column_score: i32,
     pub tunnel_score: i32,
     pub cliff_score: i32,
@@ -327,7 +327,7 @@ impl<F: FnMut(CellCoord) -> DepthCell> Cells<F> {
 /// Evaluate selectors in the same order as 0x004DAFC0. The signed maximum
 /// includes a zero bridge candidate only when the bridge predicate is false.
 /// `lookup` must be a pure read: each cell is looked up once.
-pub(crate) fn foot_depth_terms(
+pub fn foot_depth_terms(
     context: FootDepthContext,
     coefficients: FootDepthCoefficients,
     lookup: impl FnMut(CellCoord) -> DepthCell,
@@ -358,7 +358,7 @@ pub(crate) fn foot_depth_terms(
     }
 }
 
-pub(crate) fn foot_z_adjust(
+pub fn foot_z_adjust(
     context: FootDepthContext,
     coefficients: FootDepthCoefficients,
     lookup: impl FnMut(CellCoord) -> DepthCell,
@@ -370,7 +370,7 @@ pub(crate) fn foot_z_adjust(
 /// The bridge arm consumes raw 0x703B10 / 0x703E70 results, independently of
 /// ZFudge coefficients. The other arm is NavCom plus radio slot zero's
 /// WeaponsFactory building.
-pub(crate) fn unit_composite_split(
+pub fn unit_composite_split(
     context: FootDepthContext,
     too_big: bool,
     navigating_to_weapons_factory: bool,
@@ -495,72 +495,6 @@ mod tests {
         // coordinate before the north pointer is used to construct step two.
         assert_eq!(cells.tunnel_score(context), 1);
         assert_eq!(&probes[probes.len() - 2..], &[[9, 9], [8, 10]]);
-    }
-
-    #[test]
-    fn an_evaluation_looks_each_cell_up_once() {
-        let mut probes = Vec::new();
-        foot_depth_terms(
-            FootDepthContext {
-                cell: [10, 10],
-                ..Default::default()
-            },
-            FootDepthCoefficients::default(),
-            |coord| {
-                probes.push(coord);
-                // Ramps, bridge flags and tubes make every selector read.
-                DepthCell {
-                    coord,
-                    ramp: 1,
-                    flags: 0x500,
-                    low_bridge: true,
-                    ..Default::default()
-                }
-            },
-        );
-        let distinct: std::collections::BTreeSet<_> = probes.iter().collect();
-        assert_eq!(probes.len(), distinct.len(), "{probes:?}");
-    }
-
-    #[test]
-    fn first_present_overlay_wins_and_tall_tile_only_changes_cardinal_base() {
-        let context = FootDepthContext {
-            cell: [10, 10],
-            ..Default::default()
-        };
-        let cells = |coord| DepthCell {
-            coord,
-            ramp: u8::from(coord == [10, 10]),
-            overlay_rock: match coord {
-                [10, 11] => Some(false),
-                [11, 10] => Some(true),
-                _ => None,
-            },
-            tmp_height: 100,
-            ..Default::default()
-        };
-        assert_eq!(
-            foot_depth_terms(context, Default::default(), cells).additional_z,
-            -1
-        );
-        for (facing_u16, expected) in [(0, -2), (8192, -1)] {
-            assert_eq!(
-                foot_depth_terms(
-                    FootDepthContext {
-                        facing_u16,
-                        ..context
-                    },
-                    Default::default(),
-                    |coord| DepthCell {
-                        coord,
-                        tmp_height: 37,
-                        ..Default::default()
-                    }
-                )
-                .additional_z,
-                expected
-            );
-        }
     }
 
     #[test]

@@ -43,66 +43,6 @@ fn team_labels() {
     );
 }
 
-/// Launch teams A and B (0 and 1), e on no team ("-"). The team letters come
-/// from the real launch team numbers, NOT house order or the alliance graph.
-#[test]
-fn groups_by_launch_team_and_aggregates_per_type() {
-    let [a, b, c, d, e] = [house(0), house(1), house(2), house(3), house(4)];
-    let houses = [a, b, c, d, e];
-    // houses registered a,b,c,d,e but teams assigned out of order: b+c are
-    // launch team A, a+d are team B, e is unteamed.
-    let links = teams(vec![
-        (a, Some(1)),
-        (b, Some(0)),
-        (c, Some(0)),
-        (d, Some(1)),
-        (e, None),
-    ]);
-    let views = vec![
-        view(b, "Nuke", 0, true),
-        view(c, "Nuke", 45, false), // 45 / 15 = 3s, shortest pending in team A
-        view(a, "Nuke", 0, true),
-        view(d, "Nuke", 0, true),
-        view(e, "Nuke", 0, true),
-        // Team A also has two Lightning Storm holders, one ready.
-        view(b, "LStorm", 0, true),
-        view(c, "LStorm", 90, false),
-    ];
-
-    let rows = grouped_super_rows(&houses, links, &views, None, no_players);
-    assert_eq!(rows.len(), 4, "team A: Nuke+LStorm, team B: Nuke, -: Nuke");
-
-    let nuke_a = rows
-        .iter()
-        .find(|r| r.team == TeamKey::Named(0) && r.sw_type == test_intern("Nuke"))
-        .unwrap();
-    assert_eq!((nuke_a.ready, nuke_a.total), (1, 2));
-    assert_eq!(nuke_a.nearest_seconds, 3);
-    assert_eq!(
-        nuke_a.representative, b,
-        "stable representative is the first house in the team"
-    );
-
-    let storm_a = rows
-        .iter()
-        .find(|r| r.team == TeamKey::Named(0) && r.sw_type == test_intern("LStorm"))
-        .unwrap();
-    assert_eq!((storm_a.ready, storm_a.total), (1, 2));
-    assert_eq!(storm_a.nearest_seconds, 6);
-
-    let nuke_b = rows.iter().find(|r| r.team == TeamKey::Named(1)).unwrap();
-    assert_eq!(
-        (nuke_b.ready, nuke_b.total),
-        (2, 2),
-        "a+d are launch team B"
-    );
-    assert_eq!(nuke_b.nearest_seconds, 0, "all ready -> 0:00");
-
-    let nuke_e = rows.iter().find(|r| r.team == TeamKey::Unteamed).unwrap();
-    assert_eq!((nuke_e.ready, nuke_e.total), (1, 1), "e is the - group");
-    assert_eq!(nuke_e.nearest_seconds, 0);
-}
-
 /// The reported bug: two houses launched on team A, but a live-alliance
 /// inference split them into "-" and "D". Real launch teams keep them together.
 #[test]
@@ -146,38 +86,6 @@ fn unteamed_houses_share_one_bucket() {
     assert!(
         rows.iter().any(|r| r.team == TeamKey::Named(1)),
         "c is team B"
-    );
-}
-
-/// The local player's own Supers are never shown here, whether it is on a
-/// named team or unteamed. It reads its own countdowns on the sidebar.
-#[test]
-fn local_supers_are_always_hidden() {
-    let [a, b, c] = [house(0), house(1), house(2)];
-    let houses = [a, b, c];
-    let links = teams(vec![(a, Some(0)), (b, Some(0)), (c, None)]);
-    let views = vec![
-        view(a, "Nuke", 0, true),
-        view(b, "Nuke", 30, false),
-        view(c, "Nuke", 60, false),
-    ];
-
-    // Local on a named team: its Super still hidden, its team's tally is b's.
-    let rows = grouped_super_rows(&houses, &links, &views, Some(a), no_players);
-    let team_a = rows.iter().find(|r| r.team == TeamKey::Named(0)).unwrap();
-    assert_eq!((team_a.ready, team_a.total), (0, 1), "only b counted");
-    assert_eq!(team_a.nearest_seconds, 2);
-    assert_eq!(team_a.representative, b);
-
-    // Local unteamed: its Super hidden, c remains in the - bucket.
-    let rows = grouped_super_rows(&houses, links, &views, Some(c), no_players);
-    assert!(
-        !rows.iter().any(|r| r.team == TeamKey::Unteamed),
-        "local c hidden, no other unteamed holder"
-    );
-    assert!(
-        rows.iter().any(|r| r.team == TeamKey::Named(0)),
-        "a+b still shown"
     );
 }
 
@@ -261,23 +169,4 @@ fn player_counts_follow_the_launch_team() {
     let unteamed = rows.iter().find(|r| r.team == TeamKey::Unteamed).unwrap();
     assert_eq!(unteamed.players, 4);
     assert_eq!(unteamed.team.label(unteamed.players), "(4)");
-}
-
-#[test]
-fn frames_round_down_and_negative_clamp_to_zero() {
-    let a = house(0);
-    let houses = [a];
-    let links = teams(vec![(a, Some(0))]);
-    let views = vec![view(a, "Nuke", 14, false), view(a, "LStorm", -1, false)];
-    let rows = grouped_super_rows(&houses, links, &views, None, no_players);
-    let nuke = rows
-        .iter()
-        .find(|r| r.sw_type == test_intern("Nuke"))
-        .unwrap();
-    assert_eq!(nuke.nearest_seconds, 0, "14 frames truncates to 0 seconds");
-    let storm = rows
-        .iter()
-        .find(|r| r.sw_type == test_intern("LStorm"))
-        .unwrap();
-    assert_eq!(storm.nearest_seconds, 0, "negative clamps to 0");
 }

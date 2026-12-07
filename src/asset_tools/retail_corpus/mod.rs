@@ -156,7 +156,11 @@ fn audio_bag_total(am: &AssetManager) -> Result<usize, String> {
                 failures.push(format!("{mix_name}: entry '{name}' failed lookup"));
                 continue;
             };
-            if decode_bag_audio(entry, data).is_none() {
+            #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+            let decoded = decode_bag_audio(entry, data);
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            let decoded = decode_bag_audio(entry, &data);
+            if decoded.is_none() {
                 failures.push(format!(
                     "{mix_name}: entry '{name}' ({} bytes, flags {:#x}) failed to decode",
                     entry.size, entry.flags
@@ -197,8 +201,20 @@ fn reject_ambient_write() -> Result<(), String> {
 #[cfg(test)]
 fn required_corpus() -> AssetManager {
     reject_ambient_write().expect("read-only retail validation");
-    let (root, _) =
-        super::root::resolve_ra2_dir(None).expect("retail corpus requires RA2_DIR or config.toml");
+    // Tests run from this crate's folder, so the checkout's config.toml is
+    // read from the checkout root rather than the working directory.
+    let configured = std::env::var("RA2_DIR")
+        .ok()
+        .filter(|dir| !dir.trim().is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            crate::test_fixture::game_config()
+                .ok()
+                .map(|config| config.paths.ra2_dir)
+        })
+        .expect("retail corpus requires RA2_DIR or the checkout's config.toml");
+    let (root, _) = super::root::resolve_ra2_dir(Some(&configured))
+        .expect("retail corpus requires an existing retail directory");
     super::root::open_manager(
         &root,
         true,

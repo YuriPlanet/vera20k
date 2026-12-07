@@ -10,7 +10,8 @@ use crate::render::palette_textures::PaletteSet;
 use crate::render::sprite_atlas::SpriteAtlas;
 use crate::render::terrain_draw::{
     DestinationEditCommand, IntervalDraw, PackedComposite, PackedCompositePiece, PackedSpriteKind,
-    SurfaceLineBatch, TerrainBatchStats, TerrainDrawRenderer, packed_joins_waves,
+    SurfaceLineBatch, TerrainBatchStats, TerrainDrawRenderer, TranslucentShpCommand,
+    packed_joins_waves, translucent_shp_eligible,
 };
 use crate::render::unit_atlas::UnitAtlas;
 use crate::render::unit_pose_cache::VxlPoseFrameCache;
@@ -37,6 +38,7 @@ enum StageItem<'a> {
         index: u32,
     },
     Packed(PackedComposite<'a>),
+    TranslucentShp(TranslucentShpCommand),
     Edit(DestinationEditCommand),
     /// A record of this frame's prepared combat-light renderer.
     Light(usize),
@@ -74,7 +76,7 @@ pub(super) fn draw_native_object_pass<'a>(
         &'a wgpu::Buffer,
         Option<&'a crate::render::batch::BatchTexture>,
     )>,
-    lights: Option<&'a crate::render::combat_light::CombatLightRenderer>,
+    mut lights: Option<&mut crate::render::combat_light::CombatLightRenderer>,
 ) -> TerrainBatchStats {
     let mut stats = TerrainBatchStats::default();
     assert_eq!(
@@ -142,7 +144,6 @@ pub(super) fn draw_native_object_pass<'a>(
         palette_set,
         zshape,
         extras,
-        lights,
     };
     let mut stages =
         ObjectStages::new([camera.screen_size[0] as u32, camera.screen_size[1] as u32]);
@@ -164,7 +165,9 @@ pub(super) fn draw_native_object_pass<'a>(
                 continue;
             }
             ObjectTexture::CombatLight(index) => {
-                let lights = lights.expect("a System light has this frame's prepared renderer");
+                let lights = lights
+                    .as_deref()
+                    .expect("a System light has this frame's prepared renderer");
                 let record = ground.light_record_base + index;
                 if let Some(rect) = lights.footprint(record, tactical) {
                     stages.push(StageKind::Light, rect, StageItem::Light(record));
@@ -177,7 +180,12 @@ pub(super) fn draw_native_object_pass<'a>(
                 if extras.is_none() {
                     // Without an overlay or buffer no status store draws.
                 } else if super::object_extras::has_pulse_marker(status, &ground.extras_instances) {
-                    stats.accumulate(replay.draw(encoder, terrain, stages.take()));
+                    stats.accumulate(replay.draw(
+                        encoder,
+                        terrain,
+                        lights.as_deref_mut(),
+                        stages.take(),
+                    ));
                     super::object_extras::draw_status_runs(
                         encoder,
                         color,
@@ -211,23 +219,23 @@ pub(super) fn draw_native_object_pass<'a>(
             // See procedural_drawing_oracle/translucent_blitter_a.md.
             let start = cursor;
             cursor = packed_span_end(runs, cursor);
-            let pieces: Vec<_> = runs[start..cursor]
-                .iter()
-                .flat_map(|run| {
-                    let binding = packed_binding(run.target);
-                    (run.start..run.start + run.count).filter_map(move |index| {
-                        let (source, material, kind) = binding?;
-                        Some(PackedCompositePiece {
-                            index,
-                            instance: &ground.instances[index as usize],
-                            source,
-                            material,
-                            kind,
+            if is_voxel_target(run.target) {
+                let pieces: Vec<_> = runs[start..cursor]
+                    .iter()
+                    .flat_map(|run| {
+                        let binding = packed_binding(run.target);
+                        (run.start..run.start + run.count).filter_map(move |index| {
+                            let (source, material, kind) = binding?;
+                            Some(PackedCompositePiece {
+                                index,
+                                instance: &ground.instances[index as usize],
+                                source,
+                                material,
+                                kind,
+                            })
                         })
                     })
-                })
-                .collect();
-            if is_voxel_target(run.target) {
+                    .collect();
                 plan_packed(
                     &mut stages,
                     terrain,
@@ -237,18 +245,55 @@ pub(super) fn draw_native_object_pass<'a>(
                         render_z: run.render_z,
                     },
                 );
-            } else {
+            } else if let Some((source, material, kind)) = packed_binding(run.target) {
+                let translucent_slot = match run.target {
+                    ObjectTexture::ShpPage(page) => Some(page + 1),
+                    ObjectTexture::TerrainShp(crate::render::terrain_draw::TerrainPiece::Body) => {
+                        Some(0)
+                    }
+                    _ => None,
+                };
+                #[cfg(test)]
+                let fast_translucent = !super::object_stages::SERIAL.get();
+                #[cfg(not(test))]
+                let fast_translucent = true;
                 // Every SHP instance remains its own original source blit.
-                for piece in pieces {
-                    plan_packed(
-                        &mut stages,
-                        terrain,
-                        tactical,
-                        PackedComposite {
-                            pieces: vec![piece],
-                            render_z: run.render_z,
-                        },
-                    );
+                for index in run.start..run.start + run.count {
+                    let instance = &ground.instances[index as usize];
+                    if fast_translucent
+                        && let Some(atlas_slot) = translucent_slot
+                        && kind == PackedSpriteKind::Shp
+                        && translucent_shp_eligible(instance, run.render_z)
+                    {
+                        if let Some(rect) = terrain.piece_footprint(instance, tactical) {
+                            stages.push(
+                                StageKind::TranslucentShp,
+                                rect,
+                                StageItem::TranslucentShp(TranslucentShpCommand {
+                                    index,
+                                    render_z: run.render_z,
+                                    atlas_slot,
+                                }),
+                            );
+                        }
+                    } else {
+                        let piece = PackedCompositePiece {
+                            index,
+                            instance,
+                            source,
+                            material,
+                            kind,
+                        };
+                        plan_packed(
+                            &mut stages,
+                            terrain,
+                            tactical,
+                            PackedComposite {
+                                pieces: vec![piece],
+                                render_z: run.render_z,
+                            },
+                        );
+                    }
                 }
             }
             continue;
@@ -313,7 +358,7 @@ pub(super) fn draw_native_object_pass<'a>(
         }
         cursor += 1;
     }
-    stats.accumulate(replay.draw(encoder, terrain, stages.take()));
+    stats.accumulate(replay.draw(encoder, terrain, lights, stages.take()));
     stats
 }
 
@@ -355,14 +400,15 @@ struct StageReplay<'a> {
         &'a wgpu::Buffer,
         Option<&'a crate::render::batch::BatchTexture>,
     )>,
-    lights: Option<&'a crate::render::combat_light::CombatLightRenderer>,
 }
 
 impl StageReplay<'_> {
+    /// Replay `stages`; `lights` edits the light stages' records.
     fn draw(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         terrain: &mut TerrainDrawRenderer,
+        mut lights: Option<&mut crate::render::combat_light::CombatLightRenderer>,
         stages: Vec<(StageKind, Vec<StageItem<'_>>)>,
     ) -> TerrainBatchStats {
         let mut stats = TerrainBatchStats::default();
@@ -477,6 +523,28 @@ impl StageReplay<'_> {
                     stats.accumulate(span);
                     tail = span_tail;
                 }
+                StageKind::TranslucentShp => {
+                    let commands: Vec<_> = items
+                        .into_iter()
+                        .map(|item| match item {
+                            StageItem::TranslucentShp(command) => command,
+                            _ => unreachable!("a translucent SHP stage holds translucent commands"),
+                        })
+                        .collect();
+                    let (span, span_tail) = terrain.draw_translucent_span(
+                        encoder,
+                        self.color,
+                        self.depth,
+                        self.batch,
+                        &atlas,
+                        buffer(),
+                        &self.ground.instances,
+                        &commands,
+                        self.tactical,
+                    );
+                    stats.accumulate(span);
+                    tail = span_tail;
+                }
                 StageKind::EditReadOnly | StageKind::EditReadWrite | StageKind::DepthTested => {
                     let commands = items.into_iter().map(|item| match item {
                         StageItem::Edit(command) => command,
@@ -504,7 +572,9 @@ impl StageReplay<'_> {
                             _ => unreachable!("a light stage holds light records"),
                         })
                         .collect();
-                    let lights = self.lights.expect("a planned light has its renderer");
+                    let lights = lights
+                        .as_deref_mut()
+                        .expect("a planned light has its renderer");
                     let passes = lights.draw_records(encoder, self.tactical, &records);
                     terrain.note_external_passes(encoder, passes);
                 }

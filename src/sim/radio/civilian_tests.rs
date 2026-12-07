@@ -6,6 +6,9 @@ use crate::sim::combat::TargetKind;
 use crate::sim::command::Command;
 use crate::sim::components::NavTargetRef;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::world::entry_click_action;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::rng_state;
 use crate::sim::world::{EntryBaseAction, EntryClickAction, FrameEffects, Simulation};
 
 /// Infantry51D455 can retarget the paid Walk head without dropping the Enter
@@ -39,7 +42,7 @@ fn civilian_scatter_into_gate_requests_aircraft_retreat_without_boarding() {
             crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true),
         );
         sim.session.game_options_mut_for_test().short_game = false;
-        sim.intern_rule_type_ids(rules);
+        intern_rule_type_ids(&mut sim.interner, rules);
         sim.resolve_type_handles(rules);
         let gate = sim
             .spawn_object_with_overlay_registry(
@@ -76,7 +79,20 @@ fn civilian_scatter_into_gate_requests_aircraft_retreat_without_boarding() {
         }
         assert!(sim.substrate.entities.get(gate).unwrap().is_open_gate());
         assert_eq!(
-            sim.entry_click_action(man, plane, EntryBaseAction::Select, rules),
+            entry_click_action(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.house_alliances,
+                &sim.team_script_vm,
+                &sim.houses,
+                &sim.ares_tunnels,
+                man,
+                plane,
+                EntryBaseAction::Select,
+                rules
+            ),
             Some(EntryClickAction::Enter)
         );
         assert!(sim.apply_command(
@@ -195,7 +211,7 @@ fn civilian_scatter_into_gate_requests_aircraft_retreat_without_boarding() {
         )
     };
     let door_ticks = rules.object("CARGOPLANE").unwrap().deploy_time_ticks as i32;
-    let rng = sim.rng_state();
+    let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     for sender in [None, Some(plane)] {
         let aircraft = sim.substrate.entities.get_mut(plane).unwrap();
         aircraft.open_door(0, now);
@@ -232,5 +248,8 @@ fn civilian_scatter_into_gate_requests_aircraft_retreat_without_boarding() {
     );
     assert!(aircraft.attack_target.target().is_none());
     assert!(aircraft.navigation.nav_com().is_none());
-    assert_eq!(sim.rng_state(), rng);
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+        rng
+    );
 }

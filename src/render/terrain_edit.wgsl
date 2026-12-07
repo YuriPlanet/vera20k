@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
 // Terrain DrawIt 0071C304/0071C34E and Bullet DrawIt 00468090. Shared palette,
 // native row walker and SHP projection precede this source. Terrain stores Z;
 // Bullet uses the same signed admission with pipeline depth writes disabled.
@@ -90,6 +94,8 @@ struct ReplayedPixel { index: u32, texel: vec2i, candidate: i32 };
 // nothing. Only quads on whole pixels at zoom 1 with a texel per pixel are
 // replayed (`replays` in terrain_draw.rs): every centre lies half a texel and
 // half a row inside them, so these equal the edit's own interpolated values.
+// A zoomed world camera never replays (its overlapping edits draw a wave
+// each), so `position` here is always a world pixel.
 fn replayed_pixel(edit: EditRecord, position: vec2f) -> ReplayedPixel {
     var none: ReplayedPixel;
     let p = vec2u(position);

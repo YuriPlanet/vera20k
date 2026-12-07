@@ -8,7 +8,7 @@ use crate::render::gpu::GpuContext;
 use wgpu::util::DeviceExt;
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum ChronoScreenDraw {
+pub enum ChronoScreenDraw {
     Warp { step: i32, duration: i32 },
     White,
     Restore,
@@ -33,7 +33,7 @@ struct Params {
     rows: u32,
 }
 
-pub(crate) struct ChronoScreenRenderer {
+pub struct ChronoScreenRenderer {
     snapshot: wgpu::Texture,
     group: wgpu::BindGroup,
     params: wgpu::Buffer,
@@ -44,7 +44,7 @@ pub(crate) struct ChronoScreenRenderer {
 }
 
 impl ChronoScreenRenderer {
-    pub(crate) fn new(gpu: &GpuContext, source: &wgpu::Texture, tactical: [u32; 4]) -> Self {
+    pub fn new(gpu: &GpuContext, source: &wgpu::Texture, tactical: [u32; 4]) -> Self {
         //VideoMode560FCB ->533FD0 ->53417B constructs Composite88731C:
         //tactical width, FULL visible height. Sidebar goes directly to Primary.
         let extent = wgpu::Extent3d {
@@ -53,9 +53,10 @@ impl ChronoScreenRenderer {
             depth_or_array_layers: 1,
         };
         let format = source.format();
-        let encoded_format = super::webgl::encoded_format(&gpu.device, format);
-        let webgl = super::gpu::webgl_fallback(&gpu.device);
-        let snapshot = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        let encoded_format = super::webgl::encoded_format(gpu.device(), format);
+        let webgl = super::gpu::webgl_fallback(gpu.device());
+        let snapshot = gpu.device().create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("Chrono native retained scene"),
             size: extent,
             mip_level_count: 1,
@@ -71,7 +72,7 @@ impl ChronoScreenRenderer {
             format: Some(encoded_format),
             ..Default::default()
         });
-        let params = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        let params = gpu.device().create_buffer(&wgpu::BufferDescriptor {
             label: Some("Chrono native draw parameters"),
             size: std::mem::size_of::<Params>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
@@ -80,7 +81,7 @@ impl ChronoScreenRenderer {
         // One immutable retail table owner; do not regenerate sin/cos.
         // WebGL2 has no storage buffers; the same bytes become a data texture.
         let trig = (!webgl).then(|| {
-            gpu.device
+            gpu.device()
                 .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("Chrono shared retail trig table"),
                     contents: crate::util::native_trig::RETAIL_SINE_TABLE,
@@ -89,15 +90,15 @@ impl ChronoScreenRenderer {
         });
         let trig_table = webgl.then(|| {
             super::webgl::table_texture(
-                &gpu.device,
-                &gpu.queue,
+                gpu.device(),
+                gpu.queue(),
                 "Chrono shared retail trig table",
                 wgpu::TextureFormat::R32Float,
                 crate::util::native_trig::RETAIL_SINE_TABLE,
             )
         });
         let layout = gpu
-            .device
+            .device()
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("Chrono screen layout"),
                 entries: &[
@@ -141,7 +142,7 @@ impl ChronoScreenRenderer {
                     },
                 ],
             });
-        let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        let group = gpu.device().create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Chrono screen group"),
             layout: &layout,
             entries: &[
@@ -164,20 +165,20 @@ impl ChronoScreenRenderer {
             ],
         });
         let shader = gpu
-            .device
+            .device()
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Chrono native screen shader"),
                 source: wgpu::ShaderSource::Wgsl(shader_source(webgl).into()),
             });
-        let pipeline_layout = gpu
-            .device
-            .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("Chrono screen pipeline layout"),
-                bind_group_layouts: &[Some(&layout)],
-                immediate_size: 0,
-            });
+        let pipeline_layout =
+            gpu.device()
+                .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some("Chrono screen pipeline layout"),
+                    bind_group_layouts: &[Some(&layout)],
+                    immediate_size: 0,
+                });
         let pipeline = gpu
-            .device
+            .device()
             .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("Chrono screen pipeline"),
                 layout: Some(&pipeline_layout),
@@ -214,27 +215,27 @@ impl ChronoScreenRenderer {
         }
     }
 
-    pub(crate) fn matches(&self, source: &wgpu::Texture, tactical: [u32; 4]) -> bool {
+    pub fn matches(&self, source: &wgpu::Texture, tactical: [u32; 4]) -> bool {
         self.extent.width == tactical[2]
             && self.extent.height == source.height()
             && self.origin[0] == tactical[0]
             && self.encoded_format.remove_srgb_suffix() == source.format().remove_srgb_suffix()
     }
 
-    pub(crate) fn capture(&self, encoder: &mut wgpu::CommandEncoder, source: &wgpu::Texture) {
+    pub fn capture(&self, encoder: &mut wgpu::CommandEncoder, source: &wgpu::Texture) {
         let mut input = source.as_image_copy();
         input.origin.x = self.origin[0];
         encoder.copy_texture_to_texture(input, self.snapshot.as_image_copy(), self.extent);
     }
 
-    pub(crate) fn draw(
+    pub fn draw(
         &self,
         gpu: &GpuContext,
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::Texture,
         draw: ChronoScreenDraw,
         tactical: [u32; 4],
-        bar_under: bool,
+        bar_rows: Option<u32>,
     ) {
         let (mode, weight, amplitude) = match draw {
             ChronoScreenDraw::Warp { step, duration } => {
@@ -248,7 +249,7 @@ impl ChronoScreenRenderer {
             ChronoScreenDraw::White => (1, 0, 0.0),
             ChronoScreenDraw::Restore => (2, 0, 0.0),
         };
-        gpu.queue.write_buffer(
+        gpu.queue().write_buffer(
             &self.params,
             0,
             bytemuck::bytes_of(&Params {
@@ -263,7 +264,7 @@ impl ChronoScreenRenderer {
                 origin_x: self.origin[0],
                 origin_y: self.origin[1],
                 field_y: tactical[1],
-                rows: warp_rows(self.extent.height, tactical, bar_under),
+                rows: warp_rows(self.extent.height, tactical, bar_rows),
             }),
         );
         let view = target.create_view(&wgpu::TextureViewDescriptor {
@@ -294,7 +295,7 @@ impl ChronoScreenRenderer {
 
 /// The WebGL2 fallback reads the trig table from a data texture and the
 /// retained scene through its sRGB view (see `render::webgl`).
-pub(crate) fn shader_source(webgl: bool) -> String {
+pub fn shader_source(webgl: bool) -> String {
     const SOURCE: &str = include_str!("chrono_screen.wgsl");
     if !webgl {
         return SOURCE.to_owned();
@@ -324,15 +325,15 @@ pub(crate) fn shader_source(webgl: bool) -> String {
 }
 
 /// The rows the warp turns. The original's surface is the battlefield with
-/// the command bar under it, and `7F5BFC` leaves the bar's 32 rows at the
-/// foot of the surface alone. A layout with no bar under the battlefield has
-/// no rows to leave: the warp takes the battlefield's own.
-fn warp_rows(surface_height: u32, tactical: [u32; 4], bar_under: bool) -> u32 {
+/// the command bar under it, and `7F5BFC` leaves the bar's 32 rows
+/// (`bar_rows`, scaled with a zoomed match's composition) at the foot of the
+/// surface alone. A layout with no bar under the battlefield has no rows to
+/// leave: the warp takes the battlefield's own.
+fn warp_rows(surface_height: u32, tactical: [u32; 4], bar_rows: Option<u32>) -> u32 {
     let [_, top, _, height] = tactical;
-    if bar_under {
-        surface_height.saturating_sub(top).saturating_sub(32)
-    } else {
-        height
+    match bar_rows {
+        Some(bar) => surface_height.saturating_sub(top).saturating_sub(bar),
+        None => height,
     }
 }
 
@@ -360,10 +361,12 @@ mod tests {
     #[test]
     fn the_warp_leaves_only_a_bar_under_the_battlefield() {
         // The original: every surface row but the bar's 32, at any sidebar size.
-        assert_eq!(warp_rows(600, [0, 0, 632, 568], true), 568);
-        assert_eq!(warp_rows(1200, [0, 0, 1264, 1136], true), 1168);
+        assert_eq!(warp_rows(600, [0, 0, 632, 568], Some(32)), 568);
+        assert_eq!(warp_rows(1200, [0, 0, 1264, 1136], Some(32)), 1168);
+        // A 200% match composition: the bar's rows doubled.
+        assert_eq!(warp_rows(1200, [0, 0, 1264, 1136], Some(64)), 1136);
         // The bar on top, or left out: the battlefield's own rows.
-        assert_eq!(warp_rows(600, [168, 32, 632, 568], false), 568);
-        assert_eq!(warp_rows(600, [0, 0, 632, 600], false), 600);
+        assert_eq!(warp_rows(600, [168, 32, 632, 568], None), 568);
+        assert_eq!(warp_rows(600, [0, 0, 632, 600], None), 600);
     }
 }

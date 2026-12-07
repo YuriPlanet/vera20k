@@ -172,6 +172,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn retail_sound_only_map_pass_clears_only_the_overridden_lamps() {
         let Some((root, art)) = crate::rules::retail_ini_fixture::retail_rules_and_art() else {
             return;

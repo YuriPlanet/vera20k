@@ -1,9 +1,10 @@
 //! The player's own rule switches: Terrain Deformation and the Superweapon
 //! Limit of the skirmish page's Game Options and the Options page's Building
-//! Production Queue, which a network room's host shares. VERA-only.
+//! Production Queue, which a network room's host shares, and the Options
+//! page's Original AI, which only offline games play. VERA-only.
 //!
 //! VERARULES.INI, a file of the player's own rule keys, was read here until
-//! it was retired for New Mod (docs/modding.md); `persistence::rules_profile`
+//! it was retired for New Mod (docs/en/modding.md); `persistence::rules_profile`
 //! tells a player whose file still holds changes.
 //!
 //! Compose before the existing Rules readers rather than adding a Process pass:
@@ -29,9 +30,43 @@ pub struct PersonalRules {
     /// reads it from the rules every peer, save and replay reads. A network
     /// room shares its host's ([`HostRules`](crate::skirmish_launch::HostRules)).
     building_production_queue: bool,
+    /// `[VERA] WasmBudget=` in VERA.INI: the Wasm mod module's operations
+    /// per frame in place of the mod's `[VeraWasm] Budget=` (RFC 0001
+    /// 15.4); 0 for none. A network room plays its host's.
+    #[serde(default)]
+    wasm_budget: u32,
+    /// The room switch "Allow automation" (RFC 0001 6i, 10): Wasm client
+    /// modules may send player orders for their player
+    /// (`client_send_order`), and simulation modules read it as the global
+    /// `AutomationAllowed`. Off by default; a network room plays its host's.
+    #[serde(default)]
+    automation_allowed: bool,
+    /// VERA improvement: the Options page's Original AI box (`[VERA]
+    /// OriginalAI=` in VERA.INI). Computer houses play the original game's AI
+    /// in place of VERA AI: it sets `[General] VeraAI=no` in the scenario
+    /// root (docs/en/vera-ai.md). Offline games only: a network room and a
+    /// launcher's match share none of it and play VERA AI.
+    #[serde(default)]
+    original_ai: bool,
 }
 
 impl PersonalRules {
+    pub fn set_wasm_budget(&mut self, budget: u32) {
+        self.wasm_budget = budget;
+    }
+
+    pub fn wasm_budget(&self) -> u32 {
+        self.wasm_budget
+    }
+
+    pub fn set_automation_allowed(&mut self, allowed: bool) {
+        self.automation_allowed = allowed;
+    }
+
+    pub fn automation_allowed(&self) -> bool {
+        self.automation_allowed
+    }
+
     pub fn set_terrain_deformation(&mut self, on: bool) {
         self.terrain_deformation = on;
     }
@@ -58,10 +93,26 @@ impl PersonalRules {
         self.building_production_queue
     }
 
+    pub fn set_original_ai(&mut self, on: bool) {
+        self.original_ai = on;
+    }
+
+    pub fn original_ai(&self) -> bool {
+        self.original_ai
+    }
+
     /// A switch changes the game: [`Self::scenario_root`] composes it and
     /// [`Self::compatibility_crc`] adds it to the network rules digest.
     pub fn in_effect(&self) -> bool {
-        self.terrain_deformation || self.superweapon_limit != 0 || self.building_production_queue
+        self.changes_rules() || self.wasm_budget != 0 || self.automation_allowed
+    }
+
+    /// A switch that composes rules into the scenario root.
+    fn changes_rules(&self) -> bool {
+        self.terrain_deformation
+            || self.superweapon_limit != 0
+            || self.building_production_queue
+            || self.original_ai
     }
 
     /// The selected root as each scenario reads it: the switches' rules
@@ -77,10 +128,12 @@ impl PersonalRules {
     /// `NUKE` (0x0081AF98), and retail sets none of them. Superweapon
     /// Limit gives each building [`superweapon_limit`] picks its
     /// `BuildLimit=` and `SuperWeaponPerBuilding=yes`. Building Production
-    /// Queue sets `[General] BuildingProductionQueue=yes`. Map and mode rules
-    /// still read after it and can turn any of them off.
+    /// Queue sets `[General] BuildingProductionQueue=yes` and Original AI
+    /// `[General] VeraAI=no`, in one `[General]`: a merge reads only a
+    /// section's first copy. Map and mode rules still read after it and can
+    /// turn any of them off.
     pub(crate) fn scenario_root<'a>(&self, root: &'a IniFile) -> Cow<'a, IniFile> {
-        if !self.in_effect() {
+        if !self.changes_rules() {
             return Cow::Borrowed(root);
         }
         let mut options = String::new();
@@ -90,8 +143,16 @@ impl PersonalRules {
         if self.terrain_deformation {
             options.push_str(&terrain_deformation(root));
         }
+        let mut general = String::new();
         if self.building_production_queue {
-            options.push_str("[General]\nBuildingProductionQueue=yes\n");
+            general.push_str("BuildingProductionQueue=yes\n");
+        }
+        if self.original_ai {
+            general.push_str("VeraAI=no\n");
+        }
+        if !general.is_empty() {
+            options.push_str("[General]\n");
+            options.push_str(&general);
         }
         let mut root = root.clone();
         root.merge_source_sections(&IniFile::from_str(&options), true);
@@ -114,6 +175,15 @@ impl PersonalRules {
         }
         if self.building_production_queue {
             header.push_str("BuildingProductionQueue=yes\n");
+        }
+        if self.wasm_budget != 0 {
+            header.push_str(&format!("WasmBudget={}\n", self.wasm_budget));
+        }
+        if self.automation_allowed {
+            header.push_str("AllowAutomation=yes\n");
+        }
+        if self.original_ai {
+            header.push_str("OriginalAI=yes\n");
         }
         Some(IniFile::from_str(&header).native_crc())
     }
@@ -288,6 +358,74 @@ mod tests {
         assert_eq!(scenario(false), (false, 5, false));
         // A room shares it, so peers compare it.
         assert_eq!(scenario(true), (true, 5, true));
+    }
+
+    /// Original AI reaches the simulation as the scenario's `[General]
+    /// VeraAI=no` (docs/en/vera-ai.md). With the Building Production Queue on
+    /// too, both keys share the one `[General]` a merge reads.
+    #[test]
+    fn original_ai_box_sets_the_scenarios_general_key_beside_the_queue() {
+        let scenario = |queue: bool, original_ai: bool| {
+            let mut owner = sources(b"[General]\nMaximumQueuedObjects=5\n")
+                .into_owner(Default::default(), Default::default())
+                .unwrap();
+            let mut rules = PersonalRules::default();
+            rules.set_building_production_queue(queue);
+            rules.set_original_ai(original_ai);
+            owner.use_personal_rules(rules);
+            let (rules, _, _, _) = owner
+                .load_scenario(
+                    NativeScenarioRulesPrefix::NonCampaign(None),
+                    &IniFile::empty(),
+                )
+                .unwrap()
+                .into_parts();
+            (
+                rules.general.vera_ai,
+                rules.general.building_production_queue,
+            )
+        };
+        assert_eq!(scenario(false, false), (true, false));
+        assert_eq!(scenario(false, true), (false, false));
+        assert_eq!(scenario(true, true), (false, true));
+    }
+
+    /// A rules root the selected mod supplies plays Original AI unless it
+    /// sets `[General] VeraAI=` (`vera_ai::mod_scenario_root`); the
+    /// installation's root plays VERA AI, with or without a mod.
+    #[test]
+    fn a_mods_own_rules_play_original_ai_unless_they_ask_for_vera_ai() {
+        let vera_ai = |mod_file: Option<(&str, &[u8])>| {
+            let game = TestDirectory::new("vera-ai-game");
+            game.write("rulesmd.ini", b"[General]\nMaximumQueuedObjects=5\n");
+            game.write("artmd.ini", b"[TEST]\nImage=TEST\n");
+            let folder = TestDirectory::new("vera-ai-mod");
+            let assets = match mod_file {
+                Some((name, bytes)) => {
+                    folder.write(name, bytes);
+                    AssetManager::from_loose_roots_with_mod_for_test(game.path(), folder.path())
+                }
+                None => AssetManager::from_loose_root_for_test(game.path()),
+            };
+            let mut owner = RetailRulesSources::select(&assets)
+                .unwrap()
+                .into_owner(Default::default(), Default::default())
+                .unwrap();
+            let (rules, _, _, _) = owner
+                .load_scenario(
+                    NativeScenarioRulesPrefix::NonCampaign(None),
+                    &IniFile::empty(),
+                )
+                .unwrap()
+                .into_parts();
+            rules.general.vera_ai
+        };
+        assert!(vera_ai(None));
+        let mod_rules = |root: &'static [u8]| Some(("rulesmd.ini", root));
+        assert!(!vera_ai(mod_rules(b"[General]\nMaximumQueuedObjects=5\n")));
+        assert!(vera_ai(mod_rules(b"[General]\nVeraAI=yes\n")));
+        // An art-only mod plays the installation's rules.
+        assert!(vera_ai(Some(("artmd.ini", b"[TEST]\nImage=TEST\n"))));
     }
 
     #[test]

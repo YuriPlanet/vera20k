@@ -1,6 +1,7 @@
 //! Native signed-frame producer and shared scalable-list controls.
 use super::*;
 use crate::rules::{ini_parser::IniFile, projectile_type::ProjectileType};
+use crate::sim::world::effective_shared_cell_dummy;
 use serde_json::{Value, json};
 
 #[test]
@@ -42,8 +43,11 @@ fn projectile_trailer_launch_placement_matches_original_bullet_fire() {
         let sim = world(input);
         assert_eq!(
             bullet_unlimbo_coord(
-                sim.resolved_terrain.as_ref(),
-                &sim.effective_shared_cell_dummy(),
+                sim.map.resolved_terrain.as_ref(),
+                &effective_shared_cell_dummy(
+                    sim.map.resolved_terrain.as_ref(),
+                    &sim.map.shared_cell_dummy
+                ),
                 point(&input["origin"]),
             ),
             point(&row["adjusted"]),

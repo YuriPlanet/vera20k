@@ -597,6 +597,11 @@ impl OwnerVisibility {
         }
     }
 
+    /// Borrow the published row-major flags for presentation.
+    pub fn cell_flags(&self) -> &[u8] {
+        &self.cells
+    }
+
     /// The raw cell flags in row-major order.
     pub fn cells_raw(&self) -> Vec<u8> {
         self.cells.to_vec()
@@ -796,7 +801,7 @@ pub struct FogState {
     /// this logical client's native +250/+254/+260 authority is
     /// `sight_sources`.
     /// Private to the sight owner: its reveal and release events
-    /// (`Simulation::update_object_sight_in_view`,
+    /// (`crate::sim::world::object_sight::update_object_sight_in_view`,
     /// `Simulation::release_object_sight_with_context`) are the only writers.
     sight_admissions: BTreeMap<(u64, InternedId), SightAdmission>,
     /// One native Techno+250/+254/+260 cache per logical PlayerPtr client.
@@ -806,7 +811,7 @@ pub struct FogState {
     sight_sources: BTreeMap<(u64, InternedId), SightSource>,
     /// Admissions `TechnoClass::UpdateReveal @ 0x0070AF50` makes for an
     /// alternate house (`RevealToAll=`;
-    /// `Simulation::reveal_sight_to_current_house`), keyed like
+    /// `crate::sim::world::house_sight::reveal_sight_to_current_house`), keyed like
     /// `sight_admissions`. Kept apart so the source's own release never
     /// takes them, and a viewer that also shares the source's ordinary
     /// sight holds both contributions, as native does.
@@ -833,6 +838,13 @@ pub struct FogState {
     /// hashed, so it restarts at 0 after a load.
     #[serde(skip)]
     view_generation: u64,
+    /// A native regrowth writer ran during this scenario. The radar now
+    /// needs its retained pixel visibility instead of the current plane.
+    #[serde(skip)]
+    radar_regrowth: bool,
+    /// Full RefreshRadar requests issued by map and gap visibility writers.
+    #[serde(skip)]
+    radar_refreshes: std::collections::BTreeSet<InternedId>,
     /// Native CellClass::FoggedObjects vectors, keyed by viewer and cell. IDs
     /// may be shared across every cell in one building footprint.
     #[serde(default)]
@@ -850,6 +862,21 @@ pub struct FogState {
     /// Native signed-word SensorsOfHouses counters, row-major per house.
     #[serde(default)]
     sensors_by_house: BTreeMap<InternedId, Vec<i16>>,
+    /// The cell where each active unit's `SensorsSight=` circle sits, so VERA
+    /// moves and removes a Jumpjet's where it is (`sim::sensor_lifecycle`):
+    /// gamemd re-stamps a unit's circle only from PerCell, which a Jumpjet
+    /// reaches at touchdown alone. The signed
+    /// counters above stay the authority for what a house senses. Saved with
+    /// a default so older saves load; not hashed. Drawing never reads it, so
+    /// the presentation copy leaves it empty.
+    #[serde(default)]
+    unit_sensor_centers: BTreeMap<u64, (u16, u16)>,
+    /// NPATCH (#2972): the sensor and disguise-detect circle each building's
+    /// opening actually stamped, keyed by its stable id. Limbo removes
+    /// exactly this owner/centre/radius pair instead of re-reading the live
+    /// owner and `CloakRadiusInCells=`. Owned by `sim::sensor_lifecycle`.
+    #[serde(default)]
+    npatch_sensor_deposits: BTreeMap<u64, crate::sim::sensor_lifecycle::BuildingSensorDeposit>,
     /// Native `CellClass+0xAC[house]` signed-word disguise-detect counters,
     /// row-major per house. Only `BuildingClass::AddDetectDisguiseAt @
     /// 0x00455A80` / `RemoveDetectDisguiseAt @ 0x00455980` write them, and
@@ -874,7 +901,7 @@ pub struct FogState {
     #[serde(skip)]
     reveal_cells: Vec<(u16, u16)>,
     /// The viewer buffer a sight reveal admits its maps into
-    /// (`Simulation::update_object_sight_in_view`), lent the same way
+    /// (`crate::sim::world::object_sight::update_object_sight_in_view`), lent the same way
     /// ([`Self::take_admitted_viewers`]). Never saved or hashed.
     #[serde(skip)]
     admitted_viewers: Vec<InternedId>,
@@ -938,7 +965,7 @@ impl FogState {
             by_owner: old,
             sensors_by_house: mut old_sensors,
             disguise_detect_by_house: mut old_disguise,
-            cloaked_by_houses: mut cloaked_by_houses,
+            mut cloaked_by_houses,
             ..
         } = reuse;
         // The previous copy's whole-map arrays take the new values in place
@@ -986,6 +1013,8 @@ impl FogState {
                 .filter(mine)
                 .collect(),
             view_generation: self.view_generation,
+            radar_regrowth: self.radar_regrowth,
+            radar_refreshes: Default::default(),
             fogged_object_cells: self
                 .fogged_object_cells
                 .iter()
@@ -1087,6 +1116,41 @@ impl FogState {
         &self.sensors_by_house
     }
 
+    /// The cell this build last deposited a unit's `SensorsSight=` circle at.
+    /// `None` means the deposit predates the bookkeeping (an older save) and
+    /// the caller falls back to the native `Foot+55C` neighbour cell.
+    pub(crate) fn unit_sensor_center(&self, id: u64) -> Option<(u16, u16)> {
+        self.unit_sensor_centers.get(&id).copied()
+    }
+
+    pub(crate) fn set_unit_sensor_center(&mut self, id: u64, cell: (u16, u16)) {
+        self.unit_sensor_centers.insert(id, cell);
+    }
+
+    pub(crate) fn clear_unit_sensor_center(&mut self, id: u64) {
+        self.unit_sensor_centers.remove(&id);
+    }
+
+    /// NPATCH (#2972): the circle a building's opening stamped, if any.
+    pub(crate) fn npatch_sensor_deposit(
+        &self,
+        id: u64,
+    ) -> Option<crate::sim::sensor_lifecycle::BuildingSensorDeposit> {
+        self.npatch_sensor_deposits.get(&id).copied()
+    }
+
+    pub(crate) fn set_npatch_sensor_deposit(
+        &mut self,
+        id: u64,
+        deposit: crate::sim::sensor_lifecycle::BuildingSensorDeposit,
+    ) {
+        self.npatch_sensor_deposits.insert(id, deposit);
+    }
+
+    pub(crate) fn clear_npatch_sensor_deposit(&mut self, id: u64) {
+        self.npatch_sensor_deposits.remove(&id);
+    }
+
     /// Native `CellClass+0xAC[house]` disguise-detect counters.
     pub fn disguise_detect_by_house(&self) -> &BTreeMap<InternedId, Vec<i16>> {
         &self.disguise_detect_by_house
@@ -1139,6 +1203,10 @@ impl FogState {
             self.fogged_live_objects.hash(hasher);
         }
         self.sensors_by_house.hash(hasher);
+        if !self.npatch_sensor_deposits.is_empty() {
+            b"npatch-building-sensor-deposits-v1".hash(hasher);
+            self.npatch_sensor_deposits.hash(hasher);
+        }
         // `CellClass+0xAC[house]` disguise-detect counters.
         // Behaviour-affecting like their `SensorsOfHouses` sibling above:
         // `FUN_004870F0` reads them inside `IsDisguisedTo`, which decides
@@ -1332,10 +1400,15 @@ impl FogState {
 
     /// Rebuild the derived current-sight projection without emitting another
     /// native reveal or changing Cell cache bytes.
-    pub(crate) fn mark_sight_admission(&mut self, viewer: InternedId, admission: &SightAdmission) {
-        let vis = self
-            .by_owner
-            .get_or_insert_with(viewer, || OwnerVisibility::new(self.width, self.height));
+    /// An associated function over the planes, so that the caller can walk
+    /// the admissions, a separate field, while it marks.
+    fn mark_sight_admission(
+        by_owner: &mut Planes,
+        (width, height): (u16, u16),
+        viewer: InternedId,
+        admission: &SightAdmission,
+    ) {
+        let vis = by_owner.get_or_insert_with(viewer, || OwnerVisibility::new(width, height));
         for &(x, y) in &admission.cells {
             let Some(index) = vis.index(x, y) else {
                 continue;
@@ -1356,14 +1429,13 @@ impl FogState {
         if untracked.is_empty() {
             return;
         }
-        let retained: Vec<_> = self
+        let size = (self.width, self.height);
+        for (&(_, viewer), admission) in self
             .sight_admissions
             .iter()
             .filter(|&(&(_, viewer), source)| source.latched && untracked.contains(&viewer))
-            .map(|(&(_, viewer), admission)| (viewer, admission.clone()))
-            .collect();
-        for (viewer, admission) in retained {
-            self.mark_sight_admission(viewer, &admission);
+        {
+            Self::mark_sight_admission(&mut self.by_owner, size, viewer, admission);
         }
     }
 
@@ -1400,14 +1472,6 @@ impl FogState {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn sight_admissions_for_test(&self) -> &BTreeMap<(u64, InternedId), SightAdmission> {
         &self.sight_admissions
-    }
-
-    /// Every source cache, for fixtures that edit one.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn sight_admissions_mut_for_test(
-        &mut self,
-    ) -> &mut BTreeMap<(u64, InternedId), SightAdmission> {
-        &mut self.sight_admissions
     }
 
     /// Every alternate (`RevealToAll=`) admission, for fixtures that inspect
@@ -1634,6 +1698,8 @@ impl FogState {
     pub fn reset_sensor_counts(&mut self) {
         self.note_shared_write();
         self.sensors_by_house.clear();
+        self.unit_sensor_centers.clear();
+        self.npatch_sensor_deposits.clear();
         self.disguise_detect_by_house.clear();
     }
 
@@ -1898,18 +1964,11 @@ impl FogState {
     /// outer-Y/inner-X circle the sensor deposit walks, incrementing
     /// `CellClass+0xAC[house]` (`CellClass::IncrementDisguiseDetectCount`).
     /// The caller owns the Is_Operational gate (native vt+0x350).
-    pub fn disguise_detect_add_at(
-        &mut self,
-        house: InternedId,
-        center: (u16, u16),
-        radius: u16,
-    ) -> Vec<(u16, u16)> {
-        let touched: Vec<_> = self.sensor_circle_cells(center, radius).collect();
-        for &(rx, ry) in &touched {
+    pub fn disguise_detect_add_at(&mut self, house: InternedId, center: (u16, u16), radius: u16) {
+        for (rx, ry) in self.sensor_circle_cells(center, radius) {
             let counter = self.disguise_detect_counter_mut(house, rx, ry);
             *counter = counter.wrapping_add(1);
         }
-        touched
     }
 
     /// `BuildingClass::RemoveDetectDisguiseAt @ 0x00455980`. Unlike the sensor
@@ -1921,13 +1980,11 @@ impl FogState {
         house: InternedId,
         center: (u16, u16),
         radius: u16,
-    ) -> Vec<(u16, u16)> {
-        let touched: Vec<_> = self.sensor_circle_cells(center, radius).collect();
-        for &(rx, ry) in &touched {
+    ) {
+        for (rx, ry) in self.sensor_circle_cells(center, radius) {
             let counter = self.disguise_detect_counter_mut(house, rx, ry);
             *counter = counter.wrapping_sub(1);
         }
-        touched
     }
 
     /// `FUN_004870F0` — `CellClass+0xAC[house] > 0`. The observer-side half of
@@ -1973,6 +2030,22 @@ impl FogState {
     /// on every load.
     pub fn view_generation(&self) -> u64 {
         self.view_generation
+    }
+
+    pub fn radar_regrowth(&self) -> bool {
+        self.radar_regrowth
+    }
+
+    pub(crate) fn refresh_radar(&mut self, viewer: InternedId) {
+        self.radar_refreshes.insert(viewer);
+    }
+
+    pub(crate) fn has_radar_refreshes(&self) -> bool {
+        !self.radar_refreshes.is_empty()
+    }
+
+    pub(crate) fn take_radar_refreshes(&mut self) -> std::collections::BTreeSet<InternedId> {
+        std::mem::take(&mut self.radar_refreshes)
     }
 
     /// Store a recorded native `Cell+0x12C` ground byte for `owner`: its
@@ -2042,6 +2115,46 @@ impl FogState {
         self.by_owner
             .get(&owner)
             .is_some_and(|s| s.is_gap_covered(rx, ry))
+    }
+
+    /// Whether the viewer sees objects at this map cell. Sight and hostile
+    /// gaps are written to the flat shroud lattice. Look up the cell at its
+    /// floor height, as MapClass::IsShrouded (0x00586360) does. Under fog of
+    /// war the translucent draw and its consumers also require current sight.
+    pub fn shows_objects_to(
+        &self,
+        viewer: InternedId,
+        rx: u16,
+        ry: u16,
+        current_sight_only: bool,
+        terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    ) -> bool {
+        let Some(view) = self.by_owner.get(&viewer) else {
+            return false;
+        };
+        let required = if current_sight_only {
+            FLAG_VISIBLE
+        } else {
+            FLAG_REVEALED
+        };
+        let shown = |x, y| {
+            view.index(x, y)
+                .is_some_and(|i| view.cells[i] & (required | FLAG_GAP_COVERED) == required)
+        };
+        let Some(terrain) = terrain else {
+            return shown(rx, ry);
+        };
+        let (first, next) = cell_shroud_lattice(terrain, (rx, ry));
+        let sees = |cell| match cell {
+            crate::map::cell_index::NativeCellIdentity::Real(index) => {
+                let cell = &terrain.cells()[index];
+                shown(cell.rx, cell.ry)
+            }
+            crate::map::cell_index::NativeCellIdentity::Dummy => {
+                !current_sight_only && self.is_dummy_ground_unshrouded(viewer)
+            }
+        };
+        sees(first) || next.is_some_and(sees)
     }
 
     /// Returns true if the cell is covered by a friendly gap generator for this owner.
@@ -2678,34 +2791,6 @@ fn resolve_bounds(entities: &EntityStore, path_grid: Option<&PathGrid>) -> (u16,
     }
 }
 
-// Geometry-only adapter for existing kernel fixtures; production owns mapping
-// events in the source/fire/Psychic writers above, never in this test adapter.
-#[cfg(any(test, feature = "test-support"))]
-fn reveal_radius_into(
-    vis: &mut OwnerVisibility,
-    rx: u16,
-    ry: u16,
-    range: u16,
-    height: i32,
-    by_height: bool,
-    height_grid: Option<CellLevels<'_>>,
-    width: u16,
-    grid_height: u16,
-) {
-    for (x, y) in collect_reveal_cells(
-        rx,
-        ry,
-        range,
-        height,
-        by_height,
-        height_grid,
-        (width, grid_height),
-        None,
-    ) {
-        vis.mark_sight(x, y);
-    }
-}
-
 /// The local XY after Map5673A0/5678E0's first height translation.
 /// Border567DA0 applies this same numeric owner to its own supplied XYZ;
 /// the uncached5673A0 tail supplies its already-translated local XYZ.
@@ -2908,23 +2993,63 @@ pub(crate) fn sight_border_cells(
     radius: i32,
     inner_height: i32,
 ) -> Vec<(u16, u16)> {
+    let mut cells = Vec::new();
+    sight_border_into(origin, radius, inner_height, &mut cells);
+    cells
+}
+
+/// [`sight_border_cells`] written over `cells`, and their bounds
+/// ([`CellBounds::of`]). The bounds come from the rings' extents
+/// ([`REVEAL_RING_EXTENTS`]) when no cell wraps round the coordinates,
+/// which keeps each cell at its centre plus its offset.
+fn sight_border_into(
+    origin: (u16, u16, i32),
+    radius: i32,
+    inner_height: i32,
+    cells: &mut Vec<(u16, u16)>,
+) -> Option<CellBounds> {
     let center = height_shifted_cell_origin(origin);
     let center = (center.0 as i16, center.1 as i16);
-    let end = REVEAL_RING_SIZES[radius.clamp(3, 11) as usize];
-    let start = if inner_height <= 0 {
+    let last_ring = radius.clamp(3, 11) as usize;
+    let first_ring = if inner_height <= 0 {
         0
     } else {
-        REVEAL_RING_SIZES[inner_height.min(8) as usize - 1]
+        inner_height.min(8) as usize
     };
-    REVEAL_SPIRAL[start..end]
-        .iter()
-        .map(|&(x, y)| {
+    let start = first_ring
+        .checked_sub(1)
+        .map_or(0, |ring| REVEAL_RING_SIZES[ring]);
+    let entries = &REVEAL_SPIRAL[start..REVEAL_RING_SIZES[last_ring]];
+    cells.clear();
+    cells.extend(entries.iter().map(|&(x, y)| {
+        (
+            center.0.wrapping_add(i16::from(x)) as u16,
+            center.1.wrapping_add(i16::from(y)) as u16,
+        )
+    }));
+    if entries.is_empty() {
+        return None;
+    }
+    let (min, max) = REVEAL_RING_EXTENTS[first_ring..=last_ring].iter().fold(
+        ((i8::MAX, i8::MAX), (i8::MIN, i8::MIN)),
+        |(min, max), &(ring_min, ring_max)| {
             (
-                center.0.wrapping_add(i16::from(x)) as u16,
-                center.1.wrapping_add(i16::from(y)) as u16,
+                (min.0.min(ring_min.0), min.1.min(ring_min.1)),
+                (max.0.max(ring_max.0), max.1.max(ring_max.1)),
             )
-        })
-        .collect()
+        },
+    );
+    let span = |at: i16, low: i8, high: i8| {
+        let (low, high) = (
+            i32::from(at) + i32::from(low),
+            i32::from(at) + i32::from(high),
+        );
+        (low >= 0 && high <= i32::from(i16::MAX)).then_some((low as u16, high as u16))
+    };
+    match (span(center.0, min.0, max.0), span(center.1, min.1, max.1)) {
+        (Some(x), Some(y)) => Some(CellBounds::from_corners((x.0, y.0), (x.1, y.1))),
+        _ => CellBounds::of(cells),
+    }
 }
 
 /// One Map567DA0 disc, in its original spiral order (duplicates included).
@@ -3023,6 +3148,39 @@ const REVEAL_SPIRAL: [(i8, i8); 369] = [
 /// RevealArea clamps at10; the shared Border567DA0 traversal reaches11.
 const REVEAL_RING_SIZES: [usize; 12] = [1, 9, 21, 37, 61, 89, 121, 161, 205, 253, 309, 369];
 
+/// Each ring's extent in [`REVEAL_SPIRAL`]: the least and the greatest
+/// `(dx, dy)` of its entries, ring 0 being the centre.
+const REVEAL_RING_EXTENTS: [((i8, i8), (i8, i8)); 12] = reveal_ring_extents();
+
+const fn reveal_ring_extents() -> [((i8, i8), (i8, i8)); 12] {
+    let mut extents = [((0, 0), (0, 0)); 12];
+    let (mut ring, mut start) = (0, 0);
+    while ring < REVEAL_RING_SIZES.len() {
+        let (mut min, mut max) = (REVEAL_SPIRAL[start], REVEAL_SPIRAL[start]);
+        let mut entry = start;
+        while entry < REVEAL_RING_SIZES[ring] {
+            let (x, y) = REVEAL_SPIRAL[entry];
+            if x < min.0 {
+                min.0 = x;
+            }
+            if y < min.1 {
+                min.1 = y;
+            }
+            if x > max.0 {
+                max.0 = x;
+            }
+            if y > max.1 {
+                max.1 = y;
+            }
+            entry += 1;
+        }
+        extents[ring] = (min, max);
+        start = REVEAL_RING_SIZES[ring];
+        ring += 1;
+    }
+    extents
+}
+
 /// Mirror/direction table for height-based LOS checks (RevealByHeight).
 ///
 /// Each entry corresponds to the same index in `REVEAL_SPIRAL`. The (mdx, mdy)
@@ -3084,6 +3242,17 @@ const REVEAL_MIRROR: [(i8, i8); 309] = [
     (0, -1), (0, -1), (0, -1), (0, -1), (0, -1), (0, -1), (0, -1),
 ];
 
+/// First flat shroud cell beneath a world point and whether its height lies
+/// between two cells (MapClass::IsShrouded, 0x00586368..0x00586441).
+fn shroud_lattice_origin(point: crate::sim::components::DriveCoord) -> ((i16, i16), bool) {
+    let level = point.z / crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS;
+    let odd_level = level & 1 != 0;
+    let shift = (level / 2 + i32::from(odd_level)) as i16;
+    let x = ((point.x / 256) as i16).wrapping_sub(shift);
+    let y = ((point.y / 256) as i16).wrapping_sub(shift);
+    ((x, y), odd_level)
+}
+
 /// The lattice `MapClass::IsShrouded @ 0x00586360` and `IsFogged @
 /// 0x005864A0` share: `test` holds for the Cell under `point` projected up
 /// by half its height level and, for an odd level, also for the next Cell
@@ -3093,16 +3262,12 @@ fn raised_cells_all(
     point: crate::sim::components::DriveCoord,
     mut test: impl FnMut(crate::map::cell_index::NativeCellIdentity) -> Result<bool, String>,
 ) -> Result<bool, String> {
-    let level = point.z / crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS;
-    let shift = level / 2 + i32::from(level & 1 != 0);
-    let first = cells.lookup((
-        ((point.x / 256) as i16).wrapping_sub(shift as i16),
-        ((point.y / 256) as i16).wrapping_sub(shift as i16),
-    ));
+    let (origin, odd_level) = shroud_lattice_origin(point);
+    let first = cells.lookup(origin);
     if !test(first)? {
         return Ok(false);
     }
-    if level & 1 != 0 {
+    if odd_level {
         let (x, y) = cells.coord(first);
         return test(cells.lookup((x.wrapping_add(1), y.wrapping_add(1))));
     }
@@ -3120,29 +3285,36 @@ pub(crate) fn coordinate_is_shrouded(
     raised_cells_all(cells, point, |cell| open(cell).map(|open| !open))
 }
 
-/// The Cells `IsShrouded` and `IsFogged` test for the centre of the Cell at
-/// `cell` raised to its floor, as [`cell_is_shrouded`] asks them: the raised
-/// Cell, and for an odd level the next one too. `cells` should be an
-/// isolated query: a miss stamps its fallback Cell.
+/// The native cells for a read-only view of a map cell's ground centre. At
+/// an odd height IsShrouded (0x00586360) also asks the first cell's diagonal
+/// neighbour. A missing projected slot uses the fallback cell's knowledge.
+/// This lookup leaves the simulation's shared fallback cell untouched.
 pub fn cell_shroud_lattice(
-    cells: &crate::map::resolved_terrain::NativeCellQuery<'_>,
+    terrain: &crate::map::resolved_terrain::ResolvedTerrainGrid,
     cell: (u16, u16),
 ) -> (
     crate::map::cell_index::NativeCellIdentity,
     Option<crate::map::cell_index::NativeCellIdentity>,
 ) {
-    use crate::map::cell_index::NativeCellIdentity;
-    let point = crate::sim::movement::target_cell_coord(cell.0, cell.1, Some(cells));
-    let (mut first, mut next) = (None, None);
-    let _ = raised_cells_all(cells, point, |cell| {
-        *if first.is_none() {
-            &mut first
-        } else {
-            &mut next
-        } = Some(cell);
-        Ok(true)
+    use crate::map::cell_index::NativeCellIdentity::{Dummy, Real};
+    let lookup = |(x, y)| terrain.native_fixed_cell_index(x, y).map_or(Dummy, Real);
+    let point = match lookup((cell.0 as i16, cell.1 as i16)) {
+        Real(index) => crate::sim::cell_rect::CellRef::Real(&terrain.cells()[index]).get_coords(),
+        Dummy => {
+            let cells = crate::map::resolved_terrain::NativeCellQuery::isolated(terrain);
+            crate::sim::movement::target_cell_coord(cell.0, cell.1, Some(&cells))
+        }
+    };
+    let (origin, odd_level) = shroud_lattice_origin(point);
+    let first = lookup(origin);
+    let next = odd_level.then(|| {
+        let (x, y) = match first {
+            Real(_) => terrain.native_cell_coord(first),
+            Dummy => origin,
+        };
+        lookup((x.wrapping_add(1), y.wrapping_add(1)))
     });
-    (first.unwrap_or(NativeCellIdentity::Dummy), next)
+    (first, next)
 }
 
 /// `0x00487950`: `viewer`'s map shrouds the centre of the Cell at `cell`,
@@ -3466,6 +3638,15 @@ pub(crate) fn apply_gap_generator_sources_with_spy_sat(
     }
 }
 
+impl GapGeneratorSource {
+    pub(crate) fn covers(self, x: i32, y: i32) -> bool {
+        let dx = i64::from(x) - i64::from(self.rx as i16);
+        let dy = i64::from(y) - i64::from(self.ry as i16);
+        let edge = i64::from(self.radius) + 1;
+        self.radius > 0 && dx * dx + dy * dy < edge * edge
+    }
+}
+
 fn gap_footprint(generator: GapGeneratorSource, width: usize, height: usize) -> Vec<usize> {
     let (cx, cy, radius) = (
         i32::from(generator.rx as i16),
@@ -3475,11 +3656,10 @@ fn gap_footprint(generator: GapGeneratorSource, width: usize, height: usize) -> 
     if radius <= 0 {
         return Vec::new();
     }
-    let threshold = (radius + 1) * (radius + 1);
     let mut cells = Vec::new();
-    for y in (cy - radius).max(0)..=(cy + radius).min(height as i32 - 1) {
-        for x in (cx - radius).max(0)..=(cx + radius).min(width as i32 - 1) {
-            if (x - cx) * (x - cx) + (y - cy) * (y - cy) < threshold {
+    for y in cy.saturating_sub(radius).max(0)..=cy.saturating_add(radius).min(height as i32 - 1) {
+        for x in cx.saturating_sub(radius).max(0)..=cx.saturating_add(radius).min(width as i32 - 1) {
+            if generator.covers(x, y) {
                 cells.push(y as usize * width + x as usize);
             }
         }
@@ -3526,6 +3706,8 @@ pub(crate) fn publish_gap_generator_event(
     // admitted269 transition, including friendly events with no hostile cells.
     fog.note_map(viewer);
     fog.whole_map_revealed_owners.remove(&viewer);
+    // Both tails issue the full RefreshRadar (6FB44B/6FB728).
+    fog.refresh_radar(viewer);
     let width = usize::from(fog.width);
     let height = usize::from(fog.height);
     if let Some(vis) = fog.by_owner.get_mut(&viewer) {

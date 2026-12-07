@@ -8,6 +8,7 @@ use crate::headless_scenario::{SIM_TICK_MS, battle_session, load_session};
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::production::Factory;
 use crate::sim::spy_infiltration::InfiltrationEffect;
+use crate::sim::world::infiltrator_building_action;
 use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation, TickLane};
 use crate::skirmish_launch::{AiDifficulty, LaunchCountry, LaunchStartPosition, LaunchTeam};
 
@@ -104,7 +105,16 @@ fn stock_spy_blackout_preserves_paid_building_timers_through_recovery() {
         let spy = actor("SPY", local, (30, 89));
         let plant = actor("NAPOWR", computer, (31, 89));
         let plant_health = sim.entities().get(plant).unwrap().health;
-        assert!(sim.infiltrator_building_action(spy, plant, rules));
+        assert!(infiltrator_building_action(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.house_alliances,
+            &sim.houses,
+            spy,
+            plant,
+            rules
+        ));
         let mut first_product = None;
         let mut first_delivery = None;
         let mut entry = None;

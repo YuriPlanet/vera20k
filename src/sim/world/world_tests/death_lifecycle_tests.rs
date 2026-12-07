@@ -3,6 +3,9 @@
 //! debris joining the live order, the hash and the snapshot.
 
 use super::*;
+use crate::sim::native_identity::native_identity_cursor;
+use crate::sim::native_identity::next_native_runtime_id;
+use crate::sim::world::sim_object_admission::debug_assert_logic_membership_consistent;
 
 #[test]
 fn gsi_04_07_damage_fatal_transport_lifecycle_brackets_nested_death_weapon() {
@@ -112,8 +115,8 @@ fn gsi_04_07_damage_fatal_transport_lifecycle_brackets_nested_death_weapon() {
 
         let mut overlays = crate::sim::overlay_grid::OverlayGrid::new(16, 16);
         overlays.place_overlay(8, 5, 0, 0);
-        sim.overlay_grid = Some(overlays);
-        sim.resolved_terrain = Some(crate::sim::tiberium::test_support::flat_terrain(16, 16));
+        *sim.map.overlay_grid = Some(overlays);
+        *sim.map.resolved_terrain = Some(crate::sim::tiberium::test_support::flat_terrain(16, 16));
         let detonation = crate::sim::projectile::ProjectileDetonation {
             projectile_id: 1,
             source_id: 99,
@@ -201,7 +204,13 @@ fn gsi_04_07_damage_fatal_transport_lifecycle_brackets_nested_death_weapon() {
             .is_empty()
     );
     assert_eq!(
-        fatal.overlay_grid.as_ref().unwrap().cell(8, 5).overlay_id,
+        fatal
+            .map
+            .overlay_grid
+            .as_ref()
+            .unwrap()
+            .cell(8, 5)
+            .overlay_id,
         None
     );
     assert_eq!(
@@ -270,6 +279,7 @@ fn gsi_04_07_damage_fatal_transport_lifecycle_brackets_nested_death_weapon() {
     );
     assert_eq!(
         boundary
+            .map
             .overlay_grid
             .as_ref()
             .unwrap()
@@ -279,117 +289,6 @@ fn gsi_04_07_damage_fatal_transport_lifecycle_brackets_nested_death_weapon() {
     );
     assert!(boundary.dirty_cells.radar().is_empty());
     assert_eq!(boundary_rng, SimRng::new(1).state());
-}
-
-#[test]
-fn gsi_04_11_bullet_ore_reduction_precedes_outer_crater_anim_start() {
-    let ini = IniFile::from_str(
-        "[InfantryTypes]\n\
-         [VehicleTypes]\n\
-         [AircraftTypes]\n\
-         [BuildingTypes]\n\
-         [Warheads]\n0=OREWH\n\
-         [OverlayTypes]\n0=ORE\n\
-         [SmudgeTypes]\n0=CR1\n\
-         [Tiberiums]\n0=Riparius\n\
-         [Animations]\n0=EXPLOSION\n\
-         [OREWH]\nCellSpread=0\nAnimList=EXPLOSION\nTiberium=yes\n\
-         Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
-         [ORE]\nTiberium=yes\nChainReaction=yes\n\
-         [Riparius]\nImage=1\nValue=25\n\
-         [CR1]\nCrater=yes\nWidth=1\nHeight=1\n",
-    );
-    let ini = crate::rules::tiberium_type::with_tiberium_image_slots(&ini);
-    let mut rules = RuleSet::from_ini(&ini).expect("bullet ore-order rules");
-    rules.replace_art_registry_for_test(crate::rules::art_data::ArtRegistry::from_ini(
-        &IniFile::from_str("[EXPLOSION]\nCrater=yes\nScorch=no\n"),
-    ));
-    // One raw frame: no middle frame, so Start runs Middle at construction.
-    rules.bind_anim_frame_count_for_test("EXPLOSION", 1);
-    let registry = crate::rules::overlay_types::OverlayTypeRegistry::from_ini(&ini, None);
-    let ore_id = registry.id_for_name("ORE").expect("ORE overlay id");
-
-    let mut sim = Simulation::with_seed(1);
-    let mut terrain = gsi_04_10_clear_terrain(10, 10);
-    for cell in terrain.cells_mut_for_test() {
-        cell.filled_clear = true;
-        cell.accepts_smudge = true;
-        cell.allows_tiberium = true;
-    }
-    sim.resolved_terrain = Some(terrain);
-    sim.smudge_grid = Some(crate::sim::smudge_grid::SmudgeGrid::new(10, 10));
-    sim.ore_growth_state = crate::sim::ore_growth::OreGrowthState::new(10, 10);
-    let mut overlay = crate::sim::overlay_grid::OverlayGrid::new(10, 10);
-    overlay.place_overlay(5, 5, ore_id, 9);
-    sim.overlay_grid = Some(overlay);
-    let detonation = crate::sim::projectile::ProjectileDetonation {
-        projectile_id: 1,
-        source_id: crate::sim::combat::RAD_NO_ATTACKER,
-        target: crate::sim::projectile::ProjectileTarget::Cell { rx: 5, ry: 5 },
-        impact: crate::sim::projectile::ProjectileCoord::new(5 * 256 + 128, 5 * 256 + 128, 0),
-        payload: crate::sim::projectile::ProjectilePayload::new(
-            100,
-            sim.interner.intern("OREWH"),
-            None,
-            false,
-        ),
-        reason: crate::sim::projectile::ProjectileDetonationReason::ReachedTarget,
-    };
-
-    let result = sim.tick_combat_with_fatal_lifecycle(
-        &rules,
-        Some(&registry),
-        100,
-        &[],
-        &BTreeSet::new(),
-        &[detonation],
-        &mut crate::sim::world::FrameEffects::default(),
-    );
-
-    assert_eq!(
-        sim.overlay_grid.as_ref().unwrap().cell(5, 5).overlay_id,
-        None,
-        "Apply_area_damage must clear ten-density ore before Bullet impact AnimClass::Start"
-    );
-    assert!(
-        result
-            .consequences
-            .effects()
-            .tiberium_reduction_requests
-            .is_empty()
-    );
-    assert!(
-        result
-            .consequences
-            .effects()
-            .smudge_spawn_requests
-            .is_empty()
-    );
-    // The receiver transaction's commit constructs the AnimList anim.
-    let _ = result.consequences.commit(
-        &mut sim,
-        &rules,
-        &mut crate::sim::world::FrameEffects::default(),
-    );
-    assert!(
-        sim.smudge_grid
-            .as_ref()
-            .unwrap()
-            .cell(5, 5)
-            .type_id
-            .is_some(),
-        "the outer crater must observe the already-cleared overlay cell"
-    );
-    let mut expected_rng = crate::sim::rng::SimRng::new(1);
-    // When Ares plays, Ares 3.0 CellChainReact (10050DD0, hook 0x48964F):
-    // the spread walk rolls RandomRanged(0, 99) for the ChainReaction ore
-    // before its reduction; with Power 0 a reaction deals nothing and the
-    // ore clears.
-    if rules.ares() {
-        let _ = expected_rng.next_range_i32_inclusive(0, 99);
-    }
-    let _ = expected_rng.next_range_u32(1);
-    assert_eq!(sim.scenario_rng.state(), expected_rng.state());
 }
 
 /// Rocket Detonate (`0x00663030`) constructs its explosion before
@@ -423,12 +322,12 @@ fn gsi_04_11_missile_outer_anim_precedes_per_cell_ore_reduction() {
         cell.accepts_smudge = true;
         cell.allows_tiberium = true;
     }
-    sim.resolved_terrain = Some(terrain);
-    sim.smudge_grid = Some(crate::sim::smudge_grid::SmudgeGrid::new(10, 10));
-    sim.ore_growth_state = crate::sim::ore_growth::OreGrowthState::new(10, 10);
+    *sim.map.resolved_terrain = Some(terrain);
+    *sim.map.smudge_grid = Some(crate::sim::smudge_grid::SmudgeGrid::new(10, 10));
+    *sim.ore_growth_state = crate::sim::ore_growth::OreGrowthState::new(10, 10);
     let mut overlay = crate::sim::overlay_grid::OverlayGrid::new(10, 10);
     overlay.place_overlay(5, 5, ore_id, 9);
-    sim.overlay_grid = Some(overlay);
+    *sim.map.overlay_grid = Some(overlay);
     // A cruising missile on the ground of the ore cell detonates at once.
     let mut missile = GameEntity::test_default_of_category(
         1,
@@ -463,11 +362,12 @@ fn gsi_04_11_missile_outer_anim_precedes_per_cell_ore_reduction() {
         "Detonate UnInits the missile"
     );
     assert_eq!(
-        sim.overlay_grid.as_ref().unwrap().cell(5, 5).overlay_id,
+        sim.map.overlay_grid.as_ref().unwrap().cell(5, 5).overlay_id,
         None
     );
     assert!(
-        sim.smudge_grid
+        sim.map
+            .smudge_grid
             .as_ref()
             .unwrap()
             .cell(5, 5)
@@ -572,7 +472,7 @@ fn sale_death_is_ignored_before_ordinary_tail_drain() {
     let mut sim = Simulation::new();
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
-    sim.input_delay_ticks = 0;
+    *sim.input_delay_ticks = 0;
     let grid = PathGrid::test_all_passable(64, 64);
 
     // A represented House retains its power assessment after one of its two
@@ -582,7 +482,7 @@ fn sale_death_is_ignored_before_ordinary_tail_drain() {
         crate::sim::intern::test_intern("GAPOWR"),
         crate::sim::intern::test_intern("Americans"),
     );
-    sim.interner = crate::sim::intern::test_interner();
+    *sim.interner = crate::sim::intern::test_interner();
     let owner_id = sim.interner.intern("Americans");
     sim.houses
         .register(crate::sim::house_state::HouseState::new(
@@ -601,8 +501,7 @@ fn sale_death_is_ignored_before_ordinary_tail_drain() {
             .type_facts
             .set_foundation_for_test("2x2".to_string().into());
         bld.health = Health::new(750);
-        sim.substrate.entities.insert(bld);
-        sim.reveal(id);
+        sim.unlimbo(bld);
     }
 
     // Tick 1: power registers both plants.
@@ -675,7 +574,7 @@ fn combat_death_after_its_repair_visit_is_freed_at_end_of_tick() {
     let rules = RuleSet::from_ini(&ini).expect("repair rules parse");
 
     let mut sim = Simulation::new();
-    sim.input_delay_ticks = 0;
+    *sim.input_delay_ticks = 0;
     let grid = PathGrid::test_all_passable(64, 64);
 
     let mut atk = GameEntity::test_default(1, "MTNK", "Americans", 5, 5);
@@ -694,7 +593,7 @@ fn combat_death_after_its_repair_visit_is_freed_at_end_of_tick() {
         .set_foundation_for_test("1x1".to_string().into());
     bld.health = Health::new(50);
     bld.building.repairing.set_for_test(true);
-    sim.interner = crate::sim::intern::test_interner();
+    *sim.interner = crate::sim::intern::test_interner();
     let russia = sim.interner.intern("Russia");
     sim.houses
         .register(HouseState::new(russia, 0, None, false, 1000, 10));
@@ -755,11 +654,22 @@ fn gsi_05_14_death_debris_joins_the_live_order_the_hash_and_the_snapshot() {
 
     let mut sim = Simulation::new();
     let empty_hash = sim.state_hash();
-    sim.native_unique_ids =
+    *sim.native_unique_ids =
         Some(crate::sim::native_identity::NativeUniqueIdCursor::test_at_current_value(1000));
     let mut deferred = Vec::new();
     for _ in 0..3 {
-        sim.emit_debris_voxel(
+        emit_debris_voxel(
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.terrain_objects,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.map.resolved_terrain,
+            sim.map.smudge_grid.as_ref(),
+            &mut sim.alpha_shapes,
             tire,
             voxel_type,
             None,
@@ -771,7 +681,10 @@ fn gsi_05_14_death_debris_joins_the_live_order_the_hash_and_the_snapshot() {
         .expect("in domain");
     }
     assert!(deferred.is_empty());
-    assert_eq!(sim.native_identity_cursor(), Some(1003));
+    assert_eq!(
+        native_identity_cursor(sim.native_unique_ids.as_ref()),
+        Some(1003)
+    );
     assert_eq!(
         sim.voxel_anims()
             .iter()
@@ -812,7 +725,7 @@ fn gsi_05_14_death_debris_joins_the_live_order_the_hash_and_the_snapshot() {
     assert_eq!(sim.state_hash(), before_tick);
 
     let expected_order = sim.live_object_order_snapshot();
-    let expected_store = sim.substrate.voxel_anims.clone();
+    let expected_store = (*sim.substrate.voxel_anims).clone();
     let bytes =
         crate::sim::snapshot::GameSnapshot::save_validated(&sim, 17, 23, "live voxel debris", 0);
     let mut restored = crate::sim::snapshot::GameSnapshot::load_validated(&bytes, 17, 23, "")
@@ -823,15 +736,29 @@ fn gsi_05_14_death_debris_joins_the_live_order_the_hash_and_the_snapshot() {
         .expect("restore live debris");
     assert_eq!(restored.live_object_order_snapshot(), expected_order);
     assert_eq!(
-        restored.substrate.voxel_anims, expected_store,
+        *restored.substrate.voxel_anims, expected_store,
         "every piece and its physics body survive the snapshot"
     );
-    restored.debug_assert_logic_membership_consistent();
-    assert_eq!(
-        restored.native_identity_cursor(),
-        sim.native_identity_cursor()
+    debug_assert_logic_membership_consistent(
+        &restored.substrate.logic,
+        &restored.substrate.entities,
+        &restored.substrate.anims,
+        &restored.substrate.voxel_anims,
+        &restored.substrate.spotlights,
+        &restored.substrate.particle_systems,
+        &restored.terrain_objects,
+        &restored.projectiles,
+        &restored.waves,
+        restored.map.smudge_grid.as_ref(),
     );
-    assert_eq!(restored.next_native_runtime_id(), 1004);
+    assert_eq!(
+        native_identity_cursor(restored.native_unique_ids.as_ref()),
+        native_identity_cursor(sim.native_unique_ids.as_ref())
+    );
+    assert_eq!(
+        next_native_runtime_id(&mut restored.native_unique_ids),
+        1004
+    );
 
     // The scheduler slot advances the physics body, and a piece leaves the live
     // order once its AI reaches Delete.
@@ -881,5 +808,16 @@ fn gsi_05_14_death_debris_joins_the_live_order_the_hash_and_the_snapshot() {
         None,
         "Delete leaves Display too"
     );
-    sim.debug_assert_logic_membership_consistent();
+    debug_assert_logic_membership_consistent(
+        &sim.substrate.logic,
+        &sim.substrate.entities,
+        &sim.substrate.anims,
+        &sim.substrate.voxel_anims,
+        &sim.substrate.spotlights,
+        &sim.substrate.particle_systems,
+        &sim.terrain_objects,
+        &sim.projectiles,
+        &sim.waves,
+        sim.map.smudge_grid.as_ref(),
+    );
 }

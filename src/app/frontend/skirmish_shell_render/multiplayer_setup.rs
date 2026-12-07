@@ -18,40 +18,109 @@ use super::{
     SHELL_CONTROL_DEPTH, SHELL_CONTROL_TEXT_DEPTH, SHELL_LABEL_TEXT_RGB, SHELL_LOWER_STRIP_DEPTH,
     SHELL_PARENT_BACKGROUND_DEPTH,
 };
-use crate::app::AppState;
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::shell_transition::ShellSlideKind;
+use crate::app::frontend::state::FrontendState;
+use crate::app::maps::Maps;
+use crate::app::match_runtime::state::MatchState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
+use crate::app::process_assets::ProcessAssets;
+use crate::app::renderer_state::RendererState;
+use crate::app::saved_games_page::SavedGamesPage;
+use crate::app::state::PlatformState;
+use crate::app::strings::Strings;
+use crate::map::preview::PreviewSourceBounds;
 use crate::render::batch::SpriteInstance;
+use crate::render::bit_font::BitFont;
 use crate::render::hud_paint::Material;
+use crate::render::movie_backdrop::WidePage;
 use crate::render::shell_text;
 use crate::render::skirmish_shell_chrome::{SkirmishShellChromeAtlas, SkirmishShellChromeEntry};
 use crate::ui::multiplayer_setup::*;
-use crate::ui::shell::geom::{RectPx, ShellAlign};
+use crate::ui::shell::controller::DialogController;
+use crate::ui::shell::geom::{RectPx, ShellAlign, ShellScale};
+use crate::ui::skirmish_shell::SkirmishShellState;
 use crate::util::time::Instant;
 use vera20k_gui::NodeId;
 
-pub(crate) fn render_multiplayer_setup(
-    state: &mut AppState,
+pub(crate) fn render_multiplayer_setup<R>(
+    platform: &mut PlatformState,
+    config: &crate::app::config::Config,
+    renderer: &mut RendererState,
+    shell_art: &mut ShellArt,
+    frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &mut Maps,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    process_assets: &ProcessAssets,
+    strings: &Strings,
+    settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> anyhow::Result<()> {
-    let Some(view) = crate::app::shell_network_setup::view(state) else {
-        crate::app::frontend::preview_zoom::close(state);
+    let Some(view) = crate::app::shell_network_setup::view(
+        renderer,
+        frontend,
+        dialogs,
+        shell_layout,
+        maps,
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        process_assets,
+        strings,
+    ) else {
+        crate::app::frontend::preview_zoom::close(&platform.window, frontend, dialogs);
         return Ok(());
     };
-    crate::app::input::multiplayer_setup::update_geometry(state);
-    crate::app::shell_network_setup::verify_sync(state);
-    let layout = crate::app::input::multiplayer_setup::layout_of(state, &view);
+    crate::app::input::multiplayer_setup::update_geometry(
+        renderer,
+        shell_art,
+        frontend,
+        dialogs,
+        shell_layout,
+        maps,
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        process_assets,
+        strings,
+    );
+    crate::app::shell_network_setup::verify_sync(
+        &renderer.gpu,
+        frontend,
+        shell_layout,
+        match_state,
+    );
+    let layout = crate::app::input::multiplayer_setup::layout_of(
+        &renderer.gpu,
+        frontend,
+        shell_layout,
+        match_state,
+        &view,
+    )
+    .with_touch_send(platform.touch_send());
     let scale = layout.page.scale;
-    let (width, height) = (state.render_width(), state.render_height());
+    let screen_size = renderer.render_size(&frontend.screen);
+    let (width, height) = screen_size;
     // The notice on its widgets before it paints.
-    let notice_parts = (state.frontend.multiplayer_setup.as_ref())
+    let notice_parts = (frontend.multiplayer_setup.as_ref())
         .and_then(|ui| ui.notice.as_ref())
         .map(|notice| super::shell_box::skirmish_parts(notice, (width as i32, height as i32)));
     {
-        let frontend = &mut state.frontend;
-        let notice = frontend.multiplayer_setup.as_ref().and_then(|ui| ui.notice.as_ref());
+        let notice = frontend
+            .multiplayer_setup
+            .as_ref()
+            .and_then(|ui| ui.notice.as_ref());
         if let (Some(notice), Some(parts)) = (notice, notice_parts.as_ref()) {
-            let controller = &mut frontend.shell_controller;
+            let controller = &mut *dialogs;
             if let Some(root) = controller.root_in(notice.dialog) {
                 notice.sync(controller.gui_mut(), root, parts);
             }
@@ -59,29 +128,52 @@ pub(crate) fn render_multiplayer_setup(
     }
     let now = Instant::now();
     let exit = crate::app::frontend::shell_transition::shell_exit_wave(
-        state,
+        &frontend.shell_exit,
         ShellSlideKind::NetworkSetup(view.dialog),
     )
     .cloned();
     let leaving = exit.is_some();
-    let wave = exit.or_else(|| state.frontend.shell_first_paint_slide.clone());
+    let wave = exit.or_else(|| frontend.shell_first_paint_slide.clone());
     let sliding = wave.is_some();
     if let Some(index) = view.selected_map_index {
-        ensure_map_preview_texture(state, index, layout.map_preview);
+        ensure_map_preview_texture(
+            platform,
+            config,
+            renderer,
+            shell_art,
+            frontend,
+            maps,
+            process_assets,
+            settings,
+            index,
+            layout.map_preview,
+        );
     } else if !view.dialog.host {
-        super::preview::ensure_received_preview_texture(state);
+        super::preview::ensure_received_preview_texture(renderer, shell_art, frontend);
     } else {
-        state.frontend.skirmish_preview_texture = None;
+        shell_art.clear_map_preview();
     }
-    let zoom_layout = ensure_zoom_texture(state, scale, !sliding);
-    let heading = state.csf_label(view.page().title_key, view.page().title_key);
-    let accept_highlight = state
-        .frontend
+    let zoom_layout = ensure_zoom_texture(
+        platform,
+        config,
+        renderer,
+        shell_art,
+        frontend,
+        dialogs,
+        maps,
+        &match_state.input,
+        process_assets,
+        strings,
+        scale,
+        !sliding,
+    );
+    let heading = strings.label(view.page().title_key, view.page().title_key);
+    let accept_highlight = frontend
         .multiplayer_setup
         .as_mut()
         .expect("active setup")
         .accept_highlight(!view.dialog.host && view.start_requested, now);
-    let controller = &mut state.frontend.shell_controller;
+    let controller = &mut *dialogs;
     if let Some(node) = controller.control(view.page().dialog, ACCEPT) {
         let lit = vera20k_gui::Value::Bool(accept_highlight);
         let _ = controller
@@ -89,11 +181,7 @@ pub(crate) fn render_multiplayer_setup(
             .set(node, vera20k_gui::Prop::Toggled, lit);
     }
     let labels = {
-        let ui = state
-            .frontend
-            .multiplayer_setup
-            .as_mut()
-            .expect("active setup");
+        let ui = frontend.multiplayer_setup.as_mut().expect("active setup");
         if !sliding && !ui.shown {
             ui.statics
                 .show(&heading, &view.mode_label, &view.map_label, now);
@@ -127,27 +215,41 @@ pub(crate) fn render_multiplayer_setup(
         ))
         .collect::<Vec<_>>()
     };
-    let look = crate::app::input::multiplayer_setup::room_look(state, &view);
-    let ui = state
-        .frontend
-        .multiplayer_setup
-        .as_ref()
-        .expect("active setup");
-    let atlas = state
-        .frontend
-        .skirmish_shell_chrome
-        .as_ref()
-        .expect("setup art");
-    let font = &state.renderer.bit_font;
-    let mut art =
-        super::launcher_options::launcher_background_instances(atlas, width, height, scale);
+    let look = crate::app::input::multiplayer_setup::room_look(
+        frontend,
+        dialogs,
+        &match_state.input,
+        &view,
+    );
+    let ui = frontend.multiplayer_setup.as_ref().expect("active setup");
+    let atlas = shell_art.skirmish_chrome().expect("setup art");
+    let font = &renderer.bit_font;
+    let chrome_layout = crate::ui::skirmish_shell::compute_layout_on(scale, width, height);
+    // VERA's room with the other wide menus shows the player's picture in
+    // place of its stretched background.
+    let pictured = shell_layout.wide()
+        && layout.roster
+        && scale.dialog_rect().x > 0
+        && (atlas.wide_pictures)
+            .get(&renderer.gpu, &renderer.batch_renderer, WidePage::Skirmish)
+            .is_some();
+    let mut art = if pictured {
+        let mut art = super::launcher_options::wide_panel_instances(atlas, &chrome_layout);
+        if !leaving {
+            super::modals::push_wide_shades(&mut art, atlas, &[layout.wide_ground()]);
+        }
+        art
+    } else {
+        super::launcher_options::launcher_background_instances(atlas, width, height, scale)
+    };
     // LAN 0xBB/BC/BD and WOL C2/C9 follow the persisted shell style, like
     // offline Skirmish: 72CF40's Cooperative setup art under Original YR Style,
     // the RA2 MNSCRN pair by default.
-    if let Some(background) = atlas.lan_background(
-        view.page().dialog.0,
-        if scale.is_unscaled() { width } else { 800 },
-    ) {
+    let background_width = if scale.is_unscaled() { width } else { 800 };
+    if let Some(background) = atlas
+        .lan_background(view.page().dialog.0, background_width)
+        .filter(|_| !pictured)
+    {
         if scale.is_unscaled() {
             push_entry_native(
                 &mut art,
@@ -171,8 +273,7 @@ pub(crate) fn render_multiplayer_setup(
     // BC/BD share 102's D5/D6 = 1/1 chrome (6228E4..62298A).
     // Parent paint622130/622145 adds SDTP frame1 (72E8C0) and SDMPBTN
     // frame0 (72E860); slide6071E0 temporarily owns those panel draws.
-    let chrome_layout = crate::ui::skirmish_shell::compute_layout_on(scale, width, height);
-    if layout.roster {
+    if layout.roster && !pictured {
         push_room_spread(
             &mut art,
             atlas,
@@ -202,7 +303,9 @@ pub(crate) fn render_multiplayer_setup(
     let mut controls = Vec::new();
     let mut texts = Vec::new();
     let mut overlay = ShellFrameOverlay {
-        smooth_art: state.smooth_online_menus(),
+        smooth_art: settings.draws_smooth_online_menus(shell_layout.native_controls()),
+        wide_background: pictured
+            .then(|| super::launcher_options::wide_background(WidePage::Skirmish, &chrome_layout)),
         ..Default::default()
     };
     let sized =
@@ -231,9 +334,10 @@ pub(crate) fn render_multiplayer_setup(
         SHELL_LABEL_TEXT_RGB
     };
     // The room's widgets paint from its trees, in the order the room drew.
-    let controller = &state.frontend.shell_controller;
+    let controller = &*dialogs;
     let page_root = controller.root_in(view.page().dialog);
-    let text_of = |id: i32| widget_text(state, &view, &layout, id);
+    let text_of =
+        |id: i32| widget_text(&frontend.skirmish_shell_state, strings, &view, &layout, id);
     let room_style = GuiStyle {
         buttons: ButtonArt::Modal,
         text_of: Some(&text_of),
@@ -242,7 +346,18 @@ pub(crate) fn render_multiplayer_setup(
     // The room's own looks: its texts' and cells' colours, its boxes and
     // bands, and its pictures.
     let drag = row_drag(controller, &view);
-    let rgb_of = |id: i32| room_rgb(state, &view, &look, id);
+    let rgb_of = |id: i32| {
+        room_rgb(
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
+            &view,
+            &look,
+            id,
+        )
+    };
     let frame_of = |id: i32| room_frame(&view, &look, drag, id);
     let picture_of = |id: i32| room_picture(&view, id);
     let frames = GuiStyle {
@@ -252,7 +367,16 @@ pub(crate) fn render_multiplayer_setup(
     let paint_ids = |root: Option<NodeId>, ids: &[u16], scale, style| {
         root.map(|root| {
             paint_gui_ids(
-                state,
+                &platform.ime,
+                &renderer.bit_font,
+                shell_art,
+                dialogs,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
+                strings,
                 controller.gui(),
                 root,
                 ids.iter().copied(),
@@ -267,8 +391,26 @@ pub(crate) fn render_multiplayer_setup(
         .filter(|nodes| page_root.is_some() && nodes.root == page_root)
         .unwrap_or_default();
     let paint_node = |node: Option<NodeId>, style| {
-        node.map(|node| paint_gui_styled(state, controller.gui(), node, scale, &[], style))
-            .unwrap_or_default()
+        node.map(|node| {
+            paint_gui_styled(
+                &platform.ime,
+                &renderer.bit_font,
+                shell_art,
+                dialogs,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
+                strings,
+                controller.gui(),
+                node,
+                scale,
+                &[],
+                style,
+            )
+        })
+        .unwrap_or_default()
     };
     // The column labels and the roster's headers in the room's text, at
     // the roster's size over VERA's roster.
@@ -403,7 +545,9 @@ pub(crate) fn render_multiplayer_setup(
         ] {
             let combos = paint_ids(page_root, &ids, scale, style);
             controls.extend(combos.lane(Material::Controls).copied());
-            overlay.controls.extend(combos.lane(Material::Popup).copied());
+            overlay
+                .controls
+                .extend(combos.lane(Material::Popup).copied());
             texts.extend(combos.texts);
             overlay.texts.extend(combos.popup_texts);
         }
@@ -450,6 +594,7 @@ pub(crate) fn render_multiplayer_setup(
         let chat_edit = GuiStyle {
             focus_of: Some(&chat_focus),
             caret_of: Some(&chat_caret),
+            #[cfg(not(target_os = "android"))]
             ime_target: Some(crate::app::input::ime::ImeTarget::SetupChat),
             rgb: label_rgb,
             ..GuiStyle::default()
@@ -474,18 +619,16 @@ pub(crate) fn render_multiplayer_setup(
         controls.extend(chat.lane(Material::Controls).copied());
         texts.extend(chat.texts);
         if !sliding {
-            if let Some(preview) = state.frontend.skirmish_preview_texture.as_ref() {
-                overlay.preview = build_preview_surface_instance(
-                    layout.map_preview,
-                    preview.width,
-                    preview.height,
-                );
+            if let Some(preview) = shell_art.map_preview() {
+                let picture = preview.size();
+                overlay.preview =
+                    build_preview_surface_instance(layout.map_preview, picture.0, picture.1);
                 // A received preview's markers are the host's 'W' pairs over
                 // its bounds, drawn when 1 <= count <= 8 (0x00640710).
-                let received_bounds = (preview.received_preview.is_some())
+                let received_bounds = preview
+                    .is_received()
                     .then(|| {
-                        state
-                            .frontend
+                        frontend
                             .multiplayer_shell_runtime
                             .start_staging()
                             .preview_source_bounds()
@@ -495,41 +638,40 @@ pub(crate) fn render_multiplayer_setup(
                 // starts, copied back by 0x0058BB30 (0x005E67ED).
                 let entry = view
                     .selected_map_index
-                    .and_then(|index| state.frontend.scenario_catalog.shell_maps().get(index));
+                    .and_then(|index| maps.catalog().shell_maps().get(index));
                 let own_bounds = super::preview::start_marker_bounds(
                     entry
                         .is_some_and(super::preview::is_random_map_sentinel_entry)
-                        .then(|| state.frontend.random_map_retention.generated_header()),
+                        .then(|| frontend.random_map_retention.generated_header()),
                     entry.and_then(|entry| entry.preview_source_bounds.as_ref()),
                 );
-                let bounds = state
-                    .frontend
+                let bounds = frontend
                     .network_setup_protocol
                     .as_ref()
                     .and_then(|protocol| protocol.received_preview_bounds())
                     .or(received_bounds.as_ref())
                     .or(own_bounds.as_ref());
-                overlay.zoom = zoom_layout
-                    .as_ref()
-                    .map(|zoom_layout| zoom_draws(state, atlas, zoom_layout, bounds, scale));
+                overlay.zoom = zoom_layout.as_ref().map(|zoom_layout| {
+                    zoom_draws(
+                        renderer,
+                        &frontend.screen,
+                        atlas,
+                        zoom_layout,
+                        bounds,
+                        scale,
+                    )
+                });
                 if let Some(bounds) = bounds {
-                    let fitted = aspect_fit_rect(layout.map_preview, preview.width, preview.height);
-                    let positions = project_preview_start_positions(bounds, fitted);
+                    let (positions, labels) = room_preview_starts(
+                        bounds,
+                        layout.map_preview,
+                        picture,
+                        screen_size,
+                        scale,
+                        &renderer.bit_font,
+                    );
                     push_start_marker_sprites(&mut controls, atlas, &positions, scale, 0.00056);
-                    // BC5DE644/BD5E1D51 call shared DrawStartPositions640710:
-                    // 6409D7..640A15 draws1-based numbers after STARTBUT, using
-                    // the destination surface clip, not the thumbnail bounds.
-                    let mut instances = Vec::new();
-                    push_start_marker_labels(&mut instances, state, &positions, scale, 0.00040);
-                    texts.push(shell_text::ShellTextDraw {
-                        instances,
-                        scissor: shell_text::ScissorRect {
-                            x: 0,
-                            y: 0,
-                            w: width,
-                            h: height,
-                        },
-                    });
+                    texts.push(labels);
                 }
             }
             let ids: Vec<u16> = view.page().buttons().map(|button| button.id).collect();
@@ -575,7 +717,9 @@ pub(crate) fn render_multiplayer_setup(
                 ..GuiStyle::popup()
             };
             let widgets = paint_ids(controller.root_in(GAME_OPTIONS_BOX), &ids, scale, style);
-            overlay.controls.extend(widgets.lane(Material::Controls).copied());
+            overlay
+                .controls
+                .extend(widgets.lane(Material::Controls).copied());
             overlay.texts.extend(widgets.texts);
         }
         // VERA asks a guest before downloading a map it does not have, then
@@ -585,8 +729,7 @@ pub(crate) fn render_multiplayer_setup(
             let progress = offer
                 .downloading
                 .then(|| {
-                    state
-                        .frontend
+                    frontend
                         .network_setup_protocol
                         .as_ref()
                         .and_then(|protocol| protocol.transfer_progress())
@@ -614,7 +757,7 @@ pub(crate) fn render_multiplayer_setup(
             let text_of = |id: i32| match u16::try_from(id).ok()? {
                 MAP_OFFER_BODY => Some(body.clone()),
                 MAP_OFFER_DOWNLOAD => Some(crate::i18n::tr(offer.button_key)),
-                MAP_OFFER_LEAVE => Some(state.csf_label("GUI:Leave", "Leave")),
+                MAP_OFFER_LEAVE => Some(strings.label("GUI:Leave", "Leave")),
                 _ => None,
             };
             // Download greys while the map comes, but still takes a press.
@@ -640,9 +783,29 @@ pub(crate) fn render_multiplayer_setup(
             let scale = crate::ui::shell::geom::RETAIL_SCALE;
             let widgets = controller
                 .root_in(MAP_OFFER_BOX)
-                .map(|root| paint_gui_styled(state, controller.gui(), root, scale, &[], style))
+                .map(|root| {
+                    paint_gui_styled(
+                        &platform.ime,
+                        &renderer.bit_font,
+                        shell_art,
+                        dialogs,
+                        crate::app::shell_rules::active_rules(
+                            rules_source,
+                            shell_rules,
+                            &match_state.sim_runtime,
+                        ),
+                        strings,
+                        controller.gui(),
+                        root,
+                        scale,
+                        &[],
+                        style,
+                    )
+                })
                 .unwrap_or_default();
-            overlay.controls.extend(widgets.lane(Material::Controls).copied());
+            overlay
+                .controls
+                .extend(widgets.lane(Material::Controls).copied());
             overlay.texts.extend(widgets.texts);
         }
     }
@@ -660,9 +823,18 @@ pub(crate) fn render_multiplayer_setup(
         let pressed = |id| ok && id == crate::ui::shell::modal::control::OK;
         let box_look = super::BoxLook::skirmish(atlas.mode_two_dialog_background(None));
         let (sprites, texts) = (&mut overlay.controls, (&mut overlay.texts, false));
-        let tree = super::controller_tree(&state.frontend.shell_controller, notice.dialog);
+        let tree = super::controller_tree(dialogs, notice.dialog);
         super::shell_box::push_skirmish_box(
-            state,
+            &platform.ime,
+            &renderer.bit_font,
+            shell_art,
+            dialogs,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
+            strings,
             Some(atlas),
             tree,
             notice,
@@ -674,27 +846,70 @@ pub(crate) fn render_multiplayer_setup(
         );
     }
     // The page dialog 0xCF over C2/C9 (0x0077D820 keeps the page painting).
-    if let Some((_, page)) = crate::app::frontend::wol_welcome_render::page_dialogs_paint(state) {
+    if let Some((_, page)) = crate::app::frontend::wol_welcome_render::page_dialogs_paint(
+        &platform.ime,
+        renderer,
+        shell_art,
+        frontend,
+        dialogs,
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        strings,
+    ) {
         overlay.controls.extend(page.controls);
         overlay.texts.extend(page.texts);
     }
     // Start Game Now's 0x130 over the locked C2/C9; VERA's room waits a
     // moment so a quick check does not flash it.
-    let verify = crate::app::shell_network_setup::verify(state);
+    let verify = crate::app::shell_network_setup::verify(frontend.network_setup_protocol.as_ref());
     if verify.is_some_and(|verify| !verify.shown(view.dialog.modern, now)) {
-        state.platform.window.request_redraw();
+        platform.window.request_redraw();
     }
     if let Some(verify) = verify.filter(|verify| verify.shown(view.dialog.modern, now)) {
         let paint = super::paint_wol_verify(
-            state,
+            &platform.ime,
+            renderer,
+            shell_art,
+            frontend,
+            dialogs,
+            match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
+            strings,
             verify,
-            &crate::app::shell_network_setup::verify_layout(state),
+            &crate::app::shell_network_setup::verify_layout(
+                &renderer.gpu,
+                frontend,
+                shell_layout,
+                match_state,
+            ),
         );
         overlay.controls.extend(paint.controls);
         overlay.texts.extend(paint.texts);
     }
+    // VERA's send key beside the chat box. Only the LAN room needs it: the
+    // online room already has its native emote button in the chat row
+    // (`0x3ED`, WOL rooms only). It goes with the page's slide, like the LAN
+    // lobby's.
+    if !leaving && let Some(rect) = layout.chat_send(view.dialog) {
+        super::push_chat_send_key(&mut overlay.controls, atlas, scale, rect);
+    }
     in_game_shell::render_shell_frame(
-        state,
+        platform,
+        renderer,
+        shell_art,
+        frontend,
+        movie_player,
+        movies,
+        shell_layout,
+        match_state,
+        rules_source,
+        shell_rules,
+        settings,
+        saved_games,
         encoder,
         destination,
         InGameShellFrame {
@@ -712,7 +927,7 @@ pub(crate) fn render_multiplayer_setup(
         overlay,
         ShellFrameCursor::Visible,
     )?;
-    state.platform.window.request_redraw();
+    platform.window.request_redraw();
     Ok(())
 }
 
@@ -771,6 +986,32 @@ fn push_room_spread(
 /// The box around a group of VERA's roster, while a press in it does not
 /// join the group.
 const ROSTER_BOX_RGB: [f32; 3] = [96.0 / 255.0, 96.0 / 255.0, 96.0 / 255.0];
+/// BC/BD/C2/C9 draw the starts over the fitted preview in destination coordinates.
+fn room_preview_starts(
+    bounds: &PreviewSourceBounds,
+    preview_box: RectPx,
+    picture: (u32, u32),
+    destination: (u32, u32),
+    scale: ShellScale,
+    font: &BitFont,
+) -> (Vec<(i32, i32)>, shell_text::ShellTextDraw) {
+    let fitted = aspect_fit_rect(preview_box, picture.0, picture.1);
+    let positions = project_preview_start_positions(bounds, fitted);
+    let mut instances = Vec::new();
+    push_start_marker_labels(&mut instances, font, &positions, scale, 0.00040);
+    let labels = shell_text::ShellTextDraw {
+        instances,
+        // DrawStartPositions640710 clips the digits to the destination surface.
+        scissor: shell_text::ScissorRect {
+            x: 0,
+            y: 0,
+            w: destination.0,
+            h: destination.1,
+        },
+    };
+    (positions, labels)
+}
+
 /// A roster row's height in 800x600 pixels, for the name a drag carries.
 const ROSTER_LINE_H: f32 = 20.0;
 
@@ -786,11 +1027,16 @@ const ROSTER_OWN_ROW_RGB: [f32; 3] = [90.0 / 255.0, 10.0 / 255.0, 4.0 / 255.0];
 /// Join grey while it is closed and white under the pointer or while it is
 /// pressed, and a roster cell whose list opens white under the pointer and
 /// while its list is open.
-fn room_rgb(state: &AppState, view: &SetupView, look: &RoomLook, id: i32) -> Option<[f32; 3]> {
+fn room_rgb(
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    view: &SetupView,
+    look: &RoomLook,
+    id: i32,
+) -> Option<[f32; 3]> {
     let id = u16::try_from(id).ok()?;
     if let Some(row) = painted_row(id, HEADER_CAPTION) {
         let header = view.headers[row].as_ref()?;
-        return team_caption_tint(state.rules(), &header.member_colors);
+        return team_caption_tint(rules, &header.member_colors);
     }
     if let Some(row) = painted_row(id, JOIN_CAPTION) {
         let join = team_join(row);
@@ -867,7 +1113,8 @@ fn room_picture(view: &SetupView, id: i32) -> Option<Picture> {
 /// headers' captions and Joins, the team bar's captions, a cooperative
 /// map's description.
 fn widget_text(
-    state: &AppState,
+    skirmish_shell_state: &SkirmishShellState,
+    strings: &Strings,
     view: &SetupView,
     layout: &MultiplayerSetupLayout,
     id: i32,
@@ -889,7 +1136,7 @@ fn widget_text(
         COOPERATIVE_TEXT => return view.cooperative_description.clone(),
         id if (COLUMN_LABEL..ROSTER_PAGE_LINE).contains(&id) => {
             let (key, _) = column_label(view, layout, usize::from(id - COLUMN_LABEL))?;
-            return Some(state.csf_label(key, key));
+            return Some(strings.label(key, key));
         }
         _ => {}
     }
@@ -912,7 +1159,7 @@ fn widget_text(
     if let Some(spec) = view.page().button(id) {
         let key = spec.csf_key;
         let label = view.dialog.button_label(id);
-        return Some(label.map_or_else(|| state.csf_label(key, key), crate::i18n::tr));
+        return Some(label.map_or_else(|| strings.label(key, key), crate::i18n::tr));
     }
     let bar = view.trackbars.iter().find(|bar| bar.id == id)?;
     Some(match id {
@@ -920,9 +1167,7 @@ fn widget_text(
             let context = crate::ui::shell::game_speed::SpeedContext::Network;
             context.value_text(context.stored_speed(bar.value))
         }
-        CREDITS => state
-            .frontend
-            .skirmish_shell_state
+        CREDITS => skirmish_shell_state
             .trackbar_bounds
             .credits_from_visual_position(bar.value)
             .to_string(),
@@ -959,4 +1204,55 @@ fn option_ids(view: &SetupView, layout: &MultiplayerSetupLayout) -> Vec<u16> {
         .filter(|bar| bar.visible && OPTION_TRACKBARS.contains(&bar.id));
     ids.extend(shown.map(|bar| bar.id));
     ids
+}
+
+#[cfg(all(test, tests_app_frontend))]
+mod tests {
+    use super::*;
+    use crate::map::preview::PreviewStartPoint;
+
+    #[test]
+    fn room_preview_numbers_are_visible_on_the_right_side_of_the_screen() {
+        let font = crate::render::bit_font::tests::make_test_font(
+            &[(u16::from(b'1'), 4), (u16::from(b'2'), 5)],
+            3,
+        );
+        let bounds = PreviewSourceBounds {
+            origin_x: 0,
+            origin_y: 0,
+            width: 100,
+            height: 50,
+            start_points: vec![
+                PreviewStartPoint { x: 10, y: 5 },
+                PreviewStartPoint { x: 90, y: 45 },
+            ],
+        };
+        let destination = (800, 600);
+        let preview_box = RectPx::new(645, 35, 144, 120);
+        for picture in [(100, 50), (1000, 500)] {
+            let (positions, labels) = room_preview_starts(
+                &bounds,
+                preview_box,
+                picture,
+                destination,
+                ShellScale::unscaled(800, 600),
+                &font,
+            );
+            assert_eq!(positions, [(659, 66), (774, 123)]);
+            assert_eq!(labels.instances.len(), 2);
+            let clip = labels.scissor.within(destination.0, destination.1).unwrap();
+            for (index, glyph) in labels.instances.iter().enumerate() {
+                let [x, y] = glyph.position;
+                assert_eq!(glyph.size[0], (4 + index) as f32);
+                assert!(
+                    x >= clip.x as f32
+                        && y >= clip.y as f32
+                        && x + glyph.size[0] <= (clip.x + clip.w) as f32
+                        && y + glyph.size[1] <= (clip.y + clip.h) as f32,
+                    "start number {} is outside the visible clip {clip:?}",
+                    index + 1
+                );
+            }
+        }
+    }
 }

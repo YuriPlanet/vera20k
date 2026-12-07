@@ -11,6 +11,7 @@ use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::production::{
     FactoryHolder, placement_preview_for_owner_with_overlays, ready_building_entity_for_owner,
 };
+use crate::sim::world::cost_of;
 use crate::sim::world::{FrameEffects, Simulation, TickLane};
 use crate::skirmish_launch::{AiDifficulty, LaunchCountry, LaunchStartPosition};
 use std::collections::{BTreeMap, BTreeSet};
@@ -174,7 +175,7 @@ fn retail_soviet_tank_team_completes_its_stock_attack_script() {
                 let kind = rules
                     .object(sim.interner.resolve(actor.type_ref()))
                     .unwrap();
-                if factory.balance() < sim.cost_of(owner, kind, rules) {
+                if factory.balance() < cost_of(&sim.interner, &sim.houses, owner, kind, rules) {
                     paid.insert(id);
                 }
                 if actor.lifecycle.in_limbo() {

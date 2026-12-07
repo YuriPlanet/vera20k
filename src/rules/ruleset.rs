@@ -229,6 +229,17 @@ impl HouseCostFactors {
         ))
     }
 
+    /// [`Self::adjust`] without the FactoryPlant product. NPATCH (#2960)
+    /// keeps a country's `Cost*Mult` on organic units while the industrial
+    /// plant no longer discounts them.
+    pub(crate) fn country_adjust(&self, cost: i32, slot: usize) -> i32 {
+        use crate::util::native_x87::MaskedX87Chop53 as X87;
+        X87::ftol_i32_low_masked(X87::mul(
+            X87::load_i32(cost),
+            X87::load_f32(self.country[slot]),
+        ))
+    }
+
     /// Ares `HouseClass_GetCostMult` (`10041780`, hook `0x0050BEB0`,
     /// resuming at its `ret 4` `0x0050BF1E`), the FactoryPlant factor every
     /// caller stores as a float: `1 - (1 - product) * FactoryPlant.Multiplier`,
@@ -439,8 +450,14 @@ pub struct SideScoreArt<'a> {
     pub campaign_animation: Option<&'a str>,
     pub campaign_palette: Option<&'a str>,
     pub multiplayer_background: Option<&'a str>,
-    /// Pattern whose first `~~` receives the two-digit band number (band + 1).
+    /// Pattern whose first `~~` receives the two-digit band number. Ares and
+    /// the stock tables number the first band `01`; NPatch's extra Sides use
+    /// `00` through `10`, so [`Self::multiplayer_bars_start`] carries the
+    /// first number.
     pub multiplayer_bars: Option<&'a str>,
+    /// First two-digit number substituted for `~~`; `None` keeps the native
+    /// `01` first band.
+    pub multiplayer_bars_start: Option<u32>,
     pub multiplayer_palette: Option<&'a str>,
 }
 
@@ -804,7 +821,8 @@ pub struct RuleSet {
     /// it never allocates or mutates Type state (see issue1784).
     weapon_array: Vec<(String, bool)>,
     /// All warheads' handles indexed by ID (e.g., "AP" → its
-    /// `warhead_types` index). Built once with the set, never changed.
+    /// `warhead_types` index). Built with the set; the Phobos switch-on path
+    /// appends the reserved unknown-`RadSiteWarhead` default.
     warheads: LookupMap<String, WarheadHandle>,
     /// The warheads `warheads` indexes, one per key.
     warhead_types: Vec<WarheadType>,
@@ -819,6 +837,11 @@ pub struct RuleSet {
     country_ids: Vec<String>,
     /// Uppercase country identity -> source-order index; only looked up.
     country_indices: LookupMap<String, CountryIdx>,
+    /// Uppercase `Name=` alias or identity -> the first Country in source
+    /// order that carries it, as `HouseTypeClass__FindIndexOfName @
+    /// 0x005117D0`'s scan finds it ([`Self::country_index_of_name`]). Built
+    /// with `countries` and `country_ids`, its sources; only looked up.
+    country_name_indices: LookupMap<String, CountryIdx>,
     /// Side identities in native `[Sides]` registration order, including
     /// sides allocated later by a per-country `Side=` override.
     side_ids: Vec<String>,
@@ -830,6 +853,9 @@ pub struct RuleSet {
     /// `[CommanderFeedback]`: the talking-head layer's own switches, next to
     /// the personalities they govern.
     commander_feedback: crate::rules::personality::CommanderFeedbackRules,
+    /// VERA AI's built-in values, which a computer house that plays VERA AI
+    /// reads in place of the match's ([docs/en/vera-ai.md]).
+    vera_ai: crate::rules::vera_ai::VeraAiRules,
     /// `[EndGameScreens]`: per-country score-page music and backgrounds.
     ///
     /// Empty for every rules set without that section — which is all retail
@@ -838,7 +864,8 @@ pub struct RuleSet {
     end_game_screens: crate::rules::end_game::EndGameCatalog,
     /// Read-only projection of the live SideExt owner, in the same native
     /// array order as side_ids. Rebuilt after every Process/reset/save restore.
-    /// Empty when the Rules were read the stock way, which allocates no SideExt.
+    /// A stock three-side game leaves it empty; a stock four-or-more-side game
+    /// carries the initialized extra-side defaults for sides 3 and later.
     side_extensions: Vec<crate::rules::ares_side_extension::AresSideExtension>,
     /// Uppercase side identity -> source-order index.
     side_indices: HashMap<String, SideIdx>,
@@ -880,6 +907,11 @@ pub struct RuleSet {
     /// house-color producer (loading-bar backing, lobby swatch, map `Color=`,
     /// skirmish slot priority).
     pub color_schemes: Vec<crate::rules::color_scheme::ColorSchemeEntry>,
+    /// The warm colours enemies draw in under VERA's team-colour view
+    /// (Alt+T), team A first, taken from the colours a lobby already offers
+    /// ([`crate::rules::team_colors`]). Empty when the rules list no warm
+    /// colour, which leaves every enemy on the relation view's red.
+    pub enemy_team_palette: crate::rules::team_colors::EnemyTeamPalette,
     /// Per-`[Colors]`-entry team-color ramps (palette indices 16..31), built once
     /// from `color_schemes`. Indexed by `HouseColorIndex` (= `[Colors]` entry
     /// index). Consumed by unit/building atlas bake, the voxel GPU ramp texture,
@@ -944,13 +976,21 @@ pub struct RuleSet {
     pub allied_base_defense_counts: Vec<i32>,
     pub soviet_base_defense_counts: Vec<i32>,
     pub third_base_defense_counts: Vec<i32>,
-    /// Original-RA2 `[AI] TiberiumNearScan=` (cell radius to scan for ore in a
-    /// single patch, game.exe RulesClass+0x13E0). Absent in YR; default 0
-    /// matches the native constructor. Consumed when the RA2 profile is active.
+    /// Original-RA2 `[AI] TiberiumNearScan=` in leptons (game.exe
+    /// RulesClass+0x13E0, ReadLepton `0x00469AE0` at `0x0064D00D` over the
+    /// constructor's `0x600`): RA2 Mode's `TiberiumShortScan`, through
+    /// [`RuleSet::tiberium_short_scan`]. Retail `6` is 1536.
     pub tiberium_near_scan: i32,
-    /// Original-RA2 `[AI] TiberiumFarScan=` (cell radius to find a new ore
-    /// patch, game.exe RulesClass+0x13E4). Absent in YR; default 0.
+    /// Original-RA2 `[AI] TiberiumFarScan=` in leptons (RulesClass+0x13E4,
+    /// read at `0x0064D02D` over `0x2000`): RA2 Mode's `TiberiumLongScan`,
+    /// through [`RuleSet::tiberium_long_scan`]. Retail `48` is 12288.
     pub tiberium_far_scan: i32,
+    /// Original-RA2 `[General] HarvestersPerRefinery=` (game.exe
+    /// RulesClass+0x1414, constructor 2), one number for every difficulty;
+    /// gamemd reads a difficulty list instead
+    /// ([`GeneralRules::harvesters_per_refinery`]). Read in RA2 Mode only;
+    /// otherwise 2.
+    pub ra2_harvesters_per_refinery: i32,
     /// Signed `[General] AINavalYardAdjacency=` in cells. Native constructor
     /// default is 20 and the consumer shifts it left by eight without clamping.
     pub ai_naval_yard_adjacency: i32,
@@ -983,7 +1023,20 @@ pub struct RuleSet {
     /// Whether Phobos plays in this game, decided once from its Rules
     /// projection by `rules::phobos_switch`. Read through [`Self::phobos`].
     phobos: bool,
-    /// VERA: whether this game plays RA2 Mode (docs/ra2-mode.md), decided once
+    /// Whether Kratos plays in this game, decided once from the reads its
+    /// processed rules and projection made by `rules::kratos_switch`. Read
+    /// through [`Self::kratos`].
+    kratos: bool,
+    /// Whether NPatch plays in this game, decided once from the reads its
+    /// processed rules and projection made by `rules::npatch_switch`. Read
+    /// through [`Self::npatch`]. Individual NPatch keys may turn this on so
+    /// their own feature runs.
+    npatch: bool,
+    /// Whether NPatch's bug-fix chains apply. They need the explicit
+    /// `[General] NPatch=yes` master switch: one feature key must not
+    /// silently turn every NPExt fix on. Read through [`Self::npatch_fixes`].
+    npatch_fixes: bool,
+    /// VERA: whether this game plays RA2 Mode (docs/en/ra2-mode.md), decided once
     /// at load from the launch's choice (`util::ra2_launch`). Read through
     /// [`Self::ra2`].
     ra2: bool,
@@ -1056,7 +1109,6 @@ pub struct RuleSet {
     radiation_site_warhead: Option<WarheadHandle>,
     /// Phobos `[ShieldTypes]` catalog, read per Rules pass by the ordered
     /// Process owner. Empty in builds without the capability.
-    #[cfg(feature = "phobos")]
     pub(crate) shield_types: crate::rules::phobos_shields::ShieldTypeCatalog,
     /// Phobos `[InsigniaTypes]` catalog.
     #[cfg(feature = "phobos")]
@@ -1066,7 +1118,6 @@ pub struct RuleSet {
     pub(crate) phobos_draw_globals: crate::rules::insignia_type::PhobosDrawGlobals,
     /// Phobos shield globals: `[CombatDamage] ShieldApplyArmorMult` and
     /// `[AudioVisual] Shield.ConditionYellow/ConditionRed`.
-    #[cfg(feature = "phobos")]
     pub(crate) shield_globals: crate::rules::phobos_shields::ShieldGlobals,
     /// Phobos crit defaults: `[CombatDamage] Crit.*` and `[General]
     /// VeteranCritChance`.
@@ -1079,12 +1130,10 @@ pub struct RuleSet {
     #[cfg(feature = "phobos")]
     pub(crate) phobos_warhead_anim: crate::rules::phobos_warhead_anim::PhobosWarheadAnimGlobals,
     /// Phobos `[DigitalDisplayTypes]` catalog, read per Rules pass by the
-    /// ordered Process owner. Empty in builds without the capability.
-    #[cfg(feature = "phobos")]
+    /// ordered Process owner. Empty when no game data registers it.
     pub(crate) digital_display_types: crate::rules::digital_display::DigitalDisplayTypeCatalog,
     /// Phobos DigitalDisplay globals: the four `[AudioVisual]` category
     /// default lists and `DigitalDisplay.Health.FakeAtDisguise`.
-    #[cfg(feature = "phobos")]
     pub(crate) digital_display_globals: crate::rules::digital_display::DigitalDisplayGlobals,
     /// Phobos `[AttachEffectTypes]` catalog, retained across Rules passes.
     #[cfg(feature = "phobos")]

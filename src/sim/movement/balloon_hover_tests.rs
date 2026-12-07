@@ -10,7 +10,10 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId};
 use crate::sim::movement::FacingClass;
+use crate::sim::movement::foot_approach::approach_unit_head;
+use crate::sim::movement::foot_approach::balloon_hover_approach;
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::movement::track_path::balloon_hover_keeps_nav_com;
 use crate::sim::occupancy::CellListInsertion;
 use crate::sim::world::Simulation;
 use crate::util::fixed_math::SimFixed;
@@ -109,7 +112,7 @@ fn world(input: &Value, facing: u16) -> (Simulation, RuleSet) {
     sim.substrate
         .entities
         .insert(unit(OTHER, "TANK", (6, 12), (252, 16)));
-    sim.interner = crate::sim::intern::test_interner();
+    *sim.interner = crate::sim::intern::test_interner();
     sim.session.set_binary_frame_for_test(100);
     let first = match input["nav"].as_str().unwrap_or("none") {
         "cell_target" => Some(TARGET),
@@ -150,7 +153,17 @@ fn balloon_approach_arm_matches_the_original() {
             continue;
         }
         let (mut sim, rules) = world(input, 0);
-        let answer = sim.balloon_hover_approach(ACTOR, &rules);
+        let answer = balloon_hover_approach(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.house_alliances,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            sim.session.binary_frame(),
+            ACTOR,
+            &rules,
+        );
         assert_eq!(answer.is_some(), row["path"] == "returned", "{input}");
         if let Some(destination) = answer {
             assert_eq!(destination, NavTargetRef::from(target(input)), "{input}");
@@ -164,15 +177,22 @@ fn balloon_approach_arm_matches_the_original() {
                 .unwrap()
                 .iter()
                 .any(|call| *call == serde_json::json!(["assign_destination", true, 1]));
-            assert_eq!(
-                sim.approach_unit_head(
-                    ACTOR,
-                    &rules,
-                    &mut crate::sim::world::FrameEffects::default(),
-                ),
-                assigned,
-                "{input}"
+            let headed = approach_unit_head(
+                &sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.house_alliances,
+                &sim.houses,
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
+                ACTOR,
+                &rules,
             );
+            sim.apply_call_follow_ups_for_test(&rules);
+            assert_eq!(headed, assigned, "{input}");
             if assigned {
                 let actor = sim.substrate.entities.get(ACTOR).unwrap();
                 assert_eq!(actor.navigation.nav_com(), answer, "{input}");
@@ -183,6 +203,7 @@ fn balloon_approach_arm_matches_the_original() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn balloon_null_destination_arm_matches_the_original() {
     let native: Value = serde_json::from_str(crate::test_fixture::text(
         "tools/spatial_oracle/balloon_hover.json",
@@ -205,11 +226,25 @@ fn balloon_null_destination_arm_matches_the_original() {
         // Cell's its centre.
         let actor = sim.substrate.entities.get(ACTOR).unwrap();
         assert_eq!(
-            super::turret::facing_toward_target(actor, &target(input), &sim),
+            super::turret::facing_toward_target(
+                actor,
+                &target(input),
+                &sim.substrate.entities,
+                &sim.terrain_objects,
+                sim.map.resolved_terrain.as_ref()
+            ),
             Some(row["direction"].as_u64().unwrap() as u16),
             "{input}"
         );
-        let keeps = sim.balloon_hover_keeps_nav_com(ACTOR, &rules);
+        let keeps = balloon_hover_keeps_nav_com(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.terrain_objects,
+            sim.map.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            ACTOR,
+            &rules,
+        );
         assert_eq!(keeps, row["path"] == "kept", "{input}");
         kept += usize::from(keeps);
         let actor = sim.substrate.entities.get(ACTOR).unwrap();
@@ -250,8 +285,14 @@ fn stop_clears_an_attacking_balloons_destination() {
         });
         let (mut sim, rules) = world(&input, 0);
         let actor = sim.substrate.entities.get(ACTOR).unwrap();
-        let direction =
-            super::turret::facing_toward_target(actor, &TargetKind::Entity(TARGET), &sim).unwrap();
+        let direction = super::turret::facing_toward_target(
+            actor,
+            &TargetKind::Entity(TARGET),
+            &sim.substrate.entities,
+            &sim.terrain_objects,
+            sim.map.resolved_terrain.as_ref(),
+        )
+        .unwrap();
         sim.substrate.entities.get_mut(ACTOR).unwrap().body_facing = FacingClass::new(direction, 0);
 
         assert!(sim.apply_command(

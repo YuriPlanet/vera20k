@@ -20,13 +20,10 @@
 //! and the warhead-side `Shield.AttachTypes`/`RemoveTypes`/`Break`/`HitAnim`
 //! keys. Those are separate presentation, transfer and warhead-effect chains.
 
-#[cfg(feature = "phobos")]
 use crate::rules::ini_parser::IniFile;
-#[cfg(feature = "phobos")]
 use crate::rules::ini_value::truncate_native_bytes;
 
 /// `Enumerable` stores `Name[32]` with `_TRUNCATE`.
-#[cfg(feature = "phobos")]
 const NAME_PAYLOAD_BYTES: usize = 0x1F;
 
 /// Phobos `AffectedHouse` flags (`Utilities/Enum.h:127..141`), the target of
@@ -84,7 +81,6 @@ impl Default for AffectedHouse {
 }
 
 /// `Valueable<AffectedHouse>` read: absent or rejected text keeps `current`.
-#[cfg(feature = "phobos")]
 pub(crate) fn read_affected_house(
     section: &crate::rules::ini_parser::IniSection,
     key: &str,
@@ -261,7 +257,6 @@ impl ShieldType {
     }
 
     /// Phobos `ShieldTypeClass::ImmuneToCrit`.
-    #[cfg(feature = "phobos")]
     pub(crate) fn immune_to_crit(&self) -> bool {
         self.immune_to_crit
     }
@@ -384,12 +379,14 @@ pub struct ShieldTypeCatalog {
 }
 
 impl ShieldTypeCatalog {
-    #[cfg(feature = "phobos")]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.types.is_empty()
+    }
+
     pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
         self.types.iter().map(|entry| entry.name.as_str())
     }
 
-    #[cfg(feature = "phobos")]
     pub fn entry(&self, name: &str) -> Option<&ShieldType> {
         self.types
             .iter()
@@ -398,141 +395,146 @@ impl ShieldTypeCatalog {
 
     /// Read one reached Rules pass: the pass's `[ShieldTypes]` list appends
     /// entries, then every retained entry re-reads its own section.
-    #[cfg(feature = "phobos")]
     pub(crate) fn apply_pass(&mut self, pass: &IniFile) {
-        if let Some(list) = pass.section("ShieldTypes") {
-            // Phobos Enumerable::LoadFromINIList reads each physical key
-            // through ReadString with Phobos::readBuffer[2048] before lookup.
-            // Source: Phobos b90ab4bc, src/Utilities/Enumerable.h:49-60,
-            // src/Phobos.h:23-24; CCINIClass::ReadString @0x00528A10.
-            for key in list.physical_keys() {
-                let Some(name) = list.read_name(key, 2048) else {
+        crate::rules::phobos_switch::phobos_read(|| {
+            if let Some(list) = pass.section("ShieldTypes") {
+                // Phobos Enumerable::LoadFromINIList reads each physical key
+                // through ReadString with Phobos::readBuffer[2048] before lookup.
+                // Source: Phobos b90ab4bc, src/Utilities/Enumerable.h:49-60,
+                // src/Phobos.h:23-24; CCINIClass::ReadString @0x00528A10.
+                for key in list.physical_keys() {
+                    let Some(name) = list.read_name(key, 2048) else {
+                        continue;
+                    };
+                    if self.entry(name).is_none() {
+                        self.types.push(ShieldType::named(&truncate_native_bytes(
+                            name,
+                            NAME_PAYLOAD_BYTES,
+                        )));
+                    }
+                }
+            }
+            for index in 0..self.types.len() {
+                let name = self.types[index].name.clone();
+                let Some(section) = pass.section(&name) else {
                     continue;
                 };
-                if self.entry(name).is_none() {
-                    self.types.push(ShieldType::named(&truncate_native_bytes(
-                        name,
-                        NAME_PAYLOAD_BYTES,
-                    )));
+                let entry = &mut self.types[index];
+                entry.strength = section.read_int("Strength", entry.strength);
+                entry.initial_strength =
+                    section.read_phobos_nullable_int("InitialStrength", entry.initial_strength);
+                entry.condition_yellow =
+                    section.read_phobos_nullable_double("ConditionYellow", entry.condition_yellow);
+                entry.condition_red =
+                    section.read_phobos_nullable_double("ConditionRed", entry.condition_red);
+                entry.armor = section.read_string("Armor", &entry.armor, 0x80);
+                entry.inherit_armor_from_techno =
+                    section.read_bool("InheritArmorFromTechno", entry.inherit_armor_from_techno);
+                if let Some(tokens) = section.read_list("InheritArmor.Allowed", 0x80) {
+                    entry.inherit_armor_allowed = tokens.into_iter().map(str::to_owned).collect();
+                }
+                if let Some(tokens) = section.read_list("InheritArmor.Disallowed", 0x80) {
+                    entry.inherit_armor_disallowed =
+                        tokens.into_iter().map(str::to_owned).collect();
+                }
+                entry.apply_armor_mult =
+                    section.read_phobos_nullable_bool("ApplyArmorMult", entry.apply_armor_mult);
+                entry.powered = section.read_bool("Powered", entry.powered);
+                entry.respawn = section.read_double("Respawn", entry.respawn);
+                // ShieldTypeClass::LoadFromINI uses a fresh Nullable<double>
+                // scratch per pass; unset/reset/invalid rates retain stored frames.
+                if let Some(minutes) = section.read_phobos_nullable_double("Respawn.Rate", None) {
+                    entry.respawn_rate = (minutes * 900.0) as i32;
+                }
+                entry.respawn_restart_in_combat =
+                    section.read_bool("Respawn.RestartInCombat", entry.respawn_restart_in_combat);
+                entry.respawn_restart_in_combat_delay = section.read_int(
+                    "Respawn.RestartInCombatDelay",
+                    entry.respawn_restart_in_combat_delay,
+                );
+                if let Some(tokens) = section.read_list("Respawn.Anim", 0x80) {
+                    entry.respawn_anim = tokens.into_iter().map(str::to_owned).collect();
+                }
+                if section.is_present("Respawn.Weapon") {
+                    entry.respawn_weapon = section
+                        .read_name("Respawn.Weapon", 0x80)
+                        .filter(|name| !is_none_name(name))
+                        .map(str::to_owned);
+                }
+                entry.self_healing = section.read_double("SelfHealing", entry.self_healing);
+                if let Some(minutes) = section.read_phobos_nullable_double("SelfHealing.Rate", None)
+                {
+                    entry.self_healing_rate = (minutes * 900.0) as i32;
+                }
+                entry.self_healing_restart_in_combat = section.read_bool(
+                    "SelfHealing.RestartInCombat",
+                    entry.self_healing_restart_in_combat,
+                );
+                entry.self_healing_restart_in_combat_delay = section.read_int(
+                    "SelfHealing.RestartInCombatDelay",
+                    entry.self_healing_restart_in_combat_delay,
+                );
+                if let Some(tokens) = section.read_list("SelfHealing.EnabledBy", 0x80) {
+                    entry.self_healing_enabled_by = tokens.into_iter().map(str::to_owned).collect();
+                }
+                entry.absorb_over_damage =
+                    section.read_bool("AbsorbOverDamage", entry.absorb_over_damage);
+                entry.immune_to_berserk =
+                    section.read_bool("ImmuneToBerserk", entry.immune_to_berserk);
+                entry.immune_to_crit = section.read_bool("ImmuneToCrit", entry.immune_to_crit);
+                entry.bracket_delta = section.read_int("BracketDelta", entry.bracket_delta);
+                entry.break_anim = section
+                    .read_list("BreakAnim", 0x80)
+                    .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
+                    .unwrap_or_else(|| entry.break_anim.clone());
+                entry.hit_anim = section
+                    .read_list("HitAnim", 0x80)
+                    .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
+                    .unwrap_or_else(|| entry.hit_anim.clone());
+                entry.hit_flash = section.read_bool("HitFlash", entry.hit_flash);
+                entry.hit_flash_fixed_size = section
+                    .read_phobos_nullable_int("HitFlash.FixedSize", entry.hit_flash_fixed_size);
+                entry.hit_flash_red = section.read_bool("HitFlash.Red", entry.hit_flash_red);
+                entry.hit_flash_green = section.read_bool("HitFlash.Green", entry.hit_flash_green);
+                entry.hit_flash_blue = section.read_bool("HitFlash.Blue", entry.hit_flash_blue);
+                entry.hit_flash_black = section.read_bool("HitFlash.Black", entry.hit_flash_black);
+                if section.is_present("BreakWeapon") {
+                    entry.break_weapon = section
+                        .read_name("BreakWeapon", 0x80)
+                        .filter(|name| !is_none_name(name))
+                        .map(str::to_owned);
+                }
+                entry.absorb_percent = section.read_double("AbsorbPercent", entry.absorb_percent);
+                entry.pass_percent = section.read_double("PassPercent", entry.pass_percent);
+                entry.received_damage_minimum =
+                    section.read_int("ReceivedDamage.Minimum", entry.received_damage_minimum);
+                entry.received_damage_maximum =
+                    section.read_int("ReceivedDamage.Maximum", entry.received_damage_maximum);
+                entry.pips = read_pip_triplet(section, "Pips", entry.pips);
+                entry.pips_building =
+                    read_pip_triplet(section, "Pips.Building", entry.pips_building);
+                entry.pips_background = section.read_phobos_nullable_with(
+                    "Pips.Background",
+                    entry.pips_background.take(),
+                    |name| Some(name.to_owned()),
+                );
+                entry.pips_building_empty = section
+                    .read_phobos_nullable_int("Pips.Building.Empty", entry.pips_building_empty);
+                entry.pips_hide_if_no_strength =
+                    section.read_bool("Pips.HideIfNoStrength", entry.pips_hide_if_no_strength);
+                if section.is_present("Tint.Color") {
+                    let [red, green, blue] = section.read_color_rgb("Tint.Color", [0, 0, 0], None);
+                    entry.tint_color = Some((red, green, blue));
+                }
+                entry.tint_intensity = section.read_double("Tint.Intensity", entry.tint_intensity);
+                if section.is_present("Tint.VisibleToHouses") {
+                    let raw = section.read_string("Tint.VisibleToHouses", "", 0x100);
+                    if let Some(houses) = AffectedHouse::parse(&raw) {
+                        entry.tint_visible_to_houses = houses;
+                    }
                 }
             }
-        }
-        for index in 0..self.types.len() {
-            let name = self.types[index].name.clone();
-            let Some(section) = pass.section(&name) else {
-                continue;
-            };
-            let entry = &mut self.types[index];
-            entry.strength = section.read_int("Strength", entry.strength);
-            entry.initial_strength =
-                section.read_phobos_nullable_int("InitialStrength", entry.initial_strength);
-            entry.condition_yellow =
-                section.read_phobos_nullable_double("ConditionYellow", entry.condition_yellow);
-            entry.condition_red =
-                section.read_phobos_nullable_double("ConditionRed", entry.condition_red);
-            entry.armor = section.read_string("Armor", &entry.armor, 0x80);
-            entry.inherit_armor_from_techno =
-                section.read_bool("InheritArmorFromTechno", entry.inherit_armor_from_techno);
-            if let Some(tokens) = section.read_list("InheritArmor.Allowed", 0x80) {
-                entry.inherit_armor_allowed = tokens.into_iter().map(str::to_owned).collect();
-            }
-            if let Some(tokens) = section.read_list("InheritArmor.Disallowed", 0x80) {
-                entry.inherit_armor_disallowed = tokens.into_iter().map(str::to_owned).collect();
-            }
-            entry.apply_armor_mult =
-                section.read_phobos_nullable_bool("ApplyArmorMult", entry.apply_armor_mult);
-            entry.powered = section.read_bool("Powered", entry.powered);
-            entry.respawn = section.read_double("Respawn", entry.respawn);
-            // ShieldTypeClass::LoadFromINI uses a fresh Nullable<double>
-            // scratch per pass; unset/reset/invalid rates retain stored frames.
-            if let Some(minutes) = section.read_phobos_nullable_double("Respawn.Rate", None) {
-                entry.respawn_rate = (minutes * 900.0) as i32;
-            }
-            entry.respawn_restart_in_combat =
-                section.read_bool("Respawn.RestartInCombat", entry.respawn_restart_in_combat);
-            entry.respawn_restart_in_combat_delay = section.read_int(
-                "Respawn.RestartInCombatDelay",
-                entry.respawn_restart_in_combat_delay,
-            );
-            if let Some(tokens) = section.read_list("Respawn.Anim", 0x80) {
-                entry.respawn_anim = tokens.into_iter().map(str::to_owned).collect();
-            }
-            if section.is_present("Respawn.Weapon") {
-                entry.respawn_weapon = section
-                    .read_name("Respawn.Weapon", 0x80)
-                    .filter(|name| !is_none_name(name))
-                    .map(str::to_owned);
-            }
-            entry.self_healing = section.read_double("SelfHealing", entry.self_healing);
-            if let Some(minutes) = section.read_phobos_nullable_double("SelfHealing.Rate", None) {
-                entry.self_healing_rate = (minutes * 900.0) as i32;
-            }
-            entry.self_healing_restart_in_combat = section.read_bool(
-                "SelfHealing.RestartInCombat",
-                entry.self_healing_restart_in_combat,
-            );
-            entry.self_healing_restart_in_combat_delay = section.read_int(
-                "SelfHealing.RestartInCombatDelay",
-                entry.self_healing_restart_in_combat_delay,
-            );
-            if let Some(tokens) = section.read_list("SelfHealing.EnabledBy", 0x80) {
-                entry.self_healing_enabled_by = tokens.into_iter().map(str::to_owned).collect();
-            }
-            entry.absorb_over_damage =
-                section.read_bool("AbsorbOverDamage", entry.absorb_over_damage);
-            entry.immune_to_berserk = section.read_bool("ImmuneToBerserk", entry.immune_to_berserk);
-            entry.immune_to_crit = section.read_bool("ImmuneToCrit", entry.immune_to_crit);
-            entry.bracket_delta = section.read_int("BracketDelta", entry.bracket_delta);
-            entry.break_anim = section
-                .read_list("BreakAnim", 0x80)
-                .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
-                .unwrap_or_else(|| entry.break_anim.clone());
-            entry.hit_anim = section
-                .read_list("HitAnim", 0x80)
-                .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
-                .unwrap_or_else(|| entry.hit_anim.clone());
-            entry.hit_flash = section.read_bool("HitFlash", entry.hit_flash);
-            entry.hit_flash_fixed_size =
-                section.read_phobos_nullable_int("HitFlash.FixedSize", entry.hit_flash_fixed_size);
-            entry.hit_flash_red = section.read_bool("HitFlash.Red", entry.hit_flash_red);
-            entry.hit_flash_green = section.read_bool("HitFlash.Green", entry.hit_flash_green);
-            entry.hit_flash_blue = section.read_bool("HitFlash.Blue", entry.hit_flash_blue);
-            entry.hit_flash_black = section.read_bool("HitFlash.Black", entry.hit_flash_black);
-            if section.is_present("BreakWeapon") {
-                entry.break_weapon = section
-                    .read_name("BreakWeapon", 0x80)
-                    .filter(|name| !is_none_name(name))
-                    .map(str::to_owned);
-            }
-            entry.absorb_percent = section.read_double("AbsorbPercent", entry.absorb_percent);
-            entry.pass_percent = section.read_double("PassPercent", entry.pass_percent);
-            entry.received_damage_minimum =
-                section.read_int("ReceivedDamage.Minimum", entry.received_damage_minimum);
-            entry.received_damage_maximum =
-                section.read_int("ReceivedDamage.Maximum", entry.received_damage_maximum);
-            entry.pips = read_pip_triplet(section, "Pips", entry.pips);
-            entry.pips_building = read_pip_triplet(section, "Pips.Building", entry.pips_building);
-            entry.pips_background = section.read_phobos_nullable_with(
-                "Pips.Background",
-                entry.pips_background.take(),
-                |name| Some(name.to_owned()),
-            );
-            entry.pips_building_empty =
-                section.read_phobos_nullable_int("Pips.Building.Empty", entry.pips_building_empty);
-            entry.pips_hide_if_no_strength =
-                section.read_bool("Pips.HideIfNoStrength", entry.pips_hide_if_no_strength);
-            if section.is_present("Tint.Color") {
-                let [red, green, blue] = section.read_color_rgb("Tint.Color", [0, 0, 0], None);
-                entry.tint_color = Some((red, green, blue));
-            }
-            entry.tint_intensity = section.read_double("Tint.Intensity", entry.tint_intensity);
-            if section.is_present("Tint.VisibleToHouses") {
-                let raw = section.read_string("Tint.VisibleToHouses", "", 0x100);
-                if let Some(houses) = AffectedHouse::parse(&raw) {
-                    entry.tint_visible_to_houses = houses;
-                }
-            }
-        }
+        });
     }
 }
 
@@ -572,36 +574,52 @@ impl Default for ShieldWarheadRules {
     }
 }
 
+impl std::hash::Hash for ShieldWarheadRules {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.penetrate.hash(state);
+        self.affect_types.hash(state);
+        self.penetrate_types.hash(state);
+        self.absorb_percent.map(f64::to_bits).hash(state);
+        self.pass_percent.map(f64::to_bits).hash(state);
+        self.received_minimum.hash(state);
+        self.received_maximum.hash(state);
+        self.received_min_multiplier.to_bits().hash(state);
+        self.received_max_multiplier.to_bits().hash(state);
+    }
+}
+
 impl ShieldWarheadRules {
     /// `WarheadTypeClass::ReadINI`'s shield block, in native order.
     pub(crate) fn from_section(section: &crate::rules::ini_parser::IniSection) -> Self {
-        let mut rules = Self::default();
-        rules.penetrate = section.read_bool("Shield.Penetrate", rules.penetrate);
-        rules.affect_types = section
-            .read_list("Shield.AffectTypes", 0x80)
-            .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
-            .unwrap_or_default();
-        rules.penetrate_types = section
-            .read_list("Shield.Penetrate.Types", 0x80)
-            .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
-            .unwrap_or_default();
-        rules.absorb_percent =
-            section.read_phobos_nullable_double("Shield.AbsorbPercent", rules.absorb_percent);
-        rules.pass_percent =
-            section.read_phobos_nullable_double("Shield.PassPercent", rules.pass_percent);
-        rules.received_minimum = section
-            .read_phobos_nullable_int("Shield.ReceivedDamage.Minimum", rules.received_minimum);
-        rules.received_maximum = section
-            .read_phobos_nullable_int("Shield.ReceivedDamage.Maximum", rules.received_maximum);
-        rules.received_min_multiplier = section.read_double(
-            "Shield.ReceivedDamage.MinMultiplier",
-            rules.received_min_multiplier,
-        );
-        rules.received_max_multiplier = section.read_double(
-            "Shield.ReceivedDamage.MaxMultiplier",
-            rules.received_max_multiplier,
-        );
-        rules
+        crate::rules::phobos_switch::phobos_read(|| {
+            let mut rules = Self::default();
+            rules.penetrate = section.read_bool("Shield.Penetrate", rules.penetrate);
+            rules.affect_types = section
+                .read_list("Shield.AffectTypes", 0x80)
+                .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
+                .unwrap_or_default();
+            rules.penetrate_types = section
+                .read_list("Shield.Penetrate.Types", 0x80)
+                .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
+                .unwrap_or_default();
+            rules.absorb_percent =
+                section.read_phobos_nullable_double("Shield.AbsorbPercent", rules.absorb_percent);
+            rules.pass_percent =
+                section.read_phobos_nullable_double("Shield.PassPercent", rules.pass_percent);
+            rules.received_minimum = section
+                .read_phobos_nullable_int("Shield.ReceivedDamage.Minimum", rules.received_minimum);
+            rules.received_maximum = section
+                .read_phobos_nullable_int("Shield.ReceivedDamage.Maximum", rules.received_maximum);
+            rules.received_min_multiplier = section.read_double(
+                "Shield.ReceivedDamage.MinMultiplier",
+                rules.received_min_multiplier,
+            );
+            rules.received_max_multiplier = section.read_double(
+                "Shield.ReceivedDamage.MaxMultiplier",
+                rules.received_max_multiplier,
+            );
+            rules
+        })
     }
 
     /// `Shield.AffectTypes`: whether this warhead reaches the given shield
@@ -683,9 +701,11 @@ impl ShieldGlobals {
         let defaults = Self::default();
         let combat = ini.section_or_empty("CombatDamage");
         let audio = ini.section_or_empty("AudioVisual");
+        // Stock fallbacks are not Phobos keys; only the Shield.* reads below
+        // may turn the extension on.
         let condition_yellow = audio.read_double("ConditionYellow", defaults.condition_yellow);
         let condition_red = audio.read_double("ConditionRed", defaults.condition_red);
-        Self {
+        crate::rules::phobos_switch::phobos_read(|| Self {
             apply_armor_mult: combat.read_bool("ShieldApplyArmorMult", defaults.apply_armor_mult),
             condition_yellow: audio
                 .read_phobos_nullable_double("Shield.ConditionYellow", None)
@@ -704,9 +724,8 @@ impl ShieldGlobals {
                 "Pips.Shield.Building.Empty",
                 defaults.pips_building_empty,
             ),
-        }
+        })
     }
-
     pub fn apply_armor_mult(&self) -> bool {
         self.apply_armor_mult
     }
@@ -737,6 +756,6 @@ impl ShieldGlobals {
     }
 }
 
-#[cfg(all(test, tests_rules_o_z, feature = "phobos"))]
+#[cfg(all(test, tests_rules_o_z))]
 #[path = "phobos_shields_tests.rs"]
 mod tests;

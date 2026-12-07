@@ -15,7 +15,11 @@ fn planned_debris(
     render: impl FnOnce(i32, glam::Mat4) -> Option<(UnitSpriteEntry, Option<UnitSpriteEntry>)>,
 ) -> Option<crate::app::presentation::render::draw_plan_lowering::OwnedPlannedObject> {
     let mut plan = PlannedObjects::default();
-    voxel_anim_draw_instance(id, piece, kind, palette, view, order, &mut plan, render)?;
+    voxel_anim_draw_instance(id, piece, kind, palette, view, order, &mut plan, |section, matrix| {
+        let page = |entry: UnitSpriteEntry| (ObjectTexture::UnitPosePage(entry.page), entry);
+        let (body, shadow) = render(section, matrix)?;
+        Some((page(body), shadow.map(page)))
+    })?;
     plan.into_owned().pop()
 }
 
@@ -75,12 +79,8 @@ fn a_dying_war_miners_tyres_draw_from_admission_to_the_pose_page() {
         sim.reveal(miner),
         crate::sim::world::RevealOutcome::Revealed { .. }
     ));
-    sim.receive_own_health_c4(
-        miner,
-        rules,
-        None,
-        &mut crate::sim::world::FrameEffects::default(),
-    );
+    sim.receive_own_health_c4(miner, rules);
+    sim.apply_call_follow_ups_for_test(rules);
     let ids = sim.voxel_anims().ids();
     // [HARV] MaxDebris=6, DebrisTypes=TIRE: this seed's budget is positive.
     assert!(!ids.is_empty(), "the death threw no tyre");
@@ -201,6 +201,7 @@ fn a_dying_war_miners_tyres_draw_from_admission_to_the_pose_page() {
                 ..VxlRenderParams::default()
             },
             Some(&vpl),
+            false,
         );
         let [x, y] = screen(location.x, location.y, location.z);
         assert_eq!(

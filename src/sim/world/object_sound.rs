@@ -56,11 +56,25 @@
 //!   (dormant: no retail one sets it).
 
 use super::{FrameEffects, SimSoundEvent, Simulation, TriggerSoundTarget};
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::{RuleSet, SoundName};
 use crate::rules::sound_ini::SoundReference;
 use crate::sim::anim_class::AnimWorldCoord;
 use crate::sim::components::DriveCoord;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::superweapon::SuperWeapons;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::client_world;
+use crate::sim::world::trigger_camera::trigger_waypoint_location;
 
 /// The handle tags. They keep these owners apart from each other, from the
 /// object's own sound handle (bare id) and from the bomb, Gattling and turret
@@ -88,163 +102,205 @@ pub const fn object_sound_object(owner: u64) -> Option<u64> {
     }
 }
 
-impl Simulation {
-    /// Keep existing named requests, while numeric trigger slots reach the
-    /// local playback owner without becoming a process-dependent name.
-    pub(crate) fn emit_trigger_sound(
-        &mut self,
-        reference: &SoundReference,
-        target: TriggerSoundTarget,
-    ) {
-        let SoundReference::Name(sound_id) = reference else {
-            self.sound_events.emit(SimSoundEvent::TriggerAudio {
-                reference: reference.clone(),
-                target,
-            });
-            return;
-        };
-        self.sound_events.emit(match target {
-            TriggerSoundTarget::Centered => SimSoundEvent::VocCentered {
-                sound_id: SoundName::Unlisted(sound_id.as_str().into()),
-            },
-            TriggerSoundTarget::Coordinate { coordinate, flags } => SimSoundEvent::VocAtCoord {
-                sound_id: SoundName::Unlisted(sound_id.as_str().into()),
-                coordinate,
-                flags,
-            },
-            TriggerSoundTarget::Object { owner, world } => SimSoundEvent::AnimationStarted {
-                anim_id: owner,
-                sound_id: SoundName::Unlisted(sound_id.as_str().into()),
-                world,
-            },
-            TriggerSoundTarget::Eva => SimSoundEvent::TriggerAudio {
-                reference: reference.clone(),
-                target,
-            },
+/// Keep existing named requests, while numeric trigger slots reach the
+/// local playback owner without becoming a process-dependent name.
+pub(crate) fn emit_trigger_sound(
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    reference: &SoundReference,
+    target: TriggerSoundTarget,
+) {
+    let SoundReference::Name(sound_id) = reference else {
+        sounds.emit(SimSoundEvent::TriggerAudio {
+            reference: reference.clone(),
+            target,
         });
-    }
+        return;
+    };
+    sounds.emit(match target {
+        TriggerSoundTarget::Centered => SimSoundEvent::VocCentered {
+            sound_id: SoundName::Unlisted(sound_id.as_str().into()),
+        },
+        TriggerSoundTarget::Coordinate { coordinate, flags } => SimSoundEvent::VocAtCoord {
+            sound_id: SoundName::Unlisted(sound_id.as_str().into()),
+            coordinate,
+            flags,
+        },
+        TriggerSoundTarget::Object { owner, world } => SimSoundEvent::AnimationStarted {
+            anim_id: owner,
+            sound_id: SoundName::Unlisted(sound_id.as_str().into()),
+            world,
+        },
+        TriggerSoundTarget::Eva => SimSoundEvent::TriggerAudio {
+            reference: reference.clone(),
+            target,
+        },
+    });
+}
 
-    /// `ObjectClass::AI`'s sound block for one visit of a Techno or Terrain.
-    pub(crate) fn object_ai_sounds(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        // `+0x1F4` and `+0x64` are read before `Location`, so an object
-        // with neither costs no coordinate.
-        let ambient = self.object_ambient_sound(id, rules);
-        if ambient.is_none() && !self.object_custom_sounds.contains_key(&id) {
-            return;
-        }
-        let Some(world) = self.object_sound_location(id) else {
-            return;
-        };
-        if let Some(sound_id) = ambient {
-            self.sound_events.emit(SimSoundEvent::AnimationStarted {
-                anim_id: ambient_sound_owner(id),
-                sound_id: rules.sound_name(sound_id),
-                world,
-            });
-            effects.flush_sound(self, rules);
-        }
-        if let Some(sound_id) = self.object_custom_sounds.get(&id).cloned() {
-            self.emit_trigger_sound(
-                &sound_id,
-                TriggerSoundTarget::Object {
-                    owner: custom_sound_owner(id),
-                    world,
-                },
-            );
-            effects.flush_sound(self, rules);
-        }
+/// `ObjectClass::AI`'s sound block for one visit of a Techno or Terrain.
+pub(crate) fn object_ai_sounds(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    object_custom_sounds: &std::collections::BTreeMap<u64, SoundReference>,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    super_weapons: &SuperWeapons,
+    id: u64,
+    rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
+) {
+    // `+0x1F4` and `+0x64` are read before `Location`, so an object
+    // with neither costs no coordinate.
+    let ambient = object_ambient_sound(entities, interner, terrain_objects, id, rules);
+    if ambient.is_none() && !object_custom_sounds.contains_key(&id) {
+        return;
     }
-
-    /// Execute98 at6DE7A5..6DE842: scan702 slots in order, retaining at most
-    ///400 nonempty pairs. The signed Scenario range request runs even for no
-    ///candidates; a singleton consumes no draw. Cell642740 uses Z=0, without
-    ///Map/ground/bridge or custom-object lookup. Voc750E20 receives flags0.
-    pub(crate) fn trigger_play_sound_at_random_waypoint(
-        &mut self,
-        sound: Option<&SoundReference>,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        // Ares 3.0 TActionClass_PlayAudioAtRandomWP (10039B60, hook 0x6E1780,
-        // #1004906) replaces the scan: every defined slot is a candidate,
-        // without the 400 cap, and no candidate means no draw and no sound.
-        let cell = if rules.ares() {
-            let candidates: Vec<i32> = (0..crate::map::waypoints::WAYPOINT_SLOT_COUNT as i32)
-                .filter(|&index| self.session.waypoint_is_valid(index))
-                .collect();
-            if candidates.is_empty() {
-                return true;
-            }
-            let selected = self
-                .scenario_rng
-                .next_range_i32_inclusive(0, candidates.len() as i32 - 1);
-            let Some(cell) = usize::try_from(selected)
-                .ok()
-                .and_then(|index| candidates.get(index))
-                .and_then(|&index| self.session.waypoint_cell(index))
-            else {
-                return true;
-            };
-            cell
-        } else {
-            let mut candidates = Vec::new();
-            for index in 0..crate::map::waypoints::WAYPOINT_SLOT_COUNT as i32 {
-                if self.session.waypoint_is_valid(index) {
-                    candidates.push(self.session.waypoint_cell(index).expect("valid slot"));
-                    if candidates.len() == 400 {
-                        break;
-                    }
-                }
-            }
-            let selected = self
-                .scenario_rng
-                .next_range_i32_inclusive(0, candidates.len() as i32 - 1);
-            if candidates.is_empty() && selected == 0 {
-                //4068F0 initializes the original100 CellStruct scratch entries.
-                (0, 0)
-            } else if let Some(cell) = usize::try_from(selected)
-                .ok()
-                .and_then(|index| candidates.get(index))
-            {
-                *cell
-            } else {
-                //RESIDUAL: no-waypoint result-1 reads before native's scratch
-                //array. Keep the real RNG request and Execute's unconditional
-                //AL1 (6DE836), while skipping audio with an undefined coordinate.
-                //A Vec also avoids native stack corruption when its
-                //400-entry admission exceeds that100-entry scratch allocation.
-                return true;
-            }
-        };
-        let coordinate = crate::sim::cell_kernel::cell_center(
-            crate::sim::cell_kernel::CellCoordinate {
-                x: i32::from(cell.0),
-                y: i32::from(cell.1),
+    let Some(world) = object_sound_location(entities, terrain_objects, id) else {
+        return;
+    };
+    if let Some(sound_id) = ambient {
+        sounds.emit(SimSoundEvent::AnimationStarted {
+            anim_id: ambient_sound_owner(id),
+            sound_id: rules.sound_name(sound_id),
+            world,
+        });
+        effects.flush_sound(
+            || {
+                client_world(
+                    session,
+                    interner,
+                    houses,
+                    alliances,
+                    fog,
+                    terrain,
+                    entities,
+                    &*sounds,
+                    super_weapons,
+                )
             },
-            0,
+            rules,
         );
-        if let Some(sound_id) = sound {
-            self.emit_trigger_sound(
-                sound_id,
-                TriggerSoundTarget::Coordinate {
-                    coordinate: DriveCoord {
-                        x: coordinate.x,
-                        y: coordinate.y,
-                        z: 0,
-                    },
-                    flags: 0,
-                },
-            );
-            effects.flush_sound(self, rules);
-        }
-        true
     }
+    if let Some(sound_id) = object_custom_sounds.get(&id).cloned() {
+        emit_trigger_sound(
+            &mut *sounds,
+            &sound_id,
+            TriggerSoundTarget::Object {
+                owner: custom_sound_owner(id),
+                world,
+            },
+        );
+        effects.flush_sound(
+            || {
+                client_world(
+                    session,
+                    interner,
+                    houses,
+                    alliances,
+                    fog,
+                    terrain,
+                    entities,
+                    &*sounds,
+                    super_weapons,
+                )
+            },
+            rules,
+        );
+    }
+}
 
+/// Execute98 at6DE7A5..6DE842 scans waypoint slots in order, retaining at
+/// most 400 nonempty pairs. VERA's extended slots follow the stock range.
+/// The signed Scenario range request runs even for no candidates, and a
+/// singleton consumes no draw. Cell642740 uses Z=0 and Voc750E20 receives
+/// flags0.
+pub(crate) fn trigger_play_sound_at_random_waypoint(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    super_weapons: &SuperWeapons,
+    sound: Option<&SoundReference>,
+    rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
+) -> bool {
+    // Ares 3.0 TActionClass_PlayAudioAtRandomWP (10039B60, hook 0x6E1780,
+    // #1004906) replaces the scan: every defined slot is a candidate,
+    // without the 400 cap, and no candidate means no draw and no sound.
+    let ares = rules.ares();
+    let limit = if ares { usize::MAX } else { 400 };
+    let candidates: Vec<_> = session.defined_waypoint_cells().take(limit).collect();
+    if ares && candidates.is_empty() {
+        return true;
+    }
+    let selected = rng.next_range_i32_inclusive(0, candidates.len() as i32 - 1);
+    let cell = if candidates.is_empty() && selected == 0 {
+        //4068F0 initializes the original100 CellStruct scratch entries.
+        (0, 0)
+    } else if let Some(cell) = usize::try_from(selected)
+        .ok()
+        .and_then(|index| candidates.get(index))
+    {
+        *cell
+    } else {
+        //RESIDUAL: no-waypoint result-1 reads before native's scratch
+        //array. Keep the real RNG request and Execute's unconditional
+        //AL1 (6DE836), while skipping audio with an undefined coordinate.
+        //A Vec also avoids native stack corruption when its
+        //400-entry admission exceeds that100-entry scratch allocation.
+        return true;
+    };
+    let coordinate = crate::sim::cell_kernel::cell_center(
+        crate::sim::cell_kernel::CellCoordinate {
+            x: i32::from(cell.0),
+            y: i32::from(cell.1),
+        },
+        0,
+    );
+    if let Some(sound_id) = sound {
+        emit_trigger_sound(
+            &mut *sounds,
+            sound_id,
+            TriggerSoundTarget::Coordinate {
+                coordinate: DriveCoord {
+                    x: coordinate.x,
+                    y: coordinate.y,
+                    z: 0,
+                },
+                flags: 0,
+            },
+        );
+        effects.flush_sound(
+            || {
+                client_world(
+                    session,
+                    interner,
+                    houses,
+                    alliances,
+                    fog,
+                    terrain,
+                    entities,
+                    &*sounds,
+                    super_weapons,
+                )
+            },
+            rules,
+        );
+    }
+    true
+}
+
+impl Simulation {
     /// TAction 99's body: see the module doc. Offline `sound` is the resolved
     /// +90; network playback retains the authored name/slot (`None` for -1).
     pub(crate) fn trigger_play_sound_at_waypoint(
@@ -254,32 +310,112 @@ impl Simulation {
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) -> bool {
-        let Some([x, y, z]) =
-            waypoint.and_then(|index| self.trigger_waypoint_location(index as i32))
-        else {
-            return false;
-        };
-        let cell = ((x / 256) as i16, (y / 256) as i16);
-        if cell != (0, 0)
-            && let Some(object) = self.waypoint_sound_object((cell.0 as u16, cell.1 as u16))
-        {
-            self.set_custom_sound(object, sound);
-            effects.flush_sound(self, rules);
-            return true;
-        }
-        if let Some(sound_id) = sound {
-            self.emit_trigger_sound(
-                sound_id,
-                TriggerSoundTarget::Coordinate {
-                    coordinate: DriveCoord { x, y, z },
-                    flags: 1,
-                },
-            );
-            effects.flush_sound(self, rules);
-        }
-        true
+        trigger_play_sound_at_waypoint(
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.sound_events,
+            &mut self.object_custom_sounds,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            &self.super_weapons,
+            sound,
+            waypoint,
+            rules,
+            effects,
+        )
     }
+}
 
+/// TAction 99's body: see the module doc. Offline `sound` is the resolved
+/// +90; network playback retains the authored name/slot (`None` for -1).
+pub(crate) fn trigger_play_sound_at_waypoint(
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    object_custom_sounds: &mut std::collections::BTreeMap<u64, SoundReference>,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    super_weapons: &SuperWeapons,
+    sound: Option<&SoundReference>,
+    waypoint: Option<u32>,
+    rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
+) -> bool {
+    let Some([x, y, z]) =
+        waypoint.and_then(|index| trigger_waypoint_location(session, terrain, index as i32))
+    else {
+        return false;
+    };
+    let cell = ((x / 256) as i16, (y / 256) as i16);
+    if cell != (0, 0)
+        && let Some(object) =
+            waypoint_sound_object(occupancy, terrain_objects, (cell.0 as u16, cell.1 as u16))
+    {
+        set_custom_sound(
+            &mut *entities,
+            &mut *sounds,
+            &mut *object_custom_sounds,
+            object,
+            sound,
+        );
+        effects.flush_sound(
+            || {
+                client_world(
+                    session,
+                    interner,
+                    houses,
+                    alliances,
+                    fog,
+                    terrain,
+                    &*entities,
+                    &*sounds,
+                    super_weapons,
+                )
+            },
+            rules,
+        );
+        return true;
+    }
+    if let Some(sound_id) = sound {
+        emit_trigger_sound(
+            &mut *sounds,
+            sound_id,
+            TriggerSoundTarget::Coordinate {
+                coordinate: DriveCoord { x, y, z },
+                flags: 1,
+            },
+        );
+        effects.flush_sound(
+            || {
+                client_world(
+                    session,
+                    interner,
+                    houses,
+                    alliances,
+                    fog,
+                    terrain,
+                    &*entities,
+                    &*sounds,
+                    super_weapons,
+                )
+            },
+            rules,
+        );
+    }
+    true
+}
+
+impl Simulation {
     /// TAction 116 (`0x006E1980`): clear the first ground Building's custom
     /// sound, else the first Terrain's; with neither, stop coordinate requests
     /// through `0x00750F40` using flags 1. `+0x64` remains the object's sole
@@ -290,128 +426,232 @@ impl Simulation {
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) -> bool {
-        let Some([x, y, z]) =
-            waypoint.and_then(|index| self.trigger_waypoint_location(index as i32))
-        else {
-            return false;
-        };
-        let cell = ((x / 256) as i16, (y / 256) as i16);
-        if cell != (0, 0)
-            && let Some(object) = self.waypoint_sound_object((cell.0 as u16, cell.1 as u16))
-        {
-            self.set_custom_sound(object, None);
-        } else {
-            self.sound_events.emit(SimSoundEvent::VocStopAtCoord {
-                coordinate: DriveCoord { x, y, z },
-                flags: 1,
-            });
-        }
-        // Original detach completes before the next action or Object AI can
-        // submit a new sound on the same handle/coordinate in this frame.
-        effects.flush_sound(self, rules);
-        true
+        trigger_stop_sound_at_waypoint(
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.sound_events,
+            &mut self.object_custom_sounds,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            &self.super_weapons,
+            waypoint,
+            rules,
+            effects,
+        )
     }
+}
 
-    /// `ObjectClass::Limbo`'s handle teardown for a Techno or Terrain
-    /// (`0x005F4D81`, `0x005F4D89`).
-    pub(crate) fn object_sound_conceal(&mut self, id: u64, rules: &RuleSet) {
-        if self.object_ambient_sound(id, rules).is_some()
-            && let Some(world) = self.object_sound_location(id)
-        {
-            self.sound_events.emit(SimSoundEvent::AnimationStopped {
-                anim_id: ambient_sound_owner(id),
-                stop_sound_id: None,
-                world,
-            });
-        }
-        self.detach_custom_sound(id);
+/// TAction 116 (`0x006E1980`): clear the first ground Building's custom
+/// sound, else the first Terrain's; with neither, stop coordinate requests
+/// through `0x00750F40` using flags 1. `+0x64` remains the object's sole
+/// custom-sound authority, and the app/audio owner holds request handles.
+pub(crate) fn trigger_stop_sound_at_waypoint(
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    object_custom_sounds: &mut std::collections::BTreeMap<u64, SoundReference>,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    super_weapons: &SuperWeapons,
+    waypoint: Option<u32>,
+    rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
+) -> bool {
+    let Some([x, y, z]) =
+        waypoint.and_then(|index| trigger_waypoint_location(session, terrain, index as i32))
+    else {
+        return false;
+    };
+    let cell = ((x / 256) as i16, (y / 256) as i16);
+    if cell != (0, 0)
+        && let Some(object) =
+            waypoint_sound_object(occupancy, terrain_objects, (cell.0 as u16, cell.1 as u16))
+    {
+        set_custom_sound(
+            &mut *entities,
+            &mut *sounds,
+            &mut *object_custom_sounds,
+            object,
+            None,
+        );
+    } else {
+        sounds.emit(SimSoundEvent::VocStopAtCoord {
+            coordinate: DriveCoord { x, y, z },
+            flags: 1,
+        });
     }
+    // Original detach completes before the next action or Object AI can
+    // submit a new sound on the same handle/coordinate in this frame.
+    effects.flush_sound(
+        || {
+            client_world(
+                session,
+                interner,
+                houses,
+                alliances,
+                fog,
+                terrain,
+                &*entities,
+                &*sounds,
+                super_weapons,
+            )
+        },
+        rules,
+    );
+    true
+}
 
-    /// `+0x50`'s detach (`0x00405FD0`) as Limbo or `Set_Custom_Sound(-1)`
-    /// makes it. Only an assigned sound can have given the handle an event.
-    pub(crate) fn detach_custom_sound(&mut self, id: u64) {
-        if self.object_custom_sounds.contains_key(&id) {
-            self.sound_events.emit(SimSoundEvent::ObjectSoundDetached {
-                owner: custom_sound_owner(id),
-            });
-        }
+/// `ObjectClass::Limbo`'s handle teardown for a Techno or Terrain
+/// (`0x005F4D81`, `0x005F4D89`).
+pub(crate) fn object_sound_conceal(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    object_custom_sounds: &std::collections::BTreeMap<u64, SoundReference>,
+    id: u64,
+    rules: &RuleSet,
+) {
+    if object_ambient_sound(entities, interner, terrain_objects, id, rules).is_some()
+        && let Some(world) = object_sound_location(entities, terrain_objects, id)
+    {
+        sounds.emit(SimSoundEvent::AnimationStopped {
+            anim_id: ambient_sound_owner(id),
+            stop_sound_id: None,
+            world,
+        });
     }
+    detach_custom_sound(sounds, object_custom_sounds, id);
+}
 
+/// `+0x50`'s detach (`0x00405FD0`) as Limbo or `Set_Custom_Sound(-1)`
+/// makes it. Only an assigned sound can have given the handle an event.
+pub(crate) fn detach_custom_sound(
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    object_custom_sounds: &std::collections::BTreeMap<u64, SoundReference>,
+    id: u64,
+) {
+    if object_custom_sounds.contains_key(&id) {
+        sounds.emit(SimSoundEvent::ObjectSoundDetached {
+            owner: custom_sound_owner(id),
+        });
+    }
+}
+
+impl Simulation {
     /// For an owner naming an object's `+0x3C` or `+0x50` handle, whether
     /// the object still stands out of Limbo; `None` for any other owner.
     pub fn object_sound_owner_alive(&self, owner: u64) -> Option<bool> {
-        Some(
-            self.object_sound_location(object_sound_object(owner)?)
-                .is_some(),
-        )
+        object_sound_owner_alive(&self.substrate.entities, &self.terrain_objects, owner)
     }
+}
 
-    /// The object's destruction drops its `+0x64` with it.
-    pub(crate) fn drop_object_custom_sound(&mut self, id: u64) {
-        self.object_custom_sounds.remove(&id);
-    }
+/// For an owner naming an object's `+0x3C` or `+0x50` handle, whether
+/// the object still stands out of Limbo; `None` for any other owner.
+pub fn object_sound_owner_alive(
+    entities: &EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    owner: u64,
+) -> Option<bool> {
+    Some(object_sound_location(entities, terrain_objects, object_sound_object(owner)?).is_some())
+}
 
-    /// `ObjectClass::Set_Custom_Sound @ 0x005F6CB0`.
-    fn set_custom_sound(&mut self, object: u64, sound: Option<&SoundReference>) {
-        // The object's next visit plays the sound (`ObjectClass::AI
-        // @ 0x005F3E70`); a sleeping one must take it (`world::idle_sleep`).
-        self.substrate.entities.wake(object);
-        match sound {
-            Some(sound_id) => {
-                self.object_custom_sounds
-                    .insert(object, sound_id.to_owned());
-            }
-            None => {
-                self.detach_custom_sound(object);
-                self.object_custom_sounds.remove(&object);
-            }
+/// The object's destruction drops its `+0x64` with it.
+pub(crate) fn drop_object_custom_sound(
+    object_custom_sounds: &mut std::collections::BTreeMap<u64, SoundReference>,
+    id: u64,
+) {
+    object_custom_sounds.remove(&id);
+}
+
+/// `ObjectClass::Set_Custom_Sound @ 0x005F6CB0`.
+fn set_custom_sound(
+    entities: &mut EntityStore,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    object_custom_sounds: &mut std::collections::BTreeMap<u64, SoundReference>,
+    object: u64,
+    sound: Option<&SoundReference>,
+) {
+    // The object's next visit plays the sound (`ObjectClass::AI
+    // @ 0x005F3E70`); a sleeping one must take it (`world::idle_sleep`).
+    entities.wake(object);
+    match sound {
+        Some(sound_id) => {
+            object_custom_sounds.insert(object, sound_id.to_owned());
+        }
+        None => {
+            detach_custom_sound(sounds, &*object_custom_sounds, object);
+            object_custom_sounds.remove(&object);
         }
     }
+}
 
-    /// `FUN_006E1830`'s object: the cell's first Building on the ground list,
-    /// else its Terrain.
-    fn waypoint_sound_object(&self, cell: (u16, u16)) -> Option<u64> {
-        self.substrate
-            .occupancy
-            .first_building_on_layer(cell.0, cell.1, MovementLayer::Ground)
-            .or_else(|| self.terrain_objects.cell_index().get(&cell).copied())
-    }
+/// `FUN_006E1830`'s object: the cell's first Building on the ground list,
+/// else its Terrain.
+fn waypoint_sound_object(
+    occupancy: &OccupancyGrid,
+    terrain_objects: &TerrainObjectStore,
+    cell: (u16, u16),
+) -> Option<u64> {
+    occupancy
+        .first_building_on_layer(cell.0, cell.1, MovementLayer::Ground)
+        .or_else(|| terrain_objects.cell_index().get(&cell).copied())
+}
 
-    /// `Location` (`+0x9C`) of a Techno, or of a Terrain object while it is
-    /// not in Limbo. `None` also stands for a Techno in Limbo.
-    /// `ObjectClass::AI @ 0x005F3E70`'s InLimbo (`+0x81`) gate and PlayAt coordinate
-    /// (`0x005F3E78..0x005F3F0C`).
-    fn object_sound_location(&self, id: u64) -> Option<AnimWorldCoord> {
-        if let Some(entity) = self.substrate.entities.get(id) {
-            return (!entity.lifecycle.in_limbo()).then(|| Self::movement_sound_world(entity));
-        }
-        let terrain = self
-            .terrain_objects
-            .objects()
-            .get(&id)
-            .filter(|terrain| terrain.is_live())?;
-        let coord = terrain.world_coord();
-        Some(AnimWorldCoord {
-            x: coord.x,
-            y: coord.y,
-            z: coord.z,
-        })
+/// `Location` (`+0x9C`) of a Techno, or of a Terrain object while it is
+/// not in Limbo. `None` also stands for a Techno in Limbo.
+/// `ObjectClass::AI @ 0x005F3E70`'s InLimbo (`+0x81`) gate and PlayAt coordinate
+/// (`0x005F3E78..0x005F3F0C`).
+fn object_sound_location(
+    entities: &EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    id: u64,
+) -> Option<AnimWorldCoord> {
+    if let Some(entity) = entities.get(id) {
+        return (!entity.lifecycle.in_limbo())
+            .then(|| crate::sim::world::Simulation::movement_sound_world(entity));
     }
+    let terrain = terrain_objects
+        .objects()
+        .get(&id)
+        .filter(|terrain| terrain.is_live())?;
+    let coord = terrain.world_coord();
+    Some(AnimWorldCoord {
+        x: coord.x,
+        y: coord.y,
+        z: coord.z,
+    })
+}
 
-    fn object_ambient_sound<'r>(&self, id: u64, rules: &'r RuleSet) -> Option<&'r str> {
-        if let Some(entity) = self.substrate.entities.get(id) {
-            return self
-                .object_type(entity.type_ref(), rules)?
-                .ambient_sound
-                .as_deref();
-        }
-        // TerrainAI71C738 calls the same ObjectAI5F3E70; its vt+88
-        // returns TerrainType+1F4, not a same-named Techno type.
-        let terrain = self.terrain_objects.get(id)?;
-        rules
-            .terrain_object_type_case_insensitive(self.interner.resolve(terrain.type_ref()))?
-            .ambient_sound()
+fn object_ambient_sound<'r>(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    id: u64,
+    rules: &'r RuleSet,
+) -> Option<&'r str> {
+    if let Some(entity) = entities.get(id) {
+        return interner
+            .object_type(entity.type_ref(), rules)?
+            .ambient_sound
+            .as_deref();
     }
+    // TerrainAI71C738 calls the same ObjectAI5F3E70; its vt+88
+    // returns TerrainType+1F4, not a same-named Techno type.
+    let terrain = terrain_objects.get(id)?;
+    rules
+        .terrain_object_type_case_insensitive(interner.resolve(terrain.type_ref()))?
+        .ambient_sound()
 }
 
 #[cfg(all(test, tests_sim_world_c_o))]

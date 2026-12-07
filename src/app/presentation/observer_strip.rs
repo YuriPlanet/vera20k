@@ -13,7 +13,8 @@
 //! too, with the time counter, in the place of the player it last followed,
 //! who stays listed ([`shows_observer_sidebar`]).
 
-use crate::app::AppState;
+use crate::app::match_runtime::state::MatchState;
+use crate::app::strings::Strings;
 use crate::assets::csf_file::{CsfArg, format_csf};
 use crate::sim::intern::InternedId;
 use crate::sim::scenario_session::ScenarioGameMode;
@@ -28,7 +29,7 @@ const OBSERVER_HOUSES: usize = 8;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ObserverHouse {
     pub(crate) house: InternedId,
-    /// Both 20-entry kill tables (`+0x53E4`, `+0x5438`).
+    /// The Kills total (`0x00658330`), counting every victim House.
     pub(crate) kills: i32,
     /// [`crate::sim::house_tracking::HouseTracking::observer_units`].
     pub(crate) units: i32,
@@ -38,39 +39,45 @@ pub(crate) struct ObserverHouse {
     pub(crate) defeated: bool,
 }
 
-/// Whether the local player, whose House is `local`, is shown the observer's
-/// sidebar: that House is an observer's, or this process watches on its
-/// observer step (`ScenarioSession::watcher_observes`). The rest of what a
-/// watcher sees and hears stays the followed player's.
+/// Show the observer's sidebar for an observer House, a live watcher in
+/// observer mode, or a replay opened by the game shell.
 pub(crate) fn shows_observer_sidebar(sim: &Simulation, local: InternedId) -> bool {
     let session = sim.session();
-    session.is_observer_house(local) || session.watcher_observes()
+    session.is_observer_house(local) || session.watcher_observes() || session.replay_observer()
 }
 
-/// The observer strip's Houses while the local player, whose House is
-/// `local`, is shown the observer's sidebar, `None` otherwise. `SidebarClass::Init @ 0x006A5310` lists, only in a LAN or
-/// online game, the human Houses in House-array order that are neither
-/// MultiplayPassive nor the observer, at most eight (`0x006A55B7..`). Init
-/// runs at every scenario start and load; nothing it reads changes during a
-/// match, so the list is read again each frame.
+/// The observer strip lists participating Houses in House order. Live LAN
+/// and online matches list up to eight human players (`SidebarClass::Init`
+/// at `0x006A5310`, with the list at `0x006A55B7..`). Replay playback lists
+/// the full roster, including computer players in skirmish.
 pub(crate) fn observer_houses(sim: &Simulation, local: InternedId) -> Option<Vec<ObserverHouse>> {
     let session = sim.session();
+    let replay = session.replay_observer();
     if !shows_observer_sidebar(sim, local) {
         return None;
     }
-    if !matches!(
-        session.game_mode(),
-        ScenarioGameMode::Lan | ScenarioGameMode::Wol
-    ) {
+    if !replay
+        && !matches!(
+            session.game_mode(),
+            ScenarioGameMode::Lan | ScenarioGameMode::Wol
+        )
+    {
         return Some(Vec::new());
     }
+    let limit = if replay {
+        sim.houses().order().len()
+    } else {
+        OBSERVER_HOUSES
+    };
     Some(
         sim.houses()
             .order()
             .iter()
             .filter_map(|&id| {
                 let house = sim.houses().get(&id)?;
-                (house.is_human() && !house.multiplay_passive() && !session.is_observer_house(id))
+                ((replay || house.is_human())
+                    && !house.multiplay_passive()
+                    && !session.is_observer_house(id))
                     .then(|| ObserverHouse {
                         house: id,
                         kills: house.stats().kills() as i32,
@@ -83,7 +90,7 @@ pub(crate) fn observer_houses(sim: &Simulation, local: InternedId) -> Option<Vec
                         defeated: house.is_defeated(),
                     })
             })
-            .take(OBSERVER_HOUSES)
+            .take(limit)
             .collect(),
     )
 }
@@ -96,16 +103,23 @@ pub(crate) fn observer_houses(sim: &Simulation, local: InternedId) -> Option<Vec
 /// only online and VERA keeps no ladder rank, so it is always
 /// `TXT_UNRANKED`.
 pub(crate) fn observer_entries(
-    state: &AppState,
+    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    strings: &Strings,
     sim: &Simulation,
     houses: &[ObserverHouse],
 ) -> Vec<ObserverEntry> {
-    let Some(rules) = state.rules() else {
+    let Some(rules) = rules else {
         return Vec::new();
     };
-    let computer = state.csf_text("TXT_COMPUTER");
-    let sources = crate::app::presentation::house_ui::HouseUiSources::from_state(state, &computer);
-    let text = |key| state.csf_text(key);
+    let computer = strings.text("TXT_COMPUTER");
+    let sources = crate::app::presentation::house_ui::HouseUiSources::from_state(
+        match_state,
+        Some(rules),
+        strings.table(),
+        &computer,
+    );
+    let text = |key| strings.text(key);
     let online = sim.session().game_mode() == ScenarioGameMode::Wol;
     houses
         .iter()
@@ -131,7 +145,12 @@ pub(crate) fn observer_entries(
                     .country_index(country_name)
                     .map_or(-1, |index| i32::from(index.0)),
                 name: sources.ui_name(sim, listed.house, country, |country| {
-                    crate::app::presentation::house_ui::country_display_name(state, sim, country)
+                    crate::app::presentation::house_ui::country_display_name(
+                        Some(rules),
+                        strings.table(),
+                        sim,
+                        country,
+                    )
                 }),
                 rgb: if listed.defeated {
                     sources.named_scheme_rgb("Grey").unwrap_or([0xFF; 3])
@@ -184,5 +203,26 @@ mod tests {
         assert_eq!(observer_houses(&sim, host), None);
         let (sim, observer) = room(ScenarioGameMode::Skirmish);
         assert_eq!(observer_houses(&sim, observer), Some(Vec::new()));
+    }
+
+    #[test]
+    fn replay_lists_the_full_roster_including_computer_players() {
+        let (mut sim, observer) = room(ScenarioGameMode::Skirmish);
+        let extra: Vec<_> = (0..OBSERVER_HOUSES)
+            .map(|index| {
+                let id = sim.intern(&format!("extra-{index}"));
+                sim.houses_mut_for_test()
+                    .register(crate::sim::house_state::HouseState::new(id, 0, None, false, 0, 10));
+                id
+            })
+            .collect();
+        sim.set_replay_observer(true);
+        let listed: Vec<_> = observer_houses(&sim, observer)
+            .unwrap()
+            .iter()
+            .map(|house| house.house)
+            .collect();
+        let initial = ["Host", "Guest", "Computer"].map(|name| sim.interner().get(name).unwrap());
+        assert_eq!(listed, [initial.as_slice(), extra.as_slice()].concat());
     }
 }

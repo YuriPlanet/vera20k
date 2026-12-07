@@ -18,6 +18,7 @@ use self::type_handle_table::TypeHandleTable;
 use crate::rules::art_data::{AnimConfigHandle, AnimTypeRuntimeConfig};
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::{RuleSet, TypeHandle};
+use crate::util::forked::InternTable;
 use crate::util::lookup_hash::LookupMap;
 use crate::util::native_string::with_ascii_uppercase;
 use crate::util::synced::Synced;
@@ -88,7 +89,7 @@ impl<'a, T: AsRef<str> + ?Sized> From<&'a T> for InternKey<'a> {
 pub struct StringInterner {
     /// Uppercase-normalized key → ID. Only looked up, never walked, so it
     /// takes the lookup hasher.
-    /// Synced into the presentation copy (docs/sim-thread.md);
+    /// Synced into the presentation copy (docs/en/sim-thread.md);
     /// [`Self::intern`] writes only for a new string.
     to_id: Synced<LookupMap<String, InternedId>>,
     /// ID (index) → display string (first-seen casing).
@@ -306,6 +307,23 @@ impl StringInterner {
         }
     }
 
+    /// `key`'s id without adding one: an id as it is, a name as
+    /// [`Self::get`] finds it.
+    pub fn key_id(&self, key: InternKey<'_>) -> Option<InternedId> {
+        match key {
+            InternKey::Id(id) => Some(id),
+            InternKey::Name(name) => self.get(name),
+        }
+    }
+
+    /// `key`'s text: a name as given, an id as [`Self::resolve`] reads it.
+    pub fn key_name<'a>(&'a self, key: InternKey<'a>) -> &'a str {
+        match key {
+            InternKey::Id(id) => self.resolve(id),
+            InternKey::Name(name) => name,
+        }
+    }
+
     /// The object type `key` names in `rules`: [`Self::object_type`] for an
     /// id, `rules.object(name)` for a name, which adds no id.
     pub fn key_object_type<'r>(
@@ -379,6 +397,31 @@ impl Default for StringInterner {
     }
 }
 
+/// The world's interner is a copy-on-write field (`util::forked`): its
+/// `Forked::intern` and `Forked::intern_key` look a name it already holds up
+/// through a read, so only a name it adds writes it, and a fork of the world
+/// copies the table only then.
+impl InternTable for StringInterner {
+    type Id = InternedId;
+    type Key<'a> = InternKey<'a>;
+
+    fn find(&self, name: &str) -> Option<InternedId> {
+        StringInterner::get(self, name)
+    }
+
+    fn find_key(&self, key: InternKey<'_>) -> Option<InternedId> {
+        StringInterner::key_id(self, key)
+    }
+
+    fn insert(&mut self, name: &str) -> InternedId {
+        StringInterner::intern(self, name)
+    }
+
+    fn insert_key(&mut self, key: InternKey<'_>) -> InternedId {
+        StringInterner::intern_key(self, key)
+    }
+}
+
 impl Clone for StringInterner {
     /// The same strings and ids, under a serial of its own.
     fn clone(&self) -> Self {
@@ -449,7 +492,7 @@ pub fn test_interner() -> StringInterner {
 
 impl StringInterner {
     /// Bring `mirror`, the presentation copy of the world's interner, up to
-    /// this one (docs/sim-thread.md).
+    /// this one (docs/en/sim-thread.md).
     pub(crate) fn sync_into(&mut self, mirror: &mut Self) {
         let Self {
             to_id,
@@ -478,6 +521,18 @@ mod tests {
         assert_eq!(b, c);
         // Display string preserves first-seen casing
         assert_eq!(interner.resolve(a), "Americans");
+    }
+
+    #[test]
+    fn the_worlds_interner_is_written_only_for_a_name_it_adds() {
+        let mut sim = crate::sim::world::Simulation::with_seed(1);
+        let held = sim.interner.intern("Americans");
+        sim.clear_written_fields();
+        assert_eq!(sim.interner.intern("AMERICANS"), held);
+        assert_eq!(sim.interner.intern_key(InternKey::Name("americans")), held);
+        assert_eq!(sim.written_fields(), [""; 0]);
+        assert_ne!(sim.interner.intern("Soviet"), held);
+        assert_eq!(sim.written_fields(), ["interner"]);
     }
 
     #[test]

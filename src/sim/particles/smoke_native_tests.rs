@@ -10,6 +10,7 @@ use crate::rules::particle_type::ParticleTypeId;
 use crate::sim::combat::Health;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::particles::spawn::spawn_particle_system;
 use crate::sim::snapshot::GameSnapshot;
 use serde_json::Value;
 
@@ -34,7 +35,7 @@ fn particle_type(rules: &RuleSet, value: &Value) -> ParticleTypeId {
 }
 fn sim(bridge: bool) -> Simulation {
     let mut sim = Simulation::new();
-    sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(1000));
+    *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(1000));
     let cells = (0..64)
         .flat_map(|y| {
             (0..64).map(move |x| {
@@ -49,11 +50,11 @@ fn sim(bridge: bool) -> Simulation {
             })
         })
         .collect();
-    sim.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(64, 64, cells));
+    *sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(64, 64, cells));
     sim
 }
 fn adopt_rng(sim: &mut Simulation, case: &Value) {
-    sim.scenario_rng =
+    *sim.scenario_rng =
         SimRng::from_native_state_hex_for_test(case["scenario_before"].as_str().unwrap());
 }
 fn assert_particle(p: &Particle, expected: &Value) {
@@ -103,7 +104,7 @@ fn original_smoke_constructors_preserve_signed_delta_then_lifetime_rng() {
     for case in data["constructors"].as_array().unwrap() {
         let rules = rules(&data, &case["input"]);
         let mut sim = sim(false);
-        sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(
+        *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(
             case["native_id_cursor_before"].as_u64().unwrap() as u32,
         ));
         adopt_rng(&mut sim, case);
@@ -113,7 +114,11 @@ fn original_smoke_constructors_preserve_signed_delta_then_lifetime_rng() {
             coords(&case["particle"]["coords"]),
             IVec3::ZERO,
             &rules,
-            &mut sim,
+            &mut sim.substrate,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            sim.map.resolved_terrain.as_ref(),
+            &mut sim.alpha_shapes,
         );
         assert_particle(&p, &case["particle"]);
         assert_eq!(
@@ -161,7 +166,7 @@ fn original_smoke_move_uses_old_live_bridge_and_retains_move_death_coords() {
             &mut p,
             rules.particle_type(ty),
             rules.general.wind_direction(),
-            &sim,
+            sim.map.resolved_terrain.as_ref(),
         )
         .unwrap();
         assert_particle(&p, &case["after"]);
@@ -184,7 +189,13 @@ fn a_wind_direction_outside_the_table_moves_smoke_with_no_wind() {
         let mut p = declared_particle(&mut sim, &rules, &case["before"]);
         let before = p.coords;
         let ty = p.type_id;
-        move_smoke(&mut p, rules.particle_type(ty), wind, &sim).unwrap();
+        move_smoke(
+            &mut p,
+            rules.particle_type(ty),
+            wind,
+            sim.map.resolved_terrain.as_ref(),
+        )
+        .unwrap();
         assert_eq!(
             (p.coords.x - before.x, p.coords.y - before.y),
             (p.drift_x, p.drift_y)
@@ -246,17 +257,26 @@ fn install_system(
     let ty = rules
         .ps_type_id_by_name(input["system_type"].as_str().unwrap_or("SmallGreySSys"))
         .unwrap();
-    let id = sim
-        .spawn_particle_system(
-            ty,
-            coords(&before["coords"]),
-            None,
-            owner,
-            IVec3::ZERO,
-            None,
-            rules,
-        )
-        .unwrap();
+    let id = spawn_particle_system(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+        ty,
+        coords(&before["coords"]),
+        None,
+        owner,
+        IVec3::ZERO,
+        None,
+        rules,
+    )
+    .unwrap();
     let mut system = sim.substrate.particle_systems.take_for_tick(id).unwrap();
     system.native_unique_id = before["native_id"].as_i64().unwrap() as i32;
     system.spawn_timer = bits(&before["accumulator_bits"]);
@@ -272,7 +292,7 @@ fn install_system(
         .chain([system.native_unique_id()])
         .max()
         .unwrap() as u32;
-    sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(cursor));
+    *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(cursor));
     sim.substrate.particle_systems.reinsert_after_tick(system);
     if let Some(owner) = owner {
         sim.substrate
@@ -445,17 +465,26 @@ fn original_stored_smoke_accumulator_preserves_long_run_rng_boundaries() {
         None
     );
     let mut sim = sim(false);
-    let id = sim
-        .spawn_particle_system(
-            ParticleSystemTypeId(0),
-            IVec3::new(11392, 12416, 0),
-            None,
-            None,
-            IVec3::ZERO,
-            None,
-            &rules,
-        )
-        .unwrap();
+    let id = spawn_particle_system(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+        ParticleSystemTypeId(0),
+        IVec3::new(11392, 12416, 0),
+        None,
+        None,
+        IVec3::ZERO,
+        None,
+        &rules,
+    )
+    .unwrap();
     adopt_rng(&mut sim, case);
     let points = case["checkpoints"].as_array().unwrap();
     for frame in 0..=points.last().unwrap()["frame"].as_u64().unwrap() as u32 {
@@ -520,7 +549,7 @@ fn smoke_scalar_and_air_authorities_survive_existing_snapshot_roundtrip() {
     );
     // Existing load deliberately reseeds Scenario; this check changes no load
     // flow. Adopt the same tested continuation boundary for the gameplay owner.
-    restored.scenario_rng =
+    *restored.scenario_rng =
         SimRng::from_native_state_hex_for_test(&sim.scenario_rng.native_state_hex());
     let c = coords(&input["steps"][1]["coords"]);
     for world in [&mut sim, &mut restored] {

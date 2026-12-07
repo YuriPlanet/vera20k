@@ -30,6 +30,7 @@ use crate::sim::movement::track_host::TrackWorldEvent;
 use crate::sim::movement::track_process::{TrackFamily, TrackInvocation};
 use crate::sim::world::LifecycleTestEvent;
 use crate::sim::world::Simulation;
+use crate::sim::world::foot_can_enter;
 use crate::util::fixed_math::SimFixed;
 
 const MOVER: u64 = 1;
@@ -87,9 +88,9 @@ fn chain_fixture(passive: bool) -> (Simulation, RuleSet, TrackInvocation) {
         .position
         .set_sub_y_for_test(SimFixed::from_num(xy[1] % 256));
     sim.substrate.entities.insert(mover);
-    sim.interner = test_interner();
-    sim.substrate.occupancy = OccupancyGrid::rebuild(&sim.substrate.entities);
-    sim.path_grid = Some(std::sync::Arc::new(PathGrid::test_all_passable(24, 24)));
+    *sim.interner = test_interner();
+    *sim.substrate.occupancy = OccupancyGrid::rebuild(&sim.substrate.entities);
+    *sim.map.path_grid = Some(std::sync::Arc::new(PathGrid::test_all_passable(24, 24)));
     (
         sim,
         rules,
@@ -125,11 +126,10 @@ fn add_blocker(sim: &mut Simulation, moving: bool) {
                         .with_destination_for_test(Some(DriveCoord::cell(20, 9, 0)))
                 ))
         );
-        blocker.set_foot_occupation_enabled(true);
     }
     sim.substrate.entities.insert(blocker);
-    sim.interner = test_interner();
-    sim.substrate.occupancy = OccupancyGrid::rebuild(&sim.substrate.entities);
+    *sim.interner = test_interner();
+    *sim.substrate.occupancy = OccupancyGrid::rebuild(&sim.substrate.entities);
 }
 
 fn assert_old_chain_continues(sim: &Simulation) {
@@ -167,8 +167,8 @@ fn production_chain_code3_opens_gate_without_consuming_the_queue() {
     gate.lifecycle.set_in_limbo_for_test(false);
     gate.lifecycle.set_cell_marked_for_test(true);
     sim.substrate.entities.insert(gate);
-    sim.interner = test_interner();
-    sim.substrate.occupancy = OccupancyGrid::rebuild(&sim.substrate.entities);
+    *sim.interner = test_interner();
+    *sim.substrate.occupancy = OccupancyGrid::rebuild(&sim.substrate.entities);
     let rng_before = sim.scenario_rng.logical_state();
     let mut per_cell = 0;
     sim.run_track_points_observed(invocation, 8, Some(&rules), None, &mut |_, _, event| {
@@ -196,8 +196,8 @@ fn production_chain_code6_scatters_the_head_cell_without_adopting_the_candidate(
     on_head.lifecycle.set_in_limbo_for_test(false);
     on_head.lifecycle.set_cell_marked_for_test(true);
     sim.substrate.entities.insert(on_head);
-    sim.interner = test_interner();
-    sim.substrate.occupancy = OccupancyGrid::rebuild(&sim.substrate.entities);
+    *sim.interner = test_interner();
+    *sim.substrate.occupancy = OccupancyGrid::rebuild(&sim.substrate.entities);
     // The Unit receiver's Find_Nearby_Passable_Cell bounds its search by the
     // map Size.
     sim.set_playfield_bounds_for_test(Some(crate::sim::arena_fixture::OPEN_PLAYFIELD));
@@ -244,22 +244,38 @@ fn production_chain_clear_and_code2_share_admission_and_never_scatter_or_repath(
                     .mark_ground(CANDIDATE.0, CANDIDATE.1, 0x20);
             }
             let cell = sim
+                .map
                 .resolved_terrain
                 .as_ref()
                 .unwrap()
                 .native_cell_identity((CANDIDATE.0 as i16, CANDIDATE.1 as i16));
-            let classified = sim
-                .foot_can_enter(
-                    MOVER,
-                    cell,
-                    crate::sim::movement::infantry_entry::InfantryEntryArgs {
-                        direction: 2,
-                        height: 0,
-                        previous_cell: None,
-                    },
-                    &rules,
-                )
-                .unwrap();
+            let classified = foot_can_enter(
+                sim.playfield_bounds(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
+                MOVER,
+                cell,
+                crate::sim::movement::infantry_entry::InfantryEntryArgs {
+                    direction: 2,
+                    height: 0,
+                    previous_cell: None,
+                },
+                &rules,
+            )
+            .unwrap();
             assert_eq!(classified, if blocker == 0 { 0 } else { 2 });
             let rng_before = sim.scenario_rng.logical_state();
             let path_before = sim
@@ -334,9 +350,8 @@ fn accepted_chain_per_cell_crush_finishes_lifecycle_in_list_order_before_continu
     let position = sim.substrate.entities.get(MOVER).unwrap().position;
     sim.substrate
         .entities
-        .get_mut(MOVER)
+        .mover_facts_mut_for_test(MOVER)
         .unwrap()
-        .mover_facts
         .set_regular_crusher_for_test(true);
     // Two victims prove the saved list successor survives removal of the first.
     for id in [20, 10] {
@@ -355,8 +370,8 @@ fn accepted_chain_per_cell_crush_finishes_lifecycle_in_list_order_before_continu
         victim.lifecycle.set_cell_marked_for_test(true);
         sim.substrate.entities.insert(victim);
     }
-    sim.interner = test_interner();
-    sim.substrate.occupancy = OccupancyGrid::rebuild(&sim.substrate.entities);
+    *sim.interner = test_interner();
+    *sim.substrate.occupancy = OccupancyGrid::rebuild(&sim.substrate.entities);
     let expected = sim
         .substrate
         .occupancy

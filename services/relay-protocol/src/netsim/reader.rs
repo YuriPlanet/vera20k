@@ -30,6 +30,11 @@ pub enum Record {
         frame: u32,
         frames_per_second: u16,
     },
+    Speed {
+        frame: u32,
+        frames_per_second: u16,
+        source: u8,
+    },
     Desync {
         frame: u32,
         sample_frame: u32,
@@ -76,6 +81,19 @@ impl Record {
                 Self::Rate {
                     frame,
                     frames_per_second,
+                },
+            ),
+            OrderEntry::Speed {
+                sequence,
+                frame,
+                frames_per_second,
+                source,
+            } => (
+                sequence,
+                Self::Speed {
+                    frame,
+                    frames_per_second,
+                    source,
                 },
             ),
             OrderEntry::Desync {

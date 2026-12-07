@@ -121,7 +121,7 @@ fn original_object_cell_queries_keep_physical_aliases_and_dummy_fields() {
         }
         let rules = rules();
         let mut sim = bridge_scene("TANK");
-        sim.resolved_terrain = Some(terrain);
+        *sim.map.resolved_terrain = Some(terrain);
         for id in [1, 2] {
             let entity = sim.substrate.entities.get_mut(id).unwrap();
             entity.position.set_rx_for_test((x.max(0) / 256) as u16);
@@ -138,7 +138,19 @@ fn original_object_cell_queries_keep_physical_aliases_and_dummy_fields() {
                 .set_cell_marked_for_test(row.input.marked != 0);
         }
         let subject = FireSubject {
-            world: &sim,
+            occupancy: &sim.substrate.occupancy,
+            entities: &sim.substrate.entities,
+            bombs: &sim.bombs,
+            voxel_anims: &sim.substrate.voxel_anims,
+            interner: &sim.interner,
+            terrain_objects: &sim.terrain_objects,
+            session: &sim.session,
+            alliances: &sim.house_alliances,
+            active_wave_links: &sim.active_wave_links,
+            houses: &sim.houses,
+            terrain: sim.map.resolved_terrain.as_ref(),
+            overlays: sim.map.overlay_grid.as_ref(),
+            power_states: &sim.power_states,
             rules: &rules,
             fog: None,
             firer: sim.substrate.entities.get(1).unwrap(),
@@ -151,7 +163,7 @@ fn original_object_cell_queries_keep_physical_aliases_and_dummy_fields() {
             land_type: row.land,
             flags: row.flags,
         };
-        reset_dummy(sim.resolved_terrain.as_ref().unwrap(), &row.input.dummy);
+        reset_dummy(sim.map.resolved_terrain.as_ref().unwrap(), &row.input.dummy);
         assert_eq!(query.target_cell(), Some(expected), "{}", row.input.name);
         assert_eq!(
             query.firer_cell(),
@@ -160,7 +172,8 @@ fn original_object_cell_queries_keep_physical_aliases_and_dummy_fields() {
             row.input.name
         );
         assert_eq!(
-            sim.resolved_terrain
+            sim.map
+                .resolved_terrain
                 .as_ref()
                 .unwrap()
                 .shared_cell_dummy()
@@ -238,13 +251,30 @@ fn original_early_fire_error_retains_cell_between_temporal_and_lifted_gates() {
         if row.name == "target_cloaked" {
             let mut cloak = crate::sim::cloak_disguise::CloakRuntime::new(0);
             cloak.set_state_for_test(2);
-            target.cloak = Some(Box::new(cloak));
+            target.install_cloak(Some(Box::new(cloak)));
         }
-        let dummy = sim.resolved_terrain.as_ref().unwrap().shared_cell_dummy();
+        let dummy = sim
+            .map
+            .resolved_terrain
+            .as_ref()
+            .unwrap()
+            .shared_cell_dummy();
         let [x, y] = row.supplied.initial_dummy_xy;
         dummy.stamp_coord(i32::from(x), i32::from(y));
         let subject = FireSubject {
-            world: &sim,
+            occupancy: &sim.substrate.occupancy,
+            entities: &sim.substrate.entities,
+            bombs: &sim.bombs,
+            voxel_anims: &sim.substrate.voxel_anims,
+            interner: &sim.interner,
+            terrain_objects: &sim.terrain_objects,
+            session: &sim.session,
+            alliances: &sim.house_alliances,
+            active_wave_links: &sim.active_wave_links,
+            houses: &sim.houses,
+            terrain: sim.map.resolved_terrain.as_ref(),
+            overlays: sim.map.overlay_grid.as_ref(),
+            power_states: &sim.power_states,
             rules: &rules,
             fog: Some(sim.fog.fire_view(&sim.house_alliances)),
             firer: sim.substrate.entities.get(1).unwrap(),
@@ -295,8 +325,8 @@ fn original_cell_center_query_reads_the_retained_receiver_coordinate() {
         cells[20 * 32 + 10].level = 6;
         let mut terrain = ResolvedTerrainGrid::from_cells(32, 32, cells);
         terrain.test_set_native_allocated_cells(&[(10, 20)]);
-        sim.resolved_terrain = Some(terrain);
-        let terrain = sim.resolved_terrain.as_ref().unwrap();
+        *sim.map.resolved_terrain = Some(terrain);
+        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
         let dummy = terrain.shared_cell_dummy();
         dummy.stamp_coord(111, -222);
         let target = if row.receiver == "dummy" {
@@ -336,7 +366,19 @@ fn original_cell_center_query_reads_the_retained_receiver_coordinate() {
             row.name
         );
         let subject = FireSubject {
-            world: &sim,
+            occupancy: &sim.substrate.occupancy,
+            entities: &sim.substrate.entities,
+            bombs: &sim.bombs,
+            voxel_anims: &sim.substrate.voxel_anims,
+            interner: &sim.interner,
+            terrain_objects: &sim.terrain_objects,
+            session: &sim.session,
+            alliances: &sim.house_alliances,
+            active_wave_links: &sim.active_wave_links,
+            houses: &sim.houses,
+            terrain: sim.map.resolved_terrain.as_ref(),
+            overlays: sim.map.overlay_grid.as_ref(),
+            power_states: &sim.power_states,
             rules: &rules,
             fog: None,
             firer: sim.substrate.entities.get(1).unwrap(),

@@ -1,10 +1,22 @@
 //! Read-only mission briefing and source authority for authored campaigns.
 
-use crate::app::{App, AppState};
+use crate::app::App;
+use crate::app::PlatformState;
+use crate::app::audio_runtime::AppAudioRuntime;
+use crate::app::frontend::shell_art::ShellArt;
+use crate::app::frontend::shell_layout::ShellLayout;
+use crate::app::frontend::state::FrontendState;
+use crate::app::match_runtime::state::MatchState;
+use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
+use crate::app::process_assets::ProcessAssets;
+use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
 use crate::sim::control_authority::ControlScope;
 use crate::sim::intern::InternedId;
 use crate::sim::world::Simulation;
 use crate::ui::pause_menu::InGameMenuState;
+use crate::ui::shell::controller::DialogController;
 
 #[derive(Debug, Eq, PartialEq)]
 struct RoleRow {
@@ -76,32 +88,47 @@ fn role_rows(sim: &Simulation) -> Vec<RoleRow> {
 
 /// Two players can share a House and still see different authority over other
 /// Houses. Use the same command projection as ordinary in-game controls.
-pub(crate) fn open(state: &mut AppState) -> bool {
-    let Some(start) = state.match_state.session.network_authored_start() else {
+pub(crate) fn open(
+    platform: &mut PlatformState,
+    config: &crate::app::config::Config,
+    renderer: &RendererState,
+    shell_art: &mut ShellArt,
+    frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    process_assets: &ProcessAssets,
+    strings: &Strings,
+    audio: &mut AppAudioRuntime,
+    persistence: &PersistenceState,
+    settings: &mut RetailOptionsProfile,
+) -> bool {
+    let Some(start) = match_state.session.network_authored_start() else {
         return false;
     };
-    let Some(runtime) = state.match_state.sim_runtime.runtime() else {
+    let Some(runtime) = match_state.sim_runtime.runtime() else {
         return false;
     };
     let sim = &runtime.simulation;
-    let text = |key| state.csf_text(key);
-    let briefing = match state.match_state.loaded_map_source.as_ref() {
+    let text = |key| strings.text(key);
+    let briefing = match match_state.loaded_map_source.as_ref() {
         Some(crate::map::source::LoadedMapSource::Loose { path, .. }) => {
             crate::util::file_system::read(path).ok().and_then(|bytes| {
-                crate::map::basic::briefing_text_with_csf(&bytes, state.process_assets.csf.as_ref())
+                crate::map::basic::briefing_text_with_csf(&bytes, strings.table())
             })
         }
         _ => None,
     }
     .or_else(|| {
-        let assets = state.process_assets.manager()?;
+        let assets = process_assets.manager()?;
         let mission =
             crate::rules::retail_sources::select_ini(assets, assets.ini_roots().mission()).ok()?;
         let name = sim.session().map_name();
         let name = name.rsplit(['/', '\\']).next().unwrap_or(name);
         let key = crate::rules::campaign_loading::restate_briefing_key(&mission.ini, name);
-        (key != "Brief:Error")
-            .then(|| state.csf_text(&key))
+        (key != "Brief:Error").then(|| strings.text(&key))
     })
     .unwrap_or_default();
     let mut lines = Vec::new();
@@ -127,8 +154,25 @@ pub(crate) fn open(state: &mut AppState) -> bool {
             None => format!("{house} · {access}"),
         });
     }
-    state.match_state.match_presentation.restate_text = lines.join("\n");
-    App::enter_in_game_menu_state(state, InGameMenuState::MissionBriefing);
+    match_state.match_presentation.restate_text = lines.join("\n");
+    App::enter_in_game_menu_state(
+        platform,
+        config,
+        renderer,
+        shell_art,
+        frontend,
+        dialogs,
+        shell_layout,
+        match_state,
+        rules_source,
+        shell_rules,
+        process_assets,
+        strings,
+        audio,
+        persistence,
+        settings,
+        InGameMenuState::MissionBriefing,
+    );
     true
 }
 

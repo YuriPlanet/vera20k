@@ -5,7 +5,10 @@ use crate::map::waypoints::Waypoint;
 use crate::rules::art_data::ArtRegistry;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::overlay_types::OverlayTypeRegistry;
+use crate::sim::anim_class::spawn::trigger_meteor_shower;
+use crate::sim::native_identity::native_identity_cursor;
 use crate::sim::rng::SimRng;
+use crate::sim::world::retain_process_state_for_load;
 use crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS;
 use crate::util::sha256::sha256_hex;
 use serde_json::Value;
@@ -43,7 +46,7 @@ pub(in crate::sim) fn formed_sim(seed: u64, level: u8) -> Simulation {
     });
     terrain.shared_cell_dummy().set_level_slope(level as i8, 0);
     sim.install_resolved_terrain_for_new_map(terrain);
-    sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(128, 128));
+    *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(128, 128));
     sim.session.set_map_width_for_test(128);
     sim.session.set_map_height_for_test(128);
     sim.session.set_binary_frame_for_test(1000);
@@ -75,7 +78,7 @@ fn original_meteor_shower_controls_preserve_signed_spread_and_interleaved_constr
             let offset = (12 + 4 * index) * 2;
             native.replace_range(offset..offset + 8, &replacement);
         }
-        sim.scenario_rng = SimRng::from_native_state_hex_for_test(&native);
+        *sim.scenario_rng = SimRng::from_native_state_hex_for_test(&native);
         let waypoint = input["waypoint"].as_u64().unwrap() as u32;
         sim.session.install_waypoints(&HashMap::from([(
             waypoint,
@@ -87,7 +90,26 @@ fn original_meteor_shower_controls_preserve_signed_spread_and_interleaved_constr
         )]));
         assert_rng(&sim, expected, "before");
         assert_eq!(
-            sim.trigger_meteor_shower(
+            trigger_meteor_shower(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.map.resolved_terrain,
+                &sim.map.shared_cell_dummy,
+                &mut sim.map.overlay_grid,
+                &mut sim.map.smudge_grid,
+                &mut sim.dirty_cells,
+                &mut sim.alpha_shapes,
                 &rules,
                 input["intensity"].as_i64().unwrap() as i32,
                 waypoint as i32
@@ -122,7 +144,7 @@ fn original_anim_ore_loop_keeps_direction_aliasing_density_and_constructor_refus
         let input = &row["input"];
         let expected = &row["expected"];
         let mut sim = formed_sim(input["seed"].as_u64().unwrap(), 0);
-        sim.native_unique_ids =
+        *sim.native_unique_ids =
             Some(crate::sim::native_identity::NativeUniqueIdCursor::test_at_current_value(0));
         let mut config = rules.art().anim_runtime_config("METSMALL").unwrap().clone();
         config.tiberium_spread_radius = input["radius"].as_i64().unwrap() as i32;
@@ -159,7 +181,7 @@ fn original_anim_ore_loop_keeps_direction_aliasing_density_and_constructor_refus
         for cell in expected["cells"].as_array().unwrap() {
             let x = cell["cell"][0].as_u64().unwrap() as u16;
             let y = cell["cell"][1].as_u64().unwrap() as u16;
-            let actual = sim.overlay_grid.as_ref().unwrap().cell(x, y);
+            let actual = sim.map.overlay_grid.as_ref().unwrap().cell(x, y);
             let overlay = cell["overlay"].as_i64().unwrap();
             assert_eq!(
                 actual.overlay_id,
@@ -175,7 +197,7 @@ fn original_anim_ore_loop_keeps_direction_aliasing_density_and_constructor_refus
         //Every native allocation spends an Abstract identity even if Mark
         //refuses; no child animations or other allocations exist in this case.
         assert_eq!(
-            sim.native_identity_cursor().unwrap_or(0),
+            native_identity_cursor(sim.native_unique_ids.as_ref()).unwrap_or(0),
             expected["construct"].as_array().unwrap().len() as u32
         );
         assert!(sim.anims().next().is_none());
@@ -212,6 +234,7 @@ fn meteor_landing_runs_children_without_expire_and_uses_last_water_splash() {
     );
     let mut water = formed_sim(31, 0);
     water
+        .map
         .resolved_terrain
         .as_mut()
         .unwrap()
@@ -326,7 +349,30 @@ fn meteor_flight_restores_native_rng_prior_and_cleans_up() {
             ry: 40,
         },
     )]));
-    assert!(sim.trigger_meteor_shower(&rules, 0, 7));
+    assert!(trigger_meteor_shower(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        0,
+        7
+    ));
     let ids: Vec<_> = sim.anims().map(|(&id, _)| id).collect();
     assert!(!ids.is_empty());
     sim.visit_anim(ids[0], &rules, None, &mut FrameEffects::empty())
@@ -339,8 +385,16 @@ fn meteor_flight_restores_native_rng_prior_and_cleans_up() {
     //Terrain is an asset-derived resource skipped by Simulation's snapshot.
     //This flight has not mutated the formed template; bind that same resource
     //before comparing hashes or continuing its ground queries after loading.
-    restored.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(&sim));
-    restored.resolved_terrain = sim.resolved_terrain.clone();
+    retain_process_state_for_load(
+        &mut restored.substrate.raw_cell_occupation,
+        &mut restored.session,
+        &mut restored.main_rng,
+        &mut restored.mapgen_rng,
+        &mut restored.map.resolved_terrain,
+        &mut restored.map.shared_cell_dummy,
+        crate::sim::world::SnapshotProcessState::Live(&sim),
+    );
+    *restored.map.resolved_terrain = (*sim.map.resolved_terrain).clone();
     restored.restore_after_snapshot_load().unwrap();
     assert_eq!(
         sim.live_object_order_snapshot(),
@@ -358,7 +412,7 @@ fn meteor_flight_restores_native_rng_prior_and_cleans_up() {
         restored.scenario_rng.native_state_hex(),
         SimRng::new(0).native_state_hex()
     );
-    sim.scenario_rng = SimRng::new(0);
+    *sim.scenario_rng = SimRng::new(0);
     assert_eq!(sim.state_hash(), restored.state_hash());
     let other_streams = [
         sim.main_rng.native_state_hex(),
@@ -366,9 +420,8 @@ fn meteor_flight_restores_native_rng_prior_and_cleans_up() {
     ];
     for _ in 0..100 {
         for world in [&mut sim, &mut restored] {
-            world
-                .session
-                .set_binary_frame_for_test(world.session.binary_frame().wrapping_add(1));
+            let session = &mut *world.session;
+            session.set_binary_frame_for_test(session.binary_frame().wrapping_add(1));
             for &id in &ids {
                 world
                     .visit_anim(id, &rules, None, &mut FrameEffects::empty())

@@ -2,6 +2,7 @@
 //! before the sinking descent and wake suffix at414DB6..414ED0.
 
 use super::*;
+use crate::sim::combat::parasite::parasite_can_infect;
 
 /// Supplied callback-boundary prior: living sink Stun runs before AttachTo.
 /// Ordinary attacks reject sinking targets, and a pre-sink infection is cleared
@@ -17,18 +18,31 @@ fn post_foot_dead_aircraft_skips_sink_suffix() {
     let aircraft = sim
         .spawn_object_at_height("ORCA", "Americans", 21, 21, 0, 0, &rules)
         .expect("landed stock Harrier");
-    sim.begin_living_ship_sinking(
+    begin_living_ship_sinking(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &mut sim.interner,
+        &sim.session,
+        &mut sim.sound_events,
+        &sim.houses,
         aircraft,
         LivingSinkTrigger::PostWarpValidation,
         &rules,
-        &mut FrameEffects::default(),
     );
+    sim.apply_call_follow_ups_for_test(&rules);
     let drone = sim
         .spawn_object_at_height("DRON", "Russians", 22, 21, 0, 0, &rules)
         .expect("stock Terror Drone");
     // Supply AttachTo's prior after Stun, not a surviving pre-warp infection.
     sim.techno_limbo_with_rules(drone, &rules);
-    assert!(sim.parasite_can_infect(drone, Some(aircraft), &rules));
+    assert!(parasite_can_infect(
+        &sim.substrate.entities,
+        &sim.interner,
+        sim.map.resolved_terrain.as_ref(),
+        drone,
+        Some(aircraft),
+        &rules
+    ));
     sim.parasite_attach(drone, Some(aircraft), &rules, &mut FrameEffects::default());
     assert_eq!(
         sim.substrate

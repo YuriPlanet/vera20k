@@ -1,0 +1,22 @@
+{
+ "cases": [
+  {"distances":[[1,18101],[2,2862],[3,7684]],"enemy":2,"houses":[[[2688,2688,0],false,false],[[15488,15488,0],false,false],[[5248,3968,0],false,false],[[2944,10368,0],false,false]],"name":"nearest_of_three","own":0},
+  {"distances":[[0,3620],[2,3620]],"enemy":0,"houses":[[[7808,7808,0],false,false],[[10368,10368,0],false,false],[[12928,12928,0],false,false]],"name":"ally_not_excluded_first_on_tie","own":1},
+  {"distances":[[3,28963]],"enemy":3,"houses":[[[2688,2688,0],false,false],[[2944,2688,0],true,false],[[3200,2688,0],false,true],[[23168,23168,0],false,false]],"name":"passive_and_defeated_skipped","own":0},
+  {"distances":[[1,362],[2,1991]],"enemy":1,"houses":[[[1408,1408,0],false,false],[[1664,1664,0],false,false],[null,false,false]],"name":"peer_without_center_reads_empty_coord","own":0},
+  {"distances":[],"enemy":null,"houses":[[null,false,false],[[1664,1664,0],false,false]],"name":"own_without_center_no_search","own":0},
+  {"distances":[[1,5120],[2,5120],[3,5120]],"enemy":1,"houses":[[[12928,12928,0],false,false],[[18048,12928,0],false,false],[[7808,12928,0],false,false],[[12928,18048,0],false,false]],"name":"mirror_tie_first_index_wins","own":0},
+  {"distances":[[1,54486],[2,54486],[3,54272]],"enemy":3,"houses":[[[128,128,0],false,false],[[38528,38784,0],false,false],[[38784,38528,0],false,false],[[54400,384,0],false,false]],"name":"truncation_tie_different_squares","own":0},
+  {"distances":[[1,1280]],"enemy":1,"houses":[[[128,128,0],false,false],[[896,1152,0],false,false]],"name":"own_center_cell_0_0_is_not_empty","own":0},
+  {"distances":[],"enemy":null,"houses":[[[1408,1408,0],false,false]],"name":"only_self","own":0},
+  {"distances":[[1,500],[2,500],[3,498]],"enemy":3,"houses":[[[1000,1000,0],false,false],[[1000,1300,400],false,false],[[1500,1000,0],false,false],[[1000,1499,0],false,false]],"name":"raw_leptons_z","own":0},
+  {"distances":[[1,65351],[2,65405],[3,65405]],"enemy":1,"houses":[[[128,128,0],false,false],[[46340,46340,0],false,false],[[65535,0,0],false,false],[[65534,1,0],false,false]],"name":"sqrt_approx_boundary","own":0},
+  {"distances":[[1,49998],[2,49998]],"enemy":1,"houses":[[[1000,1000,0],false,false],[[51000,1001,0],false,false],[[51000,1000,0],false,false]],"name":"farther_square_first_ties_and_wins","own":0},
+  {"distances":[[1,35878]],"enemy":1,"houses":[[[70000,70000,0],false,false],[[68324,105799,-1732],false,false]],"name":"one_peer_0","own":0},
+  {"distances":[[1,56797]],"enemy":1,"houses":[[[70000,70000,0],false,false],[[118104,39800,0],false,false]],"name":"one_peer_1","own":0},
+  {"distances":[[1,11888]],"enemy":1,"houses":[[[70000,70000,0],false,false],[[69764,58114,0],false,false]],"name":"one_peer_2","own":0},
+  {"distances":[[1,27779]],"enemy":1,"houses":[[[70000,70000,0],false,false],[[69919,97756,-1150],false,false]],"name":"one_peer_3","own":0},
+  {"distances":[[1,24674]],"enemy":1,"houses":[[[70000,70000,0],false,false],[[69838,45338,783],false,false]],"name":"one_peer_4","own":0},
+  {"distances":[[1,15613]],"enemy":1,"houses":[[[70000,70000,0],false,false],[[70317,54506,1908],false,false]],"name":"one_peer_5","own":0}
+ ]
+}

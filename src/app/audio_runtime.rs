@@ -11,14 +11,6 @@ use crate::audio::theme::{
 };
 use crate::sim::trigger_runtime::ThemeRequest;
 
-pub(crate) const fn derive_launcher_audio_available(
-    audio_requested: bool,
-    music_output_ready: bool,
-    sfx_output_ready: bool,
-) -> bool {
-    audio_requested && (music_output_ready || sfx_output_ready)
-}
-
 trait ThemeMusicOutput {
     fn fade_stream_out(&mut self, wall_ms: u64);
     fn stop(&mut self);
@@ -68,7 +60,7 @@ fn apply_theme_action_to_output(
 pub(crate) struct AppAudioRuntime {
     pub(crate) master_groups: AudioMasterGroups,
     /// `mute_for_restore`'s current state.
-    pub(crate) restore_muted: bool,
+    restore_muted: bool,
     /// Always-present device-independent Theme owner.
     pub(crate) theme: ThemeRuntime,
     /// One process cadence for Sound, Vox and Theme; device callbacks run
@@ -81,10 +73,10 @@ pub(crate) struct AppAudioRuntime {
     pub(crate) sfx_player: Option<SfxPlayer>,
     /// Rust-native substitute for native's one shared DirectSound-device gate.
     /// Frozen after both process-start output constructor attempts.
-    pub(crate) launcher_audio_available: bool,
+    launcher_audio_available: bool,
     /// `-X…Q` (`Parse_Command_Line` writes `0x00A8ED64` at `0x0052FB0A`):
     /// every Theme entry point and Vox's dequeue refuse to run.
-    pub(crate) theme_startup_suppressed: bool,
+    theme_startup_suppressed: bool,
 }
 
 /// The process volume groups that only lifecycle code writes, with the
@@ -138,6 +130,71 @@ impl Default for AudioMasterGroups {
 /// `FUN_00407000` (`DAT_0087E728 != 0`) alongside Theme initialization
 /// `DAT_00A8EC74 != 0` and startup suppression `DAT_00A8ED64 == 0`.
 impl AppAudioRuntime {
+    /// Process start, after both output constructor attempts: the device gate
+    /// opens when the player asked for audio and either output opened, and
+    /// `-X…Q` quiets Theme and EVA. Both stay as they start.
+    pub(crate) fn new(
+        theme: ThemeRuntime,
+        music_player: Option<MusicPlayer>,
+        sfx_player: Option<SfxPlayer>,
+        audio_requested: bool,
+        theme_and_eva_quiet: bool,
+    ) -> Self {
+        let launcher_audio_available =
+            audio_requested && (music_player.is_some() || sfx_player.is_some());
+        let mut runtime = Self {
+            master_groups: AudioMasterGroups::default(),
+            restore_muted: false,
+            theme,
+            service_clock: AudioServiceClock::default(),
+            music_player,
+            sfx_player,
+            launcher_audio_available,
+            theme_startup_suppressed: theme_and_eva_quiet,
+        };
+        if let Some(sfx) = runtime.sfx_player.as_mut() {
+            sfx.set_eva_quiet(theme_and_eva_quiet);
+        }
+        runtime
+    }
+
+    /// Whether the shared device gate opened at process start; the Options
+    /// audio controls and the Sound page work only behind it.
+    pub(crate) fn launcher_audio_available(&self) -> bool {
+        self.launcher_audio_available
+    }
+
+    /// Replay-video-only: move both live players onto offline mixers and hand
+    /// their pull sides to the frame recorder. The game keeps dispatching the
+    /// very same sounds; only their destination changes. `None` means no
+    /// output existed at startup, and the video stays silent.
+    #[cfg(feature = "video")]
+    pub(crate) fn capture_for_video(
+        &mut self,
+        channels: std::num::NonZero<u16>,
+        rate: std::num::NonZero<u32>,
+    ) -> Option<crate::app::diagnostics::replay_video::audio::ReplayAudioCapture> {
+        let sfx = self
+            .sfx_player
+            .as_mut()
+            .map(|player| player.switch_to_offline(channels, rate));
+        let music = self
+            .music_player
+            .as_mut()
+            .map(|player| player.switch_to_offline(channels, rate));
+        if sfx.is_none() && music.is_none() {
+            return None;
+        }
+        Some(
+            crate::app::diagnostics::replay_video::audio::ReplayAudioCapture::new(
+                sfx,
+                music,
+                channels.get(),
+                rate.get(),
+            ),
+        )
+    }
+
     pub(crate) fn movie_mixer(&self) -> Option<&rodio::mixer::Mixer> {
         self.music_player
             .as_ref()
@@ -281,6 +338,23 @@ impl AppAudioRuntime {
         self.theme.set_score_volume(value);
     }
 
+    /// VERA's Options pick (`[VERA] AudioOutput=`, blank for the system
+    /// default): both outputs move to it at their next service pass. The
+    /// browser build plays on the browser's own output.
+    pub(crate) fn set_output_device(&mut self, saved: &str) {
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        {
+            let choice = crate::audio::output_health::parse_choice(saved);
+            if let Some(player) = self.music_player.as_mut() {
+                player.set_output_choice(choice.clone());
+            }
+            if let Some(player) = self.sfx_player.as_mut() {
+                player.set_output_choice(choice);
+            }
+        }
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let _ = saved;
+    }
     fn theme_gates(&self) -> ThemeGates {
         ThemeGates {
             launcher_audio_available: self.launcher_audio_available,
@@ -316,9 +390,13 @@ impl AppAudioRuntime {
     /// `AudioSystem406F70`: service Sound4041D0, Vox752760, then Theme7209D0
     /// behind one process gate. Device completion/refill is serviced on every
     /// call. Each consumer retains draws on the same Main886B88 cell.
+    /// `tick_ms` is the paced start of the Main_Tick whose pump this is
+    /// (`sim_tick::pump_audio_service`); the gate measures it instead of
+    /// `wall_ms`, which still times the service itself.
     pub(crate) fn service_audio(
         &mut self,
         wall_ms: u64,
+        tick_ms: Option<u64>,
         paused: bool,
         assets: Option<&AssetManager>,
         catalog: Option<&crate::app::process_assets::ProcessAudioCatalog>,
@@ -328,7 +406,7 @@ impl AppAudioRuntime {
         let retained = main.clone();
         let mut draw_main =
             crate::audio::sfx::PlaybackDraws::new(move |low, high| retained.ranged(low, high));
-        if !self.service_clock.admit(wall_ms) {
+        if !self.service_clock.admit(tick_ms.unwrap_or(wall_ms)) {
             return;
         }
         let Some(assets) = assets else {
@@ -594,11 +672,11 @@ impl AppAudioRuntime {
 /// InitSideMixFiles534FAC / LoadContent67E761 bind saved Scenario.Side,
 /// not the separately restored current House. Only successful adoption calls
 /// here; reset retains the outgoing cache until this explicit replacement.
-pub(crate) fn bind_match_eva_context(state: &mut crate::app::AppState) {
-    if let (Some(runtime), Some(sfx)) = (
-        state.match_state.sim_runtime.runtime(),
-        state.audio.sfx_player.as_mut(),
-    ) {
+pub(crate) fn bind_match_eva_context(
+    sim_runtime: &crate::app::match_runtime::sim_host::SimHost,
+    audio: &mut AppAudioRuntime,
+) {
+    if let (Some(runtime), Some(sfx)) = (sim_runtime.runtime(), audio.sfx_player.as_mut()) {
         sfx.set_eva_side(
             runtime.simulation.session().scenario_side(),
             &runtime.resources.rules,
@@ -609,15 +687,19 @@ pub(crate) fn bind_match_eva_context(state: &mut crate::app::AppState) {
 /// Bind Theme's Is_Allowed context from the incoming world on either fresh
 /// start or saved load. Native reads live House/Side state; the Rust projection
 /// must not keep the previous map's local side or registry indices.
-pub(crate) fn bind_match_theme_context(state: &mut crate::app::AppState) {
-    if let Some(assets) = state.process_assets.manager() {
-        state.audio.initialize_theme(assets);
+pub(crate) fn bind_match_theme_context(
+    match_state: &crate::app::match_runtime::state::MatchState,
+    process_assets: &crate::app::process_assets::ProcessAssets,
+    audio: &mut AppAudioRuntime,
+) {
+    if let Some(assets) = process_assets.manager() {
+        audio.initialize_theme(assets);
     }
-    let Some(runtime) = state.match_state.sim_runtime.runtime() else {
+    let Some(runtime) = match_state.sim_runtime.runtime() else {
         return;
     };
     let simulation = &runtime.simulation;
-    let local_side = state.match_state.local_player_owner().and_then(|owner| {
+    let local_side = match_state.local_player_owner().and_then(|owner| {
         crate::sim::house_state::house_state_for_owner(
             simulation.houses(),
             owner,
@@ -625,7 +707,7 @@ pub(crate) fn bind_match_theme_context(state: &mut crate::app::AppState) {
         )
         .map(|house| i32::from(house.side_index()))
     });
-    state.audio.theme.begin_scenario(
+    audio.theme.begin_scenario(
         ThemeAllowContext {
             local_side,
             campaign_scenario: simulation.session().campaign_mission_counter(),
@@ -660,7 +742,21 @@ impl AppAudioRuntime {
             restore_muted: false,
         })
     }
+
+    /// A runtime with no output whose process-start gates are `gates`, so
+    /// Theme admission runs without an audio device.
+    pub(crate) fn without_outputs_for_test(theme: ThemeRuntime, gates: ThemeGates) -> Self {
+        Self {
+            launcher_audio_available: gates.launcher_audio_available,
+            theme_startup_suppressed: gates.startup_suppressed,
+            ..Self::new(theme, None, None, false, false)
+        }
+    }
 }
+
+#[cfg(all(test, tests_app))]
+#[path = "audio_runtime_theme_tests.rs"]
+mod theme_tests;
 
 #[cfg(all(test, tests_app))]
 mod tests {
@@ -788,13 +884,47 @@ mod tests {
         };
         let frontend = crate::sim::rng::MainRng::new(1);
         let mut main = crate::app::state::process_main_draws(&frontend);
-        runtime.service_audio(100, false, Some(&assets), None, &mut main);
+        runtime.service_audio(100, None, false, Some(&assets), None, &mut main);
         assert!(!runtime.service_clock.admit(100));
-        runtime.service_audio(133, false, Some(&assets), None, &mut main);
+        runtime.service_audio(133, None, false, Some(&assets), None, &mut main);
         assert!(
             runtime.service_clock.admit(134),
             "the denied call did not reset the gate"
         );
+    }
+
+    /// Main_Tick's pump measures the gate at its tick's paced start, not at
+    /// the pass that runs it (`sim_tick::pump_audio_service`): ticks 32 ms
+    /// apart do not both pass, even when their passes ran 34 ms apart.
+    #[test]
+    fn main_tick_pump_measures_its_tick_start_not_its_pass() {
+        let assets = empty_assets("tick-gate");
+        let mut runtime = AppAudioRuntime {
+            theme: ThemeRuntime::default(),
+            service_clock: AudioServiceClock::default(),
+            music_player: None,
+            sfx_player: None,
+            launcher_audio_available: true,
+            theme_startup_suppressed: false,
+            master_groups: Default::default(),
+            restore_muted: false,
+        };
+        let frontend = crate::sim::rng::MainRng::new(1);
+        let mut main = crate::app::state::process_main_draws(&frontend);
+        // Passes at 117, 151 and 184 run ticks that started at 100, 132, 164.
+        for (pass_ms, tick_ms) in [(117, 100), (151, 132), (184, 164)] {
+            runtime.service_audio(
+                pass_ms,
+                Some(tick_ms),
+                false,
+                Some(&assets),
+                None,
+                &mut main,
+            );
+        }
+        // Only the ticks at 100 and 164 passed: the gate stands at 164.
+        assert!(!runtime.service_clock.admit(197));
+        assert!(runtime.service_clock.admit(198));
     }
 
     #[test]

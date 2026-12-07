@@ -1,0 +1,852 @@
+//! Steady objects: between its timers, a Unit's or Infantryman's AI visit
+//! steps only its counter and stage clock and moves its estimated health
+//! toward its health, so its turn counts the visit instead of running it
+//! (VERA-only, sim-scale; results unchanged).
+//!
+//! `TechnoClass::AI_Update @ 0x006F9E50`, which `UnitClass::AI` and
+//! `InfantryClass::AI` reach every frame, and the leaf steps before it act on
+//! what the object holds: a curtain, a drain, a manager, a clock of its own,
+//! a queued mission, a target, damage. An object holding none of the first
+//! four, moving or standing, finds every step off but
+//! - the `+0xC4` counter (`0x006FA646`), which every visit steps;
+//! - the common stage clock (Techno6FABC4), on the frames it advances;
+//! - the estimated health's recover (Techno6F9F6E), on the frames it moves;
+//! - `MissionClass::AI @ 0x005B3060`'s handler, when its dispatch timer runs
+//!   out;
+//! - the passive block (`0x006FA65A`), when its targeting timer runs out and
+//!   the block would act;
+//! - the voice probe (Techno6F9EBB), while the client waits on its voice;
+//! - with a target, the illegal drop (`0x006FA472`) when its sixteenth-frame
+//!   GetFireError answers ILLEGAL or CANT, the reach block (`0x006FAB48`)
+//!   outside a team, and the allied drop (`0x006FA30C`) when its house is
+//!   allied with the target's;
+//! - hurt, the house heal arms (`0x006FA79A`) on their frames;
+//! - with a mission queued, the Ready/Commence (`0x00736465`, `0x0051BC51`)
+//!   when the object is ready to commence it: a mover on another mission
+//!   waits ([`queued_mission_commences`]).
+//!
+//! [`queued_mission_commences`]: crate::sim::mission::authority::queued_mission_commences
+//!
+//! A Gattling's sound step (`Techno6F9E70`) moves the loop on its `+0x4A4`
+//! handle to the Location, a client effect the count makes too
+//! ([`steady_gattling_sound`]).
+//!
+//! What reads the object alone stays off by its mark: a target's
+//! off-mission clear (`0x006FA5E8`) and a healer's drops (`0x006FA9D8`), a
+//! hurt self-healer's pulse (`0x006FA743`), a hurt type's damage sparks, and
+//! a charge turret's index (`0x006FA4FB`) once its rearm countdown no longer
+//! runs.
+//!
+//! After the object pass every Unit and Infantryman is asked [`ai_rests`]
+//! ([`Simulation::mark_resting_after_pass`]), and whether a trigger
+//! has given the object a sound for `ObjectClass::AI`'s sound block
+//! (`0x005F3E78`); when it rests without one, the store marks it steady.
+//! Every mutable hand-out clears the mark, and so does a new sound
+//! (`ObjectClass::Set_Custom_Sound` wakes the object), so while it is set
+//! the object's state is what it was then and [`ai_rests`] still holds: it
+//! reads the object's own state and type, the frame only where a later frame
+//! cannot turn a step on again (a spent curtain stays spent), and the
+//! hidden-object count of its Cell, which only a building's arrival or
+//! departure changes, and those wake every object. The next turn's head
+//! ([`Simulation::steady_ai_visit`]) asks the rest of the list, which read
+//! timers, the frame, the client's voice set, its team, its house's heal
+//! count, its target's owner, on a sixteenth frame whether it may fire on
+//! its target and, with a mission queued, whether it is ready to commence
+//! it; when none acts, it steps the counter, the stage clock and the
+//! estimated health in place of the visit. The rest of the turn (the
+//! locomotor, the fire visit) runs as before.
+//!
+//! Only Units and Infantry are marked, under idle sleeping's switch and
+//! gates: no extension's unsorted per-visit steps, no campaign (its shroud
+//! prelude), a rule policy that allows sleeping.
+//! [`Simulation::check_idle_sleep`] runs every visit a steady object would
+//! count and panics if it changed anything else: the object, the Scenario or
+//! Main stream or the object lists, and once a frame the state hash.
+//!
+//! The object pass's first phase (`world::parallel_ai`) plans a steady
+//! object's visit side by side. When its mission handler is due and is
+//! Move's cadence alone ([`steady_move_handler`]), the plan carries the
+//! handler: its commit draws the cadence from the object's own turn stream
+//! and arms the dispatch timer. When its passive block is due and the pass's
+//! batched scan for it picked nothing
+//! ([`super::techno_ai::passive_scan_finds_nothing`]), the plan carries the
+//! block too: its commit asks the block's gate again, takes the answer, and
+//! stamps, draws the jitter after any cadence and arms the targeting timer.
+//! Those are the full visit's only writes beyond the counter, the stage
+//! clock and the estimate's recover.
+
+use super::Simulation;
+use super::techno_ai::{ObjectAiCtx, ObjectAiOutcome};
+use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::rules::object_type::ObjectType;
+use crate::rules::ruleset::RuleSet;
+use crate::rules::sound_ini::SoundReference;
+use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::game_entity::GameEntity;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
+use crate::sim::mission::MissionId;
+use crate::sim::occupancy::HiddenOccupationGrid;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::power_system::PowerStates;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::wave::ActiveWaveLinks;
+use crate::sim::world::LogicVector;
+use crate::sim::world::TypeTechLevels;
+use crate::sim::world::idle_sleep::IdleSleep;
+use crate::sim::world::idle_sleep::extension_steps_unsorted;
+use crate::sim::world::planning::PlanningState;
+use crate::sim::world::quiet_units::quiet_candidate;
+
+/// One object's resting marks to publish: its slot, id, whether it goes quiet
+/// and then whether its ground Process rests too
+/// ([`Simulation::quiet_candidate`]), and whether it goes steady.
+type RestMark = (
+    crate::sim::entity_store::EntitySlot,
+    u64,
+    Option<bool>,
+    bool,
+);
+
+impl Simulation {
+    /// Whether `id` is steady now: its AI visit may be counted while nothing
+    /// [`Self::steady_ai_visit`] asks acts.
+    #[cfg(test)]
+    pub(super) fn steady(&self, id: u64) -> bool {
+        self.substrate.entities.is_steady(id)
+    }
+
+    /// `id`'s AI visit at the head of its turn: counted when it is steady and
+    /// no timer or outside wait of the visit acts this frame, else run.
+    pub(super) fn steady_ai_visit(
+        &mut self,
+        id: u64,
+        rules: &RuleSet,
+        ctx: &mut ObjectAiCtx<'_>,
+    ) -> ObjectAiOutcome {
+        if !self.substrate.entities.is_steady(id) {
+            return self.object_ai_visit_one_with_effects(id, rules, ctx);
+        }
+        let dummy = super::sim_state_access::effective_shared_cell_dummy(
+            self.map.resolved_terrain.as_ref(),
+            &self.map.shared_cell_dummy,
+        );
+        let counted_recover = counted_recover();
+        let target_check = planned_target_check();
+        let (acts, stamped) = dummy.detached_stamps(|| {
+            steady_visit_acts(
+                true,
+                true,
+                counted_recover,
+                target_check,
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &self.substrate.occupancy,
+                &self.substrate.entities,
+                &self.bombs,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.type_tech_levels,
+                &self.terrain_objects,
+                &self.session,
+                &self.fog,
+                &self.house_alliances,
+                &self.unit_voice_visit_interest,
+                &self.active_wave_links,
+                &self.team_script_vm,
+                &self.houses,
+                self.map.zone_grid.as_ref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
+                &self.power_states,
+                &self.planning,
+                id,
+                rules,
+            )
+        });
+        if acts || stamped {
+            return self.object_ai_visit_one_with_effects(id, rules, ctx);
+        }
+        self.idle_sleep.steady += 1;
+        if self.idle_sleep.check {
+            let (expected, expected_hot, hash) = steady_check(
+                &self.substrate.entities,
+                &mut self.idle_sleep,
+                self.session.binary_frame(),
+                id,
+            );
+            let check = self.sleep_check("steady AI", id, expected, expected_hot, hash);
+            let outcome = self.object_ai_visit_one_with_effects(id, rules, ctx);
+            let hash_after = check.hashes().then(|| self.state_hash_owners());
+            super::idle_sleep::finish_sleep_check(
+                &self.substrate,
+                &self.interner,
+                &self.session,
+                &self.scenario_rng,
+                &self.main_rng,
+                id,
+                check,
+                hash_after,
+            );
+            return outcome;
+        }
+        // The estimate's recover (Techno6F9F6E), the `+0xC4` step
+        // (`0x006FA646`) and the stage clock, the visit's writes
+        // (`world::techno_ai::common_body`).
+        if self
+            .substrate
+            .entities
+            .recover_estimated_health(id, self.session.binary_frame())
+        {
+            self.idle_sleep.steady_recovers += 1;
+        }
+        if counted_target_check(&self.substrate.entities, self.session.binary_frame(), id) {
+            self.idle_sleep.steady_target_checks += 1;
+        }
+        self.substrate.entities.count_mission_ai_visit(id);
+        super::techno_ai::stage_step(
+            &mut self.substrate.entities,
+            self.session.binary_frame(),
+            id,
+        );
+        steady_gattling_sound(self.client_world(), id, rules, &mut ctx.effects);
+        ObjectAiOutcome::visited()
+    }
+}
+
+/// A steady Gattling's sound step (`Techno6F9E70..6F9EA8`), which its
+/// counted visit still makes: the client moves the loop on its `+0x4A4`
+/// handle to the object's Location. The step writes no simulation state, and
+/// nothing a steady visit counts moves the object, so the count makes it at
+/// the Location the full visit would.
+pub(super) fn steady_gattling_sound(
+    world: super::ClientWorld<'_>,
+    id: u64,
+    rules: &RuleSet,
+    effects: &mut super::FrameEffects<'_>,
+) {
+    if !effects.has_sound_boundary() {
+        return;
+    }
+    if let Some(entity) = world.entities().get(id)
+        && world
+            .interner()
+            .object_type(entity.type_ref(), rules)
+            .is_some_and(|object| object.is_gattling)
+    {
+        gattling_sound_step(world, entity, id, rules, effects);
+    }
+}
+
+/// [`steady_gattling_sound`] for the Phase 1 commit of a Gattling its plan
+/// found (`PreMovePlan::SteadyFoot`'s `gattling`), read at its slot.
+pub(super) fn steady_gattling_sound_at(
+    world: super::ClientWorld<'_>,
+    slot: crate::sim::entity_store::EntitySlot,
+    id: u64,
+    rules: &RuleSet,
+    effects: &mut super::FrameEffects<'_>,
+) {
+    if !effects.has_sound_boundary() {
+        return;
+    }
+    if let Some((_, entity)) = world.entities().get_at_slot(slot, id) {
+        gattling_sound_step(world, entity, id, rules, effects);
+    }
+}
+
+/// The client's loop move on the Gattling's `+0x4A4` handle.
+fn gattling_sound_step(
+    world: super::ClientWorld<'_>,
+    entity: &GameEntity,
+    id: u64,
+    rules: &RuleSet,
+    effects: &mut super::FrameEffects<'_>,
+) {
+    effects.update_looping_sound(
+        || world,
+        rules,
+        crate::sim::combat::gattling::gattling_sound_owner(id),
+        Simulation::movement_sound_world(entity),
+    );
+}
+
+/// Whether steady `id`'s visit acts on more than its counter, stage clock
+/// and estimated health this frame: its queued mission commences, its
+/// mission handler (asked only with `handler`) or passive block (asked only
+/// with `passive`) is due, the client waits on its voice, a target step that
+/// reads more than the object asks drops the target or moves the object, or
+/// a house heal arm heals it. Without `counted_recover` (tests), the
+/// estimate's recover acts too, as before the counted visit made it; without
+/// `target_check` (tests), every sixteenth frame sends an object with a
+/// target to its full visit, as before the visit asked the illegal drop's
+/// GetFireError.
+pub(super) fn steady_visit_acts(
+    handler: bool,
+    passive: bool,
+    counted_recover: bool,
+    target_check: bool,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    unit_voice_visit_interest: &std::collections::BTreeSet<u64>,
+    active_wave_links: &ActiveWaveLinks,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid: Option<&crate::sim::pathfinding::zone_map::ZoneGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    power_states: &PowerStates,
+    planning: &PlanningState,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    use super::techno_ai::{
+        allied_target_drops, house_heal_frame, house_heals, illegal_target_drop_frame,
+        illegal_target_drops, target_reach_acts,
+    };
+    let frame = session.binary_frame();
+    let Some((slot, entity)) = entities.get_in_hot_slot(id) else {
+        return true;
+    };
+    (handler && entity.mission_handler_due(frame))
+        || (!counted_recover
+            && entities
+                .estimated_health_at(slot)
+                .recovers(entity.health.current(), frame))
+        || (passive
+            && passive_block_due(
+                occupancy,
+                entities,
+                bombs,
+                voxel_anims,
+                interner,
+                terrain_objects,
+                session,
+                fog,
+                alliances,
+                active_wave_links,
+                teams,
+                houses,
+                terrain,
+                overlays,
+                power_states,
+                planning,
+                slot,
+                id,
+                rules,
+            ))
+        || unit_voice_visit_interest.contains(&id)
+        || (entity.attack_target.target().is_some()
+            && ((!target_check && illegal_target_drop_frame(frame))
+                || illegal_target_drops(
+                    occupancy,
+                    entities,
+                    bombs,
+                    voxel_anims,
+                    interner,
+                    terrain_objects,
+                    session,
+                    fog,
+                    alliances,
+                    active_wave_links,
+                    houses,
+                    terrain,
+                    overlays,
+                    power_states,
+                    id,
+                    rules,
+                )
+                || allied_target_drops(
+                    playfield_bounds,
+                    entities,
+                    interner,
+                    type_tech_levels,
+                    session,
+                    alliances,
+                    houses,
+                    terrain,
+                    id,
+                    rules,
+                )
+                || target_reach_acts(
+                    playfield_bounds,
+                    playfield_size_height,
+                    entities,
+                    voxel_anims,
+                    interner,
+                    terrain_objects,
+                    session,
+                    teams,
+                    zone_grid,
+                    terrain,
+                    id,
+                    entity,
+                    rules,
+                )))
+        || (house_heal_frame(frame, rules)
+            && interner
+                .object_type(entity.type_ref(), rules)
+                .is_none_or(|object| {
+                    house_heals(
+                        interner, session, houses, alliances, entity, object, frame, rules,
+                    )
+                }))
+        // With a mission queued, the Ready/Commence (`0x00736465`,
+        // `0x0051BC51`) when the object is ready to commence it.
+        || crate::sim::mission::authority::queued_mission_commences(
+            occupancy, entities, interner, houses, terrain, frame, id, rules,
+        )
+}
+
+/// Whether steady `id`'s passive block (`0x006FA65A`) acts this frame: its
+/// targeting timer has run out and the block would act
+/// ([`super::techno_ai::passive_block_acts`]).
+pub(super) fn passive_block_due(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    active_wave_links: &ActiveWaveLinks,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    power_states: &PowerStates,
+    planning: &PlanningState,
+    slot: crate::sim::entity_store::EntitySlot,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    entities
+        .passive_scan_at(slot)
+        .timer()
+        .due(session.binary_frame())
+        && super::techno_ai::passive_block_acts(
+            occupancy,
+            entities,
+            bombs,
+            voxel_anims,
+            interner,
+            terrain_objects,
+            session,
+            fog,
+            alliances,
+            active_wave_links,
+            teams,
+            houses,
+            terrain,
+            overlays,
+            power_states,
+            planning,
+            id,
+            rules,
+        )
+}
+
+/// Whether steady `entity`'s due mission handler would only draw its cadence
+/// and arm its dispatch timer: `FootClass::Mission_Move @ 0x004D4200` keeping
+/// its cadence while the NavCom is set (`0x004D4203`) or the locomotor's
+/// `Is_Moving` holds (`0x004D422A`), and returning `Rate` plus
+/// `RandomRanged(0, 2)` to `MissionClass::AI`'s epilogue. A Unit closes its
+/// door first (`UnitClass::Mission_Move @ 0x00740A90`, `0x00740AB8`), which
+/// changes nothing on a door closed at rest, and goes to Guard while deployed
+/// (`0x00740AEF`); an Infantryman in a deploy action takes its own arms
+/// (`InfantryClass::Mission_Move @ 0x0051F660`). It asks for no queued
+/// mission, so the handler's queued test and `UnitClass::AI`'s Commence
+/// find nothing; a steady mover with one goes to the serial walk when its
+/// handler comes due.
+pub(super) fn steady_move_handler(entity: &GameEntity) -> bool {
+    if entity.mission.current().known() != Some(crate::sim::mission::MissionType::Move)
+        || entity.mission.queued() != MissionId::NONE
+        || !(entity.navigation.nav_com().is_some()
+            || crate::sim::movement::motion_query::is_moving(entity) == Some(true))
+    {
+        return false;
+    }
+    match entity.category() {
+        EntityCategory::Unit => {
+            !entity.is_deployed()
+                && entity.door_phase() == crate::sim::door::DoorPhase::ClosedStable
+        }
+        EntityCategory::Infantry => !entity.infantry_deploy_doing(),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static SERIAL_RECOVER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Tests: on this thread, send every steady object whose estimated health
+/// recovers to its full visit, as before the counted visit made the
+/// recover.
+#[cfg(test)]
+pub(crate) fn serial_recover_for_test(serial: bool) {
+    SERIAL_RECOVER.set(serial);
+}
+
+/// Whether the counted visit makes the estimate's recover (tests may say
+/// no). The planner runs on worker threads, so the pass reads this on the
+/// thread that starts it (`world::parallel_ai::compute_pre_move_batch`).
+#[cfg(test)]
+pub(super) fn counted_recover() -> bool {
+    !SERIAL_RECOVER.get()
+}
+
+#[cfg(not(test))]
+pub(super) const fn counted_recover() -> bool {
+    true
+}
+
+#[cfg(test)]
+thread_local! {
+    static SERIAL_TARGET_CHECK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Tests: on this thread, send every steady object with a target to its full
+/// visit on each sixteenth frame, as before the planner asked the illegal
+/// drop's GetFireError.
+#[cfg(test)]
+pub(crate) fn serial_target_check_for_test(serial: bool) {
+    SERIAL_TARGET_CHECK.set(serial);
+}
+
+/// Whether the steady visit asks the illegal drop's GetFireError (tests may
+/// say no). The planner runs on worker threads, so the pass reads this on
+/// the thread that starts it (`world::parallel_ai::compute_pre_move_batch`).
+#[cfg(test)]
+pub(super) fn planned_target_check() -> bool {
+    !SERIAL_TARGET_CHECK.get()
+}
+
+#[cfg(not(test))]
+pub(super) const fn planned_target_check() -> bool {
+    true
+}
+
+/// Whether steady `id`'s counted visit at `binary_frame` stands in for an
+/// illegal drop that keeps the target (`idle_sleep`'s count): a sixteenth
+/// frame with a target, whether the question reached GetFireError or
+/// returned first (an unresolved target, Capture or Sabotage).
+pub(super) fn counted_target_check(entities: &EntityStore, binary_frame: u32, id: u64) -> bool {
+    super::techno_ai::illegal_target_drop_frame(binary_frame)
+        && entities
+            .get(id)
+            .is_some_and(|entity| entity.attack_target.target().is_some())
+}
+
+/// Check mode: what steady `id`'s visit must leave, and whether its check
+/// compares the state hash too: once a frame, on a visit that leaves the
+/// stage clock and the estimated health as they are.
+fn steady_check(
+    entities: &EntityStore,
+    idle_sleep: &mut IdleSleep,
+    binary_frame: u32,
+    id: u64,
+) -> (GameEntity, crate::sim::entity_store::HotRow, bool) {
+    let quiet = entities.is_quiet(id);
+    let (slot, entity) = entities
+        .get_in_hot_slot(id)
+        .expect("a steady object is stored");
+    let mut expected = entity.clone();
+    let mut expected_hot = entities.hot_at(slot);
+    let recovers = entities
+        .estimated_health_at(slot)
+        .recovers(entity.health.current(), binary_frame);
+    if recovers {
+        expected_hot.recover_estimated_health(entity.health.current(), binary_frame);
+    }
+    expected.settle_sleep(1);
+    let now = binary_frame as i32;
+    let stage = !quiet && expected.native_stage().advances(now);
+    if stage {
+        expected.tick_native_stage(now);
+    }
+    let hash = !stage && !recovers && idle_sleep.steady_hashed != binary_frame.wrapping_add(1);
+    if hash {
+        idle_sleep.steady_hashed = binary_frame.wrapping_add(1);
+    }
+    (expected, expected_hot, hash)
+}
+
+/// Whether `id` goes steady: the steady gates and [`ai_rests`] hold for
+/// the state the pass left it in, and no trigger has given it a sound.
+/// Read-only, so [`Self::mark_resting_after_pass`] may ask every object
+/// side by side before it publishes the marks.
+pub(super) fn steady_candidate(
+    hidden_occupation: &HiddenOccupationGrid,
+    entities: &EntityStore,
+    slot: crate::sim::entity_store::EntitySlot,
+    entity: &GameEntity,
+    object: &ObjectType,
+    bombs: &crate::sim::bomb::BombList,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    object_custom_sounds: &std::collections::BTreeMap<u64, SoundReference>,
+    idle_sleep: &IdleSleep,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    if !idle_sleep.is_on()
+        || !matches!(
+            entities.category_at(slot),
+            EntityCategory::Unit | EntityCategory::Infantry
+        )
+        || entities.is_steady_at(slot)
+        || object_custom_sounds.contains_key(&id)
+        || extension_steps_unsorted(rules)
+        || session.uses_local_player_shroud()
+        || !session.rule_policy().allows_idle_object_sleep()
+    {
+        return false;
+    }
+    let frame = session.binary_frame();
+    ai_rests(
+        entity,
+        entities,
+        slot,
+        object,
+        frame,
+        rules,
+        bombs.has_bomb(id),
+    )
+        // The healer drops (`0x006FA9D8`): only a healer's target goes.
+        && (entity.attack_target.target().is_none()
+            || !super::techno_ai::combat_damage_heals(entities, interner, entity, object, rules))
+        // The Behind indicator: no Cell of its that could hide it, whatever stands there.
+        && super::techno_ai::behind_indicator_coord(
+            hidden_occupation,
+            entities,
+            terrain_objects,
+            terrain,
+            id,
+            entity,
+            object,
+        )
+        .and_then(super::techno_ai::behind_indicator_cell)
+        .is_none_or(|(rx, ry)| hidden_occupation.count(rx, ry) == 0)
+}
+
+/// The resting marks of the object at `index` in the live Logic order,
+/// or `None` when it has none to publish. Read-only.
+fn resting_candidate_at(
+    logic: &LogicVector,
+    hidden_occupation: &HiddenOccupationGrid,
+    entities: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    object_custom_sounds: &std::collections::BTreeMap<u64, SoundReference>,
+    idle_sleep: &IdleSleep,
+    terrain: Option<&ResolvedTerrainGrid>,
+    index: usize,
+    rules: &RuleSet,
+    speed: crate::sim::movement::SpeedRules<'_>,
+) -> Option<RestMark> {
+    let id = *logic.as_slice().get(index)?;
+    let (slot, entity) = entities.get_in_hot_slot(id)?;
+    let category = entities.category_at(slot);
+    if !matches!(category, EntityCategory::Unit | EntityCategory::Infantry) {
+        return None;
+    }
+    if entities.is_steady_at(slot)
+        && (category != EntityCategory::Unit || entities.is_quiet_at(slot))
+    {
+        return None;
+    }
+    let object = interner.object_type(entity.type_ref(), rules)?;
+    let quiet = quiet_candidate(
+        entities,
+        slot,
+        entity,
+        object,
+        bombs,
+        idle_sleep,
+        session.binary_frame(),
+        id,
+        rules,
+        speed,
+    );
+    let steady = steady_candidate(
+        hidden_occupation,
+        entities,
+        slot,
+        entity,
+        object,
+        bombs,
+        interner,
+        terrain_objects,
+        session,
+        object_custom_sounds,
+        idle_sleep,
+        terrain,
+        id,
+        rules,
+    );
+    (quiet.is_some() || steady).then_some((slot, id, quiet, steady))
+}
+
+/// Ask every live object, after the object pass, whether it goes quiet
+/// or steady, and publish the marks in Logic order (VERA-only,
+/// sim-scale; results unchanged). The questions only read, so they are
+/// asked side by side on every core.
+///
+/// They were asked at the end of each object's own turn. [`rests`] and
+/// [`ai_rests`] hold for an object's state at whatever moment they are
+/// asked, and every mutable hand-out after that clears the mark, so
+/// asking once the pass is over marks an object by the state its next
+/// turn starts from: one a later object wrote after its turn is asked
+/// about what that write left. A mark only lets the object's own next
+/// turn skip steps that would find their state off.
+///
+/// The sleep mark is not asked here (`idle_sleep::sleep_after_turn`):
+/// its owner note has to be the power the object's own turn ran under.
+///
+/// [`rests`]: super::quiet_units::rests
+pub(super) fn mark_resting_after_pass(
+    logic: &LogicVector,
+    hidden_occupation: &HiddenOccupationGrid,
+    entities: &mut EntityStore,
+    bombs: &crate::sim::bomb::BombList,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    object_custom_sounds: &std::collections::BTreeMap<u64, SoundReference>,
+    houses: &Houses,
+    idle_sleep: &IdleSleep,
+    terrain: Option<&ResolvedTerrainGrid>,
+    rules: &RuleSet,
+) {
+    if !idle_sleep.is_on() {
+        return;
+    }
+    let marks = {
+        let speed = crate::sim::movement::SpeedRules::new(rules, interner, houses);
+        crate::sim::parallel::filter_map_indices(logic.len(), |index| {
+            resting_candidate_at(
+                logic,
+                hidden_occupation,
+                &*entities,
+                bombs,
+                interner,
+                terrain_objects,
+                session,
+                object_custom_sounds,
+                idle_sleep,
+                terrain,
+                index,
+                rules,
+                speed,
+            )
+        })
+    };
+    for (slot, id, quiet, steady) in marks {
+        entities.publish_resting_marks_at_slot(slot, id, quiet, steady);
+    }
+}
+
+/// Whether every step of the AI visit of `entity` (a Unit or Infantryman of
+/// type `object`) but those [`Simulation::steady_ai_visit`] asks about finds
+/// it off at `frame` and at every later frame while its state stays as it
+/// is. The healer drops and the Behind indicator's Cell are asked apart
+/// ([`Simulation::steady_candidate`]). A Gattling's sound step
+/// (`0x006F9E70..0x006F9EA8`) is not off, but it writes no simulation state,
+/// and the count makes it ([`steady_gattling_sound`]).
+///
+/// What a busy object fails comes first, so most answer after a few reads
+/// (every term only reads, so the order changes no answer).
+fn ai_rests(
+    entity: &GameEntity,
+    entities: &EntityStore,
+    slot: crate::sim::entity_store::EntitySlot,
+    object: &ObjectType,
+    frame: u32,
+    rules: &RuleSet,
+    bombed: bool,
+) -> bool {
+    let health = entity.health.current();
+    // InfantryClass::AI's Health reset (`0x0051BC57`) at Health 0, and a
+    // hurt self-healer's pulse (`0x006FA743`); the house heal arms
+    // (`0x006FA79A`) the head asks, the damage sparks below.
+    health > 0
+        && health <= object.strength
+        && (health == object.strength
+            || !crate::sim::combat::veterancy::holds_self_heal(entity, object))
+        // A target's off-mission clear (`0x006FA5E8`); its drops and reach
+        // block the head asks, the healer drops the mark.
+        && !super::techno_ai::off_mission_clear_drops(entity, entities.passive_scan_at(slot))
+        // The visit's own gates: alive, not dying, no tube.
+        && entity.lifecycle.object_alive()
+        && !entity.lifecycle.in_limbo()
+        && !entity.death.is_dying()
+        && entity.active_tube().is_none()
+        // A Unit's offline sparks (`0x007360C9`) and both drain steps.
+        && !entity.deactivated.is_offline()
+        && entity.drain.is_idle()
+        // The Temporal prologue: no chain warping it, neither warped out nor
+        // warping in.
+        && !entity.needs_warp_ai()
+        // A Unit's death count (`0x0073635B`) and firing counter
+        // (Unit7363C9); the Hunt queue (`0x007363DE`) asks only a type that
+        // deploys into a building.
+        && !entities.unit_death_counter_at(slot).running()
+        && !entities.unit_firing_counter_at(slot).counting()
+        && object.deploys_into.is_none()
+        // The ambient sound. A Gattling's sound step (Techno6F9E70) only
+        // moves its loop to the Location, a client effect the count makes
+        // too ([`steady_gattling_sound`]).
+        && object.ambient_sound.is_none()
+        // The tint step: no curtain, or a spent one at stage 0.
+        && entity
+            .invulnerability
+            .as_ref()
+            .is_none_or(|curtain| !curtain.updates(frame as i32))
+        // Berserk, promotion, rocking, recoil, a charge turret's index
+        // (Techno6FA4FB), the Door clock and a retained Behind indicator.
+        && !entity.berserk.is_active()
+        && !entity.veterancy.rank_changed()
+        && !crate::sim::rocking::updates(entity)
+        && !entity.voxel_recoil_moves()
+        && entity.charge_turret_rests(frame as i32, object)
+        && entity.door_rests()
+        && entity.behind_anim().is_none()
+        // ObjectClass::AI's fall block.
+        && !entity.is_falling_down()
+        // The bomb, the managers and the cloak steps.
+        && !bombed
+        && entity.slave_manager().is_none()
+        && entity.capture_manager().is_none()
+        && entity.spawn_manager().is_none()
+        && entity.cloak().is_none()
+        && !super::techno_ai_cloak::cloak_producer_ticks(entity, object, rules.ares())
+        // The flash countdown (Techno6FAC31) and the damage sparks.
+        && !entities.flashing_at(slot).counting()
+        && !crate::sim::particles::spawn::damage_sparks_admit(entity, object, rules)
+}

@@ -1,18 +1,18 @@
 use super::*;
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn generated_tree_color_survives_progress_and_thumbnail_persistence() {
     let Some((_, mut assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
         return;
     };
     let audio = crate::rules::audio_sources::AudioDefinitions::select(&assets);
-    let (_, _, owner) = crate::rules::retail_sources::load_startup_rules(
+    let owner = crate::rules::retail_sources::load_startup_rules(
         &assets,
         std::sync::Arc::clone(audio.sounds()),
         std::sync::Arc::clone(audio.eva()),
     )
-    .unwrap()
-    .into_parts();
+    .unwrap();
     let options = crate::map::rmg::RmgOptions {
         theater: 0,
         map_type: 3,
@@ -49,16 +49,21 @@ fn generated_tree_color_survives_progress_and_thumbnail_persistence() {
     )
     .unwrap();
     let mut snapshots = Vec::new();
+    let mut percentages = Vec::new();
     let run = loop {
         match receiver
             .recv_timeout(std::time::Duration::from_secs(60))
             .unwrap()
         {
             RandomMapUpdate::Started => {}
-            RandomMapUpdate::Progress(snapshot) => snapshots.push(snapshot),
+            RandomMapUpdate::Progress { percent, snapshot } => {
+                percentages.push(percent);
+                snapshots.extend(snapshot);
+            }
             RandomMapUpdate::Finished(run) => break run,
         }
     };
+    assert_eq!(percentages, [50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100]);
     let generated = run.map();
     let last = snapshots.pop().expect("native95-percent preview");
     assert!(

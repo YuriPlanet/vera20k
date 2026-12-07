@@ -341,14 +341,17 @@ fn retail_dustbowl_gapowr_blocked_then_valid_placement_oracle() {
     provider.building_art.set_actually_placed_for_test(true);
     sim.append_house_base_building_for_test(provider_id);
     let gapowr_id = sim.intern(POWER_PLANT);
-    assert!(crate::sim::production::enqueue_by_type(
-        &mut sim,
-        &rules,
-        OWNER,
-        POWER_PLANT,
-        &mut crate::sim::world::FrameEffects::default(),
-        false,
-    ));
+    assert!(
+        crate::sim::production::enqueue_by_type(
+            &mut sim,
+            &rules,
+            OWNER,
+            POWER_PLANT,
+            &mut crate::sim::world::FrameEffects::default(),
+            false,
+        )
+        .is_ok()
+    );
     let category = crate::sim::production::category_for_object(
         rules.object(POWER_PLANT).expect("stock GAPOWR profile"),
     );
@@ -377,7 +380,10 @@ fn retail_dustbowl_gapowr_blocked_then_valid_placement_oracle() {
         .unwrap();
     assert!(completed.completion_accounted);
     assert_eq!(completed.entity_id, Some(held_id));
-    assert_eq!(ready_buildings_for_owner(&sim, &rules, OWNER).len(), 1);
+    assert_eq!(
+        ready_buildings_for_owner(sim.interner(), sim.production(), &rules, OWNER).len(),
+        1
+    );
     let held = sim.entities().get(held_id).unwrap();
     assert!(held.lifecycle.in_limbo() && !held.lifecycle.cell_marked());
 
@@ -434,7 +440,10 @@ fn retail_dustbowl_gapowr_blocked_then_valid_placement_oracle() {
     assert_eq!(sim.entities().len(), entities_before);
     assert_eq!(sim.next_stable_object_id(), next_id_before);
     assert_eq!(sim.occupancy().generation(), occupancy_generation_before);
-    assert_eq!(ready_buildings_for_owner(&sim, &rules, OWNER).len(), 1);
+    assert_eq!(
+        ready_buildings_for_owner(sim.interner(), sim.production(), &rules, OWNER).len(),
+        1
+    );
     assert_eq!(
         sim.production()
             .factories()
@@ -492,7 +501,7 @@ fn retail_dustbowl_gapowr_blocked_then_valid_placement_oracle() {
     let tick = sim.advance_tick(&[accepted], Some(&rules), Some(&path_grid), None, 67);
     assert_eq!(tick.executed_commands, 1);
     assert!(tick.spawned_entities);
-    assert!(ready_buildings_for_owner(&sim, &rules, OWNER).is_empty());
+    assert!(ready_buildings_for_owner(sim.interner(), sim.production(), &rules, OWNER).is_empty());
 
     let placed = sim
         .entities()

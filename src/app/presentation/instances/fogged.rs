@@ -3,13 +3,17 @@
 //! Original constructor4D0EF0 and DrawAll4D1890 retain only type/frame records,
 //! house, and XYZ. Neither a source entity nor its current art state is read.
 
-use crate::app::AppState;
+use crate::app::match_runtime::state::MatchState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::render::draw_plan_lowering::{
     ObjectLayerPass, ObjectPieceInstance, ObjectTexture, lower_fogged_object_pieces,
 };
+use crate::app::renderer_state::RendererState;
+use crate::app::state::PlatformState;
 use crate::map::houses::HouseColorMap;
 use crate::map::lighting::CellLightGrid;
 use crate::render::batch::{DepthAxis, SpriteInstance};
+use crate::render::locomotor_visual::HighTerrainLift;
 use crate::render::native_z::{self, ZGradient, pack_z_gradient};
 use crate::render::palette_light::PaletteLight;
 use crate::render::sprite_atlas::{ShpPaletteContext, ShpSpriteEntry, ShpSpriteKey, SpriteAtlas};
@@ -20,51 +24,64 @@ use crate::sim::intern::{InternedId, StringInterner};
 use crate::sim::vision::{
     FoggedDrawKind, FoggedObjectFootprintRecord, FoggedObjectId, FrozenBuilding,
 };
+use crate::ui::game_screen::GameScreen;
 use smol_str::StrExt;
 
-pub(crate) fn build_fogged_instances(state: &AppState) -> ObjectLayerPass {
+pub(crate) fn build_fogged_instances(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    screen: &GameScreen,
+    match_state: &MatchState,
+    settings: &RetailOptionsProfile,
+    high_terrain: HighTerrainLift,
+) -> ObjectLayerPass {
     let (Some(runtime), Some(atlas)) = (
-        state.match_state.sim_runtime.presentation(),
-        state.match_state.match_presentation.sprite_atlas.as_ref(),
+        match_state.sim_runtime.presentation(),
+        match_state.match_presentation.sprite_atlas.as_ref(),
     ) else {
         return ObjectLayerPass::default();
     };
-    if state.match_state.sandbox_full_visibility {
+    if match_state.sandbox_full_visibility {
         return ObjectLayerPass::default();
     }
     let sim = &runtime.simulation;
-    let Some(viewer) = crate::app::input::commands::preferred_local_owner_name(state)
+    let Some(viewer) = crate::app::input::commands::preferred_local_owner_name(match_state)
         .and_then(|owner| sim.interner().get(&owner))
     else {
         return ObjectLayerPass::default();
     };
-    let presentation = &state.match_state.match_presentation;
+    let presentation = &match_state.match_presentation;
     let input = FrozenDrawInputs {
         interner: sim.interner(),
         rules: &runtime.resources.rules,
         atlas,
         lighting: presentation.lighting.grid(),
         house_colors: presentation.effective_house_color_map(),
-        axis: super::depth_axis(state),
+        axis: super::depth_axis(&match_state.match_presentation),
         building_zshape: presentation
             .building_zshape
             .as_ref()
             .map(|zshape| zshape.frame_offset),
-        view_left: crate::app::presentation::render::tactical_world_view(state).camera[0],
+        view_left: crate::app::presentation::render::tactical_world_view(
+            platform,
+            renderer,
+            screen,
+            match_state,
+            settings,
+        )
+        .camera[0],
         zshape_skips: &presentation.zshape_skips,
         detail_level: presentation.in_game_options.detail_level as i32,
+        high_terrain,
     };
     // A saved picture far off the view puts no pixel on it: its cell passes
     // it by before its pieces are built and uploaded. DrawAll4D1890's order
     // among the rest stands.
-    let zoom = state.match_state.input.zoom_level;
-    let camera = [
-        state.match_state.input.camera_x,
-        state.match_state.input.camera_y,
-    ];
+    let zoom = match_state.input.zoom_level;
+    let camera = [match_state.input.camera_x, match_state.input.camera_y];
     let viewport = [
-        state.render_width() as f32 / zoom,
-        state.render_height() as f32 / zoom,
+        renderer.render_width(screen) as f32 / zoom,
+        renderer.render_height(screen) as f32 / zoom,
     ];
     let window = frozen_building_window(sim.resolved_terrain(), camera, viewport);
     let near_view = |draw: &FrozenBuilding| {
@@ -163,6 +180,9 @@ struct FrozenDrawInputs<'a> {
     /// (`MatchPresentationState::zshape_skips`).
     zshape_skips: &'a std::cell::RefCell<crate::render::zshape_skips::ZShapeSkips>,
     detail_level: i32,
+    /// Where the saved pictures of buildings on high terrain draw, as the
+    /// live ones do (`[graphics] high_terrain_building_lift`).
+    high_terrain: HighTerrainLift,
 }
 
 /// FoggedObjectClass::DrawAll4D1890: body, shadow, bib, then saved anims.
@@ -198,7 +218,10 @@ fn frozen_building_pieces(
         location.y.wrapping_sub(128),
         location.z,
     );
-    let correction = crate::render::locomotor_visual::building_terrain_correction(frozen.level);
+    let correction = crate::render::locomotor_visual::building_terrain_correction(
+        frozen.level,
+        input.high_terrain,
+    );
     let y = y - correction as f32;
     let lift = crate::util::native_x87::adjust_for_z_standard(location.z) + correction;
     let depth = super::compute_sprite_depth_params_lifted(
@@ -495,6 +518,7 @@ mod tests {
             view_left: 0,
             zshape_skips: &zshape_skips,
             detail_level: 2,
+            high_terrain: HighTerrainLift::Native,
         };
         let record = FoggedObjectFootprintRecord {
             id: 1,

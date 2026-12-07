@@ -1,5 +1,5 @@
 //! Production owns the global enqueue order and the factories it orders.
-use super::{EnqueueOutcome, FactoryEdit, FactoryRegistry, ProductionCategory};
+use super::{EnqueueOutcome, FactoryEdit, FactoryHolder, FactoryRegistry, ProductionCategory};
 use crate::sim::intern::InternedId;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -19,6 +19,9 @@ pub struct ProductionState {
     /// factory retains its active product and ordered queue; the global
     /// factory update charges the owning House before the House update.
     factories: FactoryRegistry,
+    /// Rules a Wasm module changed during the match (`live_rules`).
+    #[serde(default)]
+    live_rules: crate::sim::production::LiveProductionRules,
 }
 
 impl ProductionState {
@@ -31,8 +34,34 @@ impl ProductionState {
         &self.factories
     }
 
+    /// The production rules in force over the reader output.
+    pub fn live_rules(&self) -> &crate::sim::production::LiveProductionRules {
+        &self.live_rules
+    }
+
+    /// The live rules' one writer: the Wasm module host's `rules_set`.
+    pub(crate) fn live_rules_mut(&mut self) -> &mut crate::sim::production::LiveProductionRules {
+        &mut self.live_rules
+    }
+
     pub(in crate::sim::production) fn edit_factories(&mut self) -> FactoryEdit<'_> {
         self.factories.edit()
+    }
+
+    /// The delete (`vt+0x20`) of `holder`'s factory: after
+    /// `FactoryClass::AbandonProduction @ 0x004C9FF0`
+    /// ([`crate::sim::world::CallFollowUp::DeleteFactory`]), or a House
+    /// factory's left with nothing to build (HouseAbandon `0x004FAC2D`,
+    /// `0x00509140`'s empty check).
+    pub(crate) fn delete_factory(&mut self, holder: FactoryHolder) {
+        self.edit_factories().remove_factory(holder);
+    }
+
+    /// AbandonProduction's held=NULL (`0x004CA0FF`) of `holder`'s factory,
+    /// after the held object's destructor
+    /// ([`crate::sim::world::CallFollowUp::AbandonTail`]).
+    pub(crate) fn finish_abandon(&mut self, holder: FactoryHolder) {
+        self.edit_factories().finish_abandon(holder);
     }
 
     /// House Begin_Production (0x004FA350) and forced StartNext (0x004CA60A).
@@ -141,6 +170,7 @@ impl Default for ProductionState {
             primary_factories: BTreeSet::new(),
             next_enqueue_order: 1,
             factories: FactoryRegistry::default(),
+            live_rules: Default::default(),
         }
     }
 }

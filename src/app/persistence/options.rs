@@ -3,7 +3,6 @@
 //! `RetailOptionsProfile` is the only persisted authority. The dialog state,
 //! window, render gates, and audio players are process-local projections of it.
 
-use crate::app::AppState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::target_lines::TargetLineState;
 use crate::ui::shell::in_game_options_state::{
@@ -24,13 +23,13 @@ fn project_speed_control(value: i32) -> u32 {
 pub(crate) fn in_game_options_from_profile(profile: &RetailOptionsProfile) -> InGameOptionsState {
     InGameOptionsState {
         game_speed: u32::from(crate::sim::game_options::clamp_game_speed(
-            profile.game_speed,
+            profile.game_speed(),
         )),
-        scroll_rate: project_speed_control(profile.scroll_rate),
-        detail_level: profile.detail_level.clamp(0, OPTIONS_DETAIL_MAX as i32) as u32,
-        unit_action_lines: profile.unit_action_lines,
-        show_hidden: profile.show_hidden,
-        tooltips: profile.tooltips,
+        scroll_rate: project_speed_control(profile.scroll_rate()),
+        detail_level: profile.detail_level().clamp(0, OPTIONS_DETAIL_MAX as i32) as u32,
+        unit_action_lines: profile.unit_action_lines(),
+        show_hidden: profile.show_hidden(),
+        tooltips: profile.tooltips(),
         ..Default::default()
     }
 }
@@ -82,20 +81,13 @@ pub(crate) fn apply_presentation_option_gates(
 /// house's speed event, and the frame pacer reads the simulation's speed once
 /// that executes. The in-game menu's Game Controls page applies its slider
 /// through this too.
-pub(crate) fn apply_in_game_speed(state: &mut AppState) {
-    if state.match_state.sim_runtime.is_installed() {
-        let owner = crate::app::input::commands::preferred_local_owner_name(state);
-        let speed = u8::try_from(
-            state
-                .match_state
-                .match_presentation
-                .in_game_options
-                .game_speed,
-        )
-        .ok();
+pub(crate) fn apply_in_game_speed(match_state: &mut crate::app::match_runtime::state::MatchState) {
+    if match_state.sim_runtime.is_installed() {
+        let owner = crate::app::input::commands::preferred_local_owner_name(match_state);
+        let speed = u8::try_from(match_state.match_presentation.in_game_options.game_speed).ok();
         let command = speed.and_then(|speed| {
             in_game_speed_command(
-                &state.match_state.sim_runtime.runtime().unwrap().simulation,
+                &match_state.sim_runtime.runtime().unwrap().simulation,
                 speed,
             )
         });
@@ -103,36 +95,31 @@ pub(crate) fn apply_in_game_speed(state: &mut AppState) {
             && owner
                 .as_deref()
                 .and_then(|owner| {
-                    crate::app::input::commands::try_schedule_command(state, owner, command)
+                    crate::app::input::commands::try_schedule_command(match_state, owner, command)
                 })
                 .is_none()
         {
             log::warn!(
                 "In-game Options could not queue GameSpeed={} for the local house",
-                state
-                    .match_state
-                    .match_presentation
-                    .in_game_options
-                    .game_speed
+                match_state.match_presentation.in_game_options.game_speed
             );
         }
         // Native network Options retains the old speed when its OutList
         // insertion fails. Reflect only the accepted pending/current value.
-        crate::app::loading::transitions::sync_in_game_options_speed_from_sim(state);
+        crate::app::loading::transitions::sync_in_game_options_speed_from_sim(match_state);
     }
 }
 
 /// Commit the retained complete profile. A settings error is non-fatal for both
 /// dialog close and quit.
-pub(crate) fn persist_options_profile(state: &AppState) {
-    let Some(config) = state.platform.game_config.as_ref() else {
+pub(crate) fn persist_options_profile(
+    config: &crate::app::config::Config,
+    profile: &crate::app::persistence::options_profile::RetailOptionsProfile,
+) {
+    let Some(config) = config.game_config() else {
         return;
     };
-    if let Err(error) = state
-        .persistence
-        .options_profile
-        .commit_settings(config.paths.settings_dir())
-    {
+    if let Err(error) = profile.commit_settings(config.paths.settings_dir()) {
         log::warn!("Failed to persist Options profile to VERA.INI: {error}");
     }
 }
@@ -198,15 +185,10 @@ mod tests {
 
     #[test]
     fn profile_projection_is_bounded_without_mutating_profile_authority() {
-        let profile = RetailOptionsProfile {
-            game_speed: -7,
-            scroll_rate: 99,
-            detail_level: 1,
-            unit_action_lines: false,
-            show_hidden: true,
-            tooltips: false,
-            ..Default::default()
-        };
+        let profile = RetailOptionsProfile::from_ini_text(
+            "[Options]\nGameSpeed=-7\nScrollRate=99\nDetailLevel=1\n\
+             UnitActionLines=no\nShowHidden=yes\nToolTips=no\n",
+        );
 
         let projected = in_game_options_from_profile(&profile);
         assert_eq!(projected.game_speed, 0);
@@ -215,8 +197,8 @@ mod tests {
         assert!(!projected.unit_action_lines);
         assert!(projected.show_hidden);
         assert!(!projected.tooltips);
-        assert_eq!(profile.game_speed, -7);
-        assert_eq!(profile.scroll_rate, 99);
+        assert_eq!(profile.game_speed(), -7);
+        assert_eq!(profile.scroll_rate(), 99);
     }
 
     #[test]

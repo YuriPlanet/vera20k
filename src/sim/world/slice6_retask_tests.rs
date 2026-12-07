@@ -18,8 +18,12 @@ use crate::map::entities::{EntityCategory, MapEntity};
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::command::{Command, CommandEnvelope};
+use crate::sim::mission::authority::mission_ready_to_commence;
 use crate::sim::mission::{MissionId, MissionType};
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::movement::current_speed_for_test;
 use crate::sim::replay::{ReplayHeader, ReplayLog, ReplayRunner};
+use crate::sim::world::sim_frame_upkeep::hash_state_every;
 
 fn slice6_rules() -> RuleSet {
     // Two attack-capable vehicles + an infantry; ranges short enough that no
@@ -438,12 +442,19 @@ fn unit(owner: &str, type_id: &str, cx: u16, cy: u16, cat: EntityCategory) -> Ma
 // only, in an Ares game alone: the stock value above is unchanged, and the
 // tripwires below stayed green in both games.
 // Previous Ares: 0x7D9F_30F7_1CBF_1016.
+// 2026-12-06 Phobos radiation site state (hash composition only; #5764):
+// `hash_radiation` folds each site's cell attribution and the allocator's
+// `next_site_id` after `iter_cells`. No site exists here, so the attribution
+// fold adds no bytes, but the unconditional `next_site_id` adds a zero word.
+// Control: omitting only that fold returns the previous value, with every
+// actor observation, all three RNG streams and every other hash-owner digest
+// unchanged. Previous: 0x3A0E_D950_8413_8E77.
 fn slice6_baseline_hash(ares: bool) -> u64 {
     if ares {
         0x949A_7C55_B2F8_4F0B
     } else {
-        // The Ground display set's order changed (`DisplayLayers::submit`).
-        0x3A0E_D950_8413_8E77
+        // Ground order (`DisplayLayers::submit`) plus radiation site folds.
+        0xE885_E068_703E_7775
     }
 }
 
@@ -451,9 +462,9 @@ fn slice6_baseline_hash(ares: bool) -> u64 {
 fn replay_hash_stable_through_slice6() {
     let rules = slice6_rules();
     let mut sim = Simulation::new();
-    sim.hash_state_every(std::num::NonZeroU64::MIN);
+    hash_state_every(&mut sim.state_hash_interval, std::num::NonZeroU64::MIN);
     crate::sim::arena_fixture::supply_native_map(&mut sim);
-    let grid = (*sim.path_grid_snapshot().unwrap()).clone();
+    let grid = (*path_grid_snapshot(&sim.map.path_grid).unwrap()).clone();
     // id 1: Americans MTNK (the unit we retask). id 2: enemy MTNK (Soviet, hostile
     // by default — no alliance entry). id 3: Americans E1 (second attacker).
     let mut diagnostic = super::global_parity_harness_tests::replay_diagnostic_file("slice6");
@@ -583,7 +594,16 @@ fn replay_hash_stable_through_slice6() {
                 assert!(distance(coord) < distance(previous));
             }
             paid_coord = Some(coord);
-            assert_eq!(sim.current_speed_for_test(3, &rules), 10);
+            assert_eq!(
+                current_speed_for_test(
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.houses,
+                    3,
+                    &rules
+                ),
+                10
+            );
         }
 
         if tick >= 10 {
@@ -624,7 +644,16 @@ fn replay_hash_stable_through_slice6() {
             assert_eq!(tank.mission.mission_start_frame(), 1);
             assert_eq!(tank.mission.movement_bypass_latch(), 0);
             assert!(
-                !sim.mission_ready_to_commence(1, &rules),
+                !mission_ready_to_commence(
+                    &sim.substrate.occupancy,
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.houses,
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.session.binary_frame(),
+                    1,
+                    &rules
+                ),
                 "the queued Attack waits for the drive to stop"
             );
             let drive = tank

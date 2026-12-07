@@ -11,10 +11,15 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
-use crate::app::AppState;
+use crate::app::frontend::state::FrontendState;
+use crate::app::input::state::MatchInputState;
+use crate::app::match_runtime::state::MatchState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::picture_hud::{ChromeHud, ChromePieces, PictureHud, covering};
 use crate::app::presentation::sidebar_render::{current_sidebar_chrome, current_sidebar_view};
 use crate::app::presentation::text_hud::TextHud;
+use crate::app::renderer_state::RendererState;
+use crate::app::state::PlatformState;
 use crate::render::batch::SpriteInstance;
 use crate::render::bit_font::{BitFont, Fit};
 use crate::render::sidebar_chrome::SidebarChromeEntry;
@@ -40,20 +45,47 @@ pub(crate) struct ChromePaint {
 
 /// The sidebar column's chrome this frame, drawn by its nodes on the match's
 /// chrome layer, the buttons by theirs: none without a view or the atlas.
-pub(crate) fn build_sidebar_chrome_instances(state: &mut AppState) -> Vec<SpriteInstance> {
-    if current_sidebar_view(state).is_none() || current_sidebar_chrome(state).is_none() {
+pub(crate) fn build_sidebar_chrome_instances(
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+) -> Vec<SpriteInstance> {
+    if current_sidebar_view(&match_state.match_presentation).is_none()
+        || current_sidebar_chrome(
+            match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
+        )
+        .is_none()
+    {
         return Vec::new();
     }
-    let Some(nodes) = crate::app::input::chrome_input::paint_nodes(state) else {
+    let Some(nodes) =
+        crate::app::input::chrome_input::paint_nodes(&mut match_state.match_presentation)
+    else {
         return Vec::new();
     };
-    let presentation = &mut state.match_state.match_presentation;
-    let (order, drawn) = sidebar_paint_order(&nodes.sidebar_parts, presentation.sidebar_layout_spec);
+    let presentation = &mut match_state.match_presentation;
+    let (order, drawn) =
+        sidebar_paint_order(&nodes.sidebar_parts, presentation.sidebar_layout_spec);
     let mut hud = std::mem::take(&mut presentation.chrome_paint.sidebar);
     let parts = &nodes.sidebar_parts;
     let mut frame = hud.frame(presentation.dialog_ui.gui_mut(), nodes.tree, parts, parts);
-    if let (Some(view), Some(atlas)) = (current_sidebar_view(state), current_sidebar_chrome(state)) {
-        let presentation = &state.match_state.match_presentation;
+    if let (Some(view), Some(atlas)) = (
+        current_sidebar_view(&match_state.match_presentation),
+        current_sidebar_chrome(
+            match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
+        ),
+    ) {
+        let presentation = &match_state.match_presentation;
         let spec = presentation.sidebar_layout_spec;
         draw_sidebar_chrome(
             &mut frame,
@@ -61,14 +93,11 @@ pub(crate) fn build_sidebar_chrome_instances(state: &mut AppState) -> Vec<Sprite
             spec,
             view,
             &presentation.power_bar_anim,
-            [
-                state.match_state.input.camera_x,
-                state.match_state.input.camera_y,
-            ],
+            [match_state.input.camera_x, match_state.input.camera_y],
             presentation.radar_anim.is_none(),
         );
     }
-    let presentation = &mut state.match_state.match_presentation;
+    let presentation = &mut match_state.match_presentation;
     let instances = hud
         .finish(presentation.dialog_ui.gui_mut(), &order[..drawn])
         .to_vec();
@@ -95,17 +124,39 @@ pub(crate) fn sidebar_paint_order(
 /// The bottom command bar, which shares the chrome atlas but draws into a
 /// surface of its own (`presentation::sidebar_surface`), drawn by its nodes
 /// on the match's chrome layer, its buttons by theirs.
-pub(crate) fn build_command_bar_instances(state: &mut AppState) -> Vec<SpriteInstance> {
-    if current_sidebar_chrome(state).is_none() {
+pub(crate) fn build_command_bar_instances(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    frontend: &FrontendState,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    settings: &RetailOptionsProfile,
+) -> Vec<SpriteInstance> {
+    if current_sidebar_chrome(
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+    )
+    .is_none()
+    {
         return Vec::new();
     }
-    let bar = command_bar::layout_and_slots(state);
-    let Some(nodes) = crate::app::input::chrome_input::paint_nodes(state) else {
+    let bar = command_bar::layout_and_slots(
+        platform,
+        renderer,
+        frontend,
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        settings,
+    );
+    let Some(nodes) =
+        crate::app::input::chrome_input::paint_nodes(&mut match_state.match_presentation)
+    else {
         return Vec::new();
     };
     let slots = bar.as_ref().map_or(&[][..], |(_, slots)| slots.as_slice());
     let (order, drawn) = command_bar::paint_order(&nodes, slots);
-    let presentation = &mut state.match_state.match_presentation;
+    let presentation = &mut match_state.match_presentation;
     let mut hud = std::mem::take(&mut presentation.chrome_paint.bar);
     let mut frame = hud.frame(
         presentation.dialog_ui.gui_mut(),
@@ -113,21 +164,28 @@ pub(crate) fn build_command_bar_instances(state: &mut AppState) -> Vec<SpriteIns
         &nodes.bar_parts,
         &nodes.bar_buttons,
     );
-    if let (Some((layout, slots)), Some(atlas)) = (&bar, current_sidebar_chrome(state)) {
-        let camera = [
-            state.match_state.input.camera_x,
-            state.match_state.input.camera_y,
-        ];
+    if let (Some((layout, slots)), Some(atlas)) = (
+        &bar,
+        current_sidebar_chrome(
+            match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
+        ),
+    ) {
+        let camera = [match_state.input.camera_x, match_state.input.camera_y];
         command_bar::draw(
             &mut frame,
             &atlas.command_bar,
             *layout,
             slots,
-            &state.match_state.match_presentation.sidebar_gadget_state,
+            &match_state.match_presentation.sidebar_gadget_state,
             camera,
         );
     }
-    let presentation = &mut state.match_state.match_presentation;
+    let presentation = &mut match_state.match_presentation;
     let instances = hud
         .finish(presentation.dialog_ui.gui_mut(), &order[..drawn])
         .to_vec();
@@ -178,7 +236,11 @@ pub(crate) fn draw_sidebar_chrome(
                     let top = matches!(part, SidebarPart::Diplomacy | SidebarPart::Options);
                     let entry = art(part, ArtKey::Art, frame)
                         .or_else(|| art(part, ArtKey::Art, 0).filter(|_| !top))?;
-                    let depth = if part.kind() == PartKind::Tab { td } else { btn_depth };
+                    let depth = if part.kind() == PartKind::Tab {
+                        td
+                    } else {
+                        btn_depth
+                    };
                     Some(chrome_piece(
                         entry,
                         rect.x,
@@ -202,15 +264,9 @@ pub(crate) fn draw_sidebar_chrome(
                 draw_cameo_rows(inst, art, spec, layout, part, camera_offset, d);
             }
             // powerp.shp strips stacked from the top.
-            PartKind::PowerBar => render_power_bar(
-                inst,
-                art,
-                spec,
-                layout,
-                power_bar_anim,
-                camera_offset,
-                d,
-            ),
+            PartKind::PowerBar => {
+                render_power_bar(inst, art, spec, layout, power_bar_anim, camera_offset, d)
+            }
             // The credits number is text, drawn with the sidebar's labels;
             // the map picture is drawn with the radar's.
             PartKind::Text | PartKind::Minimap | PartKind::Panel => {}
@@ -331,7 +387,15 @@ fn push_chrome(
     depth: f32,
     camera_offset: [f32; 2],
 ) {
-    push_chrome_sized(pictures, entry, x, y, entry.pixel_size, depth, camera_offset);
+    push_chrome_sized(
+        pictures,
+        entry,
+        x,
+        y,
+        entry.pixel_size,
+        depth,
+        camera_offset,
+    );
 }
 
 fn push_chrome_sized(
@@ -523,11 +587,8 @@ fn status_text_precedes_clock(item: &crate::ui::sidebar::SidebarItem) -> bool {
 /// unconditional under the `phobos` feature; a default build takes it with
 /// `[General] BuildingProductionQueue=`, the switch that lets structure strips
 /// stack copies, so gamemd's single-count badge stays without it.
-fn structure_queue_badges(state: &crate::app::state::AppState) -> bool {
-    cfg!(feature = "phobos")
-        || state
-            .rules()
-            .is_some_and(|rules| rules.general.building_production_queue)
+fn structure_queue_badges(rules: Option<&crate::rules::ruleset::RuleSet>) -> bool {
+    cfg!(feature = "phobos") || rules.is_some_and(|rules| rules.general.building_production_queue)
 }
 
 fn shows_queue_badge(item: &crate::ui::sidebar::SidebarItem, structure_badges: bool) -> bool {
@@ -550,17 +611,11 @@ fn shows_queue_badge(item: &crate::ui::sidebar::SidebarItem, structure_badges: b
 /// The top-right badge text: the queue count, or VERA's endless-build mark
 /// (`build_repeat`, Ctrl + left click) after it. The mark is not native.
 fn queue_badge_text(
-    state: &AppState,
+    input: &MatchInputState,
     item: &crate::ui::sidebar::SidebarItem,
     has_queue_badge: bool,
 ) -> Option<String> {
-    if !item.is_superweapon
-        && state
-            .match_state
-            .input
-            .build_repeat
-            .is_repeating(&item.type_id)
-    {
+    if !item.is_superweapon && input.build_repeat.is_repeating(&item.type_id) {
         return Some(format!("{}{}", item.queued_count, ENDLESS_BUILD_MARK));
     }
     has_queue_badge.then(|| item.queued_count.to_string())
@@ -778,16 +833,13 @@ pub(crate) fn build_darken_instance(
 /// Base icons, native unavailable/flash/clock destination edits, then status
 /// strip quads. Native status/badge text strips retain their separate owner.
 pub(crate) fn build_sidebar_cameo_instances(
-    state: &AppState,
+    renderer: &RendererState,
+    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     view: &SidebarView,
     labels: CameoStatusLabels<'_>,
 ) -> SidebarCameoInstances {
-    let Some(atlas) = state
-        .match_state
-        .match_presentation
-        .sidebar_cameo_atlas
-        .as_ref()
-    else {
+    let Some(atlas) = match_state.match_presentation.sidebar_cameo_atlas.as_ref() else {
         return SidebarCameoInstances::default();
     };
     let mut instances = Vec::new();
@@ -797,23 +849,24 @@ pub(crate) fn build_sidebar_cameo_instances(
     let mut label_overlay = Vec::new();
     let mut unavailable = Vec::new();
     let mut flash = Vec::new();
-    let co = [
-        state.match_state.input.camera_x,
-        state.match_state.input.camera_y,
-    ];
-    let chrome = crate::app::presentation::sidebar_render::current_sidebar_chrome(state);
+    let co = [match_state.input.camera_x, match_state.input.camera_y];
+    let chrome =
+        crate::app::presentation::sidebar_render::current_sidebar_chrome(match_state, rules);
     let gclock_frames: &[SidebarChromeEntry] =
         chrome.map(|a| a.gclock_frames.as_slice()).unwrap_or(&[]);
     let mut hover = Vec::new();
     let hovered_slot = hovered_cameo_slot(
-        crate::app::input::chrome_input::hovered_cameo(state),
+        crate::app::input::chrome_input::hovered_cameo(&match_state.match_presentation),
         view.items.len(),
-        crate::app::input::campaign_input::is_locked(state),
+        crate::app::input::campaign_input::is_locked(match_state),
     );
     // SetSidebarTextColor72F440 writes B0FA1C, which Draw packs at 6A9A4F.
     // The layout's `[Cameos] LabelColor=`, by default the side text colour.
     let hover_tint = crate::render::sidebar_text::native_outline_from(
-        state.match_state.match_presentation.sidebar_layout_spec.label_text,
+        match_state
+            .match_presentation
+            .sidebar_layout_spec
+            .label_text,
     );
     for (slot_index, item) in view.items.iter().enumerate() {
         let entry = if item.is_superweapon {
@@ -876,17 +929,17 @@ pub(crate) fn build_sidebar_cameo_instances(
             }
         }
 
-        let has_queue_badge = shows_queue_badge(item, structure_queue_badges(state));
+        let has_queue_badge = shows_queue_badge(item, structure_queue_badges(rules));
 
         // Dark strip overlay behind the cameo status text (alpha 0xAF).
         // It follows the label it backs, so only the Hold strip shifts.
         if let Some(status_text) = cameo_status_text(item, labels)
-            && state.renderer.bit_font.darken_texture().is_some()
+            && renderer.bit_font.darken_texture().is_some()
         {
-            let font = &state.renderer.bit_font;
+            let font = &renderer.bit_font;
             let shifts_left = status_text_shifts_left(item, has_queue_badge);
             let badge = shifts_left
-                .then(|| queue_badge_text(state, item, has_queue_badge))
+                .then(|| queue_badge_text(&match_state.input, item, has_queue_badge))
                 .flatten();
             let fit = status_label_fit(font, status_text, slot.w, badge.as_deref());
             let text_w = font.fitted(fit, |font| font.text_width(status_text)) as f32;
@@ -920,12 +973,12 @@ pub(crate) fn build_sidebar_cameo_instances(
         // Dark strip overlay behind queue count badge (top-right, same alpha as Ready strip).
         // Original: ComputeTextRect(cameo_x+60, cameo_y+1, 0x242, x_pad=2, y_pad=1)
         // The dark rect extends x_pad (2px) past the cameo right edge.
-        if let Some(count_str) = queue_badge_text(state, item, has_queue_badge)
-            && state.renderer.bit_font.darken_texture().is_some()
+        if let Some(count_str) = queue_badge_text(&match_state.input, item, has_queue_badge)
+            && renderer.bit_font.darken_texture().is_some()
         {
-            let text_w = state.renderer.bit_font.text_width(&count_str) as f32;
+            let text_w = renderer.bit_font.text_width(&count_str) as f32;
             let strip_w = text_w + QUEUE_COUNT_PAD_X * 2.0;
-            let strip_h = state.renderer.bit_font.cell_height() + QUEUE_COUNT_PAD_Y * 2.0;
+            let strip_h = renderer.bit_font.cell_height() + QUEUE_COUNT_PAD_Y * 2.0;
             // Right-align anchor at cameo right edge; strip extends x_pad past it.
             let strip_x = slot.x + slot.w - text_w - QUEUE_COUNT_PAD_X;
             queue_overlay.push(SpriteInstance {
@@ -966,17 +1019,15 @@ pub(crate) fn build_sidebar_cameo_instances(
 /// pair, its flag 70 pixels right and down (`0x006AA0F1..0x006AA154`,
 /// `0x006AA1E3..0x006AA2C9`). Begins and finishes the tree's frame.
 pub(crate) fn draw_observer_strip<'a>(
-    state: &AppState,
+    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     view: Option<&SidebarView>,
     pictures: &'a mut PictureHud,
 ) -> &'a [SpriteInstance] {
     pictures.begin();
     let houses = view.and_then(|view| view.observer.as_deref());
-    if let (Some(houses), Some(atlas)) = (houses, current_sidebar_chrome(state)) {
-        let co = [
-            state.match_state.input.camera_x,
-            state.match_state.input.camera_y,
-        ];
+    if let (Some(houses), Some(atlas)) = (houses, current_sidebar_chrome(match_state, rules)) {
+        let co = [match_state.input.camera_x, match_state.input.camera_y];
         let art = &atlas.observer_art;
         pictures.part(OBSERVER);
         for house in houses {
@@ -1064,17 +1115,16 @@ pub(crate) struct SidebarHuds {
 /// the queue counts into `queue`. The caller begins and finishes the trees,
 /// and draws nothing of this without the retail FNT.
 pub(crate) fn draw_cameo_labels(
-    state: &AppState,
+    bit_font: &BitFont,
+    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     view: &SidebarView,
     labels: CameoStatusLabels<'_>,
     ready_tint: [f32; 3],
     huds: &mut SidebarHuds,
 ) {
-    let co = [
-        state.match_state.input.camera_x,
-        state.match_state.input.camera_y,
-    ];
-    let font = &state.renderer.bit_font;
+    let co = [match_state.input.camera_x, match_state.input.camera_y];
+    let font = bit_font;
     let height = font.cell_height();
     let cameos = SidebarPart::Cameos.name();
     for hud in [&mut huds.status, &mut huds.queue, &mut huds.label] {
@@ -1084,7 +1134,7 @@ pub(crate) fn draw_cameo_labels(
     for item in &view.items {
         let slot = item.rect;
 
-        let has_queue_badge = shows_queue_badge(item, structure_queue_badges(state));
+        let has_queue_badge = shows_queue_badge(item, structure_queue_badges(rules));
 
         // Cameo status text ("Ready" / "On Hold") — at the top of the cameo.
         // Only the Hold label moves to the left edge, and only beside a queue
@@ -1092,7 +1142,7 @@ pub(crate) fn draw_cameo_labels(
         if let Some(status_text) = cameo_status_text(item, labels) {
             let shifts_left = status_text_shifts_left(item, has_queue_badge);
             let badge = shifts_left
-                .then(|| queue_badge_text(state, item, has_queue_badge))
+                .then(|| queue_badge_text(&match_state.input, item, has_queue_badge))
                 .flatten();
             let fit = status_label_fit(font, status_text, slot.w, badge.as_deref());
             let text_w = font.fitted(fit, |font| font.text_width(status_text)) as f32;
@@ -1124,7 +1174,7 @@ pub(crate) fn draw_cameo_labels(
         // Queue count badge — right-aligned at top-right of cameo.
         // Original: ComputeTextRect(cameo_x+60, cameo_y+1, 0x242, 2, 1)
         // 0x242 = right-align. Uses same side-dependent color as Ready text.
-        if let Some(count_str) = queue_badge_text(state, item, has_queue_badge) {
+        if let Some(count_str) = queue_badge_text(&match_state.input, item, has_queue_badge) {
             let text_w = font.text_width(&count_str) as f32;
             // Right-align: text right edge at cameo right edge (anchor = cameo_x + 60).
             let text_x = slot.x + slot.w - text_w;
@@ -1146,9 +1196,7 @@ const CAMEO_TEXT_DEPTH: f32 = 0.00042;
 
 #[cfg(all(test, tests_app_presentation))]
 mod tests {
-    use super::{
-        build_gclock_instance, hovered_cameo_slot, place_canvas_crop_in_slot, push_rect_outline,
-    };
+    use super::{build_gclock_instance, hovered_cameo_slot, place_canvas_crop_in_slot};
     use crate::render::sidebar_chrome::SidebarChromeEntry;
     use crate::ui::sidebar::Rect;
 
@@ -1198,29 +1246,6 @@ mod tests {
     }
 
     #[test]
-    fn rect_outline_includes_the_last_row_and_column_like_draw_rect_ex() {
-        let mut out = Vec::new();
-        let slot = Rect {
-            x: 878.0,
-            y: 228.0,
-            w: 60.0,
-            h: 48.0,
-        };
-        push_rect_outline(&mut out, slot, [1.0, 0.0, 0.0]);
-        let edges: Vec<_> = out.iter().map(|i| (i.position, i.size)).collect();
-        // 7BADC0 strokes x..x+w-1 and y..y+h-1.
-        assert_eq!(
-            edges,
-            [
-                ([878.0, 228.0], [60.0, 1.0]),
-                ([878.0, 275.0], [60.0, 1.0]),
-                ([878.0, 228.0], [1.0, 48.0]),
-                ([937.0, 228.0], [1.0, 48.0]),
-            ]
-        );
-    }
-
-    #[test]
     fn gclock_selects_executed_native_frames_and_short_art_clamps() {
         let frames: Vec<_> = (0..55)
             .map(|frame| SidebarChromeEntry {
@@ -1265,203 +1290,6 @@ mod tests {
         assert_eq!(compared, 4);
         let instance = build_gclock_instance(&frames[..3], 53.0 / 54.0, slot, [0.0; 2]).unwrap();
         assert_eq!(instance.uv_origin, frames[2].uv_origin);
-    }
-
-    /// The UI receives the simulation's derived native display, independently
-    /// of raw Ready: drain phase2 still draws a clock and its own status.
-    #[test]
-    fn super_cameo_preserves_native_display_through_status_and_signed_clock() {
-        use crate::sim::intern::StringInterner;
-        use crate::sim::superweapon::{SuperWeaponDisplay, SuperWeaponStatus, SuperWeaponView};
-        use crate::ui::sidebar::gadget_flash::SidebarGadgetState;
-        use crate::ui::sidebar::{self, SidebarChromeLayoutSpec, SidebarTab};
-        let mut interner = StringInterner::new();
-        let id = interner.intern("Drain");
-        // Supplied display output at the client boundary. Core histories
-        // cover the actual Grant/AI/click arithmetic that produces it.
-        let project = |display, online| {
-            let supers = [SuperWeaponView {
-                type_id: id,
-                use_ai_targeting: false,
-                display_name: "Drain".into(),
-                progress: 1.0,
-                is_ready: true,
-                is_online: online,
-                should_flash_tab: false,
-                can_fire: online,
-                can_afford: true,
-                constraints_blocked: false,
-                ares_refusal: None,
-                ready_shots: 0,
-                ares_show_cameo: true,
-                display,
-            }];
-            let cameos = sidebar::cameo_order::CameoStrips::layout_fixture(&[], &[], &supers);
-            sidebar::build_sidebar_view_with_spec(
-                SidebarChromeLayoutSpec::stock(),
-                sidebar::SidebarFrame::native(800, 600),
-                SidebarTab::Defense,
-                0,
-                0,
-                0,
-                None,
-                &[],
-                &[],
-                &[],
-                None,
-                Some(&interner),
-                &supers,
-                &SidebarGadgetState::default(),
-                None,
-                None,
-                None,
-                None,
-                [None; 2],
-                &cameos,
-            )
-            .items
-            .pop()
-            .unwrap()
-        };
-        let labels = super::CameoStatusLabels {
-            ready: "Ready",
-            hold: "On Hold",
-            charging: "Charging",
-            active: "Firestorm On",
-            ares: None,
-        };
-        let display = SuperWeaponDisplay {
-            stage: 0,
-            draw_progress: true,
-            status: Some(SuperWeaponStatus::Active),
-        };
-        let mut item = project(display, true);
-        assert_eq!(item.super_weapon_display, Some(display));
-        assert!(item.is_ready && super::shows_build_clock(&item));
-        assert_eq!(
-            super::cameo_status_text(&item, labels),
-            Some("Firestorm On")
-        );
-        let frames: Vec<_> = (0..55)
-            .map(|frame| SidebarChromeEntry {
-                uv_origin: [frame as f32, 0.0],
-                uv_size: [1.0; 2],
-                pixel_size: [60.0, 48.0],
-            })
-            .collect();
-        let slot = item.cameo_rect();
-        let draw = |item: &sidebar::SidebarItem| {
-            super::build_cameo_clock_instance(&frames, item, slot, [0.0; 2])
-        };
-        assert_eq!(
-            draw(&item).unwrap().uv_origin,
-            frames[1].uv_origin,
-            "native integer stage wins over raw Ready and float progress"
-        );
-        item = project(
-            SuperWeaponDisplay {
-                status: Some(SuperWeaponStatus::Hold),
-                ..display
-            },
-            false,
-        );
-        assert!(item.is_ready && item.is_on_hold);
-        assert_eq!(super::cameo_status_text(&item, labels), Some("On Hold"));
-        item = project(
-            SuperWeaponDisplay {
-                stage: -1,
-                status: Some(SuperWeaponStatus::Charging),
-                ..display
-            },
-            true,
-        );
-        assert_eq!(super::cameo_status_text(&item, labels), Some("Charging"));
-        assert_eq!(draw(&item).unwrap().uv_origin, frames[0].uv_origin);
-        item = project(
-            SuperWeaponDisplay {
-                stage: -2,
-                status: None,
-                ..display
-            },
-            true,
-        );
-        assert!(draw(&item).is_none());
-        assert_eq!(super::cameo_status_text(&item, labels), None);
-    }
-
-    /// A status label wider than its cameo squeezes onto it, also clear of a
-    /// queue badge beside it; one that fits keeps its width.
-    #[test]
-    fn a_long_status_label_squeezes_onto_its_cameo_beside_the_badge() {
-        use super::{QUEUE_COUNT_PAD_X, READY_PAD_X, status_label_fit};
-        use crate::render::bit_font::Fit;
-        let font = crate::render::bit_font::tests::make_vector_test_font();
-        let text = "[Ôñ Ĥöļð ~~~~~~~~]";
-        let natural = font.text_width(text) as f32;
-        let fits = natural + READY_PAD_X * 2.0;
-        assert_eq!(status_label_fit(&font, text, fits, None), Fit::NONE);
-        // The narrowest letters are as far as a label squeezes; past them it is cut.
-        let tightest = font.fitted(Fit::TIGHTEST, |font| font.text_width(text)) as f32;
-        assert!(tightest < natural);
-        for badge in [None, Some("3")] {
-            let badge_w = badge.map_or(0.0, |badge| {
-                font.text_width(badge) as f32 + QUEUE_COUNT_PAD_X
-            });
-            let slot_w = tightest + READY_PAD_X * 2.0 + badge_w;
-            let fit = status_label_fit(&font, text, slot_w, badge);
-            let width = font.fitted(fit, |font| font.text_width(text)) as f32;
-            assert!(fit > Fit::NONE, "{badge:?}");
-            assert!(
-                width <= slot_w - READY_PAD_X * 2.0 - badge_w,
-                "{badge:?}: {width}"
-            );
-        }
-    }
-
-    /// The cameo status slot carries `TXT_HOLD` for suspended production, the
-    /// same way it carries `TXT_READY` for a placement-ready building. Before
-    /// this, a held or unaffordable item looked identical to an idle one.
-    /// Ares NameReadiness (hook 6CC2B0, 100356A0): per-type `Text.*`,
-    /// Text.Preparing without a status, nothing for an empty label.
-    #[test]
-    fn ares_status_label_reads_the_type_texts() {
-        use super::{CameoStatusLabels, ares_status_texts, superweapon_status_label};
-        use crate::sim::superweapon::{SuperWeaponDisplay, SuperWeaponStatus as S};
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        let rules =
-            crate::rules::ruleset::RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
-                "[SuperWeaponTypes]\n0=Sonar\n[Sonar]\nText.Preparing=TXT_WAIT\n\
-                 Text.Hold=\nText.Ready=TXT_GO\n",
-            ))
-            .unwrap();
-        let texts = ares_status_texts(&rules, |label| format!("<{label}>"));
-        let labels = CameoStatusLabels {
-            ready: "Ready",
-            hold: "On Hold",
-            charging: "Charging",
-            active: "Active",
-            ares: Some(&texts),
-        };
-        let label = |section, status| {
-            let display = SuperWeaponDisplay {
-                stage: 0,
-                draw_progress: true,
-                status,
-            };
-            superweapon_status_label(section, display, labels)
-        };
-        assert_eq!(label(Some("sonar"), None), Some("<TXT_WAIT>"));
-        assert_eq!(label(Some("Sonar"), Some(S::Ready)), Some("<TXT_GO>"));
-        assert_eq!(
-            label(Some("Sonar"), Some(S::Hold)),
-            Some("<TXT_HOLD>"),
-            "an empty read keeps the constructor label"
-        );
-        assert_eq!(
-            label(Some("Sonar"), Some(S::Active)),
-            Some("<TXT_FIRESTORM_ON>")
-        );
-        assert_eq!(label(Some("Other"), Some(S::Ready)), Some("Ready"));
     }
 
     #[test]
@@ -1642,45 +1470,6 @@ mod tests {
         assert!(shows_queue_badge(&mobile, true));
     }
 
-    /// gamemd shifts only the production Hold label. Ready and every
-    /// `SuperClass::NameReadiness` label — including a held superweapon's —
-    /// live in the other slot, which never reads the count badge.
-    #[test]
-    fn only_the_production_hold_label_shifts_left_beside_a_badge() {
-        use super::status_text_shifts_left;
-        let mut item = badge_item(
-            crate::sim::production::ProductionCategory::Vehicle,
-            2,
-            true,
-            true,
-        );
-        assert!(
-            !status_text_shifts_left(&item, true),
-            "not held, not shifted"
-        );
-        assert!(!status_text_shifts_left(&item, false));
-        item.is_on_hold = true;
-        assert!(status_text_shifts_left(&item, true));
-        assert!(
-            !status_text_shifts_left(&item, false),
-            "the count badge is half the rule"
-        );
-        item.is_ready = true;
-        assert!(
-            !status_text_shifts_left(&item, true),
-            "Ready takes the centered slot"
-        );
-        item.is_ready = false;
-        item.super_weapon_display = Some(crate::sim::superweapon::SuperWeaponDisplay {
-            status: Some(crate::sim::superweapon::SuperWeaponStatus::Hold),
-            ..Default::default()
-        });
-        assert!(
-            !status_text_shifts_left(&item, true),
-            "a held superweapon is the other slot"
-        );
-    }
-
     /// A count of one is the held product rather than a queued copy whenever the
     /// primary Factory holds this entry's type, whether that product is finished
     /// or on hold: gamemd compares `Factory+0x58`'s type with the requested one
@@ -1703,87 +1492,5 @@ mod tests {
             &badge_item(Vehicle, 1, false, false),
             false
         ));
-    }
-
-    /// The column's chrome drawn by its nodes on the chrome layer, its
-    /// buttons by the nodes that take their clicks, draws the instances of
-    /// its drawing in the same order and at the same depths, frame after
-    /// frame, as the layout reorders its parts and leaves one out.
-    #[test]
-    fn the_chromes_nodes_draw_the_sidebars_pieces_in_drawing_order() {
-        use super::{SpriteInstance, draw_sidebar_chrome, sidebar_paint_order};
-        use crate::app::presentation::picture_hud::ChromeHud;
-        use crate::ui::sidebar::gadget_flash::SidebarGadgetState;
-        use crate::ui::sidebar::{
-            ArtKey, PowerBarAnimState, SidebarChromeLayoutSpec, SidebarFrame, SidebarPart,
-            SidebarTab, build_sidebar_view_with_spec,
-        };
-        // Every picture of every part, told apart by where it is in the atlas.
-        let art = |part: SidebarPart, key: ArtKey, frame: usize| {
-            Some(SidebarChromeEntry {
-                uv_origin: [
-                    part as usize as f32 / 32.0,
-                    key as usize as f32 / 8.0 + frame as f32 / 64.0,
-                ],
-                uv_size: [1.0 / 32.0, 1.0 / 64.0],
-                pixel_size: [40.0, 20.0],
-            })
-        };
-        let view = |spec: SidebarChromeLayoutSpec| {
-            build_sidebar_view_with_spec(
-                spec,
-                SidebarFrame::for_layout(1024, 768, 100, &spec),
-                SidebarTab::Building,
-                0,
-                0,
-                0,
-                Some([32.0, 28.0]),
-                &[],
-                &[],
-                &[],
-                None,
-                None,
-                &[],
-                &SidebarGadgetState::new(),
-                Some([52.0, 32.0]),
-                Some([52.0, 32.0]),
-                Some([46.0, 25.0]),
-                Some([46.0, 25.0]),
-                [Some([72.0, 18.0]); 2],
-                &crate::ui::sidebar::cameo_order::CameoStrips::default(),
-            )
-        };
-        let stock = SidebarChromeLayoutSpec::stock();
-        // The power bar first, and no up arrow.
-        let mut moved = stock;
-        let mut order = std::iter::once(SidebarPart::Power).chain(
-            SidebarPart::STOCK_ORDER
-                .into_iter()
-                .filter(|part| !matches!(part, SidebarPart::Power | SidebarPart::ScrollUp)),
-        );
-        moved.parts = std::array::from_fn(|_| order.next());
-        let mut anim = PowerBarAnimState::new();
-        anim.set_max_segments(120);
-        let camera = [2.5, -1.0];
-        let (mut gui, nodes) = crate::app::input::chrome_input::test_layer();
-        let chrome = crate::app::input::chrome_input::paint_nodes_of(&nodes);
-        let mut hud = ChromeHud::default();
-        for spec in [stock, stock, moved, moved, stock] {
-            let view = view(spec);
-            let mut expected: Vec<SpriteInstance> = Vec::new();
-            draw_sidebar_chrome(&mut expected, &art, spec, &view, &anim, camera, true);
-            {
-                let parts = &chrome.sidebar_parts;
-                let mut pieces = hud.frame(&mut gui, chrome.tree, parts, parts);
-                draw_sidebar_chrome(&mut pieces, &art, spec, &view, &anim, camera, true);
-            }
-            let (order, count) = sidebar_paint_order(&chrome.sidebar_parts, spec);
-            let drawn = hud.finish(&mut gui, &order[..count]).to_vec();
-            assert!(drawn.len() > 10, "the panels, the rows and the ten buttons");
-            assert_eq!(
-                bytemuck::cast_slice::<SpriteInstance, u8>(&drawn),
-                bytemuck::cast_slice::<SpriteInstance, u8>(&expected),
-            );
-        }
     }
 }

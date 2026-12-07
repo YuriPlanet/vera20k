@@ -9,12 +9,14 @@ use crate::rules::ini_parser::IniSection;
 use crate::rules::ini_parser::ini_value::TechnoTypeCategory;
 use crate::rules::jumpjet_params::JumpjetParams;
 use crate::rules::locomotor_type::{MovementZone, SpeedType};
+use crate::rules::phobos_switch::phobos_read;
 use crate::rules::terrain_rules::LandType;
 use crate::util::fixed_math::SimFixed;
 use crate::util::native_x87::NativeF64Bits;
 
 #[cfg(feature = "phobos")]
 use super::PhobosOreGathering;
+use super::SelfHealGainType;
 use super::{AbilityFlags, BarrelVoxelOffsets, BuildCategory, BuildingHiddenOccupancyProfile};
 use super::{DEBRIS_LIMIT, DEFAULT_LEPTON_MIND_CONTROL_OFFSET, DEFAULT_TECH_LEVEL, HouseMasks};
 use super::{InfantryPips, ObjectCategory, ObjectType};
@@ -48,6 +50,13 @@ impl ObjectType {
     /// `RuleSet::from_processed_rules` publishes that owner's retained result.
     pub fn from_ini_section(id: &str, section: &IniSection, category: ObjectCategory) -> Self {
         let armor = section.read_string("Armor", "none", 0x80);
+        // `TechnoTypeClass::ReadINI` reads `Organic=` into `+0xD97`; the
+        // InfantryType constructor stores 1 and the other classes 0.
+        let organic = section.read_bool("Organic", category == ObjectCategory::Infantry);
+        // Phobos `TechnoTypeExt::SelfHealGainType`, a Nullable enum. Resolve
+        // its unset default only at use: `SelfHealGainType::NoHeal` must stay
+        // distinct from an absent key.
+        let self_heal_gain_type = phobos_read(|| SelfHealGainType::read_ini(section, None));
         // BuildingType45FE50: Hospital, Armory460B03, then the three
         // barracks readers460B1D/37/51. Each starts at constructor0 and folds
         // reached layer values with the live byte as the next pass's default.
@@ -151,6 +160,7 @@ impl ObjectType {
             ui_name: section.read_name("UIName", 0x20).map(str::to_owned),
             cost: section.read_int("Cost", 0),
             soylent: section.read_int("Soylent", 0),
+            points: section.read_int("Points", 0),
             factory_plant: section.read_bool("FactoryPlant", false),
             cost_bonuses: [
                 "InfantryCostBonus",
@@ -190,25 +200,39 @@ impl ObjectType {
             ),
             armor_id: crate::rules::armor::armor_index(&armor),
             armor,
-            #[cfg(feature = "phobos")]
-            shield_type: section
-                .read_name("ShieldType", 0x80)
-                .filter(|name| {
-                    !name.is_empty()
-                        && !name.eq_ignore_ascii_case("none")
-                        && !name.eq_ignore_ascii_case("<none>")
-                })
-                .map(str::to_owned),
-            #[cfg(feature = "phobos")]
-            digital_display_types: section
-                .read_list("DigitalDisplayTypes", 0x100)
-                .map(|tokens| {
-                    tokens
-                        .into_iter()
-                        .map(|token| token.trim().to_owned())
-                        .collect()
-                })
-                .unwrap_or_default(),
+            shield_type: crate::rules::phobos_switch::phobos_read(|| {
+                section
+                    .read_name("ShieldType", 0x80)
+                    .filter(|name| {
+                        !name.is_empty()
+                            && !name.eq_ignore_ascii_case("none")
+                            && !name.eq_ignore_ascii_case("<none>")
+                    })
+                    .map(str::to_owned)
+            }),
+            digital_display_types: crate::rules::phobos_switch::phobos_read(|| {
+                section
+                    .read_list("DigitalDisplayTypes", 0x100)
+                    .map(|tokens| {
+                        tokens
+                            .into_iter()
+                            .map(|token| token.trim().to_owned())
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            }),
+            health_bar_permanent: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("HealthBar.Permanent", false)
+            }),
+            health_bar_hide: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("HealthBar.Hide", false)
+            }),
+            health_bar_hide_pips: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("HealthBar.HidePips", false)
+            }),
+            health_bar_permanent_pip_scale: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("HealthBar.Permanent.PipScale", false)
+            }),
             #[cfg(feature = "phobos")]
             attach_effect_attach_types: section
                 .read_list("AttachEffect.AttachTypes", 0x800)
@@ -235,11 +259,20 @@ impl ObjectType {
             attach_effect_recreation_delays: section
                 .read_int_list("AttachEffect.RecreationDelays")
                 .unwrap_or_default(),
-            #[cfg(feature = "phobos")]
-            digital_display_disable: section.read_bool("DigitalDisplay.Disable", false),
-            #[cfg(feature = "phobos")]
-            digital_display_health_fake_at_disguise: section
-                .read_phobos_nullable_bool("DigitalDisplay.Health.FakeAtDisguise", None),
+            digital_display_disable: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("DigitalDisplay.Disable", false)
+            }),
+            phobos_passenger_deletion: crate::rules::phobos_switch::phobos_read(|| {
+                crate::rules::phobos_passenger_deletion::PassengerDeletionSettings::from_section(
+                    section,
+                )
+            }),
+            phobos_auto_death: crate::rules::phobos_switch::phobos_read(|| {
+                crate::rules::phobos_auto_death::AutoDeathTypeSettings::from_section(section)
+            }),
+            digital_display_health_fake_at_disguise: crate::rules::phobos_switch::phobos_read(
+                || section.read_phobos_nullable_bool("DigitalDisplay.Health.FakeAtDisguise", None),
+            ),
             #[cfg(feature = "phobos")]
             open_topped_use_transport_range_modifiers: section
                 .read_phobos_nullable_bool("OpenTopped.UseTransportRangeModifiers", None),
@@ -324,10 +357,12 @@ impl ObjectType {
             } else {
                 None
             },
-            #[cfg(feature = "phobos")]
-            laser_target_color: section.read_phobos_nullable_int("LaserTargetColor", None),
-            #[cfg(feature = "phobos")]
-            airstrike_line_color: section.read_phobos_nullable_color("AirstrikeLineColor", None),
+            laser_target_color: phobos_read(|| {
+                section.read_phobos_nullable_int("LaserTargetColor", None)
+            }),
+            airstrike_line_color: phobos_read(|| {
+                section.read_phobos_nullable_color("AirstrikeLineColor", None)
+            }),
             voxel_shadow_index: 0,
             pitch_speed: section.read_double_bits(
                 "PitchSpeed",
@@ -403,11 +438,9 @@ impl ObjectType {
             prerequisite_override: Vec::new(),
             // ReadInt over the constructor's 0x7FFFFFFF (`0x00713152`).
             build_limit: section.read_int("BuildLimit", i32::MAX),
-            aibuild_limit: if crate::rules::NPATCH_ENABLED {
+            aibuild_limit: crate::rules::npatch_switch::npatch_read(|| {
                 section.read_int("AIBuildLimit", i32::MAX)
-            } else {
-                i32::MAX
-            },
+            }),
             forbid_parallel_ai_queues: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_bool("ForbidParallelAIQueues", false)
             }),
@@ -415,11 +448,9 @@ impl ObjectType {
             target_zone_scan_type: crate::rules::phobos_switch::phobos_read(|| {
                 TargetZoneScanType::read_ini(section)
             }),
-            ai_planning_count: if crate::rules::NPATCH_ENABLED {
+            ai_planning_count: crate::rules::npatch_switch::npatch_read(|| {
                 building_int(section, category, "AIPlanningCount") & 0xFF
-            } else {
-                0
-            },
+            }),
             requires_stolen_allied_tech: section.read_bool("RequiresStolenAlliedTech", false),
             requires_stolen_soviet_tech: section.read_bool("RequiresStolenSovietTech", false),
             requires_stolen_third_tech: section.read_bool("RequiresStolenThirdTech", false),
@@ -771,13 +802,19 @@ impl ObjectType {
                     ) {
                         SpeedType::Foot
                     } else {
-                        SpeedType::default()
+                        // AircraftTypeClass::AircraftTypeClass (0x0041C8B6) passes
+                        // Winged (4) to TechnoTypeClass, stored at 0x007110E0.
+                        SpeedType::Winged
                     },
                 )
             },
             movement_zone: section
                 .read_name("MovementZone", 0x20)
-                .map(MovementZone::from_ini)
+                .map(if crate::util::ra2_launch::enabled() {
+                    MovementZone::from_ra2_ini
+                } else {
+                    MovementZone::from_ini
+                })
                 .unwrap_or_default(),
             movement_restricted_to: section.read_name("MovementRestrictedTo", 0x80).and_then(
                 |value| {
@@ -1022,11 +1059,13 @@ impl ObjectType {
             resolved_weapons: Default::default(),
             resolved_debris: Default::default(),
             weapon_offsets: Default::default(),
+            kratos_freeze: crate::rules::kratos_freeze::FreezeRules::read(section),
             weapon_count: 0,
             naval_targeting: section.read_int("NavalTargeting", 0),
             land_targeting: section.read_int("LandTargeting", 0),
             underwater: section.read_bool("Underwater", false),
-            organic: section.read_bool("Organic", category == ObjectCategory::Infantry),
+            organic,
+            self_heal_gain_type,
             parasiteable: section.read_bool(
                 "Parasiteable",
                 matches!(
@@ -1076,8 +1115,9 @@ impl ObjectType {
             sabotage_cursor: section.read_bool("SabotageCursor", false),
             c4: category != ObjectCategory::Infantry && section.read_bool("C4", false),
             can_c4: section.read_bool("CanC4", category == ObjectCategory::Building),
-            #[cfg(feature = "phobos")]
-            allow_airstrike: section.read_bool_value("AllowAirstrike"),
+            allow_airstrike: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool_value("AllowAirstrike")
+            }),
             eligible_for_delay_kill: section.read_bool("EligibleForDelayKill", false),
             invisible: section.read_bool("Invisible", false),
             legal_target: section.read_bool("LegalTarget", true),
@@ -1164,6 +1204,12 @@ impl ObjectType {
             stupid_hunt: section.read_bool("StupidHunt", false),
             default_to_guard_area: section.read_bool("DefaultToGuardArea", false),
             cyborg: section.read_bool("Cyborg", false),
+            // Firestorm 2.0 InfantryTypeClass::Read_INI 0x004DAB31..0x004DAB45
+            // reads it with the current value as its default, from the
+            // constructor's false (0x004DA229); the layered read keeps the
+            // current value across rules passes the same way.
+            is_web_immune: category == ObjectCategory::Infantry
+                && section.read_bool("IsWebImmune", false),
             damage_sparks: false,
             use_own_name: category == ObjectCategory::Infantry
                 && section.read_bool("UseOwnName", false),

@@ -1,12 +1,12 @@
 //! Public lobby activity for the VERA Online welcome dialog and account form.
-//! Refresh on entry and once a minute while the chooser is open. A failed
+//! Refresh on entry and once a minute while sign-in is open. A failed
 //! read clears the count, so an unavailable lobby never appears empty.
 
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use anyhow::Result;
 
-use crate::app::AppState;
+use crate::app::frontend::state::FrontendState;
 use crate::util::time::{Duration, Instant};
 
 const REFRESH_INTERVAL: Duration = Duration::from_secs(60);
@@ -54,28 +54,26 @@ impl LoginInfo {
 }
 
 /// The online login page opened: read the counts again.
-pub(super) fn refresh(state: &mut AppState) {
-    let info = &mut state.frontend.login_info;
-    info.stats = None;
-    info.wanted = true;
+pub(super) fn refresh(login_info: &mut LoginInfo) {
+    login_info.stats = None;
+    login_info.wanted = true;
 }
 
 /// Starts the read the page asked for and takes its answer.
-pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
-    let choosing = state
-        .frontend
+pub(crate) fn poll(frontend: &mut FrontendState) -> Option<Instant> {
+    let online_login = frontend
         .wol
         .as_ref()
         .and_then(|visit| visit.login())
-        .is_some_and(|login| login.choosing_entry());
-    let info = &mut state.frontend.login_info;
+        .is_some_and(|login| login.policy == crate::ui::wol_login::LoginPolicy::Account);
+    let info = &mut frontend.login_info;
     let now = Instant::now();
-    let due = choosing && info.refresh_at.is_some_and(|deadline| now >= deadline);
+    let due = online_login && info.refresh_at.is_some_and(|deadline| now >= deadline);
     if (std::mem::take(&mut info.wanted) || due) && info.read.is_none() {
         info.read = start_read();
         info.refresh_at = info.read.as_ref().map(|_| now + REFRESH_INTERVAL);
     }
-    let next = info.refresh_at.filter(|_| choosing);
+    let next = info.refresh_at.filter(|_| online_login);
     let Some(read) = &info.read else {
         return next;
     };
@@ -131,7 +129,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn chooser_shows_zero_only_when_the_lobby_reports_zero() {
+    fn online_count_distinguishes_empty_and_unavailable() {
         let mut info = LoginInfo::default();
         assert_eq!(info.players_online(), None);
         info.set(Some(LobbyStats {

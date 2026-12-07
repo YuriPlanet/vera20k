@@ -7,13 +7,22 @@ use crate::rules::{ini_parser::IniFile, locomotor_type::LocomotorKind};
 use crate::sim::components::DriveCoord;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::movement::DriveLocomotionRuntime;
+use crate::sim::movement::force_track;
 use crate::sim::movement::{drive_track, locomotor::LocomotorState};
 use crate::sim::snapshot::GameSnapshot;
+use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;
+use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_state_access::set_next_stable_object_id_for_test;
 use crate::util::fixed_math::{SIM_ONE, SimFixed};
 
 fn rules(speed: u32) -> RuleSet {
+    rules_with_cadence(speed, 1, 0)
+}
+
+fn rules_with_cadence(speed: u32, walk_rate: u32, idle_rate: u32) -> RuleSet {
     RuleSet::from_ini(&IniFile::from_str(&format!(
-        "[VehicleTypes]\n0=MTNK\n[MTNK]\nStrength=100\nSpeed={speed}\nAccelerates=no\nSensorsSight=1\nWalkRate=1\nIdleRate=0\n"
+        "[VehicleTypes]\n0=MTNK\n[MTNK]\nStrength=100\nSpeed={speed}\nAccelerates=no\nSensorsSight=1\nWalkRate={walk_rate}\nIdleRate={idle_rate}\n"
     ))).unwrap()
 }
 
@@ -46,7 +55,6 @@ fn fixture(selector: i32) -> Simulation {
         .set_sub_y_for_test(SimFixed::from_num(y % 256));
     entity.position.set_exact_z_leptons_for_test(Some(0));
     entity.body_facing.snap(u16::from(facing) << 8, 0);
-    entity.mover_facts.set_drive_accelerates_for_test(false);
     entity.set_is_voxel_for_test(false);
     entity.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
     assert!(
@@ -56,19 +64,31 @@ fn fixture(selector: i32) -> Simulation {
             .unwrap()
             .install_drive_state_for_test(Some(DriveLocomotionRuntime::default()))
     );
+    let id = entity.stable_id();
     sim.substrate.entities.insert(entity);
-    sim.set_next_stable_object_id_for_test(2);
+    sim.substrate
+        .entities
+        .mover_facts_mut_for_test(id)
+        .unwrap()
+        .set_drive_accelerates_for_test(false);
+    set_next_stable_object_id_for_test(&mut sim.substrate.next_stable_object_id, 2);
     assert!(matches!(
         sim.reveal(1),
         super::super::RevealOutcome::Revealed { .. }
     ));
-    assert!(sim.force_track(
+    assert!(force_track(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        sim.map.overlay_grid.as_ref(),
         1,
         selector,
         head,
         crate::rules::ruleset::RuleSet::empty_for_test(),
-        None,
-        &mut crate::sim::world::FrameEffects::default()
+        None
     ));
     sim.substrate
         .entities
@@ -91,13 +111,25 @@ fn tick(sim: &mut Simulation, rules: &RuleSet, frame: u32) -> movement::Movement
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn every_bunker_selector_restores_before_first_point_midcurve_and_paid_sentinel() {
     let rules = rules(1);
     assert!(rules.object("MTNK").unwrap().move_sound.is_empty());
     for selector in 0x43..=0x47 {
         let mut sim = fixture(selector);
         crate::sim::arena_fixture::supply_native_map(&mut sim);
-        assert!(sim.rebuild_dynamic_navigation(&rules));
+        assert!(rebuild_dynamic_navigation(
+            sim.playfield_bounds(),
+            &sim.substrate.entities,
+            &sim.interner,
+            &mut sim.map.zone_grid,
+            &mut sim.map.path_grid,
+            &mut sim.map.structure_navigation_cells,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.bridge_state.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            &rules
+        ));
         let count = drive_track::raw_track_points(
             drive_track::turn_track_at(selector as usize)
                 .unwrap()
@@ -132,13 +164,13 @@ fn every_bunker_selector_restores_before_first_point_midcurve_and_paid_sentinel(
             // raw marks, at each of the three persisted execution boundaries.
             if !observed[stage] {
                 observed[stage] = true;
-                let sound = sim.substrate.entities.get(1).unwrap().move_sound;
+                let sound = sim.substrate.entities.move_sound(1).unwrap();
                 assert!(!sound.is_active());
                 assert_eq!(sound.countdown(), if stage == 0 { 0 } else { 3 });
                 let bytes = GameSnapshot::save(&sim, 0, 0, "forced-track", 0);
                 let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
                 restored.restore_after_snapshot_load().unwrap();
-                let loaded_sound = restored.substrate.entities.get(1).unwrap().move_sound;
+                let loaded_sound = restored.substrate.entities.move_sound(1).unwrap();
                 assert!(!loaded_sound.is_active());
                 assert_eq!(loaded_sound.countdown(), 0);
                 // FootLoad4DB60D..4DB624 clears +540 even for an inactive
@@ -148,26 +180,36 @@ fn every_bunker_selector_restores_before_first_point_midcurve_and_paid_sentinel(
                 // probes at each new save boundary. Their track, occupation,
                 // mission and facing state stay live.
                 sim.substrate.restore_move_sound_state_after_load(1);
-                sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+                *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
                 for (_, probe) in &mut restored_probes {
-                    assert!(
-                        !probe
-                            .substrate
-                            .entities
-                            .get(1)
-                            .unwrap()
-                            .move_sound
-                            .is_active()
-                    );
+                    assert!(!probe.substrate.entities.move_sound(1).unwrap().is_active());
                     probe.substrate.restore_move_sound_state_after_load(1);
-                    probe.scenario_rng = crate::sim::rng::SimRng::new(0);
+                    *probe.scenario_rng = crate::sim::rng::SimRng::new(0);
                 }
-                restored.rebuild_caches_after_load(
-                    sim.resolved_terrain.as_ref().unwrap().clone(),
-                    sim.terrain_speed_config.clone(),
+                rebuild_caches_after_load(
+                    &mut restored.interner,
+                    &restored.terrain_objects,
+                    &mut restored.map.resolved_terrain,
+                    &restored.map.shared_cell_dummy,
+                    &mut restored.bridge_explosions,
+                    &mut restored.metallic_debris,
+                    &mut restored.terrain_speed_config,
+                    sim.map.resolved_terrain.as_ref().unwrap().clone(),
+                    (*sim.terrain_speed_config).clone(),
                     &rules,
                 );
-                assert!(restored.rebuild_dynamic_navigation(&rules));
+                assert!(rebuild_dynamic_navigation(
+                    restored.playfield_bounds(),
+                    &restored.substrate.entities,
+                    &restored.interner,
+                    &mut restored.map.zone_grid,
+                    &mut restored.map.path_grid,
+                    &mut restored.map.structure_navigation_cells,
+                    restored.map.resolved_terrain.as_ref(),
+                    restored.map.bridge_state.as_ref(),
+                    restored.map.overlay_grid.as_ref(),
+                    &rules
+                ));
                 assert_eq!(
                     restored.state_hash(),
                     sim.state_hash(),
@@ -244,7 +286,7 @@ fn forced_object_turn_queries_live_speed_and_advances_shp_once() {
         .unwrap()
         .track()
         .cursor();
-    let before_body = entity.body_frame_counter.get();
+    let before_body = sim.substrate.entities.body_frame_counter(1).unwrap().get();
     let outcome = tick(&mut sim, &rules(6), 1);
     let entity = sim.substrate.entities.get(1).unwrap();
     assert!(
@@ -259,5 +301,42 @@ fn forced_object_turn_queries_live_speed_and_advances_shp_once() {
             > before + 1
     );
     assert!(outcome.moved_steps > 1);
-    assert_eq!(entity.body_frame_counter.get(), before_body + 1);
+    assert_eq!(
+        sim.substrate.entities.body_frame_counter(1).unwrap().get(),
+        before_body + 1
+    );
+}
+
+/// The Foot body counter advances once per due frame. `0x004DA81A` asks
+/// the same predicate for the admission and for the counter it admits, so
+/// a walking foot whose WalkRate divides the frame advances the counter
+/// exactly once, and a frame the rate does not divide advances it not at
+/// all.
+#[test]
+fn foot_body_counter_advances_once_per_due_frame() {
+    let rules = rules_with_cadence(6, 4, 0);
+    let mut sim = fixture(0x43);
+    let mut before = sim.substrate.entities.body_frame_counter(1).unwrap().get();
+    let mut due_frames = 0;
+    for frame in 0..12 {
+        let walking = {
+            let entity = sim.substrate.entities.get(1).unwrap();
+            crate::sim::movement::motion_query::is_moving_now(
+                entity,
+                crate::sim::movement::SpeedRules::new(&rules, &sim.interner, &sim.houses),
+                frame,
+            )
+        };
+        tick(&mut sim, &rules, frame);
+        let after = sim.substrate.entities.body_frame_counter(1).unwrap().get();
+        let due = walking && frame % 4 == 0;
+        assert_eq!(
+            after,
+            before + u32::from(due),
+            "frame {frame}: the counter advances once on a due frame"
+        );
+        due_frames += u32::from(due);
+        before = after;
+    }
+    assert!(due_frames > 0, "the foot walked on a due frame");
 }

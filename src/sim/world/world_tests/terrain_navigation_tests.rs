@@ -3,6 +3,9 @@
 //! host, in-tick terrain-object refresh and radar terrain dirty marks.
 
 use super::*;
+use crate::sim::world::sim_navigation_rebuild::finish_terrain_navigation_changes;
+use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
+use crate::sim::world::sim_navigation_rebuild::rebuild_zone_grid_full;
 
 #[test]
 fn dynamic_navigation_publication_composes_structures_bibs_and_bridges() {
@@ -35,11 +38,11 @@ fn dynamic_navigation_publication_composes_structures_bibs_and_bridges() {
     overlays.cell_mut_for_test(2, 1).overlay_id = Some(0xCD);
 
     let mut sim = Simulation::new();
-    sim.bridge_state = Some(BridgeRuntimeState::from_resolved_terrain(
+    *sim.map.bridge_state = Some(BridgeRuntimeState::from_resolved_terrain(
         &terrain, true, 10,
     ));
-    sim.resolved_terrain = Some(terrain);
-    sim.overlay_grid = Some(overlays);
+    *sim.map.resolved_terrain = Some(terrain);
+    *sim.map.overlay_grid = Some(overlays);
     let mut building = make_test_entity("GAREFN", EntityCategory::Structure);
     building.cell_x = 8;
     building.cell_y = 8;
@@ -52,7 +55,18 @@ fn dynamic_navigation_publication_composes_structures_bibs_and_bridges() {
             .contains_entity(8, 9, placed.stable_id())
     );
 
-    assert!(sim.rebuild_dynamic_navigation(&rules));
+    assert!(rebuild_dynamic_navigation(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &mut sim.map.structure_navigation_cells,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.bridge_state.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        &rules
+    ));
     let grid = sim.path_grid().expect("published navigation");
     assert!(!grid.is_walkable(8, 9));
     assert!(!grid.is_walkable(10, 9));
@@ -61,6 +75,7 @@ fn dynamic_navigation_publication_composes_structures_bibs_and_bridges() {
     assert!(grid.cell(2, 1).expect("bridge body").bridge_walkable);
     assert!(grid.cell(3, 1).expect("east bridgehead").transition);
     let normal_zones = sim
+        .map
         .zone_grid
         .as_ref()
         .and_then(|zones| zones.map_for(crate::rules::locomotor_type::MovementZone::Normal))
@@ -71,8 +86,25 @@ fn dynamic_navigation_publication_composes_structures_bibs_and_bridges() {
         "canonical publication must assign a reachable ground cell"
     );
 
-    sim.overlay_cell_mut_for_test(2, 1).overlay_id = Some(0xE8);
-    assert!(sim.rebuild_dynamic_navigation(&rules));
+    overlay_cell_mut_for_test(
+        sim.map.resolved_terrain.as_ref(),
+        &mut sim.map.overlay_grid,
+        2,
+        1,
+    )
+    .overlay_id = Some(0xE8);
+    assert!(rebuild_dynamic_navigation(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &mut sim.map.structure_navigation_cells,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.bridge_state.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        &rules
+    ));
     let collapsed_grid = sim.path_grid().expect("collapsed navigation publication");
     assert!(
         !collapsed_grid
@@ -140,9 +172,6 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
             entity
                 .attack_target
                 .set_for_test(Some(TargetKind::Cell(0, 0)));
-            entity
-                .passive_scan
-                .set_passively_acquired_target_for_test(true);
         }
         entity.locomotor = Some(LocomotorState::for_test_kind(match category {
             EntityCategory::Unit => LocomotorKind::Drive,
@@ -174,7 +203,15 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
                 z: 17,
             },
         ));
+        let entity_id = entity.stable_id();
         sim.substrate.entities.insert(entity);
+        if category != EntityCategory::Unit {
+            sim.substrate
+                .entities
+                .passive_scan_mut_for_test(entity_id)
+                .unwrap()
+                .set_passively_acquired_target_for_test(true);
+        }
         let original_building_owner = sim.interner.intern("Russians");
         // Keep the later combat/capture target adjacent to the Tube exit.
         // A marked building on the exit itself correctly blocks finalization.
@@ -197,9 +234,16 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
         // The player has seen the building: the campaign scan gate needs +0x41B.
         crate::sim::arena_fixture::discover(&mut sim, 2);
         sim.add_entity_occupancy(2);
-        sim.fog = crate::sim::vision::FogState::new(3, 1);
+        *sim.fog = crate::sim::vision::FogState::new(3, 1);
         crate::sim::vision::reveal_radius(&mut sim.fog, owner, 0, 0, 3);
-        sim.set_logic_order_for_test(vec![1]);
+        set_logic_order_for_test(
+            &mut sim.substrate,
+            &mut sim.terrain_objects,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            sim.map.smudge_grid.as_ref(),
+            vec![1],
+        );
         sim.mission_queue_exact(
             1,
             MissionId::from_known(MissionType::Move),
@@ -208,7 +252,7 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
             &crate::sim::mission::authority::LiveReadyInputProvider { rules: &rules },
         )
         .expect("queue remains pending through TubeMovement");
-        sim.resolved_terrain = Some(terrain);
+        *sim.map.resolved_terrain = Some(terrain);
 
         sim.advance_tick(&[], Some(&rules), Some(&path), None, 67);
 
@@ -236,7 +280,13 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
             );
             if category == EntityCategory::Unit {
                 assert!(entity.attack_target.target().is_none());
-                assert!(!entity.passive_scan.acquired());
+                assert!(
+                    !sim.substrate
+                        .entities
+                        .passive_scan(entity.stable_id())
+                        .unwrap()
+                        .acquired()
+                );
                 assert!(crate::sim::movement::motion_query::is_moving(&entity) != Some(true));
                 assert_eq!(
                     entity.seldom.mega_mission.destination(),
@@ -244,7 +294,13 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
                 );
                 assert!(entity.seldom.mega_mission.is_attack_move());
             } else {
-                assert!(entity.passive_scan.acquired());
+                assert!(
+                    sim.substrate
+                        .entities
+                        .passive_scan(entity.stable_id())
+                        .unwrap()
+                        .acquired()
+                );
                 assert!(matches!(
                     entity.attack_target.target(),
                     Some(crate::sim::combat::TargetKind::Cell(0, 0))
@@ -322,21 +378,35 @@ fn gsi_04_10_in_tick_refresh_updates_the_tail_path_before_consumers() {
     use crate::sim::terrain_object::{mark_terrain_occupation, unmark_terrain_occupation};
 
     let mut sim = Simulation::new();
-    sim.resolved_terrain = Some(gsi_04_10_clear_terrain(2, 1));
+    *sim.map.resolved_terrain = Some(gsi_04_10_clear_terrain(2, 1));
     let tree = gsi_04_10_terrain_object(&mut sim, 1, (0, 0), 7);
-    mark_terrain_occupation(&tree, sim.resolved_terrain.as_mut());
+    mark_terrain_occupation(&tree, sim.map.resolved_terrain.as_mut());
     let mut input_path_grid = PathGrid::from_resolved_terrain_with_bridges(
-        sim.resolved_terrain.as_ref().expect("resolved terrain"),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref().expect("resolved terrain"),
+        sim.map.overlay_grid.as_ref(),
     );
     input_path_grid.set_blocked(1, 0, true);
     assert!(!input_path_grid.is_walkable(0, 0));
 
-    unmark_terrain_occupation(&tree, sim.resolved_terrain.as_mut());
-    sim.path_grid = Some(Arc::new(input_path_grid));
+    unmark_terrain_occupation(&tree, sim.map.resolved_terrain.as_mut());
+    *sim.map.path_grid = Some(Arc::new(input_path_grid));
     let rules = RuleSet::from_ini(&IniFile::from_str("")).unwrap();
-    sim.finish_terrain_navigation_changes(&rules, &[(0, 0)]);
-    let phase_six_consumer_grid = sim.path_grid_snapshot().expect("tail grid");
+    finish_terrain_navigation_changes(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        sim.object_placement_scope.depth(),
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &mut sim.map.structure_navigation_cells,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.bridge_state.as_ref(),
+        &mut sim.map.overlay_grid,
+        &mut sim.dirty_cells,
+        &rules,
+        &[(0, 0)],
+    );
+    let phase_six_consumer_grid = path_grid_snapshot(&sim.map.path_grid).expect("tail grid");
 
     assert!(phase_six_consumer_grid.is_walkable(0, 0));
     assert_eq!(phase_six_consumer_grid.terrain_object_cell_bits_at(0, 0), 0);
@@ -355,11 +425,12 @@ fn gsi_04_10_zero_occupation_removal_forces_ground_zone_with_same_walkability() 
     use crate::sim::terrain_object::{mark_terrain_occupation, unmark_terrain_occupation};
 
     let mut sim = Simulation::new();
-    sim.resolved_terrain = Some(gsi_04_10_clear_terrain(1, 1));
+    *sim.map.resolved_terrain = Some(gsi_04_10_clear_terrain(1, 1));
     let tree = gsi_04_10_terrain_object(&mut sim, 1, (0, 0), 0);
-    mark_terrain_occupation(&tree, sim.resolved_terrain.as_mut());
+    mark_terrain_occupation(&tree, sim.map.resolved_terrain.as_mut());
     assert_eq!(
-        sim.resolved_terrain
+        sim.map
+            .resolved_terrain
             .as_ref()
             .unwrap()
             .cell(0, 0)
@@ -368,13 +439,22 @@ fn gsi_04_10_zero_occupation_removal_forces_ground_zone_with_same_walkability() 
         zone_class::BUILDING
     );
     let input_path_grid = PathGrid::from_resolved_terrain_with_bridges(
-        sim.resolved_terrain.as_ref().expect("resolved terrain"),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref().expect("resolved terrain"),
+        sim.map.overlay_grid.as_ref(),
     );
     assert!(input_path_grid.is_walkable(0, 0));
-    sim.rebuild_zone_grid_full(std::sync::Arc::new(input_path_grid.clone()));
+    rebuild_zone_grid_full(
+        sim.playfield_bounds(),
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.bridge_state.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        std::sync::Arc::new(input_path_grid.clone()),
+    );
     assert_eq!(
-        sim.zone_grid
+        sim.map
+            .zone_grid
             .as_ref()
             .and_then(|zones| zones.map_for(MovementZone::Normal))
             .expect("normal zone map")
@@ -383,14 +463,29 @@ fn gsi_04_10_zero_occupation_removal_forces_ground_zone_with_same_walkability() 
         "OccupationBits=0 is a reduced Building zone even though PathGrid is walkable"
     );
 
-    unmark_terrain_occupation(&tree, sim.resolved_terrain.as_mut());
+    unmark_terrain_occupation(&tree, sim.map.resolved_terrain.as_mut());
     let rules = RuleSet::from_ini(&IniFile::from_str("")).unwrap();
-    sim.finish_terrain_navigation_changes(&rules, &[(0, 0)]);
-    let tail_path_grid = sim.path_grid_snapshot().expect("tail grid");
+    finish_terrain_navigation_changes(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        sim.object_placement_scope.depth(),
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &mut sim.map.structure_navigation_cells,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.bridge_state.as_ref(),
+        &mut sim.map.overlay_grid,
+        &mut sim.dirty_cells,
+        &rules,
+        &[(0, 0)],
+    );
+    let tail_path_grid = path_grid_snapshot(&sim.map.path_grid).expect("tail grid");
 
     assert_eq!(*tail_path_grid, input_path_grid);
     assert_eq!(
-        sim.resolved_terrain
+        sim.map
+            .resolved_terrain
             .as_ref()
             .unwrap()
             .cell(0, 0)
@@ -399,7 +494,8 @@ fn gsi_04_10_zero_occupation_removal_forces_ground_zone_with_same_walkability() 
         zone_class::GROUND
     );
     assert_ne!(
-        sim.zone_grid
+        sim.map
+            .zone_grid
             .as_ref()
             .and_then(|zones| zones.map_for(MovementZone::Normal))
             .expect("normal zone map")

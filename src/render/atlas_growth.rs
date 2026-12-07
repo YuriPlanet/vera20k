@@ -8,11 +8,11 @@
 //! already resident. Both paths place through [`ShelfCursor`].
 
 /// Gap between neighbouring sprites so sampling never bleeds across them.
-pub(crate) const SPRITE_PADDING: u32 = 1;
+pub const SPRITE_PADDING: u32 = 1;
 
 /// Next free position on a page that is filled shelf by shelf, left to right.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ShelfCursor {
+pub struct ShelfCursor {
     width: u32,
     height: u32,
     padding: u32,
@@ -22,12 +22,12 @@ pub(crate) struct ShelfCursor {
 }
 
 impl ShelfCursor {
-    pub(crate) fn new(width: u32, height: u32) -> Self {
+    pub fn new(width: u32, height: u32) -> Self {
         Self::with_padding(width, height, SPRITE_PADDING)
     }
 
     /// A page whose sprites and shelves sit `padding` pixels apart.
-    pub(crate) fn with_padding(width: u32, height: u32, padding: u32) -> Self {
+    pub fn with_padding(width: u32, height: u32, padding: u32) -> Self {
         Self {
             width,
             height,
@@ -40,7 +40,7 @@ impl ShelfCursor {
 
     /// Close the current shelf, so the next placement starts on rows no
     /// earlier sprite occupies.
-    pub(crate) fn start_new_shelf(&mut self) {
+    pub fn start_new_shelf(&mut self) {
         if self.x > 0 {
             self.y = self.y.saturating_add(self.shelf_height + self.padding);
             self.x = 0;
@@ -51,7 +51,7 @@ impl ShelfCursor {
     /// Reserve a `width` x `height` rectangle and return its top-left corner.
     /// A full page returns `None` and keeps its cursor, so a smaller sprite
     /// can still use the current shelf.
-    pub(crate) fn place(&mut self, width: u32, height: u32) -> Option<[u32; 2]> {
+    pub fn place(&mut self, width: u32, height: u32) -> Option<[u32; 2]> {
         if width > self.width || height > self.height {
             return None;
         }
@@ -71,45 +71,45 @@ impl ShelfCursor {
     }
 
     /// Rows down to the bottom of the open shelf.
-    pub(crate) fn used_height(&self) -> u32 {
+    pub fn used_height(&self) -> u32 {
         self.y.saturating_add(self.shelf_height)
     }
 }
 
 /// How an atlas packs the sprites it starts with.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct InitialShelfPolicy {
+pub struct InitialShelfPolicy {
     /// Gap between neighbouring sprites and shelves.
-    pub(crate) padding: u32,
+    pub padding: u32,
     /// GPU texture limit. Pages never grow wider than this.
-    pub(crate) max_dim: u32,
+    pub max_dim: u32,
     /// Open another page when the shelves outgrow `max_dim` rows. Without it
     /// the single page reports its full height and the caller clamps or
     /// refuses it.
-    pub(crate) split_pages: bool,
+    pub split_pages: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ShelfPlacement {
+pub struct ShelfPlacement {
     /// Position of the sprite in the planned `sizes`.
-    pub(crate) index: usize,
-    pub(crate) page: usize,
-    pub(crate) origin: [u32; 2],
+    pub index: usize,
+    pub page: usize,
+    pub origin: [u32; 2],
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct InitialShelfPlan {
+pub struct InitialShelfPlan {
     /// Width of every page.
-    pub(crate) width: u32,
+    pub width: u32,
     /// Each page's used rows: the bottom edge of its lowest sprite.
-    pub(crate) page_heights: Vec<u32>,
+    pub page_heights: Vec<u32>,
     /// Tallest first, so each page's shelves come top to bottom.
-    pub(crate) placements: Vec<ShelfPlacement>,
+    pub placements: Vec<ShelfPlacement>,
 }
 
 impl InitialShelfPlan {
     /// Height of a single-page plan; 1 when nothing was placed.
-    pub(crate) fn single_page_height(&self) -> u32 {
+    pub fn single_page_height(&self) -> u32 {
         self.page_heights.first().copied().unwrap_or(1)
     }
 }
@@ -125,10 +125,7 @@ const MIN_INITIAL_PAGE_WIDTH: u32 = 64;
 /// or the width reaches `max_dim`. A sprite wider than `max_dim` (or, with
 /// `split_pages`, taller) is left out; callers that must not drop sprites
 /// reject them first.
-pub(crate) fn plan_initial_shelves(
-    sizes: &[[u32; 2]],
-    policy: InitialShelfPolicy,
-) -> InitialShelfPlan {
+pub fn plan_initial_shelves(sizes: &[[u32; 2]], policy: InitialShelfPolicy) -> InitialShelfPlan {
     let InitialShelfPolicy {
         padding,
         max_dim,
@@ -207,16 +204,16 @@ pub(crate) fn plan_initial_shelves(
 }
 
 /// The page an atlas appends to, and its shelf.
-pub(crate) struct GrowthShelf {
-    pub(crate) page: usize,
-    pub(crate) shelf: ShelfCursor,
+pub struct GrowthShelf {
+    pub page: usize,
+    pub shelf: ShelfCursor,
 }
 
 /// One refresh's sprites on one page. Their rows hold no earlier sprite, so
 /// each texture of the page takes them in a single [`gather_band`].
-pub(crate) struct PagePlacements<T> {
-    pub(crate) page: usize,
-    pub(crate) sprites: Vec<([u32; 2], T)>,
+pub struct PagePlacements<T> {
+    pub page: usize,
+    pub sprites: Vec<([u32; 2], T)>,
 }
 
 /// Place one refresh's sprites, tallest first, on the current growth page,
@@ -225,7 +222,7 @@ pub(crate) struct PagePlacements<T> {
 /// size. The refresh starts on a fresh shelf, so the rows it fills hold no
 /// resident sprite. Sprites wider or taller than `max_dim` are returned
 /// unplaced.
-pub(crate) fn place_on_growth_pages<T>(
+pub fn place_on_growth_pages<T>(
     growth: &mut Option<GrowthShelf>,
     mut sprites: Vec<T>,
     size: impl Fn(&T) -> [u32; 2],
@@ -284,7 +281,7 @@ pub(crate) fn place_on_growth_pages<T>(
 /// Texels no rectangle covers are zero, so a band is only written over rows
 /// no resident sprite occupies (a fresh shelf, see
 /// [`ShelfCursor::start_new_shelf`]).
-pub(crate) fn gather_band<T: AsRef<[u8]>>(
+pub fn gather_band<T: AsRef<[u8]>>(
     rects: &[([u32; 2], [u32; 2])],
     bytes_per_texel: u32,
     mut texels: impl FnMut(usize) -> T,
@@ -315,7 +312,7 @@ pub(crate) fn gather_band<T: AsRef<[u8]>>(
 }
 
 /// Upload one tightly packed rectangle of texels into `texture` at `origin`.
-pub(crate) fn write_texels(
+pub fn write_texels(
     queue: &wgpu::Queue,
     texture: &wgpu::Texture,
     origin: [u32; 2],
@@ -495,80 +492,6 @@ mod tests {
             .iter()
             .map(|placed| (placed.index, placed.page, placed.origin))
             .collect()
-    }
-
-    /// Expected plans come from running the former per-atlas loops on these
-    /// inputs: `unit_atlas::plan_sprite_pages` and `sprite_atlas::
-    /// plan_shp_pages` (identical here) for split pages, and
-    /// `sidebar_cameo_atlas::pack_cameos` for one page with 2 px gaps. Both
-    /// widen the page once; equal heights keep their input order.
-    #[test]
-    fn initial_shelves_keep_the_former_loops_rectangles() {
-        let sprites = [
-            [35, 50],
-            [20, 12],
-            [35, 50],
-            [35, 50],
-            [10, 30],
-            [35, 50],
-            [64, 5],
-            [12, 12],
-        ];
-        let paged = plan_initial_shelves(
-            &sprites,
-            InitialShelfPolicy {
-                padding: 1,
-                max_dim: 100,
-                split_pages: true,
-            },
-        );
-        assert_eq!((paged.width, &paged.page_heights[..]), (100, &[50, 63][..]));
-        assert_eq!(
-            placed(&paged),
-            [
-                (0, 0, [0, 0]),
-                (2, 0, [36, 0]),
-                (3, 1, [0, 0]),
-                (5, 1, [36, 0]),
-                (4, 1, [72, 0]),
-                (1, 1, [0, 51]),
-                (7, 1, [21, 51]),
-                (6, 1, [34, 51]),
-            ]
-        );
-
-        let cameos = [
-            [60, 48],
-            [40, 20],
-            [60, 48],
-            [25, 48],
-            [90, 10],
-            [40, 20],
-            [60, 48],
-            [8, 8],
-        ];
-        let single = plan_initial_shelves(
-            &cameos,
-            InitialShelfPolicy {
-                padding: 2,
-                max_dim: 160,
-                split_pages: false,
-            },
-        );
-        assert_eq!((single.width, single.single_page_height()), (160, 110));
-        assert_eq!(
-            placed(&single),
-            [
-                (0, 0, [0, 0]),
-                (2, 0, [62, 0]),
-                (3, 0, [124, 0]),
-                (6, 0, [0, 50]),
-                (1, 0, [62, 50]),
-                (5, 0, [104, 50]),
-                (4, 0, [0, 100]),
-                (7, 0, [92, 100]),
-            ]
-        );
     }
 
     #[test]

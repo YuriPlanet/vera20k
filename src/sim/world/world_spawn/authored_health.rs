@@ -53,10 +53,20 @@ pub(super) fn authored_health(category: EntityCategory, authored: i32, strength:
 /// `0x0041B3C0..0x0041B3EB`, `InfantryClass::Read_INI` at
 /// `0x0051FE77..0x0051FEA3` and `CCINIClass::ReadScenarioBuildings` at
 /// `0x0044FB9F..0x0044FBCF`.
-fn apply(entity: &mut GameEntity, authored: i32, strength: i32) {
+fn apply(
+    entities: &mut crate::sim::entity_store::EntityStore,
+    id: u64,
+    authored: i32,
+    strength: i32,
+) {
+    let Some(entity) = entities.get_mut(id) else {
+        return;
+    };
     let actual = authored_health(entity.category(), authored, strength);
     entity.health.set(actual);
-    entity.estimated_health.reset(actual);
+    if let Some(estimated) = entities.estimated_health_mut(id) {
+        estimated.reset(actual);
+    }
 }
 
 impl Simulation {
@@ -73,7 +83,15 @@ impl Simulation {
     ) -> (u64, RevealOutcome) {
         let building = entity.category() == EntityCategory::Structure;
         // InitManagers belongs to construction, before the map loader's stores.
-        let (id, position) = self.store_with_constructor_managers(
+        let (id, position) = store_with_constructor_managers(
+            &mut self.substrate,
+            &mut self.interner,
+            &self.session,
+            &self.object_placement_scope,
+            &mut self.scenario_rng,
+            &mut self.native_unique_ids,
+            &mut self.houses,
+            &mut self.planning,
             entity,
             rules,
             &mut super::FrameEffects::default(),
@@ -91,14 +109,7 @@ impl Simulation {
             )
             .expect("map class type was resolved before construction")
             .strength;
-            apply(
-                self.substrate
-                    .entities
-                    .get_mut(id)
-                    .expect("constructed map Techno"),
-                authored,
-                strength,
-            );
+            apply(&mut self.substrate.entities, id, authored, strength);
         }
         let (id, outcome) = self.unlimbo_constructed_parent(
             id,
@@ -122,9 +133,7 @@ impl Simulation {
                 })
                 .expect("admitted map Techno retains a resolved live type")
                 .strength;
-            if let Some(entity) = self.substrate.entities.get_mut(id) {
-                apply(entity, authored, strength);
-            }
+            apply(&mut self.substrate.entities, id, authored, strength);
         }
         (id, outcome)
     }

@@ -29,15 +29,20 @@ use crate::map::cell_index::NativeCellIdentity as Cell;
 use crate::map::entities::EntityCategory;
 use crate::rules::locomotor_type::SpeedType;
 use crate::rules::terrain_rules::SpeedCostProfile;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::DriveCoord;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::InternedId;
 use crate::sim::movement::Code2Chain;
 use crate::sim::movement::bump_crush::CrushTarget;
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellKey;
+use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayCell;
-use crate::sim::world::Simulation;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::world::cell_content::cell_overlay;
 
 /// Set in every kept [`EntryFacts::code2_chain`] word, so 0 is "not walked
 /// yet". Below the two flags the word holds the walk's
@@ -69,7 +74,7 @@ pub(crate) struct EntryFacts {
 }
 
 /// A copy starts empty. The facts belong to the batch in flight, and the one
-/// copy of a world, the presentation frame (docs/sim-thread.md), never
+/// copy of a world, the presentation frame (docs/en/sim-thread.md), never
 /// searches; a batch rebuilds them from its first ask.
 impl Clone for EntryFacts {
     fn clone(&self) -> Self {
@@ -79,8 +84,14 @@ impl Clone for EntryFacts {
 
 /// One bit per table entry, set when an ask fills it, so a reset empties only
 /// the filled entries. Searches on several threads may set one bit at once.
+/// A second level holds a bit per word that has any set, so a reset visits
+/// only those words: a search asks about a few hundred of the map's cells.
 #[derive(Default)]
-struct KeptBits(Vec<AtomicU64>);
+struct KeptBits {
+    words: Vec<AtomicU64>,
+    /// Bit `w % 64` of entry `w / 64` is set once word `w` has a bit set.
+    marked_words: Vec<AtomicU64>,
+}
 
 impl KeptBits {
     fn mark(&self, index: usize) {
@@ -88,23 +99,50 @@ impl KeptBits {
     }
 
     /// Set `index`'s bit, answering whether this call set it: of several
-    /// searches claiming one entry at once, exactly one does.
+    /// searches claiming one entry at once, exactly one does. Of several
+    /// setting the first bits of one word at once, exactly one finds it
+    /// empty and marks the word.
     fn claim(&self, index: usize) -> bool {
-        let (word, bit) = (&self.0[index / 64], 1u64 << (index % 64));
-        word.load(Ordering::Relaxed) & bit == 0 && word.fetch_or(bit, Ordering::Relaxed) & bit == 0
+        let word_index = index / 64;
+        let (word, bit) = (&self.words[word_index], 1u64 << (index % 64));
+        if word.load(Ordering::Relaxed) & bit != 0 {
+            return false;
+        }
+        let before = word.fetch_or(bit, Ordering::Relaxed);
+        if before == 0 {
+            self.marked_words[word_index / 64]
+                .fetch_or(1u64 << (word_index % 64), Ordering::Relaxed);
+        }
+        before & bit == 0
     }
 
     /// `empty` every marked entry and clear the marks, then fit them to `len`
     /// entries.
     fn empty_marked(&mut self, len: usize, mut empty: impl FnMut(usize)) {
-        for (word_index, word) in self.0.iter_mut().enumerate() {
-            let mut bits = std::mem::take(word.get_mut());
-            while bits != 0 {
-                empty(word_index * 64 + bits.trailing_zeros() as usize);
-                bits &= bits - 1;
+        for (summary_index, summary) in self.marked_words.iter_mut().enumerate() {
+            let mut marked = std::mem::take(summary.get_mut());
+            while marked != 0 {
+                let word_index = summary_index * 64 + marked.trailing_zeros() as usize;
+                let mut bits = std::mem::take(self.words[word_index].get_mut());
+                while bits != 0 {
+                    empty(word_index * 64 + bits.trailing_zeros() as usize);
+                    bits &= bits - 1;
+                }
+                marked &= marked - 1;
             }
         }
-        self.0.resize_with(len.div_ceil(64), AtomicU64::default);
+        debug_assert!(
+            !crate::sim::touch_log::live_read_check_enabled()
+                || self
+                    .words
+                    .iter()
+                    .all(|word| word.load(Ordering::Relaxed) == 0),
+            "a kept bit's word was not marked"
+        );
+        let words = len.div_ceil(64);
+        self.words.resize_with(words, AtomicU64::default);
+        self.marked_words
+            .resize_with(words.div_ceil(64), AtomicU64::default);
     }
 }
 
@@ -303,19 +341,23 @@ pub(super) struct CellFacts {
 impl CellFacts {
     /// Real cell `index` as the world holds it now. Reads no lookup, so it
     /// never stamps the shared Dummy.
-    pub(super) fn of(sim: &Simulation, index: usize) -> Self {
-        let terrain = sim
-            .resolved_terrain
-            .as_ref()
-            .expect("live cell-entry terrain");
+    pub(super) fn of(
+        playfield_bounds: Option<PlayfieldBounds>,
+        occupancy: &OccupancyGrid,
+        raw_occupation: &RawCellOccupationGrid,
+        terrain_objects: &TerrainObjectStore,
+        resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+        overlays: Option<&OverlayGrid>,
+        index: usize,
+    ) -> Self {
+        let terrain = resolved_terrain.expect("live cell-entry terrain");
         let cell = Cell::Real(index);
         let c = &terrain.cells()[index];
         let key = RawCellKey::from_native(terrain, cell);
-        let raw = &sim.substrate.raw_cell_occupation;
-        let terrain_object = sim.terrain_objects.cell_index().get(&(c.rx, c.ry)).copied();
+        let raw = raw_occupation;
+        let terrain_object = terrain_objects.cell_index().get(&(c.rx, c.ry)).copied();
         let listed = |layer| {
-            sim.substrate
-                .occupancy
+            occupancy
                 .cell_objects(c.rx, c.ry, layer, terrain_object)
                 .next()
                 .is_some()
@@ -329,10 +371,10 @@ impl CellFacts {
             deck: raw.occupant_at(key, MovementLayer::Bridge),
             in_playfield: crate::sim::cell_rect::retained_cell_is_in_playfield(
                 cell,
-                sim.playfield_bounds,
+                playfield_bounds,
                 &crate::map::resolved_terrain::NativeCellQuery::canonical(terrain),
             ),
-            overlay: sim.cell_overlay(cell),
+            overlay: cell_overlay(resolved_terrain, overlays, cell),
             terrain_object: terrain_object.is_some(),
             ground_listed: listed(MovementLayer::Ground),
             deck_listed: listed(MovementLayer::Bridge),
@@ -444,96 +486,112 @@ impl PlainCell {
     }
 }
 
-/// What Can_Enter_Cell reads of one blocker in a cell's object list, at one
-/// frame.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct BlockerFacts {
-    pub(super) owner: InternedId,
-    pub(super) type_ref: InternedId,
-    /// Its crush inputs, with its category and Iron Curtain.
-    pub(super) crush: CrushTarget,
-    /// Its world coordinate, its cell's x and its body facing.
-    pub(super) position: DriveCoord,
-    pub(super) rx: u16,
-    pub(super) facing: u16,
-    /// `motion_query::is_moving`, and whether it has a NavCom or turns.
-    pub(super) moving: Option<bool>,
-    pub(super) nav_com: bool,
-    pub(super) rotating: bool,
-    pub(super) warped_out: bool,
-    pub(super) fully_cloaked: bool,
-    pub(super) disguised: bool,
-    pub(super) open_gate: bool,
-    pub(super) bunker_occupied: bool,
-    pub(super) foot_occupation: bool,
-    pub(super) occupant_slot_a4: bool,
+/// One blocker in a cell's object list as Can_Enter_Cell reads it: a path
+/// search's kept [`BlockerFacts`], or the entity itself at a frame. An ask
+/// outside a search reads each fact only where its branch tests it, with the
+/// read [`BlockerFacts::of`] makes, so it answers as the copy would
+/// (VERA-only; every read is of the blocker's own record and stamps no
+/// Dummy).
+#[derive(Clone, Copy)]
+pub(super) enum Blocker<'a> {
+    Kept(BlockerFacts),
+    Live(&'a GameEntity, crate::sim::world::MoverFacts, bool, u32),
 }
 
-impl BlockerFacts {
-    /// VERA-only: a per-batch read-only copy of each blocker's category,
-    /// owner, type, cloak, crush target, motion, facing and position, with
-    /// its warp, disguise, gate, bunker, occupation and track-slot bits, for
-    /// classify_foot_entry (Infantry `0x0051BF90` / Unit `0x0073F0A0`); the
-    /// entity records are the source of truth, rebuilt every batch. An ask
-    /// outside a batch reads it fresh.
-    pub(super) fn of(b: &GameEntity, frame: u32) -> Self {
-        Self {
-            owner: b.owner(),
-            type_ref: b.type_ref(),
-            crush: CrushTarget::from_entity(b, frame),
-            position: crate::sim::movement::ground_pose::position_world_coord(&b.position),
-            rx: b.position.rx(),
-            facing: b.body_facing_current(frame),
-            moving: crate::sim::movement::motion_query::is_moving(b),
-            nav_com: b.navigation.nav_com().is_some(),
-            rotating: b.body_facing.is_rotating(frame),
-            warped_out: b.is_warped_out(),
-            fully_cloaked: b.cloak.as_ref().is_some_and(|s| s.is_fully_cloaked()),
-            disguised: b.seldom.disguise.as_ref().is_some_and(|s| s.is_disguised()),
-            open_gate: b.is_open_gate(),
-            bunker_occupied: b.bunker.occupant().is_some(),
-            foot_occupation: b.foot_occupation_enabled(),
-            occupant_slot_a4: crate::sim::movement::drive_track::occupant_slot_a4_answers_true(b),
-        }
-    }
-
+impl Blocker<'_> {
     pub(super) fn category(&self) -> EntityCategory {
-        self.crush.category
+        match *self {
+            Self::Kept(facts) => facts.crush.category,
+            Self::Live(b, _, _, _) => b.category(),
+        }
     }
 
     /// Iron Curtain or Force Shield at that frame.
     pub(super) fn invulnerable(&self) -> bool {
-        self.crush.iron_curtained
+        self.crush().iron_curtained
     }
+}
+
+/// [`BlockerFacts`] and the [`Blocker`] read of each of its facts, from one
+/// list of each fact's read of the blocker `$b` at frame `$frame`.
+macro_rules! blocker_facts {
+    (|$b:ident, $mover_facts:ident, $foot_occupation:ident, $frame:ident| $($(#[$doc:meta])* $fact:ident: $ty:ty = $read:expr,)*) => {
+        /// What Can_Enter_Cell reads of one blocker in a cell's object list,
+        /// at one frame.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub(super) struct BlockerFacts {
+            $($(#[$doc])* pub(super) $fact: $ty,)*
+        }
+
+        impl BlockerFacts {
+            /// VERA-only: a per-batch read-only copy of each blocker's
+            /// category, owner, type, cloak, crush target, motion, facing and
+            /// position, with its warp, disguise, gate, bunker, occupation and
+            /// track-slot bits, for classify_foot_entry (Infantry
+            /// `0x0051BF90` / Unit `0x0073F0A0`); the entity records are the
+            /// source of truth, rebuilt every batch. An ask outside a batch
+            /// reads them fresh ([`Blocker::Live`]).
+            pub(super) fn of(
+                $b: &GameEntity,
+                $mover_facts: crate::sim::world::MoverFacts,
+                $foot_occupation: bool,
+                $frame: u32,
+            ) -> Self {
+                Self { $($fact: $read,)* }
+            }
+        }
+
+        impl Blocker<'_> {
+            $(
+                // A read may leave the frame unused, and a fact only the
+                // copy's comparison reads (its type) has no live asker.
+                #[allow(dead_code, unused_variables)]
+                pub(super) fn $fact(&self) -> $ty {
+                    match *self {
+                        Self::Kept(facts) => facts.$fact,
+                        Self::Live($b, $mover_facts, $foot_occupation, $frame) => $read,
+                    }
+                }
+            )*
+        }
+    };
+}
+
+blocker_facts! { |b, mover_facts, foot_occupation_enabled, frame|
+    owner: InternedId = b.owner(),
+    type_ref: InternedId = b.type_ref(),
+    /// Its crush inputs, with its category and Iron Curtain.
+    crush: CrushTarget = CrushTarget::from_entity(b, mover_facts, frame),
+    /// Its world coordinate, its cell's x and its body facing.
+    position: DriveCoord = crate::sim::movement::ground_pose::position_world_coord(&b.position),
+    rx: u16 = b.position.rx(),
+    facing: u16 = b.body_facing_current(frame),
+    /// `motion_query::is_moving`, and whether it has a NavCom or turns.
+    moving: Option<bool> = crate::sim::movement::motion_query::is_moving(b),
+    nav_com: bool = b.navigation.nav_com().is_some(),
+    rotating: bool = b.body_facing.is_rotating(frame),
+    warped_out: bool = b.is_warped_out(),
+    fully_cloaked: bool = b.cloak().is_some_and(|s| s.is_fully_cloaked()),
+    disguised: bool = b.seldom.disguise.as_ref().is_some_and(|s| s.is_disguised()),
+    open_gate: bool = b.is_open_gate(),
+    bunker_occupied: bool = b.bunker.occupant().is_some(),
+    foot_occupation: bool = foot_occupation_enabled,
+    occupant_slot_a4: bool =
+        crate::sim::movement::drive_track::occupant_slot_a4_answers_true(b),
 }
 
 #[cfg(any(test, feature = "test-support"))]
 impl EntryFacts {
     /// An empty table fitted to `sim`, as a batch starts.
-    pub(crate) fn fitted(sim: &Simulation) -> Self {
+    pub(crate) fn fitted(
+        entities: &crate::sim::entity_store::EntityStore,
+        resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    ) -> Self {
         let mut facts = Self::default();
-        let cells = sim
-            .resolved_terrain
-            .as_ref()
-            .map_or(0, |terrain| terrain.cells().len());
-        facts.reset(cells, sim.substrate.entities.slot_count());
+        let cells = resolved_terrain.map_or(0, |terrain| terrain.cells().len());
+        facts.reset(cells, entities.slot_count());
         facts.reset_chains(cells);
         facts
-    }
-}
-
-#[cfg(test)]
-impl EntryFacts {
-    /// Whether no ask has kept a fact since the last reset.
-    pub(crate) fn is_empty(&self) -> bool {
-        [
-            &self.cells_claimed,
-            &self.plain_kept,
-            &self.blockers_claimed,
-            &self.chains_kept,
-        ]
-        .iter()
-        .all(|kept| kept.0.iter().all(|word| word.load(Ordering::Relaxed) == 0))
     }
 }
 
@@ -559,7 +617,12 @@ mod tests {
     }
 
     fn blocker(id: u64, rx: u16) -> BlockerFacts {
-        BlockerFacts::of(&GameEntity::test_default(id, "MTNK", "Americans", rx, 0), 0)
+        BlockerFacts::of(
+            &GameEntity::test_default(id, "MTNK", "Americans", rx, 0),
+            crate::sim::world::MoverFacts::default(),
+            true,
+            0,
+        )
     }
 
     /// A code-2 chain walk every search may share.
@@ -609,6 +672,43 @@ mod tests {
         }
         assert_eq!(facts.blocker(69, || blocker(2, 9)).rx, 9);
         assert_eq!(facts.blockers[69].get(), Some(&blocker(2, 9)));
+    }
+
+    /// A reset visits exactly the marked entries, ascending, across words
+    /// and the words' own marks, and leaves none marked; claims made on
+    /// several threads at once mark every word they fill.
+    #[test]
+    fn a_reset_empties_exactly_the_marked_entries() {
+        let len = 64 * 64 * 3 + 10;
+        let mut bits = KeptBits::default();
+        bits.empty_marked(len, |_| unreachable!("nothing is marked"));
+        let marked = [0, 1, 63, 64, 4095, 4096, 4097, 8191, 12_000, len - 1];
+        for &index in &marked {
+            assert!(bits.claim(index));
+            assert!(!bits.claim(index));
+        }
+        let mut emptied = Vec::new();
+        bits.empty_marked(len, |index| emptied.push(index));
+        assert_eq!(emptied, marked);
+        bits.empty_marked(len, |_| unreachable!("the reset cleared every mark"));
+        std::thread::scope(|scope| {
+            for thread in 0..4 {
+                let bits = &bits;
+                scope.spawn(move || {
+                    for index in (thread..len).step_by(97) {
+                        bits.mark(index);
+                    }
+                });
+            }
+        });
+        let mut emptied = Vec::new();
+        bits.empty_marked(len, |index| emptied.push(index));
+        let mut expected: Vec<usize> = (0..4)
+            .flat_map(|thread| (thread..len).step_by(97))
+            .collect();
+        expected.sort_unstable();
+        expected.dedup();
+        assert_eq!(emptied, expected);
     }
 
     /// A search asking while another holds an entry's claim but has not kept

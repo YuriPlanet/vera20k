@@ -81,9 +81,9 @@ fn alternate_voxel_models_keep_the_first_drawers_raster_style() {
             barrel_pitch: 0,
         };
         let expected = if depth_tested {
-            reference.render_depth_tested(&key, vpl.as_ref(), None)
+            reference.render_depth_tested(&key, vpl.as_ref(), None, false)
         } else {
-            reference.render(&key, vpl.as_ref(), None, &mut None)
+            reference.render(&key, vpl.as_ref(), None, &mut None, false)
         }
         .unwrap()
         .0;
@@ -150,11 +150,11 @@ fn posed_voxel_models_honor_the_explicit_draw_style() {
         tunnel_tilt: None,
         body_facing: 8,
         slope_blend: None,
-        turret_offset: 0,
+        turret_offset: [0; 3],
     });
     let pixels = |style| {
         plain
-            .render_pose(&key, vpl.as_ref(), tilt, style, None)
+            .render_pose(&key, vpl.as_ref(), tilt, style, None, false)
             .unwrap()
             .0
             .palette_indices
@@ -307,7 +307,9 @@ fn a_chopper_miss_after_a_smaller_render_draws_over_stale_depth() {
     };
     let (first, second) = (key(1, 0), key(0, 8));
     let entry = |key: &UnitSpriteKey| {
-        let (sprite, bounds) = model.render(key, vpl.as_ref(), None, &mut None).unwrap();
+        let (sprite, bounds) = model
+            .render(key, vpl.as_ref(), None, &mut None, false)
+            .unwrap();
         UnitSpriteEntry {
             uv_origin: [0.0; 2],
             uv_size: [1.0; 2],
@@ -348,7 +350,7 @@ fn a_chopper_miss_after_a_smaller_render_draws_over_stale_depth() {
     assert!(matches!(stale.1, UnitTextureSource::Styled(_)));
     let opaque = |pixels: &[u8]| pixels.iter().filter(|&&pixel| pixel != 0).count();
     let (clean, _) = model
-        .render_depth_tested(&second, vpl.as_ref(), None)
+        .render_depth_tested(&second, vpl.as_ref(), None, false)
         .unwrap();
     let (kept, all) = (
         opaque(&pose_cache.borrow().texels(stale.0)),

@@ -1,12 +1,14 @@
 //! Debug visualization overlays — pathgrid walkability, land rows, etc.
 //!
 //! Each overlay builds `Vec<SpriteInstance>` quads drawn with the white texture
-//! at low opacity using tint colors. Toggled via hotkeys (F9 = pathgrid).
+//! at low opacity using tint colors. Toggled via hotkeys (F9 = pathgrid); the
+//! switches are [`DebugOverlays`].
 //!
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
-use crate::app::AppState;
+use crate::app::match_runtime::sim_host::SimHost;
+use crate::app::match_runtime::state::MatchState;
 use crate::app::presentation::instances::in_view;
 use crate::map::resolved_terrain::ResolvedTerrainCell;
 use crate::map::terrain::{self, TILE_HEIGHT, TILE_WIDTH};
@@ -45,16 +47,111 @@ fn cost_to_tint(cost: u8) -> [f32; 3] {
     }
 }
 
+/// A renderer-native diagnostic overlay that the Ctrl+Shift dev chord or the
+/// dashboard's debug tools switch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DebugOverlay {
+    /// PathGrid walkability as the terrain-cost wash, with the selected
+    /// movers' paths (P / F9).
+    TerrainCosts,
+    /// Terrain (blue) and overlay (yellow) cell outlines (L).
+    CellGrid,
+    /// Elevation, brighter = higher, bridge decks in blue (K).
+    Heightmap,
+    /// The selected units' remaining route as a numbered line, so the shape
+    /// and the step order both read at a glance (O). Independent of the
+    /// terrain-cost wash: the two answer different questions, and the route is
+    /// useful with the cost grid off.
+    FootPath,
+}
+
+/// Which debug overlays draw, and the SpeedType the terrain-cost wash reads.
+#[derive(Default)]
+pub(crate) struct DebugOverlays {
+    terrain_costs: bool,
+    cell_grid: bool,
+    heightmap: bool,
+    foot_path: bool,
+    /// The SpeedType cycled to with `[` / `]`; `None` derives it from the
+    /// selected unit.
+    terrain_cost_speed_type: Option<SpeedType>,
+}
+
+impl DebugOverlays {
+    /// Whether `overlay` draws.
+    pub(crate) fn shows(&self, overlay: DebugOverlay) -> bool {
+        match overlay {
+            DebugOverlay::TerrainCosts => self.terrain_costs,
+            DebugOverlay::CellGrid => self.cell_grid,
+            DebugOverlay::Heightmap => self.heightmap,
+            DebugOverlay::FootPath => self.foot_path,
+        }
+    }
+
+    /// Flip `overlay` and say whether it now draws; the others keep theirs.
+    /// Turning the terrain-cost wash off forgets its cycled SpeedType, so
+    /// reopening it defaults back to "auto from selected unit".
+    #[cfg(feature = "dev-overlays")]
+    pub(crate) fn toggle(&mut self, overlay: DebugOverlay) -> bool {
+        let switch = match overlay {
+            DebugOverlay::TerrainCosts => &mut self.terrain_costs,
+            DebugOverlay::CellGrid => &mut self.cell_grid,
+            DebugOverlay::Heightmap => &mut self.heightmap,
+            DebugOverlay::FootPath => &mut self.foot_path,
+        };
+        *switch = !*switch;
+        let shown = *switch;
+        if overlay == DebugOverlay::TerrainCosts && !shown {
+            self.terrain_cost_speed_type = None;
+        }
+        shown
+    }
+
+    /// The SpeedType the terrain-cost wash shows: the one cycled to, else the
+    /// selected unit's, which `selected` reads only when needed.
+    pub(crate) fn terrain_cost_speed_type(
+        &self,
+        selected: impl FnOnce() -> SpeedType,
+    ) -> SpeedType {
+        self.terrain_cost_speed_type.unwrap_or_else(selected)
+    }
+
+    /// Step the terrain-cost wash's SpeedType forward or back from the one it
+    /// shows and keep it until the wash turns off. Nothing while it is off.
+    #[cfg(feature = "dev-overlays")]
+    pub(crate) fn cycle_terrain_cost_speed_type(
+        &mut self,
+        forward: bool,
+        selected: impl FnOnce() -> SpeedType,
+    ) -> Option<SpeedType> {
+        if !self.terrain_costs {
+            return None;
+        }
+        let current = self.terrain_cost_speed_type(selected);
+        let next = if forward {
+            current.cycle_next()
+        } else {
+            current.cycle_prev()
+        };
+        self.terrain_cost_speed_type = Some(next);
+        Some(next)
+    }
+}
+
 /// Resolve which SpeedType the terrain cost overlay should display.
 ///
 /// Priority: manual override → first selected entity's locomotor → Track default.
-pub(crate) fn resolve_debug_speed_type(state: &AppState) -> SpeedType {
-    if let Some(st) = state.diag.debug_terrain_cost_speed_type {
-        return st;
-    }
-    state
-        .match_state
-        .sim_runtime
+pub(crate) fn resolve_debug_speed_type(
+    overlays: &DebugOverlays,
+    sim_runtime: &SimHost,
+) -> SpeedType {
+    overlays.terrain_cost_speed_type(|| selected_speed_type(sim_runtime))
+}
+
+/// The first selected entity's locomotor SpeedType, or Track: what the terrain
+/// cost overlay shows until a SpeedType is cycled to.
+pub(crate) fn selected_speed_type(sim_runtime: &SimHost) -> SpeedType {
+    sim_runtime
         .home_runtime()
         .map(|rt| &rt.simulation)
         .and_then(|sim| {
@@ -84,12 +181,12 @@ pub(crate) fn land_row(cell: &ResolvedTerrainCell, speed_type: SpeedType) -> u8 
 /// The row is the ground's, so a bridge cell is drawn at ground height: a
 /// mover on the deck does not read it.
 pub(crate) fn build_terrain_cost_overlay_instances(
-    state: &AppState,
+    overlays: &DebugOverlays,
+    match_state: &MatchState,
     sw: f32,
     sh: f32,
 ) -> Vec<SpriteInstance> {
-    let Some(sim) = state
-        .match_state
+    let Some(sim) = match_state
         .sim_runtime
         .home_runtime()
         .map(|rt| &rt.simulation)
@@ -97,7 +194,7 @@ pub(crate) fn build_terrain_cost_overlay_instances(
         log::warn!("Terrain cost overlay: no simulation");
         return Vec::new();
     };
-    let speed_type = resolve_debug_speed_type(state);
+    let speed_type = resolve_debug_speed_type(overlays, &match_state.sim_runtime);
     let Some(terrain) = sim.resolved_terrain() else {
         log::warn!("Terrain cost overlay: no resolved terrain");
         return Vec::new();
@@ -121,8 +218,8 @@ pub(crate) fn build_terrain_cost_overlay_instances(
             speed_type,
             width,
             height,
-            state.match_state.input.camera_x,
-            state.match_state.input.camera_y,
+            match_state.input.camera_x,
+            match_state.input.camera_y,
             sw,
             sh,
             sample_costs,
@@ -130,12 +227,12 @@ pub(crate) fn build_terrain_cost_overlay_instances(
     });
 
     let mut instances: Vec<SpriteInstance> = Vec::with_capacity(2048);
-    let cam_x: f32 = state.match_state.input.camera_x;
-    let cam_y: f32 = state.match_state.input.camera_y;
+    let cam_x: f32 = match_state.input.camera_x;
+    let cam_y: f32 = match_state.input.camera_y;
 
     for ry in 0..height {
         for rx in 0..width {
-            let z: u8 = state
+            let z: u8 = match_state
                 .resolved_terrain()
                 .and_then(|terrain| terrain.cell(rx, ry))
                 .map_or(0, |cell| cell.level);
@@ -168,15 +265,15 @@ pub(crate) fn build_terrain_cost_overlay_instances(
 /// Ground cells use white brightness proportional to z level.
 /// Bridge deck cells use blue tint to distinguish them from ground.
 pub(crate) fn build_heightmap_overlay_instances(
-    state: &AppState,
+    match_state: &MatchState,
     sw: f32,
     sh: f32,
 ) -> Vec<SpriteInstance> {
-    let Some(terrain) = state.resolved_terrain() else {
+    let Some(terrain) = match_state.resolved_terrain() else {
         return Vec::new();
     };
-    let cam_x: f32 = state.match_state.input.camera_x;
-    let cam_y: f32 = state.match_state.input.camera_y;
+    let cam_x: f32 = match_state.input.camera_x;
+    let cam_y: f32 = match_state.input.camera_y;
     let mut instances: Vec<SpriteInstance> = Vec::with_capacity(2048);
 
     // Find max z for normalization.
@@ -241,13 +338,13 @@ pub(crate) fn build_heightmap_overlay_instances(
 /// Both use `iso_to_screen()` with the same height map. If they misalign,
 /// the outlines will visually separate — making coordinate bugs obvious.
 pub(crate) fn build_cell_grid_overlay_instances(
-    state: &AppState,
+    match_state: &MatchState,
     sw: f32,
     sh: f32,
 ) -> Vec<SpriteInstance> {
     let mut instances: Vec<SpriteInstance> = Vec::with_capacity(4096);
-    let cam_x: f32 = state.match_state.input.camera_x;
-    let cam_y: f32 = state.match_state.input.camera_y;
+    let cam_x: f32 = match_state.input.camera_x;
+    let cam_y: f32 = match_state.input.camera_y;
 
     /// Terrain cell grid: bright cyan outlines.
     const TERRAIN_TINT: [f32; 3] = [0.0, 0.9, 0.9];
@@ -257,7 +354,7 @@ pub(crate) fn build_cell_grid_overlay_instances(
     const GRID_DEPTH: f32 = 0.0003;
 
     // Terrain grid cells.
-    if let Some(grid) = &state.match_state.match_presentation.terrain_grid {
+    if let Some(grid) = &match_state.match_presentation.terrain_grid {
         for cell in &grid.cells {
             if !in_view(
                 cell.screen_x,
@@ -287,8 +384,8 @@ pub(crate) fn build_cell_grid_overlay_instances(
 
     // Overlay cells — re-compute iso_to_screen for each overlay entry so the
     // diamond outline uses the exact same formula as overlay rendering.
-    for entry in state.match_state.match_presentation.overlays.iter() {
-        let z: u8 = state
+    for entry in match_state.match_presentation.overlays.iter() {
+        let z: u8 = match_state
             .resolved_terrain()
             .and_then(|terrain| terrain.cell(entry.rx, entry.ry))
             .map_or(0, |cell| cell.level);
@@ -318,20 +415,19 @@ pub(crate) fn build_cell_grid_overlay_instances(
 /// - Magenta: next step (immediate target)
 /// - Yellow: final goal
 pub(crate) fn build_path_overlay_instances(
-    state: &AppState,
+    match_state: &MatchState,
     sw: f32,
     sh: f32,
 ) -> Vec<SpriteInstance> {
-    let Some(sim) = state
-        .match_state
+    let Some(sim) = match_state
         .sim_runtime
         .home_runtime()
         .map(|rt| &rt.simulation)
     else {
         return Vec::new();
     };
-    let cam_x: f32 = state.match_state.input.camera_x;
-    let cam_y: f32 = state.match_state.input.camera_y;
+    let cam_x: f32 = match_state.input.camera_x;
+    let cam_y: f32 = match_state.input.camera_y;
     let mut instances: Vec<SpriteInstance> = Vec::with_capacity(128);
 
     /// Path step color: bright cyan.
@@ -358,7 +454,7 @@ pub(crate) fn build_path_overlay_instances(
             .map(|(x, y)| (x as u16, y as u16))
             .collect();
         for (i, &(px, py)) in path.iter().enumerate() {
-            let z: u8 = state
+            let z: u8 = match_state
                 .resolved_terrain()
                 .and_then(|terrain| terrain.cell(px, py))
                 .map_or(0, |cell| cell.level);
@@ -388,7 +484,7 @@ pub(crate) fn build_path_overlay_instances(
         if let Some(goal) = crate::sim::movement::movement_goal_cell(entity) {
             let last = path.last().copied().unwrap_or((0, 0));
             if goal != last {
-                let z: u8 = state
+                let z: u8 = match_state
                     .resolved_terrain()
                     .and_then(|terrain| terrain.cell(goal.0, goal.1))
                     .map_or(0, |cell| cell.level);
@@ -644,7 +740,8 @@ fn foot_path_label_text(steps: &[usize]) -> String {
 ///
 /// Rebuilt every frame, so the line shortens behind the unit as it walks.
 pub(crate) fn build_foot_path_overlay_instances(
-    state: &AppState,
+    match_state: &MatchState,
+    bit_font: &crate::render::bit_font::BitFont,
     sw: f32,
     sh: f32,
 ) -> FootPathInstances {
@@ -653,13 +750,12 @@ pub(crate) fn build_foot_path_overlay_instances(
     let mut text: Vec<SpriteInstance> = Vec::with_capacity(128);
     let mut labels: Vec<FootPathLabel> = Vec::new();
     let view = FootPathView {
-        cam_x: state.match_state.input.camera_x,
-        cam_y: state.match_state.input.camera_y,
+        cam_x: match_state.input.camera_x,
+        cam_y: match_state.input.camera_y,
         sw,
         sh,
     };
-    let Some(sim) = state
-        .match_state
+    let Some(sim) = match_state
         .sim_runtime
         .home_runtime()
         .map(|rt| &rt.simulation)
@@ -698,7 +794,7 @@ pub(crate) fn build_foot_path_overlay_instances(
         // Waypoints keep their cells so units sharing a cell share a label.
         let mut points: Vec<((u16, u16), [f32; 2])> = Vec::with_capacity(path.len());
         for &(px, py) in &path {
-            let z: u8 = state
+            let z: u8 = match_state
                 .resolved_terrain()
                 .and_then(|terrain| terrain.cell(px, py))
                 .map_or(0, |cell| cell.level);
@@ -745,7 +841,7 @@ pub(crate) fn build_foot_path_overlay_instances(
         // number readable over lit and shadowed terrain without a box. See
         // `LABEL_PASSES` for why the order is load-bearing.
         for (dx, dy, tint) in LABEL_PASSES {
-            text.extend(state.renderer.bit_font.build_text(
+            text.extend(bit_font.build_text(
                 &label,
                 origin[0] + dx,
                 origin[1] + dy,
@@ -904,5 +1000,37 @@ mod tests {
             ((9, 9), 1, [10.0, 10.0]),
         ]);
         assert_eq!(a, b);
+    }
+
+    #[cfg(feature = "dev-overlays")]
+    #[test]
+    fn closing_the_cost_wash_forgets_its_speed_type_and_leaves_the_other_overlays() {
+        let mut overlays = DebugOverlays::default();
+        assert_eq!(
+            overlays.cycle_terrain_cost_speed_type(true, || SpeedType::Track),
+            None,
+            "nothing to cycle while the wash is off"
+        );
+        assert!(overlays.toggle(DebugOverlay::CellGrid));
+        assert!(overlays.toggle(DebugOverlay::TerrainCosts));
+        assert_eq!(
+            overlays.cycle_terrain_cost_speed_type(true, || SpeedType::Track),
+            Some(SpeedType::Wheel)
+        );
+        assert_eq!(
+            overlays.terrain_cost_speed_type(|| SpeedType::Foot),
+            SpeedType::Wheel,
+            "the cycled type outranks the selection"
+        );
+        assert!(!overlays.toggle(DebugOverlay::TerrainCosts));
+        assert!(overlays.shows(DebugOverlay::CellGrid));
+        assert!(!overlays.shows(DebugOverlay::Heightmap));
+        assert!(!overlays.shows(DebugOverlay::FootPath));
+        assert!(overlays.toggle(DebugOverlay::TerrainCosts));
+        assert_eq!(
+            overlays.terrain_cost_speed_type(|| SpeedType::Foot),
+            SpeedType::Foot,
+            "a reopened wash follows the selection again"
+        );
     }
 }

@@ -11,25 +11,17 @@
 //! - **Anything else** (the web build): no reading, and the panel hides the row.
 //!
 //! A thread's clock is read from that thread: the panel reads the main
-//! thread's when it closes a window, and the simulation thread notes its own
-//! after each job ([`note_simulation_thread`]). A job still running when a
-//! window closes therefore counts toward the next window, and toward Others
-//! in this one.
-
-use std::sync::atomic::{AtomicU64, Ordering};
+//! thread's when it closes a window, and the simulation thread reads its own
+//! after each job and sends it back with the job to its host
+//! (`SimHost::simulation_thread_cpu`), which hands it to the panel. A job
+//! the host has not collected when a window closes therefore counts toward
+//! the next window, and toward Others in this one.
 
 use crate::util::time::{Duration, Instant};
 
-/// The simulation thread's CPU time at the end of its last job, in
-/// nanoseconds. Written by that thread, which holds no app state, and read
-/// by the overlay on the main thread: hence a process-wide atomic.
-static SIMULATION_THREAD_NS: AtomicU64 = AtomicU64::new(0);
-
-/// Called by the simulation thread after each job.
-pub(crate) fn note_simulation_thread() {
-    if let Some(ns) = platform::thread_cpu_ns() {
-        SIMULATION_THREAD_NS.store(ns, Ordering::Relaxed);
-    }
+/// The calling thread's CPU time so far, where the system reports it.
+pub(crate) fn calling_thread_cpu() -> Option<Duration> {
+    platform::thread_cpu_ns().map(Duration::from_nanos)
 }
 
 /// CPU time used so far, in nanoseconds.
@@ -57,12 +49,13 @@ pub(crate) struct ThreadLoadSampler {
 }
 
 impl ThreadLoadSampler {
-    /// The loads since the previous call. Call it on the main thread. `None`
-    /// on the first call and where the platform has no thread clocks.
-    pub(crate) fn sample(&mut self, now: Instant) -> Option<ThreadLoads> {
+    /// The loads since the previous call. Call it on the main thread, with
+    /// the simulation thread's CPU time as its host last heard it. `None` on
+    /// the first call and where the platform has no thread clocks.
+    pub(crate) fn sample(&mut self, now: Instant, simulation: Duration) -> Option<ThreadLoads> {
         let times = CpuTimes {
             main: platform::thread_cpu_ns()?,
-            simulation: SIMULATION_THREAD_NS.load(Ordering::Relaxed),
+            simulation: u64::try_from(simulation.as_nanos()).unwrap_or(u64::MAX),
             process: platform::process_cpu_ns()?,
         };
         let (then, before) = self.previous.replace((now, times))?;
@@ -231,14 +224,16 @@ mod tests {
         let clock = || super::platform::thread_cpu_ns().expect("a thread clock");
         let mut sampler = ThreadLoadSampler::default();
         let started = Instant::now();
-        assert_eq!(sampler.sample(started), None);
+        assert_eq!(sampler.sample(started, Duration::ZERO), None);
         let worked = clock() + 20_000_000;
         let mut spun = 0u64;
         while clock() < worked {
             spun = std::hint::black_box(spun.wrapping_add(1));
         }
         let now = Instant::now();
-        let loads = sampler.sample(now).expect("a second sample");
+        let loads = sampler
+            .sample(now, Duration::ZERO)
+            .expect("a second sample");
         // Percent of a core times seconds: 20 ms of work is 2.
         let wall = now.duration_since(started).as_secs_f32();
         assert!(loads.main * wall >= 1.9, "{loads:?} over {wall} s");

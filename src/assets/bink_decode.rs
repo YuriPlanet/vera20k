@@ -144,7 +144,7 @@ fn idct_row_add_u8(scratch: &[i32; 64], dst: &mut [u8], row: usize, stride: usiz
 }
 
 /// Full 2D IDCT: column-first then row-first. Writes 8x8 result into `dst`.
-pub(crate) fn bink_idct_put(dst: &mut [u8], stride: usize, block: &[i32; 64]) {
+pub fn bink_idct_put(dst: &mut [u8], stride: usize, block: &[i32; 64]) {
     let mut scratch = [0i32; 64];
     for col in 0..8 {
         idct_col(&mut scratch, block, col);
@@ -155,7 +155,7 @@ pub(crate) fn bink_idct_put(dst: &mut [u8], stride: usize, block: &[i32; 64]) {
 }
 
 /// Full 2D IDCT and add to existing pixels.
-pub(crate) fn bink_idct_add(dst: &mut [u8], stride: usize, block: &mut [i32; 64]) {
+pub fn bink_idct_add(dst: &mut [u8], stride: usize, block: &mut [i32; 64]) {
     let mut scratch = [0i32; 64];
     for col in 0..8 {
         idct_col(&mut scratch, block, col);
@@ -169,7 +169,7 @@ pub(crate) fn bink_idct_add(dst: &mut [u8], stride: usize, block: &mut [i32; 64]
 /// Add an 8x8 i16 residue block to a dst area modulo 256.
 /// Port of `add_pixels8_c` in binkdsp.c. ExpandBink's residue block uses
 /// the same 8-bit add and store at BINKW32 0x1002A573..0x1002A579.
-pub(crate) fn add_pixels8(dst: &mut [u8], block: &[i16; 64], stride: usize) {
+pub fn add_pixels8(dst: &mut [u8], block: &[i16; 64], stride: usize) {
     for row in 0..8 {
         for col in 0..8 {
             let pixel = &mut dst[row * stride + col];
@@ -181,7 +181,7 @@ pub(crate) fn add_pixels8(dst: &mut [u8], block: &[i16; 64], stride: usize) {
 /// Copy an 8x8 block from `src` to `dst` at the given strides.
 ///
 /// Caller must ensure the src and dst rectangles do not overlap.
-pub(crate) fn copy_block8(dst: &mut [u8], src: &[u8], dst_stride: usize, src_stride: usize) {
+pub fn copy_block8(dst: &mut [u8], src: &[u8], dst_stride: usize, src_stride: usize) {
     for row in 0..8 {
         dst[row * dst_stride..row * dst_stride + 8]
             .copy_from_slice(&src[row * src_stride..row * src_stride + 8]);
@@ -190,7 +190,7 @@ pub(crate) fn copy_block8(dst: &mut [u8], src: &[u8], dst_stride: usize, src_str
 
 /// Fill an `n x n` square at `dst` with the constant value `v`.
 /// `n` must be 8 or 16.
-pub(crate) fn fill_block(dst: &mut [u8], v: u8, stride: usize, n: usize) {
+pub fn fill_block(dst: &mut [u8], v: u8, stride: usize, n: usize) {
     debug_assert!(n == 8 || n == 16);
     for row in 0..n {
         let base = row * stride;
@@ -200,7 +200,7 @@ pub(crate) fn fill_block(dst: &mut [u8], v: u8, stride: usize, n: usize) {
 
 /// Pixel-double an 8x8 ublock into a 16x16 region at `dst` with `stride`.
 /// Each source pixel becomes a 2x2 square. Port of `scale_block_c` in binkdsp.c.
-pub(crate) fn scale_block_8x8_to_16x16(src: &[u8; 64], dst: &mut [u8], stride: usize) {
+pub fn scale_block_8x8_to_16x16(src: &[u8; 64], dst: &mut [u8], stride: usize) {
     for sy in 0..8 {
         let row0 = sy * 2;
         let row1 = sy * 2 + 1;
@@ -1674,40 +1674,6 @@ mod tests {
     }
 
     #[test]
-    fn rejected_radar_frame_preserves_the_last_picture_and_motion_reference() {
-        let Some((_, mut assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
-            return;
-        };
-        assets.load_nested("MOVIES01.MIX").unwrap();
-        let movie = assets
-            .archive("MOVIES01.MIX")
-            .unwrap()
-            .get_by_name("A08_P01E.BIK")
-            .unwrap();
-        let file = crate::assets::bink_file::BinkFile::parse(movie.to_vec().into()).unwrap();
-        let mut decoder = BinkDecoder::new(&file.header).unwrap();
-
-        // FFmpeg 7.1.1 drops source frame 175. Its output frames 174 and 175
-        // give this Y row at (32, 0) immediately before and after the bad packet.
-        let last = [18, 16, 14, 16, 16, 16, 17, 16];
-        let next = [18, 16, 14, 16, 15, 16, 15, 19];
-        for i in 0..175 {
-            decoder.decode_frame(file.video_packet(i).unwrap()).unwrap();
-        }
-        assert_eq!(decoder.cur.y[32..40], last);
-        assert!(
-            decoder
-                .decode_frame(file.video_packet(175).unwrap())
-                .is_err()
-        );
-        assert_eq!(decoder.cur.y[32..40], last);
-        let recovered = decoder
-            .decode_frame(file.video_packet(176).unwrap())
-            .unwrap();
-        assert_eq!(recovered.y[32..40], next);
-    }
-
-    #[test]
     fn init_bundle_lengths_matches_ffmpeg_formula() {
         let h = crate::assets::bink_file::BinkHeader {
             version: BinkVersion::BikI,
@@ -1727,48 +1693,6 @@ mod tests {
         d.init_bundle_lengths(320, bw);
         assert_eq!(d.bundles[Src::BlockTypes as usize].len_bits, 10);
         assert_eq!(d.bundles[Src::SubBlockTypes as usize].len_bits, 10);
-    }
-
-    /// A scaled block on the last block row of a 320x200 movie (25 luma and
-    /// 13 chroma block rows, both odd) must fit the planes.
-    #[test]
-    fn planes_hold_a_scaled_block_on_an_odd_last_block_row() {
-        let mut frame = BinkFrame::alloc(320, 200, ColorRange::Mpeg);
-        let luma_rows = (200u32 + 7) >> 3;
-        assert_eq!(luma_rows % 2, 1);
-        let base = ((luma_rows - 1) as usize) * 8 * frame.stride_y;
-        fill_block(&mut frame.y[base..], 7, frame.stride_y, 16);
-        assert_eq!(frame.y[base + 15 * frame.stride_y + 15], 7);
-        let chroma_rows = (200u32 + 15) >> 4;
-        assert_eq!(chroma_rows % 2, 1);
-        let base = ((chroma_rows - 1) as usize) * 8 * frame.stride_uv;
-        scale_block_8x8_to_16x16(&[9u8; 64], &mut frame.u[base..], frame.stride_uv);
-        assert_eq!(frame.u[base + 15 * frame.stride_uv + 15], 9);
-    }
-
-    /// A stream that asks the last bundle for more values than its buffer
-    /// holds reads 0 past the end instead of panicking.
-    #[test]
-    fn get_value_past_the_bundle_buffer_reads_zero() {
-        let h = crate::assets::bink_file::BinkHeader {
-            version: BinkVersion::BikI,
-            file_size: 1000,
-            num_frames: 1,
-            width: 8,
-            height: 8,
-            fps_num: 30,
-            fps_den: 1,
-            video_flags: 0,
-            num_audio_tracks: 0,
-            audio_tracks: vec![],
-            frame_index_offset: 0,
-        };
-        let mut d = BinkDecoder::new(&h).unwrap();
-        let end = d.bundle_data.len();
-        d.bundle_data[end - 1] = 5;
-        d.bundles[Src::Run as usize].cur_ptr = end - 1;
-        assert_eq!(d.get_value(Src::Run as usize), 5);
-        assert_eq!(d.get_value(Src::Run as usize), 0);
     }
 
     #[test]

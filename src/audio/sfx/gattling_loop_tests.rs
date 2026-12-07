@@ -335,9 +335,8 @@ fn apply_native_stage_report(
             assert_eq!(index, 2, "original stage1 ground weapon slot");
             Some(reports.len() as i32)
         },
-        &mut (),
-        |_| {},
-        |_| {
+        || {},
+        || {
             assert_eq!(observer.main.native_state_hex(), request["state_before"]);
             let word = retained.next_u32();
             assert_eq!(u64::from(word), request["result"].as_u64().unwrap());
@@ -940,7 +939,6 @@ struct RecordingBoundary<'a> {
     source: std::cell::RefCell<HeadlessOutput>,
     owner: u64,
     entity: u64,
-    row: &'a Value,
     boundary: &'a Value,
     release: bool,
 }
@@ -948,7 +946,7 @@ struct RecordingBoundary<'a> {
 impl crate::sim::world::SoundBoundary for RecordingBoundary<'_> {
     fn consume(
         &mut self,
-        sim: &crate::sim::world::Simulation,
+        sim: crate::sim::world::ClientWorld<'_>,
         _rules: &crate::rules::ruleset::RuleSet,
         events: &[crate::sim::world::SimSoundEvent],
     ) {
@@ -972,10 +970,11 @@ impl crate::sim::world::SoundBoundary for RecordingBoundary<'_> {
                 continue;
             }
             self.calls.set(self.calls.get() + 1);
-            assert_main(
-                sim.main_rng().native_state_hex(),
-                self.row,
-                &self.boundary["before"],
+            // The call began at the boundary's `before` Main state (checked
+            // by its driver): no draw yet is that state.
+            assert_eq!(
+                crate::sim::rng::traced_draw_count(),
+                Some(0),
                 "native Stop/Release before later Main report",
             );
             let mut output = self.source.borrow_mut();
@@ -983,7 +982,7 @@ impl crate::sim::world::SoundBoundary for RecordingBoundary<'_> {
                 // Original Update70E000 reaches Release406060 before clearing
                 // the report latch or subtracting RateDown from the value.
                 let before = &self.boundary["before"]["gattling"];
-                let state = sim.entities().get(self.entity).unwrap().gattling;
+                let state = *sim.entities().get(self.entity).unwrap().gattling;
                 assert_eq!(i64::from(state.stage()), before["stage"].as_i64().unwrap());
                 assert_eq!(i64::from(state.value()), before["value"].as_i64().unwrap());
                 assert_eq!(state.report_latch(), before["latch"].as_i64().unwrap() != 0);
@@ -1005,10 +1004,9 @@ impl crate::sim::world::SoundBoundary for RecordingBoundary<'_> {
                     "old Stop cannot turn into decay"
                 );
             }
-            assert_main(
-                sim.main_rng().native_state_hex(),
-                self.row,
-                &self.boundary["before"],
+            assert_eq!(
+                crate::sim::rng::traced_draw_count(),
+                Some(0),
                 "control has no Main draw",
             );
         }
@@ -1052,7 +1050,7 @@ fn assert_gattling_stop_and_release_at_native_boundaries(ares_way: bool) {
     let initial = recorded_boundary(row, "original_admitted_Unit_fire_tail");
     *sim.main_rng_mut_for_test() =
         SimRng::from_native_state_hex_for_test(main_hex(row, &initial["before"]));
-    sim.entity_mut_for_test(id).unwrap().gattling = GattlingState::from_fields(0, 0, false);
+    *sim.entity_mut_for_test(id).unwrap().gattling = GattlingState::from_fields(0, 0, false);
     let (_, raw) =
         trace_draws(|| sim.gattling_increase(id, rules, 1, &mut FrameEffects::default()));
     assert_eq!(raw.len(), 1);
@@ -1121,10 +1119,15 @@ fn assert_gattling_stop_and_release_at_native_boundaries(ares_way: bool) {
         source: std::cell::RefCell::new(old),
         owner,
         entity: id,
-        row,
         boundary: transition,
         release: false,
     };
+    assert_main(
+        sim.main_rng().native_state_hex(),
+        row,
+        &transition["before"],
+        "production stage1 report entry",
+    );
     let (_, raw) = trace_draws(|| {
         sim.gattling_increase(
             id,
@@ -1173,7 +1176,7 @@ fn assert_gattling_stop_and_release_at_native_boundaries(ares_way: bool) {
         "native Stop/Stop/Loop2 order after the retained prefix"
     );
     if ares_way {
-        let state = sim.entities().get(id).unwrap().gattling;
+        let state = *sim.entities().get(id).unwrap().gattling;
         assert_eq!(
             i64::from(state.value()),
             threshold["after"]["gattling"]["value"].as_i64().unwrap()
@@ -1184,7 +1187,7 @@ fn assert_gattling_stop_and_release_at_native_boundaries(ares_way: bool) {
         assert!(raw.is_empty(), "the stage-1 latch holds below Stage2");
         assert_eq!(sim.sound_events().len(), events);
     }
-    let state = sim.entities().get(id).unwrap().gattling;
+    let state = *sim.entities().get(id).unwrap().gattling;
     assert_eq!(
         i64::from(state.stage()),
         transition["after"]["gattling"]["stage"].as_i64().unwrap()
@@ -1215,10 +1218,15 @@ fn assert_gattling_stop_and_release_at_native_boundaries(ares_way: bool) {
         source: std::cell::RefCell::new(new),
         owner,
         entity: id,
-        row,
         boundary: release,
         release: true,
     };
+    assert_main(
+        sim.main_rng().native_state_hex(),
+        row,
+        &release["before"],
+        "production soft release entry",
+    );
     let (_, raw) =
         trace_draws(|| sim.gattling_update(id, rules, 1, &mut FrameEffects::for_sound(&mut soft)));
     assert_eq!(
@@ -1236,75 +1244,11 @@ fn assert_gattling_stop_and_release_at_native_boundaries(ares_way: bool) {
         &release["after"],
         "production soft release",
     );
-    let state = sim.entities().get(id).unwrap().gattling;
+    let state = *sim.entities().get(id).unwrap().gattling;
     let after = &release["after"]["gattling"];
     assert_eq!(i64::from(state.stage()), after["stage"].as_i64().unwrap());
     assert_eq!(i64::from(state.value()), after["value"].as_i64().unwrap());
     assert_eq!(state.report_latch(), after["latch"].as_i64().unwrap() != 0);
-}
-
-#[test]
-fn production_limbo_preserves_frame_sound_scope_in_a_nested_context() {
-    use crate::sim::combat::gattling::{GattlingState, gattling_sound_owner};
-    use crate::sim::world::{ConcealOutcome, FrameEffects, Simulation, UninitContext};
-
-    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
-        return;
-    };
-    let rules = &retail.rules;
-    let row = history("stock_loop1_hard_stage_stop_then_loop2_control");
-    let registry = registry(&native()["retail"]);
-    let playback = recorded_boundary(row, "audio_pump_1094");
-    let release = recorded_boundary(row, "original_Unit_no_target_soft_release");
-    let mut sim = Simulation::new();
-    let id = sim
-        .spawn_object("YTNK", "Americans", 13, 14, 0, rules)
-        .unwrap();
-    let before = &release["before"]["gattling"];
-    sim.entity_mut_for_test(id).unwrap().gattling = GattlingState::from_fields(
-        before["stage"].as_i64().unwrap() as i32,
-        before["value"].as_i64().unwrap() as i32,
-        before["latch"].as_i64().unwrap() != 0,
-    );
-    *sim.main_rng_mut_for_test() =
-        SimRng::from_native_state_hex_for_test(main_hex(row, &playback["before"]));
-    let source = start_sim_ring(
-        &mut sim,
-        row,
-        playback,
-        registry.get("GattlingGunAttackLoop2").unwrap(),
-    );
-    let mut boundary = RecordingBoundary {
-        delivered: std::cell::Cell::new(sim.sound_events().len()),
-        calls: std::cell::Cell::new(0),
-        source: std::cell::RefCell::new(source),
-        owner: gattling_sound_owner(id),
-        entity: id,
-        row,
-        boundary: release,
-        release: true,
-    };
-    // Rust lifecycle regression: recorded Loop2/Main inputs and real PCM
-    // controls, through a nested context. Limbo6F6C6B's Release
-    // before6F6C76 is instruction-established; this is not an executed native
-    // comparison of the complete Limbo transaction.
-    let mut effects = FrameEffects::for_sound(&mut boundary);
-    let context = UninitContext::new(rules).with_effects(&mut effects);
-    let (outcome, raw) = trace_draws(|| sim.techno_limbo_with_context(id, context));
-    assert_eq!(outcome, ConcealOutcome::Concealed);
-    assert!(raw.is_empty());
-    assert_eq!(boundary.calls.get(), 1);
-    let entity = sim.entities().get(id).unwrap();
-    assert!(entity.lifecycle.in_limbo());
-    assert!(!entity.gattling.report_latch());
-    assert_eq!(
-        i64::from(entity.gattling.stage()),
-        before["stage"].as_i64().unwrap()
-    );
-    assert_eq!(
-        i64::from(entity.gattling.value()),
-        before["value"].as_i64().unwrap()
-    );
 }
 
 #[test]

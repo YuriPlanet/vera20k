@@ -235,3 +235,58 @@ fn ares_passenger_turret_follows_the_passenger_count() {
     };
     assert_eq!((turret(0), turret(1), turret(4)), (0, 1, 2));
 }
+
+/// `charge_turret_rests` answers true only where the charge step writes
+/// nothing at that frame and at every later one: the stored index is the
+/// one a stopped (paused or run out) countdown computes. A running
+/// countdown, one anchored ahead of the frame and the constructor's -1
+/// index answer false, as do a running countdown's zero or negative delay
+/// and single turret, whose index would not move either.
+#[test]
+fn a_resting_charge_turret_index_holds_at_every_later_frame() {
+    use crate::sim::timer::PAUSED_START_FRAME;
+    let native = corpus();
+    // (case, IsChargeTurret, TurretCount, delay, countdown start and
+    // length, stored index, rests at frame 100)
+    #[rustfmt::skip]
+    let cases = [
+        ("not a charge turret", false, 4, 30, 90, 30, 2, true),
+        ("countdown out, index settled", true, 4, 30, 10, 30, 0, true),
+        ("countdown out, constructor index", true, 4, 30, 10, 30, -1, false),
+        ("countdown running", true, 4, 30, 90, 30, 2, false),
+        ("countdown anchored ahead", true, 4, 30, 150, 30, 3, false),
+        ("countdown paused, index settled", true, 4, 30, PAUSED_START_FRAME, 15, 2, true),
+        ("countdown paused, index stale", true, 4, 30, PAUSED_START_FRAME, 15, 3, false),
+        ("countdown paused below zero", true, 4, 30, PAUSED_START_FRAME, -15, 0, true),
+        ("no delay, countdown out", true, 4, 0, 10, 30, 0, true),
+        ("negative delay, countdown running", true, 4, -5, 90, 30, 0, false),
+        ("one turret, countdown running", true, 1, 30, 90, 30, 0, false),
+        ("one turret, countdown out", true, 1, 30, 10, 30, 0, true),
+    ];
+    for (case, charge, count, delay, start, length, index, rests) in cases {
+        let object = object(&native, charge, count, false, false);
+        let mut entity = GameEntity::test_default(1, "FV", "Americans", 5, 5);
+        entity.seldom.turret_selection.charge_turret_delay = delay;
+        entity.seldom.turret_selection.current_turret_index = index;
+        entity
+            .seldom
+            .rearm_timer
+            .set_for_test(CdTimer::from_raw(start, length));
+        assert_eq!(entity.charge_turret_rests(100, &object), rests, "{case}");
+        if !rests {
+            continue;
+        }
+        for frame in (100..=400).step_by(7) {
+            entity.update_charge_turret(frame, &object);
+            assert_eq!(
+                entity.current_turret_index(),
+                index,
+                "{case}: the index moved at frame {frame}"
+            );
+            assert!(
+                entity.charge_turret_rests(frame, &object),
+                "{case} at {frame}"
+            );
+        }
+    }
+}

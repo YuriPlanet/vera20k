@@ -8,19 +8,19 @@ mod opponent_scroll;
 mod player_name;
 mod random_map_extras;
 mod random_map_setup;
-pub(crate) mod saved_seed_browser;
+pub mod saved_seed_browser;
 mod saved_setup;
 mod team_menus;
 mod team_starts;
 mod trackbars;
 
-pub(crate) use combos::{apply_combo_selection, combo_open};
+pub use combos::{apply_combo_selection, combo_open};
 pub use combos::{
     available_color_choices, available_start_choices, combo_dropdown_max_visible_rows,
     combo_enabled, combo_items, combo_rect, country_choices, selected_combo_item,
-    selected_combo_item_index, team_choices,
+    selected_combo_item_index, team_choices, team_items,
 };
-pub(crate) use hit_test::status_help_key_for_hover_with_catalog;
+pub use hit_test::status_help_key_for_hover_with_catalog;
 pub use hit_test::{
     status_help_key_for_choose_map_hover, status_help_key_for_hover,
     status_help_key_for_random_map_setup,
@@ -36,7 +36,7 @@ pub use choose_map::{
     RANDOM_MAPS_ROW, SEARCH_MAX_CHARS, SkirmishModeSelection, ai_rows_beyond_limit_occupied,
     favorite_key,
 };
-pub(crate) use player_name::CountryMenuCatalog;
+pub use player_name::CountryMenuCatalog;
 pub use player_name::{
     PLAYER_NAME_DEFAULT, PLAYER_NAME_EDIT_LIMIT_BYTES, SkirmishShellDialog, SkirmishShellState,
     accept_selected_map, initialize_rows_for_selected_map, player_name_from_profile,
@@ -68,8 +68,6 @@ use crate::skirmish_launch::{
 };
 
 use self::player_name::inactive_ai_team_default;
-#[cfg(test)]
-use self::trackbars::CREDITS_MAX;
 use super::layout::{ChooseMapModalButton, SkirmishCheckboxId, SkirmishTrackbarId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,6 +78,8 @@ pub enum OwnerDrawButton {
     GameOptions,
     /// VERA's Setups: the page that saves and loads named setups.
     Setups,
+    /// VERA's Switch Layout, on the wide page alone.
+    SwitchLayout,
     Back0x5c0,
 }
 
@@ -93,6 +93,8 @@ pub enum SkirmishShellAction {
     GameOptions,
     /// The app owns the saved setups.
     Setups,
+    /// The profile keeps the wide page's layout.
+    SwitchLayout,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -281,6 +283,12 @@ impl SkirmishShellOpponent {
 /// VERA: the rows go on past the retail seven to 29, for maps with up to
 /// thirty starts; each opens as None, as rows 2-7 do.
 fn default_opponents(first_country: LaunchCountry) -> Vec<SkirmishShellOpponent> {
+    // The Battle mode's computer Team ([`inactive_ai_team_default`]).
+    let team = if crate::util::ra2_launch::enabled() {
+        -2
+    } else {
+        3
+    };
     let countries = [
         first_country,
         LaunchCountry::Cuba,
@@ -307,11 +315,11 @@ fn default_opponents(first_country: LaunchCountry) -> Vec<SkirmishShellOpponent>
                 color_index: (idx + 1) % HOUSE_COLOR_COUNT,
                 color_claimed: row_type.is_active(),
                 start_position: LaunchStartPosition::Auto,
-                team: 3,
+                team,
                 difficulty: AiDifficulty::Easy,
             };
             if !row_type.is_active() {
-                opponent.apply_inactive_combo_defaults(3);
+                opponent.apply_inactive_combo_defaults(team);
             }
             opponent
         })

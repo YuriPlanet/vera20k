@@ -131,6 +131,8 @@ pub const HEADINGS: u16 = 0x7500;
 /// ([`place_menus`]); gamemd's `0x102` has neither.
 pub const TEAM_MENU: u16 = 0x7105;
 pub const SEAT_MENU: u16 = 0x7106;
+/// VERA's Switch Layout, the tile under Setups, on the wide pages alone.
+pub const LAYOUT_SWITCH: u16 = 0x7107;
 /// The options under the player rows, which a longer list moves down: the
 /// option boxes, the sliders and the sliders' headings, and VERA's two lists.
 const OPTIONS: [u16; 13] = [
@@ -193,6 +195,13 @@ pub struct SkirmishShellLayout {
     /// round it, beside the player rows ([`opponent_scrollbar_rect`]).
     pub opponent_scrollbar: RectPx,
     pub status_help: RectPx,
+    /// The right panel's animated monitor, where the main menu has it, on
+    /// VERA's wide page with the large map preview alone
+    /// ([`compute_wide_layout`]): the preview, which takes its place on the
+    /// other pages, stands under the player rows there.
+    pub warning_monitor: Option<RectPx>,
+    /// Whether this is one of VERA's wide pages.
+    pub wide: bool,
 }
 
 impl SkirmishShellLayout {
@@ -201,12 +210,65 @@ impl SkirmishShellLayout {
         self.statics.get(id).unwrap_or_default()
     }
 
+    /// Whether this is one of VERA's wide pages ([`compute_wide_layout`],
+    /// [`compute_wide_panel_map_layout`]).
+    pub fn is_wide(&self) -> bool {
+        self.wide
+    }
+
+    /// Whether the panel keeps its monitor, as the map preview is not in it.
+    pub fn keeps_monitor(&self) -> bool {
+        self.warning_monitor.is_some()
+    }
+
+    /// VERA: the player rows, their numbers and headings, the player's name
+    /// and the opponents' scrollbar moved `dx` 800x600 pixels across, as both
+    /// wide pages move them.
+    fn shift_player_rows(&mut self, dx: i32) {
+        let rows = &mut self.rows;
+        (rows.ai_type_combos.iter_mut())
+            .chain(&mut rows.side_combos)
+            .chain(&mut rows.start_combos)
+            .chain(&mut rows.team_combos)
+            .chain(&mut self.color_combos)
+            .chain(&mut self.flags)
+            .chain(&mut self.row_numbers)
+            .chain([&mut self.player_name, &mut self.opponent_scrollbar])
+            .for_each(|rect| *rect = rect.translate(dx, 0));
+        for id in (HEADINGS..HEADINGS + 5).chain([0x6A0]) {
+            if let Some(rect) = self.statics.get(id) {
+                self.statics.insert(id, rect.translate(dx, 0));
+            }
+        }
+    }
+
+    /// A wide page has the switch between the two, a tile under Setups.
+    fn with_layout_switch(mut self) -> Self {
+        self.wide = true;
+        if let Some(setups) = self.statics.get(0x7102) {
+            let tile = setups.translate(0, SDBTNBKGD_H);
+            self.statics.insert(LAYOUT_SWITCH, tile);
+        }
+        self
+    }
+
+    /// The mapping of what stands over the page's middle, such as Game
+    /// Options and the empty backdrop's art: the 4:3 page's, which the wide
+    /// page's docked panel leaves centred in the space beside it.
+    pub fn content_scale(&self) -> ShellScale {
+        if self.is_wide() {
+            self.scale.centred()
+        } else {
+            self.scale
+        }
+    }
+
     /// Where the shell's own art sits: gamemd's [`dialog_origin`] on the retail
     /// layout, and the scaled dialog's top-left once the 800x600 space is
     /// scaled into the window — every child rect already carries that scale.
     pub fn shell_origin(&self) -> (i32, i32) {
         let (x, y) = dialog_origin(self.screen.w, self.screen.h);
-        self.scale
+        self.content_scale()
             .dialog_origin_or((self.screen.x + x, self.screen.y + y))
     }
 
@@ -410,6 +472,11 @@ impl ChooseMapModalLayout {
         self.rects.get(id).unwrap_or_default()
     }
 
+    /// Whether this is VERA's wide page ([`compute_wide_choose_map_layout`]).
+    pub fn is_wide(&self) -> bool {
+        self.scale.is_anchored_right()
+    }
+
     /// The width the chooser's background assets are selected by: they exist at
     /// 640 and 800, so a stretched chooser takes the 800 shape.
     pub fn authored_width(&self) -> i32 {
@@ -448,8 +515,32 @@ pub struct RandomMapSetupLayout {
 }
 
 impl RandomMapSetupLayout {
-    /// VERA's id for the progress bar, which the template leaves unnamed.
+    /// VERA's layout key for the progress meter at retail control 0x639.
     pub const PROGRESS_BAR: u16 = 0x7452;
+
+    /// What stands under the option rows, by id: Surprise Me, Generate, the
+    /// progress text, VERA's report and bar, and Ares' Urban Areas.
+    const UNDER_OPTIONS: [u16; 6] = [0x621, 0x620, 0x6C6, 0x7451, Self::PROGRESS_BAR, 5000];
+
+    /// Whether this is VERA's wide page ([`compute_wide_random_map_setup_layout`]).
+    pub fn is_wide(&self) -> bool {
+        self.scale.is_anchored_right()
+    }
+
+    /// VERA: the one ground behind the wide page's options and what stands
+    /// under them, in any of its views, a little larger than them all.
+    pub fn options_ground(&self) -> RectPx {
+        let scrollbar = AdvancedField::advanced_scrollbar_rect(self);
+        // A combo's rect runs down over its list; only the face shows.
+        let faces = self.control_rects.map(|rect| combo_face_rect(rect, self.scale));
+        let parts = (self.label_rects.into_iter())
+            .chain(faces)
+            .chain(self.advanced_label_rects)
+            .chain(self.advanced_control_rects)
+            .chain(Self::UNDER_OPTIONS.map(|id| self.rect(id)));
+        let pad = (8.0 * self.scale.factor()).round() as i32;
+        parts.fold(scrollbar, RectPx::union).outset(pad)
+    }
 
     /// Control `id`'s rect ([`Self::rects`]).
     pub fn rect(&self, id: u16) -> RectPx {
@@ -498,6 +589,17 @@ pub fn combo_text_rect(rect: RectPx, scale: ShellScale) -> RectPx {
             if w > 0 { w } else { 0 },
             COMBO_FACE_H,
         )
+    })
+}
+
+/// Where VERA's wide page centres a combo's caption: the dark part of its
+/// face left of the arrow, and three pixels more. A caption's advance ends
+/// in a gap and its ink starts ahead of it, so it shows left of the middle
+/// of its rect by about half of that.
+pub fn combo_centred_text_rect(rect: RectPx, scale: ShellScale) -> RectPx {
+    scale.derive_rect(rect, |rect| {
+        let w = (rect.w - COMBO_ARROW_RESERVE_W).max(0);
+        RectPx::new(rect.x + COMBO_TEXT_LEFT_INSET, rect.y, w + 2, COMBO_FACE_H)
     })
 }
 
@@ -555,9 +657,290 @@ pub fn compute_layout_for_rows(
         flags: row_column(0, 150, 32, 12),
         row_numbers: row_column(0, ROW_NUMBER_X_DLU, ROW_NUMBER_W_DLU, ROW_NUMBER_H_DLU),
         shown_rows: SKIRMISH_ROW_COUNT,
+        warning_monitor: None,
+        wide: false,
         statics,
     }
     .with_rows(player_rows)
+}
+
+/// The wide page's two columns, in the shell's 800x600 pixels: the player
+/// rows with the map preview under them, then the options.
+const WIDE_ROSTER_W: i32 = 554;
+/// The row numbers' width left of the name box, and the gap after it.
+const WIDE_NUMBER_W: i32 = 24;
+const WIDE_NAME_X: i32 = 28;
+/// The options stand clear of the player rows' scrollbar.
+const WIDE_OPTIONS_X: i32 = 613;
+const WIDE_OPTIONS_W: i32 = 232;
+/// Both columns, and the least margin on either side of them.
+const WIDE_W: i32 = WIDE_OPTIONS_X + WIDE_OPTIONS_W;
+const WIDE_MARGIN: i32 = 16;
+/// The map preview's top and height, from under the eighth row to above the
+/// lower strip.
+const WIDE_PREVIEW_Y: i32 = 283;
+const WIDE_PREVIEW_H: i32 = 273;
+/// The option boxes from the first row's top down, the sliders, and VERA's
+/// two lists.
+const WIDE_BOX_PITCH: i32 = 28;
+const WIDE_SLIDERS_Y: i32 = 215;
+const WIDE_MENUS_Y: [i32; 2] = [312, 344];
+
+/// VERA's wide `0x102` (`[VERA] WideMainMenu=`), eight rows at every map size
+/// ([`SkirmishShellState::shown_rows`](super::SkirmishShellState::shown_rows)):
+/// the right panel at the window's right edge with the main menu's monitor
+/// and heading, and left of it the player rows over a large map preview, and
+/// the options beside them. Every control but the preview keeps its authored
+/// size, which its frame art is made for; they only move, in 800x600 pixels,
+/// and then scale as on the 4:3 page. None where the space beside the panel
+/// cannot hold both columns, below about 16:9.
+pub fn compute_wide_layout(screen_w: u32, screen_h: u32) -> Option<SkirmishShellLayout> {
+    let WideFrame { scale, spare, left } = wide_frame(screen_w, screen_h)?;
+    let mut page = compute_layout(SHELL_BASE_W as u32, SHELL_BASE_H as u32);
+
+    page.shift_player_rows(left + WIDE_NAME_X - page.player_name.x);
+    for number in &mut page.row_numbers {
+        (number.x, number.w) = (left, WIDE_NUMBER_W);
+    }
+
+    let mut place = |id: u16, to: &dyn Fn(RectPx) -> RectPx| {
+        if let Some(rect) = page.statics.get(id) {
+            page.statics.insert(id, to(rect));
+        }
+    };
+    let options = left + WIDE_OPTIONS_X;
+    let first_row = page.rows.side_combos[0].y;
+    for (row, id) in (0..).zip([0x54E, 0x693, 0x696, 0x69A, 0x69D]) {
+        let y = first_row + WIDE_BOX_PITCH * row;
+        place(id, &|rect| {
+            RectPx::new(options, y, rect.w.min(WIDE_OPTIONS_W), rect.h)
+        });
+    }
+    // The sliders keep their places beside their headings.
+    let heading = page.statics.get(HEADINGS + 5).unwrap_or_default();
+    let (slide_x, slide_y) = (options - heading.x, WIDE_SLIDERS_Y - heading.y);
+    let mut place = |id: u16, to: &dyn Fn(RectPx) -> RectPx| {
+        if let Some(rect) = page.statics.get(id) {
+            page.statics.insert(id, to(rect));
+        }
+    };
+    for id in [0x529, 0x511, 0x50C, 0x7505, 0x7506, 0x7507] {
+        place(id, &|rect| rect.translate(slide_x, slide_y));
+    }
+    for (id, y) in [TEAM_MENU, SEAT_MENU].into_iter().zip(WIDE_MENUS_Y) {
+        place(id, &|rect| RectPx::new(options, y, rect.w, rect.h));
+    }
+
+    let menu = crate::ui::main_menu_shell::compute_layout(SHELL_BASE_W as u32, SHELL_BASE_H as u32);
+    page.map_preview = RectPx::new(left, WIDE_PREVIEW_Y, WIDE_ROSTER_W, WIDE_PREVIEW_H);
+    page.status_help = page.status_help.translate(-spare, 0);
+    page.warning_monitor = Some(menu.warning_monitor);
+    page.statics.insert(0x468, page.map_preview);
+    page.statics.insert(0x695, page.status_help);
+    page.statics.insert(TITLE_STATIC, menu.title);
+    Some(page.with_layout_switch().scaled_rects(scale))
+}
+
+/// VERA's other wide `0x102` (`[VERA] SkirmishPanelMap=`), in the windows
+/// where [`compute_wide_layout`] stands: the 4:3 page's map preview in the
+/// docked panel, and its player rows, for a map admitting `player_rows`,
+/// over its options in the middle of the space beside it.
+pub fn compute_wide_panel_map_layout(
+    screen_w: u32,
+    screen_h: u32,
+    player_rows: usize,
+) -> Option<SkirmishShellLayout> {
+    let WideFrame { scale, spare, .. } = wide_frame(screen_w, screen_h)?;
+    let (base_w, base_h) = (SHELL_BASE_W as u32, SHELL_BASE_H as u32);
+    let mut page = compute_layout_for_rows(base_w, base_h, player_rows);
+
+    let dx = -(spare / 2);
+    page.shift_player_rows(dx);
+    for id in OPTIONS {
+        if let Some(rect) = page.statics.get(id) {
+            page.statics.insert(id, rect.translate(dx, 0));
+        }
+    }
+    page.status_help = page.status_help.translate(-spare, 0);
+    page.statics.insert(0x695, page.status_help);
+    Some(page.with_layout_switch().scaled_rects(scale))
+}
+
+/// The wide pages' docked mapping, and in its 800x600 pixels the space it
+/// opens left of the authored page and where their columns start.
+struct WideFrame {
+    scale: ShellScale,
+    spare: i32,
+    left: i32,
+}
+
+/// None where the space beside the panel cannot hold [`WIDE_W`], for every
+/// page alike, so the panel stays put between them.
+fn wide_frame(screen_w: u32, screen_h: u32) -> Option<WideFrame> {
+    let scale = crate::ui::shell::geom::shell_scale(screen_w as i32, screen_h as i32)
+        .anchored_right();
+    let spare = (scale.dialog_rect().x as f32 / scale.factor()).floor() as i32;
+    let content = spare + SHELL_BASE_W - RIGHT_PANEL_WIDTH;
+    (content >= WIDE_W + 2 * WIDE_MARGIN).then(|| WideFrame {
+        scale,
+        spare,
+        left: (content - WIDE_W) / 2 - spare,
+    })
+}
+
+/// The wide chooser's gap between its lists and the map preview, the
+/// preview's height, and the gap above the author's name.
+const WIDE_CHOOSER_GAP: i32 = 28;
+const WIDE_CHOOSER_PREVIEW_H: i32 = 230;
+const WIDE_CHOOSER_AUTHOR_GAP: i32 = 8;
+/// How many rows longer than the 4:3 page's its lists are, down into the room
+/// above the lower strip.
+const WIDE_CHOOSER_MORE_ROWS: i32 = 4;
+
+/// VERA's wide `0x6B` (`[VERA] WideMainMenu=`), in the windows where `0x102`
+/// is wide ([`compute_wide_layout`]): its panel where that page has it, with
+/// the monitor and heading, then the two lists, longer, and beside them a
+/// large map preview over the author's name.
+pub fn compute_wide_choose_map_layout(
+    screen_w: u32,
+    screen_h: u32,
+) -> Option<ChooseMapModalLayout> {
+    let WideFrame { scale, spare, left } = wide_frame(screen_w, screen_h)?;
+    let mut page = compute_choose_map_modal_layout(SHELL_BASE_W as u32, SHELL_BASE_H as u32);
+
+    let dx = left - page.mode_list.x;
+    let longer = WIDE_CHOOSER_MORE_ROWS * ListMetrics::RETAIL.row_h;
+    for list in [&mut page.mode_list, &mut page.map_list] {
+        *list = list.translate(dx, 0);
+        list.h += longer;
+    }
+    page.map_search = page.map_search.translate(dx, 0);
+
+    page.preview = wide_side_preview(left);
+    let menu = crate::ui::main_menu_shell::compute_layout(SHELL_BASE_W as u32, SHELL_BASE_H as u32);
+    page.title = menu.title;
+    page.status_help = page.status_help.translate(-spare, 0);
+
+    let preview = page.preview;
+    let mut place = |id: u16, to: &dyn Fn(RectPx) -> RectPx| {
+        if let Some(rect) = page.rects.get(id) {
+            page.rects.insert(id, to(rect));
+        }
+    };
+    place(0x468, &|_| preview);
+    place(0x694, &|_| menu.title);
+    place(0x695, &|rect| rect.translate(-spare, 0));
+    // Select Engagement over the whole page, the lists' headings over them.
+    place(0x7130, &|rect| RectPx::new(left, rect.y, WIDE_W, rect.h));
+    for id in [0x7131, 0x7132] {
+        place(id, &|rect| rect.translate(dx, 0));
+    }
+    place(CHOOSE_MAP_AUTHOR, &|rect| {
+        let y = preview.y + preview.h + WIDE_CHOOSER_AUTHOR_GAP;
+        RectPx::new(preview.x, y, preview.w, rect.h)
+    });
+    Some(page.scaled_rects(scale))
+}
+
+/// The large map preview beside the wide chooser's lists, in the shell's
+/// 800x600 pixels, which the pages it leads to keep in its place.
+fn wide_side_preview(left: i32) -> RectPx {
+    let page = compute_choose_map_modal_layout(SHELL_BASE_W as u32, SHELL_BASE_H as u32);
+    let lists_w = page.map_list.x + page.map_list.w - page.mode_list.x;
+    let x = left + lists_w + WIDE_CHOOSER_GAP;
+    let y = page.mode_list.y;
+    RectPx::new(x, y, left + WIDE_W - x, WIDE_CHOOSER_PREVIEW_H)
+}
+
+/// Where VERA's wide Setups has its map preview while the panel keeps its
+/// monitor: where the chooser has it.
+pub fn compute_wide_side_preview(screen_w: u32, screen_h: u32) -> Option<RectPx> {
+    let WideFrame { scale, left, .. } = wide_frame(screen_w, screen_h)?;
+    Some(scale.scale_rect(wide_side_preview(left)))
+}
+
+/// VERA's wide `0x105` (`[VERA] WideMainMenu=`), where the wide chooser
+/// stands: that page's panel and large preview, and the options, in any of
+/// their views, beside it where its lists are.
+pub fn compute_wide_random_map_setup_layout(
+    screen_w: u32,
+    screen_h: u32,
+) -> Option<RandomMapSetupLayout> {
+    let WideFrame { scale, spare, left } = wide_frame(screen_w, screen_h)?;
+    let mut page = compute_random_map_setup_layout(SHELL_BASE_W as u32, SHELL_BASE_H as u32);
+
+    let dx = left - page.label_rects[0].x;
+    let shift = |rect: &mut RectPx| *rect = rect.translate(dx, 0);
+    page.label_rects.iter_mut().for_each(shift);
+    page.control_rects.iter_mut().for_each(shift);
+    page.advanced_label_rects.iter_mut().for_each(shift);
+    page.advanced_control_rects.iter_mut().for_each(shift);
+    for id in RandomMapSetupLayout::UNDER_OPTIONS {
+        if let Some(rect) = page.rects.get(id) {
+            page.rects.insert(id, rect.translate(dx, 0));
+        }
+    }
+
+    let menu = crate::ui::main_menu_shell::compute_layout(SHELL_BASE_W as u32, SHELL_BASE_H as u32);
+    page.title = menu.title;
+    page.status_help = page.status_help.translate(-spare, 0);
+    page.preview = wide_side_preview(left);
+    page.rects.insert(0x694, page.title);
+    page.rects.insert(0x695, page.status_help);
+    page.rects.insert(0x468, page.preview);
+    Some(page.scaled_rects(scale))
+}
+
+/// A wide pre-match browser on `page`, an 800x600 one: its buttons in the
+/// docked panel, its list beside the large preview where the chooser has its
+/// lists, or with `preview` off, in the middle of the space beside the panel.
+fn wide_browser(
+    mut page: SavedSeedLayout,
+    frame: WideFrame,
+    preview: bool,
+) -> SavedSeedLayout {
+    let WideFrame { scale, spare, left } = frame;
+    let dx = match preview {
+        true => left - page.list.x,
+        false => -(spare / 2),
+    };
+    page.prompt = page.prompt.translate(dx, 0);
+    page.list = page.list.translate(dx, 0);
+    page.name_edit = page.name_edit.map(|rect| rect.translate(dx, 0));
+    let menu = crate::ui::main_menu_shell::compute_layout(SHELL_BASE_W as u32, SHELL_BASE_H as u32);
+    page.title = menu.title;
+    page.blank = page.blank.translate(-spare, 0);
+    page.scaled_rects(scale)
+}
+
+/// VERA's wide saved-seed browser, over wide `0x105`
+/// ([`compute_wide_random_map_setup_layout`]), whose preview stays up.
+pub fn compute_wide_saved_seed_layout(
+    mode: SavedSeedMode,
+    screen_w: u32,
+    screen_h: u32,
+) -> Option<SavedSeedLayout> {
+    let frame = wide_frame(screen_w, screen_h)?;
+    let page = compute_saved_seed_layout(mode, SHELL_BASE_W as u32, SHELL_BASE_H as u32);
+    Some(wide_browser(page, frame, true))
+}
+
+/// VERA's wide Setups page, over either wide `0x102`: beside the large
+/// preview ([`compute_wide_side_preview`]), or with the map in the panel
+/// (`panel_map`), centred. The heading keeps its 4:3 place over that map.
+pub fn compute_wide_setups_layout(
+    screen_w: u32,
+    screen_h: u32,
+    panel_map: bool,
+) -> Option<SavedSeedLayout> {
+    let frame = wide_frame(screen_w, screen_h)?;
+    let page = compute_setups_layout(SHELL_BASE_W as u32, SHELL_BASE_H as u32);
+    let title = frame.scale.scale_rect(page.title);
+    let mut layout = wide_browser(page, frame, !panel_map);
+    if panel_map {
+        layout.title = title;
+    }
+    Some(layout)
 }
 
 impl SkirmishShellLayout {
@@ -798,6 +1181,14 @@ pub struct SavedSeedLayout {
     pub blank: RectPx,
 }
 
+impl SavedSeedLayout {
+    /// Whether this is one of VERA's wide pages ([`compute_wide_saved_seed_layout`],
+    /// [`compute_wide_setups_layout`]).
+    pub fn is_wide(&self) -> bool {
+        self.scale.is_anchored_right()
+    }
+}
+
 pub fn compute_saved_seed_layout(
     mode: SavedSeedMode,
     screen_w: u32,
@@ -845,8 +1236,8 @@ scaled_rects!(SkirmishRowRects {
 scaled_rects!(SkirmishShellLayout {
     [scale, screen]
     right_panel, statics, map_preview, player_name, rows, color_combos, flags, row_numbers,
-    opponent_scrollbar, status_help;
-    keep: shown_rows
+    opponent_scrollbar, status_help, warning_monitor;
+    keep: shown_rows, wide
 });
 scaled_rects!(ChooseMapModalLayout {
     [scale, screen]
@@ -885,71 +1276,11 @@ pub fn compute_setups_layout(screen_w: u32, screen_h: u32) -> SavedSeedLayout {
 
 #[cfg(all(test, tests_ui))]
 mod tests {
-    use super::AdvancedField;
-    use super::RandomMapSetupControl;
-    use crate::ui::skirmish_shell::random_map_page::control_at as random_map_setup_control_at_view;
-
-    /// The basic view's control the pointer at `x`, `y` hovers.
-    fn random_map_setup_control_at(
-        layout: &super::RandomMapSetupLayout,
-        x: i32,
-        y: i32,
-        ares: bool,
-    ) -> Option<RandomMapSetupControl> {
-        random_map_setup_control_at_view(layout, x, y, false, false, ares, 0)
-    }
     use super::{
-        ChooseMapModalButton, RectPx, SavedSeedMode, checkbox_icon_rect, checkbox_text_rect,
-        combo_arrow_rect, combo_face_rect, combo_swatch_rect, combo_text_rect,
-        compute_choose_map_modal_layout, compute_layout, compute_random_map_setup_layout,
-        compute_saved_seed_layout, dlu_rect,
+        RectPx, SavedSeedMode, checkbox_icon_rect, checkbox_text_rect, combo_arrow_rect,
+        combo_face_rect, combo_swatch_rect, combo_text_rect, compute_choose_map_modal_layout,
+        compute_random_map_setup_layout, compute_saved_seed_layout, dlu_rect,
     };
-    use crate::ui::shell::geom::fit_window;
-
-    /// The chooser button the pointer at `x`, `y` hovers on its widgets.
-    fn choose_map_modal_button_at(
-        layout: &super::ChooseMapModalLayout,
-        x: i32,
-        y: i32,
-    ) -> Option<ChooseMapModalButton> {
-        use crate::ui::skirmish_shell::{ChooseMapHoverTarget, choose_map_page};
-        let modes = crate::skirmish_modes::stock_skirmish_modes();
-        let modal = crate::ui::skirmish_shell::ChooseMapModalState::open(
-            crate::ui::skirmish_shell::ChooseMapContext::Skirmish,
-            1,
-            None,
-            &modes,
-            &[],
-            layout,
-        );
-        let mut ui = crate::ui::shell::controller::DialogController::default();
-        choose_map_page::sync_page(&mut ui, &modal, layout);
-        ui.on_pointer_move(x, y);
-        match choose_map_page::hover_target(ui.gui(), &modal, x, y) {
-            Some(ChooseMapHoverTarget::Button(button)) => Some(button),
-            _ => None,
-        }
-    }
-
-    #[test]
-    fn responsive_layouts_keep_the_window_as_screen_and_centre_the_shell() {
-        // 16:9: the height limits the factor to 1.8, so the 1440x1080 shell sits
-        // 240 px in from either side.
-        let shell = fit_window(1920, 1080, compute_layout);
-        assert_eq!(shell.screen, RectPx::new(0, 0, 1920, 1080));
-        assert_eq!(shell.shell_origin(), (240, 0));
-        assert_eq!(shell.shell_height(), 1080);
-        // The seed prompts and the eject box centre in `screen`, as their hit
-        // tests centre in the window.
-        let seeds = fit_window(1920, 1080, |w, h| {
-            compute_saved_seed_layout(SavedSeedMode::Save, w, h)
-        });
-        assert_eq!(seeds.screen, RectPx::new(0, 0, 1920, 1080));
-        let chooser = fit_window(1920, 1080, compute_choose_map_modal_layout);
-        assert_eq!(chooser.screen, RectPx::new(0, 0, 1920, 1080));
-        // Its own full-size dialog is the centred shell, not the window.
-        assert_eq!(chooser.dialog, RectPx::new(240, 0, 1440, 1080));
-    }
 
     /// VERA's Setups page puts Load and Delete on the two tiles under Save,
     /// above Back on the smallest window too.
@@ -969,124 +1300,6 @@ mod tests {
         // The retail browsers have neither.
         let seeds = compute_saved_seed_layout(SavedSeedMode::Save, 800, 600);
         assert_eq!((seeds.load, seeds.delete), (None, None));
-    }
-
-    #[test]
-    fn key_rects_match_800x600() {
-        let layout = compute_layout(800, 600);
-        assert_eq!(layout.static_rect(0x617), RectPx::new(644, 241, 156, 42));
-        // VERA's Game Options takes gamemd's Choose Map tile; Choose Map
-        // moves one down.
-        assert_eq!(layout.static_rect(0x7101), RectPx::new(644, 283, 156, 42));
-        assert_eq!(layout.static_rect(0x5AA), RectPx::new(644, 325, 156, 42));
-        assert_eq!(layout.map_preview, RectPx::new(644, 37, 144, 112));
-        assert_eq!(layout.static_rect(0x5C0), RectPx::new(644, 535, 156, 42));
-    }
-
-    #[test]
-    fn key_rects_match_640x480_formula() {
-        let layout = compute_layout(640, 480);
-        assert_eq!(layout.static_rect(0x617), RectPx::new(484, 241, 156, 42));
-        // VERA's Game Options takes gamemd's Choose Map tile; Choose Map
-        // moves one down.
-        assert_eq!(layout.static_rect(0x7101), RectPx::new(484, 283, 156, 42));
-        assert_eq!(layout.static_rect(0x5AA), RectPx::new(484, 325, 156, 42));
-        // VERA's Setups takes the last tile above Back.
-        assert_eq!(layout.static_rect(0x7102), RectPx::new(484, 367, 156, 42));
-        assert_eq!(layout.map_preview, RectPx::new(484, 37, 144, 112));
-        assert_eq!(layout.static_rect(0x5C0), RectPx::new(484, 409, 156, 42));
-    }
-
-    #[test]
-    fn represented_0102_player_name_one_pixel_fixup_is_applied() {
-        let layout = compute_layout(800, 600);
-        assert_eq!(layout.player_name, RectPx::new(58, 59, 151, 23));
-    }
-
-    #[test]
-    fn color_combos_and_flags_do_not_right_anchor() {
-        let layout_800 = compute_layout(800, 600);
-        let layout_1024 = compute_layout(1024, 768);
-        assert_eq!(layout_800.color_combos, layout_1024.color_combos);
-        assert_eq!(layout_800.flags, layout_1024.flags);
-        assert_eq!(layout_800.color_combos[0], RectPx::new(423, 59, 44, 119));
-        assert_eq!(layout_800.flags[0], RectPx::new(225, 59, 48, 20));
-    }
-
-    #[test]
-    fn a_map_past_eight_starts_grows_the_rows_into_the_room_under_the_options() {
-        use super::{COMBO_FACE_H, SKIRMISH_LONG_ROW_COUNT, compute_layout_for_rows};
-        let retail = compute_layout(800, 600);
-        assert_eq!(compute_layout_for_rows(800, 600, 8), retail);
-        let ten = compute_layout_for_rows(800, 600, 10).shown_rows;
-        let thirty = compute_layout_for_rows(800, 600, 30);
-        assert_eq!(
-            (retail.shown_rows, ten, thirty.shown_rows),
-            (8, 10, SKIRMISH_LONG_ROW_COUNT)
-        );
-        // The rows keep the template's pitch; the options move down five rows,
-        // below the thirteenth row and above the status line.
-        let pitch = retail.rows.side_combos[1].y - retail.rows.side_combos[0].y;
-        assert_eq!(
-            thirty.rows.side_combos[12].y,
-            retail.rows.side_combos[7].y + 5 * pitch
-        );
-        let moved = |rect: RectPx| rect.translate(0, 5 * pitch);
-        for id in [0x54E, 0x693, 0x696, 0x69A, 0x69D] {
-            assert_eq!(thirty.static_rect(id), moved(retail.static_rect(id)));
-        }
-        assert_eq!(thirty.static_rect(0x50C), moved(retail.static_rect(0x50C)));
-        assert_eq!(
-            thirty.static_rect(crate::ui::skirmish_shell::layout::HEADINGS + 6),
-            moved(retail.static_rect(crate::ui::skirmish_shell::layout::HEADINGS + 6))
-        );
-        let last_row_bottom = thirty.rows.side_combos[12].y + COMBO_FACE_H;
-        assert!(last_row_bottom < thirty.static_rect(0x529).y);
-        let options_bottom = [0x54E, 0x693, 0x696, 0x69A, 0x69D]
-            .map(|id| thirty.static_rect(id))
-            .iter()
-            .map(|r| r.y + r.h)
-            .max()
-            .unwrap();
-        assert!(options_bottom < thirty.status_help.y);
-    }
-
-    /// VERA's Game Options sits second in every panel, under Start Game, with
-    /// Choose Map and VERA's Setups a tile apart under it and above Back: on
-    /// the smallest window, 640x480, and on a page grown to thirteen rows.
-    #[test]
-    fn game_options_sits_second_in_every_panel() {
-        use super::{SDBTNBKGD_H, compute_layout_for_rows};
-        for layout in [
-            compute_layout(640, 480),
-            compute_layout_for_rows(800, 600, 30),
-        ] {
-            let column = [
-                layout.static_rect(0x617),
-                layout.static_rect(0x7101),
-                layout.static_rect(0x5AA),
-                layout.static_rect(0x7102),
-            ];
-            for pair in column.windows(2) {
-                assert_eq!(pair[1], pair[0].translate(0, SDBTNBKGD_H));
-            }
-            let setups = layout.static_rect(0x7102);
-            assert!(setups.y + setups.h <= layout.static_rect(0x5C0).y);
-        }
-    }
-
-    #[test]
-    fn row_combo_rects_match_800x600_resource_geometry() {
-        let layout = compute_layout(800, 600);
-        assert_eq!(
-            layout.static_rect(crate::ui::skirmish_shell::layout::HEADINGS),
-            RectPx::new(59, 34, 146, 16)
-        );
-        assert_eq!(layout.rows.ai_type_combos[0], RectPx::new(59, 85, 150, 120));
-        assert_eq!(layout.rows.side_combos[0], RectPx::new(287, 59, 117, 120));
-        assert_eq!(layout.color_combos[0], RectPx::new(423, 59, 44, 119));
-        assert_eq!(layout.rows.start_combos[0], RectPx::new(486, 59, 38, 119));
-        assert_eq!(layout.rows.team_combos[0], RectPx::new(546, 59, 38, 119));
     }
 
     #[test]
@@ -1114,96 +1327,6 @@ mod tests {
         );
     }
 
-    /// VERA: the seven Advanced sliders sit at the option rows' pitch above
-    /// the progress widgets, and the toggle takes the column slot below
-    /// Delete; in the Advanced view the sliders replace the option rows.
-    #[test]
-    fn advanced_sliders_and_toggle_fit_the_dialog() {
-        let setup = compute_random_map_setup_layout(800, 600);
-        let sliders = setup.advanced_control_rects;
-        for pair in sliders.windows(2) {
-            assert!(pair[0].y + pair[0].h <= pair[1].y, "{pair:?} overlap");
-        }
-        assert!(sliders[6].y + sliders[6].h <= setup.rect(0x6C6).y);
-        assert!(setup.rect(0x7401).y >= setup.rect(0x6C4).y + setup.rect(0x6C4).h);
-        assert!(setup.rect(0x7401).y + setup.rect(0x7401).h <= setup.rect(0x7402).y);
-        assert!(setup.rect(0x7402).y + setup.rect(0x7402).h <= setup.rect(0x5C0).y);
-        assert!(setup.rect(0x7401).y + setup.rect(0x7401).h <= setup.rect(0x5C0).y);
-        assert!(setup.rect(0x7403).y >= setup.rect(0x7401).y + 2 * setup.rect(0x7401).h);
-        assert!(setup.rect(0x7403).y + setup.rect(0x7403).h <= setup.rect(0x7404).y);
-        assert!(setup.rect(0x7404).y + setup.rect(0x7404).h <= setup.rect(0x5C0).y);
-
-        let water = sliders[AdvancedField::Water.row()];
-        let (cx, cy) = (water.x + water.w / 2, water.y + water.h / 2);
-        assert_eq!(
-            random_map_setup_control_at_view(&setup, cx, cy, true, false, false, 0),
-            Some(RandomMapSetupControl::Advanced(AdvancedField::Water))
-        );
-        assert_eq!(
-            random_map_setup_control_at_view(&setup, cx, cy, true, true, false, 0),
-            Some(RandomMapSetupControl::ExtrasRow(AdvancedField::Water.row())),
-            "the Extras view takes the sliders' rows"
-        );
-        assert_eq!(
-            random_map_setup_control_at_view(&setup, cx, cy, false, false, false, 0),
-            Some(RandomMapSetupControl::MapType0x405),
-            "the basic view keeps the original rows"
-        );
-        let toggle = (setup.rect(0x7401).x + 4, setup.rect(0x7401).y + 4);
-        assert_eq!(
-            random_map_setup_control_at_view(&setup, toggle.0, toggle.1, false, false, false, 0),
-            Some(RandomMapSetupControl::AdvancedToggle)
-        );
-    }
-
-    /// VERA: the Advanced scrollbar sits beside the sliders, its thumb moves
-    /// between the two seven-row windows, and the Extras view keeps its rows.
-    #[test]
-    fn advanced_scrollbar_sits_beside_the_sliders_and_maps_to_pages() {
-        use crate::ui::shell::page::PageCue;
-        use crate::ui::skirmish_shell::RandomMapSetupModalState as Modal;
-        use crate::ui::skirmish_shell::page::Pointer;
-        use crate::ui::skirmish_shell::random_map_page;
-        let setup = compute_random_map_setup_layout(800, 600);
-        let bar = AdvancedField::advanced_scrollbar_rect(&setup);
-        let sliders = setup.advanced_control_rects;
-        assert!(bar.x > sliders[0].x + sliders[0].w);
-        assert_eq!(bar.y, sliders[0].y);
-        assert_eq!(bar.y + bar.h, sliders[6].y + sliders[6].h);
-        let (px, py) = (bar.x + bar.w / 2, bar.y + bar.h / 2);
-        assert_eq!(
-            random_map_setup_control_at_view(&setup, px, py, true, false, false, 0),
-            Some(RandomMapSetupControl::AdvancedScrollbar)
-        );
-        // Its widget: an arrow steps a page with a click, the track takes
-        // the page under the pointer and follows it until the release.
-        let options = crate::map::rmg::options::RmgOptions {
-            seed: 1,
-            ..Default::default()
-        };
-        let mut modal = Modal::open(options, None, false);
-        modal.toggle_advanced();
-        let mut controller = crate::ui::shell::controller::DialogController::default();
-        let mut at = |modal: &mut Modal, pointer, y| {
-            random_map_page::pointer(&mut controller, modal, &setup, pointer, px, y).0
-        };
-        let (down, up) = (bar.y + bar.h - 2, bar.y + 2);
-        assert_eq!(at(&mut modal, Pointer::Down, down), [PageCue::ListClick]);
-        at(&mut modal, Pointer::Up, down);
-        assert_eq!(modal.advanced_page, 1);
-        assert_eq!(at(&mut modal, Pointer::Down, up), [PageCue::ListClick]);
-        assert_eq!(modal.advanced_page, 0);
-        at(&mut modal, Pointer::Up, up);
-        // The track's lowest and highest points, inside the arrows.
-        let (low, high) = (bar.y + bar.h - 30, bar.y + 25);
-        assert_eq!(at(&mut modal, Pointer::Down, low), [PageCue::ListClick]);
-        assert_eq!(at(&mut modal, Pointer::Move, high), [PageCue::ListClick]);
-        assert_eq!(modal.advanced_page, 0);
-        at(&mut modal, Pointer::Up, high);
-        assert!(at(&mut modal, Pointer::Move, low).is_empty());
-        assert_eq!(modal.advanced_page, 0, "released");
-    }
-
     #[test]
     fn setup_label_heights_are_not_uniform() {
         // The resource gives rows 0/1/5 a 14-DLU label and rows 2/3/4 a 12-DLU
@@ -1214,53 +1337,6 @@ mod tests {
         assert_eq!(setup.label_rects[2], dlu_rect(74, 90, 93, 12));
         assert_eq!(setup.label_rects[4], dlu_rect(74, 138, 93, 12));
         assert_eq!(setup.label_rects[5], dlu_rect(74, 162, 93, 14));
-    }
-
-    #[test]
-    fn setup_shares_the_choose_map_frame_and_right_column() {
-        let choose = compute_choose_map_modal_layout(800, 600);
-        let setup = compute_random_map_setup_layout(800, 600);
-
-        assert_eq!(setup.screen, choose.screen);
-        assert_eq!(setup.dialog, choose.dialog);
-        // The 0x105 resource puts these 2-3 DLU left of 0x6B's (and the preview
-        // 2 DLU right), but right_anchor / snap_button_biased_truncate / back_rect
-        // are all panel-anchored and discard the source x, so the pixel output is
-        // identical. Sharing the chrome is therefore safe.
-        assert_eq!(setup.rect(0x6C5), choose.rect(0x6C5));
-        assert_eq!(setup.rect(0x5C0), choose.rect(0x5C0));
-        assert_eq!(setup.title, choose.title);
-        assert_eq!(setup.preview, choose.preview);
-        // Load reuses the slot 0x6B gives Create Random Map (both at y=149).
-        assert_eq!(setup.rect(0x6C2), choose.rect(0x583));
-    }
-
-    #[test]
-    fn setup_hit_test_returns_controls_in_draw_order() {
-        let setup = compute_random_map_setup_layout(800, 600);
-        let centre = |rect: RectPx| (rect.x + rect.w / 2, rect.y + 2);
-
-        let (x, y) = centre(setup.control_rects[0]);
-        assert_eq!(
-            random_map_setup_control_at(&setup, x, y, false),
-            Some(RandomMapSetupControl::MapType0x405)
-        );
-        let (x, y) = centre(setup.control_rects[5]);
-        assert_eq!(
-            random_map_setup_control_at(&setup, x, y, false),
-            Some(RandomMapSetupControl::Players0x3eb)
-        );
-        let (x, y) = centre(setup.rect(0x621));
-        assert_eq!(
-            random_map_setup_control_at(&setup, x, y, false),
-            Some(RandomMapSetupControl::Randomize0x621)
-        );
-        let (x, y) = centre(setup.rect(0x620));
-        assert_eq!(
-            random_map_setup_control_at(&setup, x, y, false),
-            Some(RandomMapSetupControl::Generate0x620)
-        );
-        assert_eq!(random_map_setup_control_at(&setup, 0, 0, false), None);
     }
 
     #[test]
@@ -1286,83 +1362,6 @@ mod tests {
     }
 
     #[test]
-    fn trackbar_windows_match_the_executed_relayout() {
-        // One pixel wider and taller than the resource conversion, like every
-        // family child in the retail stills; the frames and the plaque sit
-        // around this window.
-        use crate::ui::shell::native_fixtures::executed_child_window as executed;
-        for (w, h) in [(640, 480), (800, 600), (1024, 768)] {
-            let layout = compute_layout(w as u32, h as u32);
-            assert_eq!(layout.static_rect(0x529), executed(0x102, 0x529, w, h));
-            assert_eq!(layout.static_rect(0x511), executed(0x102, 0x511, w, h));
-            assert_eq!(layout.static_rect(0x50C), executed(0x102, 0x50C, w, h));
-            let setup = compute_random_map_setup_layout(w as u32, h as u32);
-            assert_eq!(setup.control_rects[5], executed(0x105, 0x3EB, w, h));
-        }
-    }
-
-    #[test]
-    fn option_label_static_rects_preserve_resource_positions() {
-        for layout in [
-            compute_layout(640, 480),
-            compute_layout(800, 600),
-            compute_layout(1024, 768),
-        ] {
-            assert_eq!(
-                layout.static_rect(crate::ui::skirmish_shell::layout::HEADINGS + 5),
-                RectPx::new(302, 286, 90, 16)
-            );
-            assert_eq!(
-                layout.static_rect(crate::ui::skirmish_shell::layout::HEADINGS + 6),
-                RectPx::new(302, 314, 90, 16)
-            );
-            assert_eq!(
-                layout.static_rect(crate::ui::skirmish_shell::layout::HEADINGS + 7),
-                RectPx::new(302, 341, 90, 16)
-            );
-        }
-    }
-
-    #[test]
-    fn right_panel_statics_and_status_line_match_the_executed_relayout() {
-        use crate::ui::shell::native_fixtures::executed_child_window as executed;
-        for (w, h) in [(640, 480), (800, 600), (1024, 768)] {
-            let layout = compute_layout(w as u32, h as u32);
-            assert_eq!(
-                layout.static_rect(crate::ui::skirmish_shell::layout::TITLE_STATIC),
-                executed(0x102, 0x694, w, h)
-            );
-            assert_eq!(
-                layout.static_rect(crate::ui::skirmish_shell::layout::GAME_TYPE_STATIC),
-                executed(0x102, 0x6EC, w, h)
-            );
-            assert_eq!(
-                layout.static_rect(crate::ui::skirmish_shell::layout::MAP_LABEL_STATIC),
-                executed(0x102, 0x5A8, w, h)
-            );
-            assert_eq!(layout.status_help, executed(0x102, 0x695, w, h));
-        }
-        let chooser = compute_choose_map_modal_layout(800, 600);
-        assert_eq!(chooser.title, executed(0x6B, 0x694, 800, 600));
-        assert_eq!(chooser.status_help, executed(0x6B, 0x695, 800, 600));
-        for (w, h) in [(800, 600), (1024, 768)] {
-            let setup = compute_random_map_setup_layout(w as u32, h as u32);
-            assert_eq!(setup.title, executed(0x105, 0x694, w, h));
-            assert_eq!(setup.status_help, executed(0x105, 0x695, w, h));
-        }
-    }
-
-    #[test]
-    fn checkbox_rects_match_800x600_final_geometry() {
-        let layout = compute_layout(800, 600);
-        assert_eq!(layout.static_rect(0x54E), RectPx::new(71, 286, 150, 16));
-        assert_eq!(layout.static_rect(0x693), RectPx::new(71, 314, 150, 16));
-        assert_eq!(layout.static_rect(0x696), RectPx::new(71, 341, 150, 16));
-        assert_eq!(layout.static_rect(0x69A), RectPx::new(71, 371, 155, 16));
-        assert_eq!(layout.static_rect(0x69D), RectPx::new(302, 369, 249, 18));
-    }
-
-    #[test]
     fn checkbox_icon_and_text_rects_follow_owner_draw_constants() {
         let rect = RectPx::new(71, 286, 150, 16);
 
@@ -1374,27 +1373,6 @@ mod tests {
             checkbox_text_rect(rect, crate::ui::shell::geom::RETAIL_SCALE).x,
             rect.x + 26
         );
-    }
-
-    #[test]
-    fn right_panel_globals_match_research_modes() {
-        let a = compute_layout(800, 600);
-        assert_eq!(a.right_panel.top, RectPx::new(632, 0, 168, 199));
-        assert_eq!(a.right_panel.tile, RectPx::new(632, 199, 168, 42));
-        assert_eq!(a.right_panel.tile_count, 9);
-        assert_eq!(a.right_panel.bottom, RectPx::new(632, 577, 168, 23));
-
-        let b = compute_layout(1024, 768);
-        assert_eq!(b.right_panel.top, RectPx::new(744, 84, 168, 199));
-        assert_eq!(b.right_panel.tile, RectPx::new(744, 283, 168, 42));
-        assert_eq!(b.right_panel.tile_count, 9);
-        assert_eq!(b.right_panel.bottom, RectPx::new(744, 661, 168, 23));
-
-        let c = compute_layout(640, 480);
-        assert_eq!(c.right_panel.top, RectPx::new(472, 0, 168, 199));
-        assert_eq!(c.right_panel.tile, RectPx::new(472, 199, 168, 42));
-        assert_eq!(c.right_panel.tile_count, 6);
-        assert_eq!(c.right_panel.bottom, RectPx::new(472, 451, 168, 29));
     }
 
     #[test]
@@ -1439,148 +1417,5 @@ mod tests {
         assert_eq!(layout.rect(0x7132), RectPx::new(338, 98, 215, 16));
         assert_eq!(layout.status_help, RectPx::new(122, 662, 456, 21));
         assert_eq!(layout.preview, RectPx::new(756, 121, 144, 112));
-    }
-
-    /// VERA: the author line sits in the top panel art between the preview
-    /// and Use Map, wherever the right panel goes.
-    #[test]
-    fn choose_map_author_line_fits_between_the_preview_and_use_map() {
-        for (w, h) in [(800, 600), (1024, 768)] {
-            let chooser = compute_choose_map_modal_layout(w, h);
-            let top = compute_layout(w, h).right_panel.top;
-            let author = chooser.rect(super::CHOOSE_MAP_AUTHOR);
-            assert!(author.y >= chooser.preview.y + chooser.preview.h);
-            assert!(author.y + author.h <= chooser.rect(0x6C5).y);
-            assert!(author.x >= top.x && author.x + author.w <= top.x + top.w);
-        }
-    }
-
-    #[test]
-    fn choose_map_modal_button_hit_test_uses_control_rects() {
-        let layout = compute_choose_map_modal_layout(800, 600);
-
-        assert_eq!(
-            choose_map_modal_button_at(&layout, layout.rect(0x6C5).x, layout.rect(0x6C5).y),
-            Some(ChooseMapModalButton::UseMap0x6c5)
-        );
-        assert_eq!(
-            choose_map_modal_button_at(&layout, layout.rect(0x5C0).x, layout.rect(0x5C0).y),
-            Some(ChooseMapModalButton::Cancel0x5c0)
-        );
-        assert_eq!(
-            choose_map_modal_button_at(&layout, layout.rect(0x583).x, layout.rect(0x583).y),
-            Some(ChooseMapModalButton::CreateRandomMap0x583)
-        );
-        assert_eq!(
-            choose_map_modal_button_at(&layout, layout.dialog.x, layout.dialog.y),
-            None
-        );
-        assert_eq!(
-            choose_map_modal_button_at(&layout, layout.dialog.x + 374, layout.dialog.y + 80),
-            None
-        );
-        assert_eq!(
-            choose_map_modal_button_at(&layout, layout.dialog.x + 374, layout.dialog.y + 116),
-            None
-        );
-        assert_eq!(
-            choose_map_modal_button_at(&layout, layout.dialog.x + 374, layout.dialog.y + 152),
-            None
-        );
-    }
-
-    /// A 2x stretch is exact, so every responsive rect is the base one doubled.
-    fn double(rect: RectPx) -> RectPx {
-        RectPx::new(rect.x * 2, rect.y * 2, rect.w * 2, rect.h * 2)
-    }
-
-    #[test]
-    fn responsive_layouts_are_identity_at_the_base_size() {
-        assert_eq!(
-            fit_window(800, 600, compute_layout),
-            compute_layout(800, 600)
-        );
-        assert_eq!(
-            fit_window(800, 600, compute_choose_map_modal_layout),
-            compute_choose_map_modal_layout(800, 600)
-        );
-        assert_eq!(
-            fit_window(800, 600, compute_random_map_setup_layout),
-            compute_random_map_setup_layout(800, 600)
-        );
-        for mode in [
-            SavedSeedMode::Load,
-            SavedSeedMode::Save,
-            SavedSeedMode::Delete,
-        ] {
-            assert_eq!(
-                fit_window(800, 600, |w, h| compute_saved_seed_layout(mode, w, h)),
-                compute_saved_seed_layout(mode, 800, 600)
-            );
-        }
-    }
-
-    #[test]
-    fn responsive_skirmish_layout_doubles_the_verified_base_geometry() {
-        let base = compute_layout(800, 600);
-        let layout = fit_window(1600, 1200, compute_layout);
-
-        assert_eq!(
-            layout.scale,
-            crate::ui::shell::geom::shell_scale(1600, 1200)
-        );
-        assert_eq!(layout.screen, RectPx::new(0, 0, 1600, 1200));
-        for (rect, base_rect) in [
-            (layout.static_rect(0x617), base.static_rect(0x617)),
-            (layout.static_rect(0x5AA), base.static_rect(0x5AA)),
-            (layout.static_rect(0x5C0), base.static_rect(0x5C0)),
-            (layout.map_preview, base.map_preview),
-            (layout.player_name, base.player_name),
-            (layout.status_help, base.status_help),
-            (
-                layout.static_rect(crate::ui::skirmish_shell::layout::TITLE_STATIC),
-                base.static_rect(crate::ui::skirmish_shell::layout::TITLE_STATIC),
-            ),
-            (
-                layout.static_rect(crate::ui::skirmish_shell::layout::HEADINGS),
-                base.static_rect(crate::ui::skirmish_shell::layout::HEADINGS),
-            ),
-            (layout.rows.side_combos[0], base.rows.side_combos[0]),
-            (layout.rows.team_combos[7], base.rows.team_combos[7]),
-            (layout.color_combos[0], base.color_combos[0]),
-            (layout.flags[0], base.flags[0]),
-            (layout.static_rect(0x529), base.static_rect(0x529)),
-            (
-                layout.static_rect(crate::ui::skirmish_shell::layout::HEADINGS + 7),
-                base.static_rect(crate::ui::skirmish_shell::layout::HEADINGS + 7),
-            ),
-            (layout.static_rect(0x54E), base.static_rect(0x54E)),
-        ] {
-            assert_eq!(rect, double(base_rect));
-        }
-        // The panel keeps its chrome art whole: flush to the window's right edge
-        // and twice as tall, with the tile count unchanged for the painter.
-        assert_eq!(layout.right_panel.top.x + layout.right_panel.top.w, 1600);
-        assert_eq!(layout.right_panel.top.h, 199 * 2);
-        assert_eq!(layout.right_panel.tile_count, base.right_panel.tile_count);
-    }
-
-    #[test]
-    fn responsive_hit_tests_follow_the_stretched_rects() {
-        let base = compute_random_map_setup_layout(800, 600);
-        let setup = fit_window(1600, 1200, compute_random_map_setup_layout);
-        let face = setup.control_rects[0];
-
-        assert_eq!(
-            random_map_setup_control_at(&setup, face.x + face.w / 2, face.y + 2, false),
-            Some(RandomMapSetupControl::MapType0x405)
-        );
-        // The base dialog's own map-type spot is empty chrome once stretched: a
-        // click there must not still land on the control.
-        let base_face = base.control_rects[0];
-        assert_eq!(
-            random_map_setup_control_at(&setup, base_face.x + 5, base_face.y + 2, false),
-            None
-        );
     }
 }

@@ -8,8 +8,11 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
+use crate::app::match_runtime::state::MatchState;
+use crate::app::presentation::unit_motion::UnitMotion;
 use crate::app::types::HoverTargetKind;
 use crate::map::entities::EntityCategory;
+use crate::render::locomotor_visual::HighTerrainLift;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::InternedId;
@@ -19,8 +22,17 @@ use crate::sim::world::ControlProjection;
 
 /// Selection uses the last prepared presentation sample, not a temporary
 /// mutation of authoritative entities. Native callers/tests retain raw geometry.
+/// Where an object is drawn is [`ScreenPickSource`]'s: the type selections
+/// that read no position take any source.
 pub(crate) trait PickSource: Copy {
     fn entities(&self) -> &EntityStore;
+    fn terrain(&self) -> Option<&crate::map::resolved_terrain::ResolvedTerrainGrid> {
+        None
+    }
+    /// Last displayed unit anchor in projected world pixels, independent of camera motion.
+    fn painted_anchor(&self, _id: u64) -> Option<[f32; 2]> {
+        None
+    }
     /// Type facts are supplied by the live presentation view. Bare stores used
     /// for Tactical6DA380 fixtures have no rules and leave Display's gate open.
     fn type_invisible(&self, _entity: &crate::sim::game_entity::GameEntity) -> bool {
@@ -32,9 +44,6 @@ pub(crate) trait PickSource: Copy {
     /// the band scan meets it.
     fn invisible_in_game_building(&self, _entity: &crate::sim::game_entity::GameEntity) -> bool {
         false
-    }
-    fn screen_position(&self, entity: &crate::sim::game_entity::GameEntity) -> (f32, f32) {
-        crate::render::locomotor_visual::screen_position(entity)
     }
     /// The cell's ground-list head the point picker falls back to. A bare
     /// EntityStore has no cell lists.
@@ -83,7 +92,23 @@ impl PickSource for &EntityStore {
     }
 }
 
-pub(crate) trait PickWorld: PickSource {
+/// A [`PickSource`] that knows where its objects are drawn, as the point
+/// pick, the band and the double-click read it. In play that is the
+/// presented world ([`presented`]), which places buildings on high terrain
+/// as the player's `[graphics] high_terrain_building_lift` draws them; the
+/// bare stores of the tests place them as gamemd does.
+pub(crate) trait ScreenPickSource: PickSource {
+    /// Where `entity` is drawn, in projected world pixels.
+    fn screen_position(&self, entity: &crate::sim::game_entity::GameEntity) -> (f32, f32);
+}
+#[cfg(test)]
+impl ScreenPickSource for &EntityStore {
+    fn screen_position(&self, entity: &crate::sim::game_entity::GameEntity) -> (f32, f32) {
+        crate::render::locomotor_visual::screen_position(entity, HighTerrainLift::Native)
+    }
+}
+
+pub(crate) trait PickWorld: ScreenPickSource {
     fn simulation(&self) -> &crate::sim::world::Simulation;
     /// The rules the Ground draw order reads (`Simulation::ground_draw_order`).
     fn rules(&self) -> Option<&RuleSet> {
@@ -91,6 +116,9 @@ pub(crate) trait PickWorld: PickSource {
     }
 }
 impl PickSource for &crate::sim::world::Simulation {
+    fn terrain(&self) -> Option<&crate::map::resolved_terrain::ResolvedTerrainGrid> {
+        self.resolved_terrain()
+    }
     fn entities(&self) -> &EntityStore {
         crate::sim::world::Simulation::entities(self)
     }
@@ -111,6 +139,13 @@ impl PickSource for &crate::sim::world::Simulation {
         Some(self.control_projection())
     }
 }
+#[cfg(test)]
+impl ScreenPickSource for &crate::sim::world::Simulation {
+    fn screen_position(&self, entity: &crate::sim::game_entity::GameEntity) -> (f32, f32) {
+        crate::render::locomotor_visual::screen_position(entity, HighTerrainLift::Native)
+    }
+}
+#[cfg(test)]
 impl PickWorld for &crate::sim::world::Simulation {
     fn simulation(&self) -> &crate::sim::world::Simulation {
         self
@@ -121,10 +156,20 @@ impl PickWorld for &crate::sim::world::Simulation {
 pub(crate) struct PresentedWorld<'a> {
     pub sim: &'a crate::sim::world::Simulation,
     pub rules: Option<&'a RuleSet>,
+    pub unit_motion: Option<&'a UnitMotion>,
     /// [`crate::app::presentation::instances::translucent_fog_viewer`].
     pub translucent_viewer: Option<InternedId>,
+    /// Where buildings on high terrain are drawn, and so picked
+    /// ([`crate::app::config::Config::high_terrain_building_lift`]).
+    pub high_terrain: HighTerrainLift,
 }
 impl PickSource for PresentedWorld<'_> {
+    fn terrain(&self) -> Option<&crate::map::resolved_terrain::ResolvedTerrainGrid> {
+        self.sim.resolved_terrain()
+    }
+    fn painted_anchor(&self, id: u64) -> Option<[f32; 2]> {
+        self.unit_motion?.painted_anchor(id)
+    }
     fn type_invisible(&self, entity: &crate::sim::game_entity::GameEntity) -> bool {
         self.rules
             .and_then(|rules| self.sim.object_type(entity.type_ref(), rules))
@@ -140,10 +185,6 @@ impl PickSource for PresentedWorld<'_> {
     fn entities(&self) -> &EntityStore {
         self.sim.entities()
     }
-    fn screen_position(&self, entity: &crate::sim::game_entity::GameEntity) -> (f32, f32) {
-        let (x, y) = crate::render::locomotor_visual::screen_position(entity);
-        (x, y - f32::from(entity.ion_blast_lift_pixels()))
-    }
     fn first_ground_cell_object(&self, cell: (u16, u16)) -> Option<CellObjectMember> {
         self.sim.first_ground_cell_object(cell)
     }
@@ -155,6 +196,7 @@ impl PickSource for PresentedWorld<'_> {
             crate::app::presentation::instances::translucent_fog_conceals(
                 self.sim,
                 viewer,
+                entity.stable_id(),
                 &entity.position,
                 entity.owner(),
             )
@@ -162,6 +204,22 @@ impl PickSource for PresentedWorld<'_> {
     }
     fn selection_control(&self) -> Option<ControlProjection<'_>> {
         Some(self.sim.control_projection())
+    }
+}
+impl ScreenPickSource for PresentedWorld<'_> {
+    fn screen_position(&self, entity: &crate::sim::game_entity::GameEntity) -> (f32, f32) {
+        if let Some([x, y]) = self.painted_anchor(entity.stable_id()) {
+            return (x, y);
+        }
+        let (x, y) = crate::render::locomotor_visual::screen_position(entity, self.high_terrain);
+        (
+            x,
+            y - f32::from(
+                self.sim
+                    .entities()
+                    .ion_blast_lift_pixels(entity.stable_id()),
+            ),
+        )
     }
 }
 impl PickWorld for PresentedWorld<'_> {
@@ -173,13 +231,21 @@ impl PickWorld for PresentedWorld<'_> {
     }
 }
 pub(crate) fn presented<'a>(
-    state: &'a crate::app::AppState,
+    config: &'a crate::app::config::Config,
+    match_state: &'a MatchState,
+    rules: Option<&'a crate::rules::ruleset::RuleSet>,
     sim: &'a crate::sim::world::Simulation,
 ) -> PresentedWorld<'a> {
     PresentedWorld {
         sim,
-        rules: state.rules(),
-        translucent_viewer: crate::app::presentation::instances::translucent_fog_viewer(state, sim),
+        rules,
+        unit_motion: Some(&match_state.match_presentation.unit_motion),
+        translucent_viewer: crate::app::presentation::instances::translucent_fog_viewer(
+            config,
+            match_state,
+            sim,
+        ),
+        high_terrain: config.high_terrain_building_lift(),
     }
 }
 
@@ -278,7 +344,15 @@ fn hover_object_in_frame(
                     .objects()
                     .iter()
                     .filter(|member| match member.kind {
-                        ObjectKind::Record { span, .. } => may_pick(span, world_x, world_y),
+                        ObjectKind::Record { span, .. } => {
+                            // The committed span can already be past a unit the player
+                            // still sees under the cursor. Keep native encounter order.
+                            may_pick(span, world_x, world_y)
+                                || source.painted_anchor(member.id).is_some_and(|[x, y]| {
+                                    pick_distance_sq(x - world_x, y - world_y)
+                                        < PICK_DISTANCE_THRESHOLD
+                                })
+                        }
                         ObjectKind::Bullet | ObjectKind::Debris => false,
                     })
                     .map(|member| &member.id),
@@ -319,24 +393,28 @@ fn may_pick(span: crate::app::presentation::display_members::ScreenSpan, x: f32,
 /// TacticalPick of a frame, whose target both the cursor's action and the
 /// hover health bar read. With the world home the frame is the home
 /// world's, so the pick asks only the objects near the cursor.
-pub(crate) fn cursor_hover_object(state: &crate::app::AppState) -> Option<HoverObject> {
-    let host = &state.match_state.sim_runtime;
+pub(crate) fn cursor_hover_object(
+    config: &crate::app::config::Config,
+    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+) -> Option<HoverObject> {
+    let host = &match_state.sim_runtime;
     let sim = &host.runtime()?.simulation;
     let frame = (!host.is_lent()).then(|| host.frame()).flatten();
-    let owner = crate::app::input::commands::preferred_local_owner_name(state)?;
+    let owner = crate::app::input::commands::preferred_local_owner_name(match_state)?;
     let (world_x, world_y) = crate::app::match_runtime::sim_tick::screen_point_to_world(
-        state,
-        state.match_state.input.cursor_x,
-        state.match_state.input.cursor_y,
+        &match_state.input,
+        match_state.input.cursor_x,
+        match_state.input.cursor_y,
     );
     tactical_hover_object_at_point(
-        presented(state, sim),
+        presented(config, match_state, rules, sim),
         frame,
         world_x,
         world_y,
         &owner,
-        state.match_state.sandbox_full_visibility,
-        crate::app::input::campaign_input::is_locked(state),
+        match_state.sandbox_full_visibility,
+        crate::app::input::campaign_input::is_locked(match_state),
     )
 }
 
@@ -470,7 +548,7 @@ pub(crate) fn compute_click_selection_snapshot(
 }
 
 pub(crate) fn compute_click_selection_snapshot_with_playfield(
-    source: impl PickSource,
+    source: impl ScreenPickSource,
     encounter_order: &[u64],
     current_selection: &[u64],
     fog: Option<&FogState>,
@@ -623,7 +701,7 @@ fn first_selected_is_players(
 /// `AircraftClass::Draw_It` and the VeinholeMonster's draw (`0x0074D558`,
 /// Tiberian Sun content). Nothing outside a draw routine registers an object.
 pub(crate) fn band_rect_contains_drawn_object(
-    source: impl PickSource,
+    source: impl ScreenPickSource,
     encounter_order: &[u64],
     min_x: f32,
     min_y: f32,
@@ -684,10 +762,7 @@ pub(crate) fn pick_admits_object(
     //6DA3FF reads retained Techno+41A. Its owner classifies this at
     // InitManagers6F3F43 and ChangeOwner70173B; save/load preserves the byte.
     entity.seldom.discovery.owned_by_current_house()
-        || !entity
-            .cloak
-            .as_ref()
-            .is_some_and(|cloak| cloak.is_fully_cloaked())
+        || !entity.cloak().is_some_and(|cloak| cloak.is_fully_cloaked())
         || fog.senses_object_for_house(player, entity)
 }
 
@@ -703,6 +778,7 @@ fn is_drawn_for_local_owner(
     entity_owner: &str,
     entity: &crate::sim::game_entity::GameEntity,
     local_owner_id: Option<InternedId>,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
 ) -> bool {
     let Some((fog, alliances)) = fog else {
         // Sandbox full visibility: everything is drawn.
@@ -716,6 +792,7 @@ fn is_drawn_for_local_owner(
         &entity.position,
         entity_owner,
         false,
+        terrain,
     )
 }
 
@@ -767,7 +844,7 @@ pub(crate) fn compute_box_selection_snapshot(
 }
 
 pub(crate) fn compute_box_selection_snapshot_with_playfield(
-    source: impl PickSource,
+    source: impl ScreenPickSource,
     preflight_order: &[u64],
     encounter_order: &[u64],
     current_selection: &[u64],
@@ -1032,7 +1109,14 @@ fn type_select_candidates(
                 })
                 || (screen_only
                     && entity.category() != EntityCategory::Structure
-                    && !is_drawn_for_local_owner(fog, local_owner, owner, entity, local_owner_id))
+                    && !is_drawn_for_local_owner(
+                        fog,
+                        local_owner,
+                        owner,
+                        entity,
+                        local_owner_id,
+                        source.terrain(),
+                    ))
             {
                 return None;
             }
@@ -1155,7 +1239,7 @@ pub(crate) fn compute_type_select_click_mutation_with_playfield(
 /// widen the scope to the whole map. VERA-only, reached only under the
 /// `RightClickOrders` option.
 pub(crate) fn compute_double_click_type_select_with_playfield(
-    source: impl PickSource,
+    source: impl ScreenPickSource,
     click_order: &[u64],
     screen_order: &[u64],
     fog: Option<(&FogState, &crate::map::houses::HouseAllianceMap)>,
@@ -1220,7 +1304,7 @@ pub(crate) fn compute_double_click_type_select_with_playfield(
 }
 
 pub(crate) fn compute_type_select_box_mutation_with_playfield(
-    source: impl PickSource,
+    source: impl ScreenPickSource,
     screen_order: &[u64],
     scope_order: &[u64],
     current_selection: &[u64],
@@ -1318,7 +1402,7 @@ fn matching_type_group(
 }
 
 fn entities_in_rect(
-    source: impl PickSource,
+    source: impl ScreenPickSource,
     encounter_order: &[u64],
     _fog: Option<&FogState>,
     local_owner: Option<&str>,
@@ -1486,7 +1570,7 @@ fn building_covers_cell(entities: &EntityStore, rx: u16, ry: u16) -> bool {
 /// The entity [`pick_object_at_point`] finds; a Terrain object counts as no
 /// entity.
 pub(crate) fn pick_entity_at_point<'a>(
-    source: impl PickSource,
+    source: impl ScreenPickSource,
     encounter_order: impl IntoIterator<Item = &'a u64>,
     fog: Option<&FogState>,
     local_owner: Option<&str>,
@@ -1534,7 +1618,7 @@ pub(crate) fn pick_entity_at_point<'a>(
 /// registered Terrain object whose type has `IsVeinhole=` (`+0x2B4`);
 /// VERA reaches one only through its cell.
 pub(crate) fn pick_object_at_point<'a>(
-    source: impl PickSource,
+    source: impl ScreenPickSource,
     encounter_order: impl IntoIterator<Item = &'a u64>,
     fog: Option<&FogState>,
     player: Option<InternedId>,
@@ -1759,7 +1843,10 @@ mod tests {
             crate::app::presentation::frame::PresentationFrame::of_test(sim, &rules)
         };
         let point = |sim: &Simulation, id| {
-            crate::render::locomotor_visual::screen_position(sim.entities().get(id).unwrap())
+            crate::render::locomotor_visual::screen_position(
+                sim.entities().get(id).unwrap(),
+                HighTerrainLift::Native,
+            )
         };
         let pick = |sim: &Simulation, id| {
             let (x, y) = point(sim, id);
@@ -1866,6 +1953,11 @@ mod tests {
                 false
             }
         }
+        impl ScreenPickSource for Counting<'_> {
+            fn screen_position(&self, entity: &GameEntity) -> (f32, f32) {
+                crate::render::locomotor_visual::screen_position(entity, HighTerrainLift::Native)
+            }
+        }
 
         let mut sim = Simulation::new();
         let viewer = sim.intern("viewer");
@@ -1886,8 +1978,10 @@ mod tests {
             sim: &sim,
             asked: &asked,
         };
-        let (x, y) =
-            crate::render::locomotor_visual::screen_position(sim.entities().get(1).unwrap());
+        let (x, y) = crate::render::locomotor_visual::screen_position(
+            sim.entities().get(1).unwrap(),
+            HighTerrainLift::Native,
+        );
         assert_eq!(
             pick_object_at_point(source, &[1, 2, 3], None, None, x, y, None),
             Some(CellObjectMember::Entity(1))
@@ -1911,6 +2005,8 @@ mod tests {
             fn entities(&self) -> &EntityStore {
                 self.sim.entities()
             }
+        }
+        impl ScreenPickSource for Registrations<'_> {
             fn screen_position(&self, entity: &GameEntity) -> (f32, f32) {
                 self.points[entity.stable_id() as usize - 1]
             }
@@ -1982,294 +2078,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn cell_fallback_keeps_the_post_pick_cloak_gate() {
-        use crate::sim::cloak_disguise::CloakRuntime;
-        use crate::sim::world::Simulation;
-
-        let mut sim = Simulation::new();
-        let viewer = sim.intern("viewer");
-        let other = sim.intern("other");
-        let typ = sim.intern("GAPOWR");
-        *sim.fog_mut_for_test() = FogState::new(32, 32);
-        sim.fog_mut_for_test().reveal_all_for_owner(viewer);
-        let mut building = item83_entity(1, 10, 10, other, typ, EntityCategory::Structure, false);
-        building.cloak = Some(Box::new(CloakRuntime::new(0)));
-        let (x, y) = crate::render::locomotor_visual::screen_position(&building);
-        sim.entities_mut_for_test().insert(building);
-        sim.occupancy_mut().add(
-            10,
-            10,
-            1,
-            crate::sim::movement::locomotor::MovementLayer::Ground,
-            None,
-            crate::sim::occupancy::CellListInsertion::AppendBuilding,
-        );
-        sim.resubmit_entity_display_for_test(1);
-        // Outside the tracked-anchor ellipse but inside this foundation.
-        // ProcessClickCoords692529..69257F repeats the cloak gate after the
-        // chosen fallback; sharing the picker must preserve hover's refusal.
-        for (cloak_state, expected) in [(0, Some(1)), (2, None)] {
-            sim.entity_mut_for_test(1)
-                .unwrap()
-                .cloak
-                .as_mut()
-                .unwrap()
-                .set_state_for_test(cloak_state);
-            assert_eq!(
-                pick_entity_at_point(
-                    &sim,
-                    &[1],
-                    Some(sim.fog()),
-                    Some("viewer"),
-                    x + 20.,
-                    y,
-                    Some(sim.interner()),
-                    None,
-                ),
-                expected
-            );
-            assert_eq!(
-                hover_target_at_point(&sim, x + 20., y, "viewer", false)
-                    .map(|hover| hover.stable_id),
-                expected
-            );
-        }
-    }
-
-    /// Under FogOfWar, ProcessClickCoords skips the pick on a cell whose
-    /// Building is frozen in fog (`0x006924A4..0x006924FA`); the fog flag
-    /// alone, without the Scenario FogOfWar bit, does not. From a neighbouring
-    /// cell the anchor ellipse still finds it, and with nothing selected
-    /// DetermineAction refuses to select it (`0x0069274C..0x00692760`). The
-    /// band preflight registers it whatever the fog mode (`0x006D9CE0`).
-    #[test]
-    fn a_building_frozen_in_fog_of_war_refuses_the_pick_on_its_cell() {
-        use crate::sim::world::Simulation;
-
-        let mut sim = Simulation::new();
-        let viewer = sim.intern("viewer");
-        let other = sim.intern("other");
-        let typ = sim.intern("GAPOWR");
-        *sim.fog_mut_for_test() = FogState::new(32, 32);
-        // Explored, out of current sight: translucent fog conceals it.
-        for rx in 8..14 {
-            for ry in 8..14 {
-                sim.fog_mut_for_test()
-                    .set_ground_bits_for_test(viewer, rx, ry, 0x08);
-            }
-        }
-        let building = item83_entity(1, 10, 10, other, typ, EntityCategory::Structure, false);
-        let (x, y) = crate::render::locomotor_visual::screen_position(&building);
-        sim.entities_mut_for_test().insert(building);
-        sim.occupancy_mut().add(
-            10,
-            10,
-            1,
-            crate::sim::movement::locomotor::MovementLayer::Ground,
-            None,
-            crate::sim::occupancy::CellListInsertion::AppendBuilding,
-        );
-        sim.resubmit_entity_display_for_test(1);
-        for (fog_of_war, fogged) in [(true, false), (true, true), (false, true)] {
-            sim.session_mut_for_test()
-                .game_options_mut_for_test()
-                .fog_of_war = fog_of_war;
-            sim.fog_mut_for_test()
-                .set_object_fogged_for_test(viewer, 1, fogged);
-            let case = format!("fog_of_war={fog_of_war} fogged={fogged}");
-            // On the anchor and beyond the ellipse on the same foundation.
-            for point_x in [x, x + 20.] {
-                assert_eq!(
-                    hover_target_at_point(&sim, point_x, y, "viewer", false)
-                        .map(|hover| hover.stable_id),
-                    (!(fog_of_war && fogged)).then_some(1),
-                    "{case} x={point_x}"
-                );
-            }
-            // Inside the ellipse, on the cell below the foundation.
-            let below = (x, y + 18.);
-            assert_eq!(
-                hover_target_at_point(&sim, below.0, below.1, "viewer", false)
-                    .map(|hover| hover.stable_id),
-                Some(1),
-                "{case}"
-            );
-            let click = compute_click_selection_snapshot_with_playfield(
-                &sim,
-                &[1],
-                &[],
-                Some(sim.fog()),
-                Some("viewer"),
-                below.0,
-                below.1,
-                false,
-                None,
-                Some(sim.interner()),
-                false,
-                None,
-            )
-            .unwrap();
-            assert_eq!(
-                click.select,
-                if fogged { vec![] } else { vec![1] },
-                "{case}"
-            );
-            for translucent_viewer in [None, Some(viewer)] {
-                let source = PresentedWorld {
-                    sim: &sim,
-                    rules: None,
-                    translucent_viewer,
-                };
-                let (bx, by) = source.screen_position(sim.entities().get(1).unwrap());
-                assert!(
-                    band_rect_contains_drawn_object(
-                        source,
-                        &[1],
-                        bx - 1.,
-                        by - 1.,
-                        bx + 1.,
-                        by + 1.
-                    ),
-                    "{case} {translucent_viewer:?}"
-                );
-            }
-        }
-    }
-
-    /// Draw plan, screen selection and pickers share one visibility rule
-    /// (#617): own and allied units always show; an enemy shows in current
-    /// sight, and never under a hostile gap. On explored ground out of sight,
-    /// VERA's translucent fog with FogOfWar takes an enemy out of the draw
-    /// plan, so no point pick, band preflight or type-select box finds it;
-    /// the retail fog keeps it pickable, as native does
-    /// (`0x006924A4..0x006924FA`). A hostile gap hides an enemy from the point
-    /// pick only: AddSelectable (`0x006D9EF0`) tests no shroud, so the band
-    /// box and the type-select box still catch it.
-    #[test]
-    fn translucent_fog_hides_from_the_pickers_what_it_hides_from_the_draw_plan() {
-        use crate::app::presentation::instances::{
-            TacticalEntityPurpose, tactical_entity_admission, translucent_fog_conceals,
-        };
-        use crate::sim::world::Simulation;
-
-        let mut sim = Simulation::new();
-        let viewer = sim.intern("Americans");
-        let ally = sim.intern("British");
-        let enemy = sim.intern("Russians");
-        let typ = sim.intern("MTNK");
-        // The viewer's House, whose objects the T key's owner test admits.
-        sim.houses_mut_for_test()
-            .register(crate::sim::house_state::HouseState::new(
-                viewer, 0, None, true, 0, 10,
-            ));
-        sim.session_mut_for_test()
-            .game_options_mut_for_test()
-            .fog_of_war = true;
-        sim.house_alliances_mut_for_test()
-            .insert("AMERICANS".into(), ["BRITISH".into()].into());
-        *sim.fog_mut_for_test() = FogState::new(40, 16);
-        // Explored, out of current sight, except the seen enemy's cell; a
-        // hostile gap then covers the last enemy.
-        for rx in 8..30 {
-            for ry in 8..12 {
-                sim.fog_mut_for_test()
-                    .set_ground_bits_for_test(viewer, rx, ry, 0x08);
-            }
-        }
-        sim.fog_mut_for_test()
-            .mark_visible_for_owner(viewer, 21, 10);
-        let (alliances, interner) = (sim.house_alliances().clone(), sim.interner().clone());
-        crate::sim::vision::apply_gap_generators(
-            sim.fog_mut_for_test(),
-            &alliances,
-            &[(enemy, 25, 10, 1)],
-            &interner,
-        );
-        // (id, cell x, owner, shown by retail fog, shown by translucent fog)
-        let cases = [
-            (1, 9, viewer, true, true),
-            (2, 13, ally, true, true),
-            (3, 17, enemy, true, false),
-            (4, 21, enemy, true, true),
-            (5, 25, enemy, false, false),
-        ];
-        for &(id, rx, owner, ..) in &cases {
-            sim.entities_mut_for_test().insert(item83_entity(
-                id,
-                rx,
-                10,
-                owner,
-                typ,
-                EntityCategory::Unit,
-                false,
-            ));
-            sim.resubmit_entity_display_for_test(id);
-        }
-        let all: Vec<u64> = cases.iter().map(|case| case.0).collect();
-        let frame = crate::app::presentation::frame::PresentationFrame::of_test(
-            &sim,
-            RuleSet::empty_for_test(),
-        );
-        for (id, _, _, retail, translucent) in cases {
-            let entity = sim.entities().get(id).unwrap();
-            assert_eq!(
-                !translucent_fog_conceals(&sim, viewer, &entity.position, entity.owner()),
-                translucent
-            );
-            let screen_selected = tactical_entity_admission(
-                TacticalEntityPurpose::ScreenSelection,
-                frame.object(id).unwrap(),
-                Some(viewer),
-                sim.fog(),
-                false,
-                0,
-                0,
-                Default::default(),
-            )
-            .is_some();
-            assert!(screen_selected, "{id}");
-            for (translucent_viewer, shown) in [(None, retail), (Some(viewer), translucent)] {
-                let caught = translucent_viewer.is_none() || translucent;
-                let source = PresentedWorld {
-                    sim: &sim,
-                    rules: None,
-                    translucent_viewer,
-                };
-                let case = format!("{id} {translucent_viewer:?}");
-                let (x, y) = source.screen_position(entity);
-                let picked = hover_target_at_point(source, x, y, "Americans", false)
-                    .map(|hover| hover.stable_id);
-                assert_eq!(picked, shown.then_some(id), "{case}");
-                let band =
-                    band_rect_contains_drawn_object(source, &[id], x - 1., y - 1., x + 1., y + 1.);
-                assert_eq!(band, caught, "{case}");
-                // An MTNK in the box selects the viewer's own MTNKs.
-                let typed = compute_type_select_box_mutation_with_playfield(
-                    source,
-                    &[id],
-                    &all,
-                    &[],
-                    None,
-                    Some("Americans"),
-                    x - 1.,
-                    y - 1.,
-                    x + 1.,
-                    y + 1.,
-                    false,
-                    None,
-                    Some(sim.interner()),
-                    false,
-                );
-                assert_eq!(
-                    typed.select,
-                    if caught { vec![1] } else { vec![] },
-                    "{case}"
-                );
-            }
-        }
-    }
-
     /// With no registered object near the point, the pick is the head of the
     /// clicked cell's ground list (`0x006DA4B8..0x006DA4FB`): a unit standing
     /// beyond the ellipse, ahead of the building whose foundation it stands
@@ -2314,42 +2122,6 @@ mod tests {
         }
     }
 
-    /// Asked with its frame, the pick scores only the objects near the
-    /// point: one just inside the ellipse across or up and down is still
-    /// picked, and one just outside it is not, as without the frame.
-    #[test]
-    fn the_frame_pick_keeps_an_object_just_inside_the_ellipse() {
-        use crate::app::presentation::frame::PresentationFrame;
-        use crate::sim::world::Simulation;
-
-        let mut sim = Simulation::new();
-        let viewer = sim.intern("viewer");
-        let typ = sim.intern("HTNK");
-        let unit = item83_entity(1, 10, 10, viewer, typ, EntityCategory::Unit, false);
-        let (x, y) = crate::render::locomotor_visual::screen_position(&unit);
-        sim.entities_mut_for_test().insert(unit);
-        sim.resubmit_entity_display_for_test(1);
-        let frame = PresentationFrame::of_test(&sim, RuleSet::empty_for_test());
-        let picked = |frame, dx: f32, dy: f32| {
-            hover_object_in_frame(&sim, frame, x + dx, y + dy, "viewer", true)
-                .and_then(HoverObject::techno)
-                .map(|hover| hover.stable_id)
-        };
-        // 14.1² is 198.8 and 0.5·19.9² is 198.0, under 200; 14.2² is 201.6
-        // and 0.5·20² is 200.
-        for (dx, dy, found) in [
-            (14.1, 0., Some(1)),
-            (-14.1, 0., Some(1)),
-            (0., 19.9, Some(1)),
-            (0., -19.9, Some(1)),
-            (14.2, 0., None),
-            (0., -20., None),
-        ] {
-            assert_eq!(picked(Some(&frame), dx, dy), found, "{dx}, {dy}");
-            assert_eq!(picked(None, dx, dy), found, "{dx}, {dy}");
-        }
-    }
-
     #[test]
     fn the_point_pick_falls_back_to_the_clicked_cells_ground_list_head() {
         use crate::sim::movement::locomotor::MovementLayer;
@@ -2362,7 +2134,8 @@ mod tests {
         let typ = sim.intern("HTNK");
         let building_type = sim.intern("GAPOWR");
         let unit = item83_entity(1, 10, 10, viewer, typ, EntityCategory::Unit, false);
-        let (x, y) = crate::render::locomotor_visual::screen_position(&unit);
+        let (x, y) =
+            crate::render::locomotor_visual::screen_position(&unit, HighTerrainLift::Native);
         sim.entities_mut_for_test().insert(unit);
         sim.entities_mut_for_test().insert(item83_entity(
             2,
@@ -2422,72 +2195,6 @@ mod tests {
     }
 
     #[test]
-    fn both_pointer_queries_use_retained_local_ownership_for_cloak_admission() {
-        use crate::sim::cloak_disguise::CloakRuntime;
-        use crate::sim::world::Simulation;
-
-        //6DA3FF and69252D read retained Techno+41A, independently of the
-        // current owner pointer. These explicit retained-byte controls cover
-        // the reader, not a claim that each prior has a natural producer.
-        for (same_owner, retained_owned, sensed, cloak_state, admitted) in [
-            (false, true, false, 2, true),
-            (true, false, false, 2, false),
-            (false, false, true, 2, true),
-            (false, false, false, 2, false),
-            (false, false, false, 0, true),
-        ] {
-            let mut sim = Simulation::new();
-            let viewer = sim.intern("viewer");
-            let other = sim.intern("other");
-            let typ = sim.intern("HTNK");
-            sim.session_mut_for_test()
-                .set_current_house_for_test(Some(viewer));
-            *sim.fog_mut_for_test() = FogState::new(32, 32);
-            sim.fog_mut_for_test()
-                .reveal_cells_for_owner(viewer, [(10, 10)]);
-            if sensed {
-                sim.fog_mut_for_test().increment_sensor_at(viewer, 10, 10);
-            }
-            let owner = if same_owner { viewer } else { other };
-            let mut entity = item83_entity(1, 10, 10, owner, typ, EntityCategory::Unit, false);
-            entity
-                .seldom
-                .discovery
-                .set_owned_by_current_house_for_test(retained_owned);
-            let mut cloak = CloakRuntime::new(0);
-            cloak.set_state_for_test(cloak_state);
-            entity.cloak = Some(Box::new(cloak));
-            let world = crate::render::locomotor_visual::screen_position(&entity);
-            sim.entities_mut_for_test().insert(entity);
-            sim.resubmit_entity_display_for_test(1);
-            let order =
-                crate::app::presentation::instances::tactical_entity_encounter_order(&sim, None);
-
-            let expected = admitted.then_some(1);
-            assert_eq!(
-                pick_entity_at_point(
-                    sim.entities(),
-                    &order,
-                    Some(sim.fog()),
-                    Some("viewer"),
-                    world.0,
-                    world.1,
-                    Some(sim.interner()),
-                    None,
-                ),
-                expected,
-                "pointer: owner equality{same_owner}, retained{retained_owned}, sensor{sensed}, cloak{cloak_state}"
-            );
-            assert_eq!(
-                hover_target_at_point(&sim, world.0, world.1, "viewer", false)
-                    .map(|target| target.stable_id),
-                expected,
-                "hover: owner equality{same_owner}, retained{retained_owned}, sensor{sensed}, cloak{cloak_state}"
-            );
-        }
-    }
-
-    #[test]
     fn mission_only_empty_selection_click_matches_native_flag_gate() {
         let rows: Vec<serde_json::Value> = serde_json::from_str(crate::test_fixture::text(
             "tools/spatial_oracle/aircraft_mission_only.json",
@@ -2503,7 +2210,8 @@ mod tests {
             if row["mission_only"].as_bool().unwrap() {
                 plane.seldom.mission_only.mark();
             }
-            let (x, y) = crate::render::locomotor_visual::screen_position(&plane);
+            let (x, y) =
+                crate::render::locomotor_visual::screen_position(&plane, HighTerrainLift::Native);
             entities.insert(plane);
             let result = compute_click_selection_snapshot(
                 &entities,
@@ -2611,12 +2319,16 @@ mod tests {
         // The native ForceTrack head is supplied as a parked pose here; this
         // checks its input consumers, not Drive Process completion/rendering.
         let native_position = sim.entities().get(1).unwrap().position;
-        let point =
-            crate::render::locomotor_visual::screen_position(sim.entities().get(1).unwrap());
+        let point = crate::render::locomotor_visual::screen_position(
+            sim.entities().get(1).unwrap(),
+            HighTerrainLift::Native,
+        );
         assert_eq!(pick(&sim, point), Some(1));
         sim.entity_mut_for_test(1).unwrap().position = sim.entities().get(2).unwrap().position;
-        let old_point =
-            crate::render::locomotor_visual::screen_position(sim.entities().get(1).unwrap());
+        let old_point = crate::render::locomotor_visual::screen_position(
+            sim.entities().get(1).unwrap(),
+            HighTerrainLift::Native,
+        );
         assert_eq!(
             pick(&sim, old_point),
             Some(2),

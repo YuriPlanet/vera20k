@@ -1,0 +1,30 @@
+[package]
+name = "vera20k-mappic"
+version = "0.4.8"
+edition = "2024"
+license.workspace = true
+description = "Android map-picture helper: draws one HD map preview in its own process"
+publish = false
+build = "build.rs"
+
+# A second library Android loads in the helper process (`:mappic`). It links the
+# client without the fallback fonts (`ui-fonts`), so it is smaller than the
+# game's own library. Build it in a Cargo run of its own: one that also builds
+# `vera20k-android` gives both libraries the same features
+# (docs/en/android.md#building).
+[lib]
+name = "vera20k_mappic"
+crate-type = ["cdylib"]
+
+[target.'cfg(target_os = "android")'.dependencies]
+vera20k = { path = "../..", default-features = false }
+# The service's JNI entry: its folder, and the Java context `ndk_context` needs
+# for the engine's own JNI helpers.
+jni = "0.21"
+ndk-context = "0.1"
+anyhow = { workspace = true }
+log = { workspace = true }
+libc = "0.2"
+
+[lints]
+workspace = true

@@ -312,8 +312,10 @@ fn native_decelerated_rotation_speed(current: f32, base: NativeF32Bits) -> f32 {
 /// The live event array plus the independent eight-cell review ring from
 /// `InitRadarEvent @ 0x0065FB80`. The live array is intentionally uncapped.
 #[derive(Debug)]
-pub(crate) struct ClientRadarEvents {
+pub struct ClientRadarEvents {
     events: Vec<ClientRadarEvent>,
+    /// Erase visits since the last picture, including events with no draw colour.
+    erased_outlines: Vec<[(i32, i32); 4]>,
     cycle_cells: [Option<(u16, u16)>; CYCLE_RING_LEN],
     newest_ring_index: Option<usize>,
     cycle_index: Option<usize>,
@@ -326,6 +328,7 @@ impl Default for ClientRadarEvents {
     fn default() -> Self {
         Self {
             events: Vec::new(),
+            erased_outlines: Vec::new(),
             cycle_cells: [None; CYCLE_RING_LEN],
             newest_ring_index: None,
             cycle_index: None,
@@ -345,6 +348,7 @@ impl ClientRadarEvents {
     /// RadarEvents. A baseline scan must not manufacture new sightings.
     pub fn restart_tracker_baseline(&mut self) {
         self.suppress_until_baseline = true;
+        self.erased_outlines.clear();
     }
 
     /// Save6607D0 copies the live array in insertion order. Keep animation
@@ -376,7 +380,7 @@ impl ClientRadarEvents {
     /// Load660840 replaces the outgoing array without calling CreateRadarEvent
     /// or advancing it. PostLoad660C50 clears only the review ring. Validate
     /// before publication so a rejected save leaves the outgoing owner intact.
-    pub(crate) fn from_saved(saved: SavedRadarEvents) -> Result<Self, SavedRadarEventsError> {
+    pub fn from_saved(saved: SavedRadarEvents) -> Result<Self, SavedRadarEventsError> {
         let events = saved
             .events
             .into_iter()
@@ -555,6 +559,11 @@ impl ClientRadarEvents {
             for frame in first..=current_frame {
                 for event in &mut self.events {
                     if event.created_frame <= frame {
+                        // 65FE3B erases before changing radius or rotation, including
+                        // the final tick which clears needs_draw.
+                        if event.needs_draw {
+                            self.erased_outlines.push(event.corners());
+                        }
                         event.tick(frame, config);
                     }
                 }
@@ -562,6 +571,10 @@ impl ClientRadarEvents {
             }
         }
         self.last_advanced_frame = Some(current_frame);
+    }
+
+    pub(super) fn take_erased_outlines(&mut self) -> Vec<[(i32, i32); 4]> {
+        std::mem::take(&mut self.erased_outlines)
     }
 
     /// The outlines' pixels on a `canvas`-sized surface, in draw order:
@@ -604,6 +617,21 @@ impl ClientRadarEvents {
         }
     }
 
+    /// The cell of the newest live base- or harvester-under-attack event:
+    /// what the browser touch HUD points to when it is off the screen.
+    pub fn newest_attack_cell(&self) -> Option<(u16, u16)> {
+        self.events
+            .iter()
+            .filter(|event| {
+                matches!(
+                    event.event_type,
+                    RadarEventType::BaseUnderAttack | RadarEventType::HarvesterUnderAttack
+                )
+            })
+            .max_by_key(|event| event.created_frame)
+            .map(|event| event.source.cell)
+    }
+
     pub fn cycle_cell(&mut self, now: Instant) -> Option<(u16, u16)> {
         let newest = self.newest_ring_index?;
         let restart = self
@@ -632,7 +660,7 @@ impl ClientRadarEvents {
 }
 
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum SavedRadarEventsError {
+pub enum SavedRadarEventsError {
     #[error("saved radar event {index} has a non-finite animation scalar")]
     NonFiniteAnimation { index: usize },
     #[error("save has no retained radar event array")]
@@ -642,8 +670,8 @@ pub(crate) enum SavedRadarEventsError {
 /// A live two-alert regression fixture built through the normal admission
 /// and animation owners. Native storage semantics come from Save6607D0 /
 /// Load660840; these Rust values are not native animation goldens.
-#[cfg(test)]
-pub(crate) fn saved_radar_fixture() -> SavedRadarEvents {
+#[cfg(any(test, feature = "test-support"))]
+pub fn saved_radar_fixture() -> SavedRadarEvents {
     let mut events = ClientRadarEvents::default();
     let config = RadarEventConfig::default();
     for (kind, cell, frame) in [

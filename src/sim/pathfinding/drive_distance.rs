@@ -190,6 +190,7 @@ mod tests {
     /// straight line but the drive between them goes round the cliffs, while
     /// starts 1 and 2 (58 cells) share open ground.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn sedona_pass_cliffs_lengthen_the_drive_between_neighbouring_starts() {
         let Some((root, mut assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
             return;

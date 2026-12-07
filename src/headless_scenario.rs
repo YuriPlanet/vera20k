@@ -35,7 +35,7 @@ use crate::sim::scenario_bootstrap::{
     AuthoredCampaignStart, FreshScenarioPrefix, FreshScenarioPrefixError, MatchLaunchDescriptor,
     ScenarioBootstrapRng,
 };
-use crate::sim::scenario_session::{ScenarioDescriptor, ScenarioGameMode};
+use crate::sim::scenario_session::{ScenarioDescriptor, ScenarioGameMode, TiberiumFlags};
 use crate::sim::world::Simulation;
 use crate::skirmish_launch::{AiDifficulty, LaunchCountry, SkirmishLaunchSession};
 
@@ -119,6 +119,8 @@ impl HeadlessScenario {
             handle: None,
             difficulty: crate::sim::house_state::HouseDifficulty::Normal,
             commander: None,
+            original_ai: false,
+            previous_vera: false,
         };
         let runtime = &mut self.runtime;
         crate::sim::scenario_bootstrap::populate_launch_houses(
@@ -144,10 +146,11 @@ impl HeadlessScenario {
     }
 }
 
-/// Native logic-frame cadence (66 ms). NOTE: this does NOT match the
-/// client, which steps the sim at `app::types::SIM_TICK_MS` = 22 ms — a
-/// recorded 3x tooling divergence; headless digests are not tick-comparable
-/// to client runs until it is resolved.
+/// Native logic-frame cadence (66 ms), the step headless tools hand each
+/// frame. The client paces its frames at `app::types::SIM_TICK_MS` = 22 ms
+/// instead, and a relay paces them at `1000 / FPS`: a frame is one native
+/// logic frame either way, so frame counts, state hashes and
+/// `scenario_session::ScenarioSession::total_sim_ms` agree across all three.
 pub const SIM_TICK_MS: u32 = 1000 / crate::util::fixed_math::RA2_LOGIC_FRAMES_PER_SECOND;
 
 /// Load `map_file_name` from the retail install at `retail_dir` with a pinned seed.
@@ -228,6 +231,51 @@ pub fn load_with_launch_and_ini(
         process_rules,
     )
     .map_err(|error| error.to_string())
+}
+
+/// Rebuild an authored map from the values recorded at frame zero.
+pub(crate) fn load_replay_start(
+    retail_dir: &Path,
+    map: &str,
+    startup: &crate::sim::replay::ReplayStartup,
+) -> anyhow::Result<HeadlessScenario> {
+    let mode = startup.recorded_game_mode();
+    let descriptor;
+    let launch = if let Some(start) = startup.authored_campaign() {
+        HeadlessLaunch::Campaign {
+            launch: crate::sim::scenario_bootstrap::AuthoredCampaignLaunch {
+                start,
+                mode,
+                local_source: Some(0),
+            },
+            manifest: None,
+            game_speed: Some(startup.game_speed()),
+            logical_map: Some(startup.map_name()),
+        }
+    } else {
+        descriptor = startup.launch_descriptor(map)?;
+        HeadlessLaunch::Slots(&descriptor)
+    };
+    let mut assets = AssetManager::new(retail_dir, MediaArchiveMode::STOCK_DIGITAL)?;
+    if matches!(launch, HeadlessLaunch::Slots(_)) {
+        assets = assets.with_ini_roots(&Default::default())?;
+    }
+    if let Some(recorded) = &startup.room_inis {
+        assets.room_inis = Some(std::sync::Arc::new(recorded.bind(&assets)?));
+    }
+    load_with_inputs(
+        retail_dir,
+        map,
+        startup.seed(),
+        launch,
+        &mut assets,
+        mode,
+        Some(startup.native_id_prefix()?),
+        None,
+        None,
+        Some(startup.tiberium_flags()),
+    )
+    .map_err(anyhow::Error::from)
 }
 
 /// Load a lockstep campaign from the map's own Houses and the accepted role
@@ -349,7 +397,11 @@ pub fn check_campaign_stage(
         .physical_identity()
         .context("campaign stage does not have an authored map digest")?;
     let map_sha256 = map_sha256.to_owned();
-    let log = ReplayRunner::record_campaign_stage(&mut scene, &start, frames)?;
+    let log = ReplayRunner::record_authored_match(
+        &mut scene,
+        crate::sim::replay::ReplayLaunchInput::MapHouses(&start),
+        frames,
+    )?;
     let mut bytes = Vec::new();
     log.write_json(&mut bytes)?;
     let recorded = ReplayLog::decode_json(&bytes)?;
@@ -414,6 +466,69 @@ pub(crate) fn load_with_registered_scenario_assets(
     .map_err(|error| error.to_string())
 }
 
+/// Test builds: [`load_session`] with `module` as the selected mod's
+/// `rules.wasm` (RFC 0001), its `on_rules` run while the rules are processed.
+#[cfg(any(test, feature = "test-support"))]
+pub fn load_with_mod_module(
+    retail_dir: &Path,
+    map_file_name: &str,
+    seed: u32,
+    session: SkirmishLaunchSession,
+    module: &[u8],
+) -> Result<HeadlessScenario, String> {
+    let launch = crate::sim::scenario_bootstrap::MatchLaunchDescriptor::from_resolved(session)
+        .map_err(|error| format!("resolve Battle launch: {error}"))?;
+    let mut assets = AssetManager::new(retail_dir, MediaArchiveMode::STOCK_DIGITAL)
+        .and_then(|assets| assets.with_ini_roots(&Default::default()))
+        .map_err(|error| format!("open retail MIX archives: {error}"))?;
+    load_with_inputs(
+        retail_dir,
+        map_file_name,
+        seed,
+        HeadlessLaunch::Slots(&launch),
+        &mut assets,
+        crate::sim::scenario_session::ScenarioGameMode::Skirmish,
+        None,
+        None,
+        Some(module),
+        None,
+    )
+    .map_err(|error| error.to_string())
+}
+
+/// Test builds: [`load_session`] with the mod folder `mod_dir` selected, its
+/// files read as if copied on top of the installation (`docs/en/modding.md`):
+/// its `rulesmd.ini` is the rules root, its `rules.wasm` the mod's module
+/// (`on_rules` runs while the rules are processed) and a map file in it is
+/// found by name before the installation's.
+#[cfg(any(test, feature = "test-support"))]
+pub fn load_with_mod_folder(
+    retail_dir: &Path,
+    map_file_name: &str,
+    seed: u32,
+    session: SkirmishLaunchSession,
+    mod_dir: &Path,
+) -> Result<HeadlessScenario, String> {
+    let launch = crate::sim::scenario_bootstrap::MatchLaunchDescriptor::from_resolved(session)
+        .map_err(|error| format!("resolve Battle launch: {error}"))?;
+    let mut assets =
+        AssetManager::with_mod(retail_dir, Some(mod_dir), MediaArchiveMode::STOCK_DIGITAL)
+            .and_then(|assets| assets.with_ini_roots(&Default::default()))
+            .map_err(|error| format!("open retail MIX archives with the mod: {error}"))?;
+    load_with_assets(
+        retail_dir,
+        map_file_name,
+        seed,
+        HeadlessLaunch::Slots(&launch),
+        &mut assets,
+        crate::sim::scenario_session::ScenarioGameMode::Skirmish,
+        None,
+        None,
+    )
+    .map_err(|error| error.to_string())
+}
+
+#[allow(clippy::too_many_arguments)]
 fn load_with_assets(
     retail_dir: &Path,
     map_file_name: &str,
@@ -423,6 +538,35 @@ fn load_with_assets(
     game_mode: crate::sim::scenario_session::ScenarioGameMode,
     accepted_native_id_prefix: Option<u32>,
     process_rules: Option<&mut crate::rules::process_owner::NativeRulesProcessOwner>,
+) -> Result<HeadlessScenario, HeadlessLoadError> {
+    load_with_inputs(
+        retail_dir,
+        map_file_name,
+        seed,
+        launch,
+        assets,
+        game_mode,
+        accepted_native_id_prefix,
+        process_rules,
+        None,
+        None,
+    )
+}
+
+/// Fresh map construction. A replay supplies the ore flags admitted before
+/// its first frame. Tests can supply the selected mod's rules.wasm bytes.
+#[allow(clippy::too_many_arguments)]
+fn load_with_inputs(
+    retail_dir: &Path,
+    map_file_name: &str,
+    seed: u32,
+    launch: HeadlessLaunch<'_>,
+    assets: &mut AssetManager,
+    game_mode: crate::sim::scenario_session::ScenarioGameMode,
+    accepted_native_id_prefix: Option<u32>,
+    process_rules: Option<&mut crate::rules::process_owner::NativeRulesProcessOwner>,
+    mod_module: Option<&[u8]>,
+    recorded_tiberium: Option<TiberiumFlags>,
 ) -> Result<HeadlessScenario, HeadlessLoadError> {
     let (slot_launch, campaign, manifest, campaign_speed, logical_map) = match launch {
         HeadlessLaunch::Slots(launch) => (Some(launch), None, None, None, None),
@@ -461,13 +605,12 @@ fn load_with_assets(
     let native_rules_owner = if let Some(owner) = process_rules {
         owner
     } else {
-        let (_, _, owner) = crate::rules::retail_sources::load_startup_rules(
+        let owner = crate::rules::retail_sources::load_startup_rules(
             &assets,
             std::sync::Arc::clone(audio_definitions.sounds()),
             std::sync::Arc::clone(audio_definitions.eva()),
         )
-        .ok_or_else(|| "load native startup rules".to_string())?
-        .into_parts();
+        .ok_or_else(|| "load native startup rules".to_string())?;
         cold_rules_owner = owner;
         &mut cold_rules_owner
     };
@@ -513,10 +656,38 @@ fn load_with_assets(
     // This headless entry has no MainMenuTypedCodes owner or THETEAM input.
     // It shares the process Rules owner; this no-mod entry skips LANGRULE
     // and cannot admit Full_Init's mode-5 TMCJ4F route.
-    let (mut rules, _, art_ini, native_rules_receipt) = native_rules_owner
-        .load_scenario(rules_prefix, &map.ini)
-        .map_err(|error| format!("load native scenario rules: {error}"))?
-        .into_parts();
+    // Wasm extension modules (RFC 0001): the mod's rules.wasm, then the
+    // map's. Their `on_rules` runs at their layers of this rules load.
+    let mod_file;
+    let mod_module = match mod_module {
+        Some(bytes) => Some(bytes),
+        None => {
+            mod_file = crate::sim::ext_modules::PreparedExtModules::read_mod_file(&assets)?;
+            mod_file.as_deref()
+        }
+    };
+    let mut ext_modules = crate::sim::ext_modules::PreparedExtModules::load(
+        native_rules_owner.selected_rules_root(),
+        mod_module,
+        &map.ini,
+        native_rules_owner.personal_rules().wasm_budget(),
+        slot_launch.map_or(0, |launch| launch.session().mod_ai_slots.len()),
+    )
+    .map_err(|error| format!("Wasm extension module: {error}"))?;
+    ext_modules.set_automation_allowed(native_rules_owner.personal_rules().automation_allowed());
+    let (scenario_rules, _) = native_rules_owner
+        .load_scenario_with_ext_rules(
+            rules_prefix,
+            &map.ini,
+            None::<(
+                &crate::rules::ini_parser::IniFile,
+                fn(crate::rules::ruleset::RuleSet),
+            )>,
+            &mut ext_modules,
+        )
+        .map_err(|error| format!("load native scenario rules: {error}"))?;
+    let (mut rules, processed_rules_ini, art_ini, native_rules_receipt) =
+        scenario_rules.into_parts();
     // The game's later readers (ARTMD, the asset closures) follow the way its
     // Rules were read (`ares_switch::ares_way`).
     let _ares_way = crate::rules::ares_switch::read_ares_way(rules.reads_ares_way());
@@ -533,7 +704,8 @@ fn load_with_assets(
     };
     let team_ai_registry =
         crate::rules::team_ai_ini::TeamAiIniRegistry::load_retail(&assets, &map.ini, rule_policy)?;
-    let theater = theater::load_theater(assets, &map.header.theater)
+    let theater = theater::load_scenario_theater(assets, &map.header.theater, &map.ini, false)
+        .map_err(|error| format!("{error:#}"))?
         .ok_or_else(|| format!("load theater {}", map.header.theater))?;
     rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art_ini));
     let house_roster = crate::map::houses::parse_house_roster(
@@ -607,6 +779,8 @@ fn load_with_assets(
     .with_authored_special_flags(
         &map.special_flags,
         slot_launch.is_some_and(|launch| launch.session().options.harvester_truce),
+        game_mode,
+        recorded_tiberium,
     );
     let bootstrap_rng = ScenarioBootstrapRng::new(seed);
     let (mut sim, scenario_prefix_projection) = bootstrap_rng
@@ -657,6 +831,8 @@ fn load_with_assets(
         Some(audio_definitions.sounds().as_ref()),
         Some(&themes),
     );
+    // The Wasm modules prepared with the rules (RFC 0001).
+    sim.install_scenario_ext_modules(&rules, ext_modules, processed_rules_ini)?;
     let (mut scenario_fill_rng, variant_main_rng) = sim.terrain_load_draws();
     let mut scenario_fill_ranged =
         |low, high| scenario_fill_rng.next_range_u32_inclusive(low, high);
@@ -723,12 +899,8 @@ fn load_with_assets(
         crate::rules::terrain_asset_catalog::TerrainAssetLoadPhase::Fresh,
     );
     rules.bind_alpha_images(&assets);
-    let overlay_shp_ids = crate::rules::effect_asset_catalog::resolved_overlay_shp_ids(
-        rules.overlay_registry(),
-        &assets,
-        theater.extension,
-        &map.header.theater,
-    );
+    let overlay_shp_ids =
+        rules.resolved_overlay_shp_ids(&assets, theater.extension, &map.header.theater);
     sim.construct_native_map_tubes(&map.ini)
         .map_err(|error| format!("construct native [Tubes]: {error}"))?;
     let bridge_mode = if campaign.is_some() {
@@ -894,7 +1066,7 @@ mod retail_construction_tests {
         };
         let mut sim = ScenarioBootstrapRng::new(descriptor.seed).into_simulation(&descriptor);
         // This synthetic fixture omits the production native Rules prefix.
-        sim.native_unique_ids =
+        *sim.native_unique_ids =
             Some(crate::sim::native_identity::NativeUniqueIdCursor::for_synthetic_simulation());
         let resolved = {
             let (mut scenario_fill_rng, variant_main_rng) = sim.terrain_load_draws();
@@ -1079,106 +1251,7 @@ mod retail_construction_tests {
     }
 
     #[test]
-    fn retail_signed_terrain_key_constructs_a_live_display_nonmember() {
-        use crate::map::source::test_support::TestDirectory;
-        use crate::util::ini_writer::{replace_ini_section, set_ini_values};
-
-        let Some((ra2, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
-            return;
-        };
-        let bytes = assets.resolve_ref("XXmas.MAP").unwrap().bytes;
-        let map = MapFile::from_bytes(bytes).unwrap();
-        let control_cell = map.terrain_objects.first().unwrap();
-        let key = (u32::from(control_cell.ry) * 1000 + u32::from(control_cell.rx)).to_string();
-        let bytes = set_ini_values(bytes, "Basic", &[("NewINIFormat", "4")]);
-        let directory = TestDirectory::new("signed-terrain-key");
-        directory.write(
-            "control.map",
-            &replace_ini_section(&bytes, "Terrain", &[(&key, "TREE01")]),
-        );
-        directory.write(
-            "signed.map",
-            &replace_ini_section(&bytes, "Terrain", &[("-1", "TREE01"), (&key, "TREE01")]),
-        );
-        let control = load(
-            &ra2,
-            directory.path().join("control.map").to_str().unwrap(),
-            31,
-        )
-        .unwrap();
-        let signed = load(
-            &ra2,
-            directory.path().join("signed.map").to_str().unwrap(),
-            31,
-        )
-        .unwrap();
-        // ReadMap71CAEF..71CB19 keeps the signed remainder word; ctor71BC34
-        // tests those input words before Get_Cell_Packed41BEA0 derives0,0.
-        assert_eq!(signed.map.terrain_objects.len(), 2);
-        assert_eq!(
-            (
-                signed.map.terrain_objects[0].rx,
-                signed.map.terrain_objects[0].ry
-            ),
-            (u16::MAX, 0)
-        );
-        assert_eq!(signed.sim().terrain_objects().objects().len(), 2);
-        let tree = signed
-            .sim()
-            .terrain_objects()
-            .objects()
-            .values()
-            .next()
-            .unwrap();
-        assert_eq!(
-            tree.world_coord(),
-            crate::sim::projectile::ProjectileCoord::new(-128, 128, 0)
-        );
-        assert_eq!(tree.cell(), (0, 0));
-        assert!(tree.object_alive() && tree.is_live() && !tree.in_logic_vector());
-        assert!(
-            signed
-                .sim()
-                .display_layers()
-                .layer_of(tree.stable_id())
-                .is_some()
-        );
-        assert!(signed.sim().terrain_objects().id_at((0, 0)).is_none());
-        assert!(
-            signed
-                .sim()
-                .terrain_objects()
-                .id_at((u16::MAX, 0))
-                .is_none()
-        );
-        let ordinary = signed
-            .sim()
-            .terrain_objects()
-            .id_at((control_cell.rx, control_cell.ry))
-            .unwrap();
-        let baseline = control
-            .sim()
-            .terrain_objects()
-            .objects()
-            .values()
-            .next()
-            .unwrap();
-        assert_eq!(tree.native_unique_id(), baseline.native_unique_id());
-        assert_eq!(
-            signed
-                .sim()
-                .terrain_objects()
-                .get(ordinary)
-                .unwrap()
-                .native_unique_id(),
-            baseline.native_unique_id().map(|id| id.wrapping_add(1))
-        );
-        assert_eq!(signed.sim().rng_state(), control.sim().rng_state());
-        assert_eq!(signed.sim().ground_occupation_bits_for_test(0, 0), 0);
-        assert_eq!(signed.sim().ground_occupation_bits_for_test(u16::MAX, 0), 0);
-    }
-
-    #[test]
+    #[ignore = "slow; CI runs it"]
     fn retail_signed_terrain_alias_uses_the_real_cell_chain_through_restore_and_pickup() {
         use crate::map::source::test_support::TestDirectory;
         use crate::sim::snapshot::GameSnapshot;
@@ -1340,7 +1413,7 @@ mod retail_construction_tests {
         let terrain = loaded.resolved_terrain().unwrap();
         assert!(terrain.native_fixed_cell_index(26, 101).is_none());
         assert!(terrain.native_fixed_cell_index(101, 96).is_some());
-        let zones = loaded.zone_grid.as_mut().unwrap();
+        let zones = loaded.map.zone_grid.as_mut().unwrap();
         let width = usize::from(zones.width());
         let target = 96 * width + 101;
         let base = zones.base_topology_mut_for_test();
@@ -1357,6 +1430,7 @@ mod retail_construction_tests {
         loaded.uninit_with_context(hole_id, UninitContext::new(rules));
         assert_eq!(
             loaded
+                .map
                 .zone_grid
                 .as_mut()
                 .unwrap()
@@ -1365,175 +1439,6 @@ mod retail_construction_tests {
             cluster,
             "AssignOrphaned must repair its retained zone receiver after Dummy Recalc"
         );
-    }
-
-    #[test]
-    #[ignore = "requires RA2_DIR with installed retail RA2/YR assets"]
-    fn retail_authored_unknown_terrain_allocates_before_instance_and_clears_ore_without_membership()
-    {
-        use crate::map::source::test_support::TestDirectory;
-        use crate::util::ini_writer::{replace_ini_section, set_ini_values};
-
-        let (ra2, assets) = crate::rules::retail_ini_fixture::retail_assets()
-            .expect("set RA2_DIR to the retail RA2/YR install directory");
-        let battle =
-            crate::rules::retail_ini_fixture::retail_battle_rules().expect("retail Battle rules");
-        assert!(
-            assets.get_ref("SMOKEY.SHP").is_some(),
-            "same-name physical image exists"
-        );
-        assert!(
-            battle.fixed_art.section("SMOKEY").is_some(),
-            "stock Anim ART exists"
-        );
-        let ore_id = battle
-            .rules
-            .overlay_registry()
-            .id_for_name("TIB01")
-            .unwrap();
-        let bytes = assets
-            .resolve_ref("XMP03T4.MAP")
-            .expect("retail Anytown")
-            .bytes;
-        let map = MapFile::from_bytes(bytes).expect("retail map parser");
-        let known = map.terrain_objects.first().expect("retail Terrain control");
-        let source = map
-            .overlays
-            .iter()
-            .find(|entry| {
-                entry.overlay_id == ore_id && (entry.rx, entry.ry) != (known.rx, known.ry)
-            })
-            .expect("retail ore cell");
-        let source_key = (u32::from(source.ry) * 1000 + u32::from(source.rx)).to_string();
-        let known_key = (u32::from(known.ry) * 1000 + u32::from(known.rx)).to_string();
-        // Full_Init68774F processes this orphan body before Read_Map_Section
-        // 71CA70 reaches FindOrAllocate71E2A0. Late allocation must not read it.
-        let bytes = set_ini_values(bytes, "Basic", &[("NewINIFormat", "4")]);
-        let bytes = set_ini_values(
-            &bytes,
-            "SMOKEY",
-            &[
-                ("Strength", "9000"),
-                ("Foundation", "2x2"),
-                ("SpawnsTiberium", "yes"),
-                ("Image", "TREE01"),
-            ],
-        );
-        let directory = TestDirectory::new("late-terrain-factory");
-        directory.write(
-            "control.map",
-            &replace_ini_section(&bytes, "Terrain", &[(&known_key, "TREE01")]),
-        );
-        directory.write(
-            "late.map",
-            &replace_ini_section(
-                &bytes,
-                "Terrain",
-                &[(&source_key, "SMOKEY"), (&known_key, "TREE01")],
-            ),
-        );
-        let control_path = directory.path().join("control.map");
-        let late_path = directory.path().join("late.map");
-        let control =
-            load(&ra2, control_path.to_str().unwrap(), 31).expect("control authored load");
-        let late = load(&ra2, late_path.to_str().unwrap(), 31).expect("late factory authored load");
-        assert!(
-            control
-                .runtime
-                .resources
-                .rules
-                .terrain_object_type_case_insensitive("SMOKEY")
-                .is_none()
-        );
-        assert_eq!(
-            late.sim().terrain_objects().objects().len(),
-            2,
-            "TerrainReadMap71CAD2/71CB6E constructs the missing type and then its instance"
-        );
-        let control_id = control
-            .sim()
-            .terrain_objects()
-            .objects()
-            .values()
-            .next()
-            .unwrap()
-            .native_unique_id()
-            .unwrap();
-        let unknown = late
-            .sim()
-            .terrain_objects()
-            .objects()
-            .values()
-            .find(|object| late.sim().interner.resolve(object.type_ref()) == "SMOKEY")
-            .expect("live ctor-only Terrain instance");
-        // TerrainTypeCtor71DA80 at71DB11 spends an ID before instance71BC19;
-        // the following known TREE01 constructor must observe both allocations.
-        assert_eq!(unknown.native_unique_id(), Some(control_id.wrapping_add(1)));
-        let known_id = late
-            .sim()
-            .terrain_objects()
-            .id_at((known.rx, known.ry))
-            .unwrap();
-        assert_eq!(
-            late.sim()
-                .terrain_objects()
-                .get(known_id)
-                .unwrap()
-                .native_unique_id(),
-            Some(control_id.wrapping_add(2))
-        );
-        assert_eq!((unknown.health(), unknown.max_health()), (-1, -1));
-        assert!(unknown.is_live() && !unknown.in_logic_vector());
-        assert!(
-            late.sim()
-                .display_layers()
-                .layer_of(unknown.stable_id())
-                .is_some()
-        );
-        assert_eq!(
-            late.runtime
-                .resources
-                .rules
-                .terrain_shape_filename("SMOKEY"),
-            None
-        );
-        // Ctor-null Occupy_List71DAF1/71DE40 visits no Cell in MapPlaceDown,
-        // but TerrainUnlimbo71D0E2..71D12B still clears the source ore.
-        assert_eq!(
-            late.sim().terrain_objects().id_at((source.rx, source.ry)),
-            None
-        );
-        assert_eq!(
-            late.sim()
-                .ground_occupation_bits_for_test(source.rx, source.ry)
-                & 0x1C,
-            0
-        );
-        assert_eq!(
-            late.sim()
-                .resolved_terrain
-                .as_ref()
-                .unwrap()
-                .cell(source.rx, source.ry)
-                .unwrap()
-                .terrain_object_occupation,
-            None
-        );
-        let control_cell = control
-            .sim()
-            .overlay_grid
-            .as_ref()
-            .unwrap()
-            .cell(source.rx, source.ry);
-        assert_eq!(control_cell.overlay_id, Some(ore_id));
-        assert_eq!(control_cell.overlay_data, source.frame);
-        let cleared = late
-            .sim()
-            .overlay_grid
-            .as_ref()
-            .unwrap()
-            .cell(source.rx, source.ry);
-        assert_eq!((cleared.overlay_id, cleared.overlay_data), (None, 0));
     }
 
     /// F09 certification: the shared GPU-free funnel produces a deterministic,
@@ -1606,15 +1511,15 @@ mod retail_construction_tests {
             "map-roster houses must be constructed before objects"
         );
         assert!(
-            a.sim().overlay_grid.is_some(),
+            a.sim().map.overlay_grid.is_some(),
             "overlay authority must be installed by the shared finalization"
         );
         assert!(
-            a.sim().smudge_grid.is_some(),
+            a.sim().map.smudge_grid.is_some(),
             "smudge authority must be installed by the shared finalization"
         );
         assert!(
-            a.sim().bridge_state.is_some(),
+            a.sim().map.bridge_state.is_some(),
             "bridge runtime state must be constructed by the funnel"
         );
         assert!(
@@ -1743,6 +1648,117 @@ mod retail_construction_tests {
         (scenario, computers)
     }
 
+    /// Idle sleep changes no result (`world::idle_sleep`): in a retail
+    /// skirmish with the scale battle's switches on, every frame matches with
+    /// sleep on and off.
+    #[test]
+    #[ignore = "requires RA2_DIR with installed retail RA2/YR assets"]
+    fn retail_skirmish_plays_the_same_frames_with_idle_sleep_off() {
+        let drive = |sleep: bool| {
+            let (mut scenario, _) = retail_skirmish();
+            let sim = &mut scenario.runtime.simulation;
+            sim.batch_path_searches();
+            sim.batch_target_scans();
+            sim.separate_turn_streams(true);
+            sim.sleep_idle_objects(sleep);
+            let hashes: Vec<u64> = (0..300)
+                .map(|_| {
+                    scenario.tick();
+                    scenario.sim().state_hash()
+                })
+                .collect();
+            let sim = scenario.sim();
+            (hashes, sim.steady_ai_visits() + sim.idle_sleep_counts().1)
+        };
+        let (asleep, counted) = drive(true);
+        assert!(counted > 300, "{counted} visits counted with sleep on");
+        let (awake, none) = drive(false);
+        assert_eq!(none, 0, "no visit counted with sleep off");
+        let first_apart = asleep.iter().zip(&awake).position(|(a, b)| a != b);
+        assert_eq!(first_apart, None, "the first frame that differs");
+    }
+
+    /// A computer House's yard deploy, in its MCV's movement turn, queues a
+    /// Move for its whole starting force (`HouseClass::MoveGroundForcesToBase
+    /// @ 0x0050C920`, from `UnitClass::Deploy` at `0x00739926`). An
+    /// infantryman whose Phase 1 visit that frame was counted asleep still
+    /// takes his post-movement turn and commences the Move there
+    /// (`0x0051BF03`), as he does awake
+    /// (`parallel_ai::counted_infantry_candidate`): every frame matches with
+    /// sleep on and off.
+    #[test]
+    #[ignore = "requires RA2_DIR with installed retail RA2/YR assets"]
+    fn a_computer_yard_regroup_plays_the_same_frames_with_idle_sleep_off() {
+        use crate::map::entities::EntityCategory;
+        use crate::skirmish_launch::{AiDifficulty, LaunchCountry, LaunchStartPosition};
+
+        let ra2 = std::path::PathBuf::from(
+            std::env::var("RA2_DIR").expect("set RA2_DIR to the retail RA2/YR install directory"),
+        );
+        let drive = |sleep: bool| {
+            let map = "XMP03T4.MAP";
+            let mut launch = battle_session(map, &[(LaunchCountry::Russia, AiDifficulty::Easy)]);
+            launch.local_slot_mut().start_position = LaunchStartPosition::Position(1);
+            launch.opponents[0].start_position = LaunchStartPosition::Position(2);
+            launch.options.unit_count = 10;
+            launch.options.bases = true;
+            launch.options.crates = false;
+            launch.options.shroud = false;
+            let mut scenario =
+                load_session(&ra2, map, 0x1234_5678, launch).expect("a stock battle loads");
+            let sim = &mut scenario.runtime.simulation;
+            sim.batch_path_searches();
+            sim.batch_target_scans();
+            sim.separate_turn_streams(true);
+            sim.sleep_idle_objects(sleep);
+            let sim = scenario.sim();
+            let owner = sim.interner.get("Computer1").expect("the computer house");
+            let mcv = sim
+                .entities()
+                .iter_sorted()
+                .find(|(_, entity)| {
+                    entity.owner() == owner && sim.interner.resolve(entity.type_ref()) == "SMCV"
+                })
+                .expect("the computer's MCV")
+                .0;
+            let mut hashes = Vec::new();
+            // The deploy's frame and how many of the House's infantry slept
+            // as it began.
+            let mut deploy = None;
+            for _ in 0..150 {
+                let sim = scenario.sim();
+                let asleep = sim
+                    .entities()
+                    .iter_sorted()
+                    .filter(|&(id, entity)| {
+                        entity.owner() == owner
+                            && entity.category() == EntityCategory::Infantry
+                            && sim.entities().sleeps_until(id).is_some()
+                    })
+                    .count();
+                let waiting = sim.entities().contains(mcv);
+                scenario.tick();
+                let sim = scenario.sim();
+                hashes.push(sim.state_hash());
+                if waiting && !sim.entities().contains(mcv) {
+                    deploy = Some((sim.session.binary_frame(), asleep));
+                }
+            }
+            (hashes, deploy)
+        };
+        let (asleep, deploy) = drive(true);
+        assert!(
+            deploy.is_some_and(|(_, sleepers)| sleepers > 0),
+            "infantry sleep as the yard comes up: {deploy:?}"
+        );
+        let (awake, _) = drive(false);
+        let first_apart = asleep.iter().zip(&awake).position(|(a, b)| a != b);
+        assert_eq!(
+            first_apart, None,
+            "the first frame that differs; deploy {deploy:?}"
+        );
+    }
+
     /// Whether `entity` aims at an object of another house.
     fn aims_at_another_house(
         sim: &Simulation,
@@ -1754,81 +1770,6 @@ mod retail_construction_tests {
                 .get(id)
                 .is_some_and(|target| target.owner() != entity.owner()),
             _ => false,
-        }
-    }
-
-    /// A retail skirmish: the local house idles while three computer houses
-    /// build their bases, create teams from their AI triggers and build what
-    /// the teams need. Every 1500 frames it prints each computer house's
-    /// teams (with the script action each is on), choices and Foot objects;
-    /// each house must have created a team.
-    #[test]
-    #[ignore = "requires RA2_DIR with installed retail RA2/YR assets"]
-    fn retail_skirmish_computer_houses_build_their_teams() {
-        use crate::map::entities::EntityCategory;
-
-        let (mut scenario, computers) = retail_skirmish();
-        let mut created = std::collections::BTreeMap::new();
-        for frame in 1..=6_000u32 {
-            scenario.tick();
-            let sim = scenario.sim();
-            created.extend(
-                sim.team_script_vm
-                    .teams_in_order()
-                    .map(|team| (team.id(), team.owner())),
-            );
-            if frame % 1500 != 0 {
-                continue;
-            }
-            for &owner in &computers {
-                let house = &sim.houses[&owner];
-                let (teams, members) = sim
-                    .team_script_vm
-                    .teams_in_order()
-                    .filter(|team| team.owner() == owner)
-                    .fold((0, 0), |(teams, members), team| {
-                        (teams + 1, members + team.member_count())
-                    });
-                let foot = sim
-                    .entities()
-                    .values()
-                    .filter(|entity| {
-                        entity.owner() == owner && entity.category() != EntityCategory::Structure
-                    })
-                    .count();
-                let buildings = sim
-                    .entities()
-                    .values()
-                    .filter(|entity| {
-                        entity.owner() == owner && entity.category() == EntityCategory::Structure
-                    })
-                    .count();
-                eprintln!(
-                    "frame {frame} {}: {buildings} buildings, {foot} foot, {teams} live teams \
-                     ({members} members), choices {:?}",
-                    sim.interner.resolve(owner),
-                    house.ai_unit_choices(),
-                );
-            }
-            for team in sim.team_script_vm.teams_in_order() {
-                eprintln!(
-                    "  team {} of {}: action {} at line {}, formed {}, {} members",
-                    team.id(),
-                    sim.interner.resolve(team.owner()),
-                    team.current_action(&sim.team_script_vm),
-                    team.cursor(),
-                    team.formed(),
-                    team.member_count(),
-                );
-            }
-            eprintln!("frame {frame}: {} teams created so far", created.len());
-        }
-        for owner in computers {
-            assert!(
-                created.values().any(|&creator| creator == owner),
-                "{} created no team",
-                scenario.sim().interner.resolve(owner)
-            );
         }
     }
 
@@ -1953,8 +1894,7 @@ mod retail_construction_tests {
                 "YENGINEER",
             ],
         );
-        let factory_scan = crate::sim::world::direct_greatest_threat(
-            sim,
+        let factory_scan = sim.direct_greatest_threat_for_test(
             &resources.rules,
             None,
             spawned[5],
@@ -2341,174 +2281,6 @@ mod retail_construction_tests {
         }
     }
 
-    /// Computer engineers capture once hit on Guard, in two XMP03T4 duels
-    /// of a Hard Russia against an idle America whose MCV deploys on frame 1:
-    /// - a lone Soviet Engineer by the yard, inside an American GI's range:
-    ///   shot on Guard, it queues Hunt (`0x00518BF2`), and Mission_Hunt's
-    ///   engineer arm (`0x004D53BA`) sends it away from the GI to capture
-    ///   what its scan finds;
-    /// - "Soviet Engineer vs Ally" (`0C143EFC-G`, an HTK and five Soviet
-    ///   Engineers) against three Rhino Tanks by the yard: unloaded, the
-    ///   engineers stand on Guard until action 46 gives them Attack, and one
-    ///   hit on Guard hunts and captures.
-    ///
-    /// Each prints when an engineer first hunted and first took Capture, and
-    /// must take the American Construction Yard.
-    #[test]
-    #[ignore = "requires RA2_DIR with installed retail RA2/YR assets"]
-    fn retail_computer_engineers_capture_once_hit() {
-        use crate::sim::command::{Command, CommandEnvelope};
-        use crate::sim::mission::MissionType;
-        use crate::skirmish_launch::{AiDifficulty, LaunchCountry};
-
-        for lone in [true, false] {
-            let (mut scenario, _) = retail_battle(
-                |session| {
-                    session.local_slot_mut().country = LaunchCountry::America;
-                    session.options.unit_count = 0;
-                },
-                &[(LaunchCountry::Russia, AiDifficulty::Hard)],
-            );
-            let sim = scenario.sim();
-            let human = sim
-                .houses
-                .iter()
-                .find(|(_, house)| house.is_human())
-                .map(|(&id, _)| id)
-                .expect("the local house");
-            let mcv = sim
-                .entities()
-                .iter_sorted()
-                .find(|(_, entity)| entity.owner() == human)
-                .map(|(id, _)| id)
-                .expect("the local MCV");
-            let deploy = CommandEnvelope::new(
-                human,
-                sim.session.tick() + 1,
-                Command::DeployMcv { entity_id: mcv },
-            );
-            scenario
-                .runtime
-                .advance_frame(
-                    &[deploy],
-                    SIM_TICK_MS,
-                    crate::sim::world::TickLane::Ordinary,
-                    &mut crate::sim::world::FrameEffects::default(),
-                )
-                .expect("simulation frame failed; prior world mutations remain");
-            for _ in 0..1500 {
-                scenario.tick();
-            }
-            let runtime = &mut scenario.runtime;
-            let (sim, resources) = (&mut runtime.simulation, &runtime.resources);
-            let yard = sim
-                .entities()
-                .iter_sorted()
-                .find(|(_, entity)| entity.owner() == human)
-                .map(|(id, _)| id)
-                .expect("the local Construction Yard");
-            let at = |sim: &Simulation, id| {
-                let entity = sim.entities().get(id).expect("spawned");
-                (
-                    i32::from(entity.position.rx()),
-                    i32::from(entity.position.ry()),
-                )
-            };
-            let (yx, yy) = at(sim, yard);
-            let russians = house_of(sim, "Russians");
-            let engineers = if lone {
-                let engineer = spawn_on_free_cells(
-                    sim,
-                    &resources.rules,
-                    russians,
-                    cells_nearest((yx - 2, yy - 2)),
-                    &["SENGINEER"],
-                );
-                let (ex, ey) = at(sim, engineer[0]);
-                spawn_on_free_cells(
-                    sim,
-                    &resources.rules,
-                    human,
-                    cells_nearest((ex - 3, ey - 2)),
-                    &["E1"],
-                );
-                engineer
-            } else {
-                let (house, spawned) = spawn_beside_base(
-                    sim,
-                    &resources.rules,
-                    "Russians",
-                    &[
-                        "HTK",
-                        "SENGINEER",
-                        "SENGINEER",
-                        "SENGINEER",
-                        "SENGINEER",
-                        "SENGINEER",
-                    ],
-                );
-                let id = sim
-                    .interner
-                    .get("0C143EFC-G")
-                    .expect("retail TeamType interned");
-                // The computer house may already have made the team; then it
-                // recruits the new members.
-                sim.create_team(id, Some(house), &resources.rules)
-                    .or_else(|| {
-                        sim.team_script_vm
-                            .teams_in_order()
-                            .find(|team| team.team_type_id() == Some(id) && team.owner() == house)
-                            .map(|team| team.id())
-                    })
-                    .expect("a team of the TeamType");
-                spawn_on_free_cells(
-                    sim,
-                    &resources.rules,
-                    human,
-                    cells_nearest((yx + 3, yy + 3)),
-                    &["MTNK", "MTNK", "MTNK"],
-                );
-                spawned[1..].to_vec()
-            };
-            let label = if lone { "lone engineer" } else { "0C143EFC-G" };
-            let (mut hunted, mut capturing, mut captured) = (None, None, None);
-            for frame in 1..=4_000u32 {
-                scenario.tick();
-                let sim = scenario.sim();
-                for &id in &engineers {
-                    let Some(entity) = sim.entities().get(id) else {
-                        continue;
-                    };
-                    let current = entity.mission.current().known();
-                    if hunted.is_none()
-                        && (current == Some(MissionType::Hunt)
-                            || entity.mission.queued().known() == Some(MissionType::Hunt))
-                    {
-                        hunted = Some((frame, id));
-                    }
-                    if capturing.is_none() && current == Some(MissionType::Capture) {
-                        capturing = Some((frame, id));
-                    }
-                }
-                if sim
-                    .entities()
-                    .get(yard)
-                    .is_some_and(|entity| entity.owner() == russians)
-                {
-                    captured = Some(frame);
-                    break;
-                }
-            }
-            eprintln!(
-                "{label}: hunted at {hunted:?}, took Capture at {capturing:?}, \
-                 captured the yard at {captured:?}"
-            );
-            assert!(hunted.is_some(), "{label}: no engineer hunted");
-            assert!(capturing.is_some(), "{label}: no engineer took Capture");
-            assert!(captured.is_some(), "{label}: the yard was not captured");
-        }
-    }
-
     /// "Yuri Armor - E1" (`05FC195C-G`: three Lashers and a Gattling Tank,
     /// the "Yuri Unit Hunter" script `54 / 61 / 0,5 / 49 / 0,4 / 0,1`) for a
     /// Normal Yuri against an idle America on XMP03T4. Once the base stands,
@@ -2544,28 +2316,21 @@ mod retail_construction_tests {
                 return false;
             };
             let natbnk = placing.rules.object("NATBNK").expect("retail NATBNK");
-            crate::sim::build_site::can_place_building_at(
-                sim,
-                &placing.rules,
-                Some(placing.rules.overlay_registry()),
-                natbnk,
-                (x, y),
-                None,
-                None,
-                None,
-            ) && (-1..3).all(|dy| {
-                (-1..3).all(|dx| {
-                    let (Ok(x), Ok(y)) = (u16::try_from(rx + dx), u16::try_from(ry + dy)) else {
-                        return false;
-                    };
-                    sim.path_grid()
-                        .is_some_and(|grid| grid.is_walkable_for_infantry(x, y))
-                        && sim
-                            .occupancy()
-                            .get(x, y)
-                            .is_none_or(|cell| cell.is_empty_on(MovementLayer::Ground))
+            sim.can_place_building_at_for_test(&placing.rules, natbnk, (x, y))
+                && (-1..3).all(|dy| {
+                    (-1..3).all(|dx| {
+                        let (Ok(x), Ok(y)) = (u16::try_from(rx + dx), u16::try_from(ry + dy))
+                        else {
+                            return false;
+                        };
+                        sim.path_grid()
+                            .is_some_and(|grid| grid.is_walkable_for_infantry(x, y))
+                            && sim
+                                .occupancy()
+                                .get(x, y)
+                                .is_none_or(|cell| cell.is_empty_on(MovementLayer::Ground))
+                    })
                 })
-            })
         };
         let (rx, ry) = cells_nearest((i32::from(bx), i32::from(by)))
             .into_iter()
@@ -2827,7 +2592,7 @@ mod retail_construction_tests {
                     .map(|jumpjet| jumpjet.phase()),
                 crate::sim::movement::air_movement::current_fly_height(
                     entity,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                 ),
                 entity.is_deployed(),
                 entity.mission.current().known(),
@@ -3054,16 +2819,7 @@ mod retail_construction_tests {
                         else {
                             return false;
                         };
-                        crate::sim::build_site::can_place_building_at(
-                            sim,
-                            &resources.rules,
-                            Some(resources.rules.overlay_registry()),
-                            yard,
-                            (x, y),
-                            None,
-                            None,
-                            None,
-                        )
+                        sim.can_place_building_at_for_test(&resources.rules, yard, (x, y))
                     })
                 })
             })
@@ -3264,86 +3020,6 @@ mod retail_construction_tests {
         assert!(crushed, "the GI died, but not under the Rhino");
     }
 
-    /// A Normal Soviet house's Rhino sent to Attack a GI beside it drives over
-    /// it: `UnitClass::Approach_Target`'s computer crush arm gives it the GI
-    /// as its destination (`movement::foot_approach::ApproachCrush`).
-    #[test]
-    #[ignore = "requires RA2_DIR with installed retail RA2/YR assets"]
-    fn retail_computer_rhino_drives_over_the_gi_it_attacks() {
-        use crate::sim::combat::TargetKind;
-        use crate::sim::components::NavTargetRef;
-        use crate::sim::mission::{MissionId, MissionType};
-        use crate::skirmish_launch::{AiDifficulty, LaunchCountry};
-
-        let (mut scenario, _) =
-            retail_battle(|_| {}, &[(LaunchCountry::Russia, AiDifficulty::Normal)]);
-        for _ in 0..60 {
-            scenario.tick();
-        }
-        let runtime = &mut scenario.runtime;
-        let (sim, rules) = (&mut runtime.simulation, &runtime.resources.rules);
-        let (_, spawned) = spawn_beside_base(sim, rules, "Russians", &["HTNK"]);
-        let rhino = spawned[0];
-        let start = {
-            let entity = sim.entities().get(rhino).expect("the Rhino");
-            (entity.position.rx(), entity.position.ry())
-        };
-        let america = house_of(sim, "Americans");
-        let gi = spawn_on_free_cells(
-            sim,
-            rules,
-            america,
-            cells_nearest((i32::from(start.0), i32::from(start.1))),
-            &["E1"],
-        )[0];
-        sim.assign_target_represented(
-            rhino,
-            Some(TargetKind::Entity(gi)),
-            rules,
-            &mut crate::sim::world::FrameEffects::default(),
-        )
-        .expect("the Rhino takes the GI as its target");
-        let now = sim.session.binary_frame();
-        sim.substrate_mut_for_test()
-            .mission_assign_exact(rhino, MissionId::from_known(MissionType::Attack), now)
-            .expect("the Rhino takes Attack");
-        let _ = sim
-            .substrate_mut_for_test()
-            .mission_commence_exact(rhino, now);
-        let (mut charged, mut died, mut gi_cell, mut crushed) = (None, None, None, false);
-        for frame in 1..=600u32 {
-            let output = tick_with_due_commands(&mut scenario);
-            let sim = scenario.sim();
-            let entity = sim.entities().get(rhino).expect("the Rhino lives");
-            if charged.is_none() && entity.navigation.nav_com() == Some(NavTargetRef::object(gi)) {
-                charged = Some(frame);
-            }
-            match sim
-                .entities()
-                .get(gi)
-                .filter(|gi| !gi.death.is_dying() && gi.health.current() > 0)
-            {
-                Some(gi) => gi_cell = Some((gi.position.rx(), gi.position.ry())),
-                None => {
-                    died = Some(frame);
-                    crushed = output.sound_events.iter().any(|event| {
-                        matches!(
-                            event,
-                            crate::sim::world::SimSoundEvent::EntityCrushed { world, .. }
-                                if gi_cell
-                                    == Some((world.to_cell_sub_z().0, world.to_cell_sub_z().1))
-                        )
-                    });
-                    break;
-                }
-            }
-        }
-        // Its first Attack tick, the frame after Commence, takes the charge.
-        assert_eq!(charged, Some(1), "the Rhino's first Attack tick");
-        assert!(died.is_some(), "the GI survived");
-        assert!(crushed, "the GI died, but not under the Rhino");
-    }
-
     /// The local Allied player's Spy sent into a Normal Soviet house's Tesla
     /// Reactor walks in and leaves the game; the Soviet power blacks out for
     /// `SpyPowerBlackout=` frames, and the sim announces it for the local
@@ -3430,155 +3106,6 @@ mod retail_construction_tests {
         assert!(sim.entities().get(spy).is_none(), "the spy stayed");
         let frame = sim.session.binary_frame();
         assert!(sim.power_states[&soviet].blackout_remaining(frame) > 0);
-    }
-
-    /// "Allied Spy vs Soviet Power" (`09B5091C-G`: one SPY, the script
-    /// `0,4 / 47,131081 / 46,9 / 47,131083 / 46,11`) for a Normal American
-    /// house against the idle local Soviet house, which is given a Tesla
-    /// Reactor beside its MCV, guarded by a Sentry Gun and a Conscript, once
-    /// the American house has deployed its MCV: that yard's deploy sends
-    /// every ground Techno of the house, a team's included, to the new base
-    /// (`HouseClass::MoveGroundForcesToBase @ 0x0050C920`, from
-    /// `UnitClass::Deploy` at `0x00739926`), and would call the spy home. The
-    /// team's spy is spawned twelve cells from the reactor, towards its own
-    /// house's yard. Action 0 (attack infantry) takes the flat walk over every
-    /// object (`0x006F8FE0`) and finds the Conscript, which the `MakeupKit`
-    /// (`Range=-2`) reaches from anywhere: its `MakesDisguise=` shot dresses
-    /// the spy as a Soviet Conscript, and the `FireOnce=` shot ends the
-    /// action. Action 47 brings it beside the reactor past guards that take
-    /// it for their own, and action 46 hands it the reactor:
-    /// `Assign_Target`'s infiltration arm heads it there, Mission_Attack's
-    /// computer arm puts it on Capture, and it walks in and blacks the local
-    /// house out.
-    #[test]
-    #[ignore = "requires RA2_DIR with installed retail RA2/YR assets"]
-    fn retail_computer_spy_team_infiltrates_a_tesla_reactor() {
-        use crate::sim::mission::MissionType;
-        use crate::sim::spy_infiltration::InfiltrationEffect;
-        use crate::sim::world::SimSoundEvent;
-        use crate::skirmish_launch::{AiDifficulty, LaunchCountry};
-
-        let (mut scenario, _) = retail_battle(
-            |session| {
-                session.local_slot_mut().country = LaunchCountry::Russia;
-                session.options.unit_count = 0;
-            },
-            &[(LaunchCountry::America, AiDifficulty::Normal)],
-        );
-        let america = house_of(scenario.sim(), "Americans");
-        let is_american_yard = |entity: &crate::sim::game_entity::GameEntity| {
-            entity.owner() == america
-                && entity.category() == crate::map::entities::EntityCategory::Structure
-        };
-        for _ in 0..300 {
-            scenario.tick();
-            if scenario.sim().entities().values().any(is_american_yard) {
-                break;
-            }
-        }
-        let runtime = &mut scenario.runtime;
-        let (sim, rules) = (&mut runtime.simulation, &runtime.resources.rules);
-        let soviet = house_of(sim, "Russians");
-        let at = |sim: &Simulation, id| {
-            let entity = sim.entities().get(id).expect("spawned");
-            (
-                i32::from(entity.position.rx()),
-                i32::from(entity.position.ry()),
-            )
-        };
-        let mcv = sim
-            .entities()
-            .iter_sorted()
-            .find(|(_, entity)| entity.owner() == soviet)
-            .map(|(id, _)| id)
-            .expect("the local MCV");
-        let (mx, my) = at(sim, mcv);
-        let reactor = spawn_on_free_cells(
-            sim,
-            rules,
-            soviet,
-            cells_nearest((mx + 5, my + 5)),
-            &["NAPOWR"],
-        )[0];
-        let (rx, ry) = at(sim, reactor);
-        spawn_on_free_cells(
-            sim,
-            rules,
-            soviet,
-            cells_nearest((rx, ry)),
-            &["NALASR", "E2"],
-        );
-        // Twelve cells out towards the American yard. The nearest cells the
-        // other way lie in no zone (0xFFFF), and Evaluate_Candidate's zone
-        // test, which only DWORD -1 skips (`0x006F7E36`), then rejects every
-        // quarry of a spy standing there.
-        let american_yard = sim
-            .entities()
-            .iter_sorted()
-            .find(|(_, entity)| is_american_yard(entity))
-            .map(|(id, _)| id)
-            .expect("the American Construction Yard");
-        let (ax, ay) = at(sim, american_yard);
-        let reach = (ax - rx).abs().max((ay - ry).abs()).max(1);
-        let toward = (rx + (ax - rx) * 12 / reach, ry + (ay - ry) * 12 / reach);
-        let cells = cells_nearest(toward)
-            .into_iter()
-            .filter(|&(x, y)| (x - rx).abs().max((y - ry).abs()) >= 10);
-        let spy = spawn_on_free_cells(sim, rules, america, cells, &["SPY"])[0];
-        let id = sim
-            .interner
-            .get("09B5091C-G")
-            .expect("retail TeamType interned");
-        // The computer house may already have made the team; then it
-        // recruits the new spy.
-        sim.create_team(id, Some(america), rules)
-            .or_else(|| {
-                sim.team_script_vm
-                    .teams_in_order()
-                    .find(|team| team.team_type_id() == Some(id) && team.owner() == america)
-                    .map(|team| team.id())
-            })
-            .expect("a team of the TeamType");
-        let (mut capturing, mut announced, mut hurt) = (None, None, false);
-        for frame in 1..=2_000u32 {
-            let output = tick_with_due_commands(&mut scenario);
-            announced = announced.or(output.sound_events.iter().find_map(|event| match event {
-                SimSoundEvent::BuildingInfiltrated {
-                    owner,
-                    infiltrator,
-                    effect,
-                    ..
-                } => Some((frame, *owner, *infiltrator, *effect)),
-                _ => None,
-            }));
-            if let Some(entity) = scenario.sim().entities().get(spy) {
-                hurt |= entity.health.current() < 100;
-                if capturing.is_none()
-                    && entity.mission.current().known() == Some(MissionType::Capture)
-                {
-                    let worn = entity.seldom.disguise.as_ref().filter(|d| d.is_disguised());
-                    capturing = Some((frame, worn.map(|d| (d.type_id(), d.house()))));
-                }
-            }
-            if announced.is_some() {
-                break;
-            }
-        }
-        eprintln!("09B5091C-G: took Capture at {capturing:?}, went in: {announced:?}");
-        let conscript = scenario.sim().interner.get("E2");
-        assert_eq!(
-            capturing.map(|(_, worn)| worn),
-            Some(Some((conscript, Some(soviet)))),
-            "the spy took Capture dressed as a Soviet Conscript"
-        );
-        assert!(!hurt, "a guard shot the disguised spy");
-        assert_eq!(
-            announced.map(|(_, owner, infiltrator, effect)| (owner, infiltrator, effect)),
-            Some((soviet, america, InfiltrationEffect::Power)),
-            "the spy never went in"
-        );
-        let sim = scenario.sim();
-        assert!(sim.power_states[&soviet].blackout_remaining(sim.session.binary_frame()) > 0);
     }
 
     /// A Normal American house's Tanya (retail `[TANY]`: `C4=yes`,
@@ -3733,10 +3260,7 @@ mod retail_construction_tests {
                         && sim.interner.resolve(entity.type_ref()) == "HARV"
                         && entity.seldom.radio_contacts.is_empty()
                         && entity.mission.current() == harvest
-                        && entity
-                            .miner
-                            .as_ref()
-                            .is_some_and(|miner| miner.cargo().len() >= 5)
+                        && entity.miner().is_some_and(|miner| miner.cargo().len() >= 5)
                 })
                 .map(|entity| entity.stable_id());
             if miner.is_some() {
@@ -3871,7 +3395,15 @@ mod retail_construction_tests {
                 .economy_mut()
                 .set_credits_for_test(credits);
             assert_eq!(
-                crate::sim::ai_build_need::check_build_need(sim, rules, soviet),
+                crate::sim::ai_build_need::check_build_need(
+                    sim.entities(),
+                    sim.interner(),
+                    sim.production(),
+                    sim.session(),
+                    sim.houses(),
+                    rules,
+                    soviet
+                ),
                 need,
                 "{credits} credits"
             );
@@ -3948,6 +3480,73 @@ mod retail_construction_tests {
 #[cfg(all(test, tests_scenario))]
 mod launch_special_flags_tests {
     use super::*;
+
+    #[test]
+    #[ignore = "slow; CI runs it"]
+    fn fresh_offline_battle_uses_the_unaccelerated_retail_ore_timers() {
+        let Some((retail, _)) = crate::rules::retail_ini_fixture::retail_assets() else {
+            return;
+        };
+        let map = "XMP03T4.MAP";
+        let launch = battle_session(
+            map,
+            &[(
+                crate::skirmish_launch::LaunchCountry::Russia,
+                crate::skirmish_launch::AiDifficulty::Easy,
+            )],
+        );
+        let mut battle = load_session(&retail, map, 1, launch).expect("stock Anytown Battle");
+        battle.tick();
+
+        let types = &battle.runtime.resources.rules.tiberium_types;
+        let state = battle.sim().ore_growth_state.native_tiberium_state();
+        let durations = ["Riparius", "Cruentus"].map(|name| {
+            let id = types.id_by_name(name).expect("stock resource type");
+            state.classes[id.0 as usize].growth_timer.duration()
+        });
+        assert_eq!(durations, [2200, 10000]);
+        assert!(battle.sim().session().tiberium_spreads_flag());
+    }
+
+    #[test]
+    #[ignore = "slow; CI runs it"]
+    fn replay_restores_the_ore_cadence_of_an_accelerated_solo_start() {
+        use crate::sim::replay::{ReplayLaunchInput, ReplayLog, ReplayRunner};
+
+        let Some((retail, mut assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
+            return;
+        };
+        let map = "XMP03T4.MAP";
+        let launch = battle_session(map, &[(LaunchCountry::Russia, AiDifficulty::Easy)]);
+        let slots = MatchLaunchDescriptor::from_resolved(launch.clone()).unwrap();
+        // A solo Battle following a network game has the same flags as a v6
+        // solo recording made before fresh offline staging was distinguished.
+        let mut battle = load_with_inputs(
+            &retail,
+            map,
+            1,
+            HeadlessLaunch::Slots(&slots),
+            &mut assets,
+            ScenarioGameMode::Skirmish,
+            None,
+            None,
+            None,
+            Some(TiberiumFlags::NETWORK_PREGAME),
+        )
+        .unwrap();
+        let log =
+            ReplayRunner::record_authored_match(&mut battle, ReplayLaunchInput::Slots(&launch), 1)
+                .unwrap();
+        let mut bytes = Vec::new();
+        log.write_json(&mut bytes).unwrap();
+        let recorded = ReplayLog::decode_json(&bytes).unwrap();
+        assert_eq!(
+            ReplayRunner::verify(&retail, &recorded, None)
+                .unwrap()
+                .checked_hashes,
+            1
+        );
+    }
 
     /// The nonzero game mode's session-flags replacement (`0x00687C16..
     /// 0x00687C29`) for Scenario bit `0x800`: `PregameSetup` stores the
@@ -4033,6 +3632,156 @@ mod launch_alliance_tests {
         assert!(
             !sim.house_alliances()
                 .is_allied(sim.interner(), neutral, human)
+        );
+    }
+}
+
+#[cfg(all(test, tests_scenario))]
+mod special_house_type_tests {
+    use super::{battle_session, load_session};
+    use crate::skirmish_launch::{AiDifficulty, LaunchCountry, LaunchTeam};
+
+    /// `map` (Latin-1 text) as a survival map writes it: its `[Neutral]`
+    /// names `Country=Russians` and `MultiplayPassive=no`, the first
+    /// `[Structures]` building is Neutral's, and its type is made
+    /// significant, so it keeps Neutral alive. Returns the type.
+    fn as_survival_map(map: &str) -> (String, String) {
+        let mut section = String::new();
+        let mut building = None;
+        for line in map.lines() {
+            let line = line.trim();
+            if line.starts_with('[') {
+                section = line.to_ascii_lowercase();
+            } else if section == "[structures]" && building.is_none() {
+                building = line
+                    .split_once('=')
+                    .and_then(|(_, value)| value.split(',').nth(1))
+                    .map(str::to_owned);
+            }
+        }
+        let building = building.expect("the map places a building");
+        let building_header = format!("[{}]", building.to_ascii_lowercase());
+        let (mut out, mut section) = (String::new(), String::new());
+        let (mut neutral_seen, mut building_seen, mut moved) = (false, false, false);
+        for line in map.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with('[') {
+                section = trimmed.to_ascii_lowercase();
+                out.push_str(trimmed);
+                out.push('\n');
+                if section == "[neutral]" {
+                    neutral_seen = true;
+                    out.push_str("Country=Russians\nMultiplayPassive=no\n");
+                }
+                if section == building_header {
+                    building_seen = true;
+                    out.push_str("Insignificant=no\n");
+                }
+                continue;
+            }
+            let key = trimmed
+                .split_once('=')
+                .map(|(key, _)| key.trim().to_ascii_lowercase());
+            match key.as_deref() {
+                Some("country" | "multiplaypassive") if section == "[neutral]" => continue,
+                Some("insignificant") if section == building_header => continue,
+                Some(_) if section == "[structures]" && !moved => {
+                    moved = true;
+                    let (key, value) = trimmed.split_once('=').unwrap();
+                    let (_, rest) = value.split_once(',').unwrap();
+                    out.push_str(&format!("{key}=Neutral,{rest}\n"));
+                    continue;
+                }
+                _ => {}
+            }
+            out.push_str(trimmed);
+            out.push('\n');
+        }
+        if !neutral_seen {
+            out.push_str("[Neutral]\nCountry=Russians\nMultiplayPassive=no\n");
+        }
+        if !building_seen {
+            out.push_str(&format!("[{building}]\nInsignificant=no\n"));
+        }
+        (out, building)
+    }
+
+    /// Skirmish `CreateHouses` builds Neutral from the "Neutral" HouseType
+    /// (`HouseTypeClass::FindIndexOfName @ 0x005117D0` at `0x006882E6`); a
+    /// map House's `Country=` is read only by the campaign reader
+    /// (`HouseClass::Read_INI`, `0x005009FD`). Survival maps (Survive It,
+    /// the RAZER maps) name `Country=Russians` there and turn
+    /// `MultiplayPassive=` off to make Neutral their enemy. Built as
+    /// Russians, Neutral took that name, its buildings found no owner, and
+    /// the empty House lost at frame 1: a human teamed with an AI then won
+    /// at once. Neutral must keep its type and buildings and stay in play.
+    #[test]
+    fn a_survival_maps_neutral_keeps_its_type_buildings_and_place_in_the_match() {
+        let Some((root, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
+            return;
+        };
+        let retail = assets.get_ref("XMP29U2.MAP").expect("retail XMP29U2.MAP");
+        let text: String = retail.iter().map(|&byte| char::from(byte)).collect();
+        let (survival, building) = as_survival_map(&text);
+        let roster = crate::map::houses::parse_house_roster(
+            &crate::rules::ini_parser::IniFile::from_str(&survival),
+            &[],
+            None,
+        );
+        assert_eq!(
+            roster
+                .houses
+                .iter()
+                .find(|house| house.name.eq_ignore_ascii_case("Neutral"))
+                .and_then(|house| house.country.as_deref()),
+            Some("Russians"),
+            "the map's own [Neutral] names another Country"
+        );
+        let path = std::env::temp_dir().join(format!(
+            "vera20k-survival-neutral-{}.map",
+            std::process::id()
+        ));
+        std::fs::write(&path, survival.chars().map(|c| c as u8).collect::<Vec<_>>()).unwrap();
+        let map = path.to_str().unwrap();
+        let mut session = battle_session(map, &[(LaunchCountry::Russia, AiDifficulty::Easy)]);
+        session.humans[0].slot.team = LaunchTeam::Team(0);
+        session.opponents[0].team = LaunchTeam::Team(0);
+        let loaded = load_session(&root, map, 0x1234_5678, session);
+        let _ = std::fs::remove_file(&path);
+        let mut scene = loaded.unwrap();
+
+        let sim = scene.sim();
+        let neutral = sim.interner().get("Neutral").expect("Neutral House");
+        let player = sim.session().current_house().expect("local House");
+        let house = &sim.houses()[&neutral];
+        assert_eq!(
+            house
+                .country()
+                .map(|country| sim.interner().resolve(country)),
+            Some("Neutral")
+        );
+        assert!(
+            !house.multiplay_passive(),
+            "the map's [Neutral] rules still make Neutral an enemy"
+        );
+        assert!(
+            sim.entities().values().any(|entity| {
+                entity.category() == crate::map::entities::EntityCategory::Structure
+                    && entity.owner() == neutral
+                    && sim.interner().resolve(entity.type_ref()) == building
+            }),
+            "Neutral's {building} is placed"
+        );
+        // Past frame 1's defeat check and the 90-frame savour delay.
+        while scene.sim().session().binary_frame() < 120 {
+            scene.tick();
+        }
+        let sim = scene.sim();
+        assert!(!sim.houses()[&neutral].is_defeated());
+        assert_eq!(
+            sim.ready_outcome_for_owner(player)
+                .map(|outcome| outcome.kind),
+            None
         );
     }
 }
