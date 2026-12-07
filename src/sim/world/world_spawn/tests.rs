@@ -1430,12 +1430,11 @@ fn signed_constructor_and_authored_health_consume_original_corpus() {
             row["output"]["actual"].as_i64().unwrap() as i32,
             "{row}"
         );
+        // The estimate lives in the object's store row, which the spawn
+        // boundary seeds from the admitted health as the object joins it.
+        let id = Simulation::create_limbo(&mut sim.substrate, &mut sim.houses, entity, None);
         assert_eq!(
-            sim.substrate
-                .entities
-                .estimated_health(entity.stable_id())
-                .unwrap()
-                .get(),
+            sim.substrate.entities.estimated_health(id).unwrap().get(),
             row["output"]["estimated"].as_i64().unwrap() as i32,
             "{row}"
         );
