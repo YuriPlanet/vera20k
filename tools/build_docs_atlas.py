@@ -34,7 +34,10 @@ BASELINE = OUT / "translation-baseline.json"
 REVIEW = OUT / "review-state.json"
 SHELL = Path(__file__).resolve().parent / "docs_atlas_shell.json"
 REVIEW_STATUSES = {"todo", "ok", "issue", "fixed"}
-SUPPORT_STATES = {"implemented", "implemented-untested", "partial", "not-ported"}
+SUPPORT_STATES = {
+    "implemented", "partial", "not-ported", "planned", "in-progress",
+    "not-applicable",
+}
 SUPPORT_NAMES = {
     "phobos": "Phobos",
     "ares": "Ares",
@@ -227,11 +230,17 @@ def parse_support(text):
         support:
           - extension: Phobos
             state: implemented
+            tested: false
             optional: true
 
-    States are ``implemented``, ``implemented-untested``, ``partial`` and
-    ``not-ported``. Unknown states are retained as ``unknown`` so a typo cannot
-    hide a page from the Atlas; an entry without an extension is ignored.
+    States are ``implemented``, ``partial``, ``not-ported``, ``planned``,
+    ``in-progress`` and ``not-applicable``. ``tested: false`` marks an
+    implemented or partial feature as untested; legacy
+    ``implemented-untested``/``untested`` states are split into
+    ``implemented`` plus ``tested: false``. ``optional``, ``tested``,
+    ``experimental`` and ``default-off`` are booleans. Unknown states are
+    retained as ``unknown`` so a typo cannot hide a page from the Atlas; an
+    entry without an extension is ignored.
     """
     fm = front_matter(text)
     if not fm:
@@ -261,18 +270,29 @@ def parse_support(text):
                 "optional": False,
             }
             continue
-        match = re.match(r"^\s*(state|optional):\s*(.*?)\s*$", raw)
+        match = re.match(
+            r"^\s*(state|optional|tested|experimental|default-off):\s*(.*?)\s*$",
+            raw,
+        )
         if match and current is not None:
             key, value = match.group(1), support_scalar(match.group(2))
             if key == "state":
                 state = value.lower().replace("_", "-").replace(" ", "-")
                 if state == "notported":
                     state = "not-ported"
-                elif state == "untested":
-                    state = "implemented-untested"
+                elif state == "inprogress":
+                    state = "in-progress"
+                elif state == "notapplicable":
+                    state = "not-applicable"
+                elif state in {"implemented-untested", "implementeduntested", "untested"}:
+                    state = "implemented"
+                    current["tested"] = False
+                elif state in {"partial-untested", "partialuntested"}:
+                    state = "partial"
+                    current["tested"] = False
                 current["state"] = state if state in SUPPORT_STATES else "unknown"
-            elif key == "optional":
-                current["optional"] = value.lower() in {"true", "yes", "1", "on"}
+            else:
+                current[key] = value.lower() in {"true", "yes", "1", "on"}
     if current is not None:
         entries.append(current)
 

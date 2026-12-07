@@ -1516,9 +1516,16 @@ html[data-theme="dark"] .note-card textarea{background:var(--panel);border-color
 .sup-tag .sup-state.s-implemented{color:var(--teal)}
 .sup-tag .sup-state.s-implemented-untested{color:var(--coral)}
 .sup-tag .sup-state.s-partial{color:var(--amber)}
+.sup-tag .sup-state.s-partial-untested{color:var(--coral)}
+.sup-tag .sup-state.s-planned{color:var(--slate)}
+.sup-tag .sup-state.s-in-progress{color:var(--blue)}
+.sup-tag .sup-state.s-not-applicable{color:var(--slate)}
 .sup-tag .sup-state.s-not-ported{color:var(--red)}
 .sup-tag .sup-state.s-unknown{color:var(--faint)}
 .sup-tag .sup-opt{color:var(--faint)}
+.sup-tag .sup-flag{color:var(--faint)}
+.sup-tag .sup-flag.experimental{color:var(--coral)}
+.sup-tag .sup-flag.default-off{color:var(--dim)}
 .d-support{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 0;min-height:0}
 .d-support:empty{display:none}
 .d-support .sup-tag{font-size:9px;padding:2px 6px}
@@ -2744,9 +2751,9 @@ function renderChips() {
   const sigN = k => forSignals.filter(d => d._sig.includes(k)).length;
   const supPool = ctx.filter(d => (S.pillar === 'all' || d.pillar === S.pillar) && (!S.sig || d._sig.includes(S.sig)));
   const supExts = [...new Set(supPool.flatMap(d => (d.support || []).map(s => s.extension)))].sort();
-  const supStates = ['implemented','implemented-untested','partial','not-ported'].filter(st => supPool.some(d => (d.support || []).some(s => s.state === st)));
+  const supStates = ['implemented','implemented-untested','partial','partial-untested','planned','in-progress','not-applicable','not-ported'].filter(st => supPool.some(d => (d.support || []).some(s => supportStateMatch(s, st))));
   const supExtCount = ext => supPool.filter(d => (d.support || []).some(s => s.extension === ext)).length;
-  const supStateCount = st => supPool.filter(d => (d.support || []).some(s => s.state === st)).length;
+  const supStateCount = st => supPool.filter(d => (d.support || []).some(s => supportStateMatch(s, st))).length;
   const supportChips = supExts.length ? [
     `<span class="divider"></span>`,
     ...supExts.map(ext => `<button class="chip sup ${S.supExt === ext ? 'on' : ''}" data-sup-ext="${MONO(ext)}">${MONO(ext)} <b>${supExtCount(ext)}</b></button>`),
@@ -2851,18 +2858,37 @@ function supportStateLabel(state) {
   if (state === 'implemented') return L('已实现','Implemented','Implementiert');
   if (state === 'implemented-untested') return L('已实现未测试','Implemented, untested','Implementiert, ungetestet');
   if (state === 'partial') return L('部分实现','Partial','Teilweise');
+  if (state === 'partial-untested') return L('部分实现未测试','Partial, untested','Teilweise, ungetestet');
+  if (state === 'planned') return L('计划中','Planned','Geplant');
+  if (state === 'in-progress') return L('移植中','In progress','In Arbeit');
+  if (state === 'not-applicable') return L('不适用','Not applicable','Nicht anwendbar');
   if (state === 'not-ported') return L('未移植','Not ported','Nicht portiert');
   return L('状态未知','Unknown','Unbekannt');
+}
+function supportStateMatch(s, state) {
+  if (state === 'implemented-untested') return s.state === 'implemented' && s.tested === false;
+  if (state === 'partial-untested') return s.state === 'partial' && s.tested === false;
+  return s.state === state;
 }
 function supportTagHtml(d) {
   const items = d && Array.isArray(d.support) ? d.support : [];
   return items.map(s => {
     const state = String((s && s.state) || 'unknown').replace(/[^a-z0-9-]/g, '');
+    const untested = !!(s && s.tested === false);
+    const stateClass = state === 'implemented' && untested
+      ? 'implemented-untested'
+      : state === 'partial' && untested
+        ? 'partial-untested'
+        : state;
     const optional = s && s.optional ? `<span class="sup-opt">${L('可选','Optional','Optional')}</span>` : '';
-    const tip = s && s.optional
-      ? L('可选：运行时可由扩展开关关闭，不表示未移植。','Optional: can be turned off at run time; not unported.','Optional: zur Laufzeit abschaltbar; nicht unportiert.')
-      : '';
-    return `<span class="sup-tag"${tip ? ` title="${MONO(tip)}"` : ''}><span class="sup-ext sup-ext-${String(s.extension || '').toLowerCase().replace(/[^a-z0-9]/g, '')}">${MONO(s.extension || '')}</span><span class="sup-state s-${state}">${supportStateLabel(state)}</span>${optional}</span>`;
+    const experimental = s && s.experimental ? `<span class="sup-flag experimental">${L('实验性','Experimental','Experimentell')}</span>` : '';
+    const defaultOff = s && s['default-off'] ? `<span class="sup-flag default-off">${L('默认关闭','Default off','Standardmäßig aus')}</span>` : '';
+    const tips = [];
+    if (s && s.optional) tips.push(L('可选：运行时可由扩展开关关闭，不表示未移植。','Optional: can be turned off at run time; not unported.','Optional: zur Laufzeit abschaltbar; nicht unportiert.'));
+    if (s && s.experimental) tips.push(L('实验性：行为或接口可能变化。','Experimental: behavior or interfaces may change.','Experimentell: Verhalten oder Schnittstellen können sich ändern.'));
+    if (s && s['default-off']) tips.push(L('默认关闭：需要开启后才生效。','Default off: enable it before it takes effect.','Standardmäßig aus: vor der Nutzung einschalten.'));
+    const tip = tips.join(' ');
+    return `<span class="sup-tag"${tip ? ` title="${MONO(tip)}"` : ''}><span class="sup-ext sup-ext-${String(s.extension || '').toLowerCase().replace(/[^a-z0-9]/g, '')}">${MONO(s.extension || '')}</span><span class="sup-state s-${stateClass}">${supportStateLabel(stateClass)}</span>${optional}${experimental}${defaultOff}</span>`;
   }).join('');
 }
 function supportTags(d, compact) {
