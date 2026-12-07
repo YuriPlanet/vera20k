@@ -3,6 +3,7 @@
 //! Movement_Actions entry.
 
 use crate::rules::ruleset::RuleSet;
+use crate::sim::combat::parallel_fire::PostTurnPlan;
 use crate::sim::components::NavTargetRef;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId, MissionType};
@@ -23,11 +24,17 @@ enum Case {
     Tethered,
     OffPlayfield,
     Entering,
+    /// His failed-path byte (`+0x6DC`) set, on his dry cell.
+    Blocked,
+    /// His failed-path byte set, and his cell flooded under him.
+    BlockedInWater,
 }
 
 /// One Movement_Actions visit of a `type_id` man standing at (10,10) on a
 /// retail arena that a Water column at x 16 splits, holding `nav` as his
-/// NavCom: whether he keeps it (or drops it to none).
+/// NavCom: whether he keeps it (or drops it to none). A standing man's turn
+/// is first planned as Phase 3 plans it (`combat::parallel_fire`), which
+/// must leave him to the serial walk exactly when he drops it.
 fn visit(type_id: &str, nav: NavTargetRef, case: Case) -> Option<bool> {
     let rules: RuleSet = crate::rules::retail_ini_fixture::retail_unlayered_rules_with_art()?;
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
@@ -40,6 +47,14 @@ fn visit(type_id: &str, nav: NavTargetRef, case: Case) -> Option<bool> {
     let partner = sim
         .spawn_object("E1", "Americans", 8, 8, 0, &rules)
         .unwrap();
+    if case == Case::BlockedInWater {
+        crate::sim::arena_fixture::flood(
+            &mut sim,
+            &rules,
+            32,
+            (0..32).map(|y| (16, y)).chain([(10, 10)]),
+        );
+    }
     let mut nav = nav;
     if case == Case::EnemyPlant {
         let plant = sim
@@ -74,6 +89,11 @@ fn visit(type_id: &str, nav: NavTargetRef, case: Case) -> Option<bool> {
     man.navigation.set_nav_com_for_test(Some(nav));
     match case {
         Case::Plain | Case::EnemyPlant => {}
+        Case::Blocked | Case::BlockedInWater => man
+            .infantry
+            .as_mut()
+            .unwrap()
+            .set_cell_entry_blocked_for_test(true),
         Case::Moving => assert_eq!(
             crate::sim::movement::motion_query::is_moving(man),
             Some(true),
@@ -99,12 +119,26 @@ fn visit(type_id: &str, nav: NavTargetRef, case: Case) -> Option<bool> {
             "the stopped Move prefix stays out of these rows"
         );
     }
+    let plan = matches!(case, Case::Plain | Case::Blocked | Case::BlockedInWater).then(|| {
+        // Ready, his loop under way: the sequencer leaves him be.
+        let man = sim.substrate.entities.get_mut(id).unwrap();
+        man.mission_leaf.set_infantry_doing_verified(0).unwrap();
+        man.set_native_stage_value(-1);
+        crate::sim::combat::parallel_fire::plan_post_turns_for_test(&sim, &rules, &[id])[0]
+    });
     sim.infantry_movement_actions(id, &rules, None, &mut FrameEffects::default());
     let after = sim.substrate.entities.get(id).unwrap().navigation.nav_com();
     assert!(
         after.is_none() || after == Some(nav),
         "{type_id} {case:?}: NavCom became {after:?}"
     );
+    if let Some(plan) = plan {
+        assert_eq!(
+            plan == PostTurnPlan::Deferred,
+            after.is_none(),
+            "{type_id} {case:?} {nav:?}: planned {plan:?}"
+        );
+    }
     Some(after.is_some())
 }
 
@@ -134,4 +168,19 @@ fn an_infantryman_drops_a_nav_com_he_cannot_reach() {
     let rules = crate::rules::retail_ini_fixture::retail_unlayered_rules_with_art().unwrap();
     assert!(rules.object("SPY").unwrap().infiltrate);
     assert!(visit("SPY", ACROSS, Case::Plain).unwrap(), "spy");
+}
+
+/// A blocked man (`+0x6DC`) keeps a NavCom he cannot reach when his
+/// Can_Enter_Cell answers 7 for his own cell, as it does once the cell under
+/// him is water, and drops it on dry ground as an unblocked man does. Phase
+/// 3 plans his turn side by side whenever he keeps it.
+#[test]
+fn a_blocked_infantryman_keeps_his_nav_com_only_where_he_cannot_stand() {
+    let Some(kept) = visit("E1", ACROSS, Case::Blocked) else {
+        return;
+    };
+    assert!(!kept, "blocked on dry ground");
+    assert!(visit("E1", ACROSS, Case::BlockedInWater).unwrap(), "blocked in water");
+    assert!(visit("E1", NEAR, Case::Blocked).unwrap(), "blocked, reachable");
+    assert!(visit("E1", NEAR, Case::BlockedInWater).unwrap(), "in water, reachable");
 }

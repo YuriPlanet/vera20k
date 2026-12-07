@@ -1691,47 +1691,27 @@ fn infantry_drop_unreachable_nav_com(
         resolved_terrain,
         Some((rules, interner)),
     )?;
-    if actor
-        .infantry
-        .as_ref()
-        .is_some_and(|infantry| infantry.cell_entry_blocked())
-    {
-        let terrain = resolved_terrain.ok_or("the recovery requires map cells")?;
-        let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-        let here = super::foot_path::coord_cell(foot_navigation_coordinate(
-            entities,
-            resolved_terrain,
-            id,
-        )?);
-        let answer = infantry_can_enter(
-            playfield_bounds,
-            object_placement_scope_depth,
-            occupancy,
-            raw_occupation,
-            entities,
-            interner,
-            terrain_objects,
-            session,
-            debug_tools,
-            fog,
-            alliances,
-            teams,
-            houses,
-            resolved_terrain,
-            overlays,
-            ares_firestorm,
-            id,
-            cells.lookup(here),
-            super::infantry_entry::InfantryEntryArgs {
-                direction: -1,
-                height: -1,
-                previous_cell: None,
-            },
-            rules,
-        )?;
-        if answer == super::infantry_entry::InfantryEntryClass::Impassable7 {
-            return Ok(());
-        }
+    if blocked_entry_keeps_nav_com(
+        playfield_bounds,
+        object_placement_scope_depth,
+        occupancy,
+        raw_occupation,
+        entities,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        fog,
+        alliances,
+        teams,
+        houses,
+        resolved_terrain,
+        overlays,
+        ares_firestorm,
+        id,
+        rules,
+    )? {
+        return Ok(());
     }
     let actor = entities
         .get(id)
@@ -1771,6 +1751,76 @@ fn infantry_drop_unreachable_nav_com(
     }
     call_follow_ups.null_destination(id);
     Ok(())
+}
+
+/// The recovery's first keep ([`infantry_drop_unreachable_nav_com`]): `id`'s
+/// failed-path byte (`+0x6DC`) is set and his Can_Enter_Cell (`0x0051BF90`)
+/// answers 7 for the cell of his navigation coordinate (vt+0x1C4
+/// `0x005F6A10`), with no direction, level or source cell. False with the
+/// byte clear, without asking. Only reads: Phase 3's planner asks it too
+/// (`combat::parallel_fire`), for a man the rest of the recovery would drop
+/// the NavCom of.
+pub(crate) fn blocked_entry_keeps_nav_com(
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &crate::sim::intern::StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    id: u64,
+    rules: &RuleSet,
+) -> Result<bool, String> {
+    if !entities
+        .get(id)
+        .and_then(|actor| actor.infantry.as_ref())
+        .is_some_and(|infantry| infantry.cell_entry_blocked())
+    {
+        return Ok(false);
+    }
+    let terrain = resolved_terrain.ok_or("the recovery requires map cells")?;
+    let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
+    let here = super::foot_path::coord_cell(foot_navigation_coordinate(
+        entities,
+        resolved_terrain,
+        id,
+    )?);
+    let answer = infantry_can_enter(
+        playfield_bounds,
+        object_placement_scope_depth,
+        occupancy,
+        raw_occupation,
+        entities,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        fog,
+        alliances,
+        teams,
+        houses,
+        resolved_terrain,
+        overlays,
+        ares_firestorm,
+        id,
+        cells.lookup(here),
+        super::infantry_entry::InfantryEntryArgs {
+            direction: -1,
+            height: -1,
+            previous_cell: None,
+        },
+        rules,
+    )?;
+    Ok(answer == super::infantry_entry::InfantryEntryClass::Impassable7)
 }
 
 impl Simulation {
