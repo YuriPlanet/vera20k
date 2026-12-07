@@ -446,10 +446,11 @@ All eight undecided games against the previous VERA AI were played as Yuri.
   (`base_plan_generation.rs`), extra war factories (`vera_extra_factory` in
   `ai_base_building.rs`), superweapon defense (`superweapon/fire.rs`),
   disguise detection (`combat/greatest_threat.rs`), infantry auto-deploy
-  (`techno_ai/mission_handlers.rs`), the war factory harvester's no-ore
-  miss (`vera_ai_ignores_factory_miss` in `miner/miner_system.rs`) and the
-  no-ore rescan (`miner/no_ore_rescan.rs`, run from the house update in
-  `world/house_defeat.rs`).
+  (`techno_ai/mission_handlers.rs`), the Brutal commander's virtual ore purifier
+  (`effective_purifier_count` in `miner/miner_system.rs`), the war factory
+  harvester's no-ore miss (`vera_ai_ignores_factory_miss` in
+  `miner/miner_system.rs`) and the no-ore rescan (`miner/no_ore_rescan.rs`, run
+  from the house update in `world/house_defeat.rs`).
 - `PersonalRules::original_ai` and `vera_ai::mod_scenario_root`: the Original AI
   box and the default for a mod's own rules (`AssetManager::mod_supplies`), both
   composed into the scenario's rules root.

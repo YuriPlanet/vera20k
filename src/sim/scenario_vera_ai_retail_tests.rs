@@ -517,4 +517,60 @@ fn brutal_vera_virtual_purifier_applies_to_ore_gems_slaves_ares_and_respects_pol
         house(&cut_sim, "Brutal").economy().available_money() - before,
         561
     );
+
+    // RA2 Mode keeps the Brutal VERA commander's 1 virtual purifier (+25% = 625).
+    let mut ra2_rules = rules.clone();
+    ra2_rules.set_ra2_for_test(true);
+    let mut ra2_sim = launched(&ra2_rules, &[seat(&ra2_rules, "Brutal", false, false)]);
+    crate::sim::arena_fixture::flat_ground(&mut ra2_sim, &ra2_rules);
+    let ra2_ref = ra2_sim
+        .spawn_object("REF", "Brutal", 8, 8, 0, &ra2_rules)
+        .unwrap();
+    let before = house(&ra2_sim, "Brutal").economy().available_money();
+    crate::sim::miner::pay_refinery_owner(
+        &ra2_sim.substrate.entities,
+        &ra2_sim.interner,
+        &ra2_sim.session,
+        &mut ra2_sim.houses,
+        &ra2_rules,
+        ra2_ref,
+        TiberiumTypeId(0),
+        20,
+    );
+    assert_eq!(
+        house(&ra2_sim, "Brutal").economy().available_money() - before,
+        625
+    );
+
+    // [General] VeraAI=no keeps computers on Original AI (retail 4 virtual purifiers = 1000).
+    let no_vera_rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nVeraAI=no\nAIVirtualPurifiers=4,2,0\nPurifierBonus=.25\n\
+         [Countries]\n0=Russians\n[Russians]\nSide=Nod\n\
+         [BuildingTypes]\n0=REF\n[REF]\nStrength=500\nRefinery=yes\n\
+         [Tiberiums]\n0=Riparius\n[Riparius]\nValue=25\n[Clear]\nBuildable=yes\n",
+    ))
+    .unwrap();
+    let mut no_vera_sim = launched(
+        &no_vera_rules,
+        &[seat(&no_vera_rules, "Brutal", false, false)],
+    );
+    crate::sim::arena_fixture::flat_ground(&mut no_vera_sim, &no_vera_rules);
+    let no_vera_ref = no_vera_sim
+        .spawn_object("REF", "Brutal", 8, 8, 0, &no_vera_rules)
+        .unwrap();
+    let before = house(&no_vera_sim, "Brutal").economy().available_money();
+    crate::sim::miner::pay_refinery_owner(
+        &no_vera_sim.substrate.entities,
+        &no_vera_sim.interner,
+        &no_vera_sim.session,
+        &mut no_vera_sim.houses,
+        &no_vera_rules,
+        no_vera_ref,
+        TiberiumTypeId(0),
+        20,
+    );
+    assert_eq!(
+        house(&no_vera_sim, "Brutal").economy().available_money() - before,
+        1000
+    );
 }
