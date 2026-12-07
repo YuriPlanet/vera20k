@@ -1452,26 +1452,54 @@ fn techno_ai_shell(
     // `TechnoClass_AI @ 0x6F9E50+0x5 -> TechnoExt::OnEarlyUpdate ->
     // ApplyMindControlRangeLimit`, after the leaf's own steps and before the
     // common Techno body's estimated-health recover.
+    // Its shield, passenger and death steps below act only on an object with
+    // a shield, a type that deletes passengers or a type with AutoDeath. One
+    // read says which, as each step's own read would: the shield update
+    // changes no type, and the death step's answer is read again after a
+    // passenger deletion, which can.
+    let (shielded, deletes_passengers, mut auto_dies) =
+        sim.substrate
+            .entities
+            .get(id)
+            .map_or((false, false, false), |entity| {
+                let object = sim.interner.object_type(entity.type_ref(), rules);
+                (
+                    entity.shield().is_some(),
+                    object.is_some_and(|object| object.phobos_passenger_deletion().is_some()),
+                    object.is_some_and(|object| object.phobos_auto_death().behavior.is_some()),
+                )
+            });
     // OnEarlyUpdate runs UpdateShield first, after the leaf's freeze and
     // death returns. A thawed object can reach it with an erase head.
-    crate::sim::shield::tick(
-        &mut sim.substrate.entities,
-        &sim.interner,
-        &sim.power_states,
-        sim.session.binary_frame(),
-        id,
-        rules,
-    );
+    if shielded {
+        crate::sim::shield::tick(
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.power_states,
+            sim.session.binary_frame(),
+            id,
+            rules,
+        );
+    }
     // Phobos `TechnoExt::OnEarlyUpdate -> EatPassengers`
     // (`Ext/Techno/Body.Update.cpp:261`), after the shield update and before
     // the mind-control range limit.
-    crate::sim::passenger_deletion::eat_passengers(sim, rules, id, &mut ctx.effects);
+    if deletes_passengers {
+        crate::sim::passenger_deletion::eat_passengers(sim, rules, id, &mut ctx.effects);
+        // A deletion's kill raises the module FatalDamage event, whose
+        // trigger can convert this transport to or from an AutoDeath type.
+        auto_dies = sim.substrate.entities.get(id).is_some_and(|entity| {
+            sim.interner
+                .object_type(entity.type_ref(), rules)
+                .is_some_and(|object| object.phobos_auto_death().behavior.is_some())
+        });
+    }
     #[cfg(feature = "phobos")]
     sim.apply_mind_control_range_limit(id, rules, ctx.overlay_registry, &mut ctx.effects);
     // Phobos `TechnoExt::OnEarlyUpdate` (`Ext/Techno/Body.Update.cpp:26-29`):
     // `CheckDeathConditions` runs after the mind-control range limit; a true
     // answer aborts the visit before `ApplyInterceptor`.
-    if sim.check_auto_death(id, rules, &mut ctx.effects) {
+    if auto_dies && sim.check_auto_death(id, rules, &mut ctx.effects) {
         return;
     }
     // Techno6F9F6E..9F precedes veterancy promotion, missions and acquisition for every

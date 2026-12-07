@@ -43,7 +43,8 @@ fn a_turn_finds_its_own_object_without_the_id_index() {
     // An idle tank's turn took 126 lookups when this ceiling was set: the
     // ground-unit tail asks its category once and skips the aircraft-only
     // helpers, each of which looked the object up to learn it was no
-    // aircraft. A turn may take fewer.
+    // aircraft. Phobos's shield, passenger and death steps likewise share one
+    // read that says the tank has none of them. A turn may take fewer.
     assert!(
         lookups <= 126,
         "an idle tank's turn took {lookups} lookups, more than its ceiling of 126"
