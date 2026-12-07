@@ -337,6 +337,18 @@ fn a_room_file_puts_the_rooms_rules_in_the_launch() {
     ))
     .unwrap();
     let mut launch = example["launch"].clone();
+    // The room seats spawn.ini's two people, beside the example's computer
+    // player.
+    let person = |name: &str, row: u8, color: u8| {
+        let mut human = example["launch"]["humans"][0].clone();
+        human["name"] = name.into();
+        human["raw_slot_index"] = row.into();
+        human["slot"]["color_index"] = color.into();
+        human["slot"]["start_position"] = "Auto".into();
+        human
+    };
+    launch["humans"] = serde_json::json!([person("P0", 0, 0), person("P1", 1, 2)]);
+    launch["opponents"][0]["raw_slot_index"] = 2.into();
     launch["selected_map_file"] = "Room Map.map".into();
     launch["options"]["host_rules"] = serde_json::json!({"terrain_deformation": true});
     launch["options"]["no_harvester_auto_attack"] = true.into();
@@ -402,4 +414,88 @@ fn a_room_file_puts_the_rooms_rules_in_the_launch() {
             "{bad}"
         );
     }
+}
+
+/// A launcher writes the room's people in SourceIndex order and its
+/// computer players after them, as `spawn.ini` can (docs/en/spawn.md).
+/// The room's host seated them otherwise: a computer player on row 1
+/// before Guest joined on row 2, and Watcher past the map's four starts
+/// with the observer's colour. The game plays the room's seats, which
+/// every in-game player's start check and Houses follow.
+#[test]
+fn a_room_file_seats_the_rooms_people() {
+    use crate::map::source::test_support::TestDirectory;
+    let fixture: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
+        "tests/fixtures/lobby/official_ruleset.json",
+    ))
+    .unwrap();
+    let example: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
+        "tools/map_observation.command-bar.example.json",
+    ))
+    .unwrap();
+    let mut launch = example["launch"].clone();
+    let player = |name: &str, row: u8, color: u8, country: u8, observer: bool| {
+        let role = if observer {
+            serde_json::json!("Observer")
+        } else {
+            serde_json::json!({"Player": {"group": 0}})
+        };
+        serde_json::json!({
+            "name": name, "raw_slot_index": row, "role": role,
+            "slot": {"color_index": color, "color_random": false, "country": country,
+                     "country_random": false, "start_position": "Auto", "team": "None"},
+        })
+    };
+    launch["humans"] = serde_json::json!([
+        player("Host", 0, 2, 0, false),
+        player("Guest", 2, 5, 5, false),
+        player("Watcher", 4, 8, 0, true),
+    ]);
+    launch["opponents"][0]["raw_slot_index"] = 1.into();
+    let room =
+        serde_json::json!({"official_ruleset": fixture["pin"], "options": {"launch": launch}});
+    let directory = TestDirectory::new("spawn-room-seats");
+    directory.write("room.json", room.to_string().as_bytes());
+    directory.write("spawnmap.ini", b"[Basic]\nName=Test\n");
+    let text = format!(
+        "[Settings]\nName=Guest\nSide=5\nColor=5\nSourceIndex=1\nPlayerCount=3\nSeed=77\n\
+         SpecialHouseIsAlly=No\nAIPlayers=1\n\
+         [Other1]\nName=Host\nSide=0\nColor=2\nSourceIndex=0\n\
+         [Other2]\nName=Watcher\nSide=0\nColor=8\nSourceIndex=2\n\
+         [IsSpectator]\nMulti3=yes\n\
+         [HouseHandicaps]\nMulti4=2\n[HouseCountries]\nMulti4=0\n[HouseColors]\nMulti4=1\n\
+         [SpawnLocations]\nMulti4=2\n\
+         {}Room=room.json\n",
+        relay_section(1, 0b111)
+    );
+    directory.write("spawn.ini", text.as_bytes());
+    let request = SpawnRequest::read(&directory.path().join("spawn.ini")).unwrap();
+    let SpawnGame::Network(network) = request.game else {
+        panic!("network spawn")
+    };
+    let session = network.session;
+    let SpawnTransport::Relay(relay) = network.transport else {
+        panic!("relay transport")
+    };
+    let room = relay.room.expect("the room was read");
+    assert_eq!(session.humans, room.launch.humans);
+    assert_eq!(session.opponents, room.launch.opponents);
+    assert_eq!(session.local_player_index, 1);
+    let rows: Vec<_> = session
+        .humans
+        .iter()
+        .map(|human| human.raw_slot_index)
+        .collect();
+    assert_eq!(rows, [Some(0), Some(2), Some(4)]);
+    assert_eq!(session.opponents[0].raw_slot_index, 1);
+    assert_eq!(session.humans[2].slot.color_index, 8);
+    // Houses in the room's colour order, the host's first and the
+    // spectator's after the players'.
+    let roster = session.pre_fill_house_roster();
+    let order: Vec<_> = roster
+        .human_nodes()
+        .iter()
+        .map(|node| node.priority)
+        .collect();
+    assert_eq!(order, [2, 5, 8]);
 }

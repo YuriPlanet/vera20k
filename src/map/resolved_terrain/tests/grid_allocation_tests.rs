@@ -29,6 +29,10 @@ fn a_nested_detached_run_starts_from_the_shared_word() {
         !restamped,
         "restamping the word the copy holds changes nothing"
     );
+    let ((), changed, touched) = dummy.detached_touches(|| dummy.stamp_coord(-7, 11));
+    assert!(!changed && touched, "but it writes the word");
+    let (_, changed, touched) = dummy.detached_touches(|| dummy.snapshot().coord);
+    assert!(!changed && !touched, "a read writes nothing");
 }
 
 #[test]

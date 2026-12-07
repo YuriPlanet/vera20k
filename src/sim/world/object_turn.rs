@@ -1728,6 +1728,9 @@ impl Simulation {
         // Its garrisonable civilian buildings walk the Houses for the
         // Civilian-side one once between them (`CivilianSideHouse`).
         self.civilian_house_memo.begin();
+        // Its deaths count for the VERA commanders that saw them at its end
+        // (`vera_commander::KillWitnesses`).
+        self.kill_witnesses.begin();
         // A projectile's or warhead's name is first interned when something
         // fires it, and an anim's when it spawns; bind the names interned
         // since last frame, so a bullet's visits and hits and an anim's
@@ -1797,7 +1800,6 @@ impl Simulation {
                     session: &self.session,
                     fog: &self.fog,
                     alliances: &self.house_alliances,
-                    unit_voice_visit_interest: &self.unit_voice_visit_interest,
                     object_custom_sounds: &self.object_custom_sounds,
                     active_wave_links: &self.active_wave_links,
                     teams: &self.team_script_vm,
@@ -1983,6 +1985,7 @@ impl Simulation {
                             newly_steady: _,
                             advance_stage,
                             body_frame_before_process,
+                            move_handler,
                         } => {
                             if self.substrate.logic.removals() != logic_removals_before
                                 && !self
@@ -2001,6 +2004,9 @@ impl Simulation {
                                     && (self.substrate.occupancy.building_entries()
                                         != building_entries_before
                                         || outcome.destroyed_structure));
+                            // A planned Move handler draws for this object's turn.
+                            #[cfg(any(test, feature = "test-support"))]
+                            let _draw_context = crate::sim::rng::observe_logic_object(stable_id);
                             if let Some(candidate) = super::parallel_ai::try_commit_pure_steady_foot(
                                 &mut self.substrate.entities,
                                 &self.bombs,
@@ -2013,6 +2019,11 @@ impl Simulation {
                                 entered_quiet,
                                 advance_stage,
                                 body_frame_before_process,
+                                move_handler.then_some(super::parallel_ai::MoveHandlerCommit {
+                                    scenario_rng: &mut self.scenario_rng,
+                                    turn_streams: *self.turn_streams,
+                                    rules,
+                                }),
                             ) {
                                 candidates.push(candidate);
                                 #[cfg(feature = "debug-tools")]
@@ -2271,6 +2282,7 @@ impl Simulation {
                             &post_survived,
                         )
                     };
+                    self.fire_answers.note_finished_loops(&post_plans);
                     let collect_sound_ids = object_ctx.effects.has_sound_boundary();
                     crate::sim::combat::parallel_fire::apply_pure_post_turn_batch(
                         &mut self.substrate.entities,
@@ -2281,6 +2293,11 @@ impl Simulation {
                         &post_plans,
                     )
                 };
+                // From here every write of an entity stamps it, so a deferred
+                // shooter's fire visit can tell whether the decision made for
+                // it above still holds (`parallel_fire::FireAnswers`). The
+                // pure plans just applied write nothing a fire decision reads.
+                self.substrate.entities.begin_pass();
                 if !sound_updates.is_empty() {
                     for (slot, stable_id) in sound_updates {
                         if let Some((_, entity)) =
@@ -2308,7 +2325,7 @@ impl Simulation {
                         }
                     }
                 }
-                for idx in deferred_post {
+                for (idx, fire_answer) in deferred_post {
                     let candidate = candidates[idx];
                     let stable_id = candidate.id;
                     let survived = post_survived.get(idx).copied().unwrap_or(false);
@@ -2325,6 +2342,8 @@ impl Simulation {
                         stable_id,
                         PHASE_POST_MOVE_RNG_SALT,
                     );
+                    self.fire_answers
+                        .offer(&self.substrate.entities, stable_id, fire_answer);
                     let visited = visit_live_object(
                         self,
                         stable_id,
@@ -2338,6 +2357,7 @@ impl Simulation {
                         &mut object_ctx,
                         &mut outcome,
                     );
+                    self.fire_answers.withdraw();
                     leave_turn_stream(&mut self.scenario_rng, *self.turn_streams, stable_id);
                     if let Err(error) = visited {
                         walked = Err(error);
@@ -2571,6 +2591,22 @@ impl Simulation {
         // its sight (`ext_modules::claims`).
         self.settle_module_seats(rules);
         self.civilian_house_memo.end();
+        {
+            let _area = crate::sim::frame_profile::area(crate::sim::frame_profile::phase::COMBAT);
+            let (kills, fallen) = self.kill_witnesses.take();
+            crate::sim::vera_commander::credit_witnessed_kills(
+                &self.substrate.entities,
+                &self.interner,
+                &self.house_alliances,
+                &self.session,
+                &mut self.houses,
+                self.map.resolved_terrain.as_ref(),
+                &self.power_states,
+                rules,
+                &kills,
+                &fallen,
+            );
+        }
         finish_batched_path_searches(&mut self.path_batch);
         finish_batched_scans(&mut self.scan_batch);
         end_turn_streams(&mut self.scenario_rng, *self.turn_streams);

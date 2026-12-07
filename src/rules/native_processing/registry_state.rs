@@ -515,8 +515,10 @@ impl NativeRulesRegistryState {
     }
 
     pub(super) fn validate_radiation_types(&self) -> Result<(), RulesError> {
-        // Older saves wrote no catalog (the capability was compiled out). They
-        // load with the empty catalog and keep stock play; a save written by a
+        // Older saves wrote no catalog (the capability was compiled out) and
+        // load with only the default `Radiation` entry. With the Phobos switch
+        // off they keep stock play; with it on, every radiation type resolves
+        // to the `[Radiation]` globals they retained. A save written by a
         // Phobos game carries the reachable entries and is used as saved.
         Ok(())
     }
