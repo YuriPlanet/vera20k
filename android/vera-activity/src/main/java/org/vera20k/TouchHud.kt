@@ -17,18 +17,21 @@ import android.view.RoundedCorner
 import android.view.View
 import android.view.View.MeasureSpec
 import android.view.WindowInsets
+import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.PopupMenu
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.hypot
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** Android's window layer; the engine still owns selection, orders and the radar. */
@@ -681,11 +684,13 @@ internal class TouchHud(
                 hold -> context.getString(R.string.hud_held)
                 else -> money(item.optInt("cost"))
             }
-            Row(id, item.optString("name", id), status + if (count > 0) "  ×$count" else "",
+            val endless = if (item.optBoolean("endless")) "  " + context.getString(R.string.hud_endless_mark) else ""
+            Row(id, item.optString("name", id), status + (if (count > 0) "  ×$count" else "") + endless,
                 picture = id, progress = if (busy || hold) progress(item) else null,
                 enabled = item.optBoolean("enabled") || ready || busy || hold || count > 0,
                 tap = { command("cameo", "id" to id) },
-                hold = { command("cameo", "id" to id, "right" to true) })
+                hold = { command("cameo", "id" to id, "right" to true) },
+                swipe = { anchor -> openCameoMenu(anchor, id, item.optBoolean("many"), item.optBoolean("endless")) })
         }
 
     private fun orderRows(): List<Row> {
@@ -767,6 +772,34 @@ internal class TouchHud(
         Row(section, power.optString("name", section), context.getString(status),
             picture = section, enabled = online && ready, progress = progress(power),
             tap = { command("super", "section" to section) })
+    }
+
+    /** A card swiped left: build 1, 5 or 10, endlessly, hold or cancel all
+     * (`input::cameo_menu`). A structure builds one at a time. */
+    private fun openCameoMenu(anchor: View, id: String, many: Boolean, endless: Boolean) {
+        val menu = PopupMenu(context, anchor, Gravity.START)
+        val choices = listOfNotNull(
+            "1" to R.string.hud_menu_build_1,
+            ("5" to R.string.hud_menu_build_5).takeIf { many },
+            ("10" to R.string.hud_menu_build_10).takeIf { many },
+            ("endless" to R.string.hud_menu_endless).takeIf { many },
+            "hold" to R.string.hud_menu_hold,
+            "cancel" to R.string.hud_menu_cancel,
+        )
+        choices.forEachIndexed { index, (key, label) ->
+            val entry = menu.menu.add(0, index, index, label)
+            if (key == "endless") {
+                entry.isCheckable = true
+                entry.isChecked = endless
+            }
+        }
+        menu.setOnMenuItemClickListener { entry ->
+            choices.getOrNull(entry.itemId)?.let { (key, _) ->
+                command("cameoMenu", "id" to id, "action" to key)
+            }
+            true
+        }
+        menu.show()
     }
 
     private fun renderInfo(objectInfo: JSONObject?) {
@@ -955,6 +988,8 @@ internal data class Row(
     val key: String, val title: String, val detail: String = "", val picture: String? = null,
     val enabled: Boolean = true, val progress: Int? = null,
     val tap: (() -> Unit)? = null, val hold: (() -> Unit)? = null,
+    /** A swipe to the left, with the row. */
+    val swipe: ((View) -> Unit)? = null,
 )
 
 /** Reused while the game updates a queue so progress never steals a pending long press. */
@@ -993,6 +1028,44 @@ internal class HudRow(context: Context) : LinearLayout(context) {
             true
         }
         applyPalette()
+    }
+
+    /** A finger moving left from the row swipes it ([Row.swipe]); up and
+     * down stay the list's scroll. */
+    private val slop = ViewConfiguration.get(context).scaledTouchSlop
+    private var downX = 0f
+    private var downY = 0f
+    private var swiped = false
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        // A greyed-out card opens no menu.
+        val swipe = current?.takeIf { it.enabled }?.swipe
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = event.x
+                downY = event.y
+                swiped = false
+            }
+            MotionEvent.ACTION_MOVE -> if (!swiped && swipe != null) {
+                val left = downX - event.x
+                if (left > slop * 2 && left > abs(event.y - downY)) {
+                    swiped = true
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    val cancel = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
+                    super.dispatchTouchEvent(cancel)
+                    cancel.recycle()
+                    swipe(this)
+                    return true
+                }
+            }
+        }
+        if (swiped) {
+            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                swiped = false
+            }
+            return true
+        }
+        return super.dispatchTouchEvent(event)
     }
 
     fun bind(row: Row, bitmap: Bitmap?) {

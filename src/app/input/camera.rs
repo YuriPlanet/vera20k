@@ -171,13 +171,15 @@ pub(crate) fn restore_tactical_view(
 }
 
 /// Whether the player zooms the camera: by the wheel (`MouseWheelZoom=`), or
-/// by Android's touch HUD pinch ([`pinch_zoom`]), which zooms whether or not
-/// that is on.
+/// by Android's touch pinch ([`apply_touch_pinch`]), which zooms whether or
+/// not that is on.
 pub(crate) fn player_zooms(settings: &RetailOptionsProfile) -> bool {
     #[cfg(target_os = "android")]
-    if crate::touch_hud::active() {
+    {
+        let _ = settings;
         return true;
     }
+    #[cfg(not(target_os = "android"))]
     settings.mouse_wheel_zoom()
 }
 
@@ -1901,9 +1903,8 @@ const ZOOM_SNAP: f32 = 0.002;
 ///
 /// Stock YR has no world zoom: in a live match the wheel reaches this only
 /// with `[VERA] MouseWheelZoom=` on and the cursor over the battlefield;
-/// otherwise it is the sidebar strip scroll, as in gamemd. Android's pinch
-/// ([`pinch_zoom`]) reaches it in a battle played with Touch Controls,
-/// whether or not `MouseWheelZoom=` is on.
+/// otherwise it is the sidebar strip scroll, as in gamemd. A touchscreen's
+/// pinch zooms through [`apply_touch_pinch`] instead.
 pub(crate) fn wheel_zoom(input: &mut MatchInputState, lines: f32) {
     if !lines.is_finite() || lines == 0.0 {
         return;
@@ -1917,11 +1918,88 @@ pub(crate) fn wheel_zoom(input: &mut MatchInputState, lines: f32) {
     ease_zoom_around(input, anchor, target);
 }
 
-/// Android's touch HUD pinch (`[VERA] TouchControls=`, not `MouseWheelZoom=`,
-/// lets it zoom) uses the same limits and anchoring as wheel zoom.
-#[cfg(target_os = "android")]
-pub(crate) fn pinch_zoom(input: &mut MatchInputState, factor: f32) {
-    wheel_zoom(input, factor.log2() * NOTCHES_PER_DOUBLING);
+/// VERA: one step of the two-finger touch gesture (`input::touch::Pinch`).
+/// The map point under the fingers' previous centroid lands under the new
+/// one at the zoom times the spread's change, so both fingers stay on the
+/// map points they put down on until a zoom limit or the map edge stops the
+/// view. Continuous, unlike the wheel's notches, and on whatever the wheel
+/// setting says: a touchscreen has no other way to zoom.
+// Its caller is the touch handler, which Linux builds without.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+pub(crate) fn apply_touch_pinch(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    screen: &GameScreen,
+    match_state: &mut MatchState,
+    settings: &RetailOptionsProfile,
+    pinch: crate::app::input::touch::Pinch,
+) {
+    let zoom = renderer.tactical_zoom(screen);
+    // Not under an open in-game menu, and only when the fingers started over
+    // the battlefield: fingers on the sidebar or its panels leave the map.
+    let from = zoom.map_or((pinch.from.x as f32, pinch.from.y as f32), |zoom| {
+        zoom.window_to_source(pinch.from.x as f32, pinch.from.y as f32)
+    });
+    if match_state.paused()
+        || crate::app::input::campaign_input::is_locked(match_state)
+        || match_state.match_presentation.in_game_menu.is_open()
+        || !viewport_contains(
+            tactical_viewport_px(
+                platform,
+                renderer,
+                screen,
+                &match_state.match_presentation,
+                settings,
+            ),
+            from,
+        )
+    {
+        return;
+    }
+    let sw = renderer.render_width(screen) as f32;
+    let sh = renderer.render_height(screen) as f32;
+    // The zoom the camera clamp will keep (`constrain_zoom_to_texture`), so
+    // the fingers' map points are solved at the zoom the view really takes.
+    let floor = extent_zoom_floor(
+        [sw, sh],
+        renderer.gpu.device().limits().max_texture_dimension_2d,
+    );
+    pinch_view(&mut match_state.input, zoom, pinch, MIN_ZOOM.max(floor));
+    clamp_camera_to_playable_area(platform, renderer, match_state, settings, sw, sh);
+}
+
+/// [`apply_touch_pinch`] on the camera alone. The fingers are in window
+/// pixels; the Options zoom (`zoom`) scales the match frame the camera's
+/// pixels are counted in, so they go into frame pixels first.
+// Its caller is the touch handler, which Linux builds without.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+fn pinch_view(
+    input: &mut MatchInputState,
+    zoom: Option<crate::ui::main_menu_dialogs::options::ZoomGeometry>,
+    pinch: crate::app::input::touch::Pinch,
+    min_zoom: f32,
+) {
+    let frame = |point: winit::dpi::PhysicalPosition<f64>| {
+        let point = (point.x as f32, point.y as f32);
+        zoom.map_or(point, |zoom| zoom.window_to_source(point.0, point.1))
+    };
+    let (from, to) = (frame(pinch.from), frame(pinch.to));
+    let scale = pinch.scale as f32;
+    let zoom = input.zoom_level;
+    let world = (
+        from.0 / zoom + input.camera_x,
+        from.1 / zoom + input.camera_y,
+    );
+    let scale = if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    };
+    let zoom = (zoom * scale).clamp(min_zoom.min(MAX_ZOOM), MAX_ZOOM);
+    // No ease: the view follows the hand, so the target is where it is.
+    input.zoom_level = zoom;
+    input.zoom_target = zoom;
+    set_camera_position(input, (world.0 - to.0 / zoom, world.1 - to.1 / zoom));
 }
 
 /// Restore the stock tactical scale when the player turns wheel zoom off.
@@ -3441,4 +3519,74 @@ fn a_middle_press_resets_the_view_distance_only_with_wheel_zoom_over_the_battlef
         true
     ));
     assert_eq!(input.zoom_target, huge);
+}
+
+#[cfg(test)]
+#[test]
+fn a_touch_pinch_keeps_both_fingers_on_their_map_points() {
+    use crate::app::input::state::MatchInputState;
+    use crate::app::input::touch::TouchMouseMapper;
+    use winit::dpi::PhysicalPosition;
+    use winit::event::{DeviceId, Touch, TouchPhase};
+    let touch = |id, phase, x, y| Touch {
+        device_id: DeviceId::dummy(),
+        phase,
+        location: PhysicalPosition::new(x, y),
+        force: None,
+        id,
+    };
+    // A phone at 225%: the match frame is a third of the window's pixels
+    // wide, so a finger's window pixel is not the camera's frame pixel.
+    let geometry = crate::ui::main_menu_dialogs::options::ZoomGeometry::new(
+        2400,
+        1080,
+        225,
+        crate::ui::main_menu_dialogs::options::FrameShape::Window,
+    );
+    let world = |input: &MatchInputState, (x, y): (f64, f64)| {
+        let (x, y) = geometry.window_to_source(x as f32, y as f32);
+        (
+            x / input.zoom_level + input.camera_x,
+            y / input.zoom_level + input.camera_y,
+        )
+    };
+    let mut input = MatchInputState::new(Default::default());
+    (input.camera_x, input.camera_y) = (300.0, 200.0);
+    let mut mapper = TouchMouseMapper::new();
+    let now = crate::util::time::Instant::now();
+    let (a, b) = ((300.0, 300.0), (900.0, 600.0));
+    let (a_world, b_world) = (world(&input, a), world(&input, b));
+    let _ = mapper.translate(&touch(1, TouchPhase::Started, a.0, a.1), now, true, 1.0);
+    let _ = mapper.translate(&touch(2, TouchPhase::Started, b.0, b.1), now, true, 1.0);
+
+    // Spread out (zoom in), then far together (zoom out) while moving; the
+    // view does not rotate, so the pair keeps its direction.
+    let (mut a, mut b) = (a, b);
+    for (id, x, y) in [
+        (2, 1500.0, 900.0),
+        (1, 150.0, 225.0),
+        (2, 600.0, 450.0),
+        (1, 180.0, 240.0),
+    ] {
+        if id == 1 {
+            a = (x, y);
+        } else {
+            b = (x, y);
+        }
+        let step = mapper.translate(&touch(id, TouchPhase::Moved, x, y), now, true, 1.0);
+        pinch_view(
+            &mut input,
+            Some(geometry),
+            step.pinch.expect("pinch step"),
+            MIN_ZOOM,
+        );
+        let (a_now, b_now) = (world(&input, a), world(&input, b));
+        for (now, start) in [(a_now, a_world), (b_now, b_world)] {
+            assert!((now.0 - start.0).abs() < 0.01 && (now.1 - start.1).abs() < 0.01);
+        }
+    }
+    // The last spread is 0.7 of the first (above MIN_ZOOM's 0.5): zoomed
+    // out, without an ease.
+    assert!(input.zoom_level < 1.0);
+    assert_eq!(input.zoom_level, input.zoom_target);
 }

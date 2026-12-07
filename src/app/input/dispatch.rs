@@ -52,6 +52,7 @@ mod control_groups;
 mod dev_tools;
 mod hotkey_dispatch;
 mod selection;
+// The touch screens' quantity menu and wheel dispatch reach `sidebar::*`.
 pub(crate) mod sidebar;
 mod unit_orders;
 

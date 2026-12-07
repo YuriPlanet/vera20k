@@ -2807,6 +2807,42 @@ impl App {
                 offset_px,
             );
         }
+        // Android: the original sidebar's team buttons and quantity menu,
+        // after the screen shake: they stay where their touches land.
+        #[cfg(target_os = "android")]
+        if state.frontend.screen == GameScreen::InGame {
+            let match_state = &mut state.match_state;
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &match_state.sim_runtime,
+            );
+            let panels = crate::app::presentation::touch_sidebar_panels::Panels {
+                playing: crate::app::state::touch_sidebar_playing(&state.frontend, match_state),
+                selected: !crate::app::input::dispatch::selected_in_order(match_state, rules)
+                    .is_empty(),
+                battlefield_left: crate::app::state::touch_battlefield_rect(
+                    &state.platform,
+                    &state.settings,
+                    &state.renderer,
+                    &state.frontend.screen,
+                    &match_state.match_presentation.sidebar_layout_spec,
+                )[0],
+                shift_queue: state.settings.shift_queue(),
+            };
+            crate::app::presentation::touch_sidebar_panels::draw(
+                &panels,
+                &mut state.renderer,
+                &mut match_state.input,
+                &match_state.match_presentation,
+                &match_state.sim_runtime,
+                &mut encoder,
+                &output.texture,
+            );
+        }
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
                 state.frontend.shell_route,

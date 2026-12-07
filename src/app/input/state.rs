@@ -299,6 +299,10 @@ pub(crate) struct MatchInputState {
     /// sticky gesture lives here, beside the other pointer bytes, so the match
     /// teardown ladder resets it with them.
     pub(crate) touch_mapper: crate::app::input::touch::TouchMouseMapper,
+    /// Android: the original sidebar's touch controls, their fingers and
+    /// the buttons they drew (`input::touch_sidebar`).
+    #[cfg(target_os = "android")]
+    pub(crate) touch_sidebar: crate::app::input::touch_sidebar::TouchSidebar,
     /// The browser touch HUD's force-fire button: the next order is given as
     /// with Ctrl held (`dispatch::is_ctrl_held`). Never set elsewhere.
     pub(crate) touch_force_fire: bool,
@@ -513,6 +517,25 @@ impl MatchInputState {
         self.last_cursor_window = Some(point);
     }
 
+    /// The stored cursor, to put back with [`Self::restore_cursor`] after a
+    /// hit test that had to move it.
+    #[cfg(target_os = "android")]
+    pub(crate) fn saved_cursor(&self) -> SavedCursor {
+        SavedCursor {
+            position: (self.cursor_x, self.cursor_y),
+            window: self.last_cursor_window,
+            zoom: self.cursor_zoom,
+        }
+    }
+
+    /// Put back a cursor [`Self::saved_cursor`] took.
+    #[cfg(target_os = "android")]
+    pub(crate) fn restore_cursor(&mut self, saved: SavedCursor) {
+        (self.cursor_x, self.cursor_y) = saved.position;
+        self.last_cursor_window = saved.window;
+        self.cursor_zoom = saved.zoom;
+    }
+
     /// The pointer in the pixels the current screen paints and hit-tests in:
     /// the match frame's during a match (source pixels when zoomed), the
     /// window's elsewhere.
@@ -693,6 +716,8 @@ impl MatchInputState {
             cursor_feedback_seen: Default::default(),
             minimap_press_button: None,
             touch_mapper: crate::app::input::touch::TouchMouseMapper::new(),
+            #[cfg(target_os = "android")]
+            touch_sidebar: Default::default(),
             touch_force_fire: false,
             cursor_from_touch: false,
             selection_state: crate::sim::selection::SelectionState::new(),
@@ -980,6 +1005,11 @@ impl MatchInputState {
         self.ferry = Default::default();
         self.guard_zone = Default::default();
         self.build_repeat = Default::default();
+        // Its menu and fingers belong to the outgoing sidebar.
+        #[cfg(target_os = "android")]
+        {
+            self.touch_sidebar = Default::default();
+        }
         self.skirmish_spawn = None;
         // The double-click chain belongs to the outgoing tactical view.
         self.last_selection_click = None;
@@ -1052,6 +1082,8 @@ impl MatchInputState {
         // when the drag is torn down would deliver its release into the screen
         // that replaced it.
         self.touch_mapper.reset();
+        #[cfg(target_os = "android")]
+        self.touch_sidebar.reset();
     }
 
     /// Follow the pause across window events. While paused (Esc menu, shared
@@ -1241,4 +1273,13 @@ mod pause_resync_tests {
             "a key still down keeps scrolling"
         );
     }
+}
+
+/// A stored cursor ([`MatchInputState::saved_cursor`]).
+#[cfg(target_os = "android")]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SavedCursor {
+    position: (f32, f32),
+    window: Option<(f32, f32)>,
+    zoom: Option<ZoomGeometry>,
 }

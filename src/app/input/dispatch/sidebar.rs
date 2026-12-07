@@ -1148,3 +1148,267 @@ pub(in crate::app::input) fn local_has_manageable_building(
         control.local_command_house().is_some_and(tracked_buildings)
     }
 }
+
+/// Carry out a touch screen's quantity-menu choice (`input::cameo_menu`) on
+/// `type_id`'s cameo, which must be on the shown strip (its left press reads
+/// it).
+// Its callers are the touch HUD and the original sidebar's touch controls,
+// both Android's.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn apply_cameo_menu(
+    platform: &mut PlatformState,
+    config: &crate::app::config::Config,
+    renderer: &RendererState,
+    diag: &DiagnosticsState,
+    shell_art: &mut ShellArt,
+    frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    process_assets: &ProcessAssets,
+    strings: &Strings,
+    audio: &mut AppAudioRuntime,
+    persistence: &PersistenceState,
+    settings: &mut RetailOptionsProfile,
+    type_id: &str,
+    action: crate::app::input::cameo_menu::CameoMenuAction,
+) {
+    use crate::app::input::cameo_menu::{self, CameoMenuAction};
+    use crate::sim::production::BuildQueueState;
+    let category = cameo_menu::category(
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        type_id,
+    );
+    let Some(category) = category else {
+        return;
+    };
+    if !cameo_menu::offers(category, action, settings.shift_queue())
+        || crate::app::input::campaign_input::is_locked(match_state)
+    {
+        return;
+    }
+    let play = |match_state: &MatchState, audio: &mut AppAudioRuntime, sounds: UiSounds| {
+        play_ui_sounds(
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
+            process_assets.audio_catalog(),
+            &mut audio.sfx_player,
+            sounds,
+        );
+    };
+    let queue_states = |match_state: &MatchState| -> Vec<BuildQueueState> {
+        let Some(type_iid) = local_interned(&match_state.sim_runtime, type_id) else {
+            return Vec::new();
+        };
+        local_queue_view(
+            match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
+        )
+        .into_iter()
+        .filter(|item| item.type_id == type_iid)
+        .map(|item| item.state)
+        .collect()
+    };
+    let buildable = match_state
+        .match_presentation
+        .sidebar_projection
+        .view()
+        .and_then(|view| view.items.iter().find(|item| item.type_id == type_id))
+        .is_some_and(|item| !item.at_build_limit);
+    match action {
+        CameoMenuAction::Build(count) => {
+            match_state.input.build_repeat.stop(type_id);
+            // On a held build the press only resumes it, so all `count`
+            // copies follow as PRODUCE events.
+            let held = queue_states(match_state).contains(&BuildQueueState::Paused);
+            cameo_menu_press(
+                platform,
+                config,
+                renderer,
+                diag,
+                shell_art,
+                frontend,
+                dialogs,
+                shell_layout,
+                match_state,
+                rules_source,
+                shell_rules,
+                process_assets,
+                strings,
+                audio,
+                persistence,
+                settings,
+                type_id,
+            );
+            let more = if held { count } else { count - 1 };
+            if buildable && count > 1 && more > 0 {
+                // Silently, as Shift-Click Batch Queue adds them.
+                let mut sounds = UiSounds::default();
+                super::commands::queue_build_by_type(
+                    platform,
+                    renderer,
+                    diag,
+                    frontend,
+                    match_state,
+                    rules_source,
+                    shell_rules,
+                    strings,
+                    &mut sounds,
+                    settings,
+                    type_id,
+                    more,
+                );
+                play(match_state, audio, sounds);
+            }
+        }
+        CameoMenuAction::Endless => {
+            // The checked row turns the repeat off again, as a second Ctrl +
+            // left click does, and builds nothing.
+            if match_state.input.build_repeat.stop(type_id) {
+                let mut sounds = UiSounds::default();
+                sounds.push(UiSound::GuiBuild);
+                play(match_state, audio, sounds);
+                return;
+            }
+            if buildable {
+                match_state.input.build_repeat.toggle(type_id);
+            }
+            // A held build goes on; an idle strip starts the first copy now,
+            // and `build_repeat::top_up` keeps one more waiting.
+            cameo_menu_press(
+                platform,
+                config,
+                renderer,
+                diag,
+                shell_art,
+                frontend,
+                dialogs,
+                shell_layout,
+                match_state,
+                rules_source,
+                shell_rules,
+                process_assets,
+                strings,
+                audio,
+                persistence,
+                settings,
+                type_id,
+            );
+        }
+        CameoMenuAction::Hold => {
+            match_state.input.build_repeat.stop(type_id);
+            if queue_states(match_state).contains(&BuildQueueState::Building) {
+                let mut sounds = UiSounds::default();
+                super::commands::suspend_build(
+                    platform,
+                    renderer,
+                    diag,
+                    frontend,
+                    match_state,
+                    rules_source,
+                    shell_rules,
+                    strings,
+                    &mut sounds,
+                    settings,
+                    type_id,
+                );
+                sounds.push(UiSound::GuiBuild);
+                play(match_state, audio, sounds);
+                push_local_eva(&mut match_state.match_audio, sidebar_eva::EVA_ON_HOLD);
+            }
+        }
+        CameoMenuAction::Cancel => {
+            match_state.input.build_repeat.stop(type_id);
+            if matches!(
+                category,
+                crate::sim::production::ProductionCategory::Building
+                    | crate::sim::production::ProductionCategory::Defense
+            ) {
+                match_state.input.cancel_building_placement();
+            }
+            if !queue_states(match_state).is_empty() {
+                let mut sounds = UiSounds::default();
+                super::commands::cancel_build_by_type(
+                    platform,
+                    renderer,
+                    diag,
+                    frontend,
+                    match_state,
+                    rules_source,
+                    shell_rules,
+                    strings,
+                    &mut sounds,
+                    settings,
+                    type_id,
+                    true,
+                );
+                sounds.push(UiSound::GuiBuild);
+                play(match_state, audio, sounds);
+                push_local_eva(&mut match_state.match_audio, sidebar_eva::EVA_CANCELED);
+            }
+        }
+    }
+}
+
+/// The cameo's own left press for [`apply_cameo_menu`]: it builds, resumes
+/// or places as a click does.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn cameo_menu_press(
+    platform: &mut PlatformState,
+    config: &crate::app::config::Config,
+    renderer: &RendererState,
+    diag: &DiagnosticsState,
+    shell_art: &mut ShellArt,
+    frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    process_assets: &ProcessAssets,
+    strings: &Strings,
+    audio: &mut AppAudioRuntime,
+    persistence: &PersistenceState,
+    settings: &mut RetailOptionsProfile,
+    type_id: &str,
+) {
+    let at_build_limit = match_state
+        .match_presentation
+        .sidebar_projection
+        .view()
+        .and_then(|view| view.items.iter().find(|item| item.type_id == type_id))
+        .is_some_and(|item| item.at_build_limit);
+    apply_sidebar_action(
+        platform,
+        config,
+        renderer,
+        diag,
+        shell_art,
+        frontend,
+        dialogs,
+        shell_layout,
+        match_state,
+        rules_source,
+        shell_rules,
+        process_assets,
+        strings,
+        audio,
+        persistence,
+        settings,
+        SidebarAction::CameoPress {
+            type_id: type_id.to_string(),
+            right: false,
+            shift: false,
+            at_build_limit,
+        },
+    );
+}

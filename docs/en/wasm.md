@@ -396,7 +396,8 @@ in place of the sidebar and the command bar. The engine offers four calls:
   `observer`, `tabs` (four `{active, disabled}`: Building, Defense, Infantry,
   Vehicle), `items` (every buildable entry of all four strips: `tab`, `id`,
   `name`, `cost`, `progress` 0 to 1, `ready`, `hold`, `building`, `queued`,
-  `enabled`), `supers` (`section`, `name`, `ready`,
+  `enabled`, `endless` (it builds endlessly), `many` (it may build more
+  than one at a time: a mobile strip, with `[VERA] ShiftQueue=` on)), `supers` (`section`, `name`, `ready`,
   `progress`, `online`, `armed`), `selection` (`id`, `name`,
   `count` per type), `groups` (the sizes of teams 1 to 5),
   `attackMove`, `forceFire`, `orderLock` (`attackMove`, `forceFire` or null),
@@ -415,7 +416,9 @@ in place of the sidebar and the command bar. The engine offers four calls:
   bytes; `null` while the engine draws it (ask again on a later frame),
   `undefined` when there is none.
 - `touch_hud_command(json)`: one press. `c` names it: `tab` (`tab` 0 to 3),
-  `cameo` (`id`, optional `right` for hold/cancel),
+  `cameo` (`id`, optional `right` for hold/cancel), `cameoMenu` (`id`,
+  `action`: `1`, `5`, `10`, `endless`, `hold` or `cancel`; more than one
+  and `endless` only where `many`),
   `super` (`section`), `order` (`order`: `attackMove`, `forceFire`, `guard`,
   `deploy`, `scatter`, `stop`, `follow` or `formation`; `attackMove` and `forceFire` take `lock` to
   stay armed after each order until pressed again), `confirm` and `cancelAim`

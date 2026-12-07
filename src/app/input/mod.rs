@@ -11,6 +11,7 @@ pub mod android_stylus;
 pub(crate) mod autoload;
 pub(crate) mod smart_command;
 pub(crate) mod build_repeat;
+pub(crate) mod cameo_menu;
 pub(crate) mod camera;
 pub(crate) mod chat;
 pub(crate) mod commands;
@@ -64,3 +65,5 @@ pub(crate) mod mac_pointer;
 pub(crate) mod multiplayer_setup;
 pub(crate) mod campaign_input;
 pub(crate) mod touch;
+#[cfg(target_os = "android")]
+pub(crate) mod touch_sidebar;
