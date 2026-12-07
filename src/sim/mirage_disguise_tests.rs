@@ -172,6 +172,23 @@ fn assert_visit(sim: &mut Simulation, rules: &RuleSet, row: &Value) {
     );
     sim.session
         .set_binary_frame_for_test(signed(&row["frame"]) as u32);
+    // Phase 3 plans the visit side by side only when it writes nothing:
+    // the original wrote no disguise field and drew nothing.
+    let writes_nothing = unit_disguise_update_writes_nothing(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.house_alliances,
+        sim.map.resolved_terrain.as_ref(),
+        1,
+        rules,
+    );
+    assert_eq!(
+        writes_nothing,
+        row["before"] == row["after"] && row["rng_before"] == row["rng_after"],
+        "{context}: whether the visit writes nothing"
+    );
     update_unit_disguise(
         &mut sim.substrate,
         &mut sim.interner,
