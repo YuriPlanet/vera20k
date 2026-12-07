@@ -85,6 +85,9 @@ pub(crate) struct FrontendState {
     pub(crate) wol: Option<crate::app::shell_wol::WolVisit>,
     /// Retains only the departing online visit's bounded HTTP cleanup owner.
     pub(crate) online_cleanup: crate::app::shell_wol::OnlineCleanup,
+    /// The launcher's one-shot sign-in ticket exchange and in-memory token for
+    /// this run.
+    pub(crate) launcher_sign_in: crate::app::shell_wol::LauncherSignIn,
     /// The login chain's process globals (nickname, password, Remember,
     /// changed byte); they outlive every WOL visit.
     pub(crate) wol_account: crate::ui::wol_login::WolAccountGlobals,
