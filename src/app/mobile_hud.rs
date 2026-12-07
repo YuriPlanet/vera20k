@@ -1543,6 +1543,7 @@ fn snapshot(state: &mut AppState) -> Value {
     });
     let mut out = json!({
         "v": crate::touch_hud::PROTOCOL,
+        "lang": crate::i18n::selected_language(),
         "side": side,
         "inGame": true,
         "menu": presentation.in_game_menu.is_open(),

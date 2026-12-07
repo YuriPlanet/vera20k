@@ -469,9 +469,18 @@ pub(crate) fn render_wol_page<R>(
         None
     };
     let (title_window, status_label) = if page_statics {
-        let title_window = frontend
-            .shell_page_title
-            .paint(crate::util::time::Instant::now());
+        let now = crate::util::time::Instant::now();
+        let title_window = match painted.as_ref().and_then(Painted::title_key) {
+            Some(key) => {
+                let heading = strings.text(key);
+                crate::app::frontend::menu_page_render::paint_shell_page_title(
+                    &mut frontend.shell_page_title,
+                    &heading,
+                    now,
+                )
+            }
+            None => frontend.shell_page_title.paint(now),
+        };
         use crate::app::shell_wol::{leaf, options, quick_match};
         let status_rect = painted
             .as_ref()

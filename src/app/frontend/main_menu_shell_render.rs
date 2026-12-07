@@ -770,7 +770,12 @@ pub(crate) fn render_main_menu_shell<R>(
     };
     // Either slide leaves the heading blank.
     let title_window = if matches!(slide, MainMenuSlide::Steady) {
-        frontend.shell_page_title.paint(Instant::now())
+        let heading = main_menu_title_text(strings);
+        crate::app::frontend::menu_page_render::paint_shell_page_title(
+            &mut frontend.shell_page_title,
+            &heading,
+            Instant::now(),
+        )
     } else {
         None
     };

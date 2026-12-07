@@ -143,8 +143,11 @@ impl App {
             }
         }
         // Otherwise the launcher Options `0xD5` is up (A3 takes its own keys):
-        // it has no Cancel button, as its proc ignores IDCANCEL=2, so Escape
-        // keeps the same dialog instance and emits no Apply, write or event.
+        // close an open dropdown first, while keeping `0xD5` itself open since
+        // its proc ignores IDCANCEL=2 and emits no Apply, write or event.
+        if is_escape && Self::close_launcher_options_list(state) {
+            return true;
+        }
         true
     }
 
@@ -2191,13 +2194,16 @@ impl App {
                 &state.shell_layout,
                 lines,
             ),
-            ScreenPage::Replays => Self::handle_replays_wheel(
+ScreenPage::Replays => Self::handle_replays_wheel(
                 &state.renderer,
                 &state.shell_layout,
                 &state.frontend,
                 &mut state.dialogs,
                 lines,
             ),
+            ScreenPage::LauncherOptions => {
+                Self::handle_launcher_options_wheel(state, lines);
+            }
             ScreenPage::Skirmish => {
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
