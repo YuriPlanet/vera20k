@@ -144,7 +144,8 @@ Utbetalningar till medverkande:
 <p>
   <img src="../images/haojun0823.webp" width="64" height="64" align="left" alt="HaoJun0823">
   HaoJun0823 visar upp VERA20K.<br>
-  <a href="https://www.youtube.com/watch?v=ucz-EiMeW88">Red Alert 2 i VERA20K 0.41</a><br clear="all">
+  <a href="https://www.youtube.com/watch?v=ucz-EiMeW88">Red Alert 2 i VERA20K 0.41</a>&nbsp;·
+  <a href="https://www.youtube.com/watch?v=VSY0hmheC1Y">Nedladdnings- och installationsguide samt vanliga frågor</a><br clear="all">
 </p>
 
 ## Kartredigerare
