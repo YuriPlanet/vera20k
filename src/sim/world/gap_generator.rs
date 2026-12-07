@@ -11,6 +11,7 @@ use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::power_system::PowerStates;
+use crate::sim::powered_unit::powered_center_edge;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::sensor_lifecycle::update_ares_sensor_array;
 use crate::sim::superweapon::SuperWeapons;
@@ -71,6 +72,12 @@ impl GapGeneratorRuntime {
     /// `TechnoClass+0x268` / `BuildingClass+0x669`.
     pub(crate) fn supercharged(&self) -> bool {
         self.supercharged
+    }
+
+    /// Drop `viewer`'s deposit, as in a world without its map.
+    #[cfg(test)]
+    pub(crate) fn forget_viewer_for_test(&mut self, viewer: InternedId) {
+        self.viewers.remove(&viewer);
     }
 }
 
@@ -157,20 +164,17 @@ impl Simulation {
         viewer: InternedId,
         rules: &RuleSet,
     ) -> Option<vision::GapGeneratorSource> {
-        let ty = self.interner.object_type(entity.type_ref(), rules)?;
-        if !ty.gap_generator
-            || self
-                .house_alliances
-                .is_allied(&self.interner, entity.owner(), viewer)
-            || self.building_operational_state(entity.stable_id(), rules) != Some(true)
-        {
-            return None;
-        }
-        Some(building_gap_source(
-            entity,
-            ty.gap_radius_in_cells,
+        hostile_gap_for_viewer(
+            &self.substrate.entities,
+            &self.interner,
+            &self.house_alliances,
+            &self.power_states,
             self.map.resolved_terrain.as_ref(),
-        ))
+            self.session.binary_frame(),
+            entity,
+            viewer,
+            rules,
+        )
     }
 
     /// Shared4555D0 inputs represented by Building and House owners. Native
@@ -185,6 +189,42 @@ impl Simulation {
             rules,
         )
     }
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "narrow owner inputs so object-pass callers do not pass the full Simulation"
+)]
+pub(crate) fn hostile_gap_for_viewer(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    house_alliances: &HouseAlliances,
+    power_states: &PowerStates,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    entity: &crate::sim::game_entity::GameEntity,
+    viewer: InternedId,
+    rules: &RuleSet,
+) -> Option<vision::GapGeneratorSource> {
+    let ty = interner.object_type(entity.type_ref(), rules)?;
+    if !ty.gap_generator
+        || house_alliances.is_allied(interner, entity.owner(), viewer)
+        || building_operational_state(
+            entities,
+            interner,
+            power_states,
+            binary_frame,
+            entity.stable_id(),
+            rules,
+        ) != Some(true)
+    {
+        return None;
+    }
+    Some(building_gap_source(
+        entity,
+        ty.gap_radius_in_cells,
+        resolved_terrain,
+    ))
 }
 
 /// Shared4555D0 inputs represented by Building and House owners. Native
@@ -239,7 +279,25 @@ fn building_operational_state_for_mission(
     rules: &RuleSet,
     mission: Option<i32>,
 ) -> Option<bool> {
-    let entity = entities.get(id)?;
+    operational_state_of(
+        interner,
+        power_states,
+        binary_frame,
+        entities.get(id)?,
+        rules,
+        mission,
+    )
+}
+
+/// [`building_operational_state_for_mission`] of an object already read.
+fn operational_state_of(
+    interner: &StringInterner,
+    power_states: &PowerStates,
+    binary_frame: u32,
+    entity: &crate::sim::game_entity::GameEntity,
+    rules: &RuleSet,
+    mission: Option<i32>,
+) -> Option<bool> {
     if entity.category() != EntityCategory::Structure {
         return None;
     }
@@ -261,7 +319,7 @@ fn building_operational_state_for_mission(
         powered: object.powered,
         power_drain: object.power_drain(),
         powered_special: object.powered_special,
-        owner_outage: building_power_outage(entities, power_states, binary_frame, id),
+        owner_outage: power_outage_of(power_states, binary_frame, entity),
         needs_engineer: object.needs_engineer,
         has_engineer: entity.building.building_has_engineer.is_set(),
         effective_mission: mission.unwrap_or_else(|| entity.mission.effective().raw()),
@@ -281,10 +339,18 @@ pub(crate) fn building_power_outage(
 ) -> bool {
     entities
         .get(id)
-        .and_then(|entity| power_states.get(&entity.owner()))
-        .is_some_and(|state| {
-            state.blackout_remaining(binary_frame) > 0 || state.has_drained_power_source()
-        })
+        .is_some_and(|entity| power_outage_of(power_states, binary_frame, entity))
+}
+
+/// [`building_power_outage`] of an object already read.
+fn power_outage_of(
+    power_states: &PowerStates,
+    binary_frame: u32,
+    entity: &crate::sim::game_entity::GameEntity,
+) -> bool {
+    power_states.get(&entity.owner()).is_some_and(|state| {
+        state.blackout_remaining(binary_frame) > 0 || state.has_drained_power_source()
+    })
 }
 
 /// The gap add `0x006FB170`'s inputs: the operational recheck (vt+0x350,
@@ -352,28 +418,18 @@ pub(crate) fn visit_building_operational(
     rules: &RuleSet,
     frame_effects: &mut FrameEffects<'_>,
 ) -> Option<bool> {
-    if entities
+    let entity = entities
         .get(id)
-        .is_none_or(|entity| !entity.lifecycle.object_alive() || entity.lifecycle.in_limbo())
-    {
-        return None;
-    }
-    let operational = building_operational_state(
-        entities,
+        .filter(|entity| entity.lifecycle.object_alive() && !entity.lifecycle.in_limbo())?;
+    let operational = operational_state_of(
         interner,
         power_states,
         session.binary_frame(),
-        id,
+        entity,
         rules,
+        None,
     )?;
-    if entities
-        .get(id)
-        .unwrap()
-        .building
-        .building_last_operational
-        .is_operational()
-        == operational
-    {
+    if entity.building.building_last_operational.is_operational() == operational {
         update_building_working_sound(
             entities,
             interner,
@@ -462,7 +518,31 @@ impl Simulation {
         };
         // The dispatcher opens with its `PowersUnit=` arms
         // (`sim::powered_unit`).
-        self.powered_center_edge(id, operational, rules, frame_effects);
+        powered_center_edge(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.object_placement_scope,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &self.team_script_vm,
+            &mut self.houses,
+            &self.map,
+            &self.ares_firestorm,
+            &self.ares_tunnels,
+            &self.trigger_runtime,
+            id,
+            operational,
+            rules,
+        );
+        self.apply_call_follow_ups(rules, frame_effects);
         // Ares hook4549F8 (10016E30) updates a sensor array on the on edge
         // right after that arm.
         if rules.ares() && operational {

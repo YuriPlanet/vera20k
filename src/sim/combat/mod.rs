@@ -56,6 +56,8 @@ pub(crate) mod inviso_scatter;
 pub mod laser;
 pub mod line_of_fire;
 mod object_health;
+pub(crate) mod parallel_bullets;
+pub(crate) mod parallel_fire;
 pub(crate) mod parasite;
 #[cfg(feature = "phobos")]
 mod phobos_airburst;
@@ -157,7 +159,7 @@ mod walk_attack_tests;
 
 pub use attack_target::object_distance_to;
 pub use attack_target::{TarCom, TargetKind};
-pub(crate) use attack_target::{resolve_target_coords, target_present};
+pub(crate) use attack_target::{resolve_target_coords, resolved_target_coords, target_present};
 pub(crate) use combat_targeting::build_attacker_snapshot;
 pub(crate) use detonation_anim::projectile_impact_cell;
 pub(crate) use effects::DeathEffects;
@@ -227,6 +229,7 @@ use techno_death::fire_death_weapon_payload;
 use std::collections::BTreeSet;
 
 use self::combat_targeting::{AttackerSnapshot, GarrisonSnapshot};
+#[cfg(test)]
 use self::combat_weapon::WeaponSlot;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;

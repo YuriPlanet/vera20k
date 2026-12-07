@@ -308,7 +308,7 @@ fn toggle_repair_matches_the_original() {
             .find(|event| event[0] == "flash")
             .map_or(0, |event| event[1].as_i64().unwrap());
         assert_eq!(
-            i64::from(sim.substrate.entities.get(1).unwrap().flashing.frames()),
+            i64::from(sim.substrate.entities.flashing(1).unwrap().frames()),
             native_flash,
             "{name}: Building456E00 Flash request"
         );
@@ -404,7 +404,6 @@ fn update_scene(corpus: &Value, input: &Value) -> (Simulation, RuleSet, Option<u
     );
     building.lifecycle.set_in_limbo_for_test(false);
     building.set_in_playfield(true);
-    building.estimated_health = EstimatedHealth::from_raw(int("estimate", health.into()));
     building
         .building
         .repairing
@@ -442,6 +441,10 @@ fn update_scene(corpus: &Value, input: &Value) -> (Simulation, RuleSet, Option<u
         dispatch_timer: MissionDispatchTimer::at_frame(0),
     });
     sim.substrate.entities.insert(building);
+    *sim.substrate
+        .entities
+        .estimated_health_mut_for_test(1)
+        .unwrap() = EstimatedHealth::from_raw(int("estimate", health.into()));
     sim.add_entity_occupancy(1);
     let smoke = flag("smoke", true).then(|| {
         let smoke = sim
@@ -656,9 +659,12 @@ fn the_repair_step_keeps_signed_adds_and_the_live_strength() {
             5,
             false,
         );
-        building.estimated_health = EstimatedHealth::from_raw(estimate);
         building.building.repairing.set_for_test(true);
         sim.substrate.entities.insert(building);
+        *sim.substrate
+            .entities
+            .estimated_health_mut_for_test(1)
+            .unwrap() = EstimatedHealth::from_raw(estimate);
         sim.update_repair_and_power(
             &rules,
             1,
@@ -669,7 +675,7 @@ fn the_repair_step_keeps_signed_adds_and_the_live_strength() {
         assert_eq!(
             (
                 building.health.current(),
-                building.estimated_health.get(),
+                sim.substrate.entities.estimated_health(1).unwrap().get(),
                 building.building.repairing.is_on()
             ),
             (expected_actual, expected_estimate, repairing),

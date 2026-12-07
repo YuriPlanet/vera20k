@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
 #[path = "src/app/shell_network_setup/network_build.rs"]
 mod network_build;
 #[path = "src/ice_build.rs"]
@@ -25,6 +29,17 @@ fn main() {
     }
     if target_os == "windows" {
         embed_windows_resources();
+    }
+    // The sprite atlas's picture pages within a byte budget, frames read
+    // again when drawn (`render/sprite_atlas_budget.rs`): a browser tab and
+    // a phone end the game near a memory limit, and a match keeps showing
+    // new types whose pictures would otherwise stay on the GPU for good.
+    println!("cargo::rustc-check-cfg=cfg(picture_budget)");
+    let browser = std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32")
+        && target_os == "unknown"
+        && std::env::var_os("CARGO_FEATURE_WASM").is_some();
+    if browser || target_os == "android" {
+        println!("cargo::rustc-cfg=picture_budget");
     }
 }
 
@@ -82,7 +97,7 @@ fn multiplayer_build_identity() {
     }
     // The MIX is binary; hash its raw identity instead of normalizing CRLF
     // as the source walk does. The runtime checks these exact release bytes.
-    for (name, _, digest) in ice_build::identities(&root.join("Terrain")) {
+    for (name, _, digest) in ice_build::identities(&root.join("data/Terrain")) {
         network_build::add_source(&mut input, &format!("Terrain/{name}"), sha256::digest_hex(digest).as_bytes());
     }
     let variables = std::env::vars().map(|(name, _)| name);

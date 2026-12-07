@@ -717,10 +717,11 @@ pub(crate) fn begin_selling(
         entity.bind_building_sell_rate(sell_rate);
     }
     entity.install_building_down(route);
-    if rules.npatch_fixes() {
-        // NPatch (NPExt item 73, #2970): the sale takes the Selling mission
-        // now, but the gattling report loop would otherwise survive until
-        // stage 2's limbo.
+    // VERA improvement (`[General] StopSoldGattlingSound=`, default true) and
+    // NPatch (NPExt item 73, #2970): the sale takes the Selling mission now,
+    // so release the gattling report loop immediately instead of waiting for
+    // stage 2's limbo.
+    if rules.npatch_fixes() || rules.general.stop_sold_gattling_sound {
         gattling_stop_sale_loop(&mut substrate.entities, sounds, id);
     }
 }

@@ -1,5 +1,6 @@
 use super::{ProcessAssets, StartupRuleSettings};
 use crate::rules::{
+    ini_parser::IniFile,
     process_owner::NativeRulesProcessOwner,
     retail_sources::RetailRulesSources,
     room_inis::{BoundRoomInis, RoomIniManifest, RoomIniPack},
@@ -33,6 +34,32 @@ impl ProcessAssets {
         };
         pin.source_sha256 == pack.manifest.source_sha256
             && self.room_inis_active(&pack.manifest, mode)
+    }
+
+    /// The installation reads the gameplay INI roots `pin` replaces.
+    pub(crate) fn check_official_roots(
+        &self,
+        pin: &crate::rules::room_inis::OfficialRuleset,
+    ) -> Result<&crate::assets::asset_manager::AssetManager> {
+        let assets = self
+            .manager()
+            .ok_or_else(|| anyhow!("room assets are loading"))?;
+        let expected_roots = assets.installed_ini_roots().with_official_gameplay_files();
+        ensure!(
+            pin.matches_gameplay_roots(&expected_roots),
+            "room rules require different gameplay INI roots"
+        );
+        Ok(assets)
+    }
+
+    /// `pin`'s files from this installation, as the in-game lobby takes them
+    /// before it downloads them: `None` unless every one is here unchanged.
+    pub(crate) fn local_official_pack(
+        &self,
+        pin: &crate::rules::room_inis::OfficialRuleset,
+        mode: &str,
+    ) -> Result<Option<RoomIniPack>> {
+        pin.local_pack(self.check_official_roots(pin)?, mode)
     }
 
     pub(crate) fn host_ini_pack(&self, mode: &str, computers: bool) -> Result<Arc<RoomIniPack>> {
@@ -87,7 +114,11 @@ impl ProcessAssets {
         let result = BoundRoomInis::bind_for_room(&assets, manifest, bytes, mode, official)
             .and_then(|bound| self.activate_room_inis(&mut assets, manifest, mode, bound));
         self.manager = Some(assets);
-        result
+        result?;
+        // A new room rules owner did not go through the multiplayer menu's
+        // country allocation. Use only its declared countries, without a personal Side.
+        self.read_multiplayer_country(&IniFile::empty(), -1);
+        Ok(())
     }
 
     pub(crate) fn restore_replay_inis(

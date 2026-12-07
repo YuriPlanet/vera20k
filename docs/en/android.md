@@ -176,11 +176,12 @@ activity tells the two answers apart by their URI
 
 ## HD map previews
 
-The map list draws its own thumbnail until a sharper picture of the selected map
-arrives, as on the desktop. On Android the hidden `--map-picture` run cannot be
-started the desktop way: `current_exe()` is `/system/bin/app_process64`, and a
-bare app_process aborts with `Error changing dalvik-cache ownership`. The run
-therefore lives in a process of its own.
+Until a sharper picture of the selected map arrives, the preview box shows black
+where the map's own thumbnail would, as on the desktop. On Android the hidden
+`--map-picture` run cannot be started the desktop way: `current_exe()` is
+`/system/bin/app_process64`, and a bare app_process aborts with
+`Error changing dalvik-cache ownership`. The run therefore lives in a process of
+its own.
 
 1. The menus write `files/tmp/mappic-request`: the arguments a desktop run
    gets, one to a line, so the map, its SHA-256, the PNG path, the game's mod
@@ -203,9 +204,9 @@ therefore lives in a process of its own.
    frame (`GpuContext::new_offscreen`, `PlatformWindow::headless`) instead of a
    window, and the process is killed when it finishes so the next picture starts
    from a clean map.
-4. The menus poll for the PNG (`app::map_picture::pictures::poll_helper`) and
-   drop the cached thumbnail when it lands. The helper deletes the request once
-   it holds its lock (`map_picture::take_request_file`), so one that ends
+4. The menus poll for the PNG (`app::map_picture::pictures::poll_helper`), and
+   the picture replaces the black when it lands. The helper deletes the request
+   once it holds its lock (`map_picture::take_request_file`), so one that ends
    without a picture is noticed on the next poll
    (`map_picture::helper_done_with_request`), and one that hangs is timed out
    like a desktop run; either way the map is remembered as failed. A helper
@@ -293,6 +294,10 @@ compiled into the package, so Android carries both instead:
 - `res/mipmap-*/ic_launcher_retail*.png` from `.github/release/icon.png`, the red
   star the release packages already ship, which unticking the VERA Icon box
   selects.
+
+The generated `ic_launcher_vera*.png` files and `res/drawable-nodpi/splash_hero.jpg`
+are standalone VERA20K branding assets (All Rights Reserved, not licensed under the
+GPLv3; see [`LEGAL.md`](../../LEGAL.md#vera20k-branding)).
 
 The red star is game art, not ours: Command & Conquer, Red Alert and Yuri's
 Revenge are trademarks of Electronic Arts Inc., and the program icon is Red
@@ -529,10 +534,9 @@ native build, with byte-identical results; the rest is Android only):
 
 | change | estimated saving |
 |---|---|
-| Pages are composed one at a time and their sprites freed with them (`pack_picture_pages` returns an iterator) | about one copy of all picture texels (the composed pages held next to the sprites) |
+| Desktop: pages are composed one at a time and their sprites freed with them (`pack_picture_pages` returns an iterator) | about one copy of all picture texels (the composed pages held next to the sprites) |
 | `mip_chain` reads each level from the chain it builds instead of copying level 0 twice | two page-sized transient copies per page |
-| Android: picture pages are at most 4096 texels a side (`ANDROID_PICTURE_PAGE_SIDE`) | bounds each page's copy, chain and staging to about 100 MiB instead of up to 2 GiB |
-| Android: each page is submitted and waited for, then its CPU copy is dropped and the allocator purged (`retire_page_upload`) | the staging copies, about one more copy of all picture texels |
+| Android: picture frames go onto the browser build's picture budget (`render/sprite_atlas_budget.rs`, 512 MiB of 2048-texel pages) instead of packed pages; the pages drawn longest ago are emptied and their frames read again from their files when drawn; the uploads' staging copies are retired every 32 MiB (`retire_page_upload`) | the picture pages no longer grow with every type and house colour a match shows |
 | Android: picture files decode and draw in groups of at most 192 MiB of decoded frames, each group's decoded pictures released before the next (`PICTURE_DECODE_CHUNK_BYTES`) | the decoded canvases of all but one group |
 | Android: `mallopt(M_PURGE)` after the draw stage, after each page and at the end | resident size follows what is live |
 
@@ -738,7 +742,7 @@ the one edit outside the GUI trees, still paints its own. The library's
 `ImeEvent` (`Preedit`/`Commit`/`Enabled`, `focus_rect`) is specified but not yet
 used by the engine, and replaces this once its owner wires it.
 
-The edits belong to the GUI library (`gui/`, `docs/en/gui-library-api.md`): each shell
+The edits belong to the GUI library (`crates/gui/`, `docs/en/gui-library-api.md`): each shell
 page keeps its `Edit` nodes in a `vera20k_gui` tree — the shell's one
 `DialogController`, the WOL lobby's own tree, the Setups page and the saved-seed
 browser, and the saved-game browsers' — so the

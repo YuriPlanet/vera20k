@@ -811,10 +811,39 @@ impl Simulation {
                             live,
                         )
                     {
-                        if online {
-                            self.go_building_online(id, rules, frame_effects);
+                        let turned = if online {
+                            set_building_online(
+                                &mut self.substrate,
+                                &self.interner,
+                                &self.session,
+                                &mut self.fog,
+                                &self.house_alliances,
+                                &mut self.lifecycle_outputs,
+                                &mut self.lighting_sources,
+                                &mut self.houses,
+                                &self.map,
+                                &mut self.power_states,
+                                id,
+                                rules,
+                            )
                         } else {
-                            self.go_building_offline(id, rules, frame_effects);
+                            set_building_offline(
+                                &mut self.substrate,
+                                &self.interner,
+                                &self.session,
+                                &mut self.fog,
+                                &self.house_alliances,
+                                &mut self.lifecycle_outputs,
+                                &mut self.lighting_sources,
+                                &mut self.houses,
+                                &self.map,
+                                &mut self.power_states,
+                                id,
+                                rules,
+                            )
+                        };
+                        if turned {
+                            self.apply_call_follow_ups(rules, frame_effects);
                         }
                         matched = true;
                     }
@@ -1670,8 +1699,8 @@ impl Simulation {
                     let matches = self.substrate.entities.get(id).is_some_and(|entity| {
                         self.resolve(entity.type_ref()) == action.inline_type_name()
                     });
-                    if matches && let Some(entity) = self.substrate.entities.get_mut(id) {
-                        entity.flashing.start(value.unwrap_or(0));
+                    if matches && let Some(flashing) = self.substrate.entities.flashing_mut(id) {
+                        flashing.start(value.unwrap_or(0));
                     }
                 }
             }
@@ -2616,6 +2645,8 @@ impl Simulation {
 
 #[cfg(test)]
 use super::TagEventInput;
+use crate::sim::building_power::set_building_offline;
+use crate::sim::building_power::set_building_online;
 
 #[cfg(test)]
 impl Simulation {

@@ -20,7 +20,9 @@ use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::movement::{FacingClass, ground_pose};
 use crate::sim::temporal::temporal_clear_linked_list;
 use crate::sim::world::WorldMap;
+use crate::sim::world::begin_house_removed_from_game;
 use crate::sim::world::entity_object_type;
+use crate::sim::world::finish_house_removed_from_game;
 use crate::sim::world::house_added_to_game;
 use crate::sim::world::{FrameEffects, Simulation, UninitContext};
 
@@ -91,6 +93,9 @@ fn replace_live_type<'w>(
     let new_type = interner.intern(&destination.id);
     // The new type is a new look for the presentation's atlas check.
     entities.note_look(id);
+    if let Some(mover_facts) = entities.mover_facts_mut(id) {
+        *mover_facts = crate::sim::world::MoverFacts::stamp(destination);
+    }
     let actor = entities.get_mut(id)?;
     actor.type_ref = new_type;
     actor.is_voxel = GameEntity::object_uses_voxel(&destination.id, destination, rules);
@@ -138,8 +143,25 @@ impl Simulation {
             .entities
             .get(id)
             .is_some_and(|actor| !actor.lifecycle.in_limbo())
+            && let Some((owner, structure)) = begin_house_removed_from_game(
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                &mut self.houses,
+                id,
+                rules,
+            )
         {
-            self.house_removed_from_game(id, rules, effects);
+            self.apply_call_follow_ups(rules, effects);
+            finish_house_removed_from_game(
+                &mut self.substrate.entities,
+                &mut self.houses,
+                &mut self.power_states,
+                id,
+                owner,
+                structure,
+                rules,
+            );
         }
         HouseTracking::unregister_object(&mut self.substrate, &mut self.houses, id);
 
@@ -164,12 +186,7 @@ impl Simulation {
         // shoreline crossing. Effect: the object keeps the old type's values;
         // converting a transport is the visible case, keeping its old capacity.
         self.substrate.change_miner_type(id, destination);
-        let actor = self
-            .substrate
-            .entities
-            .get_mut(id)
-            .expect("retained conversion actor");
-        health.apply(actor);
+        health.apply_in_store(&mut self.substrate.entities, id);
         HouseTracking::register_object(&mut self.substrate, &mut self.houses, id);
         if self
             .substrate

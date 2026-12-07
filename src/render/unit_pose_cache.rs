@@ -66,6 +66,9 @@ pub struct VxlPoseFrameCache {
     gpu: VoxelGpu,
     /// This frame's HD voxel switches ([`Self::set_hd_switches`]).
     hd: HdSwitches,
+    /// The voxel image cache's generation the retained pages were last
+    /// checked against ([`Self::release_dropped`]).
+    records_generation: Option<u64>,
 }
 
 /// VERA's HD voxels, VERA-only, experimental (`docs/en/hd-art.md`): what this
@@ -138,7 +141,9 @@ struct PosePage {
     shelf: ShelfCursor,
     /// Frame-local: used this frame. Retained: placed on since the last encode.
     dirty: bool,
-    /// Holds stable raster-style variants for the whole match.
+    /// Holds the voxel image cache's stale-depth record images and the
+    /// raster-style variants, until that cache drops them
+    /// ([`VxlPoseFrameCache::release_dropped`]).
     retained: bool,
     texture: Option<BatchTexture>,
     /// VERA-only, experimental (`docs/en/zoom-one-pass.md`): the images'
@@ -187,7 +192,7 @@ enum PoseTiltKey {
         tunnel_tilt: Option<u32>,
         body_facing: u8,
         slope_blend: Option<crate::map::voxel_pose::VxlSlopeBlend>,
-        turret_offset: i32,
+        turret_offset: [i32; 3],
     },
     /// Sources are immutable atlas bodies or append-only pose-page regions.
     /// begin_frame clears this identity before either source can be reused.
@@ -405,6 +410,33 @@ impl VxlPoseFrameCache {
     /// on follows. `render_game` sets them before each frame's first draws.
     pub(crate) fn set_hd_switches(&mut self, hd: HdSwitches) {
         self.hd = hd;
+    }
+
+    /// Before a frame's draws: once the voxel image cache dropped records
+    /// (its `generation` moved on: a pool flush, a new scenario, a loaded
+    /// game), the retained pages none of its remaining records' images is
+    /// on (`kept`) are emptied for new images, and the raster-style variants
+    /// are rendered again when next drawn. Native frees the images with the
+    /// records (`0x005F99E0`); without this the retained pages held every
+    /// image a match ever stored, on the GPU and in their CPU copies.
+    /// No draw of this frame has named a page yet, so none reads one emptied.
+    pub fn release_dropped(
+        &mut self,
+        generation: u64,
+        kept: impl FnOnce() -> std::collections::HashSet<usize>,
+    ) {
+        if self.records_generation.replace(generation) == Some(generation) {
+            return;
+        }
+        self.stable_styles.clear();
+        let kept = kept();
+        for (index, page) in self.pages.iter_mut().enumerate() {
+            if page.retained && !kept.contains(&index) {
+                page.images.clear();
+                page.shelf = ShelfCursor::new(PAGE_SIZE, PAGE_SIZE);
+                page.dirty = false;
+            }
+        }
     }
 
     /// Invalidate all frame-local entries while retaining parsed models,
@@ -794,7 +826,7 @@ impl VxlPoseFrameCache {
     ) {
         let mut encoder = device.create_command_encoder(&Default::default());
         self.encode(device, queue, batch, &mut encoder);
-        queue.submit([encoder.finish()]);
+        let _ = queue.submit([encoder.finish()]);
     }
 
     /// The pixels `entry` names on its page.
@@ -879,6 +911,7 @@ fn write_hd(
     let view = hd_texture.get_or_insert_with(|| {
         device
             .create_texture(&wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
                 label: Some("HD art unit pose page"),
                 size: wgpu::Extent3d {
                     width: PAGE_SIZE * 2,
@@ -975,14 +1008,19 @@ fn place_on(
     }
     // Retain existing page identity: only the last used page of its kind
     // can grow. Earlier entries keep their UVs and page through all later
-    // requests; every retained page holds images, the last one grows.
+    // requests. A retained image goes on the first retained page with room,
+    // so pages emptied by [`VxlPoseFrameCache::release_dropped`] fill again
+    // before a new one is made; a shelf only adds, so no image moves.
     let kind: Vec<usize> = (0..pages.len())
         .filter(|&index| pages[index].retained == retained)
         .collect();
-    let mut slot = kind
-        .iter()
-        .rposition(|&index| retained || pages[index].dirty)
-        .unwrap_or(0);
+    let mut slot = if retained {
+        0
+    } else {
+        kind.iter()
+            .rposition(|&index| pages[index].dirty)
+            .unwrap_or(0)
+    };
     let (page_index, [px, py]) = loop {
         let index = match kind.get(slot) {
             Some(&index) => index,
@@ -1119,7 +1157,7 @@ mod tests {
             tunnel_tilt: None,
             body_facing: 64,
             slope_blend: None,
-            turret_offset: 0,
+            turret_offset: [0; 3],
         })
     }
 
@@ -1439,6 +1477,44 @@ mod tests {
         cache.begin_frame();
         assert!(cache.pages.iter().all(|page| page.images.is_empty()));
         assert_eq!(cache.pages.iter().map(PosePage::used_rows).sum::<u32>(), 0);
+    }
+
+    /// Retained images last until the voxel image cache drops the records
+    /// that name them: a page no remaining record is on is emptied and
+    /// filled again, so a long match's flushes do not add page after page.
+    #[test]
+    fn retained_pages_are_reused_once_their_records_are_dropped() {
+        let full = || VxlSprite {
+            palette_indices: vec![7; (PAGE_SIZE * PAGE_SIZE) as usize],
+            depth: vec![0.0; (PAGE_SIZE * PAGE_SIZE) as usize],
+            width: PAGE_SIZE,
+            height: PAGE_SIZE,
+            offset_x: 0.0,
+            offset_y: 0.0,
+            hd: None,
+        };
+        let mut cache = VxlPoseFrameCache::default();
+        cache.release_dropped(0, Default::default);
+        // Two whole-page records fill two retained pages.
+        let first = place_sprite(&mut cache.pages, full(), None, true).unwrap();
+        let second = place_sprite(&mut cache.pages, full(), None, true).unwrap();
+        assert_eq!((first.page, second.page, cache.pages.len()), (0, 1, 2));
+        // The same generation lets go of nothing: a third page is made.
+        cache.release_dropped(0, || panic!("no drop to look at"));
+        let third = place_sprite(&mut cache.pages, full(), None, true).unwrap();
+        assert_eq!((third.page, cache.pages.len()), (2, 3));
+        // The cache dropped every record but the one on page 1: pages 0 and
+        // 2 take the next images, and page 1 keeps its own.
+        cache.release_dropped(1, || [1].into());
+        let again: Vec<_> = (0..2)
+            .map(|_| {
+                place_sprite(&mut cache.pages, full(), None, true)
+                    .unwrap()
+                    .page
+            })
+            .collect();
+        assert_eq!((again, cache.pages.len()), (vec![0, 2], 3));
+        assert_eq!(cache.pages[1].images.len(), 1);
     }
 
     #[test]

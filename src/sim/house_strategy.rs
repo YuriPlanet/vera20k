@@ -182,6 +182,13 @@ fn building_strategy(
             &sim.houses,
             rules,
             owner,
+        )
+        && !commander_has_live_mcv(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            rules,
+            owner,
         );
     let build_need = policy.runs_ai_strategy()
         && crate::sim::ai_build_need::check_build_need(
@@ -505,6 +512,45 @@ fn has_live_factory(
     })
 }
 
+/// For VERA commander houses (`ExpandBases=yes`), a live MCV driving to deploy
+/// a Construction Yard (such as a frame-0 coastal start or a relocated yard)
+/// should not trigger last-legs `All_To_Hunt` / `Fire_Sale`.
+fn commander_has_live_mcv(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
+    rules: &RuleSet,
+    owner: InternedId,
+) -> bool {
+    let Some(house) = houses.get(&owner) else {
+        return false;
+    };
+    if !house.commander_expands_bases(rules) {
+        return false;
+    }
+    (0..entities.techno_registry_len()).any(|index| {
+        entities
+            .techno_registry_at(index)
+            .and_then(|id| entities.get(id))
+            .is_some_and(|entity| {
+                entity.owner() == owner
+                    && entity.category() == EntityCategory::Unit
+                    && entity.is_ai_alive()
+                    && !entity.lifecycle.in_limbo()
+                    && interner
+                        .object_type(entity.type_ref(), rules)
+                        .and_then(|ty| ty.deploys_into.as_deref())
+                        .and_then(|name| {
+                            rules.object_in_category(
+                                crate::rules::object_type::ObjectCategory::Building,
+                                name,
+                            )
+                        })
+                        .is_some_and(|yard| yard.build_const_eligible())
+            })
+    })
+}
+
 /// IHouse `Fire_Sale @ 0x005013A0`: with any building counted (`+0x2F0`),
 /// the computer sale (`Sell_Back(1)`, vt+0x1A0) of every building in the
 /// house's list that is not in limbo and has Health above zero, in list
@@ -693,19 +739,36 @@ pub(crate) fn update_anger_nodes(
         if candidate_id == owner {
             continue;
         }
-        let Some(candidate) = houses.get(&candidate_id) else {
-            continue;
-        };
         let score = house
             .grudge_scores()
             .get(&candidate_id)
             .copied()
             .unwrap_or(0);
-        let distance = origin.map_or(0, |(nearest, origin)| nearest.distance(origin, candidate));
-        let nearer_tie = nearest_enemy.is_some()
-            && best_house.is_some()
-            && score == best_score
-            && distance < best_distance;
+        // A peer wins with more anger than the best, or with as much from
+        // strictly nearer. Without a centre to measure from every distance
+        // is 0, so only more anger wins: a peer without it is passed before
+        // its lookup.
+        let may_tie = best_house.is_some() && score == best_score;
+        if origin.is_none() && score <= best_score {
+            continue;
+        }
+        let Some(candidate) = houses.get(&candidate_id) else {
+            continue;
+        };
+        let distance = match origin {
+            Some((nearest, origin)) => {
+                // Every peer's centre is read, in order: its cell lookup may
+                // stamp the shared Dummy. Only the root of one that cannot
+                // win is skipped.
+                let centre = nearest.centre(candidate);
+                if score <= best_score && !may_tie {
+                    continue;
+                }
+                NearestEnemy::distance_to(centre, origin)
+            }
+            None => 0,
+        };
+        let nearer_tie = may_tie && distance < best_distance;
         if (score > best_score || nearer_tie)
             && !candidate.is_defeated()
             && !alliances.is_allied(interner, owner, candidate_id)
@@ -776,7 +839,12 @@ impl<'t> NearestEnemy<'t> {
     /// `ftol(Sqrt_Approx(dx² + dy² + dz²))` from `origin` to `peer`'s centre
     /// (`0x004FD6A5..0x004FD6F1`: `0x004CAC40`, `0x007C5F00`).
     fn distance(self, origin: [i32; 3], peer: &HouseState) -> i32 {
-        crate::util::native_x87::distance_3d_leptons(self.centre(peer), origin)
+        Self::distance_to(self.centre(peer), origin)
+    }
+
+    /// [`Self::distance`] to a centre already read.
+    fn distance_to(centre: [i32; 3], origin: [i32; 3]) -> i32 {
+        crate::util::native_x87::distance_3d_leptons(centre, origin)
     }
 }
 

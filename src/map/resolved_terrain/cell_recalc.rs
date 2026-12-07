@@ -27,6 +27,39 @@ pub(crate) fn is_behind_cliff(
         .any(|(dx, dy)| i16::from(level_at(x.wrapping_add(dx), y.wrapping_add(dy))) >= threshold)
 }
 
+/// The land `CellClass::RecalcAttributes @ 0x0047D2B0` leaves after its
+/// terrain and overlay branches, before `RecalcZoneType` reads it.
+///
+/// An early overlay (`Wall`, `Railroad` or `NoUseTileLandType=`) replaces the
+/// tile's land; under `CliffBackImpassability=2` any land behind a cliff
+/// becomes Rock (`0x0047D30E..`). The normal branch maps the sub-tile's TMP
+/// terrain byte through the fixed table, then applies the same Rock reclass
+/// to Clear, Water, Beach and Ice (`0x0047D83C..`).
+///
+/// `behind_cliff` runs only when the selected branch and gate need the probe,
+/// so an early overlay does not read the tile block and a disabled reclass
+/// does not probe neighbours.
+pub(crate) fn recalc_land_decision(
+    terrain: u8,
+    early_land: Option<u8>,
+    cliff_back_impassability: u8,
+    behind_cliff: impl FnOnce() -> bool,
+) -> u8 {
+    if let Some(land) = early_land {
+        return if cliff_back_impassability == 2 && behind_cliff() {
+            LandType::Rock.as_index()
+        } else {
+            land
+        };
+    }
+    let land = crate::rules::terrain_rules::tmp_terrain_to_land_type(terrain).as_index();
+    if cliff_back_impassability == 2 && cliff_back_normal_reclass_applies(land) && behind_cliff() {
+        LandType::Rock.as_index()
+    } else {
+        land
+    }
+}
+
 /// Non-Clone input adapter for `CellClass::RecalcAttributes`. Authored loading
 /// owns its lazy asset cache and animation latch; the admitted runtime bridge
 /// path borrows immutable resident inputs and supplies current playfield bounds.
@@ -348,10 +381,16 @@ impl ResolvedTerrainGrid {
         level_override: i32,
         effects: &mut E,
     ) -> Result<LoadCellRecalcOutcome, LoadCellRecalcError<E::Error>> {
-        let Some(snapshot) = self.cells.get(index).cloned() else {
+        // The stored cell keeps its value until the shadow ends, so it
+        // answers for the cell as the recalc found it.
+        let Some(before) = self.cells.before_recalc(index) else {
             return Err(LoadCellRecalcError::CellIndexOutOfBounds { index });
         };
-        let zone_before = snapshot.zone_type;
+        let zone_before = before.zone_type;
+        let base_land_before = before.base_land_type;
+        let height_before = before.height_in_pixels;
+        let (tile_before, sub_tile_before) = (before.final_tile_index, before.final_sub_tile);
+        let slope_before = before.slope_type;
         let source_overlay_id = match overlay.identity() {
             NO_OVERLAY_IDENTITY => None,
             identity @ 0..=254 => Some(identity as u8),
@@ -372,14 +411,14 @@ impl ResolvedTerrainGrid {
         let mut finalized = overlay;
         let mut current_land_ground_blocked;
         let mut current_cliff_eligible;
-        let mut base_cliff_eligible = cliff_back_normal_reclass_applies(snapshot.base_land_type);
+        let mut base_cliff_eligible = cliff_back_normal_reclass_applies(base_land_before);
         let run_lat;
         let mut anim_request = None;
         let mut animation_tile_id = None;
         let mut animation_sub_tile = 0;
         let mut valid_entry = false;
         let mut sparse_entry = false;
-        let mut retained_height_in_pixels = snapshot.height_in_pixels;
+        let mut retained_height_in_pixels = height_before;
 
         if let Some(flags) = early_flags {
             apply_load_land_to_cell(
@@ -396,11 +435,11 @@ impl ResolvedTerrainGrid {
             // cached receiver byte.
             let refreshed_slope = state
                 .registered_tile_metadata(
-                    snapshot.final_tile_index,
-                    snapshot.final_sub_tile,
-                    &snapshot,
+                    tile_before,
+                    sub_tile_before,
+                    self.cells.before_recalc(index).expect("read above"),
                 )?
-                .map_or(snapshot.slope_type, |metadata| metadata.slope_type);
+                .map_or(slope_before, |metadata| metadata.slope_type);
             {
                 let cell = &mut self.cells[index];
                 cell.slope_type = refreshed_slope;
@@ -427,10 +466,13 @@ impl ResolvedTerrainGrid {
             }
             run_lat = true;
         } else {
-            let current_tile = snapshot.final_tile_index;
-            let current_sub_tile = snapshot.final_sub_tile;
-            let registered =
-                state.registered_tile_metadata(current_tile, current_sub_tile, &snapshot)?;
+            let current_tile = tile_before;
+            let current_sub_tile = sub_tile_before;
+            let registered = state.registered_tile_metadata(
+                current_tile,
+                current_sub_tile,
+                self.cells.before_recalc(index).expect("read above"),
+            )?;
             sparse_entry = registered
                 .as_ref()
                 .is_some_and(|metadata| metadata.subtile_entry_valid == Some(false));
@@ -464,7 +506,7 @@ impl ResolvedTerrainGrid {
                 apply_pristine_load_metadata(cell, &metadata, accepts_smudge, allows_tiberium);
                 // Invalid/sparse paths preserve11D; the valid path updates it
                 // only after its possible automatic Tube constructor.
-                cell.height_in_pixels = snapshot.height_in_pixels;
+                cell.height_in_pixels = height_before;
                 restore_load_base_land(cell);
             }
             base_cliff_eligible = if sparse_entry {

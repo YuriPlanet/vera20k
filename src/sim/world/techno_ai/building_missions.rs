@@ -1054,50 +1054,46 @@ fn exit_bib_busy(
     .map(|_| cell)
 }
 
-impl Simulation {
-    /// The bib clear's neighbours ([`clear_factory_exit_bib`],
-    /// `0x0044962F..0x0044968F`), after the busy head `cell`'s Scatters:
-    /// each of its eight neighbours (`Adjacent_Cell` `0x00481810` from
-    /// North) holding an object other than `producer` scatters away from
-    /// the head's centre at Z 0 (`0x004495AD..0x004495D6`), its Scatters
-    /// made before the next neighbour is read.
-    #[inline(never)]
-    pub(crate) fn scatter_exit_bib_neighbours(
-        &mut self,
-        producer: u64,
-        cell: (u16, u16),
-        rules: &RuleSet,
-        frame_effects: &mut crate::sim::world::FrameEffects<'_>,
-    ) {
-        let head = (cell.0 as i16, cell.1 as i16);
-        let centre = crate::sim::components::DriveCoord::cell(cell.0, cell.1, 0);
-        for (dx, dy) in crate::util::direction::DIRECTION_DELTAS {
-            let Some(neighbour) = exit_bib_busy(
-                &self.substrate.occupancy,
-                &self.substrate.entities,
-                producer,
-                (
-                    head.0.wrapping_add(dx as i16),
-                    head.1.wrapping_add(dy as i16),
-                ),
-            ) else {
-                continue;
-            };
-            scatter_cell_objects(
-                &self.substrate.occupancy,
-                &self.substrate.entities,
-                &mut self.substrate.call_follow_ups,
-                &self.interner,
-                &self.houses,
-                neighbour,
-                crate::sim::movement::locomotor::MovementLayer::Ground,
-                Some(centre),
-                crate::sim::movement::ScatterFlags::new(true, true),
-                rules,
-            );
-            self.apply_call_follow_ups(rules, frame_effects);
-        }
-    }
+/// Scatter one neighbour of `cell` (direction `(dx, dy)`) away from the head
+/// cell's centre at Z 0 (`0x0044962F..0x0044968F`) if it holds an object other
+/// than `producer`. Returns whether any scatter follow-ups were queued.
+pub(crate) fn scatter_exit_bib_neighbour(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    call_follow_ups: &mut crate::sim::world::CallFollowUps,
+    interner: &StringInterner,
+    houses: &Houses,
+    producer: u64,
+    cell: (u16, u16),
+    (dx, dy): (i32, i32),
+    rules: &RuleSet,
+) -> bool {
+    let head = (cell.0 as i16, cell.1 as i16);
+    let Some(neighbour) = exit_bib_busy(
+        occupancy,
+        entities,
+        producer,
+        (
+            head.0.wrapping_add(dx as i16),
+            head.1.wrapping_add(dy as i16),
+        ),
+    ) else {
+        return false;
+    };
+    let centre = crate::sim::components::DriveCoord::cell(cell.0, cell.1, 0);
+    scatter_cell_objects(
+        occupancy,
+        entities,
+        call_follow_ups,
+        interner,
+        houses,
+        neighbour,
+        crate::sim::movement::locomotor::MovementLayer::Ground,
+        Some(centre),
+        crate::sim::movement::ScatterFlags::new(true, true),
+        rules,
+    );
+    true
 }
 
 /// `Queue_Mission(mission, false)` then Commence, as both handlers switch
@@ -1961,8 +1957,8 @@ fn gattling_step(
 /// `BuildingClass::Mission_Attack @ 0x0044ACF0` for a non-Gattling type: the OK tail
 /// (`0x0044B6D6..0x0044B724`) and REARM (`0x0044B235..0x0044B23C`).
 fn advance_turret_anim(substrate: &mut ObjectSubstrate, id: u64) {
-    if let Some(entity) = substrate.entities.get_mut(id) {
-        entity.turret_anim_frame.advance();
+    if let Some(counter) = substrate.entities.turret_anim_frame_mut(id) {
+        counter.advance();
     }
 }
 
@@ -1996,6 +1992,15 @@ pub(super) fn gattling_idle(
     };
     let now = session.binary_frame() as i32;
     let refills = !obj.hospital && !obj.armory();
+    let last_fire_frame = if obj.is_gattling {
+        substrate
+            .entities
+            .last_fire_frame(id)
+            .map_or(-1, |frame| frame.frame())
+    } else {
+        -1
+    };
+    let mut advance_anim_steps = 0u8;
     // Only a Gattling type, or an empty count it refills, changes anything.
     // Ares reloads by its own clock, so there every refilling type is taken.
     let Some(entity) = substrate.entities.get_mut_if(id, |entity| {
@@ -2005,7 +2010,7 @@ pub(super) fn gattling_idle(
         return;
     };
     if obj.is_gattling && entity.gattling.value() > 0 {
-        entity.turret_anim_frame.advance();
+        advance_anim_steps += 1;
     }
     // Building Update43FE8E..43FEB8: after TechnoAI/mission and the first
     // Gattling step, exactly zero refills from the live type. No timer or
@@ -2020,19 +2025,22 @@ pub(super) fn gattling_idle(
             ammo.refill_empty_from_type(obj.ammo);
         }
     }
-    if !obj.is_gattling {
-        return;
+    if obj.is_gattling && entity.mission.effective() != MissionId::from_known(MissionType::Attack) {
+        let since = now.wrapping_sub(last_fire_frame as i32);
+        if since > rules.general.guard_area_targeting_delay.wrapping_add(5) {
+            let elite = is_elite(entity);
+            entity.gattling.idle_decay(&obj.gattling_stages, elite);
+        }
+        if entity.gattling.value() > 0 {
+            advance_anim_steps += 1;
+        }
     }
-    if entity.mission.effective() == MissionId::from_known(MissionType::Attack) {
-        return;
-    }
-    let since = now.wrapping_sub(entity.last_fire_frame.frame() as i32);
-    if since > rules.general.guard_area_targeting_delay.wrapping_add(5) {
-        let elite = is_elite(entity);
-        entity.gattling.idle_decay(&obj.gattling_stages, elite);
-    }
-    if entity.gattling.value() > 0 {
-        entity.turret_anim_frame.advance();
+    if advance_anim_steps != 0
+        && let Some(counter) = substrate.entities.turret_anim_frame_mut(id)
+    {
+        for _ in 0..advance_anim_steps {
+            counter.advance();
+        }
     }
 }
 
@@ -2424,7 +2432,7 @@ fn prism_arm(
         &fire_coord::FireSource::of_entity(master),
         obj,
         0,
-        (master.seldom.weapon_burst.index() & 1) as u8,
+        master.seldom.weapon_burst.index(),
         crate::rules::flh::Flh::default(),
     )
     .coord;

@@ -919,6 +919,27 @@ impl IniSection {
         })
     }
 
+    /// Phobos `Valueable<CoordStruct>`: `Parser<int, 3>` with the Ares field
+    /// scan; absent, empty and rejected text keep the current coordinate.
+    pub fn read_phobos_coord3(&self, key: &str, current: [i32; 3]) -> [i32; 3] {
+        self.read_string_with(key, 2048, current, |current, raw| {
+            let mut value = current;
+            scan_ares_fields(raw, &mut value);
+            value
+        })
+    }
+
+    /// Phobos `Nullable<CoordStruct>`: the clearing tokens of
+    /// [`Self::read_phobos_nullable_with`], then the shared
+    /// `Parser<int, 3>` coordinate scan.
+    pub(crate) fn read_phobos_nullable_coord3(
+        &self,
+        key: &str,
+        current: Option<[i32; 3]>,
+    ) -> Option<[i32; 3]> {
+        self.read_phobos_nullable_with(key, current, parse_ares_coord3)
+    }
+
     /// Phobos `Nullable<ColorStruct>`: the clearing tokens of
     /// [`Self::read_phobos_nullable_with`], then [`parse_phobos_color`].
     pub(crate) fn read_phobos_nullable_color(

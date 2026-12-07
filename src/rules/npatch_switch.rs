@@ -69,14 +69,12 @@ fn decide_with_global(global: Option<bool>, inputs: &NPatchInputs, projection: &
 /// files.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct NPatchInputs {
-    /// `(section, key)` pairs only an NPatch reader of the passes found.
-    keys: BTreeSet<(String, String)>,
+    /// `(section, key)` pairs only an NPatch reader of the passes found, plus
     /// `(section, "Action")` pairs whose final `Action=` names one of
-    /// [`NPATCH_ACTION_NAMES`]. The rules projection reads these after the
-    /// passes, but before the typed rules are built, so they decide the switch
-    /// the same way a pass key does.
-    #[serde(default)]
-    action_keys: BTreeSet<(String, String)>,
+    /// [`NPATCH_ACTION_NAMES`]. The rules projection reads those actions after
+    /// the passes, before the typed rules are built, so storing them here
+    /// keeps the saved layout unchanged while deciding the switch the same way.
+    keys: BTreeSet<(String, String)>,
     /// The player's setting this game's rules were processed under
     /// (`AssetManager::npatch_setting`).
     #[serde(default)]
@@ -90,7 +88,6 @@ impl NPatchInputs {
                 .npatch_only()
                 .map(|(section, key)| (section.to_owned(), key.to_owned()))
                 .collect(),
-            action_keys: Default::default(),
             setting,
         }
     }
@@ -117,7 +114,7 @@ impl NPatchInputs {
                 .iter()
                 .any(|candidate| candidate.eq_ignore_ascii_case(name))
             {
-                self.action_keys
+                self.keys
                     .insert((section.name.clone(), "Action".to_owned()));
             }
         }
@@ -137,7 +134,6 @@ impl NPatchInputs {
         });
         Self {
             keys: Default::default(),
-            action_keys: Default::default(),
             setting,
         }
         .fixes(global)
@@ -180,11 +176,6 @@ impl NPatchInputs {
         self.keys
             .iter()
             .map(|(section, key)| (section.as_str(), key.as_str()))
-            .chain(
-                self.action_keys
-                    .iter()
-                    .map(|(section, key)| (section.as_str(), key.as_str())),
-            )
             .chain(projection.npatch_only())
             .min()
     }

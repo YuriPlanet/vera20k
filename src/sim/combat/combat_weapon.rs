@@ -368,7 +368,7 @@ impl TargetFacts<'_> {
 /// (`0x006F3970(-1)`) of a live object, through GetWeapon ([`get_weapon`],
 /// vt+0x3F8) as native reads it, so an occupied building answers with its
 /// occupant's weapon. GetFireError asks it through
-/// `FireSubject::weapon_damage_value`.
+/// `FireSubject::weapon_damage_value_with`.
 pub fn weapon_damage_value(
     entity: &GameEntity,
     obj: &ObjectType,
@@ -1260,7 +1260,7 @@ pub(crate) fn techno_target_facts<'a>(
         // (Is_Immobilized), `0x0062A112` (InfantryType `+0x4B7`).
         webbable: target.category() == EntityCategory::Infantry
             && !target_obj.is_web_immune
-            && !target.is_immobilized(frame),
+            && !target.is_immobilized(frame, crate::sim::animation::UnitDeathCounter::default()),
     }
 }
 

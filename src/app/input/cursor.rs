@@ -548,7 +548,7 @@ fn find_cursor_feedback_kind(
         let hover = hover_object.and_then(HoverObject::techno).filter(|hover| {
             sim.entities().get(hover.stable_id).is_some_and(|entity| {
                 !crate::app::input::entity_pick::no_selection_refuses_select(entity, fog, player)
-            })
+            }) && rules.is_none_or(|rules| sim.object_is_selectable(hover.stable_id, rules))
         });
         return no_selection_cursor(hover.as_ref());
     }
@@ -2037,7 +2037,10 @@ pub(crate) fn select_best_for_action(
         let obj = rules.and_then(|r| sim.interner().object_type(entity.type_ref(), r));
         let priority = if entity.berserk.is_active() {
             0
-        } else if entity.is_immobilized(sim.session().binary_frame() as i32) {
+        } else if sim
+            .entities()
+            .is_immobilized(sid, sim.session().binary_frame() as i32)
+        {
             // Firestorm 2.0's ranker `0x004E86F0` asks Is_Immobilized, which
             // also ranks a webbed infantryman 1 (`0x004D5B10`).
             1

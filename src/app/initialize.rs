@@ -882,7 +882,7 @@ impl App {
         let startup_fnt = startup_asset_manager
             .as_ref()
             .and_then(crate::render::shell_ui_style_assets::load_game_font);
-        let bit_font = match startup_fnt.as_ref() {
+        let mut bit_font = match startup_fnt.as_ref() {
             Some(fnt) => BitFont::from_fnt(gpu.device(), gpu.queue(), &batch_renderer, fnt),
             None => BitFont::without_fnt(gpu.device(), gpu.queue(), &batch_renderer),
         };
@@ -902,6 +902,7 @@ impl App {
         // `[VERA] SkipIntro=` starts straight at the main menu: no logo, no
         // splash and no first-run intro, which stays due for a later start.
         // The load then runs behind the black frame presented below.
+        bit_font.set_noto(options_profile.font().uses_noto());
         let play_startup = process_movies && !options_profile.skip_intro();
         let mut startup_splash = if play_startup {
             startup_asset_manager.as_ref().and_then(|assets| {

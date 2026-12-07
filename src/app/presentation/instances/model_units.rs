@@ -173,8 +173,8 @@ pub(super) struct ModelUnitPose {
     pub turret_facing: u8,
     /// The barrel's pitch step, `d32 - 8` of its elevation (`0x0073BB85`).
     pub barrel_pitch: i8,
-    /// `TurretOffset=` in leptons.
-    pub turret_offset: i32,
+    /// `TurretOffset=` in leptons, three-axis when Phobos provides it.
+    pub turret_offset: [i32; 3],
     /// The gun whose turret and barrel nodes draw; None for none.
     pub gun: Option<u32>,
 }

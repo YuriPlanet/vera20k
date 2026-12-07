@@ -28,7 +28,9 @@ CORE_BASE_FEATURES = ('dev-overlays', 'test-support')
 CLIENT_GUARD_GROUPS = ('root', 'app')
 
 SAVE_FIXTURES_PREFIX = 'tools/save_compatibility/fixtures/'
-RELEASE_SAVE_TESTS_FILTER = 'app::persistence::release_save_tests::'
+# libtest matches a filter anywhere in the full test path, so a filter that
+# misses the module path selects nothing and the step still passes.
+RELEASE_SAVE_TESTS_FILTER = 'app::persistence::resource_load::release_save_tests::'
 
 RUST_EXACT_PATHS = frozenset({
     'Cargo.toml',
@@ -44,12 +46,11 @@ RUST_EXACT_PATHS = frozenset({
 
 RUST_PREFIXES = (
     'src/',
-    'gui/',
+    'crates/',
     'services/',
-    'wasm-ext/',
     'android/lib_main/',
     'android/lib_mappic/',
-    'Terrain/',
+    'data/Terrain/',
     'tests/',
     SAVE_FIXTURES_PREFIX,
 )

@@ -186,8 +186,8 @@ impl TeamScriptState {
     /// dispatch/member controls and team_creation's signed countdown rows.
     fn flash_members(&self, entities: &mut EntityStore, frames: i32) {
         for member in self.members() {
-            if let Some(entity) = entities.get_mut(member) {
-                entity.flashing.start(frames);
+            if let Some(flashing) = entities.flashing_mut(member) {
+                flashing.start(frames);
             }
         }
     }
@@ -239,16 +239,39 @@ impl Simulation {
     /// Otherwise the move target falls back to the mission target. Stock
     /// actions outside `0..=0x40` do nothing; a game Ares plays in also
     /// admits68.
+    /// Returns `true` when the script step destroyed the team or ran an action
+    /// outside the pure-order allowlist so [`super::parallel_team::TeamPassPrep`]
+    /// invalidates its precomputed centers and recruit buckets.
+    #[cfg(test)]
     pub(super) fn team_step_script(
         &mut self,
         team_id: u64,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
-    ) {
+    ) -> bool {
+        self.team_step_script_in(
+            team_id,
+            rules.general.patrol_scan_frames(),
+            rules,
+            registry,
+            frame_effects,
+        )
+    }
+
+    /// [`Self::team_step_script`] with Script16's period
+    /// (`ftol([AI] PatrolScan= * 900)`) found once for the team pass.
+    pub(super) fn team_step_script_in(
+        &mut self,
+        team_id: u64,
+        patrol_period: i32,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> bool {
         let vm = &mut *self.team_script_vm;
         let Some(team) = vm.teams.get_mut(&team_id) else {
-            return;
+            return false;
         };
         let mut first = false;
         if team.advance_pending {
@@ -289,7 +312,7 @@ impl Simulation {
                     rules,
                 );
                 self.apply_call_follow_ups(rules, frame_effects);
-                return;
+                return true;
             }
             team_assign_mission_target(
                 self.playfield_bounds(),
@@ -349,7 +372,7 @@ impl Simulation {
         }
         let vm = &self.team_script_vm;
         let Some(team) = vm.teams.get(&team_id) else {
-            return;
+            return false;
         };
         let action = script_action_at(vm.scripts.get(&team.script_id), team.cursor).unwrap_or(
             TeamScriptAction {
@@ -358,17 +381,53 @@ impl Simulation {
             },
         );
         if action.action_id as u32 > 0x40 && !(rules.ares() && action.action_id == 68) {
-            return;
+            return false;
         }
-        self.team_run_action(team_id, action, first, rules, registry, frame_effects);
+        self.team_run_action_in(
+            team_id,
+            action,
+            first,
+            patrol_period,
+            rules,
+            registry,
+            frame_effects,
+        );
+        !matches!(
+            action.action_id,
+            0 | 1 | 2 | 3 | 4 | 5 | 6 | 10 | 16 | 22 | 46 | 47 | 48 | 53 | 54 | 58 | 59
+        )
     }
 
     /// The jump table's cases.
+    #[cfg(test)]
     fn team_run_action(
         &mut self,
         team_id: u64,
         action: TeamScriptAction,
         first: bool,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) {
+        self.team_run_action_in(
+            team_id,
+            action,
+            first,
+            rules.general.patrol_scan_frames(),
+            rules,
+            registry,
+            frame_effects,
+        );
+    }
+
+    /// [`Self::team_run_action`] with Script16's period found once for the
+    /// team pass.
+    fn team_run_action_in(
+        &mut self,
+        team_id: u64,
+        action: TeamScriptAction,
+        first: bool,
+        patrol_period: i32,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
@@ -631,6 +690,7 @@ impl Simulation {
                 team_id,
                 action.argument,
                 first,
+                patrol_period,
                 rules,
                 registry,
                 frame_effects,
@@ -2018,6 +2078,7 @@ impl Simulation {
         team_id: u64,
         waypoint: i32,
         first: bool,
+        patrol_period: i32,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
@@ -2080,10 +2141,10 @@ impl Simulation {
             self.apply_call_follow_ups(rules, effects);
         }
         match patrol_scan_due(
+            patrol_period,
             &self.scan_batch,
             self.session.binary_frame(),
             team_id,
-            rules,
         ) {
             Some(true) => {
                 if let Some(leader) = team_leader(
@@ -2182,14 +2243,13 @@ impl Simulation {
 /// The scan then runs on the team's own turn ([`Self::team_own_turn`])
 /// when such a frame fell since its last one: the remainder is below the
 /// frames between the turns. A period shorter than that scans on every
-/// own turn.
+/// own turn. The team pass finds `period` once for every team.
 pub(super) fn patrol_scan_due(
+    period: i32,
     scan_batch_slot: &Option<ScanBatch>,
     binary_frame: u32,
     team_id: u64,
-    rules: &RuleSet,
 ) -> Option<bool> {
-    let period = rules.general.patrol_scan_frames();
     let frame = binary_frame as i32;
     let Some(turns) = team_update_period(scan_batch_slot) else {
         return frame.checked_rem(period).map(|remainder| remainder == 0);

@@ -1023,7 +1023,8 @@ pub(crate) fn build_tooltip_instances(
     let Some(tip) = match_state.match_presentation.tooltips.active() else {
         return (Vec::new(), Vec::new(), Vec::new());
     };
-    if frontend.screen != GameScreen::InGame {
+    let place = crate::app::presentation::field_parts::layout(&match_state.match_presentation);
+    if frontend.screen != GameScreen::InGame || !place.shows_tooltip {
         return (Vec::new(), Vec::new(), Vec::new());
     }
     // gamemd draws the tip in the current sidebar text colour, so the same
@@ -1070,7 +1071,7 @@ pub(crate) fn build_tooltip_instances(
         // The darken strip is only the "a real FNT loaded" sentinel here (the
         // 5x7 fallback builds none); the pop-up itself no longer draws with it.
         renderer.bit_font.darken_texture().is_some(),
-        crate::app::presentation::field_parts::layout(&match_state.match_presentation).tooltip,
+        place.tooltip,
         hud,
     )
 }

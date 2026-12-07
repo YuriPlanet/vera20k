@@ -147,6 +147,14 @@ pub(crate) struct Placed {
     /// A button's picture now, when its `Art=` file was found: frame 0, or
     /// frame 1 while the button is held down.
     pub picture: Option<SidebarChromeEntry>,
+    /// The picture sheet `picture` is on, for a picture file a client node
+    /// names (`render::ui_pictures`); `None`: the named pictures' or the
+    /// layout's atlas.
+    pub sheet: Option<u16>,
+    /// `picture` is the button's own picture for its look (a picture
+    /// file's `NAME.hover.png` and the like, `render::ui_pictures`): drawn
+    /// as it is, not dimmed, brightened or darkened.
+    pub own_look: bool,
     /// Whether the button is held down.
     pub pressed: bool,
     /// Whether the pointer is over the button (a client module's or a map
@@ -388,6 +396,8 @@ pub(crate) fn placed(
                 text,
                 button,
                 picture,
+                sheet: None,
+                own_look: false,
                 pressed,
                 hovered: false,
                 group: matches!(
@@ -679,7 +689,7 @@ impl PartsHud {
             let tint = if part.disabled { grey } else { side };
             if let Some(picture) = part.picture {
                 let looks = part.node && part.button;
-                let shade = if !looks {
+                let shade = if !looks || part.own_look {
                     None
                 } else if part.disabled {
                     Some(PICTURE_DISABLED)
@@ -695,6 +705,7 @@ impl PartsHud {
                         uv_origin: picture.uv_origin,
                         uv_size: picture.uv_size,
                         pixel_size: picture.pixel_size,
+                        sheet: part.sheet,
                     }),
                     tint: shade,
                     ..Default::default()
@@ -891,6 +902,8 @@ mod tests {
             text: "aaaa".to_owned(),
             button,
             picture: None,
+            sheet: None,
+            own_look: false,
             pressed,
             hovered: false,
             group: false,

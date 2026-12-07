@@ -112,12 +112,12 @@ sccache --show-stats                  # hits, misses, cache location
 
 ## 高清地图预览
 
-地图列表先绘制自己的缩略图，直到所选地图更清晰的图片到达，与桌面版一致。在 Android 上，隐藏的 `--map-picture` 运行无法按桌面方式启动：`current_exe()` 是 `/system/bin/app_process64`，而裸 app_process 会以 `Error changing dalvik-cache ownership` 中止。因此该运行放在自己的进程里。
+在所选地图更清晰的图片到达之前，预览框在地图自身缩略图的位置显示黑色，与桌面版一致。在 Android 上，隐藏的 `--map-picture` 运行无法按桌面方式启动：`current_exe()` 是 `/system/bin/app_process64`，而裸 app_process 会以 `Error changing dalvik-cache ownership` 中止。因此该运行放在自己的进程里。
 
 1. 菜单写入 `files/tmp/mappic-request`：桌面运行会收到的参数，一行一个，包括地图、其 SHA-256、PNG 路径、游戏的 mod 与 RA2 模式（`map_picture::start_helper`、`MapPictureRequest::run_args`）。只有上一个的进程结束后才会启动新的辅助进程，这释放了它对 `files/tmp/mappic.lock` 持有的锁（`map_picture::helper_ended`）：若启动时撞上仍在结束的进程，该运行会在那里执行并随它一起丢失。
 2. `util::mappic::start` 到达 `VeraActivity.startMapPicture`，在 `:mappic` 进程中启动 `MapPictureService`。用服务而不是活动：启动活动会暂停游戏自己的活动，winit 会丢掉表面与音频，一张图片就会让菜单冻结数秒。
 3. 服务加载 `libvera20k_mappic.so`；其 JNI 入口取服务的 files 目录，作为数据文件夹，日志写到 `files/logs/map-picture.log`，并在 8 MiB 线程上调用 `app::run_map_picture_helper`。它像桌面运行接收参数那样接收请求的版本与 mod，在同样的时限后自行结束（`map_picture::watch_lifetime`），并把同一套会话——真实渲染器、地图自己的预览位置、起始标记——画进离屏 GPU 帧（`GpuContext::new_offscreen`、`PlatformWindow::headless`）而不是窗口，完成后进程被杀，下一张图片从干净的地图开始。
-4. 菜单轮询 PNG（`app::map_picture::pictures::poll_helper`），图片落地后丢弃缓存的缩略图。辅助进程在拿到锁后删除请求（`map_picture::take_request_file`），因此没有出图就结束的会在下次轮询时被发现（`map_picture::helper_done_with_request`），挂起的则像桌面运行一样超时；两种情况都把该地图记为失败。对局开始或取消勾选高清地图预览时仍在绘制的辅助进程会在自己的进程里完成：菜单不再等它，下一个辅助进程在它结束后启动。请求进行中，预览框显示 `VERA:MapPictureRendering`（“正在渲染高清地图图片……”），用外壳的黄色写在半透明底板上。
+4. 菜单轮询 PNG（`app::map_picture::pictures::poll_helper`），图片落地后取代黑色。辅助进程在拿到锁后删除请求（`map_picture::take_request_file`），因此没有出图就结束的会在下次轮询时被发现（`map_picture::helper_done_with_request`），挂起的则像桌面运行一样超时；两种情况都把该地图记为失败。对局开始或取消勾选高清地图预览时仍在绘制的辅助进程会在自己的进程里完成：菜单不再等它，下一个辅助进程在它结束后启动。请求进行中，预览框显示 `VERA:MapPictureRendering`（“正在渲染高清地图图片……”），用外壳的黄色写在半透明底板上。
 
 辅助进程是客户端的第二份拷贝，因此通过 `ui-fonts` 特性省掉 Noto/Unifont 后备字体（27.3 MB）；其起始标记的数字来自原版 GAME.FNT。只有 Android 构建读取该特性：其他构建无论特性如何都有字体，而游戏库会打开它（`android/lib_main/Cargo.toml`）。它不进入联网构建检查。辅助进程保留 Wasm 引擎：该运行会像对局一样加载地图与 mod 的 Wasm 模块，没有它们就无法加载这类地图。
 
@@ -156,6 +156,8 @@ adb shell am start -n org.vera20k/org.vera20k.VeraActivity `
 
 - `res/mipmap-*/ic_launcher_vera*.png`：来自 macOS 标题栏标志的 VERA 徽标（`src/app/title_bar_logo@2x.png` 左侧 40 x 44 像素），衬在安静的雷达上。它是默认值，因为 `[VERA] VeraIcon` 仅在 Android 上默认开启，它也是设置里与固定 mod 快捷方式上的应用图标。
 - `res/mipmap-*/ic_launcher_retail*.png`：来自 `.github/release/icon.png`，即发布包已带的红星，取消勾选 VERA Icon 框时选用。
+
+生成的 `ic_launcher_vera*.png` 文件与 `res/drawable-nodpi/splash_hero.jpg` 属于独立的 VERA20K 品牌美术资源，保留所有权利（All Rights Reserved），不采用 GPLv3 授权（参见 [`LEGAL.md`](../../LEGAL.md#vera20k-branding)）。
 
 红星是游戏美术，不是我们的：Command & Conquer、Red Alert 与 Yuri's Revenge 是 Electronic Arts Inc. 的商标，程序图标是 Red Alert 2 的红星，归 Electronic Arts 所有。VERA20k 与 Electronic Arts 无隶属关系，也未获其背书。`.github/release/README.txt.in` 与 Windows 版本资源对发布包作同样声明。
 
@@ -257,7 +259,7 @@ BACK 永远交给游戏；活动绝不因它结束任务。对局把它当作 Es
 
 开启[触摸控制](#touch-controls)时，点 **Chat**、输入一行、点 **Send**。关闭时，长按消息栏打开其编辑框，点栏发送。该编辑框的文本经 `util::android_ime` 来自平台输入法：winit 0.30 的 Android 后端不投递 `WindowEvent::Ime`，因此桥每帧读取平台文本状态，用聚焦的编辑框播种，并把变化交给该屏幕自己的输入路径。正在进行的组合由 GUI 库绘制：`GuiStyle::ime`（默认 `true`）为页面聚焦的 `Edit` 绘制，涵盖选择器的搜索行与设置房间的聊天。只有对局内消息栏——GUI 树之外的唯一编辑框——仍自绘。库的 `ImeEvent`（`Preedit`/`Commit`/`Enabled`、`focus_rect`）已规定但引擎尚未使用，待其所有者接线后将取代本桥。
 
-这些编辑框属于 GUI 库（`gui/`、`docs/en/gui-library-api.md`）：每个外壳页面把自己的 `Edit` 节点保存在 `vera20k_gui` 树中——外壳唯一的 `DialogController`、WOL 大厅自己的树、设置页与已存种子浏览器、已存游戏浏览器——因此桥向当前页面拥有的树询问聚焦编辑框，并从中取用于播种平台缓冲的文本与光标、候选窗口所需的节点矩形，以及输入法密码标志所需的 `Prop::Password`。完成的文本与每次退格回到该屏幕自己的按键入口（`handle_wol_key`、`shell_lan::key_press`、`multiplayer_setup::key_press`、`choose_map_search_text`、已存游戏浏览器的），即桌面端键入字符所走的路径。没有屏幕自持 IME 状态；对局内消息栏是 GUI 树之外的唯一编辑框，保留它一直有的桥。
+这些编辑框属于 GUI 库（`crates/gui/`、`docs/en/gui-library-api.md`）：每个外壳页面把自己的 `Edit` 节点保存在 `vera20k_gui` 树中——外壳唯一的 `DialogController`、WOL 大厅自己的树、设置页与已存种子浏览器、已存游戏浏览器——因此桥向当前页面拥有的树询问聚焦编辑框，并从中取用于播种平台缓冲的文本与光标、候选窗口所需的节点矩形，以及输入法密码标志所需的 `Prop::Password`。完成的文本与每次退格回到该屏幕自己的按键入口（`handle_wol_key`、`shell_lan::key_press`、`multiplayer_setup::key_press`、`choose_map_search_text`、已存游戏浏览器的），即桌面端键入字符所走的路径。没有屏幕自持 IME 状态；对局内消息栏是 GUI 树之外的唯一编辑框，保留它一直有的桥。
 
 键盘为玩家点按的编辑框升起。落在 GUI `Edit` 上的按压会武装它（`util::android_ime::arm`，由外壳对话框控制器记录），因为页面打开时就给编辑框聚焦：没有这次点按，进入局域网大厅、设置房间或选择地图会把键盘压在页面上。WOL 大厅与存档命名提示无需点按就请求键盘。
 

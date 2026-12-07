@@ -733,10 +733,10 @@ pub(crate) fn send_planes(
         let _ = sim.discard_constructed_limbo(plane, rules, frame_effects);
         return false;
     };
-    let entity = sim
+    let (entity, passive_scan) = sim
         .substrate
         .entities
-        .get_mut(plane)
+        .get_mut_with_passive_scan(plane)
         .expect("constructed plane");
     crate::sim::mission::authority::queue_entity_mission_deferred(
         entity,
@@ -744,6 +744,7 @@ pub(crate) fn send_planes(
     );
     crate::sim::mission::concrete_effects::represented_assign_target(
         entity,
+        passive_scan,
         Some(TargetKind::Cell(target.0, target.1)),
         rules.ares_form(),
         rules.npatch_fixes(),

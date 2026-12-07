@@ -155,7 +155,8 @@ class TestPrFastPlan(unittest.TestCase):
             self.assertEqual(plan.client_guard_features, 'test-focus,tests-root,tests-app', manifest)
 
     def test_toolchain_terrain_and_tests_fixtures_trigger_rust_gate(self):
-        for path in ('rust-toolchain.toml', 'Terrain/ice.bin', 'tests/maps/battle.map'):
+        for path in ('rust-toolchain.toml', 'data/Terrain/ice.bin', 'tests/maps/battle.map',
+                     'crates/gui/src/lib.rs', 'crates/wasm-ext/src/lib.rs'):
             plan = pr_fast_plan.plan_for_files(self.root, [path])
             self.assertTrue(plan.run_rust, path)
             self.assertFalse(plan.run_python_tools, path)
@@ -164,7 +165,25 @@ class TestPrFastPlan(unittest.TestCase):
         plan = pr_fast_plan.plan_for_files(self.root, ['tools/save_compatibility/fixtures/v0.4.0.sav'])
         self.assertTrue(plan.run_rust)
         self.assertTrue(plan.run_python_tools)
-        self.assertEqual(plan.client_diff_filters, ('app::persistence::release_save_tests::',))
+        self.assertEqual(
+            plan.client_diff_filters, ('app::persistence::resource_load::release_save_tests::',)
+        )
+
+    def test_release_save_filter_reaches_the_frozen_save_tests(self):
+        # A filter that misses the module path selects no test, and the
+        # step passes without running the frozen player save checks.
+        crates = group_tests.load(REPO_ROOT)
+        modules = [
+            f'{mod.module}::'
+            for mod in group_tests.test_modules(REPO_ROOT, crates)
+            if mod.package == 'vera20k' and mod.module.rsplit('::', 1)[-1] == 'release_save_tests'
+        ]
+        self.assertEqual(modules, [pr_fast_plan.RELEASE_SAVE_TESTS_FILTER])
+        tests = (REPO_ROOT / 'src/app/persistence/release_save_tests.rs').read_text(encoding='utf-8')
+        workflow = (REPO_ROOT / '.github/workflows/pr-fast.yml').read_text(encoding='utf-8')
+        for test in ('every_frozen_save_has_a_load_case', 'current_writer_has_a_frozen_player_save'):
+            self.assertIn(f'\nfn {test}() {{', tests)
+            self.assertIn(f' {pr_fast_plan.RELEASE_SAVE_TESTS_FILTER}{test}', workflow)
 
     def test_python_tool_only_edit_runs_python_tests_without_rust(self):
         plan = pr_fast_plan.plan_for_files(self.root, ['tools/map_observation.py'])

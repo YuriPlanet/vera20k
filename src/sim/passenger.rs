@@ -2513,9 +2513,7 @@ ConditionYellow=50%
             assert!(
                 sim.substrate
                     .entities
-                    .get(stable_id)
-                    .unwrap()
-                    .cached_spatial_threat()
+                    .cached_spatial_threat(stable_id)
                     .is_some(),
                 "admitted fixture Unlimbo publishes Techno+508"
             );
@@ -2573,9 +2571,7 @@ ConditionYellow=50%
             assert!(
                 sim.substrate
                     .entities
-                    .get(stable_id)
-                    .unwrap()
-                    .cached_spatial_threat()
+                    .cached_spatial_threat(stable_id)
                     .is_some(),
                 "admitted fixture Unlimbo publishes Techno+508"
             );

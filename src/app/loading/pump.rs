@@ -1563,14 +1563,22 @@ pub(crate) fn begin_loading(state: &mut AppState, request: LoadingRequest) {
     let now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
     reset_loading_presentation(&mut state.renderer, &mut state.loading);
     // A finished match keeps its presentation at the shell, and its entity
-    // atlases are its largest GPU allocations (SHP pages up to the texture
-    // limit). Nothing draws them once loading begins and the install replaces
-    // them, so free them before this load builds its own.
+    // atlases and ground atlases (with their HD art twins) are its largest
+    // GPU allocations (SHP pages up to the texture limit). Nothing draws them
+    // once loading begins and the install replaces them, so free them before
+    // this load builds its own.
     let outgoing = &mut state.match_state.match_presentation;
     outgoing.atlas_growth.cancel();
     outgoing.sprite_atlas = None;
     outgoing.zshape_skips.get_mut().forget_frames();
     outgoing.unit_atlas = None;
+    outgoing.tile_atlas = None;
+    outgoing.overlay_atlas = None;
+    outgoing.bridge_atlas = None;
+    // Release any bind groups the kept terrain layer holds on those outgoing
+    // atlases and their HD twins so GPU memory actually frees before the new
+    // match allocates its own.
+    state.renderer.terrain_picture.clear();
     state.loading.begin(
         &mut state.match_state.startup,
         &mut state.process_assets,
@@ -3729,7 +3737,7 @@ pub(crate) fn present_saved_game_loading(
     renderer
         .gpu
         .encode_color_vision(&mut encoder, &output.texture);
-    renderer
+    let _ = renderer
         .gpu
         .queue()
         .submit(std::iter::once(encoder.finish()));

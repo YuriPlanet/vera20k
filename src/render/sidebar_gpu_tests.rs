@@ -46,6 +46,7 @@ impl Gpu {
             .create_texture_with_data(
                 &self.queue,
                 &wgpu::TextureDescriptor {
+                    texture_binding_view_dimension: None,
                     label: None,
                     size: extent(size),
                     mip_level_count: 1,
@@ -132,6 +133,7 @@ impl Gpu {
             ],
         });
         let output = self.device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: None,
             size: extent(size),
             mip_level_count: 1,

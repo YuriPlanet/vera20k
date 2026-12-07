@@ -362,6 +362,7 @@ fn tree_transactions_preserve_tmp_shp_voxel_overlap_and_coalesced_order() {
     let ztex = gpu.device.create_texture_with_data(
         &gpu.queue,
         &wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("TMP zero depth source"),
             size: extent([1, 1]),
             mip_level_count: 1,

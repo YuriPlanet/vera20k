@@ -403,6 +403,13 @@ impl<'a> FrameEffects<'a> {
         }
     }
 
+    /// True when a direct sound boundary or client facade is bound for this
+    /// frame. Headless callers, sim-bench and servers leave both absent.
+    #[inline]
+    pub(crate) fn has_sound_boundary(&self) -> bool {
+        self.sound.is_some() || self.client.is_some()
+    }
+
     fn tactical_radar(&mut self) -> Option<&mut dyn TacticalRadarBoundary> {
         match self.tactical_radar.as_deref_mut() {
             Some(radar) => Some(radar),

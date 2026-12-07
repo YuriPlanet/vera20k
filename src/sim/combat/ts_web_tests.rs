@@ -199,7 +199,7 @@ fn a_web_holds_a_man_unharmed_and_spares_the_web_immune() {
     assert_eq!(man_entity.health.current(), 125, "a web does no damage");
     assert_eq!(web_left(&sim, man), 60);
     assert_eq!(doing(&sim, man), DO_STRUGGLE);
-    assert!(man_entity.is_immobilized(frame));
+    assert!(sim.entities().is_immobilized(man, frame));
     assert_eq!(sim.entities().get(cyborg).unwrap().health.current(), 300);
     assert_eq!(web_left(&sim, cyborg), 0, "IsWebImmune");
 

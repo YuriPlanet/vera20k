@@ -1198,6 +1198,12 @@ impl HouseState {
         self.harvester_no_ore = true;
     }
 
+    /// VERA improvement: a VERA AI computer's rescan found ore in reach again
+    /// (`miner::no_ore_rescan`). The original game never clears the latch.
+    pub(crate) fn clear_harvester_no_ore(&mut self) {
+        self.harvester_no_ore = false;
+    }
+
     /// MPlayer_Defeated's Defeated flag (`+0x1F5`, `0x004FC0C2`).
     pub(crate) fn mark_defeated(&mut self) {
         self.is_defeated = true;
@@ -1660,6 +1666,37 @@ impl HouseState {
                 .is_some_and(|tuning| tuning.garrison)
     }
 
+    /// Whether VERA AI's commander owns this house's unit orders and suppresses
+    /// native computer auto-hijacks (`RespondToBaseAttack` and idle `AreaGuard`).
+    pub(crate) fn commander_controls_units(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+        self.plays_commander()
+            && self
+                .ai_rules(rules)
+                .vera_brain_tuning()
+                .is_some_and(|tuning| tuning.commander_control)
+    }
+
+    /// Whether VERA AI's commander skips retail `build_walls` insertions around
+    /// buildings so the construction yard focuses on economy, tech and defenses.
+    pub(crate) fn commander_skips_walls(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+        self.plays_commander()
+            && self
+                .ai_rules(rules)
+                .vera_brain_tuning()
+                .is_some_and(|tuning| tuning.smart_macro)
+    }
+
+    /// Whether VERA AI's commander expands with MCVs, relocates MCVs to reach
+    /// water for a Naval Yard, and selects among all live Construction Yards
+    /// when placing Naval Yards and expansion Refineries.
+    pub(crate) fn commander_expands_bases(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+        self.plays_commander()
+            && self
+                .ai_rules(rules)
+                .vera_brain_tuning()
+                .is_some_and(|tuning| tuning.expand_bases)
+    }
+
     /// VERA improvement: whether VERA AI's commander plays this house
     /// (`Brain=` at its difficulty, docs/en/vera-ai.md): it chooses what the
     /// house's factories build and leads its army, and the house draws none
@@ -1694,6 +1731,33 @@ impl HouseState {
         }
     }
 
+    /// [`Self::select_vera_commander`] at `frame` for the house at
+    /// `array_index`: a commander seated here first thinks `array_index`
+    /// frames on, wrapping at its `ThinkFrames=`
+    /// ([`CommanderState::delay_first_think`]). One already seated keeps its
+    /// time.
+    ///
+    /// [`CommanderState::delay_first_think`]: crate::sim::vera_commander::CommanderState::delay_first_think
+    fn seat_vera_commander(
+        &mut self,
+        rules: &crate::rules::ruleset::RuleSet,
+        array_index: i32,
+        frame: i32,
+    ) {
+        let seated = self.vera_commander.is_some();
+        self.select_vera_commander(rules);
+        if !seated && self.vera_commander.is_some() {
+            let tuning = self
+                .ai_rules(rules)
+                .vera_brain_tuning()
+                .cloned()
+                .unwrap_or_default();
+            if let Some(commander) = self.vera_commander_mut() {
+                commander.delay_first_think(frame, array_index, tuning.think_frames);
+            }
+        }
+    }
+
     /// Resume the VERA team controller used before the Brutal commander.
     pub(crate) fn keep_team_ai(&mut self) {
         self.vera_commander = None;
@@ -1704,12 +1768,16 @@ impl HouseState {
         self.bench_handicap
     }
 
-    /// Puts `handicap` on this house for a sim-bench run, and takes its
-    /// income cut from the credits it starts with.
+    /// Puts `handicap` on this house, at `array_index`, for a sim-bench run
+    /// at `frame`, and takes its income cut from the credits it starts with.
+    /// A commander it seats first thinks as the launch's do
+    /// ([`Self::seat_vera_commander`]).
     pub(crate) fn set_bench_handicap(
         &mut self,
         handicap: BenchHandicap,
         rules: &crate::rules::ruleset::RuleSet,
+        array_index: i32,
+        frame: i32,
     ) {
         let handicap = BenchHandicap {
             income_cut: handicap.income_cut.min(100),
@@ -1722,7 +1790,7 @@ impl HouseState {
         // started with less.
         self.economy.add_credits(-cut);
         self.bench_handicap = handicap;
-        self.select_vera_commander(rules);
+        self.seat_vera_commander(rules, array_index, frame);
     }
 
     /// VERA AI's commander state (docs/en/vera-ai.md).
@@ -1757,7 +1825,11 @@ impl HouseState {
     /// `TeamDelays=` plus the house's team phase, as SetDifficulty arms it
     /// from the rules' (`0x004F7102..0x004F712D`), and takes its own
     /// `RepairDelay=` in place of the difficulty row's (House+1C0). Original
-    /// AI keeps what SetDifficulty stored.
+    /// AI keeps what SetDifficulty stored. A commander seated here first
+    /// thinks `array_index` frames on, wrapping at its `ThinkFrames=`
+    /// ([`CommanderState::delay_first_think`]).
+    ///
+    /// [`CommanderState::delay_first_think`]: crate::sim::vera_commander::CommanderState::delay_first_think
     pub(crate) fn play_ai_profile(
         &mut self,
         profile: crate::rules::vera_ai::AiProfile,
@@ -1766,7 +1838,7 @@ impl HouseState {
         frame: i32,
     ) {
         self.ai_profile = profile;
-        self.select_vera_commander(rules);
+        self.seat_vera_commander(rules, array_index, frame);
         if profile == crate::rules::vera_ai::AiProfile::Original {
             return;
         }

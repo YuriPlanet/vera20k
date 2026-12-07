@@ -106,7 +106,6 @@ fn escape_counter_matches_native_cell_list_and_raw_owner_gates() {
             blocker.set_category_for_test(category);
             blocker.position.set_sub_x_for_test(SimFixed::from_num(128));
             blocker.position.set_sub_y_for_test(SimFixed::from_num(128));
-            blocker.set_foot_occupation_enabled(true);
             let moving = input["occupant"] == "moving";
             if infantry {
                 let mut locomotor = LocomotorState::for_test_kind(LocomotorKind::Walk);

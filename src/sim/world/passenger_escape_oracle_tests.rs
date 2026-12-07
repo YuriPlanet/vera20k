@@ -299,8 +299,14 @@ fn scene(input: &Value) -> Scene {
                 Some(TargetKind::Entity(attacker)),
                 None,
             );
+            let (entity, passive_scan) = sim
+                .substrate
+                .entities
+                .get_mut_with_passive_scan(id)
+                .unwrap();
             crate::sim::mission::concrete_effects::represented_assign_target_admitted(
-                sim.substrate.entities.get_mut(id).unwrap(),
+                entity,
+                passive_scan,
                 Some(TargetKind::Entity(attacker)),
                 stored,
                 rules.ares_form(),

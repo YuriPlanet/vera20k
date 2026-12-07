@@ -364,8 +364,9 @@ impl PassScans<'_> {
     ) -> Option<ScanAnswer> {
         // Only the Logic list's objects take a turn.
         let id = *logic.as_slice().get(index)?;
-        let (entity, quiet) = entities.get_and_quiet(id)?;
-        if !scan_may_be_due(entity, self.now) {
+        let (slot, entity, quiet) = entities.get_in_hot_slot_and_quiet(id)?;
+        let passive_scan = entities.passive_scan_at(slot);
+        if !scan_may_be_due(entity, passive_scan, self.now) {
             return None;
         }
         self.scan(
@@ -415,6 +416,7 @@ impl PassScans<'_> {
                     planning,
                     id,
                     entity,
+                    passive_scan,
                     quiet,
                     self.rules,
                     self.overlay_registry,
@@ -761,6 +763,7 @@ fn scan_ahead(
     planning: &PlanningState,
     id: u64,
     entity: &GameEntity,
+    passive_scan: crate::sim::world::PassiveScan,
     quiet: bool,
     rules: &RuleSet,
     overlay_registry: Option<&OverlayTypeRegistry>,
@@ -793,7 +796,11 @@ fn scan_ahead(
         return Some((ScanMission::Hunt, None));
     }
     let unheld = entity.attack_target.target().is_none();
-    let scans = match super::target_scan::targeting_slot(entity, session.binary_frame()) {
+    let scans = match super::target_scan::targeting_slot(
+        entity,
+        passive_scan,
+        session.binary_frame(),
+    ) {
         TargetingSlot::Skip => false,
         TargetingSlot::ArrivalHandler => matches!(
             foot_arrival_step(occupancy, entities, bombs, voxel_anims, interner, terrain_objects, session, fog, alliances, active_wave_links, houses, terrain, overlays, power_states, id, rules, overlay_registry),
@@ -879,86 +886,96 @@ pub(super) fn take_batched_scan(
         .ok()?;
     let slot = &mut batch.answers[index].1;
     // Another scan of the object leaves the answer for its own.
-    if !slot.as_ref().is_some_and(|answer| {
+    let answer = slot.as_mut().filter(|answer| {
         (answer.call, answer.mask, answer.scan_coord) == (call, mask, scan_coord)
-    }) {
-        return None;
-    }
-    let answer = slot.take()?;
-    let released = answer
-        .outcome
-        .object()
-        .is_some_and(|pick| batch.released.contains(&pick))
-        || (batch.blink_started && answer.outcome.met_idle_disguise());
-    let scanner = entities.get(id)?;
-    let obj = entity_object_type(interner, scanner, rules)?;
-    if released
-        || ScannerKey::of(
-            occupancy,
-            entities,
-            bombs,
-            voxel_anims,
-            interner,
-            terrain_objects,
-            session,
-            alliances,
-            active_wave_links,
-            teams,
-            houses,
-            terrain,
-            overlays,
-            power_states,
-            scanner,
-            obj,
-            rules,
-        ) != answer.key
-    {
-        return None;
-    }
-    if let Some(pick) = answer.outcome.object() {
-        let pick_house = entities.get(pick).map(|pick| {
-            (
-                pick.owner(),
-                scanner_allies(interner, alliances, scanner, pick.owner()),
-            )
-        });
-        if pick_house != answer.pick_house {
-            return None;
-        }
-        let check_range = mask == ScanMission::Guard;
-        let refused = match selected_weapon_fire_error(
-            occupancy,
-            entities,
-            bombs,
-            voxel_anims,
-            interner,
-            terrain_objects,
-            session,
-            fog,
-            alliances,
-            active_wave_links,
-            houses,
-            terrain,
-            overlays,
-            power_states,
-            rules,
-            id,
-            TargetKind::Entity(pick),
-            check_range,
-        ) {
-            FireError::Illegal | FireError::Cant => true,
-            FireError::Range => check_range,
-            _ => false,
+    })?;
+    // The answer is checked where it lies and only a kept answer's outcome
+    // moves out; the scan takes it either way.
+    let holds = 'holds: {
+        let released = answer
+            .outcome
+            .object()
+            .is_some_and(|pick| batch.released.contains(&pick))
+            || (batch.blink_started && answer.outcome.met_idle_disguise());
+        let Some(scanner) = entities.get(id) else {
+            break 'holds false;
         };
-        if refused {
-            return None;
+        let Some(obj) = entity_object_type(interner, scanner, rules) else {
+            break 'holds false;
+        };
+        if released
+            || ScannerKey::of(
+                occupancy,
+                entities,
+                bombs,
+                voxel_anims,
+                interner,
+                terrain_objects,
+                session,
+                alliances,
+                active_wave_links,
+                teams,
+                houses,
+                terrain,
+                overlays,
+                power_states,
+                scanner,
+                obj,
+                rules,
+            ) != answer.key
+        {
+            break 'holds false;
         }
-    }
+        if let Some(pick) = answer.outcome.object() {
+            let pick_house = entities.get(pick).map(|pick| {
+                (
+                    pick.owner(),
+                    scanner_allies(interner, alliances, scanner, pick.owner()),
+                )
+            });
+            if pick_house != answer.pick_house {
+                break 'holds false;
+            }
+            let check_range = mask == ScanMission::Guard;
+            let refused = match selected_weapon_fire_error(
+                occupancy,
+                entities,
+                bombs,
+                voxel_anims,
+                interner,
+                terrain_objects,
+                session,
+                fog,
+                alliances,
+                active_wave_links,
+                houses,
+                terrain,
+                overlays,
+                power_states,
+                rules,
+                id,
+                TargetKind::Entity(pick),
+                check_range,
+            ) {
+                FireError::Illegal | FireError::Cant => true,
+                FireError::Range => check_range,
+                _ => false,
+            };
+            if refused {
+                break 'holds false;
+            }
+        }
+        true
+    };
+    let outcome = holds.then(|| std::mem::take(&mut answer.outcome));
+    *slot = None;
     #[cfg(test)]
     {
-        scan_batch_slot.as_mut().unwrap().used += 1;
+        if outcome.is_some() {
+            scan_batch_slot.as_mut().unwrap().used += 1;
+        }
     }
-    Some(answer.outcome)
+    outcome
 }
 
 /// Answers scans took.
@@ -977,7 +994,11 @@ pub(crate) fn batched_scans_used(
 /// [`Simulation::scan_ahead`] foresees needs one of these, so the pass skips
 /// an object that fails them before its type lookup and the handlers' own
 /// lookups (VERA-only; the same answers).
-fn scan_may_be_due(entity: &GameEntity, now: u32) -> bool {
+fn scan_may_be_due(
+    entity: &GameEntity,
+    passive_scan: crate::sim::world::PassiveScan,
+    now: u32,
+) -> bool {
     use crate::sim::mission::MissionType;
     let unheld = entity.attack_target.target().is_none();
     let handler_scans = unheld
@@ -991,7 +1012,7 @@ fn scan_may_be_due(entity: &GameEntity, now: u32) -> bool {
         )
         && entity.mission_handler_due(now);
     handler_scans
-        || match super::target_scan::targeting_slot(entity, now) {
+        || match super::target_scan::targeting_slot(entity, passive_scan, now) {
             TargetingSlot::Skip => false,
             TargetingSlot::ArrivalHandler => true,
             TargetingSlot::PassiveAcquire => unheld,

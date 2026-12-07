@@ -1,6 +1,7 @@
 //! HD art's pictures of voxel units (`render::hd_voxel`, docs/en/hd-art.md
 //! "Voxel pictures"): what a level voxel unit draws in place of its voxel
-//! images while the camera zooms in with HD art on, a picture of its body
+//! images while the camera is at zoom 1 or in with HD art on (`hd_art::twins_on`),
+//! a picture of its body
 //! and, on one with a turret, a picture of the turret and barrel.
 //!
 //! A picture is on an RGBA page of the sprite atlas, so it draws through the
@@ -22,6 +23,7 @@ use crate::render::hd_voxel::HdVoxels;
 use crate::render::sprite_atlas::ShpSpriteEntry;
 use crate::render::tactical_draw_plan::RenderZPolicy;
 use crate::rules::voxel_asset_catalog::{LoadedVoxelModel, VoxelPart};
+use crate::rules::voxel_frame_catalog::NO_SPAWN_ALT_SUFFIX;
 
 /// The frame's hook for the pictures (`SpriteAtlas::bind_hd_voxels`), before
 /// the world's instances are built. `camera_zoom` is the world camera's.
@@ -43,7 +45,6 @@ pub(crate) fn load_hd_voxels(state: &mut AppState, camera_zoom: f32, hd_art_on: 
         gpu.device(),
         gpu.queue(),
         &state.renderer.batch_renderer,
-        camera_zoom,
         crate::render::hd_art::twins_on(gpu.device(), camera_zoom, hd_art_on),
         |image| assets?.get_shared(&crate::rules::art_data::voxel_asset_names(image).0),
         || rules.map(|rules| crate::render::picture_atlas::ramp_strip(&rules.house_color_ramps)),
@@ -51,38 +52,114 @@ pub(crate) fn load_hd_voxels(state: &mut AppState, camera_zoom: f32, hd_art_on: 
     state.match_state.match_presentation.sprite_atlas = Some(atlas);
 }
 
-/// `part`'s VXL image, when it has one HVA frame: a picture shows one.
-fn still(part: &VoxelPart) -> Option<SmolStr> {
-    let frames = part.hva().map_or(1, |hva| hva.frame_count);
-    (frames <= 1).then(|| part.identity().0.into())
+/// `part`'s VXL image stem.
+fn image_name(part: &VoxelPart) -> SmolStr {
+    part.identity().0.into()
 }
 
-/// The pictures of `voxel`'s body, for [`HdVoxels::entry`].
-pub(super) fn body_pictures(hd: &HdVoxels, voxel: &LoadedVoxelModel) -> Option<usize> {
-    hd.model([still(voxel.main()?)?, SmolStr::default()])
+/// The body VXL image stem that `type_id` draws.
+///
+/// Ordinary types resolve through `rules.loaded_voxel_model(type_id)`. A
+/// `NoSpawnAlt=yes` unit with its spawns away draws `<ID>WO`, which has no
+/// rules section of its own: the unit atlas loads that VXL by name, whatever
+/// the base type's `Image=` (`voxel_frame_catalog::unit_atlas_variants`), and
+/// so does its picture. Ares `WaterImage=` variants without a rules section of
+/// their own also resolve by name.
+fn body_image_for(rules: &crate::rules::ruleset::RuleSet, type_id: &str) -> Option<SmolStr> {
+    if let Some(voxel) = rules.loaded_voxel_model(type_id) {
+        return Some(image_name(voxel.main()?));
+    }
+    if let Some(base) = type_id
+        .len()
+        .checked_sub(NO_SPAWN_ALT_SUFFIX.len())
+        .and_then(|split| {
+            let (base, suffix) = (type_id.get(..split)?, type_id.get(split..)?);
+            suffix
+                .eq_ignore_ascii_case(NO_SPAWN_ALT_SUFFIX)
+                .then_some(base)
+        })
+        && rules
+            .object(base)
+            .is_some_and(|object| object.no_spawn_alt())
+    {
+        return Some(
+            crate::rules::voxel_frame_catalog::voxel_image_id(type_id, Some(rules)).into(),
+        );
+    }
+    rules
+        .ares()
+        .then(|| SmolStr::from(type_id.trim().to_ascii_uppercase()))
+}
+
+/// The pictures of `type_id`'s body, for [`HdVoxels::entry`].
+pub(super) fn body_pictures_for(
+    hd: &HdVoxels,
+    rules: &crate::rules::ruleset::RuleSet,
+    type_id: &str,
+) -> Option<usize> {
+    hd.model([body_image_for(rules, type_id)?, SmolStr::default()])
+}
+
+/// What a turreted voxel model needs from HD art for its gun layers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum GunPictures {
+    /// The model has no turret or barrel VXL to draw (for example `SCHP`,
+    /// which sets `Turret=yes` in rules without a `SCHPTUR.VXL`).
+    NoneNeeded,
+    /// The model has gun VXL parts whose HD picture is missing or not loaded.
+    Missing,
+    /// The model has gun VXL parts and their HD picture is ready.
+    Ready(usize),
 }
 
 /// The pictures of `voxel`'s turret and barrel: the indexed ones of a type
-/// that picks between turrets, else its own. None when a `TurretOffset=`
-/// (`turret_offset`) comes with a barrel: pitched, it also moves from the
-/// turret with the body's heading
-/// (`vxl_raster::barrel_pivot_screen_offset`), which no picture of both shows.
+/// that picks between turrets, else its own. A type with both a `TurretOffset=`
+/// and a barrel (such as `HTK`, Flak Track) draws its combined turret+barrel
+/// picture at the offset turret pivot rather than reproducing the native
+/// pitched-barrel pivot drift (`vxl_raster::barrel_pivot_screen_offset`).
 pub(super) fn gun_pictures(
     hd: &HdVoxels,
     voxel: &LoadedVoxelModel,
     index: Option<i32>,
-    turret_offset: i32,
-) -> Option<usize> {
+) -> GunPictures {
     let (turret, barrel) = match index {
-        Some(index) => voxel.indexed_parts(usize::try_from(index).ok()?),
+        Some(index) => match usize::try_from(index) {
+            Ok(index) => voxel.indexed_parts(index),
+            Err(_) => return GunPictures::NoneNeeded,
+        },
         None => (voxel.auxiliary(), voxel.barrel()),
     };
+    let Some(turret) = turret else {
+        return if barrel.is_some() {
+            GunPictures::Missing
+        } else {
+            GunPictures::NoneNeeded
+        };
+    };
+    let turret = image_name(turret);
     let barrel = match barrel {
-        Some(_) if turret_offset != 0 => return None,
-        Some(barrel) => still(barrel)?,
+        Some(barrel) => image_name(barrel),
         None => SmolStr::default(),
     };
-    hd.model([still(turret?)?, barrel])
+    match hd.model([turret, barrel]) {
+        Some(id) => GunPictures::Ready(id),
+        None => GunPictures::Missing,
+    }
+}
+
+/// Pair a unit's body picture with its gun picture when all present VXL parts
+/// have HD pictures ready; returns `None` rather than mixing HD and voxels.
+pub(super) fn turret_pictures(
+    body: Option<ShpSpriteEntry>,
+    guns: GunPictures,
+    gun_entry: impl FnOnce(usize) -> Option<ShpSpriteEntry>,
+) -> Option<(ShpSpriteEntry, Option<ShpSpriteEntry>)> {
+    let body = body?;
+    match guns {
+        GunPictures::NoneNeeded => Some((body, None)),
+        GunPictures::Missing => None,
+        GunPictures::Ready(gun) => gun_entry(gun).map(|gun| (body, Some(gun))),
+    }
 }
 
 /// Draw `picture` at the draw point `center` with everything but its place
@@ -149,5 +226,83 @@ mod tests {
         assert_eq!((drawn.depth, drawn.z_adjust), (voxel.depth, voxel.z_adjust));
         assert_eq!(drawn.z_gradient, voxel.z_gradient);
         assert_eq!(drawn.zshape_origin, voxel.zshape_origin);
+    }
+
+    #[test]
+    fn no_spawn_alt_body_image_resolves_wo_variants() {
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::ruleset::RuleSet;
+
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "\
+[VehicleTypes]
+0=V3
+1=VLAD
+2=DEST
+3=HTNK
+[V3]
+NoSpawnAlt=yes
+Turret=no
+[VLAD]
+Image=DRED
+NoSpawnAlt=yes
+Turret=no
+[DEST]
+NoSpawnAlt=yes
+Turret=yes
+[HTNK]
+NoSpawnAlt=no
+Turret=yes
+",
+        ))
+        .expect("rules for NoSpawnAlt HD picture lookup");
+
+        assert_eq!(body_image_for(&rules, "V3WO").as_deref(), Some("V3WO"));
+        assert_eq!(body_image_for(&rules, "v3wo").as_deref(), Some("V3WO"));
+        // The atlas draws VLADWO.VXL whatever VLAD's `Image=`; so does HD art.
+        assert_eq!(body_image_for(&rules, "VLADWO").as_deref(), Some("VLADWO"));
+        assert_eq!(body_image_for(&rules, "DESTWO").as_deref(), Some("DESTWO"));
+        assert_eq!(body_image_for(&rules, "HTNKWO"), None);
+    }
+
+    #[test]
+    fn turret_pictures_allows_body_only_and_never_mixes_hd_with_voxels() {
+        let sample = |page| ShpSpriteEntry {
+            uv_origin: [0.0; 2],
+            uv_size: [1.0; 2],
+            pixel_size: [16.0, 16.0],
+            offset_x: -8.0,
+            offset_y: -8.0,
+            canvas_rect: [0.0; 4],
+            extended: false,
+            page,
+            source_palette: crate::render::picture_atlas::PICTURE_HOUSE,
+        };
+        let body = sample(1);
+        let gun = sample(2);
+
+        // Body-only `Turret=yes` model (such as `SCHP`): body picture draws alone.
+        let drawn = turret_pictures(Some(body), GunPictures::NoneNeeded, |_| unreachable!());
+        assert_eq!(
+            drawn.map(|(b, g)| (b.page, g.map(|g| g.page))),
+            Some((1, None))
+        );
+
+        // Turret VXL present but its picture is missing or not streamed yet: fall back to voxels.
+        assert!(turret_pictures(Some(body), GunPictures::Missing, |_| Some(gun)).is_none());
+        assert!(turret_pictures(Some(body), GunPictures::Ready(7), |_| None).is_none());
+
+        // Both body and gun pictures ready: draw both.
+        let both = turret_pictures(Some(body), GunPictures::Ready(7), |id| {
+            assert_eq!(id, 7);
+            Some(gun)
+        });
+        assert_eq!(
+            both.map(|(b, g)| (b.page, g.map(|g| g.page))),
+            Some((1, Some(2)))
+        );
+
+        // Missing body picture always falls back to voxels.
+        assert!(turret_pictures(None, GunPictures::NoneNeeded, |_| Some(gun)).is_none());
     }
 }

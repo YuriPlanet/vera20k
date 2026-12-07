@@ -377,6 +377,8 @@ pub(crate) struct RetailOptionsProfile {
     /// (Page Up) set it. Client presentation only: the frame reads it live,
     /// and the simulation never sees it.
     hd_art_on: bool,
+    // [VERA] Font, used only by client presentation.
+    font: crate::ui::main_menu_dialogs::options::ClientFont,
     /// `[VERA] TranslateChat=` and `TranslateMatches=`: the language other
     /// players' online chat is translated into (off by default) and whether
     /// a match's chat is too (on by default). Only the online lobby's Options
@@ -562,6 +564,7 @@ impl Default for RetailOptionsProfile {
             phobos: crate::util::phobos_launch::PhobosSetting::Auto,
             color_vision: crate::ui::main_menu_dialogs::options::ColorVisionMode::Off,
             hd_art_on: false,
+            font: Default::default(),
             chat_translation: Default::default(),
             language: None,
             skipped_update: String::new(),
@@ -594,7 +597,7 @@ pub(crate) struct FormattedProfileSections {
     pub(crate) audio: [(&'static str, String); 7],
     pub(crate) network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
-    pub(crate) vera: [(&'static str, String); 61],
+    pub(crate) vera: [(&'static str, String); 62],
 }
 
 impl RetailOptionsLoad {
@@ -929,6 +932,9 @@ impl RetailOptionsProfile {
                 );
             // Absent keeps the current value.
             self.hd_art_on = vera.read_bool("HdArt", self.hd_art_on);
+            if let Some(font) = vera.read_name("Font", 24) {
+                self.font = crate::ui::main_menu_dialogs::options::ClientFont::from_ini_value(font);
+            }
             // `off`, or a tag this build does not offer, is off.
             if let Some(value) = vera.read_name("TranslateChat", 16) {
                 self.chat_translation.language =
@@ -1191,6 +1197,7 @@ impl RetailOptionsProfile {
                 ),
                 ("ColorVisionMode", self.color_vision.ini_value().to_string()),
                 ("HdArt", format_bool(self.hd_art_on).to_string()),
+                ("Font", self.font.ini_value().to_owned()),
             ],
         }
     }
@@ -1551,6 +1558,14 @@ impl RetailOptionsProfile {
     pub(crate) fn color_vision(&self) -> ColorVisionMode {
         self.color_vision
     }
+    pub(crate) fn font(&self) -> crate::ui::main_menu_dialogs::options::ClientFont {
+        self.font
+    }
+
+    pub(crate) fn choose_font(&mut self, font: crate::ui::main_menu_dialogs::options::ClientFont) {
+        self.font = font;
+    }
+
     pub(crate) fn hd_art_on(&self) -> bool {
         self.hd_art_on
     }
@@ -2158,6 +2173,22 @@ mod tests {
     use std::cell::{Cell, RefCell};
 
     use super::*;
+
+    #[test]
+    fn client_font_round_trips_and_defaults_to_classic() {
+        let startup = RetailStartupOptions::default();
+        for (input, expected) in [
+            (&b""[..], "Font=Classic"),
+            (&b"[VERA]\nFont=invalid\n"[..], "Font=Classic"),
+            (&b"[VERA]\nFont=NotoSansCJK\n"[..], "Font=NotoSansCJK"),
+        ] {
+            let initial = load_snapshot(&startup, input).retained_profile;
+            let written = initial.transform_settings(input);
+            assert!(String::from_utf8_lossy(&written).contains(expected));
+            let restored = load_snapshot(&startup, &written).retained_profile;
+            assert_eq!(initial.font(), restored.font());
+        }
+    }
 
     #[test]
     fn network_settings_read_native_defaults_and_narrow_socket_only() {

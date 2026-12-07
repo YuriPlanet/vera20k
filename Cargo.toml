@@ -1,7 +1,8 @@
 [package]
 name = "vera20k"
-version = "0.4.7"
+version = "0.4.8"
 edition = "2024"
+license.workspace = true
 description = "Vera20k Engine — a from-scratch Rust engine for Red Alert 2: Yuri's Revenge"
 autobins = false
 # Shipped as release builds (.github/workflows/release.yml), never on crates.io.
@@ -13,9 +14,13 @@ publish = false
 # asset tools and the game binary). The core manifest sits in `src/`, so rustc
 # still names every source file `src/...`.
 [workspace]
-members = ["src", "gui", "services/relay-protocol", "services/relay", "android/lib_main", "android/lib_mappic", "wasm-ext"]
+members = ["src", "crates/gui", "crates/wasm-ext", "services/relay-protocol", "services/relay", "android/lib_main", "android/lib_mappic"]
 # Plain `cargo build`/`cargo test --lib` cover both crates.
 default-members = [".", "src"]
+
+[workspace.package]
+# Source code: GPLv3 with Section 7 additional terms where applicable; standalone branding is All Rights Reserved (see LEGAL.md).
+license = "GPL-3.0-only"
 
 # Main game client
 [[bin]]
@@ -129,9 +134,9 @@ tests-ui = []
 [dependencies]
 # The GPU-free engine. Its dev features follow this package's.
 vera20k-core = { path = "src" }
-vera20k-gui = { path = "gui" }
+vera20k-gui = { path = "crates/gui" }
 # Wasm module load checks for `asset wasm-*` (RFC 0001).
-vera20k-wasm-ext = { path = "wasm-ext" }
+vera20k-wasm-ext = { path = "crates/wasm-ext" }
 
 # Background HTTPS lobby I/O; verified TLS is independent of simulation.
 base64 = "0.22"
@@ -141,7 +146,7 @@ getrandom = { version = "=0.3.4" }
 sha1 = { version = "=0.10.6", optional = true }
 
 # --- GPU rendering ---
-wgpu = "30.0.1"
+wgpu = "31.0.1"
 # winit 0.30 is the latest stable. 0.31 is still in beta.
 # Uses the ApplicationHandler trait pattern (deferred window creation).
 # The supported no-title CSD keeps Wayland borders/buttons and window title
@@ -186,9 +191,9 @@ log = { workspace = true }
 # (`OverflowWrap::Anywhere` in text_engine), sometimes inside a word.
 parley = { version = "0.12", default-features = false, features = ["std"] }
 # Glyph outlines for the runs parley shapes, through the same skrifa parley
-# reads them with; VERA draws them as whole pixels itself
+# reads them with. Classic uses the whole-pixel path and Noto uses coverage
 # (src/render/text_engine/pixels.rs).
-swash = { version = "0.2.10", default-features = false, features = ["std", "scale"] }
+swash = { version = "0.2.10", default-features = false, features = ["std", "render"] }
 # CLDR plural rules for the language files' plural forms (src/i18n), from the
 # ICU4X release parley's line breaking already uses.
 icu_plurals = { version = "2.4", default-features = false, features = ["compiled_data"] }
@@ -241,7 +246,7 @@ wasm-bindgen-rayon = { version = "1.3", optional = true, features = ["no-bundler
 # Whether that pool runs, before the simulation worker starts (src/web/sim_worker.rs).
 rayon = { version = "1.11", optional = true, features = ["web_spin_lock"] }
 # Browser WebGL2 fallback for pages without WebGPU; desktop backends are unchanged.
-wgpu = { version = "30.0.1", features = ["webgl"] }
+wgpu = { version = "31.0.1", features = ["webgl"] }
 
 [target.'cfg(unix)'.dependencies]
 # Continuing presentation uptime across saved-game process restarts. The
@@ -318,7 +323,7 @@ winresource = { version = "0.1.34", default-features = false }
 vera20k-core = { path = "src", features = ["test-support"] }
 # wgpu's own naga, with the GLSL ES writer its WebGL2 backend uses, so the
 # browser fallback's shaders are translated in ordinary test runs.
-naga = { version = "30.0.1", features = ["wgsl-in", "glsl-out"] }
+naga = { version = "31.0.1", features = ["wgsl-in", "glsl-out"] }
 
 # Dependencies both crates use, declared once so they cannot drift apart.
 [workspace.dependencies]

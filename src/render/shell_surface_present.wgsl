@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
 // Encoded-byte RGB565 presentation for the stock main-menu shell.
 
 @group(0) @binding(0) var source: texture_2d<f32>;
@@ -32,14 +36,37 @@ fn vs_main(
     return vec4f(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);
 }
 
+// The stored bytes at `pixel` as RGB565 units, and their alpha byte.
+fn encoded_units(pixel: vec2i) -> vec4u {
+    let encoded = textureLoad(source, pixel, 0);
+    let encoded_bytes = vec4u(round(encoded * 255.0));
+    return vec4u(encoded_bytes.r >> 3u, encoded_bytes.g >> 2u, encoded_bytes.b >> 3u, encoded_bytes.a);
+}
+
+// `units` through the presentation codebooks.
+fn presented_bytes(units: vec4u) -> vec4f {
+    let presented = vec4u(codebook[units.r], codebook[32u + units.g], codebook[units.b], units.a);
+    return vec4f(presented) / 255.0;
+}
+
+// Ordinary presentation. It does not read `effects`: on an Adreno 540
+// (OnePlus 5T) a draw reading that always-zero uniform saw a nonzero
+// `fade_rows` on most frames once a few matches had been played, faded every
+// pixel to unit 0 and left each shell page black.
 @fragment
 fn fs_main(
     @builtin(position) position: vec4f,
 ) -> @location(0) vec4f {
+    return presented_bytes(encoded_units(vec2i(position.xy)));
+}
+
+// Presentation with `effects` (the credits roll).
+@fragment
+fn fs_effects(
+    @builtin(position) position: vec4f,
+) -> @location(0) vec4f {
     let pixel = vec2i(position.xy);
-    let encoded = textureLoad(source, pixel, 0);
-    let encoded_bytes = vec4u(round(encoded * 255.0));
-    var units = vec3u(encoded_bytes.r >> 3u, encoded_bytes.g >> 2u, encoded_bytes.b >> 3u);
+    var units = encoded_units(pixel);
     if (effects.fade_rows > 0u) {
         let y = u32(pixel.y);
         var row = effects.fade_rows;
@@ -53,12 +80,8 @@ fn fs_main(
             // before the native arithmetic (0x004C3E30). Larger windows must
             // stretch the band, not feed rows >= 32 into its unsigned math.
             let native_row = row * 32u / effects.fade_rows;
-            units = (units * credits_fade_factor(native_row)) >> vec3u(8u);
+            units = vec4u((units.rgb * credits_fade_factor(native_row)) >> vec3u(8u), units.a);
         }
     }
-    let red = codebook[units.r];
-    let green = codebook[32u + units.g];
-    let blue = codebook[units.b];
-    let presented = vec4u(red, green, blue, encoded_bytes.a);
-    return vec4f(presented) / 255.0;
+    return presented_bytes(units);
 }

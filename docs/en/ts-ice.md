@@ -14,7 +14,7 @@ positions and road bridges come from *Arctic Circle 16*, uploaded to the VERA
 map library by LingGuGu. The ice variant adds a north and south passage to
 each of the three central gem islands and crossings on the northwest and
 southeast flanks. Both maps work offline with the original YR game data.
-The Windows installer puts the [Arctic map](../../maps/Arctic_Circle_16_Ice_Passages.map)
+The Windows installer puts the [Arctic map](../../data/Maps/Arctic_Circle_16_Ice_Passages.map)
 in `VERA20k/Maps`. On macOS and Linux, the game copies it from the app into
 the profile's `Maps` folder on first launch. You can edit the file or remove it.
 Select the map in Skirmish to play with the ice crossings. The map enables them automatically.
@@ -69,12 +69,12 @@ Make any edits in your own editor or mod folder.
 In World-Altering Editor with a Yuri's Revenge profile:
 
 1. Use a separate editor data directory with access to your YR files. Copy
-   [vera_ice.mix](../../Terrain/vera_ice.mix) into a search directory
+   [vera_ice.mix](../../data/Terrain/vera_ice.mix) into a search directory
    from the profile's `FileManagerConfig.ini`. Under `[MIXFiles]`, add
    `N=vera_ice.mix`, replacing `N` with the next unused number.
 2. Start with an editor-only copy of stock `SNOWMD.INI`. Replace the four ice
    entries in its existing `[General]` section with the values in
-   [vera_ice_tiles.ini](../../Terrain/vera_ice_tiles.ini). Append the five
+   [vera_ice_tiles.ini](../../data/Terrain/vera_ice_tiles.ini). Append the five
    `[TileSet0083]` through `[TileSet0087]` sections from the same file. Stock
    snow uses tiles 0–963. The first added section reserves the gap to 4096.
 3. Reopen the editor and load a snow map. Select **VERA Ice 1**, **VERA Ice 2**,

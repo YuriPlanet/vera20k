@@ -183,6 +183,7 @@ pub(super) fn input_texture(
     format: wgpu::TextureFormat,
 ) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some(label),
         size: wgpu::Extent3d {
             width,
@@ -393,6 +394,7 @@ impl RadarCompositor {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, batch: &BatchRenderer) -> Self {
         let pipelines = Pipelines::new(device);
         let composite = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("Radar composite"),
             size: wgpu::Extent3d {
                 width: MINIMAP_WIDTH,

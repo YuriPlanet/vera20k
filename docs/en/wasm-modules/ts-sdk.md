@@ -3,7 +3,7 @@
 [English](ts-sdk.md) | [简体中文](../../zh-CN/wasm-modules/ts-sdk.md)
 
 Every namespace, class and function of the TypeScript SDK for Wasm modules,
-`@vera20k/sdk` (`sdk/typescript` in the VERA20K source), and its `vera20k` command. The
+`@vera20k/sdk` (`typescript` in the [wasm-sdk](https://github.com/YuriPlanet/wasm-sdk) repository), and its `vera20k` command. The
 first part covers simulation modules (`rules.wasm`), the second client modules
 (`ui.wasm`). The [guide](guide.md) says where modules go and what the limits are;
 the tutorials walk through a [simulation module](ts-tutorial.md) and a
@@ -39,9 +39,9 @@ and `later` (not in version 1; the engine answers `hasKind` 0 and use returns
 ## Setup
 
 Node.js 20 or later. Until the package is published, use the SDK from a copy of the
-VERA20K source: `npm install` once in `sdk/typescript`, then make projects with
-`node sdk/typescript/bin/vera20k.js init <dir>`. A project made this way depends on that
-copy (`"@vera20k/sdk": "file:…/sdk/typescript"` in its `package.json`).
+wasm-sdk repository: `npm install` once in `typescript`, then make projects with
+`node typescript/bin/vera20k.js init <dir>`. A project made this way depends on that
+copy (`"@vera20k/sdk": "file:…/wasm-sdk/typescript"` in its `package.json`).
 
 | Import | For |
 | --- | --- |
@@ -690,7 +690,7 @@ Parsing (each returns `otherwise` for a malformed value, with `lastStatus()` `No
 | `Ini.ints(text, out: StaticArray<i64>, otherwise = 0): i32` | The first `out.length` integers into `out`; returns a mask with bit `i` set when part `i` was good |
 
 See the [guide](guide.md#ini-names-a-module-registers) for the INI side and
-`sdk/typescript/examples/ini-counter` for a complete mod.
+`wasm-sdk/examples/typescript/ini-counter` for a complete mod.
 
 ## Notifications and messages
 

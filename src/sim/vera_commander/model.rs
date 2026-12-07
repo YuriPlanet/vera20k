@@ -126,6 +126,8 @@ pub(crate) struct Profile {
     pub capturable_tech: bool,
     /// A building that takes in ore ([`is_refinery`]).
     pub refinery: bool,
+    /// A mobile/undeploying refinery (Yuri's Slave Miner, `YAREFN`).
+    pub mobile_refinery: bool,
     /// What a building makes (positive) or draws (negative) of power
     /// (`Power=`), and whether it stops while its owner draws more than it
     /// makes (`Powered=`): a prism tower, a tesla coil, a psychic tower.
@@ -158,6 +160,29 @@ pub(crate) struct Profile {
     /// aboard), and that weapon's reach in cells.
     pub repair: [i32; ARMORS],
     pub repair_range: i32,
+    /// A vehicle simple deployer that deploys to fire its artillery weapon
+    /// (`IsSimpleDeployer=`, `DeployFire=`: a Siege Chopper).
+    pub simple_deployer: bool,
+    /// Has a weapon with `DrainWeapon=yes` (a Floating Disc that drains enemy
+    /// Power Plants, Refineries, or defenses).
+    pub drains_buildings: bool,
+    /// An infiltration spy (`Agent=`, `Infiltrate=`, `CanDisguise=`: Spy).
+    pub spy: bool,
+    /// C4 sabotage commando (`C4=`: Tanya, Navy SEAL).
+    pub c4: bool,
+    /// A building that C4 can destroy (`CanC4=`).
+    pub can_c4: bool,
+    /// A building a spy can infiltrate (`Spyable=`).
+    pub spyable: bool,
+    /// Spots disguised spies (`DetectDisguise=`: Attack Dog, Psychic Sensor).
+    pub detect_disguise: bool,
+    /// Building that a `DrainWeapon=yes` unit (Floating Disc) can drain (`Drainable=`).
+    pub drainable: bool,
+    /// Organic unit (`Organic=yes`), killed by Iron Curtain / Chronosphere.
+    pub organic: bool,
+    /// Longest standoff range against ground/building targets (including
+    /// deployed artillery range).
+    pub siege_range: i32,
 }
 
 /// Damage per 1000 frames a mind controller is counted to deal: it takes
@@ -455,6 +480,9 @@ impl Profile {
                 && object.capturable
                 && object.needs_engineer,
             refinery: object.category == ObjectCategory::Building && is_refinery(rules, object),
+            mobile_refinery: object.category == ObjectCategory::Building
+                && is_refinery(rules, object)
+                && object.undeploys_into.is_some(),
             bridge_hut: object.bridge_repair_hut,
             bridge_blow: 0,
             power: if object.category == ObjectCategory::Building {
@@ -475,6 +503,25 @@ impl Profile {
             walking_vs_air: [0; ARMORS],
             repair: [0; ARMORS],
             repair_range: 0,
+            simple_deployer: object.category == ObjectCategory::Vehicle
+                && object.is_simple_deployer
+                && object.deploy_fire
+                && object.passengers <= 0
+                && !object.harvester
+                && !object.weeder
+                && object.deploys_into.is_none(),
+            drains_buildings: false,
+            spy: object.category == ObjectCategory::Infantry
+                && object.agent
+                && object.infiltrate
+                && object.can_disguise,
+            c4: object.category == ObjectCategory::Infantry && object.c4,
+            can_c4: object.category == ObjectCategory::Building && object.can_c4,
+            spyable: object.category == ObjectCategory::Building && object.spyable,
+            detect_disguise: object.detect_disguise,
+            drainable: object.category == ObjectCategory::Building && object.drainable,
+            organic: object.organic,
+            siege_range: 0,
         };
         // The weapon slot a deployed unit fires (`DeployFireWeapon=`).
         let deployed_slot = usize::try_from(object.deploy_fire_weapon).unwrap_or(1);
@@ -509,6 +556,7 @@ impl Profile {
             if weapon.never_use {
                 continue;
             }
+            profile.drains_buildings |= weapon.drain_weapon;
             let deployed = slot == deployed_slot;
             // A spawner's own weapon only launches (`Spawner=`): what it
             // deals is its spawns' blows.
@@ -615,7 +663,7 @@ impl Profile {
                 if ag && warhead.wall && spawns.is_none() && !warhead.ivan_bomb && !weapon.suicide {
                     profile.bridge_blow = profile.bridge_blow.max(weapon.damage);
                 }
-                if profile.deploys && deployed {
+                if (profile.deploys || profile.simple_deployer) && deployed {
                     profile.deployed_range = profile.deployed_range.max(range);
                 }
             }
@@ -651,7 +699,7 @@ impl Profile {
                 if aa {
                     profile.vs_air[armor] = profile.vs_air[armor].max(air);
                 }
-                if profile.deploys {
+                if profile.deploys || profile.simple_deployer {
                     let (vs, vs_air) = if deployed {
                         (&mut profile.deployed_vs, &mut profile.deployed_vs_air)
                     } else {
@@ -666,6 +714,7 @@ impl Profile {
                 }
             }
         }
+        profile.siege_range = profile.ground_range.max(profile.deployed_range);
         let armed = profile.hits_ground() || profile.hits_air();
         profile.kind = match object.category {
             ObjectCategory::Building if object.wall => Kind::Other,

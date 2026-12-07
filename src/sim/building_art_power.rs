@@ -361,17 +361,26 @@ pub(crate) fn apply_building_anim_power(
 
 impl Simulation {
     /// The building anim power policy's `Powered=` test (`0x004467D0`,
-    /// `0x00451A54`, `0x00454BF7`). Ares 3.0 BuildingClass_Place_NeedsEngineer
-    /// 100143C0 (hook `0x004467D6`), _PlayAnim_NeedsEngineer 10014400
-    /// (`0x00451A54`) and _UpdatePowered_NeedsEngineer 100145F0
-    /// (`0x00454BF7`) also count a `NeedsEngineer=` building no engineer has
-    /// entered (`+0x6CC`).
+    /// `0x00451A54`, `0x00454BF7`).
+    ///
+    /// VERA improvement (`[General] PauseUncapturedTechAnims=`, default true)
+    /// and Ares 3.0 `BuildingClass_Place_NeedsEngineer` (`100143C0`, hook
+    /// `0x004467D6`), `_PlayAnim_NeedsEngineer` (`10014400`, `0x00451A54`) and
+    /// `_UpdatePowered_NeedsEngineer` (`100145F0`, `0x00454BF7`): an
+    /// unengineered `NeedsEngineer=` building (`+0x6CC` clear) pauses its
+    /// powered active anims (e.g. `CAOILD`'s pump) at opening and on damage
+    /// replacement until captured, without skipping anim allocation or shifting
+    /// entity IDs. Yields to `NPatch=yes` (where `#2971` keeps passive tech
+    /// buildings idle while letting real-house openings run unpaused); setting
+    /// `PauseUncapturedTechAnims=no` runs gamemd's path unchanged (unless Ares
+    /// is on).
     pub(crate) fn anim_power_policy(
         object: &crate::rules::object_type::ObjectType,
         entity: &crate::sim::game_entity::GameEntity,
         rules: &RuleSet,
     ) -> bool {
-        if rules.ares_form()
+        if (rules.ares_form()
+            || (rules.general.pause_uncaptured_tech_anims && !rules.npatch_fixes()))
             && object.needs_engineer
             && !entity.building.building_has_engineer.is_set()
         {
@@ -844,13 +853,24 @@ mod tests {
         }
     }
 
-    /// Ares 100143C0 (hook 0x4467D6): an unpowered-type `NeedsEngineer=`
-    /// building opens with its powered anims paused until an engineer
-    /// enters; stock leaves them running.
+    /// VERA improvement (`[General] PauseUncapturedTechAnims=`, default true)
+    /// and Ares 100143C0 (hook 0x4467D6): an unpowered-type `NeedsEngineer=`
+    /// building opens with its powered anims paused until an engineer enters;
+    /// explicit `PauseUncapturedTechAnims=no` leaves stock running unpaused.
     #[test]
     fn needs_engineer_opening_pauses_until_engineered() {
-        let rules = rules(100, "NeedsEngineer=yes");
+        let mut rules = rules(100, "NeedsEngineer=yes");
         let (mut sim, id) = building(100);
+        let neutral = sim.interner.intern("A");
+        let americans = sim.interner.intern("Americans");
+        sim.houses
+            .register(crate::sim::house_state::HouseState::new(
+                neutral, 0, None, false, 0, 10,
+            ));
+        sim.houses
+            .register(crate::sim::house_state::HouseState::new(
+                americans, 1, None, true, 0, 10,
+            ));
         sim.grand_opening(
             id,
             false,
@@ -860,7 +880,46 @@ mod tests {
             &mut crate::sim::world::FrameEffects::default(),
         );
         let anim = sim.entities().get(id).unwrap().building_art.anim_slots[3].unwrap();
-        assert_eq!(sim.anim(anim).unwrap().runtime().paused, rules.ares_form());
+        assert!(
+            sim.anim(anim).unwrap().runtime().paused,
+            "default PauseUncapturedTechAnims pauses unengineered opening anim"
+        );
+        // Capturing/owner change sets HasEngineer and resumes the paused anim.
+        sim.change_owner_with_rules(
+            id,
+            americans,
+            &rules,
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+        assert!(
+            !sim.anim(anim).unwrap().runtime().paused,
+            "capture resumes the powered opening anim"
+        );
+
+        // Explicit `PauseUncapturedTechAnims=no` runs gamemd's path unchanged
+        // (unpaused in stock, still paused under Ares).
+        rules.general.pause_uncaptured_tech_anims = false;
+        let (mut stock_sim, stock_id) = building(100);
+        stock_sim.grand_opening(
+            stock_id,
+            false,
+            true,
+            &rules,
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+        let stock_anim = stock_sim
+            .entities()
+            .get(stock_id)
+            .unwrap()
+            .building_art
+            .anim_slots[3]
+            .unwrap();
+        assert_eq!(
+            stock_sim.anim(stock_anim).unwrap().runtime().paused,
+            rules.ares_form()
+        );
     }
 
     #[test]

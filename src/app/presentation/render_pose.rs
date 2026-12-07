@@ -66,6 +66,7 @@ impl RenderPose {
     /// placed as `high_terrain` says.
     pub(crate) fn read(
         entity: &GameEntity,
+        ion_blast_lift: i8,
         frame: u32,
         high_terrain: crate::render::locomotor_visual::HighTerrainLift,
     ) -> Self {
@@ -85,7 +86,7 @@ impl RenderPose {
                 .as_ref()
                 .and_then(|l| l.rocket_runtime())
                 .map_or(0., |r| r.draw_pitch()),
-            visual_lift: f32::from(entity.ion_blast_lift_pixels()),
+            visual_lift: f32::from(ion_blast_lift),
             recoil: entity.voxel_recoil(),
             slope: crate::sim::movement::slope_transition::phase_for_entity(
                 entity,

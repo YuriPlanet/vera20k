@@ -212,7 +212,14 @@ impl ScreenPickSource for PresentedWorld<'_> {
             return (x, y);
         }
         let (x, y) = crate::render::locomotor_visual::screen_position(entity, self.high_terrain);
-        (x, y - f32::from(entity.ion_blast_lift_pixels()))
+        (
+            x,
+            y - f32::from(
+                self.sim
+                    .entities()
+                    .ion_blast_lift_pixels(entity.stable_id()),
+            ),
+        )
     }
 }
 impl PickWorld for PresentedWorld<'_> {

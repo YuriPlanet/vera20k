@@ -25,6 +25,7 @@ pub(crate) use building_missions::AresPrismForwarding;
 pub(crate) use building_missions::PendingBuildingFire;
 pub(crate) use building_missions::PrismSupport;
 pub(crate) use building_missions::queue_and_commence;
+pub(crate) use building_missions::scatter_exit_bib_neighbour;
 pub use building_missions::{BuildingDelayedFire, DelayedFire};
 pub(crate) use common_body::ai_alive;
 #[cfg(all(test, tests_sim_world_techno))]
@@ -45,7 +46,7 @@ use common_body::unit_techno_bracket;
 pub(super) use common_body::{
     allied_target_drops, behind_indicator_cell, behind_indicator_coord, combat_damage_heals,
     house_heal_frame, house_heals, illegal_target_drop_frame, off_mission_clear_drops, stage_step,
-    target_reach_asks,
+    target_reach_acts,
 };
 pub(crate) use foot_patrol::PatrolPost;
 mod mission_handlers;
@@ -186,8 +187,9 @@ pub(crate) fn wave_update_context(
     let owner_fire_coordinate = owner.and_then(|entity| {
         let object = interner.object_type(entity.type_ref(), rules)?;
         // GetFLH(0, null) still mirrors by the owner's current burst
-        // parity (+0x3B8, `0x006F3C82`), as FireAt's own call does.
-        let burst_index = (entity.seldom.weapon_burst.index() & 1) as u8;
+        // parity (+0x3B8, `0x006F3C82`), as FireAt's own call does; the full
+        // burst index also selects a Phobos extra turret.
+        let burst_index = entity.seldom.weapon_burst.index();
         Some(
             crate::sim::combat::fire_coord::fire_coordinate(
                 entities,
@@ -979,6 +981,7 @@ impl Simulation {
                 return outcome;
             }
             Some(ObjectKind::ParticleSystem) => {
+                let _particles = crate::sim::frame_profile::particle_area();
                 crate::sim::particles::system_ai::tick_particle_system(
                     self,
                     rules,
@@ -1069,42 +1072,46 @@ impl Simulation {
             }
         }
 
+        // The class blocks below read the category column once: nothing
+        // before the building's dispatcher can remove the object, and a
+        // removed object's blocks are skipped as before (VERA-only reads).
+        let mut category = self.substrate.entities.category_of(id);
         // Building43FB20 samples its operational edge before delayed Health0
         // cleanup. A live dying-animation diversion must not skip that edge.
         // An edge runs the4549B0 dispatcher, then43FBEF stores the sample;
         // `Simulation::visit_building_operational_for_test` repeats this order
-        // for the tests that visit one building.
-        if let Some(operational) = visit_building_operational(
-            &self.substrate.entities,
-            &self.interner,
-            &self.session,
-            &self.fog,
-            &self.house_alliances,
-            &mut self.sound_events,
-            &self.houses,
-            &self.map,
-            &self.power_states,
-            &self.super_weapons,
-            id,
-            rules,
-            &mut ctx.effects,
-        ) {
+        // for the tests that visit one building. Any other class answers no
+        // edge there.
+        if category == Some(EntityCategory::Structure)
+            && let Some(operational) = visit_building_operational(
+                &self.substrate.entities,
+                &self.interner,
+                &self.session,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.sound_events,
+                &self.houses,
+                &self.map,
+                &self.power_states,
+                &self.super_weapons,
+                id,
+                rules,
+                &mut ctx.effects,
+            )
+        {
             self.dispatch_building_operational(id, rules, ctx.overlay_registry, &mut ctx.effects);
             super::gap_generator::store_last_operational(
                 &mut self.substrate.entities,
                 id,
                 operational,
             );
+            // The dispatcher's callbacks may have removed the building.
+            category = self.substrate.entities.category_of(id);
         }
         // `BuildingClass_AI_Radiation @ 0x43FB23` follows that edge sample and
-        // runs for every live building each frame. Phobos owns the branch;
-        // retail leaves buildings untouched by radiation.
-        #[cfg(feature = "phobos")]
-        if self
-            .substrate
-            .entities
-            .get(id)
-            .is_some_and(|entity| entity.category() == EntityCategory::Structure)
+        // runs for every live building each frame. The function keeps the
+        // retail path inert while the game's Phobos switch is off.
+        if category == Some(EntityCategory::Structure)
             && let Some(receipt) = crate::sim::combat::world_receiver::apply_building_radiation(
                 self,
                 rules,
@@ -1118,12 +1125,8 @@ impl Simulation {
         }
         // `UnitClass::AI` opens with an offline Unit's sparks
         // (`0x007360C9..0x007361A4`), ahead of its tube and Temporal tests.
-        if self
-            .substrate
-            .entities
-            .get(id)
-            .is_some_and(|entity| entity.category() == EntityCategory::Unit)
-        {
+        // A Unit took none of the building blocks above, so it still stands.
+        if category == Some(EntityCategory::Unit) {
             deactivated_unit_sparks(
                 &mut self.substrate,
                 &self.interner,
@@ -1408,12 +1411,12 @@ fn techno_ai_shell(
     // Unit7363C9..7363DE precedes Hunt/Ready/Foot AI, after the existing
     // Tube, death and Temporal entry gates. Limboed Units have no Logic visit.
     if category == EntityCategory::Unit
-        && let Some(entity) = sim
+        && let Some(counter) = sim
             .substrate
             .entities
-            .get_mut_if(id, |entity| entity.unit_firing_counter.counting())
+            .unit_firing_counter_mut_if(id, |counter| counter.counting())
     {
-        crate::sim::animation::tick_unit_firing_counter(entity);
+        crate::sim::animation::tick_unit_firing_counter(counter);
     }
     // Unit736465/736473 and Infantry51BC1C/51BC51 run Ready/Commence
     // before Foot -> Techno AI. Commence clears+C4; Techno6FA646..655 then
@@ -1464,14 +1467,17 @@ fn techno_ai_shell(
     // Techno category. object_ai_visit_one excludes the entry-active Tube leaf
     // before this common owner. Actual health and this retained estimate differ.
     let frame = sim.session.binary_frame();
-    if let Some(entity) = sim.substrate.entities.get_mut_if(id, |entity| {
-        entity
-            .estimated_health
-            .recovers(entity.health.current(), frame)
-    }) {
-        entity
-            .estimated_health
-            .recover(entity.health.current(), frame);
+    if let Some((slot, entity)) = sim.substrate.entities.get_in_hot_slot(id) {
+        let actual_health = entity.health.current();
+        if sim
+            .substrate
+            .entities
+            .estimated_health_at(slot)
+            .recovers(actual_health, frame)
+            && let Some(estimated) = sim.substrate.entities.estimated_health_mut(id)
+        {
+            estimated.recover(actual_health, frame);
+        }
     }
     match category {
         EntityCategory::Unit => {

@@ -31,6 +31,7 @@ use crate::sim::movement::foot_mark::foot_mark_put;
 use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::locomotor_owner::locomotor_mark_all_occupation_bits;
 use crate::sim::occupancy::HiddenOccupationGrid;
+use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
@@ -40,8 +41,11 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::StructureNavigationCells;
+use crate::sim::world::WorldMap;
 use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::lifecycle::discovery::discover_by_player;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::lifecycle::reveal::trace_lifecycle_for_test;
@@ -138,77 +142,161 @@ impl Simulation {
         }
     }
 
-    /// Mark(PUT) through the object's vt+0x124: `FootClass::Mark`
-    /// ([`crate::sim::movement::foot_mark::foot_mark_put`]) for Infantry, Unit and Aircraft, the
-    /// building transaction below for a Structure, whose CellPUT discovers it
-    /// for the player at once ([`super::discovery::discover_by_player`]).
+    /// Test composite for [`begin_mark_entity_put`] +
+    /// [`mark_building_cell_put`] + [`Self::finish_building_put`]
+    /// (production DRAINs: `exit_land`, `try_reveal_entity_with_context`,
+    /// `change_owner_inherited`).
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn mark_entity_put(
         &mut self,
         stable_id: u64,
         mut context: UninitContext<'_>,
     ) -> bool {
-        let Some(entity) = self.substrate.entities.get(stable_id) else {
-            return false;
-        };
-        if entity.category() != EntityCategory::Structure {
-            return foot_mark_put(
-                self.playfield_bounds(),
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &self.interner,
-                &self.session,
-                &self.fog,
-                &mut self.lifecycle_test_events,
-                &mut self.houses,
-                &mut self.map.zone_grid,
-                &mut self.map.path_grid,
-                &self.map.structure_navigation_cells,
-                &mut self.map.resolved_terrain,
-                &mut self.map.overlay_grid,
-                &mut self.power_states,
-                &self.trigger_runtime,
-                stable_id,
-                context.rules,
-                context.registry(),
-            );
-        }
-        let Some(put) = begin_building_put(
-            &mut self.substrate.entities,
-            context.terrain().or(self.map.resolved_terrain.as_ref()),
+        match begin_mark_entity_put(
+            self.playfield_bounds(),
+            &mut self.substrate,
+            &self.interner,
+            &self.session,
+            &self.object_placement_scope,
+            &self.fog,
+            &mut self.lifecycle_test_events,
+            &mut self.houses,
+            &mut self.map,
+            &mut self.power_states,
+            &self.trigger_runtime,
             stable_id,
-        ) else {
-            return false;
-        };
-        if let Some(layer) = put.layer {
-            for &(rx, ry) in &put.cells {
-                self.substrate
-                    .occupancy
-                    .add(rx, ry, stable_id, layer, None, put.insertion);
-                discover_by_player(
-                    &mut self.substrate.entities,
-                    &mut self.substrate.call_follow_ups,
-                    &self.interner,
-                    &self.session,
-                    &self.object_placement_scope,
-                    &self.fog,
-                    &mut self.houses,
-                    &self.map,
-                    &mut self.power_states,
-                    &self.trigger_runtime,
-                    stable_id,
-                    Some((rx, ry)),
-                    context.reborrow(),
-                );
-                // CellPUT's discovery, before the next cell's link.
-                self.apply_call_follow_ups(context.rules(), context.effects());
+            context.reborrow(),
+        ) {
+            MarkPut::Done(ok) => ok,
+            MarkPut::Building(put) => {
+                for index in 0..put.linked_cell_count() {
+                    mark_building_cell_put(
+                        &mut self.substrate.occupancy,
+                        &mut self.substrate.entities,
+                        &mut self.substrate.call_follow_ups,
+                        &self.interner,
+                        &self.session,
+                        &self.object_placement_scope,
+                        &self.fog,
+                        &mut self.houses,
+                        &self.map,
+                        &mut self.power_states,
+                        &self.trigger_runtime,
+                        stable_id,
+                        &put,
+                        index,
+                        context.reborrow(),
+                    );
+                    self.apply_call_follow_ups(context.rules(), context.effects());
+                }
+                self.finish_building_put(stable_id, put, context)
             }
         }
-        self.finish_building_put(stable_id, put, context)
     }
+}
 
+/// Mark(PUT) through the object's vt+0x124: `FootClass::Mark`
+/// ([`crate::sim::movement::foot_mark::foot_mark_put`]) for Infantry, Unit
+/// and Aircraft (`MarkPut::Done`), or the building transaction start for a
+/// Structure (`MarkPut::Building`), whose CellPUTs then run via
+/// [`mark_building_cell_put`] before [`Simulation::finish_building_put`].
+#[must_use = "for MarkPut::Building, run mark_building_cell_put + drain then finish_building_put"]
+pub(crate) fn begin_mark_entity_put(
+    playfield_bounds: Option<PlayfieldBounds>,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    object_placement_scope: &ObjectPlacementScope,
+    fog: &FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    houses: &mut Houses,
+    map: &mut WorldMap,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    stable_id: u64,
+    context: UninitContext<'_>,
+) -> MarkPut {
+    let Some(entity) = substrate.entities.get(stable_id) else {
+        return MarkPut::Done(false);
+    };
+    if entity.category() != EntityCategory::Structure {
+        return MarkPut::Done(foot_mark_put(
+            playfield_bounds,
+            object_placement_scope.depth(),
+            substrate,
+            interner,
+            session,
+            fog,
+            lifecycle_test_events,
+            houses,
+            &mut map.zone_grid,
+            &mut map.path_grid,
+            &map.structure_navigation_cells,
+            &mut map.resolved_terrain,
+            &mut map.overlay_grid,
+            power_states,
+            triggers,
+            stable_id,
+            context.rules,
+            context.registry(),
+        ));
+    }
+    match begin_building_put(
+        &mut substrate.entities,
+        context.terrain().or(map.resolved_terrain.as_ref()),
+        stable_id,
+    ) {
+        Some(put) => MarkPut::Building(put),
+        None => MarkPut::Done(false),
+    }
+}
+
+/// Link one footprint cell (`index`) of a Structure's `Mark(PUT)` and run
+/// its CellPUT `discover_by_player`, leaving its discovery follow-ups for
+/// the caller to drain before the next cell's link.
+pub(crate) fn mark_building_cell_put(
+    occupancy: &mut OccupancyGrid,
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    object_placement_scope: &ObjectPlacementScope,
+    fog: &FogState,
+    houses: &mut Houses,
+    map: &WorldMap,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    stable_id: u64,
+    put: &BuildingPut,
+    index: usize,
+    context: UninitContext<'_>,
+) {
+    let Some(layer) = put.layer else {
+        return;
+    };
+    let (rx, ry) = put.cells[index];
+    occupancy.add(rx, ry, stable_id, layer, None, put.insertion);
+    discover_by_player(
+        entities,
+        call_follow_ups,
+        interner,
+        session,
+        object_placement_scope,
+        fog,
+        houses,
+        map,
+        power_states,
+        triggers,
+        stable_id,
+        Some((rx, ry)),
+        context,
+    );
+}
+
+impl Simulation {
     /// [`finish_building_put`] with the world's owners: the tail both puts
     /// share.
-    fn finish_building_put(
+    pub(crate) fn finish_building_put(
         &mut self,
         stable_id: u64,
         put: BuildingPut,
@@ -492,9 +580,16 @@ fn finish_building_put(
         .is_some_and(|entity| entity.lifecycle.cell_marked)
 }
 
+/// Outcome of [`begin_mark_entity_put`].
+#[must_use = "for MarkPut::Building, run mark_building_cell_put + drain then finish_building_put"]
+pub(crate) enum MarkPut {
+    Done(bool),
+    Building(BuildingPut),
+}
+
 /// A Structure's Mark(PUT) as its cells are about to link
 /// ([`begin_building_put`]).
-struct BuildingPut {
+pub(crate) struct BuildingPut {
     cells: Vec<(u16, u16)>,
     layer: Option<crate::sim::movement::locomotor::MovementLayer>,
     insertion: CellListInsertion,
@@ -503,6 +598,17 @@ struct BuildingPut {
     current_cell: (u16, u16),
     width: u16,
     height: u16,
+}
+
+impl BuildingPut {
+    /// Number of footprint cells that need CellPUT occupancy + discovery.
+    pub(crate) fn linked_cell_count(&self) -> usize {
+        if self.layer.is_some() {
+            self.cells.len()
+        } else {
+            0
+        }
+    }
 }
 
 /// The building transaction's start (Building Mark `0x0043F180`): an
