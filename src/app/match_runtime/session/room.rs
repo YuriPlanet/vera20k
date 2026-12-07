@@ -306,7 +306,9 @@ impl MatchSession {
     /// The host keeps a VERA room's players past the map's seats where they
     /// can play: while it shares bases ([`Self::network_shares_bases`]).
     /// Once it no longer does, its AI there leave and its people there watch
-    /// from those rows, in a mode that has spectators.
+    /// from those rows, in a mode that has spectators. A watcher holds no
+    /// start: the launch would give a watcher's start to its view, and move
+    /// the House that plays there.
     pub(super) fn keep_to_map_seats(&mut self) -> anyhow::Result<()> {
         if !self.host || !self.network_several_observers() {
             return Ok(());
@@ -331,6 +333,7 @@ impl MatchSession {
         for human in &mut launch.humans {
             if human.raw_slot_index.is_some_and(|row| row >= seats) {
                 human.set_observer(true);
+                human.slot.start_position = crate::skirmish_launch::LaunchStartPosition::Auto;
             }
         }
         Ok(())

@@ -637,29 +637,63 @@ mod tests {
         assert_eq!(off(&house_seats(&launch)), [false; 3]);
     }
 
-    /// Turning Teams Off keeps the start the two people share, and sends
-    /// the AI on it back to Random: only Team Starts seats an AI beside
-    /// others.
+    /// On a four-start map with Teams set, rows 0 and 1, the AI in row 2
+    /// and a person seated past the map's seats in row 4 all hold start 3.
+    /// Turning Teams Off keeps it for the two who still play and sends the
+    /// AI back to Random: only Team Starts seats an AI beside others. The
+    /// person past the seats watches and holds no start, as does the guest
+    /// who then picks Watch: the launch would give a watcher's start to its
+    /// view and move the House that plays there.
     #[test]
-    fn teams_off_keeps_a_start_people_share() {
+    fn teams_off_keeps_a_start_people_share_and_a_watcher_holds_none() {
         use crate::app::match_runtime::session::NetworkReturnContext;
+        let mut launch = shared_start_room();
+        let mut past = launch.humans[0].clone();
+        past.name = "Past".into();
+        past.raw_slot_index = Some(4);
+        launch.humans.push(past);
+        let mode = launch.mode.clone();
         let mut room = MatchSession::default();
         room.enter_network(NetworkReturnContext::Wol);
-        room.accept_network_setup(shared_start_room(), true, None, true)
+        room.accept_network_setup(launch, true, Some(7), true)
             .unwrap();
-        room.set_network_teams(None).unwrap();
-        let launch = room.network_setup().unwrap();
+        room.select_network_map(mode, "FOUR.MAP".into(), 4).unwrap();
+        room.set_network_spectators(true).unwrap();
         let start = LaunchStartPosition::Position(3);
-        assert!(
-            launch
+        let picks = [0, 1, 2, 4].map(|row| (row, SeatPick::Start(start)));
+        room.set_network_seat_picks(&picks).unwrap();
+        // Each person's watching and start, then the AI's.
+        let starts = |room: &MatchSession| {
+            let launch = room.network_setup().unwrap();
+            let people = launch
                 .humans
                 .iter()
-                .all(|human| human.slot.start_position == start)
-        );
-        assert_eq!(launch.opponents.len(), 1);
+                .map(|human| (human.is_observer(), human.slot.start_position));
+            let ai = launch.opponents.iter().map(|ai| (false, ai.start_position));
+            people.chain(ai).collect::<Vec<_>>()
+        };
+        room.set_network_teams(None).unwrap();
+        let random = LaunchStartPosition::Auto;
         assert_eq!(
-            launch.opponents[0].start_position,
-            LaunchStartPosition::Auto
+            starts(&room),
+            [
+                (false, start),
+                (false, start),
+                (true, random),
+                (false, random)
+            ]
+        );
+        let guest = room.network_setup().unwrap().humans[1].slot.clone();
+        room.accept_network_peer_choices(1, guest, true, None)
+            .unwrap();
+        assert_eq!(
+            starts(&room),
+            [
+                (false, start),
+                (true, random),
+                (true, random),
+                (false, random)
+            ]
         );
     }
 }

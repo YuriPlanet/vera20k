@@ -888,8 +888,8 @@ Join; a guest who picks no team watches instead, and with no spectator seat open
 host seats a newcomer on the team with the fewest players. With Teams Off the room is
 one box without a caption, free-for-all, and seats newcomers as gamemd does: turning
 Teams Off takes every player and AI off their team, the Team lists close and the host
-keeps a guest's team pick off a team. People keep a start they share, and an AI on a
-start someone else holds goes back to Random. Nothing new travels: guests send their picks as before, and a released guest, whose
+keeps a guest's team pick off a team. People who still play keep a start they share, and
+an AI on a start someone else holds goes back to Random. Nothing new travels: guests send their picks as before, and a released guest, whose
 team headers have Join too, takes a seat the same way. An older host still seats a
 newcomer on no team; a newer guest lists that player under a No team header without
 Join. A rollback seats newcomers as before.
@@ -908,7 +908,8 @@ Start Game keeps the start each person picked, whatever their team: the people o
 start play for its leader's team, and Team Starts seats the rest around them, or deals
 everyone a start again where the picks leave a team none. An AI keeps a start it shares
 only with its own team. Turning Teams Off, or picking a map or mode with fewer seats,
-makes the people past the seats watch rather than leave the room, and the AI there leave. Nothing new travels: the
+makes the people past the seats watch rather than leave the room, and the AI there leave.
+Anyone who comes to watch holds no start. Nothing new travels: the
 host's options carry each player's row and start as before, and a room of mixed versions
 cannot start. Online the lobby checks the map's starts against the bases the room needs,
 and the host's game checks the same count before it publishes and says the map is too
