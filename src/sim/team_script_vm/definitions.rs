@@ -11,6 +11,11 @@ use crate::sim::intern::InternedId;
 /// The place of a name without a definition.
 const NONE: u32 = u32::MAX;
 
+/// The most places a load makes room for. A saved name id past this many
+/// names is a damaged save's: no match interns millions of names. Such a
+/// save fails to load instead of taking memory for every id up to it.
+const MOST_PLACES: usize = 1 << 22;
+
 /// Definitions by interned name, in name order. Saved, and shown, as the
 /// map by name they answer as.
 ///
@@ -158,7 +163,16 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Definitions<T> {
         let map = BTreeMap::<InternedId, T>::deserialize(deserializer)?;
         let mut definitions = Self::default();
         if let Some((last, _)) = map.last_key_value() {
-            definitions.places = vec![NONE; last.index() as usize + 1];
+            let places = (last.index() as usize)
+                .checked_add(1)
+                .filter(|&places| places <= MOST_PLACES)
+                .ok_or_else(|| {
+                    <D::Error as serde::de::Error>::custom(format_args!(
+                        "a definition's name id {} is past any match's names",
+                        last.index()
+                    ))
+                })?;
+            definitions.places = vec![NONE; places];
         }
         for (place, (id, definition)) in map.into_iter().enumerate() {
             definitions.places[id.index() as usize] = place as u32;
@@ -235,5 +249,20 @@ mod tests {
             loaded.values().copied().collect::<Vec<_>>(),
             map.values().copied().collect::<Vec<_>>()
         );
+    }
+
+    /// A save naming a definition by an id past any match's names fails to
+    /// load, instead of taking memory for a place for every id up to it.
+    #[test]
+    fn a_save_naming_an_id_past_any_names_fails_to_load() {
+        for index in [u32::MAX, MOST_PLACES as u32] {
+            let saved = format!("{{\"{index}\":1}}");
+            assert!(
+                serde_json::from_str::<Definitions<i32>>(&saved).is_err(),
+                "name id {index}"
+            );
+        }
+        let loaded: Definitions<i32> = serde_json::from_str("{\"9\":1}").unwrap();
+        assert_eq!(loaded.get(&id(9)), Some(&1));
     }
 }
