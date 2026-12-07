@@ -1,5 +1,6 @@
 """Check that the scale map decodes to the full Size diamond with in-map start waypoints."""
 
+import configparser
 import math
 import unittest
 
@@ -80,6 +81,27 @@ class ScaleMapTests(unittest.TestCase):
         self.assertTrue(all(name in TREES and in_diamond(size, *cell) for cell, name in trees.items()))
         self.assertFalse(set(trees) & set(ore))
         self.assertGreater(min(math.dist(home, cell) for home in homes for cell in trees), 0.4 * pitch)
+
+    def test_dropship_map_lands_each_start_beside_its_own_base_from_away(self):
+        # A skirmish seats either player at either start, so each start needs
+        # its own team; action 7 creates the team at its TeamType waypoint, so
+        # that waypoint must be nearer no base than the landing is to its own.
+        ini = configparser.ConfigParser(strict=False, interpolation=None)
+        ini.optionxform = str
+        ini.read_string(build_map(80, 2, dropship=True))
+        cell = lambda index: divmod(int(ini['Waypoints'][str(index)]), 1000)[::-1]
+        dist = lambda a, b: max(abs(a[0] - b[0]), abs(a[1] - b[1]))
+        starts = {'A': cell(0), 'B': cell(1)}
+        teams = {ini[t]['House']: ini[t] for t in ini['TeamTypes'].values()}
+        self.assertEqual(set(teams), {'<Player @ A>', '<Player @ B>'})
+        for slot, start in starts.items():
+            team = teams[f'<Player @ {slot}>']
+            spawn = cell(ord(team['Waypoint']) - ord('A'))
+            landing = cell(int(ini[team['Script']]['0'].split(',')[1]))
+            self.assertLessEqual(dist(landing, start), 6, slot)
+            for other in starts.values():
+                self.assertGreater(dist(spawn, other), 20, slot)
+            self.assertTrue(any(f',{team.name},' in action for action in ini['Actions'].values()), slot)
 
     def test_match_map_needs_two_starts_far_enough_apart_for_their_bases(self):
         for size, starts in ((128, 1), (250, 64)):

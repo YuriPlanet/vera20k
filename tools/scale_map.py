@@ -787,12 +787,17 @@ PowerPlantEnhancer.MaxCount=2
     dropship_text, basic_extra = '', ''
     if dropship:
         sx, sy = start_cells[0]
-        landing = (sx + 6, sy)
-        if not in_diamond(size, *landing):
-            raise ValueError('dropship scene needs six clear cells right of start 0')
+        # Each start gets its own team, landing six cells right of that start:
+        # a skirmish or online match seats either player at either start.
+        # Action 7 creates the team at its TeamType waypoint, so both come in
+        # from the neutral top edge (waypoint 4), never over a base.
+        landings = [(x + 6, y) for x, y in start_cells]
+        entry = ((size + 4) // 2, (size + 4) // 2)
+        if not all(in_diamond(size, *cell) for cell in [*landings, entry]):
+            raise ValueError('dropship scene needs six clear cells right of each start')
         name = 'VERA Dropship Loadout Test'
         home_cell = 'HomeCell=0\n'
-        battle_waypoints = {2: landing}
+        battle_waypoints = {2: landings[0], 3: landings[1], 4: entry}
         basic_extra = ('StartingDropships=2\n'
                        'AllowableUnits=E1,E2,GGI,MTNK,HTNK,FV\n'
                        'AllowableUnitMaximums=3,3,2\n'
@@ -836,21 +841,38 @@ Name=Dropship
 
 [ScriptTypes]
 0=SCDS
+1=SCDB
 
 [SCDS]
-Name=Dropship landing
+Name=Dropship landing A
 0=3,2
 1=8,2
 
+[SCDB]
+Name=Dropship landing B
+0=3,3
+1=8,3
+
 [TeamTypes]
 0=TTDS
+1=TTDB
 
 [TTDS]
-Name=Dropship
+Name=Dropship A
 House=<Player @ A>
 TaskForce=TFDS
 Script=SCDS
-Waypoint=B
+Waypoint=E
+Max=5
+Priority=5
+TransportsReturnOnUnload=yes
+
+[TTDB]
+Name=Dropship B
+House=<Player @ B>
+TaskForce=TFDS
+Script=SCDB
+Waypoint=E
 Max=5
 Priority=5
 TransportsReturnOnUnload=yes
@@ -864,8 +886,8 @@ RDS1=1,13,0,3
 RDS2=1,13,0,40
 
 [Actions]
-RDS1=1,7,1,TTDS,0,0,0,0,A
-RDS2=1,7,1,TTDS,0,0,0,0,A
+RDS1=2,7,1,TTDS,0,0,0,0,A,7,1,TTDB,0,0,0,0,A
+RDS2=2,7,1,TTDS,0,0,0,0,A,7,1,TTDB,0,0,0,0,A
 
 [Tags]
 GDS1=0,Dropship 1,RDS1

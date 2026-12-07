@@ -108,6 +108,14 @@ The team type names the house whose loadout it carries: each house's own
 dropships carry that house's loadout. In skirmish use `<Player @ A>` and so
 on; in a campaign use the player's country.
 
+On a skirmish or multiplayer map, give **every start its own team**
+(`<Player @ A>`, `<Player @ B>`, ...), each with its own script landing
+beside that start, and fire all of them from the same trigger: any player
+can sit at any start, and each must get their own dropship. The team's
+`Waypoint=` is where the dropship appears (the reinforcement creates the
+team there), so put it on a map edge away from every base, never on
+another player's start, or the dropship arrives over the enemy base.
+
 ```ini
 [TeamTypes]
 0=TTDS
@@ -117,7 +125,7 @@ Name=Dropship
 House=<Player @ A>
 TaskForce=TFDS
 Script=SCDS
-Waypoint=B
+Waypoint=E    ; an edge waypoint away from every base
 Max=5
 Priority=5
 TransportsReturnOnUnload=yes

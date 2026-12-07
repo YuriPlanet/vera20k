@@ -26,6 +26,8 @@ Level=0.032
 0=100060
 1=60100
 2=100066
+3=60106
+4=42042
 
 [Terrain]
 19092=TREE10
@@ -3227,21 +3229,38 @@ Name=Dropship
 
 [ScriptTypes]
 0=SCDS
+1=SCDB
 
 [SCDS]
-Name=Dropship landing
+Name=Dropship landing A
 0=3,2
 1=8,2
 
+[SCDB]
+Name=Dropship landing B
+0=3,3
+1=8,3
+
 [TeamTypes]
 0=TTDS
+1=TTDB
 
 [TTDS]
-Name=Dropship
+Name=Dropship A
 House=<Player @ A>
 TaskForce=TFDS
 Script=SCDS
-Waypoint=B
+Waypoint=E
+Max=5
+Priority=5
+TransportsReturnOnUnload=yes
+
+[TTDB]
+Name=Dropship B
+House=<Player @ B>
+TaskForce=TFDS
+Script=SCDB
+Waypoint=E
 Max=5
 Priority=5
 TransportsReturnOnUnload=yes
@@ -3255,8 +3274,8 @@ RDS1=1,13,0,3
 RDS2=1,13,0,40
 
 [Actions]
-RDS1=1,7,1,TTDS,0,0,0,0,A
-RDS2=1,7,1,TTDS,0,0,0,0,A
+RDS1=2,7,1,TTDS,0,0,0,0,A,7,1,TTDB,0,0,0,0,A
+RDS2=2,7,1,TTDS,0,0,0,0,A,7,1,TTDB,0,0,0,0,A
 
 [Tags]
 GDS1=0,Dropship 1,RDS1
