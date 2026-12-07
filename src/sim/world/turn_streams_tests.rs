@@ -307,6 +307,173 @@ fn gattling_tails_stay_on_the_parallel_plan_with_the_same_frames() {
     assert_eq!(first_apart, None, "the first frame that differs");
 }
 
+/// Phase 1 plans side by side the visit of a steady object whose Move
+/// handler comes due while it moves (`world::parallel_ai`,
+/// `steady_ai::steady_move_handler`): the cadence drawn from its own turn
+/// stream and the dispatch timer armed. Tanks and soldiers of two human
+/// houses, with idle sleep on, cross the field and meet; every frame ends as
+/// it does when each such object goes to the serial walk.
+#[test]
+fn due_move_handlers_stay_on_the_parallel_plan_with_the_same_frames() {
+    let Some(fixture) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let rules = &fixture.rules;
+    let drive = |serial: bool| {
+        super::parallel_ai::serial_move_handler_for_test(serial);
+        let mut sim = standing_gis(rules, 0, true);
+        sim.sleep_idle_objects(true);
+        let mut orders = Vec::new();
+        for n in 0..6 {
+            for (kind, house, from, to) in [
+                ("MTNK", "Americans", 7, 22),
+                ("E1", "Americans", 9, 20),
+                ("HTNK", "Russians", 25, 10),
+                ("E2", "Russians", 23, 12),
+            ] {
+                let id = sim
+                    .spawn_object(kind, house, 6 + 3 * n, from, 0, rules)
+                    .expect("a soldier or tank spawns");
+                orders.push((house, id, 6 + 3 * n, to));
+            }
+        }
+        for (house, id, rx, ry) in orders {
+            let owner = sim.interner.intern(house);
+            crate::sim::world::command_schedule::queue_command(
+                &sim.session,
+                &mut sim.pending_commands,
+                &sim.local_commands,
+                &sim.dispatch_reserved_slots,
+                &mut sim.frame_command_admissions,
+                *sim.replaying_recorded_commands,
+                crate::sim::command::CommandEnvelope::new(
+                    owner,
+                    1,
+                    crate::sim::command::Command::Move {
+                        entity_id: id,
+                        target_rx: rx,
+                        target_ry: ry,
+                    },
+                ),
+            );
+        }
+        let hashes: Vec<u64> = (0..240)
+            .map(|_| {
+                frame(&mut sim, rules);
+                sim.state_hash()
+            })
+            .collect();
+        super::parallel_ai::serial_move_handler_for_test(false);
+        (hashes, sim.steady_move_handlers())
+    };
+    let (planned, handlers) = drive(false);
+    assert!(
+        handlers > 100,
+        "{handlers} Move handlers ran with their planned visit"
+    );
+    let (serial, none) = drive(true);
+    assert_eq!(
+        none, 0,
+        "the switch sends every due handler to the serial walk"
+    );
+    let first_apart = planned.iter().zip(&serial).position(|(a, b)| a != b);
+    assert_eq!(first_apart, None, "the first frame that differs");
+}
+
+/// A pending voice is one peer's: the sound player names the units whose
+/// line waits on their next visit, and only on the peer that hears them.
+/// A peer whose player hears every American unit's voice plays every frame
+/// as a twin that hears nothing, while the two sides march into each other,
+/// scan, fire and plan, count and commit their visits side by side.
+#[test]
+fn a_peers_pending_voices_leave_its_frames_as_a_silent_peers() {
+    let Some(fixture) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let rules = &fixture.rules;
+    let drive = |voices: bool| {
+        let mut sim = standing_gis(rules, 0, true);
+        sim.sleep_idle_objects(true);
+        let americans = sim.interner.intern("Americans");
+        let mut orders = Vec::new();
+        for n in 0..6 {
+            for (kind, house, from, to) in [
+                ("MTNK", "Americans", 7, 22),
+                ("E1", "Americans", 9, 20),
+                ("HTNK", "Russians", 25, 10),
+                ("E2", "Russians", 23, 12),
+            ] {
+                let id = sim
+                    .spawn_object(kind, house, 6 + 3 * n, from, 0, rules)
+                    .expect("a soldier or tank spawns");
+                orders.push((house, id, 6 + 3 * n, to));
+            }
+        }
+        for (house, id, rx, ry) in orders {
+            let owner = sim.interner.intern(house);
+            crate::sim::world::command_schedule::queue_command(
+                &sim.session,
+                &mut sim.pending_commands,
+                &sim.local_commands,
+                &sim.dispatch_reserved_slots,
+                &mut sim.frame_command_admissions,
+                *sim.replaying_recorded_commands,
+                crate::sim::command::CommandEnvelope::new(
+                    owner,
+                    1,
+                    crate::sim::command::Command::Move {
+                        entity_id: id,
+                        target_rx: rx,
+                        target_ry: ry,
+                    },
+                ),
+            );
+        }
+        let mut heard = 0;
+        let hashes: Vec<u64> = (0..240)
+            .map(|_| {
+                if voices {
+                    let owners = sim
+                        .substrate
+                        .entities
+                        .values()
+                        .filter(|entity| entity.owner() == americans)
+                        .map(|entity| entity.stable_id())
+                        .collect();
+                    sim.prepare_unit_voice_visits(owners);
+                }
+                let commands = take_due_commands(&sim.session, &mut sim.pending_commands);
+                let output = sim
+                    .advance_app_frame(
+                        &commands,
+                        rules,
+                        33,
+                        super::TickLane::Ordinary,
+                        &mut super::FrameEffects::default(),
+                    )
+                    .expect("an ordinary frame");
+                heard += output
+                    .sound_events
+                    .iter()
+                    .filter(|event| matches!(event, super::SimSoundEvent::UnitVoiceVisit { .. }))
+                    .count();
+                sim.state_hash()
+            })
+            .collect();
+        (hashes, heard, sim.steady_move_handlers())
+    };
+    let (silent, none, handlers) = drive(false);
+    assert_eq!(none, 0, "a silent peer hears no voice");
+    assert!(
+        handlers > 100,
+        "{handlers} Move handlers ran with their planned visit"
+    );
+    let (voiced, heard, _) = drive(true);
+    assert!(heard > 300, "{heard} voice visits heard");
+    let first_apart = silent.iter().zip(&voiced).position(|(a, b)| a != b);
+    assert_eq!(first_apart, None, "the first frame that differs");
+}
+
 /// Phase 3 plans side by side the turn of an infantryman whose action's
 /// loop is over when the sequencer's default arm asks for the action
 /// playing, which `Do_Action` refuses: a walker's Walk, a standing man's
