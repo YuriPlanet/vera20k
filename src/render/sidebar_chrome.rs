@@ -1281,17 +1281,14 @@ fn build_theme_atlas(
     }
     all_entries.extend(extra_rendered.iter().map(|extra| &extra.rendered));
 
-    let atlas_width = all_entries.iter().map(|e| e.width).max().unwrap_or(1);
-    let atlas_height: u32 = all_entries
-        .iter()
-        .map(|e| e.height + CHROME_PADDING)
-        .sum::<u32>();
+    let max_dim = gpu.device().limits().max_texture_dimension_2d.max(1);
+    let sizes: Vec<(u32, u32)> = all_entries.iter().map(|e| (e.width, e.height)).collect();
+    let (shelf_cap, atlas_width, atlas_height) = plan_chrome_shelves(&sizes, max_dim);
     let mut rgba = vec![0u8; (atlas_width * atlas_height * 4) as usize];
-    let mut y = 0u32;
+    let mut cursor = ChromeShelfCursor::new(shelf_cap);
     let mut pack = |entry: &RenderedChromeEntry| -> SidebarChromeEntry {
-        let uv = blit_entry(&mut rgba, atlas_width, atlas_height, y, entry);
-        y += entry.height + CHROME_PADDING;
-        uv
+        let (dst_x, dst_y) = cursor.place(entry.width, entry.height);
+        blit_entry_at(&mut rgba, atlas_width, atlas_height, dst_x, dst_y, entry)
     };
     let command_bar = command_bar_art.map(&mut pack);
     let in_game_shell = in_game_shell_art.map(&mut pack);
@@ -1512,10 +1509,82 @@ fn parse_sidebar_shape(assets: &AssetManager, bytes: &[u8]) -> Option<ShpFile> {
     }
 }
 
+struct ChromeShelfCursor {
+    shelf_cap: u32,
+    x: u32,
+    y: u32,
+    shelf_h: u32,
+    used_w: u32,
+}
+
+impl ChromeShelfCursor {
+    fn new(shelf_cap: u32) -> Self {
+        Self {
+            shelf_cap: shelf_cap.max(1),
+            x: 0,
+            y: 0,
+            shelf_h: 0,
+            used_w: 1,
+        }
+    }
+
+    fn place(&mut self, width: u32, height: u32) -> (u32, u32) {
+        if self.x > 0 && self.x.saturating_add(width) > self.shelf_cap {
+            self.y = self.y.saturating_add(self.shelf_h + CHROME_PADDING);
+            self.x = 0;
+            self.shelf_h = 0;
+        }
+        let pos = (self.x, self.y);
+        self.used_w = self.used_w.max(self.x.saturating_add(width));
+        self.x = self.x.saturating_add(width + CHROME_PADDING);
+        self.shelf_h = self.shelf_h.max(height);
+        pos
+    }
+
+    fn dimensions(&self) -> (u32, u32) {
+        let height = self.y.saturating_add(self.shelf_h + CHROME_PADDING).max(1);
+        (self.used_w.max(1), height)
+    }
+}
+
+fn measure_chrome_shelves(sizes: &[(u32, u32)], shelf_cap: u32) -> (u32, u32) {
+    let mut cursor = ChromeShelfCursor::new(shelf_cap);
+    for &(width, height) in sizes {
+        cursor.place(width, height);
+    }
+    cursor.dimensions()
+}
+
+/// Choose a horizontal shelf width cap and resulting `(shelf_cap, width, height)`
+/// that fits within `max_dim`: starts at `max(widest_piece, 2048).min(max_dim)`
+/// and widens to `max_dim` if the packed height still exceeds `max_dim`.
+fn plan_chrome_shelves(sizes: &[(u32, u32)], max_dim: u32) -> (u32, u32, u32) {
+    let max_dim = max_dim.max(1);
+    let max_entry_w = sizes.iter().map(|&(w, _)| w).max().unwrap_or(1);
+    let mut shelf_cap = max_entry_w.max(2048).min(max_dim);
+    let (mut width, mut height) = measure_chrome_shelves(sizes, shelf_cap);
+    if height > max_dim && shelf_cap < max_dim {
+        shelf_cap = max_dim;
+        (width, height) = measure_chrome_shelves(sizes, shelf_cap);
+    }
+    (shelf_cap, width, height)
+}
+
 fn blit_entry(
     atlas_rgba: &mut [u8],
     atlas_width: u32,
     atlas_height: u32,
+    dst_y: u32,
+    entry: &RenderedChromeEntry,
+) -> SidebarChromeEntry {
+    blit_entry_at(atlas_rgba, atlas_width, atlas_height, 0, dst_y, entry)
+}
+
+fn blit_entry_at(
+    atlas_rgba: &mut [u8],
+    atlas_width: u32,
+    atlas_height: u32,
+    dst_x: u32,
     dst_y: u32,
     entry: &RenderedChromeEntry,
 ) -> SidebarChromeEntry {
@@ -1525,16 +1594,22 @@ fn blit_entry(
         if dst_row >= atlas_height {
             break;
         }
-        let dst_start = ((dst_row * atlas_width) * 4) as usize;
+        let dst_start = ((dst_row * atlas_width + dst_x) * 4) as usize;
         let len = (entry.width * 4) as usize;
-        if src_start + len <= entry.rgba.len() && dst_start + len <= atlas_rgba.len() {
+        if dst_x + entry.width <= atlas_width
+            && src_start + len <= entry.rgba.len()
+            && dst_start + len <= atlas_rgba.len()
+        {
             atlas_rgba[dst_start..dst_start + len]
                 .copy_from_slice(&entry.rgba[src_start..src_start + len]);
         }
     }
 
     SidebarChromeEntry {
-        uv_origin: [0.0, dst_y as f32 / atlas_height as f32],
+        uv_origin: [
+            dst_x as f32 / atlas_width as f32,
+            dst_y as f32 / atlas_height as f32,
+        ],
         uv_size: [
             entry.width as f32 / atlas_width as f32,
             entry.height as f32 / atlas_height as f32,
