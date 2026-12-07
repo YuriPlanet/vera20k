@@ -140,12 +140,14 @@ A part takes the animation of its own name (`body`, `turret`, `barrel1`, ..., an
 else the first animation not named for a part. The child objects under a part take the
 part's animation.
 
-- One animation for everything: when exporting, set Animation Mode to **Scene** and turn
-  off **Split Animation by Object**.
-- One for `body` and one for `turret`:
+- Driving animation only (`body`): when exporting, set Animation Mode to **Scene** and
+  turn off **Split Animation by Object**.
+- Firing animation (`turret`), or separate animations for `body` and `turret`:
   1. In the NLA editor, click **Push Down** on each animated object.
-  2. Double-click the tracks to rename them: every track of an object under `body` is
-     `body`, every one under `turret` is `turret`.
+  2. Double-click the tracks to rename them: every track of an object under `turret` is
+     `turret`, and any under `body` is `body`. (For a firing-only animation, name the
+     tracks `turret` and leave no unnamed clip, or `body` falls back to it and blocks
+     firing playback once the unit moves.)
   3. When exporting, set Animation Mode to **Actions** and Bake & Merge → Merge
      Animation to **NLA Track Names** (Blender 4.2 and 4.3 don't have this option;
      skip it there).
@@ -155,9 +157,9 @@ part's animation.
 | Animation | Playback |
 |---|---|
 | `body` | One frame every `WalkRate` frames (default 1) while the unit moves; one every `IdleRate` frames (default 0) while it stands, and with `IdleRate=0` it stays on its frame. Both keys go in the unit's `rulesmd.ini` section. |
-| `turret` | While `body` is on frame 0: one frame per game frame while it fires and reloads (a Gattling unit: while its rate is above 0), staying on its frame when firing stops. Otherwise: the `body`'s frame. |
+| `turret` | While `body` is on frame 0 (Blender's frame 1): one frame per game frame while it fires and reloads (a Gattling unit: while its rate is above 0), staying on its frame when firing stops. Otherwise: the `body`'s frame. |
 | `barrel` | The `body`'s frame. |
-| Shadow | Frame 0. |
+| Shadow | Frame 0 (Blender's frame 1). |
 
 Pick one of the two:
 

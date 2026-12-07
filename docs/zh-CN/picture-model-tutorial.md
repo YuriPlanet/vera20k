@@ -134,11 +134,13 @@ barrel            炮管，和 body 平级
 部件用和它同名的动画（`body`、`turret`、`barrel1`……，不分大小写），没有就用第一个
 不叫部件名的动画。部件下面的子物体跟部件用同一个动画。
 
-- 只有一套动画：导出时 Animation Mode 选 **Scene**，**Split Animation by Object**
-  不勾。
-- `body` 和 `turret` 各一套：
+- 只有移动动画（`body`）：导出时 Animation Mode 选 **Scene**，**Split Animation by
+  Object** 不勾。
+- 开火动画（`turret`），或 `body` 和 `turret` 各一套：
   1. 打开 NLA 编辑器，在每个有动画的物体上点 **Push Down**。
-  2. 双击轨道改名：`body` 下面物体的轨道都叫 `body`，`turret` 下面的都叫 `turret`。
+  2. 双击轨道改名：`turret` 下面物体的轨道都叫 `turret`，`body` 下面的都叫 `body`（只做开火
+     动画时把轨道改名为 `turret` 且不要留未按部件命名的动画，否则 `body` 会回退去播它，单位
+     一移动就播不到开火动画）。
   3. 导出时 Animation Mode 选 **Actions**，Bake & Merge → Merge Animation 选
      **NLA Track Names**（Blender 4.2、4.3 没有这一项，不用设）。
 
@@ -147,9 +149,9 @@ barrel            炮管，和 body 平级
 | 动画 | 播放 |
 |---|---|
 | `body` | 单位移动时每 `WalkRate` 帧前进一帧（默认 1）；停下时每 `IdleRate` 帧前进一帧（默认 0），`IdleRate=0` 时停在当前帧。这两个键写在 `rulesmd.ini` 的单位段。 |
-| `turret` | `body` 在第 0 帧时：开火和装填期间每帧前进一帧（加特林单位是转速大于 0 时），停火后停在当前帧。`body` 不在第 0 帧时：跟 `body` 同帧。 |
+| `turret` | `body` 在第 0 帧（Blender 里的第 1 帧）时：开火和装填期间每帧前进一帧（加特林单位是转速大于 0 时），停火后停在当前帧。`body` 不在第 0 帧时：跟 `body` 同帧。 |
 | `barrel` | 跟 `body` 同帧。 |
-| 影子 | 第 0 帧。 |
+| 影子 | 第 0 帧（Blender 里的第 1 帧）。 |
 
 两种做法二选一：
 
