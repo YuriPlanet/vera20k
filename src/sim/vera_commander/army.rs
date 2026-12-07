@@ -2430,7 +2430,9 @@ pub(crate) fn think(
         .into_iter()
         .filter(|unit| !boarding.contains(&unit.id))
         .collect();
-    // Flying transports drop infantry by enemy buildings.
+    // Flying transports drop combat infantry behind enemy lines in coordinated
+    // teams of up to 3 Nighthawks.
+    let barracks = super::production::Factories::of(view, profiles, rules, sim).barracks > 0;
     let lifts: Vec<&Own> = view
         .own
         .iter()
@@ -2454,6 +2456,9 @@ pub(crate) fn think(
             &lifts,
             &enemy_buildings,
             searching && fliers.is_empty(),
+            barracks,
+            raided,
+            army_force.value,
             log,
         )
     };
@@ -2462,7 +2467,6 @@ pub(crate) fn think(
         .into_iter()
         .filter(|unit| !dropping.contains(&unit.id))
         .collect();
-    let barracks = super::production::Factories::of(view, profiles, rules, sim).barracks > 0;
     let crewing = fill_carriers(
         sim,
         view,
@@ -4375,6 +4379,15 @@ fn seats_left(profile: &Profile, carrier: &Own, state: &ArmyState) -> i32 {
     }
 }
 
+pub(crate) fn lift_seats_needed(
+    view: &View,
+    profiles: &Profiles,
+    tuning: &BrainTuning,
+    state: &ArmyState,
+) -> i64 {
+    transports::lift_seats_needed(view, profiles, tuning, state)
+}
+
 /// The seats free in the army's carriers at home, by carrier type: each
 /// `Gunner=` carrier with its gunner's seat empty, and each seat to fire
 /// from in `OpenTopped=` ones; the carriers kept for repairers left out.
@@ -4898,6 +4911,12 @@ fn deploy_infantry(
     let mut place = None;
     let scout = state.scout;
     let boarding: Vec<u64> = state.boarding.keys().copied().collect();
+    let drop_boarding: Vec<u64> = state
+        .drops
+        .iter()
+        .filter(|drop| matches!(drop.leg, Leg::Boarding | Leg::Ready))
+        .flat_map(|drop| drop.passengers.iter().copied())
+        .collect();
     // The carriers at home that wait for their crew ([`fill_carriers`]).
     let waiting: Vec<&Own> = view
         .own
@@ -4918,6 +4937,7 @@ fn deploy_infantry(
             && !unit.docked
             && Some(unit.id) != scout
             && !boarding.contains(&unit.id)
+            && !drop_boarding.contains(&unit.id)
     }) {
         let Some(profile) = profiles.get(unit.type_id).filter(|profile| profile.deploys) else {
             continue;
@@ -4935,8 +4955,11 @@ fn deploy_infantry(
             continue;
         }
         let reach = profile.deployed_range + 1;
+        let is_raider = state.raiders.contains_key(&unit.id);
         let in_reach = view.seen.iter().any(|enemy| {
-            (enemy.kind.fights() || enemy.kind == Kind::Defense)
+            (enemy.kind.fights()
+                || enemy.kind == Kind::Defense
+                || (is_raider && enemy.kind == Kind::Building))
                 && distance_sq(enemy.cell, unit.cell) <= reach * reach
                 && !deck_between(
                     sim,

@@ -335,9 +335,11 @@ fall between two of those think together on the next one.
   (`HuntExposed=`). With `BlowBridges=yes`, tanks and other units with
   suitable shells can fire on a bridge carrying an enemy force. This is off
   by default. In a 96-match test round, all 15 attempts ended with the
-  bridge still standing. `AirDrops=` has its Nighthawks drop infantry by enemy
-  buildings, and `DropLessons=` has it shun a landing where a drop failed; drops
-  are off, since in matches between VERA AIs they cost more than they won.
+  bridge still standing. `AirDrops=` stages up to 3 Nighthawks loaded with
+  combat infantry (GIs, Guardian GIs, SEALs, Tanya — no engineers), randomly
+  deciding per phase whether to commit, flying together around known AA fire to
+  spaced rear-base landings and unloading simultaneously; `DropLessons=` shuns
+  landings where a drop failed.
 - **Coordinates multi-tactic play (`MultiTactics=`).** During large advances it
   splits a fast 3–6 unit flanking wing onto an outer secondary target away from
   the main front and varies main-army flanking routes even with `Routes=yes`;

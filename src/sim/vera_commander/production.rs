@@ -261,6 +261,9 @@ pub(crate) struct Situation {
     pub repair_carrier: Option<InternedId>,
     /// A drop would pay with a flying transport the army lacks.
     pub lift_wanted: bool,
+    /// Open seats across staged flying transports waiting at home for combat
+    /// drop infantry (`AirDrops=`).
+    pub lift_seats: i64,
     /// Each front weighs by the root of the army's edge there
     /// (`BalanceFronts=`).
     pub balance: bool,
@@ -836,6 +839,23 @@ pub(crate) fn plan(
                     Some(carrier),
                     true,
                 );
+            }
+            // When Nighthawk drop seats are waiting at home, train combat drop
+            // infantry (GIs, Guardian GIs, SEALs, Tanya — never engineers, spies,
+            // or dogs) without letting InfantryCredits/INFANTRY_SHARE stall them.
+            if situation.lift_seats > 0
+                && profile.kind == Kind::Infantry
+                && !profile.spy
+                && profile.size <= 2
+                && (profile.rate_vs_buildings() > 0 || profile.c4)
+                && infantry_share < 50
+            {
+                if profile.c4 {
+                    entry.0 = entry.0.saturating_mul(150) / 100;
+                }
+                if !seats {
+                    entry.4 = true;
+                }
             }
             scored.push(entry);
         }
