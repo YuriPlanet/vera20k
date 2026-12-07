@@ -91,8 +91,9 @@ pub(crate) struct IdleSleep {
     /// Steady objects' counted visits that recovered the estimated health
     /// (`world::steady_ai`, `world::parallel_ai`).
     pub(super) steady_recovers: u64,
-    /// Steady objects' counted visits on a sixteenth frame with a target,
-    /// whose illegal drop asked and kept it (`world::steady_ai`).
+    /// Steady objects' counted visits on a sixteenth frame with a target:
+    /// the illegal drop, asked first, keeps it (`world::steady_ai`,
+    /// `world::parallel_ai`). Check mode runs those visits and counts none.
     pub(super) steady_target_checks: u64,
     /// Quiet ground locomotor visits that took the resting fast path.
     pub(super) locomotor: u64,
@@ -267,8 +268,9 @@ impl Simulation {
         self.idle_sleep.steady_recovers
     }
 
-    /// How many steady objects' counted visits on a sixteenth frame kept a
-    /// target their illegal drop asked about so far (`world::steady_ai`).
+    /// How many steady objects' counted visits on a sixteenth frame held a
+    /// target the illegal drop keeps so far (`world::steady_ai`,
+    /// `world::parallel_ai`).
     pub fn steady_target_checks(&self) -> u64 {
         self.idle_sleep.steady_target_checks
     }

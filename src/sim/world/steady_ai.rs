@@ -489,7 +489,9 @@ pub(super) const fn planned_target_check() -> bool {
 }
 
 /// Whether steady `id`'s counted visit at `binary_frame` stands in for an
-/// illegal drop that asked and kept the target (`idle_sleep`'s count).
+/// illegal drop that keeps the target (`idle_sleep`'s count): a sixteenth
+/// frame with a target, whether the question reached GetFireError or
+/// returned first (an unresolved target, Capture or Sabotage).
 pub(super) fn counted_target_check(entities: &EntityStore, binary_frame: u32, id: u64) -> bool {
     super::techno_ai::illegal_target_drop_frame(binary_frame)
         && entities
