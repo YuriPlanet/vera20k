@@ -48,9 +48,7 @@ use crate::sim::game_entity::copy_ares_emp_to_undeployed;
 use crate::sim::game_entity::{GameEntity, GeneratedTechnoInit, TechnoConstructorInit};
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::house_diplomacy::computer_paranoid;
-#[cfg(feature = "phobos")]
 use crate::sim::house_tracking::begin_phobos_map_objects;
-#[cfg(feature = "phobos")]
 use crate::sim::house_tracking::finish_phobos_map_objects;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
@@ -509,8 +507,11 @@ impl Simulation {
         // PostMapInit68691C clears that context for starting-unit callbacks,
         // which use the separate runtime spawn path. This projection retains
         // the same admission context through all constructor/Unlimbo callbacks.
-        #[cfg(feature = "phobos")]
-        begin_phobos_map_objects(&mut self.substrate.phobos_limbo_control, &mut self.houses);
+        begin_phobos_map_objects(
+            &mut self.substrate.phobos_limbo_control,
+            &mut self.houses,
+            rules.phobos(),
+        );
         let bracket = self.object_placement_scope.open();
         let result = 'placement: {
             let mut count: u32 = 0;
@@ -969,11 +970,11 @@ impl Simulation {
             Ok(count)
         };
         self.object_placement_scope.close(bracket);
-        #[cfg(feature = "phobos")]
         finish_phobos_map_objects(
             &self.substrate.entities,
             &mut self.substrate.phobos_limbo_control,
             &mut self.houses,
+            rules.phobos(),
         );
         result
     }

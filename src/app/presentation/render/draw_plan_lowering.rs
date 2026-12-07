@@ -425,7 +425,7 @@ pub(crate) enum ObjectExtrasRun {
         group_text: std::ops::Range<u32>,
         /// Phobos digital display text: per-entry backing/glyph ranges in
         /// list order (rectangles, then glyphs).
-        digital_text: Vec<(std::ops::Range<u32>, std::ops::Range<u32>)>,
+        digital_text: Vec<(u32, std::ops::Range<u32>, std::ops::Range<u32>)>,
         /// Phobos digital display custom-SHP glyphs: catalog index and the
         /// uploaded instance index, in emission order.
         digital_shapes: Vec<(u32, u32)>,
@@ -772,13 +772,29 @@ pub(crate) fn lower_object_instances(plan: PlannedObjects) -> [ObjectLayerPass; 
                 // text: the same GAME.FNT material, drawn in list order.
                 let mut digital_text =
                     Vec::with_capacity(strip.digital_text.len() + strip.info_text.len());
-                for text in strip.digital_text.into_iter().chain(strip.info_text) {
+                for (catalog, text) in strip.digital_text {
                     let rectangles_start = lowered.extras_instances.len() as u32;
                     lowered.extras_instances.extend(text.rectangles);
                     let rectangles_end = lowered.extras_instances.len() as u32;
                     lowered.extras_instances.extend(text.text);
                     let text_end = lowered.extras_instances.len() as u32;
-                    digital_text.push((rectangles_start..rectangles_end, rectangles_end..text_end));
+                    digital_text.push((
+                        catalog,
+                        rectangles_start..rectangles_end,
+                        rectangles_end..text_end,
+                    ));
+                }
+                for text in strip.info_text {
+                    let rectangles_start = lowered.extras_instances.len() as u32;
+                    lowered.extras_instances.extend(text.rectangles);
+                    let rectangles_end = lowered.extras_instances.len() as u32;
+                    lowered.extras_instances.extend(text.text);
+                    let text_end = lowered.extras_instances.len() as u32;
+                    digital_text.push((
+                        u32::MAX,
+                        rectangles_start..rectangles_end,
+                        rectangles_end..text_end,
+                    ));
                 }
                 let digital_shapes = strip
                     .digital_shapes
