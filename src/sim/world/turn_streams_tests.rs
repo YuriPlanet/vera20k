@@ -202,6 +202,111 @@ fn shooters_take_the_fire_decisions_phase_3_made_while_they_hold() {
     assert_eq!(first_apart, None, "the first frame that differs");
 }
 
+/// One frame, as [`frame`]; what it leaves: the sound events it made.
+fn frame_sounds(sim: &mut Simulation, rules: &RuleSet) -> Vec<super::SimSoundEvent> {
+    let commands = take_due_commands(&sim.session, &mut sim.pending_commands);
+    sim.advance_app_frame(
+        &commands,
+        rules,
+        33,
+        super::TickLane::Ordinary,
+        &mut super::FrameEffects::default(),
+    )
+    .expect("an ordinary frame")
+    .sound_events
+}
+
+/// Each Gattling loop's events in `events`, in order, the report's pick
+/// aside: a Main draw, which the plan's commit makes in its own order.
+fn gattling_loop_events(events: &[super::SimSoundEvent]) -> BTreeMap<u64, Vec<String>> {
+    let mut loops = BTreeMap::<u64, Vec<String>>::new();
+    for event in events {
+        let (owner, what) = match event {
+            super::SimSoundEvent::GattlingLoop { owner, world, .. } => {
+                (*owner, format!("loop at {world:?}"))
+            }
+            super::SimSoundEvent::GattlingLoopStop { owner } => (*owner, "stop".to_owned()),
+            super::SimSoundEvent::GattlingLoopRelease { owner } => (*owner, "release".to_owned()),
+            _ => continue,
+        };
+        loops.entry(owner).or_default().push(what);
+    }
+    loops
+}
+
+/// One frame of [`gattling_tails_stay_on_the_parallel_plan_with_the_same_frames`]:
+/// the state hash, each tank's `+0x148` turret frame (outside the hash),
+/// Main's state (each report's pick is a draw on it, in the plan's order, so
+/// only their count shows) and each Gattling loop's events.
+type GattlingFrame = (u64, Vec<String>, u64, BTreeMap<u64, Vec<String>>);
+
+/// Phase 3 plans side by side the firing-update tail of a Gattling that does
+/// not fire this frame (`combat::parallel_fire::GattlingTail`): its stage
+/// charges while it faces, rearms or turns, and winds down once its target
+/// is gone. Retail Gattling Tanks shoot down conscripts and stand; every frame
+/// ends as it does when each Gattling goes to the serial walk, turret frames
+/// and Main's draws included, and each loop hears the same events.
+#[test]
+fn gattling_tails_stay_on_the_parallel_plan_with_the_same_frames() {
+    let Some(fixture) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let rules = &fixture.rules;
+    let fight = |serial: bool| {
+        crate::sim::combat::parallel_fire::serial_gattling_tail_for_test(serial);
+        let mut sim = standing_gis(rules, 0, true);
+        let tanks: Vec<u64> = (0..4)
+            .map(|n| {
+                sim.spawn_object("YTNK", "Americans", 8 + 4 * n, 12, 0, rules)
+                    .expect("a Gattling Tank spawns")
+            })
+            .collect();
+        for n in 0..6 {
+            sim.spawn_object("E2", "Russians", 7 + 3 * n, 17, 0, rules)
+                .expect("a conscript spawns");
+        }
+        let frames: Vec<GattlingFrame> = (0..300)
+            .map(|_| {
+                let events = frame_sounds(&mut sim, rules);
+                let turrets = tanks
+                    .iter()
+                    .map(|&id| format!("{:?}", sim.substrate.entities.turret_anim_frame(id)))
+                    .collect();
+                (
+                    sim.state_hash(),
+                    turrets,
+                    sim.main_rng.state(),
+                    gattling_loop_events(&events),
+                )
+            })
+            .collect();
+        crate::sim::combat::parallel_fire::serial_gattling_tail_for_test(false);
+        let russians = sim.interner.get("Russians").expect("the arena's house");
+        let standing = sim
+            .substrate
+            .entities
+            .values()
+            .filter(|entity| entity.owner() == russians && entity.health.current() > 0)
+            .count();
+        (frames, sim.gattling_tails_planned(), standing)
+    };
+    let (planned, (tails, charging), standing) = fight(false);
+    assert!(
+        charging > 50 && tails - charging > 200,
+        "{tails} Gattling tails planned side by side, {charging} of them charging"
+    );
+    assert_eq!(standing, 1, "the tanks shot every conscript down, the plant stands");
+    let heard = planned
+        .iter()
+        .map(|(.., loops)| loops.values().flatten().count())
+        .sum::<usize>();
+    assert!(heard > 300, "{heard} loop events");
+    let (serial, (none, _), _) = fight(true);
+    assert_eq!(none, 0, "the switch sends every Gattling to the serial walk");
+    let first_apart = planned.iter().zip(&serial).position(|(a, b)| a != b);
+    assert_eq!(first_apart, None, "the first frame that differs");
+}
+
 /// Phase 1 plans side by side the visit of a steady object whose Move
 /// handler comes due while it moves (`world::parallel_ai`,
 /// `steady_ai::steady_move_handler`): the cadence drawn from its own turn
