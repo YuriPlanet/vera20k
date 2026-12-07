@@ -11,16 +11,14 @@
 //! endless is the Ctrl + left click repeat (`build_repeat`), hold is SUSPEND
 //! and cancel ABANDON_ALL. The factory's own `[General]
 //! MaximumQueuedObjects=` and build-limit checks still decide every copy.
+//! `dispatch::apply_cameo_menu` carries a choice out.
 
 // Its callers are the touch HUD and the original sidebar's touch controls,
 // both Android's; the menu's rules stay testable everywhere.
 #![cfg_attr(not(target_os = "android"), allow(dead_code))]
 
-use crate::app::input::{build_repeat, commands, dispatch, sidebar_eva};
-use crate::app::state::AppState;
-use crate::app::ui_sound::{UiSound, UiSounds};
-use crate::sim::production::{BuildQueueState, ProductionCategory};
-use crate::ui::sidebar::SidebarAction;
+use crate::app::input::build_repeat;
+use crate::sim::production::ProductionCategory;
 
 /// One choice of the menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,193 +57,14 @@ pub(crate) fn offers(category: ProductionCategory, action: CameoMenuAction, batc
     }
 }
 
-/// The production strip `type_id` builds on, in the scenario's rules.
-pub(crate) fn category(state: &AppState, type_id: &str) -> Option<ProductionCategory> {
-    rules(state)
+/// The production strip `type_id` builds on, in `rules`.
+pub(crate) fn category(
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    type_id: &str,
+) -> Option<ProductionCategory> {
+    rules
         .and_then(|rules| rules.object(type_id))
         .map(crate::sim::production::category_for_object)
-}
-
-/// Carry out `action` on `type_id`'s cameo, which must be on the shown strip
-/// (its left press reads it).
-pub(crate) fn apply(state: &mut AppState, type_id: &str, action: CameoMenuAction) {
-    let Some(category) = category(state, type_id) else {
-        return;
-    };
-    if !offers(category, action, state.settings.shift_queue())
-        || crate::app::input::campaign_input::is_locked(&state.match_state)
-    {
-        return;
-    }
-    match action {
-        CameoMenuAction::Build(count) => {
-            state.match_state.input.build_repeat.stop(type_id);
-            // On a held build the press only resumes it, so all `count`
-            // copies follow as PRODUCE events.
-            let held = queue_states(state, type_id).contains(&BuildQueueState::Paused);
-            press(state, type_id);
-            let more = if held { count } else { count - 1 };
-            if count > 1 && more > 0 {
-                queue(state, type_id, more);
-            }
-        }
-        CameoMenuAction::Endless => {
-            // The checked row turns the repeat off again, as a second Ctrl +
-            // left click does (`dispatch::sidebar`), and builds nothing.
-            if state.match_state.input.build_repeat.stop(type_id) {
-                let mut sounds = UiSounds::default();
-                sounds.push(UiSound::GuiBuild);
-                play(state, sounds);
-                return;
-            }
-            state.match_state.input.build_repeat.toggle(type_id);
-            // A held build goes on; an idle strip starts the first copy now,
-            // and `build_repeat::top_up` keeps one more waiting.
-            press(state, type_id);
-        }
-        CameoMenuAction::Hold => {
-            state.match_state.input.build_repeat.stop(type_id);
-            if queue_states(state, type_id).contains(&BuildQueueState::Building) {
-                let mut sounds = UiSounds::default();
-                let source = rules_source(state);
-                commands::suspend_build(
-                    &state.platform,
-                    &state.renderer,
-                    &state.diag,
-                    &state.frontend,
-                    &mut state.match_state,
-                    source,
-                    &state.shell_rules,
-                    &state.strings,
-                    &mut sounds,
-                    &state.settings,
-                    type_id,
-                );
-                sounds.push(UiSound::GuiBuild);
-                play(state, sounds);
-                dispatch::push_local_eva(
-                    &mut state.match_state.match_audio,
-                    sidebar_eva::EVA_ON_HOLD,
-                );
-            }
-        }
-        CameoMenuAction::Cancel => {
-            state.match_state.input.build_repeat.stop(type_id);
-            if !queue_states(state, type_id).is_empty() {
-                let mut sounds = UiSounds::default();
-                let source = rules_source(state);
-                commands::cancel_build_by_type(
-                    &state.platform,
-                    &state.renderer,
-                    &state.diag,
-                    &state.frontend,
-                    &mut state.match_state,
-                    source,
-                    &state.shell_rules,
-                    &state.strings,
-                    &mut sounds,
-                    &state.settings,
-                    type_id,
-                    true,
-                );
-                sounds.push(UiSound::GuiBuild);
-                play(state, sounds);
-                dispatch::push_local_eva(
-                    &mut state.match_state.match_audio,
-                    sidebar_eva::EVA_CANCELED,
-                );
-            }
-        }
-    }
-}
-
-/// The states of the local player's builds of `type_id`, in queue order.
-fn queue_states(state: &AppState, type_id: &str) -> Vec<BuildQueueState> {
-    let Some(type_iid) = state
-        .match_state
-        .sim_runtime
-        .runtime()
-        .and_then(|runtime| runtime.simulation.interner().get(type_id))
-    else {
-        return Vec::new();
-    };
-    dispatch::local_queue_view(&state.match_state, rules(state))
-        .into_iter()
-        .filter(|item| item.type_id == type_iid)
-        .map(|item| item.state)
-        .collect()
-}
-
-/// The cameo's own left press: it builds, resumes or places as a click does.
-fn press(state: &mut AppState, type_id: &str) {
-    let at_build_limit = state
-        .match_state
-        .match_presentation
-        .sidebar_projection
-        .view()
-        .and_then(|view| view.items.iter().find(|item| item.type_id == type_id))
-        .is_some_and(|item| item.at_build_limit);
-    let source = rules_source(state);
-    dispatch::apply_sidebar_action(
-        &mut state.platform,
-        &state.config,
-        &state.renderer,
-        &state.diag,
-        &mut state.shell_art,
-        &mut state.frontend,
-        &mut state.dialogs,
-        &state.shell_layout,
-        &mut state.match_state,
-        source,
-        &state.shell_rules,
-        &state.process_assets,
-        &state.strings,
-        &mut state.audio,
-        &state.persistence,
-        &mut state.settings,
-        SidebarAction::CameoPress {
-            type_id: type_id.to_string(),
-            right: false,
-            shift: false,
-            at_build_limit,
-        },
-    );
-}
-
-/// `count` more copies after the press, silently, as Shift-Click Batch Queue
-/// adds them.
-fn queue(state: &mut AppState, type_id: &str, count: u32) {
-    let mut sounds = UiSounds::default();
-    let source = rules_source(state);
-    commands::queue_build_by_type(
-        &state.platform,
-        &state.renderer,
-        &state.diag,
-        &state.frontend,
-        &mut state.match_state,
-        source,
-        &state.shell_rules,
-        &state.strings,
-        &mut sounds,
-        &state.settings,
-        type_id,
-        count,
-    );
-    play(state, sounds);
-}
-
-fn play(state: &mut AppState, sounds: UiSounds) {
-    let rules = crate::app::shell_rules::active_rules(
-        rules_source(state),
-        &state.shell_rules,
-        &state.match_state.sim_runtime,
-    );
-    crate::app::ui_sound::play_ui_sounds(
-        rules,
-        state.process_assets.audio_catalog(),
-        &mut state.audio.sfx_player,
-        sounds,
-    );
 }
 
 #[cfg(all(test, tests_app_input_a_c))]
@@ -278,18 +97,4 @@ mod tests {
         assert!(!offers(infantry, CameoMenuAction::Build(10), false));
         assert!(!offers(infantry, CameoMenuAction::Endless, false));
     }
-}
-
-/// Where this menu reads its rules from on the current screen.
-fn rules_source(state: &AppState) -> crate::app::shell_rules::RulesSource {
-    crate::app::shell_rules::RulesSource::of(state.frontend.shell_route, &state.frontend.screen)
-}
-
-/// The rules the current screen plays by.
-fn rules(state: &AppState) -> Option<&crate::rules::ruleset::RuleSet> {
-    crate::app::shell_rules::active_rules(
-        rules_source(state),
-        &state.shell_rules,
-        &state.match_state.sim_runtime,
-    )
 }

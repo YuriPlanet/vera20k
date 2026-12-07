@@ -52,7 +52,8 @@ mod control_groups;
 mod dev_tools;
 mod hotkey_dispatch;
 mod selection;
-mod sidebar;
+// The touch screens' quantity menu reaches `sidebar::apply_cameo_menu`.
+pub(crate) mod sidebar;
 mod unit_orders;
 
 // Sibling input modules the parts reach as `super::<module>`.

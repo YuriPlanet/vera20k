@@ -1925,57 +1925,43 @@ pub(crate) fn wheel_zoom(input: &mut MatchInputState, lines: f32) {
 // Its caller is the touch handler, which Linux builds without.
 #[cfg_attr(target_os = "linux", allow(dead_code))]
 pub(crate) fn apply_touch_pinch(
-    state: &mut crate::app::state::AppState,
+    platform: &PlatformState,
+    renderer: &RendererState,
+    screen: &GameScreen,
+    match_state: &mut MatchState,
+    settings: &RetailOptionsProfile,
     pinch: crate::app::input::touch::Pinch,
 ) {
-    let screen = &state.frontend.screen;
-    let zoom = state.renderer.tactical_zoom(screen);
+    let zoom = renderer.tactical_zoom(screen);
     // Not under an open in-game menu, and only when the fingers started over
     // the battlefield: fingers on the sidebar or its panels leave the map.
     let from = zoom.map_or((pinch.from.x as f32, pinch.from.y as f32), |zoom| {
         zoom.window_to_source(pinch.from.x as f32, pinch.from.y as f32)
     });
-    if state.match_state.match_presentation.in_game_menu.is_open()
+    if match_state.match_presentation.in_game_menu.is_open()
         || !viewport_contains(
             tactical_viewport_px(
-                &state.platform,
-                &state.renderer,
+                platform,
+                renderer,
                 screen,
-                &state.match_state.match_presentation,
-                &state.settings,
+                &match_state.match_presentation,
+                settings,
             ),
             from,
         )
     {
         return;
     }
-    let sw = state.renderer.render_width(screen) as f32;
-    let sh = state.renderer.render_height(screen) as f32;
+    let sw = renderer.render_width(screen) as f32;
+    let sh = renderer.render_height(screen) as f32;
     // The zoom the camera clamp will keep (`constrain_zoom_to_texture`), so
     // the fingers' map points are solved at the zoom the view really takes.
     let floor = extent_zoom_floor(
         [sw, sh],
-        state
-            .renderer
-            .gpu
-            .device()
-            .limits()
-            .max_texture_dimension_2d,
+        renderer.gpu.device().limits().max_texture_dimension_2d,
     );
-    pinch_view(
-        &mut state.match_state.input,
-        zoom,
-        pinch,
-        MIN_ZOOM.max(floor),
-    );
-    clamp_camera_to_playable_area(
-        &state.platform,
-        &state.renderer,
-        &mut state.match_state,
-        &state.settings,
-        sw,
-        sh,
-    );
+    pinch_view(&mut match_state.input, zoom, pinch, MIN_ZOOM.max(floor));
+    clamp_camera_to_playable_area(platform, renderer, match_state, settings, sw, sh);
 }
 
 /// [`apply_touch_pinch`] on the camera alone. The fingers are in window

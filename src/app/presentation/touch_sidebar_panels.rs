@@ -4,8 +4,11 @@
 //! are drawn is where the next touches find them.
 
 use crate::app::input::cameo_menu::{self, ACTIONS, CameoMenuAction};
+use crate::app::input::state::MatchInputState;
 use crate::app::input::touch_sidebar::{self, ASSIGN_PRESS, TeamButton};
-use crate::app::state::AppState;
+use crate::app::match_runtime::sim_host::SimHost;
+use crate::app::presentation::state::MatchPresentationState;
+use crate::app::renderer_state::RendererState;
 use crate::render::batch::{BatchTexture, SpriteInstance};
 use crate::render::bit_font::BitFont;
 use crate::render::shell_text::ScissorRect;
@@ -26,30 +29,50 @@ struct Panel {
     texts: Vec<(f32, f32, String, [f32; 3])>,
 }
 
+/// What the panels show besides the match's own parts, read by the frame.
+pub(crate) struct Panels {
+    /// The touch controls play (`touch_sidebar::Scene::playing`).
+    pub(crate) playing: bool,
+    /// Units are selected.
+    pub(crate) selected: bool,
+    /// The battlefield's left edge, in window pixels.
+    pub(crate) battlefield_left: f32,
+    /// `[VERA] ShiftQueue=`.
+    pub(crate) shift_queue: bool,
+}
+
 /// Draw the touch controls over `destination`, the window's surface, and
 /// keep where their buttons are for the next touches.
 pub(crate) fn draw(
-    state: &mut AppState,
+    panels: &Panels,
+    renderer: &mut RendererState,
+    input: &mut MatchInputState,
+    presentation: &MatchPresentationState,
+    sim_runtime: &SimHost,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) {
-    if !touch_sidebar::playing(state) {
-        state.match_state.input.touch_sidebar.clear_drawn();
+    if !panels.playing {
+        input.touch_sidebar.clear_drawn();
         return;
     }
     let (width, height) = (destination.width(), destination.height());
     // One unit is a pixel of a 480 pixel high screen.
     let unit = (height as f32 / 480.0).max(1.0);
     let scale = unit.round().max(1.0);
-    let (teams, team_rects) = team_buttons(state, height as f32, unit, scale);
-    let (menu, rows) = quantity_menu(state, height as f32, unit, scale);
-    state
-        .match_state
-        .input
-        .touch_sidebar
-        .set_drawn(team_rects, rows);
+    let (teams, team_rects) = team_buttons(
+        panels,
+        renderer,
+        input,
+        presentation,
+        sim_runtime,
+        height as f32,
+        unit,
+        scale,
+    );
+    let (menu, rows) = quantity_menu(panels, renderer, input, height as f32, unit, scale);
+    input.touch_sidebar.set_drawn(team_rects, rows);
 
-    let renderer = &mut state.renderer;
     let font = &renderer.bit_font;
     let shadow = scale;
     let glyphs = |panel: &Panel| -> Vec<SpriteInstance> {
@@ -87,10 +110,8 @@ pub(crate) fn draw(
                 .upload(&renderer.gpu, *key, instances);
         }
     }
-    let renderer = &state.renderer;
-    let atlas = state
-        .match_state
-        .match_presentation
+    let renderer = &*renderer;
+    let atlas = presentation
         .sidebar_cameo_atlas
         .as_ref()
         .map(|atlas| &atlas.texture);
@@ -126,43 +147,36 @@ pub(crate) fn draw(
 /// while units are selected and a team is empty, centred down the
 /// battlefield's left edge; and where each is.
 fn team_buttons(
-    state: &AppState,
+    panels: &Panels,
+    renderer: &RendererState,
+    input: &MatchInputState,
+    presentation: &MatchPresentationState,
+    sim_runtime: &SimHost,
     height: f32,
     unit: f32,
     scale: f32,
 ) -> (Panel, Vec<(TeamButton, [f32; 4])>) {
     let mut panel = Panel::default();
     let mut rects = Vec::new();
-    let observer = state
-        .match_state
-        .match_presentation
+    let observer = presentation
         .sidebar_projection
         .view()
         .is_none_or(|view| view.observer.is_some());
     if observer {
         return (panel, rects);
     }
-    let font = &state.renderer.bit_font;
+    let font = &renderer.bit_font;
     let line = font.cell_height() * scale;
-    let sizes = touch_sidebar::team_sizes(state);
-    let faces = touch_sidebar::team_faces(state);
-    let atlas = state
-        .match_state
-        .match_presentation
-        .sidebar_cameo_atlas
-        .as_ref();
-    let held = state.match_state.input.touch_sidebar.held_team();
-    let selected = !crate::app::input::dispatch::selected_in_order(
-        &state.match_state,
-        touch_sidebar::rules(state),
-    )
-    .is_empty();
+    let sizes = touch_sidebar::team_sizes(sim_runtime);
+    let faces = touch_sidebar::team_faces(sim_runtime);
+    let atlas = presentation.sidebar_cameo_atlas.as_ref();
+    let held = input.touch_sidebar.held_team();
     let mut buttons: Vec<TeamButton> = (1..=9)
         .chain([0])
         .filter(|&n| sizes[n] > 0)
         .map(TeamButton::Team)
         .collect();
-    if selected && touch_sidebar::first_empty_team(state).is_some() {
+    if panels.selected && touch_sidebar::first_empty_team(&sizes).is_some() {
         buttons.push(TeamButton::New);
     }
     // A cameo's shape (60 x 48).
@@ -175,7 +189,7 @@ fn team_buttons(
     // Clear of a camera cutout or rounded corner at the screen's left
     // (`display_insets`, screen pixels, which the window fills on Android).
     let inset = crate::util::display_insets::get().left.max(0) as f32;
-    let left = touch_sidebar::battlefield_rect(state)[0].max(inset) + gap;
+    let left = panels.battlefield_left.max(inset) + gap;
     let mut y = ((height - total) / 2.0).max(gap);
     for button in buttons {
         let rect = [left, y, wide, size];
@@ -235,17 +249,19 @@ fn team_buttons(
 /// The open quantity menu, left of its cameo, and where each row a finger
 /// can choose is.
 fn quantity_menu(
-    state: &AppState,
+    panels: &Panels,
+    renderer: &RendererState,
+    input: &MatchInputState,
     height: f32,
     unit: f32,
     scale: f32,
 ) -> (Panel, Vec<(CameoMenuAction, [f32; 4])>) {
     let mut panel = Panel::default();
     let mut rows = Vec::new();
-    let Some(menu) = state.match_state.input.touch_sidebar.menu() else {
+    let Some(menu) = input.touch_sidebar.menu() else {
         return (panel, rows);
     };
-    let font = &state.renderer.bit_font;
+    let font = &renderer.bit_font;
     let line = font.cell_height() * scale;
     let row_h = (34.0 * unit).round();
     let menu_w = (120.0 * unit).round();
@@ -254,14 +270,10 @@ fn quantity_menu(
     let x = (menu.cameo[0] - menu_w - gap).max(0.0);
     let y =
         (menu.cameo[1] + menu.cameo[3] / 2.0 - total / 2.0).clamp(0.0, (height - total).max(0.0));
-    let endless = state
-        .match_state
-        .input
-        .build_repeat
-        .is_repeating(&menu.type_id);
+    let endless = input.build_repeat.is_repeating(&menu.type_id);
     for (i, action) in ACTIONS.into_iter().enumerate() {
         let rect = [x, y + i as f32 * (row_h + gap), menu_w, row_h];
-        let offered = cameo_menu::offers(menu.category, action, state.settings.shift_queue());
+        let offered = cameo_menu::offers(menu.category, action, panels.shift_queue);
         let rgba = if action == CameoMenuAction::Endless && endless {
             [0.2, 0.45, 0.2, 0.92]
         } else {

@@ -498,7 +498,7 @@ fn apply(state: &mut AppState, command: Command) {
         ),
         Command::Group { .. } => {}
         Command::CameoMenu { id, action } => {
-            use crate::app::input::cameo_menu::{CameoMenuAction, apply};
+            use crate::app::input::cameo_menu::CameoMenuAction;
             let action = match action.as_str() {
                 "1" => CameoMenuAction::Build(1),
                 "5" => CameoMenuAction::Build(5),
@@ -530,7 +530,30 @@ fn apply(state: &mut AppState, command: Command) {
                     &state.settings,
                 );
             }
-            apply(state, &id, action);
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
+            crate::app::input::dispatch::sidebar::apply_cameo_menu(
+                &mut state.platform,
+                &state.config,
+                &state.renderer,
+                &state.diag,
+                &mut state.shell_art,
+                &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
+                &state.process_assets,
+                &state.strings,
+                &mut state.audio,
+                &state.persistence,
+                &mut state.settings,
+                &id,
+                action,
+            );
         }
         Command::SelectType { id } => select_type(state, &id),
         Command::Deselect => {

@@ -25,16 +25,18 @@
 //! A second finger makes any finger taken here part of the touch mapper's
 //! gesture. The Touch Controls HUD (`TouchHud.kt`) has its own controls, so
 //! none of this runs while it is on.
+//!
+//! The touch handler reads what a finger lands on ([`Scene`]) and carries
+//! out the [`Step`]s a touch returns.
 
 use winit::dpi::PhysicalPosition;
 use winit::event::{ElementState, MouseButton, Touch, TouchPhase, WindowEvent};
 
 use crate::app::input::cameo_menu::{self, CameoMenuAction};
-use crate::app::input::dispatch::WheelAction;
 use crate::app::input::hotkeys::HotkeyCommand;
-use crate::app::state::AppState;
+use crate::app::input::state::MatchInputState;
+use crate::app::match_runtime::sim_host::SimHost;
 use crate::sim::production::ProductionCategory;
-use crate::ui::game_screen::GameScreen;
 use crate::util::time::{Duration, Instant};
 
 /// The touch mapper's long press (`input::touch`): a cameo held this long
@@ -82,6 +84,9 @@ enum Kind {
     /// On a cameo of the build strip; `type_id` is `None` on a superweapon.
     Strip {
         type_id: Option<String>,
+        /// The cameo in window pixels, and its type's strip, for its menu.
+        cameo: [f32; 4],
+        category: Option<ProductionCategory>,
         /// A finished building, which a swipe takes onto the map.
         ready_building: bool,
         scrolling: bool,
@@ -167,21 +172,63 @@ impl TouchSidebar {
     }
 }
 
-/// Whether the touch controls play: a match on the original sidebar, the
-/// Touch Controls HUD off, no menu over it and no replay.
-pub(crate) fn playing(state: &AppState) -> bool {
-    !crate::app::mobile_hud::active()
-        && state.frontend.screen == GameScreen::InGame
-        && state.match_state.sim_runtime.runtime().is_some()
-        && !state.match_state.match_presentation.in_game_menu.is_open()
-        && !state.match_state.match_diagnostics.is_replay_playback()
+/// What the touch controls need to know of the client for one touch, read
+/// by the touch handler.
+pub(crate) struct Scene {
+    /// The controls play: a match on the original sidebar, the Touch
+    /// Controls HUD off, no menu over it and no replay.
+    pub(crate) playing: bool,
+    pub(crate) in_game: bool,
+    /// The window's scale factor.
+    pub(crate) scale: f64,
+    /// The battlefield in window pixels, `x, y, w, h`.
+    pub(crate) battlefield: [f32; 4],
+    /// `[VERA] ShiftQueue=`.
+    pub(crate) shift_queue: bool,
+    /// The first team, 1 to 9 then 0, without units.
+    pub(crate) first_empty_team: Option<usize>,
+    /// Under a finger that starts: `None` for other phases.
+    pub(crate) landing: Option<Landing>,
 }
 
-/// A touch, before the touch mapper: `Some` takes it, with the mouse events
-/// it means (a click on a cameo), `None` leaves it to the mapper.
-pub(crate) fn touch(state: &mut AppState, touch: &Touch) -> Option<Vec<WindowEvent>> {
+/// What is under a finger that starts.
+pub(crate) struct Landing {
+    /// On the radar's picture while it is online.
+    pub(crate) radar: bool,
+    /// A build cameo with its rect in window pixels, and its type's strip.
+    pub(crate) cameo: Option<(
+        crate::ui::sidebar::SidebarItem,
+        [f32; 4],
+        Option<ProductionCategory>,
+    )>,
+}
+
+/// What a touch has the client do, in order.
+#[derive(Debug)]
+pub(crate) enum Step {
+    /// A mouse event, dispatched as the mouse's.
+    Event(WindowEvent),
+    /// The view centres on the radar point under the window point, whatever
+    /// the selection could do there (the radar's right press).
+    CentreOnRadar(PhysicalPosition<f64>),
+    /// SidebarDown (`down`) or SidebarUp, a row, on the strip under the
+    /// window point.
+    ScrollStrip(PhysicalPosition<f64>, bool),
+    /// A quantity-menu choice (`dispatch::apply_cameo_menu`).
+    CameoMenu(String, CameoMenuAction),
+    /// A team key.
+    Team(HotkeyCommand),
+}
+
+/// A touch, before the touch mapper: `Some` takes it, with what it means,
+/// `None` leaves it to the mapper.
+pub(crate) fn touch(
+    input: &mut MatchInputState,
+    scene: &Scene,
+    touch: &Touch,
+) -> Option<Vec<Step>> {
     let ended = matches!(touch.phase, TouchPhase::Ended | TouchPhase::Cancelled);
-    let controls = &mut state.match_state.input.touch_sidebar;
+    let controls = &mut input.touch_sidebar;
     if touch.phase == TouchPhase::Started {
         // A new touch under a lost finger's id (its `Ended` never came) is a
         // new finger, not that one's continuation.
@@ -194,21 +241,21 @@ pub(crate) fn touch(state: &mut AppState, touch: &Touch) -> Option<Vec<WindowEve
         if touch.phase == TouchPhase::Started {
             let first = controls.passed.is_empty() && controls.finger.is_none();
             if first
-                && playing(state)
-                && let Some(kind) = take(state, touch.location)
+                && scene.playing
+                && let Some(kind) = take(input, scene, touch.location)
             {
-                let events = landed(state, &kind, touch);
-                state.match_state.input.touch_sidebar.finger = Some(Finger {
+                let steps = landed(&kind, touch);
+                input.touch_sidebar.finger = Some(Finger {
                     id: touch.id,
                     kind,
                     origin: touch.location,
                     last: touch.location,
                     started: Instant::now(),
                 });
-                return Some(events);
+                return Some(steps);
             }
-            hand_over(state, touch);
-            state.match_state.input.touch_sidebar.passed.push(touch.id);
+            hand_over(input, scene, touch);
+            input.touch_sidebar.passed.push(touch.id);
         } else if ended {
             controls.passed.retain(|id| *id != touch.id);
         }
@@ -217,10 +264,10 @@ pub(crate) fn touch(state: &mut AppState, touch: &Touch) -> Option<Vec<WindowEve
     if touch.phase == TouchPhase::Moved {
         // A menu or another screen over the match: the finger does nothing
         // until it lifts.
-        if !playing(state) {
+        if !scene.playing {
             return Some(Vec::new());
         }
-        return Some(moved(state, touch));
+        return Some(moved(input, scene, touch));
     }
     if !ended {
         return Some(Vec::new());
@@ -228,16 +275,15 @@ pub(crate) fn touch(state: &mut AppState, touch: &Touch) -> Option<Vec<WindowEve
     let Some(finger) = controls.finger.take() else {
         return Some(Vec::new());
     };
-    if touch.phase == TouchPhase::Cancelled || !playing(state) {
+    if touch.phase == TouchPhase::Cancelled || !scene.playing {
         return Some(Vec::new());
     }
-    Some(lifted(state, finger, touch))
+    Some(lifted(input, scene, finger, touch))
 }
 
 /// A second finger while one is taken here: the two make the touch mapper's
 /// gesture, so the mapper gets the first where it is now.
-fn hand_over(state: &mut AppState, second: &Touch) {
-    let input = &mut state.match_state.input;
+fn hand_over(input: &mut MatchInputState, scene: &Scene, second: &Touch) {
     let Some(finger) = input.touch_sidebar.finger.take() else {
         return;
     };
@@ -249,40 +295,36 @@ fn hand_over(state: &mut AppState, second: &Touch) {
         force: None,
         id: finger.id,
     };
-    let scale = state.platform.window.scale_factor();
-    let in_game = state.frontend.screen == GameScreen::InGame;
     let _ = input
         .touch_mapper
-        .translate(&first, Instant::now(), in_game, scale);
+        .translate(&first, Instant::now(), scene.in_game, scene.scale);
 }
 
 /// What a finger that was just taken does as it lands.
-fn landed(state: &mut AppState, kind: &Kind, touch: &Touch) -> Vec<WindowEvent> {
+fn landed(kind: &Kind, touch: &Touch) -> Vec<Step> {
     match kind {
-        Kind::Radar => {
-            centre_on_radar(state, touch.location);
-            Vec::new()
-        }
-        Kind::Place => vec![cursor_at(touch.device_id, touch.location)],
+        Kind::Radar => vec![Step::CentreOnRadar(touch.location)],
+        Kind::Place => vec![Step::Event(cursor_at(touch.device_id, touch.location))],
         _ => Vec::new(),
     }
 }
 
 /// What a finger landing at `at` takes, if anything.
-fn take(state: &mut AppState, at: PhysicalPosition<f64>) -> Option<Kind> {
+fn take(input: &MatchInputState, scene: &Scene, at: PhysicalPosition<f64>) -> Option<Kind> {
     let point = [at.x as f32, at.y as f32];
-    let controls = &state.match_state.input.touch_sidebar;
+    let controls = &input.touch_sidebar;
     if controls.menu.is_some() {
         return Some(Kind::Menu(controls.row_at(point)));
     }
     if let Some(button) = controls.team_at(point) {
         return Some(Kind::Team(button));
     }
-    if over_radar(state, at) {
+    let landing = scene.landing.as_ref()?;
+    if landing.radar {
         return Some(Kind::Radar);
     }
-    let Some((item, rect)) = cameo_at(state, point) else {
-        return (placing(state) && inside(battlefield_rect(state), point)).then_some(Kind::Place);
+    let Some((item, rect, category)) = landing.cameo.clone() else {
+        return (placing(input) && inside(scene.battlefield, point)).then_some(Kind::Place);
     };
     let ready_building = !item.is_superweapon
         && item.is_ready
@@ -292,6 +334,8 @@ fn take(state: &mut AppState, at: PhysicalPosition<f64>) -> Option<Kind> {
         );
     Some(Kind::Strip {
         type_id: (!item.is_superweapon).then_some(item.type_id),
+        cameo: rect,
+        category,
         ready_building,
         scrolling: false,
         travel: 0.0,
@@ -299,12 +343,12 @@ fn take(state: &mut AppState, at: PhysicalPosition<f64>) -> Option<Kind> {
     })
 }
 
-fn moved(state: &mut AppState, touch: &Touch) -> Vec<WindowEvent> {
-    let threshold = drag_threshold(state);
-    let Some(mut finger) = state.match_state.input.touch_sidebar.finger.clone() else {
+fn moved(input: &mut MatchInputState, scene: &Scene, touch: &Touch) -> Vec<Step> {
+    let threshold = drag_threshold(scene);
+    let Some(mut finger) = input.touch_sidebar.finger.clone() else {
         return Vec::new();
     };
-    let mut events = Vec::new();
+    let mut steps = Vec::new();
     let from_origin = (
         touch.location.x - finger.origin.x,
         touch.location.y - finger.origin.y,
@@ -312,12 +356,14 @@ fn moved(state: &mut AppState, touch: &Touch) -> Vec<WindowEvent> {
     let step = touch.location.y - finger.last.y;
     finger.last = touch.location;
     match finger.kind {
-        Kind::Radar => centre_on_radar(state, touch.location),
-        Kind::Place => events.push(cursor_at(touch.device_id, touch.location)),
+        Kind::Radar => steps.push(Step::CentreOnRadar(touch.location)),
+        Kind::Place => steps.push(Step::Event(cursor_at(touch.device_id, touch.location))),
         _ => {}
     }
     if let Kind::Strip {
         type_id,
+        cameo,
+        category,
         ready_building,
         scrolling,
         travel,
@@ -330,12 +376,18 @@ fn moved(state: &mut AppState, touch: &Touch) -> Vec<WindowEvent> {
             if swiped && *ready_building {
                 // The cameo's click arms the placement; the finger carries
                 // the building from here.
-                events.extend(click_at(touch.device_id, finger.origin, MouseButton::Left));
-                events.push(cursor_at(touch.device_id, touch.location));
+                steps.extend(
+                    click_at(touch.device_id, finger.origin, MouseButton::Left).map(Step::Event),
+                );
+                steps.push(Step::Event(cursor_at(touch.device_id, touch.location)));
                 finger.kind = Kind::Place;
             } else if swiped {
-                if let Some(type_id) = type_id.clone() {
-                    open_menu(state, &type_id, finger.origin);
+                if let (Some(type_id), Some(category)) = (type_id.clone(), *category) {
+                    input.touch_sidebar.menu = Some(CameoMenu {
+                        type_id,
+                        category,
+                        cameo: *cameo,
+                    });
                 }
                 finger.kind = Kind::Spent;
             } else if from_origin.1.abs() > threshold {
@@ -356,46 +408,51 @@ fn moved(state: &mut AppState, touch: &Touch) -> Vec<WindowEvent> {
             while travel.abs() >= *row {
                 let down = *travel < 0.0;
                 *travel -= row.copysign(*travel);
-                scroll_strip(state, finger.origin, down);
+                steps.push(Step::ScrollStrip(finger.origin, down));
             }
         }
     }
-    state.match_state.input.touch_sidebar.finger = Some(finger);
-    events
+    input.touch_sidebar.finger = Some(finger);
+    steps
 }
 
-fn lifted(state: &mut AppState, finger: Finger, touch: &Touch) -> Vec<WindowEvent> {
+fn lifted(input: &mut MatchInputState, scene: &Scene, finger: Finger, touch: &Touch) -> Vec<Step> {
     let held = finger.started.elapsed();
+    let events = |events: &[WindowEvent]| events.iter().cloned().map(Step::Event).collect();
     match finger.kind {
         Kind::Strip {
             scrolling: false, ..
         } => {
-            let still = distance(touch.location, finger.origin) <= drag_threshold(state);
+            let still = distance(touch.location, finger.origin) <= drag_threshold(scene);
             let button = if held >= LONG_PRESS && still {
                 MouseButton::Right
             } else {
                 MouseButton::Left
             };
-            click_at(touch.device_id, finger.origin, button).to_vec()
+            events(&click_at(touch.device_id, finger.origin, button))
         }
         Kind::Place => {
             let point = [touch.location.x as f32, touch.location.y as f32];
             // The swipe's click may not have armed the placement (power
             // lost, the building gone): then the lift gives no order.
-            if !placing(state) {
+            if !placing(input) {
                 Vec::new()
-            } else if inside(battlefield_rect(state), point) {
-                click_at(touch.device_id, touch.location, MouseButton::Left).to_vec()
+            } else if inside(scene.battlefield, point) {
+                events(&click_at(
+                    touch.device_id,
+                    touch.location,
+                    MouseButton::Left,
+                ))
             } else {
                 // Put back over the sidebar.
-                state.match_state.input.cancel_building_placement();
+                input.cancel_building_placement();
                 Vec::new()
             }
         }
         Kind::Menu(row) => {
             // A finger slid off its row chooses nothing; the menu stays.
-            let slop = drag_threshold(state) as f32;
-            let controls = &state.match_state.input.touch_sidebar;
+            let slop = drag_threshold(scene) as f32;
+            let controls = &mut input.touch_sidebar;
             if let Some(action) = row
                 && !controls.rows.iter().any(|(at, rect)| {
                     *at == action && inside(grown(*rect, slop), lift_point(touch))
@@ -403,20 +460,20 @@ fn lifted(state: &mut AppState, finger: Finger, touch: &Touch) -> Vec<WindowEven
             {
                 return Vec::new();
             }
-            let menu = state.match_state.input.touch_sidebar.menu.take();
-            if let (Some(action), Some(menu)) = (row, menu)
-                && cameo_menu::offers(menu.category, action, state.settings.shift_queue())
-            {
-                cameo_menu::apply(state, &menu.type_id, action);
+            let menu = controls.menu.take();
+            match (row, menu) {
+                (Some(action), Some(menu))
+                    if cameo_menu::offers(menu.category, action, scene.shift_queue) =>
+                {
+                    vec![Step::CameoMenu(menu.type_id, action)]
+                }
+                _ => Vec::new(),
             }
-            Vec::new()
         }
         Kind::Team(button) => {
             // A finger slid off the button does nothing.
-            let slop = drag_threshold(state) as f32;
-            if !state
-                .match_state
-                .input
+            let slop = drag_threshold(scene) as f32;
+            if !input
                 .touch_sidebar
                 .teams
                 .iter()
@@ -427,13 +484,12 @@ fn lifted(state: &mut AppState, finger: Finger, touch: &Touch) -> Vec<WindowEven
             let command = match button {
                 TeamButton::Team(n) if held >= ASSIGN_PRESS => HotkeyCommand::TeamCreate(n),
                 TeamButton::Team(n) => HotkeyCommand::TeamSelect(n),
-                TeamButton::New => match first_empty_team(state) {
+                TeamButton::New => match scene.first_empty_team {
                     Some(n) => HotkeyCommand::TeamCreate(n),
                     None => return Vec::new(),
                 },
             };
-            crate::app::input::dispatch::dispatch_hud_hotkey(state, command);
-            Vec::new()
+            vec![Step::Team(command)]
         }
         Kind::Strip { .. } | Kind::Radar | Kind::Spent => Vec::new(),
     }
@@ -452,20 +508,6 @@ fn grown(rect: [f32; 4], by: f32) -> [f32; 4] {
         rect[2] + 2.0 * by,
         rect[3] + 2.0 * by,
     ]
-}
-
-fn open_menu(state: &mut AppState, type_id: &str, at: PhysicalPosition<f64>) {
-    let Some(category) = cameo_menu::category(state, type_id) else {
-        return;
-    };
-    let Some((_, cameo)) = cameo_at(state, [at.x as f32, at.y as f32]) else {
-        return;
-    };
-    state.match_state.input.touch_sidebar.menu = Some(CameoMenu {
-        type_id: type_id.to_string(),
-        category,
-        cameo,
-    });
 }
 
 fn cursor_at(device_id: winit::event::DeviceId, position: PhysicalPosition<f64>) -> WindowEvent {
@@ -497,133 +539,18 @@ fn click_at(
 }
 
 /// Whether a building waits to be placed.
-fn placing(state: &AppState) -> bool {
-    state
-        .match_state
-        .input
+fn placing(input: &MatchInputState) -> bool {
+    input
         .targeting_mode
         .as_ref()
         .and_then(crate::app::types::TargetingMode::as_building_placement)
         .is_some()
 }
 
-/// Moves the cursor to window point `at`.
-fn cursor_to(state: &mut AppState, at: PhysicalPosition<f64>) {
-    crate::app::state::set_cursor_from_window(
-        &state.platform,
-        &state.renderer,
-        &state.frontend.screen,
-        &mut state.match_state.input,
-        at.x as f32,
-        at.y as f32,
-    );
-}
-
-fn rules_source(state: &AppState) -> crate::app::shell_rules::RulesSource {
-    crate::app::shell_rules::RulesSource::of(state.frontend.shell_route, &state.frontend.screen)
-}
-
-/// The rules the match plays by.
-pub(crate) fn rules(state: &AppState) -> Option<&crate::rules::ruleset::RuleSet> {
-    crate::app::shell_rules::active_rules(
-        rules_source(state),
-        &state.shell_rules,
-        &state.match_state.sim_runtime,
-    )
-}
-
-/// Whether window point `at` is on the radar's picture while it is online.
-/// The radar's hit test reads the cursor, so it moves there for the test and
-/// goes back unless the radar takes the finger.
-fn over_radar(state: &mut AppState, at: PhysicalPosition<f64>) -> bool {
-    let saved = state.match_state.input.saved_cursor();
-    cursor_to(state, at);
-    let over = crate::app::presentation::sidebar_render::is_cursor_over_minimap(
-        &state.platform,
-        &state.renderer,
-        &state.frontend,
-        &state.match_state,
-        rules(state),
-        &state.settings,
-    );
-    if !over {
-        state.match_state.input.restore_cursor(saved);
-    }
-    over
-}
-
-/// The view centres on the radar point under window point `at`, whatever
-/// the selection could do there (the radar's right press).
-fn centre_on_radar(state: &mut AppState, at: PhysicalPosition<f64>) {
-    cursor_to(state, at);
-    let rules_source = rules_source(state);
-    crate::app::input::radar::centre_view_at_cursor(
-        &state.platform,
-        &mut state.renderer,
-        &state.frontend,
-        &mut state.match_state,
-        rules_source,
-        &state.shell_rules,
-        &state.settings,
-    );
-}
-
-/// SidebarUp / SidebarDown, a row, on the strip under window point `at`.
-fn scroll_strip(state: &mut AppState, at: PhysicalPosition<f64>, down: bool) {
-    cursor_to(state, at);
-    crate::app::input::dispatch::sidebar_scroll_command(
-        &state.platform,
-        &state.renderer,
-        &state.frontend.screen,
-        &mut state.match_state,
-        &state.settings,
-        if down {
-            WheelAction::SidebarDown
-        } else {
-            WheelAction::SidebarUp
-        },
-    );
-}
-
-/// The build cameo under window point `point`, with its rect in window
-/// pixels.
-fn cameo_at(
-    state: &AppState,
-    point: [f32; 2],
-) -> Option<(crate::ui::sidebar::SidebarItem, [f32; 4])> {
-    let screen = &state.frontend.screen;
-    let zoom = state.renderer.tactical_zoom(screen);
-    let (x, y) = zoom.map_or((point[0], point[1]), |zoom| {
-        zoom.window_to_source(point[0], point[1])
-    });
-    let frame = crate::app::state::sidebar_frame(
-        &state.platform,
-        &state.settings,
-        &state.renderer,
-        screen,
-        &state.match_state.match_presentation.sidebar_layout_spec,
-    );
-    let (lx, ly) = frame.point_to_layout(x, y);
-    let view = state
-        .match_state
-        .match_presentation
-        .sidebar_projection
-        .view()?;
-    if view.observer.is_some() {
-        return None;
-    }
-    let item = view.items.iter().find(|item| item.rect.contains(lx, ly))?;
-    let rect = frame.rect_to_frame(item.rect);
-    let to_window = |x: f32, y: f32| zoom.map_or((x, y), |zoom| zoom.source_to_window(x, y));
-    let (x0, y0) = to_window(rect.x, rect.y);
-    let (x1, y1) = to_window(rect.x + rect.w, rect.y + rect.h);
-    Some((item.clone(), [x0, y0, x1 - x0, y1 - y0]))
-}
-
 /// The local player's team sizes, 0 to 9.
-pub(crate) fn team_sizes(state: &AppState) -> [usize; 10] {
+pub(crate) fn team_sizes(sim_runtime: &SimHost) -> [usize; 10] {
     let mut sizes = [0; 10];
-    if let Some(frame) = state.match_state.sim_runtime.frame() {
+    if let Some(frame) = sim_runtime.frame() {
         for (size, team) in sizes.iter_mut().zip(frame.control_groups()) {
             *size = team.len();
         }
@@ -634,12 +561,9 @@ pub(crate) fn team_sizes(state: &AppState) -> [usize; 10] {
 /// Each team's most frequent live type, 0 to 9; a tie goes to the dearer
 /// type, then the first name. Read from the published frame, like the
 /// team digits over the units.
-pub(crate) fn team_faces(state: &AppState) -> [Option<String>; 10] {
+pub(crate) fn team_faces(sim_runtime: &SimHost) -> [Option<String>; 10] {
     let mut faces: [Option<String>; 10] = Default::default();
-    let (Some(runtime), Some(frame)) = (
-        state.match_state.sim_runtime.presentation(),
-        state.match_state.sim_runtime.frame(),
-    ) else {
+    let (Some(runtime), Some(frame)) = (sim_runtime.presentation(), sim_runtime.frame()) else {
         return faces;
     };
     let interner = runtime.simulation.interner();
@@ -671,14 +595,14 @@ pub(crate) fn team_faces(state: &AppState) -> [Option<String>; 10] {
     faces
 }
 
-/// The first team, 1 to 9 then 0, without units.
-pub(crate) fn first_empty_team(state: &AppState) -> Option<usize> {
-    let sizes = team_sizes(state);
+/// The first team, 1 to 9 then 0, without units, of `sizes`
+/// ([`team_sizes`]).
+pub(crate) fn first_empty_team(sizes: &[usize; 10]) -> Option<usize> {
     (1..=9).chain([0]).find(|&n| sizes[n] == 0)
 }
 
-fn drag_threshold(state: &AppState) -> f64 {
-    DRAG_LOGICAL_PX * state.platform.window.scale_factor().max(1.0)
+fn drag_threshold(scene: &Scene) -> f64 {
+    DRAG_LOGICAL_PX * scene.scale.max(1.0)
 }
 
 fn inside(rect: [f32; 4], point: [f32; 2]) -> bool {
@@ -690,27 +614,4 @@ fn inside(rect: [f32; 4], point: [f32; 2]) -> bool {
 
 fn distance(a: PhysicalPosition<f64>, b: PhysicalPosition<f64>) -> f64 {
     (a.x - b.x).hypot(a.y - b.y)
-}
-
-/// The battlefield in window pixels, `x, y, w, h`.
-pub(crate) fn battlefield_rect(state: &AppState) -> [f32; 4] {
-    let screen = &state.frontend.screen;
-    let (frame_w, frame_h) = state.renderer.render_size(screen);
-    let (x, y, w, h) = crate::app::state::sidebar_frame_for(
-        &state.platform,
-        &state.settings,
-        &state.match_state.match_presentation.sidebar_layout_spec,
-        frame_w,
-        frame_h,
-    )
-    .tactical_rect();
-    let to_window = |x: f32, y: f32| {
-        state
-            .renderer
-            .tactical_zoom(screen)
-            .map_or((x, y), |zoom| zoom.source_to_window(x, y))
-    };
-    let (x0, y0) = to_window(x as f32, y as f32);
-    let (x1, y1) = to_window((x + w) as f32, (y + h) as f32);
-    [x0, y0, x1 - x0, y1 - y0]
 }
