@@ -540,11 +540,16 @@ pub(crate) fn mission_host_promote(
 }
 
 /// Whether [`mission_host_promote`] commences `receiver`'s queued mission:
-/// one is queued and the object is ready to commence it. A Unit or
-/// Infantryman moving on any mission but Guard, Hunt or an Attack without a
-/// target is not, so the queued mission waits and the step writes nothing.
-/// Readiness reads the locomotor, which moves without a hand-out of the
-/// object, so the passes that plan visits side by side ask it at each visit.
+/// one is queued and the object is ready to commence it
+/// (`UnitClass::Is_Ready_To_Commence @ 0x00744270`,
+/// `InfantryClass::Is_Ready_To_Commence @ 0x00521B60`). A moving object is
+/// not, so the queued mission waits and the step writes nothing, unless its
+/// mission is Guard or an Attack without a target, or Hunt for an
+/// infantryman; a Unit also passes with a queued Enter, a negative height or
+/// its movement bypass latch. Readiness changes with no write to the object:
+/// a hull turn ends with the frame alone, and a radio contact or the
+/// building under a Unit belongs to another object. So the passes that plan
+/// visits side by side ask it at each visit.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn queued_mission_commences(
     occupancy: &OccupancyGrid,

@@ -183,9 +183,10 @@ impl Simulation {
 }
 
 /// Whether steady `id`'s visit acts on more than its counter and stage
-/// clock this frame: its mission handler or passive block is due, its
-/// estimated health moves, the client waits on its voice, a target step
-/// that reads more than the object asks, or a house heal arm heals it.
+/// clock this frame: its queued mission commences, its mission handler or
+/// passive block is due, its estimated health moves, the client waits on its
+/// voice, a target step that reads more than the object asks, or a house
+/// heal arm heals it.
 pub(super) fn steady_visit_acts(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
