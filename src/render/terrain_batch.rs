@@ -75,7 +75,7 @@ fn intersects(a: [u32; 4], b: [u32; 4]) -> bool {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct TerrainBatchStats {
+pub struct TerrainBatchStats {
     pub pieces: usize,
     /// Independent snapshot/commit transactions, including read-only chunks.
     pub waves: usize,

@@ -38,8 +38,9 @@ use vera20k_core::rng_continuation;
 pub mod asset_tools;
 
 // GPU rendering — wgpu-based sprite, terrain, voxel rendering.
-// Reads from sim/ state but never mutates it.
-pub mod render;
+// Reads from sim/ state but never mutates it. Its own crate, `vera20k-render`;
+// re-exported so `crate::render::...` paths stay as they were.
+pub use vera20k_render::render;
 
 // Menus, dialogs and the in-game sidebar: layout and state, drawn by app/ and
 // render/. Its own crate, `vera20k-ui`; re-exported so `crate::ui::...` paths

@@ -32,7 +32,7 @@ const END: usize = usize::MAX;
 
 /// Frame-local translucent SHP draw command; atlas identity never alters order.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct TranslucentShpCommand {
+pub struct TranslucentShpCommand {
     pub index: u32,
     pub render_z: RenderZPolicy,
     pub atlas_slot: usize,
@@ -40,7 +40,7 @@ pub(crate) struct TranslucentShpCommand {
 
 /// Whether a single packed SHP draw can use the fast windowed translucent SHP
 /// replay path instead of the general stencil-and-resolve packed compositor.
-pub(crate) fn translucent_shp_eligible(instance: &SpriteInstance, render_z: RenderZPolicy) -> bool {
+pub fn translucent_shp_eligible(instance: &SpriteInstance, render_z: RenderZPolicy) -> bool {
     matches!(render_z, RenderZPolicy::ReadOnly | RenderZPolicy::None)
         && !super::packed::warps(instance, render_z)
         && instance.z_gradient & 0x1B00 == 0
@@ -574,7 +574,7 @@ impl TerrainDrawRenderer {
     /// Draw a stage of non-warping, non-Z-writing translucent SHPs in parent
     /// order using windowed replay waves. Leaves the last wave's live pass as
     /// a [`LiveTail`] so it can fold into a following ordinary pass.
-    pub(crate) fn draw_translucent_span<'a>(
+    pub fn draw_translucent_span<'a>(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         color: &wgpu::TextureView,

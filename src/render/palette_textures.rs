@@ -82,7 +82,7 @@ impl PaletteSet {
         )
     }
 
-    pub(crate) fn new_on_device(
+    pub fn new_on_device(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         palette: &Palette,

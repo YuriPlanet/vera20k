@@ -23,14 +23,14 @@ use super::helpers::{
 /// components inside an installed authority fail absent instead of reviving
 /// stale presentation entries.
 #[derive(Clone, Copy)]
-pub(crate) struct CurrentRadarCellAuthority<'a> {
+pub struct CurrentRadarCellAuthority<'a> {
     resolved_terrain: Option<&'a ResolvedTerrainGrid>,
     overlay_grid: Option<&'a OverlayGrid>,
     rules: Option<&'a RuleSet>,
 }
 
 impl<'a> CurrentRadarCellAuthority<'a> {
-    pub(crate) fn new(
+    pub fn new(
         resolved_terrain: Option<&'a ResolvedTerrainGrid>,
         overlay_grid: Option<&'a OverlayGrid>,
         rules: Option<&'a RuleSet>,
@@ -42,12 +42,12 @@ impl<'a> CurrentRadarCellAuthority<'a> {
         }
     }
 
-    pub(crate) fn resolved_terrain(&self) -> Option<&'a ResolvedTerrainGrid> {
+    pub fn resolved_terrain(&self) -> Option<&'a ResolvedTerrainGrid> {
         self.resolved_terrain
     }
 
     /// Production presentation wiring after the restored simulation commits.
-    pub(crate) fn from_runtime(runtime: &'a SimRuntime) -> Self {
+    pub fn from_runtime(runtime: &'a SimRuntime) -> Self {
         Self::new(
             runtime.simulation.resolved_terrain(),
             runtime.simulation.overlay_grid(),
@@ -60,7 +60,7 @@ impl<'a> CurrentRadarCellAuthority<'a> {
     /// subimage advertised damaged data and the sibling entered the native
     /// variant chain. Both metadata triples remain retained even though this
     /// active function reads RadarLeft and duplicates it into the raw pair.
-    pub(crate) fn tile_radar_colors(
+    pub fn tile_radar_colors(
         self,
         rx: u16,
         ry: u16,

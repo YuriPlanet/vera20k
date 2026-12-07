@@ -8,13 +8,13 @@
 //! draw it without that font, usually GAME.FNT's missing-glyph box.
 //!
 //! Which font draws a character comes from the fonts' character maps, which
-//! build.rs reads (`font_coverage.rs`): fallback picks the first font in the
+//! src/render_build.rs reads (`font_coverage.rs`): fallback picks the first font in the
 //! order that maps it.
 //!
 //! Noto Sans and Unifont's CJK table draw GAME.FNT's missing letters, which
 //! are made when its font loads, so the browser build fetches those two
 //! before the game starts instead ([`preload`]): the host awaits
-//! `fonts_ready()` (`crate::web`) first.
+//! `fonts_ready()` (the client's `web`) first.
 //!
 //! An installer's build leaves the same fonts out, but for Noto Sans and
 //! Unifont's table, and fetches them from the languages folder
@@ -172,7 +172,7 @@ pub(super) fn preloaded(file: &str) -> &'static [u8] {
 }
 
 /// Whether every file [`preload`] fetches has come.
-pub(crate) fn preloads_arrived() -> bool {
+pub fn preloads_arrived() -> bool {
     PRELOADS.iter().all(|(_, bytes)| bytes.get().is_some())
 }
 
@@ -188,21 +188,21 @@ fn version(file: &str) -> &'static str {
 }
 
 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-pub(crate) use browser::preload;
+pub use browser::preload;
 
 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
 mod browser {
     use wasm_bindgen::prelude::*;
 
     /// Start both font requests immediately so they load alongside the ice
-    /// terrain. The startup promise in `crate::web::fonts_ready` runs this once.
-    pub(crate) fn preload() -> impl Future<Output = Result<JsValue, JsValue>> {
+    /// terrain. The startup promise in the client's `web::fonts_ready` runs this once.
+    pub fn preload() -> impl Future<Output = Result<JsValue, JsValue>> {
         let requests: Vec<_> = super::PRELOADS
             .iter()
             .map(|(file, slot)| {
                 let path = format!("fonts/{file}?v={}", super::version(file));
                 let response = wasm_bindgen_futures::JsFuture::from(
-                    crate::web::fetch_package_file(&path, false),
+                    crate::render::web_host::fetch_package_file(&path, false),
                 );
                 (*file, slot, response)
             })
@@ -229,7 +229,10 @@ mod browser {
 
     /// Fetch `file`, versioned so that a browser keeps it until it changes.
     pub(super) fn fetch(place: usize, file: &'static str, version: &str) {
-        let request = crate::web::fetch_package_file(&format!("fonts/{file}?v={version}"), false);
+        let request = crate::render::web_host::fetch_package_file(
+            &format!("fonts/{file}?v={version}"),
+            false,
+        );
         wasm_bindgen_futures::spawn_local(async move {
             let bytes = match wasm_bindgen_futures::JsFuture::from(request).await {
                 Ok(bytes) => Some(js_sys::Uint8Array::new(&bytes).to_vec()),

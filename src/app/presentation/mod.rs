@@ -73,6 +73,9 @@ mod ammo_pip_tests;
 #[cfg(all(test, tests_app_presentation))]
 mod spawn_pip_tests;
 
+#[cfg(all(test, tests_app_presentation_render))]
+mod renderer_tests;
+
 #[cfg(all(test, tests_app_presentation))]
 mod absorber_pip_tests;
 

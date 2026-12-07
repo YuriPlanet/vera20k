@@ -21,22 +21,22 @@ use crate::render::surface_line::SurfaceStroke;
 /// Vertex shader: generates quad from vertex_index, applies per-instance position/size,
 /// and transforms screen-space pixel coordinates to clip space using the camera uniform.
 /// Fragment shader: samples the sprite texture with per-instance UV coordinates.
-pub(crate) const BATCH_SHADER: &str = include_str!("batch_shader.wgsl");
+pub const BATCH_SHADER: &str = include_str!("batch_shader.wgsl");
 
 /// WGSL shader with per-pixel Z-depth output via @builtin(frag_depth).
 /// Samples a parallel R8 depth atlas to compute per-pixel terrain depth.
-pub(crate) const ZDEPTH_SHADER: &str = include_str!("zdepth_shader.wgsl");
+pub const ZDEPTH_SHADER: &str = include_str!("zdepth_shader.wgsl");
 
 /// WGSL per-pixel Z-tested SHP shader: native row Z from the gradient table,
 /// optional BUILDNGZ z-shape subtraction, `frag_depth` on the shared axis.
-pub(crate) const ZSPRITE_SHADER: &str = include_str!("zsprite_shader.wgsl");
+pub const ZSPRITE_SHADER: &str = include_str!("zsprite_shader.wgsl");
 /// The per-pixel shadow counts of a depth-tested edit interval.
-pub(crate) const SHADOW_COUNT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
+pub const SHADOW_COUNT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
 
 /// WGSL voxel-sprite shader: byte → (palette | house_ramp) → fx pipeline.
 /// Atlas is R8Uint (palette indices); palette + per-house RGB ramp are
 /// sampled via PaletteSet (bind group 2).
-pub(crate) const VOXEL_SPRITE_SHADER: &str = include_str!("sprite_voxel_shader.wgsl");
+pub const VOXEL_SPRITE_SHADER: &str = include_str!("sprite_voxel_shader.wgsl");
 
 /// Per-sprite instance data uploaded to the GPU each frame.
 ///
@@ -106,7 +106,7 @@ macro_rules! instance_attribute {
     };
 }
 
-pub(crate) const SPRITE_INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; INSTANCE_ATTRIBUTE_COUNT] = [
+pub const SPRITE_INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; INSTANCE_ATTRIBUTE_COUNT] = [
     instance_attribute!(0, Float32x2, position),
     instance_attribute!(1, Float32x2, size),
     instance_attribute!(2, Float32x2, uv_origin),
@@ -129,7 +129,7 @@ pub(crate) const SPRITE_INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; INSTANCE_AT
 const INSTANCE_STRIDE: u64 = std::mem::size_of::<SpriteInstance>() as u64;
 
 /// WGSL of the stroke draw ([`BatchRenderer::draw_surface_strokes`]).
-pub(crate) const SURFACE_STROKE_SHADER: &str = include_str!("surface_strokes.wgsl");
+pub const SURFACE_STROKE_SHADER: &str = include_str!("surface_strokes.wgsl");
 
 /// Pixels of a stroke's walk one instance of the stroke draw covers.
 const STROKE_PIECE_PIXELS: u32 = 64;
@@ -138,7 +138,7 @@ const STROKE_PIECE_PIXELS: u32 = 64;
 /// `stroke`'s walk from pixel `first`.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-pub(crate) struct StrokePiece {
+pub struct StrokePiece {
     stroke: SurfaceStroke,
     first: u32,
 }
@@ -149,7 +149,7 @@ const STROKE_PIECE_ATTRIBUTES: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_ar
 
 /// `strokes` as the stroke draw's instances, in order: a later stroke's
 /// pixels store over an earlier one's.
-pub(crate) fn stroke_pieces(strokes: &[SurfaceStroke], pieces: &mut Vec<StrokePiece>) {
+pub fn stroke_pieces(strokes: &[SurfaceStroke], pieces: &mut Vec<StrokePiece>) {
     pieces.clear();
     for &stroke in strokes {
         let count = stroke.pixel_count();
@@ -267,7 +267,7 @@ fn create_r8_texture_view_on_device(
     )
 }
 
-pub(crate) fn create_unorm_texture_view_on_device(
+pub fn create_unorm_texture_view_on_device(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     label: &str,
@@ -469,21 +469,21 @@ enum UploadPath<'a> {
 /// A frame's uploads recorded into one encoder
 /// ([`InstanceBufferPool::record_uploads`]). Dropping it closes the staging
 /// chunks it wrote, to be reused after `encoder`'s submission completes.
-pub(crate) struct RecordedUploads<'a> {
+pub struct RecordedUploads<'a> {
     pool: &'a mut InstanceBufferPool,
     device: &'a wgpu::Device,
     encoder: &'a mut wgpu::CommandEncoder,
 }
 
 impl RecordedUploads<'_> {
-    pub(crate) fn upload(&mut self, key: &'static str, instances: &[SpriteInstance]) {
+    pub fn upload(&mut self, key: &'static str, instances: &[SpriteInstance]) {
         self.upload_page(key, 0, instances);
     }
 
     /// Upload a stream whose positions are in the frame of a camera that
     /// scrolls with them: one that only followed `camera` keeps its
     /// generation, since it draws the same picture.
-    pub(crate) fn upload_following(
+    pub fn upload_following(
         &mut self,
         key: &'static str,
         instances: &[SpriteInstance],
@@ -500,12 +500,7 @@ impl RecordedUploads<'_> {
 
     /// One page of a stream split per atlas page, read with
     /// [`InstanceBufferPool::get_page`].
-    pub(crate) fn upload_page(
-        &mut self,
-        key: &'static str,
-        page: usize,
-        instances: &[SpriteInstance],
-    ) {
+    pub fn upload_page(&mut self, key: &'static str, page: usize, instances: &[SpriteInstance]) {
         self.pool.upload_keyed(
             self.device,
             UploadPath::Recorded(self.encoder),
@@ -518,7 +513,7 @@ impl RecordedUploads<'_> {
     /// `strokes` as the stroke draw's instances, read with
     /// [`InstanceBufferPool::get`] and drawn with
     /// [`BatchRenderer::draw_surface_strokes`].
-    pub(crate) fn upload_strokes(&mut self, key: &'static str, strokes: &[SurfaceStroke]) {
+    pub fn upload_strokes(&mut self, key: &'static str, strokes: &[SurfaceStroke]) {
         let mut pieces = std::mem::take(&mut self.pool.stroke_pieces);
         stroke_pieces(strokes, &mut pieces);
         self.pool.upload_records(
@@ -564,7 +559,7 @@ impl InstanceBufferPool {
     /// effect where it sits among `encoder`'s commands, while a queue write
     /// lands before everything in the next submission, so record the uploads
     /// before any pass that draws them. `encoder` must then be submitted.
-    pub(crate) fn record_uploads<'a>(
+    pub fn record_uploads<'a>(
         &'a mut self,
         device: &'a wgpu::Device,
         encoder: &'a mut wgpu::CommandEncoder,
@@ -606,7 +601,7 @@ impl InstanceBufferPool {
         );
     }
 
-    pub(crate) fn upload_on_device(
+    pub fn upload_on_device(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -721,7 +716,7 @@ impl InstanceBufferPool {
     }
 
     /// A number that changes whenever what `key`'s stream draws changes.
-    pub(crate) fn generation(&self, key: &'static str) -> u64 {
+    pub fn generation(&self, key: &'static str) -> u64 {
         self.buffers
             .get(&(key, 0))
             .map_or(0, |entry| entry.generation)
@@ -901,7 +896,7 @@ impl BatchRenderer {
         Self::new_with_device(gpu.device(), gpu.queue(), gpu.surface_format())
     }
 
-    pub(crate) fn new_with_device(
+    pub fn new_with_device(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         surface_format: wgpu::TextureFormat,
@@ -1802,13 +1797,13 @@ impl BatchRenderer {
     }
 
     /// The colour format every pipeline here draws into.
-    pub(crate) const fn target_format(&self) -> wgpu::TextureFormat {
+    pub const fn target_format(&self) -> wgpu::TextureFormat {
         self.surface_format
     }
 
     /// A blank `format` texture that GPU passes draw into and the batch
     /// pipelines sample with nearest filtering.
-    pub(crate) fn create_render_target_texture(
+    pub fn create_render_target_texture(
         &self,
         device: &wgpu::Device,
         width: u32,
@@ -1849,8 +1844,8 @@ impl BatchRenderer {
     /// (no filtering, integer coords). The game's pages start blank
     /// ([`Self::create_blank_unit_atlas_texture`]) and take each picture when
     /// it is first drawn.
-    #[cfg(test)]
-    pub(crate) fn create_unit_atlas_texture_on_device(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn create_unit_atlas_texture_on_device(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -1877,7 +1872,7 @@ impl BatchRenderer {
 
     /// A zeroed palette-index texture in the unit atlas layout, writable with
     /// `Queue::write_texture`, for pages that receive sprites after creation.
-    pub(crate) fn create_blank_unit_atlas_texture(
+    pub fn create_blank_unit_atlas_texture(
         &self,
         device: &wgpu::Device,
         width: u32,
@@ -1888,7 +1883,7 @@ impl BatchRenderer {
 
     /// A blank palette-index page the GPU voxel raster draws into
     /// ([`crate::render::voxel_gpu`]).
-    pub(crate) fn create_unit_page_texture(
+    pub fn create_unit_page_texture(
         &self,
         device: &wgpu::Device,
         width: u32,
@@ -1963,7 +1958,7 @@ impl BatchRenderer {
     /// page's pictures at twice the resolution (`vxl_raster::VxlHd`), beside
     /// `page`, so the voxel blitters read it while the camera zooms in
     /// (`sprite_voxel_shader.wgsl` `voxel_byte_at`).
-    pub(crate) fn bind_unit_atlas_hd(
+    pub fn bind_unit_atlas_hd(
         &self,
         device: &wgpu::Device,
         page: &mut BatchTexture,
@@ -1997,7 +1992,7 @@ impl BatchRenderer {
         self.create_texture_on_device(gpu.device(), gpu.queue(), rgba_data, width, height, indices)
     }
 
-    pub(crate) fn create_texture_on_device(
+    pub fn create_texture_on_device(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -2025,7 +2020,7 @@ impl BatchRenderer {
     /// page with its palette-index plane, both of which a render pass can draw
     /// into (`render::model_draw`), for the SHP blitters' RGBA source mode.
     /// Returns the page and its colour and index textures.
-    pub(crate) fn create_render_target_page(
+    pub fn create_render_target_page(
         &self,
         device: &wgpu::Device,
         width: u32,
@@ -2059,7 +2054,7 @@ impl BatchRenderer {
     /// A page shaders read as encoded colour, the palette bytes as they are,
     /// so no pixel pays to decode them and encode them back. Only for pages
     /// their blitters know to be encoded: the tile atlas's terrain draw.
-    pub(crate) fn create_encoded_texture_on_device(
+    pub fn create_encoded_texture_on_device(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -2089,7 +2084,7 @@ impl BatchRenderer {
     /// `source_palette` selects the row its indices resolve through. The index
     /// texture is returned so the owner can write it; the page's `view` is its
     /// view.
-    pub(crate) fn create_indexed_page(
+    pub fn create_indexed_page(
         &self,
         device: &wgpu::Device,
         width: u32,
@@ -2127,7 +2122,7 @@ impl BatchRenderer {
 
     /// Keep an indexed page's existing index plane when its shared palette
     /// row texture grows. The source bind-group constructor remains shared.
-    pub(crate) fn rebind_indexed_palette(
+    pub fn rebind_indexed_palette(
         &self,
         device: &wgpu::Device,
         page: &mut BatchTexture,
@@ -2205,7 +2200,7 @@ impl BatchRenderer {
     /// no house colour); and the house ramps ([`Self::write_picture_ramps`],
     /// `picture_house.wgsl`), whose presence at binding 5 tells
     /// `sprite_source.wgsl` it reads such a page.
-    pub(crate) fn create_picture_hd_binding(
+    pub fn create_picture_hd_binding(
         &self,
         device: &wgpu::Device,
         color: &wgpu::TextureView,
@@ -2225,7 +2220,7 @@ impl BatchRenderer {
     /// VERA-only, experimental (`docs/en/picture-model-art.md`): store `strip`,
     /// every house colour's ramp ([`crate::render::picture_atlas::ramp_strip`]),
     /// as the house ramps every picture page's binding reads.
-    pub(crate) fn write_picture_ramps(&self, queue: &wgpu::Queue, strip: &[u8]) {
+    pub fn write_picture_ramps(&self, queue: &wgpu::Queue, strip: &[u8]) {
         let [width, height] = crate::render::picture_atlas::RAMP_STRIP;
         queue.write_texture(
             self.picture_ramps.as_image_copy(),
@@ -2250,7 +2245,7 @@ impl BatchRenderer {
     /// linearly between levels; the house ramps stay the 1x1 placeholder,
     /// which tells `sprite_source.wgsl` (`source_shp_hd`) the twin is an SHP
     /// one.
-    pub(crate) fn create_shp_hd_binding(
+    pub fn create_shp_hd_binding(
         &self,
         device: &wgpu::Device,
         palette_rows: &wgpu::TextureView,
@@ -2308,7 +2303,7 @@ impl BatchRenderer {
     /// Select the authoritative A source once after its frame rebuild. A
     /// cached binding is reused until the source view changes (resize/new map)
     /// or visibility switches to/from sandbox. Its origin/pixels update in place.
-    pub(crate) fn bind_shroud(
+    pub fn bind_shroud(
         &mut self,
         device: &wgpu::Device,
         source: Option<&crate::render::shroud_buffer::ShroudBuffer>,
@@ -2356,7 +2351,7 @@ impl BatchRenderer {
         );
     }
 
-    pub(crate) fn update_camera_on_queue(
+    pub fn update_camera_on_queue(
         &self,
         queue: &wgpu::Queue,
         screen_width: f32,
@@ -2382,7 +2377,7 @@ impl BatchRenderer {
     /// `frame_scale`, and the UI camera scales frame pixels by `frame_scale`
     /// (whole frame pixels, as the world camera snaps world pixels). With no
     /// Options zoom (`frame_scale` 1) this is `update_camera`.
-    pub(crate) fn update_match_camera(
+    pub fn update_match_camera(
         &self,
         queue: &wgpu::Queue,
         screen: [f32; 2],
@@ -2435,7 +2430,7 @@ impl BatchRenderer {
     /// Preserve the full tactical viewport origin separately from camera
     /// scrolling, with the rows the Z seed has panned. The origin uses
     /// unscaled native rows, not target pixels.
-    pub(crate) fn update_native_z_origin(&self, queue: &wgpu::Queue, origin_y: f32, pan: i32) {
+    pub fn update_native_z_origin(&self, queue: &wgpu::Queue, origin_y: f32, pan: i32) {
         let mut uploaded = self.uploaded_camera.get();
         let fields = [origin_y, pan as f32];
         // Each queue write costs a staging buffer, and a frame's origin is
@@ -2455,22 +2450,19 @@ impl BatchRenderer {
         queue.write_buffer(&self.ui_camera_buffer, offset, bytemuck::bytes_of(&fields));
     }
 
-    pub(crate) fn camera_uniform(&self) -> CameraUniform {
+    pub fn camera_uniform(&self) -> CameraUniform {
         self.uploaded_camera.get().world
     }
 
     /// The UI camera's exact uploaded viewport, independent of world resolution.
-    pub(crate) fn ui_camera_uniform(&self) -> CameraUniform {
+    pub fn ui_camera_uniform(&self) -> CameraUniform {
         self.uploaded_camera.get().ui
     }
 
     /// A UI camera of its own, for drawing the UI into a surface of its own
     /// (`presentation::sidebar_surface`): its uniform buffer, and its group-0
     /// bind group, which samples neutral A.
-    pub(crate) fn create_ui_camera(
-        &self,
-        device: &wgpu::Device,
-    ) -> (wgpu::Buffer, wgpu::BindGroup) {
+    pub fn create_ui_camera(&self, device: &wgpu::Device) -> (wgpu::Buffer, wgpu::BindGroup) {
         let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Surface UI Camera Uniform"),
             contents: &crate::render::webgl::uniform_bytes(
@@ -2495,7 +2487,7 @@ impl BatchRenderer {
     /// Separate bindings keep E00's live A lookup and 600's neutral A; queue
     /// writes must not change the camera used by already encoded passes. Bind
     /// groups retain their uniform buffer.
-    pub(crate) fn create_frame_world_cameras(
+    pub fn create_frame_world_cameras(
         &self,
         device: &wgpu::Device,
         zoom: f32,
@@ -2534,8 +2526,8 @@ impl BatchRenderer {
 
     /// Upload `uniform` as the world camera with a UI camera at zoom 1, for GPU
     /// tests that draw one camera.
-    #[cfg(test)]
-    pub(crate) fn write_camera(&self, queue: &wgpu::Queue, uniform: CameraUniform) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn write_camera(&self, queue: &wgpu::Queue, uniform: CameraUniform) {
         self.write_cameras(queue, uniform, 1.0);
     }
 
@@ -2615,28 +2607,28 @@ impl BatchRenderer {
         &self.camera_bind_group
     }
 
-    pub(crate) fn surface_camera_bind_group(&self) -> &wgpu::BindGroup {
+    pub fn surface_camera_bind_group(&self) -> &wgpu::BindGroup {
         &self.surface_camera_bind_group
     }
 
     /// Share the production RGBA/source-index binding layout.
-    pub(crate) fn texture_bind_group_layout(&self) -> &wgpu::BindGroupLayout {
+    pub fn texture_bind_group_layout(&self) -> &wgpu::BindGroupLayout {
         &self.texture_bind_group_layout
     }
 
-    pub(crate) fn zshape_bind_group_layout(&self) -> &wgpu::BindGroupLayout {
+    pub fn zshape_bind_group_layout(&self) -> &wgpu::BindGroupLayout {
         &self.zshape_bind_group_layout
     }
 
     /// The unit atlas's R8Uint page layout, which the voxel sprite pipeline
     /// reads at group 1.
-    pub(crate) fn unit_atlas_bind_group_layout(&self) -> &wgpu::BindGroupLayout {
+    pub fn unit_atlas_bind_group_layout(&self) -> &wgpu::BindGroupLayout {
         &self.unit_atlas_bind_group_layout
     }
 
     /// The palette set's layout (palette, house ramp, sampler), which the
     /// voxel sprite pipeline reads at group 2.
-    pub(crate) fn voxel_palette_bind_group_layout(&self) -> &wgpu::BindGroupLayout {
+    pub fn voxel_palette_bind_group_layout(&self) -> &wgpu::BindGroupLayout {
         &self.voxel_palette_bind_group_layout
     }
 
@@ -2700,7 +2692,7 @@ impl BatchRenderer {
     /// (wgpu clears a new texture), for a host that writes its parts as they
     /// come (`render::ui_pictures`) and would otherwise allocate the whole
     /// picture only to upload zeros.
-    pub(crate) fn create_blank_updatable_texture(
+    pub fn create_blank_updatable_texture(
         &self,
         device: &wgpu::Device,
         width: u32,
@@ -2804,7 +2796,7 @@ impl BatchRenderer {
     /// The color texture view and depth texture view must have identical UV layout
     /// (same atlas dimensions and tile placements) so the shader can sample both
     /// at the same UV coordinates.
-    pub(crate) fn create_zdepth_bind_group_on_device(
+    pub fn create_zdepth_bind_group_on_device(
         &self,
         device: &wgpu::Device,
         color_view: &wgpu::TextureView,
@@ -2840,7 +2832,7 @@ impl BatchRenderer {
     /// HD binding (`hd_terrain::RgbaTwin`): its premultiplied mipmapped 2x
     /// `twin`, sampled linearly between levels, beside the 1x `depth_view`,
     /// which `zdepth_shader.wgsl` reads by texel and tells the twin by.
-    pub(crate) fn create_zdepth_hd_bind_group(
+    pub fn create_zdepth_hd_bind_group(
         &self,
         device: &wgpu::Device,
         twin: &wgpu::TextureView,
@@ -2917,7 +2909,7 @@ impl BatchRenderer {
     /// box-filtered with a little of xBR's rounding (`fs_shell_smooth`), for
     /// VERA's online client; a quad at its own size draws as it would without
     /// it. Only for RGBA pages.
-    pub(crate) fn draw_chrome<'a>(
+    pub fn draw_chrome<'a>(
         &'a self,
         render_pass: &mut wgpu::RenderPass<'a>,
         texture: &'a BatchTexture,
@@ -2941,7 +2933,7 @@ impl BatchRenderer {
 
     /// A contiguous direct-store range, bypassing both A and Z. Health pips
     /// (native flags600 ->4912B0) share this owner with other surface stores.
-    pub(crate) fn draw_with_buffer_passthrough_range<'a>(
+    pub fn draw_with_buffer_passthrough_range<'a>(
         &'a self,
         render_pass: &mut wgpu::RenderPass<'a>,
         texture: &'a BatchTexture,
@@ -2960,7 +2952,7 @@ impl BatchRenderer {
     }
 
     /// Direct stores at neutral A, bypassing Z and reading no palette row.
-    pub(crate) fn draw_surface_stores<'a>(
+    pub fn draw_surface_stores<'a>(
         &'a self,
         render_pass: &mut wgpu::RenderPass<'a>,
         texture: &'a BatchTexture,
@@ -2979,7 +2971,7 @@ impl BatchRenderer {
 
     /// Draw `pieces` [`StrokePiece`]s ([`stroke_pieces`]) in order, a later
     /// store over an earlier one, with the world camera and its live A.
-    pub(crate) fn draw_surface_strokes<'a>(
+    pub fn draw_surface_strokes<'a>(
         &'a self,
         render_pass: &mut wgpu::RenderPass<'a>,
         buffer: &'a wgpu::Buffer,
@@ -3085,7 +3077,7 @@ impl BatchRenderer {
         self.create_zshape_bind_group_on_device(gpu.device(), view)
     }
 
-    pub(crate) fn create_zshape_bind_group_on_device(
+    pub fn create_zshape_bind_group_on_device(
         &self,
         device: &wgpu::Device,
         view: &wgpu::TextureView,
@@ -3109,7 +3101,7 @@ impl BatchRenderer {
     /// Write this picture's skip table: `rows` holds whole slots of
     /// `SKIP_TABLE_ROWS` bytes (`ZShapeSkips::upload`). Slots past the ones
     /// written keep stale rows, which no body of this picture names.
-    pub(crate) fn write_zshape_skips(&self, queue: &wgpu::Queue, rows: &[u8]) {
+    pub fn write_zshape_skips(&self, queue: &wgpu::Queue, rows: &[u8]) {
         let per_slot = super::zshape_skips::SKIP_TABLE_ROWS;
         let slots = (rows.len() / per_slot as usize) as u32;
         if slots == 0 {
@@ -3166,7 +3158,7 @@ impl BatchRenderer {
 
     /// [`Self::draw_zsprite_range`] of opaque bodies inside a depth-tested
     /// edit interval, whose pass also has the shadow counts attached.
-    pub(crate) fn draw_zsprite_counted_range(
+    pub fn draw_zsprite_counted_range(
         &self,
         render_pass: &mut wgpu::RenderPass<'_>,
         texture: &BatchTexture,
@@ -3230,7 +3222,7 @@ impl BatchRenderer {
     /// [`Self::draw_passthrough_range_bound`] for instances already placed
     /// on the frame's pixel lattice: their quads go where `camera` projects
     /// them, not snapped to whole world pixels first.
-    pub(crate) fn draw_frame_passthrough_range<'a>(
+    pub fn draw_frame_passthrough_range<'a>(
         &'a self,
         render_pass: &mut wgpu::RenderPass<'a>,
         texture: &'a BatchTexture,
@@ -3248,7 +3240,7 @@ impl BatchRenderer {
         render_pass.draw(0..6, instances);
     }
 
-    pub(crate) fn draw_passthrough_range_bound<'a>(
+    pub fn draw_passthrough_range_bound<'a>(
         &'a self,
         render_pass: &mut wgpu::RenderPass<'a>,
         texture: &'a BatchTexture,
@@ -3268,7 +3260,7 @@ impl BatchRenderer {
 
     /// Whether a client module layer can be drawn through the composition's
     /// encoded view ([`Self::draw_ui_encoded`]): not on the WebGL fallback.
-    pub(crate) fn draws_ui_encoded(&self) -> bool {
+    pub fn draws_ui_encoded(&self) -> bool {
         self.ui_encoded_pipelines.is_some()
     }
 
@@ -3278,7 +3270,7 @@ impl BatchRenderer {
     /// (`render::ui_pictures`): a picture file's (`picture`) area-weighted
     /// between whole scales (`fs_ui_picture`), anything else nearest
     /// (`fs_ui_encoded`). Nothing without [`Self::draws_ui_encoded`].
-    pub(crate) fn draw_ui_encoded(
+    pub fn draw_ui_encoded(
         &self,
         render_pass: &mut wgpu::RenderPass<'_>,
         texture: &BatchTexture,
@@ -3300,7 +3292,7 @@ impl BatchRenderer {
     }
 
     /// [`Self::draw_passthrough_range_bound`] with a texture's bind group.
-    pub(crate) fn draw_passthrough_group(
+    pub fn draw_passthrough_group(
         &self,
         render_pass: &mut wgpu::RenderPass<'_>,
         texture: &wgpu::BindGroup,

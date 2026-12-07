@@ -258,7 +258,6 @@ const CLIENT_LAYERS: &[(&str, Layer)] = &[
     ("ui/", Layer::Ui),
     ("web.rs", Layer::Leaf),
     ("web/", Layer::Leaf),
-    ("web/graphics_loss.rs", Layer::Render),
     ("web/loop_wake.rs", Layer::Entry),
     ("web/sim_worker.rs", Layer::Render),
 ];
@@ -879,7 +878,6 @@ const LAYER_PINS: &[(&str, Layer, usize)] = &[
     ("app/ui_modules/paint.rs", Layer::Entry, 2),
     ("app/updater/mod.rs", Layer::Entry, 7),
     ("app/updater/notes.rs", Layer::Entry, 1),
-    ("web/graphics_loss.rs", Layer::Leaf, 1),
     ("web/sim_worker.rs", Layer::Match, 1),
 ];
 

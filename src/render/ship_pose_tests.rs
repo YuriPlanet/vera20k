@@ -138,11 +138,11 @@ fn ship_parts_reuse_native_unit_uncached_gun_arm_controls() {
     }
 }
 
-pub(crate) fn native_ship_corpus() -> &'static serde_json::Value {
+pub fn native_ship_corpus() -> &'static serde_json::Value {
     crate::test_fixture::json("tools/spatial_oracle/naval_draw_squid_tilt.json")
 }
 
-pub(crate) fn native_ground_pose(input: &serde_json::Value) -> GroundPose {
+pub fn native_ground_pose(input: &serde_json::Value) -> GroundPose {
     let timer = &input["slope_timer"];
     let total = timer["total"].as_i64().unwrap() as i32;
     let remaining = crate::sim::timer::CdTimer::from_raw(
@@ -171,7 +171,7 @@ fn original_ship_matrices_loaded_half_sizes_and_physical_hull_rasters_match() {
     assert_native_ground_matrices_and_parts(native_ship_corpus(), "DEST", "ship");
 }
 
-pub(crate) fn native_drive_corpus() -> &'static serde_json::Value {
+pub fn native_drive_corpus() -> &'static serde_json::Value {
     crate::test_fixture::json("tools/spatial_oracle/drive_draw_drone_tilt.json")
 }
 
@@ -182,7 +182,7 @@ fn original_drive_matrices_and_physical_hull_turret_barrel_rasters_match() {
 
 /// Reconstruct only the declared component input. Native owns expected bits,
 /// model postpass and every retained raster pixel.
-pub(crate) fn native_ground_part(
+pub fn native_ground_part(
     type_id: &str,
     row: &serde_json::Value,
     layer: VxlLayer,

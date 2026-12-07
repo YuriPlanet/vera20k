@@ -2,13 +2,23 @@
 //! minimap's actual queue upload, batch texture consumer and runtime ack.
 //! Native Cell colors and weighted stores are separate consumed comparisons;
 //! this does not certify a whole native GoldSt minimap/bootstrap.
-use super::*;
+
 use crate::headless_scenario::HeadlessScenario;
+use crate::map::houses::HouseColorMap;
+use crate::render::batch::BatchRenderer;
 use crate::render::batch::InstanceBufferPool;
+use crate::render::batch::SpriteInstance;
+use crate::render::radar::helpers::COLOR_SHROUD;
+use crate::render::radar::helpers::MINIMAP_HEIGHT;
+use crate::render::radar::helpers::MINIMAP_WIDTH;
+use crate::render::radar::helpers::set_pixel;
+use crate::render::radar::minimap::*;
+use crate::render::radar::projection::aperture_pixel;
 use crate::render::terrain_draw_gpu_tests::{Gpu, camera, clear};
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::world::{FrameEffects, TickLane};
 use serde_json::Value;
+use std::collections::HashMap;
 
 const ORE: (u16, u16) = (123, 33);
 
@@ -191,8 +201,7 @@ fn read_uploaded(gpu: &Gpu, presented: &mut Presented) -> Vec<u8> {
         wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
     );
     {
-        let mut pass =
-            crate::app::presentation::sidebar_render::begin_main_load_pass(&mut encoder, &cv, &dv);
+        let mut pass = crate::render::main_pass::begin_main_load_pass(&mut encoder, &cv, &dv);
         presented.batch.draw_with_buffer_ui_passthrough(
             &mut pass,
             presented.minimap.map_texture(),
@@ -328,7 +337,7 @@ fn present_with_beacons(
 #[test]
 #[ignore = "requires retail XMP03T4 and a GPU"]
 fn shroud_regrowth_waits_for_a_radar_repaint() {
-    use super::super::terrain::{DUMMY_CELL, NO_CELL};
+    use crate::render::radar::terrain::{DUMMY_CELL, NO_CELL};
     use crate::sim::world::UninitContext;
     use crate::skirmish_launch::{AiDifficulty, LaunchCountry};
     use crate::util::native_x87::NativeF64Bits;
