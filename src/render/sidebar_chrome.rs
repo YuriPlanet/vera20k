@@ -1244,6 +1244,12 @@ fn build_theme_atlas(
             .first()
             .and_then(Option::as_ref)
             .map_or(32, |entry| if entry.width <= 29 { 29 } else { entry.width });
+        let tab_x = if pitch <= 29 { 26 } else { 20 };
+        let tab_y = 39;
+        let side1 = rendered_pieces
+            .iter()
+            .find(|(p, k, _)| *p == SidebarPart::Middle && *k == ArtKey::Art)
+            .and_then(|(_, _, frames)| frames.first().and_then(Option::as_ref));
         let tabs = six_tabs::synthesize(
             theme,
             pitch,
@@ -1253,23 +1259,13 @@ fn build_theme_atlas(
                 tab_frames(SidebarPart::Infantry),
                 tab_frames(SidebarPart::Vehicles),
             ],
+            side1.map(|entry| (entry, tab_x, tab_y)),
         );
-        let middle = rendered_pieces
-            .iter()
-            .find(|(p, k, _)| *p == SidebarPart::Middle && *k == ArtKey::Art)
-            .and_then(|(_, _, frames)| frames.first().and_then(Option::as_ref))
-            .and_then(|side1| {
-                let bay_w: u32 = tabs.as_ref()?.iter().map(|t| t[0].width).sum();
-                let tab_x = if theme == SidebarTheme::Allied {
-                    26
-                } else {
-                    20
-                };
-                let tab_y = 39;
-                six_tabs::synthesize_middle_for_six_tabs(
-                    theme, side1, tab_x, tab_y, bay_w, pitch, b0,
-                )
-            });
+        let middle = side1.and_then(|side1| {
+            let tabs = tabs.as_ref()?;
+            let blanks = std::array::from_fn(|i| &tabs[i][2]);
+            six_tabs::synthesize_middle_for_six_tabs(side1, tab_x, tab_y, pitch, blanks)
+        });
         (tabs, middle)
     };
 
