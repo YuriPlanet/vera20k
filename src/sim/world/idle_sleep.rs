@@ -240,6 +240,13 @@ impl Simulation {
     pub fn finished_loops_planned(&self) -> u64 {
         self.fire_answers.finished_loops()
     }
+
+    /// How many infantrymen with a NavCom and their failed-path byte set
+    /// Phase 3 of the object pass planned side by side so far
+    /// (`combat::parallel_fire`).
+    pub fn blocked_men_planned(&self) -> u64 {
+        self.fire_answers.blocked_men()
+    }
 }
 
 /// How many steady objects' AI visits were counted instead of run so far
