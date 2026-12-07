@@ -523,7 +523,7 @@ impl MixArchive {
     /// Ordinary retail asset loading keeps its permissive index lookup. A
     /// network map additionally forbids aliases, overlapping entries and
     /// hidden body/trailer data. The caller owns allowed padding byte types.
-    pub(crate) fn validate_complete_layout(
+    pub fn validate_complete_layout(
         &self,
         padding_byte_allowed: impl Fn(u8) -> bool,
     ) -> Result<(), AssetError> {
@@ -789,6 +789,51 @@ impl MixArchive {
             return None;
         }
         self.data.subrange(start, end)
+    }
+}
+
+/// MIX archives for tests, shared with other crates' tests through
+/// `test-support`.
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support {
+    use crate::assets::mix_hash::mix_hash;
+
+    /// The bytes of an unencrypted new-format MIX holding `entries`, in order.
+    #[cfg_attr(
+        not(test),
+        expect(clippy::expect_used, reason = "test archives fit the format's sizes")
+    )]
+    pub fn make_new_format_mix_bytes(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let body_size: usize = entries.iter().map(|(_, body)| body.len()).sum();
+        let mut data = Vec::new();
+        data.extend_from_slice(&0u16.to_le_bytes());
+        data.extend_from_slice(&0u16.to_le_bytes());
+        data.extend_from_slice(
+            &u16::try_from(entries.len())
+                .expect("test MIX entry count")
+                .to_le_bytes(),
+        );
+        data.extend_from_slice(
+            &u32::try_from(body_size)
+                .expect("test MIX body size")
+                .to_le_bytes(),
+        );
+
+        let mut offset = 0u32;
+        for (name, body) in entries {
+            data.extend_from_slice(&mix_hash(name).to_le_bytes());
+            data.extend_from_slice(&offset.to_le_bytes());
+            data.extend_from_slice(
+                &u32::try_from(body.len())
+                    .expect("test MIX entry size")
+                    .to_le_bytes(),
+            );
+            offset += u32::try_from(body.len()).expect("test MIX entry offset");
+        }
+        for (_, body) in entries {
+            data.extend_from_slice(body);
+        }
+        data
     }
 }
 

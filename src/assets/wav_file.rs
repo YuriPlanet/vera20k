@@ -27,7 +27,7 @@ pub struct WavFile<'a> {
     pub sample_rate: u32,
     pub block_align: u16,
     pub bits_per_sample: u16,
-    pub(crate) declared_data_len: u32,
+    pub declared_data_len: u32,
     pub data: &'a [u8],
     /// File offset of `data`.
     data_start: usize,

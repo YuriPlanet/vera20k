@@ -83,7 +83,10 @@ pub struct FrameStream<'a> {
 
 /// The format's own reader and what it keeps between frames. One lives in
 /// each stream, never in a collection, so the variants' sizes need not match.
-#[allow(clippy::large_enum_variant)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "one lives in each stream, never in a collection"
+)]
 enum Decoder<'a> {
     Png(PngFrames<'a>),
     Webp(WebpFrames<'a>),
@@ -787,7 +790,7 @@ pub fn drawn_size(bytes: &[u8], frame: usize, canvas: [i32; 2]) -> Option<[i32; 
 
 /// The picture equivalent of the RA2 constructor's largest SHP frame.
 /// Stream the composited frames once. The first equal-area frame wins.
-pub(crate) fn largest_drawn_frame(bytes: &[u8], canvas: [i32; 2]) -> Option<i32> {
+pub fn largest_drawn_frame(bytes: &[u8], canvas: [i32; 2]) -> Option<i32> {
     let mut stream = FrameStream::new(bytes).ok()?;
     let size = stream.size();
     let (canvas, scale) = drawn_canvas(size, canvas)?;
@@ -938,8 +941,8 @@ pub fn encode_timed_frames(
 
 /// An RGBA PNG of `width` x `height`, with `frames` APNG frames when some,
 /// for tests of picture readers.
-#[cfg(test)]
-pub(crate) fn test_picture(width: u32, height: u32, frames: Option<u32>) -> Vec<u8> {
+#[cfg(any(test, feature = "test-support"))]
+pub fn test_picture(width: u32, height: u32, frames: Option<u32>) -> Vec<u8> {
     let mut bytes = Vec::new();
     let mut encoder = png::Encoder::new(&mut bytes, width, height);
     encoder.set_color(png::ColorType::Rgba);
@@ -963,8 +966,8 @@ pub(crate) fn test_picture(width: u32, height: u32, frames: Option<u32>) -> Vec<
 /// tests of picture readers; `image-webp` encodes stills only, so the
 /// animation container is assembled here (WebP container spec, `VP8X`,
 /// `ANIM`, `ANMF`).
-#[cfg(test)]
-pub(crate) fn test_webp(canvas: [u32; 2], frames: &[([u32; 4], u8, Vec<u8>)]) -> Vec<u8> {
+#[cfg(any(test, feature = "test-support"))]
+pub fn test_webp(canvas: [u32; 2], frames: &[([u32; 4], u8, Vec<u8>)]) -> Vec<u8> {
     let still = |[_, _, width, height]: [u32; 4], rgba: &[u8]| {
         let mut bytes = Vec::new();
         image_webp::WebPEncoder::new(&mut bytes)

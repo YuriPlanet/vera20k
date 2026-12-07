@@ -247,7 +247,10 @@ struct Logger {
 /// records carry, and the prefix they had as its modules. A record keeps its
 /// old target (`vera20k_util::util::logging` reads `vera20k_core::util::logging`),
 /// so `RUST_LOG` directives, log lines and the dashboard read as before.
-const SPLIT_CRATES: &[(&str, &str)] = &[("vera20k_util::", "vera20k_core::")];
+const SPLIT_CRATES: &[(&str, &str)] = &[
+    ("vera20k_util::", "vera20k_core::"),
+    ("vera20k_assets::", "vera20k_core::"),
+];
 
 /// `target` as it read before the crates were split (see [`SPLIT_CRATES`]).
 fn canonical_target(target: &str) -> std::borrow::Cow<'_, str> {

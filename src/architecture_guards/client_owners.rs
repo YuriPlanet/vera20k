@@ -80,6 +80,7 @@ const CLIENT: &[&str] = &[
 /// these guards.
 const OTHER_SOURCES: &[&str] = &[
     "architecture_guards",
+    "assets_build.rs",
     "bin/lan-fault-proxy.rs",
     "bin/parity-digest.rs",
     "bin/sim-bench.rs",

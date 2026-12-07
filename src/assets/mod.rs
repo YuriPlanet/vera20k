@@ -30,7 +30,7 @@ pub mod bink_bits;
 pub mod bink_data;
 pub mod bink_decode;
 pub mod bink_file;
-pub(crate) mod blowfish;
+pub mod blowfish;
 pub mod client_install;
 pub mod mod_definition;
 pub mod csf_file;

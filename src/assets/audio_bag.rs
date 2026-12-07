@@ -155,21 +155,21 @@ impl AudioIndex {
     /// Installed Ares AudioBag::Open1005AA00, selected by Audio_Load4011C0.
     /// See tools/rules_oracle/ares_audio_bags.md and its executed controls.
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-    pub(crate) fn from_ares_idx_bag(idx_data: &[u8], bag_data: Vec<u8>) -> Option<Self> {
+    pub fn from_ares_idx_bag(idx_data: &[u8], bag_data: Vec<u8>) -> Option<Self> {
         Self::parse(idx_data, bag_data, IndexLayout::Ares)
     }
 
     /// The browser build's [`Self::from_idx_bag`]: the bag read where it
     /// lies, a sample at a time, never held whole.
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-    pub(crate) fn from_idx_reread(idx_data: &[u8], bag: BagFile) -> Option<Self> {
+    pub fn from_idx_reread(idx_data: &[u8], bag: BagFile) -> Option<Self> {
         Self::parse(idx_data, bag, IndexLayout::Stock)
     }
 
     /// The browser build's Ares pair (`from_ares_idx_bag` on the desktop),
     /// its bag read as [`Self::from_idx_reread`]'s is.
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-    pub(crate) fn from_ares_idx_reread(idx_data: &[u8], bag: BagFile) -> Option<Self> {
+    pub fn from_ares_idx_reread(idx_data: &[u8], bag: BagFile) -> Option<Self> {
         Self::parse(idx_data, bag, IndexLayout::Ares)
     }
 
@@ -253,7 +253,7 @@ impl AudioIndex {
     /// AudioLuggage::Create1005A170: later case-insensitive names replace the
     /// entire entry AND its file. This owns both the index and backing mapping;
     /// callers cannot mutate either independently. No offset rebasing/concatenation.
-    pub(crate) fn merge_ares(bags: impl IntoIterator<Item = Self>) -> Self {
+    pub fn merge_ares(bags: impl IntoIterator<Item = Self>) -> Self {
         let mut files = Vec::new();
         let mut winners = std::collections::BTreeMap::new();
         for bag in bags {
