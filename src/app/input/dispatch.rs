@@ -52,7 +52,7 @@ mod control_groups;
 mod dev_tools;
 mod hotkey_dispatch;
 mod selection;
-mod sidebar;
+pub(crate) mod sidebar;
 mod unit_orders;
 
 // Sibling input modules the parts reach as `super::<module>`.
@@ -102,8 +102,8 @@ pub(super) use sidebar::local_has_manageable_building;
 #[cfg(test)]
 pub(crate) use sidebar::wheel_action;
 pub(crate) use sidebar::{
-    WheelAction, apply_sidebar_action, local_queue_view, push_local_eva, sidebar_cameo_wheel,
-    sidebar_scroll_command, wheel_notch,
+    WheelAction, apply_sidebar_action, local_queue_view, push_local_eva, sidebar_scroll_command,
+    wheel_notch,
 };
 #[cfg(all(test, tests_app_input_d_z))]
 use unit_orders::deploy_key_command;

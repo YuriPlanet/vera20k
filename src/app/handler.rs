@@ -2241,7 +2241,7 @@ impl App {
                 {
                     crate::app::input::camera::wheel_zoom(&mut state.match_state.input, lines);
                 } else if let Some(action) = dispatch::wheel_notch(lines) {
-                    if !dispatch::sidebar_cameo_wheel(
+                    if !dispatch::sidebar::sidebar_cameo_wheel(
                         &state.platform,
                         &state.renderer,
                         &state.diag,

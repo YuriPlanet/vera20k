@@ -178,7 +178,10 @@ pub(crate) fn sidebar_cameo_wheel(
     settings: &RetailOptionsProfile,
     action: WheelAction,
 ) -> bool {
-    if !settings.scroll_wheel_queue() || crate::app::input::campaign_input::is_locked(match_state) {
+    if !settings.scroll_wheel_queue()
+        || crate::app::input::campaign_input::is_locked(match_state)
+        || crate::app::input::layout_edit::active(&match_state.match_presentation)
+    {
         return false;
     }
     let (x, y) = crate::app::state::sidebar_frame(
@@ -299,24 +302,16 @@ pub(crate) fn sidebar_cameo_wheel(
                 type_iid,
                 click,
             );
+        if own.is_none() && matches!(click.order, Some(sidebar_eva::CameoOrder::Abandon { .. })) {
+            match_state
+                .match_presentation
+                .sidebar_projection
+                .model
+                .clear_production_request(type_iid);
+        }
     }
     match click.order {
         Some(sidebar_eva::CameoOrder::Produce) => {
-            let ares = crate::app::shell_rules::active_rules(
-                rules_source,
-                shell_rules,
-                &match_state.sim_runtime,
-            )
-            .is_some_and(|rules| rules.ares());
-            let copies = sidebar_eva::produce_copies(
-                category,
-                own,
-                shift,
-                settings.shift_queue(),
-                settings.shift_queue_count(),
-                false,
-                ares,
-            );
             queue_build_by_type(
                 platform,
                 renderer,
@@ -329,7 +324,7 @@ pub(crate) fn sidebar_cameo_wheel(
                 &mut sounds,
                 settings,
                 &type_id,
-                copies,
+                1,
             );
         }
         Some(sidebar_eva::CameoOrder::Abandon { all }) => {

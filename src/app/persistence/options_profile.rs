@@ -523,7 +523,7 @@ impl Default for RetailOptionsProfile {
             skip_intro: false,
             show_string_keys: false,
             mouse_wheel_zoom: false,
-            scroll_wheel_queue: true,
+            scroll_wheel_queue: false,
             touch_controls: true,
             right_click_orders: false,
             lock_cursor: false,
@@ -2790,26 +2790,26 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
     }
 
     #[test]
-    fn scroll_wheel_queue_preference_defaults_on_and_round_trips() {
+    fn scroll_wheel_queue_preference_defaults_off_and_round_trips() {
         let startup = RetailStartupOptions::default();
         assert!(
-            load_snapshot(&startup, b"")
+            !load_snapshot(&startup, b"")
                 .retained_profile
                 .scroll_wheel_queue
         );
-        let input = b"[VERA]\nScrollWheelQueue=no\nUnowned=keep\n";
+        let input = b"[VERA]\nScrollWheelQueue=yes\nUnowned=keep\n";
         let mut profile = load_snapshot(&startup, input).retained_profile;
-        assert!(!profile.scroll_wheel_queue);
+        assert!(profile.scroll_wheel_queue);
         let written = profile.transform_settings(input);
         assert!(
-            !load_snapshot(&startup, &written)
+            load_snapshot(&startup, &written)
                 .retained_profile
                 .scroll_wheel_queue
         );
-        profile.scroll_wheel_queue = true;
+        profile.scroll_wheel_queue = false;
         let written = profile.transform_settings(&written);
         let reloaded = load_snapshot(&startup, &written).retained_profile;
-        assert!(reloaded.scroll_wheel_queue);
+        assert!(!reloaded.scroll_wheel_queue);
         assert!(String::from_utf8_lossy(&written).contains("Unowned=keep"));
     }
 

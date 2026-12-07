@@ -1561,7 +1561,6 @@ impl Default for LauncherOptionsValues {
             C::RenderInterpolation,
             C::HdMapPreviews,
             C::CommanderFeedback,
-            C::ScrollWheelQueue,
             #[cfg(target_os = "android")]
             C::TouchControls,
         ] {
