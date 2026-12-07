@@ -2130,7 +2130,8 @@ impl Simulation {
             &mut self.map.overlay_grid,
             rules,
             overlay_registry,
-            bridge_state_changed || navigation.land,
+            navigation.land,
+            bridge_state_changed,
             destroyed_structure || spawned_entities,
         );
         profile_phase!(OVERLAYS);

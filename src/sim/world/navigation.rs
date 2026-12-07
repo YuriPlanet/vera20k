@@ -155,6 +155,32 @@ impl NavigationCaches<'_> {
         interner: &StringInterner,
         rules: &RuleSet,
     ) -> Result<BTreeSet<(u16, u16)>, String> {
+        self.rebuild_dynamic_with_mode(terrain, bridges, entities, interner, rules, false)
+    }
+
+    /// Like [`Self::rebuild_dynamic`], but forces a full zone rebuild even when
+    /// `PathGrid` already received cell updates earlier in the same frame
+    /// (e.g. `Recalc_Ice`, cliff collapse, or firestorm fallback).
+    pub(super) fn rebuild_dynamic_full(
+        &mut self,
+        terrain: &ResolvedTerrainGrid,
+        bridges: Option<&BridgeRuntimeState>,
+        entities: &EntityStore,
+        interner: &StringInterner,
+        rules: &RuleSet,
+    ) -> Result<BTreeSet<(u16, u16)>, String> {
+        self.rebuild_dynamic_with_mode(terrain, bridges, entities, interner, rules, true)
+    }
+
+    fn rebuild_dynamic_with_mode(
+        &mut self,
+        terrain: &ResolvedTerrainGrid,
+        bridges: Option<&BridgeRuntimeState>,
+        entities: &EntityStore,
+        interner: &StringInterner,
+        rules: &RuleSet,
+        force_full_zones: bool,
+    ) -> Result<BTreeSet<(u16, u16)>, String> {
         let mut grid = PathGrid::from_resolved_terrain_with_bridges(terrain, self.overlays);
 
         let structure_cells: BTreeSet<_> =
@@ -175,6 +201,8 @@ impl NavigationCaches<'_> {
                 self.playfield_bounds,
             )?;
             *self.path = Some(Arc::new(grid));
+        } else if force_full_zones {
+            self.rebuild_zones_full(Arc::new(grid), terrain, bridges);
         } else {
             self.rebuild_zones(Arc::new(grid), terrain, bridges);
         }
@@ -222,7 +250,6 @@ impl NavigationCaches<'_> {
         // Assign-vs-Merge provenance, so it rebuilds in full (exact one-cell
         // repairs go through `repair_zone_cell` at their mutation owners).
         if let (Some(prev), Some(zones)) = (self.path.as_deref(), self.zones.as_ref())
-            && !zones.has_dirty_base_attributes()
             && prev
                 .diff_cells(&path_grid)
                 .is_some_and(|changed| changed.is_empty())

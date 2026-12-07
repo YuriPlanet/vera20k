@@ -199,13 +199,6 @@ pub struct ZoneGrid {
     /// the bridge records and the fixed sizes, so a rebuild with the same
     /// flag and records would produce them again and is skipped. Not saved.
     rebuilt_unchanged: Option<bool>,
-    /// `true` after [`Self::refresh_base_cell_attributes_at`] updated a cell's
-    /// retained movement class or level without yet rebuilding `zone_ids`,
-    /// `maps`, and `hierarchy`. Prevents `NavigationCaches::rebuild_zones` from
-    /// reusing stale zone labels when `publish_recalculated_cells` already
-    /// updated `PathGrid` and `base_topology.movement_classes` earlier in the
-    /// same frame. Not saved.
-    base_attributes_dirty: bool,
     width: u16,
     height: u16,
 }
@@ -292,7 +285,6 @@ impl<'de> serde::Deserialize<'de> for ZoneGrid {
             bridge_records: Vec::new(),
             native_bridge_source_size,
             rebuilt_unchanged: None,
-            base_attributes_dirty: false,
             width: retained.width,
             height: retained.height,
         })
@@ -369,7 +361,6 @@ impl ZoneGrid {
         );
         self.bridge_records = records.to_vec();
         self.pending_native_load = false;
-        self.base_attributes_dirty = false;
         Ok(())
     }
 
@@ -573,7 +564,6 @@ impl ZoneGrid {
             bridge_records: bridge_records.to_vec(),
             native_bridge_source_size: source_size,
             rebuilt_unchanged: None,
-            base_attributes_dirty: false,
             width: self.width,
             height: self.height,
         }
@@ -630,7 +620,6 @@ impl ZoneGrid {
             bridge_records: bridge_records.to_vec(),
             native_bridge_source_size,
             rebuilt_unchanged: None,
-            base_attributes_dirty: false,
             width,
             height,
         }
@@ -1101,19 +1090,7 @@ impl ZoneGrid {
         };
         *slot = class;
         base.levels[index] = level;
-        self.base_attributes_dirty = true;
         true
-    }
-
-    /// Whether [`Self::refresh_base_cell_attributes_at`] updated a cell's
-    /// retained class or level without yet rebuilding connectivity and
-    /// hierarchy.
-    pub(crate) fn has_dirty_base_attributes(&self) -> bool {
-        self.base_attributes_dirty
-    }
-
-    pub(crate) fn clear_dirty_base_attributes(&mut self) {
-        self.base_attributes_dirty = false;
     }
 
     #[cfg(any(test, feature = "test-support"))]

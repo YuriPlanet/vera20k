@@ -58,7 +58,7 @@ use crate::sim::world::client_world;
 use crate::sim::world::damage_consequences::commit_work_pending;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::sim_house_ownership::owner_is_human;
-use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
+use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation_full;
 use crate::sim::world::sim_object_admission::admit_wave;
 use crate::sim::world::sim_state_access::effective_shared_cell_dummy;
 use crate::sim::world::techno_ai::wave_update_context;
@@ -1183,15 +1183,11 @@ impl Simulation {
                     self.map.zone_grid.as_mut(),
                     self.map.resolved_terrain.as_ref(),
                 ) {
-                    for &(rx, ry) in mutation
-                        .original_footprint
-                        .iter()
-                        .chain(&mutation.changed_cells)
-                    {
+                    for &(rx, ry) in &mutation.recalculated_cells {
                         let _ = zones.refresh_base_cell_attributes_at(terrain, rx, ry);
                     }
                 }
-                rebuild_dynamic_navigation(
+                rebuild_dynamic_navigation_full(
                     self.playfield_bounds(),
                     &self.substrate.entities,
                     &self.interner,

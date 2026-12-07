@@ -395,6 +395,7 @@ fn finalize_ice_navigation(sim: &mut Simulation, rules: &RuleSet) {
         None,
         rebuild,
         false,
+        false,
     );
 }
 
@@ -624,5 +625,153 @@ fn fresh_game_ice_break_merges_separated_water_zones() {
             MovementLayer::Ground,
         ),
         "breaking the ice channel must rebuild Water zones and connect west/east oceans"
+    );
+}
+
+#[test]
+fn post_user_load_action_40_recalc_clears_user_load_flag_and_expands_zones() {
+    use crate::map::playfield::PlayfieldBounds;
+    use crate::map::resolved_terrain::zone_class;
+
+    let rules = naval_ice_rules();
+    let mut sim = Simulation::new();
+    super::super::lifecycle_tests::install_common_raw_terrain(&mut sim, 12, 12, 0, None);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let initial_bounds = PlayfieldBounds {
+        base: 12,
+        off_fc: -12,
+        off_100: -12,
+        off_104: 24,
+        off_108: 24,
+    };
+    sim.set_playfield_bounds_for_test(Some(initial_bounds));
+    {
+        let terrain = sim.map.resolved_terrain.as_mut().unwrap();
+        terrain.set_land_speed_rules_for_test(&rules.terrain_rules);
+        // Mark cell (9, 9) initially outside playfield in retained ZoneGrid,
+        // on Ice (`Wheel=100%` in `naval_ice_rules`) so Action 40 admits it as GROUND.
+        let ice_land = crate::sim::pathfinding::passability::LandType::Ice.as_index();
+        let ice_costs = terrain.land_speed_costs(i32::from(ice_land));
+        let cell = terrain.cell_mut_for_test(9, 9).unwrap();
+        cell.land_type = ice_land;
+        cell.speed_costs = ice_costs;
+        cell.outside_playfield = true;
+        cell.zone_type = zone_class::OUTSIDE;
+    }
+    assert!(sim.rebuild_dynamic_navigation(&rules));
+    assert_eq!(
+        sim.map.zone_grid.as_ref().unwrap().base_movement_class_at(9, 9),
+        Some(zone_class::OUTSIDE)
+    );
+
+    // Simulate user save load clearing Cell+0x4C to GROUND.
+    let saved_land = {
+        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
+        terrain
+            .capture_user_saved_template(terrain)
+            .expect("capture saved template")
+            .user_load_land_values()
+            .expect("saved land values")
+    };
+    sim.map
+        .resolved_terrain
+        .as_mut()
+        .unwrap()
+        .restore_user_loaded_land(&saved_land)
+        .unwrap();
+    assert!(
+        sim.map
+            .resolved_terrain
+            .as_ref()
+            .unwrap()
+            .zone_types_cleared_by_user_load()
+    );
+
+    // Action 40 recalculates playfield attributes for every cell, clearing the
+    // user-load flag so the subsequent full zone rebuild reads recomputed cells
+    // rather than leaving newly admitted cells stuck OUTSIDE.
+    sim.map
+        .resolved_terrain
+        .as_mut()
+        .unwrap()
+        .recalc_playfield_attributes(initial_bounds);
+    assert!(
+        !sim.map
+            .resolved_terrain
+            .as_ref()
+            .unwrap()
+            .zone_types_cleared_by_user_load()
+    );
+    let path_grid = (*sim.map.path_grid).clone().unwrap();
+    crate::sim::world::sim_navigation_rebuild::rebuild_zone_grid_full(
+        sim.playfield_bounds(),
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.bridge_state.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        path_grid,
+    );
+    assert_eq!(
+        sim.map.zone_grid.as_ref().unwrap().base_movement_class_at(9, 9),
+        Some(zone_class::GROUND),
+        "Action 40 playfield recalc after user load must admit newly inside cells"
+    );
+}
+
+#[test]
+fn bridge_only_frame_finalization_preserves_incremental_zone_reuse() {
+    let rules = naval_ice_rules();
+    let mut sim = snow(true);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    assert!(sim.rebuild_dynamic_navigation(&rules));
+
+    // Refresh a cell attribute without changing PathGrid (mirroring incremental
+    // bridge or wall publication), then finalize with only `bridge_state_changed`.
+    {
+        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
+        let zones = sim.map.zone_grid.as_mut().unwrap();
+        let _ = zones.refresh_base_cell_attributes_at(terrain, 4, 4);
+    }
+    let ptr_before = sim
+        .map
+        .zone_grid
+        .as_ref()
+        .and_then(|z| z.map_for(MovementZone::Normal))
+        .unwrap()
+        .zone_ids_slice()
+        .as_ptr() as usize;
+
+    let mut removals = Vec::new();
+    let _ = crate::sim::world::sim_navigation_rebuild::finalize_frame_overlays_and_navigation(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut removals,
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &mut sim.map.structure_navigation_cells,
+        &mut sim.map.resolved_terrain,
+        sim.map.bridge_state.as_ref(),
+        &mut sim.map.overlay_grid,
+        &rules,
+        None,
+        false,
+        true,
+        false,
+    );
+    let ptr_after = sim
+        .map
+        .zone_grid
+        .as_ref()
+        .and_then(|z| z.map_for(MovementZone::Normal))
+        .unwrap()
+        .zone_ids_slice()
+        .as_ptr() as usize;
+    assert_eq!(
+        ptr_before, ptr_after,
+        "bridge-only finalization must reuse unchanged ZoneGrid rather than rebuilding"
     );
 }
