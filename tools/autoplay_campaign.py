@@ -5,7 +5,7 @@ extracted here into `yr_campaigns/`) enters this baseline as terrain and
 houses, not as a mission: the load runs in `ScenarioGameMode::Skirmish`, so the
 stage's triggers, objectives and team scripts do not run. A row here says how
 AutoPlay does on that ground; it never says whether a campaign stage can be
-completed. `autoplay/docs/campaign-baseline.md` carries the boundary.
+completed.
 
 `tools.autoplay_benchmark` owns the per-case machinery: the command line, the
 log classification, the receipts and the CSV fields. Its own manifest is a

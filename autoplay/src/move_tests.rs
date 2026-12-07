@@ -1,6 +1,6 @@
 //! Does a `Goal::Move` carry a unit across the map?
 //!
-//! The scout probe in status.md gave units a move and they stayed inside a
+//! A scout probe gave units a move and they stayed inside a
 //! seventeen-cell strip around the base. Two explanations fit: the order never
 //! travels — something downstream of admission drops it — or the policy re-sends
 //! it every term and the unit restarts from wherever it has got to. This test is

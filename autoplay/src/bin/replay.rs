@@ -735,8 +735,7 @@ fn find_ini(dir: &Path, name: &str) -> Option<PathBuf> {
 ///
 /// This is the functional half of the autoplay's acceptance: a function with no
 /// rows is a gap, not a pass. The list is the union of what the reference
-/// matches use (see `autoplay/docs/reference-1v29-win.md`), so a function the
-/// reference never uses is deliberately absent.
+/// matches use, so a function the reference never uses is deliberately absent.
 const FUNCTION_CHECKLIST: &[(&str, &str)] = &[
     ("mcv:deploy", "展开基地车"),
     ("mcv:redeploy", "基地车再部署"),

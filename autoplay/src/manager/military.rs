@@ -122,7 +122,7 @@ const NEAR_CELLS: i32 = 15;
 /// assault they cannot finish, so the stuck clause fails. What is missing is the
 /// ladder below the order: a job that gives up on a target it cannot reach, and
 /// an order that is re-sent when the target it names changes. Both are the next
-/// slice; see docs/status.md.
+/// slice.
 const ATTACK_ENABLED: bool = true;
 /// Below this the house keeps its credits for buildings.
 const UNIT_SPEND_FLOOR: i32 = 900;
@@ -818,7 +818,7 @@ impl Military {
         // ground instead of guarding the base. Without it the army never leaves:
         // the bases are 116 cells apart, nothing walks between them, so `seen` is
         // zero on every reading and the assault gate never opens. That is the
-        // deadlock status.md records.
+        // deadlock.
         // Where the column is, as the mean of its cells rather than whichever
         // unit the entity store yielded first. `first()` is not stable between
         // terms and, worse, it is often a unit left behind at the base, so the
@@ -999,7 +999,7 @@ impl Military {
             match order {
                 // An object, not a cell: an attack-move to a cell is a
                 // destination the unit reaches and then stands on, which is the
-                // stale-target failure status.md records.
+                // stale-target failure.
                 Some(Target::Object(target)) if !in_reach => out.jobs.push(Proposal {
                     kind: JobKind::Advance,
                     target: Target::Object(target),

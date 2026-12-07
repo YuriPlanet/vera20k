@@ -62,15 +62,13 @@ inference. Replays record native commands and state hashes; a command-only
 stream is not a complete record of policy ownership or game-world state.
 Save/load continuity of policy memory is a separate requirement.
 
-## Validation and residuals
+## Validation boundary
 
-[Current acceptance](../autoplay/docs/acceptance.md) and
-[fixed-seed benchmark](../autoplay/docs/benchmark-v42.1.md) own the test
-protocol. [Current status](../autoplay/docs/status.md) owns the verified
-implementation and remaining problems.
+Judge capabilities from current source, native rule legality and observable
+results; see the [capability list](../autoplay/docs/coverage.md). A proposal,
+log line or test name alone does not establish an actual game effect.
 
-The older v2 strategy crate still contains legacy choices and historical
-residual comments; do not apply them to the default AssistBrain by inference.
-The archived roadmap documents the original experiments and unconnected
-rules. An existing native rule, test name or command path does not by itself
-establish autonomous use or real success.
+The older v2 strategy crate still contains legacy choices and residual
+comments; do not apply them to the default AssistBrain by inference. An
+existing native rule, test name or command path does not by itself establish
+autonomous use or real success.

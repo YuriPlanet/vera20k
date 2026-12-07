@@ -1,7 +1,7 @@
 """Manifest-based AutoPlay regression runner (stdlib only, Python 3.10+).
 
-See autoplay/docs/benchmark-v42.1.md. The historical CSV is evidence, not a
-live run receipt. This runner never reads enemy information into the brain.
+The historical CSV is evidence, not a live run receipt. This runner never
+reads enemy information into the brain.
 """
 from __future__ import annotations
 

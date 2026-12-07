@@ -75,8 +75,8 @@ const UNREACHABLE_COOLDOWN: u64 = 1_800;
 /// `Ineffective` and ended.
 ///
 /// The cell timer above cannot answer this one: a unit re-assigned in the term
-/// it is counted has a freshly reset timer, which is why the probe in status.md
-/// showed units standing 1800 frames with `stalled=0`. The target's health is
+/// it is counted has a freshly reset timer, which is why probes showed units standing 1800
+/// frames with `stalled=0`. The target's health is
 /// the fact that does not reset, and it is the fourth outcome the design names.
 const INEFFECTIVE_FRAMES: u64 = 450;
 
@@ -363,7 +363,7 @@ impl Policy {
             // The army attacks the object it was told to: the click a player
             // makes on an enemy, not an attack-move to where it stood. An
             // attack-move's destination is reached once and then stood on, and
-            // that is the stale-target failure status.md records.
+            // that is the stale-target failure.
             (JobKind::Assault, Target::Object(target)) => Some(Goal::Attack { target }),
             // The approach half of an attack: walk to the object, do not shell it
             // from where the weapon cannot reach.
@@ -406,7 +406,7 @@ impl Policy {
     ///   [`INEFFECTIVE_FRAMES`], so the attack is not hurting it. This is the
     ///   design's fourth outcome, and the one the unit's own cell cannot show: a
     ///   unit re-assigned in the term it is counted has a freshly reset cell
-    ///   timer, which is why the probe in status.md showed units standing 1800
+    ///   timer, which is why probes showed units standing 1800
     ///   frames with `stalled=0`. The target's health does not reset.
     ///
     /// The last two are the design's last rung — give up and cool down
@@ -637,8 +637,8 @@ impl Policy {
     /// moving but is not; a column standing on the ground it was sent to take has
     /// done what it was told. Counting those made a march that destroyed seven
     /// enemy objects read `stuck=40` and lose to a build that never left its base
-    /// (status.md, "three marches rejected on a reading that measures the wrong
-    /// thing").
+    /// (three marches were rejected on a reading that measured the wrong
+    /// thing).
     ///
     /// Only cell targets are answered: an object target is a thing to keep
     /// shooting, and `finish_done_jobs` decides when that is over.
@@ -1221,8 +1221,7 @@ impl Brain for Policy {
         // moving but is not. Six seconds is the walk clock. A harvest cycle is
         // not a walk: the truck stands on the ore cell while the engine fills
         // the hold and waits its turn at a one-dock refinery, and the measured
-        // pauses run to 210 frames and every one of them resumes (status.md,
-        // the residual under "the stuck reading, corrected"). Counting those as
+        // pauses run to 210 frames and every one of them resumes. Counting those as
         // stuck is what has rejected three march attempts and two composition
         // changes on a reading the army never touches, so the work jobs get
         // their own clock: thirty seconds, longer than any pause seen, still

@@ -157,9 +157,8 @@ python -m tools.cargo_run -- build --locked --release --no-default-features --bi
 
 ## Autoplay measurement loop
 
-For current AutoPlay fixed-seed regression use `python -m tools.autoplay_benchmark` and
-[the fixed-seed benchmark guide](../autoplay/docs/benchmark-v42.1.md). It
-saves each result immediately, guards resume identity and supports exact paired
+For current AutoPlay fixed-seed regression use `python -m tools.autoplay_benchmark`.
+It saves each result immediately, guards resume identity and supports exact paired
 comparisons. The legacy runner below is retained for ad hoc checks.
 
 ```sh
@@ -172,7 +171,6 @@ python -m unittest tools.tests.test_autoplay_check -v
 A whole matrix -- every faction against every opponent on every map -- is the
 same script: `--local`, `--opponent-countries`, `--credits`, `--units`,
 `--wall-seconds`, `--csv` with `--resume`, and `--report` for the pivots.
-[autoplay/docs/matrix.md](../autoplay/docs/matrix.md) is the guide.
 ```
 
 One command for the loop an autoplay change needs: build the fast-profile

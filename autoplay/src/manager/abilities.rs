@@ -108,8 +108,8 @@ pub struct Abilities {
     ///
     /// Remembered, not re-chosen every term: a target recomputed each term is an
     /// engineer that walks one step, sees the building is still there, and is
-    /// pointed at whatever the scan likes next. The same failure the scouts had
-    /// (status.md, six attempts) and the reason `keep_captures` exists.
+    /// pointed at whatever the scan likes next. The same failure repeated
+    /// scouting attempts exposed and the reason `keep_captures` exists.
     capturing: std::collections::BTreeMap<u64, u64>,
     /// The building each occupier is walking into, remembered for the same
     /// reason: an infantryman re-aimed every term stops a step outside the door.
@@ -122,7 +122,7 @@ impl Manager for Abilities {
         self.capture(ctx, out);
         // Disabled: measured, seven garrison jobs on the 1v7 lane collapse the base
         // (own 84 -> 17) because every infantryman in the column is load-bearing.
-        // The code stays for the lane where the army has slack; see plan.md D-batch.
+        // The code stays for the lane where the army has slack.
         // self.garrison(ctx, out);
     }
 }

@@ -62,14 +62,11 @@ override native legality, observed state or player authorization. The host
 is a product boundary, not L4; the native engine is the runtime below all
 three layers.
 
-## Evidence and recorded gaps
+## Capability boundary
 
-Read [current status](../autoplay/docs/status.md) for measured behavior
-and [coverage](../autoplay/docs/coverage.md) for required game capabilities.
-The previous layer document described older implementation gaps (including
-fog, defensive superweapons and expansion). They are retained in the
-pre-cleanup archive as historical evidence, not a claim that the same gaps
-still hold. Existing code and tests must be inspected to determine which
-specific capability is present, native, actively used, and actually verified.
+Read [coverage](../autoplay/docs/coverage.md) for the implemented and
+observable game capabilities. Whether a capability is present, native,
+actively used and verified must be judged from current source and native
+receipts, not from an older description.
 
 See [autoplay.md](autoplay.md) for the native actuation and host contract.
