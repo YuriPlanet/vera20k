@@ -689,13 +689,29 @@ pub struct ObjectType {
     /// Phobos `TechnoTypeExt::ShieldType` (`ShieldType=`): the bound
     /// `[ShieldTypes]` entry, or `None` for an absent/`none` key. Retained as
     /// the authored name; the Rules catalog resolves it at use.
-    #[cfg(feature = "phobos")]
     shield_type: Option<String>,
     /// Phobos `TechnoTypeExt::DigitalDisplayTypes` (`DigitalDisplayTypes=`):
     /// authored `[DigitalDisplayTypes]` names in list order. Empty means the
     /// techno uses its category's `[AudioVisual]` default list.
-    #[cfg(feature = "phobos")]
     digital_display_types: Vec<String>,
+    /// Phobos `PassengerDeletion.*` (`Ext/TechnoType/Body.cpp:1389-1399`);
+    /// `None` when the merged section configures no positive rate.
+    phobos_passenger_deletion:
+        Option<crate::rules::phobos_passenger_deletion::PassengerDeletionSettings>,
+    /// Phobos `AutoDeath.*` (`Ext/TechnoType/Body.cpp:817-836`); `Behavior=`
+    /// absent disables the mechanism.
+    phobos_auto_death: crate::rules::phobos_auto_death::AutoDeathTypeSettings,
+    /// Phobos `TechnoTypeExt::HealthBar_Permanent` (`HealthBar.Permanent=`):
+    /// keep this type's health bar/display admission on while idle.
+    health_bar_permanent: bool,
+    /// Phobos `HealthBar.Hide=`: draw no health bar, pips or shield bar.
+    health_bar_hide: bool,
+    /// Phobos `HealthBar.HidePips=`: hide a building's health pips, keeping
+    /// the bracket, shield bar and pip scale.
+    health_bar_hide_pips: bool,
+    /// Phobos `HealthBar.Permanent.PipScale=`: keep the pip scale and group
+    /// number on a permanent bar while idle.
+    health_bar_permanent_pip_scale: bool,
     /// Phobos `AttachEffect.AttachTypes`: authored `[AttachEffectTypes]`
     /// names, in list order.
     #[cfg(feature = "phobos")]
@@ -714,11 +730,9 @@ pub struct ObjectType {
     #[cfg(feature = "phobos")]
     attach_effect_recreation_delays: Vec<i32>,
     /// Phobos `TechnoTypeExt::DigitalDisplay_Disable`.
-    #[cfg(feature = "phobos")]
     digital_display_disable: bool,
     /// Phobos `TechnoTypeExt::DigitalDisplay_Health_FakeAtDisguise`; `None`
     /// inherits `[AudioVisual] DigitalDisplay.Health.FakeAtDisguise`.
-    #[cfg(feature = "phobos")]
     digital_display_health_fake_at_disguise: Option<bool>,
     /// Phobos `TechnoTypeExt::OpenTopped_UseTransportRangeModifiers`
     /// (`OpenTopped.UseTransportRangeModifiers=`); `None` inherits

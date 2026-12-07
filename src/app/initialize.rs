@@ -9,9 +9,9 @@ use crate::app::persistence::options_profile::{RetailOptionsLoad, RetailOptionsP
 use crate::render::cursor_atlas::{build_ra2_shell_cursor, build_software_cursor};
 
 use super::{
-    ActiveEventLoop, App, AppState, Arc, AssetManager, BTreeMap, BasicSection,
-    BitFont, GameConfig, GameScreen, GpuContext, HashMap, HouseRoster, Instant, PhysicalSize,
-    PlatformState, RandomMapGenerationRetention, Result, SidebarChromeLayoutSpec, SidebarTab,
+    ActiveEventLoop, App, AppState, Arc, AssetManager, BTreeMap, BasicSection, BitFont, GameConfig,
+    GameScreen, GpuContext, HashMap, HouseRoster, Instant, PhysicalSize, PlatformState,
+    RandomMapGenerationRetention, Result, SidebarChromeLayoutSpec, SidebarTab,
     StartupAudioDisposition, Window, WindowAttributes, frontend::startup_splash,
 };
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
@@ -424,7 +424,9 @@ impl App {
                 && let Err(error) =
                     crate::assets::ice_pack::install_editor_files(config.paths.settings_dir())
             {
-                log::warn!("Could not copy the installed terrain files for the map editor: {error}");
+                log::warn!(
+                    "Could not copy the installed terrain files for the map editor: {error}"
+                );
             }
             crate::map::source::set_downloaded_maps_dir(maps_dir);
         }
@@ -432,7 +434,7 @@ impl App {
             config_file: GameConfig::path(),
             problem: startup_problem,
         };
-        let options_load = select_startup_options_load(
+        let mut options_load = select_startup_options_load(
             capture_dimensions,
             &startup_options,
             game_config
@@ -440,6 +442,15 @@ impl App {
                 .map(|config| config.paths.settings_dir()),
             RetailOptionsLoad::from_settings,
         );
+        if capture_dimensions.is_none()
+            && options_load.apply_lock_cursor_override()
+            && let Some(config) = game_config.as_ref()
+            && let Err(error) = options_load
+                .retained_profile
+                .commit_settings(config.paths.settings_dir())
+        {
+            log::warn!("Failed to persist LockCursorInMatch override to VERA.INI: {error}");
+        }
         let profile_screen = crate::app::persistence::options_profile::player_launch_window_size(
             options_load.startup_shell_screen,
         );
@@ -842,7 +853,7 @@ impl App {
                     &resources.archives,
                 )
                 .and_then(|assets| assets.with_resource_config(&resources))
-                    .with_context(|| crate::i18n::tr("VERA:CannotLoadArchives")),
+                .with_context(|| crate::i18n::tr("VERA:CannotLoadArchives")),
                 &mut main_menu_shell_error,
             )
         });
@@ -1188,9 +1199,9 @@ impl App {
                 // Player-supplied in-match music: read once at startup from
                 // <settings>/musics/music.ini. Any absence or error keeps the
                 // retail playlist; this is a VERA-only, data-gated extension.
-                let custom_music = game_config
-                    .as_ref()
-                    .and_then(|config| crate::audio::custom_music::load(&config.paths.musics_dir()));
+                let custom_music = game_config.as_ref().and_then(|config| {
+                    crate::audio::custom_music::load(&config.paths.musics_dir())
+                });
                 let mut startup_theme = crate::audio::theme::ThemeRuntime::default();
                 startup_theme.set_custom_music(custom_music);
                 let mut startup_audio_runtime = crate::app::audio_runtime::AppAudioRuntime::new(
@@ -1208,11 +1219,10 @@ impl App {
                     process_assets.return_from_loading(assets);
                 }
                 // Phobos `[Phobos]` client switches (RA2MD.INI, imported into
-                // VERA.INI). The `phobos` build is the capability; the profile keys are
-                // the user's switches. Sealed capture keeps the source defaults, like
-                // the retail options snapshot, so operator profile state cannot change
-                // captured output.
-                #[cfg(feature = "phobos")]
+                // VERA.INI). Every build compiles the capability; the profile
+                // keys are the user's switches. Sealed capture keeps the source
+                // defaults, like the retail options snapshot, so operator
+                // profile state cannot change captured output.
                 let phobos_client = match game_config.as_ref() {
                     Some(config) if capture_dimensions.is_none() => {
                         crate::app::persistence::phobos_settings::read(config.paths.settings_dir())
@@ -1345,7 +1355,6 @@ impl App {
                                 has_radar: false,
                                 loaded_radar_housing: None,
                                 selection_overlay: None,
-                                #[cfg(feature = "phobos")]
                                 digital_display_enabled: phobos_client.digital_display_enabled,
                                 #[cfg(feature = "phobos")]
                                 show_placement_preview: phobos_client.show_placement_preview,
