@@ -922,8 +922,9 @@ fn keep_modes(state: &mut AppState) {
     hud(|hud| hud.aiming = aiming);
 }
 
-/// While a building or a superweapon is aimed, a finger only moves the aim:
-/// its clicks are dropped, and the overlay's button places or fires.
+/// While a building or a superweapon is aimed, a finger moves the aim on the
+/// battlefield; a minimap tap centres the camera and puts the pending target
+/// at the battlefield's centre for the overlay's Confirm button.
 pub(crate) fn aim_touch(
     state: &mut AppState,
     mut output: crate::app::input::touch::TouchOutput,
@@ -972,17 +973,46 @@ pub(crate) fn aim_touch(
                 &state.settings,
             );
             if over_minimap {
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
                 crate::app::input::radar::centre_view_at_cursor(
                     &state.platform,
                     &mut state.renderer,
                     &state.frontend,
                     &mut state.match_state,
-                    crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
-                    ),
+                    rules_source,
                     &state.shell_rules,
                     &state.settings,
+                );
+                // The radar click moved the camera; put the pending target
+                // at the battlefield's centre so the HUD's Confirm button
+                // places/fires there.
+                let (vx, vy, vw, vh) = crate::app::input::camera::tactical_viewport_px(
+                    &state.platform,
+                    &state.renderer,
+                    &state.frontend.screen,
+                    &state.match_state.match_presentation,
+                    &state.settings,
+                );
+                crate::app::state::set_cursor_from_window(
+                    &state.platform,
+                    &state.renderer,
+                    &state.frontend.screen,
+                    &mut state.match_state.input,
+                    vx as f32 + vw as f32 / 2.0,
+                    vy as f32 + vh as f32 / 2.0,
+                );
+                crate::app::match_runtime::sim_tick::update_building_placement_preview(
+                    &state.platform,
+                    &state.renderer,
+                    &state.frontend,
+                    &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
+                    &state.settings,
+                    crate::app::match_runtime::sim_tick::FoundationCentre::Cursor,
                 );
             }
         }
