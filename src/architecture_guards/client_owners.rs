@@ -55,7 +55,7 @@ use super::{
 
 /// The client's sources under `src/`: the client crate's (`vera20k`) and
 /// those of the crates split from it (`vera20k-i18n`, `vera20k-ui`,
-/// `vera20k-audio`), which keep its layering.
+/// `vera20k-audio`, `vera20k-render`), which keep its layering.
 const CLIENT: &[&str] = &[
     "app/",
     "asset_tools/",
@@ -93,6 +93,7 @@ const OTHER_SOURCES: &[&str] = &[
     "headless_scenario/",
     "i18n_build.rs",
     "ice_build.rs",
+    "render_build.rs",
     "test_fixture.rs",
     "test_group_cfgs.rs",
     "test_groups_build.rs",
@@ -453,10 +454,11 @@ const KEPT_CELLS: &[(&str, usize, Why)] = &[
     ("app/shell_wol/quick_match.rs", 1, FN_CALLBACK),
     ("audio/movie_stream.rs", 3, AUDIO_RING),
     ("audio/web_output.rs", 4, BROWSER_PAGE),
+    ("render/graphics_loss.rs", 17, BROWSER_PAGE),
     ("render/vxl_raster.rs", 3, THREAD_SCRATCH),
+    ("render/web_host.rs", 4, BROWSER_PAGE),
     ("touch_hud.rs", 3, TOUCH_BRIDGE),
-    ("web.rs", 34, BROWSER_PAGE),
-    ("web/graphics_loss.rs", 17, BROWSER_PAGE),
+    ("web.rs", 32, BROWSER_PAGE),
     ("web/ime.rs", 7, BROWSER_PAGE),
     ("web/retail_reader.rs", 7, BROWSER_PAGE),
     ("web/sim_worker.rs", 3, BROWSER_PAGE),
@@ -700,11 +702,11 @@ const KEPT_STATICS: &[(&str, &str, usize, Why)] = &[
     ("render/vxl_normals.rs", "other", 2, BUILT_ONCE),
     ("render/vxl_raster.rs", "OnceLock", 1, BUILT_ONCE),
     ("render/wave_geometry.rs", "OnceLock", 1, BUILT_ONCE),
+    ("render/web_host.rs", "OnceLock", 1, PANIC_HOOK),
     ("touch_hud.rs", "LazyLock", 1, TOUCH_BRIDGE),
     ("ui/match_layout.rs", "LazyLock", 2, BUILT_ONCE),
     ("ui/shell/layout_data.rs", "OnceLock", 1, BUILT_ONCE),
     ("ui/wol_account.rs", "Atomic*", 1, SERIAL),
-    ("web/sim_worker.rs", "OnceLock", 1, PANIC_HOOK),
     ("web/sim_worker.rs", "other", 1, FFI_STATIC),
 ];
 

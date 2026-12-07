@@ -64,9 +64,9 @@ pub struct GlyphEntry {
     pub uv_origin: [f32; 2],
     pub uv_size: [f32; 2],
     pub pixel_width: f32,
-    pub(crate) glyph_id: u16,
+    pub glyph_id: u16,
     /// Drawn on the full-cell CJK grid ([`crate::i18n::is_cjk_sized`]).
-    pub(crate) cjk: bool,
+    pub cjk: bool,
 }
 
 impl GlyphEntry {
@@ -113,19 +113,19 @@ impl WrapLayout {
 
 /// Immutable atlas observation; `source_identity == None` identifies the
 /// built-in fallback (or a GPU-free synthetic test font).
-pub(crate) struct BitFontCaptureObservation<'a> {
-    pub(crate) source_identity: Option<&'a crate::assets::fnt_file::FntSourceIdentity>,
-    pub(crate) atlas_dimensions: Option<[u32; 2]>,
-    pub(crate) glyph_count: usize,
-    pub(crate) cell_height: u32,
-    pub(crate) bitmap_rows: u32,
-    pub(crate) missing_glyph_present: bool,
-    pub(crate) darken_texture_present: bool,
+pub struct BitFontCaptureObservation<'a> {
+    pub source_identity: Option<&'a crate::assets::fnt_file::FntSourceIdentity>,
+    pub atlas_dimensions: Option<[u32; 2]>,
+    pub glyph_count: usize,
+    pub cell_height: u32,
+    pub bitmap_rows: u32,
+    pub missing_glyph_present: bool,
+    pub darken_texture_present: bool,
 }
 
 /// Requested weight for one text run. Classic always uses its original face.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TextWeight {
+pub enum TextWeight {
     Regular,
     Bold,
 }
@@ -205,7 +205,7 @@ impl TextRaster {
 
 /// The Path-A reveal a TextLabel draws for its inclusive count (see
 /// [`BitFont::build_text_label`]); zero draws the whole text plainly.
-pub(crate) fn text_label_reveal(count: u32, base_rgb: [u8; 3]) -> PathAReveal {
+pub fn text_label_reveal(count: u32, base_rgb: [u8; 3]) -> PathAReveal {
     PathAReveal {
         count: if count == 0 { 0 } else { count + 1 },
         range: crate::ui::messages::TEXT_LABEL_HIGHLIGHT_UNITS,
@@ -233,7 +233,7 @@ fn single_line(text: &str) -> (Cow<'_, str>, Option<Vec<u32>>) {
 }
 
 impl BitFont {
-    pub(crate) fn capture_observation(&self) -> BitFontCaptureObservation<'_> {
+    pub fn capture_observation(&self) -> BitFontCaptureObservation<'_> {
         BitFontCaptureObservation {
             source_identity: self.source_identity.as_ref(),
             atlas_dimensions: self
@@ -274,11 +274,11 @@ impl BitFont {
         result
     }
 
-    pub(crate) fn set_noto(&mut self, enabled: bool) {
+    pub fn set_noto(&mut self, enabled: bool) {
         self.engine.get_mut().set_noto(enabled);
     }
 
-    pub(crate) fn uses_noto(&self) -> bool {
+    pub fn uses_noto(&self) -> bool {
         self.engine.borrow().uses_noto()
     }
 
@@ -301,7 +301,7 @@ impl BitFont {
         self.fit_box_weighted(text, max_width, max_height, TextWeight::Regular)
     }
 
-    pub(crate) fn fit_box_weighted(
+    pub fn fit_box_weighted(
         &self,
         text: &str,
         max_width: u32,
@@ -335,7 +335,7 @@ impl BitFont {
         self.fit_line_weighted(text, max_width, TextWeight::Regular)
     }
 
-    pub(crate) fn fit_line_weighted(&self, text: &str, max_width: u32, weight: TextWeight) -> Fit {
+    pub fn fit_line_weighted(&self, text: &str, max_width: u32, weight: TextWeight) -> Fit {
         self.first_fit(|font| font.text_width_weighted(text, weight) <= max_width)
             .unwrap_or_else(|tightest| {
                 crate::render::text_audit::cut_off(text, max_width);
@@ -345,7 +345,7 @@ impl BitFont {
 
     /// The first step that `fits`, or the tightest as the error when none
     /// does. GPU-free test fonts draw their cells as they are.
-    pub(crate) fn first_fit(&self, fits: impl Fn(&BitFont) -> bool) -> Result<Fit, Fit> {
+    pub fn first_fit(&self, fits: impl Fn(&BitFont) -> bool) -> Result<Fit, Fit> {
         let mut fit = self.fit.get();
         if self.cells_only {
             return Ok(fit);
@@ -361,7 +361,7 @@ impl BitFont {
 
     /// Whether this font was built from `fnt`'s exact bytes, so building one
     /// from `fnt` would give this font again.
-    pub(crate) fn is_built_from(&self, fnt: &FntFile) -> bool {
+    pub fn is_built_from(&self, fnt: &FntFile) -> bool {
         self.source_identity.is_some() && self.source_identity.as_ref() == fnt.source_identity()
     }
 
@@ -406,7 +406,7 @@ impl BitFont {
     /// signed margins. Unlike the shell's wrapped layout, this query uses the
     /// font's cell height and measures before clipping. PRIMARY70AC60 supplies
     /// flags149 and margins[4,2]. Native pixels: primary_factory_status.json.
-    pub(crate) fn compute_text_rect(
+    pub fn compute_text_rect(
         &self,
         text: &str,
         [mut x, y]: [i32; 2],
@@ -448,7 +448,7 @@ impl BitFont {
         )
     }
 
-    pub(crate) fn build_text_weighted(
+    pub fn build_text_weighted(
         &self,
         text: &str,
         pen: [f32; 2],
@@ -707,7 +707,7 @@ impl BitFont {
         )
     }
 
-    pub(crate) fn build_text_path_a_weighted(
+    pub fn build_text_path_a_weighted(
         &self,
         text: &str,
         pen: [f32; 2],
@@ -754,7 +754,7 @@ impl BitFont {
         self.wrap_layout_weighted(text, max_width, TextWeight::Regular)
     }
 
-    pub(crate) fn wrap_layout_weighted(
+    pub fn wrap_layout_weighted(
         &self,
         text: &str,
         max_width: u32,
@@ -962,7 +962,7 @@ impl BitFont {
         self.text_width_weighted(text, TextWeight::Regular)
     }
 
-    pub(crate) fn text_width_weighted(&self, text: &str, weight: TextWeight) -> u32 {
+    pub fn text_width_weighted(&self, text: &str, weight: TextWeight) -> u32 {
         if !self.native(text) {
             return self.shape(&single_line(text).0, 0, weight).width().ceil() as u32;
         }
@@ -1183,12 +1183,12 @@ impl BitFont {
     }
 }
 
-#[cfg(test)] // shared by test groups
-pub(crate) mod tests {
+#[cfg(any(test, feature = "test-support"))]
+pub mod tests {
     use super::*;
 
     /// A GPU-free font that shapes every text with the bundled fonts alone.
-    pub(crate) fn make_vector_test_font() -> BitFont {
+    pub fn make_vector_test_font() -> BitFont {
         BitFont {
             source_identity: None,
             atlas_texture: None,
@@ -1220,13 +1220,13 @@ pub(crate) mod tests {
 
     /// A GPU-free font of `fnt` itself, falling back to the bundled fonts
     /// for what it lacks, as [`BitFont::from_fnt`] builds it.
-    pub(crate) fn make_original_test_font(fnt: &FntFile) -> BitFont {
+    pub fn make_original_test_font(fnt: &FntFile) -> BitFont {
         BitFont::with_fnt(fnt, None)
     }
 
     /// [`make_test_font`] with its cells as a corpus declares them: rows
     /// `cell_height` apart, `bitmap_rows` drawn, `char_spacing` between letters.
-    pub(crate) fn make_test_font_with_cells(
+    pub fn make_test_font_with_cells(
         glyph_widths: &[(u16, u32)],
         space_width: u32,
         [cell_height, bitmap_rows, char_spacing]: [u32; 3],
@@ -1242,7 +1242,7 @@ pub(crate) mod tests {
     /// Build a measurement-only BitFont without a GPU context, for pure-logic
     /// tests. Atlas/darken textures are left as None -- production callers
     /// always populate both via `from_fnt`/`without_fnt`.
-    pub(crate) fn make_test_font(glyph_widths: &[(u16, u32)], space_width: u32) -> BitFont {
+    pub fn make_test_font(glyph_widths: &[(u16, u32)], space_width: u32) -> BitFont {
         let mut glyphs = HashMap::new();
         for (cp, w) in glyph_widths {
             glyphs.insert(

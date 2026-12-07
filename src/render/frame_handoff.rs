@@ -77,19 +77,19 @@ impl Shared {
 
 /// Waits for the frame on its way to the driver.
 #[derive(Clone)]
-pub(crate) struct HandoffWaiter(Arc<Shared>);
+pub struct HandoffWaiter(Arc<Shared>);
 
 impl HandoffWaiter {
     /// Return once no frame is on its way. A panic on the hand-off thread
     /// continues here.
-    pub(crate) fn wait(&self) {
+    pub fn wait(&self) {
         if self.0.outstanding.load(Ordering::Acquire) {
             self.0.block();
         }
     }
 
     /// The time waits spent blocked since the last call.
-    pub(crate) fn take_waited(&self) -> Duration {
+    pub fn take_waited(&self) -> Duration {
         Duration::from_nanos(self.0.waited_ns.swap(0, Ordering::Relaxed))
     }
 }
@@ -105,7 +105,7 @@ pub struct HandoffQueue {
 }
 
 impl HandoffQueue {
-    pub(crate) fn new(queue: wgpu::Queue, handoff: HandoffWaiter) -> Self {
+    pub fn new(queue: wgpu::Queue, handoff: HandoffWaiter) -> Self {
         Self { queue, handoff }
     }
 }
@@ -127,14 +127,14 @@ struct Worker {
 }
 
 /// Owns the hand-off thread, which runs one job at a time.
-pub(crate) struct FrameHandoff {
+pub struct FrameHandoff {
     shared: Arc<Shared>,
     /// `None` runs each job inline: the browser, or a failed thread start.
     worker: Option<Worker>,
 }
 
 impl FrameHandoff {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         let shared = Arc::new(Shared {
             outstanding: AtomicBool::new(false),
             panic: Mutex::new(None),
@@ -171,12 +171,12 @@ impl FrameHandoff {
         }
     }
 
-    pub(crate) fn waiter(&self) -> HandoffWaiter {
+    pub fn waiter(&self) -> HandoffWaiter {
         HandoffWaiter(Arc::clone(&self.shared))
     }
 
     /// Run `job` on the hand-off thread, after any job before it.
-    pub(crate) fn send(&self, job: impl FnOnce() + wgpu::WasmNotSend + 'static) {
+    pub fn send(&self, job: impl FnOnce() + wgpu::WasmNotSend + 'static) {
         self.waiter().wait();
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         if let Some(worker) = &self.worker {
@@ -213,20 +213,20 @@ fn run_job(job: Job) {
 
 /// The submission of a frame handed over; asking for it waits for that frame.
 /// A completed hand-off can have no index (WebGPU, or a rejected submission).
-pub(crate) struct FrameSubmission {
+pub struct FrameSubmission {
     index: Arc<OnceLock<Option<wgpu::SubmissionIndex>>>,
     handoff: HandoffWaiter,
 }
 
 impl FrameSubmission {
-    pub(crate) fn new(
+    pub fn new(
         index: Arc<OnceLock<Option<wgpu::SubmissionIndex>>>,
         handoff: HandoffWaiter,
     ) -> Self {
         Self { index, handoff }
     }
 
-    pub(crate) fn index(&self) -> Option<wgpu::SubmissionIndex> {
+    pub fn index(&self) -> Option<wgpu::SubmissionIndex> {
         self.handoff.wait();
         self.index
             .get()

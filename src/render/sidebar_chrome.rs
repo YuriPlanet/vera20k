@@ -40,8 +40,8 @@ pub use layout_art::{LayoutArt, NamedPictures, PictureSource};
 mod observer_art;
 pub use observer_art::ObserverArt;
 
-#[cfg(test)]
-pub(crate) fn packed_command_bar_fixture(
+#[cfg(any(test, feature = "test-support"))]
+pub fn packed_command_bar_fixture(
     assets: &AssetManager,
     theme: SidebarTheme,
 ) -> (CommandBarArt<SidebarChromeEntry>, Vec<u8>, [u32; 2]) {
@@ -264,13 +264,13 @@ pub struct SidebarChromeExtraEntry {
     pub entry: SidebarChromeEntry,
 }
 
-pub(crate) struct SidebarDarkenMask {
+pub struct SidebarDarkenMask {
     pub texture: BatchTexture,
     pub frame_origin: [f32; 2],
 }
 
 impl SidebarDarkenMask {
-    pub(crate) fn from_bytes(
+    pub fn from_bytes(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         batch: &BatchRenderer,
@@ -300,7 +300,7 @@ impl SidebarDarkenMask {
         })
     }
 
-    pub(crate) fn load(
+    pub fn load(
         gpu: &GpuContext,
         batch: &BatchRenderer,
         assets: &AssetManager,
@@ -349,7 +349,7 @@ pub struct SidebarChromeAtlas {
     pub gclock_frames: Vec<SidebarChromeEntry>,
     /// Global DARKEN.SHP source, converted with this side's ordinary N=1
     /// palette (SidebarLoadSHPs6A588C). Its resolver is LoadFileFromMIX.
-    pub(crate) darken: Option<SidebarDarkenMask>,
+    pub darken: Option<SidebarDarkenMask>,
     /// The pieces the sidebar's column and command bar draw, kept for VERA's
     /// smooth sidebar (`render::sidebar_smoothing`).
     sidebar_pieces: SidebarPieces,
@@ -532,7 +532,7 @@ impl SidebarChromeSet {
 /// group (`0x00534FB1`). Stock VERA keeps every side's group off the ordinary
 /// search and reads it by side, so a file only the group carries, such as
 /// PBEACON.SHP, is found here.
-pub(crate) fn side_mix_file<'a>(
+pub fn side_mix_file<'a>(
     asset_manager: &'a AssetManager,
     side_index: i32,
     ares: bool,
@@ -555,7 +555,7 @@ pub(crate) fn side_mix_file<'a>(
 /// ([`SidebarChromeSet::ares`]), an extra side uses the same nonzero geometry,
 /// independently of its MIX index and Yuri filename switch. The stock sidebar
 /// draws an extra side as Allied.
-pub(crate) fn sidebar_theme_for_side(side_index: i32, ares: bool) -> SidebarTheme {
+pub fn sidebar_theme_for_side(side_index: i32, ares: bool) -> SidebarTheme {
     match side_index {
         0 => SidebarTheme::Allied,
         1 => SidebarTheme::Soviet,
@@ -613,7 +613,7 @@ fn next_theme_to_build(
     (!built(theme)).then_some(theme)
 }
 
-pub(crate) fn select_sidebar_theme<'a, T>(
+pub fn select_sidebar_theme<'a, T>(
     requested_theme: SidebarTheme,
     allied: Option<&'a T>,
     soviet: Option<&'a T>,
@@ -687,7 +687,7 @@ impl SidebarArtNames {
 /// a fourth or later Side, whose defaults exist without Ares. The first three
 /// stock sides still keep the stock sidebar. A side without one draws the
 /// stock sidebar.
-pub(crate) fn ares_sidebar_config(
+pub fn ares_sidebar_config(
     rules: &crate::rules::ruleset::RuleSet,
     side_index: i32,
 ) -> Option<(i32, bool)> {

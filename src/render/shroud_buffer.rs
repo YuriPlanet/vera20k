@@ -44,7 +44,7 @@ const FOG_STRENGTH_MILLI: u32 = 1000;
 /// Lift one A value toward [`NEUTRAL`] by `strength_milli` (0 = no shading,
 /// 1000 = native). Every A reader's WGSL (`fog_lifted_a`) applies the same
 /// integer expression; this one serves readbacks.
-pub(crate) fn fog_lifted_a(a: u8, strength_milli: u32) -> u8 {
+pub fn fog_lifted_a(a: u8, strength_milli: u32) -> u8 {
     let delta = i32::from(a) - i32::from(NEUTRAL);
     (i32::from(NEUTRAL) + delta * strength_milli as i32 / 1000).clamp(0, 255) as u8
 }
@@ -76,7 +76,7 @@ struct CellBlits {
 
 /// What a composed A plane showed, for [`ShroudBuffer::shows_kept`].
 #[derive(Default)]
-pub(crate) struct KeptPlane {
+pub struct KeptPlane {
     /// The plane's world origin, which `blits` are relative to.
     origin: [i32; 2],
     blits: Vec<CellBlits>,
@@ -86,7 +86,7 @@ pub(crate) struct KeptPlane {
 }
 
 impl KeptPlane {
-    pub(crate) fn origin(&self) -> [i32; 2] {
+    pub fn origin(&self) -> [i32; 2] {
         self.origin
     }
 }
@@ -139,7 +139,7 @@ impl PartialEq for AlphaShapeDraw {
 ///
 /// Split out of the rebuild loop so the decision can be tested without a GPU.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CellFill {
+pub enum CellFill {
     /// Leave the neutral value — nothing to darken here.
     None,
     /// Blit this SHROUD.SHP frame.
@@ -152,13 +152,7 @@ pub(crate) enum CellFill {
 /// native578100 consumes pending departure conceal at the120-frame Logic boundary.
 /// FogState publishes that selected-cell result here. This CPU decision comparison
 /// does not certify the complete native edge cache or GPU pixel composition.
-pub(crate) fn cell_fill(
-    fog: &FogState,
-    owner: InternedId,
-    rx: u16,
-    ry: u16,
-    lut: &[u8; 256],
-) -> CellFill {
+pub fn cell_fill(fog: &FogState, owner: InternedId, rx: u16, ry: u16, lut: &[u8; 256]) -> CellFill {
     // Original6D8700 ->4801F0 ->47EFE0 selects the actual SHROUD frame15.
     // Stock frame15 stores A2, not zero: this also decides native rally pass
     // admission. The archive bytes belong to the existing frame-data owner.
@@ -346,17 +340,17 @@ struct CellRun {
 
 /// A vertex buffer that grows to the largest upload.
 #[derive(Default)]
-pub(crate) struct InstanceUpload {
+pub struct InstanceUpload {
     buffer: Option<wgpu::Buffer>,
 }
 
 impl InstanceUpload {
     /// The buffer of the last write, if any.
-    pub(crate) fn buffer(&self) -> Option<&wgpu::Buffer> {
+    pub fn buffer(&self) -> Option<&wgpu::Buffer> {
         self.buffer.as_ref()
     }
 
-    pub(crate) fn write(
+    pub fn write(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -411,7 +405,7 @@ struct Compositor {
 const CELL_STRIDE: u64 = std::mem::size_of::<CellInstance>() as u64;
 const GLOW_STRIDE: u64 = std::mem::size_of::<GlowInstance>() as u64;
 
-pub(crate) fn layout_entry(binding: u32, ty: wgpu::BindingType) -> wgpu::BindGroupLayoutEntry {
+pub fn layout_entry(binding: u32, ty: wgpu::BindingType) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
         visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
@@ -420,7 +414,7 @@ pub(crate) fn layout_entry(binding: u32, ty: wgpu::BindingType) -> wgpu::BindGro
     }
 }
 
-pub(crate) fn uniform_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
+pub fn uniform_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
     layout_entry(
         binding,
         wgpu::BindingType::Buffer {
@@ -431,7 +425,7 @@ pub(crate) fn uniform_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
     )
 }
 
-pub(crate) fn texture_entry(
+pub fn texture_entry(
     binding: u32,
     sample_type: wgpu::TextureSampleType,
 ) -> wgpu::BindGroupLayoutEntry {
@@ -454,7 +448,7 @@ fn params_buffer(device: &wgpu::Device, label: &'static str) -> wgpu::Buffer {
     })
 }
 
-pub(crate) fn compose_shader_source() -> &'static str {
+pub fn compose_shader_source() -> &'static str {
     include_str!("shroud_compose.wgsl")
 }
 
@@ -1241,7 +1235,7 @@ impl ShroudBuffer {
 
     /// Apply the local graphics preference through this A source's uniform.
     /// Every reader's WGSL lifts the stored bytes with the same strength.
-    pub(crate) fn set_translucent_fog(&mut self, queue: &wgpu::Queue, enabled: bool) {
+    pub fn set_translucent_fog(&mut self, queue: &wgpu::Queue, enabled: bool) {
         let strength = if enabled { 500 } else { FOG_STRENGTH_MILLI };
         if self.fog_strength_milli != strength {
             self.fog_strength_milli = strength;
@@ -1252,7 +1246,7 @@ impl ShroudBuffer {
 
     /// Cell47EFE0/47F250 load the literal FOG.SHP at81CE10. Keep its raw
     /// brightness bytes with the existing A-buffer source owner.
-    pub(crate) fn install_fog_frames(
+    pub fn install_fog_frames(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -1568,21 +1562,21 @@ impl ShroudBuffer {
     /// Read-only GPU source. The view stays stable until a resize; the uniform
     /// holds the floored world origin from the last rebuild.
     /// A number that changes whenever what the plane shows may change.
-    pub(crate) fn generation(&self) -> u64 {
+    pub fn generation(&self) -> u64 {
         self.generation
     }
 
-    pub(crate) fn gpu_source(&self) -> (&wgpu::TextureView, &wgpu::Buffer) {
+    pub fn gpu_source(&self) -> (&wgpu::TextureView, &wgpu::Buffer) {
         (&self.view, &self.source_uniform)
     }
 
     /// The plane's world origin: the floored camera of its last rebuild.
-    pub(crate) fn world_origin(&self) -> [i32; 2] {
+    pub fn world_origin(&self) -> [i32; 2] {
         [self.last_cam_x as i32, self.last_cam_y as i32]
     }
 
     /// Record what the plane shows, for [`Self::shows_kept`].
-    pub(crate) fn keep(&self, kept: &mut KeptPlane) {
+    pub fn keep(&self, kept: &mut KeptPlane) {
         kept.origin = self.world_origin();
         kept.blits.clone_from(&self.drawn_blits);
         kept.options = self.last_fog_options;
@@ -1594,7 +1588,7 @@ impl ShroudBuffer {
     /// bottom) reads the A it read when `kept` was recorded. A pixel's A is a
     /// pure function of the blits over it, the frames they select and what
     /// `epoch` counts.
-    pub(crate) fn shows_kept(&self, kept: &KeptPlane, area: [i32; 4]) -> bool {
+    pub fn shows_kept(&self, kept: &KeptPlane, area: [i32; 4]) -> bool {
         let frames = if self.last_fog_options.fog_of_war {
             &self.fog_frames
         } else {
@@ -1615,8 +1609,8 @@ impl ShroudBuffer {
 
     /// Synthetic native A input for GPU leaf tests, through the production
     /// source allocation and uniform owner. Pixels are row-major, without padding.
-    #[cfg(test)]
-    pub(crate) fn fixture(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn fixture(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         size: [u32; 2],
@@ -1640,7 +1634,7 @@ impl ShroudBuffer {
     }
 
     /// Replace the plane's bytes (row-major, unpadded) ahead of later work.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn write_plane(&self, queue: &wgpu::Queue, pixels: &[u8]) {
         assert_eq!(pixels.len(), (self.width * self.height) as usize);
         crate::render::atlas_growth::write_texels(
@@ -1654,8 +1648,8 @@ impl ShroudBuffer {
     }
 
     /// Rebuild through a submission of its own, as a frame would.
-    #[cfg(test)]
-    pub(crate) fn rebuild_submitted(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn rebuild_submitted(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -1690,7 +1684,7 @@ impl ShroudBuffer {
 
     /// The plane's raw bytes over a rectangle, after every submitted
     /// composition: a synchronous readback for diagnostics and tests.
-    pub(crate) fn read_plane(
+    pub fn read_plane(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -1712,7 +1706,7 @@ impl ShroudBuffer {
     /// The A a world pixel holds as the world blitters read it, after every
     /// submitted composition; `None` outside the plane. A synchronous
     /// readback for diagnostics and tests.
-    pub(crate) fn read_world(
+    pub fn read_world(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -1981,7 +1975,7 @@ fn source_uniform(
 /// A disabled source for operation classes that do not read native A (surface
 /// stores and screen UI), and for an absent/sandbox world. This constant is not
 /// a second live A plane. Keeping it with the source owner also shares its ABI.
-pub(crate) fn neutral_gpu_source(
+pub fn neutral_gpu_source(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
 ) -> (wgpu::TextureView, wgpu::Buffer) {

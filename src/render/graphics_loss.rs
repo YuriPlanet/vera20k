@@ -21,7 +21,7 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 
 /// What the frame loop is told, and the log, while the context is gone.
-pub(crate) const LOST_MESSAGE: &str = "the browser lost the WebGL context";
+pub const LOST_MESSAGE: &str = "the browser lost the WebGL context";
 
 thread_local! {
     /// The newest device made on the canvas; destroyed when the context goes.
@@ -44,7 +44,7 @@ thread_local! {
 
 /// Watch `device`, made on the canvas. It draws once the renderer owns it:
 /// at startup at once, after a loss when [`rebuilt`] says so.
-pub(crate) fn watch(device: &wgpu::Device) {
+pub fn watch(device: &wgpu::Device) {
     let generation = GENERATION.get().wrapping_add(1);
     GENERATION.set(generation);
     DEVICE.with_borrow_mut(|current| *current = Some(device.clone()));
@@ -86,23 +86,23 @@ pub(crate) fn watch(device: &wgpu::Device) {
 }
 
 /// The message once the context is lost; `None` while it works.
-pub(crate) fn lost() -> Option<&'static str> {
+pub fn lost() -> Option<&'static str> {
     LOST_AT.get().map(|_| LOST_MESSAGE)
 }
 
 /// How long the context has been gone, in milliseconds.
-pub(crate) fn lost_for_ms() -> Option<f64> {
+pub fn lost_for_ms() -> Option<f64> {
     LOST_AT.get().map(|at| js_sys::Date::now() - at)
 }
 
 /// Whether the browser has given the context back since it last went.
-pub(crate) fn restored() -> bool {
+pub fn restored() -> bool {
     RESTORED.get()
 }
 
 /// The canvas's WebGL context reports itself lost (`isContextLost`).
-pub(crate) fn context_lost() -> bool {
-    let canvas = crate::web::canvas();
+pub fn context_lost() -> bool {
+    let canvas = crate::render::web_host::canvas();
     let Ok(Some(context)) = canvas.get_context("webgl2") else {
         return false;
     };
@@ -115,14 +115,14 @@ pub(crate) fn context_lost() -> bool {
 }
 
 /// The renderer now draws on the newest device: the frame loop draws again.
-pub(crate) fn rebuilt() {
+pub fn rebuilt() {
     LOST_AT.set(None);
     RESTORED.set(false);
     REBUILT.set(true);
 }
 
 /// Why a rebuilt device cannot go on, once: a wgpu error after the rebuild.
-pub(crate) fn take_fault() -> Option<String> {
+pub fn take_fault() -> Option<String> {
     FAULT.with_borrow_mut(Option::take)
 }
 
@@ -143,7 +143,7 @@ fn listen_once() {
     if LISTENING.replace(true) {
         return;
     }
-    let canvas = crate::web::canvas();
+    let canvas = crate::render::web_host::canvas();
     let lost = Closure::<dyn FnMut(web_sys::Event)>::new(|event: web_sys::Event| {
         // Without this the browser never gives the context back.
         event.prevent_default();

@@ -7,7 +7,7 @@ use crate::util::native_x87::NativeF32Bits;
 
 /// Original lazy initializer4BC780..4BC7C0 under CW0E7F. The257-entry
 /// table is NOT symmetric. Kept as executed bytes, not a host pow fit.
-pub(crate) const CUBIC_TABLE: &[u8; 257 * 4] = include_bytes!("surface_line_cubic_table.bin");
+pub const CUBIC_TABLE: &[u8; 257 * 4] = include_bytes!("surface_line_cubic_table.bin");
 
 fn weight(index: i32) -> i32 {
     let offset = index as usize * 4;
@@ -15,7 +15,7 @@ fn weight(index: i32) -> i32 {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct AntialiasedPixel {
+pub struct AntialiasedPixel {
     pub point: [i32; 2],
     ///4BD646/68F read both words before either store. The X-major arm
     ///4BD85B/8C0 blends each output from the OTHER old word; the Y-major
@@ -29,7 +29,7 @@ pub(crate) struct AntialiasedPixel {
     pub destination_weight: i32,
 }
 
-pub(crate) fn antialiased_line(
+pub fn antialiased_line(
     from: [i32; 2],
     to: [i32; 2],
     z_adjust: i32,

@@ -8,7 +8,7 @@ use crate::sim::projectile::ProjectileCoord;
 use crate::util::native_x87::adjust_for_z_standard;
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct LineTrailSegment {
+pub struct LineTrailSegment {
     pub from: ProjectileCoord,
     pub to: ProjectileCoord,
     pub color: [u8; 3],
@@ -18,7 +18,7 @@ pub(crate) struct LineTrailSegment {
 /// The actual Surface4BEAC0 boundary: points relative to the clip origin,
 /// signed endpoint adjustments and one constant intensity for this segment.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct ProjectedLine {
+pub struct ProjectedLine {
     pub from: [i32; 2],
     pub to: [i32; 2],
     pub z_adjust: [i32; 2],
@@ -29,7 +29,7 @@ impl LineTrailSegment {
     /// VERA's absolute pixel frame carries the same +15 row bias as all world
     /// layers. Native556C00 passes the camera-relative projection unchanged;
     /// Surface4BEAC0 adds the clip origin.
-    pub(crate) fn project(self, camera: [i32; 2]) -> ProjectedLine {
+    pub fn project(self, camera: [i32; 2]) -> ProjectedLine {
         let project = |coord: ProjectileCoord| {
             let (x, y) = crate::util::lepton::absolute_leptons_to_screen(coord.x, coord.y, coord.z);
             [x as i32 - camera[0], y as i32 - camera[1]]
@@ -51,7 +51,7 @@ use super::surface_line::LinePixel;
 /// Original4BEAC0 ->7BC2B0 clips XY first, then interpolates the endpoint Z
 /// adjustments using truncated integer lengths (4C1B50). Presentation f64 is
 /// bounded by native clipped controls, not a simulation arithmetic authority.
-pub(crate) fn rasterize(
+pub fn rasterize(
     line: ProjectedLine,
     clip: [i32; 4],
     z_origin_y: i32,

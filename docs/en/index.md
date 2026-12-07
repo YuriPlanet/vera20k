@@ -23,8 +23,8 @@ Source paths below are under `src/`. The workspace has these crates:
 - `vera20k-ui` (`src/ui/Cargo.toml`) contains the menus' and sidebar's layout
   and state.
 - `vera20k-audio` (`src/audio/Cargo.toml`) contains sound and music playback.
-- `vera20k` (`Cargo.toml`) contains the app, renderer, asset tools and game
-  executable. It re-exports the other crates' modules.
+- `vera20k-render` (`src/render/Cargo.toml`) contains the wgpu renderer.
+- `vera20k` (`Cargo.toml`) contains the app, asset tools and game executable. It re-exports the other crates' modules.
 
 - `sim/` — all game state and deterministic gameplay.
 - `render/` — the wgpu renderer.

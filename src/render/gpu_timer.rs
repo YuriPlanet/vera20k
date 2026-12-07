@@ -51,7 +51,7 @@ const FAILED: u8 = 2;
 /// Shared by the frame owner and the terrain renderer's split submissions;
 /// the default times nothing.
 #[derive(Clone, Default)]
-pub(crate) struct GpuTimer(Option<Arc<Timer>>);
+pub struct GpuTimer(Option<Arc<Timer>>);
 
 struct Timer {
     /// Nanoseconds per timestamp tick.
@@ -99,7 +99,7 @@ enum Slot {
 impl GpuTimer {
     /// The features `GpuContext` requests for the timer: timestamp queries
     /// where the adapter has them and the compute shaders that mark them.
-    pub(crate) fn features(adapter: &wgpu::Adapter) -> wgpu::Features {
+    pub fn features(adapter: &wgpu::Adapter) -> wgpu::Features {
         let compute = adapter
             .get_downlevel_capabilities()
             .flags
@@ -113,7 +113,7 @@ impl GpuTimer {
 
     /// A timer for `device`, which does nothing unless the device was made
     /// with [`GpuTimer::features`].
-    pub(crate) fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
         if !device.features().contains(wgpu::Features::TIMESTAMP_QUERY) {
             return Self::default();
         }
@@ -177,7 +177,7 @@ impl GpuTimer {
 
     /// Time frames while the panel shows. Hiding it drops what was measured,
     /// so showing it again starts afresh.
-    pub(crate) fn set_active(&self, active: bool) {
+    pub fn set_active(&self, active: bool) {
         let Some(timer) = &self.0 else {
             return;
         };
@@ -196,7 +196,7 @@ impl GpuTimer {
 
     /// Start the frame's first span at the top of `encoder`, its first
     /// encoder, before any pass.
-    pub(crate) fn begin_frame(&self, encoder: &mut wgpu::CommandEncoder) {
+    pub fn begin_frame(&self, encoder: &mut wgpu::CommandEncoder) {
         let Some(timer) = &self.0 else {
             return;
         };
@@ -227,14 +227,14 @@ impl GpuTimer {
 
     /// Start a span at the top of the frame's next encoder, after an earlier
     /// one was split off and submitted.
-    pub(crate) fn begin(&self, encoder: &mut wgpu::CommandEncoder) {
+    pub fn begin(&self, encoder: &mut wgpu::CommandEncoder) {
         if let Some(timer) = &self.0 {
             timer.begin(&mut timer.lock(), encoder);
         }
     }
 
     /// End the span of `encoder`, just before it is finished and submitted.
-    pub(crate) fn end(&self, encoder: &mut wgpu::CommandEncoder) {
+    pub fn end(&self, encoder: &mut wgpu::CommandEncoder) {
         if let Some(timer) = &self.0 {
             timer.end(&mut timer.lock(), encoder);
         }
@@ -243,7 +243,7 @@ impl GpuTimer {
     /// End the frame's last span in `encoder`, its last encoder, and read the
     /// frame's timestamps back once the GPU has run it. Call just before the
     /// submission, since the readback starts with it.
-    pub(crate) fn end_frame(&self, encoder: &mut wgpu::CommandEncoder) {
+    pub fn end_frame(&self, encoder: &mut wgpu::CommandEncoder) {
         let Some(timer) = &self.0 else {
             return;
         };
@@ -283,7 +283,7 @@ impl GpuTimer {
     /// The mean GPU time of the frames read back since the last call, in
     /// milliseconds. `None` while none came back, and always where the GPU
     /// cannot be timed.
-    pub(crate) fn take_frame_ms(&self) -> Option<f32> {
+    pub fn take_frame_ms(&self) -> Option<f32> {
         let timer = self.0.as_ref()?;
         let mut guard = timer.lock();
         let state = &mut *guard;

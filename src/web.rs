@@ -1,5 +1,5 @@
 //! Browser host boundary. App remains the owner of the frontend and match lifecycle.
-pub(crate) mod graphics_loss;
+pub(crate) use crate::render::graphics_loss;
 pub(crate) mod ime;
 pub(crate) mod loop_wake;
 pub(crate) mod mobile_hud;
@@ -23,7 +23,6 @@ pub use wasm_bindgen_rayon::init_thread_pool;
 // browser's main thread, the only thread that runs these exports and `App`.
 // `App` and the audio code take them from here; nothing else holds them.
 thread_local! {
-    static CANVAS: RefCell<Option<web_sys::HtmlCanvasElement>> = const { RefCell::new(None) };
     static STATUS: RefCell<Option<js_sys::Function>> = const { RefCell::new(None) };
     static WRITE: RefCell<Option<js_sys::Function>> = const { RefCell::new(None) };
     static REMOVE: RefCell<Option<js_sys::Function>> = const { RefCell::new(None) };
@@ -56,15 +55,7 @@ pub fn set_lock_cursor_override(on: Option<bool>) {
 pub(crate) fn lock_cursor_override() -> Option<bool> {
     LOCK_CURSOR_OVERRIDE.with(std::cell::Cell::get)
 }
-
-pub(crate) fn canvas() -> web_sys::HtmlCanvasElement {
-    CANVAS.with(|slot| {
-        slot.borrow()
-            .as_ref()
-            .expect("browser canvas installed before App")
-            .clone()
-    })
-}
+pub(crate) use crate::render::web_host::canvas;
 
 #[wasm_bindgen(module = "/src/web/screenshot.js")]
 extern "C" {
@@ -152,7 +143,7 @@ pub(crate) fn engine_exited() {
     MUSIC.with(|slot| slot.borrow_mut().take());
     SFX.with(|slot| slot.borrow_mut().take());
     WAKE.with(|slot| slot.borrow_mut().take());
-    CANVAS.with(|slot| slot.borrow_mut().take());
+    crate::render::web_host::set_canvas(None);
     emit_lifecycle(LIFECYCLE.with(|slot| slot.borrow_mut().exited()));
 }
 
@@ -586,21 +577,6 @@ pub(crate) fn take_sfx_output() -> Option<crate::audio::sfx::SfxPlayer> {
     SFX.with(|slot| slot.borrow_mut().take())
 }
 
-// The snippet lives in pkg/snippets/<crate>-<hash>/. Resolve beside the
-// bindings even when a launcher serves its own page at another URL.
-#[wasm_bindgen(
-    inline_js = "export async function veraFetchPackageFile(path, revalidate) {
-    const url = new URL(`../../${path}`, import.meta.url);
-    const response = await fetch(url, revalidate ? {cache: 'no-cache'} : undefined);
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    return new Uint8Array(await response.arrayBuffer());
-}"
-)]
-extern "C" {
-    #[wasm_bindgen(js_name = veraFetchPackageFile)]
-    pub(crate) fn fetch_package_file(path: &str, revalidate: bool) -> js_sys::Promise;
-}
-
 /// Wait for launch resources, including the fonts used for the first draw
 /// and the packaged ice terrain. A missing font rejects the promise. A
 /// missing terrain file affects only a map that requests the ice tiles.
@@ -617,7 +593,8 @@ pub fn fonts_ready() -> js_sys::Promise {
                 let fonts = crate::render::text_engine::web_fonts::preload();
                 let terrain = FILE_NAMES.map(|name| {
                     let path = format!("{DIRECTORY}/{name}");
-                    let response = JsFuture::from(fetch_package_file(&path, true));
+                    let response =
+                        JsFuture::from(crate::render::web_host::fetch_package_file(&path, true));
                     (path, response)
                 });
                 wasm_bindgen_futures::future_to_promise(async move {
@@ -818,7 +795,7 @@ fn run(
         .map_err(|error| JsValue::from_str(&error))?;
     install_config();
     WAKE.with(|slot| *slot.borrow_mut() = Some(event_loop.create_proxy()));
-    CANVAS.with(|slot| *slot.borrow_mut() = Some(canvas));
+    crate::render::web_host::set_canvas(Some(canvas));
     STATUS.with(|slot| *slot.borrow_mut() = Some(on_status));
     status(&crate::i18n::tr("VERA:StartingEngine"));
     event_loop.spawn_app(loop_wake::PacedApp::new(app));

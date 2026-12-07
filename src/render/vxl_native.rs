@@ -83,7 +83,7 @@ const ORIENTATIONS: [[i32; 8]; 8] = [
 ];
 
 #[derive(Debug, Clone)]
-pub(crate) struct RasterParams {
+pub struct RasterParams {
     pub column_steps: [i32; 3],
     pub origin_xy: [u16; 2],
     pub axis_xy: [[i16; 2]; 3],
@@ -321,7 +321,7 @@ impl Geometry {
 /// One literal visibility-map store. Order, including stores of zero, decides
 /// the winner; palette values and VERA's auxiliary depth never decide it.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct PaintWrite {
+pub struct PaintWrite {
     pub address: u16,
     pub color: u8,
     /// VERA-internal auxiliary depth for existing independently baked part
@@ -332,7 +332,7 @@ pub(crate) struct PaintWrite {
     pub half: u8,
 }
 
-pub(crate) struct PreparedDraw {
+pub struct PreparedDraw {
     pub writes: Vec<PaintWrite>,
     pub rect: [i32; 6],
     /// UseBuffer's byte depth map (0xB1D5E0) after the draw.
@@ -579,7 +579,7 @@ fn prepare_lit(
 
 /// A crop inside the 256-square buffer, which [`PreparedDraw::crop_indices`]
 /// can read.
-pub(crate) fn crop_fits([_, _, x, y, width, height]: [i32; 6]) -> bool {
+pub fn crop_fits([_, _, x, y, width, height]: [i32; 6]) -> bool {
     x >= 0
         && y >= 0
         && width > 0
@@ -626,7 +626,7 @@ impl DepthRow {
 /// A physical VXL part's 757980/757BF0 candidates in native order. Each
 /// draw still runs against the shared depth left by the preceding parts.
 /// The crop limits the displayed picture only; depth stores can lie outside.
-pub(crate) struct BufferedVoxelRaster {
+pub struct BufferedVoxelRaster {
     rect: [i32; 6],
     voxels: Box<[BufferedVoxel]>,
     clean_rows: Box<[DepthRow]>,
@@ -636,9 +636,9 @@ pub(crate) struct BufferedVoxelRaster {
 impl BufferedVoxelRaster {
     /// The retained raster cache budget. A sparse external model larger
     /// than this worst-case encoding can use the ordinary live renderer.
-    pub(crate) const MAX_BYTES: usize = 8 * 1024 * 1024;
+    pub const MAX_BYTES: usize = 8 * 1024 * 1024;
 
-    pub(crate) fn prepare(
+    pub fn prepare(
         vxl: &VxlFile,
         hva: Option<&HvaFile>,
         params: &super::VxlRenderParams,
@@ -704,11 +704,11 @@ impl BufferedVoxelRaster {
         })
     }
 
-    pub(crate) fn rect(&self) -> [i32; 6] {
+    pub fn rect(&self) -> [i32; 6] {
         self.rect
     }
 
-    pub(crate) fn bytes(&self) -> usize {
+    pub fn bytes(&self) -> usize {
         std::mem::size_of::<Self>()
             + std::mem::size_of_val(self.voxels.as_ref())
             + std::mem::size_of_val(self.clean_rows.as_ref())
@@ -718,7 +718,7 @@ impl BufferedVoxelRaster {
     /// Append an accepted voxel's primary address and palette index,
     /// including index zero. The GPU applies its same-color neighbor store.
     /// For a known picture on the GPU only the next part's depth is needed.
-    pub(crate) fn apply(&self, depth: &mut super::DepthMap, mut accepted: Option<&mut Vec<u32>>) {
+    pub fn apply(&self, depth: &mut super::DepthMap, mut accepted: Option<&mut Vec<u32>>) {
         if accepted.is_none()
             && self
                 .clean_rows
@@ -747,7 +747,7 @@ impl BufferedVoxelRaster {
 /// sections in 754510's raster order with their 8.8 parameters, the lighting
 /// pages, and the crop.
 #[derive(Debug, Clone)]
-pub(crate) struct NativeRaster {
+pub struct NativeRaster {
     pub sections: Vec<(usize, RasterParams)>,
     pub pages: [u8; 256],
     pub rect: [i32; 6],
@@ -851,7 +851,7 @@ fn backward_runs(body: &[u8], mut pos: usize, nz: usize) -> Option<Vec<Run>> {
 /// bottom to top. Each is `[column x, column y, colour, normal]`, `[place
 /// among its column's voxels, the column's voxel count, run, run count]`
 /// as bytes, and where its column's run skips start in `skips`.
-pub(crate) struct SectionVoxels {
+pub struct SectionVoxels {
     pub voxels: Vec<[u32; 3]>,
     pub skips: Vec<u8>,
 }
@@ -861,7 +861,7 @@ pub(crate) struct SectionVoxels {
 /// such a section keeps the CPU raster. A column's backward walk is then its
 /// forward walk mirrored: a voxel `j` places up a column of `n`, in run `r`,
 /// is reached after the skips of the runs above it and `n - 1 - j` steps.
-pub(crate) fn section_voxels(limb: &super::VxlLimb) -> Option<SectionVoxels> {
+pub fn section_voxels(limb: &super::VxlLimb) -> Option<SectionVoxels> {
     let spans = limb.native_spans.as_ref()?;
     let body = &spans.body[..];
     let [nx, ny, nz] = [limb.size_x, limb.size_y, limb.size_z].map(usize::from);
@@ -953,7 +953,7 @@ impl PreparedDraw {
     /// Extract the native crop after completing the fixed 256x256 draw. A
     /// large/malformed crop is rejected; addressing inside the draw wraps as
     /// the original does, while reading outside its surface is never allowed.
-    pub(crate) fn crop_indices(&self, visibility: &[u8]) -> Option<Vec<u8>> {
+    pub fn crop_indices(&self, visibility: &[u8]) -> Option<Vec<u8>> {
         let [_, _, x, y, width, height] = self.rect;
         if visibility.len() != 65536 || !crop_fits(self.rect) {
             return None;
@@ -968,7 +968,7 @@ impl PreparedDraw {
 
     /// The draw's picture rasterized on the CPU; `hd` also makes its
     /// [`super::VxlHd`] picture.
-    pub(crate) fn render_cpu(&self, hd: bool) -> Option<super::VxlSprite> {
+    pub fn render_cpu(&self, hd: bool) -> Option<super::VxlSprite> {
         let mut visibility = vec![0u8; 65536];
         let mut depth = vec![f32::NEG_INFINITY; 65536];
         for write in &self.writes {

@@ -3895,6 +3895,7 @@ dependencies = [
  "vera20k-core",
  "vera20k-gui",
  "vera20k-i18n",
+ "vera20k-render",
  "vera20k-ui",
  "vera20k-wasm-ext",
  "wasm-bindgen",
@@ -4057,6 +4058,37 @@ dependencies = [
  "sha2",
  "thiserror 2.0.18",
  "zeroize",
+]
+
+[[package]]
+name = "vera20k-render"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "glam",
+ "image",
+ "js-sys",
+ "log",
+ "naga",
+ "objc2 0.6.4",
+ "parley",
+ "rayon",
+ "serde",
+ "serde_json",
+ "smol_str",
+ "swash",
+ "thiserror 2.0.18",
+ "vera20k-core",
+ "vera20k-gui",
+ "vera20k-i18n",
+ "vera20k-ui",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "wgpu",
+ "windows",
+ "winit",
 ]
 
 [[package]]

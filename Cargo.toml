@@ -13,13 +13,14 @@ publish = false
 # `vera20k-assets` (src/assets/Cargo.toml), `vera20k-core` (src/Cargo.toml:
 # rules, map, sim, net and the headless scenario), `vera20k-i18n`
 # (src/i18n/Cargo.toml), `vera20k-ui` (src/ui/Cargo.toml), `vera20k-audio`
-# (src/audio/Cargo.toml) and this package, the client (app, render, asset tools
-# and the game binary). Every manifest sits in `src/` or a module folder under
-# it, so rustc still names every source file `src/...`.
+# (src/audio/Cargo.toml), `vera20k-render` (src/render/Cargo.toml) and this
+# package, the client (app, asset tools and the game binary). Every manifest
+# sits in `src/` or a module folder under it, so rustc still names every source
+# file `src/...`.
 [workspace]
-members = ["src", "src/util", "src/assets", "src/i18n", "src/ui", "src/audio", "crates/gui", "crates/wasm-ext", "services/relay-protocol", "services/relay", "android/lib_main", "android/lib_mappic"]
+members = ["src", "src/util", "src/assets", "src/i18n", "src/ui", "src/audio", "src/render", "crates/gui", "crates/wasm-ext", "services/relay-protocol", "services/relay", "android/lib_main", "android/lib_mappic"]
 # Plain `cargo build`/`cargo test --lib` cover the engine and client crates.
-default-members = [".", "src", "src/util", "src/assets", "src/i18n", "src/ui", "src/audio"]
+default-members = [".", "src", "src/util", "src/assets", "src/i18n", "src/ui", "src/audio", "src/render"]
 
 [workspace.package]
 # Source code: GPLv3 with Section 7 additional terms where applicable; standalone branding is All Rights Reserved (see LEGAL.md).
@@ -62,24 +63,18 @@ app-presentation = ["app::presentation"]
 app-presentation-instances = ["app::presentation::instances"]
 app-presentation-render = ["app::presentation::render"]
 asset-tools = ["asset_tools"]
-render-a-r = [
-    "render::a", "render::b", "render::c", "render::d", "render::e", "render::f", "render::g",
-    "render::h", "render::i", "render::j", "render::k", "render::l", "render::m", "render::n",
-    "render::o", "render::p", "render::q", "render::r",
-]
-render-s-z = ["render"]
 root = ["web", "entry", "architecture_guards", "browser_", "touch_hud"]
 
 [features]
 # Browser host support; target selection still controls every platform implementation.
-wasm = ["vera20k-core/wasm", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-sys", "dep:console_log", "dep:console_error_panic_hook", "getrandom/wasm_js", "vera20k-i18n/wasm", "vera20k-ui/wasm", "vera20k-audio/wasm"]
+wasm = ["vera20k-core/wasm", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-sys", "dep:console_log", "dep:console_error_panic_hook", "getrandom/wasm_js", "vera20k-i18n/wasm", "vera20k-ui/wasm", "vera20k-audio/wasm", "vera20k-render/wasm"]
 # Optional browser networking; desktop targets keep their native transport.
 wasm-net = ["wasm", "vera20k-core/wasm-net"]
 # Browser LAN play over WebRTC; the gateway only coordinates the handshake.
 wasm-lan = ["wasm-net", "vera20k-core/wasm-lan"]
 # Browser simulation work on a Web Worker pool. It needs shared Wasm memory, so
 # tools/wasm/build.py --threads builds it with a pinned nightly and its own std.
-wasm-threads = ["wasm", "vera20k-core/wasm-threads", "dep:wasm-bindgen-rayon", "dep:rayon"]
+wasm-threads = ["wasm", "vera20k-core/wasm-threads", "vera20k-render/wasm-threads", "dep:wasm-bindgen-rayon", "dep:rayon"]
 # Development builds carry the Ctrl+Shift dev chord. The release workflow builds
 # with `--no-default-features`, so shipped binaries do not.
 default = ["dev-overlays"]
@@ -93,7 +88,7 @@ default = ["dev-overlays"]
 # them whatever its features; on Android the app library turns this on and the
 # map-picture helper, whose only text is GAME.FNT's, leaves it off. It does not
 # enter the network build (`network_build::add_features`).
-ui-fonts = []
+ui-fonts = ["vera20k-render/ui-fonts"]
 # The Ctrl+Shift dev chord: renderer-native diagnostic overlays (grid, heightmap,
 # pathgrid, foot path, fog), the debug pause and quicksave/quickload. Captures
 # rely on it (literal Ctrl+Shift+M/N quicksave/quickload).
@@ -111,7 +106,7 @@ debug-tools = ["telemetry-dashboard", "dev-overlays", "vera20k-core/debug-tools"
 # render phase plus path/process/GPU counters to ./perf/. A tool feature (never
 # shipped, PC-only): the recorder is on for the whole run, with no runtime
 # toggle. Enables the derived timing ledgers it reads.
-perf = ["vera20k-core/telemetry"]
+perf = ["vera20k-core/telemetry", "vera20k-render/perf"]
 # A focused test build (tools/README.md, "Test groups"): with `test-focus` only
 # the test groups whose `tests-*` feature is on compile. Without it every test
 # compiles, so a plain `cargo test` is always the full suite. Neither reaches
@@ -126,8 +121,6 @@ tests-app-presentation = []
 tests-app-presentation-instances = []
 tests-app-presentation-render = []
 tests-asset-tools = []
-tests-render-a-r = []
-tests-render-s-z = []
 tests-root = []
 
 [dependencies]
@@ -140,6 +133,8 @@ vera20k-i18n = { path = "src/i18n" }
 vera20k-ui = { path = "src/ui" }
 # Sound and music, split from this crate; re-exported as `audio`.
 vera20k-audio = { path = "src/audio" }
+# The renderer, split from this crate; re-exported as `render`.
+vera20k-render = { path = "src/render" }
 # Wasm module load checks for `asset wasm-*` (RFC 0001).
 vera20k-wasm-ext = { path = "crates/wasm-ext" }
 
@@ -326,6 +321,7 @@ vera20k-core = { path = "src", features = ["test-support"] }
 vera20k-i18n = { path = "src/i18n", features = ["test-support"] }
 vera20k-ui = { path = "src/ui", features = ["test-support"] }
 vera20k-audio = { path = "src/audio", features = ["test-support"] }
+vera20k-render = { path = "src/render", features = ["test-support"] }
 # wgpu's own naga, with the GLSL ES writer its WebGL2 backend uses, so the
 # browser fallback's shaders are translated in ordinary test runs.
 naga = { version = "31.0.1", features = ["wgsl-in", "glsl-out"] }
@@ -422,6 +418,9 @@ debug = false
 debug = false
 
 [profile.test.package.vera20k-audio]
+debug = false
+
+[profile.test.package.vera20k-render]
 debug = false
 
 # Play-tests and captures after an edit: release optimization, but the

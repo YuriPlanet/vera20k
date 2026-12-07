@@ -13,7 +13,7 @@ use crate::util::native_x87::{NativeF64Bits, X87Chop53 as X, adjust_for_z_standa
 /// Native Convert+174 words for PALETTE.PAL indices10,5,15. The caller
 /// resolves the current converter once; packed colors never round-trip via RGB.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ElectricBoltPalette {
+pub struct ElectricBoltPalette {
     pub ordinary: u16,
     pub alternate: u16,
     pub center: u16,
@@ -22,7 +22,7 @@ pub(crate) struct ElectricBoltPalette {
 impl ElectricBoltPalette {
     /// FileSystem52BE61..52BFCE installs PALETTE.PAL's plain N53 converter.
     /// Bolt4C24BE/4C26C7 reads its middle row directly, like action lines.
-    pub(crate) fn from_palette(palette: &crate::assets::pal_file::Palette) -> Self {
+    pub fn from_palette(palette: &crate::assets::pal_file::Palette) -> Self {
         let color = |index: u8| {
             let color = palette.color(index);
             super::palette_light::PaletteLight::plain(53, 1000).rgb565(
@@ -40,7 +40,7 @@ impl ElectricBoltPalette {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct ElectricBoltDraw {
+pub struct ElectricBoltDraw {
     pub from: ProjectileCoord,
     pub to: ProjectileCoord,
     pub z_adjust: i32,
@@ -68,7 +68,7 @@ impl ElectricBoltDraw {
     /// Reports only manager clip admission. Rejection and zero-length draws
     /// still age in the registry; clipped screen endpoints never replace raw
     /// coordinates passed to the subdivision body.
-    pub(crate) fn lines(
+    pub fn lines(
         self,
         viewport: SurfaceLineViewport,
         palette: ElectricBoltPalette,
