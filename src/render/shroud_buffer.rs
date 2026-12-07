@@ -112,6 +112,8 @@ fn blits_over(
 }
 
 const NO_FRAME: u16 = u16::MAX;
+/// The frame of a cell nobody has seen (`-2`, [`native_frame_index`]).
+const FULL_SHROUD_FRAME: u16 = 15;
 
 /// One AlphaShapeClass glow (`sim::world::alpha_shape`): its origin in
 /// absolute world pixels, its type's AlphaImage and the frame it draws
@@ -1081,18 +1083,20 @@ fn virtual_dimensions(screen: [u32; 2], zoom: f32) -> [u32; 2] {
     screen.map(|value| ((value as f32 / zoom).ceil() as u32).max(1))
 }
 
-fn clamp_cell_range(min_v: i32, max_v: i32, limit: u16) -> Option<(u16, u16)> {
-    if limit == 0 {
-        return None;
-    }
-    let upper = i32::from(limit) - 1;
-    let start = min_v.clamp(0, upper);
-    let end = max_v.clamp(0, upper);
-    if start > end {
-        return None;
-    }
-    Some((start as u16, end as u16))
+/// [`iso_to_screen`] at Z 0 for any cell, on the map or past its edge.
+fn cell_screen_origin(rx: i32, ry: i32) -> (i32, i32) {
+    use crate::map::terrain::{TILE_HEIGHT, TILE_WIDTH};
+    let sx = (rx - ry) as f32 * TILE_WIDTH / 2.0 - TILE_WIDTH / 2.0;
+    let sy = (rx + ry) as f32 * TILE_HEIGHT / 2.0 + TILE_HEIGHT / 2.0;
+    (sx as i32, sy as i32)
 }
+
+/// The cells `min_v..=max_v` may name, map or not: `None` for an empty range
+/// or a map without cells.
+fn cell_range(min_v: i32, max_v: i32, limit: u16) -> Option<(i32, i32)> {
+    (limit != 0 && min_v <= max_v).then_some((min_v, max_v))
+}
+
 impl ShroudBuffer {
     fn visible_cell_bounds(
         &self,
@@ -1100,7 +1104,7 @@ impl ShroudBuffer {
         cam_y: f32,
         vp_w: i32,
         vp_h: i32,
-    ) -> Option<((u16, u16), (u16, u16))> {
+    ) -> Option<((i32, i32), (i32, i32))> {
         let pad_x = self.frames.canvas[0].max(self.fog_frames.canvas[0]) as f32;
         let pad_y = self.frames.canvas[1].max(self.fog_frames.canvas[1]) as f32;
         let left = cam_x - pad_x;
@@ -1125,12 +1129,12 @@ impl ShroudBuffer {
             max_ry = max_ry.max(ry);
         }
 
-        let rx_range = clamp_cell_range(
+        let rx_range = cell_range(
             min_rx.floor() as i32 - SHROUD_CELL_PAD,
             max_rx.ceil() as i32 + SHROUD_CELL_PAD,
             self.map_width,
         )?;
-        let ry_range = clamp_cell_range(
+        let ry_range = cell_range(
             min_ry.floor() as i32 - SHROUD_CELL_PAD,
             max_ry.ceil() as i32 + SHROUD_CELL_PAD,
             self.map_height,
@@ -1388,14 +1392,20 @@ impl ShroudBuffer {
         // Native6D7312..6D7532 visits increasing screen diagonals, then
         // increasing X/decreasing Y within each diagonal. Each cell copies
         // its ground source before blending fog (4801F0); preserve that order.
-        for diagonal in
-            u32::from(rx_start) + u32::from(ry_start)..=u32::from(rx_end) + u32::from(ry_end)
-        {
-            let start = u32::from(rx_start).max(diagonal.saturating_sub(u32::from(ry_end)));
-            let end = u32::from(rx_end).min(diagonal - u32::from(ry_start));
+        //
+        // VERA: the view can reach past the map's cells (a small map zoomed
+        // out, a touch pan past the edge), which gamemd's view never shows.
+        // Those cells take the full shroud frame: left out, they would keep
+        // the neutral A, and smoke drifting there would draw fully lit.
+        let in_map = |rx: i32, ry: i32| {
+            (0..i32::from(self.map_width)).contains(&rx)
+                && (0..i32::from(self.map_height)).contains(&ry)
+        };
+        for diagonal in rx_start + ry_start..=rx_end + ry_end {
+            let start = rx_start.max(diagonal - ry_end);
+            let end = rx_end.min(diagonal - ry_start);
             for x in start..=end {
-                let rx = x as u16;
-                let ry = (diagonal - x) as u16;
+                let y = diagonal - x;
                 // The shroud lattice is FLAT: gamemd's per-cell edge blit
                 // (`Tactical_layer_shroud_edges @ 0x006D3660`) takes
                 // `CellClass::Get_Center_Coords`, forces the coord's Z to 0,
@@ -1404,13 +1414,28 @@ impl ShroudBuffer {
                 // with no gaps at cliffs, ramps, or bridge ends. Blitting at
                 // cell height instead left an undarkened tear at every height
                 // discontinuity.
-                let (sx, sy) = iso_to_screen(rx, ry, 0);
-                let vx = sx as i32 - cam_xi;
-                let vy = sy as i32 - cam_yi;
+                let (sx, sy) = cell_screen_origin(x, y);
+                let vx = sx - cam_xi;
+                let vy = sy - cam_yi;
 
                 if vx + canvas[0] <= 0 || vx >= vp_w || vy + canvas[1] <= 0 || vy >= vp_h {
                     continue;
                 }
+                if !in_map(x, y) {
+                    // As an unseen cell's: -2 on both channels under fog.
+                    let fog_edge = fog_options.fog_of_war && !fog_options.current_house_defeated;
+                    let edge = if fog_edge {
+                        FULL_SHROUD_FRAME
+                    } else {
+                        NO_FRAME
+                    };
+                    blits.push(CellBlits {
+                        origin: [vx, vy],
+                        frames: [FULL_SHROUD_FRAME, edge],
+                    });
+                    continue;
+                }
+                let (rx, ry) = (x as u16, y as u16);
 
                 let frames = if fog_options.fog_of_war {
                     //47F018..47F038 selects FOG.SHP for the ground copy too.

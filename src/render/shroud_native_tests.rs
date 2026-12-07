@@ -382,3 +382,57 @@ fn clear_tile_shroud_edge_matches_original_a_producer() {
         "same physical A bytes consumed by Cell/TMP GPU comparison"
     );
 }
+
+/// A small map zoomed out shows the view past the map's cells. Those take the full shroud frame like an unseen cell, or the
+/// neutral A would draw smoke drifting there fully lit.
+#[test]
+#[ignore = "requires a GPU; actual shroud A source readback past the map"]
+fn the_view_past_the_map_is_full_shroud() {
+    const DARK: u8 = 2;
+    let canvas = [60, 30];
+    let frames = (0..16)
+        .map(|frame| vec![if frame == 15 { DARK } else { TRANSPARENT }; 60 * 30])
+        .collect();
+    let gpu = crate::render::terrain_draw_gpu_tests::Gpu::new();
+    let size = [640, 360];
+    let mut source = ShroudBuffer::new(
+        &gpu.device,
+        &gpu.queue,
+        size,
+        [4, 4],
+        frames,
+        canvas,
+        SHROUD_EDGE_LUT,
+    );
+    let mut names = crate::sim::intern::StringInterner::new();
+    let owner = names.intern("Local");
+    let mut fog = FogState::new(4, 4);
+    for ry in 0..4 {
+        for rx in 0..4 {
+            fog.mark_visible_for_owner(owner, rx, ry);
+        }
+    }
+    let pixel = |cell: (i32, i32)| {
+        let (x, y) = cell_screen_origin(cell.0, cell.1);
+        ((y + 15) as u32 * size[0] + (x + 320 + 30) as u32) as usize
+    };
+    source.rebuild_submitted(
+        &gpu.device,
+        &gpu.queue,
+        &fog,
+        owner,
+        -320.0,
+        0.0,
+        size[0],
+        size[1],
+        1.0,
+        None,
+        FogDrawOptions::default(),
+    );
+    let pixels = gpu.read_float_texels(source.gpu_source().0, [0, 0], size);
+    let a = |cell| (pixels[pixel(cell)][0] * 255.0).round() as u8;
+    assert_eq!(a((2, 2)), NEUTRAL, "a seen cell keeps the neutral A");
+    for cell in [(6, 6), (-2, 2), (2, -2), (2, 7)] {
+        assert_eq!(a(cell), DARK, "cell {cell:?} past the map is shrouded");
+    }
+}
