@@ -126,7 +126,10 @@ pub(crate) struct FireAnswer {
 /// later decision read. The entity store stamps every write from the end of
 /// the pure plans on ([`EntityStore::begin_pass`]): those write only an
 /// object's own turret animation, facing, fear, sleep and ion-blast lift,
-/// none of which a fire decision reads. Nor does one read the estimated
+/// none of which a fire decision reads, and a pure Gattling's tail its own
+/// stage, value, latch and `+0x148`. A decision reads a stage only of its
+/// own shooter (the weapon it picks), and a shooter with a pure plan has no
+/// decision this pass; none reads another object's Gattling state. Nor does one read the estimated
 /// health a shot debits, which stamps nothing
 /// (`EntityStore::debit_estimated_health`). A shooter is offered its
 /// decision only if no earlier visit has written it or its target, and its
@@ -144,8 +147,9 @@ pub(crate) struct FireAnswer {
 #[derive(Debug, Default)]
 pub(crate) struct FireAnswers {
     /// Gattling tails the passes planned side by side so far
-    /// ([`GattlingTail`]), for sim-bench and tests.
-    gattling_tails: u64,
+    /// ([`GattlingTail`]), and those that charge the stage, for sim-bench
+    /// and tests.
+    gattling_tails: (u64, u64),
     offered: Option<(u64, FireAnswer)>,
     /// Decisions offered and decisions taken so far, for sim-bench.
     counts: (u64, u64),
@@ -162,12 +166,21 @@ impl Clone for FireAnswers {
 
 impl FireAnswers {
     /// Count one pass's planned Gattling tails.
-    pub(crate) fn note_gattling_tails(&mut self, tails: usize) {
-        self.gattling_tails += tails as u64;
+    pub(crate) fn note_gattling_tails(&mut self, tails: &[GattlingTail]) {
+        let charging = tails
+            .iter()
+            .filter(|tail| {
+                crate::sim::combat::gattling::unit_fire_tail(tail.outcome)
+                    == crate::sim::combat::gattling::StageCall::Increase
+            })
+            .count();
+        self.gattling_tails.0 += tails.len() as u64;
+        self.gattling_tails.1 += charging as u64;
     }
 
-    /// How many Gattling tails the passes planned side by side so far.
-    pub(crate) fn gattling_tails(&self) -> u64 {
+    /// How many Gattling tails the passes planned side by side so far, and
+    /// how many of them charged the stage (`IncreaseGattlingStage`).
+    pub(crate) fn gattling_tails(&self) -> (u64, u64) {
         self.gattling_tails
     }
 

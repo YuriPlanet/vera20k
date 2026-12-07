@@ -218,8 +218,9 @@ impl Simulation {
     }
 
     /// How many Gattling units' firing-update tails Phase 3 of the object
-    /// pass planned side by side so far (`combat::parallel_fire`).
-    pub fn gattling_tails_planned(&self) -> u64 {
+    /// pass planned side by side so far (`combat::parallel_fire`), and how
+    /// many of them charged the stage.
+    pub fn gattling_tails_planned(&self) -> (u64, u64) {
         self.fire_answers.gattling_tails()
     }
 

@@ -234,12 +234,18 @@ fn gattling_loop_events(events: &[super::SimSoundEvent]) -> BTreeMap<u64, Vec<St
     loops
 }
 
+/// One frame of [`gattling_tails_stay_on_the_parallel_plan_with_the_same_frames`]:
+/// the state hash, each tank's `+0x148` turret frame (outside the hash),
+/// Main's state (each report's pick is a draw on it, in the plan's order, so
+/// only their count shows) and each Gattling loop's events.
+type GattlingFrame = (u64, Vec<String>, u64, BTreeMap<u64, Vec<String>>);
+
 /// Phase 3 plans side by side the firing-update tail of a Gattling that does
 /// not fire this frame (`combat::parallel_fire::GattlingTail`): its stage
 /// charges while it faces, rearms or turns, and winds down once its target
 /// is gone. Retail Gattling Tanks shoot down conscripts and stand; every frame
-/// ends as it does when each Gattling goes to the serial walk, and each loop
-/// hears the same events.
+/// ends as it does when each Gattling goes to the serial walk, turret frames
+/// and Main's draws included, and each loop hears the same events.
 #[test]
 fn gattling_tails_stay_on_the_parallel_plan_with_the_same_frames() {
     let Some(fixture) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
@@ -249,18 +255,29 @@ fn gattling_tails_stay_on_the_parallel_plan_with_the_same_frames() {
     let fight = |serial: bool| {
         crate::sim::combat::parallel_fire::serial_gattling_tail_for_test(serial);
         let mut sim = standing_gis(rules, 0, true);
-        for n in 0..4 {
-            sim.spawn_object("YTNK", "Americans", 8 + 4 * n, 12, 0, rules)
-                .expect("a Gattling Tank spawns");
-        }
+        let tanks: Vec<u64> = (0..4)
+            .map(|n| {
+                sim.spawn_object("YTNK", "Americans", 8 + 4 * n, 12, 0, rules)
+                    .expect("a Gattling Tank spawns")
+            })
+            .collect();
         for n in 0..6 {
             sim.spawn_object("E2", "Russians", 7 + 3 * n, 17, 0, rules)
                 .expect("a conscript spawns");
         }
-        let frames: Vec<(u64, BTreeMap<u64, Vec<String>>)> = (0..300)
+        let frames: Vec<GattlingFrame> = (0..300)
             .map(|_| {
                 let events = frame_sounds(&mut sim, rules);
-                (sim.state_hash(), gattling_loop_events(&events))
+                let turrets = tanks
+                    .iter()
+                    .map(|&id| format!("{:?}", sim.substrate.entities.turret_anim_frame(id)))
+                    .collect();
+                (
+                    sim.state_hash(),
+                    turrets,
+                    sim.main_rng.state(),
+                    gattling_loop_events(&events),
+                )
             })
             .collect();
         crate::sim::combat::parallel_fire::serial_gattling_tail_for_test(false);
@@ -273,12 +290,18 @@ fn gattling_tails_stay_on_the_parallel_plan_with_the_same_frames() {
             .count();
         (frames, sim.gattling_tails_planned(), standing)
     };
-    let (planned, tails, standing) = fight(false);
-    assert!(tails > 300, "{tails} Gattling tails planned side by side");
+    let (planned, (tails, charging), standing) = fight(false);
+    assert!(
+        charging > 50 && tails - charging > 200,
+        "{tails} Gattling tails planned side by side, {charging} of them charging"
+    );
     assert_eq!(standing, 1, "the tanks shot every conscript down, the plant stands");
-    let heard = planned.iter().map(|(_, loops)| loops.values().flatten().count()).sum::<usize>();
+    let heard = planned
+        .iter()
+        .map(|(.., loops)| loops.values().flatten().count())
+        .sum::<usize>();
     assert!(heard > 300, "{heard} loop events");
-    let (serial, none, _) = fight(true);
+    let (serial, (none, _), _) = fight(true);
     assert_eq!(none, 0, "the switch sends every Gattling to the serial walk");
     let first_apart = planned.iter().zip(&serial).position(|(a, b)| a != b);
     assert_eq!(first_apart, None, "the first frame that differs");
