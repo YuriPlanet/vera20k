@@ -709,8 +709,9 @@ pub struct Seldom {
     #[serde(skip)]
     pub(crate) module_modifiers: Option<Box<crate::sim::ext_modules::modifiers::ModifierTerms>>,
     /// Phobos ShieldClass state: shield points and their recovery timers.
+    /// Boxed: few objects have a shield, and a box saves as its contents.
     #[serde(default)]
-    pub(super) shield: Option<crate::sim::shield::ShieldState>,
+    pub(super) shield: Option<Box<crate::sim::shield::ShieldState>>,
     /// Phobos `TechnoExt::AutoDeathTimer` (`Ext/Techno/Body.h:43`), a
     /// `CDTimerClass` whose constructor leaves StartTime -1 / TimeLeft 0.
     /// `sim::auto_death` starts it with `AutoDeath.AfterDelay=`;
@@ -1282,7 +1283,7 @@ impl GameEntity {
     /// Read-only Phobos shield state for presentation. Construction and the
     /// shield owner retain simulation-side mutation authority.
     pub fn shield(&self) -> Option<&crate::sim::shield::ShieldState> {
-        self.seldom.shield.as_ref()
+        self.seldom.shield.as_deref()
     }
 
     /// Phobos `TechnoExt::AutoDeathTimer`; an unstarted clock reads as

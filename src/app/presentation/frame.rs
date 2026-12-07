@@ -289,7 +289,8 @@ struct Answers {
     is_power_plant_enhancer_active: bool,
     emp_remaining: i32,
     is_under_emp: bool,
-    shield: Option<crate::sim::shield::ShieldState>,
+    /// Boxed for the few objects that have a shield.
+    shield: Option<Box<crate::sim::shield::ShieldState>>,
     #[cfg(feature = "phobos")]
     phobos_attach_effects: crate::sim::attach_effect::AttachEffectList,
 }
@@ -321,7 +322,7 @@ impl Answers {
             is_power_plant_enhancer_active: entity.is_power_plant_enhancer_active(),
             emp_remaining: entity.emp_remaining(),
             is_under_emp: entity.is_under_emp(unit_death_counter),
-            shield: entity.shield().cloned(),
+            shield: entity.shield().cloned().map(Box::new),
             #[cfg(feature = "phobos")]
             phobos_attach_effects: entity.phobos_attach_effects().clone(),
         }
@@ -995,7 +996,7 @@ impl ObjectRecord {
     }
 
     pub(crate) fn shield(&self) -> Option<&crate::sim::shield::ShieldState> {
-        self.answers.shield.as_ref()
+        self.answers.shield.as_deref()
     }
 
     /// The simulation module's tint and intensity.

@@ -206,12 +206,18 @@ pub(crate) fn phobos_tracking_end_uninit(
 
 /// TechnoClass_Captured_UpdateTracking @ 0x007015C9 transfers limbo counts
 /// while the old owner is still installed, before stock Remove/Add_Tracking.
+/// Like the Limbo and Unlimbo hooks that keep those counts, the transfer runs
+/// only while the limbo control is enabled, which map loading turns off in a
+/// game without Phobos. `phobos` says whether this game plays Phobos
+/// ([`RuleSet::phobos`](crate::rules::ruleset::RuleSet::phobos)), whose hook
+/// also asks both houses to recheck their tech trees.
 pub(crate) fn phobos_tracking_change_owner(
     entities: &EntityStore,
     phobos_limbo_control: &crate::sim::world::gated::PhobosLimboControl,
     houses: &mut Houses,
     id: u64,
     new_owner: InternedId,
+    phobos: bool,
 ) {
     if phobos_limbo_control.enabled
         && let Some(entity) = entities.get(id)
@@ -229,8 +235,10 @@ pub(crate) fn phobos_tracking_change_owner(
         }
     }
     // The same 0x007015C9 hook requests both Foot houses independently
-    // of limbo and Ares prerequisite-alternate membership.
-    if let Some(entity) = entities.get(id)
+    // of limbo and Ares prerequisite-alternate membership. A game without
+    // Phobos has no such hook: its Foot owner change requests neither here.
+    if phobos
+        && let Some(entity) = entities.get(id)
         && entity.category().is_foot()
     {
         let old_owner = entity.owner();

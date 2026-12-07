@@ -1265,6 +1265,7 @@ impl Simulation {
             &mut self.houses,
             stable_id,
             new_owner,
+            rules.phobos(),
         );
         // 7015E6 adds the object to its new House before the actor's owner store.
         HouseTracking::transfer_registration(
