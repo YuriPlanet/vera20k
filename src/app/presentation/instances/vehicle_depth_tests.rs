@@ -1,8 +1,9 @@
 //! A smoothed vehicle's Foot depth (`FootClass::GetZAdjustment @ 0x004DAFC0`),
-//! ramp tilt and shadow follow the body it draws. Render (`0x005F4B10`) draws
-//! a unit at vt+0xAC, its Location; the cliff score (`0x00704240`) reads that
-//! Location's cell through vt+0x1B8, and base Shadow_Matrix (`0x0055A7D0`)
-//! that cell's slope, so in gamemd none of them part from the body.
+//! ramp tilt, shadow and light follow the body it draws. Render (`0x005F4B10`)
+//! draws a unit at vt+0xAC, its Location; the cliff score (`0x00704240`)
+//! reads that Location's cell through vt+0x1B8, base Shadow_Matrix
+//! (`0x0055A7D0`) that cell's slope and Unit DrawIt (`0x0073CF26`) its
+//! light, so in gamemd none of them part from the body.
 use super::*;
 use crate::app::presentation::frame::ObjectRecord;
 use crate::app::presentation::instances::foot_depth::{DepthWorld, unit_z_adjust_in};
@@ -192,5 +193,63 @@ fn a_smoothed_tank_tilts_and_lays_its_shadow_where_it_is_drawn() {
         motion.begin_draw(frame, Some(1.0), 2.0);
         motion.drawn(id, read(&motion, record).sample.unwrap());
         motion.commit_presented();
+    }
+}
+
+/// A smoothed tank is lit by the cell it is drawn in. Unit DrawIt reads the
+/// intensity of its Location's cell (vt+0x1B8 at `0x0073CF26`, read at
+/// `0x0073D0B4`), so in gamemd the light never parts from the body either.
+#[test]
+fn a_smoothed_tank_is_lit_by_the_cell_it_is_drawn_in() {
+    let (terrain, runtime) = behind_a_cliff();
+    let cells = crate::map::resolved_terrain::NativeCellQuery::isolated(&terrain);
+    let rules = RuleSet::empty_for_test();
+    let band = EntityDrawBand::Ground;
+    let mut tank = GameEntity::test_default(1, "MTNK", "Americans", 2, 2);
+    tank.lifecycle.set_object_alive_for_test(true);
+    tank.lifecycle.set_in_limbo_for_test(false);
+    tank.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
+    tank.position.put_location(centre_of(2, 2));
+    let from = ObjectRecord::of_test_in(&tank, Some(&terrain), rules);
+    tank.position.put_location(centre_of(1, 2));
+    let to = ObjectRecord::of_test_in(&tank, Some(&terrain), rules);
+    let mut grid = lighting::CellLightGrid::new();
+    grid.insert_profiled_light((2, 2), [1.0; 3], 0.6);
+    grid.insert_profiled_light((1, 2), [1.0; 3], 0.9);
+    let sim = &runtime.simulation;
+    let light =
+        |geometry: &VehicleGeometry| geometry.light(&grid, &to, (1, 2), rules, sim, Some(&cells));
+    let lit_by = |cell| {
+        let extra =
+            crate::app::presentation::lighting::body_extra_light(&to, rules, sim, Some(&cells));
+        (
+            vxl_body_tint(&grid, cell, EntityCategory::Unit, extra),
+            crate::app::presentation::lighting::body_palette_light(&grid, cell, extra),
+        )
+    };
+    assert_ne!(
+        lit_by((2, 2)),
+        lit_by((1, 2)),
+        "the two cells' lights differ"
+    );
+    let unsmoothed = VehicleGeometry::read(&to, band, 8, None, None, None, || true);
+    assert_eq!(
+        light(&unsmoothed),
+        lit_by((1, 2)),
+        "unsmoothed: its own cell"
+    );
+
+    let mut motion = UnitMotion::default();
+    motion.begin_draw(7, Some(1.0), 1.0);
+    let start = VehicleGeometry::read(&from, band, 7, None, None, Some(&motion), || true);
+    motion.drawn(tank.stable_id(), start.sample.unwrap());
+    motion.commit_presented();
+    // The next tick moves the tank one cell west. A quarter of the way the
+    // body is still drawn in the cell it left.
+    for (fraction, cell) in [(0.25, (2, 2)), (0.75, (1, 2)), (1.0, (1, 2))] {
+        motion.begin_draw(8, Some(fraction), 2.0);
+        let geometry = VehicleGeometry::read(&to, band, 8, None, None, Some(&motion), || true);
+        assert!(geometry.sample.is_some(), "smoothed at {fraction}");
+        assert_eq!(light(&geometry), lit_by(cell), "light at {fraction}");
     }
 }

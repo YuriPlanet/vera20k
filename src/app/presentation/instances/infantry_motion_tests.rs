@@ -12,6 +12,23 @@ fn draw_parts(
     kind: &str,
     motion: Option<&UnitMotion>,
 ) -> Option<(SpriteInstance, Option<SpriteInstance>)> {
+    draw_parts_lit(
+        runtime,
+        id,
+        kind,
+        motion,
+        &crate::map::lighting::CellLightGrid::new(),
+    )
+}
+
+/// [`draw_parts`] under `lighting`.
+fn draw_parts_lit(
+    runtime: &SimRuntime,
+    id: u64,
+    kind: &str,
+    motion: Option<&UnitMotion>,
+    lighting: &crate::map::lighting::CellLightGrid,
+) -> Option<(SpriteInstance, Option<SpriteInstance>)> {
     let frame = PresentationFrame::capture(runtime, &Default::default(), false);
     let record = frame.object(id)?;
     let current = resolve_object_shp_frame_with_facing(
@@ -103,7 +120,7 @@ fn draw_parts(
         },
         local_owner: Some("Americans"),
         ignore_visibility: true,
-        lighting: &crate::map::lighting::CellLightGrid::new(),
+        lighting,
         house_colors: &crate::map::houses::HouseColorMap::from([(
             "Americans".to_owned(),
             HouseColorIndex(0),
@@ -394,6 +411,67 @@ fn moving_retail_shp_vehicles_keep_their_native_frame_and_shadow() {
         }
         assert!(seen, "{kind} must translate under the move order");
     }
+}
+
+/// A moving SHP vehicle is lit by the cell it is drawn in, as a voxel one
+/// is (`VehicleGeometry::light`): drawn where it was, it keeps the light of
+/// the cell it left, not the one its new tick stands in.
+#[test]
+fn a_moving_retail_shp_vehicle_is_lit_by_the_cell_it_is_drawn_in() {
+    let Some((mut rt, id)) = vehicle_scene("DRON") else {
+        return;
+    };
+    // No two neighbouring cells share a light.
+    let mut lighting = crate::map::lighting::CellLightGrid::new();
+    for x in 0..64u16 {
+        for y in 0..64u16 {
+            let scalar = 0.5 + f32::from(x) * 0.005 + f32::from(y) * 0.003;
+            lighting.insert_profiled_light((x, y), [1.0; 3], scalar);
+        }
+    }
+    order(
+        &mut rt,
+        id,
+        crate::sim::command::Command::Move {
+            entity_id: id,
+            target_rx: 18,
+            target_ry: 12,
+        },
+    );
+    let cell = |rt: &SimRuntime| {
+        let position = &rt.simulation.entities().get(id).unwrap().position;
+        (position.rx(), position.ry())
+    };
+    let mut motion = UnitMotion::default();
+    for _ in 0..200 {
+        let frame = rt.simulation.session().binary_frame();
+        motion.begin_draw(frame, Some(1.0), 1.5);
+        let before = draw_parts_lit(&rt, id, "DRON", Some(&motion), &lighting)
+            .unwrap()
+            .0;
+        motion.commit_presented();
+        let left = cell(&rt);
+        step(&mut rt);
+        if cell(&rt) == left {
+            continue;
+        }
+        let after = draw_parts_lit(&rt, id, "DRON", None, &lighting).unwrap().0;
+        assert_ne!(before.tint, after.tint, "the two cells' lights differ");
+        let frame = rt.simulation.session().binary_frame();
+        motion.begin_draw(frame, Some(0.0), 1.5);
+        let start = draw_parts_lit(&rt, id, "DRON", Some(&motion), &lighting)
+            .unwrap()
+            .0;
+        assert_eq!(start.position, before.position, "drawn where it was");
+        assert_eq!(start.tint, before.tint, "lit by the cell it left");
+        motion.begin_draw(frame, Some(1.0), 1.5);
+        let end = draw_parts_lit(&rt, id, "DRON", Some(&motion), &lighting)
+            .unwrap()
+            .0;
+        assert_eq!(end.tint, after.tint, "lit by the cell it reached");
+        return;
+    }
+    panic!("the drone must cross into another cell");
 }
 
 #[test]

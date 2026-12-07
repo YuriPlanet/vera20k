@@ -100,6 +100,69 @@ fn unit_body_light_matches_original_bridge_side_and_weather_controls() {
     }
 }
 
+/// A smoothed body's side-cell arm (`0x0073D078..0x0073D0BB`) reads the
+/// cell the body is drawn in: a tank drawn over a flagged side cell a cell
+/// east of its Location loses 500 there, and keeps its light at its own cell.
+#[test]
+fn a_smoothed_tank_reads_its_side_cell_where_it_is_drawn() {
+    use crate::map::bridge_facts::BRIDGE_FLAG_EXTRA_SIDE;
+    let terrain = test_grid(8, 8, |x, y| {
+        let mut cell = test_smudge_cell(x, y);
+        if (x, y) == (3, 2) {
+            cell.bridge_facts.raw_flags = BRIDGE_FLAG_EXTRA_SIDE;
+        }
+        cell
+    });
+    let mut rules = RuleSet::from_ini(&IniFile::from_str("[VehicleTypes]\n0=TANK\n")).unwrap();
+    rules.general.extra_unit_light = 200;
+    let mut sim = Simulation::new();
+    let owner = sim.intern("OWNER");
+    let kind = sim.intern("TANK");
+    let mut unit = GameEntity::new_at_frame_zero_for_test(
+        1,
+        2,
+        2,
+        0,
+        0,
+        owner,
+        Health::new(100),
+        kind,
+        EntityCategory::Unit,
+        0,
+        5,
+        true,
+    );
+    unit.position.put_location(DriveCoord {
+        x: 2 * 256 + 128,
+        y: 2 * 256 + 128,
+        z: 0,
+    });
+    let cells = NativeCellQuery::isolated(&terrain);
+    let record = ObjectRecord::of_test_in(&unit, Some(&terrain), &rules);
+    let drawn_in_side_cell = DriveCoord {
+        x: 3 * 256 + 16,
+        y: 2 * 256 + 128,
+        z: 0,
+    };
+    assert_eq!(body_extra_light(&record, &rules, &sim, Some(&cells)), 200);
+    assert_eq!(
+        body_extra_light_at(&record, None, &rules, &sim, Some(&cells)),
+        200
+    );
+    assert_eq!(
+        body_extra_light_at(
+            &record,
+            Some(drawn_in_side_cell),
+            &rules,
+            &sim,
+            Some(&cells)
+        ),
+        -300
+    );
+    assert_eq!(body_light_cell((2, 2), Some(drawn_in_side_cell)), (3, 2));
+    assert_eq!(body_light_cell((2, 2), None), (2, 2));
+}
+
 #[test]
 #[ignore = "slow; physical Hills loader, ordinary bridge movement and lighting"]
 fn retail_mtnk_body_light_follows_bridge_arrival_and_ground_side_cell() {

@@ -27,11 +27,28 @@ pub(crate) fn body_palette_light(
     )
 }
 
+/// The cell a body draw reads its light at: the one under `drawn`, a
+/// smoothed body's displayed point, else `own`, the object's own cell. See
+/// [`body_extra_light_at`] for why a smoothed body reads where it is drawn.
+pub(crate) fn body_light_cell(
+    own: (u16, u16),
+    drawn: Option<crate::sim::components::DriveCoord>,
+) -> (u16, u16) {
+    drawn.map_or(own, |at| {
+        (
+            crate::util::lepton::lepton_to_cell_packed(at.x) as u16,
+            crate::util::lepton::lepton_to_cell_packed(at.y) as u16,
+        )
+    })
+}
+
 /// The light a Techno's body draw adds to its cell's intensity:
 /// UnitClass::DrawIt's bridge/side-cell arm and ExtraUnitLight=,
 /// InfantryClass::DrawIt's side/height arm and ExtraInfantryLight=
 /// (`0x00518F90`), [`aircraft_extra_light`]
-/// for an aircraft, and none for a building's voxel turret.
+/// for an aircraft, and none for a building's voxel turret. It reads the
+/// map at the object's own points; [`body_extra_light_at`] reads it where a
+/// smoothed body is drawn.
 ///
 /// The caller supplies its frame's isolated query; drawing never stamps the
 /// simulation's shared fallback Cell. Native controls: tools/unit_light.json.
@@ -39,6 +56,23 @@ pub(crate) fn body_palette_light(
 /// object can enter the view on this same frame when the camera jumps.
 pub(crate) fn body_extra_light(
     entity: &crate::app::presentation::frame::ObjectRecord,
+    rules: &RuleSet,
+    sim: &Simulation,
+    cells: Option<&NativeCellQuery<'_>>,
+) -> i32 {
+    body_extra_light_at(entity, None, rules, sim, cells)
+}
+
+/// [`body_extra_light`] for a body drawn at `drawn`, a smoothed frame's
+/// displayed point (`UnitMotion::world_coord`). gamemd draws a body at its
+/// Location and reads the map there: Unit DrawIt takes that Location's cell
+/// (vt+0x1B8 at `0x0073CF26`) and looks up its world point (`0x0073CFA0`).
+/// Smoothing draws a body between its ticks, so every map read here takes
+/// the drawn point instead; the height above the ground stays the tick's.
+/// `None` reads at the object's own points, as [`body_extra_light`] does.
+pub(crate) fn body_extra_light_at(
+    entity: &crate::app::presentation::frame::ObjectRecord,
+    drawn: Option<crate::sim::components::DriveCoord>,
     rules: &RuleSet,
     sim: &Simulation,
     cells: Option<&NativeCellQuery<'_>>,
@@ -59,6 +93,7 @@ pub(crate) fn body_extra_light(
                 // native draw still adds ExtraUnitLight.
                 return phobos_jumpjet_level_intensity(
                     entity,
+                    drawn,
                     sim,
                     cells,
                     rules.general.jumpjet_level_light_multiplier,
@@ -71,7 +106,7 @@ pub(crate) fn body_extra_light(
             // Unit73CF1D retains Object41BEA0's packed cell before the
             // GetHeight73CF74 and world-coordinate lookup73CFA0. Keep the
             // two query forms distinct, including their signed narrowing.
-            let location = entity.hud.location;
+            let location = drawn.unwrap_or(entity.hud.location);
             let (x, y) = (location.x, location.y);
             let packed = (
                 crate::util::lepton::lepton_to_cell_packed(x),
@@ -142,6 +177,7 @@ pub(crate) fn body_extra_light(
                 // top scalar at the physical Location cell.
                 return phobos_jumpjet_level_intensity(
                     entity,
+                    drawn,
                     sim,
                     cells,
                     rules.general.jumpjet_level_light_multiplier,
@@ -154,7 +190,7 @@ pub(crate) fn body_extra_light(
             // Infantry DrawIt51933B..5193C5: OnBridge bypasses the side
             // test. Map565730 reads the physical world-coordinate Cell,
             // independently of the navigation Cell's top intensity.
-            let location = entity.hud.location;
+            let location = drawn.unwrap_or(entity.hud.location);
             let side = !entity.on_bridge()
                 && cells.flags(cells.lookup_world(location.x, location.y)) & BRIDGE_FLAG_EXTRA_SIDE
                     != 0;
@@ -248,6 +284,7 @@ fn phobos_level_intensity(level: i32, height: i32, bridge_height: i32, multiplie
 /// height term. The cell term is supplied by the caller's palette top scalar.
 fn phobos_jumpjet_level_intensity(
     unit: &crate::app::presentation::frame::ObjectRecord,
+    drawn: Option<crate::sim::components::DriveCoord>,
     sim: &Simulation,
     cells: Option<&NativeCellQuery<'_>>,
     multiplier: f64,
@@ -258,7 +295,7 @@ fn phobos_jumpjet_level_intensity(
             .profile(sim.lighting_cell_profile())
             .level_units,
     );
-    let bridge_height = if cells.is_some_and(|cells| phobos_is_on_bridge(unit, cells)) {
+    let bridge_height = if cells.is_some_and(|cells| phobos_is_on_bridge(unit, drawn, cells)) {
         crate::util::lepton::BRIDGE_DECK_HEIGHT_LEVELS
     } else {
         0
@@ -754,6 +791,7 @@ fn deploying_anim_intensity(
     if is_jumpjet_locomotor(unit) {
         phobos_jumpjet_level_intensity(
             unit,
+            None,
             sim,
             cells,
             rules.general.jumpjet_level_light_multiplier,
@@ -798,10 +836,11 @@ fn unit_cell_intensity(
 /// the west neighbour direction 6.
 fn phobos_is_on_bridge(
     unit: &crate::app::presentation::frame::ObjectRecord,
+    drawn: Option<crate::sim::components::DriveCoord>,
     cells: &NativeCellQuery<'_>,
 ) -> bool {
     use crate::map::bridge_facts::{BRIDGE_FLAG_DIRECTION_ZERO, BRIDGE_FLAG_STRUCTURAL};
-    let location = unit.hud.get_coords;
+    let location = drawn.unwrap_or(unit.hud.get_coords);
     let own = cells.lookup_world(location.x, location.y);
     let own_flags = cells.flags(own);
     let contains_bridge = own_flags & BRIDGE_FLAG_STRUCTURAL != 0;

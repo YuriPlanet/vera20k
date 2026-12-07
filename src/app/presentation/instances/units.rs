@@ -624,6 +624,36 @@ impl VehicleGeometry {
         ground[0] += self.shadow_offset[0];
         ground[1] += self.shadow_offset[1];
     }
+
+    /// The tint and palette light the body is drawn with. A Unit or
+    /// Aircraft draw reads its light at its Location: the intensity of that
+    /// Location's cell (Unit DrawIt takes the cell through vt+0x1B8 at
+    /// `0x0073CF26` and reads it at `0x0073D06C` or `0x0073D0B4`) plus the
+    /// arms of [`crate::app::presentation::lighting::body_extra_light_at`].
+    /// A smoothed body reads both where it is drawn ([`Self::xyz`]); an
+    /// unsmoothed one at `own_cell`, the cell it stands in.
+    fn light(
+        &self,
+        grid: &lighting::CellLightGrid,
+        entity: &ObjectRecord,
+        own_cell: (u16, u16),
+        rules: &crate::rules::ruleset::RuleSet,
+        sim: &crate::sim::world::Simulation,
+        cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
+    ) -> ([f32; 3], crate::render::palette_light::PaletteLight) {
+        let drawn = self.sample.map(|_| {
+            let [x, y, z] = self.xyz;
+            crate::sim::components::DriveCoord { x, y, z }
+        });
+        let cell = crate::app::presentation::lighting::body_light_cell(own_cell, drawn);
+        let extra_light = crate::app::presentation::lighting::body_extra_light_at(
+            entity, drawn, rules, sim, cells,
+        );
+        (
+            vxl_body_tint(grid, cell, entity.category(), extra_light),
+            crate::app::presentation::lighting::body_palette_light(grid, cell, extra_light),
+        )
+    }
 }
 
 /// Depth key for one voxel body, from the screen row it was drawn at.
@@ -959,22 +989,13 @@ pub(crate) fn unit_visitor<'a>(
                     unit_shadow_slope(cells.as_ref(), entity.on_bridge(), geometry.xyz);
                 let interp_z = pos.z();
                 let draw_state = draw_decision.state;
-                let extra_light = crate::app::presentation::lighting::body_extra_light(
+                let (tint, palette_light) = geometry.light(
+                    match_state.match_presentation.lighting.grid(),
                     entity,
+                    (pos.rx(), pos.ry()),
                     &runtime.resources.rules,
                     sim,
                     cells.as_ref(),
-                );
-                let tint = vxl_body_tint(
-                    match_state.match_presentation.lighting.grid(),
-                    (pos.rx(), pos.ry()),
-                    entity.category(),
-                    extra_light,
-                );
-                let palette_light = crate::app::presentation::lighting::body_palette_light(
-                    match_state.match_presentation.lighting.grid(),
-                    (pos.rx(), pos.ry()),
-                    extra_light,
                 );
                 // UnitClass::DrawVoxelBody's curtain arm (`0x0073BF9C..0x0073BFB8`):
                 // the intensity of the hull, turret and barrel composite, whose blit

@@ -932,8 +932,15 @@ pub(crate) fn shp_visitor<'a>(
             }
         };
         let depth: f32 = base_depth;
-        let extra_light = crate::app::presentation::lighting::body_extra_light(
+        // A smoothed shape reads its light where it is drawn
+        // (`lighting::body_extra_light_at`).
+        let drawn = placement.as_ref().map(|placement| {
+            let [x, y, z] = placement.coord;
+            crate::sim::components::DriveCoord { x, y, z }
+        });
+        let extra_light = crate::app::presentation::lighting::body_extra_light_at(
             entity,
+            drawn,
             &runtime.resources.rules,
             sim,
             cells.as_ref(),
@@ -943,8 +950,9 @@ pub(crate) fn shp_visitor<'a>(
         // does not change it: the active locomotor's head/null-current
         // projection (or Tube exit) owns this read. A Phobos Jumpjet
         // Infantry takes GetLevelIntensity's physical GetMapCoords Cell
-        // instead. Physical position still owns shroud, depth and the extra's
-        // side/ground/height queries.
+        // instead. Physical position still owns shroud, depth and the
+        // extra's side/ground/height queries; on a smoothed frame depth and
+        // those queries read the drawn point.
         let light_cell = match (entity.category(), entity.scene.radar.navigation_cell_words) {
             (EntityCategory::Infantry, Some((x, y)))
                 if !crate::app::presentation::lighting::phobos_jumpjet_level_light(
@@ -954,7 +962,7 @@ pub(crate) fn shp_visitor<'a>(
             {
                 (x as u16, y as u16)
             }
-            _ => (pos.rx(), pos.ry()),
+            _ => crate::app::presentation::lighting::body_light_cell((pos.rx(), pos.ry()), drawn),
         };
         let tint = shp_body_tint(input.lighting, light_cell, entity.category(), extra_light);
         // Asked only where it is used: a building's body takes its own
