@@ -132,7 +132,7 @@ pub(crate) fn phobos_tracking_before_unlimbo(
     phobos_limbo_control: &crate::sim::world::gated::PhobosLimboControl,
     houses: &mut Houses,
     auto_death: bool,
-    auto_death_objects: &mut Vec<u64>,
+    auto_death_objects: &mut crate::sim::auto_death::AutoDeathObjects,
     id: u64,
 ) {
     if let Some(entity) = entities.get_mut(id) {
@@ -148,10 +148,8 @@ pub(crate) fn phobos_tracking_before_unlimbo(
         // placement also registers a type with `AutoDeath.Behavior=` in
         // `ScenarioExt::AutoDeathObjects`, so a later limbo still receives
         // the scenario sweep.
-        if !entity.seldom.phobos_placement.has_been_placed && !auto_death_objects.contains(&id) {
-            if auto_death {
-                auto_death_objects.push(id);
-            }
+        if !entity.seldom.phobos_placement.has_been_placed && auto_death {
+            auto_death_objects.register(id);
         }
         entity.seldom.phobos_placement.has_been_placed = true;
     }

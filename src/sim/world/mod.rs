@@ -1235,7 +1235,7 @@ pub struct Simulation {
     /// set. Ares initial-payload admissions register them; the scenario sweep
     /// visits them each frame. Saved and hashed.
     #[serde(default)]
-    pub(crate) auto_death_objects: Forked<Vec<u64>>,
+    pub(crate) auto_death_objects: Forked<crate::sim::auto_death::AutoDeathObjects>,
     /// The HouseClass array: each House's state and registration order.
     pub(crate) houses: Forked<crate::sim::houses::Houses>,
     /// Derived movement inputs reused across object turns (blocker plane).

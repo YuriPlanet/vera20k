@@ -1483,9 +1483,11 @@ fn techno_ai_shell(
     }
     // Phobos `TechnoExt::OnEarlyUpdate -> EatPassengers`
     // (`Ext/Techno/Body.Update.cpp:261`), after the shield update and before
-    // the mind-control range limit.
+    // the mind-control range limit. A deletion's notes apply at once, where
+    // native's call ends.
     if deletes_passengers {
-        crate::sim::passenger_deletion::eat_passengers(sim, rules, id, &mut ctx.effects);
+        sim.eat_passengers(rules, id, &mut ctx.effects);
+        sim.apply_call_follow_ups(rules, &mut ctx.effects);
         // A deletion's kill raises the module FatalDamage event, whose
         // trigger can convert this transport to or from an AutoDeath type.
         auto_dies = sim.substrate.entities.get(id).is_some_and(|entity| {
@@ -1498,9 +1500,14 @@ fn techno_ai_shell(
     sim.apply_mind_control_range_limit(id, rules, ctx.overlay_registry, &mut ctx.effects);
     // Phobos `TechnoExt::OnEarlyUpdate` (`Ext/Techno/Body.Update.cpp:26-29`):
     // `CheckDeathConditions` runs after the mind-control range limit; a true
-    // answer aborts the visit before `ApplyInterceptor`.
-    if auto_dies && sim.check_auto_death(id, rules, &mut ctx.effects) {
-        return;
+    // answer aborts the visit before `ApplyInterceptor`, once its `KillSelf`
+    // notes have applied.
+    if auto_dies {
+        let died = sim.check_auto_death(id, rules);
+        sim.apply_call_follow_ups(rules, &mut ctx.effects);
+        if died {
+            return;
+        }
     }
     // Techno6F9F6E..9F precedes veterancy promotion, missions and acquisition for every
     // Techno category. object_ai_visit_one excludes the entry-active Tube leaf

@@ -530,6 +530,32 @@ pub(crate) fn release_normal(
     release_tests::record(&sim.substrate.entities, building_id, unit_id, "break");
 }
 
+impl Simulation {
+    /// [`release_sell_destroy`] for the call follow-up applier
+    /// ([`crate::sim::world::CallFollowUp::BunkerRelease`]), which a Tag's
+    /// spring chain nests, so its arguments stay out of that frame.
+    pub(crate) fn release_sell_destroy(&mut self, building_id: u64, rules: &RuleSet) {
+        release_sell_destroy(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &mut self.substrate,
+            &self.interner,
+            &self.terrain_objects,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &self.houses,
+            &self.map.path_grid,
+            &self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            self.map.overlay_grid.as_ref(),
+            &self.ares_tunnels,
+            self.session.binary_frame(),
+            building_id,
+            rules,
+        );
+    }
+}
+
 /// Sell/death/Temporal release4593A0. The caller's reciprocal bunker link
 /// gates Power_On, building-center(-128,+128,Z) Force_Track71, owner speed1,
 /// unit-link clear, building-link clear, then BREAK to radio slot0, in that

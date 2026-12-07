@@ -253,7 +253,7 @@ pub(super) fn hash_entity_owed(
         b"phobos-auto-death-timer-v1".hash(hasher);
         entity.auto_death_timer().hash(hasher);
     }
-    if entity.should_be_dead() {
+    if entity.seldom.should_be_dead.is_set() {
         b"phobos-should-be-dead-v1".hash(hasher);
         true.hash(hasher);
     }

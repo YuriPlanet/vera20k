@@ -176,10 +176,11 @@ build before this writer cannot load its saves.
 Layout `0x84A0D500` stores the Phobos AutoDeath and PassengerDeletion state:
 each object's shield and placement history, its AutoDeath and
 PassengerDeletion timers, its pending-death and revert-on-exit flags, each
-House's separate limbo counters, the DigitalDisplay shape history and the
-scenario's registered AutoDeath object ids. A `0x914E4CE9` save converts with
-each of those empty or off, as those games played; its existing objects,
-Houses and projectile fallback Houses keep their saved state.
+House's separate limbo counters, the DigitalDisplay shape history, each anim's
+invoker and invoker House, and the scenario's registered AutoDeath object ids.
+A `0x914E4CE9` save converts with each of those empty or off, as those games
+played; its existing objects, Houses and projectile fallback Houses keep their
+saved state.
 
 Run the menu and compatibility tests with this command.
 

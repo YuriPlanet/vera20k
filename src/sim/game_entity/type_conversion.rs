@@ -193,7 +193,7 @@ impl Simulation {
         if source.phobos_auto_death().behavior.is_some()
             && destination.phobos_auto_death().behavior.is_none()
         {
-            self.auto_death_objects.retain(|&candidate| candidate != id);
+            self.auto_death_objects.remove(id);
         }
         // Phobos `FootExt::UpdateTypeData` (`Ext/Foot/Body.cpp:223-225`): the
         // passenger-deletion countdown stops when the new type configures a
