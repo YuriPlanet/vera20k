@@ -196,12 +196,18 @@ fn a_smoothed_tank_tilts_and_lays_its_shadow_where_it_is_drawn() {
     }
 }
 
-/// A smoothed tank is lit by the cell it is drawn in. Unit DrawIt reads the
-/// intensity of its Location's cell (vt+0x1B8 at `0x0073CF26`, read at
-/// `0x0073D0B4`), so in gamemd the light never parts from the body either.
+/// A smoothed tank is lit where it is drawn: by the intensity of the cell
+/// it is drawn in and that cell's side flag. Unit DrawIt reads both at its
+/// Location's cell (vt+0x1B8 at `0x0073CF26`; the intensity at `0x0073D0B4`,
+/// the side flag at `0x0073D089`), so in gamemd the light never parts from
+/// the body either.
 #[test]
 fn a_smoothed_tank_is_lit_by_the_cell_it_is_drawn_in() {
-    let (terrain, runtime) = behind_a_cliff();
+    use crate::map::bridge_facts::BRIDGE_FLAG_EXTRA_SIDE;
+    let (mut terrain, runtime) = behind_a_cliff();
+    // The cell the tank leaves is a side cell: its extra light loses 500.
+    let left = terrain.cell_mut_for_test(2, 2).unwrap();
+    left.bridge_facts.raw_flags = BRIDGE_FLAG_EXTRA_SIDE;
     let cells = crate::map::resolved_terrain::NativeCellQuery::isolated(&terrain);
     let rules = RuleSet::empty_for_test();
     let band = EntityDrawBand::Ground;
@@ -217,25 +223,40 @@ fn a_smoothed_tank_is_lit_by_the_cell_it_is_drawn_in() {
     grid.insert_profiled_light((2, 2), [1.0; 3], 0.6);
     grid.insert_profiled_light((1, 2), [1.0; 3], 0.9);
     let sim = &runtime.simulation;
-    let light =
-        |geometry: &VehicleGeometry| geometry.light(&grid, &to, (1, 2), rules, sim, Some(&cells));
-    let lit_by = |cell| {
-        let extra =
-            crate::app::presentation::lighting::body_extra_light(&to, rules, sim, Some(&cells));
+    let light = |geometry: &VehicleGeometry| {
+        voxel_body_light(
+            &grid,
+            &to,
+            (1, 2),
+            geometry.drawn_point(),
+            rules,
+            sim,
+            Some(&cells),
+        )
+    };
+    let own = rules.general.extra_unit_light;
+    let side = own.wrapping_sub(500);
+    let lit_by = |cell, extra| {
         (
             vxl_body_tint(&grid, cell, EntityCategory::Unit, extra),
             crate::app::presentation::lighting::body_palette_light(&grid, cell, extra),
         )
     };
+    assert_eq!(
+        crate::app::presentation::lighting::body_extra_light(&to, rules, sim, Some(&cells)),
+        own,
+        "its own cell is no side cell"
+    );
     assert_ne!(
-        lit_by((2, 2)),
-        lit_by((1, 2)),
+        lit_by((2, 2), side),
+        lit_by((1, 2), own),
         "the two cells' lights differ"
     );
     let unsmoothed = VehicleGeometry::read(&to, band, 8, None, None, None, || true);
+    assert_eq!(unsmoothed.drawn_point(), None);
     assert_eq!(
         light(&unsmoothed),
-        lit_by((1, 2)),
+        lit_by((1, 2), own),
         "unsmoothed: its own cell"
     );
 
@@ -245,11 +266,15 @@ fn a_smoothed_tank_is_lit_by_the_cell_it_is_drawn_in() {
     motion.drawn(tank.stable_id(), start.sample.unwrap());
     motion.commit_presented();
     // The next tick moves the tank one cell west. A quarter of the way the
-    // body is still drawn in the cell it left.
-    for (fraction, cell) in [(0.25, (2, 2)), (0.75, (1, 2)), (1.0, (1, 2))] {
+    // body is still drawn in the cell it left, and lit as a side cell.
+    for (fraction, cell, extra) in [
+        (0.25, (2, 2), side),
+        (0.75, (1, 2), own),
+        (1.0, (1, 2), own),
+    ] {
         motion.begin_draw(8, Some(fraction), 2.0);
         let geometry = VehicleGeometry::read(&to, band, 8, None, None, Some(&motion), || true);
         assert!(geometry.sample.is_some(), "smoothed at {fraction}");
-        assert_eq!(light(&geometry), lit_by(cell), "light at {fraction}");
+        assert_eq!(light(&geometry), lit_by(cell, extra), "light at {fraction}");
     }
 }

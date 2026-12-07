@@ -324,9 +324,11 @@ pub(crate) enum ShpDraw<'a> {
     /// The Unit a Carryall carries, which `AircraftClass::Draw_It` draws
     /// before the Carryall's own shadow and body (`0x0041461D..0x00414653`)
     /// at the Carryall's body point `carrier`: its pieces join the Carryall's
-    /// ([`super::units::unit_visitor`]).
+    /// ([`super::units::unit_visitor`]). It is lit at `light_at`, where a
+    /// smoothed Carryall is drawn (`None`: at its own points).
     Carried {
         carrier: [f32; 2],
+        light_at: Option<crate::sim::components::DriveCoord>,
         pieces: &'a mut Vec<ObjectPieceInstance>,
     },
 }
@@ -426,9 +428,11 @@ pub(crate) fn shp_visitor<'a>(
     let mut building_pieces = Vec::new();
     move |mut draw: ShpDraw<'_>, entity: &crate::app::presentation::frame::ObjectRecord| {
         let stable_id = entity.stable_id();
-        let carrier = match &draw {
-            ShpDraw::Carried { carrier, .. } => Some(*carrier),
-            ShpDraw::Member(_) => None,
+        let (carrier, carried_light_at) = match &draw {
+            ShpDraw::Carried {
+                carrier, light_at, ..
+            } => (Some(*carrier), *light_at),
+            ShpDraw::Member(_) => (None, None),
         };
         // Only a Unit is lifted (`Simulation::carryall_tote_target`).
         if carrier.is_some() && entity.category() != EntityCategory::Unit {
@@ -933,11 +937,16 @@ pub(crate) fn shp_visitor<'a>(
         };
         let depth: f32 = base_depth;
         // A smoothed shape reads its light where it is drawn
-        // (`lighting::body_extra_light_at`).
-        let drawn = placement.as_ref().map(|placement| {
-            let [x, y, z] = placement.coord;
-            crate::sim::components::DriveCoord { x, y, z }
-        });
+        // (`lighting::body_extra_light_at`), a carried one where its smoothed
+        // Carryall is: it has the Carryall's Location (AircraftClass::AI,
+        // SetLocation vt+0x1B4 at `0x004151AA`).
+        let drawn = placement
+            .as_ref()
+            .map(|placement| {
+                let [x, y, z] = placement.coord;
+                crate::sim::components::DriveCoord { x, y, z }
+            })
+            .or(carried_light_at);
         let extra_light = crate::app::presentation::lighting::body_extra_light_at(
             entity,
             drawn,

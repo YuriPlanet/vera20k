@@ -414,7 +414,7 @@ fn moving_retail_shp_vehicles_keep_their_native_frame_and_shadow() {
 }
 
 /// A moving SHP vehicle is lit by the cell it is drawn in, as a voxel one
-/// is (`VehicleGeometry::light`): drawn where it was, it keeps the light of
+/// is (`units::voxel_body_light`): drawn where it was, it keeps the light of
 /// the cell it left, not the one its new tick stands in.
 #[test]
 fn a_moving_retail_shp_vehicle_is_lit_by_the_cell_it_is_drawn_in() {

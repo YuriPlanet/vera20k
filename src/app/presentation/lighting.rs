@@ -66,10 +66,11 @@ pub(crate) fn body_extra_light(
 /// [`body_extra_light`] for a body drawn at `drawn`, a smoothed frame's
 /// displayed point (`UnitMotion::world_coord`). gamemd draws a body at its
 /// Location and reads the map there: Unit DrawIt takes that Location's cell
-/// (vt+0x1B8 at `0x0073CF26`) and looks up its world point (`0x0073CFA0`).
-/// Smoothing draws a body between its ticks, so every map read here takes
-/// the drawn point instead; the height above the ground stays the tick's.
-/// `None` reads at the object's own points, as [`body_extra_light`] does.
+/// (vt+0x1B8 at `0x0073CF26`), its height above the ground (GetHeight
+/// vt+0x1C8 at `0x0073CF74`) and looks up its world point (`0x0073CFA0`).
+/// Smoothing draws a body between its ticks, so every read here takes the
+/// drawn point instead, its height too ([`body_light_height`]). `None`
+/// reads at the object's own points, as [`body_extra_light`] does.
 pub(crate) fn body_extra_light_at(
     entity: &crate::app::presentation::frame::ObjectRecord,
     drawn: Option<crate::sim::components::DriveCoord>,
@@ -78,6 +79,7 @@ pub(crate) fn body_extra_light_at(
     cells: Option<&NativeCellQuery<'_>>,
 ) -> i32 {
     use crate::map::entities::EntityCategory;
+    let height = body_light_height(entity, drawn, cells);
     match entity.category() {
         EntityCategory::Unit => {
             use crate::map::bridge_facts::{
@@ -94,6 +96,7 @@ pub(crate) fn body_extra_light_at(
                 return phobos_jumpjet_level_intensity(
                     entity,
                     drawn,
+                    height,
                     sim,
                     cells,
                     rules.general.jumpjet_level_light_multiplier,
@@ -116,7 +119,6 @@ pub(crate) fn body_extra_light_at(
             let flags = cells.flags(current);
             // Only a structural bridge cell reads the height.
             let above_deck = || {
-                let height = entity.place.flight_height;
                 if entity.on_bridge() {
                     height >= 0
                 } else if let Some(deck) = ground_pose::corrected_deck_z(cells.terrain(), current) {
@@ -155,7 +157,7 @@ pub(crate) fn body_extra_light_at(
             if cells.flags(draw_cell) & BRIDGE_FLAG_EXTRA_SIDE != 0
                 && !air_movement::object_flight_predicate(
                     entity.lifecycle.cell_marked(),
-                    || entity.place.flight_height,
+                    || height,
                     true,
                 )
             {
@@ -178,6 +180,7 @@ pub(crate) fn body_extra_light_at(
                 return phobos_jumpjet_level_intensity(
                     entity,
                     drawn,
+                    height,
                     sim,
                     cells,
                     rules.general.jumpjet_level_light_multiplier,
@@ -205,7 +208,6 @@ pub(crate) fn body_extra_light_at(
                 //OnBridge deck. Signed height/208 truncates toward zero;
                 //an ordinary deck height0 adds no Level. The shared weather
                 //owner selects Ion, Dominator, Nuke fade-in, then Normal.
-                let height = entity.place.flight_height;
                 let level = sim
                     .session()
                     .lighting()
@@ -230,7 +232,7 @@ pub(crate) fn body_extra_light_at(
             let level = phobos_aircraft_level(sim);
             let level_intensity = phobos_level_intensity(
                 level,
-                entity.place.flight_height,
+                height,
                 0,
                 rules.general.aircraft_level_light_multiplier,
             );
@@ -241,11 +243,34 @@ pub(crate) fn body_extra_light_at(
         }
         EntityCategory::Aircraft => aircraft_extra_light(
             rules.general.extra_aircraft_light,
-            entity.place.flight_height,
+            height,
             crate::sim::superweapon::lightning_storm::raging(sim.lightning_storm()),
             &sim.session().lighting(),
         ),
         _ => 0,
+    }
+}
+
+/// The height above the ground a body's light reads: GetHeight
+/// (`0x005F5F40`, the Location less the ground and an OnBridge deck) at
+/// `drawn`, else the object's own. A body its tick has on the ground stays
+/// there: its drawn point runs straight between two ticks' points, which
+/// across a ramp's edge can sit a few leptons off the ground (the SHP draw's
+/// `ShpPlacement` keeps a ground foot on the floor for the same reason).
+fn body_light_height(
+    entity: &crate::app::presentation::frame::ObjectRecord,
+    drawn: Option<crate::sim::components::DriveCoord>,
+    cells: Option<&NativeCellQuery<'_>>,
+) -> i32 {
+    match (drawn, cells) {
+        (Some(point), Some(_)) if entity.place.flight_height != 0 => {
+            crate::sim::movement::air_movement::object_height_in_query(
+                point,
+                entity.on_bridge(),
+                cells,
+            )
+        }
+        _ => entity.place.flight_height,
     }
 }
 
@@ -281,10 +306,12 @@ fn phobos_level_intensity(level: i32, height: i32, bridge_height: i32, multiplie
 
 /// `GetJumpjetIntensity` (`Hooks.Tint.cpp` 29-45): the scenario's active
 /// profile level, the bridge test's four-level bonus, and the truncated
-/// height term. The cell term is supplied by the caller's palette top scalar.
+/// term of `height`, the height above the ground. The cell term is supplied
+/// by the caller's palette top scalar.
 fn phobos_jumpjet_level_intensity(
     unit: &crate::app::presentation::frame::ObjectRecord,
     drawn: Option<crate::sim::components::DriveCoord>,
+    height: i32,
     sim: &Simulation,
     cells: Option<&NativeCellQuery<'_>>,
     multiplier: f64,
@@ -300,8 +327,7 @@ fn phobos_jumpjet_level_intensity(
     } else {
         0
     };
-    let level_intensity =
-        phobos_level_intensity(level, unit.place.flight_height, bridge_height, multiplier);
+    let level_intensity = phobos_level_intensity(level, height, bridge_height, multiplier);
     level_intensity.wrapping_add(bridge_height.wrapping_mul(level))
 }
 
@@ -792,6 +818,7 @@ fn deploying_anim_intensity(
         phobos_jumpjet_level_intensity(
             unit,
             None,
+            unit.place.flight_height,
             sim,
             cells,
             rules.general.jumpjet_level_light_multiplier,
