@@ -3219,6 +3219,8 @@ fn mutable_handouts_and_setters_are_owner_operations() {
         "a command's payload bytes under construction, which the simulation decodes";
     const CELL_MAP: &str =
         "a generic cell-keyed container; every CellMap is a private field of its owner";
+    const DEFINITIONS: &str = "a generic container of the team AI's definitions by name; every \
+                               Definitions is a private field of TeamScriptVm";
     const TERRAIN: &str = "the resolved terrain grid's private cell storage (pub(super)); \
                              ResolvedTerrainGrid owns every write to its cells";
     const SHARED: &str = "generic change-tracking containers the presentation copy syncs from \
@@ -3318,6 +3320,12 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "resources_mut",
             "SimRuntime's bound resources for a write; SimResources is the slot's own type, \
              shared only with a presentation copy the host drops first (docs/en/sim-thread.md)",
+        ),
+        ("sim/team_script_vm/definitions.rs", "get_mut", DEFINITIONS),
+        (
+            "sim/team_script_vm/definitions.rs",
+            "get_or_insert_with",
+            DEFINITIONS,
         ),
         (
             "sim/world/frame_channel.rs",
