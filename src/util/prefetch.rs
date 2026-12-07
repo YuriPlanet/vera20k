@@ -8,7 +8,12 @@
 //! early lets that wait overlap the turns in between.
 //!
 //! The hint reads no value and cannot fault, so no result depends on it. A
-//! target without a prefetch instruction (the browser build) does nothing.
+//! target without a prefetch instruction (the browser build) does nothing,
+//! and its callers skip the lookups that would aim it ([`ENABLED`]).
+
+/// Whether this target has a prefetch instruction: callers skip the lookups
+/// that aim a hint where it has none.
+pub const ENABLED: bool = cfg!(any(target_arch = "aarch64", target_arch = "x86_64"));
 
 /// The distance between the addresses asked for: one cache line (Apple's
 /// processors use 128-byte lines; the others VERA runs on use 64).
@@ -31,14 +36,20 @@ pub fn prefetch_line(address: *const u8) {
     line(address);
 }
 
-/// Ask the processor to start loading all of `value`.
+/// Ask the processor to start loading all of `value`: every line from the
+/// one that holds its first byte to the one that holds its last.
 #[inline(always)]
 pub fn prefetch<T>(value: &T) {
+    let size = std::mem::size_of::<T>();
+    if size == 0 {
+        return;
+    }
     let start = std::ptr::from_ref(value).cast::<u8>();
-    let mut offset = 0;
-    while offset < std::mem::size_of::<T>() {
-        line(start.wrapping_add(offset));
-        offset += LINE;
+    let skew = start.addr() % LINE;
+    let mut address = start.wrapping_sub(skew);
+    for _ in 0..(skew + size).div_ceil(LINE) {
+        line(address);
+        address = address.wrapping_add(LINE);
     }
 }
 

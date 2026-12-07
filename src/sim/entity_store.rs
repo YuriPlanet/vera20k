@@ -744,6 +744,9 @@ impl EntityStore {
     /// counts as no lookup and leaves the focus alone.
     #[inline]
     pub(crate) fn warm(&self, stable_id: u64) {
+        if !crate::util::prefetch::ENABLED {
+            return;
+        }
         let cols = self.columns();
         let Some(&slot) = cols.slot_of.get(&stable_id) else {
             return;
@@ -762,6 +765,9 @@ impl EntityStore {
     /// reads no entity, counts as no lookup and leaves the focus alone.
     #[inline]
     pub(crate) fn warm_at_slot(&self, slot: EntitySlot) {
+        if !crate::util::prefetch::ENABLED {
+            return;
+        }
         let cols = self.columns();
         let idx = slot.index();
         if cols.sleep.get(idx).is_none_or(|cell| cell.wake_at != 0) {
@@ -781,6 +787,9 @@ impl EntityStore {
     /// alone.
     #[inline]
     pub(crate) fn warm_steady_count_at(&self, slot: EntitySlot, stage: bool) {
+        if !crate::util::prefetch::ENABLED {
+            return;
+        }
         if let Some(entity) = self
             .columns()
             .entities
@@ -789,6 +798,28 @@ impl EntityStore {
         {
             warm_arc_counts(entity);
             entity.warm_counters(stage);
+        }
+    }
+
+    /// Ask the processor to start loading what a planned move of the object
+    /// at `slot` most often writes (`movement::parallel_pass`'s commit): the
+    /// `Arc` counts that taking the record for writing reads, and the fields
+    /// [`GameEntity::warm_movement_writes`] names. Sim-scale, results
+    /// unchanged: it reads no entity, counts as no lookup and leaves the focus
+    /// alone.
+    #[inline]
+    pub(crate) fn warm_movement_at(&self, slot: EntitySlot) {
+        if !crate::util::prefetch::ENABLED {
+            return;
+        }
+        if let Some(entity) = self
+            .columns()
+            .entities
+            .get(slot.index())
+            .and_then(Option::as_deref)
+        {
+            warm_arc_counts(entity);
+            entity.warm_movement_writes();
         }
     }
 

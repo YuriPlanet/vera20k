@@ -2386,15 +2386,11 @@ impl Simulation {
                         }
                     }
                 }
-                let warm_slots: Vec<crate::sim::entity_store::EntitySlot> = deferred_post
-                    .iter()
-                    .map(|&(idx, _)| candidates[idx].slot)
-                    .collect();
-                for (turn, (idx, fire_answer)) in deferred_post.into_iter().enumerate() {
+                for (turn, &(idx, fire_answer)) in deferred_post.iter().enumerate() {
                     // VERA-only (sim-scale, results unchanged): ask for the
                     // record of the turn a few on.
-                    if let Some(&ahead) = warm_slots.get(turn + WARM_AHEAD) {
-                        self.substrate.entities.warm_at_slot(ahead);
+                    if let Some(&(ahead, _)) = deferred_post.get(turn + WARM_AHEAD) {
+                        self.substrate.entities.warm_at_slot(candidates[ahead].slot);
                     }
                     let candidate = candidates[idx];
                     let stable_id = candidate.id;
