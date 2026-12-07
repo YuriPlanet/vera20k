@@ -3891,6 +3891,7 @@ dependencies = [
  "thiserror 2.0.18",
  "tungstenite",
  "ureq",
+ "vera20k-audio",
  "vera20k-core",
  "vera20k-gui",
  "vera20k-i18n",
@@ -3942,6 +3943,20 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.18",
  "vera20k-util",
+]
+
+[[package]]
+name = "vera20k-audio"
+version = "0.1.0"
+dependencies = [
+ "js-sys",
+ "log",
+ "rodio",
+ "serde",
+ "serde_json",
+ "vera20k-core",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]

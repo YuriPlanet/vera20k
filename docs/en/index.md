@@ -22,8 +22,9 @@ Source paths below are under `src/`. The workspace has these crates:
 - `vera20k-i18n` (`src/i18n/Cargo.toml`) contains VERA's localized text.
 - `vera20k-ui` (`src/ui/Cargo.toml`) contains the menus' and sidebar's layout
   and state.
-- `vera20k` (`Cargo.toml`) contains the app, renderer, audio, asset tools and
-  game executable. It re-exports the other crates' modules.
+- `vera20k-audio` (`src/audio/Cargo.toml`) contains sound and music playback.
+- `vera20k` (`Cargo.toml`) contains the app, renderer, asset tools and game
+  executable. It re-exports the other crates' modules.
 
 - `sim/` — all game state and deterministic gameplay.
 - `render/` — the wgpu renderer.

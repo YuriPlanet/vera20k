@@ -54,8 +54,8 @@ use super::{
 };
 
 /// The client's sources under `src/`: the client crate's (`vera20k`) and
-/// those of the crates split from it (`vera20k-i18n`, `vera20k-ui`), which
-/// keep its layering.
+/// those of the crates split from it (`vera20k-i18n`, `vera20k-ui`,
+/// `vera20k-audio`), which keep its layering.
 const CLIENT: &[&str] = &[
     "app/",
     "asset_tools/",
