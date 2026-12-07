@@ -10,6 +10,15 @@ Part of the [NPExt bug-fix chains](npatch-features.md).
   Mutator over an occupied cell allocated a fresh brute on every completed
   frame and never destroyed the refused one — unbounded object growth while
   the cell stayed blocked. The anim still steps its stage back and retries.
+  VERA plays this fix in every game but an Ares one (which ends the anim
+  instead), with NPatch or without, YR or RA2 Mode. The failed brute's stable
+  ID and constructor draw stay spent as natively; only the leaked object goes,
+  with its planning token and its place in its house's tracked counts. The
+  leak reached play in three ways, which the fix removes: the growing count
+  (the owner's infantry total could pass the squad crate's limit of 100 or
+  keep trigger event 56 from firing), the owner's Blowup_All (defeat,
+  Flag_To_Die or trigger action 119), which also killed every leaked brute,
+  and a Wasm module's poll bound to the brute's type, which counted them.
 - #2956 (NPExt changelog item 19, parts 1–3): a unit the Magnetron lifts
   is not self-propelled — held locomotion plays no move sounds, flies on
   its ordinary `Speed=` instead of the type's higher `JumpjetSpeed=`, and a

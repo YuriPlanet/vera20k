@@ -41,7 +41,7 @@ Buffer 钩子通过 ParseList（`1005B340` 及其实例化）读取规则里的�
 | `0x4748A0` | `1005CC40` | ReadPip 不再受“默认值当索引”的失真影响；按整数取值 | 已移植：`IniSection::read_pip`（`rules/ini_value.rs`）；负整数保留当前帧 |
 | `0x4759D4` | `1005CD00` | 越界边的 WriteEdge | 不适用：INI 写入器 |
 | `0x47F9A4` | `1005C6F0` | 墙壁按所有者颜色绘制 | 表现层 |
-| `0x483BF1`, `0x565215` | `1006ADE0`, `1006AEC0` | 加载的存档保留补给箱：`CellClass::Load` 不再清除 CRATE 或 WCRATE 覆盖物（179、242），Map 的无初始化构造函数也不再清空箱子槽位（#895374，`Misc/Savegame.cpp`） | 已移植：`Simulation::restore_map_authority_after_user_load` 跳过 `reset_crates_after_user_load` |
+| `0x483BF1`, `0x565215` | `1006ADE0`, `1006AEC0` | 加载的存档保留补给箱：`CellClass::Load` 不再清除 CRATE 或 WCRATE 覆盖物（179、242），Map 的无初始化构造函数也不再清空箱子槽位（#895374，`Misc/Savegame.cpp`） | 等价：每局都保留存档里的补给箱（VERA 不设开关修复的存档错误；`Simulation::restore_map_authority_after_user_load`、`crates::runtime` 测试） |
 | `0x48A4F9` | `1005D070` | 负伤害包按绝对值选择爆炸 | 已移植：`detonation_anim::select_with_context` |
 | `0x4B5EB0`, `0x4B5F9E`, `0x4B619F` | `1005C8B0`, `1005C890`, `1005C870` | 空投舱拖尾无武器时的烟雾、报告除零、未设置时没有 AtmosphereEntry 动画 | 超级武器：DropPod 移动器（`0x004B5B70`、`0x004B6040`）尚无移植 |
 | `0x4C6DDB` | `1005CE40` | ARCHIVE 事件不会把物品交给没有存档的出售对象 | 已移植：`world_commands::execute_archive_event` |
