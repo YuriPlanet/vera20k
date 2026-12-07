@@ -305,6 +305,74 @@ fn registrations_survive_a_save_and_answers_do_not() {
     );
 }
 
+/// A movement worker's deferral answer ([`deferred_path_request`]) is the
+/// request the serial registration pushes, left-outs included, and asking
+/// again with it answers the same, so a pure commit pushes it as it is.
+#[test]
+fn a_deferral_answer_is_the_request_the_registration_pushes() {
+    let rules = rules();
+    let (mut sim, [tank, infantry]) = jam(&rules);
+    batch_path_searches(&mut sim.path_batch);
+    let batch = sim.path_batch.as_mut().unwrap();
+    batch.left_out_code2.insert(tank, 2);
+    batch.left_out_recursions.insert(
+        infantry,
+        WaitingRequest::StraightReentry { allow_retry: true },
+    );
+    batch.ready.insert(
+        infantry,
+        ReadySlot {
+            claimed: false,
+            request: CODE2,
+            answer: None,
+        },
+    );
+    let answer = |sim: &Simulation, id: u64, request| {
+        deferred_path_request(
+            sim.path_batch.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            sim.substrate.entities.get(id).unwrap(),
+            id,
+            request,
+        )
+    };
+    let register = |sim: &mut Simulation, id: u64, request| {
+        crate::sim::world::Simulation::defer_path_search(
+            &mut sim.path_batch,
+            &sim.map.resolved_terrain,
+            &sim.map.overlay_grid,
+            &sim.substrate.entities,
+            id,
+            request,
+        )
+    };
+    // An unclaimed answer is taken, not waited for.
+    assert_eq!(answer(&sim, infantry, CODE2), None);
+    assert!(!register(&mut sim, infantry, CODE2));
+    for (id, request, registered) in [
+        (tank, CODE2, URGENT),
+        (tank, WaitingRequest::NoQueue, WaitingRequest::NoQueue),
+        (
+            tank,
+            WaitingRequest::RetryRecursion,
+            WaitingRequest::RetryRecursion,
+        ),
+        (infantry, CODE2, CODE2),
+        (
+            infantry,
+            WaitingRequest::NoQueue,
+            WaitingRequest::StraightReentry { allow_retry: true },
+        ),
+    ] {
+        assert_eq!(answer(&sim, id, request), Some(registered), "{request:?}");
+        assert_eq!(answer(&sim, id, registered), Some(registered), "again");
+        assert!(register(&mut sim, id, request));
+        let pending = &sim.path_batch.as_ref().unwrap().pending;
+        assert_eq!(pending.last(), Some(&(id, registered)));
+    }
+}
+
 /// The request that takes a Drive retry recursion's answer resumes with the
 /// retry spent. An enemy that takes the route's first cell after the search
 /// refuses the unarmed tank (code 7, Unit 0x0073FB71..0x0073FB90), and with
