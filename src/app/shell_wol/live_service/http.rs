@@ -804,6 +804,11 @@ struct Client {
     /// The lobby stopped answering and the player was told the connection
     /// was lost: no more polls; the next sign-in logs this bearer out first.
     abandoned: bool,
+    /// The lobby dropped this session's relay probes (`relay_probes_cleared`,
+    /// docs/en/lobby-protocol.md "Relay probes"): its probe scheduler times
+    /// the relays again.
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    probes_cleared: bool,
 }
 
 /// A watcher's renewal poll the match service refused for good: its match
@@ -885,6 +890,8 @@ impl Client {
             watching: false,
             watch_refused: false,
             abandoned: false,
+            #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+            probes_cleared: false,
         }
     }
 
@@ -979,6 +986,15 @@ impl Client {
         // Each event stays on the same FIFO until the UI may pump messages;
         // emitting one batch would force the consumer to duplicate its tail.
         for event in batch.events {
+            // The probe scheduler's alone (relay_probes.rs); a launcher's
+            // session the game adopted is the launcher's to probe again.
+            if event.kind == "relay_probes_cleared" {
+                #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+                {
+                    self.probes_cleared = true;
+                }
+                continue;
+            }
             output
                 .send(Response::Event(event))
                 .map_err(|_| RequestFailure::Status(0))?;
@@ -1454,6 +1470,9 @@ macro_rules! serial_driver {
             }
             Some(Request::AdoptSession { token, cursor, resume, watch }) => {
                 if client.token.is_none() {
+                    // The launcher probes its own session (relay_probes.rs).
+                    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+                    probes.reset();
                     client.adopt_session(token, cursor, resume, watch);
                     failed_polls = 0;
                 }
@@ -1621,7 +1640,7 @@ macro_rules! serial_driver {
             }
         }
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        probes.advance(&client, streaming, failed_polls);
+        probes.advance(&mut client, streaming, failed_polls);
     }
         }
     };
@@ -2161,5 +2180,121 @@ mod tests {
             .map(|(head, body)| (request_path(head), body["operation"].as_str()))
             .collect();
         assert_eq!(operations, [("/v1/commands", Some("logout"))]);
+    }
+
+    /// docs/en/lobby-protocol.md "Relay probes": `relay_probes_cleared` is
+    /// the probe scheduler's to act on; the live service never sees it.
+    #[test]
+    fn cleared_relay_probes_reach_the_probe_scheduler_alone() {
+        let (output, input) = std::sync::mpsc::channel();
+        let mut client = signed_in_client(1);
+        let batch = json!({"cursor":3,"events":[
+            {"sequence":2,"kind":"relay_probes_cleared","payload":{}},
+            {"sequence":3,"kind":"buddies","payload":{"names":[]}},
+        ]});
+        client.batch(batch, &output).unwrap();
+        assert!(client.probes_cleared);
+        assert_eq!(client.cursor, 3);
+        let Ok(Response::Event(event)) = input.try_recv() else {
+            panic!("the other event was not delivered");
+        };
+        assert_eq!(event.kind, "buddies");
+        assert!(input.try_recv().is_err());
+    }
+
+    /// docs/en/lobby-protocol.md "Relay probes": a game the lobby offers
+    /// probes to times every relay it lists, one it cannot reach too, and
+    /// reports them at sign-in; a match that starts during a pass drops it.
+    #[test]
+    #[ignore = "slow; CI runs it"]
+    fn a_signed_in_game_reports_its_relay_probes_and_a_match_drops_a_pass() {
+        use crate::net::relay_probes::test_support::{LoopbackRelay, probe_ticket};
+        // The relay's own code on loopback, on the live clock.
+        let secret = [0x42; 32];
+        let (ticket, packet_key) = probe_ticket(secret);
+        let relay = LoopbackRelay::start(secret, ticket, 1);
+        let relay_address = relay.address().to_string();
+        let dead = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let dead_address = dead.local_addr().unwrap().to_string();
+        drop(dead);
+        let encode = |bytes: &[u8]| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
+        let grants = json!({"relays": [
+            {"address": relay_address, "ticket": encode(&ticket), "packet_key": encode(&packet_key)},
+            {"address": dead_address, "ticket": encode(&ticket), "packet_key": encode(&packet_key)},
+        ]});
+        let (reports, reported) = std::sync::mpsc::channel();
+        let (address, lobby) = local_lobby(move |head, body| match request_path(head) {
+            "/v1/sessions" => {
+                let mut session = session_response();
+                session["features"] = json!(["relay_probes"]);
+                (200, session)
+            }
+            "/v1/relay/probes" => (200, grants.clone()),
+            "/v1/commands" => {
+                if body["operation"] == "relay_probes" {
+                    let _ = reports.send(body.clone());
+                }
+                (200, json!({"cursor":0,"events":[]}))
+            }
+            "/v1/events?after=0" => (200, json!({"cursor":0,"events":[]})),
+            _ => (404, json!({})),
+        });
+        let (requests, input) = std::sync::mpsc::channel();
+        let (output, responses) = std::sync::mpsc::channel();
+        let stopping = Arc::new(AtomicBool::new(false));
+        let worker = {
+            let stopping = Arc::clone(&stopping);
+            let base = format!("http://{address}");
+            std::thread::spawn(move || run(base, input, output, stopping))
+        };
+        let signed_in = |attempt| loop {
+            match responses.recv_timeout(Duration::from_secs(10)).unwrap() {
+                Response::Authenticated { attempt: got, .. } if got == attempt => break,
+                Response::Authenticated { .. } => panic!("another sign-in answered"),
+                _ => {}
+            }
+        };
+        let sign_in = |attempt| Request::OpenSession {
+            attempt,
+            nickname: "Player_01234567890123456".into(),
+            credential: Credential::Guest,
+            changes: String::new(),
+        };
+        requests.send(sign_in(1)).unwrap();
+        signed_in(1);
+        let report = reported.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(report["request_id"], "probe-1");
+        assert_eq!(report["after"], 0);
+        let relays = report["payload"]["relays"].as_array().unwrap();
+        assert_eq!(relays.len(), 2, "{relays:?}");
+        assert_eq!(relays[0]["address"], relay_address);
+        assert_eq!(relays[0]["sent"], 10);
+        assert_eq!(relays[0]["received"], 10);
+        assert!(relays[0]["rtt_ms"].is_u64() && relays[0]["jitter_ms"].is_u64());
+        assert_eq!(
+            relays[1],
+            json!({"address":dead_address,"rtt_ms":null,"jitter_ms":null,"sent":10,"received":0})
+        );
+
+        // The next session's first pass meets a match that starts during it:
+        // a pass takes about two seconds, the match's hold a moment.
+        requests.send(sign_in(2)).unwrap();
+        requests
+            .send(Request::HoldMatch(Some(
+                "11111111-1111-1111-1111-111111111111".into(),
+            )))
+            .unwrap();
+        signed_in(2);
+        assert!(reported.recv_timeout(Duration::from_secs(4)).is_err());
+        stopping.store(true, Ordering::Release);
+        drop(requests);
+        worker.join().unwrap();
+        assert_eq!(relay.stop().server.room_count(), 0);
+        let seen = close_lobby(address, lobby);
+        let lists = seen
+            .iter()
+            .filter(|(head, _)| request_path(head) == "/v1/relay/probes")
+            .count();
+        assert!((1..=2).contains(&lists), "{lists}");
     }
 }

@@ -2,7 +2,8 @@
 //!
 //! Uses envelope v3 HELLO -> CHALLENGE datagrams with short-lived zero-room
 //! watch tickets issued by the lobby, measuring real per-relay RTT and loss
-//! without allocating rooms, sessions or admissions on the relay.
+//! without allocating rooms, sessions or admissions on the relay
+//! (docs/en/lobby-protocol.md "Relay probes").
 
 #![cfg_attr(
     not(test),
@@ -16,11 +17,13 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use vera20k_relay_protocol::{MAX_DATAGRAM, SecretKey, TICKET_LEN, envelope};
 
-/// Number of spaced HELLO datagrams sent to each relay (well below the relay's
-/// 8 handshakes/second per-principal limit).
-pub const PROBE_ATTEMPTS: u8 = 4;
-/// Delay between consecutive HELLO datagrams to each relay.
-const SEND_INTERVAL: Duration = Duration::from_millis(150);
+/// HELLOs sent to each relay in one pass. At [`PROBE_INTERVAL`] apart at
+/// most seven fall in any second, within the relay's eight handshakes a
+/// second for one watcher, which a probe ticket is.
+pub const PROBE_ATTEMPTS: u8 = 10;
+/// The least time between two HELLOs to one relay. A late round is not made
+/// up for: the next still waits this long after it.
+const PROBE_INTERVAL: Duration = Duration::from_millis(150);
 /// Wait after the final send for in-flight CHALLENGE replies.
 const TAIL_WAIT: Duration = Duration::from_millis(600);
 /// Upper bound on socket read timeout so shutdown checks stay responsive.
@@ -33,6 +36,8 @@ const MAX_REPORTED_RTT_MS: u32 = 2000;
 /// Length in bytes of a signed relay ticket (`vera20k_relay_protocol::TICKET_LEN`).
 pub const PROBE_TICKET_LEN: usize = TICKET_LEN;
 
+/// One relay's line of the `relay_probes` command. The lobby checks it
+/// (`rtt_ms` and `jitter_ms` null without a reply, `jitter_ms` 0 with one).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ProbeResult {
     pub address: String,
@@ -55,6 +60,10 @@ impl ProbeTarget {
             ticket,
             key: SecretKey::new(packet_key),
         }
+    }
+
+    pub fn address(&self) -> SocketAddrV4 {
+        self.address
     }
 }
 
@@ -103,23 +112,36 @@ fn is_transient_recv_error(error: &std::io::Error) -> bool {
     false
 }
 
-/// Returns `(median_rtt_ms, jitter_ms)` for a burst of RTT samples, where
-/// `jitter_ms` is peak-to-peak spread (`max - min`, `0` for a single sample).
-fn summarize_rtts(samples: &mut [u32]) -> (Option<u32>, Option<u32>) {
+/// The median round trip of a pass and the spread of the middle half of its
+/// replies (`jitter_ms`, 0 for one reply), from `rtts[n]`, HELLO `n + 1`'s
+/// round trip or `None` without a reply. The first HELLO may wait on the path
+/// setting up (an address lookup, a new NAT mapping), so its round trip is left
+/// out while three or more replies came. An even count's median is the mean of
+/// its middle two, rounded down.
+fn summarize_rtts(rtts: &[Option<u32>]) -> (Option<u32>, Option<u32>) {
+    let replies = rtts.iter().flatten().count();
+    let skip = usize::from(replies >= 3 && rtts.first().is_some_and(Option::is_some));
+    let mut samples: Vec<u32> = rtts.iter().skip(skip).flatten().copied().collect();
     if samples.is_empty() {
         return (None, None);
     }
     samples.sort_unstable();
-    let mid = samples.len() / 2;
-    let median = if samples.len() % 2 == 1 {
+    let count = samples.len();
+    let mid = count / 2;
+    let median = if count % 2 == 1 {
         samples[mid]
     } else {
-        (samples[mid - 1].saturating_add(samples[mid])) / 2
+        samples[mid - 1].saturating_add(samples[mid]) / 2
     };
-    let jitter = samples[samples.len() - 1].saturating_sub(samples[0]);
+    let quarter = count / 4;
+    let jitter = samples[count - 1 - quarter].saturating_sub(samples[quarter]);
     (Some(median), Some(jitter))
 }
 
+/// Times every target with [`PROBE_ATTEMPTS`] HELLOs, one round to all of
+/// them at a time, and gives each target's result in order. A target whose
+/// sends all failed here reports them as sent and unanswered, as a relay this
+/// computer cannot reach. Empty when cancelled or when no socket could be used.
 pub fn probe_relays(targets: &[ProbeTarget], cancelled: &dyn Fn() -> bool) -> Vec<ProbeResult> {
     if targets.is_empty() {
         return Vec::new();
@@ -128,50 +150,46 @@ pub fn probe_relays(targets: &[ProbeTarget], cancelled: &dyn Fn() -> bool) -> Ve
         log::debug!("Could not bind UDP socket for relay probing");
         return Vec::new();
     };
-    let mut states: Vec<TargetState> = (0..targets.len())
-        .map(|_| TargetState::default())
-        .collect();
+    let mut states: Vec<TargetState> = (0..targets.len()).map(|_| TargetState::default()).collect();
     let mut packet = Vec::with_capacity(MAX_DATAGRAM);
     let mut recv_buf = [0u8; MAX_DATAGRAM + 1];
     let total_expected = targets.len() * usize::from(PROBE_ATTEMPTS);
     let mut total_received = 0usize;
 
-    let start = Instant::now();
-    let mut next_round: u8 = 0;
-    let mut final_deadline = start + SEND_INTERVAL * u32::from(PROBE_ATTEMPTS - 1) + TAIL_WAIT;
+    let mut rounds: u8 = 0;
+    let mut next_round = Instant::now();
+    let mut final_deadline = None;
     let mut aborted = false;
 
     while !cancelled() {
-        let now = Instant::now();
-        if next_round < PROBE_ATTEMPTS {
-            let round_due = start + SEND_INTERVAL * u32::from(next_round);
-            if now >= round_due {
-                let sequence = u32::from(next_round) + 1;
-                for (target, state) in targets.iter().zip(states.iter_mut()) {
-                    let header = envelope::Header {
-                        kind: envelope::HELLO,
-                        session: 0,
-                        sequence,
-                    };
-                    if envelope::seal(
-                        envelope::Direction::Up,
-                        &target.key,
-                        header,
-                        &target.ticket,
-                        &mut packet,
-                    )
-                    .is_ok()
-                    {
-                        state.sent_at[usize::from(next_round)] = Some(Instant::now());
-                        if socket.send_to(&packet, target.address).is_ok() {
-                            state.sent = state.sent.saturating_add(1);
-                        }
-                    }
+        if rounds < PROBE_ATTEMPTS && Instant::now() >= next_round {
+            let slot = usize::from(rounds);
+            let header = envelope::Header {
+                kind: envelope::HELLO,
+                session: 0,
+                sequence: u32::from(rounds) + 1,
+            };
+            for (target, state) in targets.iter().zip(states.iter_mut()) {
+                state.sent = state.sent.saturating_add(1);
+                if envelope::seal(
+                    envelope::Direction::Up,
+                    &target.key,
+                    header,
+                    &target.ticket,
+                    &mut packet,
+                )
+                .is_ok()
+                {
+                    state.sent_at[slot] = Some(Instant::now());
+                    // A failed send stays sent and unanswered.
+                    let _ = socket.send_to(&packet, target.address);
                 }
-                next_round += 1;
-                if next_round == PROBE_ATTEMPTS {
-                    final_deadline = Instant::now() + TAIL_WAIT;
-                }
+            }
+            rounds += 1;
+            let finished = Instant::now();
+            next_round = finished + PROBE_INTERVAL;
+            if rounds == PROBE_ATTEMPTS {
+                final_deadline = Some(finished + TAIL_WAIT);
             }
         }
 
@@ -179,14 +197,11 @@ pub fn probe_relays(targets: &[ProbeTarget], cancelled: &dyn Fn() -> bool) -> Ve
             break;
         }
         let now = Instant::now();
-        let next_wakeup = if next_round < PROBE_ATTEMPTS {
-            start + SEND_INTERVAL * u32::from(next_round)
-        } else {
-            final_deadline
+        let next_wakeup = match final_deadline {
+            Some(deadline) if now >= deadline => break,
+            Some(deadline) => deadline,
+            None => next_round,
         };
-        if next_round >= PROBE_ATTEMPTS && now >= final_deadline {
-            break;
-        }
         let wait = next_wakeup
             .saturating_duration_since(now)
             .clamp(Duration::from_millis(1), MAX_READ_SLICE);
@@ -240,10 +255,8 @@ pub fn probe_relays(targets: &[ProbeTarget], cancelled: &dyn Fn() -> bool) -> Ve
     targets
         .iter()
         .zip(states.iter())
-        .filter(|(_, state)| state.sent > 0)
         .map(|(target, state)| {
-            let mut samples: Vec<u32> = state.rtts_ms.into_iter().flatten().collect();
-            let (rtt_ms, jitter_ms) = summarize_rtts(&mut samples);
+            let (rtt_ms, jitter_ms) = summarize_rtts(&state.rtts_ms);
             ProbeResult {
                 address: target.address.to_string(),
                 rtt_ms,
@@ -255,73 +268,147 @@ pub fn probe_relays(targets: &[ProbeTarget], cancelled: &dyn Fn() -> bool) -> Ve
         .collect()
 }
 
-#[cfg(all(test, tests_net))]
-mod tests {
-    use super::*;
+/// A relay on loopback for the probe tests here and in the client's request
+/// loop.
+#[cfg(any(test, feature = "test-support"))]
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a test fixture"
+)]
+pub mod test_support {
+    use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
     use std::sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     };
-    use std::time::{SystemTime, UNIX_EPOCH};
-    use vera20k_relay_protocol::{RelayError, RelayServer, WatchTicket, derive_packet_key};
+    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-    #[test]
-    fn probes_live_relay_statelessly_and_rejects_confirm() {
-        let secret = SecretKey::new([0x42; 32]);
-        let now = SystemTime::now()
+    use vera20k_relay_protocol::{
+        MAX_DATAGRAM, RelayServer, SecretKey, TICKET_LEN, WatchTicket, derive_packet_key, envelope,
+    };
+
+    pub fn unix_now() -> u64 {
+        SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
-            .as_secs();
+            .as_secs()
+    }
+
+    /// A zero-room watch ticket valid for 120 seconds and its packet key, as
+    /// `GET /v1/relay/probes` hands them out.
+    pub fn probe_ticket(secret: [u8; 32]) -> ([u8; TICKET_LEN], [u8; 32]) {
         let watch = WatchTicket {
             room: [0; 16],
-            expires: now + 60,
+            expires: unix_now() + 120,
             nonce: [0x11; 16],
             watcher: [0x22; 16],
             delay_seconds: 0,
         };
-        let ticket = watch.sign(&secret).unwrap();
-        let packet_key = *derive_packet_key(&secret, &ticket).expose_for_https();
+        let ticket = watch.sign(&SecretKey::new(secret)).unwrap();
+        let packet_key = *derive_packet_key(&SecretKey::new(secret), &ticket).expose_for_https();
+        (ticket, packet_key)
+    }
 
-        let relay_sock = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let relay_addr = match relay_sock.local_addr().unwrap() {
-            SocketAddr::V4(v4) => v4,
-            SocketAddr::V6(_) => unreachable!(),
-        };
-        relay_sock
-            .set_read_timeout(Some(Duration::from_millis(20)))
-            .unwrap();
+    /// What a [`LoopbackRelay`] saw: its server, the source and cookie of the
+    /// last CHALLENGE it sent, and when each datagram arrived.
+    pub struct LoopbackRun {
+        pub server: RelayServer,
+        pub last_cookie: Option<(SocketAddrV4, Vec<u8>)>,
+        pub arrivals: Vec<Instant>,
+    }
 
-        let stop_relay = Arc::new(AtomicBool::new(false));
-        let stop_clone = Arc::clone(&stop_relay);
-        let secret_copy = SecretKey::new([0x42; 32]);
-        let relay_thread = std::thread::spawn(move || {
-            let mut server = RelayServer::new(secret_copy, 4);
-            let mut buf = [0u8; MAX_DATAGRAM + 1];
-            let mut last_cookie: Option<(SocketAddrV4, Vec<u8>)> = None;
-            while !stop_clone.load(Ordering::Acquire) {
-                if let Ok((len, SocketAddr::V4(from))) = relay_sock.recv_from(&mut buf) {
-                    if let Ok(replies) = server.process(from, &buf[..len], now) {
-                        for reply in replies {
-                            if let Ok((_, payload)) = envelope::open(
-                                envelope::Direction::Down,
-                                &derive_packet_key(&SecretKey::new([0x42; 32]), &ticket),
-                                &reply.bytes,
-                            ) {
-                                last_cookie = Some((from, payload.to_vec()));
-                            }
-                            let _ = relay_sock.send_to(&reply.bytes, reply.endpoint);
+    /// A relay on a loopback port running the relay's own code on the live
+    /// clock, whose per-second handshake budget for one watcher the HELLOs'
+    /// spacing must keep within. It sends each reply `copies` times.
+    pub struct LoopbackRelay {
+        address: SocketAddrV4,
+        stop: Arc<AtomicBool>,
+        arrivals: Arc<Mutex<Vec<Instant>>>,
+        thread: std::thread::JoinHandle<(RelayServer, Option<(SocketAddrV4, Vec<u8>)>)>,
+    }
+
+    impl LoopbackRelay {
+        pub fn start(secret: [u8; 32], ticket: [u8; TICKET_LEN], copies: usize) -> Self {
+            let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let SocketAddr::V4(address) = socket.local_addr().unwrap() else {
+                unreachable!()
+            };
+            socket
+                .set_read_timeout(Some(Duration::from_millis(20)))
+                .unwrap();
+            let stop = Arc::new(AtomicBool::new(false));
+            let arrivals = Arc::new(Mutex::new(Vec::new()));
+            let (stopped, noted) = (Arc::clone(&stop), Arc::clone(&arrivals));
+            let thread = std::thread::spawn(move || {
+                let mut server = RelayServer::new(SecretKey::new(secret), 4);
+                let packet_key = derive_packet_key(&SecretKey::new(secret), &ticket);
+                let mut buf = [0u8; MAX_DATAGRAM + 1];
+                let mut last_cookie = None;
+                while !stopped.load(Ordering::Acquire) {
+                    let Ok((len, SocketAddr::V4(from))) = socket.recv_from(&mut buf) else {
+                        continue;
+                    };
+                    noted.lock().unwrap().push(Instant::now());
+                    let Ok(replies) = server.process(from, &buf[..len], unix_now()) else {
+                        continue;
+                    };
+                    for reply in replies {
+                        if let Ok((_, payload)) =
+                            envelope::open(envelope::Direction::Down, &packet_key, &reply.bytes)
+                        {
+                            last_cookie = Some((from, payload.to_vec()));
+                        }
+                        for _ in 0..copies {
+                            let _ = socket.send_to(&reply.bytes, reply.endpoint);
                         }
                     }
                 }
+                (server, last_cookie)
+            });
+            Self {
+                address,
+                stop,
+                arrivals,
+                thread,
             }
-            (server, last_cookie)
-        });
+        }
+
+        pub fn address(&self) -> SocketAddrV4 {
+            self.address
+        }
+
+        pub fn stop(self) -> LoopbackRun {
+            self.stop.store(true, Ordering::Release);
+            let (server, last_cookie) = self.thread.join().unwrap();
+            let arrivals = self.arrivals.lock().unwrap().clone();
+            LoopbackRun {
+                server,
+                last_cookie,
+                arrivals,
+            }
+        }
+    }
+}
+
+#[cfg(all(test, tests_net))]
+mod tests {
+    use super::test_support::{LoopbackRelay, LoopbackRun, probe_ticket, unix_now};
+    use super::*;
+    use vera20k_relay_protocol::{RelayError, derive_packet_key};
+
+    #[test]
+    fn probes_live_relay_statelessly_and_rejects_confirm() {
+        let secret = [0x42; 32];
+        let (ticket, packet_key) = probe_ticket(secret);
+        let relay = LoopbackRelay::start(secret, ticket, 1);
+        let relay_addr = relay.address();
 
         // Also include an unreachable port to verify mixed reachable + unreachable results.
         let blackhole = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let dead_addr = match blackhole.local_addr().unwrap() {
-            SocketAddr::V4(v4) => v4,
-            SocketAddr::V6(_) => unreachable!(),
+        let SocketAddr::V4(dead_addr) = blackhole.local_addr().unwrap() else {
+            unreachable!()
         };
         drop(blackhole);
 
@@ -331,8 +418,11 @@ mod tests {
         ];
 
         let results = probe_relays(&targets, &|| false);
-        stop_relay.store(true, Ordering::Release);
-        let (mut server, last_cookie) = relay_thread.join().unwrap();
+        let LoopbackRun {
+            mut server,
+            last_cookie,
+            arrivals: hellos,
+        } = relay.stop();
 
         assert_eq!(results.len(), 2);
         assert_eq!(results[0].address, relay_addr.to_string());
@@ -347,6 +437,18 @@ mod tests {
         assert_eq!(results[1].rtt_ms, None);
         assert_eq!(results[1].jitter_ms, None);
 
+        // The HELLOs to one relay keep their spacing, so the relay's eight
+        // handshakes a second for one watcher answered every one.
+        assert_eq!(hellos.len(), usize::from(PROBE_ATTEMPTS));
+        for pair in hellos.windows(2) {
+            // Loopback arrival times may compress a few milliseconds.
+            assert!(
+                pair[1].duration_since(pair[0]) >= PROBE_INTERVAL - Duration::from_millis(10),
+                "{:?}",
+                pair[1].duration_since(pair[0])
+            );
+        }
+
         // Relay held zero rooms and rejects CONFIRM on the probe ticket as Unregistered.
         assert_eq!(server.room_count(), 0);
         let (probe_source, cookie) = last_cookie.expect("relay issued a challenge cookie");
@@ -355,7 +457,7 @@ mod tests {
         let mut confirm = Vec::new();
         envelope::seal(
             envelope::Direction::Up,
-            &derive_packet_key(&secret, &ticket),
+            &derive_packet_key(&SecretKey::new(secret), &ticket),
             envelope::Header {
                 kind: envelope::CONFIRM,
                 session: 0,
@@ -365,69 +467,57 @@ mod tests {
             &mut confirm,
         )
         .unwrap();
-        let err = server.process(probe_source, &confirm, now).err();
+        let err = server.process(probe_source, &confirm, unix_now()).err();
         assert_eq!(err, Some(RelayError::Unregistered));
         assert_eq!(server.room_count(), 0);
     }
 
     #[test]
-    fn summarize_rtts_computes_median_and_peak_to_peak_jitter() {
-        assert_eq!(summarize_rtts(&mut []), (None, None));
-        assert_eq!(summarize_rtts(&mut [42]), (Some(42), Some(0)));
-        assert_eq!(summarize_rtts(&mut [90, 20, 40]), (Some(40), Some(70)));
-        assert_eq!(summarize_rtts(&mut [48, 49, 49, 50]), (Some(49), Some(2)));
+    fn summarize_rtts_takes_the_median_and_the_middle_halfs_spread() {
+        assert_eq!(summarize_rtts(&[]), (None, None));
+        assert_eq!(summarize_rtts(&[None; 10]), (None, None));
+        // One reply: no spread, as the lobby requires.
+        assert_eq!(summarize_rtts(&[Some(42)]), (Some(42), Some(0)));
+        assert_eq!(summarize_rtts(&[None, Some(42), None]), (Some(42), Some(0)));
+        // Two replies keep the first HELLO's.
+        assert_eq!(summarize_rtts(&[Some(10), Some(30)]), (Some(20), Some(20)));
+        // Three or more leave it out.
         assert_eq!(
-            summarize_rtts(&mut [40, 210, 46, 44]),
-            (Some(45), Some(170))
+            summarize_rtts(&[Some(90), Some(20), Some(40)]),
+            (Some(30), Some(20))
         );
+        assert_eq!(
+            summarize_rtts(&[None, Some(90), Some(20), Some(40)]),
+            (Some(40), Some(70))
+        );
+        assert_eq!(
+            summarize_rtts(&[Some(300), Some(48), Some(49), Some(49), Some(50)]),
+            (Some(49), Some(0))
+        );
+        // One late reply and one lost in ten move neither figure far.
+        let noisy = [
+            Some(25),
+            Some(18),
+            Some(19),
+            Some(220),
+            Some(19),
+            None,
+            Some(20),
+            Some(20),
+            Some(20),
+            Some(21),
+        ];
+        assert_eq!(summarize_rtts(&noisy), (Some(20), Some(1)));
     }
 
     #[test]
     fn duplicate_challenges_are_not_double_counted_and_cancellation_returns_empty() {
-        let secret = SecretKey::new([0x77; 32]);
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
-        let watch = WatchTicket {
-            room: [0; 16],
-            expires: now + 60,
-            nonce: [0x33; 16],
-            watcher: [0x44; 16],
-            delay_seconds: 0,
-        };
-        let ticket = watch.sign(&secret).unwrap();
-        let packet_key = *derive_packet_key(&secret, &ticket).expose_for_https();
+        let secret = [0x77; 32];
+        let (ticket, packet_key) = probe_ticket(secret);
+        // Each CHALLENGE arrives twice, as UDP may deliver it.
+        let relay = LoopbackRelay::start(secret, ticket, 2);
 
-        let relay_sock = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let relay_addr = match relay_sock.local_addr().unwrap() {
-            SocketAddr::V4(v4) => v4,
-            SocketAddr::V6(_) => unreachable!(),
-        };
-        relay_sock
-            .set_read_timeout(Some(Duration::from_millis(20)))
-            .unwrap();
-
-        let stop_relay = Arc::new(AtomicBool::new(false));
-        let stop_clone = Arc::clone(&stop_relay);
-        let secret_copy = SecretKey::new([0x77; 32]);
-        let relay_thread = std::thread::spawn(move || {
-            let mut server = RelayServer::new(secret_copy, 4);
-            let mut buf = [0u8; MAX_DATAGRAM + 1];
-            while !stop_clone.load(Ordering::Acquire) {
-                if let Ok((len, SocketAddr::V4(from))) = relay_sock.recv_from(&mut buf) {
-                    if let Ok(replies) = server.process(from, &buf[..len], now) {
-                        for reply in replies {
-                            // Send each CHALLENGE twice to simulate duplicate UDP delivery.
-                            let _ = relay_sock.send_to(&reply.bytes, reply.endpoint);
-                            let _ = relay_sock.send_to(&reply.bytes, reply.endpoint);
-                        }
-                    }
-                }
-            }
-        });
-
-        let targets = vec![ProbeTarget::new(relay_addr, ticket, packet_key)];
+        let targets = vec![ProbeTarget::new(relay.address(), ticket, packet_key)];
         let results = probe_relays(&targets, &|| false);
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].sent, PROBE_ATTEMPTS);
@@ -436,8 +526,72 @@ mod tests {
         // Cancelled probe returns empty rather than partial fabricated loss.
         let cancelled = probe_relays(&targets, &|| true);
         assert!(cancelled.is_empty());
+        relay.stop();
+    }
 
-        stop_relay.store(true, Ordering::Release);
-        relay_thread.join().unwrap();
+    /// Fixed envelopes the relay's own code seals: a probe's HELLO and the
+    /// CHALLENGE that answers it, under packet key 00 01 .. 1f, session 0 and
+    /// sequence 7. The desktop launcher's own probe code (its relay_probes.rs)
+    /// checks itself against the same bytes.
+    const GOLDEN_KEY: [u8; 32] = {
+        let mut key = [0; 32];
+        let mut index = 0;
+        while index < 32 {
+            key[index] = index as u8;
+            index += 1;
+        }
+        key
+    };
+    const GOLDEN_HEADER_HEX: &str = "600000000007000000";
+    const GOLDEN_HELLO_TAG_HEX: &str = "8fad9871";
+    const GOLDEN_CHALLENGE_TAG_HEX: &str = "09ca2f33";
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    #[test]
+    fn relay_probe_envelopes_match_their_golden_bytes() {
+        let key = SecretKey::new(GOLDEN_KEY);
+        let header = |kind| envelope::Header {
+            kind,
+            session: 0,
+            sequence: 7,
+        };
+        let mut hello = Vec::new();
+        envelope::seal(
+            envelope::Direction::Up,
+            &key,
+            header(envelope::HELLO),
+            &[0x5c; TICKET_LEN],
+            &mut hello,
+        )
+        .unwrap();
+        assert_eq!(
+            hex(&hello),
+            format!(
+                "{GOLDEN_HEADER_HEX}{}{GOLDEN_HELLO_TAG_HEX}",
+                "5c".repeat(TICKET_LEN)
+            )
+        );
+        let mut challenge = Vec::new();
+        envelope::seal(
+            envelope::Direction::Down,
+            &key,
+            header(envelope::CHALLENGE),
+            &[0x3c; CHALLENGE_COOKIE_LEN],
+            &mut challenge,
+        )
+        .unwrap();
+        assert_eq!(
+            hex(&challenge),
+            format!(
+                "{GOLDEN_HEADER_HEX}{}{GOLDEN_CHALLENGE_TAG_HEX}",
+                "3c".repeat(CHALLENGE_COOKIE_LEN)
+            )
+        );
+        let (opened, cookie) = envelope::open(envelope::Direction::Down, &key, &challenge).unwrap();
+        assert_eq!(opened, header(envelope::CHALLENGE));
+        assert_eq!(cookie, [0x3c; CHALLENGE_COOKIE_LEN]);
     }
 }

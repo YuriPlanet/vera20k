@@ -284,6 +284,7 @@ Event kinds and payloads:
 | `relay_renewed` | `{match_id,relay:<RelayGrant>}` |
 | `watch_started` | `{match_id,revision,version,rules_digest,staging_digest,seed,tournament,quick_coop,users:[{name,flags,source_index}],options:<HostOptions>,pings:[integer],delay_seconds,playing_since,ranked?,relay:<WatchGrant>}` |
 | `watch_renewed` | `{match_id,relay:<WatchGrant>}` |
+| `relay_probes_cleared` | `{}` ([Relay probes](#relay-probes)) |
 | `map_available` | `{digest,byte_length,resource?}` |
 | `start_rejected` | `{message,phrases?}` |
 | `locales` | `{locales:[{name,locale}]}` |
@@ -378,41 +379,6 @@ The lobby federates a match only when every human's sign-in request carried the
 header `Vera-Relay-Federation: 1`, which desktop games send since they forward the
 roster. Browser games do not ([sign-in headers](#sign-in-headers)), so a match with a
 browser player stays on one relay.
-
-## Relay probes
-
-When `POST /v1/sessions` lists `relay_probes` in `features`, a desktop client may
-measure its live UDP round-trip time, peak-to-peak jitter and packet loss to the
-lobby's configured relays and report them to improve match relay selection, federation
-homing, watcher placement and room-list pings. Clients probe on sign-in, refresh
-periodically while idle in the lobby (never mid-match), and re-probe after stream
-reconnects.
-
-`GET /v1/relay/probes` (authenticated, 12 requests/minute per player) returns
-`{relays:[{address,ticket,packet_key}]}`, one entry per configured relay whose ticket
-secret is available. Each `ticket` is a 60-second version 3 watch ticket bound to the
-reserved all-zero room UUID (`00000000-0000-0000-0000-000000000000`) and a derived
-watcher ID. Clients send spaced envelope v3 `HELLO` datagrams carrying the ticket and
-time the authenticated `CHALLENGE` replies; because the all-zero room never exists,
-relays answer `HELLO` statelessly without creating a room, session or admission and
-reject any `CONFIRM` as `Unregistered`.
-
-The client submits its summary with command `relay_probes` (6 requests/minute per
-player), `{relays:[{address,rtt_ms,jitter_ms?,sent,received}]}`: 1–16 unique
-`IPv4:port` entries, `sent` 1–8, `received` `0..=sent`, `rtt_ms` `null` when
-`received` is 0 or an integer `0..=2000` when `received > 0`, and optional `jitter_ms`
-(peak-to-peak `max - min` spread: `null`/omitted when `received == 0`, `0`/`null`/omitted
-when `received == 1`, or an integer `0..=2000` when `received >= 2`). Entries naming
-relays no longer in the fleet are ignored. Stored probes expire after 30 minutes and
-are cleared immediately if a later authenticated request's country changes (ignoring
-`XX`) or its rounded IP location shifts by at least 200 km. While a session holds fresh
-probes with at least one reachable relay (`received > 0`) in the active pool, match
-selection, federation homing and watcher selection score relays by measured RTT (capped
-at 1000 ms) plus jitter (`min(jitter_ms, 200) * 0.5`) and packet-loss penalties
-(avoiding unreachable relays) instead of GeoIP distance and country allowlists, and
-`GET /v1/channels?kind=41` room pings display the viewer's raw measured RTT (+
-federation onward). Unprobed, expired, browser and all-unreachable sessions fall back
-to GeoIP distance and country lists.
 
 The relay room uses the fresh `match_id`, including for rematches. The server sends
 `game_started` only after all current participants agree to revision, version,
@@ -976,6 +942,43 @@ A game from before watching never asks for the list. Matches are listed only to 
 own version, and the relay compares a watcher's startup agreement with the players', so
 a watcher always runs the players' build. A relay from before watchers refuses a watch
 ticket, so the lobby lists only matches on relays it knows let watchers in.
+
+## Relay probes
+
+A lobby whose sign-in `features` lists `relay_probes` lets games time its relays
+themselves; VERA's lobby lists it only while its operator turns it on. A desktop game
+probes at sign-in, every 15 minutes in the lobby but never during its own match, a minute
+after a pass that failed, and after its event stream reconnects, a poll succeeds after
+failing or the lobby sends `relay_probes_cleared`, each of those up to a minute later at
+random. A game a launcher hands its session for a match does not probe it: the launcher
+that holds the session does. Browser games do not probe.
+
+`GET /v1/relay/probes` (12 a minute) returns `{relays:[{address,ticket,packet_key}]}`: for
+each relay with a ticket key, a version 3 watch ticket valid for 120 seconds for the
+all-zero room (`00000000-0000-0000-0000-000000000000`), which no match uses, and its
+packet key. Without probes it answers 404 `not_found`, and the game stops probing for that
+session. The game sends each relay ten `HELLO`s carrying its ticket, at least 150 ms
+apart, which keeps within the relay's handshake budget for one watcher (eight a second),
+and times the `CHALLENGE` that answers each. The relay keeps nothing for them and refuses
+a `CONFIRM` on the ticket as `Unregistered`.
+
+The game reports a pass with `relay_probes` (6 a minute),
+`{relays:[{address,rtt_ms,jitter_ms?,sent,received}]}`, one entry for each relay it
+timed: 1–16 entries with distinct `IPv4:port` addresses; `sent` the `HELLO`s it sent,
+1–16, counting any this computer failed to send; `received` the replies, `0..=sent`;
+`rtt_ms` the median round trip, null without a reply, else `0..=2000`; and `jitter_ms` the
+spread of the middle half of the round trips, null without a reply, 0 or null with one,
+else `0..=2000`. With three replies or more, both leave out the first `HELLO`'s, which may
+wait on the path setting up. An address no longer among the lobby's relays is ignored.
+
+The lobby keeps a session's last three reports of each relay for 30 minutes. They decide
+what is the player's alone: their federation home, the relay they watch from, and their
+room pings, 9999 at a relay they could not reach. Where players share a choice, as the
+match relay and whether a match federates, a report counts only as evidence that a relay
+is better for its player, so no report can rule a relay out or put another player on a
+relay whose country list leaves them out (lobby README, "Relay probes"). A request from another country than the last report, or 200 km or more
+from it, clears the session's reports; unless that request was the report, the lobby then
+sends the session `relay_probes_cleared`, and the game probes again without showing it.
 
 ## Quick Match
 
