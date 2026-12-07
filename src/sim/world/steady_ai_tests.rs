@@ -1,7 +1,7 @@
 //! Steady objects change no result: a tank and an infantryman crossing the
-//! map, or standing hurt with the tank holding a target, and twins with the
-//! switch off, stay in the same state and play the same sounds, frame by
-//! frame.
+//! map, or standing hurt with the tank holding a target, and retail Prism
+//! and Gattling Tanks that fight and then stand, and twins with the switch
+//! off, stay in the same state and play the same sounds, frame by frame.
 
 use super::{FrameEffects, Simulation, TickLane};
 use crate::map::entities::{EntityCategory, MapEntity};
@@ -317,5 +317,214 @@ fn every_visit_a_steady_fighter_would_count_changes_only_its_counters() {
         }
         frame(&mut sim, &rules);
     }
+    assert!(steady_ai_visits(&sim.idle_sleep) > 300);
+}
+
+/// Records, per Gattling loop owner, the moves of its loop and the sound
+/// events naming it, in the order the client gets them.
+#[derive(Default)]
+struct HeardLoops {
+    delivered: usize,
+    calls: Vec<(u64, String)>,
+}
+
+impl super::SoundBoundary for HeardLoops {
+    fn consume(&mut self, _: super::ClientWorld<'_>, _: &RuleSet, events: &[super::SimSoundEvent]) {
+        for event in &events[self.delivered..] {
+            let owner = match event {
+                super::SimSoundEvent::GattlingLoop { owner, .. }
+                | super::SimSoundEvent::GattlingLoopStop { owner }
+                | super::SimSoundEvent::GattlingLoopRelease { owner } => *owner,
+                _ => continue,
+            };
+            self.calls.push((owner, format!("{event:?}")));
+        }
+        self.delivered = events.len();
+    }
+
+    fn delivered(&self) -> usize {
+        self.delivered
+    }
+
+    fn update_looping_sound(
+        &mut self,
+        _: super::ClientWorld<'_>,
+        owner: u64,
+        world: crate::sim::anim_class::AnimWorldCoord,
+    ) {
+        if crate::sim::combat::gattling::gattling_sound_techno(owner).is_some() {
+            self.calls.push((owner, format!("move {world:?}")));
+        }
+    }
+}
+
+/// Retail Prism Tanks (a charge turret) and Gattling Tanks of one human
+/// house, with conscripts of the other in their reach; idle sleep on or
+/// off, turn streams on (the object pass plans steady visits) or off (the
+/// serial walk counts them). Returns the simulation and the tanks.
+fn turrets(rules: &RuleSet, sleep: bool, streams: bool) -> (Simulation, Vec<u64>, Vec<u64>) {
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 0x51EE_9000_0005, 32);
+    let russians = sim.interner.intern("Russians");
+    sim.houses_mut_for_test()
+        .get_mut(&russians)
+        .expect("the arena's computer house")
+        .set_is_human_for_test(true);
+    crate::sim::world::sim_construction::intern_rule_type_ids(&mut sim.interner, rules);
+    crate::sim::world::sim_construction::resolve_type_handles(
+        &mut sim.interner,
+        &mut sim.rule_handles,
+        rules,
+    );
+    sim.session_mut_for_test()
+        .set_game_mode(ScenarioGameMode::Skirmish);
+    // A house left without buildings loses on the first frame.
+    for (house, cell) in [("Americans", 4), ("Russians", 26)] {
+        sim.spawn_object("GAPOWR", house, cell, cell, 0, rules)
+            .expect("a plant spawns");
+    }
+    let prisms: Vec<u64> = (0..3)
+        .map(|n| {
+            sim.spawn_object("SREF", "Americans", 8 + 5 * n, 12, 0, rules)
+                .expect("a Prism Tank spawns")
+        })
+        .collect();
+    let gattlings: Vec<u64> = (0..3)
+        .map(|n| {
+            sim.spawn_object("YTNK", "Americans", 10 + 5 * n, 12, 0, rules)
+                .expect("a Gattling Tank spawns")
+        })
+        .collect();
+    for n in 0..4 {
+        sim.spawn_object("E2", "Russians", 9 + 4 * n, 17, 0, rules)
+            .expect("a conscript spawns");
+    }
+    sleep_idle_objects(&mut sim.substrate.entities, &mut sim.idle_sleep, sleep);
+    crate::sim::world::turn_streams::separate_turn_streams(&mut sim.turn_streams, streams);
+    (sim, prisms, gattlings)
+}
+
+/// One frame heard through `heard`; what it leaves: the state hash, every
+/// object, the sound events and each Gattling loop's moves and events.
+fn turret_frame(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    heard: &mut HeardLoops,
+) -> (
+    u64,
+    String,
+    String,
+    std::collections::BTreeMap<u64, Vec<String>>,
+) {
+    // Each frame delivers its own events from the first.
+    heard.delivered = 0;
+    let commands = take_due_commands(&sim.session, &mut sim.pending_commands);
+    let output = sim
+        .advance_app_frame(
+            &commands,
+            rules,
+            33,
+            TickLane::Ordinary,
+            &mut FrameEffects::for_sound(heard),
+        )
+        .expect("fixture frame completes");
+    let mut loops = std::collections::BTreeMap::<u64, Vec<String>>::new();
+    for (owner, call) in heard.calls.drain(..) {
+        loops.entry(owner).or_default().push(call);
+    }
+    (
+        sim.state_hash(),
+        // The save form, which reads a sleeping conscript as settled.
+        serde_json::to_string(&sim.substrate.entities).unwrap(),
+        format!("{:?}", output.sound_events),
+        loops,
+    )
+}
+
+/// The tanks shoot the conscripts down, then stand. A Prism Tank goes
+/// steady once its rearm countdown has run out and its charge index rests
+/// at 0, a Gattling Tank while it neither fights nor holds a timer of its
+/// visit; the count moves a Gattling's loop as its visit would. The twins
+/// match frame by frame, each loop's moves and events included, whether the
+/// object pass plans the steady visits or the serial walk counts them.
+#[test]
+fn steady_charge_turrets_and_gattlings_match_their_twins_frame_by_frame() {
+    let Some(fixture) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let rules = &fixture.rules;
+    for streams in [true, false] {
+        let (mut steady, prisms, gattlings) = turrets(rules, true, streams);
+        let (mut full, ..) = turrets(rules, false, streams);
+        let mut steady_heard = HeardLoops::default();
+        let mut full_heard = HeardLoops::default();
+        let (mut steady_prisms, mut steady_gattlings) = (0, 0);
+        let mut moves = 0;
+        for step in 0..400 {
+            let left = turret_frame(&mut steady, rules, &mut steady_heard);
+            assert_eq!(
+                left,
+                turret_frame(&mut full, rules, &mut full_heard),
+                "the twins differ after step {step} (turn streams {streams})"
+            );
+            moves += left
+                .3
+                .values()
+                .flatten()
+                .filter(|call| call.starts_with("move"))
+                .count();
+            steady_prisms += prisms.iter().filter(|&&id| steady.steady(id)).count();
+            steady_gattlings += gattlings.iter().filter(|&&id| steady.steady(id)).count();
+        }
+        // Three of each kind over 400 frames: most frames after the fight.
+        assert!(
+            steady_prisms > 100,
+            "{steady_prisms} steady Prism Tank frames (turn streams {streams})"
+        );
+        assert!(
+            steady_gattlings > 100,
+            "{steady_gattlings} steady Gattling Tank frames (turn streams {streams})"
+        );
+        assert!(
+            moves > 900,
+            "{moves} loop moves heard (turn streams {streams})"
+        );
+        let russians = steady.interner.get("Russians").expect("the arena's house");
+        let left = steady
+            .substrate
+            .entities
+            .values()
+            .filter(|entity| entity.owner() == russians && entity.health.current() > 0)
+            .count();
+        assert_eq!(
+            left, 1,
+            "the tanks shot every conscript down, the plant stands (turn streams {streams})"
+        );
+    }
+}
+
+/// Check mode runs every visit a steady Prism or Gattling Tank would count
+/// and compares.
+#[test]
+fn every_visit_a_steady_turret_would_count_changes_only_its_counters() {
+    let Some(fixture) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let rules = &fixture.rules;
+    let (mut sim, prisms, gattlings) = turrets(rules, true, false);
+    check_idle_sleep(&mut sim.idle_sleep, true);
+    let mut heard = HeardLoops::default();
+    let mut went_steady = std::collections::BTreeSet::new();
+    for _ in 0..400 {
+        turret_frame(&mut sim, rules, &mut heard);
+        went_steady.extend(
+            prisms
+                .iter()
+                .chain(&gattlings)
+                .copied()
+                .filter(|&id| sim.steady(id)),
+        );
+    }
+    assert!(prisms.iter().any(|id| went_steady.contains(id)));
+    assert!(gattlings.iter().any(|id| went_steady.contains(id)));
     assert!(steady_ai_visits(&sim.idle_sleep) > 300);
 }
