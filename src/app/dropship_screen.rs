@@ -1135,7 +1135,7 @@ pub(crate) fn render(
     }
     // TXT_DROPSHIP_CREDITS ("Credits: %d") at (W-140, H-15), yellow, and
     // TXT_DROPSHIP_START_MISSION centred at ((W-175)/2, H-15), white.
-    let credits = state.strings.label("TXT_DROPSHIP_CREDITS", "Credits: %d");
+    let credits = dropship_text(&state.strings, "TXT_DROPSHIP_CREDITS", "Credits: %d");
     let credits = credits.replace("%d", &screen.draft.money().to_string());
     text(
         &mut texts,
@@ -1145,9 +1145,11 @@ pub(crate) fn render(
         origin[1] + bg[1] - 15,
         YELLOW,
     );
-    let hint = state
-        .strings
-        .label("TXT_DROPSHIP_START_MISSION", "Press SPACE to continue");
+    let hint = dropship_text(
+        &state.strings,
+        "TXT_DROPSHIP_START_MISSION",
+        "Press SPACE to continue",
+    );
     let hint_width = renderer.bit_font.text_width(&hint) as i32;
     text(
         &mut texts,
@@ -1368,6 +1370,15 @@ pub(crate) fn render(
     }
 }
 
+/// PR 2270's `StringTable::TryFetchString(key, fallback)`: the CSF text when
+/// the table has the label, else the English fallback (no `MISSING:` text).
+fn dropship_text(strings: &crate::app::strings::Strings, key: &str, fallback: &str) -> String {
+    strings
+        .table()
+        .and_then(|table| table.get(key))
+        .map_or_else(|| fallback.to_owned(), str::to_owned)
+}
+
 /// One unit picture at `rect`, or its ID on a grey cell when it has none.
 #[allow(clippy::too_many_arguments)]
 fn picture(
@@ -1461,7 +1472,7 @@ fn tooltip(
             [1.0; 3]
         };
         (
-            strings.label("TXT_DROPSHIP_AVAILABLE", "Available: "),
+            dropship_text(strings, "TXT_DROPSHIP_AVAILABLE", "Available: "),
             format!("{left}/{maximum}"),
             color,
         )
@@ -1479,7 +1490,7 @@ fn tooltip(
     };
     let cost_line = (!fixed).then(|| {
         (
-            strings.label("TXT_DROPSHIP_COST", "Cost: "),
+            dropship_text(strings, "TXT_DROPSHIP_COST", "Cost: "),
             format!("${}", cost.abs()),
             cost_color,
         )
