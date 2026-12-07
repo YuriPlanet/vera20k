@@ -4119,7 +4119,8 @@ fn witness_kill_answers_each_commander_by_its_own_sight() {
     );
 }
 
-/// The rules of a two-computer arena whose commanders play Brutal.
+/// The rival arena with a second computer, Germans, in its third house, and
+/// its rules. [`seat_commander`] seats a house's Brutal commander.
 fn commander_arena() -> (RuleSet, Simulation) {
     use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
     use crate::sim::house_state::HouseState;
@@ -4239,14 +4240,66 @@ fn a_matchs_commanders_think_on_frames_of_their_own_from_one_profile_table() {
             "every think takes the one table"
         );
 
-        sim.interner.intern("A NAME THE TABLE NEVER SAW");
+        sim.interner.intern("A NAME NO TYPE HAS");
         let mut later: [Vec<u32>; 2] = Default::default();
         run(&mut sim, think, &mut later);
         assert_eq!(later.map(|frames| frames.len()), [1, 1]);
         assert_eq!(
             sim.commander_profiles.builds_for_test(),
-            2,
-            "a new name makes a new table"
+            1,
+            "a name that names no type keeps the table"
         );
     });
+}
+
+#[test]
+fn a_kept_profile_table_stands_while_its_rules_and_named_types_do() {
+    use crate::sim::intern::StringInterner;
+
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[InfantryTypes]\n0=E1\n1=E2\n[E1]\nStrength=125\n[E2]\nStrength=100\n",
+    ))
+    .unwrap();
+    let mut interner = StringInterner::new();
+    interner.intern("E1");
+    let mut cache = ProfilesCache::default();
+    // Whether a think's table profiles E1 and E2, and how many tables the
+    // cache has built.
+    let mut think = |interner: &StringInterner, rules: &RuleSet| {
+        let kept = cache.take(interner, rules);
+        let profiled = ["E1", "E2"].map(|name| {
+            interner
+                .get(name)
+                .is_some_and(|id| kept.table.get(id).is_some())
+        });
+        cache.keep(kept);
+        (profiled, cache.builds_for_test())
+    };
+    assert_eq!(think(&interner, &rules), ([true, false], 1));
+    assert_eq!(think(&interner, &rules), ([true, false], 1), "nothing new");
+    interner.intern("A NAME NO TYPE HAS");
+    assert_eq!(
+        think(&interner, &rules),
+        ([true, false], 1),
+        "a name that names no type keeps the table"
+    );
+    interner.intern("e2");
+    assert_eq!(
+        think(&interner, &rules),
+        ([true, true], 2),
+        "a type's name makes a new table"
+    );
+    assert_eq!(think(&interner, &rules), ([true, true], 2));
+    let copy = interner.clone();
+    assert_eq!(
+        think(&copy, &rules),
+        ([true, true], 3),
+        "another interner makes a new table"
+    );
+    let other_rules = rules.clone().with_fresh_serial();
+    assert_eq!(
+        think(&copy, &other_rules),
+        ([true, true], 4),
+        "other rules make a new table"
+    );
 }

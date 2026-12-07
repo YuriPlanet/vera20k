@@ -118,25 +118,32 @@ impl CommanderState {
     }
 
     /// A commander seated at `frame` in house `array_index` first thinks
-    /// that many frames later, wrapping at `think_frames`. Each house of a
-    /// match then thinks on a frame of its own instead of every commander on
-    /// the same one, as `HouseState::team_phase` spreads the first team
-    /// checks.
+    /// that many frames later, wrapping at `think_frames`. A match's houses
+    /// then spread their thinks over the frames instead of every commander
+    /// thinking on the same one, as `HouseState::team_phase` spreads the
+    /// first team checks.
     pub(crate) fn delay_first_think(&mut self, frame: i32, array_index: i32, think_frames: i32) {
         let phase = array_index.rem_euclid(think_frames.max(1));
         self.next_think = u32::try_from(frame.saturating_add(phase)).unwrap_or(0);
     }
+
+    /// The frame it thinks next.
+    #[cfg(test)]
+    pub(crate) fn next_think_for_test(&self) -> u32 {
+        self.next_think
+    }
 }
 
 /// The commanders' profile table ([`model::Profiles`]), kept between thinks.
-/// A match's rules don't change while it plays
-/// ([`crate::sim::runtime::SimResources::rules`]), and every rules type is
-/// interned before play, so a table stands while the interner has the names
-/// it was built with; one built before a type was interned would lack it.
-/// Never saved or hashed. A copy of the world starts without one.
+/// A table answers from its rules and from which of their objects the
+/// interner names, so one stands while the rules and the interner are the
+/// same ([`RuleSet::serial`], [`StringInterner::serial`]) and the interner
+/// names no further object; a weapon's or an anim's name interned during
+/// play keeps it. Never saved or hashed. A copy of the world starts without
+/// one.
 #[derive(Default)]
 pub(crate) struct ProfilesCache {
-    table: Option<(usize, model::Profiles)>,
+    kept: Option<KeptProfiles>,
     #[cfg(test)]
     builds: usize,
 }
@@ -147,24 +154,54 @@ impl Clone for ProfilesCache {
     }
 }
 
+/// A profile table and what it was built from.
+struct KeptProfiles {
+    table: model::Profiles,
+    rules: u64,
+    interner: u64,
+    /// How many names the interner held when the table was last checked.
+    names: usize,
+    /// How many of the rules' objects the interner named then.
+    objects: usize,
+}
+
+/// How many of `rules`' objects `interner` names: the ones
+/// [`model::Profiles::new`] profiles. An interner only ever adds names, so
+/// for the same rules and interner an equal count means the same objects.
+fn named_objects(interner: &StringInterner, rules: &RuleSet) -> usize {
+    rules
+        .all_objects()
+        .filter(|object| interner.get(&object.id).is_some())
+        .count()
+}
+
 impl ProfilesCache {
-    /// The table for `interner`'s names, with how many names it was built
-    /// with: the kept one while those are all the names, else a new one.
-    fn take(&mut self, interner: &StringInterner, rules: &RuleSet) -> (usize, model::Profiles) {
-        match self.table.take() {
-            Some(kept) if kept.0 == interner.len() => kept,
-            _ => {
-                #[cfg(test)]
-                {
-                    self.builds += 1;
-                }
-                (interner.len(), model::Profiles::new(interner, rules))
-            }
+    /// The table for `rules` and `interner`: the kept one while it answers
+    /// for them, else a new one.
+    fn take(&mut self, interner: &StringInterner, rules: &RuleSet) -> KeptProfiles {
+        if let Some(mut kept) = self.kept.take()
+            && kept.rules == rules.serial()
+            && kept.interner == interner.serial()
+            && (kept.names == interner.len() || kept.objects == named_objects(interner, rules))
+        {
+            kept.names = interner.len();
+            return kept;
+        }
+        #[cfg(test)]
+        {
+            self.builds += 1;
+        }
+        KeptProfiles {
+            table: model::Profiles::new(interner, rules),
+            rules: rules.serial(),
+            interner: interner.serial(),
+            names: interner.len(),
+            objects: named_objects(interner, rules),
         }
     }
 
-    fn keep(&mut self, table: (usize, model::Profiles)) {
-        self.table = Some(table);
+    fn keep(&mut self, kept: KeptProfiles) {
+        self.kept = Some(kept);
     }
 
     /// How many tables were built.
@@ -434,7 +471,7 @@ impl Simulation {
         if due.is_empty() {
             return false;
         }
-        let (names, mut profiles) = self.commander_profiles.take(&self.interner, rules);
+        let mut profiles = self.commander_profiles.take(&self.interner, rules);
         let mut spawned = false;
         for (owner, forces, production) in due {
             let (tuning, reopen_naval) = {
@@ -461,7 +498,7 @@ impl Simulation {
             let Some(house) = self.houses.get_mut(&owner) else {
                 continue;
             };
-            profiles.focus_fire = tuning.focus_fire;
+            profiles.table.focus_fire = tuning.focus_fire;
             let Some(saved) = house.vera_commander_mut() else {
                 continue;
             };
@@ -469,7 +506,14 @@ impl Simulation {
             // One draw of the match's RNG for the think's choices.
             let dice = Dice::new(self.scenario_rng.next_u32());
             let groups = think(
-                self, rules, &profiles, &tuning, owner, &mut state, dice, forces,
+                self,
+                rules,
+                &profiles.table,
+                &tuning,
+                owner,
+                &mut state,
+                dice,
+                forces,
             );
             state.next_think = frame.saturating_add(tuning.think_frames.max(1) as u32);
             let wanted = state.wanted_building;
@@ -494,7 +538,7 @@ impl Simulation {
                 spawned |= self.apply_house_order_groups(groups, rules, effects);
             }
         }
-        self.commander_profiles.keep((names, profiles));
+        self.commander_profiles.keep(profiles);
         spawned
     }
 
@@ -662,7 +706,7 @@ fn think(
         .copied()
         .filter(|&cell| !state.memory.start_seen(cell))
         .collect();
-    if frame == 0 || unexplored_before != unexplored.len() {
+    if frame < tuning.think_frames.max(1) as u32 || unexplored_before != unexplored.len() {
         log.push(format!(
             "start places {:?}, not yet seen {:?}",
             view.starts, unexplored

@@ -1731,6 +1731,33 @@ impl HouseState {
         }
     }
 
+    /// [`Self::select_vera_commander`] at `frame` for the house at
+    /// `array_index`: a commander seated here first thinks `array_index`
+    /// frames on, wrapping at its `ThinkFrames=`
+    /// ([`CommanderState::delay_first_think`]). One already seated keeps its
+    /// time.
+    ///
+    /// [`CommanderState::delay_first_think`]: crate::sim::vera_commander::CommanderState::delay_first_think
+    fn seat_vera_commander(
+        &mut self,
+        rules: &crate::rules::ruleset::RuleSet,
+        array_index: i32,
+        frame: i32,
+    ) {
+        let seated = self.vera_commander.is_some();
+        self.select_vera_commander(rules);
+        if !seated && self.vera_commander.is_some() {
+            let tuning = self
+                .ai_rules(rules)
+                .vera_brain_tuning()
+                .cloned()
+                .unwrap_or_default();
+            if let Some(commander) = self.vera_commander_mut() {
+                commander.delay_first_think(frame, array_index, tuning.think_frames);
+            }
+        }
+    }
+
     /// Resume the VERA team controller used before the Brutal commander.
     pub(crate) fn keep_team_ai(&mut self) {
         self.vera_commander = None;
@@ -1741,12 +1768,16 @@ impl HouseState {
         self.bench_handicap
     }
 
-    /// Puts `handicap` on this house for a sim-bench run, and takes its
-    /// income cut from the credits it starts with.
+    /// Puts `handicap` on this house, at `array_index`, for a sim-bench run
+    /// at `frame`, and takes its income cut from the credits it starts with.
+    /// A commander it seats first thinks as the launch's do
+    /// ([`Self::seat_vera_commander`]).
     pub(crate) fn set_bench_handicap(
         &mut self,
         handicap: BenchHandicap,
         rules: &crate::rules::ruleset::RuleSet,
+        array_index: i32,
+        frame: i32,
     ) {
         let handicap = BenchHandicap {
             income_cut: handicap.income_cut.min(100),
@@ -1759,7 +1790,7 @@ impl HouseState {
         // started with less.
         self.economy.add_credits(-cut);
         self.bench_handicap = handicap;
-        self.select_vera_commander(rules);
+        self.seat_vera_commander(rules, array_index, frame);
     }
 
     /// VERA AI's commander state (docs/en/vera-ai.md).
@@ -1807,18 +1838,7 @@ impl HouseState {
         frame: i32,
     ) {
         self.ai_profile = profile;
-        let seated = self.vera_commander.is_some();
-        self.select_vera_commander(rules);
-        if !seated && self.vera_commander.is_some() {
-            let tuning = self
-                .ai_rules(rules)
-                .vera_brain_tuning()
-                .cloned()
-                .unwrap_or_default();
-            if let Some(commander) = self.vera_commander_mut() {
-                commander.delay_first_think(frame, array_index, tuning.think_frames);
-            }
-        }
+        self.seat_vera_commander(rules, array_index, frame);
         if profile == crate::rules::vera_ai::AiProfile::Original {
             return;
         }

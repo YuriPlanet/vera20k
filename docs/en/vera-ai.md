@@ -166,9 +166,13 @@ shipyard when a suitable shoreline comes within its construction radius.
 
 The commander reevaluates its next actions every `ThinkFrames=` frames.
 Each computer's commander takes its own frame for this, so a match's
-commanders don't all think on one frame: the computer in the first slot
-thinks first on the match's first frame, the one in the second slot a frame
-later, and so on, starting over after `ThinkFrames=` slots.
+commanders don't all think on one frame. A commander first thinks as many
+frames into the match as its house's place in the match's list of houses,
+where the players and observers come first, starting over after
+`ThinkFrames=` places. With one player, the first computer first thinks on
+frame 1, the second on frame 2, and so on. A LAN game runs the commanders
+only on the frames it sends orders on, so there the computers whose frames
+fall between two of those think together on the next one.
 
 - **Reads the match.** It counts its own army and remembers each enemy unit
   and building it has seen, for `MemoryFrames=` after it last saw a unit.
@@ -453,4 +457,5 @@ All eight undecided games against the previous VERA AI were played as Yuri.
   army, fliers, ships, engineers, superweapons, spies, and MCV expansion/coastal relocation,
   `groups.rs` follows the enemy groups it sees and leads its hunts, and
   `mod.rs` runs each think and keeps its `CommanderState` in the house, so a
-  save keeps it. `BrainTuning` in `vera_ai.rs` reads `[VeraAIBrain]`.
+  save keeps it. The thinks share one table of every type's profile
+  (`ProfilesCache`), kept until the rules or the interned types change. `BrainTuning` in `vera_ai.rs` reads `[VeraAIBrain]`.
