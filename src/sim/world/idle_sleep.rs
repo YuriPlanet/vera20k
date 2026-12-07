@@ -216,6 +216,13 @@ impl Simulation {
     pub fn steady_ai_visits(&self) -> u64 {
         steady_ai_visits(&self.idle_sleep)
     }
+
+    /// How many fire decisions Phase 3 of the object pass offered to its
+    /// serial visits so far, and how many the visits took
+    /// (`combat::parallel_fire::FireAnswers`).
+    pub fn fire_answer_counts(&self) -> (u64, u64) {
+        self.fire_answers.counts()
+    }
 }
 
 /// How many steady objects' AI visits were counted instead of run so far

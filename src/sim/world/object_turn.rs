@@ -2284,6 +2284,11 @@ impl Simulation {
                         &post_plans,
                     )
                 };
+                // From here every write of an entity stamps it, so a deferred
+                // shooter's fire visit can tell whether the decision made for
+                // it above still holds (`parallel_fire::FireAnswers`). The
+                // pure plans just applied write nothing a fire decision reads.
+                self.substrate.entities.begin_pass();
                 if !sound_updates.is_empty() {
                     for (slot, stable_id) in sound_updates {
                         if let Some((_, entity)) =
@@ -2311,7 +2316,7 @@ impl Simulation {
                         }
                     }
                 }
-                for idx in deferred_post {
+                for (idx, fire_answer) in deferred_post {
                     let candidate = candidates[idx];
                     let stable_id = candidate.id;
                     let survived = post_survived.get(idx).copied().unwrap_or(false);
@@ -2328,6 +2333,8 @@ impl Simulation {
                         stable_id,
                         PHASE_POST_MOVE_RNG_SALT,
                     );
+                    self.fire_answers
+                        .offer(&self.substrate.entities, stable_id, fire_answer);
                     let visited = visit_live_object(
                         self,
                         stable_id,
@@ -2341,6 +2348,7 @@ impl Simulation {
                         &mut object_ctx,
                         &mut outcome,
                     );
+                    self.fire_answers.withdraw();
                     leave_turn_stream(&mut self.scenario_rng, *self.turn_streams, stable_id);
                     if let Err(error) = visited {
                         walked = Err(error);

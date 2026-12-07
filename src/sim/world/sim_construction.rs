@@ -251,6 +251,7 @@ impl Simulation {
             reveal_viewers: Default::default(),
             civilian_house_memo: Default::default(),
             kill_witnesses: Default::default(),
+            fire_answers: Default::default(),
             commander_profiles: Default::default(),
             expiry_listeners: Default::default(),
             path_batch: Forked::new(None),

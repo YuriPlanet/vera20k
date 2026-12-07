@@ -1249,6 +1249,11 @@ pub struct Simulation {
     /// serialized or hashed.
     #[serde(skip)]
     pub(crate) kill_witnesses: Forked<crate::sim::vera_commander::KillWitnesses>,
+    /// The fire decision Phase 3 of the object pass made for the shooter
+    /// whose serial visit is running (`combat::parallel_fire::FireAnswers`);
+    /// never serialized or hashed.
+    #[serde(skip)]
+    pub(crate) fire_answers: Forked<crate::sim::combat::parallel_fire::FireAnswers>,
     /// The VERA commanders' profile table, kept between thinks
     /// (`vera_commander::ProfilesCache`); never serialized or hashed.
     #[serde(skip)]
