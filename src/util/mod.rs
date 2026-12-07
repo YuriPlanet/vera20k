@@ -11,6 +11,7 @@
 pub const GAME_STACK_BYTES: usize = 8 << 20;
 
 pub mod ares_launch;
+pub mod launch_ticket;
 pub mod archive_names;
 pub mod base64;
 pub mod android_ime;

@@ -63,6 +63,10 @@ impl CustomMusicLibrary {
         self.tracks.len()
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.tracks.is_empty()
+    }
+
     /// Catalog-style entry for a virtual index past the retail catalog.
     pub fn entry(&self, index: usize) -> Option<&ThemeEntry> {
         self.tracks.get(index).map(|track| &track.entry)

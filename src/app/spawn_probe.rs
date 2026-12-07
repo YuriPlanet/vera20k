@@ -75,6 +75,9 @@ pub(crate) struct ProbeReport {
     /// start as one House (docs/en/spawn.md, "Shared starts"). An older build's
     /// report lacks the field, and that build refuses a shared start.
     pub shared_starts: bool,
+    /// This build reads a shared start in Cooperative too. An older build's
+    /// report lacks the field, and that build refuses one there.
+    pub cooperative_shared_starts: bool,
     /// `--room`'s agreement (docs/en/spawn.md, "Online rooms"); absent
     /// without it.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -453,6 +456,7 @@ pub(crate) fn probe(
         generate_map: true,
         max_offline_houses: crate::skirmish_launch::SKIRMISH_MAX_SLOT_COUNT as u8,
         shared_starts: true,
+        cooperative_shared_starts: true,
         room,
     })
 }
@@ -1002,6 +1006,7 @@ mod tests {
             generate_map: true,
             max_offline_houses: 120,
             shared_starts: true,
+            cooperative_shared_starts: true,
             room: None,
         };
         let value = serde_json::to_value(&report).unwrap();
@@ -1013,6 +1018,7 @@ mod tests {
                 "build_identity",
                 "campaigns",
                 "colors",
+                "cooperative_shared_starts",
                 "countries",
                 "game_modes",
                 "generate_map",
@@ -1051,6 +1057,7 @@ mod tests {
         assert!(value["version"].is_string());
         assert_eq!(value["generate_map"], true);
         assert_eq!(value["shared_starts"], true);
+        assert_eq!(value["cooperative_shared_starts"], true);
         // docs/en/spawn.md "Online rooms": a probe given `--room` adds what
         // its game reports to that room.
         let room = ProbeReport {

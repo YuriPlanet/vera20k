@@ -889,3 +889,47 @@ fn file_inputs_hash_follows_what_the_simulation_reads_from_files() {
         assert_eq!(drawn, base, "{what}");
     }
 }
+
+#[test]
+fn simulation_config_hash_covers_shield_warheads_and_decloak() {
+    let make = |extra: &str| {
+        RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[WarheadTypes]\n0=WH\n[WH]\nVerses=100%,100%,100%\n{extra}"
+        )))
+        .expect("shield hash rules")
+    };
+    let phobos = make("[General]\nPhobos=yes\n");
+    assert_ne!(
+        phobos.simulation_config_hash(),
+        make("[General]\nPhobos=yes\nShield.Penetrate=yes\n").simulation_config_hash(),
+        "a warhead shield override changes the simulation configuration"
+    );
+    assert_ne!(
+        phobos.simulation_config_hash(),
+        make("[General]\nPhobos=yes\nDecloakDamagedTargets=no\n").simulation_config_hash(),
+        "turning decloak off changes the simulation configuration"
+    );
+}
+
+#[test]
+fn simulation_config_hash_covers_health_bar_switches() {
+    let make = |extra: &str| {
+        RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[General]\nPhobos=yes\n[VehicleTypes]\n0=TEST\n[TEST]\nStrength=100\n{extra}"
+        )))
+        .expect("health bar hash rules")
+    };
+    let plain = make("");
+    for key in [
+        "HealthBar.Permanent=yes\n",
+        "HealthBar.Hide=yes\n",
+        "HealthBar.HidePips=yes\n",
+        "HealthBar.Permanent.PipScale=yes\n",
+    ] {
+        assert_ne!(
+            plain.simulation_config_hash(),
+            make(key).simulation_config_hash(),
+            "{key}"
+        );
+    }
+}

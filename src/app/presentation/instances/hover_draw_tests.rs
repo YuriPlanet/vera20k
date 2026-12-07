@@ -70,7 +70,6 @@ fn body_slope(
     unit_render_slope_state(
         Some(terrain),
         &on(terrain, entity),
-        0,
         EntityDrawBand::Ground,
         angles,
     )

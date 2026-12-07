@@ -702,7 +702,8 @@ impl View {
                 if in_sight {
                     forgotten.push((object.type_id, object.cell));
                     // Real witnessed building kills (including `YAREFN`) are
-                    // credited and removed at kill time by `witness_kill`. A
+                    // credited and removed by `credit_witnessed_kills`, as
+                    // they happen or at the end of the object pass. A
                     // `mobile_refinery` disappearing without a terminal kill
                     // packed up into its mobile miner, so never fake-credit it.
                     let mobile_refinery = profiles
@@ -715,8 +716,9 @@ impl View {
                 }
                 return !in_sight;
             }
-            // Real mobile unit deaths are credited at kill time by
-            // `witness_kill` when fairly seen; never infer death from
+            // Real mobile unit deaths are credited by
+            // `credit_witnessed_kills` when fairly seen, as they happen or
+            // at the end of the object pass; never infer death from
             // `entities.get(id) == None` here (that would leak fogged/gapped
             // deaths or fake-credit morphs like MCV/SMIN deploy). If an enemy
             // unit was captured or mind-controlled into our own/visible-allied
