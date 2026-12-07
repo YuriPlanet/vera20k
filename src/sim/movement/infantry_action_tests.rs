@@ -844,3 +844,71 @@ fn a_default_arm_refusal_answers_as_the_sequencer_acts() {
     }
     assert!(refused >= 4 && started >= 20, "{refused} refused, {started} started");
 }
+
+/// [`forced_do_action_refused`] answers as `Do_Action` acts on the moving
+/// requests too, which the default arm makes while the man walks: Walk and
+/// Crawl asked by force of every action, standing and lying down, calm and
+/// at fear 250, where Walk becomes Panic (`0x0051D8F5`). Where it answers a
+/// refusal, `Do_Action` refuses and leaves the world's hash as it was;
+/// where it answers none, `Do_Action` takes the action.
+#[test]
+fn a_forced_walk_or_crawl_refusal_answers_as_do_action_acts() {
+    let (mut refused, mut taken, mut panicked) = (0, 0, 0);
+    for doing in 0..crate::rules::infantry_sequence::NATIVE_SEQUENCE_NAMES.len() as i32 {
+        for requested in [DO_WALK, DO_CRAWL] {
+            for prone in [false, true] {
+                for fear in [0, 250] {
+                    let Some((mut sim, rules, id)) = finished_loop(doing, prone, fear) else {
+                        continue;
+                    };
+                    let actor = sim.substrate.entities.get(id).unwrap();
+                    let sequences = sim.interner.animation_sequence_in_category(
+                        actor.type_ref(),
+                        crate::rules::object_type::ObjectCategory::Infantry,
+                        &rules,
+                    );
+                    let object = sim.interner.object_type(actor.type_ref(), &rules).unwrap();
+                    let answer = forced_do_action_refused(
+                        actor,
+                        sequences,
+                        object.movement_zone,
+                        object.crawls,
+                        fear,
+                        || {
+                            crate::sim::movement::air_movement::is_high_flying(
+                                actor,
+                                sim.map.resolved_terrain.as_ref(),
+                                Some((&rules, &sim.interner)),
+                            )
+                        },
+                        requested,
+                    );
+                    let before = sim.state_hash();
+                    let case = format!("Doing {doing}, asked {requested}, prone {prone}, fear {fear}");
+                    let taken_now = sim
+                        .infantry_do_action(id, requested, true, &rules)
+                        .unwrap_or_else(|error| panic!("{case}: {error}"));
+                    match answer {
+                        Some(true) => {
+                            refused += 1;
+                            assert!(!taken_now, "{case}");
+                            assert_eq!(sim.state_hash(), before, "{case}");
+                        }
+                        Some(false) => {
+                            taken += 1;
+                            assert!(taken_now, "{case}");
+                            let now = sim.substrate.entities.get(id).unwrap();
+                            let now_doing = now.mission_leaf.as_infantry().unwrap().doing();
+                            panicked += usize::from(now_doing == DO_PANIC && requested == DO_WALK);
+                        }
+                        None => panic!("{case}: neither amphibious nor a slave"),
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        refused >= 4 && taken >= 40 && panicked >= 20,
+        "{refused} refused, {taken} taken, {panicked} panicked"
+    );
+}

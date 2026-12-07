@@ -591,7 +591,7 @@ fn hover_starts_past_zero(sequences: Option<&crate::rules::animation_sequence::S
 /// Paradrop (`0x0051D722`), Down needs `Crawls=` (`0x0051D77A`), or, after
 /// the airborne and fear remaps (`0x0051D8BF..0x0051D906`), the action
 /// asked for is the one playing (`0x0051D9C7`). `high_flying` answers the
-/// airborne test (vtable `+0x54`) when it is asked.
+/// airborne test (vtable `+0x54`), asked of every Ready that gets this far.
 ///
 /// `None` when the answer turns on more than the infantryman and his type:
 /// an AmphibiousDestroyer's water state is written before any refusal
@@ -622,10 +622,13 @@ pub(crate) fn forced_do_action_refused(
         return None;
     }
     let mut requested = requested;
+    // The airborne test before the bridge and the Hover record, as the
+    // serial Do_Action asks it of a Ready (gamemd's call at `0x0051D8C3`
+    // precedes both): a lookup it stamps sends the man to the serial walk.
     if requested == DO_READY
+        && high_flying()
         && !actor.on_bridge()
         && hover_starts_past_zero(sequences)
-        && high_flying()
     {
         requested = DO_HOVER;
     }

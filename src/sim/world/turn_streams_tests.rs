@@ -256,11 +256,16 @@ fn finished_loops_stay_on_the_parallel_plan_with_the_same_frames() {
             })
             .collect();
         crate::sim::combat::parallel_fire::serial_default_arm_for_test(false);
-        (hashes, loops_over)
+        (hashes, loops_over, sim.finished_loops_planned())
     };
-    let (planned, loops_over) = fight(false);
+    let (planned, loops_over, side_by_side) = fight(false);
     assert!(loops_over > 300, "{loops_over} loops over at a frame's end");
-    let (serial, _) = fight(true);
+    assert!(
+        side_by_side > 100,
+        "{side_by_side} finished loops planned side by side"
+    );
+    let (serial, _, none) = fight(true);
+    assert_eq!(none, 0, "the switch sends every finished loop to the serial walk");
     let first_apart = planned.iter().zip(&serial).position(|(a, b)| a != b);
     assert_eq!(first_apart, None, "the first frame that differs");
 }

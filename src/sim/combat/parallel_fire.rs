@@ -147,6 +147,10 @@ pub(crate) struct FireAnswers {
     offered: Option<(u64, FireAnswer)>,
     /// Decisions offered and decisions taken so far, for sim-bench.
     counts: (u64, u64),
+    /// Infantrymen whose action's loop was over that the pass planned side
+    /// by side so far ([`PostTurnPlan::PureInfantry`]'s `loop_over`), for
+    /// sim-bench and tests.
+    finished_loops: u64,
     /// Tests: offer nothing, so every fire visit decides again.
     #[cfg(test)]
     off: bool,
@@ -186,6 +190,29 @@ impl FireAnswers {
     /// How many decisions were offered and how many taken so far.
     pub(crate) fn counts(&self) -> (u64, u64) {
         self.counts
+    }
+
+    /// Count the infantrymen of one pass's `plans` whose finished loop was
+    /// planned side by side.
+    pub(crate) fn note_finished_loops(&mut self, plans: &[PostTurnPlan]) {
+        self.finished_loops += plans
+            .iter()
+            .filter(|plan| {
+                matches!(
+                    plan,
+                    PostTurnPlan::PureInfantry {
+                        loop_over: true,
+                        ..
+                    }
+                )
+            })
+            .count() as u64;
+    }
+
+    /// How many infantrymen whose action's loop was over the passes planned
+    /// side by side so far.
+    pub(crate) fn finished_loops(&self) -> u64 {
+        self.finished_loops
     }
 
     /// Drop the offer, once its visit has ended.
@@ -251,6 +278,9 @@ pub(crate) enum PostTurnPlan {
         slot: EntitySlot,
         decrement_fear: bool,
         sleep: Option<(u32, u8)>,
+        /// His action's loop was over and the sequencer's default arm asked
+        /// for the action playing, which `Do_Action` refuses.
+        loop_over: bool,
     },
     /// Needs serial `visit_live_object(PostMovement)`.
     Deferred,
@@ -335,6 +365,7 @@ pub(crate) fn apply_pure_post_turn_batch(
                 slot,
                 decrement_fear,
                 sleep,
+                loop_over: _,
             } => {
                 if collect_sound_ids {
                     sound_updates.push((slot, candidate.id));
@@ -1090,6 +1121,7 @@ fn compute_pure_infantry(
         slot,
         decrement_fear,
         sleep,
+        loop_over: complete,
     }
 }
 
@@ -1687,6 +1719,7 @@ mod tests {
                 slot: candidates[0].slot,
                 decrement_fear: false,
                 sleep: None,
+                loop_over: false,
             }
         );
         assert_eq!(plans[1], PostTurnPlan::Deferred);
@@ -1696,6 +1729,7 @@ mod tests {
                 slot: candidates[2].slot,
                 decrement_fear: true,
                 sleep: None,
+                loop_over: false,
             }
         );
         assert_eq!(plans[3], PostTurnPlan::Deferred);
@@ -1827,6 +1861,7 @@ mod tests {
                 slot: candidates[0].slot,
                 decrement_fear: true,
                 sleep: None,
+                loop_over: false,
             }
         );
         assert_eq!(plans[1], PostTurnPlan::Deferred);
@@ -1837,6 +1872,7 @@ mod tests {
                 slot: candidates[3].slot,
                 decrement_fear: false,
                 sleep: None,
+                loop_over: false,
             }
         );
         assert_eq!(plans[4], PostTurnPlan::Deferred);
@@ -1846,6 +1882,7 @@ mod tests {
                 slot: candidates[5].slot,
                 decrement_fear: true,
                 sleep: None,
+                loop_over: false,
             }
         );
     }

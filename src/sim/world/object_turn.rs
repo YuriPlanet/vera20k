@@ -2271,6 +2271,7 @@ impl Simulation {
                             &post_survived,
                         )
                     };
+                    self.fire_answers.note_finished_loops(&post_plans);
                     let collect_sound_ids = object_ctx.effects.has_sound_boundary();
                     crate::sim::combat::parallel_fire::apply_pure_post_turn_batch(
                         &mut self.substrate.entities,
