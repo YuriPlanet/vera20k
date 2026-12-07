@@ -82,10 +82,9 @@ impl App {
             && process_assets.client_campaigns().is_none();
         match process_assets.manager() {
             Some(assets) if ares => {
+                let uimd = crate::rules::retail_sources::select_uimd(assets);
                 let settings =
-                    CampaignMenuSettings::from_uimd_bytes(assets.get_ref("UIMD.INI"), |image| {
-                        assets.contains(image)
-                    });
+                    CampaignMenuSettings::from_uimd(uimd.as_ref(), |image| assets.contains(image));
                 if settings.list.list() {
                     let campaigns = process_assets.campaigns();
                     CampaignMenu::AresList(AresCampaignList::new(settings.list, campaigns))
