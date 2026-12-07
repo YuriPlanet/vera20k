@@ -37,22 +37,23 @@
 //! a Foot whose new route is blocked at its first step by a moving friendly
 //! re-paths a frame later.
 //!
-//! A refused step's recursion never waits. Its no-queue request, Walk's
-//! admission retry (Process argument 0 at 0x75B716, 0x75BABB and 0x75BC04,
-//! which expires the timer) or a Drive/Ship Process_Movement re-entry (a
-//! retry's (0, 0) at Drive 0x4B397F, 0x4B4480 and 0x4B4552, the last after
-//! the 0x4B4541 tail expires the timer, Ship 0x6A2FCE, 0x6A3AAC and
-//! 0x6A3B7E; or the second stage's code-4/5 re-entry, which clears the path,
-//! Drive 0x4B41B3..0x4B41F7, Ship 0x6A37DF..0x6A3823), searches in that call,
-//! at the Foot's own turn and in native order, as without batching. It takes
-//! this frame's answer only when it is the Foot's first request that frame
-//! and the answer fits. So a Foot whose next cell refuses it re-paths and
-//! goes on along the new route in that call, turning first when the route
-//! needs it, as native does, instead of standing a frame with its head
-//! cleared. Beside cliffs and hills that is common: the corner cuts
-//! that finish a route check each cell after the first at that cell's own
-//! level (`AStarClass::Try_Diagonal_Shortcut @ 0x0042B420`), so a route can
-//! cross a step its Foot then refuses.
+//! A refused step's recursion never waits. Native retries a refused step by
+//! running the movement code again within the same call: Walk's admission
+//! retry runs Process with argument 0 (0x75B716, 0x75BABB, 0x75BC04), Drive
+//! and Ship's retries run Process_Movement(0, 0) (Drive 0x4B397F, 0x4B4480,
+//! 0x4B4552; Ship 0x6A2FCE, 0x6A3AAC, 0x6A3B7E), and their second stage's
+//! code-4/5 re-entry clears the path and runs it again (Drive
+//! 0x4B41B3..0x4B41F7, Ship 0x6A37DF..0x6A3823). The no-queue request such a
+//! recursion makes runs when the Foot's timer has run out, as native's does
+//! (Walk's retry and Drive's 0x4B4541 tail expire it first), and searches
+//! there and then, at the Foot's own turn and in native order, as without
+//! batching. Like any request that runs, it takes this frame's answer when
+//! one is left that fits its search. So a Foot whose next cell refuses it
+//! re-paths and goes on along the new route in that call, turning first
+//! when the route needs it, as native does, instead of standing a frame with
+//! its head cleared. Beside cliffs and hills that is common: the corner cuts
+//! that finish a route (0x0042B420) check each cell after the first at that
+//! cell's own level, so a route can cross a step its Foot then refuses.
 //!
 //! A waiting recursion comes only from a save of a build whose recursions
 //! waited. It registered as that recursion, and the request that takes its
@@ -179,7 +180,7 @@
 //! instrumented run of the same map was a median of about ten cells longer
 //! than the straight distance, and up to about 400. Urgency-1 re-paths and
 //! no-queue requests have no limit; in that run the largest made 3,138 and
-//! 1,471 expansions, and the largest refused step's recursion 1,221.
+//! 1,471 expansions.
 //!
 //! A code-2 re-path searches at the urgency its ladder asked when the Foot
 //! registered it, the frame native searched: 2 once the Foot's latched
@@ -790,9 +791,9 @@ impl Simulation {
     /// frame, and the request is no refused step's recursion and heads for a
     /// cell other than the Foot's own (see the module docs); otherwise it
     /// does not wait, and claims the unclaimed answer if there is one. A
-    /// code-2 re-path the last pass left
-    /// out registers at the urgency it had, and a no-queue request of a Foot
-    /// whose recursion it left out registers as that recursion.
+    /// code-2 re-path the last pass left out registers at the urgency it had,
+    /// and a no-queue request of a Foot whose recursion it left out registers
+    /// as that recursion.
     pub(super) fn defer_path_search(
         path_batch: &mut Option<PathBatch>,
         resolved_terrain: &Option<ResolvedTerrainGrid>,
