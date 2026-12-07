@@ -447,6 +447,195 @@ fn recovering_estimates_stay_on_the_parallel_plan_with_the_same_frames() {
     assert_eq!(first_apart, None, "the first frame that differs");
 }
 
+/// Idle sleep changes no result (`world::idle_sleep`): Phase 1 counts a
+/// sleeping or steady object's visit at the object's own place in Logic
+/// order, where the visit it stands for would run, so a later visitor's
+/// write (an enemy scan lowering its estimate, a shot) comes after it either
+/// way. Two sides march into each other, then scan, fire and plan; with sleep
+/// on and off every frame matches.
+#[test]
+fn idle_sleep_changes_no_frame_of_a_skirmish() {
+    let Some(fixture) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let rules = &fixture.rules;
+    let drive = |sleep: bool| {
+        let mut sim = standing_gis(rules, 0, true);
+        sim.sleep_idle_objects(sleep);
+        let mut orders = Vec::new();
+        for n in 0..6 {
+            for (kind, house, from, to) in [
+                ("MTNK", "Americans", 7, 18),
+                ("E1", "Americans", 9, 17),
+                ("HTNK", "Russians", 25, 14),
+                ("E2", "Russians", 23, 15),
+            ] {
+                let id = sim
+                    .spawn_object(kind, house, 6 + 3 * n, from, 0, rules)
+                    .expect("a soldier or tank spawns");
+                orders.push((house, id, 6 + 3 * n, to));
+            }
+        }
+        for (house, id, rx, ry) in orders {
+            let owner = sim.interner.intern(house);
+            crate::sim::world::command_schedule::queue_command(
+                &sim.session,
+                &mut sim.pending_commands,
+                &sim.local_commands,
+                &sim.dispatch_reserved_slots,
+                &mut sim.frame_command_admissions,
+                *sim.replaying_recorded_commands,
+                crate::sim::command::CommandEnvelope::new(
+                    owner,
+                    1,
+                    crate::sim::command::Command::Move {
+                        entity_id: id,
+                        target_rx: rx,
+                        target_ry: ry,
+                    },
+                ),
+            );
+        }
+        let hashes: Vec<u64> = (0..300)
+            .map(|_| {
+                frame(&mut sim, rules);
+                sim.state_hash()
+            })
+            .collect();
+        let counted = sim.steady_ai_visits() + sim.idle_sleep_counts().1;
+        (hashes, counted)
+    };
+    let (asleep, counted) = drive(true);
+    assert!(counted > 300, "{counted} visits counted with sleep on");
+    let (awake, none) = drive(false);
+    assert_eq!(none, 0, "no visit counted with sleep off");
+    let first_apart = asleep.iter().zip(&awake).position(|(a, b)| a != b);
+    assert_eq!(first_apart, None, "the first frame that differs");
+}
+
+/// A standing infantryman never sleeps on a cell that could hide him
+/// (`world::idle_sleep`): there the Behind indicator (`0x006FA24A`) asks how
+/// the screen shows him, which changes with no hand-out to him. GIs stand
+/// north-west of where an MCV deploys and sleep on from frame to frame,
+/// though each count wakes them for their later turns; the yard (4x4,
+/// OccupyHeight 3) comes up in the MCV's movement turn and hides their
+/// cells. Its placement wakes them, they stay awake, and every frame matches
+/// with sleep on and off.
+#[test]
+fn gis_behind_a_deploying_yard_stay_awake_with_the_same_frames() {
+    let Some(fixture) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let rules = &fixture.rules;
+    let drive = |sleep: bool| {
+        let mut sim = standing_gis(rules, 0, true);
+        sim.sleep_idle_objects(sleep);
+        let mcv = sim
+            .spawn_object("AMCV", "Americans", 12, 16, 0, rules)
+            .expect("an MCV spawns");
+        // The yard's foundation covers (11..=14, 15..=18); its first
+        // diagonal row behind it hides these cells.
+        let gis: Vec<u64> = [(10, 15), (10, 16), (10, 17), (11, 14), (12, 14), (13, 14)]
+            .into_iter()
+            .map(|(x, y)| {
+                sim.spawn_object("E1", "Americans", x, y, 0, rules)
+                    .expect("a GI spawns")
+            })
+            .collect();
+        let owner = sim.interner.intern("Americans");
+        let structures = |sim: &Simulation| {
+            sim.substrate
+                .entities
+                .values()
+                .filter(|entity| {
+                    entity.category() == crate::map::entities::EntityCategory::Structure
+                        && entity.owner() == owner
+                })
+                .count()
+        };
+        let plants = structures(&sim);
+        let naps = |sim: &Simulation| {
+            gis.iter()
+                .map(|&gi| sim.substrate.entities.sleeps_until(gi))
+                .collect::<Vec<_>>()
+        };
+        let mut hashes = Vec::new();
+        // A sleeper whose count wakes him for his later turns sleeps on
+        // (`parallel_ai::counted_infantry_candidate`).
+        let mut slept_on = 0;
+        let mut before = naps(&sim);
+        for _ in 0..30 {
+            frame(&mut sim, rules);
+            hashes.push(sim.state_hash());
+            let now = naps(&sim);
+            slept_on += before
+                .iter()
+                .zip(&now)
+                .filter(|(was, is)| was.is_some() && was == is)
+                .count();
+            before = now;
+        }
+        crate::sim::world::command_schedule::queue_command(
+            &sim.session,
+            &mut sim.pending_commands,
+            &sim.local_commands,
+            &sim.dispatch_reserved_slots,
+            &mut sim.frame_command_admissions,
+            *sim.replaying_recorded_commands,
+            crate::sim::command::CommandEnvelope::new(
+                owner,
+                sim.session.tick() + 1,
+                crate::sim::command::Command::DeployMcv { entity_id: mcv },
+            ),
+        );
+        let sleeping = |sim: &Simulation| {
+            gis.iter()
+                .filter(|&&gi| sim.substrate.entities.sleeps_until(gi).is_some())
+                .count()
+        };
+        let mut asleep_as_it_came_up = None;
+        for _ in 0..150 {
+            let asleep = sleeping(&sim);
+            let before = structures(&sim);
+            frame(&mut sim, rules);
+            hashes.push(sim.state_hash());
+            if structures(&sim) > before && asleep_as_it_came_up.is_none() {
+                asleep_as_it_came_up = Some(asleep);
+            }
+        }
+        // The Behind indicator's question: does each GI's Cell hide him
+        // (`cell_hides_objects`)? The fixture loads no asset bindings, so the
+        // indicator's spawn fails at each visit, taking an ID all the same
+        // (`techno_ai::behind_indicator_step`), and no GI holds the Anim.
+        let hidden = gis
+            .iter()
+            .filter(|&&gi| {
+                sim.substrate.entities.get(gi).is_some_and(|entity| {
+                    sim.substrate
+                        .cell_hides_objects(entity.position.rx(), entity.position.ry())
+                })
+            })
+            .count();
+        let yard = structures(&sim) > plants;
+        (hashes, yard, slept_on, asleep_as_it_came_up, sleeping(&sim), hidden)
+    };
+    let (asleep_frames, yard, slept_on, asleep, sleeping_after, hidden) = drive(true);
+    assert!(yard, "the MCV deploys");
+    assert!(slept_on > 0, "sleeping GIs sleep on from frame to frame");
+    assert!(
+        asleep.is_some_and(|asleep| asleep > 0),
+        "GIs sleep as the yard comes up: {asleep:?}"
+    );
+    let (awake_frames, ..) = drive(false);
+    let first_apart = asleep_frames
+        .iter()
+        .zip(&awake_frames)
+        .position(|(a, b)| a != b);
+    assert_eq!(first_apart, None, "the first frame that differs");
+    assert_eq!(hidden, 6, "the yard hides every GI's Cell");
+    assert_eq!(sleeping_after, 0, "no GI sleeps behind the yard");
+}
+
 /// A pending voice is one peer's: the sound player names the units whose
 /// line waits on their next visit, and only on the peer that hears them.
 /// A peer whose player hears every American unit's voice plays every frame
