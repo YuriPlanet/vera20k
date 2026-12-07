@@ -271,13 +271,15 @@ pub fn probe_relays(targets: &[ProbeTarget], cancelled: &dyn Fn() -> bool) -> Ve
 /// A relay on loopback for the probe tests here and in the client's request
 /// loop.
 #[cfg(any(test, feature = "test-support"))]
-#[allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    reason = "a test fixture"
-)]
 pub mod test_support {
+    // Inside the module, so the source guards see the gate on `mod` itself.
+    #![allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        reason = "a test fixture"
+    )]
+
     use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
     use std::sync::{
         Arc, Mutex,
