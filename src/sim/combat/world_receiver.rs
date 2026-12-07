@@ -1540,7 +1540,6 @@ fn commit_entity(
         // before gamemd's receiver body and replaces `args->Damage` with the
         // surviving damage. The stage owns the mutation here, before the
         // otherwise-immutable resolver is entered.
-        #[cfg(feature = "phobos")]
         let shield_receipt = {
             let warhead = world.interner.warhead_type(event.warhead_ref, rules);
             let target = world.substrate.entities.get(target_id);
@@ -1571,11 +1570,9 @@ fn commit_entity(
                 _ => None,
             }
         };
-        #[cfg(feature = "phobos")]
         if let Some(receipt) = &shield_receipt {
             caller_damage.write(&mut world.voxel_type_damage, rules, receipt.remaining);
         }
-        #[cfg(feature = "phobos")]
         if shield_receipt
             .as_ref()
             .is_some_and(|receipt| receipt.shield_damage_positive)
@@ -1599,23 +1596,17 @@ fn commit_entity(
             );
         }
 
-        #[cfg(feature = "phobos")]
         let ares_initially_positive = shield_receipt
             .as_ref()
             .map_or(event.damage > 0, |receipt| receipt.remaining > 0);
-        #[cfg(not(feature = "phobos"))]
-        let ares_initially_positive = event.damage > 0;
         // Wasm module `DamageIncoming` (RFC 0001 appendix 4.5, preview):
         // after the infantry head, Foot's parasite prefix and the Phobos
         // shield, before the Unkillable arm (death prevention), the subject
         // armor divides and their minimum of 1. Without Phobos this is the
         // same point: the receiver body's entry.
-        #[cfg(feature = "phobos")]
         let incoming = shield_receipt
             .as_ref()
             .map_or(event.damage, |receipt| receipt.remaining);
-        #[cfg(not(feature = "phobos"))]
-        let incoming = event.damage;
         let decided_incoming = super::damage_incoming::damage_incoming_ask(
             &world.substrate.entities,
             &world.interner,
@@ -1633,7 +1624,6 @@ fn commit_entity(
         if let Some(decided) = decided_incoming {
             caller_damage.write(&mut world.voxel_type_damage, rules, decided);
         }
-        #[cfg(feature = "phobos")]
         let post_shield_input = decided_incoming.unwrap_or(incoming);
         // The Phobos wrapper's Unkillable arm runs after the shield and
         // before the original ReceiveDamage body.
@@ -1653,6 +1643,8 @@ fn commit_entity(
         if unkillable_clamp {
             caller_damage.write(&mut world.voxel_type_damage, rules, 0);
         }
+        #[cfg(not(feature = "phobos"))]
+        let unkillable_clamp = false;
         // Phobos TechnoClass_ReceiveDamage_ArmorMultiplier (0x00701966): the
         // effects' armor chances belong to the positive, defended divide on
         // the post-shield damage. `None` keeps the cached unrestricted product.
@@ -1689,7 +1681,7 @@ fn commit_entity(
                     &mut world.waves,
                     &world.houses,
                     &mut world.map.resolved_terrain,
-                    &world.map.shared_cell_dummy,
+                    &mut world.map.shared_cell_dummy,
                     &mut world.map.overlay_grid,
                     &mut world.map.smudge_grid,
                     &mut world.dirty_cells,
@@ -1703,20 +1695,19 @@ fn commit_entity(
                 None
             }
         };
-        #[cfg(feature = "phobos")]
-        let (receiver_input, skip_low_damage_check) = if unkillable_clamp {
-            (0, true)
+        #[cfg(not(feature = "phobos"))]
+        let receiver_ae_armor = None;
+        let receiver_input = if unkillable_clamp {
+            0
         } else {
-            (
-                post_shield_input,
-                // A module's 0 suppresses the minimum as the shield's does.
-                decided_incoming == Some(0)
-                    || shield_receipt
-                        .as_ref()
-                        .is_some_and(|receipt| receipt.remaining == 0),
-            )
+            post_shield_input
         };
-        #[cfg(feature = "phobos")]
+        // A module's 0 suppresses the minimum as the shield's does.
+        let skip_low_damage_check = unkillable_clamp
+            || decided_incoming == Some(0)
+            || shield_receipt
+                .as_ref()
+                .is_some_and(|receipt| receipt.remaining == 0);
         let receiver_outcome = resolve_receive_damage_with_input(
             event,
             &world.substrate.entities,
@@ -1730,39 +1721,7 @@ fn commit_entity(
             receiver_input,
             skip_low_damage_check,
             receiver_ae_armor,
-        );
-        // A module's incoming damage enters as the shield's surviving damage
-        // does; its 0 suppresses the minimum.
-        #[cfg(not(feature = "phobos"))]
-        let receiver_outcome = match decided_incoming {
-            Some(decided) => resolve_receive_damage_with_input(
-                event,
-                &world.substrate.entities,
-                rules,
-                &world.interner,
-                &world.houses,
-                &world.house_alliances,
-                scenario_no_damage,
-                current_tick,
-                world.map.resolved_terrain.as_ref(),
-                decided,
-                decided == 0,
-                None,
-            ),
-            None => resolve_receive_damage(
-                event,
-                &world.substrate.entities,
-                rules,
-                &world.interner,
-                &world.houses,
-                &world.house_alliances,
-                scenario_no_damage,
-                current_tick,
-                world.map.resolved_terrain.as_ref(),
-                None,
-            ),
-        };
-        // Techno701ADB..701B62 precedes bunker/warhead/Object gates, even
+        ); // Techno701ADB..701B62 precedes bunker/warhead/Object gates, even
         // when those gates suppress the HP write. It also runs for healing
         // and IgnoreDefenses; only the earlier receiver exits skip it.
         if let Some(damage) =
