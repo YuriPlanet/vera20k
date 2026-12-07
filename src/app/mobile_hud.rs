@@ -281,6 +281,9 @@ const DOUBLE_TAP_MS: f64 = 350.0;
 thread_local! {
     static PUBLISHED: std::cell::RefCell<Published> = std::cell::RefCell::default();
     static HUD: std::cell::RefCell<Hud> = std::cell::RefCell::default();
+    /// A touch that began on the radar during aiming owns the rest of its
+    /// gesture, so dragging just off the edge cannot move the pending target.
+    static AIM_RADAR_CAPTURE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 fn hud<T>(f: impl FnOnce(&mut Hud) -> T) -> T {
@@ -927,6 +930,7 @@ fn keep_modes(state: &mut AppState) {
 /// at the battlefield's centre for the overlay's Confirm button.
 pub(crate) fn aim_touch(
     state: &mut AppState,
+    phase: winit::event::TouchPhase,
     mut output: crate::app::input::touch::TouchOutput,
 ) -> crate::app::input::touch::TouchOutput {
     let accepts_touch = if cfg!(target_os = "android") {
@@ -934,94 +938,151 @@ pub(crate) fn aim_touch(
     } else {
         active()
     };
-    if accepts_touch && state.match_state.input.targeting_mode.is_some() {
-        // A HUD minimizing tap during aiming still centres the view instead of
-        // being swallowed with the aim clicks. Move the cursor to the touch
-        // point first: the radar hit test and centre both read it.
-        let point = output
-            .events
-            .iter()
-            .flatten()
-            .find_map(|event| match event {
-                winit::event::WindowEvent::CursorMoved { position, .. } => {
-                    Some((position.x as f32, position.y as f32))
-                }
-                _ => None,
-            });
-        if let Some((x, y)) = point {
-            crate::app::state::set_cursor_from_window(
-                &state.platform,
-                &state.renderer,
-                &state.frontend.screen,
-                &mut state.match_state.input,
-                x,
-                y,
-            );
-            let over_minimap = crate::app::presentation::sidebar_render::is_cursor_over_minimap(
-                &state.platform,
-                &state.renderer,
-                &state.frontend,
-                &state.match_state,
-                crate::app::shell_rules::active_rules(
-                    crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
-                    ),
-                    &state.shell_rules,
-                    &state.match_state.sim_runtime,
-                ),
-                &state.settings,
-            );
-            if over_minimap {
-                let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
-                );
-                crate::app::input::radar::centre_view_at_cursor(
-                    &state.platform,
-                    &mut state.renderer,
-                    &state.frontend,
-                    &mut state.match_state,
-                    rules_source,
-                    &state.shell_rules,
-                    &state.settings,
-                );
-                // The radar click moved the camera; put the pending target
-                // at the battlefield's centre so the HUD's Confirm button
-                // places/fires there.
-                let (vx, vy, vw, vh) = crate::app::input::camera::tactical_viewport_px(
-                    &state.platform,
-                    &state.renderer,
-                    &state.frontend.screen,
-                    &state.match_state.match_presentation,
-                    &state.settings,
-                );
-                crate::app::state::set_cursor_from_window(
-                    &state.platform,
-                    &state.renderer,
-                    &state.frontend.screen,
-                    &mut state.match_state.input,
-                    vx as f32 + vw as f32 / 2.0,
-                    vy as f32 + vh as f32 / 2.0,
-                );
-                crate::app::match_runtime::sim_tick::update_building_placement_preview(
-                    &state.platform,
-                    &state.renderer,
-                    &state.frontend,
-                    &mut state.match_state,
-                    rules_source,
-                    &state.shell_rules,
-                    &state.settings,
-                    crate::app::match_runtime::sim_tick::FoundationCentre::Cursor,
-                );
-            }
+    if !accepts_touch || state.match_state.input.targeting_mode.is_none() {
+        AIM_RADAR_CAPTURE.with(|capture| capture.set(false));
+        return output;
+    }
+    let ended = matches!(
+        phase,
+        winit::event::TouchPhase::Ended | winit::event::TouchPhase::Cancelled
+    );
+    if AIM_RADAR_CAPTURE.with(std::cell::Cell::get) {
+        // The finger began on the radar: swallow the rest of its gesture, so
+        // sliding off the edge cannot move the building/superweapon target.
+        for event in &mut output.events {
+            *event = None;
         }
+        output.tapped = false;
+        output.held = false;
+        output.pan = None;
+        if ended {
+            AIM_RADAR_CAPTURE.with(|capture| capture.set(false));
+        }
+        return output;
+    }
+    let point = output
+        .events
+        .iter()
+        .flatten()
+        .find_map(|event| match event {
+            winit::event::WindowEvent::CursorMoved { position, .. } => {
+                Some((position.x as f32, position.y as f32))
+            }
+            _ => None,
+        });
+    let Some((x, y)) = point else {
         for event in &mut output.events {
             if matches!(event, Some(winit::event::WindowEvent::MouseInput { .. })) {
                 *event = None;
             }
         }
         output.tapped = false;
+        if ended {
+            AIM_RADAR_CAPTURE.with(|capture| capture.set(false));
+        }
+        return output;
+    };
+    let old_cursor = (
+        state.match_state.input.cursor_x,
+        state.match_state.input.cursor_y,
+    );
+    crate::app::state::set_cursor_from_window(
+        &state.platform,
+        &state.renderer,
+        &state.frontend.screen,
+        &mut state.match_state.input,
+        x,
+        y,
+    );
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
+    let over_gadget = crate::app::presentation::sidebar_render::is_cursor_over_radar_gadget(
+        &state.platform,
+        &state.renderer,
+        &state.frontend,
+        &state.match_state,
+        crate::app::shell_rules::active_rules(
+            rules_source,
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        ),
+        &state.settings,
+    );
+    let over_minimap = over_gadget
+        && crate::app::presentation::sidebar_render::is_cursor_over_minimap(
+            &state.platform,
+            &state.renderer,
+            &state.frontend,
+            &state.match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            ),
+            &state.settings,
+        );
+    if over_gadget {
+        AIM_RADAR_CAPTURE.with(|capture| capture.set(true));
+        if over_minimap {
+            crate::app::input::radar::centre_view_at_cursor(
+                &state.platform,
+                &mut state.renderer,
+                &state.frontend,
+                &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
+                &state.settings,
+            );
+            // tactical_viewport_px is in source/frame pixels, the space
+            // cursor_x/cursor_y use; do not run it through the window zoom.
+            let (vx, vy, vw, vh) = crate::app::input::camera::tactical_viewport_px(
+                &state.platform,
+                &state.renderer,
+                &state.frontend.screen,
+                &state.match_state.match_presentation,
+                &state.settings,
+            );
+            state.match_state.input.cursor_x = vx as f32 + vw as f32 / 2.0;
+            state.match_state.input.cursor_y = vy as f32 + vh as f32 / 2.0;
+            crate::app::match_runtime::sim_tick::update_building_placement_preview(
+                &state.platform,
+                &state.renderer,
+                &state.frontend,
+                &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
+                &state.settings,
+                crate::app::match_runtime::sim_tick::FoundationCentre::Cursor,
+            );
+        } else {
+            // The radar's black border or an offline radar is still part of
+            // the gadget; leave the pending target where it was.
+            state.match_state.input.cursor_x = old_cursor.0;
+            state.match_state.input.cursor_y = old_cursor.1;
+        }
+        for event in &mut output.events {
+            *event = None;
+        }
+        output.tapped = false;
+        output.held = false;
+        output.pan = None;
+        if ended {
+            AIM_RADAR_CAPTURE.with(|capture| capture.set(false));
+        }
+        return output;
+    }
+    // Off the radar the finger keeps moving the aim; only its clicks are held
+    // back for the overlay's Confirm button.
+    for event in &mut output.events {
+        if matches!(event, Some(winit::event::WindowEvent::MouseInput { .. })) {
+            *event = None;
+        }
+    }
+    output.tapped = false;
+    if ended {
+        AIM_RADAR_CAPTURE.with(|capture| capture.set(false));
     }
     output
 }

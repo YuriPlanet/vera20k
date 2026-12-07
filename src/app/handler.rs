@@ -2918,7 +2918,7 @@ impl ApplicationHandler for App {
                     target_os = "android",
                     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
                 ))]
-                let output = crate::app::mobile_hud::aim_touch(state, output);
+                let output = crate::app::mobile_hud::aim_touch(state, touch.phase, output);
                 #[cfg(any(
                     target_os = "android",
                     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
