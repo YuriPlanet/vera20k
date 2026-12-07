@@ -252,6 +252,7 @@ const SPLIT_CRATES: &[(&str, &str)] = &[
     ("vera20k_assets::", "vera20k_core::"),
     ("vera20k_i18n::", "vera20k::"),
     ("vera20k_ui::", "vera20k::"),
+    ("vera20k_audio::", "vera20k::"),
 ];
 
 /// `target` as it read before the crates were split (see [`SPLIT_CRATES`]).
@@ -604,6 +605,7 @@ mod tests {
         );
         assert_eq!(canonical_target("vera20k_ui::ui::shell"), "vera20k::ui::shell");
         assert_eq!(canonical_target("vera20k_i18n::i18n"), "vera20k::i18n");
+        assert_eq!(canonical_target("vera20k_audio::audio::sfx"), "vera20k::audio::sfx");
         assert_eq!(canonical_target("vera20k::app"), "vera20k::app");
         assert_eq!(canonical_target("wgpu_hal::metal"), "wgpu_hal::metal");
         // The crate's own records reach a directive written for the old path.

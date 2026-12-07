@@ -50,8 +50,9 @@ pub use vera20k_ui::ui;
 // Its own crate, `vera20k-i18n`; re-exported so `crate::i18n::...` paths stay.
 pub use vera20k_i18n::i18n;
 
-// Sound/music via rodio.
-pub mod audio;
+// Sound/music via rodio. Its own crate, `vera20k-audio`; re-exported so
+// `crate::audio::...` paths stay as they were.
+pub use vera20k_audio::audio;
 
 // The app orchestrator. Public for testing but not intended for direct use.
 pub mod app;

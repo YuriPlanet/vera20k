@@ -77,14 +77,14 @@ pub const PUMP_PERIOD_MS: u64 = 0x21;
 /// One process AudioSystem406F70 cadence for Sound, Vox and Theme. Device
 /// callbacks are independent; this clock gates only the main-thread service.
 #[derive(Default)]
-pub(crate) struct AudioServiceClock {
+pub struct AudioServiceClock {
     /// Native process global87E760/764 starts at zero;406FD5 writes both
     /// halves only after an admitted service.
     last_ms: u64,
 }
 
 impl AudioServiceClock {
-    pub(crate) fn admit(&mut self, now_ms: u64) -> bool {
+    pub fn admit(&mut self, now_ms: u64) -> bool {
         //406FA6..406FB5 subtract both timestamp halves before the >33 gate.
         if now_ms.wrapping_sub(self.last_ms) <= PUMP_PERIOD_MS {
             return false;
@@ -155,7 +155,7 @@ pub const fn delay_below_floor(delay_ms: i32) -> bool {
 /// none), whether it held a next buffer back for after that gap (`+0x148`),
 /// and SelectNextSample's remaining queue (`+0x268`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct PlayoutEnd {
+pub struct PlayoutEnd {
     pub gap_ms: u32,
     pub next: bool,
     pub queue_count: i32,
@@ -308,7 +308,7 @@ pub struct EventId(pub u32);
 
 /// A delayed output belongs to this allocation, never to a reused pool slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct EventToken {
+pub struct EventToken {
     pub event: EventId,
     pub serial: u32,
 }
@@ -883,7 +883,7 @@ impl SoundArbiter {
             .is_some_and(|event| event.flags & event_flags::STARTED == 0)
     }
 
-    pub(crate) fn event_token(&self, id: EventId) -> Option<EventToken> {
+    pub fn event_token(&self, id: EventId) -> Option<EventToken> {
         self.event(id)
             .filter(|event| !event.is_dead() && event.serial != 0)
             .map(|event| EventToken {
@@ -892,24 +892,24 @@ impl SoundArbiter {
             })
     }
 
-    pub(crate) fn is_live_token(&self, token: EventToken) -> bool {
+    pub fn is_live_token(&self, token: EventToken) -> bool {
         self.event_token(token.event) == Some(token)
     }
 
     /// A dead record with serial0 remains physically occupied until Reap.
     /// A different live serial proves that this token was already reaped
     /// before slot reuse. A reused dead slot waits conservatively for Reap.
-    pub(crate) fn is_token_retired(&self, token: EventToken) -> bool {
+    pub fn is_token_retired(&self, token: EventToken) -> bool {
         self.event(token.event)
             .is_none_or(|event| event.serial != 0 && event.serial != token.serial)
     }
 
-    pub(crate) fn event_slot_occupied(&self, id: EventId) -> bool {
+    pub fn event_slot_occupied(&self, id: EventId) -> bool {
         self.event(id).is_some()
     }
 
     #[cfg(test)]
-    pub(crate) fn native_event_snapshot(&self, id: EventId) -> Option<serde_json::Value> {
+    pub fn native_event_snapshot(&self, id: EventId) -> Option<serde_json::Value> {
         // Read-only witness of this owner, not a fixture-supplied decision.
         // Native4055C0 state numbers and405A00 endpoint fields.
         let event = self.event(id)?;
@@ -929,7 +929,7 @@ impl SoundArbiter {
         }))
     }
 
-    pub(crate) fn token_has_channel(&self, token: EventToken) -> bool {
+    pub fn token_has_channel(&self, token: EventToken) -> bool {
         self.is_live_token(token)
             && self
                 .event(token.event)
@@ -937,7 +937,7 @@ impl SoundArbiter {
                 .is_some_and(|index| self.channels[index].event == Some(token.event))
     }
 
-    pub(crate) fn playout_no_replay(&self, id: EventId) -> bool {
+    pub fn playout_no_replay(&self, id: EventId) -> bool {
         self.event(id)
             .is_some_and(|event| event.flags & event_flags::NO_REPLAY != 0)
     }
@@ -1058,7 +1058,7 @@ impl SoundArbiter {
     }
 
     /// `SoundEvent::Suspend4053E0`, shared by404FD0 and coordinate751040.
-    pub(crate) fn suspend_event(&mut self, id: EventId, now_ms: u64) {
+    pub fn suspend_event(&mut self, id: EventId, now_ms: u64) {
         if let Some(event) = self.event_mut(id) {
             event.suspend(now_ms);
         }
@@ -1076,7 +1076,7 @@ impl SoundArbiter {
     }
 
     /// `SoundEvent::Resume405430`, shared by751080 and405040.
-    pub(crate) fn resume_event(&mut self, id: EventId, now_ms: u64) {
+    pub fn resume_event(&mut self, id: EventId, now_ms: u64) {
         if let Some(event) = self.event_mut(id) {
             event.resume(now_ms);
         }
@@ -1092,7 +1092,7 @@ impl SoundArbiter {
     /// validate the handle before the next service reaches 405974.
     ///
     /// Returns whether the event plays again.
-    pub(crate) fn notify_playout_ended(
+    pub fn notify_playout_ended(
         &mut self,
         token: EventToken,
         end: PlayoutEnd,
@@ -1137,7 +1137,7 @@ impl SoundArbiter {
 
     /// DriverStop4025B0's stop callback (`0x004059F0`) sets state 4: a
     /// released event that starts no decay ends with its channel's buffer.
-    pub(crate) fn notify_playout_stopped(&mut self, token: EventToken) {
+    pub fn notify_playout_stopped(&mut self, token: EventToken) {
         if !self.is_live_token(token) {
             return;
         }
@@ -1837,15 +1837,15 @@ impl SoundArbiter {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Default)]
-pub(crate) struct TestPlayback {
+pub struct TestPlayback {
     predelay_ms: i32,
     /// Combined channel volumes; unlisted events read as silent.
     volumes: BTreeMap<EventId, i32>,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl PlaybackService for TestPlayback {
     fn channel_acquired(&mut self, _: EventId) -> i32 {
         self.predelay_ms
