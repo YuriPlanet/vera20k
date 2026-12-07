@@ -63,7 +63,7 @@ use crate::sim::movement::motion_query::{is_moving, is_really_moving_now};
 use crate::sim::movement::navcom::nav_target_coordinate;
 use crate::sim::movement::parallel_pass::MoveCandidate;
 use crate::sim::movement::turret::{facing_toward_lepton, facing_update_at_slot};
-use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::{HiddenOccupationGrid, OccupancyGrid};
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::power_system::PowerStates;
@@ -85,6 +85,7 @@ pub(crate) struct PostTurnView<'a> {
     pub(crate) playfield_bounds: Option<PlayfieldBounds>,
     pub(crate) playfield_size_height: Option<i32>,
     pub(crate) occupancy: &'a OccupancyGrid,
+    pub(crate) hidden_occupation: &'a HiddenOccupationGrid,
     pub(crate) entities: &'a EntityStore,
     pub(crate) bombs: &'a BombList,
     pub(crate) voxel_anims: &'a VoxelAnimStore,
@@ -1222,6 +1223,7 @@ fn compute_pure_infantry(
     let sleep = if view.idle_sleep_on && next_fear == 0 {
         infantry_sleep(
             view.occupancy,
+            view.hidden_occupation,
             view.entities,
             view.bombs,
             view.voxel_anims,
@@ -1390,6 +1392,7 @@ mod tests {
             playfield_bounds: sim.playfield_bounds(),
             playfield_size_height: sim.playfield_size_height(),
             occupancy: &sim.substrate.occupancy,
+            hidden_occupation: &sim.substrate.hidden_occupation,
             entities: &sim.substrate.entities,
             bombs: &sim.bombs,
             voxel_anims: &sim.substrate.voxel_anims,
