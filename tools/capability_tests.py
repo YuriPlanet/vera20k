@@ -212,7 +212,7 @@ def command_focus(capability_name: str, extra: Sequence[str]) -> int:
     if not spec.focus:
         print(f"{capability_name} has no dedicated module selectors; use `test`")
         return 0
-    # One run over both crates: a selector may name tests in only one of them,
+    # One run over every crate: a selector may name tests in only some of them,
     # and tools/cargo_run.py fails a run in which no test matched at all.
     status = run_cargo(
         ["test", "--workspace", "--lib", "--features", spec.flag, "--", *spec.focus, *extra]

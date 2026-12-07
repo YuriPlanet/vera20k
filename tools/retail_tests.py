@@ -34,10 +34,14 @@ import subprocess
 import sys
 
 from tools.cargo_run import invoke
+from tools.group_tests import manifests
 from tools.prepare_checkout import INI, game_folder_problem
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGES = ('vera20k-core', 'vera20k')
+# The workspace crates with library tests: those listing test groups
+# (tools/group_tests.py), the client and engine crates and the ones split from them.
+_CRATES = manifests(ROOT)
+PACKAGES = tuple(_CRATES)
 REQUIRE_ENV = {'VERA20K_REQUIRE_RETAIL_INI': '1', 'VERA20K_REQUIRE_RETAIL_ASSETS': '1'}
 # Windows limits a command line to 32,767 characters; each batch of exact
 # names stays well under it.
@@ -63,8 +67,9 @@ CLASSES['other'] = 'ignored for another reason, such as a recorded failure'
 # checking what needs none or by printing SKIPPED, as it did before it was
 # left out of ordinary runs. `run` takes it with the rest of the `run` class.
 CI_REASON = 'slow; CI runs it'
-# The library test targets of both crates, as Cargo names them.
-CI_TARGETS = ('vera20k_core', 'vera20k')
+# The library test targets of those crates, as Cargo names them.
+CI_TARGETS = tuple(data.get('lib', {}).get('name', package.replace('-', '_'))
+                   for package, (_, _, data) in _CRATES.items())
 
 IGNORE = re.compile(r'^\s*#\[ignore\s*=\s*"((?:[^"\\]|\\.)*)"\s*\]')
 FN = re.compile(r'^\s*(?:pub(?:\([^)]*\))?\s+)?fn\s+([A-Za-z0-9_]+)')
@@ -191,7 +196,7 @@ def runs_on_ci(name: str, inventory: dict[str, list[tuple[str, str]]]) -> bool:
 
 
 def ci_executables() -> list[tuple[Path, Path]]:
-    """(executable, package directory) of both library test targets, as
+    """(executable, package directory) of every library test target, as
     `cargo test --workspace --lib` builds them: CI's library test step has built
     them, so this builds nothing and selects packages the way that step did."""
     found = {}
