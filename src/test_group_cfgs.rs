@@ -1,6 +1,6 @@
 //! Build-script half of the test groups (tools/README.md, "Test groups").
 //!
-//! Both workspace crates' build scripts include this file. A test module is
+//! Every build script of a crate with test groups includes this file. A test module is
 //! declared `#[cfg(all(test, tests_<group>))]`; this emits each group's cfg.
 //! Every group is on unless the package's `test-focus` feature narrows the
 //! build to the groups whose `tests-<group>` feature is on, so a plain
