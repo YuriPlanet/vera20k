@@ -329,12 +329,7 @@ struct HeardLoops {
 }
 
 impl super::SoundBoundary for HeardLoops {
-    fn consume(
-        &mut self,
-        _: super::ClientWorld<'_>,
-        _: &RuleSet,
-        events: &[super::SimSoundEvent],
-    ) {
+    fn consume(&mut self, _: super::ClientWorld<'_>, _: &RuleSet, events: &[super::SimSoundEvent]) {
         for event in &events[self.delivered..] {
             let owner = match event {
                 super::SimSoundEvent::GattlingLoop { owner, .. }
@@ -414,7 +409,12 @@ fn turret_frame(
     sim: &mut Simulation,
     rules: &RuleSet,
     heard: &mut HeardLoops,
-) -> (u64, String, String, std::collections::BTreeMap<u64, Vec<String>>) {
+) -> (
+    u64,
+    String,
+    String,
+    std::collections::BTreeMap<u64, Vec<String>>,
+) {
     // Each frame delivers its own events from the first.
     heard.delivered = 0;
     let commands = take_due_commands(&sim.session, &mut sim.pending_commands);
@@ -457,7 +457,7 @@ fn steady_charge_turrets_and_gattlings_match_their_twins_frame_by_frame() {
         let (mut full, ..) = turrets(rules, false, streams);
         let mut steady_heard = HeardLoops::default();
         let mut full_heard = HeardLoops::default();
-        let mut went_steady = std::collections::BTreeSet::new();
+        let (mut steady_prisms, mut steady_gattlings) = (0, 0);
         let mut moves = 0;
         for step in 0..400 {
             let left = turret_frame(&mut steady, rules, &mut steady_heard);
@@ -466,24 +466,28 @@ fn steady_charge_turrets_and_gattlings_match_their_twins_frame_by_frame() {
                 turret_frame(&mut full, rules, &mut full_heard),
                 "the twins differ after step {step} (turn streams {streams})"
             );
-            moves += left.3.values().flatten().filter(|call| call.starts_with("move")).count();
-            went_steady.extend(
-                prisms
-                    .iter()
-                    .chain(&gattlings)
-                    .copied()
-                    .filter(|&id| steady.steady(id)),
-            );
+            moves += left
+                .3
+                .values()
+                .flatten()
+                .filter(|call| call.starts_with("move"))
+                .count();
+            steady_prisms += prisms.iter().filter(|&&id| steady.steady(id)).count();
+            steady_gattlings += gattlings.iter().filter(|&&id| steady.steady(id)).count();
         }
+        // Three of each kind over 400 frames: most frames after the fight.
         assert!(
-            prisms.iter().any(|id| went_steady.contains(id)),
-            "a Prism Tank went steady (turn streams {streams})"
+            steady_prisms > 100,
+            "{steady_prisms} steady Prism Tank frames (turn streams {streams})"
         );
         assert!(
-            gattlings.iter().any(|id| went_steady.contains(id)),
-            "a Gattling Tank went steady (turn streams {streams})"
+            steady_gattlings > 100,
+            "{steady_gattlings} steady Gattling Tank frames (turn streams {streams})"
         );
-        assert!(moves > 900, "{moves} loop moves heard (turn streams {streams})");
+        assert!(
+            moves > 900,
+            "{moves} loop moves heard (turn streams {streams})"
+        );
         let russians = steady.interner.get("Russians").expect("the arena's house");
         let left = steady
             .substrate

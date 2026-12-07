@@ -203,13 +203,41 @@ pub(super) fn steady_gattling_sound(
             .object_type(entity.type_ref(), rules)
             .is_some_and(|object| object.is_gattling)
     {
-        effects.update_looping_sound(
-            || sim.client_world(),
-            rules,
-            crate::sim::combat::gattling::gattling_sound_owner(id),
-            Simulation::movement_sound_world(entity),
-        );
+        gattling_sound_step(sim, entity, id, rules, effects);
     }
+}
+
+/// [`steady_gattling_sound`] for the Phase 1 commit of a Gattling its plan
+/// found (`PreMovePlan::SteadyFoot`'s `gattling`), read at its slot.
+pub(super) fn steady_gattling_sound_at(
+    sim: &Simulation,
+    slot: crate::sim::entity_store::EntitySlot,
+    id: u64,
+    rules: &RuleSet,
+    effects: &mut super::FrameEffects<'_>,
+) {
+    if !effects.has_sound_boundary() {
+        return;
+    }
+    if let Some((_, entity)) = sim.substrate.entities.get_at_slot(slot, id) {
+        gattling_sound_step(sim, entity, id, rules, effects);
+    }
+}
+
+/// The client's loop move on the Gattling's `+0x4A4` handle.
+fn gattling_sound_step(
+    sim: &Simulation,
+    entity: &GameEntity,
+    id: u64,
+    rules: &RuleSet,
+    effects: &mut super::FrameEffects<'_>,
+) {
+    effects.update_looping_sound(
+        || sim.client_world(),
+        rules,
+        crate::sim::combat::gattling::gattling_sound_owner(id),
+        Simulation::movement_sound_world(entity),
+    );
 }
 
 /// Whether steady `id`'s visit acts on more than its counter and stage
@@ -525,7 +553,9 @@ pub(super) fn mark_resting_after_pass(
 /// type `object`) but those [`Simulation::steady_ai_visit`] asks about finds
 /// it off at `frame` and at every later frame while its state stays as it
 /// is. The healer drops and the Behind indicator's Cell are asked apart
-/// ([`Simulation::steady_candidate`]).
+/// ([`Simulation::steady_candidate`]). A Gattling's sound step
+/// (`0x006F9E70..0x006F9EA8`) is not off, but it writes no simulation state,
+/// and the count makes it ([`steady_gattling_sound`]).
 ///
 /// What a busy object fails comes first, so most answer after a few reads
 /// (every term only reads, so the order changes no answer).

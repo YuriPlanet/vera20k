@@ -1986,6 +1986,7 @@ impl Simulation {
                             newly_steady: _,
                             advance_stage,
                             body_frame_before_process,
+                            gattling,
                         } => {
                             if self.substrate.logic.removals() != logic_removals_before
                                 && !self
@@ -2017,12 +2018,15 @@ impl Simulation {
                                 advance_stage,
                                 body_frame_before_process,
                             ) {
-                                super::steady_ai::steady_gattling_sound(
-                                    self,
-                                    stable_id,
-                                    rules,
-                                    &mut object_ctx.effects,
-                                );
+                                if gattling {
+                                    super::steady_ai::steady_gattling_sound_at(
+                                        self,
+                                        candidate.slot,
+                                        stable_id,
+                                        rules,
+                                        &mut object_ctx.effects,
+                                    );
+                                }
                                 candidates.push(candidate);
                                 #[cfg(feature = "debug-tools")]
                                 debug_before_list.push(None);
