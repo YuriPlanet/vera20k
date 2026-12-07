@@ -53,6 +53,13 @@
 //! [`Simulation::check_idle_sleep`] runs every visit a steady object would
 //! count and panics if it changed anything else: the object, the Scenario or
 //! Main stream or the object lists, and once a frame the state hash.
+//!
+//! The object pass's first phase (`world::parallel_ai`) plans a steady
+//! object's visit side by side. When its mission handler is due and is
+//! Move's cadence alone ([`steady_move_handler`]), the plan carries the
+//! handler: its commit draws the cadence from the object's own turn stream
+//! and arms the dispatch timer, the full visit's only writes beyond the
+//! counter and the stage clock.
 
 use super::Simulation;
 use super::techno_ai::{ObjectAiCtx, ObjectAiOutcome};
@@ -67,6 +74,7 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
+use crate::sim::mission::MissionId;
 use crate::sim::occupancy::HiddenOccupationGrid;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::overlay_grid::OverlayGrid;
@@ -119,6 +127,7 @@ impl Simulation {
         );
         let (acts, stamped) = dummy.detached_stamps(|| {
             steady_visit_acts(
+                true,
                 self.playfield_bounds(),
                 self.playfield_size_height(),
                 &self.substrate.occupancy,
@@ -183,11 +192,12 @@ impl Simulation {
 }
 
 /// Whether steady `id`'s visit acts on more than its counter and stage
-/// clock this frame: its queued mission commences, its mission handler or
-/// passive block is due, its estimated health moves, the client waits on its
-/// voice, a target step that reads more than the object asks, or a house
-/// heal arm heals it.
+/// clock this frame: its queued mission commences, its mission handler
+/// (asked only with `handler`) or passive block is due, its estimated
+/// health moves, the client waits on its voice, a target step that reads
+/// more than the object asks, or a house heal arm heals it.
 pub(super) fn steady_visit_acts(
+    handler: bool,
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
     occupancy: &OccupancyGrid,
@@ -220,7 +230,7 @@ pub(super) fn steady_visit_acts(
     let Some((slot, entity)) = entities.get_in_hot_slot(id) else {
         return true;
     };
-    entity.mission_handler_due(frame)
+    (handler && entity.mission_handler_due(frame))
         || entities
             .estimated_health_at(slot)
             .recovers(entity.health.current(), frame)
@@ -288,6 +298,36 @@ pub(super) fn steady_visit_acts(
         || crate::sim::mission::authority::queued_mission_commences(
             occupancy, entities, interner, houses, terrain, frame, id, rules,
         )
+}
+
+/// Whether steady `entity`'s due mission handler would only draw its cadence
+/// and arm its dispatch timer: `FootClass::Mission_Move @ 0x004D4200` keeping
+/// its cadence while the NavCom is set (`0x004D4203`) or the locomotor's
+/// `Is_Moving` holds (`0x004D422A`), and returning `Rate` plus
+/// `RandomRanged(0, 2)` to `MissionClass::AI`'s epilogue. A Unit closes its
+/// door first (`UnitClass::Mission_Move @ 0x00740A90`, `0x00740AB8`), which
+/// changes nothing on a door closed at rest, and goes to Guard while deployed
+/// (`0x00740AEF`); an Infantryman in a deploy action takes its own arms
+/// (`InfantryClass::Mission_Move @ 0x0051F660`). It asks for no queued
+/// mission, so the handler's queued test and `UnitClass::AI`'s Commence
+/// find nothing; a steady mover with one goes to the serial walk when its
+/// handler comes due.
+pub(super) fn steady_move_handler(entity: &GameEntity) -> bool {
+    if entity.mission.current().known() != Some(crate::sim::mission::MissionType::Move)
+        || entity.mission.queued() != MissionId::NONE
+        || !(entity.navigation.nav_com().is_some()
+            || crate::sim::movement::motion_query::is_moving(entity) == Some(true))
+    {
+        return false;
+    }
+    match entity.category() {
+        EntityCategory::Unit => {
+            !entity.is_deployed()
+                && entity.door_phase() == crate::sim::door::DoorPhase::ClosedStable
+        }
+        EntityCategory::Infantry => !entity.infantry_deploy_doing(),
+        _ => false,
+    }
 }
 
 /// Check mode: what steady `id`'s visit must leave, and whether its check
