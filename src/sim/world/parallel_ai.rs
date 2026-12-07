@@ -7,9 +7,10 @@
 //! Evaluates sleeping objects (`world::idle_sleep`) and steady Foot AI visits
 //! (`world::steady_ai`) plus their read-only Foot prelude gates across worker
 //! threads without borrowing `Simulation`. Any object that wakes, acts beyond
-//! its mission counter/stage clock and a due Move handler that only draws its
-//! cadence, enters Ares/radiation/balloon/high-flying side effects, or stamps
-//! the shared cell Dummy defers to the deterministic serial Phase 1 path.
+//! its mission counter/stage clock, its estimated health's recover and a due
+//! Move handler that only draws its cadence, enters
+//! Ares/radiation/balloon/high-flying side effects, or stamps the shared cell
+//! Dummy defers to the deterministic serial Phase 1 path.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -93,7 +94,8 @@ pub(super) enum PreMovePlan {
         category: EntityCategory,
     },
     /// Steady Foot skips full Techno AI and Foot prelude, advancing only its
-    /// mission AI visit counter (and optional stage tick) before Phase 2. A
+    /// mission AI visit counter, its optional stage tick and its estimated
+    /// health's recover (`Techno6F9F6E`) before Phase 2. A
     /// Gattling (`gattling`) still makes its sound step after the commit
     /// ([`super::steady_ai::steady_gattling_sound_at`]).
     SteadyFoot {

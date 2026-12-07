@@ -1,6 +1,7 @@
 //! Steady objects: between its timers, a Unit's or Infantryman's AI visit
-//! steps only its counter and stage clock, so its turn counts the visit
-//! instead of running it (VERA-only, sim-scale; results unchanged).
+//! steps only its counter and stage clock and moves its estimated health
+//! toward its health, so its turn counts the visit instead of running it
+//! (VERA-only, sim-scale; results unchanged).
 //!
 //! `TechnoClass::AI_Update @ 0x006F9E50`, which `UnitClass::AI` and
 //! `InfantryClass::AI` reach every frame, and the leaf steps before it act on
@@ -65,7 +66,7 @@
 //! Move's cadence alone ([`steady_move_handler`]), the plan carries the
 //! handler: its commit draws the cadence from the object's own turn stream
 //! and arms the dispatch timer, the full visit's only writes beyond the
-//! counter and the stage clock.
+//! counter, the stage clock and the estimate's recover.
 
 use super::Simulation;
 use super::techno_ai::{ObjectAiCtx, ObjectAiOutcome};
