@@ -290,6 +290,7 @@ fn hud<T>(f: impl FnOnce(&mut Hud) -> T) -> T {
     HUD.with(|hud| f(&mut hud.borrow_mut()))
 }
 
+
 /// Apply the overlay's queued buttons and publish what it shows. Runs once
 /// per pass of the app's frame service.
 pub(crate) fn tick(state: &mut AppState) {
@@ -952,11 +953,84 @@ pub(crate) fn aim_touch(
         // also drops a flag left behind by a focus loss without Ended.
         hud(|hud| hud.aim_radar_touch = None);
     }
+    let point = output
+        .events
+        .iter()
+        .flatten()
+        .find_map(|event| match event {
+            winit::event::WindowEvent::CursorMoved { position, .. } => {
+                Some((position.x as f32, position.y as f32))
+            }
+            _ => None,
+        });
     let captured = hud(|hud| hud.aim_radar_touch);
     if let Some(captured) = captured {
         if captured == touch_id {
-            // This contact began on the radar: swallow its whole gesture so
-            // sliding just off the edge cannot move the pending target.
+            // This contact began on the radar. Its moves keep the camera and
+            // the pending target following the finger while it stays on the
+            // minimap; sliding off the edge changes neither.
+            if phase == winit::event::TouchPhase::Moved
+                && let Some((x, y)) = point
+            {
+                let old = (
+                    state.match_state.input.cursor_x,
+                    state.match_state.input.cursor_y,
+                );
+                state.match_state.input.set_cursor_from_window(
+                    (x, y),
+                    state.renderer.tactical_zoom(&state.frontend.screen),
+                    state.platform.confines_pointer(),
+                );
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
+                let over = crate::app::presentation::sidebar_render::is_cursor_over_minimap(
+                    &state.platform,
+                    &state.renderer,
+                    &state.frontend,
+                    &state.match_state,
+                    crate::app::shell_rules::active_rules(
+                        rules_source,
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    ),
+                    &state.settings,
+                );
+                if over {
+                    crate::app::input::radar::centre_view_at_cursor(
+                    &state.platform,
+                    &mut state.renderer,
+                    &state.frontend,
+                    &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
+                    &state.settings,
+                );
+                let (vx, vy, vw, vh) = crate::app::input::camera::tactical_viewport_px(
+                    &state.platform,
+                    &state.renderer,
+                    &state.frontend.screen,
+                    &state.match_state.match_presentation,
+                    &state.settings,
+                );
+                state.match_state.input.cursor_x = vx as f32 + vw as f32 / 2.0;
+                state.match_state.input.cursor_y = vy as f32 + vh as f32 / 2.0;
+                crate::app::match_runtime::sim_tick::update_building_placement_preview(
+                    &state.platform,
+                    &state.renderer,
+                    &state.frontend,
+                    &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
+                    &state.settings,
+                    crate::app::match_runtime::sim_tick::FoundationCentre::Cursor,
+                );
+                } else {
+                    state.match_state.input.cursor_x = old.0;
+                    state.match_state.input.cursor_y = old.1;
+                }
+            }
             swallow(&mut output);
             if ended {
                 hud(|hud| hud.aim_radar_touch = None);
@@ -971,16 +1045,6 @@ pub(crate) fn aim_touch(
         }
         hud(|hud| hud.aim_radar_touch = None);
     }
-    let point = output
-        .events
-        .iter()
-        .flatten()
-        .find_map(|event| match event {
-            winit::event::WindowEvent::CursorMoved { position, .. } => {
-                Some((position.x as f32, position.y as f32))
-            }
-            _ => None,
-        });
     let Some((x, y)) = point else {
         drop_aim_clicks(&mut output);
         if ended {
@@ -1038,8 +1102,6 @@ pub(crate) fn aim_touch(
                 &state.shell_rules,
                 &state.settings,
             );
-            // tactical_viewport_px is in source/frame pixels, the space
-            // cursor_x/cursor_y use; do not run it through the window zoom.
             let (vx, vy, vw, vh) = crate::app::input::camera::tactical_viewport_px(
                 &state.platform,
                 &state.renderer,
