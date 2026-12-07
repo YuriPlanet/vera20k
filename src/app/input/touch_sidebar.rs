@@ -380,7 +380,11 @@ fn lifted(state: &mut AppState, finger: Finger, touch: &Touch) -> Vec<WindowEven
         }
         Kind::Place => {
             let point = [touch.location.x as f32, touch.location.y as f32];
-            if inside(battlefield_rect(state), point) {
+            // The swipe's click may not have armed the placement (power
+            // lost, the building gone): then the lift gives no order.
+            if !placing(state) {
+                Vec::new()
+            } else if inside(battlefield_rect(state), point) {
                 click_at(touch.device_id, touch.location, MouseButton::Left).to_vec()
             } else {
                 // Put back over the sidebar.
@@ -389,6 +393,16 @@ fn lifted(state: &mut AppState, finger: Finger, touch: &Touch) -> Vec<WindowEven
             }
         }
         Kind::Menu(row) => {
+            // A finger slid off its row chooses nothing; the menu stays.
+            let slop = drag_threshold(state) as f32;
+            let controls = &state.match_state.input.touch_sidebar;
+            if let Some(action) = row
+                && !controls.rows.iter().any(|(at, rect)| {
+                    *at == action && inside(grown(*rect, slop), lift_point(touch))
+                })
+            {
+                return Vec::new();
+            }
             let menu = state.match_state.input.touch_sidebar.menu.take();
             if let (Some(action), Some(menu)) = (row, menu)
                 && cameo_menu::offers(menu.category, action, state.settings.shift_queue())
@@ -398,6 +412,18 @@ fn lifted(state: &mut AppState, finger: Finger, touch: &Touch) -> Vec<WindowEven
             Vec::new()
         }
         Kind::Team(button) => {
+            // A finger slid off the button does nothing.
+            let slop = drag_threshold(state) as f32;
+            if !state
+                .match_state
+                .input
+                .touch_sidebar
+                .teams
+                .iter()
+                .any(|(at, rect)| *at == button && inside(grown(*rect, slop), lift_point(touch)))
+            {
+                return Vec::new();
+            }
             let command = match button {
                 TeamButton::Team(n) if held >= ASSIGN_PRESS => HotkeyCommand::TeamCreate(n),
                 TeamButton::Team(n) => HotkeyCommand::TeamSelect(n),
@@ -411,6 +437,21 @@ fn lifted(state: &mut AppState, finger: Finger, touch: &Touch) -> Vec<WindowEven
         }
         Kind::Strip { .. } | Kind::Radar | Kind::Spent => Vec::new(),
     }
+}
+
+/// Where a lifted finger is, in window pixels.
+fn lift_point(touch: &Touch) -> [f32; 2] {
+    [touch.location.x as f32, touch.location.y as f32]
+}
+
+/// `rect` (`x, y, w, h`) grown by `by` on every side.
+fn grown(rect: [f32; 4], by: f32) -> [f32; 4] {
+    [
+        rect[0] - by,
+        rect[1] - by,
+        rect[2] + 2.0 * by,
+        rect[3] + 2.0 * by,
+    ]
 }
 
 fn open_menu(state: &mut AppState, type_id: &str, at: PhysicalPosition<f64>) {
@@ -492,16 +533,23 @@ pub(crate) fn rules(state: &AppState) -> Option<&crate::rules::ruleset::RuleSet>
 }
 
 /// Whether window point `at` is on the radar's picture while it is online.
+/// The radar's hit test reads the cursor, so it moves there for the test and
+/// goes back unless the radar takes the finger.
 fn over_radar(state: &mut AppState, at: PhysicalPosition<f64>) -> bool {
+    let saved = state.match_state.input.saved_cursor();
     cursor_to(state, at);
-    crate::app::presentation::sidebar_render::is_cursor_over_minimap(
+    let over = crate::app::presentation::sidebar_render::is_cursor_over_minimap(
         &state.platform,
         &state.renderer,
         &state.frontend,
         &state.match_state,
         rules(state),
         &state.settings,
-    )
+    );
+    if !over {
+        state.match_state.input.restore_cursor(saved);
+    }
+    over
 }
 
 /// The view centres on the radar point under window point `at`, whatever

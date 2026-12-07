@@ -508,9 +508,27 @@ fn apply(state: &mut AppState, command: Command) {
                 "cancel" => CameoMenuAction::Cancel,
                 _ => return,
             };
-            // The cameo's strip must be the one shown: the press reads it.
+            // The cameo's strip must be the one shown, and its view rebuilt
+            // now: the press reads its build limit there.
             if let Some(tab) = cameo_tab(state, &id) {
                 sidebar(state, SidebarAction::SelectTab(tab));
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
+                crate::app::presentation::sidebar_render::refresh_sidebar_projection(
+                    &state.platform,
+                    &state.renderer,
+                    &state.diag,
+                    &state.frontend,
+                    &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
+                    &state.process_assets,
+                    &state.strings,
+                    &mut state.audio,
+                    &state.settings,
+                );
             }
             apply(state, &id, action);
         }

@@ -1038,7 +1038,8 @@ internal class HudRow(context: Context) : LinearLayout(context) {
     private var swiped = false
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        val swipe = current?.swipe
+        // A greyed-out card opens no menu.
+        val swipe = current?.takeIf { it.enabled }?.swipe
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downX = event.x

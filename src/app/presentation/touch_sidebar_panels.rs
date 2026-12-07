@@ -172,7 +172,10 @@ fn team_buttons(
     let fit = ((height - 2.0 * gap) / (size + gap)).floor().max(0.0) as usize;
     buttons.truncate(fit);
     let total = buttons.len() as f32 * (size + gap) - gap;
-    let left = touch_sidebar::battlefield_rect(state)[0] + gap;
+    // Clear of a camera cutout or rounded corner at the screen's left
+    // (`display_insets`, screen pixels, which the window fills on Android).
+    let inset = crate::util::display_insets::get().left.max(0) as f32;
+    let left = touch_sidebar::battlefield_rect(state)[0].max(inset) + gap;
     let mut y = ((height - total) / 2.0).max(gap);
     for button in buttons {
         let rect = [left, y, wide, size];

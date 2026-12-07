@@ -1930,9 +1930,44 @@ pub(crate) fn apply_touch_pinch(
 ) {
     let screen = &state.frontend.screen;
     let zoom = state.renderer.tactical_zoom(screen);
-    pinch_view(&mut state.match_state.input, zoom, pinch);
+    // Not under an open in-game menu, and only when the fingers started over
+    // the battlefield: fingers on the sidebar or its panels leave the map.
+    let from = zoom.map_or((pinch.from.x as f32, pinch.from.y as f32), |zoom| {
+        zoom.window_to_source(pinch.from.x as f32, pinch.from.y as f32)
+    });
+    if state.match_state.match_presentation.in_game_menu.is_open()
+        || !viewport_contains(
+            tactical_viewport_px(
+                &state.platform,
+                &state.renderer,
+                screen,
+                &state.match_state.match_presentation,
+                &state.settings,
+            ),
+            from,
+        )
+    {
+        return;
+    }
     let sw = state.renderer.render_width(screen) as f32;
     let sh = state.renderer.render_height(screen) as f32;
+    // The zoom the camera clamp will keep (`constrain_zoom_to_texture`), so
+    // the fingers' map points are solved at the zoom the view really takes.
+    let floor = extent_zoom_floor(
+        [sw, sh],
+        state
+            .renderer
+            .gpu
+            .device()
+            .limits()
+            .max_texture_dimension_2d,
+    );
+    pinch_view(
+        &mut state.match_state.input,
+        zoom,
+        pinch,
+        MIN_ZOOM.max(floor),
+    );
     clamp_camera_to_playable_area(
         &state.platform,
         &state.renderer,
@@ -1952,6 +1987,7 @@ fn pinch_view(
     input: &mut MatchInputState,
     zoom: Option<crate::ui::main_menu_dialogs::options::ZoomGeometry>,
     pinch: crate::app::input::touch::Pinch,
+    min_zoom: f32,
 ) {
     let frame = |point: winit::dpi::PhysicalPosition<f64>| {
         let point = (point.x as f32, point.y as f32);
@@ -1969,7 +2005,7 @@ fn pinch_view(
     } else {
         1.0
     };
-    let zoom = (zoom * scale).clamp(MIN_ZOOM, MAX_ZOOM);
+    let zoom = (zoom * scale).clamp(min_zoom.min(MAX_ZOOM), MAX_ZOOM);
     // No ease: the view follows the hand, so the target is where it is.
     input.zoom_level = zoom;
     input.zoom_target = zoom;
@@ -3548,7 +3584,12 @@ fn a_touch_pinch_keeps_both_fingers_on_their_map_points() {
             b = (x, y);
         }
         let step = mapper.translate(&touch(id, TouchPhase::Moved, x, y), now, true, 1.0);
-        pinch_view(&mut input, Some(geometry), step.pinch.expect("pinch step"));
+        pinch_view(
+            &mut input,
+            Some(geometry),
+            step.pinch.expect("pinch step"),
+            MIN_ZOOM,
+        );
         let (a_now, b_now) = (world(&input, a), world(&input, b));
         for (now, start) in [(a_now, a_world), (b_now, b_world)] {
             assert!((now.0 - start.0).abs() < 0.01 && (now.1 - start.1).abs() < 0.01);

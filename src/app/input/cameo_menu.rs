@@ -80,16 +80,25 @@ pub(crate) fn apply(state: &mut AppState, type_id: &str, action: CameoMenuAction
     match action {
         CameoMenuAction::Build(count) => {
             state.match_state.input.build_repeat.stop(type_id);
+            // On a held build the press only resumes it, so all `count`
+            // copies follow as PRODUCE events.
+            let held = queue_states(state, type_id).contains(&BuildQueueState::Paused);
             press(state, type_id);
-            if count > 1 {
-                queue(state, type_id, count - 1);
+            let more = if held { count } else { count - 1 };
+            if count > 1 && more > 0 {
+                queue(state, type_id, more);
             }
         }
         CameoMenuAction::Endless => {
-            let repeat = &mut state.match_state.input.build_repeat;
-            if !repeat.is_repeating(type_id) {
-                repeat.toggle(type_id);
+            // The checked row turns the repeat off again, as a second Ctrl +
+            // left click does (`dispatch::sidebar`), and builds nothing.
+            if state.match_state.input.build_repeat.stop(type_id) {
+                let mut sounds = UiSounds::default();
+                sounds.push(UiSound::GuiBuild);
+                play(state, sounds);
+                return;
             }
+            state.match_state.input.build_repeat.toggle(type_id);
             // A held build goes on; an idle strip starts the first copy now,
             // and `build_repeat::top_up` keeps one more waiting.
             press(state, type_id);

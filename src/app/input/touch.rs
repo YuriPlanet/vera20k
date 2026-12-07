@@ -66,9 +66,13 @@ const DUPLICATE_CONTACT_PX: f64 = 2.0;
 /// Fingers tracked at once: a lone finger drives the cursor, a pair drives the
 /// camera pan.
 const MAX_FINGERS: usize = 2;
-/// Below this finger spread a pinch step keeps the zoom: the ratio of two
-/// tiny distances is noise.
-const MIN_PINCH_SPREAD_PX: f64 = 8.0;
+/// Below this finger spread, in logical pixels (times the window's scale
+/// factor), a pinch step keeps the zoom: the ratio of two tiny distances is
+/// noise.
+const MIN_PINCH_SPREAD: f64 = 16.0;
+/// How far the spread must change from where the two fingers landed before a
+/// two-finger gesture zooms at all: a plain pan's small drift keeps the zoom.
+const PINCH_DEADBAND: f64 = 0.06;
 /// Synthetic events one touch can mean. The longest step is a click: move to
 /// the point, press, release.
 const MAX_SYNTHETICS: usize = 3;
@@ -140,11 +144,15 @@ enum Gesture {
     Pending,
     /// A synthesized left-button drag: the select box, or a slider/list drag.
     Drag,
-    /// Two-finger camera pan and pinch; `last` is the previous centroid and
-    /// `spread` the previous distance between the fingers.
+    /// Two-finger camera pan and pinch; `last` is the previous centroid,
+    /// `spread` the previous distance between the fingers, `landed` their
+    /// distance when the second one landed and `zooming` whether the spread
+    /// has left [`PINCH_DEADBAND`] since.
     Pan {
         last: PhysicalPosition<f64>,
         spread: f64,
+        landed: f64,
+        zooming: bool,
     },
     /// The touch HUD's long press, waiting for the caller: it shows what is
     /// under the finger, or turns the press into the select box.
@@ -450,9 +458,12 @@ impl TouchMouseMapper {
                 Gesture::Pending | Gesture::Pan { .. } | Gesture::Held | Gesture::Done => None,
             };
             let centroid = self.centroid();
+            let spread = self.spread();
             self.gesture = Gesture::Pan {
                 last: centroid,
-                spread: self.spread(),
+                spread,
+                landed: spread,
+                zooming: false,
             };
             [
                 release,
@@ -517,18 +528,29 @@ impl TouchMouseMapper {
             Gesture::Drag => TouchOutput::events([Some(Self::cursor_moved(touch)), None, None]),
             // The camera follows the fingers: the map moves with the hand, so
             // the camera moves against it.
-            Gesture::Pan { last, spread } => {
+            Gesture::Pan {
+                last,
+                spread,
+                landed,
+                zooming,
+            } => {
                 let centroid = self.centroid();
                 let new_spread = self.spread();
-                self.gesture = Gesture::Pan {
-                    last: centroid,
-                    spread: new_spread,
-                };
                 // Fingers this close together give no usable ratio.
-                let scale = if spread >= MIN_PINCH_SPREAD_PX && new_spread >= MIN_PINCH_SPREAD_PX {
+                let minimum = MIN_PINCH_SPREAD * scale;
+                let usable = spread >= minimum && new_spread >= minimum && landed >= minimum;
+                let zooming =
+                    zooming || (usable && (new_spread / landed - 1.0).abs() > PINCH_DEADBAND);
+                let scale = if zooming && usable {
                     new_spread / spread
                 } else {
                     1.0
+                };
+                self.gesture = Gesture::Pan {
+                    last: centroid,
+                    spread: new_spread,
+                    landed,
+                    zooming,
                 };
                 TouchOutput {
                     events: [Some(Self::cursor_at(touch.device_id, centroid)), None, None],
@@ -852,6 +874,30 @@ mod tests {
         );
         assert!(!mapper.pan_active());
         assert!(names(lift).is_empty());
+    }
+
+    #[test]
+    fn a_plain_pan_keeps_the_zoom_until_the_fingers_really_pinch() {
+        let mut mapper = TouchMouseMapper::new();
+        let now = Instant::now();
+        let _ = mapper.translate(&touch(1, TouchPhase::Started, 100.0, 100.0), now, true, 2.0);
+        let _ = mapper.translate(&touch(2, TouchPhase::Started, 300.0, 100.0), now, true, 2.0);
+        // A 3% drift of the spread while panning: no zoom.
+        let drift = mapper.translate(&touch(2, TouchPhase::Moved, 306.0, 140.0), now, true, 2.0);
+        assert_eq!(drift.pinch.expect("pinch step").scale, 1.0);
+        // Past the deadband the steps zoom, each by its own change.
+        let _ = mapper.translate(&touch(2, TouchPhase::Moved, 330.0, 140.0), now, true, 2.0);
+        let pinch = mapper
+            .translate(&touch(2, TouchPhase::Moved, 340.0, 140.0), now, true, 2.0)
+            .pinch
+            .expect("pinch step");
+        assert!(pinch.scale > 1.0);
+        // Fingers closer than the scaled minimum spread give no ratio.
+        let mut close = TouchMouseMapper::new();
+        let _ = close.translate(&touch(1, TouchPhase::Started, 100.0, 100.0), now, true, 2.0);
+        let _ = close.translate(&touch(2, TouchPhase::Started, 120.0, 100.0), now, true, 2.0);
+        let step = close.translate(&touch(2, TouchPhase::Moved, 160.0, 100.0), now, true, 2.0);
+        assert_eq!(step.pinch.expect("pinch step").scale, 1.0);
     }
 
     #[test]
