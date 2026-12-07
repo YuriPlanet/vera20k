@@ -500,6 +500,116 @@ fn every_visit_a_steady_fighter_would_count_changes_only_its_counters() {
     assert!(steady_ai_visits(&sim.idle_sleep) > 300);
 }
 
+/// The step at which the Iron Curtain covers [`fighters`]' enemy tank.
+const CURTAIN_STEP: usize = 120;
+
+/// The Iron Curtain covers the enemy tank: no computer house's object may
+/// fire at it (`TechnoClass::GetFireError @ 0x006FC0B0`, T16).
+fn curtain_enemy(sim: &mut Simulation) {
+    let now = sim.session.binary_frame();
+    let enemy = sim
+        .substrate
+        .entities
+        .get_mut(ENEMY)
+        .expect("the enemy tank");
+    crate::sim::superweapon::invulnerability::techno_iron_curtain(
+        enemy,
+        None,
+        now,
+        600,
+        crate::sim::superweapon::invulnerability::InvulnKind::IronCurtain,
+        false,
+    );
+}
+
+/// On every sixteenth frame the steady tank's visit asks the illegal drop's
+/// GetFireError (`0x006FA472`) beside its other steps: it keeps the enemy it
+/// may fire on in a counted visit, and once the Iron Curtain covers the
+/// enemy, lets it go on the next sixteenth frame in its full visit. In the
+/// serial walk and in the phased pass, the frames match those of a twin whose
+/// every sixteenth frame runs the tank's full visit.
+#[test]
+fn a_steady_tank_lets_go_of_a_curtained_target_on_the_next_sixteenth_frame() {
+    let rules = fighter_rules();
+    let run = |streams: bool, serial: bool| {
+        super::steady_ai::serial_target_check_for_test(serial);
+        let mut sim = fighters(&rules, true);
+        sim.separate_turn_streams(streams);
+        let mut curtained_at = 0;
+        let mut dropped_at = None;
+        let frames: Vec<_> = (0..240)
+            .map(|step| {
+                let now = sim.session.binary_frame();
+                if step == CURTAIN_STEP {
+                    curtain_enemy(&mut sim);
+                    curtained_at = now;
+                }
+                let out = frame(&mut sim, &rules);
+                if dropped_at.is_none()
+                    && sim
+                        .substrate
+                        .entities
+                        .get(TANK)
+                        .is_some_and(|tank| tank.attack_target.target().is_none())
+                {
+                    dropped_at = Some(now);
+                }
+                out
+            })
+            .collect();
+        super::steady_ai::serial_target_check_for_test(false);
+        (frames, curtained_at, dropped_at, sim.steady_target_checks())
+    };
+    for streams in [false, true] {
+        let (planned, curtained_at, dropped_at, checks) = run(streams, false);
+        assert!(
+            checks >= 5,
+            "streams {streams}: {checks} counted visits kept the target on a sixteenth frame"
+        );
+        assert_eq!(
+            dropped_at,
+            Some(curtained_at.next_multiple_of(16)),
+            "streams {streams}: the tank lets go on the first sixteenth frame under the curtain"
+        );
+        let (serial, _, serial_dropped_at, none) = run(streams, true);
+        assert_eq!(
+            none, 0,
+            "streams {streams}: the switch runs every sixteenth frame in full"
+        );
+        assert_eq!(serial_dropped_at, dropped_at, "streams {streams}");
+        for (step, (a, b)) in planned.iter().zip(&serial).enumerate() {
+            assert_eq!(
+                a, b,
+                "streams {streams}: the twins differ after step {step}"
+            );
+        }
+    }
+}
+
+/// Check mode runs every visit the steady tank counts, on the sixteenth
+/// frames before and after the Iron Curtain covers its target too, and
+/// compares.
+#[test]
+fn every_sixteenth_frame_a_steady_tank_would_count_changes_only_its_counters() {
+    let rules = fighter_rules();
+    let mut sim = fighters(&rules, true);
+    check_idle_sleep(&mut sim.idle_sleep, true);
+    for step in 0..240 {
+        if step == CURTAIN_STEP {
+            curtain_enemy(&mut sim);
+        }
+        frame(&mut sim, &rules);
+    }
+    assert!(
+        sim.substrate
+            .entities
+            .get(TANK)
+            .is_some_and(|tank| tank.attack_target.target().is_none()),
+        "the tank let go of its curtained target"
+    );
+    assert!(steady_ai_visits(&sim.idle_sleep) > 200);
+}
+
 /// Records, per Gattling loop owner, the moves of its loop and the sound
 /// events naming it, in the order the client gets them.
 #[derive(Default)]
