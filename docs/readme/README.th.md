@@ -129,8 +129,8 @@ VERA20K ใช้กติกาของ Yuri's Revenge ภาคต้นฉ�
 </p>
 
 <p>
-  <img src="../images/haojun0823.webp" width="64" height="64" align="left" alt="HaoJun Yang">
-  ช่อง HaoJun Yang นำเสนอ VERA20K<br>
+  <img src="../images/haojun0823.webp" width="64" height="64" align="left" alt="HaoJun0823">
+  ช่อง HaoJun0823 นำเสนอ VERA20K<br>
   <a href="https://www.youtube.com/watch?v=ucz-EiMeW88">Red Alert 2 ใน VERA20K 0.41</a><br clear="all">
 </p>
 

@@ -142,8 +142,8 @@ Utbetalningar till medverkande:
 </p>
 
 <p>
-  <img src="../images/haojun0823.webp" width="64" height="64" align="left" alt="HaoJun Yang">
-  HaoJun Yang visar upp VERA20K.<br>
+  <img src="../images/haojun0823.webp" width="64" height="64" align="left" alt="HaoJun0823">
+  HaoJun0823 visar upp VERA20K.<br>
   <a href="https://www.youtube.com/watch?v=ucz-EiMeW88">Red Alert 2 i VERA20K 0.41</a><br clear="all">
 </p>
 

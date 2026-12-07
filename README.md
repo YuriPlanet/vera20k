@@ -143,8 +143,8 @@ Payouts to contributors:
 </p>
 
 <p>
-  <img src="docs/images/haojun0823.webp" width="64" height="64" align="left" alt="HaoJun Yang">
-  VERA20K is featured on HaoJun Yang.<br>
+  <img src="docs/images/haojun0823.webp" width="64" height="64" align="left" alt="HaoJun0823">
+  VERA20K is featured on HaoJun0823.<br>
   <a href="https://www.youtube.com/watch?v=ucz-EiMeW88">Red Alert 2 in VERA20K 0.41</a><br clear="all">
 </p>
 
