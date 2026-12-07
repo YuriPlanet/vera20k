@@ -101,7 +101,7 @@ impl Simulation {
     }
 
     pub fn uninit_with_context(&mut self, stable_id: u64, mut context: UninitContext<'_>) {
-        if classify_object(
+        let class = classify_object(
             &self.substrate.logic,
             &self.substrate.entities,
             &self.substrate.anims,
@@ -113,24 +113,12 @@ impl Simulation {
             &self.waves,
             self.map.smudge_grid.as_ref(),
             stable_id,
-        ) == Some(ObjectKind::Terrain)
-        {
+        );
+        if class == Some(ObjectKind::Terrain) {
             self.retire_non_entity_object(stable_id, context);
             return;
         }
-        let Some(kind) = classify_uninit_kind(
-            &self.substrate.logic,
-            &self.substrate.entities,
-            &self.substrate.anims,
-            &self.substrate.voxel_anims,
-            &self.substrate.spotlights,
-            &self.substrate.particle_systems,
-            &self.terrain_objects,
-            &self.projectiles,
-            &self.waves,
-            self.map.smudge_grid.as_ref(),
-            stable_id,
-        ) else {
+        let Some(kind) = uninit_kind(&self.substrate.particle_systems, class, stable_id) else {
             return;
         };
         if kind == ObjectKind::Entity {
@@ -156,32 +144,14 @@ impl Simulation {
     }
 }
 
-fn classify_uninit_kind(
-    logic: &LogicVector,
-    entities: &EntityStore,
-    anims: &AnimStore,
-    voxel_anims: &VoxelAnimStore,
-    spotlights: &crate::sim::world::SpotlightStore,
+/// The kind UnInit retires `stable_id` as, of its kind `class`
+/// ([`classify_object`]).
+fn uninit_kind(
     particle_systems: &ParticleSystemStore,
-    terrain_objects: &TerrainObjectStore,
-    projectiles: &ProjectileStore,
-    waves: &WaveStore,
-    smudge_grid: Option<&SmudgeGrid>,
+    class: Option<ObjectKind>,
     stable_id: u64,
 ) -> Option<ObjectKind> {
-    match classify_object(
-        logic,
-        entities,
-        anims,
-        voxel_anims,
-        spotlights,
-        particle_systems,
-        terrain_objects,
-        projectiles,
-        waves,
-        smudge_grid,
-        stable_id,
-    ) {
+    match class {
         Some(
             kind @ (ObjectKind::Entity
             | ObjectKind::Spotlight
