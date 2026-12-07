@@ -7,9 +7,9 @@
 //! Evaluates sleeping objects (`world::idle_sleep`) and steady Foot AI visits
 //! (`world::steady_ai`) plus their read-only Foot prelude gates across worker
 //! threads without borrowing `Simulation`. Any object that wakes, acts beyond
-//! its mission counter/stage clock, enters Ares/radiation/balloon/high-flying
-//! side effects, or stamps the shared cell Dummy defers to the deterministic
-//! serial Phase 1 path.
+//! its mission counter/stage clock and a due Move handler that only draws its
+//! cadence, enters Ares/radiation/balloon/high-flying side effects, or stamps
+//! the shared cell Dummy defers to the deterministic serial Phase 1 path.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -24,12 +24,15 @@ use crate::sim::entity_store::{EntitySlot, EntityStore};
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
+use crate::sim::mission::MissionType;
+use crate::sim::mission::authority::rate_epilogue;
 use crate::sim::movement::air_movement::is_high_flying;
 use crate::sim::movement::parallel_pass::MoveCandidate;
 use crate::sim::occupancy::{HiddenOccupationGrid, OccupancyGrid};
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::radiation::RadiationState;
+use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
@@ -42,7 +45,8 @@ use crate::sim::world::idle_sleep::{IdleSleep, infantry_disturbed, power_note};
 use crate::sim::world::planning::PlanningState;
 #[cfg(debug_assertions)]
 use crate::sim::world::quiet_units::check_quiet;
-use crate::sim::world::steady_ai::{steady_candidate, steady_visit_acts};
+use crate::sim::world::steady_ai::{steady_candidate, steady_move_handler, steady_visit_acts};
+use crate::sim::world::turn_streams::{enter_turn_stream, leave_turn_stream};
 
 /// Narrow read-only component snapshot for parallel Phase 1 pre-movement AI
 /// admission. Holds zero `&Simulation` references.
@@ -60,7 +64,6 @@ pub(super) struct PreMoveView<'a> {
     pub(super) session: &'a ScenarioSession,
     pub(super) fog: &'a FogState,
     pub(super) alliances: &'a HouseAlliances,
-    pub(super) unit_voice_visit_interest: &'a BTreeSet<u64>,
     pub(super) object_custom_sounds: &'a BTreeMap<u64, SoundReference>,
     pub(super) active_wave_links: &'a ActiveWaveLinks,
     pub(super) teams: &'a TeamScriptVm,
@@ -97,6 +100,11 @@ pub(super) enum PreMovePlan {
         newly_steady: bool,
         advance_stage: bool,
         body_frame_before_process: Option<u32>,
+        /// Its mission handler is due and is Move's cadence alone
+        /// ([`steady_move_handler`]): the commit draws the cadence from the
+        /// object's turn stream and arms the dispatch timer, as the visit
+        /// would.
+        move_handler: bool,
     },
     /// Needs serial Phase 1 execution (`visit_live_object(PreMovement)`).
     Deferred,
@@ -108,15 +116,20 @@ pub(super) fn compute_pre_move_batch(
     view: &PreMoveView<'_>,
     logic_ids: &[u64],
 ) -> Vec<PreMovePlan> {
+    let serial_handler = serial_move_handler();
     crate::sim::parallel::map(logic_ids, |&stable_id| {
         let (plan, stamped) = view
             .dummy
-            .detached_stamps(|| compute_pre_move_one(view, stable_id));
+            .detached_stamps(|| compute_pre_move_one(view, stable_id, serial_handler));
         if stamped { PreMovePlan::Deferred } else { plan }
     })
 }
 
-fn compute_pre_move_one(view: &PreMoveView<'_>, stable_id: u64) -> PreMovePlan {
+fn compute_pre_move_one(
+    view: &PreMoveView<'_>,
+    stable_id: u64,
+    serial_handler: bool,
+) -> PreMovePlan {
     let Some((slot, entity)) = view.entities.get_in_hot_slot(stable_id) else {
         return PreMovePlan::NonEntity;
     };
@@ -128,8 +141,12 @@ fn compute_pre_move_one(view: &PreMoveView<'_>, stable_id: u64) -> PreMovePlan {
         && let Some((wake_at, note)) = view.entities.sleeps_until_at(slot)
     {
         let category = view.entities.category_at(slot);
+        // A pending voice is one peer's (the local player's units, with
+        // sound on): it must not choose where a visit runs, or an object
+        // would run at its Logic place on that peer and at the commit on
+        // the others. The commit falls back to the full visit for it, at
+        // the same place on every peer.
         let sleeps_on = frame < wake_at
-            && !view.unit_voice_visit_interest.contains(&stable_id)
             && match category {
                 EntityCategory::Structure => {
                     power_note(view.power_states, frame, view.entities.owner_at(slot)) == note
@@ -209,7 +226,16 @@ fn compute_pre_move_one(view: &PreMoveView<'_>, stable_id: u64) -> PreMovePlan {
     {
         return PreMovePlan::Deferred;
     }
+    // A due handler that only draws Move's cadence is planned with the
+    // visit; any other due handler sends the object to the serial walk.
+    let move_handler = entity.mission_handler_due(frame);
+    if move_handler && (serial_handler || !steady_move_handler(entity)) {
+        return PreMovePlan::Deferred;
+    }
+    // No pending voices here, as for the sleeper above: the commit falls
+    // back for them.
     if steady_visit_acts(
+        false,
         view.playfield_bounds,
         view.playfield_size_height,
         view.occupancy,
@@ -222,7 +248,7 @@ fn compute_pre_move_one(view: &PreMoveView<'_>, stable_id: u64) -> PreMovePlan {
         view.session,
         view.fog,
         view.alliances,
-        view.unit_voice_visit_interest,
+        &BTreeSet::new(),
         view.active_wave_links,
         view.teams,
         view.houses,
@@ -272,7 +298,9 @@ fn compute_pre_move_one(view: &PreMoveView<'_>, stable_id: u64) -> PreMovePlan {
     }
 
     let advance_stage = !entered_quiet && entity.native_stage().advances(frame as i32);
-    let body_frame_before_process = if entered_quiet {
+    // The handler's writes clear the quiet mark, so the Process that follows
+    // reads the body frame counter as a loud object's does.
+    let body_frame_before_process = if entered_quiet && !move_handler {
         None
     } else {
         Some(view.entities.body_frame_counter_at(slot).get())
@@ -283,7 +311,33 @@ fn compute_pre_move_one(view: &PreMoveView<'_>, stable_id: u64) -> PreMovePlan {
         newly_steady,
         advance_stage,
         body_frame_before_process,
+        move_handler,
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    static SERIAL_MOVE_HANDLER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Tests: send every steady object whose Move handler is due to the serial
+/// walk, as before the plan took them.
+#[cfg(test)]
+pub(crate) fn serial_move_handler_for_test(serial: bool) {
+    SERIAL_MOVE_HANDLER.set(serial);
+}
+
+/// Whether a due Move handler goes to the serial walk (tests only). The
+/// planner runs on worker threads, so the switch is read from the thread
+/// that starts the pass ([`compute_pre_move_batch`]).
+#[cfg(test)]
+fn serial_move_handler() -> bool {
+    SERIAL_MOVE_HANDLER.get()
+}
+
+#[cfg(not(test))]
+const fn serial_move_handler() -> bool {
+    false
 }
 
 /// Apply one validated `PreMovePlan::SleepCounted` directly at its slot when no
@@ -325,10 +379,28 @@ pub(super) fn try_commit_pure_sleeper(
     true
 }
 
+/// What a `PreMovePlan::SteadyFoot` commit needs to run the due Move handler
+/// its plan carries: the Scenario stream, whose turn stream for the object
+/// gives the cadence's draw, and the rules' Move rate.
+pub(super) struct MoveHandlerCommit<'a> {
+    pub(super) scenario_rng: &'a mut SimRng,
+    pub(super) turn_streams: bool,
+    pub(super) rules: &'a RuleSet,
+}
+
 /// Apply one validated `PreMovePlan::SteadyFoot` directly at its slot when no
 /// earlier deferred Phase 1 turn mutated or woke it. Returns `Some(MoveCandidate)`
 /// if handled purely, or `None` if the caller must fall back to serial
 /// `visit_live_object`.
+///
+/// With `move_handler`, the visit's mission handler runs too, as the full
+/// visit runs it (`techno_ai::dispatch_foot_mission`): Move's cadence drawn
+/// from the object's own turn stream, which starts afresh at each of the
+/// object's turns in the phase, so the draw is the one its serial visit
+/// would make; then the dispatch timer armed from this frame. The write
+/// hands the object out, which clears its quiet and steady marks as the full
+/// visit's writes do, and the visit counts as run, not as a steady visit
+/// counted.
 pub(super) fn try_commit_pure_steady_foot(
     entities: &mut EntityStore,
     bombs: &BombList,
@@ -341,24 +413,51 @@ pub(super) fn try_commit_pure_steady_foot(
     entered_quiet: bool,
     advance_stage: bool,
     body_frame_before_process: Option<u32>,
+    move_handler: Option<MoveHandlerCommit<'_>>,
 ) -> Option<MoveCandidate> {
     if bombs.has_bomb(stable_id) {
         entities.wake(stable_id);
         return None;
     }
-    if world_invalidated || unit_voice_visit_interest.contains(&stable_id) {
+    // A pending voice is heard only by its own peer's full visit. Without
+    // turn streams the handler's draw would come from the shared table in
+    // commit order, not in Logic order: only the serial walk draws so.
+    if world_invalidated
+        || unit_voice_visit_interest.contains(&stable_id)
+        || move_handler
+            .as_ref()
+            .is_some_and(|commit| !commit.turn_streams)
+    {
         return None;
     }
     let (actual_slot, _) = entities.get_at_slot(slot, stable_id)?;
     if !entities.is_steady_at(actual_slot) {
         return None;
     }
-    idle_sleep.steady += 1;
     entities.count_visit_and_tick_stage_at_slot(
         actual_slot,
         stable_id,
         advance_stage.then_some(binary_frame as i32),
     );
+    if let Some(MoveHandlerCommit {
+        scenario_rng,
+        turn_streams,
+        rules,
+    }) = move_handler
+    {
+        enter_turn_stream(scenario_rng, turn_streams, stable_id);
+        let delay = rate_epilogue(rules, MissionType::Move, scenario_rng);
+        leave_turn_stream(scenario_rng, turn_streams, stable_id);
+        // The slot was just read: the hand-out finds the object.
+        if let Some(entity) = entities.get_mut_at_slot(actual_slot, stable_id) {
+            entity
+                .mission
+                .write_dispatch_epilogue(binary_frame as i32, delay);
+        }
+        idle_sleep.steady_move_handlers += 1;
+    } else {
+        idle_sleep.steady += 1;
+    }
     Some(MoveCandidate {
         id: stable_id,
         slot: actual_slot,
@@ -392,7 +491,6 @@ mod tests {
             session: &sim.session,
             fog: &sim.fog,
             alliances: &sim.house_alliances,
-            unit_voice_visit_interest: &sim.unit_voice_visit_interest,
             object_custom_sounds: &sim.object_custom_sounds,
             active_wave_links: &sim.active_wave_links,
             teams: &sim.team_script_vm,
@@ -547,6 +645,7 @@ mod tests {
             newly_steady: false,
             advance_stage,
             body_frame_before_process,
+            move_handler: false,
         } = plans[0]
         else {
             panic!("expected SteadyFoot, got {:?}", plans[0]);
@@ -572,6 +671,7 @@ mod tests {
             entered_quiet,
             advance_stage,
             body_frame_before_process,
+            None,
         )
         .expect("pure steady foot commits");
         assert_eq!(candidate.id, tank);
@@ -637,6 +737,7 @@ mod tests {
                 false,
                 false,
                 Some(0),
+                None,
             )
             .is_none()
         );
@@ -883,6 +984,7 @@ mod tests {
                 false,
                 false,
                 Some(0),
+                None,
             )
             .is_none()
         );
