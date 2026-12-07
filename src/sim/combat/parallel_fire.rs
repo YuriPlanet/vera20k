@@ -600,9 +600,14 @@ fn compute_post_turn_one(
         return PostTurnPlan::Deferred;
     }
     match entity.category() {
-        EntityCategory::Unit => {
-            compute_pure_unit(view, candidate.id, slot, entity, quiet, switches.serial_gattling)
-        }
+        EntityCategory::Unit => compute_pure_unit(
+            view,
+            candidate.id,
+            slot,
+            entity,
+            quiet,
+            switches.serial_gattling,
+        ),
         EntityCategory::Infantry => {
             compute_pure_infantry(view, candidate.id, slot, entity, quiet, switches)
         }
@@ -1203,11 +1208,34 @@ fn compute_pure_infantry(
         if !switches.blocked_entry && infantry.cell_entry_blocked() {
             return PostTurnPlan::Deferred;
         }
-        // The recovery drops the NavCom of a man stopped short of a zone he
-        // cannot reach. A blocked man keeps it when his Can_Enter_Cell
-        // answers 7, which the recovery asks first; it is asked here only
-        // when the rest would drop it, as the answer changes nothing else.
-        if moving_opt == Some(false)
+        // The recovery asks a blocked man's Can_Enter_Cell first, as here:
+        // its cell lookups off the map stamp the Dummy, which leaves him to
+        // the serial walk. A 7 keeps the NavCom; otherwise the recovery
+        // drops the NavCom of a man stopped short of a zone he cannot reach.
+        let Ok(keeps) = blocked_entry_keeps_nav_com(
+            view.playfield_bounds,
+            view.object_placement_scope_depth,
+            view.occupancy,
+            view.raw_occupation,
+            view.entities,
+            view.interner,
+            view.terrain_objects,
+            view.session,
+            view.debug_tools,
+            view.fog,
+            view.alliances,
+            view.teams,
+            view.houses,
+            view.resolved_terrain,
+            view.overlay_grid,
+            view.ares_firestorm,
+            stable_id,
+            view.rules,
+        ) else {
+            return PostTurnPlan::Deferred;
+        };
+        if !keeps
+            && moving_opt == Some(false)
             && entity.seldom.tether.partner().is_none()
             && entity.in_playfield()
             && !foot_can_reach_navigation_cell(
@@ -1226,27 +1254,6 @@ fn compute_pure_infantry(
             .unwrap_or(false)
             && !obj.infiltrate
             && entity.mission.effective().known() != Some(MissionType::Enter)
-            && !blocked_entry_keeps_nav_com(
-                view.playfield_bounds,
-                view.object_placement_scope_depth,
-                view.occupancy,
-                view.raw_occupation,
-                view.entities,
-                view.interner,
-                view.terrain_objects,
-                view.session,
-                view.debug_tools,
-                view.fog,
-                view.alliances,
-                view.teams,
-                view.houses,
-                view.resolved_terrain,
-                view.overlay_grid,
-                view.ares_firestorm,
-                stable_id,
-                view.rules,
-            )
-            .unwrap_or(false)
         {
             return PostTurnPlan::Deferred;
         }
@@ -1500,7 +1507,12 @@ pub(crate) fn plan_post_turns_for_test(
         .iter()
         .map(|&id| MoveCandidate {
             id,
-            slot: sim.substrate.entities.get_in_hot_slot(id).expect("a stored candidate").0,
+            slot: sim
+                .substrate
+                .entities
+                .get_in_hot_slot(id)
+                .expect("a stored candidate")
+                .0,
             entered_quiet: false,
             body_frame_before_process: Some(0),
         })

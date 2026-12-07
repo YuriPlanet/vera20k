@@ -1757,9 +1757,10 @@ fn infantry_drop_unreachable_nav_com(
 /// failed-path byte (`+0x6DC`) is set and his Can_Enter_Cell (`0x0051BF90`)
 /// answers 7 for the cell of his navigation coordinate (vt+0x1C4
 /// `0x005F6A10`), with no direction, level or source cell. False with the
-/// byte clear, without asking. Only reads: Phase 3's planner asks it too
-/// (`combat::parallel_fire`), for a man the rest of the recovery would drop
-/// the NavCom of.
+/// byte clear, without asking. It writes nothing but the Dummy, which its
+/// cell lookups stamp off the map (the cell south-east of his, at the map's
+/// edge). Phase 3's planner (`combat::parallel_fire`) asks it first too, as
+/// the recovery does, so such a stamp leaves the man to the serial walk.
 pub(crate) fn blocked_entry_keeps_nav_com(
     playfield_bounds: Option<PlayfieldBounds>,
     object_placement_scope_depth: u32,
