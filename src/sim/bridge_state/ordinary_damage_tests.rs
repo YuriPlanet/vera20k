@@ -234,3 +234,68 @@ fn rampless_bridge_collapses_middle_when_both_outer_ends_are_destroyed() {
         }
     }
 }
+
+struct StrictRetailHost(Host);
+
+impl OrdinaryBridgeHost for StrictRetailHost {
+    type Cell = <Host as OrdinaryBridgeHost>::Cell;
+    type Error = <Host as OrdinaryBridgeHost>::Error;
+    fn lookup(&mut self, point: CellCoord) -> Self::Cell {
+        self.0.lookup(point)
+    }
+    fn coord(&self, cell: Self::Cell) -> CellCoord {
+        self.0.coord(cell)
+    }
+    fn overlay(&self, cell: Self::Cell) -> i32 {
+        self.0.overlay(cell)
+    }
+    fn write_overlay(&mut self, cell: Self::Cell, overlay: u8) {
+        self.0.write_overlay(cell, overlay);
+    }
+    fn radar(&mut self, point: CellCoord) {
+        self.0.radar(point);
+    }
+    fn redraw(&mut self, cell: Self::Cell) {
+        self.0.redraw(cell);
+    }
+    fn recalc(&mut self, cell: Self::Cell) -> Result<(), Self::Error> {
+        self.0.recalc(cell)
+    }
+    fn occupants(&mut self, cell: Self::Cell, mode: u8) -> Result<(), Self::Error> {
+        self.0.occupants(cell, mode)
+    }
+    fn connectivity(&mut self) -> Result<(), Self::Error> {
+        self.0.connectivity()
+    }
+    fn rebuild_rectangle(&mut self, rect: super::super::ramp_repair::Rect) -> Result<(), Self::Error> {
+        self.0.rebuild_rectangle(rect)
+    }
+}
+
+impl OrdinaryDamageHost for StrictRetailHost {
+    fn collapse_detached_spans(&self) -> bool {
+        false
+    }
+    fn notify_span(&mut self, first: CellCoord, end: CellCoord) -> Result<(), ()> {
+        self.0.notify_span(first, end)
+    }
+}
+
+#[test]
+fn disabling_detached_bridge_collapse_keeps_retail_floating_middle() {
+    let (host, _, _, destroyed) = make_span_host(Family::Low, true, 10, true);
+    let mut strict = StrictRetailHost(host);
+    // Destroy both ends along=2 and along=6.
+    assert!(!damage(&mut strict, (12, 10), Family::Low).unwrap());
+    assert!(damage(&mut strict, (12, 10), Family::Low).unwrap());
+    assert!(!damage(&mut strict, (16, 10), Family::Low).unwrap());
+    assert!(damage(&mut strict, (16, 10), Family::Low).unwrap());
+    // Retail gamemd leaves the 3-cell floating middle (along=3..=5) standing.
+    for x in 13..=15 {
+        assert_ne!(
+            strict.0.cells[&(x, 10)],
+            destroyed,
+            "strict retail mode must keep floating middle cell ({x},10) standing"
+        );
+    }
+}

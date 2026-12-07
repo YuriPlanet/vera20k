@@ -1649,6 +1649,9 @@ impl RuleSet {
         if !self.general.collapse_isolated_fences {
             b"no-collapse-isolated-fences".hash(&mut hasher);
         }
+        if !self.general.collapse_detached_bridges {
+            b"no-collapse-detached-bridges".hash(&mut hasher);
+        }
         if !self.general.pause_uncaptured_tech_anims {
             b"no-pause-uncaptured-tech-anims".hash(&mut hasher);
         }

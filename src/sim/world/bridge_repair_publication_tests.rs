@@ -1086,12 +1086,16 @@ fn floating_ordinary_bridge_middle_collapses_kills_units_and_opens_water_passage
     // Hit 1 & 2: destroy west bridge end at (13, 16).
     let mut effects = FrameEffects::default();
     assert!(
-        !damage_ordinary(&mut sim, &rules, (13, 16), Family::Low, &mut effects)
+        !BridgeDamageDrivers::new(&mut sim, &rules, effects.reborrow())
+            .publication()
+            .damage_ordinary((13, 16), Family::Low)
             .unwrap()
             .returned
     );
     assert!(
-        damage_ordinary(&mut sim, &rules, (13, 16), Family::Low, &mut effects)
+        BridgeDamageDrivers::new(&mut sim, &rules, effects.reborrow())
+            .publication()
+            .damage_ordinary((13, 16), Family::Low)
             .unwrap()
             .returned
     );
@@ -1121,12 +1125,16 @@ fn floating_ordinary_bridge_middle_collapses_kills_units_and_opens_water_passage
 
     // Hit 3 & 4: destroy east bridge end at (19, 16), detaching x=14..=18 from both banks.
     assert!(
-        !damage_ordinary(&mut sim, &rules, (19, 16), Family::Low, &mut effects)
+        !BridgeDamageDrivers::new(&mut sim, &rules, effects.reborrow())
+            .publication()
+            .damage_ordinary((19, 16), Family::Low)
             .unwrap()
             .returned
     );
     assert!(
-        damage_ordinary(&mut sim, &rules, (19, 16), Family::Low, &mut effects)
+        BridgeDamageDrivers::new(&mut sim, &rules, effects.reborrow())
+            .publication()
+            .damage_ordinary((19, 16), Family::Low)
             .unwrap()
             .returned
     );
@@ -1341,4 +1349,85 @@ fn floating_ordinary_bridge_middle_collapses_kills_units_and_opens_water_passage
         blocked_dest.is_none_or(|(_, ry)| ry >= 18),
         "BSUB must not route across the repaired bridge, got {blocked_dest:?}"
     );
+}
+
+#[test]
+fn collapse_detached_bridges_no_keeps_retail_floating_middle_and_alters_config_hash() {
+    use crate::map::resolved_terrain::zone_class;
+    use crate::sim::pathfinding::passability::LandType;
+
+    let mut base_extra = String::from(
+        "[OverlayTypes]\n74=O74\n75=O75\n76=O76\n77=O77\n80=O80\n81=O81\n82=O82\n92=O92\n93=O93\n94=O94\n95=O95\n100=O100\n",
+    );
+    for id in [74, 75, 76, 77, 80, 81, 82, 92, 93, 94, 95] {
+        base_extra.push_str(&format!("[O{id}]\nLand=Road\nNoUseTileLandType=yes\n"));
+    }
+    base_extra.push_str("[O100]\nLand=Clear\nNoUseTileLandType=no\n");
+
+    let (_, default_rules, _) = fixture_with_rules(&base_extra);
+    assert!(default_rules.general.collapse_detached_bridges);
+
+    let strict_extra = format!("[General]\nCollapseDetachedBridges=no\n{base_extra}");
+    let (mut sim, rules, _) = fixture_with_rules(&strict_extra);
+    assert!(!rules.general.collapse_detached_bridges);
+    assert_ne!(
+        default_rules.simulation_config_hash(),
+        rules.simulation_config_hash(),
+        "CollapseDetachedBridges=no must change simulation_config_hash"
+    );
+
+    {
+        let terrain = sim.map.resolved_terrain.as_mut().unwrap();
+        crate::map::resolved_terrain::install_water_repair_test_catalog_with_rules(
+            terrain,
+            &rules.terrain_rules,
+        );
+        terrain.set_land_speed_rules_for_test(&rules.terrain_rules);
+        let road_costs = terrain.land_speed_costs(i32::from(LandType::Road.as_index()));
+        let grid = sim.map.overlay_grid.as_mut().unwrap();
+        for x in 12..=20u16 {
+            let overlay = match x {
+                12 => 92u8,
+                20 => 94u8,
+                _ => 74u8,
+            };
+            for y in 15..=17u16 {
+                grid.place_overlay(x, y, overlay, 0);
+                let cell = terrain.cell_mut_for_test(x, y).unwrap();
+                cell.final_tile_index = if (13..=19).contains(&x) { 1 } else { 0 };
+                cell.land_type = LandType::Road.as_index();
+                cell.speed_costs = road_costs;
+                cell.zone_type = zone_class::GROUND;
+                cell.ground_walk_blocked = false;
+            }
+        }
+    }
+    assert!(sim.rebuild_dynamic_navigation(&rules));
+
+    let mut effects = FrameEffects::default();
+    for x in [13, 19] {
+        assert!(
+            !BridgeDamageDrivers::new(&mut sim, &rules, effects.reborrow())
+                .publication()
+                .damage_ordinary((x, 16), Family::Low)
+                .unwrap()
+                .returned
+        );
+        assert!(
+            BridgeDamageDrivers::new(&mut sim, &rules, effects.reborrow())
+                .publication()
+                .damage_ordinary((x, 16), Family::Low)
+                .unwrap()
+                .returned
+        );
+    }
+
+    // Strict gamemd.exe parity: middle cells x=14..=18 stay standing.
+    for x in 14..=18u16 {
+        assert_ne!(
+            sim.map.overlay_grid.as_ref().unwrap().cell(x, 16).overlay_id,
+            Some(100),
+            "CollapseDetachedBridges=no must leave detached middle ({x},16) standing"
+        );
+    }
 }
