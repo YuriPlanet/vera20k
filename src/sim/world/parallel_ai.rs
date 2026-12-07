@@ -7,8 +7,9 @@
 //! Evaluates sleeping objects (`world::idle_sleep`) and steady Foot AI visits
 //! (`world::steady_ai`) plus their read-only Foot prelude gates across worker
 //! threads without borrowing `Simulation`. Any object that wakes, acts beyond
-//! its mission counter/stage clock, its estimated health's recover and a due
-//! Move handler that only draws its cadence, enters
+//! its mission counter/stage clock, its estimated health's recover, a due
+//! Move handler that only draws its cadence and a due passive block whose
+//! batched scan picked nothing, enters
 //! Ares/radiation/balloon/high-flying side effects, or stamps the shared cell
 //! Dummy defers to the deterministic serial Phase 1 path.
 
@@ -103,7 +104,9 @@ pub(super) enum PreMovePlan {
     },
     /// Steady Foot skips full Techno AI and Foot prelude, advancing only its
     /// mission AI visit counter, its optional stage tick and its estimated
-    /// health's recover (`Techno6F9F6E`) before Phase 2. A
+    /// health's recover (`Techno6F9F6E`) before Phase 2, plus the steps its
+    /// plan carries: a due Move handler's cadence and a due passive block's
+    /// empty scan. A
     /// Gattling (`gattling`) still makes its sound step after the commit
     /// ([`super::steady_ai::steady_gattling_sound_at`]).
     SteadyFoot {
@@ -579,7 +582,37 @@ pub(super) fn try_commit_pure_steady_foot(
             passive_scan: Some(world),
             rules,
             ..
-        }) => Some(world.take(entities, bombs, rules, stable_id)?),
+        }) => {
+            // The plan asked the block at the phase's start. At the object's
+            // turn its gate asks again (`TechnoClass::PassiveAcquireGate @
+            // 0x00709290`), with what the visits before it left and on the
+            // shared cell Dummy, as the serial block asks it. If the block no
+            // longer acts, the full visit runs it and the answer stays untaken.
+            if !passive_block_due(
+                world.occupancy,
+                entities,
+                bombs,
+                world.voxel_anims,
+                world.interner,
+                world.terrain_objects,
+                world.session,
+                world.fog,
+                world.alliances,
+                world.active_wave_links,
+                world.teams,
+                world.houses,
+                world.terrain,
+                world.overlays,
+                world.power_states,
+                world.planning,
+                actual_slot,
+                stable_id,
+                rules,
+            ) {
+                return None;
+            }
+            Some(world.take(entities, bombs, rules, stable_id)?)
+        }
         _ => None,
     };
     if super::steady_ai::counted_target_check(entities, binary_frame, stable_id) {

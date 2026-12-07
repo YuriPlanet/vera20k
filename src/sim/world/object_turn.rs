@@ -2057,6 +2057,7 @@ impl Simulation {
                                             terrain: self.map.resolved_terrain.as_ref(),
                                             overlays: self.map.overlay_grid.as_ref(),
                                             power_states: &self.power_states,
+                                            planning: &self.planning,
                                         }
                                     }),
                                 }

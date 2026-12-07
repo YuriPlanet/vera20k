@@ -28,6 +28,11 @@
 //! object, such as the deploy shim's in-place rescan (`0x0051F330`) with the
 //! slot's mask and coordinate, scans live.
 //!
+//! Phase 1's plan (`world::parallel_ai`) reads whether a steady object's
+//! passive block answer picked nothing ([`turn_scan_finds_nothing`]). Its
+//! commit then takes the answer at the object's turn, as the block would
+//! (`target_scan::PassiveScanWorld::take`).
+//!
 //! The team step batches one direct call: a patrolling team's leader
 //! (`TeamClass::Script_Patrol_To_Waypoint`, `0x006ECDDF..0x006ECE06`) scans
 //! with mask 1 around a copy of its Location when its team's scan is due.

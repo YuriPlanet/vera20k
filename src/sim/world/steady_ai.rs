@@ -67,8 +67,13 @@
 //! object's visit side by side. When its mission handler is due and is
 //! Move's cadence alone ([`steady_move_handler`]), the plan carries the
 //! handler: its commit draws the cadence from the object's own turn stream
-//! and arms the dispatch timer, the full visit's only writes beyond the
-//! counter, the stage clock and the estimate's recover.
+//! and arms the dispatch timer. When its passive block is due and the pass's
+//! batched scan for it picked nothing
+//! ([`super::techno_ai::passive_scan_finds_nothing`]), the plan carries the
+//! block too: its commit asks the block's gate again, takes the answer, and
+//! stamps, draws the jitter after any cadence and arms the targeting timer.
+//! Those are the full visit's only writes beyond the counter, the stage
+//! clock and the estimate's recover.
 
 use super::Simulation;
 use super::techno_ai::{ObjectAiCtx, ObjectAiOutcome};

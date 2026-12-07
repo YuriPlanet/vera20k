@@ -499,7 +499,8 @@ pub(crate) fn passive_target_acquire(
     if let Some(scan) = sim.substrate.entities.passive_scan_mut(id) {
         scan.stamp_scan(now);
     }
-    let held = scan(sim, id, rules, ScanMission::Guard, ctx, None);
+    let (mask, scan_coord) = PASSIVE_SCAN;
+    let held = scan(sim, id, rules, mask, ctx, scan_coord);
     if held
         && sim
             .substrate
@@ -512,6 +513,12 @@ pub(crate) fn passive_target_acquire(
     }
     held
 }
+
+/// The passive block's scan (`TechnoClass::Retaliate_And_Scan @ 0x00709820`,
+/// from Passive_Target_Acquire): the Guard mask around the object's own
+/// coordinate. The serial block scans with it, the pass answers it side by
+/// side, and Phase 1's plan reads and takes that answer.
+const PASSIVE_SCAN: (ScanMission, Option<[i32; 3]>) = (ScanMission::Guard, None);
 
 /// Whether the passive block that [`passive_block_acts`] says acts for
 /// `entity` only stamps, draws and arms: it runs Passive_Target_Acquire, not
@@ -533,14 +540,14 @@ pub(in crate::sim::world) fn passive_scan_finds_nothing(
         && super::scan_batch::turn_scan_finds_nothing(
             scan_batch,
             entity.stable_id(),
-            ScanMission::Guard,
-            None,
+            PASSIVE_SCAN.0,
+            PASSIVE_SCAN.1,
         )
 }
 
-/// What a planned passive scan's commit checks its answer against: the world
-/// [`take_batched_scan`] reads, but for the entity store and the bombs the
-/// commit holds.
+/// What a planned passive scan's commit asks the block's gate and checks its
+/// answer against: the world [`passive_block_acts`] and [`take_batched_scan`]
+/// read, but for the entity store and the bombs the commit holds.
 pub(in crate::sim::world) struct PassiveScanWorld<'a> {
     pub(in crate::sim::world) occupancy: &'a OccupancyGrid,
     pub(in crate::sim::world) voxel_anims: &'a VoxelAnimStore,
@@ -556,6 +563,7 @@ pub(in crate::sim::world) struct PassiveScanWorld<'a> {
     pub(in crate::sim::world) terrain: Option<&'a ResolvedTerrainGrid>,
     pub(in crate::sim::world) overlays: Option<&'a crate::sim::overlay_grid::OverlayGrid>,
     pub(in crate::sim::world) power_states: &'a PowerStates,
+    pub(in crate::sim::world) planning: &'a PlanningState,
 }
 
 impl PassiveScanWorld<'_> {
@@ -590,8 +598,8 @@ impl PassiveScanWorld<'_> {
             ScanCall::Turn,
             rules,
             id,
-            ScanMission::Guard,
-            None,
+            PASSIVE_SCAN.0,
+            PASSIVE_SCAN.1,
         )
     }
 }
