@@ -2749,6 +2749,25 @@ impl ApplicationHandler for App {
         {
             return;
         }
+        // The Lock Cursor option in the browser: while the page holds the
+        // pointer, the game's cursor is where the mouse's motion took it
+        // (`PlatformState::browser_cursor_position`). Skip synthetic touch
+        // events and already-recorded locked/replayed cursor moves.
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let event = {
+            let rewrite_browser_cursor = !self.dispatching_touch && !self.replaying_cursor_moved;
+            match (event, self.state.as_mut()) {
+                (WindowEvent::CursorMoved { device_id, position }, Some(state))
+                    if rewrite_browser_cursor =>
+                {
+                    WindowEvent::CursorMoved {
+                        device_id,
+                        position: state.platform.browser_cursor_position(position),
+                    }
+                }
+                (event, _) => event,
+            }
+        };
         // Any event but a redraw may change the next picture; pointer motion
         // alone has a limit of its own.
         if let Some(state) = self.state.as_mut() {
@@ -3080,6 +3099,11 @@ impl ApplicationHandler for App {
                     button,
                     ..
                 } => {
+                    if observer_mouse && button_state.is_pressed() {
+                        state
+                            .platform
+                            .relock_cursor_on_click(state.settings.lock_cursor());
+                    }
                     if !crate::app::ui_modules::pointer_button(
                         state,
                         *button,
@@ -3741,6 +3765,37 @@ impl ApplicationHandler for App {
         }
     }
 
+    /// The mouse's motion while the page holds the pointer (the Lock Cursor
+    /// option in the browser) moves the game's cursor as a pointer move would.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    fn device_event(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        device_id: winit::event::DeviceId,
+        event: winit::event::DeviceEvent,
+    ) {
+        let winit::event::DeviceEvent::MouseMotion { delta } = event else {
+            return;
+        };
+        let Some(state) = self.state.as_mut() else {
+            return;
+        };
+        let Some(position) = state.platform.move_locked_cursor(delta) else {
+            return;
+        };
+        let window_id = state.platform.window.id();
+        self.replaying_cursor_moved = true;
+        self.window_event(
+            event_loop,
+            window_id,
+            WindowEvent::CursorMoved {
+                device_id,
+                position,
+            },
+        );
+        self.replaying_cursor_moved = false;
+    }
+
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         // `resumed` and `about_to_wait` may share the first event-loop turn.
         // A newly created continuation must wait for new_events, otherwise
@@ -3834,6 +3889,10 @@ impl ApplicationHandler for App {
             // cursor lock: the OS drops the clip on focus loss /
             // Windows key, so re-assert the player's choice every frame while
             // the window is focused. Presentation-only, never part of the sim.
+            // The cursor lock holds only during a match (`OsPointer::in_match`).
+            state
+                .platform
+                .follow_match_screen(state.frontend.screen == GameScreen::InGame);
             state.platform.reassert_cursor_confinement();
             // Captures keep their sealed input; they never ask for an IME.
             // The browser's composed text waits with the window events a

@@ -434,7 +434,7 @@ impl App {
             config_file: GameConfig::path(),
             problem: startup_problem,
         };
-        let options_load = select_startup_options_load(
+        let mut options_load = select_startup_options_load(
             capture_dimensions,
             &startup_options,
             game_config
@@ -442,6 +442,15 @@ impl App {
                 .map(|config| config.paths.settings_dir()),
             RetailOptionsLoad::from_settings,
         );
+        if capture_dimensions.is_none()
+            && options_load.apply_lock_cursor_override()
+            && let Some(config) = game_config.as_ref()
+            && let Err(error) = options_load
+                .retained_profile
+                .commit_settings(config.paths.settings_dir())
+        {
+            log::warn!("Failed to persist LockCursorInMatch override to VERA.INI: {error}");
+        }
         let profile_screen = crate::app::persistence::options_profile::player_launch_window_size(
             options_load.startup_shell_screen,
         );
