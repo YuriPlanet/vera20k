@@ -25,12 +25,12 @@ const EFFECTS_BUFFER_SIZE: u64 = (EFFECTS_WORD_COUNT * std::mem::size_of::<u32>(
 /// Native 16-bit surface operations applied in the RGB565 unit domain, after
 /// quantization and before the presentation codebook.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct SurfaceEffects {
+pub struct SurfaceEffects {
     /// Output rows at each edge covered by Show_Credits' `0x004C3E30`
     /// native 32-row fade. Output rows map back to logical row `r`, which
     /// keeps `floor(v * f / 256)` per channel with
     /// `f = 255 - min(256 - 8r, 255)`. Zero disables the fade.
-    pub(crate) fade_rows: u32,
+    pub fade_rows: u32,
 }
 
 impl SurfaceEffects {
@@ -40,7 +40,7 @@ impl SurfaceEffects {
 }
 
 /// GPU resources for the active-retail shell presentation boundary.
-pub(crate) struct ShellSurfacePresenter {
+pub struct ShellSurfacePresenter {
     source_texture: wgpu::Texture,
     source_render_view: wgpu::TextureView,
     _source_encoded_view: wgpu::TextureView,
@@ -65,7 +65,7 @@ pub(crate) struct ShellSurfacePresenter {
 
 impl ShellSurfacePresenter {
     /// Build the byte-domain presenter for the configured swapchain format.
-    pub(crate) fn new(gpu: &GpuContext) -> Result<Self> {
+    pub fn new(gpu: &GpuContext) -> Result<Self> {
         if gpu.config().width == 0 || gpu.config().height == 0 {
             bail!(
                 "exact stock-shell presentation requires a non-zero surface, \
@@ -152,7 +152,7 @@ impl ShellSurfacePresenter {
     }
 
     /// Clone the sRGB offscreen view used by the existing shell painters.
-    pub(crate) fn source_render_view(&self) -> wgpu::TextureView {
+    pub fn source_render_view(&self) -> wgpu::TextureView {
         self.source_render_view.clone()
     }
 
@@ -160,7 +160,7 @@ impl ShellSurfacePresenter {
     /// tactical rendering. The app's ordinary present commit publishes it.
     /// `frame` is the composed top-left corner: a zoomed match frame's source
     /// size, else the whole source.
-    pub(crate) fn stage_cursor_free_composition(
+    pub fn stage_cursor_free_composition(
         &self,
         cache: &super::screenshot::PresentedFrameCache,
         device: &wgpu::Device,
@@ -182,7 +182,7 @@ impl ShellSurfacePresenter {
     /// Load the shared last-presented backing for an overlay-only modal
     /// painting a `frame`-sized corner. This also projects a tactical source
     /// through its existing upscale owner when the frame is the whole source.
-    pub(crate) fn restore_cursor_free_composition(
+    pub fn restore_cursor_free_composition(
         &self,
         cache: &super::screenshot::PresentedFrameCache,
         device: &wgpu::Device,
@@ -194,7 +194,7 @@ impl ShellSurfacePresenter {
     }
 
     /// Recreate only surface-sized resources after a swapchain resize.
-    pub(crate) fn resize(&mut self, gpu: &GpuContext) {
+    pub fn resize(&mut self, gpu: &GpuContext) {
         if self.width == gpu.config().width && self.height == gpu.config().height {
             return;
         }
@@ -227,18 +227,14 @@ impl ShellSurfacePresenter {
 
     /// Quantize the completed shell and copy its encoded bytes to the surface,
     /// or to a smaller target (a zoomed match frame) from the top-left corner.
-    pub(crate) fn encode_present(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        destination: &wgpu::Texture,
-    ) {
+    pub fn encode_present(&self, encoder: &mut wgpu::CommandEncoder, destination: &wgpu::Texture) {
         self.encode_present_with_group(encoder, destination, &self.pipeline, &self.bind_group);
     }
 
     /// Present with native 16-bit surface effects. The effects buffer is
     /// written through the queue, so it applies to the next submission; only
     /// one effects presentation may be encoded per submitted frame.
-    pub(crate) fn encode_present_with_effects(
+    pub fn encode_present_with_effects(
         &self,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
@@ -498,7 +494,7 @@ fn create_bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
 
 /// The WebGL2 fallback reads the codebook from a data texture and the
 /// composition through its sRGB view (see `render::webgl`).
-pub(crate) fn shader_source(webgl: bool) -> String {
+pub fn shader_source(webgl: bool) -> String {
     if webgl {
         let source = super::webgl::encoded_shader(
             SHADER_SOURCE,

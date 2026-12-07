@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 use super::asset_manager::MediaArchiveMode;
 use super::client_install::ResourceDlls;
 use super::resource_filename_patch::{self, ResourceSlot};
+use crate::assets::mod_definition::ResourceConfig;
 use crate::util::file_system;
 use crate::util::ini_roots::{IniProfile, IniRoots};
-use crate::util::mod_definition::ResourceConfig;
 
 const HEADER_LIMIT: usize = 64 * 1024;
 const DLL_LIMIT: usize = 64 * 1024 * 1024;

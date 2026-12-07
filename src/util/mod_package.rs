@@ -27,6 +27,45 @@ use std::sync::atomic::AtomicBool;
 ))]
 pub use native::import::{ModImport, PreparedModAppend, PreparedModImport};
 
+/// Whether `name`, a file in a mod's folder itself, is one of its text files:
+/// `strings.ini` or `strings.<tag>.ini` (where `<tag>` is a BCP-47 language
+/// tag and not the pseudo-language `qps-ploc`). They change only what one
+/// player sees, so players need not share them and packaged mods copy them
+/// alongside `mod.ini`.
+pub fn is_mod_strings_file(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    if lower == "strings.ini" {
+        return true;
+    }
+    let Some(tag) = lower
+        .strip_prefix("strings.")
+        .and_then(|rest| rest.strip_suffix(".ini"))
+    else {
+        return false;
+    };
+    if tag.is_empty() || tag == "qps-ploc" {
+        return false;
+    }
+    let mut subtags = tag.split('-');
+    let Some(primary) = subtags.next() else {
+        return false;
+    };
+    if !(2..=3).contains(&primary.len()) || !primary.bytes().all(|b| b.is_ascii_alphabetic()) {
+        return false;
+    }
+    let mut extra = 0usize;
+    for subtag in subtags {
+        extra += 1;
+        if extra > 3
+            || !(2..=8).contains(&subtag.len())
+            || !subtag.bytes().all(|b| b.is_ascii_alphanumeric())
+        {
+            return false;
+        }
+    }
+    true
+}
+
 #[derive(Debug, Clone)]
 pub struct ModFolder(Storage);
 
@@ -277,7 +316,9 @@ mod native {
             } else if key.ends_with(".zip") {
                 contains_zip = true;
                 Part::new(path, &name, Kind::Zip)
-            } else if matches!(key.as_str(), "mod.ini" | "veraui.ini" | "mod-files.txt") {
+            } else if matches!(key.as_str(), "mod.ini" | "veraui.ini" | "mod-files.txt")
+                || super::is_mod_strings_file(&name)
+            {
                 metadata.push((path, PathBuf::from(name)));
                 continue;
             } else if !key.ends_with(".txt") && !key.ends_with(".md") {
@@ -1232,6 +1273,35 @@ mod tests {
         let folder = ModFolder::open(&mods.join(import.install().unwrap()), None).unwrap();
         assert!(!folder.is_prepared());
         assert_eq!(fs::read(folder.join(picture.0)).unwrap(), picture.1);
+    }
+
+    #[test]
+    fn packaged_mod_keeps_top_level_mod_strings_files() {
+        let root = tempfile::tempdir().unwrap();
+        write_zip(
+            &root.path().join("base.zip"),
+            &[("rulesmd.ini", b"[General]\n")],
+            zip::CompressionMethod::Stored,
+        );
+        write_files(
+            root.path(),
+            &[
+                ("mod.ini", b"[Mod]\nName=Packaged"),
+                ("strings.ini", b"[Strings]\nGUI:Ok=Fine\n"),
+                ("strings.th.ini", b"[Strings]\nGUI:Ok=OK\n"),
+            ],
+        );
+        let folder = ModFolder::open(root.path(), None).unwrap();
+        assert!(folder.is_prepared());
+        assert_eq!(fs::read(folder.join("rulesmd.ini")).unwrap(), b"[General]\n");
+        assert_eq!(
+            fs::read(folder.join("strings.ini")).unwrap(),
+            b"[Strings]\nGUI:Ok=Fine\n"
+        );
+        assert_eq!(
+            fs::read(folder.join("strings.th.ini")).unwrap(),
+            b"[Strings]\nGUI:Ok=OK\n"
+        );
     }
 
     #[test]

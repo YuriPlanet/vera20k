@@ -76,7 +76,7 @@ use crate::sim::world::native_cell_content;
 use crate::sim::world::next_cell_object;
 use crate::sim::world::object_coords_cell;
 use crate::sim::world::publish_recalculated_cells;
-use crate::sim::world::rebuild_dynamic_navigation;
+use crate::sim::world::rebuild_dynamic_navigation_full;
 use crate::sim::world::{CallFollowUp, Teardown};
 use crate::sim::world::{FrameEffects, Simulation};
 
@@ -407,7 +407,14 @@ pub(crate) fn ares_firestorm_update_pathfinding(
         crate::sim::pathfinding::zone_incremental::recalculate_zone_batch(&mut batch, &cells)
     {
         log::warn!("firestorm zone batch fell back to a rebuild: {error}");
-        let _ = rebuild_dynamic_navigation(
+        if let (Some(zones), Some(terrain)) = (zone_grid_slot.as_mut(), resolved_terrain.as_ref()) {
+            for &(rx, ry) in &cells {
+                if let (Ok(rx), Ok(ry)) = (u16::try_from(rx), u16::try_from(ry)) {
+                    let _ = zones.refresh_base_cell_attributes_at(terrain, rx, ry);
+                }
+            }
+        }
+        let _ = rebuild_dynamic_navigation_full(
             playfield_bounds,
             entities,
             interner,

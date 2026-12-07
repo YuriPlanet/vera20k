@@ -25,8 +25,10 @@ use crate::rules::locomotor_type::MovementZone;
 use crate::rules::object_type::{ObjectCategory, ObjectType};
 use crate::rules::ruleset::RuleSet;
 use crate::rules::sound_ini::SoundReference;
+use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::bomb::BombList;
 use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::cloak_disguise::unit_disguise_update_writes_nothing;
 use crate::sim::combat::combat_weapon;
 use crate::sim::combat::fire_error::FireError;
 use crate::sim::combat::fire_error_world::FireSubject;
@@ -55,15 +57,16 @@ use crate::sim::movement::ground_pose::{
 use crate::sim::movement::air_movement::is_high_flying;
 use crate::sim::movement::infantry_action::{
     DO_CRAWL, DO_FLY, DO_HOVER, DO_PARADROP, DO_SWIM, DO_WALK, DefaultArm, PANIC_FEAR_THRESHOLD,
-    default_arm_request, doing_owns_sequence, forced_do_action_refused, in_death_sequence,
-    is_prone, sequencer_takes_default_arm, uses_jumpjet_locomotor,
+    blocked_entry_keeps_nav_com, default_arm_request, doing_owns_sequence,
+    forced_do_action_refused, in_death_sequence, is_prone, sequencer_takes_default_arm,
+    uses_jumpjet_locomotor,
 };
 use crate::sim::movement::locomotor_owner::piggyback_end_admitted;
 use crate::sim::movement::motion_query::{is_moving, is_really_moving_now};
 use crate::sim::movement::navcom::nav_target_coordinate;
 use crate::sim::movement::parallel_pass::MoveCandidate;
 use crate::sim::movement::turret::{facing_toward_lepton, facing_update_at_slot};
-use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::{HiddenOccupationGrid, OccupancyGrid, RawCellOccupationGrid};
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::power_system::PowerStates;
@@ -74,7 +77,7 @@ use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::wave::ActiveWaveLinks;
-use crate::sim::world::gated::ReceiverFixture;
+use crate::sim::world::gated::{DebugTools, ReceiverFixture};
 use crate::sim::world::unit_post::{PureFacingWrite, compute_pure_unit_facing};
 use crate::sim::world::{PlanningState, ground_building_in_cell, infantry_sleep};
 use crate::util::fixed_math::SimFixed;
@@ -84,13 +87,17 @@ use crate::util::fixed_math::SimFixed;
 pub(crate) struct PostTurnView<'a> {
     pub(crate) playfield_bounds: Option<PlayfieldBounds>,
     pub(crate) playfield_size_height: Option<i32>,
+    pub(crate) object_placement_scope_depth: u32,
     pub(crate) occupancy: &'a OccupancyGrid,
+    pub(crate) hidden_occupation: &'a HiddenOccupationGrid,
+    pub(crate) raw_occupation: &'a RawCellOccupationGrid,
     pub(crate) entities: &'a EntityStore,
     pub(crate) bombs: &'a BombList,
     pub(crate) voxel_anims: &'a VoxelAnimStore,
     pub(crate) interner: &'a StringInterner,
     pub(crate) terrain_objects: &'a TerrainObjectStore,
     pub(crate) session: &'a ScenarioSession,
+    pub(crate) debug_tools: &'a DebugTools,
     pub(crate) fog: &'a FogState,
     pub(crate) alliances: &'a HouseAlliances,
     pub(crate) active_wave_links: &'a ActiveWaveLinks,
@@ -100,6 +107,7 @@ pub(crate) struct PostTurnView<'a> {
     pub(crate) zone_grid: Option<&'a ZoneGrid>,
     pub(crate) resolved_terrain: Option<&'a ResolvedTerrainGrid>,
     pub(crate) overlay_grid: Option<&'a OverlayGrid>,
+    pub(crate) ares_firestorm: &'a FirestormHouses,
     pub(crate) power_states: &'a PowerStates,
     pub(crate) planning: &'a PlanningState,
     pub(crate) triggers: &'a TriggerRuntime,
@@ -138,7 +146,8 @@ pub(crate) struct FireAnswer {
 /// decision only if no earlier visit has written it or its target, and its
 /// fire visit takes it only while the target is still unwritten; otherwise
 /// it decides again. Its own visit's writes before it asks (the ion-blast
-/// lift clear, fear decay) are again none a fire decision reads. A cell
+/// lift clear, fear decay, a Mirage's disguise update) are again none a
+/// fire decision reads. A cell
 /// target is never offered, since the stamps cover only objects, nor a
 /// decision that read other state an earlier visit can change
 /// (`answer_reads_only_stamped`), nor one whose lookups wrote the shared
@@ -160,6 +169,14 @@ pub(crate) struct FireAnswers {
     /// by side so far ([`PostTurnPlan::PureInfantry`]'s `loop_over`), for
     /// sim-bench and tests.
     finished_loops: u64,
+    /// Infantrymen whose failed-path byte was set that the pass planned side
+    /// by side so far ([`PostTurnPlan::PureInfantry`]'s `blocked`), for
+    /// sim-bench and tests.
+    blocked_men: u64,
+    /// `CanDisguise=` Units whose disguise update wrote nothing that the
+    /// pass planned side by side so far ([`PostTurnPlan::PureUnit`]'s
+    /// `disguiser`), for sim-bench and tests.
+    disguisers: u64,
     /// Tests: offer nothing, so every fire visit decides again.
     #[cfg(test)]
     off: bool,
@@ -220,27 +237,41 @@ impl FireAnswers {
         self.counts
     }
 
-    /// Count the infantrymen of one pass's `plans` whose finished loop was
-    /// planned side by side.
+    /// Count the infantrymen of one pass's `plans` planned side by side
+    /// whose loop was finished, those whose failed-path byte was set, and
+    /// the `CanDisguise=` Units.
     pub(crate) fn note_finished_loops(&mut self, plans: &[PostTurnPlan]) {
-        self.finished_loops += plans
-            .iter()
-            .filter(|plan| {
-                matches!(
-                    plan,
-                    PostTurnPlan::PureInfantry {
-                        loop_over: true,
-                        ..
-                    }
-                )
-            })
-            .count() as u64;
+        for plan in plans {
+            match *plan {
+                PostTurnPlan::PureInfantry {
+                    loop_over, blocked, ..
+                } => {
+                    self.finished_loops += u64::from(loop_over);
+                    self.blocked_men += u64::from(blocked);
+                }
+                PostTurnPlan::PureUnit { disguiser, .. } => {
+                    self.disguisers += u64::from(disguiser);
+                }
+                PostTurnPlan::Deferred | PostTurnPlan::DeferredFire(_) => {}
+            }
+        }
     }
 
     /// How many infantrymen whose action's loop was over the passes planned
     /// side by side so far.
     pub(crate) fn finished_loops(&self) -> u64 {
         self.finished_loops
+    }
+
+    /// How many infantrymen whose failed-path byte was set the passes
+    /// planned side by side so far.
+    pub(crate) fn blocked_men(&self) -> u64 {
+        self.blocked_men
+    }
+
+    /// How many `CanDisguise=` Units the passes planned side by side so far.
+    pub(crate) fn disguisers(&self) -> u64 {
+        self.disguisers
     }
 
     /// Drop the offer, once its visit has ended.
@@ -281,6 +312,8 @@ fn target_unwritten(entities: &EntityStore, target: TargetKind) -> bool {
 thread_local! {
     static SERIAL_GATTLING_TAIL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static SERIAL_DEFAULT_ARM: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static SERIAL_BLOCKED_ENTRY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static SERIAL_DISGUISE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Tests: on this thread, leave every Gattling unit's post-movement turn to
@@ -310,6 +343,31 @@ const fn serial_gattling_tail() -> bool {
     false
 }
 
+/// Tests: on this thread, leave every infantryman with a NavCom whose
+/// failed-path byte is set to the serial walk, as before such men were
+/// planned.
+#[cfg(test)]
+pub(crate) fn serial_blocked_entry_for_test(serial: bool) {
+    SERIAL_BLOCKED_ENTRY.set(serial);
+}
+
+/// Tests: on this thread, leave every `CanDisguise=` Unit to the serial
+/// walk, as before its disguise update was planned.
+#[cfg(test)]
+pub(crate) fn serial_disguise_for_test(serial: bool) {
+    SERIAL_DISGUISE.set(serial);
+}
+
+/// The test switches, read on the calling thread for the planners on the
+/// workers.
+#[derive(Clone, Copy)]
+struct PlanSwitches {
+    serial_gattling: bool,
+    default_arm: bool,
+    blocked_entry: bool,
+    disguise: bool,
+}
+
 /// A pure Gattling's firing-update tail (`gattling::unit_fire_update_tail`):
 /// its stage call, with the loop's sound events and any report draw on
 /// Main, and the `+0x148` advance by the value it leaves. The object pass
@@ -336,6 +394,8 @@ pub(crate) enum PostTurnPlan {
         /// plans ([`GattlingTail`]), which charges or winds down the stage
         /// and advances `+0x148` by the value it leaves.
         gattling: Option<UnitFireOutcome>,
+        /// A `CanDisguise=` Unit, whose disguise update writes nothing.
+        disguiser: bool,
     },
     /// Infantry post-movement turn has no world side effects beyond optional
     /// fear decay and sleep state recording.
@@ -346,6 +406,8 @@ pub(crate) enum PostTurnPlan {
         /// His action's loop was over and the sequencer's default arm asked
         /// for the action playing, which `Do_Action` refuses.
         loop_over: bool,
+        /// His failed-path byte (`+0x6DC`) was set, with a NavCom.
+        blocked: bool,
     },
     /// Needs serial `visit_live_object(PostMovement)`.
     Deferred,
@@ -362,17 +424,26 @@ pub(crate) fn compute_post_turn_batch(
     candidates: &[MoveCandidate],
     post_survived: &[bool],
 ) -> Vec<PostTurnPlan> {
-    let serial_gattling = serial_gattling_tail();
     #[cfg(test)]
-    let plan_default_arm = !SERIAL_DEFAULT_ARM.get();
+    let switches = PlanSwitches {
+        serial_gattling: serial_gattling_tail(),
+        default_arm: !SERIAL_DEFAULT_ARM.get(),
+        blocked_entry: !SERIAL_BLOCKED_ENTRY.get(),
+        disguise: !SERIAL_DISGUISE.get(),
+    };
     #[cfg(not(test))]
-    let plan_default_arm = true;
+    let switches = PlanSwitches {
+        serial_gattling: serial_gattling_tail(),
+        default_arm: true,
+        blocked_entry: true,
+        disguise: true,
+    };
     crate::sim::parallel::filter_map_indices(candidates.len(), |idx| {
         let candidate = candidates[idx];
         let survived = post_survived.get(idx).copied().unwrap_or(false);
-        let (plan, stamped, touched) = view.dummy.detached_touches(|| {
-            compute_post_turn_one(view, candidate, survived, serial_gattling, plan_default_arm)
-        });
+        let (plan, stamped, touched) = view
+            .dummy
+            .detached_touches(|| compute_post_turn_one(view, candidate, survived, switches));
         Some(match plan {
             _ if stamped => PostTurnPlan::Deferred,
             // A fire decision that wrote the Dummy's word, even with the
@@ -421,6 +492,7 @@ pub(crate) fn apply_pure_post_turn_batch(
                 advance_turret_anim,
                 facing_write,
                 gattling,
+                disguiser: _,
             } => {
                 if let Some(outcome) = gattling {
                     gattling_tails.push(GattlingTail {
@@ -446,6 +518,7 @@ pub(crate) fn apply_pure_post_turn_batch(
                 decrement_fear,
                 sleep,
                 loop_over: _,
+                blocked: _,
             } => {
                 if collect_sound_ids {
                     sound_updates.push((slot, candidate.id));
@@ -545,8 +618,7 @@ fn compute_post_turn_one(
     view: &PostTurnView<'_>,
     candidate: MoveCandidate,
     survived: bool,
-    serial_gattling: bool,
-    plan_default_arm: bool,
+    switches: PlanSwitches,
 ) -> PostTurnPlan {
     if !survived || cfg!(feature = "debug-tools") {
         return PostTurnPlan::Deferred;
@@ -561,10 +633,10 @@ fn compute_post_turn_one(
     }
     match entity.category() {
         EntityCategory::Unit => {
-            compute_pure_unit(view, candidate.id, slot, entity, quiet, serial_gattling)
+            compute_pure_unit(view, candidate.id, slot, entity, quiet, switches)
         }
         EntityCategory::Infantry => {
-            compute_pure_infantry(view, candidate.id, slot, entity, quiet, plan_default_arm)
+            compute_pure_infantry(view, candidate.id, slot, entity, quiet, switches)
         }
         _ => PostTurnPlan::Deferred,
     }
@@ -613,7 +685,7 @@ fn compute_pure_unit(
     slot: EntitySlot,
     entity: &GameEntity,
     quiet: bool,
-    serial_gattling: bool,
+    switches: PlanSwitches,
 ) -> PostTurnPlan {
     if !shared_foot_tail_is_pure(view, entity, quiet) {
         return PostTurnPlan::Deferred;
@@ -625,7 +697,22 @@ fn compute_pure_unit(
     ) else {
         return PostTurnPlan::Deferred;
     };
-    if (obj.can_disguise && !obj.perma_disguise)
+    // The disguise update follows the Foot tail (`0x0073649C`) and
+    // precedes the firing suffix; a Unit it writes, or one that draws its
+    // pick, goes to the serial walk, which runs it.
+    let disguiser = obj.can_disguise && !obj.perma_disguise;
+    if (disguiser
+        && !(switches.disguise
+            && unit_disguise_update_writes_nothing(
+                view.occupancy,
+                view.entities,
+                view.interner,
+                view.session,
+                view.alliances,
+                view.resolved_terrain,
+                stable_id,
+                view.rules,
+            )))
         || entity.sinking.is_active()
         || obj.small_visceroid
         || obj.large_visceroid
@@ -695,9 +782,10 @@ fn compute_pure_unit(
             advance_turret_anim: false,
             facing_write: None,
             gattling: None,
+            disguiser,
         };
     }
-    if obj.is_gattling && serial_gattling {
+    if obj.is_gattling && switches.serial_gattling {
         return PostTurnPlan::Deferred;
     }
 
@@ -884,6 +972,7 @@ fn compute_pure_unit(
         advance_turret_anim,
         facing_write,
         gattling,
+        disguiser,
     }
 }
 
@@ -949,7 +1038,7 @@ fn compute_pure_infantry(
     slot: EntitySlot,
     entity: &GameEntity,
     quiet: bool,
-    plan_default_arm: bool,
+    switches: PlanSwitches,
 ) -> PostTurnPlan {
     if view.rules.ares()
         || !shared_foot_tail_is_pure(view, entity, quiet)
@@ -1134,7 +1223,7 @@ fn compute_pure_infantry(
     let webbed = entity.is_webbed(binary_frame as i32);
     let complete = entity.native_stage().value() >= count && !(webbed && !in_death_sequence(doing));
     if complete
-        && !(plan_default_arm
+        && !(switches.default_arm
             && default_arm_changes_nothing(view, entity, obj, sequences, doing, next_fear))
     {
         return PostTurnPlan::Deferred;
@@ -1160,10 +1249,37 @@ fn compute_pure_infantry(
         ) else {
             return PostTurnPlan::Deferred;
         };
-        if infantry.cell_entry_blocked() {
+        if !switches.blocked_entry && infantry.cell_entry_blocked() {
             return PostTurnPlan::Deferred;
         }
-        if moving_opt == Some(false)
+        // The recovery asks a blocked man's Can_Enter_Cell first, as here:
+        // its cell lookups off the map stamp the Dummy, which leaves him to
+        // the serial walk. A 7 keeps the NavCom; otherwise the recovery
+        // drops the NavCom of a man stopped short of a zone he cannot reach.
+        let Ok(keeps) = blocked_entry_keeps_nav_com(
+            view.playfield_bounds,
+            view.object_placement_scope_depth,
+            view.occupancy,
+            view.raw_occupation,
+            view.entities,
+            view.interner,
+            view.terrain_objects,
+            view.session,
+            view.debug_tools,
+            view.fog,
+            view.alliances,
+            view.teams,
+            view.houses,
+            view.resolved_terrain,
+            view.overlay_grid,
+            view.ares_firestorm,
+            stable_id,
+            view.rules,
+        ) else {
+            return PostTurnPlan::Deferred;
+        };
+        if !keeps
+            && moving_opt == Some(false)
             && entity.seldom.tether.partner().is_none()
             && entity.in_playfield()
             && !foot_can_reach_navigation_cell(
@@ -1222,6 +1338,7 @@ fn compute_pure_infantry(
     let sleep = if view.idle_sleep_on && next_fear == 0 {
         infantry_sleep(
             view.occupancy,
+            view.hidden_occupation,
             view.entities,
             view.bombs,
             view.voxel_anims,
@@ -1252,6 +1369,7 @@ fn compute_pure_infantry(
         decrement_fear,
         sleep,
         loop_over: complete,
+        blocked: entity.navigation.nav_com().is_some() && infantry.cell_entry_blocked(),
     }
 }
 
@@ -1371,50 +1489,90 @@ fn resolve_live_target_coords(
     }
 }
 
+/// Tests: the Phase 3 view of `sim` as it stands.
+#[cfg(test)]
+pub(crate) fn view_for_test<'a>(
+    sim: &'a crate::sim::world::Simulation,
+    rules: &'a RuleSet,
+    dummy: &'a SharedCellDummy,
+    custom_sounds: &'a BTreeMap<u64, SoundReference>,
+    planning: &'a PlanningState,
+    idle_sleep_on: bool,
+) -> PostTurnView<'a> {
+    PostTurnView {
+        playfield_bounds: sim.playfield_bounds(),
+        playfield_size_height: sim.playfield_size_height(),
+        object_placement_scope_depth: sim.object_placement_scope_depth(),
+        occupancy: &sim.substrate.occupancy,
+        raw_occupation: &sim.substrate.raw_cell_occupation,
+        hidden_occupation: &sim.substrate.hidden_occupation,
+        entities: &sim.substrate.entities,
+        bombs: &sim.bombs,
+        voxel_anims: &sim.substrate.voxel_anims,
+        interner: &sim.interner,
+        terrain_objects: &sim.terrain_objects,
+        session: &sim.session,
+        debug_tools: &sim.debug_tools,
+        fog: &sim.fog,
+        alliances: &sim.house_alliances,
+        active_wave_links: &sim.active_wave_links,
+        object_custom_sounds: custom_sounds,
+        teams: &sim.team_script_vm,
+        houses: &sim.houses,
+        zone_grid: sim.map.zone_grid.as_ref(),
+        resolved_terrain: sim.map.resolved_terrain.as_ref(),
+        overlay_grid: sim.map.overlay_grid.as_ref(),
+        ares_firestorm: &sim.ares_firestorm,
+        power_states: &sim.power_states,
+        planning,
+        triggers: &sim.trigger_runtime,
+        ext_modules: &sim.ext_modules,
+        receiver_fixture: &sim.receiver_fixture,
+        idle_sleep_on,
+        rules,
+        dummy,
+    }
+}
+
+/// Tests: Phase 3's plans for `ids`, each a surviving candidate that
+/// entered the turn awake, against `sim` as it stands, idle sleep off.
+#[cfg(test)]
+pub(crate) fn plan_post_turns_for_test(
+    sim: &crate::sim::world::Simulation,
+    rules: &RuleSet,
+    ids: &[u64],
+) -> Vec<PostTurnPlan> {
+    let dummy = crate::sim::world::effective_shared_cell_dummy(
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
+    );
+    let custom_sounds = BTreeMap::new();
+    let planning = PlanningState::default();
+    let view = view_for_test(sim, rules, &dummy, &custom_sounds, &planning, false);
+    let candidates: Vec<MoveCandidate> = ids
+        .iter()
+        .map(|&id| MoveCandidate {
+            id,
+            slot: sim
+                .substrate
+                .entities
+                .get_in_hot_slot(id)
+                .expect("a stored candidate")
+                .0,
+            entered_quiet: false,
+            body_frame_before_process: Some(0),
+        })
+        .collect();
+    compute_post_turn_batch(&view, &candidates, &vec![true; ids.len()])
+}
+
 #[cfg(all(test, tests_sim_combat_d_z))]
 mod tests {
+    use super::view_for_test as make_view;
     use super::*;
     use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
     use crate::sim::movement::FacingClass;
     use crate::sim::world::Simulation;
-
-    fn make_view<'a>(
-        sim: &'a Simulation,
-        rules: &'a RuleSet,
-        dummy: &'a SharedCellDummy,
-        custom_sounds: &'a BTreeMap<u64, SoundReference>,
-        planning: &'a PlanningState,
-        idle_sleep_on: bool,
-    ) -> PostTurnView<'a> {
-        PostTurnView {
-            playfield_bounds: sim.playfield_bounds(),
-            playfield_size_height: sim.playfield_size_height(),
-            occupancy: &sim.substrate.occupancy,
-            entities: &sim.substrate.entities,
-            bombs: &sim.bombs,
-            voxel_anims: &sim.substrate.voxel_anims,
-            interner: &sim.interner,
-            terrain_objects: &sim.terrain_objects,
-            session: &sim.session,
-            fog: &sim.fog,
-            alliances: &sim.house_alliances,
-            active_wave_links: &sim.active_wave_links,
-            object_custom_sounds: custom_sounds,
-            teams: &sim.team_script_vm,
-            houses: &sim.houses,
-            zone_grid: sim.map.zone_grid.as_ref(),
-            resolved_terrain: sim.map.resolved_terrain.as_ref(),
-            overlay_grid: sim.map.overlay_grid.as_ref(),
-            power_states: &sim.power_states,
-            planning,
-            triggers: &sim.trigger_runtime,
-            ext_modules: &sim.ext_modules,
-            receiver_fixture: &sim.receiver_fixture,
-            idle_sleep_on,
-            rules,
-            dummy,
-        }
-    }
 
     fn combat_rules() -> RuleSet {
         RuleSet::from_ini(&clear_ground_ini(
@@ -1852,6 +2010,7 @@ mod tests {
                 decrement_fear: false,
                 sleep: None,
                 loop_over: false,
+                blocked: false,
             }
         );
         assert_eq!(plans[1], PostTurnPlan::Deferred);
@@ -1862,6 +2021,7 @@ mod tests {
                 decrement_fear: true,
                 sleep: None,
                 loop_over: false,
+                blocked: false,
             }
         );
         assert_eq!(plans[3], PostTurnPlan::Deferred);
@@ -1994,6 +2154,7 @@ mod tests {
                 decrement_fear: true,
                 sleep: None,
                 loop_over: false,
+                blocked: false,
             }
         );
         assert_eq!(plans[1], PostTurnPlan::Deferred);
@@ -2005,6 +2166,7 @@ mod tests {
                 decrement_fear: false,
                 sleep: None,
                 loop_over: false,
+                blocked: false,
             }
         );
         assert_eq!(plans[4], PostTurnPlan::Deferred);
@@ -2015,6 +2177,7 @@ mod tests {
                 decrement_fear: true,
                 sleep: None,
                 loop_over: false,
+                blocked: false,
             }
         );
     }

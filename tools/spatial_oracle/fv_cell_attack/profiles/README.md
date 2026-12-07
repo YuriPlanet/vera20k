@@ -51,7 +51,7 @@ queue pulls, after the selected cue has produced nonzero output:
 
 ```sh
 VERA20K_SFX_PCM_TEST_OUTPUT=/absolute/new-scratch-device-control.json \
-python -m tools.cargo_run -- test -p vera20k --lib \
+python -m tools.cargo_run -- test -p vera20k-audio --lib \
   audio::sfx::tests::retail_squid_one_shot_device_release_detach_and_hard_stop \
   -- --ignored --nocapture
 ```

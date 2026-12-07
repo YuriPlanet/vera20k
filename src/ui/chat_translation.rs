@@ -9,7 +9,7 @@
 /// A language received chat can be translated into. The lobby's translator
 /// must offer each tag: an unsupported target gets no reply.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ChatLanguage {
+pub enum ChatLanguage {
     English,
     SimplifiedChinese,
     TraditionalChinese,
@@ -46,13 +46,13 @@ const LANGUAGES: [(ChatLanguage, &str, &str); 14] = [
 
 /// The online lobby Options page's chat translation settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ChatTranslation {
+pub struct ChatTranslation {
     /// `[VERA] TranslateChat=`; `None` is off.
-    pub(crate) language: Option<ChatLanguage>,
+    pub language: Option<ChatLanguage>,
     /// `[VERA] TranslateMatches=`: a match's chat is translated too. Off
     /// leaves battle chat alone; the lobby, rooms and private messages still
     /// translate.
-    pub(crate) in_matches: bool,
+    pub in_matches: bool,
 }
 
 impl Default for ChatTranslation {
@@ -69,7 +69,7 @@ impl ChatTranslation {
     /// translator: `in_match` says it was said in a match, and `shown_in`
     /// names the language VERA already shows it in, as the lobby's own lines
     /// from their phrases. A line already in the chosen language stays.
-    pub(crate) fn target(
+    pub fn target(
         self,
         text: &[u16],
         in_match: bool,
@@ -84,13 +84,13 @@ impl ChatTranslation {
     /// `target` is still the chosen language, and not when the translator
     /// says the line was already in it. A service that doesn't say still
     /// translates.
-    pub(crate) fn shows(self, target: ChatLanguage, reply: &ChatReply) -> bool {
+    pub fn shows(self, target: ChatLanguage, reply: &ChatReply) -> bool {
         self.language == Some(target) && reply.source != Some(target)
     }
 }
 
 /// Set between a line's prefix and its translation.
-pub(crate) const MARKER: &str = "» ";
+pub const MARKER: &str = "» ";
 
 /// A note naming the source language is a few words; anything longer is not
 /// one. The translator holds its notes to the same limit.
@@ -98,15 +98,15 @@ const MAX_NOTE_UNITS: usize = 40;
 
 /// What the translator returned for one line.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ChatReply {
-    pub(crate) text: String,
+pub struct ChatReply {
+    pub text: String,
     /// The language the model says the line was written in; a service that
     /// doesn't say, or a language not on the list, leaves it out.
-    pub(crate) source: Option<ChatLanguage>,
+    pub source: Option<ChatLanguage>,
 }
 
 /// A translation without the bracketed note the translator starts it with.
-pub(crate) fn without_note(text: &str) -> &str {
+pub fn without_note(text: &str) -> &str {
     text.strip_prefix('[')
         .and_then(|rest| rest.split_once("] "))
         .filter(|(note, _)| note.encode_utf16().count() <= MAX_NOTE_UNITS)
@@ -142,7 +142,7 @@ fn distinct_language(text: &[u16]) -> Option<ChatLanguage> {
 /// Whether a reply only repeats the line it translates: the model leaves `gg`
 /// and `2v2` as they are, and `» gg` under `gg` tells the reader nothing. Case,
 /// spaces and punctuation don't count.
-pub(crate) fn only_repeats(original: &str, translated: &str) -> bool {
+pub fn only_repeats(original: &str, translated: &str) -> bool {
     fn letters(text: &str) -> impl Iterator<Item = char> {
         text.chars()
             .filter(|ch| ch.is_alphanumeric())
@@ -153,7 +153,7 @@ pub(crate) fn only_repeats(original: &str, translated: &str) -> bool {
 
 impl ChatLanguage {
     /// Every language, in the order the Options list shows them.
-    pub(crate) fn all() -> impl Iterator<Item = Self> {
+    pub fn all() -> impl Iterator<Item = Self> {
         LANGUAGES.into_iter().map(|(language, ..)| language)
     }
 
@@ -165,17 +165,17 @@ impl ChatLanguage {
     }
 
     /// The tag `POST /v1/translate` and `[VERA] TranslateChat=` use.
-    pub(crate) fn tag(self) -> &'static str {
+    pub fn tag(self) -> &'static str {
         self.entry().1
     }
 
-    pub(crate) fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         self.entry().2
     }
 
     /// A stored `[VERA] TranslateChat=` or reported translator `source` tag,
     /// ASCII case-insensitively.
-    pub(crate) fn from_tag(text: &str) -> Option<Self> {
+    pub fn from_tag(text: &str) -> Option<Self> {
         LANGUAGES
             .into_iter()
             .find(|(_, tag, _)| tag.eq_ignore_ascii_case(text))
@@ -185,7 +185,7 @@ impl ChatLanguage {
     /// The language of VERA's interface language `tag` ([`crate::i18n`]),
     /// such as `pt-BR` or `zh-CN`, when it is one of these: the closest by
     /// language, then script.
-    pub(crate) fn of_interface(tag: &str) -> Option<Self> {
+    pub fn of_interface(tag: &str) -> Option<Self> {
         let tags = LANGUAGES.map(|(_, tag, _)| tag);
         crate::i18n::best_match(&tags, std::iter::once(tag)).map(|index| LANGUAGES[index].0)
     }
@@ -199,7 +199,7 @@ impl ChatLanguage {
     /// lines in it that may be that other language; the reply says if one
     /// wasn't ([`ChatTranslation::shows`]). English readers don't: nearly
     /// every Latin line would cost a model call only to be hidden.
-    pub(crate) fn needs(self, text: &[u16]) -> bool {
+    pub fn needs(self, text: &[u16]) -> bool {
         let (own, other) = char::decode_utf16(text.iter().copied())
             .filter_map(Result::ok)
             .filter(|ch| ch.is_alphabetic())

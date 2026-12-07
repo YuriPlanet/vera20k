@@ -132,8 +132,9 @@ pub(super) fn balance(protocol: &mut Option<NetworkSetupProtocol>) {
 /// computer player keeps a start it shares only with its own team
 /// ([`computer_player_off_its_teams_base`]). Where the room seats more
 /// players than the map has starts, a team's people share its bases
-/// ([`shared_bases`]) and everyone gets one, the picks kept where the map
-/// leaves each team a start. Returns whether it gave any out.
+/// ([`shared_bases`]); where the picks would leave a team none, a team that
+/// picked several starts gives some up, everyone on each moving together
+/// ([`fit_picks`]). Returns whether it gave any out.
 pub(super) fn team_starts(
     game_config: Option<&GameConfig>,
     frontend: &FrontendState,
@@ -191,13 +192,13 @@ pub(super) fn team_starts(
     let bases = starts
         .len()
         .min(session.network_setup_capacity().unwrap_or(0).max(0) as usize);
+    // Where even each team's picks on one start do not fit, as on a map
+    // whose start waypoints skip a number, the picks stay and the rest are
+    // dealt the starts left, any left over staying on Random.
     let shared = (session.network_shares_bases() && seats.len() > bases)
         .then(|| {
-            shared_bases(&teams, &kept, bases).or_else(|| {
-                // Picks that leave a team no start: everyone is dealt one.
-                let teams: Vec<i32> = seats.iter().map(|seat| seat.team.shell_value()).collect();
-                shared_bases(&teams, &vec![None; seats.len()], bases)
-            })
+            let people: Vec<bool> = seats.iter().map(|seat| !seat.computer).collect();
+            fit_picks(&teams, &people, &kept, bases)
         })
         .flatten();
     let drive = App::map_drive_distances(game_config, maps.catalog(), process_assets, map, &starts);
@@ -382,6 +383,65 @@ fn shared_bases(
         .map(|(team, start, _)| (team, start))
         .collect();
     Some((base_of, bases))
+}
+
+/// [`shared_bases`] for picks that may leave a team no start, given which
+/// seats are people. Until they fit, a team that picked several starts
+/// gives up the one the fewest people picked, so a computer player's goes
+/// first, the last in row order on a tie, and everyone on it moves to that
+/// team's other start seating the fewest players, the first on a tie. Each
+/// move frees a start and leaves no one without one. People who share a
+/// start still share one, and its House still plays their team: whoever
+/// leads it, one of the two starts' leaders or a teammate dealt there, is
+/// on that team. A start played for no team (-2) is never given up or
+/// joined, as its House plays alone. `None` when the map has too few starts
+/// even with each team on one.
+fn fit_picks(
+    seats: &[i32],
+    people: &[bool],
+    kept: &[Option<usize>],
+    starts: usize,
+) -> Option<(Vec<usize>, Vec<(i32, Option<usize>)>)> {
+    let mut kept = kept.to_vec();
+    loop {
+        if let Some(shared) = shared_bases(seats, &kept, starts) {
+            return Some(shared);
+        }
+        // Each kept start, its team and how many people and players it
+        // seats, in the order they are first sat on.
+        let mut held: Vec<(usize, i32, usize, usize)> = Vec::new();
+        for ((&team, &person), start) in seats.iter().zip(people).zip(&kept) {
+            let Some(start) = *start else {
+                continue;
+            };
+            let at = match held.iter().position(|&(on, ..)| on == start) {
+                Some(at) => at,
+                None => {
+                    held.push((start, team, 0, 0));
+                    held.len() - 1
+                }
+            };
+            held[at].2 += usize::from(person);
+            held[at].3 += 1;
+        }
+        let held_by = |team: i32| held.iter().filter(|&&(_, on, ..)| on == team).count();
+        let (from, team, ..) = held
+            .iter()
+            .enumerate()
+            .filter(|&(_, &(_, team, ..))| team >= 0 && held_by(team) > 1)
+            .min_by_key(|&(index, &(_, _, picked, _))| (picked, std::cmp::Reverse(index)))
+            .map(|(_, &start)| start)?;
+        let to = held
+            .iter()
+            .filter(|&&(start, on, ..)| on == team && start != from)
+            .min_by_key(|&&(.., players)| players)
+            .map(|&(start, ..)| start)?;
+        for start in &mut kept {
+            if *start == Some(from) {
+                *start = Some(to);
+            }
+        }
+    }
 }
 
 /// A room needs a start per playing participant, or one per playing team
@@ -574,8 +634,7 @@ mod tests {
     /// At Start Game the people who picked a start keep it, and the rest
     /// are seated around them: A's two on start 0 count as one base, so the
     /// spare start goes to A's third and B's two share the last. With no
-    /// start to spare, a team joins its own base. Picks that leave a team
-    /// no start keep none.
+    /// start to spare, a team joins its own base.
     #[test]
     fn shared_bases_keep_the_starts_people_picked() {
         // Rows: A on 0, A on 0, A, B, B.
@@ -587,8 +646,66 @@ mod tests {
         let (base_of, bases) = shared_bases(&[0, 1, 0], &[Some(1), None, None], 2).unwrap();
         assert_eq!(bases, [(0, Some(1)), (1, None)]);
         assert_eq!(base_of, [0, 1, 0]);
+    }
+
+    /// Picks that would leave a team no start: a team that picked several
+    /// gives up the one the fewest people picked, the later on a tie, and
+    /// everyone on it moves together to the team's start seating the
+    /// fewest. A seat's team here is the one it plays for, so a B player
+    /// sharing a start that A leads counts as A. A start played for no team
+    /// stays, and three teams on two starts get none.
+    #[test]
+    fn fit_picks_move_a_teams_smallest_start_whole() {
+        // Every seat a person.
+        let fit = |seats: &[i32], kept: &[Option<usize>], starts| {
+            fit_picks(seats, &vec![true; seats.len()], kept, starts)
+        };
         // Rows: A on 0, A on 1, B.
-        assert_eq!(shared_bases(&[0, 0, 1], &[Some(0), Some(1), None], 2), None);
+        let kept = [Some(0), Some(1), None];
+        assert_eq!(shared_bases(&[0, 0, 1], &kept, 2), None);
+        let (base_of, bases) = fit(&[0, 0, 1], &kept, 2).unwrap();
+        assert_eq!(bases, [(0, Some(0)), (1, None)]);
+        assert_eq!(base_of, [0, 0, 1]);
+        // Rows: A on 0, A on 1, A on 1, B: the lone pick moves, not the pair.
+        let kept = [Some(0), Some(1), Some(1), None];
+        let (base_of, bases) = fit(&[0, 0, 0, 1], &kept, 2).unwrap();
+        assert_eq!(bases, [(0, Some(1)), (1, None)]);
+        assert_eq!(base_of, [0, 0, 0, 1]);
+        // Rows: A on 0, A on 0, A on 1, B on 1, B: the pair on 1 moves.
+        let kept = [Some(0), Some(0), Some(1), Some(1), None];
+        let (base_of, bases) = fit(&[0, 0, 0, 0, 1], &kept, 2).unwrap();
+        assert_eq!(bases, [(0, Some(0)), (1, None)]);
+        assert_eq!(base_of, [0, 0, 0, 0, 1]);
+        // Rows: A on 0, B on 0, A on 1, A on 2, A on 3, B: 3 joins 1.
+        let kept = [Some(0), Some(0), Some(1), Some(2), Some(3), None];
+        let (base_of, bases) = fit(&[0, 0, 0, 0, 0, 1], &kept, 4).unwrap();
+        assert_eq!(bases, [(0, Some(0)), (0, Some(1)), (0, Some(2)), (1, None)]);
+        assert_eq!(base_of, [0, 0, 1, 2, 1, 3]);
+        // Rows: B on 0, B on 1, A on 2, A on 2, A on 3, A on 3, C: B's
+        // later lone pick moves, not a pair of A's.
+        let kept = [Some(0), Some(1), Some(2), Some(2), Some(3), Some(3), None];
+        let (base_of, bases) = fit(&[1, 1, 0, 0, 0, 0, 2], &kept, 4).unwrap();
+        assert_eq!(bases, [(1, Some(0)), (0, Some(2)), (0, Some(3)), (2, None)]);
+        assert_eq!(base_of, [0, 0, 1, 1, 2, 2, 3]);
+        // Rows: A on 0, A on 1, A on 2, B, C: A gives up two.
+        let kept = [Some(0), Some(1), Some(2), None, None];
+        let (base_of, bases) = fit(&[0, 0, 0, 1, 2], &kept, 3).unwrap();
+        assert_eq!(bases, [(0, Some(0)), (1, None), (2, None)]);
+        assert_eq!(base_of, [0, 0, 0, 1, 2]);
+        // Rows: B, two of A's computer players on 0, a person of A on 1:
+        // the computer players move, though they seat more.
+        let kept = [None, Some(0), Some(0), Some(1)];
+        let people = [true, false, false, true];
+        let (base_of, bases) = fit_picks(&[1, 0, 0, 0], &people, &kept, 2).unwrap();
+        assert_eq!(bases, [(0, Some(1)), (1, None)]);
+        assert_eq!(base_of, [1, 0, 0, 0]);
+        // Rows: no team on 0, A on 1, A on 2, B.
+        let kept = [Some(0), Some(1), Some(2), None];
+        let (base_of, bases) = fit(&[-2, 0, 0, 1], &kept, 3).unwrap();
+        assert_eq!(bases, [(-2, Some(0)), (0, Some(1)), (1, None)]);
+        assert_eq!(base_of, [0, 1, 1, 2]);
+        assert_eq!(fit(&[0, 1, 2], &[Some(0), Some(1), None], 2), None);
+        assert_eq!(fit(&[-2, -2, 1], &[Some(0), Some(1), None], 2), None);
     }
 
     /// A room on the thirty-player map with Teams set: rows 0 and 1, on

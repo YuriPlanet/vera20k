@@ -167,7 +167,7 @@ use crate::sim::world::TypeTechLevels;
 use crate::sim::world::WorldMap;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::gated::DebugTools;
-#[cfg(all(test, tests_sim_t_z))]
+#[cfg(all(test, any(tests_sim_t_z, tests_sim_production)))]
 pub(crate) use claims::claim_for_test;
 pub(crate) use claims::module_claims;
 pub(crate) use claims::seat_mod_ai_houses;

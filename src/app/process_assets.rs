@@ -104,7 +104,7 @@ pub(crate) struct ProcessAssets {
         Result<Option<std::sync::Arc<crate::app::mod_additions::MapAdditions>>, String>,
     >,
     /// Frozen manifest and its first resolved names survive a lost asset lease.
-    resources: crate::util::mod_definition::ResourceConfig,
+    resources: crate::assets::mod_definition::ResourceConfig,
     /// The selected mod's folder name in `Mods` (`mods::ActiveMod::folder`):
     /// the rules parts name the mod by it, whatever folder its files were
     /// assembled in (`util::mod_package::ModFolder`).
@@ -285,7 +285,7 @@ impl ProcessAssets {
 
     pub(crate) fn with_resources(
         mut self,
-        resources: crate::util::mod_definition::ResourceConfig,
+        resources: crate::assets::mod_definition::ResourceConfig,
     ) -> Self {
         self.resources = resources;
         self

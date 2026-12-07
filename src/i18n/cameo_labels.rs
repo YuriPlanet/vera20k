@@ -38,8 +38,8 @@ use crate::assets::mix_hash::crc32;
 const MAGIC: &[u8; 4] = b"VCL1";
 
 /// Every retail cameo's canvas.
-pub(crate) const CAMEO_WIDTH: usize = 60;
-pub(crate) const CAMEO_HEIGHT: usize = 48;
+pub const CAMEO_WIDTH: usize = 60;
+pub const CAMEO_HEIGHT: usize = 48;
 
 /// One cameo's name in a language.
 #[derive(Debug)]
@@ -51,13 +51,13 @@ pub struct CameoLabel {
 
 impl CameoLabel {
     /// The first row of the band the name covers.
-    pub(crate) fn first_row(&self) -> usize {
+    pub fn first_row(&self) -> usize {
         self.first_row
     }
 
     /// Draw the name on `canvas`, a cameo's palette indices, when it is the
     /// retail picture the label was made from. True when it was.
-    pub(crate) fn apply(&self, canvas: &mut [u8]) -> bool {
+    pub fn apply(&self, canvas: &mut [u8]) -> bool {
         if canvas.len() != CAMEO_WIDTH * CAMEO_HEIGHT {
             return false;
         }
@@ -74,7 +74,7 @@ impl CameoLabel {
 
 /// The labels of a `vera20k.<tag>.cameos` file, by lower-case file name; `None`
 /// for a damaged file.
-pub(crate) fn parse(file: &[u8]) -> Option<HashMap<String, Arc<CameoLabel>>> {
+pub fn parse(file: &[u8]) -> Option<HashMap<String, Arc<CameoLabel>>> {
     let mut rest = file.strip_prefix(MAGIC)?;
     let mut labels = HashMap::new();
     while let Some((&name_length, tail)) = rest.split_first() {
@@ -97,18 +97,13 @@ pub(crate) fn parse(file: &[u8]) -> Option<HashMap<String, Arc<CameoLabel>>> {
     Some(labels)
 }
 
-#[cfg(all(test, any(tests_root, tests_render_s_z)))]
-pub(crate) mod test_support {
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support {
     use super::*;
 
     /// A label file for `name` turning `retail` (a whole canvas) into
     /// `translated` from `first_row` down.
-    pub(crate) fn label_file(
-        name: &str,
-        first_row: usize,
-        retail: &[u8],
-        translated: &[u8],
-    ) -> Vec<u8> {
+    pub fn label_file(name: &str, first_row: usize, retail: &[u8], translated: &[u8]) -> Vec<u8> {
         let from = first_row * CAMEO_WIDTH;
         let mut file = MAGIC.to_vec();
         file.push(name.len() as u8);
@@ -125,7 +120,7 @@ pub(crate) mod test_support {
     }
 }
 
-#[cfg(all(test, tests_root))]
+#[cfg(all(test, tests_i18n))]
 mod tests {
     use super::test_support::label_file;
     use super::*;

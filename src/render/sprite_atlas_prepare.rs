@@ -51,7 +51,7 @@ mod chunk_tests {
     }
 }
 
-pub(crate) fn prepare_sprite_atlas(
+pub fn prepare_sprite_atlas(
     max_texture_dimension_2d: u32,
     entities: &crate::sim::entity_store::EntityStore,
     asset_manager: &AssetManager,

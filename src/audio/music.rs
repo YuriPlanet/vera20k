@@ -56,6 +56,7 @@ const STEREO: NonZero<u16> = NonZero::new(2).unwrap();
 
 #[cfg(not(any(
     test,
+    feature = "test-support",
     feature = "video",
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
 )))]
@@ -69,7 +70,7 @@ type MusicOutput = crate::audio::web_output::WebAudioSink;
 // https://github.com/RustAudio/cpal/issues/1302.
 #[cfg(all(
     not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
-    any(test, feature = "video")
+    any(test, feature = "test-support", feature = "video")
 ))]
 enum MusicOutput {
     Device(MixerDeviceSink),
@@ -78,7 +79,7 @@ enum MusicOutput {
 
 #[cfg(all(
     not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
-    any(test, feature = "video")
+    any(test, feature = "test-support", feature = "video")
 ))]
 impl MusicOutput {
     fn mixer(&self) -> &rodio::mixer::Mixer {
@@ -219,7 +220,7 @@ impl MusicPlayer {
         log::info!("Music output reopened");
         #[cfg(all(
             not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
-            any(test, feature = "video")
+            any(test, feature = "test-support", feature = "video")
         ))]
         let device = MusicOutput::Device(device);
         self.move_to(device);
@@ -229,7 +230,7 @@ impl MusicPlayer {
     /// The Options pick (`[VERA] AudioOutput=`, blank for the system
     /// default); the output moves at the next service pass.
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-    pub(crate) fn set_output_choice(&mut self, choice: Option<rodio::cpal::DeviceId>) {
+    pub fn set_output_choice(&mut self, choice: Option<rodio::cpal::DeviceId>) {
         self.health.set_choice(choice);
     }
     /// Swap in `device` and go on with the song where it was, paused under a
@@ -298,7 +299,7 @@ impl MusicPlayer {
             .ok()?;
         #[cfg(all(
             not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
-            any(test, feature = "video")
+            any(test, feature = "test-support", feature = "video")
         ))]
         let device = MusicOutput::Device(device);
         #[cfg_attr(
@@ -329,10 +330,10 @@ impl MusicPlayer {
     }
 
     #[cfg(all(
-        test,
+        any(test, feature = "test-support"),
         not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))
     ))]
-    pub(crate) fn offline_for_test() -> (Self, rodio::mixer::MixerSource) {
+    pub fn offline_for_test() -> (Self, rodio::mixer::MixerSource) {
         let (mixer, source) = rodio::mixer::mixer(STEREO, NonZero::new(22_050).unwrap());
         (Self::with_output(MusicOutput::Offline(mixer)), source)
     }
@@ -344,7 +345,7 @@ impl MusicPlayer {
         feature = "video",
         not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))
     ))]
-    pub(crate) fn switch_to_offline(
+    pub fn switch_to_offline(
         &mut self,
         channels: std::num::NonZero<u16>,
         rate: std::num::NonZero<u32>,
@@ -360,7 +361,7 @@ impl MusicPlayer {
         source
     }
 
-    pub(crate) fn state(&self) -> MusicOutputState {
+    pub fn state(&self) -> MusicOutputState {
         if self.held {
             return MusicOutputState::Held;
         }
@@ -374,7 +375,7 @@ impl MusicPlayer {
 
     /// `StreamPlayer__PlayFile @ 0x00407B60`, which does nothing and fails
     /// while the stream is held against stops (`+0x88`).
-    pub(crate) fn submit(&mut self, prepared: PreparedTrack) -> bool {
+    pub fn submit(&mut self, prepared: PreparedTrack) -> bool {
         if self.held {
             return false;
         }
@@ -442,7 +443,7 @@ impl MusicPlayer {
         self._device.mixer()
     }
 
-    pub(crate) fn discard_finished(&mut self) {
+    pub fn discard_finished(&mut self) {
         if self.state() == MusicOutputState::Finished {
             self.current_player = None;
             self.carried = None;
@@ -456,21 +457,21 @@ impl MusicPlayer {
 
     /// Glide the stream's own interp to silence: Theme's fade
     /// (`0x004080C0`) and the radar-movie pre-fade (`0x00408390`).
-    pub(crate) fn fade_stream_out(&mut self, now_ms: u64) {
+    pub fn fade_stream_out(&mut self, now_ms: u64) {
         self.own.set_target(0, now_ms);
     }
 
     /// `StreamPlayers__RestoreVolumeTargets @ 0x004083D0`.
-    pub(crate) fn restore_stream_volume(&mut self, now_ms: u64) {
+    pub fn restore_stream_volume(&mut self, now_ms: u64) {
         self.own.set_target(VOLUME_SCALE, now_ms);
     }
 
-    #[cfg(test)]
-    pub(crate) fn stream_volume_target(&self) -> i32 {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn stream_volume_target(&self) -> i32 {
         self.own.target_value()
     }
 
-    pub(crate) fn tick_stream_volume(&mut self, now_ms: u64) {
+    pub fn tick_stream_volume(&mut self, now_ms: u64) {
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         self.reopen_lost_output(now_ms);
         if self.own.tick(now_ms) {

@@ -485,20 +485,7 @@ impl RendererState {
     }
 }
 
-/// [`RendererState::frame_to_composition`] at `scale` composition pixels per
-/// frame pixel, cut to `target`.
-pub(crate) fn scale_frame_rect(
-    scale: f32,
-    (target_width, target_height): (u32, u32),
-    (x, y, width, height): (u32, u32, u32, u32),
-) -> [u32; 4] {
-    let edge = |v: u32, limit: u32| ((v as f32 * scale).round() as u32).min(limit);
-    let left = edge(x, target_width);
-    let top = edge(y, target_height);
-    let right = edge(x.saturating_add(width), target_width);
-    let bottom = edge(y.saturating_add(height), target_height);
-    [left, top, right - left, bottom - top]
-}
+pub(crate) use crate::render::upscale_pass::scale_frame_rect;
 
 /// Loading uses tactical dimensions only for pending match-resource setup;
 /// its own artwork uses the window directly. Frontend layout and hit testing

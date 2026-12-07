@@ -507,6 +507,68 @@ impl ZoneGrid {
         )
     }
 
+    /// Rebuild base connectivity, movement-zone rows, and hierarchy from this
+    /// grid's retained `Map+0x68` movement classes and levels (`0x0056C510` /
+    /// `0x00581F50`) instead of re-reading `terrain`'s `Cell+0x4C` zone bytes.
+    ///
+    /// Used after a user save load where `restore_user_loaded_land` cleared
+    /// `Cell+0x4C` to `zone_class::GROUND` on every untouched cell (mirroring
+    /// `CellClass::Load @ 0x00483A12`), while later cell recalculations update
+    /// individual entries via [`Self::refresh_base_cell_attributes_at`].
+    pub(crate) fn rebuild_from_retained_classes_with_native_map_context(
+        &self,
+        path_grid: &PathGrid,
+        terrain: &ResolvedTerrainGrid,
+        bridge_records: &[crate::sim::bridge_state::BridgeEndpointRecord],
+        native_bridge_source_size: Option<(i32, i32)>,
+        bounds: Option<crate::map::playfield::PlayfieldBounds>,
+    ) -> Self {
+        let source_size = native_bridge_source_size.or(self.native_bridge_source_size);
+        let base_topology = zone_build::rebuild_base_zone_topology(
+            self.base_topology.movement_classes.clone(),
+            self.base_topology.levels.clone(),
+            terrain.terrain_deformation(),
+            bridge_records,
+            self.width,
+            self.height,
+            source_size,
+        );
+        let hierarchy = zone_build::hierarchy::build_zone_hierarchy_with_query(
+            &base_topology,
+            Some(terrain),
+            bridge_records,
+            self.width,
+            self.height,
+            &mut |x, y| {
+                crate::sim::cell_rect::cell_is_in_playfield_height_aware(
+                    (x, y),
+                    bounds,
+                    Some(terrain),
+                )
+            },
+        );
+        let maps = Self::project_movement_rows(
+            &base_topology,
+            path_grid,
+            terrain,
+            bridge_records,
+            self.width,
+            self.height,
+        );
+        ZoneGrid {
+            maps,
+            hierarchy,
+            navigation_history_hash: crate::util::sync::OnceLock::new(),
+            pending_native_load: false,
+            base_topology,
+            bridge_records: bridge_records.to_vec(),
+            native_bridge_source_size: source_size,
+            rebuilt_unchanged: None,
+            width: self.width,
+            height: self.height,
+        }
+    }
+
     fn build_with_hierarchy_query(
         path_grid: &PathGrid,
         terrain: &ResolvedTerrainGrid,

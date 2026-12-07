@@ -11,12 +11,15 @@ use crate::assets::mix_hash::mix_hash;
 use crate::assets::pal_file::Palette;
 use crate::assets::shp_file::ShpFile;
 use crate::render::sidebar_chrome::SidebarTheme;
-use crate::util::config::GameConfig;
 
 fn retail_ra2_dir() -> PathBuf {
     std::env::var_os("RA2_DIR")
         .map(PathBuf::from)
-        .or_else(|| GameConfig::load().ok().map(|config| config.paths.ra2_dir))
+        .or_else(|| {
+            crate::test_fixture::game_config()
+                .ok()
+                .map(|config| config.paths.ra2_dir)
+        })
         .expect("set RA2_DIR or provide config.toml for the ignored retail test")
 }
 

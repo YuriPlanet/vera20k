@@ -934,8 +934,9 @@ mod tests {
 
     #[test]
     fn a_client_catalog_only_adopts_an_unlisted_local_map_on_an_explicit_keep() {
+        use crate::assets::mod_definition::ResourceConfig;
         use crate::assets::{asset_manager::AssetManager, client_install::ClientInstall};
-        use crate::util::{mod_definition::ResourceConfig, mod_package::ModFolder};
+        use crate::util::mod_package::ModFolder;
 
         let dir = crate::map::source::test_support::TestDirectory::new("client-library");
         let map = "[Basic]\nName=Shore\nGameMode=navalwar\n[Map]\nTheater=TEMPERATE\n";

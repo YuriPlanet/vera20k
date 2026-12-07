@@ -36,7 +36,7 @@ use crate::rules::tiberium_type::TiberiumTypeRegistry;
 
 #[path = "overlay_zshape.rs"]
 mod zshape;
-pub(crate) use zshape::OverlayShapeRequest;
+pub use zshape::OverlayShapeRequest;
 use zshape::OverlayZShapes;
 
 /// Connectivity frames per wall damage stage.
@@ -150,7 +150,7 @@ pub fn rubble_key(shp: &str, frame: u16) -> OverlaySpriteKey {
 }
 
 /// Shared image namespace for rubble body and Cell shadow atlases.
-pub(crate) fn rubble_image_name(shp: &str) -> String {
+pub fn rubble_image_name(shp: &str) -> String {
     format!("__rubble::{}", shp.to_uppercase())
 }
 
@@ -435,7 +435,7 @@ impl OverlayAtlas {
     /// is the twin's RGBA HD binding (`BatchRenderer::create_picture_hd_binding`
     /// with this page's index plane), which `sprite_source.wgsl` samples as
     /// it samples a picture page.
-    pub(crate) fn bind_hd_twin(
+    pub fn bind_hd_twin(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -454,13 +454,13 @@ impl OverlayAtlas {
     /// VERA-only, experimental: a number that changes whenever the HD
     /// twin's art changes under the page's `texture.bind_group`
     /// (`RgbaTwin::generation`).
-    pub(crate) fn hd_generation(&self) -> u64 {
+    pub fn hd_generation(&self) -> u64 {
         self.hd
             .as_ref()
             .map_or(0, crate::render::hd_terrain::RgbaTwin::generation)
     }
 
-    pub(crate) fn apply_zshape(
+    pub fn apply_zshape(
         &self,
         request: OverlayShapeRequest,
         sprite: &OverlaySpriteEntry,
@@ -480,7 +480,7 @@ impl OverlayAtlas {
         })
     }
 
-    pub(crate) fn zshape_bind_group(&self) -> Option<&wgpu::BindGroup> {
+    pub fn zshape_bind_group(&self) -> Option<&wgpu::BindGroup> {
         self.zshapes.as_ref().map(|shapes| &shapes.bind_group)
     }
     /// Look up the atlas entry for a given (name, frame) pair.
@@ -589,7 +589,7 @@ pub fn build_overlay_atlas(
 
 /// Device-only entry to the same retail atlas owner; no surface is needed to
 /// resolve and upload overlay art for a bounded offscreen production witness.
-pub(crate) fn build_overlay_atlas_on_device(
+pub fn build_overlay_atlas_on_device(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     batch: &BatchRenderer,
@@ -1399,7 +1399,7 @@ fn render_smudge_picture(
 /// adds the stored frame X/Y before passing its width/height to the walker.
 /// Keep that cropped rectangle: padding a 43-row GAWALL frame to its 70-row
 /// canvas changes the upright Z seed even though its color pixels stay put.
-pub(crate) fn stored_frame_offset(
+pub fn stored_frame_offset(
     canvas_width: u16,
     canvas_height: u16,
     frame_x: u16,
@@ -1878,9 +1878,9 @@ fn pack_overlay_pixels(sprites: &[RenderedOverlay], max_texture_dim: u32) -> Pac
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl OverlayAtlas {
-    pub(crate) fn from_test_texture(texture: BatchTexture) -> Self {
+    pub fn from_test_texture(texture: BatchTexture) -> Self {
         Self {
             texture,
             entries: LookupMap::default(),

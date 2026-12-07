@@ -1,0 +1,58 @@
+[package]
+name = "vera20k-ui"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+description = "VERA20k's menus, dialogs and in-game sidebar: layout and state, drawn by the renderer and the app"
+publish = false
+# The manifest sits in `src/ui/` and the library root declares the `ui`
+# module, so rustc names every file `src/ui/...` and every test `ui::...`, as
+# when this was a module of the client. The build script emits the test group
+# cfgs (tools/README.md, "Test groups").
+build = "../test_groups_build.rs"
+autobins = false
+autotests = false
+autoexamples = false
+autobenches = false
+
+[lib]
+path = "lib.rs"
+
+[package.metadata.test-groups]
+ui = ["ui"]
+
+[features]
+# Browser builds; the client forwards its own feature of the same name.
+wasm = ["vera20k-core/wasm", "vera20k-i18n/wasm", "getrandom/wasm_js"]
+# Test helpers other crates' tests use; their dev-dependencies enable it.
+test-support = ["vera20k-core/test-support"]
+# A focused test build (tools/README.md, "Test groups").
+test-focus = []
+tests-ui = []
+
+[dependencies]
+vera20k-core = { path = ".." }
+vera20k-i18n = { path = "../i18n" }
+vera20k-gui = { path = "../../crates/gui" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+log = { workspace = true }
+# Key codes of the controls' text input.
+winit = { workspace = true }
+# The graphics back ends the options dialog offers.
+wgpu = { workspace = true }
+# A new online account's suggested number.
+getrandom = { version = "=0.3.4" }
+
+# Standalone Android builds need winit's backend, which the client adds for
+# the workspace.
+[target.'cfg(target_os = "android")'.dependencies]
+winit = { workspace = true, features = ["android-game-activity"] }
+
+[dev-dependencies]
+# The features the workspace's test build enables on core, so this crate's own
+# test run shares that build of it.
+vera20k-core = { path = "..", features = ["dev-overlays", "test-support"] }
+
+[lints]
+workspace = true

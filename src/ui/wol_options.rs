@@ -21,27 +21,27 @@ use crate::ui::shell::page::{self, PageEvent};
 use crate::ui::shell::sound::{self, SHELL_SOUND_LABELS, SHELL_SOUND_SLIDERS, SoundSlider};
 use vera20k_gui::shell::combobox::COMBO_FACE_H;
 
-pub(crate) const DIALOG: DialogResourceId = DialogResourceId(0x02BC);
-pub(crate) const OK: u16 = 0x0001;
-pub(crate) const CANCEL: u16 = 0x0002;
-pub(crate) const SOUND_OPTIONS: u16 = 0x063A;
-pub(crate) const PAGES: u16 = 0x05F5;
-pub(crate) const LANGUAGE: u16 = 0x05F6;
-pub(crate) const FIND: u16 = 0x05F7;
-pub(crate) const MUSIC: u16 = 0x05F8;
-pub(crate) const SHOW_ALL: u16 = 0x05F9;
-pub(crate) const ASIAN: u16 = 0x05FA;
-pub(crate) const LATIN: u16 = 0x05FB;
-pub(crate) const BUDDIES: u16 = 0x0774;
-pub(crate) const CLAN: u16 = 0x0775;
+pub const DIALOG: DialogResourceId = DialogResourceId(0x02BC);
+pub const OK: u16 = 0x0001;
+pub const CANCEL: u16 = 0x0002;
+pub const SOUND_OPTIONS: u16 = 0x063A;
+pub const PAGES: u16 = 0x05F5;
+pub const LANGUAGE: u16 = 0x05F6;
+pub const FIND: u16 = 0x05F7;
+pub const MUSIC: u16 = 0x05F8;
+pub const SHOW_ALL: u16 = 0x05F9;
+pub const ASIAN: u16 = 0x05FA;
+pub const LATIN: u16 = 0x05FB;
+pub const BUDDIES: u16 = 0x0774;
+pub const CLAN: u16 = 0x0775;
 /// VERA's chat translation list; no retail control has this id.
-pub(crate) const TRANSLATE: u16 = 0x7E10;
-pub(crate) const TRANSLATE_CAPTION_KEY: &str = "VERA:TranslateChatInto";
+pub const TRANSLATE: u16 = 0x7E10;
+pub const TRANSLATE_CAPTION_KEY: &str = "VERA:TranslateChatInto";
 /// The list's first row.
-pub(crate) const TRANSLATE_OFF_KEY: &str = "VERA:ChatTranslationNone";
+pub const TRANSLATE_OFF_KEY: &str = "VERA:ChatTranslationNone";
 /// VERA's Translate in Matches checkbox above the list caption.
-pub(crate) const TRANSLATE_MATCHES: u16 = 0x7E11;
-pub(crate) const TRANSLATE_MATCHES_KEY: &str = "VERA:TranslateMatches";
+pub const TRANSLATE_MATCHES: u16 = 0x7E11;
+pub const TRANSLATE_MATCHES_KEY: &str = "VERA:TranslateMatches";
 /// The translation caption static (no control id).
 const TRANSLATE_CAPTION: u16 = 0xFFFF;
 const AUDIO_HEADING: u16 = 0x7E12;
@@ -54,25 +54,25 @@ const TRANSLATE_VISIBLE_ROWS: i32 = 6;
 /// stay raw: the dialog only tests them for nonzero and OK replaces them with
 /// 0 or 1. Defaults are the reader's constants, not the retained values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct WolPreferences {
+pub struct WolPreferences {
     /// `AllowPage` `[0xB76234]`.
-    pub(crate) allow_page: i32,
+    pub allow_page: i32,
     /// `AllowFind` `[0xB779F0]`.
-    pub(crate) allow_find: i32,
+    pub allow_find: i32,
     /// `LangFilter` `[0xB779BC]`.
-    pub(crate) lang_filter: i32,
+    pub lang_filter: i32,
     /// `LobMusic` `[0xB7690C]`.
-    pub(crate) lobby_music: i32,
+    pub lobby_music: i32,
     /// `ShowAll` `[0xB77784]`: stored, shown and saved; nothing else reads it.
-    pub(crate) show_all: i32,
+    pub show_all: i32,
     /// `DisplayAsian` `[0xB779DC]`.
-    pub(crate) display_asian: i32,
+    pub display_asian: i32,
     /// `DisplayLatin` `[0xB779C0]`.
-    pub(crate) display_latin: i32,
+    pub display_latin: i32,
     /// `DisplayBuddies` byte `[0xB76AF0]`, also the chat `/buddy` toggle.
-    pub(crate) display_buddies: bool,
+    pub display_buddies: bool,
     /// `DisplayClan` byte `[0xB73AD0]`, also the chat `/clan` toggle.
-    pub(crate) display_clan: bool,
+    pub display_clan: bool,
 }
 
 impl Default for WolPreferences {
@@ -95,13 +95,13 @@ impl Default for WolPreferences {
 /// `0x0060B950`; rects in `shell_layout.ini`), in template order. Help keys
 /// from the executed `0x006040B0`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct OptionCheckbox {
-    pub(crate) id: u16,
-    pub(crate) csf_key: &'static str,
-    pub(crate) help_key: &'static str,
+pub struct OptionCheckbox {
+    pub id: u16,
+    pub csf_key: &'static str,
+    pub help_key: &'static str,
 }
 
-pub(crate) const CHECKBOXES: [OptionCheckbox; 9] = [
+pub const CHECKBOXES: [OptionCheckbox; 9] = [
     checkbox(PAGES, "GUI:AllowPages", "STT:WOLOptionsPage"),
     checkbox(LANGUAGE, "GUI:FilterBadLan", "STT:WOLOptionsLanguageFilter"),
     checkbox(FIND, "GUI:AllowFinding", "STT:WOLOptionsFind"),
@@ -132,7 +132,7 @@ const fn checkbox(id: u16, csf_key: &'static str, help_key: &'static str) -> Opt
 /// RT_DIALOG `0x2BC` as a family page (`0x0060C540` accepts it): OK and
 /// Sound Options stacked by template tops, Cancel on the bottom row. The
 /// hidden, disabled Observe box `0x5FC` is never shown or touched.
-pub(crate) const PAGE: MenuPageSpec = MenuPageSpec {
+pub const PAGE: MenuPageSpec = MenuPageSpec {
     dialog: DIALOG,
     title_key: "GUI:WOLOptions",
     stacked: &[
@@ -147,7 +147,7 @@ pub(crate) const PAGE: MenuPageSpec = MenuPageSpec {
     back: MenuPageButtonSpec::new(CANCEL, 251, "GUI:Cancel", "STT:WOLOptionsCancel").returning(2),
 };
 
-pub(crate) const MODERN_PAGE: MenuPageSpec = MenuPageSpec {
+pub const MODERN_PAGE: MenuPageSpec = MenuPageSpec {
     stacked: &[],
     back: MenuPageButtonSpec::new(CANCEL, 251, "VERA:Previous", "STT:SoundOptButtonBack"),
     ..PAGE
@@ -155,7 +155,7 @@ pub(crate) const MODERN_PAGE: MenuPageSpec = MenuPageSpec {
 
 /// Status help of `0x2BC`'s controls (executed `0x006040B0`), and of VERA's
 /// translation controls.
-pub(crate) fn tooltip_key(control: u16) -> Option<&'static str> {
+pub fn tooltip_key(control: u16) -> Option<&'static str> {
     match control {
         TRANSLATE => return Some("VERA:ChatTranslationHelp"),
         TRANSLATE_MATCHES => return Some("VERA:TranslateMatchesHelp"),
@@ -170,7 +170,7 @@ pub(crate) fn tooltip_key(control: u16) -> Option<&'static str> {
 
 /// What a press on the page asks its host to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WolOptionsAction {
+pub enum WolOptionsAction {
     /// IDOK: the staged values (`0x0078EC9A..0x0078EDE1`), and the chat
     /// translation settings.
     Ok(WolPreferences, ChatTranslation),
@@ -193,7 +193,7 @@ fn translate_rows() -> impl Iterator<Item = Option<ChatLanguage>> {
 impl WolPreferences {
     /// Init `0x497`, in [`CHECKBOXES`] order: every nonzero live value checks
     /// its box; unchecked is the template default.
-    pub(crate) fn checks(&self) -> [bool; 9] {
+    pub fn checks(&self) -> [bool; 9] {
         [
             self.allow_page != 0,
             self.lang_filter != 0,
@@ -230,7 +230,7 @@ impl WolPreferences {
 /// `off`. The checkboxes take their press on the icon
 /// (`OwnerDraw_CheckBox 0x006163A0` toggles on it); every control carries
 /// its status help.
-pub(crate) fn spec(
+pub fn spec(
     (preferences, translate): (WolPreferences, ChatTranslation),
     off: &str,
     audio: Option<([u8; 3], bool)>,
@@ -303,7 +303,7 @@ pub(crate) fn spec(
 
 /// What the page's boxes and list show now: IDOK's staged values and the
 /// translation settings.
-pub(crate) fn shown(gui: &Gui, root: NodeId) -> (WolPreferences, ChatTranslation) {
+pub fn shown(gui: &Gui, root: NodeId) -> (WolPreferences, ChatTranslation) {
     let preferences = WolPreferences::from_checks(
         CHECKBOXES.map(|checkbox| page::checked(gui, root, checkbox.id)),
     );
@@ -316,7 +316,7 @@ pub(crate) fn shown(gui: &Gui, root: NodeId) -> (WolPreferences, ChatTranslation
 }
 
 /// What one of the page's control events asks its host to do.
-pub(crate) fn action(
+pub fn action(
     gui: &Gui,
     root: NodeId,
     event: &PageEvent,
@@ -348,27 +348,27 @@ pub(crate) fn action(
 /// column at the executed relayout places (`0x0060C0C0` keeps them at every
 /// size).
 #[derive(Debug, Clone)]
-pub(crate) struct WolOptionsLayout {
-    pub(crate) page: MenuPageLayout,
+pub struct WolOptionsLayout {
+    pub page: MenuPageLayout,
     /// The checkboxes, without those the page hides, and VERA's translation
     /// controls.
-    pub(crate) rects: RectTable,
+    pub rects: RectTable,
 }
 
 impl WolOptionsLayout {
-    pub(crate) fn new(width: i32, height: i32, scale: ShellScale) -> Self {
+    pub fn new(width: i32, height: i32, scale: ShellScale) -> Self {
         let (page, rects) = layout_data::menu_page(&PAGE, "0x2BC", scale, width, height);
         Self { page, rects }
     }
 
     /// The modern page uses the fitted shell at every size so its three
     /// volume controls stay clear of the buttons even in the 640px window.
-    pub(crate) fn modern(width: i32, height: i32) -> Self {
+    pub fn modern(width: i32, height: i32) -> Self {
         Self::modern_on(width, height, shell_scale(width, height))
     }
 
     /// [`Self::modern`] on `scale`'s mapping.
-    pub(crate) fn modern_on(width: i32, height: i32, scale: ShellScale) -> Self {
+    pub fn modern_on(width: i32, height: i32, scale: ShellScale) -> Self {
         let (page, mut rects) = layout_data::menu_page(&MODERN_PAGE, "0x2BC", scale, width, height);
         for checkbox in CHECKBOXES {
             rects.remove(checkbox.id);
@@ -410,19 +410,19 @@ impl WolOptionsLayout {
     /// VERA: this page, laid out on [`crate::ui::shell::menu_page::wide_scale`],
     /// as a wide one, its controls in the middle of the space left of the
     /// panel.
-    pub(crate) fn widened(self) -> Self {
+    pub fn widened(self) -> Self {
         let page = self.page.widened();
         let rects = self.rects.placed(|rect| page.wide_shifted(rect));
         Self { page, rects }
     }
 
     /// Control `id`'s rect, `None` for one the page hides.
-    pub(crate) fn rect(&self, id: u16) -> Option<RectPx> {
+    pub fn rect(&self, id: u16) -> Option<RectPx> {
         self.rects.get(id).or_else(|| self.page.button_rect(id))
     }
 
     /// A checkbox row, Translate in Matches's included.
-    pub(crate) fn checkbox_rect(&self, id: u16) -> Option<RectPx> {
+    pub fn checkbox_rect(&self, id: u16) -> Option<RectPx> {
         self.rects.get(id)
     }
 }

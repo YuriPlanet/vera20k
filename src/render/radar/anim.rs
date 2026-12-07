@@ -180,7 +180,7 @@ fn valid_frames(frames: &[Vec<u8>], width: u32, height: u32) -> bool {
 /// One owner for the displayed radar history, independent of GPU allocation.
 /// Native 653100 paints into SidebarSurface; 656EC0 writes online content into
 /// the same backing and suppresses those stores during transitions.
-pub(in crate::render) struct RadarPresentation {
+pub struct RadarPresentation {
     animation: RadarAnimation,
     /// The surface's size, which the frames share.
     size: [u32; 2],
@@ -193,7 +193,7 @@ pub(in crate::render) struct RadarPresentation {
     movie_pause_latch: bool,
 }
 impl RadarPresentation {
-    pub(in crate::render) fn new(frames: &[Vec<u8>], width: u32, height: u32) -> Option<Self> {
+    pub fn new(frames: &[Vec<u8>], width: u32, height: u32) -> Option<Self> {
         valid_frames(frames, width, height).then(|| Self {
             animation: RadarAnimation::default(),
             size: [width, height],
@@ -226,10 +226,7 @@ impl RadarPresentation {
         self.needs_show = true;
         true
     }
-    pub(in crate::render) fn set_has_radar(
-        &mut self,
-        has_radar: bool,
-    ) -> Option<RadarAvailabilityCue> {
+    pub fn set_has_radar(&mut self, has_radar: bool) -> Option<RadarAvailabilityCue> {
         //656DF8..656E02 compares/stores the availability byte before any
         //direction or mode request. Idle renders cannot replay a cue. Its
         //caller House508DF0 first compares the same byte through
@@ -251,7 +248,7 @@ impl RadarPresentation {
     /// scenario's, which arrives unavailable, or one from a save made while
     /// no housing was built, which takes the loaded House's radar and is up
     /// at frame 32 with no RadarOn.
-    pub(in crate::render) fn restore_availability(&mut self, has_radar: bool) {
+    pub fn restore_availability(&mut self, has_radar: bool) {
         self.pending_radar = has_radar;
         if has_radar {
             self.animation.phase = RadarAnimPhase::Online;
@@ -262,7 +259,7 @@ impl RadarPresentation {
     }
     /// What a save keeps of this radar (`restore_saved`). Stage 0 never
     /// outlasts the service pass that admits its clip.
-    pub(in crate::render) fn saved(&self) -> SavedRadarHousing {
+    pub fn saved(&self) -> SavedRadarHousing {
         SavedRadarHousing {
             phase: match self.animation.phase {
                 RadarAnimPhase::Offline => SavedRadarPhase::Offline,
@@ -293,7 +290,7 @@ impl RadarPresentation {
     /// keeps no clip, so `RadarClass::Init @ 0x00655B20` ends Mode 3 with
     /// State 5 and `SetRadarMode(PendingMode)`, and a Mode 4 stage winds down
     /// on the radar's own passes (`wind_down_retired`).
-    pub(in crate::render) fn restore_saved(&mut self, saved: SavedRadarHousing) {
+    pub fn restore_saved(&mut self, saved: SavedRadarHousing) {
         self.pending_radar = saved.available;
         self.animation.phase = match saved.phase {
             SavedRadarPhase::Offline => RadarAnimPhase::Offline,
@@ -319,7 +316,7 @@ impl RadarPresentation {
     }
     /// Advance the housing, painting the frame it reaches; returns whether
     /// the surface is shown.
-    pub(in crate::render) fn advance_draw(&mut self, wall_ms: u64) -> bool {
+    pub fn advance_draw(&mut self, wall_ms: u64) -> bool {
         let old_phase = self.animation.phase;
         let changed = self.animation.advance_draw(wall_ms);
         // A closing->opening reversal at frame32 can finish at the same frame.
@@ -337,7 +334,7 @@ impl RadarPresentation {
         }
         show
     }
-    pub(in crate::render) fn phase(&self) -> RadarAnimPhase {
+    pub fn phase(&self) -> RadarAnimPhase {
         self.animation.phase
     }
     /// Native states 2..5: the housing is opening or closing.

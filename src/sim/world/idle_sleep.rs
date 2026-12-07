@@ -13,7 +13,9 @@
 //! - nothing has been handed it for writing since (`EntityStore` wakes it on
 //!   every mutable hand-out, settling the owed counters first);
 //! - nothing it reads outside itself has changed: the client's pending voice
-//!   set and its cell's hidden state (the Mark owners wake every object); a
+//!   set and its cell's hidden state (the Mark owners wake every object, and
+//!   an infantryman never sleeps on a cell that could hide him, where the
+//!   Behind indicator reads how the screen shows him); a
 //!   building's owner's power (the note compared at each visit); a ground
 //!   building in an infantryman's cell, and radiation there on the frames it
 //!   applies (both read at each visit); and nothing it writes outside itself
@@ -25,6 +27,17 @@
 //! removal-closes-the-gap rule are unchanged, and the world work each turn
 //! ends with (the sound prefix, pending overlay Recalcs) still runs at its
 //! slot. The state hash and the save form read a sleeper as settled.
+//!
+//! The phased pass (`world::parallel_ai`) counts a sleeper's visit in its
+//! first phase, at the sleeper's own place in Logic order, where its visit
+//! would run. A building's visit is its whole turn there, so its count runs
+//! the world work the turn ends with at that place too. An infantryman's
+//! turn goes on in the movement and post-movement phases, so his count
+//! stands for his first visit alone: it wakes him and hands him on to them
+//! (`parallel_ai::counted_infantry_candidate`), and an order that reaches
+//! him later in the frame is commenced on the same frame as when nothing
+//! sleeps. The count stands for a resting turn, so a post-movement turn that
+//! leaves him fit puts him back to sleep on the same frame.
 //!
 //! It marks plain buildings (no weapon, factory, super weapon or sound of
 //! their own, empty, at full health, on Guard) and standing infantry (on
@@ -54,7 +67,7 @@ use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::{MissionId, MissionType};
-use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::{HiddenOccupationGrid, OccupancyGrid};
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::radiation::RadiationState;
@@ -88,6 +101,16 @@ pub(crate) struct IdleSleep {
     /// Steady objects' due Move handlers run with their planned visit
     /// instead of a serial one (`world::parallel_ai`).
     pub(super) steady_move_handlers: u64,
+    /// Steady objects' due passive scans that found nothing, made with
+    /// their planned visit instead of a serial one (`world::parallel_ai`).
+    pub(super) steady_scans: u64,
+    /// Steady objects' counted visits that recovered the estimated health
+    /// (`world::steady_ai`, `world::parallel_ai`).
+    pub(super) steady_recovers: u64,
+    /// Steady objects' counted visits on a sixteenth frame with a target:
+    /// the illegal drop, asked first, keeps it (`world::steady_ai`,
+    /// `world::parallel_ai`). Check mode runs those visits and counts none.
+    pub(super) steady_target_checks: u64,
     /// Quiet ground locomotor visits that took the resting fast path.
     pub(super) locomotor: u64,
     /// When checking: the frame after the last whose steady visit had the
@@ -240,6 +263,20 @@ impl Simulation {
     pub fn finished_loops_planned(&self) -> u64 {
         self.fire_answers.finished_loops()
     }
+
+    /// How many infantrymen with a NavCom and their failed-path byte set
+    /// Phase 3 of the object pass planned side by side so far
+    /// (`combat::parallel_fire`).
+    pub fn blocked_men_planned(&self) -> u64 {
+        self.fire_answers.blocked_men()
+    }
+
+    /// How many `CanDisguise=` Units (Mirage Tanks) Phase 3 of the object
+    /// pass planned side by side so far, their disguise update writing
+    /// nothing (`combat::parallel_fire`).
+    pub fn disguisers_planned(&self) -> u64 {
+        self.fire_answers.disguisers()
+    }
 }
 
 /// How many steady objects' AI visits were counted instead of run so far
@@ -253,6 +290,26 @@ impl Simulation {
     /// visit instead of a serial one so far (`world::parallel_ai`).
     pub fn steady_move_handlers(&self) -> u64 {
         self.idle_sleep.steady_move_handlers
+    }
+
+    /// How many steady objects' due passive scans found nothing and were
+    /// made with their planned visit instead of a serial one so far
+    /// (`world::parallel_ai`).
+    pub fn steady_scans(&self) -> u64 {
+        self.idle_sleep.steady_scans
+    }
+
+    /// How many steady objects' counted visits recovered the estimated
+    /// health so far (`world::steady_ai`).
+    pub fn steady_recovers(&self) -> u64 {
+        self.idle_sleep.steady_recovers
+    }
+
+    /// How many steady objects' counted visits on a sixteenth frame held a
+    /// target the illegal drop keeps so far (`world::steady_ai`,
+    /// `world::parallel_ai`).
+    pub fn steady_target_checks(&self) -> u64 {
+        self.idle_sleep.steady_target_checks
     }
 }
 
@@ -471,6 +528,7 @@ pub(super) fn finish_sleep_check(
 /// nothing until a timer of its own.
 pub(super) fn sleep_after_turn(
     occupancy: &OccupancyGrid,
+    hidden_occupation: &HiddenOccupationGrid,
     entities: &mut EntityStore,
     bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
@@ -509,6 +567,7 @@ pub(super) fn sleep_after_turn(
         ),
         Some(EntityCategory::Infantry) => infantry_sleep(
             occupancy,
+            hidden_occupation,
             &*entities,
             bombs,
             voxel_anims,
@@ -739,6 +798,7 @@ pub(super) fn infantry_disturbed(
 /// checked at each visit ([`Self::infantry_disturbed`]).
 pub(crate) fn infantry_sleep(
     occupancy: &OccupancyGrid,
+    hidden_occupation: &HiddenOccupationGrid,
     entities: &EntityStore,
     bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
@@ -808,7 +868,23 @@ pub(crate) fn infantry_sleep(
         && entity.airstrike_link().is_none()
         && entity.invulnerability.is_none()
         && !object_custom_sounds.contains_key(&id)
-        && ground_building_in_cell(occupancy, terrain, entity).is_none();
+        && ground_building_in_cell(occupancy, terrain, entity).is_none()
+        // The Behind indicator (`0x006FA24A`): no Cell of his that could
+        // hide him. On one, UpdateBehindIndicator (`0x0070F1D0`) acts once
+        // GetVisualState answers 0, and the answer can change with no
+        // hand-out to him; a building that comes up mid-frame wakes him, but
+        // he would fall asleep again before his next visit asks it.
+        && super::techno_ai::behind_indicator_coord(
+            hidden_occupation,
+            entities,
+            terrain_objects,
+            terrain,
+            id,
+            entity,
+            object,
+        )
+        .and_then(super::techno_ai::behind_indicator_cell)
+        .is_none_or(|(rx, ry)| hidden_occupation.count(rx, ry) == 0);
     if !idle {
         return None;
     }

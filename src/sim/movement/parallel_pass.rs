@@ -158,11 +158,6 @@ pub(crate) enum PureMove {
         new_runtime: FootPathRuntime,
         defer_path: Option<WaitingRequest>,
     },
-    /// Walk fresh-head admission refused with code 4/5/6/7 retry deferred into `path_batch`.
-    WalkRetryDeferPath {
-        bridge_mismatch: bool,
-        request: WaitingRequest,
-    },
     /// Walk fresh-head admission accepted (code 0, deterministic subcell with no RNG)
     /// pending commit-time raw-subcell conflict validation.
     WalkFreshAccept {
@@ -233,15 +228,6 @@ pub(crate) enum PureMove {
         new_runtime: FootPathRuntime,
         defer_path: Option<WaitingRequest>,
         rest_speed_zero: bool,
-    },
-    /// Drive/Ship fresh arm refused with code 4/5/6/7 retry deferred into `path_batch`.
-    TrackRetryDeferPath {
-        family: TrackFamily,
-        slope: Option<u8>,
-        latch: Option<bool>,
-        bridge_mismatch: bool,
-        clear_track_head: bool,
-        request: WaitingRequest,
     },
     /// Drive/Ship fresh arm accepted (code 0, straight or 2-node turn) plus its
     /// immediate cursor-0 same-cell `Process_Track` step, pending commit-time
@@ -799,27 +785,9 @@ fn compute_walk(
                     },
                 };
             }
-            4 | 5 | 6 | 7 => {
-                // Outer Walk admission always allows retry; when `path_batch` defers the
-                // `RetryRecursion`, no world callbacks run on this frame.
-                if let Some(request) = deferred_path_request(
-                    view.path_batch,
-                    view.resolved_terrain,
-                    view.overlay_grid,
-                    entity,
-                    id,
-                    WaitingRequest::RetryRecursion,
-                ) {
-                    return MovePlan::Pure {
-                        slot,
-                        update: PureMove::WalkRetryDeferPath {
-                            bridge_mismatch,
-                            request,
-                        },
-                    };
-                }
-                return MovePlan::Deferred;
-            }
+            // Codes 4-7 retry: Walk runs Process(0) again in the same call,
+            // whose search never waits (`path_batch`), so the serial pass
+            // runs it.
             _ => return MovePlan::Deferred,
         }
     }
@@ -1195,8 +1163,6 @@ fn compute_track(
     let Some(dispatch) = dispatch_entry(FreshStage::First, code, true, true) else {
         return MovePlan::Deferred;
     };
-    let dest_nonnull = super::track_path::track_destination(entity)
-        .is_some_and(|c| c.x != 0 || c.y != 0 || c.z != 0);
     match dispatch {
         FreshDispatch::Accept => compute_track_fresh_accept(
             view,
@@ -1255,87 +1221,9 @@ fn compute_track(
                 },
             }
         }
-        FreshDispatch::WallOrObject { retry: Some(_) } => {
-            if dest_nonnull
-                && loco.track_head(family).is_none()
-                && let Some(request) = deferred_path_request(
-                    view.path_batch,
-                    view.resolved_terrain,
-                    view.overlay_grid,
-                    entity,
-                    id,
-                    WaitingRequest::RetryRecursion,
-                )
-            {
-                MovePlan::Pure {
-                    slot,
-                    update: PureMove::TrackRetryDeferPath {
-                        family,
-                        slope,
-                        latch,
-                        bridge_mismatch,
-                        clear_track_head: true,
-                        request,
-                    },
-                }
-            } else {
-                MovePlan::Deferred
-            }
-        }
-        FreshDispatch::ScatterOrStop { retry: Some(_), .. } => {
-            if dest_nonnull
-                && let Some(request) = deferred_path_request(
-                    view.path_batch,
-                    view.resolved_terrain,
-                    view.overlay_grid,
-                    entity,
-                    id,
-                    WaitingRequest::RetryRecursion,
-                )
-            {
-                MovePlan::Pure {
-                    slot,
-                    update: PureMove::TrackRetryDeferPath {
-                        family,
-                        slope,
-                        latch,
-                        bridge_mismatch,
-                        clear_track_head: false,
-                        request,
-                    },
-                }
-            } else {
-                MovePlan::Deferred
-            }
-        }
-        FreshDispatch::FirstOtherBlocked { retry: Some(_) } => {
-            if dest_nonnull
-                && entity.navigation.path_runtime().scold_latch_raw() == 0
-                && loco.track_head(family).is_none()
-                && let Some(request) = deferred_path_request(
-                    view.path_batch,
-                    view.resolved_terrain,
-                    view.overlay_grid,
-                    entity,
-                    id,
-                    WaitingRequest::RetryRecursion,
-                )
-            {
-                MovePlan::Pure {
-                    slot,
-                    update: PureMove::TrackRetryDeferPath {
-                        family,
-                        slope,
-                        latch,
-                        bridge_mismatch,
-                        clear_track_head: true,
-                        request,
-                    },
-                }
-            } else {
-                MovePlan::Deferred
-            }
-        }
+        // A retry runs Process_Movement(0, 0) again in the same call, whose
+        // search never waits (`path_batch`), so the serial pass runs it, as
+        // it does every other dispatch.
         _ => MovePlan::Deferred,
     }
 }
@@ -2212,36 +2100,6 @@ fn apply_pure_one(
                 );
             }
         }
-        PureMove::WalkRetryDeferPath {
-            bridge_mismatch,
-            request,
-        } => {
-            stats.movers_total = stats.movers_total.saturating_add(1);
-            if let Some(entity) = entities.get_mut_at_slot(slot, id) {
-                if bridge_mismatch {
-                    entity.seldom.runtime_bridge_transition.latch();
-                }
-                if let Some(loco) = entity.locomotor.as_mut() {
-                    loco.stop_movement_animation();
-                    loco.set_step_head(None);
-                }
-                super::walk_admission::clear_walk_doing(entity);
-                entity.clear_live_path_head();
-                entity
-                    .navigation
-                    .path_runtime_mut()
-                    .start_movement(binary_frame, 0);
-            }
-            register_deferred(
-                path_batch,
-                resolved_terrain,
-                overlay_grid,
-                entities,
-                id,
-                WaitingRequest::RetryRecursion,
-                request,
-            );
-        }
         PureMove::WalkFreshAccept {
             bridge_mismatch,
             current,
@@ -2550,53 +2408,6 @@ fn apply_pure_one(
                     request,
                 );
             }
-        }
-        PureMove::TrackRetryDeferPath {
-            family,
-            slope,
-            latch,
-            bridge_mismatch,
-            clear_track_head,
-            request,
-        } => {
-            stats.movers_total = stats.movers_total.saturating_add(1);
-            if let Some(entity) = entities.get_mut_at_slot(slot, id) {
-                if let Some(sampled) = slope {
-                    super::slope_transition::sample_process_entry(entity, sampled, binary_frame);
-                }
-                if let Some(new_latched) = latch
-                    && let Some(loco) = entity.locomotor.as_mut()
-                {
-                    loco.store_track_turn_latched(family, new_latched);
-                }
-                if bridge_mismatch {
-                    entity.seldom.runtime_bridge_transition.latch();
-                }
-                if clear_track_head {
-                    super::track_path::clear_track_head(entity);
-                }
-                if let Some(loco) = entity.locomotor.as_mut()
-                    && let Some(mut progress) = loco.track_progress(family)
-                    && progress.residual() != 0
-                {
-                    progress.clear_residual();
-                    loco.store_track_progress(family, progress);
-                }
-                entity.clear_live_path_head();
-                entity
-                    .navigation
-                    .path_runtime_mut()
-                    .start_movement(binary_frame, 0);
-            }
-            register_deferred(
-                path_batch,
-                resolved_terrain,
-                overlay_grid,
-                entities,
-                id,
-                WaitingRequest::RetryRecursion,
-                request,
-            );
         }
         PureMove::TrackFreshAccept {
             family,

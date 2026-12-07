@@ -32,7 +32,7 @@ const END: usize = usize::MAX;
 
 /// Frame-local translucent SHP draw command; atlas identity never alters order.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct TranslucentShpCommand {
+pub struct TranslucentShpCommand {
     pub index: u32,
     pub render_z: RenderZPolicy,
     pub atlas_slot: usize,
@@ -40,7 +40,7 @@ pub(crate) struct TranslucentShpCommand {
 
 /// Whether a single packed SHP draw can use the fast windowed translucent SHP
 /// replay path instead of the general stencil-and-resolve packed compositor.
-pub(crate) fn translucent_shp_eligible(instance: &SpriteInstance, render_z: RenderZPolicy) -> bool {
+pub fn translucent_shp_eligible(instance: &SpriteInstance, render_z: RenderZPolicy) -> bool {
     matches!(render_z, RenderZPolicy::ReadOnly | RenderZPolicy::None)
         && !super::packed::warps(instance, render_z)
         && instance.z_gradient & 0x1B00 == 0
@@ -574,7 +574,7 @@ impl TerrainDrawRenderer {
     /// Draw a stage of non-warping, non-Z-writing translucent SHPs in parent
     /// order using windowed replay waves. Leaves the last wave's live pass as
     /// a [`LiveTail`] so it can fold into a following ordinary pass.
-    pub(crate) fn draw_translucent_span<'a>(
+    pub fn draw_translucent_span<'a>(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         color: &wgpu::TextureView,
@@ -650,7 +650,7 @@ impl TerrainDrawRenderer {
             encoder, color, depth, batch, atlas, buffer, instances, &batches, scissor, &mut tail,
         ));
         self.translucent.batches = batches;
-        #[cfg(any(test, feature = "perf"))]
+        #[cfg(any(test, feature = "test-support", feature = "perf"))]
         if stats.waves > 0 {
             self.packed_stats.stages += 1;
         }
@@ -754,11 +754,11 @@ impl TerrainDrawRenderer {
                     buf.clear();
                 }
             };
-            #[cfg(any(test, feature = "perf"))]
+            #[cfg(any(test, feature = "test-support", feature = "perf"))]
             let mut wave_pieces = 0usize;
             for win_id in active_windows {
                 let win = &batches.windows[win_id];
-                #[cfg(any(test, feature = "perf"))]
+                #[cfg(any(test, feature = "test-support", feature = "perf"))]
                 {
                     wave_pieces += win.members.len();
                 }
@@ -807,7 +807,7 @@ impl TerrainDrawRenderer {
                 &mut disjoint_records,
                 &mut disjoint_atlas,
             );
-            #[cfg(any(test, feature = "perf"))]
+            #[cfg(any(test, feature = "test-support", feature = "perf"))]
             {
                 self.packed_stats.waves += 1;
                 self.packed_stats.passes += 1;
@@ -869,7 +869,7 @@ impl TerrainDrawRenderer {
         }
         self.submission.note_closed_passes(encoder, 1);
         passes += 1;
-        #[cfg(any(test, feature = "perf"))]
+        #[cfg(any(test, feature = "test-support", feature = "perf"))]
         {
             self.packed_stats.waves += 1;
             self.packed_stats.passes += 1;
@@ -902,7 +902,7 @@ impl TerrainDrawRenderer {
         batch: &BatchRenderer,
         atlas: &impl Fn(usize) -> Option<&'a BatchTexture>,
     ) -> usize {
-        #[cfg(any(test, feature = "perf"))]
+        #[cfg(any(test, feature = "test-support", feature = "perf"))]
         {
             self.packed_stats.passes += 1;
         }

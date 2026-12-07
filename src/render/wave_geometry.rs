@@ -11,9 +11,9 @@ use std::sync::OnceLock;
 /// tests, for the original component controls, without inventing simulation
 /// ring state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WaveClipPath {
+pub enum WaveClipPath {
     Fast,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     Fallback,
 }
 
@@ -21,7 +21,7 @@ pub(crate) enum WaveClipPath {
 /// shared63F080/63F2E0 scan conversion owner. The shape also selects its native
 /// sine table and packed-color operation; it is derived presentation input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WavePolygon {
+pub enum WavePolygon {
     Magnetic([[i32; 2]; 4]),
     Sonic([[i32; 2]; 6]),
     /// The TS Laser/BigLaser (types 1 and 2): Draw_NonMagnetic's Sonic
@@ -30,7 +30,7 @@ pub(crate) enum WavePolygon {
 }
 
 impl WavePolygon {
-    pub(crate) fn points(&self) -> &[[i32; 2]] {
+    pub fn points(&self) -> &[[i32; 2]] {
         match self {
             Self::Magnetic(points) => points,
             Self::Sonic(points) | Self::Laser(points) => points,
@@ -42,7 +42,7 @@ impl WavePolygon {
 /// translation. `source_point` is the projection of native B4/CC, not a corner.
 /// No renderer reconstructs the sim-owned761640/762070 polygon or direction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct WaveDraw {
+pub struct WaveDraw {
     pub polygon: WavePolygon,
     pub source_point: [i32; 2],
     pub source_z: i32,
@@ -61,7 +61,7 @@ pub(crate) struct WaveDraw {
 /// DrawIt by WaveClass_Draw_Colors 10057080 at hook 0x75FA29): the R, G, B
 /// Intensity scales and added Color of the wave's weapon.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct WaveColor {
+pub struct WaveColor {
     pub intensity: [i32; 3],
     pub color: [i32; 3],
 }
@@ -72,7 +72,7 @@ impl WaveColor {
     /// ModifyWaveColor with Intensity 0,0,0 and Color 64,0,96, which is also
     /// GetWaveColorData 10055270's default for a weapon that is neither
     /// Sonic nor MagBeam.
-    pub(crate) const STOCK_LASER: Self = Self {
+    pub const STOCK_LASER: Self = Self {
         intensity: [0; 3],
         color: [64, 0, 96],
     };
@@ -81,7 +81,7 @@ impl WaveColor {
     /// `strength`: `channel + added + ((channel * scale) >> 16)`, with
     /// `added = (Color * strength) >> 8` and `scale = Intensity * strength`
     /// (32-bit wrapping, as the native multiplies).
-    pub(crate) fn terms(self, strength: i32) -> ([i32; 3], [i32; 3]) {
+    pub fn terms(self, strength: i32) -> ([i32; 3], [i32; 3]) {
         (
             self.color.map(|color| color.wrapping_mul(strength) >> 8),
             self.intensity
@@ -93,7 +93,7 @@ impl WaveColor {
 /// How the per-pixel functions colour a displaced word. A game without
 /// Ares constructs only [`WaveBlend::Native`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WaveBlend {
+pub enum WaveBlend {
     /// The stock Sonic75EEB2/MagBeam760247 blends.
     Native,
     /// Ares ModifyWaveColor (WaveClass_Draw_Sonic 10057140 at 0x75EE57,
@@ -106,7 +106,7 @@ pub(crate) enum WaveBlend {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct PolygonSpans {
+pub struct PolygonSpans {
     pub top: i32,
     pub rows: Vec<[i32; 2]>,
 }
@@ -121,7 +121,7 @@ pub(crate) struct PolygonSpans {
 /// `[c, source, d, d, source, c]`. When the source vertex is the vertical
 /// extreme, a side walks past the maximum vertex into the scratch tail below
 /// (the dolphin pile-on in #3103).
-pub(crate) fn polygon_spans(points: &[[i32; 2]]) -> PolygonSpans {
+pub fn polygon_spans(points: &[[i32; 2]]) -> PolygonSpans {
     let mut minimum = 0;
     let mut maximum = 0;
     for i in 1..points.len() {
@@ -290,7 +290,7 @@ fn span_edge(start: [i32; 2], end: [i32; 2], skip: bool, mut emit: impl FnMut(i3
 
 /// Immutable75F020 derived tables. Numeric kernels remain owned by the shared
 /// native x87/trig modules; only this Wave-specific initialization lives here.
-pub(crate) struct WaveTables {
+pub struct WaveTables {
     pub distance: Vec<u16>,
     pub magnetic: [i16; 496],
     pub sonic: [i16; 500],
@@ -301,7 +301,7 @@ impl WaveTables {
     ///7601D1 reads a raw linear address. The initialized adjacent window is
     ///mag496, six zero-coordinate shorts (75E8F0), then Sonic500 (75F020).
     ///Do not replace an index beyond495 by a clamp or a periodic sine lookup.
-    pub(crate) fn magnetic_sine(&self, index: i32) -> Option<i16> {
+    pub fn magnetic_sine(&self, index: i32) -> Option<i16> {
         match index {
             0..=495 => Some(self.magnetic[index as usize]),
             496..=501 => Some(0),
@@ -311,7 +311,7 @@ impl WaveTables {
     }
 }
 
-pub(crate) fn wave_tables() -> &'static WaveTables {
+pub fn wave_tables() -> &'static WaveTables {
     static TABLES: OnceLock<WaveTables> = OnceLock::new();
     TABLES.get_or_init(|| {
         let distance = (0..300_i32)
@@ -336,7 +336,7 @@ pub(crate) fn wave_tables() -> &'static WaveTables {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct WavePixel {
+pub struct WavePixel {
     pub point: [i32; 2],
     pub source: [i32; 2],
     pub candidate_z: u16,
@@ -348,7 +348,7 @@ pub(crate) struct WavePixel {
 /// These are unsupported native memory domains, never a request to clamp or
 /// substitute an empty pixel. Production must surface the exact offending draw.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WaveRasterError {
+pub enum WaveRasterError {
     Surface { size: [i32; 2], pitch_words: i32 },
     Direction(u8),
     DistanceIndex(i32),
@@ -361,7 +361,7 @@ impl WaveDraw {
     ///7602E0/75FA90: native traversal order, strict-depth candidates and exact
     /// displaced reads. The caller alone owns live color/Z; this emits no A
     /// query and never writes Z. `pitch_words` includes declared native padding.
-    pub(crate) fn rasterize(
+    pub fn rasterize(
         self,
         clip: [i32; 4],
         size: [i32; 2],
@@ -389,7 +389,7 @@ impl WaveDraw {
         let inset = match self.clip_path {
             WaveClipPath::Fast if laser => 0,
             WaveClipPath::Fast => 3,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             WaveClipPath::Fallback => 2,
         };
         let last_y = spans
@@ -449,7 +449,7 @@ impl WaveDraw {
     /// Original Pixel760190/75EDF0 lookup/displacement, shared with the
     /// whole7602E0/75FA90 raster. The supplied depth belongs to its caller; this
     /// leaf performs no depth/A read or packed-color store on the CPU.
-    pub(crate) fn pixel_operation(
+    pub fn pixel_operation(
         self,
         point: [i32; 2],
         size: [i32; 2],

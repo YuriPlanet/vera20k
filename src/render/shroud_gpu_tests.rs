@@ -109,7 +109,7 @@ fn match_camera_draws_world_and_frame_ui_at_the_window_pixels() {
     );
     // The frame's 4x3 battlefield below a one-pixel band, in the
     // composition's pixels.
-    let clip = crate::app::renderer_state::scale_frame_rect(2.0, (12, 8), (0, 1, 4, 3));
+    let clip = crate::render::upscale_pass::scale_frame_rect(2.0, (12, 8), (0, 1, 4, 3));
     assert_eq!(clip, [0, 2, 8, 6]);
     let color = gpu.target(size, format);
     let depth = gpu.target(size, wgpu::TextureFormat::Depth32Float);

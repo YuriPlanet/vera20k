@@ -45,8 +45,8 @@ use common_body::techno_common_steps;
 use common_body::unit_techno_bracket;
 pub(super) use common_body::{
     allied_target_drops, behind_indicator_cell, behind_indicator_coord, combat_damage_heals,
-    house_heal_frame, house_heals, illegal_target_drop_frame, off_mission_clear_drops, stage_step,
-    target_reach_acts,
+    house_heal_frame, house_heals, illegal_target_drop_frame, illegal_target_drops,
+    off_mission_clear_drops, stage_step, target_reach_acts,
 };
 pub(crate) use foot_patrol::PatrolPost;
 mod mission_handlers;
@@ -64,6 +64,9 @@ pub(crate) use target_scan::direct_greatest_threat;
 pub(super) use target_scan::passive_block_acts;
 pub(crate) use target_scan::passive_target_acquire;
 pub(crate) use target_scan::scan as retaliate_and_scan;
+pub(super) use target_scan::{
+    PassiveScanWorld, commit_empty_passive_scan, passive_scan_finds_nothing,
+};
 pub(crate) use target_scan::{can_fire_at, weapon_at_index};
 
 use target_scan::{can_acquire_target, passive_acquire_step};

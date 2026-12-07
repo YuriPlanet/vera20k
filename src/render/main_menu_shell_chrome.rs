@@ -200,7 +200,7 @@ fn load_main_menu_button_frames(assets: &AssetManager) -> Result<Vec<ChromePiece
 
 /// The installer reports both missing sources together. Keep palette fallback,
 /// shape validation and frame decoding shared with the actual menu loader.
-pub(crate) fn inspect_main_menu_button_art(assets: &AssetManager) -> Vec<String> {
+pub fn inspect_main_menu_button_art(assets: &AssetManager) -> Vec<String> {
     let palette = read_main_menu_button_palette(assets);
     let shp = read_main_menu_button_shape(assets);
     match (palette, shp) {
@@ -258,7 +258,7 @@ pub struct CampaignShellArt {
     /// Ares buttons' images. Empty where no emblem shows.
     pub emblems: [Vec<MainMenuShellChromeEntry>; 4],
     /// VERA: the background blurred, for a wide page without a picture.
-    pub(crate) wide_background: Option<crate::render::movie_backdrop::MovieBackdrop>,
+    pub wide_background: Option<crate::render::movie_backdrop::MovieBackdrop>,
     /// TRAKGRIP.PCX, the 12x22 trackbar thumb.
     pub slider_thumb: Option<MainMenuShellChromeEntry>,
     /// The trackbar's two bevel boxes (`0x006208F0`) on a canvas two pixels
@@ -413,10 +413,10 @@ fn finish_campaign_shell_art(
 pub struct WolPageArt {
     pub texture: BatchTexture,
     /// VERA: the background blurred, for a wide page without a picture.
-    pub(crate) wide_background: Option<crate::render::movie_backdrop::MovieBackdrop>,
+    pub wide_background: Option<crate::render::movie_backdrop::MovieBackdrop>,
     /// VERA: built for `[VERA] WideMainMenu=`, with [`Self::wide_background`];
     /// the page loads its art again when the option changes.
-    pub(crate) wide: bool,
+    pub wide: bool,
     /// Frame 0 of the page's background shape through its own palette:
     /// MultiplaySelection for `0x10E` (`0x0072C7E0`), LoginScreen for
     /// `0x10F` (`0x0072C600`). Both loaders load the shape only when the
@@ -431,7 +431,7 @@ pub struct WolPageArt {
 pub struct ScoreArt {
     pub texture: BatchTexture,
     /// VERA: the background blurred, for a wide page without a picture.
-    pub(crate) wide_background: Option<MovieBackdrop>,
+    pub wide_background: Option<MovieBackdrop>,
     pub background: Option<MainMenuShellChromeEntry>,
     /// The background at 37.5 % (`0x00621B80`, colour 0, weight `0x9F`): what
     /// the proc's `WM_PAINT` leaves behind the table.
@@ -453,11 +453,11 @@ pub struct CampaignScoreFrameStrip {
 pub struct CampaignScoreArt {
     pub texture: BatchTexture,
     /// VERA: the background blurred, for a wide page without a picture.
-    pub(crate) wide_background: Option<MovieBackdrop>,
+    pub wide_background: Option<MovieBackdrop>,
     /// VERA: built for the wide page ([`build_campaign_score_art`]'s `wide`),
     /// for the side `side`; the window's change in shape loads it again.
-    pub(crate) wide: bool,
-    pub(crate) side: i32,
+    pub wide: bool,
+    pub side: i32,
     pub background: MainMenuShellChromeEntry,
     /// Every frame from the side/resolution-specific campaign score panel SHP.
     pub scrt: Option<CampaignScoreFrameStrip>,

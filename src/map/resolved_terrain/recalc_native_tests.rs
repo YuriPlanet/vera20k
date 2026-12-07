@@ -104,6 +104,27 @@ pub fn install_water_repair_test_catalog(grid: &mut ResolvedTerrainGrid) {
     install_repair_test_catalog(grid, (11, 0), (9, 0), false);
 }
 
+/// Like [`install_water_repair_test_catalog`], but binds `rules` instead of the
+/// all-passable placeholder speeds so `LandType::Water` rejects ground units.
+pub fn install_water_repair_test_catalog_with_rules(
+    grid: &mut ResolvedTerrainGrid,
+    rules: &TerrainRules,
+) {
+    let theater = synthetic_theater_from_ini(
+        b"[TileSet0000]\nTilesInSet=2\nFileName=source\nSetName=Plain\n",
+    );
+    let first = gsi_04_02_last_tiles_tmp_bytes(11, [0; 3], [0; 3]);
+    let second = gsi_04_02_last_tiles_tmp_bytes(9, [0; 3], [0; 3]);
+    let (_directory, assets) = gsi_04_02_asset_manager_with_loose_tmps(&[
+        ("source01.tem", &first),
+        ("source02.tem", &second),
+    ]);
+    grid.bridge_recalc_catalog = Some(Arc::new(
+        BridgeRecalcCatalog::for_tiles(&theater, &assets, rules, false, 0, [0, 1])
+            .with_fixture_files(0, &assets, &["source01.tem"], [0; 64]),
+    ));
+}
+
 /// Clear ground (TMP terrain type 0) for scenes whose native map is Clear:
 /// tile0 is flat and tile1 has ramp type `ramp`, so the Recalc(-1) a Mark
 /// runs keeps a Cell's Clear land and a ramp on tile1.

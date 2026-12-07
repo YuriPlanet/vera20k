@@ -22,7 +22,7 @@ use crate::render::text_engine::Fit;
 
 /// What a run of instances samples.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Material {
+pub enum Material {
     /// One white texel, tinted.
     Solid,
     /// The font's atlas.
@@ -48,10 +48,10 @@ pub(crate) enum Material {
 
 /// Where a HUD's pixels land on the target.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct HudSpace {
-    pub(crate) origin: [f32; 2],
+pub struct HudSpace {
+    pub origin: [f32; 2],
     /// Target pixels per HUD pixel.
-    pub(crate) scale: f32,
+    pub scale: f32,
 }
 
 impl HudSpace {
@@ -65,62 +65,62 @@ impl HudSpace {
 
 /// What a host adds to one node's drawing.
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct NodeDraw {
+pub struct NodeDraw {
     /// The squeeze a text draws at.
-    pub(crate) fit: Fit,
+    pub fit: Fit,
     /// Target pixels per font pixel, where not the [`HudSpace`]'s scale.
-    pub(crate) text_scale: Option<f32>,
+    pub text_scale: Option<f32>,
     /// The node's top left on the target, where it falls between the HUD's
     /// whole pixels; otherwise its rect's through the [`HudSpace`].
-    pub(crate) position: Option<[f32; 2]>,
+    pub position: Option<[f32; 2]>,
     /// A fill's size on the target, where a rect cannot hold it: between
     /// whole pixels, empty or negative.
-    pub(crate) size: Option<[f32; 2]>,
+    pub size: Option<[f32; 2]>,
     /// What the node's `Art` shows.
-    pub(crate) picture: Option<Picture>,
+    pub picture: Option<Picture>,
     /// The depth its instances carry, for a host whose shader sorts by it.
-    pub(crate) depth: f32,
+    pub depth: f32,
     /// A picture the host has already made into its instance: drawn as it
     /// is, in the node's place in the order, instead of from `picture`.
-    pub(crate) instance: Option<SpriteInstance>,
+    pub instance: Option<SpriteInstance>,
     /// A text that reveals itself unit by unit (`BitFont::build_text_label`):
     /// how many of its UTF-16 units show, at the node's depth and the font's
     /// own size.
-    pub(crate) reveal: Option<u32>,
+    pub reveal: Option<u32>,
     /// The tint a fill or a plain text draws in, where the host's colour
     /// is not whole 255ths; otherwise the node's colour. A picture is
     /// multiplied by it (none: as it is).
-    pub(crate) tint: Option<[f32; 3]>,
+    pub tint: Option<[f32; 3]>,
 }
 
 /// A part of the host's picture atlas, drawn at its own size from its node's
 /// top left.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Picture {
-    pub(crate) uv_origin: [f32; 2],
-    pub(crate) uv_size: [f32; 2],
-    pub(crate) pixel_size: [f32; 2],
+pub struct Picture {
+    pub uv_origin: [f32; 2],
+    pub uv_size: [f32; 2],
+    pub pixel_size: [f32; 2],
     /// The picture sheet it is on ([`Material::Sheet`]); `None`: the host's
     /// picture atlas ([`Material::Pictures`]).
-    pub(crate) sheet: Option<u16>,
+    pub sheet: Option<u16>,
 }
 
 /// One HUD's instances, with buffers kept from frame to frame.
 #[derive(Default)]
-pub(crate) struct HudPaint {
+pub struct HudPaint {
     commands: Vec<PaintCmd<'static>>,
     instances: Vec<SpriteInstance>,
     runs: Runs,
     /// A shell skin's texts, each clipped on its own, in their order.
-    pub(crate) texts: Vec<ShellTextDraw>,
+    pub texts: Vec<ShellTextDraw>,
     /// The texts over [`Material::Popup`].
-    pub(crate) popup_texts: Vec<ShellTextDraw>,
+    pub popup_texts: Vec<ShellTextDraw>,
 }
 
 impl HudPaint {
     /// Replace the last frame's instances with `hud`'s. A text is literal,
     /// starts at its node's top left, and draws nothing without a `font`.
-    pub(crate) fn build(
+    pub fn build(
         &mut self,
         hud: &Gui,
         space: HudSpace,
@@ -133,7 +133,7 @@ impl HudPaint {
     /// [`Self::build`] of the subtrees of `roots` alone, one after the other
     /// in that order ([`Gui::paint_from`]), or of the whole tree without
     /// them.
-    pub(crate) fn build_from(
+    pub fn build_from(
         &mut self,
         hud: &Gui,
         roots: Option<&[NodeId]>,
@@ -236,25 +236,25 @@ impl HudPaint {
     }
 
     /// Empties every lane and text list, keeping their buffers.
-    pub(crate) fn clear(&mut self) {
+    pub fn clear(&mut self) {
         self.instances.clear();
         self.runs.clear();
         self.texts.clear();
         self.popup_texts.clear();
     }
 
-    pub(crate) fn instances(&self) -> &[SpriteInstance] {
+    pub fn instances(&self) -> &[SpriteInstance] {
         &self.instances
     }
 
     /// The draws, bottom to top: only neighbours of one material share one.
-    pub(crate) fn runs(&self) -> &[(Material, Range<u32>)] {
+    pub fn runs(&self) -> &[(Material, Range<u32>)] {
         self.runs.as_slice()
     }
 
     /// The instances of one material, bottom to top, for a host that draws
     /// each material in a lane of its own.
-    pub(crate) fn lane(&self, material: Material) -> impl Iterator<Item = &SpriteInstance> {
+    pub fn lane(&self, material: Material) -> impl Iterator<Item = &SpriteInstance> {
         self.runs()
             .iter()
             .filter(move |(of, _)| *of == material)
@@ -264,7 +264,7 @@ impl HudPaint {
     /// Appends what `draw` pushes onto `material`'s lane, after all that
     /// is there; `draw` only pushes. It gets the texts too, for a skin
     /// that lays a text down with its sprites.
-    pub(crate) fn draw<R>(
+    pub fn draw<R>(
         &mut self,
         material: Material,
         draw: impl FnOnce(&mut Vec<SpriteInstance>, &mut Vec<ShellTextDraw>) -> R,
@@ -277,7 +277,7 @@ impl HudPaint {
 
     /// A paint whose `material` lane is `instances` and whose texts are
     /// `texts`, for a host that keeps them between paints: no new buffers.
-    pub(crate) fn from_lane(
+    pub fn from_lane(
         material: Material,
         instances: Vec<SpriteInstance>,
         texts: Vec<ShellTextDraw>,
@@ -292,13 +292,13 @@ impl HudPaint {
     }
 
     /// Moves `material`'s lane onto the end of `out`, out of this paint.
-    pub(crate) fn drain_lane(&mut self, material: Material, out: &mut Vec<SpriteInstance>) {
+    pub fn drain_lane(&mut self, material: Material, out: &mut Vec<SpriteInstance>) {
         out.extend(self.lane(material));
         self.remove(&[material]);
     }
 
     /// `material`'s lane, out of this paint: [`Self::take_lanes`].
-    pub(crate) fn take_lane(&mut self, material: Material) -> Vec<SpriteInstance> {
+    pub fn take_lane(&mut self, material: Material) -> Vec<SpriteInstance> {
         self.take_lanes(&[material])
     }
 
@@ -306,7 +306,7 @@ impl HudPaint {
     /// When the paint holds those lanes alone, already in that order (as a
     /// paint of one lane does), it is the paint's own buffer, neither copied
     /// nor allocated; otherwise one buffer of their size.
-    pub(crate) fn take_lanes(&mut self, materials: &[Material]) -> Vec<SpriteInstance> {
+    pub fn take_lanes(&mut self, materials: &[Material]) -> Vec<SpriteInstance> {
         let rank = |material: Material| materials.iter().position(|of| *of == material);
         let mut last = 0;
         let in_order = self
@@ -467,7 +467,7 @@ fn fill(rect: Rect, color: Rgba, space: HudSpace, node: NodeDraw) -> SpriteInsta
 /// A colour as a quad's tint and alpha: the batch shader writes tints
 /// straight to the 8-bit surface. The one conversion of the HUD's and the
 /// shell skin's colours.
-pub(crate) fn rgba_tint(Rgba(r, g, b, a): Rgba) -> ([f32; 3], f32) {
+pub fn rgba_tint(Rgba(r, g, b, a): Rgba) -> ([f32; 3], f32) {
     (
         [r, g, b].map(|channel| f32::from(channel) / 255.0),
         f32::from(a) / 255.0,

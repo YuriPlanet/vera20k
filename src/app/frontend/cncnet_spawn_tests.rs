@@ -210,6 +210,31 @@ fn one_human_with_ai_uses_the_certified_relay_transport() {
     assert!(matches!(network.transport, SpawnTransport::Relay(_)));
 }
 
+/// docs/en/spawn.md "Shared starts": two humans on one start control one
+/// House. With no AI, Cooperative's partners still make the two playing
+/// participants a launch needs, as a VERA room's Start Game counts them;
+/// in Battle the one House alone is refused.
+#[test]
+fn cooperative_partners_on_one_start_count_as_two_players() {
+    let battle = network_spawn(
+        2,
+        0,
+        &format!(
+            "{}[SpawnLocations]\nMulti1=0\nMulti2=0\n",
+            relay_section(0, 0b11)
+        ),
+    );
+    let cooperative = battle.replacen("[Settings]\n", "[Settings]\nGameMode=3\n", 1);
+    let session = parse_network(&cooperative).session;
+    let leaders: Vec<_> = session
+        .humans_with_house_leaders()
+        .map(|(.., leader)| leader)
+        .collect();
+    assert_eq!(leaders, [0, 0]);
+    let refused = SpawnRequest::parse(&battle).unwrap_err();
+    assert!(format!("{refused:#}").contains("at least two playing participants"));
+}
+
 #[test]
 fn network_ai_houses_follow_every_human() {
     let session = parse_network(
