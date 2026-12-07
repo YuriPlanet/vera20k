@@ -231,6 +231,7 @@ pub struct RetailOptionsProfile {
     /// `wide` layouts).
     /// Named for the first of them. Off by default; presentation only.
     wide_main_menu: bool,
+    group_credits_digits: bool,
     /// `[VERA] SkirmishPanelMap=`: the wide Skirmish page has its map preview
     /// in the right panel, not large under the player rows. Its Switch Layout
     /// button sets it. Off by default; presentation only.
@@ -582,6 +583,7 @@ impl Default for RetailOptionsProfile {
             smooth_sidebar: false,
             smooth_online_menus: false,
             wide_main_menu: false,
+            group_credits_digits: false,
             skirmish_panel_map: false,
             vsync: true,
             render_interpolation: true,
@@ -653,7 +655,7 @@ pub struct FormattedProfileSections {
     pub audio: [(&'static str, String); 7],
     pub network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
-    pub vera: [(&'static str, String); 71],
+    pub vera: [(&'static str, String); 72],
 }
 
 impl RetailOptionsLoad {
@@ -917,6 +919,8 @@ impl RetailOptionsProfile {
             self.smooth_online_menus =
                 vera.read_bool("SmoothOnlineMenus", self.smooth_online_menus);
             self.wide_main_menu = vera.read_bool("WideMainMenu", self.wide_main_menu);
+            self.group_credits_digits =
+                vera.read_bool("GroupCreditsDigits", self.group_credits_digits);
             self.skirmish_panel_map = vera.read_bool("SkirmishPanelMap", self.skirmish_panel_map);
             self.vsync = vera.read_bool("VSync", self.vsync);
             self.render_interpolation =
@@ -1217,6 +1221,10 @@ impl RetailOptionsProfile {
                     format_bool(self.smooth_online_menus).to_string(),
                 ),
                 ("WideMainMenu", format_bool(self.wide_main_menu).to_string()),
+                (
+                    "GroupCreditsDigits",
+                    format_bool(self.group_credits_digits).to_string(),
+                ),
                 (
                     "SkirmishPanelMap",
                     format_bool(self.skirmish_panel_map).to_string(),
@@ -1605,6 +1613,11 @@ impl RetailOptionsProfile {
     pub fn graphics_api(&self) -> GraphicsApi {
         self.graphics_api
     }
+    /// Optional grouping for the player's sidebar money counter.
+    pub fn group_credits_digits(&self) -> bool {
+        self.group_credits_digits
+    }
+
     pub fn wide_main_menu(&self) -> bool {
         self.wide_main_menu
     }
@@ -2685,6 +2698,16 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
             written.contains("SkipIntro=yes") && !written.contains("SkipStartupLogo"),
             "{written}"
         );
+    }
+
+    #[test]
+    fn credits_digit_grouping_defaults_off_and_round_trips() {
+        let startup = RetailStartupOptions::default();
+        assert!(!load_snapshot(&startup, b"").retained_profile.group_credits_digits());
+        let profile = load_snapshot(&startup, b"[VERA]\nGroupCreditsDigits=yes\n").retained_profile;
+        assert!(profile.group_credits_digits());
+        let saved = profile.transform_settings(b"");
+        assert!(load_snapshot(&startup, &saved).retained_profile.group_credits_digits());
     }
 
     /// A windowed launch opens centred, so the window keys earlier builds

@@ -2210,6 +2210,7 @@ pub(super) fn build_sidebar_instances(
             .map_or(layout_spec.sidebar_width, |plate| plate.pixel_size[0]),
             &strings.text("TXT_TIME_FORMAT_HOURS"),
             shown.as_deref(),
+            settings.group_credits_digits(),
             money.align,
             // The layout's `[Money] Color=`.
             crate::render::sidebar_text::native_outline_from(layout_spec.side_text),
