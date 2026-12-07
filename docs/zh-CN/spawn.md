@@ -70,7 +70,7 @@ vera20k --probe [--ra2-dir <dir>] [--map <map-file>] [--mod <folder> | --no-mod]
 
 ## 共享启动 <a id="shared-starts"></a>
 
-在允许玩家共享起始点的模式中（Battle、Free for All、ManBattle、Siege、Unholy；不含 Cooperative），两个或更多参与的人类可以写入同一个显式 `[SpawnLocations] MultiN` 起始点。随后他们共同控制一个阵营，就像在 VERA 自己的房间中选择同一起始点的玩家那样（[Networking](Networking.md)）。该起始点上 `SourceIndex` 最低的人类领队：阵营采用领队的 `Side`、`Color` 和队伍，其他玩家的对应值被忽略。凡是要统计阵营数量时，该阵营只计一次：地图的起始点、最多八个阵营的不同颜色、多人启动所需的两名参赛者，以及模式允许的队伍。每名玩家保留自己的 `SourceIndex`、中继授予和 `ResumePings` 条目，因此 `PlayerCount` 和 30 名参与者的上限仍然计入每个人。AI 从不共享起始点，无论对象是人类还是另一个 AI；观战者仍然没有起始点；在合作模式中，重复起始点仍像以前一样被拒绝。先检查探测结果的 `shared_starts`。
+在允许玩家共享起始点的模式中（Battle、Free for All、ManBattle、Siege、Unholy；不含 Cooperative），两个或更多参与的人类可以写入同一个显式 `[SpawnLocations] MultiN` 起始点。随后他们共同控制一个阵营，就像在 VERA 自己的房间中选择同一起始点的玩家那样（[Networking](Networking.md)）。该起始点上 `SourceIndex` 最低的人类领队：阵营采用领队的 `Side`、`Color` 和队伍，其他玩家的对应值被忽略。凡是要统计阵营数量时，该阵营只计一次：地图的起始点、最多八个阵营的不同颜色、多人启动所需的两名参赛者，以及模式允许的队伍。每名玩家保留自己的 `SourceIndex`、中继授予和 `ResumePings` 条目，因此 `PlayerCount` 和 30 名参与者的上限仍然计入每个人。在 `spawn.ini` 中，AI 从不共享起始点，无论对象是人类还是另一个 AI；观战者仍然没有起始点；在合作模式中，重复起始点仍像以前一样被拒绝。先检查探测结果的 `shared_starts`。[房间文件](#online-rooms)则按其房间的方式安排所有人的座位：此时由房间中行号最低的人类领队共享起始点，使用房间给他的国家、颜色和队伍；电脑玩家也可以站在某个人类的起始点上。
 
 ## 随机地图
 
@@ -127,7 +127,7 @@ Cursor=4096      ; where the launcher stopped reading the session's events
 
 - 以房间的模式设置玩房间的 `GameMode`，并拒绝指定其他模式的 `spawn.ini`；
 - 像游戏内玩家的游戏那样完整地玩房间的选项，代替 `spawn.ini` 选项键给出的值（这些键仍须有效），因为每位玩家的世界都会哈希这些选项。其中包括房间的[房主规则](Networking.md#room-rules)、禁用项、No Harvester Auto-Attack 和 Teams 设置，`spawn.ini` 没有这些键，它们代替玩家自己的规则。房间的游戏速度必须与中继时钟一致；
-- 按房间的方式安排所有人的座位，代替 `spawn.ini` 中的玩家、电脑玩家、观战者和队伍：使用房主给他们的行，每位玩家的开局检查都绑定这些行；观战者使用观战者自己的颜色，每个游戏都按颜色排列各个 House。在设置了 Teams 的房间里，电脑玩家可以像游戏内一样与队友共用起始位置。`spawn.ini` 的玩家必须按 `SourceIndex` 顺序（即大厅 `game_started` 的顺序）与房间的玩家一致，且只有 `SourceIndex` 决定本地玩家的位置。房主留下随机国家或随机颜色的房间会被拒绝：房主会在开局前确定它们；
+- 按房间的方式安排所有人的座位，代替 `spawn.ini` 中的玩家、电脑玩家、观战者和队伍：使用房主给他们的行和起始位置，每位玩家的开局检查都绑定这些行；观战者使用观战者自己的颜色，每个游戏都按颜色排列各个 House。房间放在某个人类起始位置上的电脑玩家会占用该起始位置，那个人类则在另一个起始位置开局；在设置了 Teams 的房间里，则在电脑玩家旁边开局，与游戏内玩家的游戏相同。`spawn.ini` 中的人类（包括观战者）必须按 `SourceIndex` 顺序（即大厅 `game_started` 的顺序）与房间的一致，且只有 `SourceIndex` 决定本地玩家的位置；`spawn.ini` 自己的座位仍须有效。房主留下随机国家或随机颜色的房间会被拒绝，并指明是哪个座位：房主会在开局前确定它们；
 - 按房间的方式命名地图（`selected_map_file`），因为每位玩家的世界都会哈希这个名字；随机地图房间除外（见下）；
 - 加载大厅固定的[官方规则集](../en/lobby-protocol.md#official-online-rulesets)：游戏文件夹中的文件与之相符时从那里加载，否则从配置档案的 `OfficialRules/` 文件夹加载，游戏内大厅与探测都把下载保存在那里。游戏本身不下载任何内容：缺少这些文件时，它会拒绝启动并说明原因；
 - 然后用它实际玩的规则核对 `ExpectedRulesDigest`。

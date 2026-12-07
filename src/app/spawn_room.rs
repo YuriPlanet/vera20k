@@ -12,7 +12,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::{Context, Result, anyhow, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde::Deserialize;
 
 use crate::app::match_runtime::session::MatchSession;
@@ -147,10 +147,25 @@ impl SpawnRoom {
             names(&self.launch),
             names(launch)
         );
-        // Its host settles every Random choice before the start, and an
-        // in-game player's game refuses a start that left one.
-        crate::sim::scenario_bootstrap::MatchLaunchDescriptor::from_resolved(self.launch.clone())
-            .map_err(|error| anyhow!("[Relay] Room leaves a choice to chance: {error}"))?;
+        // Its host settles every Random choice before the start, and a start
+        // that left one is refused, as an in-game player's is
+        // (`MatchLaunchDescriptor::from_resolved`); this names the seat.
+        let chance = |country: bool, color: bool| {
+            (country || color).then_some(if country { "country" } else { "colour" })
+        };
+        for human in &self.launch.humans {
+            if let Some(choice) = chance(human.slot.country_random, human.slot.color_random) {
+                bail!("[Relay] Room leaves {}'s {choice} to chance", human.name);
+            }
+        }
+        for (index, ai) in self.launch.opponents.iter().enumerate() {
+            if let Some(choice) = chance(ai.country_random, ai.color_random) {
+                bail!(
+                    "[Relay] Room leaves computer player {}'s {choice} to chance",
+                    index + 1
+                );
+            }
+        }
         self.official_ruleset.validate(&launch.mode.override_file)?;
         let mut mode = launch.mode.clone();
         // An in-game player takes them as `MatchSession::apply_published_mode`.
@@ -475,36 +490,69 @@ mod tests {
         )
     }
 
-    /// A launcher's game plays the seats an in-game player's game plays
-    /// (`MatchSession::accept_network_host_setup`), whichever seat it holds:
-    /// the start check binds each person's row to its House, and the Houses
-    /// are built in colour order.
+    /// The setup a launcher's game in seat `local` starts from: its spawn.ini
+    /// session, with the room applied or not, as the launch accepts it
+    /// (`shell_network_setup::accept_external_session`).
+    fn launcher_setup(room: &SpawnRoom, local: usize, apply: bool) -> SkirmishLaunchSession {
+        let mut launch = spawned_seats(room, local);
+        if apply {
+            room.apply(&mut launch).unwrap();
+        }
+        let mut session = MatchSession::default();
+        crate::app::shell_network_setup::accept_external_session(
+            &mut session,
+            launch,
+            crate::app::match_runtime::session::NetworkReturnContext::Wol,
+        )
+        .unwrap();
+        session.network_setup().unwrap().clone()
+    }
+
+    /// The setup an in-game player in seat `local` of that room starts from:
+    /// it joined, then took the host's options
+    /// (`MatchSession::accept_network_host_setup`).
+    fn in_game_setup(room: &SpawnRoom, local: usize) -> SkirmishLaunchSession {
+        use crate::app::match_runtime::session::{NetworkReturnContext, NetworkVacancy};
+        let mut launch = room.launch.clone();
+        launch.local_player_index = local;
+        let mut session = MatchSession::default();
+        session.enter_network(NetworkReturnContext::Wol);
+        session
+            .accept_network_setup(launch.clone(), false, None, true)
+            .unwrap();
+        session
+            .accept_network_host_setup(launch, [NetworkVacancy::Open; 8], 4, None, false)
+            .unwrap();
+        session.network_setup().unwrap().clone()
+    }
+
+    /// A launcher's game plays the seats an in-game player's game plays,
+    /// whichever seat it holds: the start check binds each person's row to
+    /// its House, and the Houses are built in colour order.
     #[test]
     fn a_launch_plays_the_rooms_seats() {
         let room = SpawnRoom::parse(seated_room_json().to_string().as_bytes()).unwrap();
         for local in 0..room.launch.humans.len() {
-            let mut launch = spawned_seats(&room, local);
-            assert_ne!(launch.humans, room.launch.humans);
-            room.apply(&mut launch).unwrap();
-            assert_eq!(launch.humans, room.launch.humans);
-            assert_eq!(launch.opponents, room.launch.opponents);
-            assert_eq!(launch.ai_player_count, room.launch.ai_player_count);
+            let in_game = in_game_setup(&room, local);
+            let mut unapplied = launcher_setup(&room, local, false);
+            unapplied.selected_map_file = in_game.selected_map_file.clone();
+            assert_ne!(unapplied, in_game, "spawn.ini numbers its own rows");
+
+            let mut launch = launcher_setup(&room, local, true);
             assert_eq!(launch.local_player_index, local);
             assert_eq!(launch.selected_map_file.as_deref(), Some("spawnmap.ini"));
+            // The launch's map file plays under the room's map name
+            // (`shell_network_setup::install_external_setup`).
+            launch.selected_map_file = in_game.selected_map_file.clone();
+            assert_eq!(launch, in_game);
 
-            let mut guest = room.launch.clone();
-            guest.local_player_index = local;
-            guest.use_live_house_rows();
-            assert_eq!(
-                launch.pre_fill_house_roster(),
-                guest.pre_fill_house_roster()
-            );
             let rows: Vec<_> = launch
                 .humans
                 .iter()
                 .map(|human| human.raw_slot_index)
                 .collect();
             assert_eq!(rows, [Some(0), Some(2), Some(4)]);
+            assert_eq!(launch.opponents[0].raw_slot_index, 1);
             let first = launch.pre_fill_house_roster().human_nodes()[0];
             assert_eq!(
                 (first.priority, first.observer),
@@ -535,17 +583,27 @@ mod tests {
         let mut case = spawned_seats(&room, 1);
         case.humans[1].name = "GUEST".into();
         room.apply(&mut case)
-            .expect("names compare as the lobby's do");
+            .expect("names compare as spawn.ini's do, ignoring case");
         assert_eq!(case.humans[1].name, "Guest", "the room's spelling plays");
 
-        let mut json = seated_room_json();
-        json["options"]["launch"]["opponents"][0]["country_random"] = true.into();
-        let random = SpawnRoom::parse(json.to_string().as_bytes()).unwrap();
-        let error = random
-            .apply(&mut spawned_seats(&random, 1))
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("leaves a choice to chance"), "{error}");
+        let random = |edit: &dyn Fn(&mut serde_json::Value)| {
+            let mut json = seated_room_json();
+            edit(&mut json["options"]["launch"]);
+            let room = SpawnRoom::parse(json.to_string().as_bytes()).unwrap();
+            room.apply(&mut spawned_seats(&room, 1))
+                .unwrap_err()
+                .to_string()
+        };
+        let error = random(&|launch| launch["opponents"][0]["country_random"] = true.into());
+        assert!(
+            error.contains("Room leaves computer player 1's country to chance"),
+            "{error}"
+        );
+        let error = random(&|launch| launch["humans"][1]["slot"]["color_random"] = true.into());
+        assert!(
+            error.contains("Room leaves Guest's colour to chance"),
+            "{error}"
+        );
     }
 
     /// A room with Teams set may start a computer player on a start another
