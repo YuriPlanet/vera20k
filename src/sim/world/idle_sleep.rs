@@ -101,6 +101,9 @@ pub(crate) struct IdleSleep {
     /// Steady objects' due Move handlers run with their planned visit
     /// instead of a serial one (`world::parallel_ai`).
     pub(super) steady_move_handlers: u64,
+    /// Steady objects' counted visits that recovered the estimated health
+    /// (`world::steady_ai`, `world::parallel_ai`).
+    pub(super) steady_recovers: u64,
     /// Quiet ground locomotor visits that took the resting fast path.
     pub(super) locomotor: u64,
     /// When checking: the frame after the last whose steady visit had the
@@ -280,6 +283,12 @@ impl Simulation {
     /// visit instead of a serial one so far (`world::parallel_ai`).
     pub fn steady_move_handlers(&self) -> u64 {
         self.idle_sleep.steady_move_handlers
+    }
+
+    /// How many steady objects' counted visits recovered the estimated
+    /// health so far (`world::steady_ai`).
+    pub fn steady_recovers(&self) -> u64 {
+        self.idle_sleep.steady_recovers
     }
 }
 

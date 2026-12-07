@@ -380,6 +380,73 @@ fn due_move_handlers_stay_on_the_parallel_plan_with_the_same_frames() {
     assert_eq!(first_apart, None, "the first frame that differs");
 }
 
+/// Phase 1 plans side by side the visit of a steady object whose estimated
+/// health recovers (`world::parallel_ai`, `world::steady_ai`): its commit
+/// recovers the estimate (Techno6F9F6E) with the counter and the stage
+/// clock, as the counted visit does. Standing GIs and tanks of a human
+/// house, idle sleep on, have their estimates lowered below their health or
+/// raised above it, and count back; every frame ends as it does when each
+/// such object goes to the serial walk.
+#[test]
+fn recovering_estimates_stay_on_the_parallel_plan_with_the_same_frames() {
+    let Some(fixture) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let rules = &fixture.rules;
+    let stand = |serial: bool| {
+        super::steady_ai::serial_recover_for_test(serial);
+        let mut sim = standing_gis(rules, 6, true);
+        sim.sleep_idle_objects(true);
+        for n in 0..4 {
+            sim.spawn_object("MTNK", "Americans", 8 + 4 * n, 22, 0, rules)
+                .expect("a tank spawns");
+        }
+        let hashes: Vec<u64> = (0..240)
+            .map(|step| {
+                if step == 20 {
+                    let fighters: Vec<(u64, i32)> = sim
+                        .substrate
+                        .entities
+                        .values()
+                        .filter(|entity| {
+                            matches!(
+                                entity.category(),
+                                crate::map::entities::EntityCategory::Unit
+                                    | crate::map::entities::EntityCategory::Infantry
+                            )
+                        })
+                        .map(|entity| (entity.stable_id(), entity.health.current()))
+                        .collect();
+                    for (n, (id, health)) in fighters.into_iter().enumerate() {
+                        let estimate = if n % 3 == 0 { health + 7 } else { health - 40 };
+                        *sim.substrate
+                            .entities
+                            .estimated_health_mut_for_test(id)
+                            .expect("a stored fighter") =
+                            crate::sim::estimated_health::EstimatedHealth::from_raw(estimate);
+                    }
+                }
+                frame(&mut sim, rules);
+                sim.state_hash()
+            })
+            .collect();
+        super::steady_ai::serial_recover_for_test(false);
+        (hashes, sim.steady_recovers())
+    };
+    let (planned, recovers) = stand(false);
+    assert!(
+        recovers > 150,
+        "{recovers} counted visits recovered the estimate"
+    );
+    let (serial, none) = stand(true);
+    assert_eq!(
+        none, 0,
+        "the switch sends every recovering estimate to the full visit"
+    );
+    let first_apart = planned.iter().zip(&serial).position(|(a, b)| a != b);
+    assert_eq!(first_apart, None, "the first frame that differs");
+}
+
 /// Idle sleep changes no result (`world::idle_sleep`): Phase 1 counts a
 /// sleeping or steady object's visit at the object's own place in Logic
 /// order, where the visit it stands for would run, so a later visitor's

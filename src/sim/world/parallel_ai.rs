@@ -7,9 +7,10 @@
 //! Evaluates sleeping objects (`world::idle_sleep`) and steady Foot AI visits
 //! (`world::steady_ai`) plus their read-only Foot prelude gates across worker
 //! threads without borrowing `Simulation`. Any object that wakes, acts beyond
-//! its mission counter/stage clock and a due Move handler that only draws its
-//! cadence, enters Ares/radiation/balloon/high-flying side effects, or stamps
-//! the shared cell Dummy defers to the deterministic serial Phase 1 path.
+//! its mission counter/stage clock, its estimated health's recover and a due
+//! Move handler that only draws its cadence, enters
+//! Ares/radiation/balloon/high-flying side effects, or stamps the shared cell
+//! Dummy defers to the deterministic serial Phase 1 path.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -97,7 +98,8 @@ pub(super) enum PreMovePlan {
         category: EntityCategory,
     },
     /// Steady Foot skips full Techno AI and Foot prelude, advancing only its
-    /// mission AI visit counter (and optional stage tick) before Phase 2. A
+    /// mission AI visit counter, its optional stage tick and its estimated
+    /// health's recover (`Techno6F9F6E`) before Phase 2. A
     /// Gattling (`gattling`) still makes its sound step after the commit
     /// ([`super::steady_ai::steady_gattling_sound_at`]).
     SteadyFoot {
@@ -124,10 +126,11 @@ pub(super) fn compute_pre_move_batch(
     logic_ids: &[u64],
 ) -> Vec<PreMovePlan> {
     let serial_handler = serial_move_handler();
+    let counted_recover = super::steady_ai::counted_recover();
     crate::sim::parallel::map(logic_ids, |&stable_id| {
-        let (plan, stamped) = view
-            .dummy
-            .detached_stamps(|| compute_pre_move_one(view, stable_id, serial_handler));
+        let (plan, stamped) = view.dummy.detached_stamps(|| {
+            compute_pre_move_one(view, stable_id, serial_handler, counted_recover)
+        });
         if stamped { PreMovePlan::Deferred } else { plan }
     })
 }
@@ -136,6 +139,7 @@ fn compute_pre_move_one(
     view: &PreMoveView<'_>,
     stable_id: u64,
     serial_handler: bool,
+    counted_recover: bool,
 ) -> PreMovePlan {
     let Some((slot, entity)) = view.entities.get_in_hot_slot(stable_id) else {
         return PreMovePlan::NonEntity;
@@ -243,6 +247,7 @@ fn compute_pre_move_one(
     // back for them.
     if steady_visit_acts(
         false,
+        counted_recover,
         view.playfield_bounds,
         view.playfield_size_height,
         view.occupancy,
@@ -305,9 +310,17 @@ fn compute_pre_move_one(
     }
 
     let advance_stage = !entered_quiet && entity.native_stage().advances(frame as i32);
-    // The handler's writes clear the quiet mark, so the Process that follows
-    // reads the body frame counter as a loud object's does.
-    let body_frame_before_process = if entered_quiet && !move_handler {
+    // The commit recovers the estimate (Techno6F9F6E) as the counted visit
+    // does. An object no visit writes before its commit reads the same
+    // estimate and health there.
+    let recovers = view
+        .entities
+        .estimated_health_at(slot)
+        .recovers(entity.health.current(), frame);
+    // The handler's and the recover's writes clear the quiet mark, so the
+    // Process that follows reads the body frame counter as a loud object's
+    // does.
+    let body_frame_before_process = if entered_quiet && !move_handler && !recovers {
         None
     } else {
         Some(view.entities.body_frame_counter_at(slot).get())
@@ -477,6 +490,11 @@ pub(super) fn try_commit_pure_steady_foot(
     let (actual_slot, _) = entities.get_at_slot(slot, stable_id)?;
     if !entities.is_steady_at(actual_slot) {
         return None;
+    }
+    // The estimate's recover (Techno6F9F6E), which wakes the object when it
+    // moves the estimate, then the counter and the stage clock.
+    if entities.recover_estimated_health_at_slot(actual_slot, stable_id, binary_frame) {
+        idle_sleep.steady_recovers += 1;
     }
     entities.count_visit_and_tick_stage_at_slot(
         actual_slot,

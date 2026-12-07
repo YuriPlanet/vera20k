@@ -2067,6 +2067,40 @@ impl EntityStore {
         Some(self.cols.hot.estimated_health_mut(slot))
     }
 
+    /// Techno6F9F6E's recover of `stable_id`'s estimated health toward its
+    /// actual health at `binary_frame` (`EstimatedHealth::recover`), as the
+    /// full AI visit makes it (`world::techno_ai`): when the estimate moves,
+    /// a write that wakes the object. Whether it moved.
+    pub(crate) fn recover_estimated_health_at_slot(
+        &mut self,
+        slot: EntitySlot,
+        stable_id: u64,
+        binary_frame: u32,
+    ) -> bool {
+        let Some((actual_slot, entity)) = self.get_at_slot(slot, stable_id) else {
+            return false;
+        };
+        let actual_health = entity.health.current();
+        if !self
+            .estimated_health_at(actual_slot)
+            .recovers(actual_health, binary_frame)
+        {
+            return false;
+        }
+        if let Some(estimated) = self.estimated_health_mut(stable_id) {
+            estimated.recover(actual_health, binary_frame);
+        }
+        true
+    }
+
+    /// [`Self::recover_estimated_health_at_slot`] by id.
+    pub(crate) fn recover_estimated_health(&mut self, stable_id: u64, binary_frame: u32) -> bool {
+        let Some((slot, _)) = self.get_in_hot_slot(stable_id) else {
+            return false;
+        };
+        self.recover_estimated_health_at_slot(slot, stable_id, binary_frame)
+    }
+
     /// Take `estimate` off `stable_id`'s estimated health for a shot fired
     /// at it (`TechnoClass::FireAt`'s debit), waking it as every write does
     /// but leaving its stamp for the pass ([`Self::written_this_pass`]). Only
