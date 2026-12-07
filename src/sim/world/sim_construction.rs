@@ -250,6 +250,7 @@ impl Simulation {
             movement_pass_cache: Default::default(),
             reveal_viewers: Default::default(),
             civilian_house_memo: Default::default(),
+            commander_profiles: Default::default(),
             expiry_listeners: Default::default(),
             path_batch: Forked::new(None),
             idle_sleep: Default::default(),

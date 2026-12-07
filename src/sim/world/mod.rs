@@ -1244,6 +1244,10 @@ pub struct Simulation {
     /// (`house_defeat::CivilianSideHouse`); never serialized or hashed.
     #[serde(skip)]
     civilian_house_memo: Forked<house_defeat::CivilianSideHouse>,
+    /// The VERA commanders' profile table, kept between thinks
+    /// (`vera_commander::ProfilesCache`); never serialized or hashed.
+    #[serde(skip)]
+    pub(crate) commander_profiles: Forked<crate::sim::vera_commander::ProfilesCache>,
     /// Which listeners each pointer expiry reaches (`expiry_listeners`).
     /// Derived from the listener stores; never serialized or hashed.
     #[serde(skip)]
