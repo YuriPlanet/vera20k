@@ -1514,6 +1514,7 @@ html[data-theme="dark"] .note-card textarea{background:var(--panel);border-color
 .sup-tag .sup-ext.sup-ext-ares{color:var(--blue)}
 .sup-tag .sup-state{color:var(--dim)}
 .sup-tag .sup-state.s-implemented{color:var(--teal)}
+.sup-tag .sup-state.s-implemented-untested{color:var(--coral)}
 .sup-tag .sup-state.s-partial{color:var(--amber)}
 .sup-tag .sup-state.s-not-ported{color:var(--red)}
 .sup-tag .sup-state.s-unknown{color:var(--faint)}
@@ -2743,7 +2744,7 @@ function renderChips() {
   const sigN = k => forSignals.filter(d => d._sig.includes(k)).length;
   const supPool = ctx.filter(d => (S.pillar === 'all' || d.pillar === S.pillar) && (!S.sig || d._sig.includes(S.sig)));
   const supExts = [...new Set(supPool.flatMap(d => (d.support || []).map(s => s.extension)))].sort();
-  const supStates = ['implemented','partial','not-ported'].filter(st => supPool.some(d => (d.support || []).some(s => s.state === st)));
+  const supStates = ['implemented','implemented-untested','partial','not-ported'].filter(st => supPool.some(d => (d.support || []).some(s => s.state === st)));
   const supExtCount = ext => supPool.filter(d => (d.support || []).some(s => s.extension === ext)).length;
   const supStateCount = st => supPool.filter(d => (d.support || []).some(s => s.state === st)).length;
   const supportChips = supExts.length ? [
@@ -2848,6 +2849,7 @@ function reviewRowTags(path) {
 
 function supportStateLabel(state) {
   if (state === 'implemented') return L('已实现','Implemented','Implementiert');
+  if (state === 'implemented-untested') return L('已实现未测试','Implemented, untested','Implementiert, ungetestet');
   if (state === 'partial') return L('部分实现','Partial','Teilweise');
   if (state === 'not-ported') return L('未移植','Not ported','Nicht portiert');
   return L('状态未知','Unknown','Unbekannt');

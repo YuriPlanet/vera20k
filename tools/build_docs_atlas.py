@@ -34,7 +34,7 @@ BASELINE = OUT / "translation-baseline.json"
 REVIEW = OUT / "review-state.json"
 SHELL = Path(__file__).resolve().parent / "docs_atlas_shell.json"
 REVIEW_STATUSES = {"todo", "ok", "issue", "fixed"}
-SUPPORT_STATES = {"implemented", "partial", "not-ported"}
+SUPPORT_STATES = {"implemented", "implemented-untested", "partial", "not-ported"}
 SUPPORT_NAMES = {
     "phobos": "Phobos",
     "ares": "Ares",
@@ -229,8 +229,9 @@ def parse_support(text):
             state: implemented
             optional: true
 
-    Unknown states are retained as ``unknown`` so a typo cannot hide a page
-    from the Atlas; an entry without an extension is ignored.
+    States are ``implemented``, ``implemented-untested``, ``partial`` and
+    ``not-ported``. Unknown states are retained as ``unknown`` so a typo cannot
+    hide a page from the Atlas; an entry without an extension is ignored.
     """
     fm = front_matter(text)
     if not fm:
@@ -267,6 +268,8 @@ def parse_support(text):
                 state = value.lower().replace("_", "-").replace(" ", "-")
                 if state == "notported":
                     state = "not-ported"
+                elif state == "untested":
+                    state = "implemented-untested"
                 current["state"] = state if state in SUPPORT_STATES else "unknown"
             elif key == "optional":
                 current["optional"] = value.lower() in {"true", "yes", "1", "on"}

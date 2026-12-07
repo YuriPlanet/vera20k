@@ -28,6 +28,10 @@ class BuildDocsAtlasTest(unittest.TestCase):
                 "    state: partial\n"
                 "  - extension: Ares\n"
                 "    state: shipped\n"
+                "  - extension: Kratos\n"
+                "    state: implemented_untested\n"
+                "  - extension: VeraX\n"
+                "    state: untested\n"
                 "---\n\n"
                 "# Feature\n\nText.\n",
                 encoding="utf-8",
@@ -52,6 +56,8 @@ class BuildDocsAtlasTest(unittest.TestCase):
                 {"extension": "Phobos", "state": "implemented", "optional": True},
                 {"extension": "NPatch", "state": "partial", "optional": False},
                 {"extension": "Ares", "state": "unknown", "optional": False},
+                {"extension": "Kratos", "state": "implemented-untested", "optional": False},
+                {"extension": "VeraX", "state": "implemented-untested", "optional": False},
             ]
             canonical = next(d for d in data["docs"] if d["path"] == "en/feature.md")
             translation = next(d for d in data["docs"] if d["path"] == "zh-CN/feature.md")
@@ -64,6 +70,10 @@ class BuildDocsAtlasTest(unittest.TestCase):
             self.assertIn("function supportTagHtml", html)
             self.assertIn("data-sup-ext", html)
             self.assertIn("s-implemented", html)
+            self.assertIn("s-implemented-untested", html)
+            self.assertIn("已实现未测试", html)
+            self.assertIn("'implemented','implemented-untested','partial','not-ported'", html)
+            self.assertIn(".sup-tag .sup-state.s-implemented-untested{color:var(--coral)}", html)
             self.assertIn("sup-ext-phobos", html)
             self.assertIn("sup-ext-ares", html)
             self.assertIn("--violet:#6f4f8f", html)
