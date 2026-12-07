@@ -15,7 +15,9 @@ persistent state is created.
 `{player_id,nickname,token,expires_at,features?}`, plus `motd` while an operator welcome is set:
 text the game prints in the chat lobby, one line per `\n`. Without it the game prints no welcome.
 `features` lists what the lobby offers beyond protocol 4, and a game offers only what it
-lists: `visit_lobby` ([Visiting the lobby](#visiting-the-lobby)) and `campaign_rooms`
+lists: `visit_lobby` ([Visiting the lobby](#visiting-the-lobby)), `official_rulesets`
+([Official online rulesets](#official-online-rulesets)), `relay_probes`
+([Relay probes](#relay-probes)), and `campaign_rooms`
 (HostOptions `campaign` below), which VERA's lobby does not offer.
 A game says what it is and what it can do in [sign-in headers](#sign-in-headers).
 Each entry receives a fresh random player
@@ -143,6 +145,7 @@ Commands and their payloads:
 | `relay_ready` | `{match_id}` |
 | `latency_ready` | `{match_id,pings:[{source_index,round_trip_ms}]}` |
 | `renew_relay` | `{match_id}` |
+| `relay_probes` | `{relays:[{address,rtt_ms,jitter_ms?,sent,received}]}` ([Relay probes](#relay-probes)) |
 | `watch` / `renew_watch` / `unwatch` | `{match_id}` ([Watching](#watching)) |
 | `map_upload` | `{digest,byte_length,offset,data,resource?}` |
 | `chat` | `{text,to:[name],action,visit?}` |
@@ -281,6 +284,7 @@ Event kinds and payloads:
 | `relay_renewed` | `{match_id,relay:<RelayGrant>}` |
 | `watch_started` | `{match_id,revision,version,rules_digest,staging_digest,seed,tournament,quick_coop,users:[{name,flags,source_index}],options:<HostOptions>,pings:[integer],delay_seconds,playing_since,ranked?,relay:<WatchGrant>}` |
 | `watch_renewed` | `{match_id,relay:<WatchGrant>}` |
+| `relay_probes_cleared` | `{}` ([Relay probes](#relay-probes)) |
 | `map_available` | `{digest,byte_length,resource?}` |
 | `start_rejected` | `{message,phrases?}` |
 | `locales` | `{locales:[{name,locale}]}` |
@@ -938,6 +942,44 @@ A game from before watching never asks for the list. Matches are listed only to 
 own version, and the relay compares a watcher's startup agreement with the players', so
 a watcher always runs the players' build. A relay from before watchers refuses a watch
 ticket, so the lobby lists only matches on relays it knows let watchers in.
+
+## Relay probes
+
+A lobby whose sign-in `features` lists `relay_probes` lets games time its relays
+themselves; VERA's lobby lists it only while its operator turns it on. A desktop game
+probes at sign-in, every 15 minutes in the lobby but never during its own match, a minute
+after a pass that failed, and after its event stream reconnects, a poll succeeds after
+failing or the lobby sends `relay_probes_cleared`, each of those up to a minute later at
+random. A game a launcher hands its session for a match does not probe it: the launcher
+that holds the session does. Browser games do not probe.
+
+`GET /v1/relay/probes` (12 a minute) returns `{relays:[{address,ticket,packet_key}]}`: for
+each relay with a ticket key, a version 3 watch ticket valid for 120 seconds for the
+all-zero room (`00000000-0000-0000-0000-000000000000`), which no match uses, and its
+packet key. Without probes it answers 404 `not_found`, and the game stops probing for that
+session. The game sends each relay ten `HELLO`s carrying its ticket, at least 150 ms
+apart, which keeps within the relay's handshake budget for one watcher (eight a second),
+and times the `CHALLENGE` that answers each. The relay keeps nothing for them and refuses
+a `CONFIRM` on the ticket as `Unregistered`.
+
+The game reports a pass with `relay_probes` (6 a minute),
+`{relays:[{address,rtt_ms,jitter_ms?,sent,received}]}`, one entry for each relay it
+timed: 1–16 entries with distinct `IPv4:port` addresses; `sent` the `HELLO`s it sent,
+1–16, counting any this computer failed to send; `received` the replies, `0..=sent`;
+`rtt_ms` the median round trip, null without a reply, else `0..=2000`; and `jitter_ms` the
+spread of the middle half of the round trips, null without a reply, 0 or null with one,
+else `0..=2000`. With three replies or more, both leave out the first `HELLO`'s, which may
+wait on the path setting up. An address no longer among the lobby's relays is ignored.
+
+The lobby keeps a session's last three reports of each relay for 30 minutes. They decide
+what is the player's alone: their federation home, the relay they watch from, and their
+room pings, 9999 at a relay they could not reach. Where players share a choice, as the
+match relay and whether a match federates, a report counts only as evidence that a relay
+is better for its player, so no report can rule a relay out or put another player on a
+relay whose country list leaves them out (lobby README, "Relay probes"). A request from
+another country than the last report, or 200 km or more from it, clears the session's
+reports; unless that request was the report, the lobby then sends the session
+`relay_probes_cleared`, and the game probes again without showing it.
 
 ## Quick Match
 
