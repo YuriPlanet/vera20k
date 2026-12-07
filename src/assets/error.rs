@@ -81,4 +81,8 @@ pub enum AssetError {
     /// Bink audio decoder failed (truncated packet, invalid quantizer, etc.)
     #[error("Bink audio error: {reason}")]
     BinkAudioError { reason: String },
+
+    /// A WebM (AV1 + Opus) movie replacement is malformed or undecodable.
+    #[error("WebM movie error: {reason}")]
+    WebmMovieError { reason: String },
 }

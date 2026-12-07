@@ -400,7 +400,7 @@ Ein Teil, das nicht in der Liste enthalten ist, wird nicht gezeichnet. Das Spiel
 
 ### Tooltips
 
-`Tooltip` ist das kleine Textfeld am Cursor. Es befindet sich auf der `Parts=` Liste des Schlachtfelds, darf aber noch nicht weggelassen werden.
+`Tooltip` ist das kleine Textfeld am Cursor. Es befindet sich auf der `Parts=` Liste des Schlachtfelds; eine Liste ohne es zeichnet keine Tooltips.
 
 | Schlüssel | Bedeutung | Original |
 | --- | --- | --- |

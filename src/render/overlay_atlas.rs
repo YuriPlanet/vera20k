@@ -21,6 +21,7 @@ use crate::map::overlay::{OverlayEntry, TerrainObject};
 use crate::render::atlas_growth;
 use crate::render::batch::{BatchRenderer, BatchTexture};
 use crate::render::gpu::GpuContext;
+use crate::render::hd_terrain::SpriteSource;
 use crate::render::overlay_assets::resolve_overlay_name_for_render;
 use crate::rules::art_data::{self, ArtRegistry};
 use crate::rules::crate_rules::CrateRules;
@@ -429,7 +430,7 @@ pub struct OverlayAtlas {
 impl OverlayAtlas {
     /// VERA-only, experimental (`docs/en/zoom-one-pass.md`): whether the
     /// overlay, smudge and terrain object draws read the atlas's HD twin this
-    /// frame (`on`: the camera zooms in with HD art on,
+    /// frame (`on`: the camera is at 100% or zoomed in with HD art on,
     /// `render::hd_art::bind_hd_twins`). The page's `texture.bind_group` then
     /// is the twin's RGBA HD binding (`BatchRenderer::create_picture_hd_binding`
     /// with this page's index plane), which `sprite_source.wgsl` samples as
@@ -523,6 +524,17 @@ struct RenderedOverlay {
     offset_y: f32,
     draw_point_offset: [i32; 2],
     extended: bool,
+    /// Where it was decoded from; None for a declared picture. Only the HD
+    /// art dump's manifest reads it.
+    source: Option<SpriteSource>,
+}
+
+/// A palette and its file's name, which a sprite drawn in it records for the
+/// HD art dump's manifest ([`SpriteSource`]).
+#[derive(Clone, Copy)]
+struct NamedPalette<'a> {
+    colors: &'a Palette,
+    name: &'static str,
 }
 
 /// Build an overlay sprite atlas from map overlay/terrain data.
@@ -597,6 +609,20 @@ pub(crate) fn build_overlay_atlas_on_device(
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
     rubble_shadows: &mut Vec<Option<crate::render::picture_atlas::StoredPictureFrame>>,
 ) -> Option<OverlayAtlas> {
+    let [iso_name, unit_name, ore_name] =
+        crate::map::theater::theater_palette_names(theater_name).unwrap_or(["?"; 3]);
+    let theater_palette = NamedPalette {
+        colors: theater_palette,
+        name: iso_name,
+    };
+    let unit_palette = NamedPalette {
+        colors: unit_palette,
+        name: unit_name,
+    };
+    let tiberium_palette = NamedPalette {
+        colors: tiberium_palette,
+        name: ore_name,
+    };
     let tiberium_types = &rules.tiberium_types;
     let crate_rules = &rules.crate_rules;
     // Collect unique (name, frame) pairs from overlays.
@@ -763,7 +789,7 @@ pub(crate) fn build_overlay_atlas_on_device(
         // - Tiberium overlays → tiberium palette (e.g., temperat.pal), NO remap
         // - Walls/veins/veinhole → unit palette
         // - Everything else → theater palette
-        let palette: &Palette = if flags.tiberium {
+        let palette = if flags.tiberium {
             tiberium_palette
         } else if flags.wall || flags.is_veins || flags.is_veinhole_monster {
             unit_palette
@@ -964,6 +990,7 @@ pub(crate) fn build_overlay_atlas_on_device(
         };
         let Some(sprite) = render_decoded_overlay_frame(
             &shp,
+            &art.shp,
             theater_palette,
             key.clone(),
             usize::from(art.body_frame),
@@ -994,7 +1021,7 @@ pub(crate) fn build_overlay_atlas_on_device(
             let Some(name) = resolve_overlay_name_for_render(overlay_registry, overlay_id) else {
                 continue;
             };
-            let palette: &Palette = if flags.tiberium {
+            let palette = if flags.tiberium {
                 tiberium_palette
             } else if flags.wall || flags.is_veins || flags.is_veinhole_monster {
                 unit_palette
@@ -1035,19 +1062,49 @@ pub(crate) fn build_overlay_atlas_on_device(
                 shape,
             ));
         }
+        let bodies = every
+            .iter()
+            .chain(&rendered)
+            .filter(|sprite| !sprite.key.name.starts_with("__terrain_shadow::"));
         crate::render::hd_terrain::dump_rgba(
-            every
-                .iter()
-                .chain(&rendered)
-                .filter(|sprite| !sprite.key.name.starts_with("__terrain_shadow::"))
+            bodies
+                .clone()
                 .map(|sprite| (sprite.width, sprite.height, sprite.rgba.as_slice())),
             "srgba",
+        );
+        crate::render::hd_terrain::dump_manifest(
+            theater_name,
+            bodies.filter_map(|sprite| {
+                let source = sprite.source.as_ref()?;
+                Some(crate::render::hd_terrain::ManifestRow {
+                    width: sprite.width,
+                    height: sprite.height,
+                    rgba: &sprite.rgba,
+                    source,
+                    category: sprite_category(&sprite.key.name),
+                })
+            }),
         );
     }
 
     let mut atlas = pack_overlay_sprites(device, queue, batch, &rendered);
     atlas.zshapes = OverlayZShapes::load(device, queue, batch, asset_manager, theater_ext);
     Some(atlas)
+}
+
+/// The HD art manifest's category of an atlas key: `terrain` for a
+/// TerrainType's frame, `rubble` for a destroyed building's, `smudge`,
+/// else `overlay`.
+fn sprite_category(name: &str) -> &'static str {
+    if name.starts_with("__terrain::") {
+        "terrain"
+    } else if name.starts_with("__rubble::") {
+        "rubble"
+    } else if name.starts_with(SMUDGE_KEY_PREFIX) {
+        "smudge"
+    } else {
+        "overlay"
+    }
 }
 
 /// Load and render a single overlay SHP sprite to RGBA pixels.
@@ -1059,7 +1116,7 @@ pub(crate) fn build_overlay_atlas_on_device(
 /// draw nothing.
 fn render_overlay_sprite(
     asset_manager: &AssetManager,
-    palette: &Palette,
+    palette: NamedPalette<'_>,
     key: &OverlaySpriteKey,
     theater_ext: &str,
     theater_name: &str,
@@ -1117,7 +1174,14 @@ fn render_overlay_sprite(
         .map(|fr| (fr.frame_width, fr.frame_height))
         .collect();
     let frame_idx: usize = resolve_body_frame(u8::try_from(key.frame).ok()?, &frame_sizes)?;
-    render_decoded_overlay_frame(&shp, palette, key.clone(), frame_idx, flags.y_draw_offset())
+    render_decoded_overlay_frame(
+        &shp,
+        &found_name,
+        palette,
+        key.clone(),
+        frame_idx,
+        flags.y_draw_offset(),
+    )
 }
 
 /// Body and shadow sprites of one TerrainType for every frame Terrain DrawIt
@@ -1135,7 +1199,7 @@ fn render_overlay_sprite(
 /// TerrainTypeClass::ReadINI (0x71DEA0) and InitTheater (0x71DCA0).
 fn render_terrain_sprites(
     asset_manager: &AssetManager,
-    palette: &Palette,
+    palette: NamedPalette<'_>,
     terrain_type: &TerrainObjectType,
     shape_filename: &str,
 ) -> Vec<RenderedOverlay> {
@@ -1168,7 +1232,14 @@ fn render_terrain_sprites(
                 .get(index)
                 .is_some_and(|source| source.frame_width > 0 && source.frame_height > 0)
             {
-                sprites.extend(render_decoded_overlay_frame(&shp, palette, key, index, 0.0));
+                sprites.extend(render_decoded_overlay_frame(
+                    &shp,
+                    shape_filename,
+                    palette,
+                    key,
+                    index,
+                    0.0,
+                ));
             }
         }
     }
@@ -1179,7 +1250,8 @@ fn render_terrain_sprites(
 /// color, including black, substitutes for source-zero transparency.
 fn render_decoded_overlay_frame(
     shp: &ShpFile,
-    palette: &Palette,
+    file: &str,
+    palette: NamedPalette<'_>,
     key: OverlaySpriteKey,
     frame_idx: usize,
     y_offset: f32,
@@ -1194,7 +1266,7 @@ fn render_decoded_overlay_frame(
     );
     Some(RenderedOverlay {
         key,
-        rgba: shp.frame_to_rgba(frame_idx, palette).ok()?,
+        rgba: shp.frame_to_rgba(frame_idx, palette.colors).ok()?,
         source_indices: frame.pixels.clone(),
         width: u32::from(frame.frame_width),
         height: u32::from(frame.frame_height),
@@ -1205,6 +1277,11 @@ fn render_decoded_overlay_frame(
             i32::from(shp.height / 2) - i32::from(frame.frame_y),
         ],
         extended: frame.format & 2 != 0,
+        source: Some(SpriteSource {
+            file: file.to_owned(),
+            frame: frame_idx,
+            palette: palette.name,
+        }),
     })
 }
 
@@ -1248,6 +1325,7 @@ fn render_picture_frame(
         offset_y: frame.offset[1] + y_offset,
         draw_point_offset: frame.draw_point,
         extended: false,
+        source: None,
     })
 }
 
@@ -1313,6 +1391,7 @@ fn render_smudge_picture(
         offset_y: -(full_h as f32) / 2.0,
         draw_point_offset: [0; 2],
         extended: false,
+        source: None,
     })
 }
 
@@ -1544,7 +1623,7 @@ pub fn compute_overlay_radar_colors(
 /// canvas center.
 fn render_smudge_sprite(
     asset_manager: &AssetManager,
-    palette: &Palette,
+    palette: NamedPalette<'_>,
     key_name: &str,
     file_basename: &str,
     theater_ext: &str,
@@ -1582,7 +1661,7 @@ fn render_smudge_sprite(
         return None;
     }
 
-    let frame_rgba: Vec<u8> = match shp.frame_to_rgba(0, palette) {
+    let frame_rgba: Vec<u8> = match shp.frame_to_rgba(0, palette.colors) {
         Ok(rgba) => rgba,
         Err(_) => return None,
     };
@@ -1629,6 +1708,11 @@ fn render_smudge_sprite(
         offset_y,
         draw_point_offset: [0; 2],
         extended: false,
+        source: Some(SpriteSource {
+            file: found_name,
+            frame: 0,
+            palette: palette.name,
+        }),
     })
 }
 
@@ -1833,12 +1917,18 @@ mod tests {
             bytes.extend_from_slice(&payload);
         }
         let shp = ShpFile::from_bytes(&bytes).unwrap();
-        let palette = Palette::from_bytes(&[0u8; 768]).unwrap();
+        let colors = Palette::from_bytes(&[0u8; 768]).unwrap();
+        let palette = NamedPalette {
+            colors: &colors,
+            name: "isotem.pal",
+        };
         let key = terrain_body_key("TREE01", 0);
-        let body = render_decoded_overlay_frame(&shp, &palette, key.clone(), 0, 0.0).unwrap();
+        let body =
+            render_decoded_overlay_frame(&shp, "tree01.tem", palette, key.clone(), 0, 0.0).unwrap();
         let shadow_key = terrain_shadow_key("TREE01", 0);
         let shadow =
-            render_decoded_overlay_frame(&shp, &palette, shadow_key.clone(), 1, 0.0).unwrap();
+            render_decoded_overlay_frame(&shp, "tree01.tem", palette, shadow_key.clone(), 1, 0.0)
+                .unwrap();
         assert_eq!((body.offset_x, body.offset_y), (-16.0, -76.0));
         assert_eq!((shadow.offset_x, shadow.offset_y), (2.0, -34.0));
         assert_eq!(body.source_indices, [1, 0, 240, 255]);

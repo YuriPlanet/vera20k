@@ -12,6 +12,62 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 class BuildDocsAtlasTest(unittest.TestCase):
+    def test_support_metadata_is_shared_with_translations(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            docs = Path(tmp) / "docs"
+            (docs / "en").mkdir(parents=True)
+            (docs / "zh-CN").mkdir()
+            (docs / "en" / "feature.md").write_text(
+                "---\n"
+                "title: Feature\n"
+                "support:\n"
+                "  - extension: Phobos\n"
+                "    state: implemented\n"
+                "    optional: true\n"
+                "  - extension: npatch\n"
+                "    state: partial\n"
+                "  - extension: Ares\n"
+                "    state: shipped\n"
+                "---\n\n"
+                "# Feature\n\nText.\n",
+                encoding="utf-8",
+            )
+            (docs / "zh-CN" / "feature.md").write_text(
+                "# 功能\n\n译文。\n", encoding="utf-8"
+            )
+            (docs / "index.md").write_text("# Docs\n", encoding="utf-8")
+            atlas = docs / "atlas"
+            env = os.environ.copy()
+            env["VERA_DOCS_ROOT"] = str(docs)
+            subprocess.run(
+                [sys.executable, "-m", "tools.build_docs_atlas"],
+                cwd=ROOT,
+                env=env,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            data = json.loads((atlas / "atlas-data.json").read_text(encoding="utf-8"))
+            expected = [
+                {"extension": "Phobos", "state": "implemented", "optional": True},
+                {"extension": "NPatch", "state": "partial", "optional": False},
+                {"extension": "Ares", "state": "unknown", "optional": False},
+            ]
+            canonical = next(d for d in data["docs"] if d["path"] == "en/feature.md")
+            translation = next(d for d in data["docs"] if d["path"] == "zh-CN/feature.md")
+            self.assertEqual(canonical["support"], expected)
+            self.assertEqual(translation["support"], expected)
+            records = {r["path"]: r for r in data["files"]}
+            self.assertEqual(records["en/feature.md"]["support"], expected)
+            self.assertEqual(records["zh-CN/feature.md"]["support"], expected)
+            html = (atlas / "index.html").read_text(encoding="utf-8")
+            self.assertIn("function supportTagHtml", html)
+            self.assertIn("data-sup-ext", html)
+            self.assertIn("s-implemented", html)
+            self.assertIn("sup-ext-phobos", html)
+            self.assertIn("sup-ext-ares", html)
+            self.assertIn("--violet:#6f4f8f", html)
+
     def test_index_and_bodies_are_split_and_stable(self):
         with tempfile.TemporaryDirectory() as tmp:
             docs = Path(tmp) / "docs"
@@ -140,6 +196,98 @@ class BuildDocsAtlasTest(unittest.TestCase):
             self.assertEqual(chinese["status"], "ok")
             self.assertTrue(chinese["ai"])
             self.assertFalse(chinese["human"])
+
+
+    def test_page_order_and_sizes_do_not_depend_on_the_host(self):
+        """The Atlas numbers its documents by path, so the order may not follow
+        the host: Windows compares paths case-folded, POSIX compares them byte
+        by byte, and a CRLF checkout must not change a page's published size."""
+        with tempfile.TemporaryDirectory() as tmp:
+            docs = Path(tmp) / "docs"
+            (docs / "en").mkdir(parents=True)
+            (docs / "index.md").write_text("# Docs\n", encoding="utf-8")
+            (docs / "en" / "Networking.md").write_text(
+                "# Networking\n\nText.\n", encoding="utf-8"
+            )
+            (docs / "en" / "aarch64-linux.md").write_text(
+                "# arm64\n\nText.\n", encoding="utf-8"
+            )
+            page = "# Windows\n\nOne paragraph.\n\nAnother paragraph.\n"
+            (docs / "en" / "crlf.md").write_bytes(
+                page.replace("\n", "\r\n").encode("utf-8")
+            )
+            (docs / "en" / "lf.md").write_bytes(page.encode("utf-8"))
+            env = os.environ.copy()
+            env["VERA_DOCS_ROOT"] = str(docs)
+            subprocess.run(
+                [sys.executable, "-m", "tools.build_docs_atlas"],
+                cwd=ROOT,
+                env=env,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            data = json.loads(
+                (docs / "atlas" / "atlas-data.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(
+                [d["path"] for d in data["docs"]],
+                ["en/Networking.md", "en/aarch64-linux.md", "en/crlf.md", "en/lf.md"],
+            )
+            crlf = next(d for d in data["docs"] if d["path"] == "en/crlf.md")
+            lf = next(d for d in data["docs"] if d["path"] == "en/lf.md")
+            self.assertEqual(crlf["bytes"], lf["bytes"])
+            self.assertEqual(lf["bytes"], len(page.encode("utf-8")))
+
+    def test_a_translation_is_not_stale_on_a_checkout_with_other_line_endings(self):
+        """The baseline holds the English page's hash as the recording host
+        read it: an LF checkout must accept a CRLF hash and the reverse, and a
+        real edit still makes the translation stale."""
+        import hashlib
+
+        page = "# Page\n\nText.\n"
+        lf_hash = hashlib.sha256(page.encode("utf-8")).hexdigest()
+        crlf_hash = hashlib.sha256(page.replace("\n", "\r\n").encode("utf-8")).hexdigest()
+        for checkout, recorded, edited, stale in [
+            ("\n", crlf_hash, False, False),
+            ("\r\n", lf_hash, False, False),
+            ("\n", lf_hash, True, True),
+            ("\n", crlf_hash, True, True),
+        ]:
+            with self.subTest(checkout=repr(checkout), edited=edited), \
+                    tempfile.TemporaryDirectory() as tmp:
+                docs = Path(tmp) / "docs"
+                (docs / "en").mkdir(parents=True)
+                (docs / "de").mkdir()
+                (docs / "atlas").mkdir()
+                (docs / "index.md").write_text("# Docs\n", encoding="utf-8")
+                text = page + ("More.\n" if edited else "")
+                (docs / "en" / "page.md").write_bytes(
+                    text.replace("\n", checkout).encode("utf-8")
+                )
+                (docs / "de" / "page.md").write_text("# Seite\n\nText.\n", encoding="utf-8")
+                (docs / "atlas" / "translation-baseline.json").write_text(
+                    json.dumps({"translations": {"de/page.md": {
+                        "source": "en/page.md", "sourceHash": recorded,
+                    }}}),
+                    encoding="utf-8",
+                )
+                env = os.environ.copy()
+                env["VERA_DOCS_ROOT"] = str(docs)
+                subprocess.run(
+                    [sys.executable, "-m", "tools.build_docs_atlas"],
+                    cwd=ROOT,
+                    env=env,
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+                data = json.loads(
+                    (docs / "atlas" / "atlas-data.json").read_text(encoding="utf-8")
+                )
+                german = next(f for f in data["files"] if f["path"] == "de/page.md")
+                self.assertTrue(german["health"]["baseline"])
+                self.assertEqual(german["health"]["stale"], stale)
 
 
 if __name__ == "__main__":

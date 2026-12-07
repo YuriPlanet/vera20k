@@ -105,9 +105,7 @@ impl LiveService {
             http::MapIo::OfficialRulesPack {
                 pin: Box::new(pin.clone()),
                 mode: setup.mode.override_file.clone(),
-                directory: config
-                    .game_config()
-                    .map(|game| game.paths.settings_dir().join("OfficialRules")),
+                directory: crate::app::spawn_room::official_rules_cache(config.game_config()),
                 downloaded,
             },
         )
@@ -625,17 +623,9 @@ impl Transfers {
             .ok_or_else(|| anyhow!("no setup"))?
             .mode
             .override_file;
-        let assets = process_assets
-            .manager()
-            .ok_or_else(|| anyhow!("room assets are loading"))?;
-        let expected_roots = assets.installed_ini_roots().with_official_gameplay_files();
-        ensure!(
-            pin.matches_gameplay_roots(&expected_roots),
-            "room rules require different gameplay INI roots"
-        );
-        if session.verified_room_inis().is_none()
-            && let Some(local) = pin.local_pack(assets, mode)?
-        {
+        if session.verified_room_inis().is_some() {
+            process_assets.check_official_roots(pin)?;
+        } else if let Some(local) = process_assets.local_official_pack(pin, mode)? {
             session.accept_room_inis(Arc::new(local))?;
         }
         Ok(session.verified_room_inis().is_some())

@@ -23,8 +23,9 @@ contract from it. Its `ini/`, config and `LOCAL.md` are machine-local.
 
 ## Tests and builds
 
-- **Build discipline.** Batch edits before compiling. Start CI or Release workflows
-  only when asked.
+- **Build discipline.** All checkouts share one build lock. Batch edits, then run
+  one focused test run per change set. Start CI or Release workflows only when
+  asked.
 
 Before opening a PR, run only focused tests that cover the change. Do not pass
 `--profile fast` or `--release` to `cargo test`, `cargo check`, or

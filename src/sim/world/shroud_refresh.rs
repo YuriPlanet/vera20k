@@ -176,6 +176,10 @@ thread_local! {
 #[path = "reveal_to_all_tests.rs"]
 mod reveal_to_all_tests;
 
+#[cfg(all(test, tests_sim_world_p_s))]
+#[path = "seat_sight_tests.rs"]
+mod seat_sight_tests;
+
 #[path = "house_sight.rs"]
 mod house_sight;
 #[path = "object_sight.rs"]
@@ -536,7 +540,14 @@ impl Simulation {
         for viewer in viewers {
             if computer_seat_map(&self.session, &self.houses, viewer) {
                 // A module seat's map takes the same update, but its
-                // changes notify nothing ([`fog_viewers`]).
+                // changes notify nothing ([`fog_viewers`]) and its lookups
+                // leave the Dummy alone ([`seat_map_walk`]).
+                let _seat = seat_map_walk(
+                    &self.session,
+                    &self.houses,
+                    context.terrain().or(self.map.resolved_terrain.as_ref()),
+                    viewer,
+                );
                 self.update_shroud_edges_notifying(viewer, context.reborrow(), &mut |_, _, _| {});
             } else {
                 self.update_shroud_edges(viewer, context.reborrow());
@@ -1369,6 +1380,7 @@ pub(crate) fn reveal_area(
         }
     });
     for &viewer in viewers {
+        let _seat = seat_map_walk(session, &*houses, context.terrain().or(terrain), viewer);
         let notify_view = reveal_notifies_viewer(session, &*houses, viewer, notification_viewer);
         if projection == vision::MapRevealProjection::Source
             && !session.game_options().fog_of_war
@@ -2932,6 +2944,12 @@ pub(super) fn tick_fog_regrowth(
     // in stable House order, so selecting a different local player cannot
     // alter shared fog hashes, snapshot IDs or the timer's effects.
     for &viewer in fog_viewers(&*session, &*houses, &*reveal_viewers).iter() {
+        let _seat = seat_map_walk(
+            &*session,
+            &*houses,
+            context.terrain().or(resolved_terrain.as_ref()),
+            viewer,
+        );
         let mut walk = allocated_map_cells(
             playfield_bounds,
             playfield_size_height,
@@ -3093,6 +3111,28 @@ pub(crate) fn computer_seat_map(
         && !each_represented_player_map(session, houses).any(|map| map == viewer)
 }
 
+/// VERA-only: held across one walk of `viewer`'s map when it is a Wasm
+/// module seat's ([`computer_seat_map`]). Its lookups off the map then stamp
+/// a copy of the shared Dummy cell's coordinate private to the walk
+/// ([`crate::map::resolved_terrain::SharedCellDummy::detach`]), so the
+/// Dummy that a projectile, a team script or a bridge anchor may hold, whose
+/// coordinate feeds range, orders and impact, ends where it would without
+/// the seat: a seat's map never changes the match (RFC 0001 6i). A
+/// player's map stamps the Dummy as native does. `terrain` is the grid the
+/// walk queries (`context.terrain()` before the world's).
+#[must_use = "the walk is private only while the run is held"]
+pub(crate) fn seat_map_walk(
+    session: &ScenarioSession,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    viewer: InternedId,
+) -> Option<crate::map::resolved_terrain::DetachedRun> {
+    if !computer_seat_map(session, houses, viewer) {
+        return None;
+    }
+    terrain.map(ResolvedTerrainGrid::detach_cell_dummy)
+}
+
 /// Append each module seat ([`Houses::module_seats`]) `viewers` does not
 /// hold yet, in House order.
 pub(crate) fn add_module_seats(viewers: &mut Vec<InternedId>, houses: &Houses) {
@@ -3152,7 +3192,7 @@ pub(crate) fn human_player_client_set(
 
 /// An owned list: it is built, not stored (offline, the current house
 /// moved first), and its callers reveal through `&mut self` while they
-/// walk it. [`Self::any_fog_client`] asks it without building it.
+/// walk it. [`Self::any_notified_fog_client`] asks it without building it.
 fn fog_clients_current_first(
     session: &ScenarioSession,
     houses: &Houses,
@@ -3171,21 +3211,22 @@ fn fog_clients_current_first(
     clients
 }
 
-/// Whether `admits` holds for one of [`Self::fog_clients_current_first`].
-fn any_fog_client(
+/// Whether `admits` holds for one of [`Self::fog_clients_current_first`]
+/// whose map hears cell notifications: a Wasm module seat's map
+/// ([`computer_seat_map`]) hears none, so it is left out.
+fn any_notified_fog_client(
     session: &ScenarioSession,
     houses: &Houses,
     reveal_viewers: &RevealViewers,
     mut admits: impl FnMut(&InternedId) -> bool,
 ) -> bool {
     if session.execution_topology().is_lockstep() {
-        return each_represented_player_map(session, houses)
-            .chain(houses.module_seats().iter().copied())
-            .any(|house| admits(&house));
+        return each_represented_player_map(session, houses).any(|house| admits(&house));
     }
     session.current_house().iter().any(&mut admits)
         || fog_viewers(session, houses, reveal_viewers)
             .iter()
+            .filter(|&&viewer| !computer_seat_map(session, houses, viewer))
             .any(admits)
 }
 
@@ -3330,6 +3371,7 @@ pub(crate) fn initialize_fog_of_war(
         return;
     }
     for &viewer in fog_viewers(session, houses, reveal_viewers).iter() {
+        let _seat = seat_map_walk(session, houses, context.terrain().or(terrain), viewer);
         let mut walk = allocated_map_cells(
             playfield_bounds,
             playfield_size_height,
@@ -3939,6 +3981,7 @@ pub(super) fn refresh_high_flying_sight_before_process(
             break;
         };
         let terrain = context.terrain().or(resolved_terrain.as_ref());
+        let _seat = seat_map_walk(session, &*houses, terrain, viewer);
         // Foot4DA710..4DA77B rereads height, current XYZ and cached260
         // after both sight callbacks, even if UpdateReveal refused sight.
         let height = crate::sim::movement::air_movement::current_fly_height(entity, terrain);

@@ -1014,7 +1014,6 @@ pub struct ProjectilePayload {
     /// detonation keeps when the shot's invoker Techno is already gone
     /// (`WarheadTypeExt::DetonateAt`). Real bullets leave it unset and keep
     /// [`crate::sim::projectile::Projectile::phobos_firer_house`].
-    #[cfg(feature = "phobos")]
     #[serde(default)]
     source_house: Option<InternedId>,
     /// `BulletClass+0x150`, 1/256 units: `BulletClass::Construct` writes
@@ -1060,7 +1059,6 @@ impl ProjectilePayload {
             damage_multiplier: Self::UNSCALED,
             #[cfg(feature = "phobos")]
             firepower_multiplier: crate::util::native_x87::NativeF64Bits::ONE,
-            #[cfg(feature = "phobos")]
             source_house: None,
             ares_range: None,
         }
@@ -1131,12 +1129,10 @@ impl ProjectilePayload {
 
     /// The House a simulated detonation retains for its source-House
     /// fallback (`BulletExt::Detonate`'s `pFiringHouse`).
-    #[cfg(feature = "phobos")]
     pub fn source_house(&self) -> Option<InternedId> {
         self.source_house
     }
 
-    #[cfg(feature = "phobos")]
     pub fn with_source_house(mut self, house: Option<InternedId>) -> Self {
         self.source_house = house;
         self
@@ -1281,7 +1277,6 @@ pub struct Projectile {
     /// Written by [`Simulation::construct_bullet_scheme`].
     ///
     /// [`Simulation::construct_bullet_scheme`]: crate::sim::world::Simulation::construct_bullet_scheme
-    #[cfg(feature = "phobos")]
     #[serde(default)]
     phobos_firer_house: Option<InternedId>,
     /// Ares BulletExt `+0x8` NukeSW: the superweapon type whose nuke this
@@ -1508,7 +1503,6 @@ impl Projectile {
 
     /// Phobos `BulletExt::FirerHouse`: the owner's House retained at
     /// construction, independent of the palette-only `firer_house`.
-    #[cfg(feature = "phobos")]
     pub fn phobos_firer_house(&self) -> Option<InternedId> {
         self.phobos_firer_house
     }
@@ -1975,11 +1969,17 @@ impl ProjectileStore {
         })
     }
 
+    /// Store a flight a worker computed. The log's one reader reads only
+    /// [`Projectile::expiry_names`], so a flight that keeps them is not
+    /// logged.
     pub(crate) fn commit_pure_flight(&mut self, id: u64, updated: Projectile) {
         let stored = self.projectiles.len();
         if let Some(slot) = self.projectiles.get_mut(&id) {
+            let renamed = slot.expiry_names() != updated.expiry_names();
             *slot = updated;
-            self.touched.note(id, stored);
+            if renamed {
+                self.touched.note(id, stored);
+            }
         }
     }
 
@@ -2137,7 +2137,6 @@ impl ProjectileStore {
                 collision: ProjectileCollisionPolicy::NONE,
                 on_bridge: false,
                 firer_house: None,
-                #[cfg(feature = "phobos")]
                 phobos_firer_house: None,
                 ares_nuke_sw: None,
                 awaiting_anim: false,
@@ -2237,7 +2236,6 @@ impl ProjectileStore {
     }
 
     /// Phobos `BulletExt::FirerHouse` at bullet initialization.
-    #[cfg(feature = "phobos")]
     pub(crate) fn set_phobos_firer_house(&mut self, id: u64, house: Option<InternedId>) {
         if let Some(projectile) = self.get_mut(id) {
             projectile.phobos_firer_house = house;
@@ -4079,6 +4077,56 @@ mod tests {
                 .to_bits()),
                 "{row}"
             );
+        }
+    }
+
+    /// A worker's flight is logged for the pointer-expiry index only when it
+    /// changes a name the index reads ([`Projectile::expiry_names`]): a
+    /// flight that only moves the bullet is stored and leaves the log alone.
+    #[test]
+    fn a_pure_flight_is_logged_only_when_it_changes_a_name() {
+        let mut store = ProjectileStore::default();
+        store.spawn(
+            100,
+            ProjectileSpawn {
+                native_unique_id: 0,
+                line_trail: None,
+                flat: false,
+                source_id: 1,
+                origin: ProjectileCoord::new(0, 0, 0),
+                target: ProjectileTarget::Cell { rx: 16, ry: 0 },
+                initial_target_position: ProjectileCoord::new(4096, 0, 0),
+                payload: ProjectilePayload::new(1, InternedId::from_index(0), None, false),
+                speed_leptons_per_frame: 64,
+                velocity: ProjectileVelocity::new(64, 0, 0),
+                trajectory: ProjectileTrajectory::Straight,
+                guidance: None,
+                visual: ProjectileVisualState::new(0, 0, 0),
+                arm_frames: 0,
+                fuse_frames: None,
+                ranged_fuse: false,
+                tracks_target: false,
+                target_expiry: TargetExpiryPolicy::Expire,
+                collision: ProjectileCollisionPolicy::NONE,
+            },
+        );
+        store.take_touched();
+        let mut flown = store.get(100).unwrap().clone();
+        flown.set_position_for_test(ProjectileCoord::new(64, 0, 0));
+        store.commit_pure_flight(100, flown.clone());
+        assert_eq!(store.get(100), Some(&flown));
+        assert_eq!(store.take_touched(), Touched::Ids(Vec::new()));
+        let renames: [fn(&mut Projectile); 3] = [
+            |bullet| bullet.set_target_for_test(ProjectileTarget::Entity(7)),
+            |bullet| bullet.set_source_id_for_test(2),
+            |bullet| bullet.awaited_anim = Some(9),
+        ];
+        for rename in renames {
+            let mut renamed = store.get(100).unwrap().clone();
+            rename(&mut renamed);
+            assert_ne!(renamed.expiry_names(), flown.expiry_names());
+            store.commit_pure_flight(100, renamed);
+            assert_eq!(store.take_touched(), Touched::Ids(vec![100]));
         }
     }
 }

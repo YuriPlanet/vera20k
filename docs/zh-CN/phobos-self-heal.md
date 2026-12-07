@@ -1,3 +1,9 @@
+---
+layout: default
+title: "Phobos 建筑提供的自愈"
+lang: zh-CN
+---
+
 # Phobos 建筑提供的自愈
 
 本功能存在于所有构建中。只要规则、模式或地图中出现下列任一键，或者

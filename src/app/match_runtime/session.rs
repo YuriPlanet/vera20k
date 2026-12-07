@@ -855,7 +855,8 @@ impl MatchSession {
     /// agreement digests. A co-op campaign plays the original game's; a room
     /// plays its setup's `HostRules`: its host's, none in Quick Match
     /// (`live_service` drops what its host sends), each player's own in a
-    /// launcher's room. None before a setup; Err for a host's retired rules.
+    /// launcher's room unless its `[Relay] Room` file gives its host's. None
+    /// before a setup; Err for a host's retired rules.
     pub(crate) fn network_personal_rules(
         &self,
     ) -> Option<Result<crate::rules::personal_rules::PersonalRules, String>> {

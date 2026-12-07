@@ -1696,8 +1696,15 @@ fn main() -> Result<(), String> {
     let (asleep, counted) = runtime.simulation.idle_sleep_counts();
     let steady = runtime.simulation.steady_ai_visits();
     let locomotor_rests = runtime.simulation.locomotor_rest_visits();
+    let move_handlers = runtime.simulation.steady_move_handlers();
     println!(
-        "idle_sleep asleep_now={asleep} visits_counted={counted} steady_ai_visits={steady} locomotor_rests={locomotor_rests}"
+        "idle_sleep asleep_now={asleep} visits_counted={counted} steady_ai_visits={steady} locomotor_rests={locomotor_rests} steady_move_handlers={move_handlers}"
+    );
+    let (offered, reused) = runtime.simulation.fire_answer_counts();
+    println!("fire_answers offered={offered} reused={reused}");
+    println!(
+        "finished_loops planned={}",
+        runtime.simulation.finished_loops_planned()
     );
     if matches!(plan, Plan::Skirmish) {
         print_computer_houses(runtime, computers);

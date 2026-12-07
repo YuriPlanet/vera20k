@@ -48,10 +48,7 @@ pub(crate) use loading::SpriteAtlasLoadingJob;
 mod prepare;
 pub(crate) use prepare::prepare_sprite_atlas;
 
-#[cfg(any(
-    all(test, tests_render_s_z),
-    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
-))]
+#[cfg(any(all(test, tests_render_s_z), picture_budget))]
 #[path = "sprite_atlas_budget.rs"]
 mod budget;
 
@@ -814,7 +811,7 @@ pub struct SpriteAtlas {
     /// The browser build's: its picture pages within a fixed GPU byte
     /// budget, frames drawn in when drawn and the pages drawn longest ago
     /// emptied (`sprite_atlas_budget.rs`). Its pages are among `pages`.
-    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    #[cfg(picture_budget)]
     picture_budget: budget::PictureBudget,
     /// VERA-only, experimental (`docs/en/zoom-one-pass.md`): VERA's HD art
     /// pages of SHP frames ([`Self::bind_hd_art`]); `Some(None)` once a look
@@ -910,7 +907,7 @@ impl SpriteAtlas {
             growth_indices: HashMap::new(),
             palettes,
             picture_pages: HashSet::new(),
-            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            #[cfg(picture_budget)]
             picture_budget: budget::PictureBudget::new(
                 budget::budget_bytes(),
                 crate::render::picture_atlas::BROWSER_PAGE_SIDE,
@@ -945,7 +942,7 @@ impl SpriteAtlas {
             keys,
             ramps,
             hd_sources,
-            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            #[cfg(picture_budget)]
             redraw,
         } = pictures;
         let max_side = device.limits().max_texture_dimension_2d;
@@ -955,7 +952,7 @@ impl SpriteAtlas {
         // The browser build streams nothing at its own resolution (its
         // `hd_sources` are empty): it keeps each file to draw its frames
         // again from once the picture budget emptied their page.
-        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        #[cfg(picture_budget)]
         for (file, bytes, canvas) in redraw {
             self.picture_budget.add_source(file, bytes, canvas);
         }
@@ -966,7 +963,7 @@ impl SpriteAtlas {
             batch.write_picture_ramps(queue, &ramps);
         }
         let new: Vec<_> = frames.iter().map(|(id, _)| id.clone()).collect();
-        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        #[cfg(not(picture_budget))]
         {
             let mut pages = crate::render::picture_atlas::pack_picture_pages(frames, max_side);
             while let Some(page) = pages.next() {
@@ -1021,17 +1018,9 @@ impl SpriteAtlas {
                     page.page.size[1],
                     page.page.scale
                 );
-                // One page's texels, mip chain and staging copy at a time:
-                // free this page's now, so the next one's allocations do not
-                // stack on it (docs/en/android.md, "Memory at match start").
-                #[cfg(target_os = "android")]
-                {
-                    drop(page.page);
-                    crate::render::picture_zoom::retire_page_upload(device, queue);
-                }
             }
         }
-        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        #[cfg(picture_budget)]
         self.add_budget_pictures(device, queue, batch, frames);
         // A new frame no page took (too large, or no page left) draws nothing.
         for id in new {
@@ -1058,16 +1047,16 @@ impl SpriteAtlas {
             };
             #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
             self.picture_stream.add_key(&key.key, &key.frame, &entry);
-            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            #[cfg(picture_budget)]
             self.picture_budget.add_key(&key.key, &key.frame);
             self.entries.insert(key.key.clone(), entry);
         }
     }
 
-    /// The browser build's: put the new picture `frames` on the picture
-    /// budget's pages, each while the budget has room, else on the blank
-    /// page until it is drawn (`sprite_atlas_budget.rs`).
-    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    /// The picture budget's builds: put the new picture `frames` on its
+    /// pages, each while the budget has room, else on the blank page until
+    /// it is drawn (`sprite_atlas_budget.rs`).
+    #[cfg(picture_budget)]
     fn add_budget_pictures(
         &mut self,
         device: &wgpu::Device,
@@ -1093,17 +1082,43 @@ impl SpriteAtlas {
             frames: &mut self.picture_frames,
         };
         let (count, mut on_pages) = (frames.len(), 0);
-        for (id, frame) in frames {
-            let place =
+        // A phone's staging copies of the page uploads, retired a page's
+        // worth at a time (`retire_page_upload`).
+        #[cfg(target_os = "android")]
+        let mut staged = 0u64;
+        for (id, mut frame) in frames {
+            // As the budget draws a frame again (`redraw_page_sprites`): a
+            // house layer without a house-colour texel goes on a page
+            // without one.
+            crate::render::picture_atlas::drop_empty_house_layer(&mut frame.sprite);
+            // The zoomed camera streams the frame at its own resolution.
+            #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+            self.picture_stream
+                .add_frame(&id, frame.sprite.origin, frame.sprite.size);
+            let placed =
                 self.picture_budget
                     .add_frame(&gpu, &mut atlas, &id, frame.canvas, &frame.sprite);
             drop(frame);
-            if let Some(place) = place {
+            if let Some((place, uploaded)) = placed {
+                #[cfg(target_os = "android")]
+                if uploaded > 0 {
+                    staged += uploaded;
+                    if staged >= 32 << 20 {
+                        crate::render::picture_zoom::retire_page_upload(device, queue);
+                        staged = 0;
+                    }
+                }
+                #[cfg(not(target_os = "android"))]
+                let _ = uploaded;
                 if Some(place.page) != self.picture_budget.blank() {
                     on_pages += 1;
                 }
                 atlas.frames.insert(id, Some(place));
             }
+        }
+        #[cfg(target_os = "android")]
+        if staged > 0 {
+            crate::render::picture_zoom::retire_page_upload(device, queue);
         }
         log::info!(
             "Sprite atlas pictures: {count} new frames, {on_pages} on pages, the rest drawn in \
@@ -1143,7 +1158,7 @@ impl SpriteAtlas {
         // The browser build's picture budget: a picture frame drawn from the
         // blank page is drawn in by the next frame's hook, and the page of
         // one drawn from a page was drawn now (`sprite_atlas_budget.rs`).
-        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        #[cfg(picture_budget)]
         if let Some(entry) = self.entries.get(key) {
             self.picture_budget.drawn(key, entry);
         }
@@ -1155,7 +1170,7 @@ impl SpriteAtlas {
     /// before it is drawn, as a draw ([`Self::get`]) would ask for it. For
     /// frames each drawn once, such as a building's build-up, which a read
     /// at their draw would always miss (`sprite_atlas_budget.rs`).
-    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    #[cfg(picture_budget)]
     pub fn want(&self, key: &ShpSpriteKey) {
         self.picture_budget.want(key);
     }
@@ -1164,15 +1179,15 @@ impl SpriteAtlas {
     /// `type_id` is about to be drawn (a factory's product nearly built), so
     /// those on a page stay there and the rest are read
     /// (`sprite_atlas_budget.rs`).
-    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    #[cfg(picture_budget)]
     pub fn warm_type(&self, type_id: &str) {
         self.picture_budget.warm_type(type_id);
     }
 
     /// VERA-only, experimental (`docs/en/zoom-one-pass.md`): whether this
     /// frame's SHP frames are drawn from VERA's HD art pack
-    /// (`render::hd_art::ShpHd`): `on` while the battlefield draws zoomed in
-    /// with HD art on. On, [`Self::get`] hands out the HD page entry of every
+    /// (`render::hd_art::ShpHd`): `on` while the battlefield draws at 100% or
+    /// zoomed in with HD art on. On, [`Self::get`] hands out the HD page entry of every
     /// frame the pack has art for, and the frames asked for since the last
     /// call that have not been looked at are read from the pack (a few a
     /// frame) and put on the HD pages. Off, every entry is the 1x one. Called
@@ -1228,7 +1243,6 @@ impl SpriteAtlas {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         batch: &BatchRenderer,
-        camera_zoom: f32,
         on: bool,
         vxl: impl Fn(&str) -> Option<SharedBytes>,
         ramps: impl FnOnce() -> Option<Vec<u8>>,
@@ -1245,7 +1259,6 @@ impl SpriteAtlas {
             batch,
             &mut self.pages,
             &mut self.picture_pages,
-            camera_zoom,
             on,
             vxl,
         );
@@ -1278,7 +1291,7 @@ impl SpriteAtlas {
     ) {
         // The browser build draws in the picture frames drawn from the blank
         // page since the last call (`sprite_atlas_budget.rs`).
-        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        #[cfg(picture_budget)]
         self.picture_budget.frame(
             &budget::Gpu {
                 device,
@@ -1299,7 +1312,7 @@ impl SpriteAtlas {
             &mut self.pages,
             &mut self.picture_pages,
             &self.entries,
-            camera_zoom,
+            camera_zoom > 1.0,
         );
     }
 
