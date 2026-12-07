@@ -123,33 +123,38 @@ barrel            炮管，和 body 平级
 #### 3.5.2 打关键帧
 
 1. 时间轴设成动画的帧数。8 帧的动画：Start = 1，End = 8。
-2. 选中物体按 `I`，给位置、旋转、缩放打关键帧。
+2. 选中物体按 `I`，给位置、旋转、缩放打关键帧。每个有动画的物体都在第一帧和最后一帧
+   （这里是第 1 帧和第 8 帧）打关键帧。
 3. 第 1 帧放正常姿势。
 4. 循环动画的最后一帧不重复第 1 帧。8 帧转一圈的轮子：第 1 帧 0°，第 8 帧 315°。
+5. 匀速转动的零件：选中它的关键帧，`T` → Linear。
 
 #### 3.5.3 给部件分动画
 
 部件用和它同名的动画（`body`、`turret`、`barrel1`……，不分大小写），没有就用第一个
 不叫部件名的动画。部件下面的子物体跟部件用同一个动画。
 
-- 只有一套动画：导出时 Animation Mode 选 **Scene**。
+- 只有一套动画：导出时 Animation Mode 选 **Scene**，**Split Animation by Object**
+  不勾。
 - `body` 和 `turret` 各一套：
   1. 打开 NLA 编辑器，在每个有动画的物体上点 **Push Down**。
   2. 双击轨道改名：`body` 下面物体的轨道都叫 `body`，`turret` 下面的都叫 `turret`。
   3. 导出时 Animation Mode 选 **Actions**，Bake & Merge → Merge Animation 选
-     **NLA Track Names**。
+     **NLA Track Names**（Blender 4.2、4.3 没有这一项，不用设）。
 
 #### 3.5.4 什么时候播
 
 | 动画 | 播放 |
 |---|---|
-| `body` | 单位移动时每 `WalkRate` 帧前进一帧；停下时每 `IdleRate` 帧前进一帧，`IdleRate=0` 时停在当前帧。这两个键写在 `rulesmd.ini` 的单位段。 |
-| `turret` | `body` 在第 0 帧时：开火和装填期间每帧前进一帧（加特林单位是转速大于 0 时）。`body` 不在第 0 帧时：跟 `body` 同帧。 |
+| `body` | 单位移动时每 `WalkRate` 帧前进一帧（默认 1）；停下时每 `IdleRate` 帧前进一帧（默认 0），`IdleRate=0` 时停在当前帧。这两个键写在 `rulesmd.ini` 的单位段。 |
+| `turret` | `body` 在第 0 帧时：开火和装填期间每帧前进一帧（加特林单位是转速大于 0 时），停火后停在当前帧。`body` 不在第 0 帧时：跟 `body` 同帧。 |
 | `barrel` | 跟 `body` 同帧。 |
 | 影子 | 第 0 帧。 |
 
-移动时动的零件（轮子、雷达）放进 `body`。开火时动的零件做成 `turret` 的子物体、
-放进 `turret`，同时 `body` 不做动画。
+两种做法二选一：
+
+- 移动时动的零件（轮子、雷达）：放进 `body`。
+- 开火时动的零件：做成 `turret` 的子物体，放进 `turret`，`body` 不做动画。
 
 #### 3.5.5 导出
 
@@ -162,8 +167,9 @@ barrel            炮管，和 body 平级
 | Transform | 勾 +Y Up |
 | Data → Shape Keys | 不勾 |
 | Data → Skinning | 不勾 |
-| Data → Draco / Meshopt Compression | 不勾 |
+| Data 里的压缩（Compression，或 Draco Compression、Meshopt Compression） | 不勾 |
 | Animation | 勾；Animation Mode 按 3.5.3 选 |
+| Animation → Bake & Merge → Split Animation by Object（Blender 4.2、4.3 直接在 Animation 里） | Scene 模式时不勾 |
 | Animation → Sampling Animations | 勾，Sampling Rate = 1 |
 | Animation → Rest & Ranges → Use Current Frame as Object Rest Transformations | 不勾 |
 
@@ -171,11 +177,14 @@ barrel            炮管，和 body 平级
 
 零件要用 `Ctrl+P` → Bone 挂在骨头上，不用顶点权重。导出前：
 
-1. 选中所有零件，Object → Animation → **Bake Action**：帧范围填动画的范围，勾
-   Visual Keying、Clear Constraints、Clear Parents，Bake Data 选 Object。
-2. 删除骨架。
-3. 把零件重新挂到 `body`、`turret`、`barrel` 下面：`Ctrl+P` → Object。这一步要求
-   `body`、`turret`、`barrel` 本身没有关键帧。
+1. 把 `body`、`turret`、`barrel` 摆在正常姿势；挂在骨头上的，选中后 `Alt+P` →
+   Clear and Keep Transformation。它们不打关键帧。
+2. 选中其余零件（不选 `body`、`turret`、`barrel`），Object → Animation →
+   **Bake Action**：帧范围填动画的范围，勾 Visual Keying、Clear Constraints（Blender
+   5.2 起叫 Clear Local Constraints）、Clear Parents，Bake Data 选 Object。
+3. 删除骨架。
+4. 把烘焙过的零件重新挂到 `body`、`turret`、`barrel` 下面：`Ctrl+P` → Object。
+5. 按 3.5.3 给部件分动画。
 
 ## 4. 例子二：给美国大兵换高清图片
 
