@@ -223,6 +223,15 @@ pub struct LanService {
 
 impl LanService {
     pub fn open(build_version: String) -> std::io::Result<Self> {
+        // Local e2e test switch only (test/dropship-online): two copies on one
+        // PC, each on its own loopback address, e.g. VERA20K_LAN_BIND=127.0.0.1:1234
+        // and VERA20K_LAN_PEER=127.0.0.2:1234.
+        let bind = std::env::var("VERA20K_LAN_BIND").ok().and_then(|v| v.parse::<SocketAddrV4>().ok());
+        let peer = std::env::var("VERA20K_LAN_PEER").ok().and_then(|v| v.parse::<SocketAddrV4>().ok());
+        if let (Some(bind), Some(peer)) = (bind, peer) {
+            let alternate = SocketAddrV4::new(*bind.ip(), bind.port() + 2);
+            return Self::open_on(UdpBindConfig { primary: bind, alternate }, &[peer], build_version);
+        }
         // IPv4 adaptation: limited broadcast on the OS-selected interface.
         // Explicit interface/target selection remains a separate transport
         // option; never reinterpret retail IPX DestNet/NetCard as IPv4 values.
