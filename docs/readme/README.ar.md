@@ -31,7 +31,7 @@ VERA20K هو إعادة تنفيذ مفتوحة المصدر بلغة Rust لم�
 
 هل تلعب على Nintendo Switch؟ جرّب [نسخة homebrew غير رسمية](https://gitee.com/chumenzuoguai/vera20k-switch/releases) من chumenzuoguai.
 
-هل تلعب على حاسوب HarmonyOS؟ جرّب [نسخة HRA20K غير الرسمية](https://github.com/IChuJianI/HRA20K/releases) من IChuJianI.
+هل تلعب على حاسوب بنظام HarmonyOS؟ جرّب [نسخة HRA20K غير الرسمية](https://github.com/IChuJianI/HRA20K/releases) من IChuJianI.
 
 ## الحالة
 

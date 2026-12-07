@@ -31,7 +31,7 @@ palabra sobre su rumbo.
 
 ¿Juegas en una Nintendo Switch? Prueba la [versión homebrew no oficial](https://gitee.com/chumenzuoguai/vera20k-switch/releases) de chumenzuoguai.
 
-¿Juegas en un PC con HarmonyOS? Prueba la [versión no oficial HRA20K](https://github.com/IChuJianI/HRA20K/releases) de IChuJianI.
+¿Juegas en un PC con HarmonyOS? Prueba la [versión HRA20K no oficial](https://github.com/IChuJianI/HRA20K/releases) de IChuJianI.
 
 ## Estado
 
