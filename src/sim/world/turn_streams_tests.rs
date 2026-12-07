@@ -158,34 +158,46 @@ fn turns_draw_their_own_streams_in_any_logic_order() {
 /// With turn streams on the pass runs by phases, and Phase 3 decides side by
 /// side the fire of each shooter it leaves to its serial walk. A shooter's
 /// visit takes its decision unless an earlier visit has written it or its
-/// target, which most don't; debug builds decide again at every take and
-/// check that the weapon and the code match
-/// (`combat::parallel_fire::FireAnswers`). Tanks, GIs and conscripts of two
-/// human houses trade fire across a gap.
+/// target, which most don't, and every frame ends as it does when each visit
+/// decides again; debug builds also decide again at every take and check
+/// that the weapon and the code match (`combat::parallel_fire::FireAnswers`).
+/// Tanks, GIs and conscripts of two human houses trade fire across a gap.
 #[test]
 fn shooters_take_the_fire_decisions_phase_3_made_while_they_hold() {
     let Some(fixture) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
         return;
     };
     let rules = &fixture.rules;
-    let mut sim = standing_gis(rules, 0, true);
-    for n in 0..5 {
-        for (kind, house, y) in [
-            ("E1", "Americans", 13),
-            ("MTNK", "Americans", 14),
-            ("HTNK", "Russians", 17),
-            ("E2", "Russians", 18),
-        ] {
-            sim.spawn_object(kind, house, 8 + 3 * n, y, 0, rules)
-                .expect("a soldier or tank spawns");
+    let fight = |answers: bool| {
+        let mut sim = standing_gis(rules, 0, true);
+        if !answers {
+            sim.fire_answers.turn_off_for_test();
         }
-    }
-    for _ in 0..150 {
-        frame(&mut sim, rules);
-    }
-    let (offered, reused) = sim.fire_answer_counts();
+        for n in 0..5 {
+            for (kind, house, y) in [
+                ("E1", "Americans", 13),
+                ("MTNK", "Americans", 14),
+                ("HTNK", "Russians", 17),
+                ("E2", "Russians", 18),
+            ] {
+                sim.spawn_object(kind, house, 8 + 3 * n, y, 0, rules)
+                    .expect("a soldier or tank spawns");
+            }
+        }
+        let hashes: Vec<u64> = (0..150)
+            .map(|_| {
+                frame(&mut sim, rules);
+                sim.state_hash()
+            })
+            .collect();
+        (hashes, sim.fire_answer_counts())
+    };
+    let (taken, (offered, reused)) = fight(true);
     assert!(
         offered > 40 && reused * 2 > offered && reused <= offered,
         "{reused} of {offered} decisions taken"
     );
+    let (decided_again, _) = fight(false);
+    let first_apart = taken.iter().zip(&decided_again).position(|(a, b)| a != b);
+    assert_eq!(first_apart, None, "the first frame that differs");
 }

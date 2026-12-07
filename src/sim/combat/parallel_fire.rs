@@ -129,16 +129,24 @@ pub(crate) struct FireAnswer {
 /// (`EntityStore::debit_estimated_health`). A shooter is offered its
 /// decision only if no earlier visit has written it or its target, and its
 /// fire visit takes it only while the target is still unwritten; otherwise
-/// it decides again. Its own visit's writes before it asks (the ion-blast lift clear,
-/// fear decay) are again none a fire decision reads. A cell target is never
-/// offered, since the stamps cover only objects. Debug builds decide again
-/// every time and check the answers match. Never saved or hashed; a copy of
-/// the world starts without one.
+/// it decides again. Its own visit's writes before it asks (the ion-blast
+/// lift clear, fear decay) are again none a fire decision reads. A cell
+/// target is never offered, since the stamps cover only objects, nor a
+/// decision that read other state an earlier visit can change
+/// (`answer_reads_only_stamped`), nor one whose lookups wrote the shared
+/// cell Dummy: the visit's own lookups would stamp it again over what the
+/// visits before it left. Debug
+/// builds decide again every time, apart from the Dummy, and check the
+/// answers match. Never saved or hashed; a copy of the world starts without
+/// one.
 #[derive(Debug, Default)]
 pub(crate) struct FireAnswers {
     offered: Option<(u64, FireAnswer)>,
     /// Decisions offered and decisions taken so far, for sim-bench.
     counts: (u64, u64),
+    /// Tests: offer nothing, so every fire visit decides again.
+    #[cfg(test)]
+    off: bool,
 }
 
 impl Clone for FireAnswers {
@@ -157,11 +165,19 @@ impl FireAnswers {
         answer: Option<FireAnswer>,
     ) {
         self.counts.0 += u64::from(answer.is_some());
+        #[cfg(test)]
+        let answer = answer.filter(|_| !self.off);
         self.offered = answer
             .filter(|answer| {
                 !entities.written_this_pass(shooter) && target_unwritten(entities, answer.target)
             })
             .map(|answer| (shooter, answer));
+    }
+
+    /// Tests: offer nothing from here on.
+    #[cfg(test)]
+    pub(crate) fn turn_off_for_test(&mut self) {
+        self.off = true;
     }
 
     /// How many decisions were offered and how many taken so far.
@@ -239,13 +255,24 @@ pub(crate) fn compute_post_turn_batch(
     crate::sim::parallel::filter_map_indices(candidates.len(), |idx| {
         let candidate = candidates[idx];
         let survived = post_survived.get(idx).copied().unwrap_or(false);
-        let (plan, stamped) = view
+        let (plan, stamped, touched) = view
             .dummy
-            .detached_stamps(|| compute_post_turn_one(view, candidate, survived));
-        Some(if stamped {
-            PostTurnPlan::Deferred
-        } else {
-            plan
+            .detached_touches(|| compute_post_turn_one(view, candidate, survived));
+        Some(match plan {
+            _ if stamped => PostTurnPlan::Deferred,
+            // A fire decision that wrote the Dummy's word, even with the
+            // value it held, is not offered: the shooter's own lookups stamp
+            // the word the visits before it left.
+            PostTurnPlan::DeferredFire(_) if touched => PostTurnPlan::Deferred,
+            PostTurnPlan::DeferredFire(answer)
+                if !view
+                    .entities
+                    .get_at_slot(candidate.slot, candidate.id)
+                    .is_some_and(|(_, shooter)| answer_reads_only_stamped(view, shooter, &answer)) =>
+            {
+                PostTurnPlan::Deferred
+            }
+            plan => plan,
         })
     })
 }
@@ -310,6 +337,78 @@ pub(crate) fn apply_pure_post_turn_batch(
         }
     }
     (deferred, sound_updates)
+}
+
+/// Whether the decision `answer` read nothing but the shooter, its target
+/// and rules, all of which the pass stamps cover. Other state an earlier
+/// visit of the walk can change keeps a decision from being offered:
+/// - Ares and Kratos rules: Ares asks the building cells in the line of
+///   fire, Kratos the house's money;
+/// - a shooter with a spawn manager, whose alive spawns and launched
+///   missiles change as other objects' visits lose or land them;
+/// - a shooter and target on different bridge levels: T58
+///   (`0x006FCBE6`) asks the bridge cells between them, which a repair or a
+///   broken deck changes;
+/// - a target that is Hidden with or without the sensors of the shooter's
+///   house: T17 (`0x006FC24D`) then asks those sensors, which change as
+///   objects that carry them die, leave the map or change hands;
+/// - an IvanBomb or BombDisarm shot, which asks the bomb list (T56, I9),
+///   which a defuse or a bomb's hand-over changes without writing the
+///   carrier.
+///
+/// A decision still reads the walls and cliffs on its line of fire
+/// (`0x006F7642`) and the cells under both objects. A wall or deck an
+/// earlier visit of the walk breaks is then seen by a later shooter as the
+/// pass found it: a shift within the frame, which changes no rule.
+fn answer_reads_only_stamped(
+    view: &PostTurnView<'_>,
+    shooter: &GameEntity,
+    answer: &FireAnswer,
+) -> bool {
+    if view.rules.ares() || view.rules.kratos() || shooter.spawn_manager().is_some() {
+        return false;
+    }
+    let bomb_shot = view
+        .interner
+        .object_type(shooter.type_ref(), view.rules)
+        .and_then(|obj| {
+            combat_weapon::get_weapon(
+                shooter,
+                obj,
+                answer.weapon_index,
+                view.entities,
+                view.rules,
+                view.interner,
+            )
+        })
+        .and_then(|weapon| view.rules.weapon_warhead(weapon))
+        .is_none_or(|warhead| warhead.ivan_bomb || warhead.bomb_disarm);
+    if bomb_shot {
+        return false;
+    }
+    let TargetKind::Entity(id) = answer.target else {
+        return false;
+    };
+    let Some(target) = view.entities.get(id) else {
+        return false;
+    };
+    if target.on_bridge() != shooter.on_bridge() {
+        return false;
+    }
+    let Some(obj) = view.interner.object_type(target.type_ref(), view.rules) else {
+        return false;
+    };
+    let invisible = obj.invisible
+        || target.category() == EntityCategory::Structure && obj.invisible_in_game;
+    let owned = crate::sim::world::shared_owned_by_current_house(view.session, target);
+    ![false, true].into_iter().any(|sensed| {
+        target.visual_character(
+            obj.cloaking_stages(view.rules.general.cloaking_stages),
+            invisible,
+            owned,
+            crate::sim::cloak_disguise::VisualCharacterQuery::sensor(true, sensed, false),
+        ) == 5
+    })
 }
 
 fn compute_post_turn_one(
@@ -659,12 +758,6 @@ fn compute_pure_infantry(
     {
         return PostTurnPlan::Deferred;
     }
-    // A latched infantryman fires on his weapon's fire frame: decide that
-    // shot here for his serial visit.
-    if leaf.firing_sequence_latch() != 0 {
-        return latched_fire_answer(view, entity, obj)
-            .map_or(PostTurnPlan::Deferred, PostTurnPlan::DeferredFire);
-    }
     // `infantry_action_turn` early guards (`infantry_action.rs:886-968`).
     if (entity.in_playfield() && view.teams.member_team_leaving_map(stable_id) == Some(false))
         || (matches!(
@@ -714,6 +807,14 @@ fn compute_pure_infantry(
     } else {
         (false, 0)
     };
+    // A latched infantryman fires on his weapon's fire frame: decide that
+    // shot here for his serial visit, now that the guards above leave his
+    // visit nothing before it but the fear decay, which no fire decision
+    // reads.
+    if leaf.firing_sequence_latch() != 0 {
+        return latched_fire_answer(view, entity, obj)
+            .map_or(PostTurnPlan::Deferred, PostTurnPlan::DeferredFire);
+    }
 
     let binary_frame = view.session.binary_frame();
     let fog_enabled = fog_enabled_in(view.receiver_fixture);
@@ -1098,7 +1199,7 @@ mod tests {
              [Cannon]\nSpeed=40\n\
              [Weapons]\n0=105mm\n\
              [105mm]\nDamage=50\nROF=60\nRange=6\nProjectile=Cannon\nWarhead=AP\nSpeed=40\n\
-             [VehicleTypes]\n0=MTNK\n1=SEC_ONLY\n2=NO_TURR\n\
+             [VehicleTypes]\n0=MTNK\n1=SEC_ONLY\n2=NO_TURR\n3=INVIS\n\
              [InfantryTypes]\n0=E1\n\
              [BuildingTypes]\n0=GAPOWR\n\
              [GAPOWR]\nStrength=750\nArmor=wood\nFoundation=2x2\nPower=100\n\
@@ -1107,6 +1208,8 @@ mod tests {
              [SEC_ONLY]\nStrength=300\nArmor=heavy\nSpeed=6\nROT=5\nTurret=yes\nTurretCount=2\nWeaponCount=2\nWeapon2=105mm\n\
              SpeedType=Track\nMovementZone=Normal\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
              [NO_TURR]\nStrength=300\nArmor=heavy\nSpeed=6\nROT=5\nTurret=no\nPrimary=105mm\n\
+             SpeedType=Track\nMovementZone=Normal\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
+             [INVIS]\nStrength=300\nArmor=heavy\nSpeed=6\nROT=5\nTurret=yes\nPrimary=105mm\nInvisible=yes\n\
              SpeedType=Track\nMovementZone=Normal\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
              [E1]\nStrength=125\nArmor=none\nSpeed=4\nLocomotor={4A582744-9839-11D1-B709-00A024DDAFD1}\n",
         ))
@@ -1309,6 +1412,49 @@ mod tests {
         answers.offer(entities, shooter, Some(answer));
         assert_eq!(answers.take(entities, shooter, answer.target), Some(answer));
         assert_eq!(answers.counts(), (8, 2));
+    }
+
+    /// A decision is offered only if it read nothing the pass stamps don't
+    /// cover: not one against a target that is Hidden (T17 asks the sensors
+    /// of the shooter's house), nor one between objects on different bridge
+    /// levels (T58 asks the bridge cells between them).
+    #[test]
+    fn an_answer_is_offered_only_if_it_read_stamped_objects_alone() {
+        let rules = combat_rules();
+        let mut sim = rival_arena(&rules, 0x46);
+        let shooter = sim
+            .spawn_object("MTNK", "Americans", 10, 10, 0, &rules)
+            .expect("spawn shooter");
+        let victim = sim
+            .spawn_object("MTNK", "Russians", 12, 10, 0, &rules)
+            .expect("spawn victim");
+        let hidden = sim
+            .spawn_object("INVIS", "Russians", 12, 12, 0, &rules)
+            .expect("spawn an invisible tank");
+        let offered = |sim: &Simulation, target: u64| {
+            let dummy = crate::sim::world::effective_shared_cell_dummy(
+                sim.map.resolved_terrain.as_ref(),
+                &sim.map.shared_cell_dummy,
+            );
+            let custom_sounds = BTreeMap::new();
+            let planning = PlanningState::default();
+            let view = make_view(sim, &rules, &dummy, &custom_sounds, &planning, false);
+            let answer = FireAnswer {
+                target: TargetKind::Entity(target),
+                weapon_index: 0,
+                code: FireError::Ok,
+            };
+            let shooter = sim.substrate.entities.get(shooter).expect("shooter");
+            answer_reads_only_stamped(&view, shooter, &answer)
+        };
+        assert!(offered(&sim, victim), "a tank on the ground");
+        assert!(!offered(&sim, hidden), "an invisible tank");
+        sim.substrate
+            .entities
+            .get_mut(victim)
+            .expect("victim")
+            .set_on_bridge(true);
+        assert!(!offered(&sim, victim), "a tank on a bridge deck");
     }
 
     #[test]

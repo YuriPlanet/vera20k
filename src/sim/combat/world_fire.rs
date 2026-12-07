@@ -330,27 +330,47 @@ fn admit_attacker_fire<'r>(
             ),
         )
     } else if let Some(answer) = decided {
-        // Debug builds choose again and check the choice matches.
-        debug_assert_eq!(
-            combat_weapon::select_weapon_against(
-                rules,
-                firer,
-                obj,
-                &combat_weapon::attacker_facts(firer, obj),
-                Some(&snap.target),
-                &world.substrate.entities,
-                &world.terrain_objects,
-                world.map.overlay_grid.as_ref(),
-                world.session.binary_frame(),
-                &world.interner,
-                world.map.resolved_terrain.as_ref(),
-                fog_enabled.then_some(&world.house_alliances),
-            )
-            .map(|(index, _)| index),
-            Some(answer.weapon_index),
-            "the weapon Phase 3 chose for {} no longer holds",
-            snap.stable_id
-        );
+        // Debug builds choose again, apart from the shared Dummy so that they
+        // run as release builds do, and check the choice matches and writes
+        // no Dummy word, as Phase 3's did not.
+        #[cfg(debug_assertions)]
+        {
+            let choose = || {
+                combat_weapon::select_weapon_against(
+                    rules,
+                    firer,
+                    obj,
+                    &combat_weapon::attacker_facts(firer, obj),
+                    Some(&snap.target),
+                    &world.substrate.entities,
+                    &world.terrain_objects,
+                    world.map.overlay_grid.as_ref(),
+                    world.session.binary_frame(),
+                    &world.interner,
+                    world.map.resolved_terrain.as_ref(),
+                    fog_enabled.then_some(&world.house_alliances),
+                )
+                .map(|(index, _)| index)
+            };
+            let (index, touched) = match world.map.resolved_terrain.as_ref() {
+                Some(terrain) => {
+                    let (index, _, touched) = terrain.shared_cell_dummy().detached_touches(choose);
+                    (index, touched)
+                }
+                None => (choose(), false),
+            };
+            debug_assert_eq!(
+                index,
+                Some(answer.weapon_index),
+                "the weapon Phase 3 chose for {} no longer holds",
+                snap.stable_id
+            );
+            debug_assert!(
+                !touched,
+                "the weapon choice for {} now writes the Dummy",
+                snap.stable_id
+            );
+        }
         (
             answer.weapon_index,
             combat_weapon::resolve_weapon_index_against(
@@ -489,15 +509,31 @@ fn admit_attacker_fire<'r>(
         snap.building_shot?;
         fire_error::FireError::Ok
     } else if let Some(answer) = decided {
-        // Debug builds ask again and check the answer matches.
+        // Debug builds ask again, apart from the shared Dummy, and check the
+        // answer matches and writes no Dummy word.
         #[cfg(debug_assertions)]
         {
-            let mut code = None;
-            subject(&*world, &mut |s| code = Some(s.fire_error(true)));
+            let ask = || {
+                let mut code = None;
+                subject(&*world, &mut |s| code = Some(s.fire_error(true)));
+                code
+            };
+            let (code, touched) = match world.map.resolved_terrain.as_ref() {
+                Some(terrain) => {
+                    let (code, _, touched) = terrain.shared_cell_dummy().detached_touches(ask);
+                    (code, touched)
+                }
+                None => (ask(), false),
+            };
             debug_assert_eq!(
                 code,
                 Some(answer.code),
                 "the fire code Phase 3 found for {} no longer holds",
+                snap.stable_id
+            );
+            debug_assert!(
+                !touched,
+                "the fire code for {} now writes the Dummy",
                 snap.stable_id
             );
         }
