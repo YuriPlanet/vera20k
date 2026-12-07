@@ -927,12 +927,11 @@ and layout rect reports pass the command filter; tapping **Close** queues a
 return to Replays (`ReturnToReplays`) or exit live watching
 (`keep_running_for_exit`).
 
-When a structure, defence or superweapon is ready to place or fire,
-`app::mobile_hud` publishes `"factoryReady"` and `"superReady"` (alongside tab
-`"flash"` flags) and `TouchHud.kt` blinks the corresponding control between
-`PanelColor` and `ActiveColor` on a fixed 1.33 s cycle (665 ms lit, 665 ms
-idle, driven by `SystemClock.uptimeMillis()` independent of simulation speed).
-With its drawer closed, the Build (`ic_hud_factory`) or Powers
+When a structure, defence or online superweapon is ready to place or fire,
+`app::mobile_hud` publishes `"factoryReady"` and `"superReady"`, and
+`TouchHud.kt` blinks the corresponding control between `PanelColor` and
+`ActiveColor` on a fixed 1.33 s cycle (665 ms lit, 665 ms idle, driven by
+`SystemClock.uptimeMillis()` independent of simulation speed). With its drawer closed, the Build (`ic_hud_factory`) or Powers
 (`ic_hud_powers`) dock key blinks; with Build open, a ready Structures or
 Defences row blinks its own background box, or the inactive tab holding it
 blinks; with Powers open, each ready superweapon row blinks.

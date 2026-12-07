@@ -540,6 +540,14 @@ impl App {
                                 state,
                                 crate::app::shell_main_menu::ClientStep::ReturnToReplays,
                             );
+                        } else {
+                            run.exit();
+                            return RuntimeServiceResult {
+                                quit_requested: true,
+                                main_tick_admitted,
+                                screen_shake_offset,
+                                ..Default::default()
+                            };
                         }
                     }
                     crate::app::mobile_hud::LeaveRequest::Watching => {
@@ -599,6 +607,14 @@ impl App {
                             state,
                             crate::app::shell_main_menu::ClientStep::ReturnToReplays,
                         );
+                    } else {
+                        run.exit();
+                        return RuntimeServiceResult {
+                            quit_requested: true,
+                            main_tick_admitted,
+                            screen_shake_offset,
+                            ..Default::default()
+                        };
                     }
                 }
                 crate::app::mobile_hud::LeaveRequest::Watching => {

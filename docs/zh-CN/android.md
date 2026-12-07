@@ -304,7 +304,7 @@ Android 上战场填满窗口，因此屏幕的挖孔与圆角弧覆盖游戏绘
 
 顶部栏、分类栏、建造标签页与 **Base**、**Alert** 按钮采用 44 dp 的 Material Symbols 矢量图标（`ic_hud_*.xml`），随当前阵营配色板着色并保留本地化的无障碍标签（`contentDescription` 与 `tooltipText`）。资金与电力拆分为独立图标块（盟军用 `ic_hud_money`，苏军与尤里用 `ic_hud_ruble`，资金按区域格式显示；电力用 `ic_hud_power` 显示 `out / drain`，低电时切为警告色），**Repair** 与 **Sell** 也置于分类栏中各分类切换键旁。在回放播放与实时观战期间（`"replay"` / `"watching"`），分类栏与抽屉都会隐藏（回放时同时隐藏 **Chat**），右上角 **Menu** 图标切为 **Close**（`ic_hud_close`），命令过滤器仅放行 `Menu`、`Pan`、`Base`、`Event` 及布局矩形上报；点按 **Close** 会在 `app::mobile_hud` 中记下 `LeaveRequest`（`Replay` 或 `Watching`），由 `frame.rs` 消费以返回回放列表（`ReturnToReplays`）或退出实时观战（`keep_running_for_exit`）。
 
-当建筑、防御或超级武器就绪可放置或释放时，`app::mobile_hud` 会发布 `"factoryReady"` 与 `"superReady"`（以及标签页的 `"flash"` 标志），`TouchHud.kt` 按固定 1.33 秒周期（亮 665 ms、暗 665 ms，基于 `SystemClock.uptimeMillis()`，不受模拟倍速影响）在 `PanelColor` 与 `ActiveColor` 之间闪烁对应控件。抽屉关闭时，分类栏中的建造（`ic_hud_factory`）或超武（`ic_hud_powers`）键闪烁；建造抽屉打开时，就绪的建筑/防御行闪烁自身背景框，若就绪项在另一标签页则对应未激活标签页闪烁；超武抽屉打开时，每个就绪的超武行闪烁。
+当建筑、防御或在线超级武器就绪可放置或释放时，`app::mobile_hud` 会发布 `"factoryReady"` 与 `"superReady"`，`TouchHud.kt` 按固定 1.33 秒周期（亮 665 ms、暗 665 ms，基于 `SystemClock.uptimeMillis()`，不受模拟倍速影响）在 `PanelColor` 与 `ActiveColor` 之间闪烁对应控件。抽屉关闭时，分类栏中的建造（`ic_hud_factory`）或超武（`ic_hud_powers`）键闪烁；建造抽屉打开时，就绪的建筑/防御行闪烁自身背景框，若就绪项在另一标签页则对应未激活标签页闪烁；超武抽屉打开时，每个就绪的超武行闪烁。
 
 | 区域 | 图标资源 | 对应功能 |
 |---|---|---|

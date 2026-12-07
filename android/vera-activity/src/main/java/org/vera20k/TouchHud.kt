@@ -13,6 +13,7 @@ import android.os.Handler
 import android.os.Looper
 import android.text.Layout
 import android.text.TextUtils
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.RoundedCorner
@@ -64,14 +65,16 @@ internal class TouchHud(
     private var renderedTab = -1
     private var drawerRequiredWidth = 0
     private var flashing = false
+    private var lastFlashLit = false
     private var tabDesiredWidth = 0
     private val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = 13f * resources.displayMetrics.scaledDensity
+        textSize = sp(13f)
     }
     private val detailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = 11f * resources.displayMetrics.scaledDensity
+        textSize = sp(11f)
     }
     private var appliedPalette = hudPalette
+    private var appliedSide = ""
     private var hudLang = ""
     private var hudContext: Context = context
     private val labeledButtons = mutableListOf<Pair<TextView, Int>>()
@@ -96,7 +99,7 @@ internal class TouchHud(
     private val powerValue = valueText()
     private val powerBlock = row().apply {
         background = hudBackground(PanelColor)
-        setPadding(dp(4), 0, dp(8), 0)
+        setPaddingRelative(dp(4), 0, dp(8), 0)
         addView(powerIcon, LinearLayout.LayoutParams(dp(24), dp(44)))
         addView(powerValue, wrap())
     }
@@ -104,7 +107,7 @@ internal class TouchHud(
     private val moneyValue = valueText()
     private val moneyBlock = row().apply {
         background = hudBackground(PanelColor)
-        setPadding(dp(4), 0, dp(8), 0)
+        setPaddingRelative(dp(4), 0, dp(8), 0)
         addView(moneyIcon, LinearLayout.LayoutParams(dp(24), dp(44)))
         addView(moneyValue, wrap())
     }
@@ -178,6 +181,9 @@ internal class TouchHud(
         override fun run() {
             if (!foreground) return
             val wire = readState().orEmpty()
+            val pictureWait = drawer.isShown && waitingPictures.isNotEmpty() &&
+                (panel == Panel.Build || panel == Panel.Powers)
+            val flashFlip = flashing && flashLit() != lastFlashLit
             if (wire != lastWire) {
                 lastWire = wire
                 state = if (wire.isEmpty()) JSONObject() else JSONObject(wire)
@@ -185,12 +191,10 @@ internal class TouchHud(
                 if (playing && !nowPlaying) resetMatch()
                 playing = nowPlaying
                 render()
-            } else if (drawer.isShown && waitingPictures.isNotEmpty() &&
-                (panel == Panel.Build || panel == Panel.Powers)
-            ) {
-                panel?.let(::renderPanel)
-            } else if (flashing) {
+            } else if (flashFlip) {
                 render()
+            } else if (pictureWait) {
+                panel?.let(::renderPanel)
             }
             main.postDelayed(
                 this,
@@ -330,8 +334,8 @@ internal class TouchHud(
         if (hudLang.isNotEmpty()) {
             hudContext = localizedContext(hudLang)
         }
-        titlePaint.textSize = 13f * resources.displayMetrics.scaledDensity
-        detailPaint.textSize = 11f * resources.displayMetrics.scaledDensity
+        titlePaint.textSize = sp(13f)
+        detailPaint.textSize = sp(11f)
         layoutTabs()
         drawerRequiredWidth = 0
         cancelDockDrag()
@@ -339,6 +343,9 @@ internal class TouchHud(
             wideScreen && !state.optBoolean("observer") && !state.optBoolean("replay") &&
                 !state.optBoolean("watching"),
         )
+        if (drawer.isShown) {
+            panel?.let(::renderPanel)
+        }
         placeControls()
     }
 
@@ -622,6 +629,7 @@ internal class TouchHud(
         val displayed = panel?.takeIf { !observer && !aiming }
         drawer.show(displayed != null)
         val lit = flashLit()
+        lastFlashLit = lit
         listOf(build, orders, teams, units, powers).forEachIndexed { i, button ->
             val selected = displayed?.ordinal == i
             val flash = when (i) {
@@ -785,9 +793,12 @@ internal class TouchHud(
     }
 
     private fun applyPalette(side: String) {
-        moneyIcon.setImageResource(
-            if (side == "allied") R.drawable.ic_hud_money else R.drawable.ic_hud_ruble,
-        )
+        if (side != appliedSide) {
+            appliedSide = side
+            moneyIcon.setImageResource(
+                if (side == "allied") R.drawable.ic_hud_money else R.drawable.ic_hud_ruble,
+            )
+        }
         val next = HudPalette.forSide(side)
         if (next == appliedPalette && next == hudPalette) return
         hudPalette = next
@@ -855,11 +866,6 @@ internal class TouchHud(
         rememberDrawerWidth(data)
     }
 
-    /**
-     * Measure the widest title/detail this panel has shown so far and let the
-     * drawer grow to it, up to the soft cap. Monotonic so paging or unlocking a
-     * building never makes the drawer jump narrower.
-     */
     private fun readyBuildTabs(): BooleanArray {
         val ready = BooleanArray(4)
         state.optJSONArray("items")?.objects()?.forEach { item ->
@@ -875,6 +881,11 @@ internal class TouchHud(
     private fun flashLit(): Boolean =
         (android.os.SystemClock.uptimeMillis() / 665L) % 2L == 0L
 
+    /**
+     * Measure the widest title/detail this panel has shown so far and let the
+     * drawer grow to it, up to the soft cap. Monotonic so paging or unlocking a
+     * building never makes the drawer jump narrower.
+     */
     private fun rememberDrawerWidth(rows: List<Row>) {
         var required = minOf(tabDesiredWidth, dp(DRAWER_SOFT_MAX_DP))
         for (row in rows) {
@@ -891,13 +902,8 @@ internal class TouchHud(
         }
     }
 
-    /**
-     * Give the four tabs widths proportional to their text, but never below the
-     * 44 dp touch target. A long label wraps to two lines inside its share
-     * instead of widening the drawer past the soft cap.
-     */
+    /** Four equal 44 dp icon tabs plus the drawer's 8 dp horizontal padding: constant 184 dp. */
     private fun layoutTabs() {
-        // Four 44 dp icon targets plus the drawer's 8 dp padding: constant 184 dp.
         for (index in 0 until tabs.childCount) {
             (tabs.getChildAt(index).layoutParams as LinearLayout.LayoutParams).weight = 1f
         }
@@ -1003,7 +1009,7 @@ internal class TouchHud(
         }
         Row(section, power.optString("name", section), hudContext.getString(status),
             picture = section, enabled = online && ready, progress = progress(power),
-            tap = { command("super", "section" to section) }, ready = ready)
+            tap = { command("super", "section" to section) }, ready = online && ready)
     }
 
     private fun renderInfo(objectInfo: JSONObject?) {
@@ -1086,6 +1092,7 @@ internal class TouchHud(
     private fun resetMatch() {
         cancelDockDrag()
         drawerRequiredWidth = 0
+        flashing = false
         camera.release()
         panel = null
         activeTab = 0
@@ -1101,7 +1108,7 @@ internal class TouchHud(
 
     private fun valueText() = text().apply {
         background = null
-        setPadding(dp(2), 0, dp(4), 0)
+        setPaddingRelative(dp(2), 0, dp(4), 0)
         maxLines = 1
     }
 
@@ -1156,6 +1163,8 @@ internal class TouchHud(
     private fun column() = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private fun wrap() = LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
     private fun dp(value: Int) = (value * resources.displayMetrics.density).roundToInt()
+    private fun sp(value: Float) =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, value, resources.displayMetrics)
 
     private fun text() = TextView(context).apply {
         setTextColor(TextColor)

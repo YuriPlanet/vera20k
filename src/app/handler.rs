@@ -2242,6 +2242,43 @@ impl App {
                     lines,
                 );
             }
+            ScreenPage::InGameShell(_)
+                if state
+                    .match_state
+                    .match_presentation
+                    .options_page
+                    .as_ref()
+                    .is_some_and(|page| page.dialog.shell_list_open()) =>
+            {
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
+                let rules = crate::app::shell_rules::active_rules(
+                    rules_source,
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
+                if let Some(layout) = crate::app::input::pause_menu::options_page_layout(
+                    &state.platform,
+                    &state.renderer,
+                    &state.frontend,
+                    &state.match_state,
+                    rules,
+                    &state.settings,
+                ) {
+                    let (x, y) = crate::app::frontend::skirmish_shell_render::in_game_shell_cursor(
+                        &state.platform,
+                        &state.renderer,
+                        &state.frontend.screen,
+                        &state.match_state,
+                        &state.settings,
+                    );
+                    if let Some(page) = state.match_state.match_presentation.options_page.as_mut() {
+                        page.dialog.shell_mouse_wheel(lines, x, y, &layout);
+                    }
+                }
+            }
             ScreenPage::InGameShell(_) | ScreenPage::Battlefield
                 if !state.match_state.paused()
                     && !crate::app::input::campaign_input::is_locked(&state.match_state) =>
