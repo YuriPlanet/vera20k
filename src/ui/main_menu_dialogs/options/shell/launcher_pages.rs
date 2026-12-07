@@ -140,6 +140,7 @@ pub(super) fn controls(
                 check(&mut row, left, x, y);
                 check(&mut row, right_id, right, y);
             }
+            check(&mut row, Check::ScrollWheelQueue, x, 252 + 5 * 24);
         }
         Category::Experimental => {
             // Enhancements' heading place, with its rows 28 pixels under it.

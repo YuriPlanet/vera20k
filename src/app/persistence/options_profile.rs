@@ -184,6 +184,11 @@ pub(crate) struct RetailOptionsProfile {
     /// camera, continuously (`app::input::camera::wheel_zoom`). Off by
     /// default; this is a local camera preference.
     mouse_wheel_zoom: bool,
+    /// `[VERA] ScrollWheelQueue=`: let the mouse wheel increment or decrement
+    /// a mobile unit's production queue when hovering its cameo
+    /// (`app::input::dispatch::sidebar_cameo_wheel`). On by default; turning it
+    /// off restores gamemd's strip-only mouse wheel scrolling.
+    scroll_wheel_queue: bool,
     /// `[VERA] TouchControls=`: Android's battles play with the touch
     /// overlay (`app::mobile_hud`) in place of the sidebar and the command
     /// bar. Read as each battle begins (`touch_hud::set_enabled`), so a change
@@ -518,6 +523,7 @@ impl Default for RetailOptionsProfile {
             skip_intro: false,
             show_string_keys: false,
             mouse_wheel_zoom: false,
+            scroll_wheel_queue: false,
             touch_controls: true,
             right_click_orders: false,
             lock_cursor: false,
@@ -588,7 +594,7 @@ pub(crate) struct FormattedProfileSections {
     pub(crate) audio: [(&'static str, String); 7],
     pub(crate) network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
-    pub(crate) vera: [(&'static str, String); 60],
+    pub(crate) vera: [(&'static str, String); 61],
 }
 
 impl RetailOptionsLoad {
@@ -834,6 +840,7 @@ impl RetailOptionsProfile {
             self.skip_intro = vera.read_bool("SkipIntro", legacy_skip);
             self.show_string_keys = vera.read_bool("ShowStringKeys", self.show_string_keys);
             self.mouse_wheel_zoom = vera.read_bool("MouseWheelZoom", self.mouse_wheel_zoom);
+            self.scroll_wheel_queue = vera.read_bool("ScrollWheelQueue", self.scroll_wheel_queue);
             self.touch_controls = vera.read_bool("TouchControls", self.touch_controls);
             self.right_click_orders = vera.read_bool("RightClickOrders", self.right_click_orders);
             // A `LockCursor=yes` from before the lock held only during a match
@@ -1096,6 +1103,10 @@ impl RetailOptionsProfile {
                 (
                     "MouseWheelZoom",
                     format_bool(self.mouse_wheel_zoom).to_string(),
+                ),
+                (
+                    "ScrollWheelQueue",
+                    format_bool(self.scroll_wheel_queue).to_string(),
                 ),
                 (
                     "TouchControls",
@@ -1453,6 +1464,9 @@ impl RetailOptionsProfile {
     pub(crate) fn mouse_wheel_zoom(&self) -> bool {
         self.mouse_wheel_zoom
     }
+    pub(crate) fn scroll_wheel_queue(&self) -> bool {
+        self.scroll_wheel_queue
+    }
     #[cfg(target_os = "android")]
     pub(crate) fn touch_controls(&self) -> bool {
         self.touch_controls
@@ -1686,6 +1700,7 @@ macro_rules! stored_box {
             #[cfg(target_os = "android")]
             C::Ra2Mode => $($borrow)+ $profile.ra2_mode,
             C::MouseWheelZoom => $($borrow)+ $profile.mouse_wheel_zoom,
+            C::ScrollWheelQueue => $($borrow)+ $profile.scroll_wheel_queue,
             #[cfg(target_os = "android")]
             C::TouchControls => $($borrow)+ $profile.touch_controls,
             C::RightClickOrders => $($borrow)+ $profile.right_click_orders,
@@ -2771,6 +2786,30 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         let written = profile.transform_settings(&written);
         let reloaded = load_snapshot(&startup, &written).retained_profile;
         assert!(!reloaded.mouse_wheel_zoom);
+        assert!(String::from_utf8_lossy(&written).contains("Unowned=keep"));
+    }
+
+    #[test]
+    fn scroll_wheel_queue_preference_defaults_off_and_round_trips() {
+        let startup = RetailStartupOptions::default();
+        assert!(
+            !load_snapshot(&startup, b"")
+                .retained_profile
+                .scroll_wheel_queue
+        );
+        let input = b"[VERA]\nScrollWheelQueue=yes\nUnowned=keep\n";
+        let mut profile = load_snapshot(&startup, input).retained_profile;
+        assert!(profile.scroll_wheel_queue);
+        let written = profile.transform_settings(input);
+        assert!(
+            load_snapshot(&startup, &written)
+                .retained_profile
+                .scroll_wheel_queue
+        );
+        profile.scroll_wheel_queue = false;
+        let written = profile.transform_settings(&written);
+        let reloaded = load_snapshot(&startup, &written).retained_profile;
+        assert!(!reloaded.scroll_wheel_queue);
         assert!(String::from_utf8_lossy(&written).contains("Unowned=keep"));
     }
 

@@ -626,6 +626,7 @@ mod tests {
             (C::YrOriginalStyle, true),
             (C::SkipIntro, true),
             (C::MouseWheelZoom, true),
+            (C::ScrollWheelQueue, true),
             (C::ShiftQueue, true),
         ] {
             profile.tick_box(id, on);
@@ -637,6 +638,7 @@ mod tests {
         assert!(booleans[C::YrOriginalStyle]);
         assert!(booleans[C::SkipIntro]);
         assert!(booleans[C::MouseWheelZoom]);
+        assert!(booleans[C::ScrollWheelQueue]);
         assert!(booleans[C::ShiftQueue]);
     }
 }
