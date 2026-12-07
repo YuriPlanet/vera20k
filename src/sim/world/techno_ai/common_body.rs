@@ -571,17 +571,17 @@ pub(super) fn self_heal_step(
                 ),
         )
     };
-    let current = entity.health.current();
-    let crate_heal = if crate_heal_frame && current > 0 && current < object.strength {
-        entity
-            .seldom
-            .crate_multipliers
-            .heal_amount(object.strength)
-            .min(object.strength - current)
+    let crate_heal = if crate_heal_frame {
+        entity.seldom.crate_multipliers.heal_amount(object.strength)
     } else {
         0
     };
-    let amount = amount.saturating_add(crate_heal);
+    let amount = crate::sim::crates::with_crate_heal(
+        amount,
+        crate_heal,
+        entity.health.current(),
+        object.strength,
+    );
     if amount == 0 {
         return false;
     }

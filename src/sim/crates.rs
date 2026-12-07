@@ -44,7 +44,7 @@ pub(crate) use speed::apply_speed_crate;
 pub(crate) use effects::{Multiplier, apply_multiplier_crate};
 
 pub(crate) use effects::CrateMultipliers;
-pub(crate) use effects::HEAL_PERIOD;
+pub(crate) use effects::{HEAL_PERIOD, with_crate_heal};
 pub use effects::{UPGRADE_KINDS, UpgradeKind};
 pub(crate) use pickup::{crate_pickup_due, pickup_crate};
 pub(crate) use runtime::tick_crate_regeneration;

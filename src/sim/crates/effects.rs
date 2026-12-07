@@ -416,6 +416,17 @@ pub(crate) fn apply_multiplier_crate(
     changed_owners
 }
 
+/// The self-heal step's amount with the Healing crates' `crate_heal` (VERA's
+/// Extra Upgrade Crates) at `current` of `strength` hit points: the stock
+/// pulse alone without one, else both together up to Strength, so a frame
+/// where both heal never lifts an object past it.
+pub(crate) fn with_crate_heal(amount: i32, crate_heal: i32, current: i32, strength: i32) -> i32 {
+    if crate_heal <= 0 || current <= 0 || current >= strength {
+        return amount;
+    }
+    amount.saturating_add(crate_heal).min(strength - current)
+}
+
 /// VERA's Extra Upgrade Crates: the Range, Rate of Fire, HP or Healing
 /// crate for every object strictly inside the radius below `limit` crates
 /// of `kind`, walked as the Armor arm walks them. HP multiplies the Armor
@@ -1394,5 +1405,18 @@ mod extra_upgrade_tests {
         assert_eq!(m.heal_amount(10), 1);
         assert_eq!(m.levels(), [0; STOCK_UPGRADE_KINDS]);
         assert_eq!(m.extra_levels(), [2, 1, 0, 1]);
+    }
+
+    /// A Healing crate's heal on the stock self-heal pulse's frame stops at
+    /// Strength, so the pulse (which runs while below it) cannot lift an
+    /// object past it; without a crate heal the stock amount is untouched.
+    #[test]
+    fn healing_crates_and_the_stock_pulse_stop_at_strength() {
+        assert_eq!(with_crate_heal(1, 7, 99, 100), 1);
+        assert_eq!(with_crate_heal(1, 7, 80, 100), 8);
+        assert_eq!(with_crate_heal(0, 7, 96, 100), 4);
+        assert_eq!(with_crate_heal(1, 0, 99, 100), 1);
+        assert_eq!(with_crate_heal(1, 7, 100, 100), 1);
+        assert_eq!(with_crate_heal(0, 7, 0, 100), 0);
     }
 }
