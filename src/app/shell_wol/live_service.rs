@@ -72,9 +72,13 @@ use responses::{
     validate_online_identity,
 };
 pub(crate) use responses::{DecodedRelayGrant, decode_external_relay_grant};
-pub(super) use launcher_sign_in::{Offer as LauncherOffer, failed_note as launcher_failed_note};
+pub(super) use launcher_sign_in::{
+    Offer as LauncherOffer, VISIT_WAIT as LAUNCHER_VISIT_WAIT, failed_note as launcher_failed_note,
+};
 pub(crate) use launcher_sign_in::LauncherSignIn;
-pub(super) use sign_in::{launcher_offer, remembered_name};
+pub(super) use sign_in::{
+    expire_launcher_exchange, launcher_offer, launcher_pending, remembered_name,
+};
 use sign_in::{
     forget_deleted_account, forget_sign_in, remember_online_name, remember_sign_in, settings_dir,
     sign_in_credential,

@@ -14,9 +14,10 @@
 //! with a note, and the launcher's sign-in is dropped for the rest of the run;
 //! unticking Remember password drops it too.
 
-use crate::util::time::{Duration, Instant};
+use crate::util::time::Duration;
+#[cfg(any(test, not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))))]
 use serde_json::{Value, json};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 /// What the exchange gave: the name to sign in as and the token that signs
 /// in as it. Holds a secret, so it has no Debug.
@@ -24,9 +25,14 @@ pub(super) struct SignIn {
     lobby: String,
     name: String,
     token: String,
+    #[cfg(any(test, not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))))]
     account: bool,
 }
 
+#[cfg_attr(
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
+    allow(dead_code)
+)]
 enum State {
     /// No launcher sign-in, or none left.
     Idle,
@@ -42,6 +48,8 @@ enum State {
 pub(crate) enum Offer {
     /// Sign in as this name now, without the sign-in form.
     Auto(String),
+    /// The startup ticket exchange is still running; poll without blocking UI.
+    Pending,
     /// The launcher's sign-in did not work: the sign-in form, with a note.
     Failed,
     /// Nothing from the launcher: the sign-in form as usual.
@@ -50,7 +58,8 @@ pub(crate) enum Offer {
 
 struct Slot {
     state: State,
-    /// The next visit signs in by itself; leaving online turns it off.
+    /// The first online visit signs in by itself; once offered it turns off so
+    /// leaving or cancelling online shows the sign-in form instead of looping.
     auto: bool,
 }
 
@@ -62,10 +71,11 @@ impl Slot {
         }
     }
 
-    fn pending(&self) -> bool {
-        matches!(self.state, State::Pending { .. })
+    fn pending_for(&self, lobby: &str) -> bool {
+        matches!(&self.state, State::Pending { lobby: pending } if same_lobby(pending, lobby))
     }
 
+    #[cfg(any(test, not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))))]
     fn finish(&mut self, result: Option<SignIn>) {
         let State::Pending { lobby } = &self.state else {
             return;
@@ -78,6 +88,14 @@ impl Slot {
         };
     }
 
+    fn expire(&mut self, lobby: &str) {
+        if self.pending_for(lobby) {
+            self.state = State::Failed {
+                lobby: lobby.trim_end_matches('/').to_owned(),
+            };
+        }
+    }
+
     fn ready(&self, lobby: &str) -> Option<&SignIn> {
         match &self.state {
             State::Ready(sign_in) if same_lobby(&sign_in.lobby, lobby) => Some(sign_in),
@@ -88,11 +106,11 @@ impl Slot {
     fn offer(&mut self, lobby: &str) -> Offer {
         let offer = match &self.state {
             State::Ready(sign_in) if self.auto && same_lobby(&sign_in.lobby, lobby) => {
+                self.auto = false;
                 Offer::Auto(sign_in.name.clone())
             }
             State::Failed { lobby: failed } if same_lobby(failed, lobby) => Offer::Failed,
-            // Still exchanging after the wait: as good as failed for this visit.
-            State::Pending { lobby: pending } if same_lobby(pending, lobby) => Offer::Failed,
+            State::Pending { lobby: pending } if same_lobby(pending, lobby) => Offer::Pending,
             _ => Offer::None,
         };
         if offer == Offer::Failed {
@@ -106,6 +124,29 @@ impl Slot {
             .filter(|sign_in| sign_in.name.eq_ignore_ascii_case(nickname))
             .map(|sign_in| sign_in.token.clone())
     }
+
+    fn forget_for(&mut self, lobby: &str) -> bool {
+        let matches = match &self.state {
+            State::Ready(sign_in) => same_lobby(&sign_in.lobby, lobby),
+            State::Pending { lobby: active } | State::Failed { lobby: active } => {
+                same_lobby(active, lobby)
+            }
+            State::Idle => false,
+        };
+        if matches {
+            self.state = State::Idle;
+        }
+        matches
+    }
+
+    fn forget_name(&mut self, lobby: &str, nickname: &str) {
+        if self
+            .ready(lobby)
+            .is_some_and(|sign_in| sign_in.name.eq_ignore_ascii_case(nickname))
+        {
+            self.state = State::Idle;
+        }
+    }
 }
 
 fn same_lobby(a: &str, b: &str) -> bool {
@@ -115,26 +156,26 @@ fn same_lobby(a: &str, b: &str) -> bool {
 /// Process-lifetime owner of the launcher's one-shot sign-in ticket exchange
 /// and in-memory sign-in token (`FrontendState::launcher_sign_in`).
 pub(crate) struct LauncherSignIn {
-    shared: Arc<(Mutex<Slot>, Condvar)>,
+    shared: Arc<Mutex<Slot>>,
 }
 
 impl Default for LauncherSignIn {
     fn default() -> Self {
         Self {
-            shared: Arc::new((Mutex::new(Slot::new()), Condvar::new())),
+            shared: Arc::new(Mutex::new(Slot::new())),
         }
     }
 }
 
-/// How long an online visit waits for an exchange still under way.
-const VISIT_WAIT: Duration = Duration::from_secs(5);
+/// How long an online visit waits (non-blockingly) for an exchange still under way.
+pub(crate) const VISIT_WAIT: Duration = Duration::from_secs(5);
 /// The exchange's own limit, as the lobby worker's requests.
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 const EXCHANGE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(12);
 
 impl LauncherSignIn {
     fn slot(&self) -> MutexGuard<'_, Slot> {
-        self.shared.0.lock().unwrap_or_else(|e| e.into_inner())
+        self.shared.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Exchange the launcher's ticket, if the game was started with one, in the
@@ -173,18 +214,15 @@ impl LauncherSignIn {
                     let result = exchange(&lobby, &ticket.ticket, edition);
                     match &result {
                         Some(sign_in) => log::info!(
-                            "Launcher sign-in ready for {} ({})",
-                            sign_in.name,
+                            "Launcher sign-in ready ({})",
                             if sign_in.account { "account" } else { "guest" }
                         ),
                         None => log::warn!("The launcher's sign-in did not work"),
                     }
                     shared
-                        .0
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
                         .finish(result);
-                    shared.1.notify_all();
                 });
             if spawned.is_err() {
                 log::warn!("Could not start the launcher's sign-in");
@@ -194,24 +232,20 @@ impl LauncherSignIn {
         owner
     }
 
-    /// What the launcher's sign-in offers an online visit to `lobby`, waiting a
-    /// little for an exchange still under way.
+    /// Non-blocking snapshot of what the launcher's sign-in offers an online
+    /// visit to `lobby`.
     pub(super) fn offer(&self, lobby: &str) -> Offer {
-        let mut slot = self.slot();
-        let deadline = Instant::now() + VISIT_WAIT;
-        while slot.pending() {
-            let left = deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                break;
-            }
-            slot = self
-                .shared
-                .1
-                .wait_timeout(slot, left.into())
-                .unwrap_or_else(|e| e.into_inner())
-                .0;
-        }
-        slot.offer(lobby)
+        self.slot().offer(lobby)
+    }
+
+    /// Whether a ticket exchange for `lobby` is still running.
+    pub(super) fn pending(&self, lobby: &str) -> bool {
+        self.slot().pending_for(lobby)
+    }
+
+    /// Mark an exchange for `lobby` that outlived [`VISIT_WAIT`] as failed.
+    pub(super) fn expire(&self, lobby: &str) {
+        self.slot().expire(lobby);
     }
 
     /// The launcher's name on `lobby`, which the sign-in form offers like a
@@ -232,10 +266,22 @@ impl LauncherSignIn {
         self.slot().auto = false;
     }
 
-    /// The lobby refused the launcher's sign-in, or the player unticked Remember
-    /// password for it: no launcher sign-in for the rest of this run.
+    /// The lobby refused the launcher's sign-in: no launcher sign-in for the
+    /// rest of this run.
     pub(super) fn forget(&self) {
         self.slot().state = State::Idle;
+    }
+
+    /// Forget the launcher's sign-in if it belonged to `lobby`; returns true
+    /// when a launcher sign-in was dropped so callers leave unrelated
+    /// `Account.json` entries alone.
+    pub(super) fn forget_for(&self, lobby: &str) -> bool {
+        self.slot().forget_for(lobby)
+    }
+
+    /// Forget the launcher's sign-in when it matches `(lobby, nickname)`.
+    pub(super) fn forget_name(&self, lobby: &str, nickname: &str) {
+        self.slot().forget_name(lobby, nickname);
     }
 }
 
@@ -275,11 +321,13 @@ fn exchange(lobby: &str, ticket: &str, edition: &str) -> Option<SignIn> {
     parse(lobby, &serde_json::from_slice(&bytes).ok()?)
 }
 
+#[cfg(any(test, not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))))]
 fn request_body(ticket: &str, edition: &str) -> Value {
     json!({ "launch_ticket": ticket, "edition": edition })
 }
 
 /// The lobby's answer, when it names a valid name and token.
+#[cfg(any(test, not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))))]
 fn parse(lobby: &str, body: &Value) -> Option<SignIn> {
     let name = body["nickname"].as_str()?;
     let token = body["sign_in_token"].as_str()?;
@@ -370,16 +418,33 @@ mod tests {
     #[test]
     fn the_first_visit_signs_in_by_itself_and_later_ones_offer_the_name() {
         let mut slot = ready("Commander");
-        assert_eq!(slot.offer(LOBBY), Offer::Auto("Commander".into()));
-        assert_eq!(slot.offer("https://lobby.example/"), Offer::Auto("Commander".into()));
-        // Another lobby knows nothing of it.
+        // Another lobby knows nothing of it and does not spend the auto offer.
         assert_eq!(slot.offer("https://lobby.vera20k.org"), Offer::None);
         assert_eq!(slot.credential("https://lobby.vera20k.org", "Commander"), None);
-        // Left online: the form, with the launcher's name and token still on offer.
-        slot.auto = false;
+        // First visit on the matching lobby auto-signs-in once (trailing slash ignored).
+        assert_eq!(
+            slot.offer("https://lobby.example/"),
+            Offer::Auto("Commander".into())
+        );
+        // Subsequent visits show the form, with the launcher's name and token still on offer.
         assert_eq!(slot.offer(LOBBY), Offer::None);
         assert_eq!(slot.credential(LOBBY, "commander").as_deref(), Some(TOKEN));
         assert_eq!(slot.credential(LOBBY, "alice"), None);
+    }
+
+    #[test]
+    fn forget_for_and_forget_name_only_drop_matching_entries() {
+        let mut slot = ready("Commander");
+        assert!(!slot.forget_for("https://lobby.vera20k.org"));
+        assert!(slot.credential(LOBBY, "Commander").is_some());
+        slot.forget_name(LOBBY, "Alice");
+        assert!(slot.credential(LOBBY, "Commander").is_some());
+        slot.forget_name(LOBBY, "commander");
+        assert!(slot.credential(LOBBY, "Commander").is_none());
+
+        let mut slot = ready("Commander");
+        assert!(slot.forget_for("https://lobby.example/"));
+        assert!(!slot.forget_for(LOBBY));
     }
 
     #[test]
@@ -400,6 +465,8 @@ mod tests {
         slot.state = State::Pending {
             lobby: LOBBY.into(),
         };
+        assert_eq!(slot.offer(LOBBY), Offer::Pending);
+        slot.expire(LOBBY);
         assert_eq!(slot.offer(LOBBY), Offer::Failed);
         // Its late answer finds nothing waiting.
         slot.finish(parse(

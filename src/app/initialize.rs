@@ -468,8 +468,11 @@ impl App {
         }
         // The launcher's sign-in ticket, if any, is exchanged now in
         // the background (it lives a minute), for this start's edition.
-        // Sealed captures never consume a launcher ticket.
-        let launcher_sign_in = if capture_dimensions.is_none() {
+        // Captures, `-SPAWN`, and `-REPLAY` runs never consume a launcher ticket.
+        let launcher_sign_in = if capture_dimensions.is_none()
+            && !external_launch
+            && replay_retail_directory.is_none()
+        {
             crate::app::shell_wol::LauncherSignIn::start()
         } else {
             crate::app::shell_wol::LauncherSignIn::default()

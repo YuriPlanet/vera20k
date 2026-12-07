@@ -41,6 +41,12 @@ pub(super) fn request_service(
             ..
         } => {
             service.auth_attempt = service.auth_attempt.wrapping_add(1);
+            if !password.is_empty() {
+                state
+                    .frontend
+                    .launcher_sign_in
+                    .forget_name(&service.lobby, &nickname);
+            }
             // The launcher's name with no password signs in with the
             // launcher's sign-in (super::launcher_sign_in).
             let launcher = (!generated_guest && password.is_empty())
@@ -94,8 +100,9 @@ pub(super) fn request_service(
                 .send(http::Request::Account { attempt, request });
         }
         WolServiceRequest::ForgetSignIn => {
-            state.frontend.launcher_sign_in.forget();
-            forget_sign_in(settings_dir(state.config.game_config()), service)
+            if !state.frontend.launcher_sign_in.forget_for(&service.lobby) {
+                forget_sign_in(settings_dir(state.config.game_config()), service);
+            }
         }
         WolServiceRequest::ListChannels { kind, .. } => {
             let _ = service.requests.send(http::Request::Channels(kind));
@@ -209,6 +216,7 @@ pub(super) fn request_service(
                 service,
             );
             service.auth_attempt = service.auth_attempt.wrapping_add(1);
+            service.signing_in_launcher = false;
             if let Some(visit) = state.frontend.wol.as_mut() {
                 visit.authenticated = false;
                 visit.connected = false;

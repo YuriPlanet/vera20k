@@ -31,12 +31,12 @@ pub(in crate::app::shell_wol) fn remembered_name(
     launcher: &super::LauncherSignIn,
     game_config: Option<&GameConfig>,
 ) -> Option<String> {
-    let dir = game_config?.paths.settings_dir();
     let lobby = visit_lobby(wol)?;
     // The launcher's sign-in comes first; it signs in without a password too.
-    launcher
-        .name(&lobby)
-        .or_else(|| account::load(dir, &lobby).map(|remembered| remembered.name))
+    launcher.name(&lobby).or_else(|| {
+        let dir = game_config?.paths.settings_dir();
+        account::load(dir, &lobby).map(|remembered| remembered.name)
+    })
 }
 
 /// The lobby this visit signs in to.
@@ -56,6 +56,24 @@ pub(crate) fn launcher_offer(
     match visit_lobby(wol) {
         Some(lobby) => launcher.offer(&lobby),
         None => super::LauncherOffer::None,
+    }
+}
+
+/// Whether the startup ticket exchange for this visit's lobby is still running.
+pub(crate) fn launcher_pending(
+    wol: Option<&WolVisit>,
+    launcher: &super::LauncherSignIn,
+) -> bool {
+    visit_lobby(wol).is_some_and(|lobby| launcher.pending(&lobby))
+}
+
+/// Mark a still-running exchange for this visit's lobby as failed.
+pub(crate) fn expire_launcher_exchange(
+    wol: Option<&WolVisit>,
+    launcher: &super::LauncherSignIn,
+) {
+    if let Some(lobby) = visit_lobby(wol) {
+        launcher.expire(&lobby);
     }
 }
 
@@ -116,6 +134,7 @@ pub(super) fn forget_deleted_account(
     lobby: &str,
     name: &str,
 ) {
+    frontend.launcher_sign_in.forget_name(lobby, name);
     if let Some(dir) = settings_dir(game_config)
         && let Err(error) = account::forget(dir, lobby, Some(name))
     {

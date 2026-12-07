@@ -497,6 +497,11 @@ pub(super) enum Awaiting {
         ready: bool,
         list: Option<WolServerList>,
     },
+    /// Waiting non-blockingly for the background launcher-ticket exchange to
+    /// settle before opening the sign-in form or auto-connecting.
+    LauncherExchange {
+        deadline: Instant,
+    },
     /// `0x007864C0`'s wait: 100 ms polls with a 30 000 ms budget
     /// (`0x007865A4..0x007865CC`); running out fails silently.
     Connect {
@@ -806,7 +811,7 @@ impl WolVisit {
     pub(super) fn disconnect(&mut self) -> WolStep {
         match std::mem::take(&mut self.awaiting) {
             // 0x00797640 returns 1: the login flow returns -2.
-            Awaiting::Servers { .. } => WolStep::Leave(-2),
+            Awaiting::Servers { .. } | Awaiting::LauncherExchange { .. } => WolStep::Leave(-2),
             // 0x007864C0 fails silently; 0x00786EF0 shows [0xB77AD0].
             Awaiting::Connect { .. } => {
                 self.requests.push(WolServiceRequest::CancelWait);
@@ -930,6 +935,14 @@ fn after_server_list(state: &mut AppState) {
                     None => WolStep::AutoLoginFailed,
                 };
                 apply(state, step);
+                return;
+            }
+            super::live_service::LauncherOffer::Pending => {
+                let visit = state.frontend.wol.as_mut().expect("WOL visit");
+                visit.awaiting = Awaiting::LauncherExchange {
+                    deadline: Instant::now() + super::live_service::LAUNCHER_VISIT_WAIT,
+                };
+                apply(state, WolStep::Wait("TXT_CONNECTING_SERVER"));
                 return;
             }
             super::live_service::LauncherOffer::Failed => {
@@ -1887,6 +1900,28 @@ pub(super) fn box_command(state: &mut AppState, answer: usize) {
 /// The connect and locale waits' silent limit; returns its deadline while
 /// one runs.
 fn poll_deadline(state: &mut AppState) -> Option<Instant> {
+    let awaiting = state.frontend.wol.as_ref()?.awaiting.clone();
+    if let Awaiting::LauncherExchange { deadline } = awaiting {
+        let now = Instant::now();
+        if super::live_service::launcher_pending(
+            state.frontend.wol.as_ref(),
+            &state.frontend.launcher_sign_in,
+        ) {
+            if now < deadline {
+                return Some((now + Duration::from_millis(50)).min(deadline));
+            }
+            super::live_service::expire_launcher_exchange(
+                state.frontend.wol.as_ref(),
+                &state.frontend.launcher_sign_in,
+            );
+        }
+        if let Some(visit) = state.frontend.wol.as_mut() {
+            visit.awaiting = Awaiting::Nothing;
+        }
+        after_server_list(state);
+        state.platform.window.request_redraw();
+        return None;
+    }
     let visit = state.frontend.wol.as_mut()?;
     let deadline = match visit.awaiting {
         Awaiting::Connect { deadline } | Awaiting::Locale { deadline } => deadline,

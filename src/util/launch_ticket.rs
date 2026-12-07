@@ -15,6 +15,7 @@ use std::sync::Mutex;
 pub const TICKET_ENV: &str = "VERA20K_LAUNCH_TICKET";
 /// The lobby the ticket belongs to; the same variable that points the game
 /// at that lobby.
+#[cfg(any(test, not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))))]
 const LOBBY_ENV: &str = "VERA20K_LOBBY_URL";
 
 /// The ticket and the lobby that minted it, as the environment named it.
@@ -24,7 +25,16 @@ pub struct LaunchTicket {
     pub lobby: String,
 }
 
-static TICKET: Mutex<Option<LaunchTicket>> = Mutex::new(None);
+enum Stored {
+    Empty,
+    Ready(LaunchTicket),
+    #[cfg(any(test, not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))))]
+    Malformed,
+    #[cfg(any(test, not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))))]
+    MissingLobby,
+}
+
+static TICKET: Mutex<Stored> = Mutex::new(Stored::Empty);
 
 /// Take the launch ticket out of the process environment and keep it here.
 ///
@@ -33,35 +43,43 @@ static TICKET: Mutex<Option<LaunchTicket>> = Mutex::new(None);
 /// Call it before the process starts any thread: it removes a variable from
 /// the environment, which must not race with another thread reading it.
 pub unsafe fn take_from_env() {
-    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     {
         let ticket = std::env::var_os(TICKET_ENV);
         if ticket.is_some() {
             // SAFETY: the caller promises that no other thread exists yet.
             unsafe { std::env::remove_var(TICKET_ENV) };
         }
-        let ticket = ticket.and_then(|value| value.into_string().ok());
+        let Some(raw_ticket) = ticket else {
+            return;
+        };
+        let ticket = raw_ticket.into_string().ok();
         let lobby = std::env::var(LOBBY_ENV).ok();
-        if let Some(found) = accepted(ticket, lobby) {
-            *TICKET.lock().unwrap_or_else(|e| e.into_inner()) = Some(found);
-        }
+        let stored = match ticket {
+            Some(ticket) => classify(Some(ticket), lobby),
+            None => Stored::Malformed,
+        };
+        *TICKET.lock().unwrap_or_else(|e| e.into_inner()) = stored;
     }
 }
 
-/// The ticket from the environment's values, when it has the server's shape
-/// (43 base64url characters) and a lobby to go to.
-fn accepted(ticket: Option<String>, lobby: Option<String>) -> Option<LaunchTicket> {
-    let ticket = ticket?;
-    let lobby = lobby?.trim().trim_end_matches('/').to_owned();
+/// Classify the environment's values without logging yet (`take_from_env` runs
+/// before `entry::init_logging`); [`take`] logs any rejection once logging is up.
+#[cfg(any(test, not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))))]
+fn classify(ticket: Option<String>, lobby: Option<String>) -> Stored {
+    let Some(ticket) = ticket else {
+        return Stored::Empty;
+    };
     if !valid_ticket(&ticket) {
-        log::warn!("The launcher's sign-in ticket is malformed; it is ignored");
-        return None;
+        return Stored::Malformed;
     }
+    let Some(lobby) = lobby.map(|lobby| lobby.trim().trim_end_matches('/').to_owned()) else {
+        return Stored::MissingLobby;
+    };
     if lobby.is_empty() {
-        log::warn!("The launcher's sign-in ticket names no lobby; it is ignored");
-        return None;
+        return Stored::MissingLobby;
     }
-    Some(LaunchTicket { ticket, lobby })
+    Stored::Ready(LaunchTicket { ticket, lobby })
 }
 
 /// The shape of a launch ticket: 32 random bytes as base64url.
@@ -72,9 +90,27 @@ pub fn valid_ticket(ticket: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
 }
 
-/// The ticket, once: whoever takes it spends it.
+/// The ticket, once: whoever takes it spends it. Logs any malformed startup
+/// ticket now that logging is initialized.
 pub fn take() -> Option<LaunchTicket> {
-    TICKET.lock().unwrap_or_else(|e| e.into_inner()).take()
+    let stored = std::mem::replace(
+        &mut *TICKET.lock().unwrap_or_else(|e| e.into_inner()),
+        Stored::Empty,
+    );
+    match stored {
+        Stored::Empty => None,
+        Stored::Ready(found) => Some(found),
+        #[cfg(any(test, not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))))]
+        Stored::Malformed => {
+            log::warn!("The launcher's sign-in ticket is malformed; it is ignored");
+            None
+        }
+        #[cfg(any(test, not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))))]
+        Stored::MissingLobby => {
+            log::warn!("The launcher's sign-in ticket names no lobby; it is ignored");
+            None
+        }
+    }
 }
 
 #[cfg(all(test, tests_util))]
@@ -85,14 +121,33 @@ mod tests {
 
     #[test]
     fn a_ticket_needs_the_servers_shape_and_a_lobby() {
-        let found = accepted(Some(TICKET.into()), Some("https://lobby.example/".into())).unwrap();
+        let Stored::Ready(found) =
+            classify(Some(TICKET.into()), Some("https://lobby.example/".into()))
+        else {
+            panic!("expected valid ticket");
+        };
         assert_eq!(found.ticket, TICKET);
         assert_eq!(found.lobby, "https://lobby.example");
-        assert!(accepted(Some(TICKET.into()), None).is_none());
-        assert!(accepted(Some(TICKET.into()), Some(" ".into())).is_none());
-        assert!(accepted(None, Some("https://lobby.example".into())).is_none());
-        assert!(accepted(Some("short".into()), Some("https://lobby.example".into())).is_none());
+        assert!(matches!(
+            classify(Some(TICKET.into()), None),
+            Stored::MissingLobby
+        ));
+        assert!(matches!(
+            classify(Some(TICKET.into()), Some(" ".into())),
+            Stored::MissingLobby
+        ));
+        assert!(matches!(
+            classify(None, Some("https://lobby.example".into())),
+            Stored::Empty
+        ));
+        assert!(matches!(
+            classify(Some("short".into()), Some("https://lobby.example".into())),
+            Stored::Malformed
+        ));
         let spaced = TICKET.replace('-', " ");
-        assert!(accepted(Some(spaced), Some("https://lobby.example".into())).is_none());
+        assert!(matches!(
+            classify(Some(spaced), Some("https://lobby.example".into())),
+            Stored::Malformed
+        ));
     }
 }

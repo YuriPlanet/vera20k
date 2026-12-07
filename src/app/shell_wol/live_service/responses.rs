@@ -107,12 +107,14 @@ pub(super) fn apply_response(
         {
             // The wait may have ended before its queued CancelWait reaches the worker.
             // Only a still-awaited session can set the current name or saved credentials.
+            service.signing_in_launcher = false;
             let password = std::mem::take(&mut state.frontend.wol_account.password);
             if !generated_guest {
                 if !password.is_empty() {
                     crate::util::android_credentials::save(&nickname, &password);
                 }
                 if let Some(token) = sign_in_token {
+                    state.frontend.launcher_sign_in.forget_for(&service.lobby);
                     remember_sign_in(
                         settings_dir(state.config.game_config()),
                         service,
@@ -200,6 +202,7 @@ pub(super) fn apply_response(
             }
         }
         http::Response::UpgradeRequired { attempt, message } if attempt == service.auth_attempt => {
+            service.signing_in_launcher = false;
             state.frontend.wol_account.password.clear();
             service_event(state, WolServiceEvent::Login(Err(0x8000_4005)));
             // The login has no lobby yet, so a chat line would be lost: the
