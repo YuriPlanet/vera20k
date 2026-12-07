@@ -95,8 +95,87 @@ ModelSize=247      ; body 的长度，单位 lepton，范围 1~1536
 
 ### 3.5 动画（可选）
 
-节点动画（位移、旋转、缩放）代替 HVA 帧：每个 HVA 帧导出一个关键帧。动画名字叫
-`body`、`turret`、`barrel1` 的分别给对应部件；没有按部件命名的，就用第一个动画。
+动画代替 HVA 帧。下面以 Blender 为例：把会动的零件拆成单独的物体，用父子关系挂好，
+直接给物体打关键帧。不要用骨架（Armature）、顶点权重和形态键（Shape Keys）。
+
+#### 3.5.1 搭层级
+
+```
+body              车体
+├── wheel_L1      子零件
+├── wheel_R1
+└── radar_pivot   Empty，当转轴
+    └── radar_dish
+turret            炮塔，和 body 平级
+└── gatling       子零件
+barrel            炮管，和 body 平级
+```
+
+1. 拆零件：Tab 进编辑模式，选中一个零件，`P` → Selection。
+2. 定转轴：选中轴心处的顶点，`Shift+S` → Cursor to Selected；回到物体模式，
+   Object → Set Origin → Origin to 3D Cursor。也可以在轴心放一个 Empty，把零件挂到
+   它下面，给 Empty 打关键帧。
+3. 起名：在大纲视图里把物体改名为 `body`、`turret`、`barrel`，不带 `.001` 这类后缀。
+   子零件用别的名字。
+4. 挂父子：先选子物体，再 Shift 选父物体，`Ctrl+P` → Object (Keep Transform)。
+5. `body`、`turret`、`barrel` 之间不做父子。
+
+#### 3.5.2 打关键帧
+
+1. 时间轴设成动画的帧数。8 帧的动画：Start = 1，End = 8。
+2. 选中物体按 `I`，给位置、旋转、缩放打关键帧。
+3. 第 1 帧放正常姿势。
+4. 循环动画的最后一帧不重复第 1 帧。8 帧转一圈的轮子：第 1 帧 0°，第 8 帧 315°。
+
+#### 3.5.3 给部件分动画
+
+部件用和它同名的动画（`body`、`turret`、`barrel1`……，不分大小写），没有就用第一个
+不叫部件名的动画。部件下面的子物体跟部件用同一个动画。
+
+- 只有一套动画：导出时 Animation Mode 选 **Scene**。
+- `body` 和 `turret` 各一套：
+  1. 打开 NLA 编辑器，在每个有动画的物体上点 **Push Down**。
+  2. 双击轨道改名：`body` 下面物体的轨道都叫 `body`，`turret` 下面的都叫 `turret`。
+  3. 导出时 Animation Mode 选 **Actions**，Bake & Merge → Merge Animation 选
+     **NLA Track Names**。
+
+#### 3.5.4 什么时候播
+
+| 动画 | 播放 |
+|---|---|
+| `body` | 单位移动时每 `WalkRate` 帧前进一帧；停下时每 `IdleRate` 帧前进一帧，`IdleRate=0` 时停在当前帧。这两个键写在 `rulesmd.ini` 的单位段。 |
+| `turret` | `body` 在第 0 帧时：开火和装填期间每帧前进一帧（加特林单位是转速大于 0 时）。`body` 不在第 0 帧时：跟 `body` 同帧。 |
+| `barrel` | 跟 `body` 同帧。 |
+| 影子 | 第 0 帧。 |
+
+移动时动的零件（轮子、雷达）放进 `body`。开火时动的零件做成 `turret` 的子物体、
+放进 `turret`，同时 `body` 不做动画。
+
+#### 3.5.5 导出
+
+**文件 → 导出 → glTF 2.0**：
+
+| 位置 | 设置 |
+|---|---|
+| Format | glTF Binary (.glb) |
+| Include → Limit to | 勾 Selected Objects，只选零件和 Empty |
+| Transform | 勾 +Y Up |
+| Data → Shape Keys | 不勾 |
+| Data → Skinning | 不勾 |
+| Data → Draco / Meshopt Compression | 不勾 |
+| Animation | 勾；Animation Mode 按 3.5.3 选 |
+| Animation → Sampling Animations | 勾，Sampling Rate = 1 |
+| Animation → Rest & Ranges → Use Current Frame as Object Rest Transformations | 不勾 |
+
+#### 3.5.6 已经用骨架做好的动画
+
+零件要用 `Ctrl+P` → Bone 挂在骨头上，不用顶点权重。导出前：
+
+1. 选中所有零件，Object → Animation → **Bake Action**：帧范围填动画的范围，勾
+   Visual Keying、Clear Constraints、Clear Parents，Bake Data 选 Object。
+2. 删除骨架。
+3. 把零件重新挂到 `body`、`turret`、`barrel` 下面：`Ctrl+P` → Object。这一步要求
+   `body`、`turret`、`barrel` 本身没有关键帧。
 
 ## 4. 例子二：给美国大兵换高清图片
 

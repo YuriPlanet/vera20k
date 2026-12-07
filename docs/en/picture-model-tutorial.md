@@ -97,9 +97,94 @@ by node name. Build one in a match to see it.
 
 ### 3.5 Animation (optional)
 
-Node animations (translation, rotation, scale) stand in for HVA frames: export one key
-per HVA frame. An animation named `body`, `turret` or `barrel1` drives that part; parts
-without one take the first animation.
+Animations stand in for HVA frames. The steps below use Blender: split the moving pieces
+into objects of their own, parent them, and keyframe the objects themselves. Don't use an
+armature, vertex weights or shape keys.
+
+#### 3.5.1 Build the hierarchy
+
+```
+body              the hull
+├── wheel_L1      child piece
+├── wheel_R1
+└── radar_pivot   an Empty as the pivot
+    └── radar_dish
+turret            the turret, beside body
+└── gatling       child piece
+barrel            the barrel, beside body
+```
+
+1. Split a piece: Tab into Edit Mode, select the piece, `P` → Selection.
+2. Set its pivot: select the vertices at the pivot, `Shift+S` → Cursor to Selected; back
+   in Object Mode, Object → Set Origin → Origin to 3D Cursor. Or put an Empty at the
+   pivot, parent the piece to it and keyframe the Empty.
+3. Name them: in the Outliner, rename the objects `body`, `turret` and `barrel`, without
+   a suffix such as `.001`. Give child pieces other names.
+4. Parent: select the child, then Shift-select the parent, `Ctrl+P` → Object (Keep
+   Transform).
+5. Don't parent `body`, `turret` and `barrel` to each other.
+
+#### 3.5.2 Keyframe
+
+1. Set the timeline to the animation's frames. For 8 frames: Start = 1, End = 8.
+2. Select an object and press `I` to key its location, rotation and scale.
+3. Put the normal pose on frame 1.
+4. In a loop, don't repeat frame 1 at the end. A wheel turning once in 8 frames: 0° on
+   frame 1, 315° on frame 8.
+
+#### 3.5.3 Give each part its animation
+
+A part takes the animation of its own name (`body`, `turret`, `barrel1`, ..., any case),
+else the first animation not named for a part. The child objects under a part take the
+part's animation.
+
+- One animation for everything: set Animation Mode to **Scene** when exporting.
+- One for `body` and one for `turret`:
+  1. In the NLA editor, click **Push Down** on each animated object.
+  2. Double-click the tracks to rename them: every track of an object under `body` is
+     `body`, every one under `turret` is `turret`.
+  3. When exporting, set Animation Mode to **Actions** and Bake & Merge → Merge
+     Animation to **NLA Track Names**.
+
+#### 3.5.4 When it plays
+
+| Animation | Playback |
+|---|---|
+| `body` | One frame every `WalkRate` frames while the unit moves; one every `IdleRate` frames while it stands, and with `IdleRate=0` it stays on its frame. Both keys go in the unit's `rulesmd.ini` section. |
+| `turret` | While `body` is on frame 0: one frame per game frame while it fires and reloads (a Gattling unit: while its rate is above 0). Otherwise: the `body`'s frame. |
+| `barrel` | The `body`'s frame. |
+| Shadow | Frame 0. |
+
+Put pieces that move while driving (wheels, radar) in `body`. Make pieces that move while
+firing children of `turret`, put them in `turret`, and give `body` no animation.
+
+#### 3.5.5 Export
+
+**File → Export → glTF 2.0**:
+
+| Where | Setting |
+|---|---|
+| Format | glTF Binary (.glb) |
+| Include → Limit to | Selected Objects on; select only the pieces and Empties |
+| Transform | +Y Up on |
+| Data → Shape Keys | off |
+| Data → Skinning | off |
+| Data → Draco / Meshopt Compression | off |
+| Animation | on; Animation Mode as in 3.5.3 |
+| Animation → Sampling Animations | on, Sampling Rate = 1 |
+| Animation → Rest & Ranges → Use Current Frame as Object Rest Transformations | off |
+
+#### 3.5.6 An animation already made with an armature
+
+The pieces must follow bones by `Ctrl+P` → Bone, not by vertex weights. Before
+exporting:
+
+1. Select all the pieces, Object → Animation → **Bake Action**: set the frame range to the
+   animation's, turn on Visual Keying, Clear Constraints and Clear Parents, and set Bake
+   Data to Object.
+2. Delete the armature.
+3. Parent the pieces under `body`, `turret` and `barrel` again: `Ctrl+P` → Object. This
+   needs `body`, `turret` and `barrel` to have no keyframes of their own.
 
 ## 4. Example two: an HD picture for the GI
 
