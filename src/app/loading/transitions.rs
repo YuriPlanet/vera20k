@@ -1300,7 +1300,37 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
                     let (theme, eva) = screen.as_ref().map_or((None, None), |screen| {
                         (screen.look.theme.clone(), screen.look.start_eva.clone())
                     });
+                    // Test only (test/dropship-online): VERA20K_TEST_DROPSHIP_PICKS=E1,GGI,...
+                    // fills the draft as clicks would.
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let screen = screen.map(|mut screen| {
+                        if let (Ok(picks), Some(runtime)) = (
+                            std::env::var("VERA20K_TEST_DROPSHIP_PICKS"),
+                            state.match_state.sim_runtime.runtime(),
+                        ) {
+                            let keys = runtime.simulation.session().dropship_loadouts();
+                            for id in picks.split(',').map(str::trim) {
+                                if let Some(ty) =
+                                    screen.candidates.iter().find(|ty| ty.id == id).cloned()
+                                {
+                                    screen.draft.add(keys, &runtime.resources.rules, &ty);
+                                }
+                            }
+                            log::info!(
+                                "Dropship test picks: {:?} sidebar={}",
+                                screen.draft.picks().map(|ty| ty.id.as_str()).collect::<Vec<_>>(),
+                                screen.column.is_some()
+                            );
+                        }
+                        screen
+                    });
                     state.match_state.dropship_screen = screen;
+                    // Test only (test/dropship-online): VERA20K_TEST_DROPSHIP_COMMIT=1 continues at once.
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if std::env::var_os("VERA20K_TEST_DROPSHIP_COMMIT").is_some() {
+                        let closed = crate::app::dropship_screen::commit(&mut state.match_state);
+                        log::info!("Dropship loadout: test commit, closed now: {closed}");
+                    }
                     if let Some(assets) = state.process_assets.manager() {
                         if let Some(theme) = theme {
                             let wall_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();

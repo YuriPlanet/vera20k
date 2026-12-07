@@ -866,6 +866,12 @@ impl crate::sim::world::Simulation {
             Some(ready) if phase.frames >= ready + start => {
                 loadouts.phase = None;
                 loadouts.phase_length = phase.frames;
+                // Test only (test/dropship-online).
+                log::info!(
+                    "Dropship loadout phase closed: ready at {:?}, {} frames",
+                    phase.ready_at,
+                    phase.frames
+                );
                 // The world starts now: every timer the scenario started
                 // counts from here. RESIDUAL: ore/ice growth, fog regrowth,
                 // VERA AI plans and Wasm module timers count the phase.
@@ -901,9 +907,18 @@ impl crate::sim::world::Simulation {
     ) -> usize {
         let candidates = self.dropship_candidates(rules, house);
         let houses = &mut self.houses;
-        self.session
+        let accepted = self
+            .session
             .dropship_loadouts_mut()
-            .commit(house, picks, &candidates, rules, houses)
+            .commit(house, picks, &candidates, rules, houses);
+        // Test only (test/dropship-online): the frame each House's picks land on.
+        log::info!(
+            "Dropship loadout record: house={} frame={} slots={} accepted={accepted}",
+            self.interner.resolve(house),
+            self.session.binary_frame(),
+            picks.len()
+        );
+        accepted
     }
 }
 
