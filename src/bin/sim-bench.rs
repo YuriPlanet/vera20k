@@ -1702,6 +1702,10 @@ fn main() -> Result<(), String> {
     );
     let (offered, reused) = runtime.simulation.fire_answer_counts();
     println!("fire_answers offered={offered} reused={reused}");
+    println!(
+        "finished_loops planned={}",
+        runtime.simulation.finished_loops_planned()
+    );
     if matches!(plan, Plan::Skirmish) {
         print_computer_houses(runtime, computers);
     }

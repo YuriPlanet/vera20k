@@ -368,3 +368,96 @@ fn a_peers_pending_voices_leave_its_frames_as_a_silent_peers() {
     let first_apart = silent.iter().zip(&voiced).position(|(a, b)| a != b);
     assert_eq!(first_apart, None, "the first frame that differs");
 }
+
+/// Phase 3 plans side by side the turn of an infantryman whose action's
+/// loop is over when the sequencer's default arm asks for the action
+/// playing, which `Do_Action` refuses: a walker's Walk, a standing man's
+/// Ready (`combat::parallel_fire`, the default arm). GIs and conscripts of
+/// two human houses walk to the middle of the field, stop four cells apart
+/// and fight; every frame ends as it does when each such man goes to the
+/// serial walk.
+#[test]
+fn finished_loops_stay_on_the_parallel_plan_with_the_same_frames() {
+    let Some(fixture) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let rules = &fixture.rules;
+    let fight = |serial: bool| {
+        crate::sim::combat::parallel_fire::serial_default_arm_for_test(serial);
+        let mut sim = standing_gis(rules, 0, true);
+        let mut orders = Vec::new();
+        for n in 0..6 {
+            for (kind, house, from, to) in [("E1", "Americans", 8, 14), ("E2", "Russians", 24, 18)] {
+                let id = sim
+                    .spawn_object(kind, house, 6 + 3 * n, from, 0, rules)
+                    .expect("a soldier spawns");
+                orders.push((house, id, 6 + 3 * n, to));
+            }
+        }
+        for (house, id, rx, ry) in orders {
+            let owner = sim.interner.intern(house);
+            crate::sim::world::command_schedule::queue_command(
+                &sim.session,
+                &mut sim.pending_commands,
+                &sim.local_commands,
+                &sim.dispatch_reserved_slots,
+                &mut sim.frame_command_admissions,
+                *sim.replaying_recorded_commands,
+                crate::sim::command::CommandEnvelope::new(
+                    owner,
+                    1,
+                    crate::sim::command::Command::Move {
+                        entity_id: id,
+                        target_rx: rx,
+                        target_ry: ry,
+                    },
+                ),
+            );
+        }
+        let mut loops_over = 0;
+        let hashes: Vec<u64> = (0..200)
+            .map(|_| {
+                frame(&mut sim, rules);
+                loops_over += finished_loops(&sim, rules);
+                sim.state_hash()
+            })
+            .collect();
+        crate::sim::combat::parallel_fire::serial_default_arm_for_test(false);
+        (hashes, loops_over, sim.finished_loops_planned())
+    };
+    let (planned, loops_over, side_by_side) = fight(false);
+    assert!(loops_over > 300, "{loops_over} loops over at a frame's end");
+    assert!(
+        side_by_side > 100,
+        "{side_by_side} finished loops planned side by side"
+    );
+    let (serial, _, none) = fight(true);
+    assert_eq!(none, 0, "the switch sends every finished loop to the serial walk");
+    let first_apart = planned.iter().zip(&serial).position(|(a, b)| a != b);
+    assert_eq!(first_apart, None, "the first frame that differs");
+}
+
+/// How many living infantrymen end the frame with their action's loop
+/// over and the sequencer's default arm next.
+fn finished_loops(sim: &Simulation, rules: &RuleSet) -> usize {
+    sim.substrate
+        .entities
+        .values()
+        .filter(|entity| entity.is_object_alive())
+        .filter_map(|entity| {
+            let doing = entity.mission_leaf.as_infantry()?.doing();
+            let count = sim
+                .interner
+                .animation_sequence_in_category(
+                    entity.type_ref(),
+                    crate::rules::object_type::ObjectCategory::Infantry,
+                    rules,
+                )?
+                .infantry_action(doing)?
+                .frames_per_facing;
+            (crate::sim::movement::infantry_action::sequencer_takes_default_arm(doing)
+                && entity.native_stage().value() >= count)
+                .then_some(())
+        })
+        .count()
+}

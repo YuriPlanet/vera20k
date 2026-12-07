@@ -226,6 +226,13 @@ impl Simulation {
     pub fn fire_answer_counts(&self) -> (u64, u64) {
         self.fire_answers.counts()
     }
+
+    /// How many infantrymen whose action's loop was over Phase 3 of the
+    /// object pass planned side by side so far, the sequencer's default arm
+    /// refused (`combat::parallel_fire`).
+    pub fn finished_loops_planned(&self) -> u64 {
+        self.fire_answers.finished_loops()
+    }
 }
 
 /// How many steady objects' AI visits were counted instead of run so far
