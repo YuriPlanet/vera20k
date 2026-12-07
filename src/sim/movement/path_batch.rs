@@ -136,7 +136,10 @@
 //! does not start, or stops searching, once the ones before it in its turn
 //! have made the budget's expansions. No-queue requests and recursions have
 //! no budget, so a mass order's first routes start within the cap whatever
-//! the jams around them.
+//! the jams around them. Nor does a re-path's search toward its redirect's
+//! cell (below): it searches to its end, as its Foot's own search did before
+//! the batch searched redirects, and only its expansions before that search
+//! count toward its turn's budget.
 //!
 //! A fourth sim-scale deviation (update order and route), pending
 //! side-by-side play, limits one urgency-2 re-path in a pass whose urgency-2
@@ -171,7 +174,7 @@
 //! instrumented run of the same map was a median of about ten cells longer
 //! than the straight distance, and up to about 400. Urgency-1 re-paths,
 //! no-queue requests and recursions have no limit; in that run the largest
-//! made 3,138, 1,471 and 1,221 expansions.
+//! made 3,138, 1,471 and 1,221 expansions. Nor do redirected searches.
 //!
 //! A code-2 re-path searches at the urgency its ladder asked when the Foot
 //! registered it, the frame native searched: 2 once the Foot's latched
@@ -1345,6 +1348,8 @@ impl Simulation {
                 (index < budgeted).then_some(usize::from(index >= repaths[0])),
             );
             let base = search_steps();
+            // Set when the search's Find_Path redirects: see batched_search.
+            let redirected_at = Cell::new(None);
             let search = |keep_searching: Option<&dyn Fn(u32) -> bool>| {
                 dummy.detached(|| {
                     batched_search(
@@ -1374,12 +1379,14 @@ impl Simulation {
                         counts,
                         Some(facts),
                         keep_searching,
+                        &redirected_at,
                     )
                 })
             };
             if index >= budgeted {
                 let answer = search(None);
-                return Some((answer, search_steps() - base, SearchEnd::Done));
+                let steps = search_steps() - base;
+                return Some((answer, steps, SearchEnd::Done, steps));
             }
             let repath = usize::from(index >= repaths[0]);
             let (limit, budget) = (limits[repath], bounds.pass[repath]);
@@ -1398,8 +1405,10 @@ impl Simulation {
                 end.get() == SearchEnd::Done
             }));
             let steps = search_steps() - base;
-            made[index].store(steps, Ordering::Relaxed);
-            Some((answer, steps, end.get()))
+            // A redirected re-path's own search counts toward no budget.
+            let counted = redirected_at.get().map_or(steps, |at| at - base);
+            made[index].store(counted, Ordering::Relaxed);
+            Some((answer, counted, end.get(), steps))
         };
         // Every thread starts on the searches, in their order, and goes on
         // to `beside`'s indices once none is left.
@@ -1417,8 +1426,8 @@ impl Simulation {
         );
         // Expansions the pass actually made, counted before the cut drops the
         // answers past the budget: that work was still done.
-        let expanded: u64 = searched.iter().flatten().map(|entry| entry.1).sum();
-        let largest = searched.iter().flatten().map(|entry| entry.1).max();
+        let expanded: u64 = searched.iter().flatten().map(|entry| entry.3).sum();
+        let largest = searched.iter().flatten().map(|entry| entry.3).max();
         // Each turn's cut, which depends on its re-paths' expansions alone: in
         // turn order a re-path is answered while the ones before it stay
         // under the budget.
@@ -1433,7 +1442,7 @@ impl Simulation {
             let mut steps = 0;
             for searched in &mut searched[start..end] {
                 if steps < budget {
-                    let &(_, made, how) = searched
+                    let &(_, made, how, _) = searched
                         .as_ref()
                         .expect("a re-path before the cut was searched");
                     assert_ne!(
@@ -1452,7 +1461,7 @@ impl Simulation {
             .into_iter()
             .map(|searched| match searched {
                 None => Turn::OverBudget,
-                Some((_, _, SearchEnd::AtLimit)) => Turn::Capped,
+                Some((_, _, SearchEnd::AtLimit, _)) => Turn::Capped,
                 Some((answer, ..)) => Turn::Searched(answer),
             })
             .collect();
@@ -1469,7 +1478,11 @@ impl Simulation {
 /// `id`'s search as its `request`'s Find_Path would run it now, without
 /// effects, toward the redirect's cell if Find_Path redirects, reading the
 /// batch's kept entry `facts`; `None` when it has nothing to answer, leaves
-/// the redirect to the Foot or `keep_searching` stopped it.
+/// the redirect to the Foot or `keep_searching` stopped it. A redirected
+/// search runs past `keep_searching`, as the Foot's own search ran before
+/// the batch searched redirects, and `redirected_at` takes
+/// [`search_steps`] as it starts, so its pass counts toward a re-path
+/// budget only the expansions before it.
 fn batched_search(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
@@ -1497,6 +1510,7 @@ fn batched_search(
     counts: &BlockerNeighborCounts,
     facts: Option<&EntryFacts>,
     keep_searching: Option<&dyn Fn(u32) -> bool>,
+    redirected_at: &Cell<Option<u64>>,
 ) -> Option<BatchedSearch> {
     let request = match request {
         WaitingRequest::Code2Ladder { urgency } => {
@@ -1559,8 +1573,12 @@ fn batched_search(
         None => request.destination,
         Some((0, 0)) => return None,
         Some(_) if search_reads(entities.get(id)?, interner, rules)?.nav_com => return None,
-        Some(near) => DriveCoord::from(cell_center(near.into(), 0)),
+        Some(near) => {
+            redirected_at.set(Some(search_steps()));
+            DriveCoord::from(cell_center(near.into(), 0))
+        }
     };
+    let keep_searching = keep_searching.filter(|_| redirected_at.get().is_none());
     let (found, read_own_cell) = foot_core_search(
         playfield_bounds,
         object_placement_scope_depth,
@@ -1737,8 +1755,8 @@ fn foot_search_key(
 
 /// What of `actor`'s NavCom and Target its core search reads.
 struct SearchReads {
-    /// An infantryman's whose mission tests targets, a Unit's that enters or
-    /// is eaten.
+    /// An infantryman's whose mission tests targets, any other Foot's that
+    /// enters or is eaten.
     nav_com: bool,
     /// That infantryman's alone.
     target: bool,

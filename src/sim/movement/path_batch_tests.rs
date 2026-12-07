@@ -324,6 +324,87 @@ fn a_redirect_to_the_zero_cell_is_left_to_the_foot() {
     });
 }
 
+/// A re-path whose Find_Path redirects searches outside its turn's budget,
+/// as its Foot's own search did before the batch searched redirects: only
+/// its expansions before the redirect's search count toward the budget. A
+/// tank sent where a hut then stands asks first in its turn and a plain tank
+/// after it; a budget the redirected one's whole search would spend still
+/// answers both, at either urgency.
+#[test]
+fn a_redirected_repath_counts_only_its_expansions_before_the_redirect() {
+    let rules = rules();
+    for repath in [CODE2, URGENT] {
+        let (mut sim, tank) = redirected(&rules, false, |_| {});
+        let plain = spawn(&mut sim, &rules, "TANK", (10, 14));
+        send(&mut sim, &rules, plain, (20, 14));
+        batch_path_searches(&mut sim.path_batch);
+        let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
+        sim.movement_pass_cache.blocker_plane(
+            &mut sim.substrate.entities,
+            &grid,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.terrain_objects,
+            sim.map.overlay_grid.as_ref(),
+            &sim.interner,
+            &rules,
+        );
+        let counts = sim.movement_pass_cache.current_blocker_plane();
+        let dummy = sim
+            .map
+            .resolved_terrain
+            .as_ref()
+            .unwrap()
+            .shared_cell_dummy();
+        let redirected_at = Cell::new(None);
+        let before = search_steps();
+        let answer = dummy.detached(|| {
+            batched_search(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.map.zone_grid.as_ref(),
+                sim.map.path_grid.as_deref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
+                tank,
+                repath,
+                &rules,
+                &grid,
+                counts,
+                None,
+                None,
+                &redirected_at,
+            )
+        });
+        let all = search_steps() - before;
+        let counted = redirected_at.get().expect("Find_Path redirects") - before;
+        assert!(answer.is_some(), "the redirect's search finds a route");
+        assert!(
+            counted < all,
+            "{counted} of {all} expansions before the redirect's search"
+        );
+        register_as(&mut sim, &[tank, plain], repath);
+        sim.answer_searches_within(&rules, within(counted + 1));
+        assert_eq!(
+            sim.path_batch.as_ref().unwrap().answered,
+            [tank, plain],
+            "{repath:?}"
+        );
+    }
+}
+
 /// Whole frames do not depend on the thread count, nor on the thread that
 /// runs them taking searches itself: tanks and infantrymen crossing each
 /// other's rows re-path through the batch, with the pass's target scans
@@ -716,6 +797,7 @@ fn answers_repaths_within_the_budget(repath: WaitingRequest, other: WaitingReque
                             counts,
                             None,
                             None,
+                            &Cell::new(None),
                         )
                     });
                     (answer, search_steps() - before)
