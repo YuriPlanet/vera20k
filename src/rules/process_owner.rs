@@ -1987,6 +1987,7 @@ mod tests {
         assert_eq!(load(&mut game, None, &cue).as_deref(), Some("LocalDrop"));
         let previous = save_codec::PreviousLayout {
             absent_fields: &[("GlobalSoundReferences", &["building_drop"])],
+            absent_fills: &[],
             removed_fields: &[],
             absent_variants: &[],
         };

@@ -611,7 +611,9 @@ pub(super) fn resume_player_file(
         ) {
             // Both newly saved flags default to false in historical worlds,
             // as the ice timer, cracks, sinking flag, pending dent, limpets and
-            // debris sounds read as none.
+            // debris sounds read as none. The AutoDeath and PassengerDeletion
+            // clocks convert unstarted, so their start frame, -1, inserts 0xFF
+            // bytes, and no other new field does.
             // Every original body byte survives in order, including any
             // animation-listener flag already present in the eb05f451e layout.
             // The manager-store writer drops the six entity caches and appends
@@ -637,12 +639,35 @@ pub(super) fn resume_player_file(
             }
             surviving.extend_from_slice(&original_body[cursor..]);
             let mut source = surviving.iter().copied().peekable();
+            let mut inserted_ff = 0;
             for byte in converted_body {
                 if source.next_if_eq(byte).is_none() {
-                    assert_eq!(*byte, 0, "conversion changed the historical world");
+                    assert!(
+                        matches!(*byte, 0 | 0xFF),
+                        "conversion changed the historical world: inserted {byte:#04X}"
+                    );
+                    inserted_ff += usize::from(*byte == 0xFF);
                 }
             }
             assert!(source.next().is_none(), "conversion truncated the world");
+            // Each new field reads as zeros or as a whole unstarted clock, and
+            // the world gains exactly those clocks' 0xFF bytes.
+            let unstarted: &[u8] = &[0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0];
+            let mut clock_ff = 0;
+            for (_, fill) in GameSnapshot::inserted_field_fills(&original, header.layout).unwrap() {
+                if fill == unstarted {
+                    clock_ff += 4;
+                } else {
+                    assert!(
+                        fill.iter().all(|&byte| byte == 0),
+                        "conversion inserted {fill:02X?}"
+                    );
+                }
+            }
+            assert_eq!(
+                inserted_ff, clock_ff,
+                "conversion inserted 0xFF bytes outside an unstarted clock"
+            );
         }
         assert!(
             repository

@@ -1204,6 +1204,26 @@ impl GameSnapshot {
         Ok(removed)
     }
 
+    /// The fields a historical writer did not store: the absolute offset
+    /// conversion inserts each at, with the bytes it reads as.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn inserted_field_fills(
+        bytes: &[u8],
+        layout: u32,
+    ) -> Result<Vec<(usize, &'static [u8])>, SnapshotError> {
+        let Some(previous) = migration::previous_layout(layout) else {
+            return Ok(Vec::new());
+        };
+        let mut inserted = Vec::new();
+        let _: (GameSnapshot, &[u8]) = save_codec::deserialize_previous_with_removals(
+            bytes,
+            previous,
+            &mut inserted,
+            &mut Vec::new(),
+        )?;
+        Ok(inserted)
+    }
+
     /// Put the saved manager tables into the stores and rebuild every entity
     /// cache from them. Repeated calls are idempotent.
     fn install_manager_stores(&mut self) {

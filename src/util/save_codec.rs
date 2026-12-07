@@ -125,11 +125,15 @@ pub fn deserialize_with_remainder<'de, T: serde::Deserialize<'de>>(
 /// Struct fields and enum variants added since a particular player-save
 /// writer, and fields the current writer no longer stores. An absent field
 /// reads as all-zero bytes: false, None, 0, an empty sequence or the first
-/// variant. A struct may be named in more than one entry, one per change that
-/// added fields.
+/// variant, unless `absent_fills` names it. A struct may be named in more
+/// than one entry, one per change that added fields.
 #[derive(Clone, Copy)]
 pub struct PreviousLayout {
     pub absent_fields: &'static [(&'static str, &'static [&'static str])],
+    /// Absent fields whose zero bytes would not read as the value an older
+    /// world needs, each with the bytes it reads as instead: struct, field,
+    /// encoding. An entry for a field the source stored has no effect.
+    pub absent_fills: &'static [(&'static str, &'static str, &'static [u8])],
     /// Fields the source layout wrote and this layout no longer stores. Their
     /// bytes are decoded and their spans recorded so the converter can remove
     /// them without disturbing any other byte.
@@ -188,14 +192,14 @@ fn removes(layout: &PreviousLayout, owner: &str, field: &str) -> bool {
     lacks(layout.removed_fields, owner, field)
 }
 
-/// Read the old layout and record each missing field's wire offset and
-/// width. The caller can then preserve every original byte, including
-/// normalized values.
+/// Read the old layout and record each missing field's wire offset and the
+/// bytes it read as. The caller can then preserve every original byte,
+/// including normalized values.
 #[cfg(any(test, feature = "test-support"))]
 pub fn deserialize_previous<'de, T: serde::Deserialize<'de>>(
     bytes: &'de [u8],
     layout: PreviousLayout,
-    missing_fields: &mut Vec<(usize, usize)>,
+    missing_fields: &mut Vec<(usize, &'static [u8])>,
 ) -> Result<(T, &'de [u8]), Error> {
     let mut removed_fields = Vec::new();
     let (value, rest) =
@@ -208,7 +212,7 @@ pub fn deserialize_previous<'de, T: serde::Deserialize<'de>>(
 pub fn deserialize_previous_with_removals<'de, T: serde::Deserialize<'de>>(
     bytes: &'de [u8],
     layout: PreviousLayout,
-    missing_fields: &mut Vec<(usize, usize)>,
+    missing_fields: &mut Vec<(usize, &'static [u8])>,
     removed_fields: &mut Vec<(usize, usize)>,
 ) -> Result<(T, &'de [u8]), Error> {
     let _historical = HistoricalLayoutGuard::enter(layout.uses_legacy_entity_manager_caches());
@@ -520,7 +524,7 @@ impl ser::SerializeStructVariant for &mut Serializer {
 struct PreviousInput<'a> {
     layout: PreviousLayout,
     input_len: usize,
-    missing_fields: &'a mut Vec<(usize, usize)>,
+    missing_fields: &'a mut Vec<(usize, &'static [u8])>,
     removed_fields: &'a mut Vec<(usize, usize)>,
 }
 
@@ -790,16 +794,25 @@ impl<'de> de::SeqAccess<'de> for HistoricalFields<'_, 'de, '_> {
             // The widest absent field is the Wasm modules' saved state
             // (`SavedExtModules`, 162 bytes of empty lengths, a None tag and a false).
             // Each field is decoded independently.
-            const ZEROS: [u8; 256] = [0; 256];
-            let mut zeros = Deserializer {
-                input: &ZEROS,
+            static ZEROS: [u8; 256] = [0; 256];
+            let fill: &'static [u8] = previous
+                .layout
+                .absent_fills
+                .iter()
+                .find(|&&(owner, name, _)| owner == self.name && name == field)
+                .map_or(ZEROS.as_slice(), |&(_, _, fill)| fill);
+            let mut absent = Deserializer {
+                input: fill,
                 previous: None,
             };
-            let value = seed.deserialize(&mut zeros)?;
-            let width = ZEROS.len() - zeros.input.len();
+            let value = seed.deserialize(&mut absent)?;
+            // The bytes the field read, which a conversion inserts.
+            let read = fill.strip_suffix(absent.input).ok_or_else(|| {
+                Error::Custom(format!("{}.{field} read past its absent bytes", self.name))
+            })?;
             previous
                 .missing_fields
-                .push((previous.input_len - self.de.input.len(), width));
+                .push((previous.input_len - self.de.input.len(), read));
             return Ok(Some(value));
         }
         seed.deserialize(&mut *self.de).map(Some)
