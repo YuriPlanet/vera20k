@@ -1596,6 +1596,18 @@ impl LiveLanCapture {
             *host.owners().frontend.chrome.screen() == GameScreen::InGame,
             "live LAN match left gameplay before completion"
         );
+        // A dropship map's online loadout phase holds the world behind the
+        // loadout screen: the scripted battle waits for it to end (its
+        // countdown sends the picks).
+        if state.match_state.match_presentation.dropship_screen.is_some()
+            || state
+                .match_state
+                .sim_runtime
+                .runtime()
+                .is_some_and(|runtime| runtime.simulation.dropship_phase_active())
+        {
+            return Ok(());
+        }
         // Observe the frame this render admitted before another pass can
         // admit the next one. A lent runtime publishes no entities.
         if (self.battle.is_some() || self.shared_campaign())
