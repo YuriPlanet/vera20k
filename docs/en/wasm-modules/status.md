@@ -412,9 +412,20 @@ seat budgets are separate work).
   sight sources, gap generators, whole-map transitions (Spy Satellite) and the
   alliance walks write their maps as a player's (`walk_map_sight` gives a seat's
   own objects the Human arm on its map). `Simulation::admit_module_seat_sight`
-  fills a map when a house becomes a seat during a match. A seat's map notifies
+  fills a map when a house becomes a seat during a match, and at the end of a
+  load for each seat the save holds no map for (a save made before 0.4.1 with a
+  claim; `admit_unmapped_module_seats`). A seat's map notifies
   nothing (`reveal_notifies_viewer`, the 120-frame edge pass): discovery and its
-  Tags stay with the players' maps (`represented_player_maps`).
+  Tags stay with the players' maps (`represented_player_maps`). Its walks
+  (reveals, sight borders, the edge pass, whole-map transitions, fog of war,
+  aircraft shroud probes) run inside `seat_map_walk`, a
+  `SharedCellDummy::detach` run, so their off-map lookups leave the shared,
+  saved Dummy cell where it would be without the seat. A hostile Gap Generator
+  keeps a deposit for a seat's map as for a player's
+  (`GapGeneratorRuntime::viewers`), so a seat also changes that building's
+  hashed state (the `entities` owner), not only the fog. A seat's map no longer
+  makes Paranoid's alliance walk visit every map (`any_notified_fog_client`),
+  and a release (`release_viewers`) puts seats after the other maps.
   `computer_seat_map` (a seat that is not a represented player's map, the same on
   every peer online) also keeps a seat's drop-zone reveal and playfield See on
   its own map. Its planes are kept out of the object pass's
@@ -430,7 +441,9 @@ seat budgets are separate work).
   timed shroud regrowth and the talk-bubble reveal reach only the players' maps;
   in a campaign under fog of war the regrowth does not treat a seat's own objects
   as its player's. Tests: `ext_modules_drive_tests.rs` (`a_seat_*`,
-  `a_house_claimed_during_the_match_sees_at_once`).
+  `a_house_claimed_during_the_match_sees_at_once`,
+  `an_old_save_with_a_claim_gives_the_seat_its_map_on_load`),
+  `world/seat_sight_tests.rs`, `paranoid_skips_settled_maps_beside_a_seat_map`.
 - Native AI gates (`Simulation::module_claims`, one emptiness check without
   claims):
   - `Production`: the chooser block of `HouseClass::Update`

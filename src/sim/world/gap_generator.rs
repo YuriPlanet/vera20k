@@ -73,6 +73,12 @@ impl GapGeneratorRuntime {
     pub(crate) fn supercharged(&self) -> bool {
         self.supercharged
     }
+
+    /// Drop `viewer`'s deposit, as in a world without its map.
+    #[cfg(test)]
+    pub(crate) fn forget_viewer_for_test(&mut self, viewer: InternedId) {
+        self.viewers.remove(&viewer);
+    }
 }
 
 impl crate::sim::game_entity::GameEntity {
@@ -273,7 +279,25 @@ fn building_operational_state_for_mission(
     rules: &RuleSet,
     mission: Option<i32>,
 ) -> Option<bool> {
-    let entity = entities.get(id)?;
+    operational_state_of(
+        interner,
+        power_states,
+        binary_frame,
+        entities.get(id)?,
+        rules,
+        mission,
+    )
+}
+
+/// [`building_operational_state_for_mission`] of an object already read.
+fn operational_state_of(
+    interner: &StringInterner,
+    power_states: &PowerStates,
+    binary_frame: u32,
+    entity: &crate::sim::game_entity::GameEntity,
+    rules: &RuleSet,
+    mission: Option<i32>,
+) -> Option<bool> {
     if entity.category() != EntityCategory::Structure {
         return None;
     }
@@ -295,7 +319,7 @@ fn building_operational_state_for_mission(
         powered: object.powered,
         power_drain: object.power_drain(),
         powered_special: object.powered_special,
-        owner_outage: building_power_outage(entities, power_states, binary_frame, id),
+        owner_outage: power_outage_of(power_states, binary_frame, entity),
         needs_engineer: object.needs_engineer,
         has_engineer: entity.building.building_has_engineer.is_set(),
         effective_mission: mission.unwrap_or_else(|| entity.mission.effective().raw()),
@@ -315,10 +339,18 @@ pub(crate) fn building_power_outage(
 ) -> bool {
     entities
         .get(id)
-        .and_then(|entity| power_states.get(&entity.owner()))
-        .is_some_and(|state| {
-            state.blackout_remaining(binary_frame) > 0 || state.has_drained_power_source()
-        })
+        .is_some_and(|entity| power_outage_of(power_states, binary_frame, entity))
+}
+
+/// [`building_power_outage`] of an object already read.
+fn power_outage_of(
+    power_states: &PowerStates,
+    binary_frame: u32,
+    entity: &crate::sim::game_entity::GameEntity,
+) -> bool {
+    power_states.get(&entity.owner()).is_some_and(|state| {
+        state.blackout_remaining(binary_frame) > 0 || state.has_drained_power_source()
+    })
 }
 
 /// The gap add `0x006FB170`'s inputs: the operational recheck (vt+0x350,
@@ -386,28 +418,18 @@ pub(crate) fn visit_building_operational(
     rules: &RuleSet,
     frame_effects: &mut FrameEffects<'_>,
 ) -> Option<bool> {
-    if entities
+    let entity = entities
         .get(id)
-        .is_none_or(|entity| !entity.lifecycle.object_alive() || entity.lifecycle.in_limbo())
-    {
-        return None;
-    }
-    let operational = building_operational_state(
-        entities,
+        .filter(|entity| entity.lifecycle.object_alive() && !entity.lifecycle.in_limbo())?;
+    let operational = operational_state_of(
         interner,
         power_states,
         session.binary_frame(),
-        id,
+        entity,
         rules,
+        None,
     )?;
-    if entities
-        .get(id)
-        .unwrap()
-        .building
-        .building_last_operational
-        .is_operational()
-        == operational
-    {
+    if entity.building.building_last_operational.is_operational() == operational {
         update_building_working_sound(
             entities,
             interner,

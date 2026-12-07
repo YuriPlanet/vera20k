@@ -991,3 +991,76 @@ fn a_seat_map_changes_only_the_fog_and_survives_a_save() {
     }
     assert_eq!(fog(&seen), fog(&loaded));
 }
+
+/// A save written before seat sight (RFC 0001 0.4.1) holds a claim but no
+/// seat and no map for the claimed house. Its load admits the map
+/// (`Simulation::admit_unmapped_module_seats`): the loaded seat's map holds
+/// its base, the same fog as admitting the claimed house live.
+#[test]
+#[ignore = "slow; CI runs it"]
+fn an_old_save_with_a_claim_gives_the_seat_its_map_on_load() {
+    use crate::sim::snapshot::{GameSnapshot, PlayerSaveCells};
+    let Some(mut old) = scenario_with_computer() else {
+        return;
+    };
+    let (seat, _) = seat_and_player(&old);
+    let base = start_cell(&old, seat);
+    let owner = old.sim().houses.order()[seat];
+    {
+        let crate::sim::runtime::SimRuntime {
+            simulation: sim,
+            resources,
+        } = &mut old.runtime;
+        let name = sim.interner.resolve(owner).to_string();
+        let status = super::claims::claim_for_test(
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &mut sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            &mut sim.ext_modules,
+            sim.session.binary_frame(),
+            &name,
+            vera20k_wasm_ext::DOMAIN_SUPER_WEAPONS as u8,
+            &resources.rules,
+        );
+        assert_eq!(status, Status::Ok);
+        // Before seat sight a claim made no seat.
+        assert!(sim.houses.seat_module_houses(std::iter::empty()).is_empty());
+    }
+    assert!(!old.sim().fog.by_owner().contains_key(&owner));
+    let bytes = GameSnapshot::save_validated(
+        old.sim(),
+        0,
+        old.runtime.resources.rules.simulation_config_hash(),
+        "a claim before seat sight",
+        0,
+    );
+    let resumed = scenario_with_computer().expect("second load");
+    let (loaded, _) = GameSnapshot::load(&bytes)
+        .expect("save loads")
+        .restore_player_world(
+            crate::sim::world::SnapshotProcessState::Live(old.sim()),
+            &resumed.runtime.resources.rules,
+            resumed.sim().resolved_terrain().expect("terrain").clone(),
+            *resumed.sim().terrain_speed_config(),
+            PlayerSaveCells::FixtureBaseline,
+        )
+        .expect("player world restores");
+    assert_eq!(loaded.houses.module_seats(), [owner]);
+    assert!(loaded.fog.is_cell_revealed(owner, base.0, base.1));
+    // The live match admitting the same house.
+    {
+        let sim = &mut old.runtime.simulation;
+        assert_eq!(sim.houses.seat_module_houses([seat]), [owner]);
+        sim.admit_module_seat_sight(owner, &old.runtime.resources.rules);
+    }
+    let fog = |sim: &crate::sim::world::Simulation| {
+        sim.state_hash_owners()
+            .into_iter()
+            .find(|(name, _)| *name == "fog_alliances")
+            .expect("the fog owner")
+            .1
+    };
+    assert_eq!(fog(&loaded), fog(old.sim()));
+}

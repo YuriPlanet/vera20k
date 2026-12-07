@@ -1282,16 +1282,18 @@ pub(crate) fn update_unit_disguise(
     use crate::map::resolved_terrain::NativeCellQuery;
     use crate::sim::movement::locomotor::MovementLayer;
 
+    // The category column first: most visitors are no Unit, and it spares
+    // them the entity and type reads (VERA-only order; all only read).
+    if substrate.entities.category_of(id) != Some(EntityCategory::Unit) {
+        return Ok(());
+    }
     let Some(entity) = substrate.entities.get(id) else {
         return Ok(());
     };
     let Some(object_type) = interner.object_type(entity.type_ref(), rules) else {
         return Ok(());
     };
-    if entity.category() != EntityCategory::Unit
-        || !object_type.can_disguise
-        || object_type.perma_disguise
-    {
+    if !object_type.can_disguise || object_type.perma_disguise {
         return Ok(());
     }
     let frame = session.binary_frame();

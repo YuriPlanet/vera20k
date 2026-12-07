@@ -164,10 +164,11 @@ pub(crate) fn open_alliance_walks(
                 || walks.edge_maps.contains(house)
         };
         // A map that hears cell notifications hands them to receivers
-        // beyond the maps: walk every map with it.
+        // beyond the maps: walk every map with it. A Wasm module seat's map
+        // hears none, so it walks alone.
         if quiet
             && paranoid.unsettled.is_some()
-            && !any_fog_client(session, &*houses, reveal_viewers, walked)
+            && !any_notified_fog_client(session, &*houses, reveal_viewers, walked)
         {
             let maps: Vec<_> = houses.order().iter().copied().filter(walked).collect();
             walks.journaled = !maps.is_empty();
@@ -746,6 +747,24 @@ impl Simulation {
             rules,
         )
     }
+
+    /// The end of a load: each Wasm module seat whose map the save does not
+    /// hold takes it, as a house claimed during the match does
+    /// ([`admit_module_seat_sight`]). A save written before seat sight
+    /// (RFC 0001 0.4.1) holds a claim but no map for its house; a later save
+    /// holds a map for every seat whose sight ever reached one.
+    pub(crate) fn admit_unmapped_module_seats(&mut self, rules: &RuleSet) {
+        let unmapped: Vec<_> = self
+            .houses
+            .module_seats()
+            .iter()
+            .copied()
+            .filter(|seat| !self.fog.by_owner().contains_key(seat))
+            .collect();
+        for seat in unmapped {
+            self.admit_module_seat_sight(seat, rules);
+        }
+    }
 }
 
 /// A House that just became a Wasm module seat (RFC 0001 6i,
@@ -951,6 +970,7 @@ pub(crate) fn reveal_sight_to_current_house(
         {
             continue;
         }
+        let _seat = seat_map_walk(session, &*houses, context.terrain().or(terrain), viewer);
         reveal_sight_for_house(
             playfield_bounds,
             playfield_size_height,
@@ -1104,6 +1124,7 @@ pub(crate) fn rereveal_sight_to_current_house(
         {
             continue;
         }
+        let _seat = seat_map_walk(session, &*houses, terrain, client);
         rereveal_sight_for_house(
             playfield_bounds,
             playfield_size_height,
