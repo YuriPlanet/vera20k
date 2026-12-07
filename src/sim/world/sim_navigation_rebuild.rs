@@ -324,16 +324,78 @@ pub fn rebuild_dynamic_navigation(
     overlays: Option<&OverlayGrid>,
     rules: &RuleSet,
 ) -> bool {
+    rebuild_dynamic_navigation_with_mode(
+        playfield_bounds,
+        entities,
+        interner,
+        zone_grid_slot,
+        path_grid_slot,
+        structure_navigation_cells,
+        resolved_terrain,
+        bridge_state,
+        overlays,
+        rules,
+        false,
+    )
+}
+
+/// Like [`rebuild_dynamic_navigation`], but bypasses the unchanged-`PathGrid`
+/// zone reuse path after cell movement classes changed earlier in the frame.
+pub(crate) fn rebuild_dynamic_navigation_full(
+    playfield_bounds: Option<PlayfieldBounds>,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    zone_grid_slot: &mut Option<ZoneGrid>,
+    path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
+    structure_navigation_cells: &mut crate::sim::world::StructureNavigationCells,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    bridge_state: Option<&BridgeRuntimeState>,
+    overlays: Option<&OverlayGrid>,
+    rules: &RuleSet,
+) -> bool {
+    rebuild_dynamic_navigation_with_mode(
+        playfield_bounds,
+        entities,
+        interner,
+        zone_grid_slot,
+        path_grid_slot,
+        structure_navigation_cells,
+        resolved_terrain,
+        bridge_state,
+        overlays,
+        rules,
+        true,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn rebuild_dynamic_navigation_with_mode(
+    playfield_bounds: Option<PlayfieldBounds>,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    zone_grid_slot: &mut Option<ZoneGrid>,
+    path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
+    structure_navigation_cells: &mut crate::sim::world::StructureNavigationCells,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    bridge_state: Option<&BridgeRuntimeState>,
+    overlays: Option<&OverlayGrid>,
+    rules: &RuleSet,
+    force_full_zones: bool,
+) -> bool {
     let Some(terrain) = resolved_terrain else {
         return false;
     };
-    let result = navigation::NavigationCaches {
+    let mut caches = navigation::NavigationCaches {
         zones: &mut *zone_grid_slot,
         path: &mut *path_grid_slot,
         overlays,
         playfield_bounds,
-    }
-    .rebuild_dynamic(terrain, bridge_state, entities, interner, rules);
+    };
+    let result = if force_full_zones {
+        caches.rebuild_dynamic_full(terrain, bridge_state, entities, interner, rules)
+    } else {
+        caches.rebuild_dynamic(terrain, bridge_state, entities, interner, rules)
+    };
     match result {
         Ok(cells) => structure_navigation_cells.reset(cells),
         Err(error) => {
@@ -443,7 +505,8 @@ pub(super) fn finalize_frame_overlays_and_navigation(
     overlay_grid: &mut Option<OverlayGrid>,
     rules: &RuleSet,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-    navigation_rebuild_requested: bool,
+    land_changed: bool,
+    bridge_state_changed: bool,
     structures_changed: bool,
 ) -> Vec<OverlayEntry> {
     let mut overlay_updates = Vec::new();
@@ -476,19 +539,51 @@ pub(super) fn finalize_frame_overlays_and_navigation(
         }
     }
 
-    if navigation_rebuild_requested {
-        let _ = rebuild_dynamic_navigation(
-            playfield_bounds,
-            entities,
-            interner,
-            zone_grid_slot,
-            path_grid_slot,
-            structure_navigation_cells,
-            resolved_terrain.as_ref(),
-            bridge_state,
-            overlay_grid.as_ref(),
-            rules,
-        );
+    if land_changed || bridge_state_changed {
+        // Overlay passability changes on the same frame must also refresh
+        // `ZoneGrid`'s retained classes before a post-user-load rebuild reads
+        // them instead of cleared `Cell+0x4C` bytes.
+        let overlays_changed = !navigation_cells.is_empty();
+        if overlays_changed
+            && let (Some(zones), Some(terrain)) =
+                (zone_grid_slot.as_mut(), resolved_terrain.as_ref())
+        {
+            for &(rx, ry) in &navigation_cells {
+                let _ = zones.refresh_base_cell_attributes_at(terrain, rx, ry);
+            }
+        }
+        // Ice (`land_changed`) and same-frame overlay passability changes
+        // already updated `PathGrid` / retained `ZoneGrid` movement classes
+        // earlier in the frame, so they must force a full zone rebuild rather
+        // than reusing stale labels. Pure `bridge_state_changed` frames keep
+        // the incremental reuse path when `PathGrid` and bridge inputs match.
+        let _ = if land_changed || overlays_changed {
+            rebuild_dynamic_navigation_full(
+                playfield_bounds,
+                entities,
+                interner,
+                zone_grid_slot,
+                path_grid_slot,
+                structure_navigation_cells,
+                resolved_terrain.as_ref(),
+                bridge_state,
+                overlay_grid.as_ref(),
+                rules,
+            )
+        } else {
+            rebuild_dynamic_navigation(
+                playfield_bounds,
+                entities,
+                interner,
+                zone_grid_slot,
+                path_grid_slot,
+                structure_navigation_cells,
+                resolved_terrain.as_ref(),
+                bridge_state,
+                overlay_grid.as_ref(),
+                rules,
+            )
+        };
     } else {
         if structures_changed {
             publish_structure_navigation(

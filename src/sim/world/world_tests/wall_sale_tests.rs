@@ -336,6 +336,7 @@ fn gsi_04_07_wall_sell_ordered_cleanup_detach_navigation_and_zero_refund_rng() {
             &rules,
             Some(&overlays),
             false,
+            false,
             false
         )
         .is_empty(),

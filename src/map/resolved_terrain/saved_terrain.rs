@@ -291,6 +291,7 @@ impl SavedTerrainTemplate {
             native_tmp_draw_heights: Default::default(),
             shared_cell_dummy,
             mutation_epoch: 0,
+            zone_types_cleared_by_user_load: false,
             native_allocated: self.native_allocated.map(Into::into),
             radar_color_valid: self.radar_color_valid.into(),
             damaged_radar_metadata: damaged_radar_metadata.into(),
@@ -388,7 +389,16 @@ impl ResolvedTerrainGrid {
                 || cell.overlay_blocks;
             cell.zone_type = zone_class::GROUND;
         }
+        self.zone_types_cleared_by_user_load = true;
         Ok(())
+    }
+
+    /// Whether [`Self::restore_user_loaded_land`] cleared `Cell+0x4C`
+    /// (`zone_type`) to `zone_class::GROUND`, leaving `ZoneGrid`'s retained
+    /// `Map+0x68` movement classes as the authoritative owner for untouched
+    /// cells.
+    pub(crate) fn zone_types_cleared_by_user_load(&self) -> bool {
+        self.zone_types_cleared_by_user_load
     }
 
     /// Derived asset/catalog binding shared by fresh construction and saved
