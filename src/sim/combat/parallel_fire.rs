@@ -29,7 +29,8 @@ use crate::sim::combat::fire_error::FireError;
 use crate::sim::combat::fire_error_world::FireSubject;
 use crate::sim::combat::gattling::{UnitFireOutcome, unit_turret_anim_advances};
 use crate::sim::combat::world_fire::{
-    heal_weapon_drops_target, shot_target, unit_fire_visit_admitted, unit_reaches_fire_update,
+    heal_weapon_drops_target, infantry_fire_frame, shot_target, unit_fire_visit_admitted,
+    unit_reaches_fire_update,
 };
 use crate::sim::combat::world_receiver::fog_enabled_in;
 use crate::sim::combat::{TargetKind, UnitFacingUpdate, resolve_target_coords, target_coords};
@@ -104,6 +105,104 @@ pub(crate) struct PostTurnView<'a> {
     pub(crate) dummy: &'a SharedCellDummy,
 }
 
+/// A fire decision Phase 3 made for a shooter it leaves to the serial walk:
+/// the weapon the selection ladder chose against `target`
+/// (`TechnoClass::What_Weapon_Should_I_Use @ 0x006F3330`) and the code
+/// GetFireError answered for it, which the shooter's fire visit reuses while
+/// neither object has been written since ([`FireAnswers`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FireAnswer {
+    pub(crate) target: TargetKind,
+    pub(crate) weapon_index: i32,
+    pub(crate) code: FireError,
+}
+
+/// The fire decision offered to the shooter whose deferred Phase 3 visit is
+/// running (VERA-only, answers unchanged). Phase 3 decides every shooter's
+/// fire from the state after movement, side by side; the serial walk then
+/// visits the shooters in order, and an earlier visit can change what a
+/// later decision read. The entity store stamps every write from the end of
+/// the pure plans on ([`EntityStore::begin_pass`]): those write only an
+/// object's own turret animation, facing, fear, sleep and ion-blast lift,
+/// none of which a fire decision reads. Nor does one read the estimated
+/// health a shot debits, which stamps nothing
+/// (`EntityStore::debit_estimated_health`). A shooter is offered its
+/// decision only if no earlier visit has written it or its target, and its
+/// fire visit takes it only while the target is still unwritten; otherwise
+/// it decides again. Its own visit's writes before it asks (the ion-blast lift clear,
+/// fear decay) are again none a fire decision reads. A cell target is never
+/// offered, since the stamps cover only objects. Debug builds decide again
+/// every time and check the answers match. Never saved or hashed; a copy of
+/// the world starts without one.
+#[derive(Debug, Default)]
+pub(crate) struct FireAnswers {
+    offered: Option<(u64, FireAnswer)>,
+    /// Decisions offered and decisions taken so far, for sim-bench.
+    counts: (u64, u64),
+}
+
+impl Clone for FireAnswers {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl FireAnswers {
+    /// Offer `answer` to `shooter`'s visit, replacing any earlier offer, if
+    /// no visit so far this pass has written the shooter or the target.
+    pub(crate) fn offer(
+        &mut self,
+        entities: &EntityStore,
+        shooter: u64,
+        answer: Option<FireAnswer>,
+    ) {
+        self.counts.0 += u64::from(answer.is_some());
+        self.offered = answer
+            .filter(|answer| {
+                !entities.written_this_pass(shooter) && target_unwritten(entities, answer.target)
+            })
+            .map(|answer| (shooter, answer));
+    }
+
+    /// How many decisions were offered and how many taken so far.
+    pub(crate) fn counts(&self) -> (u64, u64) {
+        self.counts
+    }
+
+    /// Drop the offer, once its visit has ended.
+    pub(crate) fn withdraw(&mut self) {
+        self.offered = None;
+    }
+
+    /// Take the decision offered to `shooter` against `target`, if it still
+    /// holds: made against that target, which is still stored and unwritten
+    /// this pass. An offer to another shooter stays.
+    pub(crate) fn take(
+        &mut self,
+        entities: &EntityStore,
+        shooter: u64,
+        target: TargetKind,
+    ) -> Option<FireAnswer> {
+        let (offered_to, answer) = self.offered?;
+        if offered_to != shooter {
+            return None;
+        }
+        self.offered = None;
+        let holds = answer.target == target && target_unwritten(entities, target);
+        self.counts.1 += u64::from(holds);
+        holds.then_some(answer)
+    }
+}
+
+/// A stored object target no write has touched this pass. A cell is never
+/// one: the pass stamps objects only.
+fn target_unwritten(entities: &EntityStore, target: TargetKind) -> bool {
+    match target {
+        TargetKind::Entity(id) => entities.contains(id) && !entities.written_this_pass(id),
+        TargetKind::Cell(..) => false,
+    }
+}
+
 /// Deterministic Phase 3 plan for one surviving `MoveCandidate`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum PostTurnPlan {
@@ -124,6 +223,9 @@ pub(crate) enum PostTurnPlan {
     },
     /// Needs serial `visit_live_object(PostMovement)`.
     Deferred,
+    /// Needs the serial visit, whose fire visit is offered this decision
+    /// ([`FireAnswers`]).
+    DeferredFire(FireAnswer),
 }
 
 /// Evaluate all Phase 3 `MoveCandidate` entries in parallel inside
@@ -149,8 +251,9 @@ pub(crate) fn compute_post_turn_batch(
 }
 
 /// Apply all pure Phase 3 plans in exact `candidates` order and return the
-/// indices of deferred candidates (plus optional pure Foot ids whose looping
-/// sound position must update when a sound boundary is active).
+/// indices of deferred candidates with the fire decisions made for them
+/// (plus optional pure Foot ids whose looping sound position must update
+/// when a sound boundary is active).
 pub(crate) fn apply_pure_post_turn_batch(
     entities: &mut EntityStore,
     binary_frame: u32,
@@ -158,7 +261,7 @@ pub(crate) fn apply_pure_post_turn_batch(
     collect_sound_ids: bool,
     candidates: &[MoveCandidate],
     plans: &[PostTurnPlan],
-) -> (Vec<usize>, Vec<(EntitySlot, u64)>) {
+) -> (Vec<(usize, Option<FireAnswer>)>, Vec<(EntitySlot, u64)>) {
     let mut deferred = Vec::new();
     let mut sound_updates = Vec::new();
     for (idx, (&candidate, &plan)) in candidates.iter().zip(plans.iter()).enumerate() {
@@ -202,7 +305,8 @@ pub(crate) fn apply_pure_post_turn_batch(
                     );
                 }
             }
-            PostTurnPlan::Deferred => deferred.push(idx),
+            PostTurnPlan::Deferred => deferred.push((idx, None)),
+            PostTurnPlan::DeferredFire(answer) => deferred.push((idx, Some(answer))),
         }
     }
     (deferred, sound_updates)
@@ -420,7 +524,13 @@ fn compute_pure_unit(
                 return PostTurnPlan::Deferred;
             }
             match code {
-                FireError::Ok | FireError::Cant => return PostTurnPlan::Deferred,
+                FireError::Ok | FireError::Cant => {
+                    return PostTurnPlan::DeferredFire(FireAnswer {
+                        target,
+                        weapon_index,
+                        code,
+                    });
+                }
                 FireError::Cloaked => {
                     if subject.in_range() {
                         return PostTurnPlan::Deferred;
@@ -549,9 +659,14 @@ fn compute_pure_infantry(
     {
         return PostTurnPlan::Deferred;
     }
+    // A latched infantryman fires on his weapon's fire frame: decide that
+    // shot here for his serial visit.
+    if leaf.firing_sequence_latch() != 0 {
+        return latched_fire_answer(view, entity, obj)
+            .map_or(PostTurnPlan::Deferred, PostTurnPlan::DeferredFire);
+    }
     // `infantry_action_turn` early guards (`infantry_action.rs:886-968`).
-    if leaf.firing_sequence_latch() != 0
-        || (entity.in_playfield() && view.teams.member_team_leaving_map(stable_id) == Some(false))
+    if (entity.in_playfield() && view.teams.member_team_leaving_map(stable_id) == Some(false))
         || (matches!(
             entity.navigation.nav_com(),
             Some(NavTargetRef::Object { .. })
@@ -644,7 +759,15 @@ fn compute_pure_infantry(
             weapon_index,
         };
         match subject.fire_error(true) {
-            FireError::Ok => return PostTurnPlan::Deferred,
+            // The fire visit's first ask (`0x005206F3`); the second, after
+            // the firing action, reads the state the action leaves.
+            FireError::Ok => {
+                return PostTurnPlan::DeferredFire(FireAnswer {
+                    target,
+                    weapon_index,
+                    code: FireError::Ok,
+                });
+            }
             FireError::Cloaked => return PostTurnPlan::Deferred,
             FireError::Illegal => {
                 if heal_weapon_drops_target(
@@ -804,6 +927,86 @@ fn compute_pure_infantry(
         decrement_fear,
         sleep,
     }
+}
+
+/// The shot of an infantryman whose firing sequence is latched, decided as
+/// his fire visit decides it when his Stage stands on the selected weapon's
+/// fire frame: `InfantryClass::Fire_At_Target` skips its first GetFireError
+/// (`0x005206DE`) and asks at the fire frame (`0x005209DE`). None when the
+/// visit asks nothing: his clock stopped (the action turn unlatches him
+/// first, `0x0051BDE7`), he holds no live target, or his Stage is on no
+/// fire frame.
+fn latched_fire_answer(
+    view: &PostTurnView<'_>,
+    entity: &GameEntity,
+    obj: &crate::rules::object_type::ObjectType,
+) -> Option<FireAnswer> {
+    if entity.native_stage().rate() == 0 {
+        return None;
+    }
+    let target = shot_target(entity, None)?;
+    resolve_live_target_coords(view, target)?;
+    let sequences = view.interner.animation_sequence_in_category(
+        entity.type_ref(),
+        ObjectCategory::Infantry,
+        view.rules,
+    );
+    let prone = entity
+        .infantry
+        .as_ref()
+        .is_some_and(|infantry| infantry.is_prone());
+    let stage = entity.native_stage().value();
+    if stage != infantry_fire_frame(obj, sequences, 0, prone)
+        && stage != infantry_fire_frame(obj, sequences, 1, prone)
+    {
+        return None;
+    }
+    let binary_frame = view.session.binary_frame();
+    let fog_enabled = fog_enabled_in(view.receiver_fixture);
+    let (weapon_index, _) = combat_weapon::select_weapon_against(
+        view.rules,
+        entity,
+        obj,
+        &combat_weapon::attacker_facts(entity, obj),
+        Some(&target),
+        view.entities,
+        view.terrain_objects,
+        view.overlay_grid,
+        binary_frame,
+        view.interner,
+        view.resolved_terrain,
+        fog_enabled.then_some(view.alliances),
+    )?;
+    if stage != infantry_fire_frame(obj, sequences, weapon_index, prone) {
+        return None;
+    }
+    let code = FireSubject {
+        occupancy: view.occupancy,
+        entities: view.entities,
+        bombs: view.bombs,
+        voxel_anims: view.voxel_anims,
+        interner: view.interner,
+        terrain_objects: view.terrain_objects,
+        session: view.session,
+        alliances: view.alliances,
+        active_wave_links: view.active_wave_links,
+        houses: view.houses,
+        terrain: view.resolved_terrain,
+        overlays: view.overlay_grid,
+        power_states: view.power_states,
+        rules: view.rules,
+        fog: fog_enabled.then(|| view.fog.fire_view(view.alliances)),
+        firer: entity,
+        obj,
+        target: Some(target),
+        weapon_index,
+    }
+    .fire_error(true);
+    Some(FireAnswer {
+        target,
+        weapon_index,
+        code,
+    })
 }
 
 fn resolve_live_target_coords(
@@ -1037,7 +1240,75 @@ mod tests {
             let view = make_view(&sim, &rules, &dummy, &custom_sounds, &planning, false);
             compute_post_turn_batch(&view, &[candidate], &[true])
         };
-        assert_eq!(plans[0], PostTurnPlan::Deferred);
+        // Its visit is offered the shot decided here.
+        assert_eq!(
+            plans[0],
+            PostTurnPlan::DeferredFire(FireAnswer {
+                target: TargetKind::Entity(victim),
+                weapon_index: 0,
+                code: FireError::Ok,
+            })
+        );
+    }
+
+    /// A shooter is offered its fire decision only while no visit so far has
+    /// written it or its target, and takes it once, against the target it was
+    /// made for, while that target is still unwritten. Its own visit may
+    /// write it in between.
+    #[test]
+    fn a_fire_answer_holds_while_neither_object_is_written() {
+        let rules = combat_rules();
+        let mut sim = rival_arena(&rules, 0x45);
+        let shooter = sim
+            .spawn_object("MTNK", "Americans", 10, 10, 0, &rules)
+            .expect("spawn shooter");
+        let victim = sim
+            .spawn_object("MTNK", "Russians", 12, 10, 0, &rules)
+            .expect("spawn victim");
+        let answer = FireAnswer {
+            target: TargetKind::Entity(victim),
+            weapon_index: 0,
+            code: FireError::Ok,
+        };
+        let entities = &mut sim.substrate.entities;
+        let mut answers = FireAnswers::default();
+        entities.begin_pass();
+        answers.offer(entities, shooter, Some(answer));
+        // Another object's visit leaves the offer, and the shooter's own
+        // visit may write it before it asks.
+        assert_eq!(answers.take(entities, victim, answer.target), None);
+        let _ = entities.get_mut(shooter);
+        assert_eq!(answers.take(entities, shooter, answer.target), Some(answer));
+        assert_eq!(answers.take(entities, shooter, answer.target), None);
+        // A shooter written before its offer gets none.
+        answers.offer(entities, shooter, Some(answer));
+        assert_eq!(answers.take(entities, shooter, answer.target), None);
+        // Another target than the decision's, then a cell target.
+        entities.begin_pass();
+        answers.offer(entities, shooter, Some(answer));
+        assert_eq!(answers.take(entities, shooter, TargetKind::Cell(3, 3)), None);
+        let at_cell = FireAnswer {
+            target: TargetKind::Cell(3, 3),
+            ..answer
+        };
+        answers.offer(entities, shooter, Some(at_cell));
+        assert_eq!(answers.take(entities, shooter, at_cell.target), None);
+        // A target written before the offer, then after it.
+        let _ = entities.get_mut(victim);
+        answers.offer(entities, shooter, Some(answer));
+        assert_eq!(answers.take(entities, shooter, answer.target), None);
+        entities.begin_pass();
+        answers.offer(entities, shooter, Some(answer));
+        let _ = entities.get_mut(victim);
+        assert_eq!(answers.take(entities, shooter, answer.target), None);
+        // A withdrawn offer, then a new one.
+        entities.begin_pass();
+        answers.offer(entities, shooter, Some(answer));
+        answers.withdraw();
+        assert_eq!(answers.take(entities, shooter, answer.target), None);
+        answers.offer(entities, shooter, Some(answer));
+        assert_eq!(answers.take(entities, shooter, answer.target), Some(answer));
+        assert_eq!(answers.counts(), (8, 2));
     }
 
     #[test]
@@ -1228,7 +1499,7 @@ mod tests {
             &candidates,
             &plans,
         );
-        assert_eq!(deferred, vec![1, 3]);
+        assert_eq!(deferred, vec![(1, None), (3, None)]);
         assert_eq!(
             sim.substrate
                 .entities

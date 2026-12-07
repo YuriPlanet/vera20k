@@ -276,7 +276,9 @@ struct SleepCell {
     /// them, asleep or awake.
     marks: u8,
     /// The last pass ([`EntityStore::begin_pass`]) that wrote the slot's
-    /// entity or this cell. Not part of the mark: waking keeps it.
+    /// entity or this cell, but for a shot's debit of the estimated health
+    /// ([`EntityStore::debit_estimated_health`]). Not part of the mark:
+    /// waking keeps it.
     written: u16,
 }
 
@@ -1998,6 +2000,29 @@ impl EntityStore {
         Some(self.cols.hot.estimated_health_mut(slot))
     }
 
+    /// Take `estimate` off `stable_id`'s estimated health for a shot fired
+    /// at it (`TechnoClass::FireAt`'s debit), waking it as every write does
+    /// but leaving its stamp for the pass ([`Self::written_this_pass`]). Only
+    /// target choice reads the estimate, never a fire decision against the
+    /// object, so a shot leaves standing the decisions other shooters are
+    /// offered against it (`combat::parallel_fire::FireAnswers`).
+    pub(super) fn debit_estimated_health(&mut self, stable_id: u64, estimate: i32) {
+        if self.view.is_some() {
+            if let Some(hot) = self.fork_hot_mut(stable_id) {
+                hot.estimated_health_mut().debit(estimate);
+            }
+            return;
+        }
+        let Some(slot) = self.slot_in(&self.cols.slot_of, stable_id) else {
+            return;
+        };
+        let slot = slot as usize;
+        let written = self.cols.sleep[slot].written;
+        self.wake_slot(slot);
+        self.cols.sleep[slot].written = written;
+        self.cols.hot.estimated_health_mut(slot).debit(estimate);
+    }
+
     #[inline]
     pub(super) fn turret_rotation_latch_mut(
         &mut self,
@@ -3582,8 +3607,9 @@ impl EntityStore {
 
     /// Whether `stable_id`'s entity or sleep cell was written since
     /// [`Self::begin_pass`]: handed out for writing (or stepped, woken,
-    /// marked) or committed. False before the first pass, for a fork, and
-    /// for an id the store does not hold.
+    /// marked) or committed, a shot's debit of its estimated health aside
+    /// ([`Self::debit_estimated_health`]). False before the first pass, for
+    /// a fork, and for an id the store does not hold.
     pub(crate) fn written_this_pass(&self, stable_id: u64) -> bool {
         self.slot(stable_id)
             .is_some_and(|slot| self.stamped(slot as usize))
@@ -4637,6 +4663,33 @@ mod tests {
         }
         store.begin_pass();
         assert_eq!([1, 2, 3].map(|id| store.written_this_pass(id)), [false; 3]);
+    }
+
+    /// A shot's debit of its target's estimated health wakes the target as
+    /// every write does, but leaves the pass's stamp as it found it.
+    #[test]
+    fn an_estimate_debit_wakes_its_object_and_keeps_its_stamp() {
+        let mut store = store_of([1, 2]);
+        for id in [1, 2] {
+            *store.estimated_health_mut(id).unwrap() = EstimatedHealth::from_raw(77);
+        }
+        store.sleep_until(1, 30, 0);
+        store.begin_pass();
+        store.get_mut(2);
+        assert_eq!(store.sleeping_count(), 1);
+        for id in [1, 2] {
+            store.debit_estimated_health(id, 7);
+        }
+        assert_eq!(store.sleeping_count(), 0, "the debit wakes its object");
+        assert_eq!(
+            [1, 2].map(|id| store.written_this_pass(id)),
+            [false, true],
+            "and keeps its stamp"
+        );
+        assert_eq!(
+            store.estimated_health(1),
+            Some(EstimatedHealth::from_raw(70))
+        );
     }
 
     /// Sharing moves the columns without changing what the store holds: its

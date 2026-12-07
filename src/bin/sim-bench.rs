@@ -1699,6 +1699,8 @@ fn main() -> Result<(), String> {
     println!(
         "idle_sleep asleep_now={asleep} visits_counted={counted} steady_ai_visits={steady} locomotor_rests={locomotor_rests}"
     );
+    let (offered, reused) = runtime.simulation.fire_answer_counts();
+    println!("fire_answers offered={offered} reused={reused}");
     if matches!(plan, Plan::Skirmish) {
         print_computer_houses(runtime, computers);
     }
