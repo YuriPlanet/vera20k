@@ -28,14 +28,53 @@ fn configured_lobby() -> Option<String> {
 /// lobby (docs/en/lobby-protocol.md "Accounts").
 pub(in crate::app::shell_wol) fn remembered_name(
     wol: Option<&WolVisit>,
+    launcher: &super::LauncherSignIn,
     game_config: Option<&GameConfig>,
 ) -> Option<String> {
-    let dir = game_config?.paths.settings_dir();
-    let lobby = match wol?.live_service.as_ref() {
-        Some(service) => service.lobby.clone(),
-        None => configured_lobby()?,
-    };
-    account::load(dir, &lobby).map(|remembered| remembered.name)
+    let lobby = visit_lobby(wol)?;
+    // The launcher's sign-in comes first; it signs in without a password too.
+    launcher.name(&lobby).or_else(|| {
+        let dir = game_config?.paths.settings_dir();
+        account::load(dir, &lobby).map(|remembered| remembered.name)
+    })
+}
+
+/// The lobby this visit signs in to.
+fn visit_lobby(wol: Option<&WolVisit>) -> Option<String> {
+    match wol?.live_service.as_ref() {
+        Some(service) => Some(service.lobby.clone()),
+        None => configured_lobby(),
+    }
+}
+
+/// What the launcher's sign-in offers this online visit
+/// ([`super::launcher_sign_in`]).
+pub(crate) fn launcher_offer(
+    wol: Option<&WolVisit>,
+    launcher: &super::LauncherSignIn,
+) -> super::LauncherOffer {
+    match visit_lobby(wol) {
+        Some(lobby) => launcher.offer(&lobby),
+        None => super::LauncherOffer::None,
+    }
+}
+
+/// Whether the startup ticket exchange for this visit's lobby is still running.
+pub(crate) fn launcher_pending(
+    wol: Option<&WolVisit>,
+    launcher: &super::LauncherSignIn,
+) -> bool {
+    visit_lobby(wol).is_some_and(|lobby| launcher.pending(&lobby))
+}
+
+/// Mark a still-running exchange for this visit's lobby as failed.
+pub(crate) fn expire_launcher_exchange(
+    wol: Option<&WolVisit>,
+    launcher: &super::LauncherSignIn,
+) {
+    if let Some(lobby) = visit_lobby(wol) {
+        launcher.expire(&lobby);
+    }
 }
 
 /// The folder of VERA.INI, which holds `Account.json`.
@@ -95,6 +134,7 @@ pub(super) fn forget_deleted_account(
     lobby: &str,
     name: &str,
 ) {
+    frontend.launcher_sign_in.forget_name(lobby, name);
     if let Some(dir) = settings_dir(game_config)
         && let Err(error) = account::forget(dir, lobby, Some(name))
     {

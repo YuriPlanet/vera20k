@@ -3,6 +3,7 @@ pub(crate) use crate::render::graphics_loss;
 pub(crate) mod ime;
 pub(crate) mod loop_wake;
 pub(crate) mod mobile_hud;
+pub(crate) mod pointer_lock;
 pub(crate) mod retail_reader;
 #[cfg(feature = "wasm-threads")]
 pub(crate) mod sim_worker;
@@ -38,6 +39,21 @@ thread_local! {
     /// A file arriving in parts (`import_begin`, `import_part`).
     static PENDING: RefCell<Option<PendingImport>> = const { RefCell::new(None) };
     static SFX: RefCell<Option<crate::audio::sfx::SfxPlayer>> = const { RefCell::new(None) };
+    /// The Lock Cursor option the page sets (`set_lock_cursor_override`).
+    static LOCK_CURSOR_OVERRIDE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// Set the Lock Cursor option (`[VERA] LockCursorInMatch=`) on or off over
+/// what the player saved, and save it so (`None`: leave the saved choice): a
+/// launcher holding the pointer during a match for its players. Call before
+/// starting.
+#[wasm_bindgen]
+pub fn set_lock_cursor_override(on: Option<bool>) {
+    LOCK_CURSOR_OVERRIDE.with(|slot| slot.set(on));
+}
+
+pub(crate) fn lock_cursor_override() -> Option<bool> {
+    LOCK_CURSOR_OVERRIDE.with(std::cell::Cell::get)
 }
 pub(crate) use crate::render::web_host::canvas;
 
@@ -770,6 +786,10 @@ fn run(
     }
     let event_loop =
         winit::event_loop::EventLoop::new().map_err(|e| JsValue::from_str(&e.to_string()))?;
+    // The Lock Cursor option moves the game's cursor from the mouse's motion while the
+    // page holds the pointer (`PlatformState::move_locked_cursor`), also while the chat
+    // box rather than the canvas has the focus.
+    event_loop.listen_device_events(winit::event_loop::DeviceEvents::Always);
     LIFECYCLE
         .with(|slot| slot.borrow_mut().start(external))
         .map_err(|error| JsValue::from_str(&error))?;

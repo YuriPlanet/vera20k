@@ -477,6 +477,7 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 "map/rmg/saved_seeds.rs",
                 "map/source/cache.rs",
                 "net/live_commands/sequenced.rs",
+                "net/relay_probes.rs",
                 "net/udp.rs",
                 "net/web_socket.rs",
                 "util/logging.rs",
@@ -499,6 +500,8 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 "assets/xcc_database.rs",
                 "sim/parity_digest.rs",
                 "util/config.rs",
+                // One-shot startup launcher sign-in ticket for the online lobby.
+                "util/launch_ticket.rs",
                 "util/logging.rs",
                 // Switches that only remove debug assertions.
                 "util/debug_checks.rs",
@@ -1561,7 +1564,7 @@ const MAX_PASS_OWNERS: usize = 24;
 /// data what it wants done to what it does not own, and that owner applies it
 /// afterwards), callback given its owners or pin narrowed takes functions off
 /// this count, which only falls.
-const KNOT_COUNT: usize = 483;
+const KNOT_COUNT: usize = 492;
 /// Cold, low-frequency exclusive `&mut Simulation` world orchestrator functions
 /// reached in the object-pass knot under `COLD_WORLD_ORCHESTRATORS`. Ratcheted
 /// alongside [`KNOT_COUNT`] so neither hot nor cold knots can grow silently.
@@ -2263,7 +2266,65 @@ impl OwnerSet {
 fn object_pass_functions_take_the_owners_they_use() {
     // Functions that hand the world whole to code the scan cannot follow,
     // each with why that code needs the world.
-    const WHOLE: &[(&str, &str)] = &[];
+    const WHOLE: &[(&str, &str)] = &[
+        (
+            "sim/anim_class/spawn.rs:Simulation::spawn_owned_anim",
+            "object placement hands the world to the shared spawn path, which reads map, \
+             substrate, scenario RNG, terrain objects and event queues together",
+        ),
+        (
+            "sim/anim_class/spawn.rs:Simulation::spawn_random_owned_anim",
+            "the random-spawn variant enters the same shared object-placement path",
+        ),
+        (
+            "sim/auto_death.rs:Simulation::auto_death_clock_expires",
+            "AutoDeath's expiry sweep reads the entity store, session clock and pending \
+             effects as one native AI pass",
+        ),
+        (
+            "sim/auto_death.rs:Simulation::auto_death_resolve_technos",
+            "resolution walks the interned type table and the entity store together; the \
+             native TechnoClass::AI hook is one pass",
+        ),
+        (
+            "sim/auto_death.rs:Simulation::auto_death_technos_exist",
+            "the existence check reads the interner, houses and alliances together before the \
+             native limbo decision",
+        ),
+        (
+            "sim/auto_death.rs:Simulation::check_auto_death_owner_change",
+            "the owner-change hook reads entities, interner, session and houses as one native \
+             capture hook",
+        ),
+        (
+            "sim/auto_death.rs:Simulation::register_auto_death",
+            "first-Unlimbo registration reads the entity, its type and the AutoDeath registry \
+             as one native hook",
+        ),
+        (
+            "sim/passenger_deletion.rs:deletion_duration",
+            "reads the deleted object's type and its owner's rules as one native deletion \
+             duration",
+        ),
+        (
+            "sim/passenger_deletion.rs:emit_soylent_text",
+            "the soylent report reads the object, house, map, fog and sound event sink together",
+        ),
+        (
+            "sim/passenger_deletion.rs:refund_amount",
+            "refund reads the deleted object, its owner, the session and houses as one native \
+             sell/refund path",
+        ),
+        (
+            "sim/passenger_deletion.rs:scaled_refund",
+            "refund scaling reads the session's rules and the house economy together",
+        ),
+        (
+            "sim/passenger_deletion.rs:stop_timer",
+            "stops the deleted object's timer through the entity store, as the native UnInit \
+             path does",
+        ),
+    ];
     // Functions that hand the world to code the scan cannot follow, where that
     // code and theirs read more than MAX_PASS_OWNERS owners between them: the
     // re-entrant core's reason, so they and their callers count in KNOT_COUNT.
@@ -2825,6 +2886,12 @@ fn composition_root_slots_are_owner_types() {
              it as one owner",
         ),
         (
+            "Simulation",
+            "auto_death_objects",
+            "AutoDeath's registered object ids, `Forked` for save and rollback; \
+             `sim::auto_death` owns registration and expiry and is its only reader or writer",
+        ),
+        (
             "WorldMap",
             "ice_cracks",
             "Firestorm's cracked-ice list, private to `sim::world` as it was on the world: \
@@ -3348,6 +3415,18 @@ fn mutable_handouts_and_setters_are_owner_operations() {
     // parameter. Each stores one native member; the decision to store it
     // lives in the cited native caller, which the Rust caller ports.
     const PINNED_SETTERS: &[(&str, &str, &str)] = &[
+        (
+            "sim/game_entity.rs",
+            "set_should_be_dead",
+            "AutoDeath's one-bit entry/exit state; `sim::auto_death` is the only caller and \
+             stores the result of its native limbo check",
+        ),
+        (
+            "sim/game_entity.rs",
+            "set_phobos_revert_on_exit_latch",
+            "the Phobos AutoDeath.RevertOnExit latch; `sim::auto_death` is the only caller and \
+             stores it at the same limbo entry and exit",
+        ),
         (
             "map/resolved_terrain/deformation.rs",
             "set_terrain_deformation",

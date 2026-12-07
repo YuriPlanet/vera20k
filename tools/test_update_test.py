@@ -84,5 +84,19 @@ class UpdateTestRunTests(unittest.TestCase):
         self.assertIn(str(helper.pid), [row.split()[0] for row in listing.splitlines()[1:] if row])
 
 
+class InstallerTests(unittest.TestCase):
+    def test_each_machine_takes_its_own_installer_from_the_manifest(self):
+        cases = [("win32", None, "windows"), ("darwin", "arm64", "macos"), ("darwin", "x86_64", "macos-x64"),
+                 ("linux", "x86_64", "linux"), ("linux", "aarch64", "linux-arm64")]
+        for system, machine, expected in cases:
+            # Windows has no os.uname, so it must not be asked there.
+            uname = (mock.Mock(side_effect=AssertionError("os.uname on Windows")) if machine is None
+                     else mock.Mock(return_value=mock.Mock(machine=machine)))
+            with self.subTest(system=system, machine=machine), mock.patch.object(sys, "platform", system), \
+                    mock.patch.object(update_test.os, "uname", uname, create=True):
+                self.assertEqual(update_test.installer(), expected)
+            self.assertIn(expected, update_test.SUFFIXES)
+
+
 if __name__ == "__main__":
     unittest.main()

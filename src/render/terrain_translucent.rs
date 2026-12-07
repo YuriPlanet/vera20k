@@ -650,7 +650,7 @@ impl TerrainDrawRenderer {
             encoder, color, depth, batch, atlas, buffer, instances, &batches, scissor, &mut tail,
         ));
         self.translucent.batches = batches;
-        #[cfg(any(test, feature = "perf"))]
+        #[cfg(any(test, feature = "test-support", feature = "perf"))]
         if stats.waves > 0 {
             self.packed_stats.stages += 1;
         }
@@ -754,11 +754,11 @@ impl TerrainDrawRenderer {
                     buf.clear();
                 }
             };
-            #[cfg(any(test, feature = "perf"))]
+            #[cfg(any(test, feature = "test-support", feature = "perf"))]
             let mut wave_pieces = 0usize;
             for win_id in active_windows {
                 let win = &batches.windows[win_id];
-                #[cfg(any(test, feature = "perf"))]
+                #[cfg(any(test, feature = "test-support", feature = "perf"))]
                 {
                     wave_pieces += win.members.len();
                 }
@@ -807,7 +807,7 @@ impl TerrainDrawRenderer {
                 &mut disjoint_records,
                 &mut disjoint_atlas,
             );
-            #[cfg(any(test, feature = "perf"))]
+            #[cfg(any(test, feature = "test-support", feature = "perf"))]
             {
                 self.packed_stats.waves += 1;
                 self.packed_stats.passes += 1;
@@ -869,7 +869,7 @@ impl TerrainDrawRenderer {
         }
         self.submission.note_closed_passes(encoder, 1);
         passes += 1;
-        #[cfg(any(test, feature = "perf"))]
+        #[cfg(any(test, feature = "test-support", feature = "perf"))]
         {
             self.packed_stats.waves += 1;
             self.packed_stats.passes += 1;
@@ -902,7 +902,7 @@ impl TerrainDrawRenderer {
         batch: &BatchRenderer,
         atlas: &impl Fn(usize) -> Option<&'a BatchTexture>,
     ) -> usize {
-        #[cfg(any(test, feature = "perf"))]
+        #[cfg(any(test, feature = "test-support", feature = "perf"))]
         {
             self.packed_stats.passes += 1;
         }

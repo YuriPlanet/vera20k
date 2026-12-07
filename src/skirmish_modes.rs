@@ -120,7 +120,7 @@ impl MpModeClass {
                 restates_mission_for_diplomacy: true,
                 allies_starting_houses_by_role: true,
                 room_teams: false,
-                shared_start_positions: false,
+                shared_start_positions: true,
                 skips_network_score_dialog: true,
                 shared_allied_victory: true,
                 allows_mod_map_additions: false,

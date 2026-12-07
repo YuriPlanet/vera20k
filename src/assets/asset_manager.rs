@@ -230,7 +230,7 @@ enum NamedArchiveLocation {
     },
 }
 
-/// VERA: names read from fixed archives alone ([`AssetManager::pin_names`]).
+/// VERA: names read from fixed archives alone ([`AssetStore::pin_names`]).
 #[derive(Clone)]
 pub struct PinnedNames {
     /// Every pinned name, by its lookup id.
@@ -276,7 +276,7 @@ impl PinnedNames {
     }
 }
 
-/// One archive [`AssetManager::theater_archives_unmounted`] finds.
+/// One archive [`AssetStore::theater_archives_unmounted`] finds.
 pub struct UnmountedArchive<'a> {
     /// The name mounting would register it under (`ra2md.mix -> isosnomd.mix`).
     pub source: String,
@@ -335,7 +335,7 @@ impl<'a> ResolvedAssetFile<'a> {
 /// The browser build's [`ResolvedAssetFile`] for a one-shot reader (a map
 /// read for its metadata): a MIX member read for this caller alone, so its
 /// archive does not keep it in wasm memory, which never shrinks
-/// ([`AssetManager::resolve_file_unkept_with_limit`]).
+/// ([`AssetStore::resolve_file_unkept_with_limit`]).
 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
 pub enum UnkeptAssetFile<'a> {
     /// A loose winner, as borrowed: the manager's snapshot holds it anyway.
@@ -1030,7 +1030,7 @@ impl<Room: RoomIniSources> AssetStore<Room> {
         Self::with_mod(ra2_dir, None, media_mode)
     }
 
-    /// VERA: [`AssetManager::new`] with a mod folder's files read as if they
+    /// VERA: [`AssetStore::new`] with a mod folder's files read as if they
     /// had been copied on top of `ra2_dir`. gamemd has one folder; a mod made
     /// to be copied into it resolves the same from its own folder. Only a
     /// selected mod mounts `ares.mix`; with no mod selected it stays unused.
@@ -1049,7 +1049,7 @@ impl<Room: RoomIniSources> AssetStore<Room> {
         )
     }
 
-    /// VERA: [`AssetManager::with_mod`] under the player's Ares setting
+    /// VERA: [`AssetStore::with_mod`] under the player's Ares setting
     /// (`util::ares_launch::AresSetting`), which can make the game an Ares
     /// game, or not, whatever its mod ships. `archive_names` selects names
     /// for the existing native archive slots without changing their order.
