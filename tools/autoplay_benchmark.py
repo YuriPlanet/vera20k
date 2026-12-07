@@ -475,6 +475,17 @@ def native_profile_receipt(text: str, ai_profile: str | None, policy: str | None
                                    if policy in ("0", "1") else None)
 
 
+def integration_receipt(text: str, front: str | None, counter: str | None) -> dict:
+    # One consistent startup policy pair, not presence of a late-game event.
+    # Old executables remain usable when both experiments are unspecified.
+    rows = re.findall(r"auto play: p35_integration_policy ([^\r\n]*)", text)
+    expected = f"revision=integration_v1 front_retry={front or 'unset'} counter_route={counter or 'unset'}"
+    required = front is not None or counter is not None
+    valid = bool(rows) and all(row.strip() == expected for row in rows)
+    return {"p3_integration_observed": rows[0].strip() if rows and len(set(rows)) == 1 else None,
+            "p3_integration_verified": valid if rows or required else None}
+
+
 def validate_pair_identity(old: dict, new: dict, *, p3_ab: bool = False,
                            p3_continuity_ab: bool = False,
                            p3_core_ab: bool = False,
@@ -565,6 +576,8 @@ def run_case(binary: Path, ra2: Path, case: dict, config: dict, run_dir: Path,
     endgame = os.environ.get("AUTOPLAY_P3_ENDGAME")
     transport = os.environ.get("AUTOPLAY_P3_TRANSPORT")
     economy = os.environ.get("AUTOPLAY_P3_ECONOMY")
+    front = os.environ.get("AUTOPLAY_P3_FRONT_RETRY")
+    counter = os.environ.get("AUTOPLAY_P3_COUNTER_ROUTE")
     started = time.monotonic()
     code, capped, error = None, False, None
     with log.open("wb") as f:
@@ -599,6 +612,9 @@ def run_case(binary: Path, ra2: Path, case: dict, config: dict, run_dir: Path,
     text = log.read_text(encoding="utf-8", errors="replace")
     row = classify(text, case, config, code, capped)
     row.update(native_profile_receipt(text, ai_profile, policy, continuity, core, asset, endgame, transport, economy))
+    row.update(integration_receipt(text, front, counter))
+    if row["outcome"] in OUTCOMES[:4] and row["p3_integration_verified"] is False:
+        row.update(outcome="protocol_error", error="integration policy receipt missing or mismatched")
     if row["outcome"] in OUTCOMES[:4] and any(row[k] is False for k in (
             "profile_verified", "p3_policy_verified", "p3_continuity_verified", "p3_core_verified", "p3_asset_verified", "p3_endgame_verified", "p3_transport_verified", "p3_economy_verified")):
         row["outcome"] = "protocol_error"
@@ -651,7 +667,7 @@ def load_receipts(run_dir: Path, cases: list[dict], run_id: str) -> dict:
     return rows
 
 
-CSV_FIELDS = ("seed", "map", "local", "opponent", "outcome", "tick", "tick_source", "seconds", "exit_code", "opening_matches", "last_sample_tick", "own", "enemy", "credits", "power", "peak_pts", "last_yards", "negative_power_samples", "wall_warnings", "site_release_requests", "recovery_entries", "recovery_ready_exits", "recovery_timeout_exits", "wall_product_departures", *MOBILIZATION_FIELDS, *SAFETY_FIELDS, *READINESS_FIELDS, *CONVERGENCE_FIELDS, *FACTORY_FIELDS, *ASSAULT_FIELDS, *ECONOMY_FIELDS, *FEEDBACK_FIELDS, *P3_FIELDS, *CONTINUITY_FIELDS, *CORE_FIELDS, *ASSET_FIELDS, *ENDGAME_FIELDS, *TRANSPORT_FIELDS, *P3_ECONOMY_FIELDS, *RECOVERY_FIELDS, "p3_recovery_revision", "p3_economy_revision", "p3_economy_observed", "p3_economy_verified", "p3_transport_observed", "p3_transport_verified", "p3_endgame_observed", "p3_endgame_verified", "p3_asset_observed", "p3_asset_verified", "p3_core_observed", "p3_core_verified", "p3_continuity_observed", "p3_continuity_verified", "ai_profile_requested", "ai_profile_observed", "profile_rules_hash", "profile_verified", "p3_policy_observed", "p3_policy_verified", "run_id", "log", "log_sha256")
+CSV_FIELDS = ("seed", "map", "local", "opponent", "outcome", "tick", "tick_source", "seconds", "exit_code", "opening_matches", "last_sample_tick", "own", "enemy", "credits", "power", "peak_pts", "last_yards", "negative_power_samples", "wall_warnings", "site_release_requests", "recovery_entries", "recovery_ready_exits", "recovery_timeout_exits", "wall_product_departures", *MOBILIZATION_FIELDS, *SAFETY_FIELDS, *READINESS_FIELDS, *CONVERGENCE_FIELDS, *FACTORY_FIELDS, *ASSAULT_FIELDS, *ECONOMY_FIELDS, *FEEDBACK_FIELDS, *P3_FIELDS, *CONTINUITY_FIELDS, *CORE_FIELDS, *ASSET_FIELDS, *ENDGAME_FIELDS, *TRANSPORT_FIELDS, *P3_ECONOMY_FIELDS, *RECOVERY_FIELDS, "p3_recovery_revision", "p3_economy_revision", "p3_economy_observed", "p3_economy_verified", "p3_transport_observed", "p3_transport_verified", "p3_endgame_observed", "p3_endgame_verified", "p3_asset_observed", "p3_asset_verified", "p3_core_observed", "p3_core_verified", "p3_continuity_observed", "p3_continuity_verified", "ai_profile_requested", "ai_profile_observed", "profile_rules_hash", "profile_verified", "p3_policy_observed", "p3_policy_verified", "run_id", "log", "log_sha256", "p3_integration_observed", "p3_integration_verified")
 
 
 def export_csv(path: Path, rows: dict) -> None:
@@ -667,7 +683,7 @@ def execute(args) -> int:
     ai_profile = getattr(args, "ai_profile", None)
     if ai_profile not in (None, "original", "vera"):
         raise ValueError("invalid AI profile")
-    for key in ("AUTOPLAY_P3_STANDOFF", "AUTOPLAY_P3_CONTINUITY", "AUTOPLAY_P3_CORE", "AUTOPLAY_P3_ASSET", "AUTOPLAY_P3_ENDGAME", "AUTOPLAY_P3_TRANSPORT", "AUTOPLAY_P3_ECONOMY"):
+    for key in ("AUTOPLAY_P3_STANDOFF", "AUTOPLAY_P3_CONTINUITY", "AUTOPLAY_P3_CORE", "AUTOPLAY_P3_ASSET", "AUTOPLAY_P3_ENDGAME", "AUTOPLAY_P3_TRANSPORT", "AUTOPLAY_P3_ECONOMY", "AUTOPLAY_P3_FRONT_RETRY", "AUTOPLAY_P3_COUNTER_ROUTE"):
         if os.environ.get(key) not in (None, "0", "1"):
             raise ValueError(f"{key} must be 0 or 1")
     custom_seeds = getattr(args, "stage_seeds", None)
@@ -700,7 +716,7 @@ def execute(args) -> int:
                         **source_provenance(args.source_dir.resolve()),
                         python=sys.version, platform=sys.platform, cpu_count=os.cpu_count(),
                         performance_env={k: os.environ.get(k) for k in (
-                             "RAYON_NUM_THREADS", "VERA20K_IDLE_SLEEP", "AUTOPLAY_P3_STANDOFF", "AUTOPLAY_P3_CONTINUITY", "AUTOPLAY_P3_CORE", "AUTOPLAY_P3_ASSET", "AUTOPLAY_P3_ENDGAME", "AUTOPLAY_P3_TRANSPORT", "AUTOPLAY_P3_ECONOMY", "AUTOPLAY_TRACE",
+                             "RAYON_NUM_THREADS", "VERA20K_IDLE_SLEEP", "AUTOPLAY_P3_STANDOFF", "AUTOPLAY_P3_CONTINUITY", "AUTOPLAY_P3_CORE", "AUTOPLAY_P3_ASSET", "AUTOPLAY_P3_ENDGAME", "AUTOPLAY_P3_TRANSPORT", "AUTOPLAY_P3_ECONOMY", "AUTOPLAY_P3_FRONT_RETRY", "AUTOPLAY_P3_COUNTER_ROUTE", "AUTOPLAY_TRACE",
                              "AUTOPLAY_UCA", "AUTOPLAY_SBE", "AUTOPLAY_HONEST", "AUTOPLAY_BARRACKS_FIRST", "VERA20K_BRAIN",
                              "AUTOPLAY_U13_CACHE", "AUTOPLAY_U13_PROFILE",
                              "AUTOPLAY_P1_SHOT_CACHE", "AUTOPLAY_P1_PERIMETER_CACHE",

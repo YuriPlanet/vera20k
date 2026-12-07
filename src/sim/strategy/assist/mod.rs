@@ -159,6 +159,35 @@ pub(super) fn p3_economy_enabled() -> bool {
     *ENABLED.get_or_init(|| std::env::var("AUTOPLAY_P3_ECONOMY").ok().as_deref() != Some("0"))
 }
 
+
+// P3-09 experimental policy inputs live at this pinned settings boundary.
+// None disables both the experiment and its sampled diagnostic stream.
+pub(super) fn p3_front_retry_setting() -> Option<bool> {
+    static SETTING: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    *SETTING.get_or_init(|| experimental_mode(std::env::var("AUTOPLAY_P3_FRONT_RETRY").ok().as_deref()))
+}
+
+pub(super) fn p3_counter_route_setting() -> Option<bool> {
+    static SETTING: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    *SETTING.get_or_init(|| experimental_mode(std::env::var("AUTOPLAY_P3_COUNTER_ROUTE").ok().as_deref()))
+}
+
+fn experimental_mode(value: Option<&str>) -> Option<bool> {
+    match value {
+        Some("0") => Some(false),
+        Some("1") => Some(true),
+        _ => None,
+    }
+}
+
+fn experimental_label(value: Option<bool>) -> &'static str {
+    match value {
+        None => "unset",
+        Some(false) => "0",
+        Some(true) => "1",
+    }
+}
+
 fn uca_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ENABLED.get_or_init(|| std::env::var("AUTOPLAY_UCA").ok().as_deref() != Some("0"))
@@ -845,6 +874,8 @@ impl AssistBrain {
         log::info!("auto play: p3_economy_policy enabled={}",p3_economy_enabled());
         log::info!("auto play: p3_economy_revision version=finite_lease_v2");
         log::info!("auto play: p3_recovery_revision version=preflight_v1");
+        log::info!("auto play: p35_integration_policy revision=integration_v1 front_retry={} counter_route={}",
+            experimental_label(p3_front_retry_setting()),experimental_label(p3_counter_route_setting()));
         Self {
             rng: SimRng::new(seed),
             tracked: Tracker::new(),

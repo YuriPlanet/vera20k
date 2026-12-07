@@ -22,6 +22,25 @@ const RETRY: u64 = 900;
 const CONTACT: i32 = 14;
 const HOME_CONTACT: i32 = 24;
 
+// Experimental only: None preserves the normal planner and log protocol;
+// Some(false) is the instrumented legacy control arm.
+
+
+// Allow one alternative target near a failed probe, not a second accepted
+// front. The existing live-front separation and candidate budget still apply.
+fn nearby_probe_limit(enabled:bool,attempted:&[(u16,u16)],cell:(u16,u16))->bool{
+    let limit=if enabled{2}else{1};
+    attempted.iter().filter(|&&at|cell_distance(at,cell)<=6).take(limit).count()>=limit
+}
+
+#[derive(Default)]
+struct FrontProbeSample{
+    quota_skip:usize, group_skip:usize, near_skip:usize, probes:usize,
+    alternatives:usize, compatible_pairs:usize, no_compatible:usize,
+    route_tested:usize, route_passed:usize, no_front:usize,
+    understrength:usize, accepted:usize, alternative_accepted:usize,
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Job {
     target: u64,
@@ -346,6 +365,7 @@ pub(in crate::sim::strategy::assist) struct Director {
     last_plan:Option<u64>,
     deliveries:BTreeMap<u64,(u64,u64)>,
     distance_audit:FrontDistanceAudit,
+    last_front_retry_sample:Option<u64>,
 }
 
 pub(in crate::sim::strategy::assist) fn report_distance(brain:&AssistBrain,tick:u64) {
@@ -870,6 +890,7 @@ fn make_front(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
 /// per plan, independently of the number of already active operations.
 fn plan_fronts(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
     units:&[Unit],visible:&[EnemyEntity],mode:Option<bool>,audit:&mut FrontDistanceAudit,
+    retry_mode:Option<bool>,sample:bool,
 )->(BTreeMap<u64,u64>,BTreeMap<u64,Front>) {
     let now=obs.tick();
     let pool:Vec<_>=units.iter().filter(|u|
@@ -883,6 +904,10 @@ fn plan_fronts(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
     if mode.is_some(){audit.begin(now,pool.len());}
     if pool.is_empty(){
         if mode.is_some(){audit.options(&[]);audit.sorted(&[]);}
+        if sample {
+            log::info!("auto play: p33_front_retry tick={now} enabled={} eligible={} pool=0 visible={} options=0 quota_skip=0 group_skip=0 near_skip=0 probes=0 alternatives=0 compatible_pairs=0 no_compatible=0 route_tested=0 route_passed=0 no_front=0 understrength=0 accepted=0 alternative_accepted=0 assigned=0 groups=0",
+                retry_mode==Some(true),units.len(),visible.len());
+        }
         return (assignments,groups);
     }
     let by_id:BTreeMap<_,_>=visible.iter().map(|e|(e.entity_id,*e)).collect();
@@ -929,6 +954,7 @@ fn plan_fronts(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
     let offset=((now/PLAN) as usize).wrapping_mul(8)%tail.len().max(1);
     let mut fallback:Option<(u64,Front,Vec<u64>)>=None;
     let mut attempted=Vec::new();
+    let mut receipt=FrontProbeSample::default();
     let profile=doctrine::theater_profile(obs.is_campaign(),brain.census.enemy_houses);
     let new_quota=profile.new_front_quota();
     let mut new_fronts=0usize;
@@ -945,10 +971,24 @@ fn plan_fronts(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
         // Do not suppress a first viable objective or a genuinely urgent
         // local contact. Only prevent this planning pass from scattering
         // surplus troops into too many new voluntary operations.
-        if discretionary&&!groups.is_empty()&&new_fronts>=new_quota{continue;}
-        if groups.values().any(|f|cell_distance(f.cell,e.cell)<=squads::PUSH_MEET_CELLS)
-            || (old.is_none() && attempted.iter().any(|at|cell_distance(*at,e.cell)<=6))
-        {continue;}
+        if discretionary&&!groups.is_empty()&&new_fronts>=new_quota{
+            if sample{receipt.quota_skip+=1;}
+            continue;
+        }
+        if groups.values().any(|f|cell_distance(f.cell,e.cell)<=squads::PUSH_MEET_CELLS){
+            if sample{receipt.group_skip+=1;}
+            continue;
+        }
+        if old.is_none() && nearby_probe_limit(retry_mode==Some(true),&attempted,e.cell){
+            if sample{receipt.near_skip+=1;}
+            continue;
+        }
+        let alternative=sample && old.is_none()
+            && nearby_probe_limit(false,&attempted,e.cell);
+        if sample{
+            receipt.probes+=1;
+            if alternative{receipt.alternatives+=1;}
+        }
         attempted.push(e.cell);
         // Cheap compatibility before ranking; the expensive native route
         // tests below stop once the necessary strength has been allocated.
@@ -963,7 +1003,11 @@ fn plan_fronts(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
                     pending.contains(target) && !blocked(brain,now,u.entity_id,*target))
                 && !blocked(brain,now,u.entity_id,e.entity_id)
                 && obs.can_contribute_attack(rules,u.entity_id,e.entity_id)).collect();
-        if candidates.is_empty(){continue;}
+        if sample{receipt.compatible_pairs+=candidates.len();}
+        if candidates.is_empty(){
+            if sample{receipt.no_compatible+=1;}
+            continue;
+        }
         let committed=|u:&Unit|brain.ordinary.deliveries.get(&u.entity_id)
             .is_some_and(|(target,_)|*target==e.entity_id)
             || (brain.ordinary.fronts.get(&u.entity_id)==Some(&e.entity_id)
@@ -988,14 +1032,20 @@ fn plan_fronts(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
         let mut strength=0i32;
         for u in candidates {
             if !committed(u) && sufficient(strength,members.len(),allocation_goal,minimum) {break;}
+            if sample{receipt.route_tested+=1;}
             if !route_possible(brain,rules,obs,u,e) {continue;}
+            if sample{receipt.route_passed+=1;}
             strength=strength.saturating_add(u.points.max(0));
             members.push(u);
         }
         let Some(front)=make_front(brain,rules,obs,visible,e,&members,required,minimum)
-            else{continue;};
+            else{
+                if sample{receipt.no_front+=1;}
+                continue;
+            };
         let ids:Vec<_>=members.iter().map(|u|u.entity_id).collect();
         if !front.advancing&&!sufficient(strength,members.len(),required,minimum) {
+            if sample{receipt.understrength+=1;}
             // Gather for one otherwise unachievable front if no viable
             // attack exists; do not feed independent understrength probes.
             if fallback.is_none() {fallback=Some((e.entity_id,front,ids));}
@@ -1003,6 +1053,10 @@ fn plan_fronts(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
         }
         for id in ids {assignments.insert(id,e.entity_id);}
         groups.insert(e.entity_id,front);
+        if sample{
+            receipt.accepted+=1;
+            if alternative{receipt.alternative_accepted+=1;}
+        }
         if discretionary{new_fronts+=1;}
     }
     if groups.is_empty() {
@@ -1014,6 +1068,7 @@ fn plan_fronts(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
     // Leftover compatible soldiers reinforce an existing front rather
     // than becoming singleton attacks or being permanently excluded by
     // a fixed distance from its original lead.
+    let pool_len=pool.len();
     for u in pool {
         if assignments.contains_key(&u.entity_id){continue;}
         let mut choices:Vec<_>=groups.iter().map(|(&id,f)|
@@ -1054,6 +1109,14 @@ fn plan_fronts(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
             && groups.contains_key(&target) {
             assignments.insert(id,target);
         }
+    }
+    if sample{
+        log::info!("auto play: p33_front_retry tick={now} enabled={} eligible={} pool={} visible={} options={} quota_skip={} group_skip={} near_skip={} probes={} alternatives={} compatible_pairs={} no_compatible={} route_tested={} route_passed={} no_front={} understrength={} accepted={} alternative_accepted={} assigned={} groups={}",
+            retry_mode==Some(true),units.len(),pool_len,visible.len(),options.len(),
+            receipt.quota_skip,receipt.group_skip,receipt.near_skip,receipt.probes,
+            receipt.alternatives,receipt.compatible_pairs,receipt.no_compatible,
+            receipt.route_tested,receipt.route_passed,receipt.no_front,receipt.understrength,
+            receipt.accepted,receipt.alternative_accepted,assignments.len(),groups.len());
     }
     (assignments,groups)
 }
@@ -1253,7 +1316,11 @@ pub(in crate::sim::strategy::assist) fn run(
         }
         let mode=super::super::front_distance_setting();
         let mut audit=std::mem::take(&mut brain.ordinary.distance_audit);
-        let (mut fronts,mut groups)=plan_fronts(brain,rules,obs,&units,&visible,mode,&mut audit);
+        let retry_mode=super::super::p3_front_retry_setting();
+        let sample=retry_mode.is_some() && brain.ordinary.last_front_retry_sample
+            .is_none_or(|at|at/600!=now/600);
+        if sample{brain.ordinary.last_front_retry_sample=Some(now);}
+        let (mut fronts,mut groups)=plan_fronts(brain,rules,obs,&units,&visible,mode,&mut audit,retry_mode,sample);
         // A temporary Dodge/Kite/deployed posture is not a departure.
         // Do not count these actors as allocated mobile strength, but retain
         // their live regional assignment until the real owner can review it.
@@ -2095,5 +2162,31 @@ mod u7_front_tests {
         assert!(needs_assembly(front,(5,40),(90,40),false));
         assert!(!needs_assembly(front,(5,40),(90,40),true));
         assert!(needs_assembly(Front{advancing:false,..front},(45,40),(90,40),false));
+    }
+}
+
+#[cfg(all(test,tests_sim_p_s))]
+mod p33_front_retry_tests{
+    use super::*;
+
+    #[test]
+    fn ap020_p3_front_one_bounded_alternative(){
+        let first=[(20,20)];
+        assert!(nearby_probe_limit(false,&first,(26,26)));
+        assert!(!nearby_probe_limit(true,&first,(26,26)));
+        assert!(!nearby_probe_limit(false,&first,(27,20)));
+        let two=[(20,20),(24,24)];
+        assert!(nearby_probe_limit(true,&two,(23,23)));
+        assert!(!nearby_probe_limit(true,&two,(40,40)));
+        assert!(!nearby_probe_limit(true,&[],(0,0)));
+    }
+
+    #[test]
+    fn ap020_p3_front_overlap_and_extremes(){
+        let attempts=[(0,0),(6,0),(65535,65535)];
+        assert!(nearby_probe_limit(true,&attempts,(3,0)));
+        assert!(!nearby_probe_limit(true,&attempts,(65535,65535)));
+        assert!(nearby_probe_limit(false,&attempts,(65535,65535)));
+        assert!(!nearby_probe_limit(false,&attempts,(100,100)));
     }
 }

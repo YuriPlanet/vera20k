@@ -555,6 +555,58 @@ pub(super) fn protect_base(brain: &mut AssistBrain, rules: &RuleSet,
 const LIBERATION_WINDOW:u64=210;
 const LIBERATION_RETRY:u64=450;
 
+// Independent opt-in experiment. Absence preserves the old counter policy.
+
+#[derive(Default)]
+struct CounterRouteSample{
+    memory_blocked:usize,
+    prefix_blocked:usize,
+    self_post:usize,
+    pointer_mismatch:usize,
+    native_attack:usize,
+    native_move:usize,
+    proposals:usize,
+}
+
+fn counter_native_matches(goal:Goal,mission:Option<crate::sim::mission::MissionType>,
+    attack:Option<u64>,destination:Option<(u16,u16)>)->bool{
+    use crate::sim::mission::MissionType;
+    match goal{
+        Goal::Attack{target}=>mission==Some(MissionType::Attack)&&attack==Some(target),
+        Goal::Move{cell}=>mission==Some(MissionType::Move)&&destination==Some(cell),
+        _=>false,
+    }
+}
+
+// Review the currently observed prefix only for a continuing native
+// mission. This is not a route prediction and never admits a forbidden leg.
+fn counter_prefix_safe(from:(u16,u16),route:&[(u16,u16)],
+    mut allowed:impl FnMut((u16,u16),(u16,u16))->bool)->bool{
+    let mut last=from;
+    for &next in route{
+        if next==last{continue;}
+        if !allowed(last,next){return false;}
+        last=next;
+    }
+    true
+}
+
+fn counter_route_allowed(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
+    actor:u64,from:(u16,u16),post:(u16,u16),continuing:bool,
+    enabled:bool,immune:bool,audit:&mut CounterRouteSample)->bool{
+    if !enabled||immune{return true;}
+    if !brain.safety.known_control_leg(rules,obs,actor,from,post,false){
+        audit.memory_blocked+=1;
+        return false;
+    }
+    if continuing && !counter_prefix_safe(from,&obs.own_route_prefix(actor),|a,b|
+        brain.safety.known_control_leg(rules,obs,actor,a,b,false)){
+        audit.prefix_blocked+=1;
+        return false;
+    }
+    true
+}
+
 /// Bounded work per review, not a permanent cap on eligible controllers.
 /// Both rescue and prevention contacts rotate through their priority group.
 fn controller_review_batch(targets:&mut [(bool,i32,u64)],round:u64)->Vec<(bool,i32,u64)> {
@@ -592,6 +644,9 @@ pub(super) fn attempt_liberation(brain:&mut AssistBrain,rules:&RuleSet,
     use super::advance::cell_distance;
     let now=obs.tick();
     if now%15!=0{return;}
+    let route_mode=super::p3_counter_route_setting();
+    let route_enabled=route_mode==Some(true);
+    let mut route_audit=CounterRouteSample::default();
     let visible:Vec<_>=obs.visible_enemy_entities().collect();
     let pairs:Vec<_>=visible.iter().filter_map(|victim|
         obs.visible_liberation_target(victim.entity_id).map(|controller|(victim.entity_id,controller)))
@@ -708,6 +763,10 @@ pub(super) fn attempt_liberation(brain:&mut AssistBrain,rules:&RuleSet,
             }
             let guns=super::safety::envelopes(rules,obs,id,&visible,true);
             if ready {
+                let continuing=route_enabled && counter_native_matches(Goal::Attack{target},u.mission.known(),
+                    obs.attack_target(id),obs.destination(id));
+                if !counter_route_allowed(brain,rules,obs,id,u.cell,u.cell,continuing,
+                    route_enabled,immune,&mut route_audit){continue;}
                 if !super::safety::firing_here(rules,obs,u,target)
                     && !super::tactics::favourable_ready_trade(rules,obs,id,target,u.cell,
                         brain.census.units.iter().filter(|v|v.controllable()&&!v.in_service()
@@ -737,10 +796,24 @@ pub(super) fn attempt_liberation(brain:&mut AssistBrain,rules:&RuleSet,
                     &&(immune||cell_distance(*cell,enemy.cell)>psychic+1)
                     &&super::orders::reachable(rules,obs,id,*cell)
                     &&super::safety::safe_leg(&guns,u.cell,*cell,false))
+                .filter(|cell|{
+                    if route_enabled && *cell==u.cell{
+                        route_audit.self_post+=1;
+                        return false;
+                    }
+                    let continuing=route_enabled && counter_native_matches(Goal::Move{cell:*cell},
+                        u.mission.known(),obs.attack_target(id),obs.destination(id));
+                    counter_route_allowed(brain,rules,obs,id,u.cell,*cell,continuing,
+                        route_enabled,immune,&mut route_audit)
+                })
                 .map(|cell|(cell_distance(u.cell,cell),cell));
             for (dx,dy) in [(r,0),(-r,0),(0,r),(0,-r),
                 (r*2/3,r*2/3),(-r*2/3,r*2/3),(r*2/3,-r*2/3),(-r*2/3,-r*2/3)] {
-                if post.is_some_and(|(_,cell)|obs.destination(id)==Some(cell)){break;}
+                if post.is_some_and(|(_,cell)|{
+                    obs.destination(id)==Some(cell)
+                        &&(!route_enabled||counter_native_matches(Goal::Move{cell},
+                            u.mission.known(),obs.attack_target(id),obs.destination(id)))
+                }){break;}
                 let (Ok(x),Ok(y))=(u16::try_from(i32::from(enemy.cell.0)+dx),
                     u16::try_from(i32::from(enemy.cell.1)+dy)) else {continue;};
                 let cell=(x,y);
@@ -748,6 +821,14 @@ pub(super) fn attempt_liberation(brain:&mut AssistBrain,rules:&RuleSet,
                     || !super::orders::reachable(rules,obs,id,cell)
                     || !super::safety::safe_leg(&guns,u.cell,cell,false)
                     || (!immune && cell_distance(cell,enemy.cell)<=psychic+1) {continue;}
+                if route_enabled && cell==u.cell{
+                    route_audit.self_post+=1;
+                    continue;
+                }
+                let continuing=route_enabled && counter_native_matches(Goal::Move{cell},u.mission.known(),
+                    obs.attack_target(id),obs.destination(id));
+                if !counter_route_allowed(brain,rules,obs,id,u.cell,cell,continuing,
+                    route_enabled,immune,&mut route_audit){continue;}
                 let score=(cell_distance(u.cell,cell),cell);
                 if post.is_none_or(|old|score<old){post=Some(score);}
             }
@@ -776,8 +857,16 @@ pub(super) fn attempt_liberation(brain:&mut AssistBrain,rules:&RuleSet,
             let ready=obs.engage(rules,actor,target)==Engage::Ready;
             if !existing&&(credited>=required||(!ready&&approaching>=required)){continue;}
             let from=brain.census.unit(actor).map_or(cell,|u|u.cell);
-            let ready_native=matches!(goal,Goal::Attack{target:t} if obs.attack_target(actor)==Some(t));
-            let moving_native=matches!(goal,Goal::Move{cell:c} if obs.destination(actor)==Some(c));
+            let old_attack=matches!(goal,Goal::Attack{target:t} if obs.attack_target(actor)==Some(t));
+            let old_move=matches!(goal,Goal::Move{cell:c} if obs.destination(actor)==Some(c));
+            let native_match=route_mode.is_some() && counter_native_matches(goal,
+                brain.census.unit(actor).and_then(|u|u.mission.known()),
+                obs.attack_target(actor),obs.destination(actor));
+            if route_mode.is_some()&&(old_attack||old_move)&&!native_match{
+                route_audit.pointer_mismatch+=1;
+            }
+            let ready_native=old_attack&&(!route_enabled||native_match);
+            let moving_native=old_move&&(!route_enabled||native_match);
             let requested=if ordered_this_frame(out,actor)
                 ||!super::mission::counter_ready(brain,obs,actor,from){false}
                 else if ready_native || moving_native {true}
@@ -798,6 +887,11 @@ pub(super) fn attempt_liberation(brain:&mut AssistBrain,rules:&RuleSet,
                     log::info!("auto play: v85_control_response tick={now} actor={actor} controller={target} goal={goal:?}");
                 }
                 attempted=true;used.insert(actor);
+                if route_mode.is_some(){
+                    if ready_native{route_audit.native_attack+=1;}
+                    else if moving_native{route_audit.native_move+=1;}
+                    else{route_audit.proposals+=1;}
+                }
                 if !ready_native && !moving_native {issued+=1;}
                 brain.tracked.tasks.counter_claim(now,actor,target,cell,from,obs.health(target));
                 let fire=obs.fire_estimate(rules,actor,target);
@@ -823,6 +917,14 @@ pub(super) fn attempt_liberation(brain:&mut AssistBrain,rules:&RuleSet,
                     open_liberation_window(&mut brain.liberation_window,victim,target,now);
                 }
             }
+        }
+    }
+    if let Some(enabled)=route_mode{
+        if now%150==0{
+            log::info!("auto play: p34_counter_route tick={now} enabled={enabled} memory_blocked={} prefix_blocked={} self_post={} pointer_mismatch={} native_attack={} native_move={} proposals={}",
+                route_audit.memory_blocked,route_audit.prefix_blocked,route_audit.self_post,
+                route_audit.pointer_mismatch,route_audit.native_attack,route_audit.native_move,
+                route_audit.proposals);
         }
     }
 }
@@ -2332,5 +2434,36 @@ mod u27_defence_regressions{
         assert_eq!(surplus_guard_releases(950,0,credits.clone()),vec![4]);
         assert_eq!(surplus_guard_releases(400,500,credits),vec![4,3,2]);
         assert!(surplus_guard_releases(1000,0,vec![(1,400,false)]).is_empty());
+    }
+}
+
+#[cfg(all(test,tests_sim_p_s))]
+mod p34_counter_route_tests{
+    use super::*;
+    use crate::sim::mission::MissionType;
+
+    #[test]
+    fn ap020_p3_counter_native_mission(){
+        let attack=Goal::Attack{target:7};
+        let movement=Goal::Move{cell:(3,4)};
+        assert!(counter_native_matches(attack,Some(MissionType::Attack),Some(7),None));
+        assert!(!counter_native_matches(attack,Some(MissionType::Move),Some(7),None));
+        assert!(!counter_native_matches(attack,Some(MissionType::Attack),Some(8),None));
+        assert!(counter_native_matches(movement,Some(MissionType::Move),None,Some((3,4))));
+        assert!(!counter_native_matches(movement,Some(MissionType::Attack),None,Some((3,4))));
+        assert!(!counter_native_matches(movement,None,None,Some((3,4))));
+        assert!(!counter_native_matches(Goal::Stop,None,None,None));
+    }
+
+    #[test]
+    fn ap020_p3_counter_prefix_veto(){
+        let route=[(1,1),(2,1),(3,1),(4,1)];
+        let mut checked=Vec::new();
+        assert!(!counter_prefix_safe((1,1),&route,|a,b|{
+            checked.push((a,b));b!=(3,1)
+        }));
+        assert_eq!(checked,vec![((1,1),(2,1)),((2,1),(3,1))]);
+        assert!(counter_prefix_safe((1,1),&route,|_,_|true));
+        assert!(counter_prefix_safe((1,1),&[],|_,_|panic!("no segment")));
     }
 }
