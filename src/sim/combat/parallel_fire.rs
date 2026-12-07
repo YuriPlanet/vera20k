@@ -504,7 +504,13 @@ fn compute_pure_unit(
     }
     let binary_frame = view.session.binary_frame();
     let now = binary_frame as i32;
-    if entity.reload_unit_ammo_writes(obj, now) || entity.mission.queued() != MissionId::NONE {
+    // The Reload (`0x00736689`) and the second Ready/Commence
+    // (`0x007366FD`) follow the fire visit. Of what the planned visit
+    // writes, only the hull's facing reaches either: readiness asks whether
+    // the hull turns (checked with the facing write below).
+    if entity.reload_unit_ammo_writes(obj, now)
+        || queued_mission_commences_after_move(view, stable_id)
+    {
         return PostTurnPlan::Deferred;
     }
     // `unit_ai_seek_repair` (`unit_repair_seek.rs:212-238`) runs on `frame & 0xF == 0`
@@ -714,6 +720,21 @@ fn compute_pure_unit(
         obj.turret_rot,
         binary_frame,
     );
+    // A Drive or Ship unit whose hull turns is moving
+    // (`DriveLocomotionClass::Is_Moving_Now`), and a mover is not ready to
+    // commence. The second Ready/Commence asks after the facing write, which
+    // can start a turn or end one (a retarget within one frame's turn), so
+    // readiness asked above holds only while the write leaves the hull
+    // turning or not as it was.
+    if entity.mission.queued() != MissionId::NONE
+        && facing_write.is_some_and(|write| {
+            write.facing_changed()
+                && write.hull().is_rotating(binary_frame)
+                    != entity.body_facing.is_rotating(binary_frame)
+        })
+    {
+        return PostTurnPlan::Deferred;
+    }
 
     PostTurnPlan::PureUnit {
         slot,
@@ -721,6 +742,25 @@ fn compute_pure_unit(
         advance_turret_anim,
         facing_write,
     }
+}
+
+/// The second Ready/Commence (`UnitClass::AI` at `0x007366FD`,
+/// `InfantryClass::AI` at `0x0051BF03`) commences a queued mission
+/// ([`queued_mission_commences`]): the visit goes to the serial walk. A mover
+/// on another mission is not ready, and its visit stays on the plan.
+///
+/// [`queued_mission_commences`]: crate::sim::mission::authority::queued_mission_commences
+fn queued_mission_commences_after_move(view: &PostTurnView<'_>, stable_id: u64) -> bool {
+    crate::sim::mission::authority::queued_mission_commences(
+        view.occupancy,
+        view.entities,
+        view.interner,
+        view.houses,
+        view.resolved_terrain,
+        view.session.binary_frame(),
+        stable_id,
+        view.rules,
+    )
 }
 
 fn compute_pure_infantry(
@@ -764,7 +804,7 @@ fn compute_pure_infantry(
             entity.navigation.nav_com(),
             Some(NavTargetRef::Object { .. })
         ) && obj.thief)
-        || entity.mission.queued() != MissionId::NONE
+        || queued_mission_commences_after_move(view, stable_id)
     {
         return PostTurnPlan::Deferred;
     }
@@ -1199,7 +1239,7 @@ mod tests {
              [Cannon]\nSpeed=40\n\
              [Weapons]\n0=105mm\n\
              [105mm]\nDamage=50\nROF=60\nRange=6\nProjectile=Cannon\nWarhead=AP\nSpeed=40\n\
-             [VehicleTypes]\n0=MTNK\n1=SEC_ONLY\n2=NO_TURR\n3=INVIS\n\
+             [VehicleTypes]\n0=MTNK\n1=SEC_ONLY\n2=NO_TURR\n3=INVIS\n4=FAST_HULL\n\
              [InfantryTypes]\n0=E1\n\
              [BuildingTypes]\n0=GAPOWR\n\
              [GAPOWR]\nStrength=750\nArmor=wood\nFoundation=2x2\nPower=100\n\
@@ -1210,6 +1250,8 @@ mod tests {
              [NO_TURR]\nStrength=300\nArmor=heavy\nSpeed=6\nROT=5\nTurret=no\nPrimary=105mm\n\
              SpeedType=Track\nMovementZone=Normal\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
              [INVIS]\nStrength=300\nArmor=heavy\nSpeed=6\nROT=5\nTurret=yes\nPrimary=105mm\nInvisible=yes\n\
+             SpeedType=Track\nMovementZone=Normal\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
+             [FAST_HULL]\nStrength=300\nArmor=heavy\nSpeed=6\nROT=10\nTurret=no\nPrimary=105mm\n\
              SpeedType=Track\nMovementZone=Normal\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
              [E1]\nStrength=125\nArmor=none\nSpeed=4\nLocomotor={4A582744-9839-11D1-B709-00A024DDAFD1}\n",
         ))
@@ -1900,6 +1942,114 @@ mod tests {
                 .destination(),
             0,
             "turretless unit on FireError::Facing must turn hull toward target"
+        );
+    }
+
+    /// The second Ready/Commence (`UnitClass::AI` at `0x007366FD`) asks
+    /// after the fire visit, whose facing update can end a hull turn: a
+    /// turretless tank (ROT 10, one frame's turn `0x0A00`) turning away
+    /// from its target, `0x0900` off it (`GetFireError`'s Facing, over
+    /// `0x0800`), retargets within one frame's turn and stops turning. It is
+    /// then no longer moving (`DriveLocomotionClass::Is_Moving_Now`), so the
+    /// mission queued behind its Attack commences. The plan, which asked
+    /// readiness before that write, goes to the serial walk; without a
+    /// queued mission the same turn stays on the plan.
+    #[test]
+    fn a_hull_turn_ending_in_the_fire_visit_sends_a_queued_mission_to_the_serial_walk() {
+        let rules = combat_rules();
+        let mut sim = rival_arena(&rules, 0x4B);
+        let shooter = sim
+            .spawn_object("FAST_HULL", "Americans", 10, 10, 0, &rules)
+            .expect("spawn turretless unit");
+        let victim = sim
+            .spawn_object("MTNK", "Russians", 12, 10, 0, &rules)
+            .expect("spawn victim");
+        let now = sim.session.binary_frame();
+        let aim = facing_toward_lepton(
+            10,
+            10,
+            SimFixed::ZERO,
+            SimFixed::ZERO,
+            12,
+            10,
+            SimFixed::ZERO,
+            SimFixed::ZERO,
+        );
+        let heading = aim.wrapping_add(0x0900);
+        if let Some(entity) = sim.substrate.entities.get_mut(shooter) {
+            entity
+                .attack_target
+                .set_for_test(Some(TargetKind::Entity(victim)));
+            entity
+                .mission
+                .set_current_for_test(MissionId::from_known(MissionType::Attack), 0);
+            // Four frames' turn away from the target, begun this frame: the
+            // hull still points `0x0900` off it.
+            let mut hull = FacingClass::new(heading, 10);
+            hull.set(heading.wrapping_sub(0x2800), now);
+            assert_eq!(hull.current(now), heading);
+            assert!(hull.is_rotating(now));
+            entity.body_facing = hull;
+        }
+        let slot = sim.substrate.entities.get_in_hot_slot(shooter).unwrap().0;
+        let candidate = MoveCandidate {
+            id: shooter,
+            slot,
+            entered_quiet: false,
+            body_frame_before_process: Some(0),
+        };
+        let dummy = crate::sim::world::effective_shared_cell_dummy(
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+        );
+        let custom_sounds = BTreeMap::new();
+        let planning = PlanningState::default();
+        let plan = |sim: &Simulation| {
+            let view = make_view(sim, &rules, &dummy, &custom_sounds, &planning, false);
+            compute_post_turn_batch(&view, &[candidate], &[true])[0]
+        };
+        let commences = |sim: &Simulation| {
+            crate::sim::mission::authority::queued_mission_commences(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.houses,
+                sim.map.resolved_terrain.as_ref(),
+                now,
+                shooter,
+                &rules,
+            )
+        };
+        let PostTurnPlan::PureUnit {
+            facing_write: Some(write),
+            ..
+        } = plan(&sim)
+        else {
+            panic!("with no mission queued the aim stays on the plan");
+        };
+        assert_eq!(write.hull().destination(), aim);
+        assert!(
+            !write.hull().is_rotating(now),
+            "the retarget within one frame's turn ends the turn"
+        );
+
+        crate::sim::mission::authority::queue_mission(
+            &mut sim.substrate.entities,
+            shooter,
+            MissionType::Guard,
+        );
+        assert!(
+            !commences(&sim),
+            "turning, the tank is not ready to commence before its fire visit"
+        );
+        assert!(
+            matches!(plan(&sim), PostTurnPlan::Deferred),
+            "the turn the fire visit ends sends the visit to the serial walk"
+        );
+        sim.substrate.entities.get_mut(shooter).unwrap().body_facing = write.hull();
+        assert!(
+            commences(&sim),
+            "after the fire visit's write the serial visit commences the queued Guard"
         );
     }
 

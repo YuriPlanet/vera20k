@@ -524,13 +524,44 @@ pub(crate) fn mission_host_promote(
     now: u32,
     rules: &RuleSet,
 ) {
-    let queued = entities
+    if queued_mission_commences(
+        occupancy,
+        &*entities,
+        interner,
+        houses,
+        terrain,
+        binary_frame,
+        receiver,
+        rules,
+    ) && let Some(entity) = entities.get_mut(receiver)
+    {
+        commence_entity_mission(entity, now);
+    }
+}
+
+/// Whether [`mission_host_promote`] commences `receiver`'s queued mission:
+/// one is queued and the object is ready to commence it. A Unit or
+/// Infantryman moving on any mission but Guard, Hunt or an Attack without a
+/// target is not, so the queued mission waits and the step writes nothing.
+/// Readiness reads the locomotor, which moves without a hand-out of the
+/// object, so the passes that plan visits side by side ask it at each visit.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn queued_mission_commences(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    receiver: u64,
+    rules: &RuleSet,
+) -> bool {
+    entities
         .get(receiver)
-        .is_some_and(|entity| entity.mission.queued() != MissionId::NONE);
-    if queued
+        .is_some_and(|entity| entity.mission.queued() != MissionId::NONE)
         && mission_ready_to_commence(
             occupancy,
-            &*entities,
+            entities,
             interner,
             houses,
             terrain,
@@ -538,10 +569,6 @@ pub(crate) fn mission_host_promote(
             receiver,
             rules,
         )
-        && let Some(entity) = entities.get_mut(receiver)
-    {
-        commence_entity_mission(entity, now);
-    }
 }
 
 /// `Ready_To_Commence` (vt+0x200) as a query, also for handlers that act

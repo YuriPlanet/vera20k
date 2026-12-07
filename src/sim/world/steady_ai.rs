@@ -4,9 +4,9 @@
 //!
 //! `TechnoClass::AI_Update @ 0x006F9E50`, which `UnitClass::AI` and
 //! `InfantryClass::AI` reach every frame, and the leaf steps before it act on
-//! what the object holds: a queued mission, a curtain, a drain, a manager, a
-//! clock of its own, a target, damage. An object holding none of the first
-//! five, moving or standing, finds every step off but
+//! what the object holds: a curtain, a drain, a manager, a clock of its own,
+//! a queued mission, a target, damage. An object holding none of the first
+//! four, moving or standing, finds every step off but
 //! - the `+0xC4` counter (`0x006FA646`), which every visit steps;
 //! - the common stage clock (Techno6FABC4), on the frames it advances;
 //! - `MissionClass::AI @ 0x005B3060`'s handler, when its dispatch timer runs
@@ -18,7 +18,12 @@
 //! - with a target, the illegal drop (`0x006FA472`) on every sixteenth
 //!   frame, the reach block (`0x006FAB48`) outside a team, and the allied
 //!   drop (`0x006FA30C`) when its house is allied with the target's;
-//! - hurt, the house heal arms (`0x006FA79A`) on their frames.
+//! - hurt, the house heal arms (`0x006FA79A`) on their frames;
+//! - with a mission queued, the Ready/Commence (`0x00736465`, `0x0051BC51`)
+//!   when the object is ready to commence it: a mover on another mission
+//!   waits ([`queued_mission_commences`]).
+//!
+//! [`queued_mission_commences`]: crate::sim::mission::authority::queued_mission_commences
 //!
 //! What reads the object alone stays off by its mark: a target's
 //! off-mission clear (`0x006FA5E8`) and a healer's drops (`0x006FA9D8`), a
@@ -37,7 +42,8 @@
 //! departure changes, and those wake every object. The next turn's head
 //! ([`Simulation::steady_ai_visit`]) asks the rest of the list, which read
 //! timers, the frame, the client's voice set, its team, its house's heal
-//! count and its target's owner; when none acts, it steps the counter and
+//! count, its target's owner and, with a mission queued, whether it is
+//! ready to commence it; when none acts, it steps the counter and
 //! the stage clock in place of the visit. The rest of the turn (the
 //! locomotor, the fire visit) runs as before.
 //!
@@ -61,7 +67,6 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
-use crate::sim::mission::MissionId;
 use crate::sim::occupancy::HiddenOccupationGrid;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::overlay_grid::OverlayGrid;
@@ -277,6 +282,11 @@ pub(super) fn steady_visit_acts(
                         interner, session, houses, alliances, entity, object, frame, rules,
                     )
                 }))
+        // With a mission queued, the Ready/Commence (`0x00736465`,
+        // `0x0051BC51`) when the object is ready to commence it.
+        || crate::sim::mission::authority::queued_mission_commences(
+            occupancy, entities, interner, houses, terrain, frame, id, rules,
+        )
 }
 
 /// Check mode: what steady `id`'s visit must leave, and whether its check
@@ -511,8 +521,6 @@ fn ai_rests(
         && health <= object.strength
         && (health == object.strength
             || !crate::sim::combat::veterancy::holds_self_heal(entity, object))
-        // Ready/Commence (Unit736465, Infantry51BC51).
-        && entity.mission.queued() == MissionId::NONE
         // A target's off-mission clear (`0x006FA5E8`); its drops and reach
         // block the head asks, the healer drops the mark.
         && !super::techno_ai::off_mission_clear_drops(entity, entities.passive_scan_at(slot))
