@@ -1279,11 +1279,12 @@ pub(crate) enum DisguiseStep {
     Pick,
 }
 
-/// UpdateDisguise7468C0's decision for `id`, by reads alone: `None` for an
-/// object it does not admit (no Unit, or no `CanDisguise=` without
-/// `PermaDisguise=`), which then skips the ring tail too. A moving Unit's
-/// clear is `Keep` when nothing is worn. Phase 3's planner asks it too
-/// (`combat::parallel_fire`).
+/// UpdateDisguise7468C0's decision for `id`: `None` for an object it does
+/// not admit (no Unit, or no `CanDisguise=` without `PermaDisguise=`), which
+/// then skips the ring tail too. A moving Unit's clear is `Keep` when nothing
+/// is worn. It writes nothing but the shared Dummy, which its neighbour
+/// lookups stamp off the map; Phase 3's planner (`combat::parallel_fire`)
+/// asks it inside `detached_touches`, where such a stamp defers the Unit.
 pub(crate) fn unit_disguise_step(
     occupancy: &crate::sim::occupancy::OccupancyGrid,
     entities: &crate::sim::entity_store::EntityStore,
