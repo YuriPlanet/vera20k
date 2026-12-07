@@ -177,6 +177,40 @@ impl Simulation {
             rules,
         )
         .expect("retained conversion actor");
+        // Phobos `FootExt::UpdateTypeData` (`Ext/Foot/Body.cpp:219-221`,
+        // called from `TechnoClass::ChangeType` at `Ext/Techno/Body.cpp:366`):
+        // a running countdown is dropped when the new type has no timed
+        // AutoDeath. The untimed type then never re-arms it.
+        if let Some(actor) = self.substrate.entities.get_mut(id) {
+            if actor.auto_death_timer().start_frame() != crate::sim::timer::PAUSED_START_FRAME
+                && destination.phobos_auto_death().after_delay <= 0
+            {
+                *actor.auto_death_timer_mut() = crate::sim::timer::CdTimer::default();
+            }
+        }
+        // `FootExt::UpdateTypeData` (`Ext/Foot/Body.cpp:227-232`) removes a
+        // converted object whose new type no longer sets `AutoDeath.Behavior=`.
+        if source.phobos_auto_death().behavior.is_some()
+            && destination.phobos_auto_death().behavior.is_none()
+        {
+            self.auto_death_objects.retain(|&candidate| candidate != id);
+        }
+        // Phobos `FootExt::UpdateTypeData` (`Ext/Foot/Body.cpp:223-225`): the
+        // passenger-deletion countdown stops when the new type configures a
+        // PassengerDeletion with `Rate <= 0`. A type with no config at all
+        // leaves the clock running, as native does.
+        if let Some(actor) = self.substrate.entities.get_mut(id) {
+            if actor.passenger_deletion_timer().start_frame()
+                != crate::sim::timer::PAUSED_START_FRAME
+                && destination
+                    .phobos_passenger_deletion()
+                    .is_some_and(|settings| settings.rate <= 0)
+            {
+                actor
+                    .passenger_deletion_timer_mut()
+                    .start(crate::sim::timer::PAUSED_START_FRAME, 0);
+            }
+        }
         // RESIDUAL: construction alone builds some Type-derived state, and
         // nothing here refreshes it: passenger capacity (PassengerCargo from
         // Passengers=/SizeLimit=), the SHP vehicle Animation component, the

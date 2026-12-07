@@ -1019,6 +1019,22 @@ impl crate::sim::world::ObjectSubstrate {
         anim.owner_house = Some(house);
         true
     }
+    /// `Phobos AnimExt::SetInvoker` (`Ext/Anim/Body.cpp:28-45`): store the
+    /// invoker Techno and its House together.
+    pub(crate) fn set_anim_invoker(
+        &mut self,
+        id: AnimId,
+        invoker: Option<u64>,
+        house: Option<InternedId>,
+    ) -> bool {
+        let Some(anim) = self.anims.get_mut(id) else {
+            return false;
+        };
+        anim.invoker = invoker;
+        anim.invoker_house = house;
+        true
+    }
+
     /// `0x00424C90`: store `+0x17C`, the bullet whose expiry ends the anim.
     pub(crate) fn set_anim_attached_bullet(&mut self, id: AnimId, bullet: Option<u64>) -> bool {
         self.anims.set_attached_bullet(id, bullet)

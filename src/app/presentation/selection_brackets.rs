@@ -155,6 +155,11 @@ pub(crate) fn build_selection_bracket_lines(
         .filter(|e| e.category() == EntityCategory::Structure && e.selection.is_selected())
         .filter_map(|e| {
             let object = rules.object(sim.interner().resolve(e.type_ref()))?;
+            // Phobos `HealthBar.Hide=` also suppresses the selected-building
+            // bracket (`0x6D9134` returns before `DrawSelectBox`).
+            if object.health_bar_hide() {
+                return None;
+            }
             // `ground_pose::object_get_coords` and
             // `air_movement::queried_flight_height` (GetHeight), captured.
             let center = e.hud.get_coords;
