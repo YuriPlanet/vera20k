@@ -224,12 +224,6 @@ enum Command {
         #[serde(default)]
         assign: bool,
     },
-    /// A choice of a card's quantity menu (`input::cameo_menu`): `action`
-    /// is `1`, `5`, `10`, `endless`, `hold` or `cancel`.
-    CameoMenu {
-        id: String,
-        action: String,
-    },
     SelectType {
         id: String,
     },
@@ -497,64 +491,6 @@ fn apply(state: &mut AppState, command: Command) {
             },
         ),
         Command::Group { .. } => {}
-        Command::CameoMenu { id, action } => {
-            use crate::app::input::cameo_menu::CameoMenuAction;
-            let action = match action.as_str() {
-                "1" => CameoMenuAction::Build(1),
-                "5" => CameoMenuAction::Build(5),
-                "10" => CameoMenuAction::Build(10),
-                "endless" => CameoMenuAction::Endless,
-                "hold" => CameoMenuAction::Hold,
-                "cancel" => CameoMenuAction::Cancel,
-                _ => return,
-            };
-            // The cameo's strip must be the one shown, and its view rebuilt
-            // now: the press reads its build limit there.
-            if let Some(tab) = cameo_tab(state, &id) {
-                sidebar(state, SidebarAction::SelectTab(tab));
-                let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
-                );
-                crate::app::presentation::sidebar_render::refresh_sidebar_projection(
-                    &state.platform,
-                    &state.renderer,
-                    &state.diag,
-                    &state.frontend,
-                    &mut state.match_state,
-                    rules_source,
-                    &state.shell_rules,
-                    &state.process_assets,
-                    &state.strings,
-                    &mut state.audio,
-                    &state.settings,
-                );
-            }
-            let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
-            );
-            crate::app::input::dispatch::sidebar::apply_cameo_menu(
-                &mut state.platform,
-                &state.config,
-                &state.renderer,
-                &state.diag,
-                &mut state.shell_art,
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &mut state.match_state,
-                rules_source,
-                &state.shell_rules,
-                &state.process_assets,
-                &state.strings,
-                &mut state.audio,
-                &state.persistence,
-                &mut state.settings,
-                &id,
-                action,
-            );
-        }
         Command::SelectType { id } => select_type(state, &id),
         Command::Deselect => {
             hud(|hud| hud.lock = None);
@@ -1299,7 +1235,7 @@ fn aim_at(
 }
 
 fn snapshot(state: &mut AppState) -> Value {
-    let (mut items, supers) = strip_items(state);
+    let (items, supers) = strip_items(state);
     let frontend = &state.frontend;
     let match_state = &state.match_state;
     let input = &match_state.input;
@@ -1377,28 +1313,6 @@ fn snapshot(state: &mut AppState) -> Value {
         out["radar"] = json!(radar);
     }
 
-    // A card's quantity menu: whether it builds endlessly, and whether it
-    // may build more than one at a time (`input::cameo_menu`).
-    for item in &mut items {
-        let Some(id) = item["id"].as_str().map(str::to_owned) else {
-            continue;
-        };
-        item["endless"] = json!(match_state.input.build_repeat.is_repeating(&id));
-        item["many"] = json!(
-            crate::app::shell_rules::active_rules(
-                crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen),
-                &state.shell_rules,
-                &match_state.sim_runtime,
-            )
-            .and_then(|rules| rules.object(&id))
-            .map(crate::sim::production::category_for_object)
-            .is_some_and(|category| crate::app::input::cameo_menu::offers(
-                category,
-                crate::app::input::cameo_menu::CameoMenuAction::Endless,
-                state.settings.shift_queue(),
-            ))
-        );
-    }
     out["items"] = Value::Array(items);
     out["supers"] = Value::Array(supers);
 
