@@ -350,9 +350,10 @@ impl DropshipLoadouts {
 
     /// A fresh pick list for `house`'s screen.
     pub fn draft(&self, houses: &Houses, house: InternedId) -> LoadoutDraft {
+        let settings = self.settings(house);
         LoadoutDraft {
-            settings: self.settings(house),
-            picks: Vec::new(),
+            slots: vec![None; usize::from(settings.starting_dropships) * SLOTS_PER_DROPSHIP],
+            settings,
             // VERA: each House counts its own picks against the maximums.
             // Tiberian Sun kept one count for the scenario's single player.
             counts: vec![0; self.maximums.len()],
@@ -360,14 +361,15 @@ impl DropshipLoadouts {
         }
     }
 
-    /// Accept `picks` as `house`'s loadout, as Space does on the screen. Each
-    /// pick is checked again: one that is not among `candidates`, or that the
-    /// limits or the money refuse ([`LoadoutDraft::add`]), is left out. A
-    /// House commits once. Returns the picks kept.
+    /// Accept `slots` as `house`'s loadout, as Space does on the screen: slot
+    /// `k` rides in dropship `k / 5`. Each pick is checked again: one that is
+    /// not among `candidates`, or that the limits or the money refuse
+    /// ([`LoadoutDraft::place`]), is left out. A House commits once. Returns
+    /// the picks kept.
     pub fn commit(
         &mut self,
         house: InternedId,
-        picks: &[LoadoutType],
+        slots: &[Option<LoadoutType>],
         candidates: &[LoadoutType],
         rules: &RuleSet,
         houses: &mut Houses,
@@ -377,8 +379,10 @@ impl DropshipLoadouts {
             return 0;
         }
         let mut draft = self.draft(houses, house);
-        for pick in picks.iter().filter(|pick| candidates.contains(pick)) {
-            draft.add(self, rules, pick);
+        for (slot, pick) in slots.iter().enumerate() {
+            if let Some(pick) = pick.as_ref().filter(|pick| candidates.contains(pick)) {
+                draft.place(self, rules, slot, pick);
+            }
         }
         let spent = draft.spent(rules);
         match settings.budget {
@@ -394,10 +398,12 @@ impl DropshipLoadouts {
             house,
             ..HouseLoadout::default()
         };
-        for (index, pick) in draft.picks.iter().enumerate() {
-            loadout.ships[index / SLOTS_PER_DROPSHIP].push(pick.clone());
+        for (index, pick) in draft.slots.iter().enumerate() {
+            if let Some(pick) = pick {
+                loadout.ships[index / SLOTS_PER_DROPSHIP].push(pick.clone());
+            }
         }
-        let kept = draft.picks.len();
+        let kept = draft.picks().count();
         self.insert_house(loadout);
         kept
     }
@@ -513,11 +519,23 @@ impl crate::sim::world::Simulation {
         self.session.dropship_loadouts().draft(&self.houses, house)
     }
 
-    /// Accept `house`'s picks ([`DropshipLoadouts::commit`]).
+    /// Accept `house`'s picks, filling the slots in order
+    /// ([`Self::commit_dropship_slots`]).
     pub fn commit_dropship_loadout(
         &mut self,
         house: InternedId,
         picks: &[LoadoutType],
+        rules: &RuleSet,
+    ) -> usize {
+        let slots: Vec<_> = picks.iter().cloned().map(Some).collect();
+        self.commit_dropship_slots(house, &slots, rules)
+    }
+
+    /// Accept `house`'s slots ([`DropshipLoadouts::commit`]).
+    pub fn commit_dropship_slots(
+        &mut self,
+        house: InternedId,
+        picks: &[Option<LoadoutType>],
         rules: &RuleSet,
     ) -> usize {
         let candidates = self.dropship_candidates(rules, house);
@@ -548,18 +566,26 @@ fn house_requirements_met(
 }
 
 /// The screen's pick list: the local `selections`, `AllowableUnitCounts`
-/// and `money` of `Dropship_Screen`.
+/// and `money` of `Dropship_Screen`. Slot `k` belongs to dropship `k / 5`;
+/// a slot may stay empty between picks, as Phobos PR 2270's drag and drop
+/// leaves them (`dropshipBayChosenUnitsLists`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoadoutDraft {
     settings: LoadoutSettings,
-    picks: Vec<LoadoutType>,
+    slots: Vec<Option<LoadoutType>>,
     counts: Vec<i32>,
     money: i32,
 }
 
 impl LoadoutDraft {
-    pub fn picks(&self) -> &[LoadoutType] {
-        &self.picks
+    /// Every slot, empty ones included.
+    pub fn slots(&self) -> &[Option<LoadoutType>] {
+        &self.slots
+    }
+
+    /// The picks in slot order.
+    pub fn picks(&self) -> impl Iterator<Item = &LoadoutType> {
+        self.slots.iter().flatten()
     }
 
     /// The money left to spend.
@@ -569,7 +595,21 @@ impl LoadoutDraft {
 
     /// Every slot the dropships offer is taken.
     pub fn is_full(&self) -> bool {
-        self.picks.len() >= usize::from(self.settings.starting_dropships) * SLOTS_PER_DROPSHIP
+        self.slots.iter().all(Option::is_some)
+    }
+
+    /// How many of `ty` the draft holds, against its maximum.
+    pub fn count(&self, keys: &DropshipLoadouts, ty: &LoadoutType) -> i32 {
+        keys.allowable_index(ty)
+            .and_then(|index| self.counts.get(index).copied())
+            .unwrap_or(0)
+    }
+
+    /// `ty`'s `AllowableUnitMaximums` entry; -1 is no limit.
+    pub fn maximum(&self, keys: &DropshipLoadouts, ty: &LoadoutType) -> i32 {
+        keys.allowable_index(ty)
+            .and_then(|index| keys.maximums.get(index).copied())
+            .unwrap_or(-1)
     }
 
     /// Whether `ty` is still below its `AllowableUnitMaximums` limit.
@@ -583,42 +623,197 @@ impl LoadoutDraft {
     /// Whether a click on `ty` would buy it: a free slot, money for its
     /// `Raw_Cost` and room below its maximum (the screen's guard).
     pub fn can_add(&self, keys: &DropshipLoadouts, rules: &RuleSet, ty: &LoadoutType) -> bool {
-        !self.is_full()
-            && ty.object(rules).is_some()
+        !self.is_full() && self.affordable(keys, rules, ty)
+    }
+
+    fn affordable(&self, keys: &DropshipLoadouts, rules: &RuleSet, ty: &LoadoutType) -> bool {
+        ty.object(rules).is_some()
             && self.money - self.price(ty, rules) >= 0
             && self.below_maximum(keys, ty)
     }
 
-    /// Buy `ty` into the next slot: count it once and take its cost.
-    pub fn add(&mut self, keys: &DropshipLoadouts, rules: &RuleSet, ty: &LoadoutType) -> bool {
-        if !self.can_add(keys, rules, ty) {
-            return false;
-        }
-        if let Some(count) = keys
-            .allowable_index(ty)
+    fn count_mut(&mut self, keys: &DropshipLoadouts, ty: &LoadoutType) -> Option<&mut i32> {
+        keys.allowable_index(ty)
             .and_then(|index| self.counts.get_mut(index))
-        {
+    }
+
+    /// Fill empty `slot` with `ty`, paid and counted; no checks.
+    fn fill(&mut self, keys: &DropshipLoadouts, rules: &RuleSet, slot: usize, ty: &LoadoutType) {
+        if let Some(count) = self.count_mut(keys, ty) {
             *count += 1;
         }
         self.money -= self.price(ty, rules);
-        self.picks.push(ty.clone());
-        true
+        self.slots[slot] = Some(ty.clone());
     }
 
-    /// Sell the pick in slot `index` back; later picks move up a slot.
-    pub fn remove(&mut self, keys: &DropshipLoadouts, rules: &RuleSet, index: usize) -> bool {
-        if index >= self.picks.len() {
-            return false;
-        }
-        let ty = self.picks.remove(index);
-        if let Some(count) = keys
-            .allowable_index(&ty)
-            .and_then(|index| self.counts.get_mut(index))
-        {
+    /// Empty `slot`, refunding and uncounting its pick.
+    fn clear(
+        &mut self,
+        keys: &DropshipLoadouts,
+        rules: &RuleSet,
+        slot: usize,
+    ) -> Option<LoadoutType> {
+        let ty = self.slots.get_mut(slot)?.take()?;
+        if let Some(count) = self.count_mut(keys, &ty) {
             *count -= 1;
         }
         self.money += self.price(&ty, rules);
+        Some(ty)
+    }
+
+    /// Buy `ty` into the first free slot (a click on its picture).
+    pub fn add(&mut self, keys: &DropshipLoadouts, rules: &RuleSet, ty: &LoadoutType) -> bool {
+        match self.slots.iter().position(Option::is_none) {
+            Some(slot) if self.affordable(keys, rules, ty) => {
+                self.fill(keys, rules, slot, ty);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Buy `ty` into empty `slot`, with the screen's guard.
+    pub fn place(
+        &mut self,
+        keys: &DropshipLoadouts,
+        rules: &RuleSet,
+        slot: usize,
+        ty: &LoadoutType,
+    ) -> bool {
+        if self.slots.get(slot).is_none_or(Option::is_some) || !self.affordable(keys, rules, ty) {
+            return false;
+        }
+        self.fill(keys, rules, slot, ty);
         true
+    }
+
+    /// Sell the pick in `slot` back; the later picks of its dropship move up
+    /// a slot (PR 2270's right click: erase, then an empty slot at the end).
+    pub fn remove(&mut self, keys: &DropshipLoadouts, rules: &RuleSet, slot: usize) -> bool {
+        if self.clear(keys, rules, slot).is_none() {
+            return false;
+        }
+        let ship = slot / SLOTS_PER_DROPSHIP;
+        let end = ((ship + 1) * SLOTS_PER_DROPSHIP).min(self.slots.len());
+        self.slots[slot..end].rotate_left(1);
+        true
+    }
+
+    /// Sell the last `ty` in the dropships (a right click on its picture).
+    pub fn sell_last(
+        &mut self,
+        keys: &DropshipLoadouts,
+        rules: &RuleSet,
+        ty: &LoadoutType,
+    ) -> bool {
+        self.slots
+            .iter()
+            .rposition(|slot| slot.as_ref() == Some(ty))
+            .is_some_and(|slot| self.remove(keys, rules, slot))
+    }
+
+    /// Sell everything (Esc).
+    pub fn sell_all(&mut self, keys: &DropshipLoadouts, rules: &RuleSet) -> bool {
+        let mut sold = false;
+        for slot in 0..self.slots.len() {
+            sold |= self.clear(keys, rules, slot).is_some();
+        }
+        sold
+    }
+
+    /// Pick up `slot`'s unit for a drag: it is refunded until it lands.
+    pub fn lift(
+        &mut self,
+        keys: &DropshipLoadouts,
+        rules: &RuleSet,
+        slot: usize,
+    ) -> Option<LoadoutType> {
+        self.clear(keys, rules, slot)
+    }
+
+    /// A dragged unit goes back where it came from, paid again.
+    pub fn restore(
+        &mut self,
+        keys: &DropshipLoadouts,
+        rules: &RuleSet,
+        slot: usize,
+        ty: &LoadoutType,
+    ) {
+        if self.slots.get(slot).is_some_and(Option::is_none) {
+            self.fill(keys, rules, slot, ty);
+        }
+    }
+
+    /// Drop `ty`, dragged from the unit list, on `slot` (PR 2270's drop
+    /// logic): an empty slot buys it there; on a taken slot it shifts the
+    /// dropship's units down to make room when the dropship has a free slot
+    /// and the money allows, else it replaces the unit there when the
+    /// refund covers it. Returns whether it landed.
+    pub fn drop_from_list(
+        &mut self,
+        keys: &DropshipLoadouts,
+        rules: &RuleSet,
+        slot: usize,
+        ty: &LoadoutType,
+    ) -> bool {
+        let Some(target) = self.slots.get(slot).cloned() else {
+            return false;
+        };
+        let Some(target) = target else {
+            return self.place(keys, rules, slot, ty);
+        };
+        let ship = slot / SLOTS_PER_DROPSHIP;
+        let range =
+            ship * SLOTS_PER_DROPSHIP..((ship + 1) * SLOTS_PER_DROPSHIP).min(self.slots.len());
+        let free = self.slots[range.clone()].iter().position(Option::is_none);
+        if let Some(free) = free.map(|free| range.start + free)
+            && self.affordable(keys, rules, ty)
+        {
+            // Erase the free slot, insert at `slot`: the units between move.
+            if free > slot {
+                self.slots[slot..=free].rotate_right(1);
+            } else {
+                self.slots[free..=slot].rotate_left(1);
+            }
+            self.fill(keys, rules, slot, ty);
+            return true;
+        }
+        // Replace: the refund of the unit there pays toward the new one.
+        let net = self.price(ty, rules) - self.price(&target, rules);
+        if ty.object(rules).is_none()
+            || (ty != &target && !self.below_maximum(keys, ty))
+            || net > self.money
+        {
+            return false;
+        }
+        self.clear(keys, rules, slot);
+        self.fill(keys, rules, slot, ty);
+        true
+    }
+
+    /// Drop `ty`, lifted from slot `from`, on `slot`: an empty slot takes it,
+    /// a taken one swaps with it. Returns whether it landed; otherwise the
+    /// caller restores it to `from`.
+    pub fn drop_from_slot(
+        &mut self,
+        keys: &DropshipLoadouts,
+        rules: &RuleSet,
+        from: usize,
+        slot: usize,
+        ty: &LoadoutType,
+    ) -> bool {
+        match self.slots.get(slot).cloned() {
+            Some(None) => self.place(keys, rules, slot, ty),
+            Some(Some(target))
+                if &target != ty && self.slots.get(from).is_some_and(Option::is_none) =>
+            {
+                // Swap: the target moves to the source slot, still paid.
+                self.slots[from] = self.slots[slot].take();
+                self.fill(keys, rules, slot, ty);
+                true
+            }
+            _ => false,
+        }
     }
 
     /// What `ty` costs this House ([`LoadoutSettings::price`]).
@@ -632,7 +827,7 @@ impl LoadoutDraft {
     }
 
     fn spent(&self, rules: &RuleSet) -> i32 {
-        self.picks.iter().map(|pick| self.price(pick, rules)).sum()
+        self.picks().map(|pick| self.price(pick, rules)).sum()
     }
 }
 

@@ -73,26 +73,21 @@ pub(crate) fn in_game_pointer(
                 renderer.render_width(screen) as i32,
                 renderer.render_height(screen) as i32,
             ];
-            let finish = match_state
-                .sim_runtime
-                .runtime()
-                .and_then(|runtime| {
-                    let keys = runtime.simulation.session().dropship_loadouts();
-                    match_state
-                        .match_presentation
-                        .dropship_screen
-                        .as_mut()
-                        .map(|screen| {
-                            screen.pointer(
-                                [x.round() as i32, y.round() as i32],
-                                size,
-                                down,
-                                keys,
-                                &runtime.resources.rules,
-                            )
-                        })
-                })
-                .unwrap_or(false);
+            let finish = crate::app::dropship_screen::with_screen(
+                match_state,
+                process_assets,
+                audio,
+                |screen, keys, rules| {
+                    screen.pointer(
+                        [x.round() as i32, y.round() as i32],
+                        size,
+                        down,
+                        keys,
+                        rules,
+                    )
+                },
+            )
+            .unwrap_or(false);
             if finish && crate::app::dropship_screen::commit(match_state) {
                 App::enter_in_game_menu_state(
                     platform,

@@ -2024,6 +2024,28 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
                     );
                 }
             }
+            // PR 2270: a right click sells (command 2).
+            crate::ui::pause_menu::InGameMenuState::DropshipLoadout
+                if button == MouseButton::Right && pressed =>
+            {
+                let screen = state.frontend.chrome.screen();
+                let (x, y) = state
+                    .match_state
+                    .input
+                    .window_cursor_position(state.renderer.tactical_zoom(screen));
+                let size = [
+                    state.renderer.render_width(screen) as i32,
+                    state.renderer.render_height(screen) as i32,
+                ];
+                crate::app::dropship_screen::with_screen(
+                    &mut state.match_state,
+                    &state.process_assets,
+                    &mut state.audio,
+                    |screen, keys, rules| {
+                        screen.right_click([x.round() as i32, y.round() as i32], size, keys, rules)
+                    },
+                );
+            }
             menu if button == MouseButton::Left => {
                 let rules_source = crate::app::shell_rules::RulesSource::of(
                     state.frontend.chrome.shell_route(),

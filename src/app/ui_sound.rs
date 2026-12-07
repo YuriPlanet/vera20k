@@ -33,6 +33,9 @@ pub enum UiSound {
     ShellButtonSlide,
     /// OptionsChanged: the main menu's typed code matched.
     OptionsChanged,
+    /// SellSound (`[AudioVisual]`): a unit sold back on the dropship
+    /// loadout screen (PR 2270's `SellClickSound` default).
+    Sell,
     /// GUITabSound: every consumed sidebar tab click, the active tab's
     /// included (Sidebar Action `0x006A7A66`), and a strip page that scrolls.
     GuiTab,
@@ -78,6 +81,7 @@ impl UiSound {
             Self::ShellButtonSlide => general.shell_button_slide_sound.as_deref(),
             Self::OptionsChanged => general.options_changed_sound(),
             Self::GuiTab => general.gui_tab_sound.as_deref(),
+            Self::Sell => general.sell_sound.as_deref(),
             Self::Scold => general.scold_sound.as_deref(),
             Self::GuiBuild => general.gui_build_sound.as_deref(),
             Self::GuiOpen => general.gui_open_sound(),

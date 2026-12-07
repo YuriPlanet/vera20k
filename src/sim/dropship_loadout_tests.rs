@@ -83,7 +83,7 @@ fn units_bought_up_to_their_maximum_all_ride() {
         "third E1 is over its maximum"
     );
     // gamemd's accept counted both again and dropped them; both ride here.
-    assert_eq!(sim.commit_dropship_loadout(house, draft.picks(), &rules), 2);
+    assert_eq!(sim.commit_dropship_slots(house, draft.slots(), &rules), 2);
     assert_eq!(
         sim.session_dropship_take_next(house),
         DropshipDelivery::Cargo(vec![e1(), e1()])
@@ -221,6 +221,57 @@ fn each_house_counts_its_own_picks_against_the_maximums() {
         sim.session().dropship_loadouts().loadout(second, 0),
         &[e1()]
     );
+}
+
+#[test]
+fn drag_and_drop_moves_swaps_shifts_and_sells_as_pr_2270_does() {
+    let (sim, rules, house) = world("StartingDropships=2\n", 2000);
+    let keys = sim.session().dropship_loadouts();
+    let mut draft = sim.dropship_draft(house);
+    let slots = |draft: &LoadoutDraft| -> Vec<Option<String>> {
+        draft
+            .slots()
+            .iter()
+            .map(|s| s.as_ref().map(|ty| ty.id.clone()))
+            .collect()
+    };
+    let s = |id: &str| Some(id.to_string());
+    assert!(draft.add(keys, &rules, &e1()));
+    assert!(draft.add(keys, &rules, &mtnk()));
+    // Onto an empty slot of the second dropship.
+    assert!(draft.drop_from_list(keys, &rules, 7, &e1()));
+    // A slot dragged onto a taken slot swaps; the money is unchanged.
+    let lifted = draft.lift(keys, &rules, 0).unwrap();
+    assert!(draft.drop_from_slot(keys, &rules, 0, 1, &lifted));
+    assert_eq!(draft.money(), 2000 - 200 - 700 - 200);
+    // From the list onto a taken slot: the dropship's units shift down.
+    assert!(draft.drop_from_list(keys, &rules, 0, &e1()));
+    assert_eq!(slots(&draft)[..3], [s("E1"), s("MTNK"), s("E1")]);
+    // A right click sells and closes the gap inside that dropship only.
+    assert!(draft.remove(keys, &rules, 0));
+    assert_eq!(slots(&draft)[..3], [s("MTNK"), s("E1"), None]);
+    assert_eq!(slots(&draft)[7], s("E1"));
+    // Right click on a picture sells the last one.
+    assert!(draft.sell_last(keys, &rules, &e1()));
+    assert_eq!(slots(&draft)[7], None);
+    assert!(draft.sell_all(keys, &rules));
+    assert_eq!(draft.money(), 2000);
+}
+
+#[test]
+fn a_record_keeps_each_pick_in_its_slots_dropship() {
+    let (mut sim, rules, house) = world("StartingDropships=2\n", 1000);
+    // Slot 6, dropship 2; 255 is an empty slot.
+    assert_eq!(
+        sim.commit_dropship_slots(
+            house,
+            &[None, None, None, None, None, None, Some(e1())],
+            &rules
+        ),
+        1
+    );
+    assert_eq!(sim.session().dropship_loadouts().loadout(house, 0), &[]);
+    assert_eq!(sim.session().dropship_loadouts().loadout(house, 1), &[e1()]);
 }
 
 #[test]

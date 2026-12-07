@@ -1,17 +1,21 @@
 //! TS `Dropship_Screen` (gamemd 0x004B6C30) presentation and local draft.
 //!
 //! The screen holds the player's picks as a [`LoadoutDraft`] and sends one
-//! command on Space, Enter, Continue or the online timeout. The layout
-//! is native data ([`DropshipScreenLayout`]); the PILOTLIT/DGREEN light
-//! animations and the cross-dissolves are not drawn.
+//! command on Space, Enter, a click on the hint or the online timeout. The
+//! layout is native data ([`DropshipScreenLayout`]). Input, highlights, the
+//! tooltip, the title, pilot and row lights and the text follow FS-21's
+//! Phobos PR 2270 (`src/Misc/Hooks.DropshipLoadout.cpp` at `1f10a34`) with
+//! or without Phobos keys: they change only the local draft, never the
+//! synchronized record. The cross-dissolves are not drawn.
 
 use crate::render::batch::{BatchTexture, SpriteInstance};
 use crate::render::chrome_atlas::{
-    ChromeAtlasEntry, load_palette, pack_chrome_atlas, shp_file_piece, solid_piece,
+    ChromeAtlasEntry, ChromePiece, load_palette, load_shp, pack_chrome_atlas, shp_file_piece,
+    shp_piece, solid_piece,
 };
 use crate::render::shell_paint::{push_entry_native, quad};
 use crate::sim::command::Command;
-use crate::sim::dropship_loadout::{LoadoutDraft, LoadoutType};
+use crate::sim::dropship_loadout::{LoadoutDraft, LoadoutType, SLOTS_PER_DROPSHIP};
 use crate::sim::intern::InternedId;
 
 const SLOT_YS: [[[i32; 5]; 3]; 3] = [
@@ -38,18 +42,21 @@ pub(crate) struct DropshipScreenLayout {
     pub slot_origin_x: i32,
     pub slot_step_x: i32,
     pub slot_size: [i32; 2],
-    pub money: [i32; 2],
-    pub info: [i32; 2],
-    pub info_line_height: i32,
+    /// The "Press SPACE" hint, which a click also accepts.
     pub continue_button: [i32; 4],
-    pub hint: [i32; 2],
+    /// PR 2270's `LoadoutLocation`, `PilotLitLocation` and the first
+    /// `DGreenLocation`, 50 pixels a row.
+    pub title: [i32; 2],
+    pub pilot: [i32; 2],
+    pub green: [i32; 2],
+    pub green_step: i32,
     pub auto_continue_seconds: u32,
 }
 
 impl Default for DropshipScreenLayout {
     fn default() -> Self {
         Self {
-            background_fallback: [640, 480],
+            background_fallback: [640, 400],
             cameo_origin: [491, 25],
             cameo_size: [64, 48],
             cameo_step: [68, 50],
@@ -59,11 +66,11 @@ impl Default for DropshipScreenLayout {
             slot_origin_x: 53,
             slot_step_x: 66,
             slot_size: [64, 48],
-            money: [500, 385],
-            info: [450, 300],
-            info_line_height: 15,
-            continue_button: [500, 410, 110, 20],
-            hint: [450, 435],
+            continue_button: [142, 383, 180, 15],
+            title: [45, 2],
+            pilot: [284, 151],
+            green: [371, 10],
+            green_step: 50,
             auto_continue_seconds: 60,
         }
     }
@@ -150,7 +157,37 @@ struct Art {
     background: ChromeAtlasEntry,
     up: Option<ChromeAtlasEntry>,
     down: Option<ChromeAtlasEntry>,
+    /// LOADOUT.SHP's frames: the title typed in (PR 2270 `LoadoutLocation`).
+    title: Vec<ChromeAtlasEntry>,
+    /// PILOTLIT.SHP's frames.
+    pilot: Vec<ChromeAtlasEntry>,
+    /// DGREEN1..4.SHP's frames, one row of unit pictures each.
+    green: Vec<Vec<ChromeAtlasEntry>>,
 }
+
+/// Where a dragged unit came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DragSource {
+    List,
+    Slot(usize),
+}
+
+/// A press on a unit picture or a taken slot: it becomes a drag once the
+/// pointer moves 15 pixels (Manhattan) before the release, else it is a
+/// click (PR 2270 `Run`: `bDragPending`, `bIsDragging`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Drag {
+    ty: LoadoutType,
+    source: DragSource,
+    start: [i32; 2],
+    active: bool,
+}
+
+/// PR 2270's pointer travel before a press becomes a drag.
+const DRAG_DISTANCE: i32 = 15;
+
+/// The animation clock: PR 2270's timers count 60 ticks a second.
+const TICK_MS: u64 = 1000 / 60;
 
 pub(crate) struct DropshipScreen {
     pub(crate) house: InternedId,
@@ -159,10 +196,20 @@ pub(crate) struct DropshipScreen {
     pub(crate) top: usize,
     pub(crate) hovered_cameo: Option<usize>,
     pub(crate) hovered_slot: Option<usize>,
+    /// The last unit bought, clicked or dropped (`lastSelected`): its
+    /// picture in the list has a yellow frame.
+    pub(crate) selected: Option<LoadoutType>,
+    /// The pointer in render pixels.
+    cursor: [i32; 2],
     pressed: Option<Hit>,
+    drag: Option<Drag>,
+    /// A sound the last input asks for; the caller plays it.
+    pub(crate) sound: Option<crate::app::ui_sound::UiSound>,
     pub(crate) layout: DropshipScreenLayout,
     art: Option<Art>,
     opened_at_ms: u64,
+    /// The DGREEN row lit by the last purchase, and when it started.
+    green: Option<(usize, u64)>,
 }
 
 impl DropshipScreen {
@@ -188,29 +235,51 @@ impl DropshipScreen {
                     &palette,
                     0,
                 )
-                .unwrap_or_else(|| solid_piece("background", 640, 480, [24, 28, 32, 255])),
+                .unwrap_or_else(|| solid_piece("background", 640, 400, [24, 28, 32, 255])),
             ];
-            let up = shp_file_piece(assets, "DROPUP.SHP", "up", &palette, 0);
-            let down = shp_file_piece(assets, "DROPDOWN.SHP", "down", &palette, 0);
-            let up_idx = up.map(|p| {
-                pieces.push(p);
-                pieces.len() - 1
-            });
-            let down_idx = down.map(|p| {
-                pieces.push(p);
-                pieces.len() - 1
-            });
+            let mut push = |piece: Option<ChromePiece>| {
+                piece.map(|piece| {
+                    pieces.push(piece);
+                    pieces.len() - 1
+                })
+            };
+            let up = push(shp_file_piece(assets, "DROPUP.SHP", "up", &palette, 0));
+            let down = push(shp_file_piece(assets, "DROPDOWN.SHP", "down", &palette, 0));
+            let mut frames = |file: &str| -> Vec<usize> {
+                let Some(shp) = load_shp(assets, file) else {
+                    return Vec::new();
+                };
+                (0..shp.frames.len())
+                    .filter_map(|frame| {
+                        push(shp_piece(&shp, &format!("{file}#{frame}"), &palette, frame).ok())
+                    })
+                    .collect()
+            };
+            let title = frames("LOADOUT.SHP");
+            let pilot = frames("PILOTLIT.SHP");
+            let green: Vec<_> = (1..=4)
+                .map(|row| frames(&format!("DGREEN{row}.SHP")))
+                .collect();
             let (texture, entries) = pack_chrome_atlas(
                 &renderer.gpu,
                 &renderer.batch_renderer,
                 "Dropship screen",
                 &pieces,
             )?;
+            let at = |indices: &[usize]| -> Vec<ChromeAtlasEntry> {
+                indices
+                    .iter()
+                    .filter_map(|&i| entries.get(i).copied())
+                    .collect()
+            };
             Some(Art {
-                texture,
                 background: *entries.first()?,
-                up: up_idx.and_then(|i| entries.get(i).copied()),
-                down: down_idx.and_then(|i| entries.get(i).copied()),
+                up: up.and_then(|i| entries.get(i).copied()),
+                down: down.and_then(|i| entries.get(i).copied()),
+                title: at(&title),
+                pilot: at(&pilot),
+                green: green.iter().map(|row| at(row)).collect(),
+                texture,
             })
         });
         Self {
@@ -220,10 +289,15 @@ impl DropshipScreen {
             top: 0,
             hovered_cameo: None,
             hovered_slot: None,
+            selected: None,
+            cursor: [0, 0],
             pressed: None,
+            drag: None,
+            sound: None,
             layout: DropshipScreenLayout::default(),
             art,
             opened_at_ms: crate::app::match_runtime::frame_pacer::wall_clock_ms(),
+            green: None,
         }
     }
 
@@ -246,7 +320,34 @@ impl DropshipScreen {
         self.layout.auto_continue_seconds.saturating_sub(elapsed)
     }
 
-    /// The native screen consumes a release on the button that was pressed.
+    fn candidate(&self, cameo: usize) -> Option<&LoadoutType> {
+        self.candidates.get(self.top + cameo)
+    }
+
+    /// The unit list's area, PR 2270's sell zone for a unit dragged out of a
+    /// dropship: the pictures and arrows, 10 pixels around, to the right edge.
+    fn over_list(&self, point: [i32; 2], origin: [i32; 2]) -> bool {
+        let l = self.layout;
+        let p = [point[0] - origin[0], point[1] - origin[1]];
+        let first = l.cameo_rect(0);
+        let last = l.cameo_rect(7);
+        let bottom = (last[1] + last[3]).max(l.scroll_up[1] + l.scroll_size[1]);
+        p[0] >= first[0] - 10
+            && p[0] <= self.size()[0]
+            && p[1] >= first[1] - 10
+            && p[1] <= bottom + 10
+    }
+
+    fn scroll(&mut self, rows: i32) {
+        if rows < 0 {
+            self.top = self.top.saturating_sub(2);
+        } else if rows > 0 && self.top + 8 < self.candidates.len() {
+            self.top += 2;
+        }
+    }
+
+    /// One left-button message (`down`: `None` moves) at `point`. Returns
+    /// whether it continues to the match.
     pub(crate) fn pointer(
         &mut self,
         point: [i32; 2],
@@ -255,36 +356,69 @@ impl DropshipScreen {
         keys: &crate::sim::dropship_loadout::DropshipLoadouts,
         rules: &crate::rules::ruleset::RuleSet,
     ) -> bool {
-        let hit = self.layout.hit(
-            point,
-            self.origin(size),
-            usize::from(self.draft.dropships()),
-        );
+        use crate::app::ui_sound::UiSound;
+        let origin = self.origin(size);
+        let hit = self
+            .layout
+            .hit(point, origin, usize::from(self.draft.dropships()));
+        self.cursor = point;
         self.hovered_cameo = match hit {
-            Some(Hit::Cameo(i)) if self.candidates.get(self.top + i).is_some() => Some(i),
+            Some(Hit::Cameo(i)) if self.candidate(i).is_some() => Some(i),
             _ => None,
         };
         self.hovered_slot = match hit {
             Some(Hit::Slot(k)) => Some(k),
             _ => None,
         };
+        if let Some(drag) = self.drag.as_mut()
+            && !drag.active
+            && (point[0] - drag.start[0]).abs() + (point[1] - drag.start[1]).abs() >= DRAG_DISTANCE
+        {
+            // A unit dragged out of a dropship is refunded until it lands.
+            drag.active = true;
+            if let DragSource::Slot(slot) = drag.source {
+                self.draft.lift(keys, rules, slot);
+            }
+        }
         match down {
-            Some(true) => self.pressed = hit,
+            Some(true) => {
+                self.pressed = hit;
+                let start = |ty: &LoadoutType, source| Drag {
+                    ty: ty.clone(),
+                    source,
+                    start: point,
+                    active: false,
+                };
+                self.drag = match hit {
+                    Some(Hit::Cameo(i)) => self
+                        .candidate(i)
+                        .filter(|ty| self.draft.below_maximum(keys, ty))
+                        .map(|ty| start(ty, DragSource::List)),
+                    Some(Hit::Slot(k)) => self
+                        .draft
+                        .slots()
+                        .get(k)
+                        .cloned()
+                        .flatten()
+                        .map(|ty| start(&ty, DragSource::Slot(k))),
+                    _ => None,
+                };
+            }
             Some(false) => {
-                let active = self.pressed.take().filter(|pressed| Some(*pressed) == hit);
-                match active {
-                    Some(Hit::Cameo(i)) => {
-                        // Dropship_Screen's purchase guard (money and maximum),
-                        // counted once: `LoadoutDraft::add`.
-                        if let Some(ty) = self.candidates.get(self.top + i) {
-                            self.draft.add(keys, rules, ty);
-                        }
+                let pressed = self.pressed.take();
+                if let Some(drag) = self.drag.take() {
+                    self.release(drag, hit, point, origin, keys, rules);
+                    return false;
+                }
+                match pressed.filter(|pressed| Some(*pressed) == hit) {
+                    Some(Hit::Up) => {
+                        self.scroll(-1);
+                        self.sound = Some(UiSound::GuiTab);
                     }
-                    Some(Hit::Slot(k)) => {
-                        self.draft.remove(keys, rules, k);
+                    Some(Hit::Down) => {
+                        self.scroll(1);
+                        self.sound = Some(UiSound::GuiTab);
                     }
-                    Some(Hit::Up) => self.top = self.top.saturating_sub(2),
-                    Some(Hit::Down) if self.top + 8 < self.candidates.len() => self.top += 2,
                     Some(Hit::Continue) => return true,
                     _ => {}
                 }
@@ -293,9 +427,144 @@ impl DropshipScreen {
         }
         false
     }
+
+    /// The release that ends a press on a unit (PR 2270 `Run`).
+    fn release(
+        &mut self,
+        drag: Drag,
+        hit: Option<Hit>,
+        point: [i32; 2],
+        origin: [i32; 2],
+        keys: &crate::sim::dropship_loadout::DropshipLoadouts,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) {
+        use crate::app::ui_sound::UiSound;
+        if !drag.active {
+            // A click: a picture buys into the first free slot; a slot is
+            // only selected, never sold.
+            if drag.source == DragSource::List && self.draft.add(keys, rules, &drag.ty) {
+                self.sound = Some(UiSound::GenericClick);
+                if let Some(Hit::Cameo(i)) = hit {
+                    self.green = Some((
+                        i / 2,
+                        crate::app::match_runtime::frame_pacer::wall_clock_ms(),
+                    ));
+                }
+            }
+            self.selected = Some(drag.ty);
+            return;
+        }
+        let landed = match (hit, drag.source) {
+            (Some(Hit::Slot(slot)), DragSource::List) => {
+                self.draft.drop_from_list(keys, rules, slot, &drag.ty)
+            }
+            (Some(Hit::Slot(slot)), DragSource::Slot(from)) => {
+                self.draft.drop_from_slot(keys, rules, from, slot, &drag.ty)
+            }
+            (_, DragSource::Slot(_)) if self.over_list(point, origin) => {
+                // Dropped back on the list: sold (refunded when lifted).
+                self.sound = Some(UiSound::Sell);
+                return;
+            }
+            _ => false,
+        };
+        if landed {
+            self.selected = Some(drag.ty);
+        } else if let DragSource::Slot(from) = drag.source {
+            self.draft.restore(keys, rules, from, &drag.ty);
+        }
+    }
+
+    /// A right click: a slot sells its unit, a picture the last one of its
+    /// kind (PR 2270 `HandleInput`, command 2).
+    pub(crate) fn right_click(
+        &mut self,
+        point: [i32; 2],
+        size: [i32; 2],
+        keys: &crate::sim::dropship_loadout::DropshipLoadouts,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) {
+        if self.drag.as_ref().is_some_and(|drag| drag.active) {
+            return;
+        }
+        let hit = self.layout.hit(
+            point,
+            self.origin(size),
+            usize::from(self.draft.dropships()),
+        );
+        let sold = match hit {
+            Some(Hit::Slot(k)) => self.draft.remove(keys, rules, k),
+            Some(Hit::Cameo(i)) => match self.candidate(i).cloned() {
+                Some(ty) => self.draft.sell_last(keys, rules, &ty),
+                None => false,
+            },
+            _ => false,
+        };
+        if sold {
+            self.sound = Some(crate::app::ui_sound::UiSound::Sell);
+        }
+    }
+
+    /// Esc sells everything (PR 2270 `HandleInput`, `VK_ESCAPE`).
+    pub(crate) fn sell_all(
+        &mut self,
+        keys: &crate::sim::dropship_loadout::DropshipLoadouts,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) {
+        self.selected = None;
+        if self.draft.sell_all(keys, rules) {
+            self.sound = Some(crate::app::ui_sound::UiSound::Sell);
+        }
+    }
+
+    /// The wheel or the arrow keys scroll the list a row (two pictures).
+    pub(crate) fn wheel(&mut self, lines: f32) {
+        if lines > 0.0 {
+            self.scroll(-1);
+        } else if lines < 0.0 {
+            self.scroll(1);
+        }
+    }
+
+    pub(crate) fn arrow(&mut self, up: bool) {
+        self.scroll(if up { -1 } else { 1 });
+        self.sound = Some(crate::app::ui_sound::UiSound::GuiTab);
+    }
+}
+
+/// Runs `f` on the open screen with the loadout keys and rules, then plays
+/// the sound its input asked for. `None` when no screen is open.
+pub(crate) fn with_screen<R>(
+    match_state: &mut crate::app::match_runtime::state::MatchState,
+    process_assets: &crate::app::process_assets::ProcessAssets,
+    audio: &mut crate::app::audio_runtime::AppAudioRuntime,
+    f: impl FnOnce(
+        &mut DropshipScreen,
+        &crate::sim::dropship_loadout::DropshipLoadouts,
+        &crate::rules::ruleset::RuleSet,
+    ) -> R,
+) -> Option<R> {
+    let runtime = match_state.sim_runtime.runtime()?;
+    let screen = match_state.match_presentation.dropship_screen.as_mut()?;
+    let rules = &runtime.resources.rules;
+    let out = f(
+        screen,
+        runtime.simulation.session().dropship_loadouts(),
+        rules,
+    );
+    if let Some(sound) = screen.sound.take() {
+        crate::app::ui_sound::play_ui_sounds(
+            Some(rules),
+            process_assets.audio_catalog(),
+            &mut audio.sfx_player,
+            sound.into(),
+        );
+    }
+    Some(out)
 }
 
 /// Space/Enter and Continue accept the same picks (`Dropship_Screen` 0x004B6C30).
+/// The record is positional: entry `k` is slot `k`, 255 an empty slot.
 pub(crate) fn commit(match_state: &mut crate::app::match_runtime::state::MatchState) -> bool {
     let Some(screen) = match_state.match_presentation.dropship_screen.as_ref() else {
         return false;
@@ -308,18 +577,21 @@ pub(crate) fn commit(match_state: &mut crate::app::match_runtime::state::MatchSt
         .interner()
         .resolve(screen.house)
         .to_owned();
-    let picks = screen
+    let mut picks: Vec<u8> = screen
         .draft
-        .picks()
+        .slots()
         .iter()
-        .filter_map(|pick| {
-            screen
-                .candidates
-                .iter()
-                .position(|candidate| candidate == pick)
+        .map(|slot| {
+            slot.as_ref()
+                .and_then(|pick| screen.candidates.iter().position(|c| c == pick))
+                .and_then(|index| u8::try_from(index).ok())
+                .filter(|&index| index != EMPTY_SLOT)
+                .unwrap_or(EMPTY_SLOT)
         })
-        .filter_map(|index| u8::try_from(index).ok())
         .collect();
+    while picks.last() == Some(&EMPTY_SLOT) {
+        picks.pop();
+    }
     let issued = match_state
         .try_schedule_command(&owner, Command::DropshipLoadout { picks })
         .is_some();
@@ -327,6 +599,98 @@ pub(crate) fn commit(match_state: &mut crate::app::match_runtime::state::MatchSt
         match_state.match_presentation.dropship_screen = None;
     }
     issued
+}
+
+/// An empty slot in the positional loadout record.
+const EMPTY_SLOT: u8 = u8::MAX;
+
+/// PR 2270's highlight colours (`ColorStruct`, 0-255).
+const GREEN: [f32; 3] = [0.0, 1.0, 0.0];
+const BLUE: [f32; 3] = [0.0, 0.0, 1.0];
+const RED: [f32; 3] = [1.0, 0.0, 0.0];
+const YELLOW: [f32; 3] = [1.0, 239.0 / 255.0, 99.0 / 255.0];
+
+/// The frame behind a unit picture in the list (PR 2270 `Render`): green
+/// when a click buys it, blue when it can only replace a unit, red when
+/// neither; yellow for the last unit picked while not hovered.
+fn cameo_highlight(
+    draft: &LoadoutDraft,
+    keys: &crate::sim::dropship_loadout::DropshipLoadouts,
+    rules: &crate::rules::ruleset::RuleSet,
+    ty: &LoadoutType,
+    hovered: bool,
+    selected: bool,
+) -> Option<[f32; 3]> {
+    if hovered {
+        let below = draft.below_maximum(keys, ty);
+        if draft.can_add(keys, rules, ty) {
+            return Some(GREEN);
+        }
+        let replaces = below
+            && draft.picks().any(|target| {
+                target != ty && draft.price(ty, rules) - draft.price(target, rules) <= draft.money()
+            });
+        return Some(if replaces { BLUE } else { RED });
+    }
+    selected.then_some(YELLOW)
+}
+
+/// The frame behind dropship slot `k`, and whether it is solid (a taken
+/// slot) or faint (an empty one), as PR 2270's `Render` picks it: while
+/// dragging, blue where the unit can land, red where it replaces one;
+/// otherwise red on a hovered unit (a right click sells it), and, while a
+/// list picture is hovered, red on that unit's slots at its maximum and
+/// blue on units it could replace when it cannot be bought outright.
+fn slot_highlight(
+    draft: &LoadoutDraft,
+    keys: &crate::sim::dropship_loadout::DropshipLoadouts,
+    rules: &crate::rules::ruleset::RuleSet,
+    k: usize,
+    hovered: bool,
+    drag: Option<&Drag>,
+    list_hover: Option<&LoadoutType>,
+) -> Option<[f32; 3]> {
+    let target = draft.slots().get(k)?.as_ref();
+    if hovered {
+        let Some(drag) = drag.filter(|drag| drag.active) else {
+            return target.map(|_| RED);
+        };
+        let Some(target) = target else {
+            return (draft.money() >= draft.price(&drag.ty, rules)).then_some(BLUE);
+        };
+        return match drag.source {
+            DragSource::Slot(_) => (target != &drag.ty).then_some(BLUE),
+            DragSource::List => {
+                let ship = k / SLOTS_PER_DROPSHIP;
+                let free = draft
+                    .slots()
+                    .iter()
+                    .skip(ship * SLOTS_PER_DROPSHIP)
+                    .take(SLOTS_PER_DROPSHIP)
+                    .any(Option::is_none);
+                if free && draft.price(&drag.ty, rules) <= draft.money() {
+                    Some(BLUE)
+                } else if target != &drag.ty
+                    && draft.price(&drag.ty, rules) - draft.price(target, rules) <= draft.money()
+                {
+                    Some(RED)
+                } else {
+                    None
+                }
+            }
+        };
+    }
+    let (Some(target), Some(ty), None) = (target, list_hover, drag.filter(|d| d.active)) else {
+        return None;
+    };
+    let below = draft.below_maximum(keys, ty);
+    if target == ty {
+        return (!below).then_some(RED);
+    }
+    (!draft.can_add(keys, rules, ty)
+        && below
+        && draft.price(ty, rules) - draft.price(target, rules) <= draft.money())
+    .then_some(BLUE)
 }
 
 fn filled(out: &mut Vec<SpriteInstance>, r: [i32; 4], tint: [f32; 3], alpha: f32) {
@@ -353,8 +717,11 @@ fn shifted(r: [i32; 4], origin: [i32; 2]) -> [i32; 4] {
     [r[0] + origin[0], r[1] + origin[1], r[2], r[3]]
 }
 
-/// Draws wide Unicode text through the normal BitFont path (Ares's
-/// 0x4B99A2 charset fix), with native art wherever it loaded.
+/// Draws the screen as Phobos PR 2270's `Render` does, over the native TS
+/// art: the list with its frames, the dropship slots, the title, pilot and
+/// row lights, the credits and the hint, a dragged unit at the pointer and
+/// the hovered unit's tooltip. Wide Unicode text goes through the normal
+/// BitFont path (Ares's 0x4B99A2 charset fix).
 pub(crate) fn render(
     state: &mut crate::app::AppState,
     encoder: &mut wgpu::CommandEncoder,
@@ -374,249 +741,242 @@ pub(crate) fn render(
         renderer.render_width(state.frontend.chrome.screen()) as i32,
         renderer.render_height(state.frontend.chrome.screen()) as i32,
     ];
+    let now = crate::app::match_runtime::frame_pacer::wall_clock_ms();
     let origin = screen.origin(size);
+    let bg = screen.size();
     let layout = screen.layout;
     let runtime = state.match_state.sim_runtime.runtime();
     let rules = runtime.map(|r| &r.resources.rules);
     let keys = runtime.map(|r| r.simulation.session().dropship_loadouts());
     let n = usize::from(screen.draft.dropships());
+    let drag = screen.drag.as_ref().filter(|drag| drag.active);
     let mut backdrop = Vec::new();
     let mut art = Vec::new();
+    let mut frames = Vec::new();
     let mut cameos = Vec::new();
-    let mut fills = Vec::new();
+    let mut overlay = Vec::new();
+    let mut drag_cameo = Vec::new();
+    let mut tip_box = Vec::new();
     let mut texts = Vec::new();
-    let background = shifted([0, 0, screen.size()[0], screen.size()[1]], origin);
+    let mut tip_texts = Vec::new();
+    let background = shifted([0, 0, bg[0], bg[1]], origin);
     if let Some(a) = &screen.art {
         push_entry_native(&mut art, a.background, origin[0], origin[1], 0.0);
-        if let Some(up) = a.up {
+        for (entry, at) in [(a.up, layout.scroll_up), (a.down, layout.scroll_down)] {
+            if let Some(entry) = entry {
+                push_entry_native(&mut art, entry, origin[0] + at[0], origin[1] + at[1], 0.0);
+            }
+        }
+        // UpdateAnimations: LOADOUT.SHP types the title in, one frame per
+        // 11 ticks, then starts again; PILOTLIT.SHP runs one frame per 15
+        // ticks with a pause between runs (VERA: a fixed 200 ticks for
+        // PR 2270's Random(100,300), which would draw on the game's RNG).
+        let ticks = now.saturating_sub(screen.opened_at_ms) / TICK_MS;
+        if let Some(entry) = looped(&a.title, ticks, 11, 0) {
             push_entry_native(
                 &mut art,
-                up,
-                origin[0] + layout.scroll_up[0],
-                origin[1] + layout.scroll_up[1],
+                entry,
+                origin[0] + layout.title[0],
+                origin[1] + layout.title[1],
                 0.0,
             );
         }
-        if let Some(down) = a.down {
+        if let Some(entry) = looped(&a.pilot, ticks, 15, 200) {
             push_entry_native(
                 &mut art,
-                down,
-                origin[0] + layout.scroll_down[0],
-                origin[1] + layout.scroll_down[1],
+                entry,
+                origin[0] + layout.pilot[0],
+                origin[1] + layout.pilot[1],
                 0.0,
             );
+        }
+        // A purchase lights its list row once, one frame per 5 ticks.
+        if let Some((row, since)) = screen.green
+            && let Some(row_frames) = a.green.get(row)
+        {
+            let frame = (now.saturating_sub(since) / TICK_MS / 5) as usize;
+            if let Some(&entry) = row_frames.get(frame) {
+                push_entry_native(
+                    &mut art,
+                    entry,
+                    origin[0] + layout.green[0],
+                    origin[1] + layout.green[1] + layout.green_step * row as i32,
+                    0.0,
+                );
+            }
         }
     } else {
         filled(&mut backdrop, background, [0.12, 0.14, 0.16], 1.0);
-    }
-    if screen.art.as_ref().is_none_or(|a| a.up.is_none()) {
-        let r = shifted(
-            [
-                layout.scroll_up[0],
-                layout.scroll_up[1],
-                layout.scroll_size[0],
-                layout.scroll_size[1],
-            ],
-            origin,
-        );
-        outline(&mut fills, r, [1.0, 1.0, 0.0]);
-        text(
-            &mut texts,
-            renderer,
-            "↑",
-            r[0] + 8,
-            r[1] + 16,
-            [1.0, 1.0, 0.0],
-        );
-    }
-    if screen.art.as_ref().is_none_or(|a| a.down.is_none()) {
-        let r = shifted(
-            [
-                layout.scroll_down[0],
-                layout.scroll_down[1],
-                layout.scroll_size[0],
-                layout.scroll_size[1],
-            ],
-            origin,
-        );
-        outline(&mut fills, r, [1.0, 1.0, 0.0]);
-        text(
-            &mut texts,
-            renderer,
-            "↓",
-            r[0] + 8,
-            r[1] + 16,
-            [1.0, 1.0, 0.0],
-        );
     }
     let cameo_atlas = state
         .match_state
         .match_presentation
         .sidebar_cameo_atlas
         .as_ref();
+    let hovered_list = screen
+        .hovered_cameo
+        .filter(|_| screen.drag.is_none())
+        .and_then(|i| screen.candidate(i));
     for i in 0..8 {
         let cell = shifted(layout.cameo_rect(i), origin);
-        let candidate = screen.candidates.get(screen.top + i);
-        let entry = candidate.and_then(|ty| cameo_atlas.and_then(|a| a.cameo(&ty.id, false)));
-        if let Some(entry) = entry {
-            let r = [
-                cell[0],
-                cell[1],
-                entry.pixel_size[0].round() as i32,
-                entry.pixel_size[1].round() as i32,
-            ];
-            let dim = candidate
-                .zip(keys)
-                .is_some_and(|(ty, keys)| !screen.draft.below_maximum(keys, ty));
-            let mut instance = quad(
-                [r[0] as f32, r[1] as f32],
-                [r[2] as f32, r[3] as f32],
-                (entry.uv_origin, entry.uv_size),
-                [1.0; 3],
-                if dim { 63.0 / 127.0 } else { 1.0 },
-                0.0,
+        // An unused cell stays blank: TS's XXICON.SHP is YR's red
+        // "MISSING CAMEO" picture, so drawing it would read as an error.
+        let Some(ty) = screen.candidate(i) else {
+            continue;
+        };
+        if let (Some(keys), Some(rules)) = (keys, rules)
+            && let Some(color) = cameo_highlight(
+                &screen.draft,
+                keys,
+                rules,
+                ty,
+                hovered_list == Some(ty) && screen.hovered_cameo == Some(i),
+                screen.selected.as_ref() == Some(ty),
+            )
+        {
+            filled(
+                &mut frames,
+                [cell[0] - 2, cell[1], cell[2] + 4, cell[3]],
+                color,
+                1.0,
             );
-            instance.depth = 0.0;
-            cameos.push(instance);
-        } else if candidate.is_none() {
-            // An unused cell stays blank: TS's XXICON.SHP is YR's red
-            // "MISSING CAMEO" picture, so drawing it would read as an error.
-        } else {
-            filled(&mut fills, cell, [0.22, 0.25, 0.28], 1.0);
-            if let Some(ty) = candidate {
-                text(
-                    &mut texts,
-                    renderer,
-                    &ty.id,
-                    cell[0],
-                    cell[1] + 16,
-                    [1.0, 1.0, 0.0],
-                );
-            }
         }
+        let dim = keys.is_some_and(|keys| !screen.draft.below_maximum(keys, ty));
+        picture(
+            &mut cameos,
+            &mut frames,
+            &mut texts,
+            renderer,
+            cameo_atlas,
+            cell,
+            ty,
+            if dim { 63.0 / 127.0 } else { 1.0 },
+        );
     }
-    for (k, ty) in screen.draft.picks().iter().enumerate() {
+    for k in 0..n * SLOTS_PER_DROPSHIP {
         let Some(rect) = layout.slot_rect(n, k).map(|r| shifted(r, origin)) else {
             continue;
         };
-        if let Some(entry) = cameo_atlas.and_then(|a| a.cameo(&ty.id, false)) {
-            cameos.push(quad(
-                [rect[0] as f32, rect[1] as f32],
-                entry.pixel_size,
-                (entry.uv_origin, entry.uv_size),
-                [1.0; 3],
-                1.0,
-                0.0,
-            ));
-        } else {
-            filled(&mut fills, rect, [0.22, 0.25, 0.28], 1.0);
-            text(
+        let ty = screen.draft.slots().get(k).cloned().flatten();
+        if let (Some(keys), Some(rules)) = (keys, rules)
+            && let Some(color) = slot_highlight(
+                &screen.draft,
+                keys,
+                rules,
+                k,
+                screen.hovered_slot == Some(k),
+                screen.drag.as_ref(),
+                hovered_list,
+            )
+        {
+            // FillRectTranslucent: opaque behind a unit, 76/255 on an empty slot.
+            let alpha = if ty.is_some() { 1.0 } else { 76.0 / 255.0 };
+            filled(
+                &mut frames,
+                [rect[0] - 2, rect[1], rect[2] + 4, rect[3]],
+                color,
+                alpha,
+            );
+        }
+        if let Some(ty) = ty {
+            picture(
+                &mut cameos,
+                &mut frames,
                 &mut texts,
                 renderer,
-                &ty.id,
-                rect[0],
-                rect[1] + 16,
-                [1.0, 1.0, 0.0],
+                cameo_atlas,
+                rect,
+                &ty,
+                1.0,
             );
         }
     }
-    if let Some(i) = screen.hovered_cameo {
-        if let (Some(ty), Some(keys), Some(rules)) =
-            (screen.candidates.get(screen.top + i), keys, rules)
-        {
-            let mut rect = layout.cameo_rect(i);
-            if let Some(entry) = cameo_atlas.and_then(|a| a.cameo(&ty.id, false)) {
-                rect[2] = entry.pixel_size[0].round() as i32;
-                rect[3] = entry.pixel_size[1].round() as i32;
-            }
-            // Draw_Unit_Info (0x004B9890): green when allowed, red otherwise,
-            // 15 px lines at (450,300); VERA prints wide text and the UIName.
-            let buyable = screen.draft.can_add(keys, rules, ty);
-            let color = if buyable {
-                [0.0, 1.0, 0.0]
-            } else {
-                [1.0, 0.0, 0.0]
-            };
-            outline(&mut fills, shifted(rect, origin), color);
-            if let Some(object) = ty.object(rules) {
-                let name = object
-                    .ui_name
-                    .as_deref()
-                    .and_then(|key| state.strings.table().and_then(|table| table.get(key)))
-                    .map(str::to_owned)
-                    .or_else(|| object.name.clone())
-                    .unwrap_or_else(|| object.id.clone());
-                let weapon = object
-                    .weapon_list
-                    .first()
-                    .and_then(|w| w.as_deref())
-                    .unwrap_or("NONE");
-                let cost = screen.draft.price(ty, rules);
-                let lines = [
-                    format!("Name: {name}"),
-                    format!("Armament: {weapon}"),
-                    format!("Armor: {}", object.armor),
-                    if buyable {
-                        format!("Cost: {cost}")
-                    } else {
-                        "Cost: N/A".to_owned()
-                    },
-                ];
-                for (line, value) in lines.iter().enumerate() {
-                    text(
-                        &mut texts,
-                        renderer,
-                        value,
-                        origin[0] + layout.info[0],
-                        origin[1] + layout.info[1] + line as i32 * layout.info_line_height,
-                        color,
-                    );
-                }
-            }
-        }
-    }
-    // Draw_Cost (0x004B96A0): TXT_CREDITS_COLON and the money, Yellow.
-    let money_label = state.strings.label("TXT_CREDITS_COLON", "Credits: ");
-    let money_label = money_label.trim_end();
+    // TXT_DROPSHIP_CREDITS ("Credits: %d") at (W-140, H-15), yellow, and
+    // TXT_DROPSHIP_START_MISSION centred at ((W-175)/2, H-15), white.
+    let credits = state.strings.label("TXT_DROPSHIP_CREDITS", "Credits: %d");
+    let credits = credits.replace("%d", &screen.draft.money().to_string());
     text(
         &mut texts,
         renderer,
-        &format!("{money_label} {}", screen.draft.money()),
-        origin[0] + layout.money[0],
-        origin[1] + layout.money[1],
-        [1.0, 1.0, 0.0],
+        &credits,
+        origin[0] + bg[0] - 140,
+        origin[1] + bg[1] - 15,
+        YELLOW,
     );
-    let continue_rect = shifted(layout.continue_button, origin);
-    outline(&mut fills, continue_rect, [1.0, 1.0, 0.0]);
+    let hint = state
+        .strings
+        .label("TXT_DROPSHIP_START_MISSION", "Press SPACE to continue");
+    let hint_width = renderer.bit_font.text_width(&hint) as i32;
     text(
         &mut texts,
         renderer,
-        "Continue",
-        continue_rect[0] + 30,
-        continue_rect[1] + 4,
-        [1.0, 1.0, 0.0],
-    );
-    text(
-        &mut texts,
-        renderer,
-        "Press Space to continue",
-        origin[0] + layout.hint[0],
-        origin[1] + layout.hint[1],
-        [1.0, 1.0, 0.0],
+        &hint,
+        origin[0] + (bg[0] - 175) / 2 - hint_width / 2,
+        origin[1] + bg[1] - 15,
+        [1.0; 3],
     );
     let starting_in = state
         .match_state
         .session_mode()
         .is_network()
-        .then(|| screen.starting_in(crate::app::match_runtime::frame_pacer::wall_clock_ms()));
+        .then(|| screen.starting_in(now));
     if let Some(seconds) = starting_in {
         text(
             &mut texts,
             renderer,
             &format!("Starting in {seconds}"),
-            origin[0] + layout.hint[0] - 140,
-            origin[1] + layout.hint[1],
-            [1.0, 1.0, 0.0],
+            origin[0] + 8,
+            origin[1] + bg[1] - 15,
+            YELLOW,
+        );
+    }
+    // A dragged unit follows the pointer, 60x48 centred, half see-through,
+    // on a blue frame (red over the list: dropping there sells it).
+    if let Some(drag) = drag {
+        let rect = [screen.cursor[0] - 30, screen.cursor[1] - 24, 60, 48];
+        let color = if matches!(drag.source, DragSource::Slot(_))
+            && screen.over_list(screen.cursor, origin)
+        {
+            RED
+        } else {
+            BLUE
+        };
+        filled(
+            &mut overlay,
+            [rect[0] - 2, rect[1], rect[2] + 4, rect[3]],
+            color,
+            1.0,
+        );
+        picture(
+            &mut drag_cameo,
+            &mut overlay,
+            &mut texts,
+            renderer,
+            cameo_atlas,
+            rect,
+            &drag.ty,
+            0.5,
+        );
+    }
+    let hovered = hovered_list.cloned().or_else(|| {
+        screen
+            .hovered_slot
+            .and_then(|k| screen.draft.slots().get(k).cloned().flatten())
+    });
+    if drag.is_none()
+        && let (Some(ty), Some(keys), Some(rules)) = (hovered, keys, rules)
+    {
+        tooltip(
+            &mut tip_box,
+            &mut tip_texts,
+            renderer,
+            &state.strings,
+            screen,
+            keys,
+            rules,
+            &ty,
+            screen.hovered_slot.is_some(),
+            [origin[0], origin[1], bg[0], bg[1]],
         );
     }
     let mut draws = Vec::new();
@@ -630,6 +990,10 @@ pub(crate) fn render(
             instances: art,
         });
     }
+    draws.push(TexturedDraw {
+        texture: renderer.status_screen_fill(),
+        instances: frames,
+    });
     if let Some(a) = cameo_atlas {
         draws.push(TexturedDraw {
             texture: &a.texture,
@@ -637,12 +1001,26 @@ pub(crate) fn render(
         });
     }
     draws.push(TexturedDraw {
+        texture: renderer.bit_font.atlas(),
+        instances: texts,
+    });
+    draws.push(TexturedDraw {
         texture: renderer.status_screen_fill(),
-        instances: fills,
+        instances: overlay,
+    });
+    if let Some(a) = cameo_atlas {
+        draws.push(TexturedDraw {
+            texture: &a.texture,
+            instances: drag_cameo,
+        });
+    }
+    draws.push(TexturedDraw {
+        texture: renderer.status_screen_fill(),
+        instances: tip_box,
     });
     draws.push(TexturedDraw {
         texture: renderer.bit_font.atlas(),
-        instances: texts,
+        instances: tip_texts,
     });
     // ShowCursor at the Ares 0x4B769B hook: offer the shell image to the
     // window system, or paint mouse.sha in the frame when it cannot take it.
@@ -718,6 +1096,153 @@ pub(crate) fn render(
     }
 }
 
+/// One unit picture at `rect`, or its ID on a grey cell when it has none.
+#[allow(clippy::too_many_arguments)]
+fn picture(
+    out: &mut Vec<SpriteInstance>,
+    fills: &mut Vec<SpriteInstance>,
+    texts: &mut Vec<SpriteInstance>,
+    renderer: &crate::app::renderer_state::RendererState,
+    atlas: Option<&crate::render::sidebar_cameo_atlas::SidebarCameoAtlas>,
+    rect: [i32; 4],
+    ty: &LoadoutType,
+    alpha: f32,
+) {
+    if let Some(entry) = atlas.and_then(|a| a.cameo(&ty.id, false)) {
+        let mut instance = quad(
+            [rect[0] as f32, rect[1] as f32],
+            entry.pixel_size,
+            (entry.uv_origin, entry.uv_size),
+            [1.0; 3],
+            alpha,
+            0.0,
+        );
+        instance.depth = 0.0;
+        out.push(instance);
+    } else {
+        filled(fills, rect, [0.22, 0.25, 0.28], 1.0);
+        text(texts, renderer, &ty.id, rect[0], rect[1] + 16, YELLOW);
+    }
+}
+
+/// The frame a looping SHP animation shows `ticks` after the screen
+/// opened: one frame per `delay` ticks, then nothing for `pause` ticks.
+fn looped(
+    frames: &[ChromeAtlasEntry],
+    ticks: u64,
+    delay: u64,
+    pause: u64,
+) -> Option<ChromeAtlasEntry> {
+    let run = frames.len() as u64 * delay;
+    if run == 0 {
+        return None;
+    }
+    let at = ticks % (run + pause.max(delay));
+    frames.get((at / delay) as usize).copied()
+}
+
+/// PR 2270's `DrawTooltip` for the hovered unit: its name in yellow,
+/// "Available: n/max" (only with a maximum; red at none left, yellow at half
+/// or less) and "Cost: $n" (from the list: red when unaffordable, yellow
+/// below twice the cost), on a black box (180/255) with a grey frame, 15
+/// pixels below and right of the pointer and kept inside the window.
+#[allow(clippy::too_many_arguments)]
+fn tooltip(
+    boxes: &mut Vec<SpriteInstance>,
+    texts: &mut Vec<SpriteInstance>,
+    renderer: &crate::app::renderer_state::RendererState,
+    strings: &crate::app::strings::Strings,
+    screen: &DropshipScreen,
+    keys: &crate::sim::dropship_loadout::DropshipLoadouts,
+    rules: &crate::rules::ruleset::RuleSet,
+    ty: &LoadoutType,
+    in_dropship: bool,
+    window: [i32; 4],
+) {
+    let font = &renderer.bit_font;
+    let line = font.cell_height() as i32;
+    let name = ty
+        .object(rules)
+        .map(|object| {
+            object
+                .ui_name
+                .as_deref()
+                .and_then(|key| strings.table().and_then(|table| table.get(key)))
+                .map(str::to_owned)
+                .or_else(|| object.name.clone())
+                .unwrap_or_else(|| object.id.clone())
+        })
+        .unwrap_or_else(|| ty.id.clone());
+    let maximum = screen.draft.maximum(keys, ty);
+    let available = (maximum > 0).then(|| {
+        let left = maximum - screen.draft.count(keys, ty);
+        let color = if left == 0 {
+            RED
+        } else if left * 2 <= maximum {
+            [1.0, 1.0, 0.0]
+        } else {
+            [1.0; 3]
+        };
+        (
+            strings.label("TXT_DROPSHIP_AVAILABLE", "Available: "),
+            format!("{left}/{maximum}"),
+            color,
+        )
+    });
+    let cost = screen.draft.price(ty, rules);
+    let money = screen.draft.money();
+    let cost_color = if in_dropship {
+        [1.0; 3]
+    } else if money < cost {
+        RED
+    } else if money < cost * 2 {
+        [1.0, 1.0, 0.0]
+    } else {
+        [1.0; 3]
+    };
+    let cost_line = (
+        strings.label("TXT_DROPSHIP_COST", "Cost: "),
+        format!("${}", cost.abs()),
+        cost_color,
+    );
+    let mut width = font.text_width(&name) as i32;
+    let mut height = line;
+    for (label, value, _) in available.iter().chain(std::iter::once(&cost_line)) {
+        width = width.max((font.text_width(label) + font.text_width(value)) as i32);
+        height += line + 2;
+    }
+    let padding = 5;
+    let [w, h] = [width + padding * 2, height + padding * 2];
+    let mut x = screen.cursor[0] + 15;
+    let mut y = screen.cursor[1] + 15;
+    if x + w > window[0] + window[2] {
+        x = screen.cursor[0] - w - 5;
+    }
+    if y + h > window[1] + window[3] {
+        y = window[1] + window[3] - h - 5;
+    }
+    x = x.max(window[0]);
+    y = y.max(window[1]);
+    filled(boxes, [x, y, w, h], [0.0; 3], 180.0 / 255.0);
+    outline(boxes, [x, y, w, h], [120.0 / 255.0; 3]);
+    let mut cy = y + padding;
+    text(texts, renderer, &name, x + padding, cy, YELLOW);
+    cy += line + 2;
+    for (label, value, color) in available.iter().chain(std::iter::once(&cost_line)) {
+        text(texts, renderer, label, x + padding, cy, [1.0; 3]);
+        let label_width = font.text_width(label) as i32;
+        text(
+            texts,
+            renderer,
+            value,
+            x + padding + label_width,
+            cy,
+            *color,
+        );
+        cy += line + 2;
+    }
+}
+
 fn text(
     out: &mut Vec<SpriteInstance>,
     renderer: &crate::app::renderer_state::RendererState,
@@ -736,6 +1261,10 @@ fn text(
 #[cfg(all(test, tests_app))]
 mod tests {
     use super::*;
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::object_type::ObjectCategory;
+    use crate::rules::ruleset::RuleSet;
+    use crate::sim::dropship_loadout::DropshipLoadouts;
 
     #[test]
     fn native_hit_regions_track_cameos_and_ship_slots() {
@@ -745,5 +1274,112 @@ mod tests {
         assert_eq!(l.hit([o[0] + 559, o[1] + 175], o, 3), Some(Hit::Cameo(7)));
         assert_eq!(l.hit([o[0] + 53, o[1] + 279], o, 3), Some(Hit::Slot(10)));
         assert_eq!(l.hit([o[0] + 53, o[1] + 279], o, 1), None);
+    }
+
+    /// A two-dropship screen with E1 (200) and MTNK (700), no art, so the
+    /// 640x400 fallback fills a 640x400 window at the origin.
+    fn screen(credits: i32) -> (DropshipScreen, DropshipLoadouts, RuleSet) {
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[InfantryTypes]\n0=E1\n[VehicleTypes]\n0=MTNK\n\
+             [E1]\nCost=200\nTechLevel=1\n[MTNK]\nCost=700\nTechLevel=1\n",
+        ))
+        .unwrap();
+        let basic = crate::map::basic::parse_basic_section(&IniFile::from_str(
+            "[Basic]\nStartingDropships=2\n",
+        ));
+        let keys = DropshipLoadouts::from_basic(&basic, &rules, &[]);
+        let house = InternedId::from_index(1);
+        let mut houses = crate::sim::houses::Houses::default();
+        houses.register(crate::sim::house_state::HouseState::new(
+            house,
+            0,
+            Some(house),
+            true,
+            credits,
+            10,
+        ));
+        let candidates = vec![
+            LoadoutType {
+                category: ObjectCategory::Infantry,
+                id: "E1".into(),
+            },
+            LoadoutType {
+                category: ObjectCategory::Vehicle,
+                id: "MTNK".into(),
+            },
+        ];
+        let screen = DropshipScreen {
+            house,
+            candidates,
+            draft: keys.draft(&houses, house),
+            top: 0,
+            hovered_cameo: None,
+            hovered_slot: None,
+            selected: None,
+            cursor: [0, 0],
+            pressed: None,
+            drag: None,
+            sound: None,
+            layout: DropshipScreenLayout::default(),
+            art: None,
+            opened_at_ms: 0,
+            green: None,
+        };
+        (screen, keys, rules)
+    }
+
+    const SIZE: [i32; 2] = [640, 400];
+    /// Picture 0 (E1) and picture 1 (MTNK) in the list.
+    const E1: [i32; 2] = [500, 30];
+    const MTNK: [i32; 2] = [568, 30];
+    /// Dropship 2's third slot (slot 7) and dropship 1's first (slot 0).
+    const SLOT_7: [i32; 2] = [60, 265];
+    const SLOT_0: [i32; 2] = [60, 75];
+
+    fn ids(screen: &DropshipScreen) -> Vec<Option<&str>> {
+        screen
+            .draft
+            .slots()
+            .iter()
+            .map(|slot| slot.as_ref().map(|ty| ty.id.as_str()))
+            .collect()
+    }
+
+    #[test]
+    fn a_click_buys_a_drag_places_and_a_slot_click_only_selects() {
+        let (mut s, keys, rules) = screen(2000);
+        let mut at = |s: &mut DropshipScreen, p, down| s.pointer(p, SIZE, down, &keys, &rules);
+        // A click on a picture buys into the first free slot.
+        at(&mut s, E1, Some(true));
+        at(&mut s, E1, Some(false));
+        assert_eq!(ids(&s)[0], Some("E1"));
+        // A drag from the list lands on the slot it is released over.
+        at(&mut s, MTNK, Some(true));
+        at(&mut s, SLOT_7, None);
+        at(&mut s, SLOT_7, Some(false));
+        assert_eq!(ids(&s)[7], Some("MTNK"));
+        assert_eq!(s.draft.money(), 2000 - 200 - 700);
+        // A click on a taken slot selects it and sells nothing (PR 2270).
+        at(&mut s, SLOT_0, Some(true));
+        at(&mut s, SLOT_0, Some(false));
+        assert_eq!(ids(&s)[0], Some("E1"));
+        assert_eq!(s.selected.as_ref().map(|ty| ty.id.as_str()), Some("E1"));
+    }
+
+    #[test]
+    fn a_unit_dragged_back_to_the_list_or_right_clicked_is_sold() {
+        let (mut s, keys, rules) = screen(2000);
+        s.draft.add(&keys, &rules, &s.candidates[1].clone());
+        s.draft.add(&keys, &rules, &s.candidates[0].clone());
+        s.pointer(SLOT_0, SIZE, Some(true), &keys, &rules);
+        s.pointer(MTNK, SIZE, None, &keys, &rules);
+        s.pointer(MTNK, SIZE, Some(false), &keys, &rules);
+        // The E1 behind it moves up a slot only on a right click; a drag
+        // out leaves the slot empty.
+        assert_eq!(ids(&s)[..2], [None, Some("E1")]);
+        assert_eq!(s.draft.money(), 2000 - 200);
+        s.right_click([126, 75], SIZE, &keys, &rules);
+        assert_eq!(s.draft.money(), 2000);
+        assert_eq!(s.sound, Some(crate::app::ui_sound::UiSound::Sell));
     }
 }

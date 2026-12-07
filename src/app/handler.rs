@@ -2136,6 +2136,24 @@ impl App {
         let menu = state.match_state.menus.in_game_menu();
         match screen {
             ScreenPage::InGameShell(InGameMenuState::DropshipLoadout) => {
+                // PR 2270: Esc sells everything, the arrow keys scroll.
+                if fresh_press
+                    && matches!(
+                        code,
+                        KeyCode::Escape | KeyCode::ArrowUp | KeyCode::ArrowDown
+                    )
+                {
+                    crate::app::dropship_screen::with_screen(
+                        &mut state.match_state,
+                        &state.process_assets,
+                        &mut state.audio,
+                        |screen, keys, rules| match code {
+                            KeyCode::Escape => screen.sell_all(keys, rules),
+                            code => screen.arrow(code == KeyCode::ArrowUp),
+                        },
+                    );
+                    return;
+                }
                 if fresh_press
                     && matches!(code, KeyCode::Space | KeyCode::Enter | KeyCode::NumpadEnter)
                 {
@@ -2539,6 +2557,17 @@ impl App {
                     if let Some(page) = state.match_state.menus.options_page_mut() {
                         page.dialog.shell_mouse_wheel(lines, x, y, &layout);
                     }
+                }
+            }
+            ScreenPage::InGameShell(InGameMenuState::DropshipLoadout) => {
+                // PR 2270: the wheel scrolls the unit list.
+                if let Some(screen) = state
+                    .match_state
+                    .match_presentation
+                    .dropship_screen
+                    .as_mut()
+                {
+                    screen.wheel(lines);
                 }
             }
             ScreenPage::InGameShell(_) | ScreenPage::Battlefield

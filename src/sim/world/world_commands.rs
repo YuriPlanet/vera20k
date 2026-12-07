@@ -1844,18 +1844,25 @@ impl Simulation {
                     return Err(CommandRefusal::Other);
                 };
                 if !self.houses.contains_key(&owner)
-                    || self.session.dropship_loadouts().settings(owner).starting_dropships() == 0
+                    || self
+                        .session
+                        .dropship_loadouts()
+                        .settings(owner)
+                        .starting_dropships()
+                        == 0
                     || self.session.dropship_loadouts().has_committed(owner)
                     || picks.len() > 15
                 {
                     return Err(CommandRefusal::Other);
                 }
                 let candidates = self.dropship_candidates(rules, owner);
+                // Positional: entry k is slot k; an index naming no
+                // candidate (255 on the wire) is an empty slot.
                 let selected: Vec<_> = picks
                     .iter()
-                    .filter_map(|&index| candidates.get(usize::from(index)).cloned())
+                    .map(|&index| candidates.get(usize::from(index)).cloned())
                     .collect();
-                self.commit_dropship_loadout(owner, &selected, rules);
+                self.commit_dropship_slots(owner, &selected, rules);
                 Ok(())
             }
             Command::Destruct => {

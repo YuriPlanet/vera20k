@@ -17,15 +17,30 @@ It is off unless a map sets `StartingDropships`. Stock maps play as before.
 ## How it plays
 
 1. When the map has loaded, before the first frame, the loadout screen opens.
-   It shows the units the player may buy, their credits, and one row of five
-   slots per dropship.
-2. Click a unit's picture to buy it into the next free slot; click a filled
-   slot to sell it back. Hover a picture to read the unit's name, weapon,
-   armor and cost (green if you can buy it, red if not).
-3. Press **Space**, **Enter** or **Continue** to start the mission. Esc does
-   nothing.
-4. Each time a dropship reinforcement fires, the next dropship arrives with
-   the next five picks.
+   It shows the units the player may buy, their credits, and one group of
+   five slots per dropship. Online, the match runs behind the screen and a
+   "Starting in" countdown accepts the picks after 60 seconds.
+2. Click a unit's picture to buy it into the first free slot. Drag a picture
+   onto a slot to buy it there: onto a taken slot it pushes that dropship's
+   units down a slot, or, when the dropship is full or the money is short,
+   replaces the unit there if its refund covers the difference.
+3. Drag a bought unit onto another slot to move it, onto a taken slot to swap
+   the two (across dropships too), or back onto the list to sell it. A click
+   on a bought unit only selects it. Right-click a slot to sell its unit (the
+   dropship's later units move up), right-click a picture to sell the last
+   one of that unit, and press **Esc** to sell everything.
+4. The wheel and the arrow keys scroll the list. Hover a picture or a slot
+   for the unit's name, how many are left of its maximum and its cost.
+   Frames show what a click or a drop does: green, buy; blue, place, swap or
+   replace; red, sell or not possible; yellow, the last unit picked.
+5. Press **Space** or **Enter**, or click the hint, to start the mission.
+6. Each time a dropship reinforcement fires, the next dropship arrives with
+   the units in its slots.
+
+The interaction, frames, tooltip and lights come from FS-21's Phobos pull
+request 2270 ("Dropship Loadout"); VERA20K uses them with or without Phobos
+keys. They change only the player's own draft: the match receives the same
+single loadout event.
 
 ## The keys
 
