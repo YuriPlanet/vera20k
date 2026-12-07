@@ -629,15 +629,15 @@ pub const WOL_GUEST_PAGE: MenuPageSpec = MenuPageSpec {
     back: WOL_BACK,
 };
 /// VERA's game room ([`SetupDialog::modern`]): Game Options takes a guest's
-/// Accept place and a host's Choose Map place, and Choose Map moves down a
-/// place, to C2's Page place on WOL.
+/// Accept place; a host keeps Choose Map under Start Game, and Game Options
+/// takes the place under it, C2's Page place on WOL.
 const GAME_OPTIONS_BUTTON: MenuPageButtonSpec =
     MenuPageButtonSpec::new(GAME_OPTIONS, 0, "GUI:GameOptions", "");
 const MODERN_HOST_PAGE: MenuPageSpec = MenuPageSpec {
     stacked: &[
         HOST_PAGE.stacked[0],
-        GAME_OPTIONS_BUTTON.at(HOST_PAGE.stacked[1].dlu_top),
-        HOST_PAGE.stacked[1].at(2 * HOST_PAGE.stacked[1].dlu_top - HOST_PAGE.stacked[0].dlu_top),
+        HOST_PAGE.stacked[1],
+        GAME_OPTIONS_BUTTON.at(2 * HOST_PAGE.stacked[1].dlu_top - HOST_PAGE.stacked[0].dlu_top),
     ],
     ..HOST_PAGE
 };
@@ -657,8 +657,8 @@ const MODERN_WOL_GUEST_PAGE: MenuPageSpec = MenuPageSpec {
 const MODERN_WOL_HOST_PAGE: MenuPageSpec = MenuPageSpec {
     stacked: &[
         WOL_HOST_PAGE.stacked[0],
-        GAME_OPTIONS_BUTTON.at(WOL_HOST_PAGE.stacked[1].dlu_top),
-        WOL_HOST_PAGE.stacked[1].at(WOL_HOST_PAGE.stacked[2].dlu_top),
+        WOL_HOST_PAGE.stacked[1],
+        GAME_OPTIONS_BUTTON.at(WOL_HOST_PAGE.stacked[2].dlu_top),
         LOBBY_BUTTON.at(2 * WOL_HOST_PAGE.stacked[2].dlu_top - WOL_HOST_PAGE.stacked[1].dlu_top),
     ],
     ..WOL_HOST_PAGE
