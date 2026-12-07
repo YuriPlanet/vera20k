@@ -150,7 +150,6 @@ struct Art {
     background: ChromeAtlasEntry,
     up: Option<ChromeAtlasEntry>,
     down: Option<ChromeAtlasEntry>,
-    empty: Option<ChromeAtlasEntry>,
 }
 
 pub(crate) struct DropshipScreen {
@@ -193,17 +192,11 @@ impl DropshipScreen {
             ];
             let up = shp_file_piece(assets, "DROPUP.SHP", "up", &palette, 0);
             let down = shp_file_piece(assets, "DROPDOWN.SHP", "down", &palette, 0);
-            let empty = load_palette(assets, "CAMEO.PAL")
-                .and_then(|cameo| shp_file_piece(assets, "XXICON.SHP", "empty", &cameo, 0));
             let up_idx = up.map(|p| {
                 pieces.push(p);
                 pieces.len() - 1
             });
             let down_idx = down.map(|p| {
-                pieces.push(p);
-                pieces.len() - 1
-            });
-            let empty_idx = empty.map(|p| {
                 pieces.push(p);
                 pieces.len() - 1
             });
@@ -218,7 +211,6 @@ impl DropshipScreen {
                 background: *entries.first()?,
                 up: up_idx.and_then(|i| entries.get(i).copied()),
                 down: down_idx.and_then(|i| entries.get(i).copied()),
-                empty: empty_idx.and_then(|i| entries.get(i).copied()),
             })
         });
         Self {
@@ -487,11 +479,8 @@ pub(crate) fn render(
             instance.depth = 0.0;
             cameos.push(instance);
         } else if candidate.is_none() {
-            if let Some(empty) = screen.art.as_ref().and_then(|a| a.empty) {
-                push_entry_native(&mut art, empty, cell[0], cell[1], 0.0);
-            } else {
-                filled(&mut fills, cell, [0.08, 0.09, 0.10], 1.0);
-            }
+            // An unused cell stays blank: TS's XXICON.SHP is YR's red
+            // "MISSING CAMEO" picture, so drawing it would read as an error.
         } else {
             filled(&mut fills, cell, [0.22, 0.25, 0.28], 1.0);
             if let Some(ty) = candidate {
