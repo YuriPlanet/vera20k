@@ -20,9 +20,15 @@
 //!   drop (`0x006FA30C`) when its house is allied with the target's;
 //! - hurt, the house heal arms (`0x006FA79A`) on their frames.
 //!
+//! A Gattling's sound step (`Techno6F9E70`) moves the loop on its `+0x4A4`
+//! handle to the Location, a client effect the count makes too
+//! ([`steady_gattling_sound`]).
+//!
 //! What reads the object alone stays off by its mark: a target's
 //! off-mission clear (`0x006FA5E8`) and a healer's drops (`0x006FA9D8`), a
-//! hurt self-healer's pulse (`0x006FA743`) and a hurt type's damage sparks.
+//! hurt self-healer's pulse (`0x006FA743`), a hurt type's damage sparks, and
+//! a charge turret's index (`0x006FA4FB`) once its rearm countdown no longer
+//! runs.
 //!
 //! After the object pass every Unit and Infantryman is asked [`ai_rests`]
 //! ([`Simulation::mark_resting_after_pass`]), and whether a trigger
@@ -173,7 +179,36 @@ impl Simulation {
             self.session.binary_frame(),
             id,
         );
+        steady_gattling_sound(self, id, rules, &mut ctx.effects);
         ObjectAiOutcome::visited()
+    }
+}
+
+/// A steady Gattling's sound step (`Techno6F9E70..6F9EA8`), which its
+/// counted visit still makes: the client moves the loop on its `+0x4A4`
+/// handle to the object's Location. The step writes no simulation state, and
+/// nothing a steady visit counts moves the object, so the count makes it at
+/// the Location the full visit would.
+pub(super) fn steady_gattling_sound(
+    sim: &Simulation,
+    id: u64,
+    rules: &RuleSet,
+    effects: &mut super::FrameEffects<'_>,
+) {
+    if !effects.has_sound_boundary() {
+        return;
+    }
+    if let Some(entity) = sim.substrate.entities.get(id)
+        && sim
+            .object_type(entity.type_ref(), rules)
+            .is_some_and(|object| object.is_gattling)
+    {
+        effects.update_looping_sound(
+            || sim.client_world(),
+            rules,
+            crate::sim::combat::gattling::gattling_sound_owner(id),
+            Simulation::movement_sound_world(entity),
+        );
     }
 }
 
@@ -533,21 +568,22 @@ fn ai_rests(
         && !entities.unit_death_counter_at(slot).running()
         && !entities.unit_firing_counter_at(slot).counting()
         && object.deploys_into.is_none()
-        // The Gattling sound (Techno6F9E70) and the ambient sound.
-        && !object.is_gattling
+        // The ambient sound. A Gattling's sound step (Techno6F9E70) only
+        // moves its loop to the Location, a client effect the count makes
+        // too ([`steady_gattling_sound`]).
         && object.ambient_sound.is_none()
         // The tint step: no curtain, or a spent one at stage 0.
         && entity
             .invulnerability
             .as_ref()
             .is_none_or(|curtain| !curtain.updates(frame as i32))
-        // Berserk, promotion, rocking, recoil, ChargeTurret, the Door clock
-        // and a retained Behind indicator.
+        // Berserk, promotion, rocking, recoil, a charge turret's index
+        // (Techno6FA4FB), the Door clock and a retained Behind indicator.
         && !entity.berserk.is_active()
         && !entity.veterancy.rank_changed()
         && !crate::sim::rocking::updates(entity)
         && !entity.voxel_recoil_moves()
-        && !GameEntity::charges_turret(object)
+        && entity.charge_turret_rests(frame as i32, object)
         && entity.door_rests()
         && entity.behind_anim().is_none()
         // ObjectClass::AI's fall block.

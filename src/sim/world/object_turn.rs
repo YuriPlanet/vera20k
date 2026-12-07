@@ -2017,6 +2017,12 @@ impl Simulation {
                                 advance_stage,
                                 body_frame_before_process,
                             ) {
+                                super::steady_ai::steady_gattling_sound(
+                                    self,
+                                    stable_id,
+                                    rules,
+                                    &mut object_ctx.effects,
+                                );
                                 candidates.push(candidate);
                                 #[cfg(feature = "debug-tools")]
                                 debug_before_list.push(None);
