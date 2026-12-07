@@ -288,7 +288,16 @@ mod tests {
         // As its author ships it: the last line has no line end.
         dir.write("AI teams.ini", b"[Basic]\nIgnoreGlobalAITriggers=yes");
         dir.write("AI bases.INI", b"[General]\nAIMinorSuperReadyPercent=1\n");
-        for other in ["README.md", "LICENSE", "mod.ini", "veraui.ini", ".DS_Store"] {
+        for other in [
+            "README.md",
+            "LICENSE",
+            "mod.ini",
+            "veraui.ini",
+            ".DS_Store",
+            // The mod's text (`i18n::is_mod_strings_file`).
+            "strings.ini",
+            "strings.th.ini",
+        ] {
             dir.write(other, b"[Mod]\nName=Hard\n");
         }
         std::fs::create_dir(dir.path().join("Screenshots")).unwrap();
