@@ -13,14 +13,15 @@ publish = false
 # `vera20k-assets` (src/assets/Cargo.toml), `vera20k-core` (src/Cargo.toml:
 # rules, map, sim, net and the headless scenario), `vera20k-i18n`
 # (src/i18n/Cargo.toml), `vera20k-ui` (src/ui/Cargo.toml), `vera20k-audio`
-# (src/audio/Cargo.toml), `vera20k-render` (src/render/Cargo.toml) and this
-# package, the client (app, asset tools and the game binary). Every manifest
+# (src/audio/Cargo.toml), `vera20k-render` (src/render/Cargo.toml),
+# `vera20k-asset-tools` (src/asset_tools/Cargo.toml) and this package, the
+# client (app and the game binary). Every manifest
 # sits in `src/` or a module folder under it, so rustc still names every source
 # file `src/...`.
 [workspace]
-members = ["src", "src/util", "src/assets", "src/i18n", "src/ui", "src/audio", "src/render", "crates/gui", "crates/wasm-ext", "services/relay-protocol", "services/relay", "android/lib_main", "android/lib_mappic"]
+members = ["src", "src/util", "src/assets", "src/i18n", "src/ui", "src/audio", "src/render", "src/asset_tools", "crates/gui", "crates/wasm-ext", "services/relay-protocol", "services/relay", "android/lib_main", "android/lib_mappic"]
 # Plain `cargo build`/`cargo test --lib` cover the engine and client crates.
-default-members = [".", "src", "src/util", "src/assets", "src/i18n", "src/ui", "src/audio", "src/render"]
+default-members = [".", "src", "src/util", "src/assets", "src/i18n", "src/ui", "src/audio", "src/render", "src/asset_tools"]
 
 [workspace.package]
 # Source code: GPLv3 with Section 7 additional terms where applicable; standalone branding is All Rights Reserved (see LEGAL.md).
@@ -62,12 +63,11 @@ app-match = ["app::match_runtime"]
 app-presentation = ["app::presentation"]
 app-presentation-instances = ["app::presentation::instances"]
 app-presentation-render = ["app::presentation::render"]
-asset-tools = ["asset_tools"]
 root = ["web", "entry", "architecture_guards", "browser_", "touch_hud"]
 
 [features]
 # Browser host support; target selection still controls every platform implementation.
-wasm = ["vera20k-core/wasm", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-sys", "dep:console_log", "dep:console_error_panic_hook", "getrandom/wasm_js", "vera20k-i18n/wasm", "vera20k-ui/wasm", "vera20k-audio/wasm", "vera20k-render/wasm"]
+wasm = ["vera20k-core/wasm", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-sys", "dep:console_log", "dep:console_error_panic_hook", "getrandom/wasm_js", "vera20k-i18n/wasm", "vera20k-ui/wasm", "vera20k-audio/wasm", "vera20k-render/wasm", "vera20k-asset-tools/wasm"]
 # Optional browser networking; desktop targets keep their native transport.
 wasm-net = ["wasm", "vera20k-core/wasm-net"]
 # Browser LAN play over WebRTC; the gateway only coordinates the handshake.
@@ -120,7 +120,6 @@ tests-app-match = []
 tests-app-presentation = []
 tests-app-presentation-instances = []
 tests-app-presentation-render = []
-tests-asset-tools = []
 tests-root = []
 
 [dependencies]
@@ -135,7 +134,11 @@ vera20k-ui = { path = "src/ui" }
 vera20k-audio = { path = "src/audio" }
 # The renderer, split from this crate; re-exported as `render`.
 vera20k-render = { path = "src/render" }
-# Wasm module load checks for `asset wasm-*` (RFC 0001).
+# The `asset` program's inspection, split from this crate; re-exported as
+# `asset_tools`.
+vera20k-asset-tools = { path = "src/asset_tools" }
+# The client extension modules' (`ui.wasm`) host interface (`app::ui_modules`,
+# RFC 0001).
 vera20k-wasm-ext = { path = "crates/wasm-ext" }
 
 # Background HTTPS lobby I/O; verified TLS is independent of simulation.
@@ -421,6 +424,9 @@ debug = false
 debug = false
 
 [profile.test.package.vera20k-render]
+debug = false
+
+[profile.test.package.vera20k-asset-tools]
 debug = false
 
 # Play-tests and captures after an edit: release optimization, but the

@@ -3891,6 +3891,7 @@ dependencies = [
  "thiserror 2.0.18",
  "tungstenite",
  "ureq",
+ "vera20k-asset-tools",
  "vera20k-audio",
  "vera20k-core",
  "vera20k-gui",
@@ -3923,6 +3924,21 @@ dependencies = [
  "ndk-context",
  "vera20k",
  "winit",
+]
+
+[[package]]
+name = "vera20k-asset-tools"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "glam",
+ "image",
+ "log",
+ "serde",
+ "serde_json",
+ "vera20k-core",
+ "vera20k-render",
+ "vera20k-wasm-ext",
 ]
 
 [[package]]
