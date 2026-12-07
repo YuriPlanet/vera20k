@@ -158,11 +158,12 @@ pub(super) fn hovered_unit_cameo(
 /// Mouse-wheel increment/decrement when hovering directly over a mobile unit
 /// production cameo (Infantry, Vehicle, Aircraft, or Ship).
 ///
-/// Returns `true` if the cursor is over a unit cameo and the wheel notch was
-/// consumed (including silent no-ops like decrementing at 0 or incrementing at
-/// build limit so the strip does not jump under the pointer). Returns `false`
-/// for structures, superweapons, observer view, or anywhere outside a unit
-/// cameo so the caller falls through to [`sidebar_scroll_command`].
+/// Returns `true` if `[VERA] ScrollWheelQueue=` is enabled, the cursor is over
+/// a unit cameo, and the wheel notch was consumed (including silent no-ops like
+/// decrementing at 0 or incrementing at build limit so the strip does not jump
+/// under the pointer). Returns `false` when the option is disabled, or for
+/// structures, superweapons, observer view, or anywhere outside a unit cameo so
+/// the caller falls through to [`sidebar_scroll_command`].
 pub(crate) fn sidebar_cameo_wheel(
     platform: &PlatformState,
     renderer: &RendererState,
@@ -177,7 +178,7 @@ pub(crate) fn sidebar_cameo_wheel(
     settings: &RetailOptionsProfile,
     action: WheelAction,
 ) -> bool {
-    if crate::app::input::campaign_input::is_locked(match_state) {
+    if !settings.scroll_wheel_queue() || crate::app::input::campaign_input::is_locked(match_state) {
         return false;
     }
     let (x, y) = crate::app::state::sidebar_frame(

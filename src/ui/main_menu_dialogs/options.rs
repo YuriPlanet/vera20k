@@ -1000,6 +1000,8 @@ pub(crate) enum LauncherCheckboxId {
     Ra2Mode,
     /// The wheel changes battle view distance.
     MouseWheelZoom,
+    /// Scrolling over a mobile unit cameo queues or cancels builds.
+    ScrollWheelQueue,
     /// Android's battles play with touch buttons in place of the sidebar and
     /// the command bar, from the next battle (`[VERA] TouchControls=`).
     #[cfg(target_os = "android")]
@@ -1260,6 +1262,7 @@ pub(crate) const ROWS: &[Row] = {
         row!(Controls, Checkbox(RightClickOrders), "RightClickOrders"),
         row!(Controls, Checkbox(MinimapBeacons), "MinimapBeacons"),
         row!(Controls, Checkbox(MouseWheelZoom), "MouseWheelZoom"),
+        row!(Controls, Checkbox(ScrollWheelQueue), "ScrollWheelQueue"),
         #[cfg(target_os = "android")]
         row!(Controls, Checkbox(TouchControls), "TouchControls"),
         row!(Controls, Checkbox(LockCursor), "LockCursor"),
@@ -1494,6 +1497,7 @@ impl Default for LauncherOptionsValues {
             C::RenderInterpolation,
             C::HdMapPreviews,
             C::CommanderFeedback,
+            C::ScrollWheelQueue,
             #[cfg(target_os = "android")]
             C::TouchControls,
         ] {
