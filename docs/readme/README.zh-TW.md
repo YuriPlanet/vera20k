@@ -29,6 +29,8 @@ VERA20K 由玩家打造、為玩家而做，專案的方向由玩家說了算。
 
 想在 Nintendo Switch 上玩？可以試試 chumenzuoguai 製作的非官方[自製軟體移植版](https://gitee.com/chumenzuoguai/vera20k-switch/releases)。
 
+想在鴻蒙電腦上玩？可以試試 IChuJianI 製作的非官方 [HRA20K 移植版](https://github.com/IChuJianI/HRA20K/releases)。
+
 ## 現況
 
 遭遇戰、區域網路與線上對戰都已經能玩，VERA20K 還有不少原版沒有的功能，例如陣型指令、地形變形和 RA2 模式。模組和地圖還可以用 [Wasm 模組](../zh-CN/wasm-modules/guide.md)加入自己的程式碼。戰役還沒做完。接下來我們想把戰役做完，讓大規模戰鬥在舊電腦上也能流暢執行，再加入新的遊戲模式和功能。我們還想修正 bug、改進隨機地圖產生器，並把介面做得更好，尤其是多人遊戲的介面。
