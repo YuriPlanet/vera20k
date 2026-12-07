@@ -1852,6 +1852,33 @@ impl GameEntity {
         self.stage.advance(now)
     }
 
+    /// Ask the processor to start loading the mission counter and, with
+    /// `stage`, the stage clock: what a planned steady count writes
+    /// (`EntityStore::warm_steady_count_at`). Sim-scale, results unchanged.
+    #[inline]
+    pub(crate) fn warm_counters(&self, stage: bool) {
+        crate::util::prefetch::prefetch(&self.mission);
+        if stage {
+            crate::util::prefetch::prefetch(&self.stage);
+        }
+    }
+
+    /// Ask the processor to start loading what a planned move most often
+    /// writes (`EntityStore::warm_movement_at`): the locomotor, the speed, the
+    /// position and facing, and the path runtime. Sim-scale, results
+    /// unchanged.
+    #[inline]
+    pub(crate) fn warm_movement_writes(&self) {
+        use crate::util::prefetch::prefetch;
+        if let Some(locomotor) = &self.locomotor {
+            prefetch(locomotor);
+        }
+        prefetch(&self.foot_speed);
+        prefetch(&self.position);
+        prefetch(&self.body_facing);
+        prefetch(self.navigation.path_runtime());
+    }
+
     /// Start a class action/control without altering independent FC/110 state.
     pub(crate) fn restart_native_stage(&mut self, value: i32, now: i32, rate: i32) {
         self.stage.restart(value, now, rate);
