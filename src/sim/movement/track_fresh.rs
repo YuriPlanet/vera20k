@@ -131,9 +131,10 @@ impl ProcessMovementArgs {
         force_single: false,
     };
 
-    /// The request a batched no-queue arm with these arguments waits as: the
-    /// outer call's (1, 0), a retry recursion's (0, 0), or the second stage's
-    /// code-4/5 re-entry (argument 2, 1); see `path_batch`.
+    /// The request a batched no-queue arm with these arguments makes: the
+    /// outer call's (1, 0), which may wait, or a retry recursion's (0, 0) or
+    /// the second stage's code-4/5 re-entry's (argument 2, 1), which never
+    /// wait; see `path_batch`.
     fn waiting_request(self) -> WaitingRequest {
         match self {
             Self {
