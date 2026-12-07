@@ -236,9 +236,11 @@ impl MatchSession {
     /// [`crate::skirmish_launch::ROOM_TEAMS`]. With a count every seated
     /// player then has one of its teams. Off makes the room one box,
     /// free-for-all: every player and AI gets the mode's default team and
-    /// keeps it (`admit_network_team`), and a start two of them held goes
-    /// back to Random. Its bases are no longer shared, so the people seated
-    /// past the map's seats watch and its AI there leave.
+    /// keeps it (`admit_network_team`). People keep a start they share, as
+    /// players who pick one start share its House, but an AI on a start
+    /// someone else holds goes back to Random. Its bases are no longer
+    /// shared, so the people seated past the map's seats watch and its AI
+    /// there leave.
     pub(crate) fn set_network_teams(&mut self, teams: Option<u8>) -> anyhow::Result<()> {
         anyhow::ensure!(self.host, "only the host sets the room's teams");
         let launch = self.editable_network_setup()?;
@@ -251,27 +253,28 @@ impl MatchSession {
             for team in humans.chain(launch.opponents.iter_mut().map(|ai| &mut ai.team)) {
                 *team = default;
             }
-            // A start Team Starts gave a team's players together.
-            let seated = |human: &&mut crate::skirmish_launch::SkirmishHumanSlot| {
-                human.raw_slot_index.is_some() && !human.is_observer()
-            };
-            let mut starts: Vec<_> = launch
+            // An AI shares a start only where Team Starts gave it its team's
+            // base; people keep one they share (VERA shared control).
+            let held: Vec<_> = launch
                 .humans
-                .iter_mut()
-                .filter(seated)
-                .map(|human| &mut human.slot.start_position)
-                .chain(launch.opponents.iter_mut().map(|ai| &mut ai.start_position))
+                .iter()
+                .filter(|human| human.raw_slot_index.is_some() && !human.is_observer())
+                .map(|human| human.slot.start_position)
+                .chain(launch.opponents.iter().map(|ai| ai.start_position))
                 .collect();
-            let held: Vec<_> = starts.iter().map(|start| **start).collect();
-            for start in &mut starts {
-                let shared = held.iter().filter(|held| **held == **start).count() > 1;
+            for ai in &mut launch.opponents {
+                let shared = held
+                    .iter()
+                    .filter(|held| **held == ai.start_position)
+                    .count()
+                    > 1;
                 if shared
                     && matches!(
-                        **start,
+                        ai.start_position,
                         crate::skirmish_launch::LaunchStartPosition::Position(_)
                     )
                 {
-                    **start = crate::skirmish_launch::LaunchStartPosition::Auto;
+                    ai.start_position = crate::skirmish_launch::LaunchStartPosition::Auto;
                 }
             }
         }
