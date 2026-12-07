@@ -20,6 +20,7 @@ class BuildDocsAtlasTest(unittest.TestCase):
             (docs / "en" / "feature.md").write_text(
                 "---\n"
                 "title: Feature\n"
+                "updated: 2026-12-07\n"
                 "support:\n"
                 "  - extension: Phobos\n"
                 "    state: implemented\n"
@@ -78,9 +79,11 @@ class BuildDocsAtlasTest(unittest.TestCase):
             translation = next(d for d in data["docs"] if d["path"] == "zh-CN/feature.md")
             self.assertEqual(canonical["support"], expected)
             self.assertEqual(translation["support"], expected)
+            self.assertEqual(canonical["updated"], "2026-12-07")
             records = {r["path"]: r for r in data["files"]}
             self.assertEqual(records["en/feature.md"]["support"], expected)
             self.assertEqual(records["zh-CN/feature.md"]["support"], expected)
+            self.assertEqual(records["en/feature.md"]["updated"], "2026-12-07")
             html = (atlas / "index.html").read_text(encoding="utf-8")
             self.assertIn("function supportTagHtml", html)
             self.assertIn("data-sup-ext", html)
@@ -105,6 +108,8 @@ class BuildDocsAtlasTest(unittest.TestCase):
             self.assertIn("sup-ext-phobos", html)
             self.assertIn("sup-ext-ares", html)
             self.assertIn("--violet:#6f4f8f", html)
+            self.assertIn("function updatedOf", html)
+            self.assertIn("'drawer.updated'", html)
 
     def test_legacy_untested_states_split_into_state_and_tested(self):
         from tools.build_docs_atlas import parse_support
@@ -143,6 +148,29 @@ class BuildDocsAtlasTest(unittest.TestCase):
                 },
             ],
         )
+
+    def test_updated_metadata_and_git_log_parser(self):
+        from tools.build_docs_atlas import analyse, parse_git_log
+
+        log = (
+            "\x002026-12-07\ndocs/en/new.md\n"
+            "\x002026-12-06\ndocs/en/old.md\ndocs/de/old.md\nother/readme.md\n"
+        )
+        self.assertEqual(
+            parse_git_log(log, "docs"),
+            {
+                "en/new.md": "2026-12-07",
+                "en/old.md": "2026-12-06",
+                "de/old.md": "2026-12-06",
+            },
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            page = Path(tmp) / "page.md"
+            page.write_text(
+                "---\ntitle: Page\nupdated: 2026-12-07\n---\n\n# Page\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(analyse(page)["updated"], "2026-12-07")
 
     def test_index_and_bodies_are_split_and_stable(self):
         with tempfile.TemporaryDirectory() as tmp:

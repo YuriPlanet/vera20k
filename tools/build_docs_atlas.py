@@ -16,6 +16,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 from collections import Counter
 from datetime import date
 from pathlib import Path
@@ -157,6 +158,61 @@ def text_bytes(path: Path) -> int:
     """A page's size with line endings normalized, for the same reason as
     ``file_sha``: a CRLF checkout publishes the lengths an LF checkout does."""
     return len(path.read_bytes().replace(b"\r\n", b"\n"))
+
+
+def parse_git_log(output: str, root_rel: str) -> dict[str, str]:
+    """Return the newest commit date for each Markdown path in ``git log``.
+
+    The log is newest first. ``%x00`` before each date makes a commit boundary
+    unambiguous even when a path contains spaces.
+    """
+    prefix = root_rel.strip("/") + "/" if root_rel.strip("/") else ""
+    dates = {}
+    current = None
+    for line in output.splitlines():
+        if line.startswith("\x00"):
+            current = line[1:].strip()
+            continue
+        path = line.strip()
+        if not current or not path.endswith(".md"):
+            continue
+        if prefix:
+            if not path.startswith(prefix):
+                continue
+            path = path[len(prefix):]
+        dates.setdefault(path, current)
+    return dates
+
+
+def git_updated(root: Path) -> dict[str, str]:
+    """Read per-file commit dates, or return {} when ``root`` is not in Git."""
+    try:
+        top = subprocess.run(
+            ["git", "-C", str(root), "rev-parse", "--show-toplevel"],
+            capture_output=True, text=True, timeout=10,
+        )
+        if top.returncode != 0:
+            return {}
+        repo = Path(top.stdout.strip())
+        root_rel = root.resolve().relative_to(repo.resolve()).as_posix()
+        if root_rel == ".":
+            root_rel = ""
+        cmd = [
+            "git", "-C", str(repo), "-c", "core.quotepath=false",
+            "log", "--format=%x00%cs", "--name-only", "--no-renames",
+            "--diff-filter=AM", "--date-order",
+        ]
+        if root_rel:
+            cmd += ["--", root_rel]
+        log = subprocess.run(
+            cmd, capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=30,
+        )
+        if log.returncode != 0:
+            return {}
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return {}
+    return parse_git_log(log.stdout, root_rel)
 
 
 def digest_json(value) -> str:
@@ -415,6 +471,15 @@ def analyse(path: Path):
         summary = clean_inline(" ".join(para))
     if len(summary) > 280:
         summary = summary[:277].rstrip() + "…"
+    fm = front_matter(text)
+    updated = ""
+    if fm:
+        # A front matter date wins; otherwise main() uses the file's Git date.
+        match = re.search(r"^updated:\s*(\S+)\s*$", fm, re.MULTILINE)
+        if match:
+            value = support_scalar(match.group(1))
+            if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+                updated = value
     return {
         "title": title or path.stem,
         "summary": summary,
@@ -429,6 +494,7 @@ def analyse(path: Path):
         "machine": ("Maschinelle Erstübersetzung" in text) or ("机器翻译" in text)
                    or ("machine translation" in text.lower()),
         "fm": text.startswith("---\n"),
+        "updated": updated,
         "support": parse_support(text),
     }
 
@@ -471,6 +537,7 @@ def main():
         ),
         key=lambda p: p.relative_to(ROOT).as_posix(),
     )
+    git_dates = git_updated(ROOT)
 
     # A content digest keeps unchanged rebuilds byte-identical, while a docs or
     # generator change gets a new cache key for every served asset.
@@ -539,6 +606,7 @@ def main():
             "title": meta["title"],
             "summary": meta["summary"],
             "bytes": meta["bytes"],
+            "updated": meta["updated"] or git_dates.get(rel, ""),
             "lines": meta["lines"],
             "words": meta["words"],
             "headings": meta["headings"],
@@ -602,6 +670,7 @@ def main():
             "zhTitle": base_meta["title"] if base_is_zh else None,
             "zhSummary": base_meta["summary"] if base_is_zh else None,
             "bytes": meta["bytes"], "lines": meta["lines"], "words": meta["words"],
+            "updated": meta["updated"] or git_dates.get(rel, ""),
             "headings": meta["headings"], "outlinks": 0, "content": None,
             "inbound": 0, "inboundFrom": [], "langs": family, "defaultLang": lang,
             "support": support,
@@ -684,6 +753,7 @@ def main():
             "lang": lang,
             "title": meta["title"],
             "bytes": meta["bytes"],
+            "updated": meta["updated"] or git_dates.get(rel, ""),
             "lines": meta["lines"],
             "headings": meta["headings"],
             "fileHash": file_sha(p),
