@@ -11,7 +11,7 @@
 use crate::render::batch::{BatchTexture, SpriteInstance};
 use crate::render::chrome_atlas::{
     ChromeAtlasEntry, ChromePiece, load_palette, load_shp, pack_chrome_atlas, pcx_piece,
-    shp_file_piece, shp_piece, solid_piece,
+    picture_piece, shp_file_piece, shp_piece, solid_piece,
 };
 use crate::render::shell_paint::{push_entry_native, quad};
 use crate::sim::command::Command;
@@ -273,11 +273,23 @@ impl DropshipScreen {
                     Some(piece)
                 })
                 .or_else(|| {
-                    let file = look
-                        .background
-                        .clone()
-                        .unwrap_or_else(|| format!("DROP000{n}.SHP"));
-                    shp_file_piece(assets, &file, "background", &palette, 0)
+                    let file = look.background.as_deref()?.replace("%d", &n.to_string());
+                    if file.rsplit_once('.').is_some_and(|(_, ext)| {
+                        ext.eq_ignore_ascii_case("png") || ext.eq_ignore_ascii_case("webp")
+                    }) {
+                        picture_piece(assets, &file, "background")
+                    } else {
+                        shp_file_piece(assets, &file, "background", &palette, 0)
+                    }
+                })
+                .or_else(|| {
+                    shp_file_piece(
+                        assets,
+                        &format!("DROP000{n}.SHP"),
+                        "background",
+                        &palette,
+                        0,
+                    )
                 })
                 .unwrap_or_else(|| solid_piece("background", 640, 400, [24, 28, 32, 255]));
             let mut pieces = vec![background];

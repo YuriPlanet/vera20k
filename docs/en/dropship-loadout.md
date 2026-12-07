@@ -297,7 +297,7 @@ Phobos numbers them from 0.
 | VERA key | Phobos alias | Default |
 | --- | --- | --- |
 | `DropshipPalette` | `DropshipLoadout.Palette` | `DROPSHIP.PAL` |
-| `DropshipBackground` / `DropshipBackgroundPCX` | `.Background` / `.BackgroundPCX` | `DROP000n.SHP` / none (PCX wins; `%d` is the dropship count) |
+| `DropshipBackground` / `DropshipBackgroundPCX` | `.Background` / `.BackgroundPCX` | `DROP000n.SHP` / none. `DropshipBackground` takes an SHP (with `DROPSHIP.PAL`) or a PNG/WebP (full colour); `%d` is the dropship count. PCX wins. |
 | `DropshipUpArrow`, `DropshipUpArrowLocation` | `.UpArrow`, `.UpArrowPCX`, `.UpArrowLocation` | `DROPUP.SHP`, none, under the list |
 | `DropshipDownArrow`, `DropshipDownArrowLocation` | `.DownArrow`, ... | `DROPDOWN.SHP`, none, under the list |
 | `DropshipTitle`, `DropshipTitleLocation` | `.Loadout`, `.LoadoutPCX`, `.LoadoutLocation` | `LOADOUT.SHP`, none, `45,2` |
@@ -308,6 +308,11 @@ Phobos numbers them from 0.
 | `DropshipTheme` | `.Theme` | none |
 | `DropshipStartEVA` | `.StartEVA` | none |
 | `DropshipBuySound`, `DropshipSellSound`, `DropshipArrowSound`, `DropshipDragSound`, `DropshipDropSound` | `.BuyClickSound`, `.SellClickSound`, `.ArrowsClickSound`, `.StartingDragDropSound`, `.EndingDragDropSound` | `GenericClick`, `SellSound`, `GUITabSound`, none, none |
+
+For the Classic loadout screen, `DropshipBackground=` may name an SHP with
+`DROPSHIP.PAL` or a full-colour PNG/WebP; `%d` expands to the dropship count.
+An unreadable picture falls back to `DROP000n.SHP`. The Sidebar style uses the
+game's sidebar rather than this loadout background.
 
 ### Not planned for now
 

@@ -16,6 +16,7 @@ use anyhow::{Context, Result};
 use crate::assets::asset_manager::AssetManager;
 use crate::assets::pal_file::Palette;
 use crate::assets::pcx_file::PcxFile;
+use crate::assets::picture_file::{FrameStream, find_picture};
 use crate::assets::shp_file::ShpFile;
 use crate::render::batch::{BatchRenderer, BatchTexture};
 use crate::render::gpu::GpuContext;
@@ -190,6 +191,40 @@ pub fn pcx_piece(assets: &AssetManager, file: &str, keyed: bool) -> Option<Chrom
         label: file.to_ascii_lowercase(),
         width: pcx.width as u32,
         height: pcx.height as u32,
+        rgba,
+    })
+}
+
+/// The first frame of a PNG, APNG or WebP, in full colour with its alpha.
+/// A missing or unreadable picture leaves the caller free to use fallback art.
+pub(crate) fn picture_piece(assets: &AssetManager, file: &str, label: &str) -> Option<ChromePiece> {
+    let Some((found, bytes)) = find_picture(file, |name| assets.get_ref(name)) else {
+        log::warn!("Could not load picture {file}: missing");
+        return None;
+    };
+    let mut stream = match FrameStream::new(bytes) {
+        Ok(stream) => stream,
+        Err(error) => {
+            log::warn!("Could not decode picture {found}: {error}");
+            return None;
+        }
+    };
+    let [width, height] = stream.size();
+    let rgba = match stream.next_frame() {
+        Some(Ok(rgba)) => rgba.to_vec(),
+        Some(Err(error)) => {
+            log::warn!("Could not decode picture {found}: {error}");
+            return None;
+        }
+        None => {
+            log::warn!("Could not decode picture {found}: no frames");
+            return None;
+        }
+    };
+    Some(ChromePiece {
+        label: label.to_ascii_lowercase(),
+        width,
+        height,
         rgba,
     })
 }
@@ -476,6 +511,34 @@ pub fn pack_chrome_atlas(
 #[cfg(all(test, tests_render_a_r))]
 mod tests {
     use super::*;
+
+    use crate::assets::picture_file::encode_frames;
+
+    #[test]
+    fn picture_piece_keeps_native_size_full_colour_and_alpha() {
+        let root = tempfile::tempdir().unwrap();
+        let pixels = vec![255, 16, 32, 255, 12, 210, 44, 128];
+        let png = encode_frames(2, 1, &[pixels.clone()]).unwrap();
+        std::fs::write(root.path().join("DROP2.PNG"), png).unwrap();
+        let assets = AssetManager::from_loose_root_for_test(root.path());
+
+        // WebP goes through the same `FrameStream` (its decoding is tested
+        // in `assets::picture_file`).
+        let piece = picture_piece(&assets, "DROP2.PNG", "background").unwrap();
+        assert_eq!(piece.label, "background");
+        assert_eq!((piece.width, piece.height), (2, 1));
+        assert_eq!(piece.rgba, pixels);
+    }
+
+    #[test]
+    fn unreadable_picture_piece_leaves_the_background_fallback_available() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("BROKEN.PNG"), b"not a picture").unwrap();
+        let assets = AssetManager::from_loose_root_for_test(root.path());
+
+        assert!(picture_piece(&assets, "BROKEN.PNG", "background").is_none());
+        assert!(picture_piece(&assets, "MISSING.WEBP", "background").is_none());
+    }
 
     /// Expected rectangles come from running the three former per-screen
     /// loops on this input: an over-wide first piece, an exact-width fit and
