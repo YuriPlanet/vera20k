@@ -1813,6 +1813,7 @@ impl Simulation {
                     receiver_fixture: &self.receiver_fixture,
                     radiation: &self.radiation,
                     idle_sleep: &self.idle_sleep,
+                    scan_batch: self.scan_batch.as_ref(),
                     rules,
                     dummy: &dummy,
                 };
@@ -2029,6 +2030,7 @@ impl Simulation {
                             body_frame_before_process,
                             gattling,
                             move_handler,
+                            passive_scan,
                         } => {
                             if self.substrate.logic.removals() != logic_removals_before
                                 && !self
@@ -2047,9 +2049,37 @@ impl Simulation {
                                     && (self.substrate.occupancy.building_entries()
                                         != building_entries_before
                                         || outcome.destroyed_structure));
-                            // A planned Move handler draws for this object's turn.
+                            // A planned Move handler or passive scan draws for
+                            // this object's turn.
                             #[cfg(any(test, feature = "test-support"))]
                             let _draw_context = crate::sim::rng::observe_logic_object(stable_id);
+                            let turn = (move_handler || passive_scan).then(|| {
+                                super::parallel_ai::SteadyTurnCommit {
+                                    scenario_rng: &mut self.scenario_rng,
+                                    turn_streams: *self.turn_streams,
+                                    rules,
+                                    move_handler,
+                                    passive_scan: passive_scan.then(|| {
+                                        super::techno_ai::PassiveScanWorld {
+                                            occupancy: &self.substrate.occupancy,
+                                            voxel_anims: &self.substrate.voxel_anims,
+                                            interner: &self.interner,
+                                            terrain_objects: &self.terrain_objects,
+                                            session: &self.session,
+                                            fog: &self.fog,
+                                            alliances: &self.house_alliances,
+                                            active_wave_links: &self.active_wave_links,
+                                            teams: &self.team_script_vm,
+                                            houses: &self.houses,
+                                            scan_batch: &mut self.scan_batch,
+                                            terrain: self.map.resolved_terrain.as_ref(),
+                                            overlays: self.map.overlay_grid.as_ref(),
+                                            power_states: &self.power_states,
+                                            planning: &self.planning,
+                                        }
+                                    }),
+                                }
+                            });
                             if let Some(candidate) = super::parallel_ai::try_commit_pure_steady_foot(
                                 &mut self.substrate.entities,
                                 &self.bombs,
@@ -2062,11 +2092,7 @@ impl Simulation {
                                 entered_quiet,
                                 advance_stage,
                                 body_frame_before_process,
-                                move_handler.then_some(super::parallel_ai::MoveHandlerCommit {
-                                    scenario_rng: &mut self.scenario_rng,
-                                    turn_streams: *self.turn_streams,
-                                    rules,
-                                }),
+                                turn,
                             ) {
                                 if gattling {
                                     super::steady_ai::steady_gattling_sound_at(

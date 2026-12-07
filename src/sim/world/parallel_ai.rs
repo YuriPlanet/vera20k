@@ -7,8 +7,9 @@
 //! Evaluates sleeping objects (`world::idle_sleep`) and steady Foot AI visits
 //! (`world::steady_ai`) plus their read-only Foot prelude gates across worker
 //! threads without borrowing `Simulation`. Any object that wakes, acts beyond
-//! its mission counter/stage clock, its estimated health's recover and a due
-//! Move handler that only draws its cadence, enters
+//! its mission counter/stage clock, its estimated health's recover, a due
+//! Move handler that only draws its cadence and a due passive block whose
+//! batched scan picked nothing, enters
 //! Ares/radiation/balloon/high-flying side effects, or stamps the shared cell
 //! Dummy defers to the deterministic serial Phase 1 path.
 
@@ -46,7 +47,12 @@ use crate::sim::world::idle_sleep::{IdleSleep, infantry_disturbed, power_note};
 use crate::sim::world::planning::PlanningState;
 #[cfg(debug_assertions)]
 use crate::sim::world::quiet_units::check_quiet;
-use crate::sim::world::steady_ai::{steady_candidate, steady_move_handler, steady_visit_acts};
+use crate::sim::world::steady_ai::{
+    passive_block_due, steady_candidate, steady_move_handler, steady_visit_acts,
+};
+use crate::sim::world::techno_ai::{
+    PassiveScanWorld, ScanBatch, commit_empty_passive_scan, passive_scan_finds_nothing,
+};
 use crate::sim::world::turn_streams::{enter_turn_stream, leave_turn_stream};
 
 /// Narrow read-only component snapshot for parallel Phase 1 pre-movement AI
@@ -77,6 +83,9 @@ pub(super) struct PreMoveView<'a> {
     pub(super) receiver_fixture: &'a ReceiverFixture,
     pub(super) radiation: &'a RadiationState,
     pub(super) idle_sleep: &'a IdleSleep,
+    /// The pass's batched scan answers (`techno_ai::scan_batch`), which a
+    /// due passive scan's plan reads.
+    pub(super) scan_batch: Option<&'a ScanBatch>,
     pub(super) rules: &'a RuleSet,
     pub(super) dummy: &'a SharedCellDummy,
 }
@@ -99,7 +108,9 @@ pub(super) enum PreMovePlan {
     },
     /// Steady Foot skips full Techno AI and Foot prelude, advancing only its
     /// mission AI visit counter, its optional stage tick and its estimated
-    /// health's recover (`Techno6F9F6E`) before Phase 2. A
+    /// health's recover (`Techno6F9F6E`) before Phase 2, plus the steps its
+    /// plan carries: a due Move handler's cadence and a due passive block's
+    /// empty scan. A
     /// Gattling (`gattling`) still makes its sound step after the commit
     /// ([`super::steady_ai::steady_gattling_sound_at`]).
     SteadyFoot {
@@ -114,6 +125,11 @@ pub(super) enum PreMovePlan {
         /// object's turn stream and arms the dispatch timer, as the visit
         /// would.
         move_handler: bool,
+        /// Its passive block is due and its scan finds nothing
+        /// ([`passive_scan_finds_nothing`]): the commit takes the pass's
+        /// answer, stamps, draws the jitter after any cadence and arms the
+        /// targeting timer, as the visit would.
+        passive_scan: bool,
     },
     /// Needs serial Phase 1 execution (`visit_live_object(PreMovement)`).
     Deferred,
@@ -126,6 +142,7 @@ pub(super) fn compute_pre_move_batch(
     logic_ids: &[u64],
 ) -> Vec<PreMovePlan> {
     let serial_handler = serial_move_handler();
+    let serial_scan = serial_passive_scan();
     let counted_recover = super::steady_ai::counted_recover();
     let target_check = super::steady_ai::planned_target_check();
     crate::sim::parallel::map(logic_ids, |&stable_id| {
@@ -134,6 +151,7 @@ pub(super) fn compute_pre_move_batch(
                 view,
                 stable_id,
                 serial_handler,
+                serial_scan,
                 counted_recover,
                 target_check,
             )
@@ -146,6 +164,7 @@ fn compute_pre_move_one(
     view: &PreMoveView<'_>,
     stable_id: u64,
     serial_handler: bool,
+    serial_scan: bool,
     counted_recover: bool,
     target_check: bool,
 ) -> PreMovePlan {
@@ -255,6 +274,7 @@ fn compute_pre_move_one(
     // back for them.
     if steady_visit_acts(
         false,
+        false,
         counted_recover,
         target_check,
         view.playfield_bounds,
@@ -281,6 +301,34 @@ fn compute_pre_move_one(
         stable_id,
         view.rules,
     ) {
+        return PreMovePlan::Deferred;
+    }
+    // A due passive block whose scan finds nothing is planned with the
+    // visit; any other due block sends the object to the serial walk.
+    let passive_scan = passive_block_due(
+        view.occupancy,
+        view.entities,
+        view.bombs,
+        view.voxel_anims,
+        view.interner,
+        view.terrain_objects,
+        view.session,
+        view.fog,
+        view.alliances,
+        view.active_wave_links,
+        view.teams,
+        view.houses,
+        view.resolved_terrain,
+        view.overlay_grid,
+        view.power_states,
+        view.planning,
+        slot,
+        stable_id,
+        view.rules,
+    );
+    if passive_scan
+        && (serial_scan || !passive_scan_finds_nothing(entity, view.scan_batch, view.rules))
+    {
         return PreMovePlan::Deferred;
     }
     if view.rules.ares() {
@@ -326,10 +374,11 @@ fn compute_pre_move_one(
         .entities
         .estimated_health_at(slot)
         .recovers(entity.health.current(), frame);
-    // The handler's and the recover's writes clear the quiet mark, so the
-    // Process that follows reads the body frame counter as a loud object's
-    // does.
-    let body_frame_before_process = if entered_quiet && !move_handler && !recovers {
+    // The handler's, the scan's and the recover's writes clear the quiet
+    // mark, so the Process that follows reads the body frame counter as a
+    // loud object's does.
+    let body_frame_before_process = if entered_quiet && !move_handler && !passive_scan && !recovers
+    {
         None
     } else {
         Some(view.entities.body_frame_counter_at(slot).get())
@@ -346,6 +395,7 @@ fn compute_pre_move_one(
         body_frame_before_process,
         gattling,
         move_handler,
+        passive_scan,
     }
 }
 
@@ -371,6 +421,30 @@ fn serial_move_handler() -> bool {
 
 #[cfg(not(test))]
 const fn serial_move_handler() -> bool {
+    false
+}
+
+#[cfg(test)]
+thread_local! {
+    static SERIAL_PASSIVE_SCAN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Tests: send every steady object whose passive block is due to the serial
+/// walk, as before the plan took the empty scans.
+#[cfg(test)]
+pub(crate) fn serial_passive_scan_for_test(serial: bool) {
+    SERIAL_PASSIVE_SCAN.set(serial);
+}
+
+/// Whether a due passive block goes to the serial walk (tests only), read
+/// on the thread that starts the pass ([`compute_pre_move_batch`]).
+#[cfg(test)]
+fn serial_passive_scan() -> bool {
+    SERIAL_PASSIVE_SCAN.get()
+}
+
+#[cfg(not(test))]
+const fn serial_passive_scan() -> bool {
     false
 }
 
@@ -443,13 +517,18 @@ pub(super) fn counted_infantry_candidate(
     })
 }
 
-/// What a `PreMovePlan::SteadyFoot` commit needs to run the due Move handler
-/// its plan carries: the Scenario stream, whose turn stream for the object
-/// gives the cadence's draw, and the rules' Move rate.
-pub(super) struct MoveHandlerCommit<'a> {
+/// What a `PreMovePlan::SteadyFoot` commit needs for the steps its plan
+/// carries beyond the count: the Scenario stream, whose turn stream for the
+/// object gives their draws, the rules, and for a passive scan the world its
+/// answer is checked against.
+pub(super) struct SteadyTurnCommit<'a> {
     pub(super) scenario_rng: &'a mut SimRng,
     pub(super) turn_streams: bool,
     pub(super) rules: &'a RuleSet,
+    /// The plan carries the due Move handler.
+    pub(super) move_handler: bool,
+    /// The plan carries the due passive block's empty scan.
+    pub(super) passive_scan: Option<PassiveScanWorld<'a>>,
 }
 
 /// Apply one validated `PreMovePlan::SteadyFoot` directly at its slot when no
@@ -459,14 +538,17 @@ pub(super) struct MoveHandlerCommit<'a> {
 /// step ([`super::steady_ai::steady_gattling_sound_at`]), which the counted
 /// visit still makes.
 ///
-/// With `move_handler`, the visit's mission handler runs too, as the full
-/// visit runs it (`techno_ai::dispatch_foot_mission`): Move's cadence drawn
-/// from the object's own turn stream, which starts afresh at each of the
-/// object's turns in the phase, so the draw is the one its serial visit
-/// would make; then the dispatch timer armed from this frame. The write
-/// hands the object out, which clears its quiet and steady marks as the full
-/// visit's writes do, and the visit counts as run, not as a steady visit
-/// counted.
+/// With `turn`, the steps the plan carries run too, as the full visit runs
+/// them, their draws from the object's own turn stream, which starts afresh
+/// at each of the object's turns in the phase, so each draw is the one its
+/// serial visit would make: the due Move handler
+/// (`techno_ai::dispatch_foot_mission`), Move's cadence and the dispatch
+/// timer armed from this frame; then the passive block, whose scan takes the
+/// pass's answer first. An answer that no longer holds is taken all the same
+/// and the visit falls back, so it scans live, as its own take would have
+/// left it. Those writes hand the object out, which clears its quiet and
+/// steady marks as the full visit's writes do, and the visit counts as run,
+/// not as a steady visit counted.
 pub(super) fn try_commit_pure_steady_foot(
     entities: &mut EntityStore,
     bombs: &BombList,
@@ -479,20 +561,18 @@ pub(super) fn try_commit_pure_steady_foot(
     entered_quiet: bool,
     advance_stage: bool,
     body_frame_before_process: Option<u32>,
-    move_handler: Option<MoveHandlerCommit<'_>>,
+    turn: Option<SteadyTurnCommit<'_>>,
 ) -> Option<MoveCandidate> {
     if bombs.has_bomb(stable_id) {
         entities.wake(stable_id);
         return None;
     }
     // A pending voice is heard only by its own peer's full visit. Without
-    // turn streams the handler's draw would come from the shared table in
+    // turn streams the steps' draws would come from the shared table in
     // commit order, not in Logic order: only the serial walk draws so.
     if world_invalidated
         || unit_voice_visit_interest.contains(&stable_id)
-        || move_handler
-            .as_ref()
-            .is_some_and(|commit| !commit.turn_streams)
+        || turn.as_ref().is_some_and(|turn| !turn.turn_streams)
     {
         return None;
     }
@@ -500,6 +580,45 @@ pub(super) fn try_commit_pure_steady_foot(
     if !entities.is_steady_at(actual_slot) {
         return None;
     }
+    let mut turn = turn;
+    let scan = match turn.as_mut() {
+        Some(SteadyTurnCommit {
+            passive_scan: Some(world),
+            rules,
+            ..
+        }) => {
+            // The plan asked the block at the phase's start. At the object's
+            // turn its gate asks again (`TechnoClass::PassiveAcquireGate @
+            // 0x00709290`), with what the visits before it left and on the
+            // shared cell Dummy, as the serial block asks it. If the block no
+            // longer acts, the full visit runs it and the answer stays untaken.
+            if !passive_block_due(
+                world.occupancy,
+                entities,
+                bombs,
+                world.voxel_anims,
+                world.interner,
+                world.terrain_objects,
+                world.session,
+                world.fog,
+                world.alliances,
+                world.active_wave_links,
+                world.teams,
+                world.houses,
+                world.terrain,
+                world.overlays,
+                world.power_states,
+                world.planning,
+                actual_slot,
+                stable_id,
+                rules,
+            ) {
+                return None;
+            }
+            Some(world.take(entities, bombs, rules, stable_id)?)
+        }
+        _ => None,
+    };
     if super::steady_ai::counted_target_check(entities, binary_frame, stable_id) {
         idle_sleep.steady_target_checks += 1;
     }
@@ -513,15 +632,25 @@ pub(super) fn try_commit_pure_steady_foot(
         stable_id,
         advance_stage.then_some(binary_frame as i32),
     );
-    if let Some(MoveHandlerCommit {
+    let Some(SteadyTurnCommit {
         scenario_rng,
         turn_streams,
         rules,
-    }) = move_handler
-    {
-        enter_turn_stream(scenario_rng, turn_streams, stable_id);
+        move_handler,
+        ..
+    }) = turn
+    else {
+        idle_sleep.steady += 1;
+        return Some(MoveCandidate {
+            id: stable_id,
+            slot: actual_slot,
+            entered_quiet,
+            body_frame_before_process,
+        });
+    };
+    enter_turn_stream(scenario_rng, turn_streams, stable_id);
+    if move_handler {
         let delay = rate_epilogue(rules, MissionType::Move, scenario_rng);
-        leave_turn_stream(scenario_rng, turn_streams, stable_id);
         // The slot was just read: the hand-out finds the object.
         if let Some(entity) = entities.get_mut_at_slot(actual_slot, stable_id) {
             entity
@@ -529,9 +658,19 @@ pub(super) fn try_commit_pure_steady_foot(
                 .write_dispatch_epilogue(binary_frame as i32, delay);
         }
         idle_sleep.steady_move_handlers += 1;
-    } else {
-        idle_sleep.steady += 1;
     }
+    if let Some(outcome) = scan {
+        commit_empty_passive_scan(
+            entities,
+            scenario_rng,
+            outcome,
+            binary_frame,
+            rules,
+            stable_id,
+        );
+        idle_sleep.steady_scans += 1;
+    }
+    leave_turn_stream(scenario_rng, turn_streams, stable_id);
     Some(MoveCandidate {
         id: stable_id,
         slot: actual_slot,
@@ -577,6 +716,7 @@ mod tests {
             receiver_fixture: &sim.receiver_fixture,
             radiation: &sim.radiation,
             idle_sleep: &sim.idle_sleep,
+            scan_batch: sim.scan_batch.as_ref(),
             rules,
             dummy,
         }
@@ -721,6 +861,7 @@ mod tests {
             body_frame_before_process,
             gattling: false,
             move_handler: false,
+            passive_scan: false,
         } = plans[0]
         else {
             panic!("expected SteadyFoot, got {:?}", plans[0]);

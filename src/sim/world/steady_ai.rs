@@ -67,8 +67,13 @@
 //! object's visit side by side. When its mission handler is due and is
 //! Move's cadence alone ([`steady_move_handler`]), the plan carries the
 //! handler: its commit draws the cadence from the object's own turn stream
-//! and arms the dispatch timer, the full visit's only writes beyond the
-//! counter, the stage clock and the estimate's recover.
+//! and arms the dispatch timer. When its passive block is due and the pass's
+//! batched scan for it picked nothing
+//! ([`super::techno_ai::passive_scan_finds_nothing`]), the plan carries the
+//! block too: its commit asks the block's gate again, takes the answer, and
+//! stamps, draws the jitter after any cadence and arms the targeting timer.
+//! Those are the full visit's only writes beyond the counter, the stage
+//! clock and the estimate's recover.
 
 use super::Simulation;
 use super::techno_ai::{ObjectAiCtx, ObjectAiOutcome};
@@ -138,6 +143,7 @@ impl Simulation {
         let target_check = planned_target_check();
         let (acts, stamped) = dummy.detached_stamps(|| {
             steady_visit_acts(
+                true,
                 true,
                 counted_recover,
                 target_check,
@@ -275,15 +281,17 @@ fn gattling_sound_step(
 
 /// Whether steady `id`'s visit acts on more than its counter, stage clock
 /// and estimated health this frame: its queued mission commences, its
-/// mission handler (asked only with `handler`) or passive block is due, the
-/// client waits on its voice, a target step that reads more than the object
-/// asks drops the target or moves the object, or a house heal arm heals it.
-/// Without `counted_recover` (tests), the estimate's recover acts too, as
-/// before the counted visit made it; without `target_check` (tests), every
-/// sixteenth frame sends an object with a target to its full visit, as
-/// before the visit asked the illegal drop's GetFireError.
+/// mission handler (asked only with `handler`) or passive block (asked only
+/// with `passive`) is due, the client waits on its voice, a target step that
+/// reads more than the object asks drops the target or moves the object, or
+/// a house heal arm heals it. Without `counted_recover` (tests), the
+/// estimate's recover acts too, as before the counted visit made it; without
+/// `target_check` (tests), every sixteenth frame sends an object with a
+/// target to its full visit, as before the visit asked the illegal drop's
+/// GetFireError.
 pub(super) fn steady_visit_acts(
     handler: bool,
+    passive: bool,
     counted_recover: bool,
     target_check: bool,
     playfield_bounds: Option<PlayfieldBounds>,
@@ -323,8 +331,8 @@ pub(super) fn steady_visit_acts(
             && entities
                 .estimated_health_at(slot)
                 .recovers(entity.health.current(), frame))
-        || (entities.passive_scan_at(slot).timer().due(frame)
-            && super::techno_ai::passive_block_acts(
+        || (passive
+            && passive_block_due(
                 occupancy,
                 entities,
                 bombs,
@@ -341,6 +349,7 @@ pub(super) fn steady_visit_acts(
                 overlays,
                 power_states,
                 planning,
+                slot,
                 id,
                 rules,
             ))
@@ -404,6 +413,56 @@ pub(super) fn steady_visit_acts(
         // `0x0051BC51`) when the object is ready to commence it.
         || crate::sim::mission::authority::queued_mission_commences(
             occupancy, entities, interner, houses, terrain, frame, id, rules,
+        )
+}
+
+/// Whether steady `id`'s passive block (`0x006FA65A`) acts this frame: its
+/// targeting timer has run out and the block would act
+/// ([`super::techno_ai::passive_block_acts`]).
+pub(super) fn passive_block_due(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    active_wave_links: &ActiveWaveLinks,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    power_states: &PowerStates,
+    planning: &PlanningState,
+    slot: crate::sim::entity_store::EntitySlot,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    entities
+        .passive_scan_at(slot)
+        .timer()
+        .due(session.binary_frame())
+        && super::techno_ai::passive_block_acts(
+            occupancy,
+            entities,
+            bombs,
+            voxel_anims,
+            interner,
+            terrain_objects,
+            session,
+            fog,
+            alliances,
+            active_wave_links,
+            teams,
+            houses,
+            terrain,
+            overlays,
+            power_states,
+            planning,
+            id,
+            rules,
         )
 }
 
