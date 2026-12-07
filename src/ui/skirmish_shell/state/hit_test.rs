@@ -12,7 +12,7 @@ use super::{
 
 /// Like [`status_help_key_for_hover`], but an Ares country row may supply
 /// its own `MenuText.Status` CSF key from the refreshed catalog.
-pub(crate) fn status_help_key_for_hover_with_catalog<'a>(
+pub fn status_help_key_for_hover_with_catalog<'a>(
     target: SkirmishHoverTarget,
     catalog: Option<&'a super::CountryMenuCatalog>,
 ) -> Option<&'a str> {

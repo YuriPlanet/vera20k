@@ -53,7 +53,7 @@
 //! system's preferred languages. The pseudo-language [`PSEUDO_LANGUAGE`]
 //! rewrites and lengthens every text, VERA's and the game's, so a screen
 //! shows any text that does not come from a language file or does not fit;
-//! `VERA20K_TEXT_AUDIT` logs both ([`crate::render::text_audit`]).
+//! `VERA20K_TEXT_AUDIT` logs both (the renderer's `text_audit`).
 //!
 //! Options' Developer page arms a hotkey ([`set_show_string_keys`]) that shows
 //! every label as its own string-table key ([`toggle_string_keys`]), so a
@@ -83,7 +83,7 @@ use icu_plurals::{PluralCategory, PluralOperands, PluralRules};
 
 use crate::assets::csf_file::CsfFile;
 
-pub(crate) mod cameo_labels;
+pub mod cameo_labels;
 
 use cameo_labels::CameoLabel;
 
@@ -124,7 +124,7 @@ pub fn is_right_to_left_letter(c: char) -> bool {
 /// The characters GAME.FNT draws on its full-cell grid and Noto Sans CJK on
 /// its ideographic em: CJK ideographs, kana, Hangul, Bopomofo, CJK symbols and
 /// punctuation, and the fullwidth and halfwidth forms.
-pub(crate) fn is_cjk_sized(cp: u32) -> bool {
+pub fn is_cjk_sized(cp: u32) -> bool {
     matches!(
         cp,
         0x1100..=0x11FF
@@ -514,7 +514,7 @@ fn languages(settings_dir: Option<&Path>) -> Vec<Arc<Language>> {
 }
 
 /// The folder of languages and fonts an installer put with the running game.
-pub(crate) fn installed_language_dir() -> Option<PathBuf> {
+pub fn installed_language_dir() -> Option<PathBuf> {
     crate::util::platform_dir::packaged_resource_dir(
         std::env::current_exe().ok()?.parent()?,
         "languages",
@@ -733,8 +733,8 @@ pub struct LanguageChoice {
 /// Each shipped language's text for every label `wanted` picks, then the
 /// pseudo-language's, as (tag, label, text): for tests that check a text
 /// fits where it is drawn in every language.
-#[cfg(test)]
-pub(crate) fn shipped_texts(wanted: impl Fn(&str) -> bool) -> Vec<(String, String, String)> {
+#[cfg(any(test, feature = "test-support"))]
+pub fn shipped_texts(wanted: impl Fn(&str) -> bool) -> Vec<(String, String, String)> {
     let languages: Vec<Language> = shipped::FILES
         .iter()
         .map(|(tag, text)| Language::from_file(tag, text))
@@ -773,7 +773,7 @@ pub fn choices() -> Vec<LanguageChoice> {
 /// The index in `available` of the best language for `preferred` (most
 /// preferred first): the first preference any language shares a language
 /// with, and among those the one that also shares its script, then region.
-pub(crate) fn best_match<'a>(
+pub fn best_match<'a>(
     available: &[&str],
     preferred: impl Iterator<Item = &'a str>,
 ) -> Option<usize> {
@@ -1388,7 +1388,7 @@ pub fn check(file_name: &str, text: &str) -> CheckReport {
     report
 }
 
-#[cfg(all(test, tests_root))]
+#[cfg(all(test, tests_i18n))]
 mod tests {
     use super::*;
 

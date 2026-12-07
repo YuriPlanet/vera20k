@@ -41,11 +41,14 @@ pub mod asset_tools;
 // Reads from sim/ state but never mutates it.
 pub mod render;
 
-// Menus, dialogs and the in-game sidebar: layout and state, drawn by app/ and render/.
-pub mod ui;
+// Menus, dialogs and the in-game sidebar: layout and state, drawn by app/ and
+// render/. Its own crate, `vera20k-ui`; re-exported so `crate::ui::...` paths
+// stay as they were.
+pub use vera20k_ui::ui;
 
 // VERA's own localized text, layered over the retail CSF (`[VERA] Language=`).
-pub mod i18n;
+// Its own crate, `vera20k-i18n`; re-exported so `crate::i18n::...` paths stay.
+pub use vera20k_i18n::i18n;
 
 // Sound/music via rodio.
 pub mod audio;

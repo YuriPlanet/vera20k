@@ -1,0 +1,76 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
+//! Build script of `vera20k-i18n` (`src/i18n/Cargo.toml`): the test group cfgs
+//! and the language files this build compiles in.
+
+#[path = "test_group_cfgs.rs"]
+mod test_group_cfgs;
+
+fn main() {
+    println!("cargo::rerun-if-changed=../i18n_build.rs");
+    println!("cargo::rerun-if-changed=../test_group_cfgs.rs");
+    test_group_cfgs::emit();
+    shipped_languages();
+}
+
+/// The language files VERA ships (`src/i18n/vera20k.<tag>.ini`), which
+/// src/i18n/mod.rs compiles in: shipping a language is adding its file.
+/// English, which holds every label, comes first. An installer's build sets
+/// `VERA20K_LANGUAGE_FOLDER` and compiles in only English (and the client's
+/// build script leaves out the fonts English does not need): the installer
+/// puts the rest in a folder (.github/release/languages.sh), where they can be
+/// removed after the build.
+fn shipped_languages() {
+    // The build script runs in this crate's folder, `src/i18n`.
+    const DIRECTORY: &str = ".";
+    println!("cargo::rerun-if-changed={DIRECTORY}");
+    println!("cargo::rerun-if-env-changed=VERA20K_LANGUAGE_FOLDER");
+    let mut tags: Vec<String> = std::fs::read_dir(DIRECTORY)
+        .expect("read src/i18n")
+        .filter_map(|entry| {
+            let name = entry.expect("read src/i18n entry").file_name();
+            let name = name.to_str()?;
+            Some(
+                name.strip_prefix("vera20k.")?
+                    .strip_suffix(".ini")?
+                    .to_owned(),
+            )
+        })
+        .collect();
+    tags.sort_by_key(|tag| (tag != "en", tag.clone()));
+    assert_eq!(
+        tags.first().map(String::as_str),
+        Some("en"),
+        "src/i18n needs vera20k.en.ini"
+    );
+    if std::env::var_os("VERA20K_LANGUAGE_FOLDER").is_some() {
+        tags.truncate(1);
+    }
+    let mut code = String::from("pub(super) const FILES: &[(&str, &str)] = &[\n");
+    for tag in &tags {
+        code.push_str(&format!(
+            "    ({tag:?}, include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/vera20k.{tag}.ini\"))),\n"
+        ));
+    }
+    code.push_str("];\n");
+    // The optional files beside a language's text, for the languages that
+    // have them (src/i18n/mod.rs).
+    for (constant, suffix) in [("SUBTITLES", "subtitles.txt"), ("CAMEO_LABELS", "cameos")] {
+        code.push_str(&format!(
+            "pub(super) const {constant}: &[(&str, &[u8])] = &[\n"
+        ));
+        for tag in &tags {
+            let file = format!("vera20k.{tag}.{suffix}");
+            if std::path::Path::new(DIRECTORY).join(&file).exists() {
+                code.push_str(&format!(
+                    "    ({tag:?}, include_bytes!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/{file}\")) as &[u8]),\n"
+                ));
+            }
+        }
+        code.push_str("];\n");
+    }
+    let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").expect("Cargo sets OUT_DIR"));
+    std::fs::write(out.join("shipped_languages.rs"), code).expect("write shipped_languages.rs");
+}

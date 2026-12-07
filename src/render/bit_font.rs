@@ -1208,6 +1208,16 @@ pub(crate) mod tests {
         }
     }
 
+    /// The random map dialog's completed fairness report fits its Progress
+    /// caption (`ui::skirmish_shell::random_map_page`).
+    #[test]
+    fn completed_fairness_caption_fits_its_rect() {
+        let (caption, area) =
+            crate::ui::skirmish_shell::random_map_page::completed_fairness_caption();
+        let wrapped = make_vector_test_font().wrap_layout(&caption, area.w as u32);
+        assert!(wrapped.height <= area.h as u32, "{caption}: {wrapped:?}");
+    }
+
     /// A GPU-free font of `fnt` itself, falling back to the bundled fonts
     /// for what it lacks, as [`BitFont::from_fnt`] builds it.
     pub(crate) fn make_original_test_font(fnt: &FntFile) -> BitFont {

@@ -23,7 +23,7 @@ lang: zh-CN
 用以下命令运行菜单和兼容性测试。
 
 ```sh
-python -m tools.cargo_run -- test --locked -p vera20k --no-default-features --lib app::persistence::resource_load::release_save_tests:: -- app::persistence::save_write_tests:: ui::shell::saved_file_input:: i18n::tests::shipped_languages_are_complete
+python -m tools.cargo_run -- test --locked -p vera20k -p vera20k-ui -p vera20k-i18n --no-default-features --lib app::persistence::resource_load::release_save_tests:: -- app::persistence::save_write_tests:: ui::shell::saved_file_input:: i18n::tests::shipped_languages_are_complete
 ```
 
 这些测试使用可再分发的自制数据。它们覆盖桌面仓库与备份、与 GPU 无关的常规资源准备和存档世界、运行中的模拟、当前写入器，以及第二次冷恢复。表现层上传和渲染可以在游戏内单独验证。

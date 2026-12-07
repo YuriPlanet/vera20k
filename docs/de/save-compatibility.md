@@ -23,7 +23,7 @@ Um die Bedeutung eines Felds zu ändern, fügen Sie einen Speicherstand hinzu, d
 Führen Sie mit diesem Befehl die Menü- und Kompatibilitätstests aus.
 
 ```sh
-python -m tools.cargo_run -- test --locked -p vera20k --no-default-features --lib app::persistence::resource_load::release_save_tests:: -- app::persistence::save_write_tests:: ui::shell::saved_file_input:: i18n::tests::shipped_languages_are_complete
+python -m tools.cargo_run -- test --locked -p vera20k -p vera20k-ui -p vera20k-i18n --no-default-features --lib app::persistence::resource_load::release_save_tests:: -- app::persistence::save_write_tests:: ui::shell::saved_file_input:: i18n::tests::shipped_languages_are_complete
 ```
 
 Die Tests verwenden weiterverteilbare, verfasste Daten. Sie üben das Desktop-Repository und -Backup, die normale GPU-unabhängige Vorbereitung der Ressourcen und der gespeicherten Welt, die laufende Simulation, den aktuellen Writer und einen zweiten Kalt-Restore aus. Das Hochladen und Rendern von Präsentationen kann im Spiel separat durchgeführt werden.
