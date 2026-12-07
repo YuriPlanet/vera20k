@@ -694,7 +694,14 @@ fn gis_behind_a_deploying_yard_stay_awake_with_the_same_frames() {
             })
             .count();
         let yard = structures(&sim) > plants;
-        (hashes, yard, slept_on, asleep_as_it_came_up, sleeping(&sim), hidden)
+        (
+            hashes,
+            yard,
+            slept_on,
+            asleep_as_it_came_up,
+            sleeping(&sim),
+            hidden,
+        )
     };
     let (asleep_frames, yard, slept_on, asleep, sleeping_after, hidden) = drive(true);
     assert!(yard, "the MCV deploys");

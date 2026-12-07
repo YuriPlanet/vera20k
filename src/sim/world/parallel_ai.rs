@@ -95,7 +95,11 @@ pub(super) struct PreMoveView<'a> {
 pub(super) enum PreMovePlan {
     /// Slot is a non-Entity Logic object (Bullet, Wave, Anim, etc.) for Phase 4.
     NonEntity,
-    /// Sleeping entity stays undisturbed and only owes one AI visit.
+    /// A sleeping entity's Phase 1 visit, counted: it owes one AI visit. A
+    /// building's visit is its whole turn, so the count also runs the world
+    /// work the turn ends with at its slot. An infantryman's turn goes on in
+    /// Phases 2 and 3, so the count wakes him and hands him on
+    /// ([`counted_infantry_candidate`]).
     SleepCounted {
         slot: EntitySlot,
         wake_at: u32,

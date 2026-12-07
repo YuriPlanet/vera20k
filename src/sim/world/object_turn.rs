@@ -1851,8 +1851,10 @@ impl Simulation {
                 // Every object takes its turn at its own place in Logic order:
                 // a deferred one its visit, a planned one its commit, or the
                 // visit when something woke it since. A count then comes where
-                // the visit it stands for would, so idle sleep changes no
-                // result (`world::idle_sleep`).
+                // the visit it stands for would, with the world work a
+                // building's visit ends with, so idle sleep changes no result
+                // (`world::idle_sleep`). The work still pending runs after the
+                // walk.
                 let binary_frame = self.session.binary_frame();
                 let house_heal_due = super::techno_ai::house_heal_frame(binary_frame, rules);
                 let mut deferred_turn = 0usize;
@@ -1955,18 +1957,34 @@ impl Simulation {
                                 note,
                                 category,
                             ) {
-                                if category == EntityCategory::Infantry
-                                    && let Some(candidate) =
+                                if category == EntityCategory::Infantry {
+                                    if let Some(candidate) =
                                         super::parallel_ai::counted_infantry_candidate(
                                             &mut self.substrate.entities,
                                             binary_frame,
                                             stable_id,
                                             slot,
                                         )
-                                {
-                                    candidates.push(candidate);
-                                    #[cfg(feature = "debug-tools")]
-                                    debug_before_list.push(None);
+                                    {
+                                        candidates.push(candidate);
+                                        #[cfg(feature = "debug-tools")]
+                                        debug_before_list.push(None);
+                                    }
+                                } else {
+                                    // A building's visit is its whole turn, and
+                                    // the turn ends with the world's work at its
+                                    // slot: the sound delivered so far and the
+                                    // commit that publishes pending overlay
+                                    // Recalcs and smudge dirt, as a counted
+                                    // visit in the serial walk does
+                                    // (`Simulation::visit_sleeper`).
+                                    object_ctx
+                                        .effects
+                                        .flush_sound(|| self.client_world(), rules);
+                                    let receipt =
+                                        self.commit_no_fire(rules, &mut object_ctx.effects);
+                                    outcome.bridge_state_changed |= receipt.bridge_state_changed;
+                                    outcome.destroyed_structure |= receipt.structure_destroyed;
                                 }
                             } else {
                                 #[cfg(any(test, feature = "test-support"))]
@@ -2762,6 +2780,7 @@ fn visit_live_object(
             // (`parallel_ai::counted_infantry_candidate`).
             if matches!(stage, VisitStage::PreMovement)
                 && sim.substrate.entities.category_of(stable_id) == Some(EntityCategory::Infantry)
+                && sim.substrate.entities.sleeps_until(stable_id).is_some()
             {
                 sim.substrate.entities.wake(stable_id);
             }
