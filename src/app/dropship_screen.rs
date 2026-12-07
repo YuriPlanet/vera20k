@@ -1204,8 +1204,8 @@ pub(crate) fn render(
             );
         }
     }
-    // A dragged unit follows the pointer, 60x48 centred, half see-through,
-    // on a blue frame (red over the list: dropping there sells it).
+    // A dragged unit follows the pointer, 60x48 centred, darkened, on a
+    // blue frame (red over the list: dropping there sells it).
     if let Some(drag) = drag {
         let rect = [screen.cursor[0] - 30, screen.cursor[1] - 24, 60, 48];
         let color = if matches!(drag.source, DragSource::Slot(_))
@@ -1379,7 +1379,9 @@ fn dropship_text(strings: &crate::app::strings::Strings, key: &str, fallback: &s
         .map_or_else(|| fallback.to_owned(), str::to_owned)
 }
 
-/// One unit picture at `rect`, or its ID on a grey cell when it has none.
+/// One unit picture centred in `rect`, or its ID on a grey cell when it has
+/// none. `shade` darkens it (PR 2270's `bf_400 | Darken`): the picture stays
+/// opaque, so a highlight behind it shows only around its edges.
 #[allow(clippy::too_many_arguments)]
 fn picture(
     out: &mut Vec<SpriteInstance>,
@@ -1389,15 +1391,19 @@ fn picture(
     atlas: Option<&crate::render::sidebar_cameo_atlas::SidebarCameoAtlas>,
     rect: [i32; 4],
     ty: &LoadoutType,
-    alpha: f32,
+    shade: f32,
 ) {
     if let Some(entry) = atlas.and_then(|a| a.cameo(&ty.id, false)) {
+        let [w, h] = entry.pixel_size;
         let mut instance = quad(
-            [rect[0] as f32, rect[1] as f32],
+            [
+                rect[0] as f32 + ((rect[2] as f32 - w) / 2.0).round(),
+                rect[1] as f32 + ((rect[3] as f32 - h) / 2.0).round(),
+            ],
             entry.pixel_size,
             (entry.uv_origin, entry.uv_size),
-            [1.0; 3],
-            alpha,
+            [shade; 3],
+            1.0,
             0.0,
         );
         instance.depth = 0.0;
@@ -1427,8 +1433,9 @@ fn looped(
 /// PR 2270's `DrawTooltip` for the hovered unit: its name in yellow,
 /// "Available: n/max" (only with a maximum; red at none left, yellow at half
 /// or less) and "Cost: $n" (from the list: red when unaffordable, yellow
-/// below twice the cost), on a black box (180/255) with a grey frame, 15
-/// pixels below and right of the pointer and kept inside the window.
+/// below twice the cost), on an opaque black box (PR 2270: 180/255) with a
+/// grey frame, 15 pixels below and right of the pointer and kept inside the
+/// window.
 #[allow(clippy::too_many_arguments)]
 fn tooltip(
     boxes: &mut Vec<SpriteInstance>,
@@ -1533,7 +1540,9 @@ fn tooltip(
     }
     x = x.max(window[0]);
     y = y.max(window[1]);
-    filled(boxes, [x, y, w, h], [0.0; 3], 180.0 / 255.0);
+    // VERA: an opaque box, where PR 2270 fills 180/255 (hard to read over
+    // the art).
+    filled(boxes, [x, y, w, h], [0.0; 3], 1.0);
     outline(boxes, [x, y, w, h], [120.0 / 255.0; 3]);
     let mut cy = y + padding;
     text(texts, renderer, &name, x + padding, cy, YELLOW);
