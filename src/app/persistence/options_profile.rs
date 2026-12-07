@@ -464,6 +464,15 @@ pub(crate) struct RetailOptionsProfile {
     /// the Options page keeps no box for it. Off by default, so the
     /// battlefield shows only gamemd's labels. Client presentation only.
     superweapon_building_timers: bool,
+    /// `[VERA] ExperimentalMaster=`: the switch over the Experimental page's
+    /// experimental gameplay and UI features. Off by default; while off every
+    /// feature under it is off and the page keeps their boxes as they were.
+    experimental_master: bool,
+    /// `[VERA] SidebarSixTabs=`: the sidebar splits its Vehicles tab into
+    /// Vehicles, Aircraft and Naval tabs (`render::sidebar_chrome_six_tabs`),
+    /// while `experimental_master` holds. Off by default. Client presentation
+    /// only: each player picks their own, outside the game's sync.
+    sidebar_six_tabs: bool,
 }
 
 /// The two process-start products obtained from one physical `VERA.INI`
@@ -578,6 +587,8 @@ impl Default for RetailOptionsProfile {
             compact_super_timers: false,
             grouped_super_timers: false,
             superweapon_building_timers: false,
+            experimental_master: false,
+            sidebar_six_tabs: false,
         }
     }
 }
@@ -594,7 +605,7 @@ pub(crate) struct FormattedProfileSections {
     pub(crate) audio: [(&'static str, String); 7],
     pub(crate) network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
-    pub(crate) vera: [(&'static str, String); 61],
+    pub(crate) vera: [(&'static str, String); 63],
 }
 
 impl RetailOptionsLoad {
@@ -914,6 +925,9 @@ impl RetailOptionsProfile {
                 "SuperweaponBuildingTimers",
                 self.superweapon_building_timers,
             );
+            self.experimental_master =
+                vera.read_bool("ExperimentalMaster", self.experimental_master);
+            self.sidebar_six_tabs = vera.read_bool("SidebarSixTabs", self.sidebar_six_tabs);
             // Absent keeps the current value; a value this build does not know
             // reads as the native rule instead of hiding the original strip.
             self.health_bars = crate::ui::main_menu_dialogs::options::HealthBarMode::from_ini_value(
@@ -1179,6 +1193,14 @@ impl RetailOptionsProfile {
                 (
                     "SuperweaponBuildingTimers",
                     format_bool(self.superweapon_building_timers).to_string(),
+                ),
+                (
+                    "ExperimentalMaster",
+                    format_bool(self.experimental_master).to_string(),
+                ),
+                (
+                    "SidebarSixTabs",
+                    format_bool(self.sidebar_six_tabs).to_string(),
                 ),
                 (
                     "TerrainDeformation",
@@ -1623,6 +1645,11 @@ impl RetailOptionsProfile {
     pub(crate) fn superweapon_building_timers(&self) -> bool {
         self.superweapon_building_timers
     }
+    /// Whether the six-tab sidebar draws: its box under the experimental
+    /// master switch.
+    pub(crate) fn effective_six_tabs(&self) -> bool {
+        self.experimental_master && self.sidebar_six_tabs
+    }
 
     /// Whether an Options page box shows ticked from the profile: false for
     /// Full Screen and the FPS readout, which it does not store.
@@ -1727,6 +1754,8 @@ macro_rules! stored_box {
             C::OriginalAi => $($borrow)+ $profile.original_ai,
             C::CompactSuperTimers => $($borrow)+ $profile.compact_super_timers,
             C::GroupedSuperTimers => $($borrow)+ $profile.grouped_super_timers,
+            C::ExperimentalMaster => $($borrow)+ $profile.experimental_master,
+            C::SidebarSixTabs => $($borrow)+ $profile.sidebar_six_tabs,
         })
     }};
 }
@@ -3274,5 +3303,18 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         profile.skirmish_cheats = false;
         let disabled = read(&profile.transform_settings(&written));
         assert!(!disabled.terrain_deformation && !disabled.skirmish_cheats);
+    }
+
+    #[test]
+    fn six_tabs_need_the_master_switch_and_both_keys_round_trip() {
+        let startup = RetailStartupOptions::default();
+        let read = |bytes: &[u8]| load_snapshot(&startup, bytes).retained_profile;
+        assert!(!read(b"").effective_six_tabs(), "both default off");
+        let mut profile = read(b"[VERA]\nExperimentalMaster=no\nSidebarSixTabs=yes\n");
+        assert!(profile.sidebar_six_tabs, "the box keeps its tick");
+        assert!(!profile.effective_six_tabs(), "the master switch is off");
+        profile.experimental_master = true;
+        let reloaded = read(&profile.transform_settings(b""));
+        assert!(reloaded.experimental_master && reloaded.effective_six_tabs());
     }
 }

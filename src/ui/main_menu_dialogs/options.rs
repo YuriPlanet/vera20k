@@ -281,6 +281,9 @@ pub enum LauncherButton {
     /// The in-game menu's Sound, which opens gamemd's Sound Controls (`0xB8`)
     /// and its song list.
     InGameSound,
+    /// VERA's link on the in-game General page to the Experimental page: the
+    /// column's seven rows are all a 640x480 sidebar has.
+    InGameExperimental,
 }
 
 impl LauncherButton {
@@ -294,6 +297,7 @@ impl LauncherButton {
                 | Self::SetWindowSize
                 | Self::InGameKeyboard
                 | Self::InGameSound
+                | Self::InGameExperimental
         )
     }
 }
@@ -1119,10 +1123,23 @@ pub enum LauncherCheckboxId {
     /// place of VERA AI, a rule switch the next offline scenario reads
     /// (`rules::personal_rules`, docs/en/vera-ai.md).
     OriginalAi,
+    /// VERA's switch over the experimental gameplay and UI features below
+    /// it (`[VERA] ExperimentalMaster=`). Default off; while off the boxes
+    /// under it grey out and keep their ticks
+    /// ([`OptionsDialogState::checkbox_enabled`]).
+    ExperimentalMaster,
+    /// Experimental: the sidebar splits Vehicles into Vehicles, Aircraft and
+    /// Naval tabs (`[VERA] SidebarSixTabs=`), under `ExperimentalMaster`.
+    SidebarSixTabs,
 }
 
 impl LauncherCheckboxId {
-    pub const COUNT: usize = Self::OriginalAi as usize + 1;
+    pub const COUNT: usize = Self::SidebarSixTabs as usize + 1;
+
+    /// Whether the box is an experimental feature under `ExperimentalMaster`.
+    pub const fn is_experimental(self) -> bool {
+        matches!(self, Self::SidebarSixTabs)
+    }
 
     /// Whether a toggle publishes: retail's three apply with the accepted
     /// pack (`0x0055FAA0`); VERA's publish each change.
@@ -1340,6 +1357,16 @@ pub const ROWS: &[Row] = {
         row!(General, Checkbox(VeraIcon), "VeraIcon"),
         row!(General, Checkbox(SkipIntro), "SkipIntro"),
         row!(General, Checkbox(ShowStringKeys), "ShowStringKeys"),
+        // The features that change how the game plays, under their master
+        // switch: the in-game Experimental page, which General links to
+        // (`LauncherButton::InGameExperimental`). The main menu's Experimental
+        // page places them itself (`shell::launcher_pages`).
+        row!(
+            Experimental,
+            Checkbox(ExperimentalMaster),
+            "ExperimentalMaster"
+        ),
+        row!(Experimental, Checkbox(SidebarSixTabs), "SidebarSixTabs"),
         // The caption is the in-game menu's own; the help retail's for the Game
         // Options speed slider.
         row!(
@@ -1980,7 +2007,16 @@ impl OptionsDialogState {
         self.values[id]
     }
 
+    /// Whether a box takes clicks: an experimental feature's greys out while
+    /// the master switch is off and keeps its tick.
+    pub(crate) fn checkbox_enabled(&self, id: LauncherCheckboxId) -> bool {
+        !id.is_experimental() || self.values[LauncherCheckboxId::ExperimentalMaster]
+    }
+
     fn set_checkbox(&mut self, id: LauncherCheckboxId, checked: bool) {
+        if !self.checkbox_enabled(id) {
+            return;
+        }
         self.values[id] = checked;
         if id.publishes() {
             self.pending_events
@@ -2283,15 +2319,44 @@ mod tests {
         assert_eq!(state.display_choices().len(), 4);
     }
 
-    /// Every control is on exactly one page of the column: one the table
-    /// leaves out could not be reached, and one listed twice would show
-    /// twice. The in-game Game Controls page repeats rows of the column,
+    #[test]
+    fn the_master_switch_greys_its_features_and_keeps_their_ticks() {
+        use LauncherCheckboxId as C;
+        let mut state = OptionsDialogState::new(
+            labels(),
+            LauncherOptionsValues::default(),
+            Zoom::Auto,
+            true,
+            display_settings(),
+            DisplayTarget::Auto,
+        );
+        assert!(!state.checkbox_enabled(C::SidebarSixTabs));
+        state.set_checkbox(C::SidebarSixTabs, true);
+        assert!(!state.shell_checkbox_checked(C::SidebarSixTabs), "greyed");
+        state.set_checkbox(C::ExperimentalMaster, true);
+        state.set_checkbox(C::SidebarSixTabs, true);
+        state.set_checkbox(C::ExperimentalMaster, false);
+        assert!(!state.checkbox_enabled(C::SidebarSixTabs));
+        assert!(
+            state.shell_checkbox_checked(C::SidebarSixTabs),
+            "the tick stays"
+        );
+        assert!(
+            state.checkbox_enabled(C::SmoothSidebar),
+            "other boxes stay live"
+        );
+    }
+
+    /// Every control is on exactly one page of the column or the in-game
+    /// Experimental page: one the table leaves out could not be reached, and
+    /// one listed twice would show twice. The in-game Game Controls page repeats rows of the column,
 
     /// Game Speed aside.
     #[test]
     fn every_control_is_on_exactly_one_page() {
         let placed: Vec<Setting> = Category::ALL
             .iter()
+            .chain([&Category::Experimental])
             .flat_map(|page| page.settings())
             .collect();
         let count = |kind: fn(&Setting) -> bool| placed.iter().filter(|s| kind(s)).count();
