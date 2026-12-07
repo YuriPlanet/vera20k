@@ -927,7 +927,7 @@ const MOD_STRINGS_FILE: &str = "strings.ini";
 /// Whether `name`, a file in a mod's folder itself, is one of its
 /// text files: `strings.ini` or `strings.<tag>.ini`. They change only what
 /// one player sees, so players need not share them (`app::mod_files`).
-pub(crate) fn is_mod_strings_file(name: &str) -> bool {
+pub fn is_mod_strings_file(name: &str) -> bool {
     crate::util::mod_package::is_mod_strings_file(name)
 }
 
@@ -1762,11 +1762,9 @@ GUI:C=player
         player.write("strings.th.ini", "[Strings]
 GUI:C=ผู้เล่น
 ".as_bytes());
-        let assets =
-            crate::assets::asset_manager::AssetManager::from_loose_roots_with_mod_for_test(
-                game.path(),
-                player.path(),
-            );
+        let assets = crate::assets::asset_manager::AssetStore::<
+            crate::assets::asset_manager::NoRoomInis,
+        >::from_loose_roots_with_mod_for_test(game.path(), player.path());
         let mods = ModStrings::read(["en", "th"], |name| assets.get(name));
         let text = |tag: &str, key: &str| mods.text(tag, key).map(str::to_owned);
         assert_eq!(text("en", "GUI:A"), None);

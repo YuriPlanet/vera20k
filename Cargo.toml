@@ -265,7 +265,7 @@ x11-dl = "2.21"
 # so this only adds the Android backend: `android-game-activity`, whose
 # GameActivity carries the platform's text input (docs/en/android.md).
 [target.'cfg(target_os = "android")'.dependencies]
-winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "android-game-activity"] }
+winit = { workspace = true, features = ["android-game-activity"] }
 
 # --- macOS application icon and game folder chooser ---
 # macOS has no per-window icon; the Dock shows NSApplication's icon image, which
