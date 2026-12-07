@@ -28,6 +28,11 @@
 //! object, such as the deploy shim's in-place rescan (`0x0051F330`) with the
 //! slot's mask and coordinate, scans live.
 //!
+//! Phase 1's plan (`world::parallel_ai`) reads whether a steady object's
+//! passive block answer picked nothing ([`turn_scan_finds_nothing`]). Its
+//! commit then takes the answer at the object's turn, as the block would
+//! (`target_scan::PassiveScanWorld::take`).
+//!
 //! The team step batches one direct call: a patrolling team's leader
 //! (`TeamClass::Script_Patrol_To_Waypoint`, `0x006ECDDF..0x006ECE06`) scans
 //! with mask 1 around a copy of its Location when its team's scan is due.
@@ -976,6 +981,30 @@ pub(super) fn take_batched_scan(
         }
     }
     outcome
+}
+
+/// Whether this pass answered `id`'s turn scan by `mask` around `scan_coord`
+/// (`None`: its own coordinate) and the answer picked nothing. The answer
+/// stays for the scan to take ([`take_batched_scan`]), which checks that the
+/// scanner still stands as it did.
+pub(super) fn turn_scan_finds_nothing(
+    scan_batch: Option<&ScanBatch>,
+    id: u64,
+    mask: ScanMission,
+    scan_coord: Option<[i32; 3]>,
+) -> bool {
+    let Some(batch) = scan_batch else {
+        return false;
+    };
+    batch
+        .answers
+        .binary_search_by_key(&id, |&(scanner, _)| scanner)
+        .ok()
+        .and_then(|index| batch.answers[index].1.as_ref())
+        .is_some_and(|answer| {
+            (answer.call, answer.mask, answer.scan_coord) == (ScanCall::Turn, mask, scan_coord)
+                && answer.outcome.target().is_none()
+        })
 }
 
 /// Answers scans took.

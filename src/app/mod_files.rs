@@ -43,9 +43,11 @@ const UNCOMPARED: [&str; 3] = [
 /// [`name_key`]: neither compared nor listed (`collect_files`).
 const HD_ART_FOLDER: &str = "HD_ART";
 /// `name`, a file in a mod's folder itself, is one that players need not
-/// share ([`UNCOMPARED`]).
+/// share ([`UNCOMPARED`]), or one of the mod's text files,
+/// `strings.ini` and `strings.<tag>.ini`, which only change what one player
+/// reads (`i18n::is_mod_strings_file`).
 pub(crate) fn uncompared(name: &str) -> bool {
-    UNCOMPARED.contains(&name_key(name).as_str())
+    UNCOMPARED.contains(&name_key(name).as_str()) || crate::i18n::is_mod_strings_file(name)
 }
 
 /// Kinds of file, by the ending of their [`name_key`], that players of one
@@ -146,7 +148,7 @@ impl FileList {
         collect_files(dir, ("", ""), FILES_DEPTH, &mut files)?;
         let mut entries = Vec::with_capacity(files.len());
         for (path, key, at) in files {
-            if UNCOMPARED.contains(&key.as_str()) {
+            if !key.contains('/') && uncompared(&key) {
                 continue;
             }
             if stop.load(Ordering::Relaxed) {
@@ -615,6 +617,19 @@ mod tests {
         write("Two/.DS_Store", b"x");
         write("Two/veraui.ini", b"[Layouts]\n");
         write("Two/Mod-Files.txt", b"anything");
+        // And the mod's text for every language, or for one.
+        write(
+            "Two/strings.ini",
+            b"[Strings]
+GUI:Ok=Fine
+",
+        );
+        write(
+            "Two/Strings.th.ini",
+            b"[Strings]
+GUI:Ok=OK
+",
+        );
         let digest = |folder: &str| checked(&root.join(folder)).found.digest();
         assert_eq!(digest("One"), digest("Two"));
 

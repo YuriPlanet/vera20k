@@ -130,13 +130,19 @@ pub fn persist_noclobber(
 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
 pub use memory::*;
 
-// Visible to the crate so the host tests of the MIX reader reach external
-// files; on the host only those tests call it.
+// Visible to other crates' tests so the host tests of the MIX reader reach
+// external files; on the host only those tests call it.
 #[cfg(any(
-    all(test, feature = "wasm"),
+    all(any(test, feature = "test-support"), feature = "wasm"),
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
 ))]
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+#[cfg_attr(
+    not(target_arch = "wasm32"),
+    allow(
+        dead_code,
+        reason = "only host wasm tests call the in-memory file system"
+    )
+)]
 pub mod memory {
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
     use crate::util::time::SystemTime;

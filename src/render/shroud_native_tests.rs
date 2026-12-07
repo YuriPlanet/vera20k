@@ -382,3 +382,115 @@ fn clear_tile_shroud_edge_matches_original_a_producer() {
         "same physical A bytes consumed by Cell/TMP GPU comparison"
     );
 }
+
+/// A small map zoomed out shows the view past the map's cells. Those take the full shroud frame like an unseen cell, or the
+/// neutral A would draw smoke drifting there fully lit.
+#[test]
+#[ignore = "requires a GPU; actual shroud A source readback past the map"]
+fn the_view_past_the_map_is_full_shroud() {
+    const DARK: u8 = 2;
+    let canvas = [60, 30];
+    let mut diamond = vec![TRANSPARENT; 60 * 30];
+    for row in 0..30usize {
+        let half = if row < 15 {
+            2 * row + 1
+        } else {
+            2 * (29 - row) + 1
+        };
+        for col in (30 - half)..(30 + half) {
+            diamond[row * 60 + col] = DARK;
+        }
+    }
+    let frames = (0..16)
+        .map(|frame| {
+            if frame == 15 {
+                diamond.clone()
+            } else {
+                vec![TRANSPARENT; 60 * 30]
+            }
+        })
+        .collect();
+    let gpu = crate::render::terrain_draw_gpu_tests::Gpu::new();
+    let size = [640, 360];
+    let mut source = ShroudBuffer::new(
+        &gpu.device,
+        &gpu.queue,
+        size,
+        [4, 4],
+        frames,
+        canvas,
+        SHROUD_EDGE_LUT,
+    );
+    let mut names = crate::sim::intern::StringInterner::new();
+    let owner = names.intern("Local");
+    let mut fog = FogState::new(4, 4);
+    for ry in 0..4 {
+        for rx in 0..4 {
+            fog.mark_visible_for_owner(owner, rx, ry);
+        }
+    }
+    // Independent Z=0 cell origin formula ((rx-ry)*30 - 30, (rx+ry)*15 + 15) + center (30, 15).
+    let pixel = |cell: (i32, i32)| {
+        let sx = (cell.0 - cell.1) * 30 - 30;
+        let sy = (cell.0 + cell.1) * 15 + 15;
+        ((sy + 15) as u32 * size[0] + (sx + 320 + 30) as u32) as usize
+    };
+    source.rebuild_submitted(
+        &gpu.device,
+        &gpu.queue,
+        &fog,
+        owner,
+        -320.0,
+        0.0,
+        size[0],
+        size[1],
+        1.0,
+        None,
+        FogDrawOptions::default(),
+    );
+    let pixels = gpu.read_float_texels(source.gpu_source().0, [0, 0], size);
+    let a = |cell| (pixels[pixel(cell)][0] * 255.0).round() as u8;
+    for seen in [(2, 2), (3, 2), (0, 2), (2, 0), (2, 3)] {
+        assert_eq!(a(seen), NEUTRAL, "seen cell {seen:?} keeps the neutral A");
+    }
+    for cell in [
+        (4, 2),
+        (-1, 2),
+        (2, -1),
+        (2, 4),
+        (6, 6),
+        (-2, 2),
+        (2, -2),
+        (2, 7),
+    ] {
+        assert_eq!(a(cell), DARK, "cell {cell:?} past the map is shrouded");
+    }
+}
+
+#[test]
+fn cell_screen_origin_and_bounds_handle_past_map_and_extreme_cameras() {
+    for rx in [0u16, 1, 15, 255] {
+        for ry in [0u16, 1, 15, 255] {
+            let (iso_x, iso_y) = crate::map::terrain::iso_to_screen(rx, ry, 0);
+            assert_eq!(
+                cell_screen_origin(i32::from(rx), i32::from(ry)),
+                (iso_x as i32, iso_y as i32),
+            );
+        }
+    }
+    assert_eq!(cell_screen_origin(-1, 0), (-60, 0));
+    assert_eq!(cell_screen_origin(0, -1), (0, 0));
+    assert_eq!(cell_screen_origin(-2, -1), (-60, -30));
+
+    // Past-map cells are included when the view reaches past the map edge.
+    let ((rx_s, rx_e), (ry_s, ry_e)) =
+        visible_cell_bounds_for(-320.0, 0.0, 640, 360, [60, 30], [4, 4])
+            .expect("normal camera yields visible bounds");
+    assert!(rx_s < 0 && rx_e >= 4 && ry_s < 0 && ry_e >= 4);
+
+    // Empty map, non-finite camera, or extreme overflow coordinates return None cleanly.
+    assert!(visible_cell_bounds_for(-320.0, 0.0, 640, 360, [60, 30], [0, 4]).is_none());
+    assert!(visible_cell_bounds_for(f32::NAN, 0.0, 640, 360, [60, 30], [4, 4]).is_none());
+    assert!(visible_cell_bounds_for(0.0, f32::INFINITY, 640, 360, [60, 30], [4, 4]).is_none());
+    assert!(visible_cell_bounds_for(0.0, 3.5e10, 640, 360, [60, 30], [4, 4]).is_none());
+}
