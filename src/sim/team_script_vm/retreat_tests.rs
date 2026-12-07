@@ -396,15 +396,11 @@ fn retreat_building_selection_matches_original_controls() {
             );
             let threat = building["threat"].as_i64().unwrap_or(0) as i32;
             if threat != 0 {
-                sim.houses
-                    .get_mut(&owner)
-                    .unwrap()
-                    .adjust_spatial_threat(
-                        ((coords[0] / 256) as i16, (coords[1] / 256) as i16),
-                        threat,
-                        rules.ares_form(),
-                    )
-                    .unwrap();
+                sim.houses.get_mut(&owner).unwrap().adjust_spatial_threat(
+                    ((coords[0] / 256) as i16, (coords[1] / 256) as i16),
+                    threat,
+                    rules.ares_form(),
+                );
             }
         }
         set_slopes(&mut sim, 1);

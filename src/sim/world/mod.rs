@@ -798,6 +798,7 @@ pub(crate) use sim_navigation_rebuild::path_grid_snapshot;
 pub(crate) use sim_navigation_rebuild::publish_cell_and_assign_orphaned_zone;
 pub(crate) use sim_navigation_rebuild::publish_recalculated_cells;
 pub(crate) use sim_navigation_rebuild::rebuild_dynamic_navigation;
+pub(crate) use sim_navigation_rebuild::rebuild_dynamic_navigation_full;
 pub(crate) use sim_navigation_rebuild::rebuild_logic_membership;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use sim_navigation_rebuild::rebuild_zone_grid;
@@ -1234,7 +1235,7 @@ pub struct Simulation {
     /// set. Ares initial-payload admissions register them; the scenario sweep
     /// visits them each frame. Saved and hashed.
     #[serde(default)]
-    pub(crate) auto_death_objects: Forked<Vec<u64>>,
+    pub(crate) auto_death_objects: Forked<crate::sim::auto_death::AutoDeathObjects>,
     /// The HouseClass array: each House's state and registration order.
     pub(crate) houses: Forked<crate::sim::houses::Houses>,
     /// Derived movement inputs reused across object turns (blocker plane).
@@ -1697,6 +1698,20 @@ pub(crate) fn repair_zone_after_recalc(
         .as_ref()
         .is_some_and(|zones| !zones.bridge_inputs_match(bridge_records, bridge_geometry))
     {
+        if terrain.zone_types_cleared_by_user_load()
+            && let Some(zones) = zone_grid.as_mut()
+            && (zones.width(), zones.height()) == (terrain.width(), terrain.height())
+        {
+            let _ = zones.refresh_base_cell_attributes_at(terrain, cell.0, cell.1);
+            *zones = zones.rebuild_from_retained_classes_with_native_map_context(
+                path_grid,
+                terrain,
+                bridge_records,
+                bridge_geometry,
+                playfield_bounds,
+            );
+            return;
+        }
         *zone_grid = None;
     }
     if let Some(zone_grid) = zone_grid.as_mut() {
@@ -1711,16 +1726,13 @@ pub(crate) fn repair_zone_after_recalc(
             bridge_records,
         );
     } else {
-        *zone_grid = Some(
-            ZoneGrid::build_with_native_map_context(
-                path_grid,
-                terrain,
-                bridge_records,
-                bridge_geometry,
-                playfield_bounds,
-            )
-            .into(),
-        );
+        *zone_grid = Some(ZoneGrid::build_with_native_map_context(
+            path_grid,
+            terrain,
+            bridge_records,
+            bridge_geometry,
+            playfield_bounds,
+        ));
     }
 }
 

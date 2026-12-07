@@ -127,7 +127,14 @@ to `WeaponOffsets` (PR #5731), layout `0x9F613D16`. The Phobos custom radiation
 writer `9b32d6cbd2` keys active radiation sites by identity and records each
 site's cells (`RadiationStateWire` and `RadSite.id`), and stores Phobos'
 fallback Houses in every build (`Projectile.phobos_firer_house` and
-`ProjectilePayload.source_house`), PR #5764, layout `0x914E4CE9`.
+`ProjectilePayload.source_house`), PR #5764, layout `0x914E4CE9`. The Phobos
+DigitalDisplay and AutoDeath writer `f5624a8bac` stores each Techno's shield,
+AutoDeath and PassengerDeletion clocks, `ShouldBeDead`, exit-revert latch and
+first-placement flag (`Seldom`), the scenario's AutoDeath collection, each
+House's limbo counts, each anim's invoker and each DigitalDisplay type's shape
+history, PR #5835, layout `0x84A0D500`. Older objects convert with both clocks
+unstarted, as a new object's, and with no shield, death verdict or first
+placement.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.

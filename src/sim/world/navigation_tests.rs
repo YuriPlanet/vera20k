@@ -649,6 +649,7 @@ fn structure_changes_publish_footprint_cells_without_rebuilding_zones() {
             &rules,
             Some(&overlays),
             false,
+            false,
             true
         )
         .is_empty()
@@ -698,6 +699,7 @@ fn structure_changes_publish_footprint_cells_without_rebuilding_zones() {
         &mut sim.map.overlay_grid,
         &rules,
         Some(&overlays),
+        false,
         false,
         true,
     );

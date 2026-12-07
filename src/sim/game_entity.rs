@@ -709,8 +709,9 @@ pub struct Seldom {
     #[serde(skip)]
     pub(crate) module_modifiers: Option<Box<crate::sim::ext_modules::modifiers::ModifierTerms>>,
     /// Phobos ShieldClass state: shield points and their recovery timers.
+    /// Boxed: few objects have a shield, and a box saves as its contents.
     #[serde(default)]
-    pub(super) shield: Option<crate::sim::shield::ShieldState>,
+    pub(super) shield: Option<Box<crate::sim::shield::ShieldState>>,
     /// Phobos `TechnoExt::AutoDeathTimer` (`Ext/Techno/Body.h:43`), a
     /// `CDTimerClass` whose constructor leaves StartTime -1 / TimeLeft 0.
     /// `sim::auto_death` starts it with `AutoDeath.AfterDelay=`;
@@ -724,7 +725,7 @@ pub struct Seldom {
     /// `CheckDeathConditions`, which kills on it first
     /// (`Ext/Techno/Body.Update.cpp:159-163`).
     #[serde(default)]
-    pub(crate) should_be_dead: bool,
+    pub(crate) should_be_dead: crate::sim::auto_death::ShouldBeDead,
     /// Phobos `TechnoExt::PassengerDeletionTimer` (`Ext/Techno/Body.h:40`),
     /// started by `TechnoExt::EatPassengers` (`Ext/Techno/Body.Update.cpp:261`)
     /// and stopped by `FootExt::UpdateTypeData` when the new type configures no
@@ -737,7 +738,7 @@ pub struct Seldom {
     /// (`Ext/Foot/Body.cpp:952`). The AutoDeath owner-change hook reads it
     /// (`Ext/House/Hooks.cpp:225`).
     #[serde(default)]
-    pub(crate) phobos_revert_on_exit_latch: bool,
+    pub(crate) phobos_revert_on_exit_latch: crate::sim::auto_death::RevertOnExitLatch,
     /// Low word of the one raw Scenario RNG draw performed by the active-retail
     /// `TechnoClass` constructor (`0x006F3254`, stored at native `+0x3C8`).
     /// Later report-selection consumers read this persistent value; placement
@@ -1282,7 +1283,7 @@ impl GameEntity {
     /// Read-only Phobos shield state for presentation. Construction and the
     /// shield owner retain simulation-side mutation authority.
     pub fn shield(&self) -> Option<&crate::sim::shield::ShieldState> {
-        self.seldom.shield.as_ref()
+        self.seldom.shield.as_deref()
     }
 
     /// Phobos `TechnoExt::AutoDeathTimer`; an unstarted clock reads as
@@ -1301,22 +1302,6 @@ impl GameEntity {
 
     pub(crate) fn passenger_deletion_timer_mut(&mut self) -> &mut crate::sim::timer::CdTimer {
         &mut self.seldom.passenger_deletion_timer
-    }
-
-    pub(crate) const fn should_be_dead(&self) -> bool {
-        self.seldom.should_be_dead
-    }
-
-    pub(crate) fn set_should_be_dead(&mut self, value: bool) {
-        self.seldom.should_be_dead = value;
-    }
-
-    pub(crate) fn phobos_revert_on_exit_latch(&self) -> bool {
-        self.seldom.phobos_revert_on_exit_latch
-    }
-
-    pub(crate) fn set_phobos_revert_on_exit_latch(&mut self, value: bool) {
-        self.seldom.phobos_revert_on_exit_latch = value;
     }
 
     /// Infantry+6D9: building survivor identity, not Type.Nominal.
@@ -2884,9 +2869,9 @@ impl GameEntity {
                 web: Default::default(),
                 shield: None,
                 auto_death_timer: Default::default(),
-                should_be_dead: false,
+                should_be_dead: Default::default(),
                 passenger_deletion_timer: Default::default(),
-                phobos_revert_on_exit_latch: false,
+                phobos_revert_on_exit_latch: Default::default(),
             }),
         }
     }

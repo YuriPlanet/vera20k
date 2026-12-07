@@ -637,15 +637,16 @@ fn assert_incoming_resources(
         "asset rebinding preserves baseline metadata plus saved effective Land",
     );
     let live = sim.resolved_terrain().unwrap();
-    // CellLoad4839F0 clears literal crates and+4C, keeping saved Land and the
-    // separate Map+68 plane. XMP25MW's WCRATE/Rough combination motivates this
-    // small materialized fixture; no native/full retail map load is simulated.
+    // CellLoad4839F0 clears +4C, keeping saved Land and the separate Map+68
+    // plane. Its literal crate clear (and Map no-init's slot reset) is a save
+    // bug every VERA game skips, as Ares does: the crates and slots stay.
+    // XMP25MW's WCRATE/Rough combination motivates this small materialized
+    // fixture; no native/full retail map load is simulated.
     let cell = live.cell(8, 8).unwrap();
     assert_eq!(
         (cell.land_type, cell.base_land_type, cell.zone_type),
         (2, 7, 0)
     );
-    assert!(!cell.overlay_blocks);
     assert_eq!(
         cell.speed_costs.track,
         Some(crate::util::native_x87::NativeF32Bits::POSITIVE_ZERO)
@@ -658,34 +659,40 @@ fn assert_incoming_resources(
         cell.speed_costs.float,
         Some(crate::util::native_x87::NativeF32Bits::ONE)
     );
-    assert!(sim.path_grid().unwrap().is_walkable(8, 8));
-    assert_eq!(sim.overlay_grid().unwrap().cell(8, 8).overlay_id, None);
-    assert_eq!(sim.overlay_grid().unwrap().cell(7, 8).overlay_id, None);
-    assert_eq!(sim.overlay_grid().unwrap().cell(8, 8).overlay_data, 0);
-    assert!(
-        !prepared
-            .world
-            .map_restore
-            .occupied_overlays
-            .iter()
-            .any(|cell| (cell.rx, cell.ry) == (8, 8) || (cell.rx, cell.ry) == (7, 8))
+    // The kept WCRATE blocks its cell as it did in the saved game.
+    let saved = incoming
+        .simulation
+        .resolved_terrain()
+        .unwrap()
+        .cell(8, 8)
+        .unwrap();
+    assert!(saved.overlay_blocks);
+    assert_eq!(cell.overlay_blocks, saved.overlay_blocks);
+    assert_eq!(
+        sim.path_grid().unwrap().is_walkable(8, 8),
+        incoming.simulation.path_grid().unwrap().is_walkable(8, 8)
     );
+    for (rx, ry, overlay, data) in [(8, 8, 242, 10), (7, 8, 179, 255)] {
+        let cell = sim.overlay_grid().unwrap().cell(rx, ry);
+        assert_eq!((cell.overlay_id, cell.overlay_data), (Some(overlay), data));
+        assert!(
+            prepared
+                .world
+                .map_restore
+                .occupied_overlays
+                .iter()
+                .any(|cell| (cell.rx, cell.ry) == (rx, ry))
+        );
+    }
     assert_eq!(
         serde_json::to_value(sim.zone_grid()).unwrap(),
         serde_json::to_value(incoming.simulation.zone_grid()).unwrap()
     );
-    for (loaded, saved) in sim
-        .crate_authority()
-        .slots()
-        .iter()
-        .zip(incoming.simulation.crate_authority().slots())
-    {
-        assert_eq!((loaded.cell_x, loaded.cell_y), (0, 0));
-        assert_eq!(
-            (loaded.start_frame, loaded.aux, loaded.duration),
-            (saved.start_frame, saved.aux, saved.duration)
-        );
-    }
+    assert_eq!(
+        sim.crate_authority(),
+        incoming.simulation.crate_authority(),
+        "every crate slot, coordinate and timer, as saved"
+    );
     assert!(
         live.native_tmp_file_count(i32::from(prepared.theater.rmg_tiles.clear_tile.unwrap()))
             .is_some(),

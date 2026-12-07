@@ -220,12 +220,20 @@ impl Default for StripColumns {
 pub struct CameoStrips {
     strips: [Vec<Cameo>; 4],
     scroll_rows: [usize; 4],
+    /// Non-serialized scroll rows for experimental 6-tab Aircraft (0) and Naval (1).
+    extra_scroll_rows: [usize; 2],
     /// The row width the scroll rules below count in. From the layout on
     /// every refresh, not saved.
     columns: StripColumns,
     /// StripClass PendingScroll: rows the scroll arrows queued, negative up.
     /// Presentation only, and not saved: a load starts with none queued.
     pending_scroll: [i32; 4],
+    /// Pending scroll rows for experimental 6-tab Aircraft (0) and Naval (1).
+    extra_pending_scroll: [i32; 2],
+    /// When experimental 6-tab mode is active, the filtered item counts for
+    /// `[Vehicle, Aircraft, Naval]` inside native Strip 3 so scrolling clamps
+    /// to each split tab's own length.
+    six_tab_unit_counts: Option<[usize; 3]>,
     /// The observer strip's House count (`Sidebar+0x5510`) while the local
     /// player is an observer: the scroll rules then count Houses, two rows
     /// each, and every strip's TopRow is a House index. From the sidebar's
@@ -276,7 +284,7 @@ impl CameoTransitions {
     /// they apply in their native order: AddCameo enables, Recalculate
     /// disables, and a super granted afterwards enables again.
     pub fn tab_button_disabled(&self, tab: SidebarTab) -> Option<bool> {
-        let index = tab.tab_index();
+        let index = tab.strip_index();
         if self.super_entered[index] {
             Some(false)
         } else if self.emptied[index] {
@@ -494,7 +502,7 @@ impl CameoStrips {
         ares: bool,
     ) {
         let deadline = frame.wrapping_add(duration);
-        let strip = &self.strips[tab.tab_index()];
+        let strip = &self.strips[tab.strip_index()];
         if let Some(entry) = strip
             .iter()
             .take(flash_scan_limit(ares))
@@ -502,7 +510,7 @@ impl CameoStrips {
         {
             self.flash_deadlines.insert(entry.id, deadline);
         } else if !ares && type_index == 0 && strip.len() < flash_scan_limit(ares) {
-            self.empty_flash_deadlines[tab.tab_index()].insert(strip.len(), deadline);
+            self.empty_flash_deadlines[tab.strip_index()].insert(strip.len(), deadline);
         }
         self.redraw_until = deadline.wrapping_add(1);
     }
@@ -517,7 +525,7 @@ impl CameoStrips {
     /// `slot` of `tab`, at or past the strip's count.
     pub fn empty_slot_flash_darkened(&self, tab: SidebarTab, slot: usize) -> bool {
         self.deadline_darkens(
-            self.empty_flash_deadlines[tab.tab_index()]
+            self.empty_flash_deadlines[tab.strip_index()]
                 .get(&slot)
                 .copied()
                 .unwrap_or(0),
@@ -580,11 +588,52 @@ impl CameoStrips {
     }
 
     pub fn scroll_row(&self, tab: SidebarTab) -> usize {
-        self.scroll_rows[tab.tab_index()]
+        let index = tab.tab_index();
+        if index < 4 {
+            self.scroll_rows[index]
+        } else {
+            self.extra_scroll_rows[index - 4]
+        }
     }
 
     pub fn set_scroll_row(&mut self, tab: SidebarTab, row: usize) {
-        self.scroll_rows[tab.tab_index()] = row;
+        let index = tab.tab_index();
+        if index < 4 {
+            self.scroll_rows[index] = row;
+        } else {
+            self.extra_scroll_rows[index - 4] = row;
+        }
+    }
+
+    /// Update the filtered unit counts `[Vehicle, Aircraft, Naval]` when
+    /// experimental 6-tab mode is active (`None` restores stock 4-tab scrolling).
+    pub fn set_six_tab_unit_counts(&mut self, counts: Option<[usize; 3]>) {
+        self.six_tab_unit_counts = counts;
+        match counts {
+            None => {
+                self.extra_pending_scroll = [0; 2];
+            }
+            Some([_, aircraft, naval]) => {
+                let per_row = self.columns.0.max(1);
+                for (extra, len) in self.extra_scroll_rows.iter_mut().zip([aircraft, naval]) {
+                    let max_top = len.div_ceil(per_row).saturating_sub(1);
+                    if *extra > max_top {
+                        *extra = max_top;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Whether the experimental six tabs' Vehicles, Aircraft or Naval tab
+    /// has entries (its filtered count); false without the six tabs.
+    pub fn six_tab_has_entries(&self, tab: SidebarTab) -> bool {
+        let Some(at) = tab.tab_index().checked_sub(3) else {
+            return false;
+        };
+        self.six_tab_unit_counts
+            .and_then(|counts| counts.get(at).copied())
+            .is_some_and(|count| count > 0)
     }
 
     /// Queue `rows` scroll rows on a strip while rows remain below TopRow
@@ -604,17 +653,22 @@ impl CameoStrips {
         rows: usize,
     ) -> bool {
         let index = tab.tab_index();
-        let top = self.scroll_rows[index];
+        let top = self.scroll_row(tab);
         let (shown, per_row, len) = self.scroll_span(index, visible_rows);
         let rows = if self.observer_entries.is_some() {
             1
         } else {
             rows as i32
         };
+        let pending = if index < 4 {
+            &mut self.pending_scroll[index]
+        } else {
+            &mut self.extra_pending_scroll[index - 4]
+        };
         if down && (top + shown) * per_row < len {
-            self.pending_scroll[index] += rows;
+            *pending += rows;
         } else if !down && top != 0 {
-            self.pending_scroll[index] -= rows;
+            *pending -= rows;
         } else {
             return false;
         }
@@ -629,12 +683,24 @@ impl CameoStrips {
     /// the queued direction, drops its queue. The observer's moves one House
     /// a visit, against the House count (`0x006A8BA7..0x006A8C25`).
     pub fn step_pending_scroll(&mut self, visible_rows: usize) {
-        for index in 0..self.strips.len() {
+        let count = if self.six_tab_unit_counts.is_some() {
+            6
+        } else {
+            self.strips.len()
+        };
+        for index in 0..count {
             let (shown, per_row, len) = self.scroll_span(index, visible_rows);
-            let (top, pending) = (
-                &mut self.scroll_rows[index],
-                &mut self.pending_scroll[index],
-            );
+            let (top, pending) = if index < 4 {
+                (
+                    &mut self.scroll_rows[index],
+                    &mut self.pending_scroll[index],
+                )
+            } else {
+                (
+                    &mut self.extra_scroll_rows[index - 4],
+                    &mut self.extra_pending_scroll[index - 4],
+                )
+            };
             if *pending == 0 {
                 continue;
             }
@@ -662,7 +728,18 @@ impl CameoStrips {
     fn scroll_span(&self, index: usize, visible_rows: usize) -> (usize, usize, usize) {
         match self.observer_entries {
             Some(houses) => (visible_rows / 2, 1, houses),
-            None => (visible_rows, self.columns.0, self.strips[index].len()),
+            None if index >= 3 && self.six_tab_unit_counts.is_some() => {
+                let len = self
+                    .six_tab_unit_counts
+                    .and_then(|counts| counts.get(index - 3).copied())
+                    .unwrap_or(0);
+                (visible_rows, self.columns.0, len)
+            }
+            None => (
+                visible_rows,
+                self.columns.0,
+                self.strips[index.min(3)].len(),
+            ),
         }
     }
 
@@ -679,6 +756,8 @@ impl CameoStrips {
 
     pub fn has_pending_scroll(&self) -> bool {
         self.pending_scroll.iter().any(|rows| *rows != 0)
+            || (self.six_tab_unit_counts.is_some()
+                && self.extra_pending_scroll.iter().any(|rows| *rows != 0))
     }
 
     pub fn saved_identities(&self) -> [Vec<CameoId>; 4] {
@@ -686,7 +765,7 @@ impl CameoStrips {
     }
 
     pub fn items(&self, tab: SidebarTab) -> &[Cameo] {
-        &self.strips[tab.tab_index()]
+        &self.strips[tab.strip_index()]
     }
 
     /// Refresh the pointed-to type/House values without moving entries.
@@ -707,7 +786,7 @@ impl CameoStrips {
     /// safely; it does not reproduce the overwrite. `ares`: whether Ares
     /// plays in the game (`RuleSet::ares`).
     pub fn insert(&mut self, candidate: &Cameo, ares: bool) -> bool {
-        let strip = &mut self.strips[candidate.tab.tab_index()];
+        let strip = &mut self.strips[candidate.tab.strip_index()];
         if strip_rejects_entry(strip.len(), ares)
             || strip.iter().any(|entry| entry.id == candidate.id)
         {
@@ -729,7 +808,7 @@ impl CameoStrips {
         };
         let old_count = strip.len();
         strip.insert(at, candidate.clone());
-        self.empty_flash_deadlines[candidate.tab.tab_index()].remove(&old_count);
+        self.empty_flash_deadlines[candidate.tab.strip_index()].remove(&old_count);
         true
     }
 
@@ -843,7 +922,7 @@ impl CameoStrips {
                 .flatten()
         }) {
             let accepted = self.insert(candidate, ares);
-            build_entered[candidate.tab.tab_index()] |= accepted;
+            build_entered[candidate.tab.strip_index()] |= accepted;
             build_inserted |= accepted;
             if empty_before_builds && accepted && active_tab_destination.is_none() {
                 // AddCameo scans after each insertion. The first accepted
@@ -884,7 +963,7 @@ impl CameoStrips {
             .filter(|item| item.available && matches!(item.id, CameoId::SuperWeapon(_)))
         {
             let accepted = self.insert(candidate, ares);
-            super_entered[candidate.tab.tab_index()] |= accepted;
+            super_entered[candidate.tab.strip_index()] |= accepted;
             if empty_before_supers && accepted && !super_inserted {
                 // Supers are added after Recalculate. If that pass left no
                 // entries, only the first accepted Super AddCameo relocates.

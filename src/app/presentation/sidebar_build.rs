@@ -87,9 +87,19 @@ pub(crate) fn build_sidebar_chrome_instances(
     ) {
         let presentation = &match_state.match_presentation;
         let spec = presentation.sidebar_layout_spec;
-        draw_sidebar_chrome(
+        draw_sidebar_chrome_with_six_tabs(
             &mut frame,
-            &|part: SidebarPart, key: ArtKey, index: usize| atlas.art(part, key, index),
+            &|part: SidebarPart, key: ArtKey, index: usize| {
+                if spec.six_tabs && part == SidebarPart::Middle && key == ArtKey::Art && index == 0
+                {
+                    atlas
+                        .six_tabs_middle()
+                        .or_else(|| atlas.art(part, key, index))
+                } else {
+                    atlas.art(part, key, index)
+                }
+            },
+            &|tab_index: usize, frame_index: usize| atlas.six_tab_art(tab_index, frame_index),
             spec,
             view,
             &presentation.power_bar_anim,
@@ -195,10 +205,12 @@ pub(crate) fn build_command_bar_instances(
 
 /// The column's chrome into `inst`, in drawing order: each part of the
 /// layout's list, its pictures from `art` (the atlas's `part`, `key`,
-/// frame); a button part is one button, drawn or not.
-pub(crate) fn draw_sidebar_chrome(
+/// frame); a button part is one button, drawn or not. With the experimental
+/// six tabs (`spec.six_tabs`) the tab bay draws `six_tab_art`'s buttons.
+pub(crate) fn draw_sidebar_chrome_with_six_tabs(
     inst: &mut impl ChromePieces,
     art: &impl Fn(SidebarPart, ArtKey, usize) -> Option<SidebarChromeEntry>,
+    six_tab_art: &impl Fn(usize, usize) -> Option<SidebarChromeEntry>,
     spec: SidebarChromeLayoutSpec,
     view: &SidebarView,
     power_bar_anim: &PowerBarAnimState,
@@ -231,6 +243,13 @@ pub(crate) fn draw_sidebar_chrome(
             // Every button but the top two falls back to its first frame when
             // the MIX lacks the one asked for.
             PartKind::Button | PartKind::Tab => {
+                let draw_six_tabs = spec.six_tabs && six_tab_art(0, 0).is_some();
+                if draw_six_tabs && part.kind() == PartKind::Tab {
+                    // Experimental 6-tab mode paints all 6 synthesized tabs
+                    // inside the Tabs panel instead of the 4 stock wide tabs.
+                    inst.button(part as usize, None);
+                    continue;
+                }
                 let piece = view.button(part).and_then(|(rect, frame)| {
                     let frame = usize::from(frame);
                     let top = matches!(part, SidebarPart::Diplomacy | SidebarPart::Options);
@@ -266,6 +285,29 @@ pub(crate) fn draw_sidebar_chrome(
             // powerp.shp strips stacked from the top.
             PartKind::PowerBar => {
                 render_power_bar(inst, art, spec, layout, power_bar_anim, camera_offset, d)
+            }
+            // Experimental 6-tab mode draws its 6 synthesized buttons inside
+            // the Tabs panel so draw order stays identical to stock.
+            PartKind::Panel
+                if spec.six_tabs && part == SidebarPart::Tabs && six_tab_art(0, 0).is_some() =>
+            {
+                for (idx, tab) in view.tabs.iter().enumerate() {
+                    if tab.rect.w <= 0.0 || tab.rect.h <= 0.0 {
+                        continue;
+                    }
+                    let frame = usize::from(tab.frame_index);
+                    if let Some(entry) = six_tab_art(idx, frame).or_else(|| six_tab_art(idx, 0)) {
+                        push_chrome_sized(
+                            inst,
+                            entry,
+                            tab.rect.x,
+                            tab.rect.y,
+                            [tab.rect.w, tab.rect.h],
+                            td,
+                            camera_offset,
+                        );
+                    }
+                }
             }
             // The credits number is text, drawn with the sidebar's labels;
             // the map picture is drawn with the radar's.

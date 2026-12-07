@@ -501,7 +501,7 @@ impl Simulation {
             .hash_state(self.session.binary_frame() as i32, hasher);
         if !self.auto_death_objects.is_empty() {
             b"phobos-auto-death-objects-v1".hash(hasher);
-            self.auto_death_objects.hash(hasher);
+            self.auto_death_objects.ids().hash(hasher);
         }
         hash_playfield_authority(
             self.playfield_bounds(),

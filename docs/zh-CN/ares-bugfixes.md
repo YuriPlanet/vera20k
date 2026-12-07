@@ -41,7 +41,7 @@ Buffer 钩子通过 ParseList（`1005B340` 及其实例化）读取规则里的�
 | `0x4748A0` | `1005CC40` | ReadPip 不再受“默认值当索引”的失真影响；按整数取值 | 已移植：`IniSection::read_pip`（`rules/ini_value.rs`）；负整数保留当前帧 |
 | `0x4759D4` | `1005CD00` | 越界边的 WriteEdge | 不适用：INI 写入器 |
 | `0x47F9A4` | `1005C6F0` | 墙壁按所有者颜色绘制 | 表现层 |
-| `0x483BF1`, `0x565215` | `1006ADE0`, `1006AEC0` | 加载的存档保留补给箱：`CellClass::Load` 不再清除 CRATE 或 WCRATE 覆盖物（179、242），Map 的无初始化构造函数也不再清空箱子槽位（#895374，`Misc/Savegame.cpp`） | 已移植：`Simulation::restore_map_authority_after_user_load` 跳过 `reset_crates_after_user_load` |
+| `0x483BF1`, `0x565215` | `1006ADE0`, `1006AEC0` | 加载的存档保留补给箱：`CellClass::Load` 不再清除 CRATE 或 WCRATE 覆盖物（179、242），Map 的无初始化构造函数也不再清空箱子槽位（#895374，`Misc/Savegame.cpp`） | 等价：每局都保留存档里的补给箱（VERA 不设开关修复的存档错误；`Simulation::restore_map_authority_after_user_load`、`crates::runtime` 测试） |
 | `0x48A4F9` | `1005D070` | 负伤害包按绝对值选择爆炸 | 已移植：`detonation_anim::select_with_context` |
 | `0x4B5EB0`, `0x4B5F9E`, `0x4B619F` | `1005C8B0`, `1005C890`, `1005C870` | 空投舱拖尾无武器时的烟雾、报告除零、未设置时没有 AtmosphereEntry 动画 | 超级武器：DropPod 移动器（`0x004B5B70`、`0x004B6040`）尚无移植 |
 | `0x4C6DDB` | `1005CE40` | ARCHIVE 事件不会把物品交给没有存档的出售对象 | 已移植：`world_commands::execute_archive_event` |
@@ -50,7 +50,7 @@ Buffer 钩子通过 ParseList（`1005B340` 及其实例化）读取规则里的�
 | `0x4D5782` | `1005C9F0` | Approach_Target 不追被动获得的目标 | 已移植：`foot_approach::approach_foot_target` |
 | `0x4D9EE1` | `1005CA30` | 单位按仓库的停靠坐标出售 | 已移植：`production::foot_can_be_sold`（[ares-reverse-engineering.md](ares-reverse-engineering.md)） |
 | `0x4DB87E` | `1005CA50` | Foot 的寄生体会取到新的 Location | 已移植：`ground_pose::foot_set_location` |
-| `0x4FA2E0` | `1005CC10` | SetThreat 拒绝负索引 | 已移植：`house_threat::HouseSpatialThreat::adjust` 在 Ares 生效时跳过网格外的核，重建时的内联核同样处理，而原生会写出网格之外 |
+| `0x4FA2E0` | `1005CC10` | SetThreat 拒绝负索引 | 等价：每局都在 `house_threat::HouseSpatialThreat::adjust` 里跳过网格外的核，重建时的内联核同样处理；原生两者都会写出网格之外（VERA 不设开关保留的崩溃防护；`house_threat` 测试） |
 | `0x5005CC`, `0x50067C`, `0x5007BE` | `1005CBD0`, `1005CB30`, `1005CBF0` | 步兵生产请求标志不再落到载具标志上 | 已移植（表现层）：`app::sidebar_projection` 的建造图标预测 |
 | `0x50928C` | `1005CC30` | 空的 Factory 不会被删除（析构函数有缺陷） | 不适用：Ares 会泄漏该 Factory；VERA 继续删除它（无可察觉差异） |
 | `0x51DF27` | `1005CD50` | 传送者的 Limbo 会清掉其 Teleport 移动器的 Marked 坐标 | 已移植：`lifecycle::techno_limbo_with_context` |

@@ -140,7 +140,7 @@ pub(crate) struct ChromeNodes {
     /// button or tab part is its button below, any other a panel its
     /// pictures go in.
     sidebar_parts: [NodeId; 19],
-    pub(crate) tabs: [NodeId; 4],
+    pub(crate) tabs: [NodeId; 6],
     pub(crate) repair: NodeId,
     pub(crate) sell: NodeId,
     pub(crate) scroll_down: NodeId,
@@ -304,7 +304,7 @@ const PRESS_ORDER: [SidebarPart; 10] = [
 /// The sidebar's group: a node per part, named by it, the buttons first in
 /// [`PRESS_ORDER`], the panels after (they take no pointer). The paint
 /// draws them in the layout's order, each by itself.
-fn build_sidebar(gui: &mut Gui, root: NodeId) -> Result<[NodeId; 19], Refused> {
+fn build_sidebar(gui: &mut Gui, root: NodeId) -> Result<([NodeId; 19], [NodeId; 2]), Refused> {
     let sidebar = gui.create(NodeKind::Panel, Some(root))?;
     let mut parts = [sidebar; 19];
     let panels = SidebarPart::STOCK_ORDER
@@ -318,7 +318,11 @@ fn build_sidebar(gui: &mut Gui, root: NodeId) -> Result<[NodeId; 19], Refused> {
         gui.set(node, Prop::Name, Value::Text(part.name().to_owned()))?;
         parts[part as usize] = node;
     }
-    Ok(parts)
+    // Experimental 6-tab mode adds Aircraft (+4) and Naval (+5) tab buttons.
+    // They stay disabled (`Prop::Enabled == false`) in stock 4-tab mode.
+    let tab_aircraft = button(gui, sidebar, ID_TAB_BASE + 4, LEFT)?;
+    let tab_naval = button(gui, sidebar, ID_TAB_BASE + 5, LEFT)?;
+    Ok((parts, [tab_aircraft, tab_naval]))
 }
 
 /// Which build of the chrome is the newest: each is other nodes.
@@ -333,9 +337,17 @@ fn build(gui: &mut Gui) -> Result<ChromeNodes, Refused> {
     let sw_group = gui.create(NodeKind::Panel, Some(root))?;
     let layout_group = gui.create(NodeKind::Panel, Some(root))?;
     let timer_dock = button(gui, root, ID_TIMER_DOCK, LEFT)?;
-    let sidebar_parts = build_sidebar(gui, root)?;
+    let (sidebar_parts, extra_tabs) = build_sidebar(gui, root)?;
     let part = |part: SidebarPart| sidebar_parts[part as usize];
-    let tabs = SidebarPart::TABS.map(part);
+    let stock_tabs = SidebarPart::TABS.map(part);
+    let tabs = [
+        stock_tabs[0],
+        stock_tabs[1],
+        stock_tabs[2],
+        stock_tabs[3],
+        extra_tabs[0],
+        extra_tabs[1],
+    ];
     let top = [part(SidebarPart::Diplomacy), part(SidebarPart::Options)];
     let minimap = catcher(gui, root)?;
     let cameo_group = gui.create(NodeKind::Panel, Some(root))?;
@@ -426,8 +438,8 @@ fn rect_px(frame: sidebar::SidebarFrame, r: sidebar::Rect) -> Rect {
 /// Every rect the chrome takes, read from the match before the nodes are
 /// written.
 struct Places {
-    /// The four tabs: rect and disabled.
-    tabs: [Option<(Rect, bool)>; 4],
+    /// Up to six tabs (four stock, plus Aircraft and Naval in 6-tab mode): rect and disabled.
+    tabs: [Option<(Rect, bool)>; 6],
     repair: Rect,
     sell: Rect,
     scroll_down: (Rect, bool),
@@ -553,7 +565,7 @@ fn places(
         )
     });
     Places {
-        tabs: [tab(0), tab(1), tab(2), tab(3)],
+        tabs: [tab(0), tab(1), tab(2), tab(3), tab(4), tab(5)],
         repair: rect_px(frame, view.repair_button.rect),
         sell: rect_px(frame, view.sell_button.rect),
         scroll_down: (
@@ -1464,8 +1476,8 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
                 right,
             );
         }
-        _ if (ID_TAB_BASE..ID_TAB_BASE + 4).contains(&id) => {
-            let tab = SidebarTab::all()[(id - ID_TAB_BASE) as usize];
+        _ if (ID_TAB_BASE..ID_TAB_BASE + 6).contains(&id) => {
+            let tab = SidebarTab::all_six()[(id - ID_TAB_BASE) as usize];
             let rules_source = crate::app::shell_rules::RulesSource::of(
                 state.frontend.shell_route,
                 &state.frontend.screen,

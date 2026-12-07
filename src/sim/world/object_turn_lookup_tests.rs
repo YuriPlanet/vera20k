@@ -43,7 +43,8 @@ fn a_turn_finds_its_own_object_without_the_id_index() {
     // An idle tank's turn took 126 lookups when this ceiling was set: the
     // ground-unit tail asks its category once and skips the aircraft-only
     // helpers, each of which looked the object up to learn it was no
-    // aircraft. A turn may take fewer.
+    // aircraft. Phobos's shield, passenger and death steps likewise share one
+    // read that says the tank has none of them. A turn may take fewer.
     assert!(
         lookups <= 126,
         "an idle tank's turn took {lookups} lookups, more than its ceiling of 126"
@@ -129,6 +130,10 @@ fn a_tanks_turn_and_a_load_store_no_building_state() {
 /// (`FootSpeedState::limpeted`) says when to. Tiberian Sun's web timer sits
 /// there too, and a byte in `InfantryRuntime`'s padding says when to read it.
 /// The Wasm module modifier cache is another 8 in the seldom part.
+/// Phobos's object state joined every build with #5835: its shield is one
+/// such pointer, another 8, and its AutoDeath and PassengerDeletion clocks,
+/// pending death, exit-revert latch and placement history are 24 more.
+/// Moving those behind one pointer would change the save layout.
 #[cfg(all(
     target_pointer_width = "64",
     not(any(feature = "phobos", feature = "debug-tools"))
@@ -143,7 +148,7 @@ fn the_object_record_stays_under_its_ceiling() {
         std::mem::size_of::<LocomotorState>(),
     );
     assert!(
-        main <= 848 && seldom <= 680 && loco <= 96,
+        main <= 848 && seldom <= 712 && loco <= 96,
         "GameEntity is {main} bytes, Seldom {seldom}, LocomotorState {loco}"
     );
 }

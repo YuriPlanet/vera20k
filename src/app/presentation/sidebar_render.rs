@@ -259,6 +259,7 @@ pub(crate) fn sidebar_layout_spec(
         theme,
         gdi_positions(match_state, rules),
     );
+    let mut has_six_tab_art = false;
     if let Some(atlas) = current_sidebar_chrome(match_state, rules) {
         let height = |key| {
             atlas
@@ -267,6 +268,7 @@ pub(crate) fn sidebar_layout_spec(
         };
         spec.side2_height = height(ArtKey::RowArt).unwrap_or(spec.side2_height);
         spec.side3_height = height(ArtKey::EndArt).unwrap_or(spec.side3_height);
+        has_six_tab_art = atlas.six_tab_art(0, 0).is_some();
     }
     // A mod's `veraui.ini` layout for this side changes the original's numbers.
     if let Some(layout) = side_layout(match_state, rules).filter(|_| !map_picture) {
@@ -281,6 +283,15 @@ pub(crate) fn sidebar_layout_spec(
         settings.sidebar_columns().count()
     };
     spec.apply_player_columns(columns);
+    let horizontal_tabs = spec.place(SidebarPart::Defenses)[0]
+        > spec.place(SidebarPart::Buildings)[0]
+        && (spec.place(SidebarPart::Defenses)[1] - spec.place(SidebarPart::Buildings)[1]).abs()
+            < 1.0;
+    spec.six_tabs = !map_picture
+        && !platform.capture.running()
+        && settings.effective_six_tabs()
+        && has_six_tab_art
+        && horizontal_tabs;
     spec
 }
 
@@ -624,6 +635,41 @@ fn refresh_projection(
             &mut presentation.active_sidebar_tab,
             &mut presentation.sidebar_gadget_state,
         );
+        // Normalize active tab when 6-tab mode toggles live, and track split
+        // unit counts for independent scrolling & empty-subtab fallback.
+        let six_tabs = presentation.sidebar_layout_spec.six_tabs;
+        presentation.active_sidebar_tab = presentation.active_sidebar_tab.normalize(six_tabs);
+        let six_counts = if six_tabs {
+            let counts = sidebar::six_tab_unit_counts(
+                presentation.sidebar_projection.model.cameo_strips(),
+                &inputs.build_options,
+            );
+            // If the selected unit sub-tab became empty (e.g., last Airbase
+            // lost), relocate cleanly to the first populated unit sub-tab.
+            if matches!(
+                presentation.active_sidebar_tab,
+                sidebar::SidebarTab::Vehicle
+                    | sidebar::SidebarTab::Aircraft
+                    | sidebar::SidebarTab::Naval
+            ) && counts[presentation.active_sidebar_tab.tab_index() - 3] == 0
+                && let Some(fallback) = [
+                    sidebar::SidebarTab::Vehicle,
+                    sidebar::SidebarTab::Aircraft,
+                    sidebar::SidebarTab::Naval,
+                ]
+                .into_iter()
+                .find(|tab| counts[tab.tab_index() - 3] > 0)
+            {
+                presentation.active_sidebar_tab = fallback;
+            }
+            Some(counts)
+        } else {
+            None
+        };
+        presentation
+            .sidebar_projection
+            .model
+            .set_six_tab_unit_counts(six_counts);
     }
     if reconciled.build_inserted() {
         crate::app::input::dispatch::push_local_eva(

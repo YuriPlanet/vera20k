@@ -184,6 +184,11 @@ pub(crate) struct RetailOptionsProfile {
     /// camera, continuously (`app::input::camera::wheel_zoom`). Off by
     /// default; this is a local camera preference.
     mouse_wheel_zoom: bool,
+    /// `[VERA] ScrollWheelQueue=`: let the mouse wheel increment or decrement
+    /// a mobile unit's production queue when hovering its cameo
+    /// (`app::input::dispatch::sidebar_cameo_wheel`). On by default; turning it
+    /// off restores gamemd's strip-only mouse wheel scrolling.
+    scroll_wheel_queue: bool,
     /// `[VERA] TouchControls=`: Android's battles play with the touch
     /// overlay (`app::mobile_hud`) in place of the sidebar and the command
     /// bar. Read as each battle begins (`touch_hud::set_enabled`), so a change
@@ -459,6 +464,15 @@ pub(crate) struct RetailOptionsProfile {
     /// the Options page keeps no box for it. Off by default, so the
     /// battlefield shows only gamemd's labels. Client presentation only.
     superweapon_building_timers: bool,
+    /// `[VERA] ExperimentalMaster=`: the switch over the Experimental page's
+    /// experimental gameplay and UI features. Off by default; while off every
+    /// feature under it is off and the page keeps their boxes as they were.
+    experimental_master: bool,
+    /// `[VERA] SidebarSixTabs=`: the sidebar splits its Vehicles tab into
+    /// Vehicles, Aircraft and Naval tabs (`render::sidebar_chrome_six_tabs`),
+    /// while `experimental_master` holds. Off by default. Client presentation
+    /// only: each player picks their own, outside the game's sync.
+    sidebar_six_tabs: bool,
 }
 
 /// The two process-start products obtained from one physical `VERA.INI`
@@ -518,6 +532,7 @@ impl Default for RetailOptionsProfile {
             skip_intro: false,
             show_string_keys: false,
             mouse_wheel_zoom: false,
+            scroll_wheel_queue: false,
             touch_controls: true,
             right_click_orders: false,
             lock_cursor: false,
@@ -572,6 +587,8 @@ impl Default for RetailOptionsProfile {
             compact_super_timers: false,
             grouped_super_timers: false,
             superweapon_building_timers: false,
+            experimental_master: false,
+            sidebar_six_tabs: false,
         }
     }
 }
@@ -588,7 +605,7 @@ pub(crate) struct FormattedProfileSections {
     pub(crate) audio: [(&'static str, String); 7],
     pub(crate) network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
-    pub(crate) vera: [(&'static str, String); 60],
+    pub(crate) vera: [(&'static str, String); 63],
 }
 
 impl RetailOptionsLoad {
@@ -834,6 +851,7 @@ impl RetailOptionsProfile {
             self.skip_intro = vera.read_bool("SkipIntro", legacy_skip);
             self.show_string_keys = vera.read_bool("ShowStringKeys", self.show_string_keys);
             self.mouse_wheel_zoom = vera.read_bool("MouseWheelZoom", self.mouse_wheel_zoom);
+            self.scroll_wheel_queue = vera.read_bool("ScrollWheelQueue", self.scroll_wheel_queue);
             self.touch_controls = vera.read_bool("TouchControls", self.touch_controls);
             self.right_click_orders = vera.read_bool("RightClickOrders", self.right_click_orders);
             // A `LockCursor=yes` from before the lock held only during a match
@@ -907,6 +925,9 @@ impl RetailOptionsProfile {
                 "SuperweaponBuildingTimers",
                 self.superweapon_building_timers,
             );
+            self.experimental_master =
+                vera.read_bool("ExperimentalMaster", self.experimental_master);
+            self.sidebar_six_tabs = vera.read_bool("SidebarSixTabs", self.sidebar_six_tabs);
             // Absent keeps the current value; a value this build does not know
             // reads as the native rule instead of hiding the original strip.
             self.health_bars = crate::ui::main_menu_dialogs::options::HealthBarMode::from_ini_value(
@@ -1098,6 +1119,10 @@ impl RetailOptionsProfile {
                     format_bool(self.mouse_wheel_zoom).to_string(),
                 ),
                 (
+                    "ScrollWheelQueue",
+                    format_bool(self.scroll_wheel_queue).to_string(),
+                ),
+                (
                     "TouchControls",
                     format_bool(self.touch_controls).to_string(),
                 ),
@@ -1168,6 +1193,14 @@ impl RetailOptionsProfile {
                 (
                     "SuperweaponBuildingTimers",
                     format_bool(self.superweapon_building_timers).to_string(),
+                ),
+                (
+                    "ExperimentalMaster",
+                    format_bool(self.experimental_master).to_string(),
+                ),
+                (
+                    "SidebarSixTabs",
+                    format_bool(self.sidebar_six_tabs).to_string(),
                 ),
                 (
                     "TerrainDeformation",
@@ -1453,6 +1486,9 @@ impl RetailOptionsProfile {
     pub(crate) fn mouse_wheel_zoom(&self) -> bool {
         self.mouse_wheel_zoom
     }
+    pub(crate) fn scroll_wheel_queue(&self) -> bool {
+        self.scroll_wheel_queue
+    }
     #[cfg(target_os = "android")]
     pub(crate) fn touch_controls(&self) -> bool {
         self.touch_controls
@@ -1609,6 +1645,11 @@ impl RetailOptionsProfile {
     pub(crate) fn superweapon_building_timers(&self) -> bool {
         self.superweapon_building_timers
     }
+    /// Whether the six-tab sidebar draws: its box under the experimental
+    /// master switch.
+    pub(crate) fn effective_six_tabs(&self) -> bool {
+        self.experimental_master && self.sidebar_six_tabs
+    }
 
     /// Whether an Options page box shows ticked from the profile: false for
     /// Full Screen and the FPS readout, which it does not store.
@@ -1686,6 +1727,7 @@ macro_rules! stored_box {
             #[cfg(target_os = "android")]
             C::Ra2Mode => $($borrow)+ $profile.ra2_mode,
             C::MouseWheelZoom => $($borrow)+ $profile.mouse_wheel_zoom,
+            C::ScrollWheelQueue => $($borrow)+ $profile.scroll_wheel_queue,
             #[cfg(target_os = "android")]
             C::TouchControls => $($borrow)+ $profile.touch_controls,
             C::RightClickOrders => $($borrow)+ $profile.right_click_orders,
@@ -1712,6 +1754,8 @@ macro_rules! stored_box {
             C::OriginalAi => $($borrow)+ $profile.original_ai,
             C::CompactSuperTimers => $($borrow)+ $profile.compact_super_timers,
             C::GroupedSuperTimers => $($borrow)+ $profile.grouped_super_timers,
+            C::ExperimentalMaster => $($borrow)+ $profile.experimental_master,
+            C::SidebarSixTabs => $($borrow)+ $profile.sidebar_six_tabs,
         })
     }};
 }
@@ -2775,6 +2819,30 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
     }
 
     #[test]
+    fn scroll_wheel_queue_preference_defaults_off_and_round_trips() {
+        let startup = RetailStartupOptions::default();
+        assert!(
+            !load_snapshot(&startup, b"")
+                .retained_profile
+                .scroll_wheel_queue
+        );
+        let input = b"[VERA]\nScrollWheelQueue=yes\nUnowned=keep\n";
+        let mut profile = load_snapshot(&startup, input).retained_profile;
+        assert!(profile.scroll_wheel_queue);
+        let written = profile.transform_settings(input);
+        assert!(
+            load_snapshot(&startup, &written)
+                .retained_profile
+                .scroll_wheel_queue
+        );
+        profile.scroll_wheel_queue = false;
+        let written = profile.transform_settings(&written);
+        let reloaded = load_snapshot(&startup, &written).retained_profile;
+        assert!(!reloaded.scroll_wheel_queue);
+        assert!(String::from_utf8_lossy(&written).contains("Unowned=keep"));
+    }
+
+    #[test]
     fn right_click_orders_preference_defaults_off_and_round_trips() {
         let startup = RetailStartupOptions::default();
         assert!(
@@ -3235,5 +3303,18 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         profile.skirmish_cheats = false;
         let disabled = read(&profile.transform_settings(&written));
         assert!(!disabled.terrain_deformation && !disabled.skirmish_cheats);
+    }
+
+    #[test]
+    fn six_tabs_need_the_master_switch_and_both_keys_round_trip() {
+        let startup = RetailStartupOptions::default();
+        let read = |bytes: &[u8]| load_snapshot(&startup, bytes).retained_profile;
+        assert!(!read(b"").effective_six_tabs(), "both default off");
+        let mut profile = read(b"[VERA]\nExperimentalMaster=no\nSidebarSixTabs=yes\n");
+        assert!(profile.sidebar_six_tabs, "the box keeps its tick");
+        assert!(!profile.effective_six_tabs(), "the master switch is off");
+        profile.experimental_master = true;
+        let reloaded = read(&profile.transform_settings(b""));
+        assert!(reloaded.experimental_master && reloaded.effective_six_tabs());
     }
 }

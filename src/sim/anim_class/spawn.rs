@@ -714,12 +714,7 @@ impl Simulation {
         )
     }
 
-    /// `AnimExt::CreateRandomAnim`'s construction half: a new anim at
-    /// `world_coord` with the `AnimClass` constructor defaults (`loop=1`,
-    /// flags `0x600`) and `owner_house` installed through the same
-    /// `SetAnimOwnerHouseKind(..., false, true)` tail the combat producer
-    /// uses for `SetOwnerObject`. `invoker` is retained for the native call's
-    /// invoker house; this owner keeps the invoker House.
+    /// [`spawn_owned_anim`] on this world's owners.
     pub(crate) fn spawn_owned_anim(
         &mut self,
         rules: &RuleSet,
@@ -729,46 +724,26 @@ impl Simulation {
         owner_object: Option<u64>,
         invoker: Option<u64>,
     ) -> Option<AnimId> {
-        let (rx, ry, sub_x, sub_y, z) = world_coord.to_cell_sub_z();
-        let descriptor = AnimClassSpawnDescriptor {
-            draw_flags: 0x600,
-            owner: owner_object,
-            ..AnimClassSpawnDescriptor::new(type_name, rx, ry, sub_x, sub_y, z)
-        };
-        let id = self
-            .spawn_anim_at_world(rules, descriptor, world_coord)
-            .ok()?;
-        self.substrate.set_anim_owner_house(id, owner_house);
-        self.substrate
-            .set_anim_invoker(id, invoker, Some(owner_house));
-        Some(id)
-    }
-
-    /// `AnimExt::CreateRandomAnim`'s name/random half: only names with a
-    /// declared `[AnimTypes]` type take part in `RandomRanged(0, size - 1)`.
-    pub(crate) fn spawn_random_owned_anim(
-        &mut self,
-        rules: &RuleSet,
-        names: &[String],
-        world_coord: AnimWorldCoord,
-        owner_house: InternedId,
-        owner_object: Option<u64>,
-        invoker: Option<u64>,
-    ) -> Option<AnimId> {
-        let anims: Vec<&str> = names
-            .iter()
-            .map(String::as_str)
-            .filter(|name| rules.has_anim_type(name))
-            .collect();
-        if anims.is_empty() {
-            return None;
-        }
-        let pick = self
-            .scenario_rng
-            .next_range_i32_inclusive(0, anims.len() as i32 - 1) as usize;
-        let name = anims[pick];
-        let type_name = self.interner.intern(name);
-        self.spawn_owned_anim(
+        spawn_owned_anim(
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &mut self.terrain_objects,
+            &self.ore_growth_config,
+            &mut self.ore_growth_state,
+            &self.session,
+            &mut self.scenario_rng,
+            &mut self.native_unique_ids,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            &mut self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            &mut self.map.overlay_grid,
+            &mut self.map.smudge_grid,
+            &mut self.dirty_cells,
+            &mut self.alpha_shapes,
             rules,
             type_name,
             world_coord,
@@ -777,6 +752,97 @@ impl Simulation {
             invoker,
         )
     }
+}
+
+/// `AnimExt::CreateRandomAnim`'s construction half: a new anim at
+/// `world_coord` with the `AnimClass` constructor defaults (`loop=1`,
+/// flags `0x600`) and `owner_house` installed through the same
+/// `SetAnimOwnerHouseKind(..., false, true)` tail the combat producer
+/// uses for `SetOwnerObject`. `invoker` is retained for the native call's
+/// invoker house; this owner keeps the invoker House.
+pub(crate) fn spawn_owned_anim(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut crate::sim::rng::SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    rules: &RuleSet,
+    type_name: InternedId,
+    world_coord: AnimWorldCoord,
+    owner_house: InternedId,
+    owner_object: Option<u64>,
+    invoker: Option<u64>,
+) -> Option<AnimId> {
+    let (rx, ry, sub_x, sub_y, z) = world_coord.to_cell_sub_z();
+    let descriptor = AnimClassSpawnDescriptor {
+        draw_flags: 0x600,
+        owner: owner_object,
+        ..AnimClassSpawnDescriptor::new(type_name, rx, ry, sub_x, sub_y, z)
+    };
+    let id = spawn_anim_at_world(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        alpha_shapes,
+        rules,
+        descriptor,
+        world_coord,
+    )
+    .ok()?;
+    substrate.set_anim_owner_house(id, owner_house);
+    substrate.set_anim_invoker(id, invoker, Some(owner_house));
+    Some(id)
+}
+
+/// `AnimExt::CreateRandomAnim`'s name/random half: only names with a
+/// declared `[AnimTypes]` type take part in `RandomRanged(0, size - 1)`,
+/// one Scenario draw, and none is drawn when no name qualifies. The
+/// construction half is [`spawn_owned_anim`].
+pub(crate) fn pick_random_anim_type(
+    interner: &mut StringInterner,
+    rng: &mut crate::sim::rng::SimRng,
+    rules: &RuleSet,
+    names: &[String],
+) -> Option<InternedId> {
+    let anims: Vec<&str> = names
+        .iter()
+        .map(String::as_str)
+        .filter(|name| rules.has_anim_type(name))
+        .collect();
+    if anims.is_empty() {
+        return None;
+    }
+    let pick = rng.next_range_i32_inclusive(0, anims.len() as i32 - 1) as usize;
+    Some(interner.intern(anims.get(pick)?))
 }
 
 pub fn spawn_anim_at_world(
