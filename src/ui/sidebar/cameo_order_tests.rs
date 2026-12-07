@@ -16,27 +16,6 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 use std::fmt::Write;
 
-impl CameoStrips {
-    /// These older strip-only fixtures supply admitted object identities;
-    /// they deliberately do not exercise Building/House admission.
-    pub(crate) fn reconcile_fixture(
-        &mut self,
-        candidates: &[Cameo],
-        rows: usize,
-        recheck: bool,
-        ares: bool,
-    ) -> super::cameo_order::CameoReconcile {
-        let additions: Vec<_> = candidates
-            .iter()
-            .filter_map(|item| match item.id {
-                CameoId::Object(id) if item.available => Some(id),
-                _ => None,
-            })
-            .collect();
-        self.reconcile(candidates, rows, recheck, &additions, ares)
-    }
-}
-
 fn corpus() -> &'static Value {
     let corpus = crate::test_fixture::json("tools/sidebar_oracle/cameo_order.json");
     assert_eq!(corpus["schema"], 1);

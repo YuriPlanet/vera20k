@@ -16,7 +16,7 @@ fn main() {
     test_group_cfgs::emit();
     multiplayer_build_identity();
     source_location();
-    shipped_languages();
+    language_folder();
     font_coverage();
 
     // Build scripts run on the host; inspect Cargo's target for cross-builds.
@@ -130,65 +130,17 @@ fn source_location() {
     println!("cargo::rustc-env=VERA20K_BUILD_COMMIT={commit}");
 }
 
-/// The language files VERA ships (`src/i18n/vera20k.<tag>.ini`), which
-/// src/i18n/mod.rs compiles in: shipping a language is adding its file.
-/// English, which holds every label, comes first. An installer's build sets
-/// `VERA20K_LANGUAGE_FOLDER` and compiles in only English, and no fonts beyond
-/// what English needs (the `language_folder` cfg): the installer puts the rest
-/// in a folder (.github/release/languages.sh), where they can be removed after
-/// the build.
-fn shipped_languages() {
-    const DIRECTORY: &str = "src/i18n";
-    println!("cargo::rerun-if-changed={DIRECTORY}");
+/// An installer's build sets `VERA20K_LANGUAGE_FOLDER`: it compiles in only
+/// English (`src/i18n_build.rs`), and no fonts beyond what English needs (the
+/// `language_folder` cfg, src/render/text_engine/fonts.rs); the installer puts
+/// the rest in a folder (.github/release/languages.sh), where they can be
+/// removed after the build.
+fn language_folder() {
     println!("cargo::rerun-if-env-changed=VERA20K_LANGUAGE_FOLDER");
     println!("cargo::rustc-check-cfg=cfg(language_folder)");
-    let mut tags: Vec<String> = std::fs::read_dir(DIRECTORY)
-        .expect("read src/i18n")
-        .filter_map(|entry| {
-            let name = entry.expect("read src/i18n entry").file_name();
-            let name = name.to_str()?;
-            Some(
-                name.strip_prefix("vera20k.")?
-                    .strip_suffix(".ini")?
-                    .to_owned(),
-            )
-        })
-        .collect();
-    tags.sort_by_key(|tag| (tag != "en", tag.clone()));
-    assert_eq!(
-        tags.first().map(String::as_str),
-        Some("en"),
-        "src/i18n needs vera20k.en.ini"
-    );
     if std::env::var_os("VERA20K_LANGUAGE_FOLDER").is_some() {
         println!("cargo::rustc-cfg=language_folder");
-        tags.truncate(1);
     }
-    let mut code = String::from("pub(super) const FILES: &[(&str, &str)] = &[\n");
-    for tag in &tags {
-        code.push_str(&format!(
-            "    ({tag:?}, include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/{DIRECTORY}/vera20k.{tag}.ini\"))),\n"
-        ));
-    }
-    code.push_str("];\n");
-    // The optional files beside a language's text, for the languages that
-    // have them (src/i18n/mod.rs).
-    for (constant, suffix) in [("SUBTITLES", "subtitles.txt"), ("CAMEO_LABELS", "cameos")] {
-        code.push_str(&format!(
-            "pub(super) const {constant}: &[(&str, &[u8])] = &[\n"
-        ));
-        for tag in &tags {
-            let file = format!("{DIRECTORY}/vera20k.{tag}.{suffix}");
-            if std::path::Path::new(&file).exists() {
-                code.push_str(&format!(
-                    "    ({tag:?}, include_bytes!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/{file}\")) as &[u8]),\n"
-                ));
-            }
-        }
-        code.push_str("];\n");
-    }
-    let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").expect("Cargo sets OUT_DIR"));
-    std::fs::write(out.join("shipped_languages.rs"), code).expect("write shipped_languages.rs");
 }
 
 /// What each font in `src/render/fonts` draws, for the browser build, which

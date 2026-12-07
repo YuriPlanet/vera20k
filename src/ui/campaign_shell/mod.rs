@@ -22,7 +22,7 @@
 //! `CampaignList=yes` Ares lists the campaigns instead ([`ares_list`]).
 
 pub mod ares_list;
-pub(crate) mod catalog;
+pub mod catalog;
 
 use crate::util::time::{Duration, Instant};
 

@@ -171,7 +171,8 @@ Houses and projectile fallback Houses keep their saved state.
 Run the menu and compatibility tests with this command.
 
 ```sh
-python -m tools.cargo_run -- test --locked -p vera20k --no-default-features --lib app::persistence::resource_load::release_save_tests:: -- app::persistence::save_write_tests:: ui::shell::saved_file_input:: i18n::tests::shipped_languages_are_complete
+python -m tools.cargo_run -- test --locked -p vera20k --no-default-features --lib app::persistence::resource_load::release_save_tests:: -- app::persistence::save_write_tests::
+python -m tools.cargo_run -- test --locked -p vera20k-ui -p vera20k-i18n --lib -- ui::shell::saved_file_input:: i18n::tests::shipped_languages_are_complete
 ```
 
 The tests use redistributable authored data. They exercise the desktop

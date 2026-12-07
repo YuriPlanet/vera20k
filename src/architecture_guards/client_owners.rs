@@ -36,7 +36,7 @@
 //!   fields private and its state changed through its operations, and
 //!   [`OPEN_SLOTS`] is empty.
 //!
-//! The scans read the client crate's (`vera20k`) production text: test items
+//! The scans read the client's production text (see [`CLIENT`]): test items
 //! are stripped as the other scans strip them ([`strip_test_items`]), and
 //! items gated otherwise (the browser, a platform, a tool feature) stay,
 //! since some build compiles them.
@@ -53,7 +53,9 @@ use super::{
     struct_definitions, test_gated_files, trait_blocks, visibility_precedes,
 };
 
-/// The client crate's (`vera20k`) sources under `src/`.
+/// The client's sources under `src/`: the client crate's (`vera20k`) and
+/// those of the crates split from it (`vera20k-i18n`, `vera20k-ui`), which
+/// keep its layering.
 const CLIENT: &[&str] = &[
     "app/",
     "asset_tools/",
@@ -89,6 +91,7 @@ const OTHER_SOURCES: &[&str] = &[
     "bin/snapshot-layout.rs",
     "core_build.rs",
     "headless_scenario/",
+    "i18n_build.rs",
     "ice_build.rs",
     "test_fixture.rs",
     "test_group_cfgs.rs",
