@@ -1230,6 +1230,11 @@ pub struct Simulation {
     /// Resolved TeamClass/ScriptType runtime; scenario INI parsing remains a
     /// separate refused boundary until its record grammar is evidenced.
     pub(crate) team_script_vm: Forked<TeamScriptVm>,
+    /// Phobos `ScenarioExt::AutoDeathObjects`: limboed types whose behavior is
+    /// set. Ares initial-payload admissions register them; the scenario sweep
+    /// visits them each frame. Saved and hashed.
+    #[serde(default)]
+    pub(crate) auto_death_objects: Forked<Vec<u64>>,
     /// The HouseClass array: each House's state and registration order.
     pub(crate) houses: Forked<crate::sim::houses::Houses>,
     /// Derived movement inputs reused across object turns (blocker plane).

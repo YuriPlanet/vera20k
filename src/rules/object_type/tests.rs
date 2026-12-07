@@ -618,3 +618,32 @@ fn techno_category_uses_native_names_and_current_default_per_pass() {
         TechnoTypeCategory::Unknown
     );
 }
+
+#[test]
+fn health_bar_switches_bind_and_open_the_phobos_switch() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::ruleset::RuleSet;
+
+    let stock = RuleSet::from_ini(&IniFile::from_str(
+        "[VehicleTypes]\n0=TEST\n[TEST]\nStrength=100\n",
+    ))
+    .expect("stock object");
+    let stock = stock.object("TEST").expect("stock TEST");
+    assert!(!stock.health_bar_permanent());
+    assert!(!stock.health_bar_hide());
+    assert!(!stock.health_bar_hide_pips());
+    assert!(!stock.health_bar_permanent_pip_scale());
+
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[VehicleTypes]\n0=TEST\n[TEST]\nStrength=100\n\
+         HealthBar.Permanent=yes\nHealthBar.Hide=yes\n\
+         HealthBar.HidePips=yes\nHealthBar.Permanent.PipScale=yes\n",
+    ))
+    .expect("health bar switches");
+    assert!(rules.phobos(), "a HealthBar key opens the runtime switch");
+    let object = rules.object("TEST").expect("TEST");
+    assert!(object.health_bar_permanent());
+    assert!(object.health_bar_hide());
+    assert!(object.health_bar_hide_pips());
+    assert!(object.health_bar_permanent_pip_scale());
+}

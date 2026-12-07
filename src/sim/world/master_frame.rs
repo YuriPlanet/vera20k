@@ -607,15 +607,23 @@ impl Simulation {
                 overlay_registry,
             ),
             // `BombListClass::UpdateAll` follows growth and spread (0x0055B4E1).
-            FrameStep::BombList => Self::bomb_list_update(
-                &self.interner,
-                &mut self.substrate,
-                &self.houses,
-                &self.map.resolved_terrain,
-                &mut self.bombs,
-                &mut self.sound_events,
-                rules,
-            ),
+            FrameStep::BombList => {
+                // Phobos `LogicClass_Update_BeforeAll` (hook 0x55B4E1) runs
+                // `ScenarioExt::UpdateAutoDeathObjectsInLimbo`
+                // (`Ext/Scenario/Body.cpp:101-110`, `:293-301`) before the
+                // object pass; a limboed Ares initial payload is absent from
+                // the live walk, so this sweep is its only AutoDeath visit.
+                self.update_auto_death_objects_in_limbo(rules, effects);
+                Self::bomb_list_update(
+                    &self.interner,
+                    &mut self.substrate,
+                    &self.houses,
+                    &self.map.resolved_terrain,
+                    &mut self.bombs,
+                    &mut self.sound_events,
+                    rules,
+                )
+            }
             FrameStep::Kamikaze => self.kamikaze_update(rules, effects),
             FrameStep::TeamScript => self.run_team_ai_pass(rules, overlay_registry, effects),
             FrameStep::DiskLasers => {

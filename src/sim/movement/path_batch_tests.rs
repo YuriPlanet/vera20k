@@ -488,8 +488,10 @@ fn registrations_survive_a_save_and_answers_do_not() {
 }
 
 /// A movement worker's deferral answer ([`deferred_path_request`]) is the
-/// request the serial registration pushes, left-outs included, and asking
-/// again with it answers the same, so a pure commit pushes it as it is.
+/// request the serial registration pushes, left-outs included, so a pure
+/// commit pushes it as it is; asked again with an answer that is no
+/// recursion, it answers the same, as a code-2 re-path's commit asks. A
+/// refused step's recursion waits in neither: it searches in its own call.
 #[test]
 fn a_deferral_answer_is_the_request_the_registration_pushes() {
     let rules = rules();
@@ -532,15 +534,18 @@ fn a_deferral_answer_is_the_request_the_registration_pushes() {
     // An unclaimed answer is taken, not waited for.
     assert_eq!(answer(&sim, infantry, CODE2), None);
     assert!(!register(&mut sim, infantry, CODE2));
+    for request in [
+        WaitingRequest::RetryRecursion,
+        WaitingRequest::StraightReentry { allow_retry: true },
+    ] {
+        assert_eq!(answer(&sim, tank, request), None, "{request:?}");
+        assert!(!register(&mut sim, tank, request), "{request:?}");
+    }
     for (id, request, registered) in [
         (tank, CODE2, URGENT),
         (tank, WaitingRequest::NoQueue, WaitingRequest::NoQueue),
-        (
-            tank,
-            WaitingRequest::RetryRecursion,
-            WaitingRequest::RetryRecursion,
-        ),
         (infantry, CODE2, CODE2),
+        // A save of a build whose recursions waited left this one out.
         (
             infantry,
             WaitingRequest::NoQueue,
@@ -548,52 +553,241 @@ fn a_deferral_answer_is_the_request_the_registration_pushes() {
         ),
     ] {
         assert_eq!(answer(&sim, id, request), Some(registered), "{request:?}");
-        assert_eq!(answer(&sim, id, registered), Some(registered), "again");
+        if !registered.is_recursion() {
+            assert_eq!(answer(&sim, id, registered), Some(registered), "again");
+        }
         assert!(register(&mut sim, id, request));
         let pending = &sim.path_batch.as_ref().unwrap().pending;
         assert_eq!(pending.last(), Some(&(id, registered)));
     }
 }
 
-/// The request that takes a Drive retry recursion's answer resumes with the
-/// retry spent. An enemy that takes the route's first cell after the search
-/// refuses the unarmed tank (code 7, Unit 0x0073FB71..0x0073FB90), and with
-/// the retry spent it stops (0x4B3C26..0x4B3C62) instead of retrying again
-/// (0x4B3BF6..0x4B3C21, then 0x4B4541).
+const NORTH_EAST_STEP: u8 = 1;
+const SOUTH_EAST_STEP: u8 = 3;
+
+/// The cell a coordinate lies in.
+fn cell_of(coord: DriveCoord) -> (i32, i32) {
+    (coord.x / 256, coord.y / 256)
+}
+
+/// Walk's Process for `id`, as the object pass runs it.
+fn process_walk(sim: &mut Simulation, rules: &RuleSet, id: u64) {
+    sim.process_active_locomotor(
+        id,
+        rules,
+        &mut crate::sim::world::ObjectAiCtx {
+            effects: FrameEffects::default(),
+            overlay_registry: Some(rules.overlay_registry()),
+        },
+    )
+    .expect("Process runs");
+}
+
+/// Drive's outer `Process_Movement` for `id`.
+fn process_drive(sim: &mut Simulation, rules: &RuleSet, id: u64) {
+    sim.run_track_process_movement(
+        id,
+        super::super::track_process::TrackFamily::Drive,
+        super::super::track_fresh::ProcessMovementArgs::OUTER,
+        rules,
+        &mut FrameEffects::default(),
+    )
+    .expect("Process_Movement runs");
+}
+
+/// The cell the Drive Foot's current track heads for, if it is on one.
+fn drive_head_cell(sim: &Simulation, id: u64) -> Option<(i32, i32)> {
+    sim.substrate
+        .entities
+        .get(id)?
+        .locomotor
+        .as_ref()?
+        .track_head(super::super::track_process::TrackFamily::Drive)
+        .map(cell_of)
+}
+
+/// Sends `tank`, which stands at (10,10) facing east, to `destination` with
+/// batching on, lets its first route's request wait, and, when `saved` names
+/// a recursion, waits it as that recursion instead, as a save of a build
+/// whose recursions waited holds one. The batch then answers it.
+fn answered_first_route(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    tank: u64,
+    destination: (u16, u16),
+    saved: Option<WaitingRequest>,
+) {
+    send(sim, rules, tank, destination);
+    rolling(sim, tank, EAST);
+    batch_path_searches(&mut sim.path_batch);
+    process_drive(sim, rules, tank);
+    let pending = &mut sim.path_batch.as_mut().unwrap().pending;
+    assert_eq!(*pending, [(tank, WaitingRequest::NoQueue)]);
+    if let Some(request) = saved {
+        pending[0].1 = request;
+    }
+    sim.answer_batched_work(rules, None);
+}
+
+/// An unarmed tank at (10,10) sent to (12,10), whose first route the batch
+/// answers straight east before an enemy that cannot move takes (11,10), so
+/// the enemy refuses the answered route's first step (code 7, Unit
+/// 0x0073FB71..0x0073FB90 refuses only an unarmed Unit).
+fn refused_first_step(rules: &RuleSet, saved: Option<WaitingRequest>) -> (Simulation, u64) {
+    let (mut sim, _) = arena(rules);
+    let tank = spawn(&mut sim, rules, "TANK", (10, 10));
+    answered_first_route(&mut sim, rules, tank, (12, 10), saved);
+    sim.spawn_object_at_height("STUCK", "Russians", 11, 10, 0, 0, rules)
+        .expect("spawns");
+    (sim, tank)
+}
+
+/// A HUT at (11,11) and an enemy that cannot move at (12,11) leave an armed
+/// tank at (10,10) sent to (12,11) one two-step route, east and then
+/// south-east into the enemy, which refuses the turn with code 5
+/// (0x0073FB71..0x0073FB90 refuses only an unarmed Unit). The batch has
+/// answered that route.
+fn refused_turn(rules: &RuleSet, saved: Option<WaitingRequest>) -> (Simulation, u64) {
+    let (mut sim, _) = arena(rules);
+    spawn(&mut sim, rules, "HUT", (11, 11));
+    sim.spawn_object_at_height("STUCK", "Russians", 12, 11, 0, 0, rules)
+        .expect("spawns");
+    let tank = spawn(&mut sim, rules, "GUNTANK", (10, 10));
+    answered_first_route(&mut sim, rules, tank, (12, 11), saved);
+    (sim, tank)
+}
+
+/// A Drive retry recursion searches in its own call, as native's does, so a
+/// tank whose first step is refused finds its way round in the same frame:
+/// the refusal retries (0x4B3BF6..0x4B3C21, then the 0x4B4541 tail, which
+/// expires the timer), the retry's Process_Movement(0, 0) makes the no-queue
+/// request (0x4B4552), whose search sees the enemy, and the tank turns toward
+/// the new route's first step (0x4B3408..0x4B3458). Its next Process starts
+/// along that route.
 #[test]
-fn a_drive_retry_recursion_answer_resumes_with_the_retry_spent() {
-    use super::super::track_fresh::ProcessMovementArgs;
-    use super::super::track_process::TrackFamily;
+fn a_drive_retry_recursion_searches_in_its_own_call() {
+    let rules = rules();
+    let (mut sim, tank) = refused_first_step(&rules, None);
+    let steps = search_steps();
+    process_drive(&mut sim, &rules, tank);
+
+    let batch = sim.path_batch.as_ref().unwrap();
+    assert!(batch.pending.is_empty(), "the recursion does not wait");
+    assert_eq!(batch.used, [1, 0], "only the first request took an answer");
+    assert!(
+        search_steps() > steps,
+        "the recursion searches in its own call"
+    );
+    let frame = sim.session.binary_frame();
+    let foot = sim.substrate.entities.get(tank).unwrap();
+    let route = foot.navigation.path_replay().remaining_directions();
+    assert!(
+        matches!(
+            route,
+            [NORTH_EAST_STEP, SOUTH_EAST_STEP] | [SOUTH_EAST_STEP, NORTH_EAST_STEP]
+        ),
+        "the new route goes round the enemy: {route:?}"
+    );
+    assert_eq!(
+        foot.body_facing_current(frame),
+        u16::from(route[0]) << 13,
+        "the tank turns toward the new route's first step"
+    );
+    process_drive(&mut sim, &rules, tank);
+    assert_eq!(
+        drive_head_cell(&sim, tank),
+        Some((12, 10)),
+        "the next Process starts along the new route"
+    );
+}
+
+/// Drive's second-stage code-4/5 re-entry, Process_Movement(1, 1) once it
+/// cleared the path (0x4B41B3..0x4B41F7), searches in its own call, as
+/// native's does, and the new route's first track runs straight
+/// (0x4B3F7D..0x4B3F93) instead of turning into the same refusal.
+#[test]
+fn a_drive_reentry_runs_the_new_route_straight_in_its_own_call() {
+    let rules = rules();
+    let (mut sim, tank) = refused_turn(&rules, None);
+    let steps = search_steps();
+    process_drive(&mut sim, &rules, tank);
+
+    let batch = sim.path_batch.as_ref().unwrap();
+    assert!(batch.pending.is_empty(), "the re-entry does not wait");
+    assert_eq!(batch.used, [1, 0], "only the first request took an answer");
+    assert!(
+        search_steps() > steps,
+        "the re-entry searches in its own call"
+    );
+    let foot = sim.substrate.entities.get(tank).unwrap();
+    assert_eq!(
+        foot.navigation.path_replay().remaining_directions(),
+        [SOUTH_EAST_STEP],
+        "the straight track takes one word"
+    );
+    assert_eq!(drive_head_cell(&sim, tank), Some((11, 10)));
+}
+
+/// Walk's admission retry, Process(0) (0x75B716, 0x75BABB, 0x75BC04),
+/// searches in its own call, as native's does, so an unarmed infantryman
+/// whose answered route runs into an enemy that cannot move finds his way
+/// round in the same frame.
+#[test]
+fn a_walk_retry_recursion_searches_in_its_own_call() {
     let rules = rules();
     let (mut sim, _) = arena(&rules);
-    let tank = spawn(&mut sim, &rules, "TANK", (10, 10));
-    send(&mut sim, &rules, tank, (12, 10));
-    rolling(&mut sim, tank, EAST);
+    let infantry = spawn(&mut sim, &rules, "E1", (10, 14));
+    send(&mut sim, &rules, infantry, (12, 14));
     batch_path_searches(&mut sim.path_batch);
-    let process = |sim: &mut Simulation, args| {
-        sim.run_track_process_movement(
-            tank,
-            TrackFamily::Drive,
-            args,
-            &rules,
-            &mut FrameEffects::default(),
-        )
-        .expect("Process_Movement runs");
-    };
-    let retry = ProcessMovementArgs {
-        allow_retry: false,
-        force_single: false,
-    };
-    process(&mut sim, retry);
+    process_walk(&mut sim, &rules, infantry);
     assert_eq!(
         sim.path_batch.as_ref().unwrap().pending,
-        [(tank, WaitingRequest::RetryRecursion)]
+        [(infantry, WaitingRequest::NoQueue)]
     );
-
     sim.answer_batched_work(&rules, None);
-    sim.spawn_object_at_height("STUCK", "Russians", 11, 10, 0, 0, &rules)
+    sim.spawn_object_at_height("STUCK", "Russians", 11, 14, 0, 0, &rules)
         .expect("spawns");
-    process(&mut sim, ProcessMovementArgs::OUTER);
+    let steps = search_steps();
+    process_walk(&mut sim, &rules, infantry);
+
+    let batch = sim.path_batch.as_ref().unwrap();
+    assert!(
+        batch.pending.is_empty(),
+        "the recursion does not wait: {:?}",
+        batch.pending
+    );
+    assert_eq!(batch.used, [1, 0], "only the first request took an answer");
+    assert!(
+        search_steps() > steps,
+        "the recursion searches in its own call"
+    );
+    let foot = sim.substrate.entities.get(infantry).unwrap();
+    let route = foot.navigation.path_replay().directions();
+    assert!(
+        matches!(
+            route,
+            [NORTH_EAST_STEP, SOUTH_EAST_STEP] | [SOUTH_EAST_STEP, NORTH_EAST_STEP]
+        ),
+        "the new route goes round the enemy: {route:?}"
+    );
+}
+
+/// A retry recursion waiting in a save of a build whose recursions waited
+/// resumes with the retry spent when its request takes the answer: the enemy
+/// refuses the answered route's first step, and with the retry spent the
+/// tank stops (0x4B3C26..0x4B3C62) instead of retrying again.
+#[test]
+fn a_saved_retry_recursion_resumes_with_the_retry_spent() {
+    let rules = rules();
+    let (mut sim, tank) = refused_first_step(&rules, Some(WaitingRequest::RetryRecursion));
+    let steps = search_steps();
+    process_drive(&mut sim, &rules, tank);
+
+    assert_eq!(
+        search_steps(),
+        steps,
+        "the resumed request searches no more"
+    );
     let foot = sim.substrate.entities.get(tank).unwrap();
     assert_eq!(foot.navigation.nav_com(), None, "the refused step stops it");
     assert!(
@@ -602,48 +796,23 @@ fn a_drive_retry_recursion_answer_resumes_with_the_retry_spent() {
     );
 }
 
-/// The request that takes the answer to Drive's second-stage code-4/5
-/// re-entry, Process_Movement(1, 1) once it cleared the path
-/// (0x4B41B3..0x4B41F7), resumes with argument 3 set, so the new route's
-/// first track runs straight (0x4B3F7D..0x4B3F93) instead of turning into the
-/// same refusal. A HUT leaves the armed tank one two-step route, east and
-/// then south-east into an enemy, which refuses it with code 5
-/// (0x0073FB71..0x0073FB90 refuses only an unarmed Unit).
+/// A code-4/5 re-entry waiting in a save of a build whose recursions waited
+/// resumes with argument 3 set when its request takes the answer, so the new
+/// route's first track runs straight. Without the resume, the answered
+/// route's turn would be refused again and the re-entry would search.
 #[test]
-fn a_drive_reentry_answer_runs_the_new_route_straight() {
-    use super::super::track_fresh::ProcessMovementArgs;
-    use super::super::track_process::TrackFamily;
-    const SOUTH_EAST_STEP: u8 = 3;
+fn a_saved_reentry_runs_the_new_route_straight() {
     let rules = rules();
-    let (mut sim, _) = arena(&rules);
-    spawn(&mut sim, &rules, "HUT", (11, 11));
-    sim.spawn_object_at_height("STUCK", "Russians", 12, 11, 0, 0, &rules)
-        .expect("spawns");
-    let tank = spawn(&mut sim, &rules, "GUNTANK", (10, 10));
-    send(&mut sim, &rules, tank, (12, 11));
-    rolling(&mut sim, tank, EAST);
-    batch_path_searches(&mut sim.path_batch);
-    let process = |sim: &mut Simulation| {
-        sim.run_track_process_movement(
-            tank,
-            TrackFamily::Drive,
-            ProcessMovementArgs::OUTER,
-            &rules,
-            &mut FrameEffects::default(),
-        )
-        .expect("Process_Movement runs");
-    };
-    process(&mut sim);
-    sim.answer_batched_work(&rules, None);
-    process(&mut sim);
-    assert_eq!(
-        sim.path_batch.as_ref().unwrap().pending,
-        [(tank, WaitingRequest::StraightReentry { allow_retry: true })],
-        "the second cell refused the turn and the re-entry waits"
-    );
+    let reentry = WaitingRequest::StraightReentry { allow_retry: true };
+    let (mut sim, tank) = refused_turn(&rules, Some(reentry));
+    let steps = search_steps();
+    process_drive(&mut sim, &rules, tank);
 
-    sim.answer_batched_work(&rules, None);
-    process(&mut sim);
+    assert_eq!(
+        search_steps(),
+        steps,
+        "the resumed request searches no more"
+    );
     let foot = sim.substrate.entities.get(tank).unwrap();
     assert_eq!(
         foot.navigation.path_replay().remaining_directions(),

@@ -312,6 +312,7 @@ impl Simulation {
             bale_events: Default::default(),
             bunker_wall_events: Default::default(),
             team_script_vm: Forked::new(TeamScriptVm::default()),
+            auto_death_objects: Forked::new(Vec::new()),
             houses: Forked::new(crate::sim::houses::Houses::default()),
             map: WorldMap::new(),
             radiation: Forked::new(crate::sim::radiation::RadiationState::default()),
