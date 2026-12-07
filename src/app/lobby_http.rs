@@ -22,8 +22,14 @@ pub const PROBE_USER_AGENT: &str = concat!("VERA20k/", env!("VERA20K_VERSION"), 
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 pub fn lobby_base_url() -> Result<String> {
     let base = std::env::var("VERA20K_LOBBY_URL").unwrap_or_else(|_| DEFAULT_LOBBY_URL.to_owned());
+    // Local e2e test switch only (test/dropship-online): a loopback HTTP lobby.
+    let loopback = ["http://127.0.0.1:", "http://localhost:"]
+        .iter()
+        .any(|prefix| base.starts_with(prefix));
+    let rest = base.split_once("://").map_or("", |(_, rest)| rest);
     ensure!(
-        base.starts_with("https://") && !base[8..].chars().any(|ch| matches!(ch, '@' | '?' | '#')),
+        (base.starts_with("https://") || loopback)
+            && !rest.chars().any(|ch| matches!(ch, '@' | '?' | '#')),
         "the online lobby needs its configured HTTPS service"
     );
     Ok(base)
