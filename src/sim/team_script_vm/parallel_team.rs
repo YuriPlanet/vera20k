@@ -23,6 +23,10 @@
 //! plus a tiny `group_overrides` table updated whenever `team_recruit` recruits
 //! a member and assigns its `object_group`.
 //!
+//! The walk that picks the work also keeps each team's answer to whether it
+//! updates this frame ([`TeamTurns`]), which the pass then takes while the team
+//! is as it was.
+//!
 //! ## Dependency rules
 //! - Part of `sim/team_script_vm/`; takes only narrow component/map borrows and
 //!   never names `Simulation`.
@@ -44,7 +48,8 @@ use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::membership::{RecruitCandidate, entry_short};
 use crate::sim::team_script_vm::team_ai::{
-    compute_team_center_readonly, team_own_turn, team_recruits, team_update_can_wait,
+    can_wait_definition_writes, compute_team_center_readonly, team_own_turn, team_recruits,
+    team_update_can_wait,
 };
 use crate::sim::team_script_vm::{
     TeamMemberTypeIdentity, TeamScriptVm, TeamTarget, TeamTaskForceEntry, member_type_identity,
@@ -96,9 +101,35 @@ pub(super) struct TeamPassPrep {
     raw_occ_writes: u64,
     any_recruited: bool,
     valid: bool,
+    turns: TeamTurns,
+}
+
+/// Whether each team of the pass updates this frame: on its own turn
+/// ([`team_own_turn`]), or when its update cannot wait
+/// ([`team_update_can_wait`]), as it stood when the pass began. Neither the
+/// frame nor a house's human control changes within the pass, so an answer
+/// holds while the team's write stamp ([`super::TeamArray::write_stamp`]) and
+/// the definitions it reads ([`can_wait_definition_writes`]) are as they were.
+#[derive(Default)]
+struct TeamTurns {
+    /// The pass's teams in order.
+    ids: Vec<u64>,
+    /// Each one's write stamp and answer then.
+    answers: Vec<Option<(u64, bool)>>,
+    definition_writes: (u64, u64),
 }
 
 impl TeamPassPrep {
+    /// Whether the team at `at` in the pass updates this frame, as it
+    /// answered at the pass's start, if it is still as it was then.
+    pub(super) fn turn(&self, at: usize, teams: &TeamScriptVm) -> Option<bool> {
+        let turns = &self.turns;
+        let (stamp, runs) = (*turns.answers.get(at)?)?;
+        let unchanged = teams.teams.write_stamp(turns.ids.get(at)?) == Some(stamp)
+            && can_wait_definition_writes(teams) == turns.definition_writes;
+        unchanged.then_some(runs)
+    }
+
     #[inline]
     fn world_unchanged(
         &self,
@@ -202,20 +233,29 @@ impl TeamPassPrep {
     }
 }
 
-/// Build the parallel per-pass team center cache and recruit candidate index.
+/// Build the parallel per-pass team center cache and recruit candidate index,
+/// with each team's answer to whether it updates this frame.
 pub(super) fn prepare_team_pass(view: &TeamPrepView<'_>, team_ids: &[u64]) -> TeamPassPrep {
     let binary_frame = view.session.binary_frame();
     let current_frame = binary_frame as i32;
     let mut center_jobs: Vec<u64> = Vec::new();
     let mut recruit_key_list: Vec<(InternedId, EntityCategory)> = Vec::new();
+    let mut answers = Vec::with_capacity(team_ids.len());
 
     for &team_id in team_ids {
         let Some(team) = view.teams.teams.get(&team_id) else {
+            answers.push(None);
             continue;
         };
-        if !(team_own_turn(view.scan_batch, binary_frame, team_id)
-            || !team_update_can_wait(view.session, view.teams, view.houses, team))
-        {
+        let runs = team_own_turn(view.scan_batch, binary_frame, team_id)
+            || !team_update_can_wait(view.session, view.teams, view.houses, team);
+        answers.push(
+            view.teams
+                .teams
+                .write_stamp(&team_id)
+                .map(|stamp| (stamp, runs)),
+        );
+        if !runs {
             continue;
         }
         if module_claims(
@@ -330,6 +370,11 @@ pub(super) fn prepare_team_pass(view: &TeamPrepView<'_>, team_ids: &[u64]) -> Te
         raw_occ_writes: view.raw_occupation.writes(),
         any_recruited: false,
         valid: true,
+        turns: TeamTurns {
+            ids: team_ids.to_vec(),
+            answers,
+            definition_writes: can_wait_definition_writes(view.teams),
+        },
     }
 }
 
@@ -338,6 +383,7 @@ mod tests {
     use super::*;
     use crate::rules::object_type::ObjectCategory;
     use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
+    use crate::sim::world::Simulation;
     use crate::sim::world::effective_shared_cell_dummy;
 
     fn team_rules() -> RuleSet {
@@ -435,6 +481,7 @@ mod tests {
             raw_occ_writes: sim.substrate.raw_cell_occupation.writes(),
             any_recruited: false,
             valid: true,
+            ..TeamPassPrep::default()
         };
 
         let unit_entries = [TeamTaskForceEntry {
@@ -915,6 +962,153 @@ mod tests {
                 &sim.substrate.raw_cell_occupation,
             )
             .is_none()
+        );
+    }
+
+    /// `count` Russian E1s, each the one member of a formed, full team of one
+    /// TeamType at the first action of a script of `actions`. With the
+    /// script's and the TeamType's names.
+    fn formed_teams(
+        rules: &RuleSet,
+        seed: u64,
+        count: u16,
+        actions: Vec<crate::sim::team_script_vm::TeamScriptAction>,
+    ) -> (Simulation, Vec<u64>, InternedId, InternedId) {
+        use crate::rules::locomotor_type::MovementZone;
+        use crate::sim::team_script_vm::{
+            TeamAiDefinitionSource, TeamLimitScope, TeamScriptDefinition, TeamTaskForceDefinition,
+            TeamTypeDefinition,
+        };
+
+        let mut sim = rival_arena(rules, seed);
+        let members: Vec<u64> = (0..count)
+            .map(|index| {
+                let (x, y) = (8 + index % 8 * 2, 8 + index / 8 * 2);
+                sim.spawn_object("E1", "Russians", x, y, 0, rules).unwrap()
+            })
+            .collect();
+        sim.resolve_type_handles(rules);
+        let owner = sim.interner.intern("Russians");
+        let script = sim.interner.intern("S_FORMED");
+        let task_force = sim.interner.intern("TF_FORMED");
+        let team_type = sim.interner.intern("TT_FORMED");
+        let e1_type = TeamMemberTypeIdentity {
+            category: ObjectCategory::Infantry,
+            id: sim.interner.intern("E1"),
+        };
+        sim.team_script_vm.register_script(TeamScriptDefinition {
+            id: script,
+            source: TeamAiDefinitionSource::FixedAimd,
+            actions,
+        });
+        sim.team_script_vm
+            .register_task_force(TeamTaskForceDefinition {
+                id: task_force,
+                source: TeamAiDefinitionSource::FixedAimd,
+                group: -1,
+                entries: vec![TeamTaskForceEntry {
+                    member_type: e1_type,
+                    count: 1,
+                }],
+            });
+        sim.team_script_vm.register_team_type(TeamTypeDefinition {
+            id: team_type,
+            script_id: script,
+            task_force_id: task_force,
+            priority: 0,
+            is_base_defense: false,
+            suicide: false,
+            aggressive: false,
+            combined_movement_zone: MovementZone::Normal,
+            base_zone_relation_enforced: true,
+            transport_crossing_required: false,
+        });
+        let teams = members
+            .into_iter()
+            .map(|member| {
+                let team_id = sim
+                    .team_script_vm
+                    .construct_team(team_type, owner, TeamLimitScope::PerHouse, 0, false, None)
+                    .unwrap();
+                assert!(sim.team_add_member(team_id, member, false, rules));
+                let team = sim.team_script_vm.teams.get_mut(&team_id).unwrap();
+                team.formed = true;
+                team.full_strength = true;
+                team.under_strength = false;
+                team.altered = false;
+                team.advance_pending = false;
+                team.cursor = 0;
+                team_id
+            })
+            .collect();
+        (sim, teams, script, team_type)
+    }
+
+    /// The precompute's answer to whether a team updates this frame holds
+    /// while neither the team nor a definition the answer reads is taken
+    /// for writing.
+    #[test]
+    fn a_team_turn_holds_while_the_team_and_its_definitions_do() {
+        use crate::sim::team_script_vm::TeamScriptAction;
+
+        let rules = team_rules();
+        let wait = TeamScriptAction {
+            action_id: 11,
+            argument: 0,
+        };
+        let (mut sim, teams, script, team_type) = formed_teams(&rules, 0x95, 1, vec![wait]);
+        let team_id = teams[0];
+        sim.batch_target_scans();
+        let frame = (0..8)
+            .find(|&frame| !team_own_turn(&sim.scan_batch, frame, team_id))
+            .expect("a frame off the team's own turn");
+        sim.session.set_binary_frame_for_test(frame);
+        let dummy = sim.effective_shared_cell_dummy();
+        let prepare =
+            |sim: &Simulation| prepare_team_pass(&sim.team_prep_view(&rules, &dummy), &teams);
+        let runs_now = |sim: &Simulation| {
+            let team = &sim.team_script_vm.teams[&team_id];
+            !team_update_can_wait(&sim.session, &sim.team_script_vm, &sim.houses, team)
+        };
+
+        let prep = prepare(&sim);
+        assert_eq!(
+            prep.turn(0, &sim.team_script_vm),
+            Some(false),
+            "action 11 waits"
+        );
+        assert_eq!(prep.turn(1, &sim.team_script_vm), None, "no team there");
+        assert!(sim.team_script_vm.teams.get(&team_id).is_some());
+        assert_eq!(
+            prep.turn(0, &sim.team_script_vm),
+            Some(false),
+            "after a read"
+        );
+        sim.team_script_vm.teams.get_mut(&team_id).unwrap().altered = true;
+        assert_eq!(prep.turn(0, &sim.team_script_vm), None);
+        assert!(runs_now(&sim), "an altered team updates at once");
+
+        let prep = prepare(&sim);
+        assert_eq!(prep.turn(0, &sim.team_script_vm), Some(true));
+        assert!(sim.team_script_vm.scripts.get_mut(&script).is_some());
+        assert_eq!(
+            prep.turn(0, &sim.team_script_vm),
+            None,
+            "a script taken for writing"
+        );
+
+        let prep = prepare(&sim);
+        sim.team_script_vm.mark_autocreate(script);
+        assert_eq!(
+            prep.turn(0, &sim.team_script_vm),
+            Some(true),
+            "no TeamType of the name"
+        );
+        sim.team_script_vm.mark_autocreate(team_type);
+        assert_eq!(
+            prep.turn(0, &sim.team_script_vm),
+            None,
+            "a TeamType taken for writing"
         );
     }
 }

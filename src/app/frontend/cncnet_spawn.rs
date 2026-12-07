@@ -240,8 +240,8 @@ pub(crate) struct RelaySpawn {
     /// events ended; this game reads the events after it. 0 without it.
     pub(crate) cursor: u64,
     /// `[Relay] Room` (docs/en/spawn.md "Online rooms"): the room this
-    /// match plays, whose mode settings and options [`SpawnRequest::read`]
-    /// put in the session.
+    /// match plays, whose mode settings, options and seats
+    /// [`SpawnRequest::read`] put in the session.
     pub(crate) room: Option<crate::app::spawn_room::SpawnRoom>,
 }
 

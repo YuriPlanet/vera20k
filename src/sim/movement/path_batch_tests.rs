@@ -1,7 +1,7 @@
 //! Rust regression tests for the batched path searches ([`super`]) and the
-//! Find_Path redirects they leave to the Foot. A batched answer is checked
-//! against Find_Path's own search on the same world; no native behavior is
-//! claimed for it.
+//! Find_Path redirects they search toward or leave to the Foot. A batched
+//! answer is checked against Find_Path's own search on the same world; no
+//! native behavior is claimed for it.
 use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::components::NavTargetRef;
@@ -221,6 +221,188 @@ fn a_code7_redirect_without_a_nearby_cell_heads_for_the_zero_cell() {
     );
     assert_eq!(found, Ok(crate::sim::movement::FindPathResult::Failed));
     assert_eq!(unused, 0, "each Find_Path asked for one nearby cell");
+}
+
+/// A tank at (10,10) sent to (20,10), where a HUT then stands, so Find_Path
+/// answers code 7 there and redirects, with `set` applied; registered and
+/// answered by the pass when `batched`. Returns the sim and the tank.
+fn redirected(
+    rules: &RuleSet,
+    batched: bool,
+    set: impl FnOnce(&mut GameEntity),
+) -> (Simulation, u64) {
+    let (mut sim, _) = arena(rules);
+    let tank = spawn(&mut sim, rules, "TANK", (10, 10));
+    send(&mut sim, rules, tank, (20, 10));
+    spawn(&mut sim, rules, "HUT", (20, 10));
+    set(sim.substrate.entities.get_mut(tank).unwrap());
+    if batched {
+        batch_path_searches(&mut sim.path_batch);
+        register_as(&mut sim, &[tank], WaitingRequest::NoQueue);
+        sim.answer_searches_within(rules, RepathBounds::PASS);
+    }
+    (sim, tank)
+}
+
+/// The answer the pass left `foot`, if any.
+fn has_answer(sim: &Simulation, foot: u64) -> bool {
+    sim.path_batch.as_ref().unwrap().ready[&foot]
+        .answer
+        .is_some()
+}
+
+/// A request whose Find_Path redirects is searched toward the redirect's
+/// cell (0x004D3A92..0x004D3E0A). The Foot's own Find_Path redirects as it
+/// would, takes the answer, and leaves the route and NavCom its own search
+/// leaves without the batch.
+#[test]
+fn a_redirected_request_takes_the_answer_its_own_search_finds() {
+    let rules = rules();
+    let run = |batched: bool| {
+        let (mut sim, tank) = redirected(&rules, batched, |_| {});
+        if batched {
+            assert!(has_answer(&sim, tank), "the pass answers the request");
+        }
+        let request = no_queue_request(sim.playfield_bounds(), &sim.substrate.entities, tank)
+            .expect("the tank has its destination");
+        let found = sim.foot_find_path(&request, &rules, None, &mut FrameEffects::default());
+        if batched {
+            assert_eq!(
+                sim.path_batch.as_ref().unwrap().used,
+                [1, 0],
+                "Find_Path takes the answer"
+            );
+        }
+        let foot = sim.substrate.entities.get(tank).unwrap();
+        let route = foot
+            .navigation
+            .path_replay()
+            .remaining_directions()
+            .to_vec();
+        (found, foot.navigation.nav_com(), route)
+    };
+    let (found, nav_com, route) = run(true);
+    assert_eq!(found, Ok(crate::sim::movement::FindPathResult::Route));
+    assert!(
+        nav_com.is_some_and(|nav_com| nav_com != NavTargetRef::cell(20, 10)),
+        "the redirect retargets NavCom: {nav_com:?}"
+    );
+    assert!(!route.is_empty(), "a route");
+    assert_eq!((found, nav_com, route), run(false));
+}
+
+/// A Unit that enters compares each blocker with its NavCom (Unit
+/// `0x0073F5EF`), which the redirect retargets before the search, so the
+/// pass leaves its redirected request to its own Find_Path; a Unit on Guard
+/// does not read NavCom and gets its answer.
+#[test]
+fn a_redirect_leaves_a_nav_com_readers_request_to_its_find_path() {
+    let rules = rules();
+    for (mission, enters) in [(MissionType::Enter, true), (MissionType::Guard, false)] {
+        let (sim, tank) = redirected(&rules, true, |foot| {
+            foot.mission
+                .set_current_for_test(MissionId::from_known(mission), 0);
+        });
+        assert_eq!(has_answer(&sim, tank), !enters, "{mission:?}");
+    }
+}
+
+/// A code-7 redirect whose Find_Nearby_Passable_Cell finds nothing heads for
+/// the zero cell, the shared Dummy on retail maps, which the redirect
+/// stamps; the pass leaves that request to the Foot's own Find_Path. The
+/// supplied answer is read on the pass's only worker.
+#[test]
+fn a_redirect_to_the_zero_cell_is_left_to_the_foot() {
+    use crate::sim::movement::fresh_oracle_seam;
+    let rules = rules();
+    crate::sim::parallel::on_single_worker_for_test(|| {
+        fresh_oracle_seam::install_nearby_only(vec![None]);
+        let (sim, tank) = redirected(&rules, true, |_| {});
+        let (_, unused) = fresh_oracle_seam::finish();
+        assert_eq!(unused, 0, "the pass asked for a nearby cell");
+        assert!(!has_answer(&sim, tank));
+    });
+}
+
+/// A re-path whose Find_Path redirects searches outside its turn's budget,
+/// as its Foot's own search did before the batch searched redirects: only
+/// its expansions before the redirect's search count toward the budget. A
+/// tank sent where a hut then stands asks first in its turn and a plain tank
+/// after it; a budget the redirected one's whole search would spend still
+/// answers both, at either urgency.
+#[test]
+fn a_redirected_repath_counts_only_its_expansions_before_the_redirect() {
+    let rules = rules();
+    for repath in [CODE2, URGENT] {
+        let (mut sim, tank) = redirected(&rules, false, |_| {});
+        let plain = spawn(&mut sim, &rules, "TANK", (10, 14));
+        send(&mut sim, &rules, plain, (20, 14));
+        batch_path_searches(&mut sim.path_batch);
+        let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
+        sim.movement_pass_cache.blocker_plane(
+            &mut sim.substrate.entities,
+            &grid,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.terrain_objects,
+            sim.map.overlay_grid.as_ref(),
+            &sim.interner,
+            &rules,
+        );
+        let counts = sim.movement_pass_cache.current_blocker_plane();
+        let dummy = sim
+            .map
+            .resolved_terrain
+            .as_ref()
+            .unwrap()
+            .shared_cell_dummy();
+        let mut redirected_at = None;
+        let before = search_steps();
+        let answer = dummy.detached(|| {
+            batched_search(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.map.zone_grid.as_ref(),
+                sim.map.path_grid.as_deref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
+                tank,
+                repath,
+                &rules,
+                &grid,
+                counts,
+                None,
+                None,
+                &mut redirected_at,
+            )
+        });
+        let all = search_steps() - before;
+        let counted = redirected_at.expect("Find_Path redirects") - before;
+        assert!(answer.is_some(), "the redirect's search finds a route");
+        assert!(
+            counted < all,
+            "{counted} of {all} expansions before the redirect's search"
+        );
+        register_as(&mut sim, &[tank, plain], repath);
+        sim.answer_searches_within(&rules, within(counted + 1));
+        assert_eq!(
+            sim.path_batch.as_ref().unwrap().answered,
+            [tank, plain],
+            "{repath:?}"
+        );
+    }
 }
 
 /// Whole frames do not depend on the thread count, nor on the thread that
@@ -784,6 +966,7 @@ fn answers_repaths_within_the_budget(repath: WaitingRequest, other: WaitingReque
                             counts,
                             None,
                             None,
+                            &mut None,
                         )
                     });
                     (answer, search_steps() - before)

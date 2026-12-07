@@ -643,3 +643,151 @@ fn retail_layout_save_gains_site_identities_on_conversion() {
     assert_ne!(restored.site_at(center).unwrap().id(), RadSiteId::default());
     assert_eq!(restored.cell_level(center), state.cell_level(center));
 }
+
+#[test]
+fn a_phobos_load_moves_a_converted_stock_field_into_site_levels() {
+    // A v0.4.7 save keeps a stock field: an untyped site whose levels live in
+    // the CellClass totals, beside any residual total a dead site left.
+    let stock = rules_from(GLOBALS);
+    let center = (5, 5);
+    let mut state = RadiationState::default();
+    detonate(
+        &mut state,
+        &stock,
+        det(center.0, center.1, 50, 1, "Radiation", None, None),
+        0,
+    );
+    let mut lights = LightingSources::default();
+    for frame in 1..=25 {
+        state.tick_decay(frame, &stock, None, &mut lights);
+    }
+    state.cells.insert((20, 20), 0.5);
+    let previous = crate::sim::snapshot::migration::previous_layout(0x9F61_3D16).unwrap();
+    let old = crate::util::save_codec::serialize_previous(&state, &previous).unwrap();
+    let (mut converted, _) = crate::util::save_codec::deserialize_previous::<RadiationState>(
+        &old,
+        previous,
+        &mut Vec::new(),
+    )
+    .unwrap();
+    assert!(converted.site_cells.is_empty());
+    assert!(converted.site_at(center).unwrap().rad_type().is_none());
+
+    let mut kept = converted.clone();
+    kept.adopt_stock_fields_for_phobos(&stock, None);
+    assert_eq!(
+        kept.cells, converted.cells,
+        "the switch off keeps the stock field"
+    );
+    assert!(kept.site_cells.is_empty());
+    assert!(kept.site_at(center).unwrap().rad_type().is_none());
+
+    let phobos = rules_from(&format!("[RadiationTypes]\n0=Radiation\n{GLOBALS}"));
+    converted.adopt_stock_fields_for_phobos(&phobos, None);
+    assert!(
+        converted.cells.is_empty(),
+        "no Phobos path reads a CellClass total"
+    );
+    let site = converted.site_at(center).unwrap().clone();
+    assert_eq!(site.rad_type(), Some("Radiation"));
+    // RadLevelDelay=10 with 475 frames left: the slots Phobos' level update
+    // writes with 47 of the site's 50 level steps ahead.
+    assert_eq!(site.remaining(), 475);
+    for_each_square_cell(center, site.spread(), FALLBACK_BOUNDS, |cell| {
+        assert_eq!(
+            stored_site_level(&converted.site_cells, cell, site.id()),
+            phobos_cell_step(&site, None, cell, 47),
+            "{cell:?}"
+        );
+    });
+    assert_eq!(converted.cell_level(center), 47.0);
+
+    // From then on the field fades a level step at a time and leaves nothing
+    // when its lifetime ends.
+    let mut level = converted.cell_level(center);
+    let mut drops = 0;
+    for frame in 26..=500 {
+        converted.tick_decay(frame, &phobos, None, &mut lights);
+        let next = converted.cell_level(center);
+        assert!(next <= level, "frame {frame}: {next} > {level}");
+        drops += usize::from(next < level);
+        level = next;
+    }
+    assert_eq!(drops, 47);
+    assert!(
+        converted.is_empty(),
+        "the expired site takes its slots along"
+    );
+}
+
+#[test]
+fn a_phobos_load_keeps_existing_slots_and_the_dummy_cell() {
+    let stock = rules_from(GLOBALS);
+    let phobos = rules_from(&format!("[RadiationTypes]\n0=Radiation\n{GLOBALS}"));
+
+    // A field a Phobos game wrote is already in that form.
+    let mut native = RadiationState::default();
+    detonate(
+        &mut native,
+        &phobos,
+        det(5, 5, 20, 1, "Radiation", None, None),
+        0,
+    );
+    let (generation, slots) = (native.generation(), native.site_cells.clone());
+    native.adopt_stock_fields_for_phobos(&phobos, None);
+    assert_eq!(
+        (native.generation(), &native.site_cells),
+        (generation, &slots),
+        "a Phobos-written field passes through unchanged"
+    );
+
+    // A main build before this conversion existed merged a Phobos detonation
+    // into a converted stock site: the site has slots but no bound type.
+    let mut merged = RadiationState::default();
+    detonate(
+        &mut merged,
+        &stock,
+        det(5, 5, 20, 1, "Radiation", None, None),
+        0,
+    );
+    detonate(
+        &mut merged,
+        &phobos,
+        det(5, 5, 20, 1, "Radiation", None, None),
+        3,
+    );
+    let id = merged.site_at((5, 5)).unwrap().id();
+    assert!(merged.site(id).unwrap().rad_type().is_none());
+    let slots = merged.site_cells.clone();
+    assert!(!slots.is_empty());
+    merged.adopt_stock_fields_for_phobos(&phobos, None);
+    assert_eq!(merged.site(id).unwrap().rad_type(), Some("Radiation"));
+    assert_eq!(merged.site_cells, slots, "the merge's slots stay");
+
+    // v0.4.7 created a site without checking its center against the map, and
+    // a lookup that misses the map stamps the shared Dummy cell. The
+    // conversion leaves the Dummy as the load left it.
+    let terrain = crate::map::resolved_terrain::test_grid(
+        8,
+        8,
+        crate::map::resolved_terrain::test_clear_cell,
+    );
+    let mut off_map = RadiationState::default();
+    detonate(
+        &mut off_map,
+        &stock,
+        det(20, 20, 20, 15, "Radiation", None, None),
+        0,
+    );
+    let dummy = terrain.shared_cell_dummy();
+    let fresh = dummy.state_words();
+    cell_distance_leptons(Some(&terrain), (30, 30), (5, 5));
+    let loaded = dummy.state_words();
+    assert_ne!(loaded, fresh, "a lookup off the map stamps the Dummy");
+    off_map.adopt_stock_fields_for_phobos(&phobos, Some(&terrain));
+    assert_eq!(
+        off_map.site_at((20, 20)).unwrap().rad_type(),
+        Some("Radiation")
+    );
+    assert_eq!(dummy.state_words(), loaded);
+}
