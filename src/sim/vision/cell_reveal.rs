@@ -238,6 +238,12 @@ impl CellBounds {
             max: (bounds.max.0.max(x), bounds.max.1.max(y)),
         }))
     }
+
+    /// The rectangle from corner `min` to corner `max`.
+    pub(super) fn from_corners(min: (u16, u16), max: (u16, u16)) -> Self {
+        debug_assert!(min.0 <= max.0 && min.1 <= max.1, "corners {min:?}, {max:?}");
+        Self { min, max }
+    }
 }
 
 /// The cells one pass of a shroud-edge update must visit
@@ -1393,8 +1399,8 @@ impl FogState {
     ) {
         let inputs = (origin, radius, inner);
         if self.border_geometry.inputs != Some(inputs) {
-            self.border_geometry.cells = super::sight_border_cells(origin, radius, inner);
-            self.border_geometry.bounds = CellBounds::of(&self.border_geometry.cells);
+            self.border_geometry.bounds =
+                super::sight_border_into(origin, radius, inner, &mut self.border_geometry.cells);
             self.border_geometry.inputs = Some(inputs);
         }
         let Some(bounds) = self.border_geometry.bounds else {

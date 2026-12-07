@@ -7,9 +7,9 @@ use crate::app::frontend::main_menu_shell_render::shell_reveal_path_a;
 use crate::app::frontend::shell_art::ShellArt;
 use crate::i18n::{tr, tr_count, tr_fill};
 use crate::render::batch::SpriteInstance;
-use crate::render::bit_font::BitFont;
+use crate::render::bit_font::{BitFont, TextRaster};
 use crate::render::shell_paint::{self, PaintLabel};
-use crate::render::shell_text::{ShellTextDraw, TextRect};
+use crate::render::shell_text::{ScissorRect, ShellTextDraw, TextRect};
 use crate::skirmish_launch::{LaunchCountry, LaunchStartPosition};
 use crate::ui::shell::geom::{ShellAlign, ShellScale};
 use crate::ui::shell::static_reveal::StaticPaint;
@@ -874,19 +874,39 @@ pub(super) fn start_marker_label_origin(
 
 /// Chrome is drawn before text in this renderer: cut a message box's
 /// rectangle out of the text already queued so it cannot paint through the
-/// box's panel.
-pub(super) fn exclude_text_under(out: &mut Vec<ShellTextDraw>, dialog: RectPx) {
+/// box's panel. Both `dialog` and every queued `ShellTextDraw::scissor` must
+/// share the same `raster` pixel space (`ScissorRect::of`).
+pub(super) fn exclude_text_under(out: &mut Vec<ShellTextDraw>, dialog: RectPx, raster: TextRaster) {
+    if dialog.w <= 0 || dialog.h <= 0 {
+        return;
+    }
+    let left = raster.origin[0] + dialog.x as f32 * raster.scale;
+    let top = raster.origin[1] + dialog.y as f32 * raster.scale;
+    let dx0 = left.round() as i64;
+    let dy0 = top.round() as i64;
+    let dx1 = (left + dialog.w as f32 * raster.scale).round() as i64;
+    let dy1 = (top + dialog.h as f32 * raster.scale).round() as i64;
+    if dx1 <= dx0 || dy1 <= dy0 {
+        return;
+    }
     let underlying = std::mem::take(out);
     for draw in underlying {
         let clip = draw.scissor;
-        let x0 = clip.x as i32;
-        let y0 = clip.y as i32;
-        let x1 = x0 + clip.w as i32;
-        let y1 = y0 + clip.h as i32;
-        let cut_x0 = dialog.x.clamp(x0, x1);
-        let cut_x1 = (dialog.x + dialog.w).clamp(x0, x1);
-        let cut_y0 = dialog.y.clamp(y0, y1);
-        let cut_y1 = (dialog.y + dialog.h).clamp(y0, y1);
+        if clip.w == 0 || clip.h == 0 {
+            continue;
+        }
+        let x0 = i64::from(clip.x);
+        let y0 = i64::from(clip.y);
+        let x1 = x0 + i64::from(clip.w);
+        let y1 = y0 + i64::from(clip.h);
+        let cut_x0 = dx0.clamp(x0, x1);
+        let cut_x1 = dx1.clamp(x0, x1);
+        let cut_y0 = dy0.clamp(y0, y1);
+        let cut_y1 = dy1.clamp(y0, y1);
+        if cut_x0 == cut_x1 || cut_y0 == cut_y1 {
+            out.push(draw);
+            continue;
+        }
         for (left, top, right, bottom) in [
             (x0, y0, x1, cut_y0),
             (x0, cut_y1, x1, y1),
@@ -896,7 +916,7 @@ pub(super) fn exclude_text_under(out: &mut Vec<ShellTextDraw>, dialog: RectPx) {
             if right > left && bottom > top {
                 out.push(ShellTextDraw {
                     instances: draw.instances.clone(),
-                    scissor: crate::render::shell_text::ScissorRect {
+                    scissor: ScissorRect {
                         x: left as u32,
                         y: top as u32,
                         w: (right - left) as u32,
@@ -1117,5 +1137,112 @@ mod tests {
         assert_eq!(label, "a\u{fffd}");
         assert_ne!(label, "a");
         assert!(font.text_width(&label) <= 13);
+    }
+
+    fn text_draw_for(rect: RectPx, raster: TextRaster) -> ShellTextDraw {
+        ShellTextDraw {
+            instances: vec![SpriteInstance::default()],
+            scissor: ScissorRect::of(TextRect::of(rect), raster),
+        }
+    }
+
+    #[test]
+    fn exclude_text_under_projects_dialog_through_scaled_and_offset_raster() {
+        let raster = TextRaster {
+            scale: 2.0,
+            origin: [40.0, 20.0],
+            camera: [0.0, 0.0],
+        };
+        let dialog = RectPx::new(100, 100, 200, 100);
+        // Entirely covered by dialog in logical coordinates (and thus in window pixels).
+        let covered = RectPx::new(120, 120, 100, 20);
+        // Spans horizontally across the dialog's left and right edges.
+        let spanning = RectPx::new(60, 140, 280, 20);
+        // Completely outside the dialog.
+        let disjoint = RectPx::new(20, 20, 50, 20);
+
+        let mut draws = vec![
+            text_draw_for(covered, raster),
+            text_draw_for(spanning, raster),
+            text_draw_for(disjoint, raster),
+        ];
+        exclude_text_under(&mut draws, dialog, raster);
+
+        let scissors: Vec<(u32, u32, u32, u32)> = draws
+            .iter()
+            .map(|d| (d.scissor.x, d.scissor.y, d.scissor.w, d.scissor.h))
+            .collect();
+        // Dialog in window pixels: x = 40 + 100*2 = 240..640, y = 20 + 100*2 = 220..420.
+        // Spanning row in window pixels: x = 160..720, y = 300..340 -> left 160..240, right 640..720.
+        // Disjoint row in window pixels: x = 80..180, y = 60..100 -> untouched.
+        assert_eq!(
+            scissors,
+            vec![(160, 300, 80, 40), (640, 300, 80, 40), (80, 60, 100, 40),]
+        );
+    }
+
+    #[test]
+    fn exclude_text_under_handles_fractional_scale_negative_origin_and_enclosing_rect() {
+        // Non-integer projection: left = 10.3 + 1 * 1.5 = 11.8 -> 12,
+        // right = 11.8 + 3 * 1.5 = 16.3 -> 16 (matches ScissorRect::of).
+        let fractional = TextRaster {
+            scale: 1.5,
+            origin: [10.3, 5.4],
+            camera: [0.0, 0.0],
+        };
+        let dialog = RectPx::new(1, 1, 3, 3);
+        let mut draws = vec![text_draw_for(dialog, fractional)];
+        exclude_text_under(&mut draws, dialog, fractional);
+        assert!(draws.is_empty());
+
+        // Negative raster origin (as SidebarFrame::layout_origin can produce):
+        // dialog x = 10, w = 50 at origin -20.0, scale 1.0 -> [-10, 40),
+        // cutting only [0, 40) from [0, 100) and leaving [40, 100) intact.
+        let neg_origin = TextRaster {
+            scale: 1.0,
+            origin: [-20.0, 0.0],
+            camera: [0.0, 0.0],
+        };
+        let mut overhanging = vec![text_draw_for(
+            RectPx::new(0, 0, 100, 20),
+            TextRaster::NATIVE,
+        )];
+        exclude_text_under(&mut overhanging, RectPx::new(10, 0, 50, 20), neg_origin);
+        let scissors: Vec<(u32, u32, u32, u32)> = overhanging
+            .iter()
+            .map(|d| (d.scissor.x, d.scissor.y, d.scissor.w, d.scissor.h))
+            .collect();
+        assert_eq!(scissors, vec![(40, 0, 60, 20)]);
+
+        // A large text rect enclosing a smaller dialog splits into 4 strips
+        // (top, bottom, left, right), and an empty dialog is a no-op.
+        let mut enclosing = vec![text_draw_for(
+            RectPx::new(0, 0, 100, 100),
+            TextRaster::NATIVE,
+        )];
+        exclude_text_under(
+            &mut enclosing,
+            RectPx::new(20, 30, 0, 10),
+            TextRaster::NATIVE,
+        );
+        assert_eq!(enclosing.len(), 1);
+        exclude_text_under(
+            &mut enclosing,
+            RectPx::new(20, 30, 40, 20),
+            TextRaster::NATIVE,
+        );
+        let quads: Vec<(u32, u32, u32, u32)> = enclosing
+            .iter()
+            .map(|d| (d.scissor.x, d.scissor.y, d.scissor.w, d.scissor.h))
+            .collect();
+        assert_eq!(
+            quads,
+            vec![
+                (0, 0, 100, 30),
+                (0, 50, 100, 50),
+                (0, 30, 20, 20),
+                (60, 30, 40, 20),
+            ]
+        );
     }
 }

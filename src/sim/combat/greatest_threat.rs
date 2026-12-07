@@ -2984,12 +2984,14 @@ fn evaluate_candidate(
                     // scan fixtures need no synthetic World for this receiver.
                     let cells = NativeCellQuery::canonical(terrain);
                     let target = super::in_range::RangeTarget::Techno(candidate);
+                    let mut memo = super::in_range::RangeMemo::default();
                     let src = super::in_range::fire_source_for_target(
                         ctx.scanner,
                         target,
                         selected.weapon,
                         &cells,
                         (ctx.rules, ctx.interner),
+                        &mut memo,
                     )?;
                     super::in_range::compute_range_target(
                         ctx.scanner,
@@ -3001,6 +3003,7 @@ fn evaluate_candidate(
                         &cells,
                         &ctx.los,
                         Some(ctx.entities),
+                        &mut memo,
                     )
                 }
                 None => super::in_range::mapless_in_range(

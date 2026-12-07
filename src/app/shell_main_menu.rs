@@ -216,22 +216,24 @@ fn shell_error_card(
 
 /// What the card and the import dialog name as the game installation.
 ///
-/// An unconfigured launch resolves the installation to the executable's own
-/// directory, which on Android is `/system/bin` (app_process). Naming that path
-/// sends the player looking for game files that were never there, so on Android
-/// the fallback reads as "no installation configured". The desktop builds keep
-/// printing whatever path they resolved.
+/// An unconfigured Android launch resolves the installation to the fallback
+/// `<data_dir>/ra2` folder (`util::config::android_unconfigured_asset_root`).
+/// Naming that nonexistent path sends the player looking for game files that
+/// were never there, so on Android the fallback reads as "no installation
+/// configured". The desktop builds keep printing whatever path they resolved.
 ///
 /// One function for both screens: the import dialog sits on the same card and
 /// must never name a path the card behind it has stopped naming.
 fn game_installation_label(game_files: Option<&std::path::Path>) -> String {
-    let executable_dir = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf));
     game_files.map_or_else(
         || crate::i18n::tr("VERA:NoGameInstallation"),
         |path| {
-            if cfg!(target_os = "android") && executable_dir.as_deref() == Some(path) {
+            if cfg!(target_os = "android")
+                && crate::util::config::android_unconfigured_asset_root()
+                    .ok()
+                    .as_deref()
+                    == Some(path)
+            {
                 crate::i18n::tr("VERA:NoGameInstallation")
             } else {
                 path.display().to_string()

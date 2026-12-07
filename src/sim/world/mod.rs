@@ -699,6 +699,7 @@ pub(crate) use object_entry::foot_can_enter;
 pub(crate) use object_entry::foot_can_enter_with_facts;
 pub(crate) use object_entry::foot_entry_receiver;
 pub(crate) use object_entry::infantry_can_enter;
+pub(crate) use object_entry::infantry_mission_tests_targets;
 pub(crate) use object_entry::mover_can_enter;
 pub(crate) use object_sound::emit_trigger_sound;
 pub(crate) use object_sound::trigger_play_sound_at_random_waypoint;
@@ -739,6 +740,7 @@ pub(crate) use shroud_refresh::reveal_notifies_viewer;
 pub(crate) use shroud_refresh::reveal_sight_to_current_house;
 pub(crate) use shroud_refresh::reveal_talk_bubble_actor;
 pub(crate) use shroud_refresh::reveal_uncached_object_sight;
+pub(crate) use shroud_refresh::seat_map_walk;
 pub(crate) use shroud_refresh::sight_height_grid;
 pub(crate) use shroud_refresh::sight_reveal_config;
 pub(crate) use shroud_refresh::trigger_conceal_area;
@@ -1242,6 +1244,10 @@ pub struct Simulation {
     /// (`house_defeat::CivilianSideHouse`); never serialized or hashed.
     #[serde(skip)]
     civilian_house_memo: Forked<house_defeat::CivilianSideHouse>,
+    /// The VERA commanders' profile table, kept between thinks
+    /// (`vera_commander::ProfilesCache`); never serialized or hashed.
+    #[serde(skip)]
+    pub(crate) commander_profiles: Forked<crate::sim::vera_commander::ProfilesCache>,
     /// Which listeners each pointer expiry reaches (`expiry_listeners`).
     /// Derived from the listener stores; never serialized or hashed.
     #[serde(skip)]

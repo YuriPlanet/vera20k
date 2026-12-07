@@ -31,10 +31,10 @@ Ein Build vor diesem Befehl behandelt `--version` als unbekanntes Startargument 
 ## Probe
 
 ```sh
-vera20k --probe [--ra2-dir <dir>] [--map <map-file>] [--mod <folder> | --no-mod] [--ares Auto|On|Off]
+vera20k --probe [--ra2-dir <dir>] [--map <map-file>] [--mod <folder> | --no-mod] [--ares Auto|On|Off] [--room <room-file> [--service-url <lobby>]]
 ```
 
-Es meldet den Mehrspielermodus `version` (`[Settings] ExpectedVersion`) und seine Teile (`build_identity`, wie [Version](#version) ihn ausgibt). Dazu kommen der `rules_digest` des Standardmodus (`ExpectedRulesDigest`) und der Digest jedes geladenen Modus in `game_modes`. Angegeben werden außerdem die übergebene `map` (`file`, `byte_length`, `source_sha256` für `ExpectedMapDigest`, `effective_digest`) samt ihren `max_start_waypoints`, die `Side=`-Werte (`countries`), die `Color=`-Werte (`colors`) und die `campaigns`, die ein Einzelspieler-Start beginnen kann. Der Eintrag `generate_map` steht auf `true`, wenn der Build den unten beschriebenen Random-Map-Befehl kennt. Einem Build ohne es fehlt das Feld und würde das Spiel für `--generate-map` starten, also überprüfen Sie es zuerst. Bei `max_offline_houses` handelt es sich um die meisten Häuser eines Starts mit einem Menschen und ohne `[Relay]` Sektionssitze, 120, wie bei Offline-Skirmish: `AIPlayers` bis zu 119, KI-Reihen `Multi2` bis `Multi120`, Starts (`[SpawnLocations]`) und `[HouseTeams]` Nummern 0 bis 119. Jeder zweite Start bietet höchstens 30 Häusern Platz, mit Starts und Teams 0 auf 29. Ein Build, dem das Feld fehlt, bietet bei jedem Start 30 Sitzplätze. `"shared_starts": true` sagt, dass der Build [shared starts](#shared-starts) lautet; einem Build ohne es fehlt das Feld und er verweigert einen gemeinsamen Start. Der Spielordner kommt von `config.toml`, es sei denn, `--ra2-dir` benennt einen, der Mod von `config.toml`, es sei denn, `--mod` oder `--no-mod` wählt, die Ares-Einstellung von VERA.INI, es sei denn, `--ares` benennt denjenigen, den `[Settings] Ares=` von `spawn.ini` benennt, und [RA2 Mode](ra2-mode.md) von VERA.INI oder `-ra2`, je nach Spiel; `--generate-map` verwendet den RA2-Modus auf die gleiche Weise. Im Browser gibt `probe(map_name)` denselben JSON-Text zurück.
+Es meldet den Mehrspielermodus `version` (`[Settings] ExpectedVersion`) und seine Teile (`build_identity`, wie [Version](#version) ihn ausgibt). Dazu kommen der `rules_digest` des Standardmodus (`ExpectedRulesDigest`) und der Digest jedes geladenen Modus in `game_modes`. Angegeben werden außerdem die übergebene `map` (`file`, `byte_length`, `source_sha256` für `ExpectedMapDigest`, `effective_digest`) samt ihren `max_start_waypoints`, die `Side=`-Werte (`countries`), die `Color=`-Werte (`colors`) und die `campaigns`, die ein Einzelspieler-Start beginnen kann. Der Eintrag `generate_map` steht auf `true`, wenn der Build den unten beschriebenen Random-Map-Befehl kennt. Einem Build ohne es fehlt das Feld und würde das Spiel für `--generate-map` starten, also überprüfen Sie es zuerst. Bei `max_offline_houses` handelt es sich um die meisten Häuser eines Starts mit einem Menschen und ohne `[Relay]` Sektionssitze, 120, wie bei Offline-Skirmish: `AIPlayers` bis zu 119, KI-Reihen `Multi2` bis `Multi120`, Starts (`[SpawnLocations]`) und `[HouseTeams]` Nummern 0 bis 119. Jeder zweite Start bietet höchstens 30 Häusern Platz, mit Starts und Teams 0 auf 29. Ein Build, dem das Feld fehlt, bietet bei jedem Start 30 Sitzplätze. `"shared_starts": true` sagt, dass der Build [shared starts](#shared-starts) lautet; einem Build ohne es fehlt das Feld und er verweigert einen gemeinsamen Start. Der Spielordner kommt von `config.toml`, es sei denn, `--ra2-dir` benennt einen, der Mod von `config.toml`, es sei denn, `--mod` oder `--no-mod` wählt, die Ares-Einstellung von VERA.INI, es sei denn, `--ares` benennt denjenigen, den `[Settings] Ares=` von `spawn.ini` benennt, und [RA2 Mode](ra2-mode.md) von VERA.INI oder `-ra2`, je nach Spiel; `--generate-map` verwendet den RA2-Modus auf die gleiche Weise. Im Browser gibt `probe(map_name)` denselben JSON-Text zurück. Mit `--room` meldet die Probe zusätzlich `room`: was das Spiel einem [Online-Raum](#online-rooms) melden wird.
 
 Der Moduskatalog ist standardmäßig `[Files] Modes` oder `MPModesMD.ini` des ausgewählten Mods. Der Standardwert des Probe ist der Lademodus 1, wenn seine Klasse Skirmish unterstützt, andernfalls der zuerst geladene Skirmish-Modus. Für einen Start, bei dem ein anderes `GameMode` ausgewählt wird, verwenden Sie den Digest dieser Zeile von `game_modes`. Benutzerdefinierte IDs werden ebenfalls gemeldet. Wenn der Katalog keinen Modus 1 hat, muss der Launcher seine gewählte ID explizit in `spawn.ini` benennen.
 
@@ -107,6 +107,53 @@ Es schreibt die Karte in `--output` und ersetzt diese Datei erst, wenn die neue 
 Die Datei hängt nur von den Optionen, dem Generator dieses Builds und den Dateien des Spiels ab, sodass dieselbe Eingabe unter Windows, macOS, Linux und im Browser dieselben Bytes erzeugt. Die Dateien eines Mods würden es ändern: Räume passieren `--no-mod`. Die Ares-Einstellung und Optionsschalter von VERA.INI werden nicht gelesen. Eine andere VERA-Version erstellt möglicherweise eine andere Karte aus demselben Code, die dann von der Digest-Prüfung gemeldet wird.
 
 Im Browser nimmt `generate_map(input)` den Code oder den Text `.SED` und gibt eine Zusicherung von `{ report, bytes }` zurück: `report` ist die JSON-Zeile oben und `bytes` die Datei. Es liest die mit `import_file` importierten Retail-Dateien, niemals einen Mod, und weist mit einem `Error` zurück und sagt, was falsch sei. Nennen Sie es vor einem Start oder zwischen Starts als `probe`. Sobald der Host auf dem Thread-Paket auf `initThreadPool` gewartet hat, wird es auf einem Pool-Worker ausgeführt und der Thread der Seite wird fortgesetzt. Andernfalls läuft es im Thread der Seite, den es hält, bis die Karte erstellt wird.
+
+## Online-Räume <a id="online-rooms"></a>
+
+Ein Launcher kann Spieler in einen Raum der Online-Lobby von VERA20k setzen ([lobby protocol](lobby-protocol.md)), neben Spieler, die ihm im Spiel beigetreten sind. Er hält die Sitzung des Raums und übergibt sie beim Start des Matches dem Spiel in `[Relay]` (`ServiceUrl`, `Token`), wie bei jedem Relay-Match. Zwei optionale Schlüssel lassen das Spiel den Raum so spielen, wie es das Spiel eines Spielers aus der Lobby des Spiels tut:
+
+```ini
+[Relay]
+Room=room.json   ; the room's options, in spawn.ini's folder
+Cursor=4096      ; where the launcher stopped reading the session's events
+```
+
+`Room` nennt eine Datei im Ordner von spawn.ini (ein Name ohne Ordner, höchstens 256 KiB) mit `official_ruleset` und `options` des Raums, wie die Lobby sie zuletzt gesendet hat:
+
+```json
+{"official_ruleset": {"version": "…", "source_sha256": "…", "byte_length": 0, "files": […]},
+ "options": {"launch": {…}}}
+```
+
+Andere Felder werden ignoriert. Der Start wird gelesen, wie ein Spieler aus der Lobby des Spiels ihn liest, daher wird ein Raum abgelehnt, den dieser Build nicht spielen kann. Ebenso ein Raum mit gesetzten Teams, der einen Computerspieler auf einen Start setzt, den auch ein anderer Spieler hält: Die Spiele der Spieler aus der Lobby des Spiels starten ihn neben ihnen, was `spawn.ini` nicht verlangen kann. Ebenso ein Kampagnenraum (eine erstellte Kampagne oder Co-op), dessen Kampagne `spawn.ini` ebenfalls nicht verlangen kann. Mit der Datei
+
+- spielt das Spiel den `GameMode` des Raums mit dessen Moduseinstellungen und lehnt ein `spawn.ini` ab, das einen anderen Modus nennt;
+- spielt es die Optionen des Raums vollständig, wie die Spiele der Spieler aus der Lobby des Spiels, statt dessen, was die Optionsschlüssel von `spawn.ini` sagen (sie müssen trotzdem gültig sein), denn die Welt jedes Spielers hasht sie. Dazu gehören die [Host-Regeln](Networking.md#room-rules), Verbote, No Harvester Auto-Attack und die Teams-Einstellung des Raums, für die `spawn.ini` keine Schlüssel hat, statt der eigenen Regeln des Spielers. Die Spielgeschwindigkeit des Raums muss der Uhr des Relays entsprechen;
+- benennt es die Karte wie der Raum (`selected_map_file`), weil die Welt jedes Spielers diesen Namen hasht, außer in einem Random-Map-Raum (unten);
+- lädt es den [offiziellen Regelsatz](../en/lobby-protocol.md#official-online-rulesets), den die Lobby festgelegt hat: aus dem Spielordner, wenn dessen Dateien dazu passen, sonst aus dem Ordner `OfficialRules/` des Profils, in dem die Lobby des Spiels und die Probe Downloads ablegen. Das Spiel selbst lädt nichts herunter: Ohne die Dateien lehnt es den Start ab und sagt das;
+- prüft es danach `ExpectedRulesDigest` gegen die Regeln, die es spielt.
+
+Ohne `Room` spielt das Relay-Match eines Launchers wie bisher die eigenen Regeln jedes Spielers. Ein Spiel, das ein abgestürztes ersetzt (`ResumeCursor`), und ein [Beobachter](#watching) des Matches des Raums brauchen dasselbe `Room`, denn auch ihre Welten spielen die Regeln des Raums.
+
+`Cursor` ist das letzte Lobby-Ereignis, das der Launcher in der Sitzung gelesen hat. Das Spiel liest danach weiter, spielt also weder die Ereignisse des Launchers erneut ab noch fragt es nach solchen, die die Lobby nicht mehr hält. Fehlt er, ist er wie bisher 0; zusammen mit `ResumeCursor`, nach dem ein zurückkehrendes Spiel stattdessen liest, wird er abgelehnt.
+
+Die Lobby-Befehle des Spiels tragen `request_id`s unter einem Präfix, das es zufällig zieht, sodass sie nie die des Launchers oder eines anderen Spiels derselben Sitzung wiederholen (die Lobby beantwortet eine wiederholte ID, ohne zu handeln, oder lehnt sie ab). Hat die Lobby den Ereignisverlauf der Sitzung verloren, verwendet das Spiel die Sitzung nicht mehr und überlässt sie dem Launcher, statt sie abzumelden. Sein `finish` sagt außerdem, ob alle Gegner gegangen waren (`opponents_left`), für den eigenen Spieldienst eines Launchers; die Lobby lehnt dieses Feld ab, und das Spiel sendet `finish` dann ohne es erneut.
+
+Die Probe eines Raums sagt, was das Spiel ihm melden wird:
+
+```sh
+vera20k --probe [--map <map-file>] --room <room-file> [--service-url <lobby>]
+```
+
+Der Bericht enthält dann zusätzlich
+
+```json
+"room": {"rules_digest": "<64 hex digits>", "official_rules_version": "…", "official_rules_digest": "<64 hex digits>"}
+```
+
+`rules_digest` ist der Regel-Digest unter dem offiziellen Regelsatz und den Host-Regeln des Raums. Schreiben Sie ihn als `ExpectedRulesDigest` und senden Sie ihn mit `official_rules_version` und `official_rules_digest` in `ready`, `map_status` und `start` des Raums, wie es die Lobby des Spiels tut: Die Lobby startet das Match nur, wenn diese Werte zu ihrer Festlegung passen und der `rules_digest` jedes Spielers übereinstimmt. Führen Sie die Probe erneut aus, sobald sich die Optionen oder die Festlegung des Raums ändern. Liegen die festgelegten Dateien weder im Spielordner noch in `OfficialRules/`, nennt `--service-url` die Lobby, von der sie geholt werden (ein `https://`-Origin oder `http://` auf diesem Computer); die Probe prüft sie und legt sie für das Spiel in `OfficialRules/` ab, oder schlägt fehl, wenn sie das nicht kann. Ohne die Option schlägt die Probe fehl und sagt das. Die `probe` des Browsers nimmt keinen Raum.
+
+In einem Random-Map-Raum hashen die Spieler aus der Lobby des Spiels die Zufallskarten-Auswahl des Raums, während das Spiel eines Launchers die erzeugte Datei unter ihrem eigenen Namen spielt. Ihre Digests unterscheiden sich, daher startet die Lobby keinen Random-Map-Raum, der beide mischt; einer, dessen Spieler alle einen Launcher verwenden, spielt.
 
 ## Aufpassen <a id="watching"></a>
 

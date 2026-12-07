@@ -24,8 +24,6 @@
 //!   any item that stamps the fallback Dummy falls back to `MovePlan::Deferred`
 //!   so the simulation thread stamps the canonical Dummy in deterministic order.
 
-use std::collections::HashSet;
-
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid, SharedCellDummy};
 use crate::rules::locomotor_type::{LocomotorKind, MovementZone};
@@ -48,7 +46,7 @@ use crate::sim::movement::foot_path::{coord_cell, foot_path_zone_precheck};
 use crate::sim::movement::infantry_entry::InfantryEntryArgs;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::movement::path_batch::{
-    PathBatch, WaitingRequest, defer_path_search_in, would_defer_path_search,
+    PathBatch, WaitingRequest, deferred_path_request, register_deferred_path_search,
 };
 use crate::sim::movement::track_fresh_dispatch::{
     FreshDispatch, FreshStage, coerce_entry_code, dispatch_entry, normalize_second_direction,
@@ -76,6 +74,7 @@ use crate::sim::world::plan_move_sound;
 use crate::util::direction::TUBE_STEP_DIRECTION;
 use crate::util::fixed_math::{SIM_ONE, SIM_ZERO, SimFixed};
 use crate::util::lepton::BRIDGE_DECK_HEIGHT_LEVELS;
+use crate::util::lookup_hash::LookupSet;
 use crate::util::native_x87::NativeF64Bits;
 
 /// One live, awake, non-tube Foot scheduled for the parallel movement phase.
@@ -139,7 +138,12 @@ pub(crate) enum PureMove {
     /// Walk no-queue timer wait (`clear_walk_doing`).
     WalkClearDoing { write: bool },
     /// Walk no-queue batched path deferral (`clear_walk_doing` + register).
-    WalkNoQueueDeferPath { write_clear_doing: bool },
+    /// Each deferral carries the request [`deferred_path_request`] answered,
+    /// which the commit pushes as it is.
+    WalkNoQueueDeferPath {
+        write_clear_doing: bool,
+        request: WaitingRequest,
+    },
     /// Walk webbed stop (`stop_movement_animation` + `clear_scold_latch`).
     WalkWebbed,
     /// Walk same-cell paid step (`walk_step::advance_pure`).
@@ -152,10 +156,13 @@ pub(crate) enum PureMove {
     WalkBlockedCode2 {
         bridge_mismatch: bool,
         new_runtime: FootPathRuntime,
-        defer_urgency: Option<u8>,
+        defer_path: Option<WaitingRequest>,
     },
     /// Walk fresh-head admission refused with code 4/5/6/7 retry deferred into `path_batch`.
-    WalkRetryDeferPath { bridge_mismatch: bool },
+    WalkRetryDeferPath {
+        bridge_mismatch: bool,
+        request: WaitingRequest,
+    },
     /// Walk fresh-head admission accepted (code 0, deterministic subcell with no RNG)
     /// pending commit-time raw-subcell conflict validation.
     WalkFreshAccept {
@@ -224,7 +231,7 @@ pub(crate) enum PureMove {
         latch: Option<bool>,
         bridge_mismatch: bool,
         new_runtime: FootPathRuntime,
-        defer_urgency: Option<u8>,
+        defer_path: Option<WaitingRequest>,
         rest_speed_zero: bool,
     },
     /// Drive/Ship fresh arm refused with code 4/5/6/7 retry deferred into `path_batch`.
@@ -234,6 +241,7 @@ pub(crate) enum PureMove {
         latch: Option<bool>,
         bridge_mismatch: bool,
         clear_track_head: bool,
+        request: WaitingRequest,
     },
     /// Drive/Ship fresh arm accepted (code 0, straight or 2-node turn) plus its
     /// immediate cursor-0 same-cell `Process_Track` step, pending commit-time
@@ -295,7 +303,7 @@ pub(crate) fn apply_pure_movement_batch(
 ) -> (Vec<bool>, Vec<usize>) {
     let mut admitted = vec![false; candidates.len()];
     let mut deferred = Vec::new();
-    let mut claimed_vehicle_cells: HashSet<(u16, u16)> = HashSet::new();
+    let mut claimed_vehicle_cells: LookupSet<(u16, u16)> = LookupSet::default();
     for (idx, (candidate, &plan)) in candidates.iter().zip(plans.iter()).enumerate() {
         match plan {
             MovePlan::NotAdmitted => {}
@@ -614,7 +622,7 @@ fn compute_walk(
                 },
             };
         }
-        if would_defer_path_search(
+        if let Some(request) = deferred_path_request(
             view.path_batch,
             view.resolved_terrain,
             view.overlay_grid,
@@ -626,6 +634,7 @@ fn compute_walk(
                 slot,
                 update: PureMove::WalkNoQueueDeferPath {
                     write_clear_doing: super::walk_admission::walk_doing_to_clear(entity),
+                    request,
                 },
             };
         }
@@ -708,12 +717,12 @@ fn compute_walk(
             2 => {
                 // Code 2 (`walk_blocked_delay`): pure timer wait or deferred path-batch repath.
                 let mut runtime = *entity.navigation.path_runtime();
-                let defer_urgency = if let Some(urgency) = super::walk_admission::walk_code2_gate(
+                let defer_path = if let Some(urgency) = super::walk_admission::walk_code2_gate(
                     &mut runtime,
                     frame,
                     view.rules.general.blockage_path_delay_ticks,
                 ) {
-                    if would_defer_path_search(
+                    if let Some(request) = deferred_path_request(
                         view.path_batch,
                         view.resolved_terrain,
                         view.overlay_grid,
@@ -721,7 +730,7 @@ fn compute_walk(
                         id,
                         WaitingRequest::Code2Ladder { urgency },
                     ) {
-                        Some(urgency)
+                        Some(request)
                     } else {
                         return MovePlan::Deferred;
                     }
@@ -733,14 +742,14 @@ fn compute_walk(
                     update: PureMove::WalkBlockedCode2 {
                         bridge_mismatch,
                         new_runtime: runtime,
-                        defer_urgency,
+                        defer_path,
                     },
                 };
             }
             4 | 5 | 6 | 7 => {
                 // Outer Walk admission always allows retry; when `path_batch` defers the
                 // `RetryRecursion`, no world callbacks run on this frame.
-                if would_defer_path_search(
+                if let Some(request) = deferred_path_request(
                     view.path_batch,
                     view.resolved_terrain,
                     view.overlay_grid,
@@ -750,7 +759,10 @@ fn compute_walk(
                 ) {
                     return MovePlan::Pure {
                         slot,
-                        update: PureMove::WalkRetryDeferPath { bridge_mismatch },
+                        update: PureMove::WalkRetryDeferPath {
+                            bridge_mismatch,
+                            request,
+                        },
                     };
                 }
                 return MovePlan::Deferred;
@@ -1012,7 +1024,7 @@ fn compute_track(
                 },
             };
         }
-        if would_defer_path_search(
+        if let Some(request) = deferred_path_request(
             view.path_batch,
             view.resolved_terrain,
             view.overlay_grid,
@@ -1029,7 +1041,7 @@ fn compute_track(
                     clear_head: false,
                     clear_residual: has_residual,
                     rest_speed_zero,
-                    defer_path: Some(WaitingRequest::NoQueue),
+                    defer_path: Some(request),
                     count_mover: true,
                 },
             };
@@ -1156,10 +1168,10 @@ fn compute_track(
             // Code-2 ladder (`track_blocked_delay`): pure timer wait or batched repath.
             let mut runtime = *entity.navigation.path_runtime();
             runtime.latch_blockage(frame, view.rules.general.blockage_path_delay_ticks);
-            let defer_urgency = if runtime.movement_timer().expired(frame as i32) {
+            let defer_path = if runtime.movement_timer().expired(frame as i32) {
                 let urgency = runtime.code2_urgency(frame);
                 if loco.track_head(family).is_none()
-                    && would_defer_path_search(
+                    && let Some(request) = deferred_path_request(
                         view.path_batch,
                         view.resolved_terrain,
                         view.overlay_grid,
@@ -1168,7 +1180,7 @@ fn compute_track(
                         WaitingRequest::Code2Ladder { urgency },
                     )
                 {
-                    Some(urgency)
+                    Some(request)
                 } else {
                     return MovePlan::Deferred;
                 }
@@ -1185,7 +1197,7 @@ fn compute_track(
                     latch,
                     bridge_mismatch,
                     new_runtime: runtime,
-                    defer_urgency,
+                    defer_path,
                     rest_speed_zero: rest_after,
                 },
             }
@@ -1193,7 +1205,7 @@ fn compute_track(
         FreshDispatch::WallOrObject { retry: Some(_) } => {
             if dest_nonnull
                 && loco.track_head(family).is_none()
-                && would_defer_path_search(
+                && let Some(request) = deferred_path_request(
                     view.path_batch,
                     view.resolved_terrain,
                     view.overlay_grid,
@@ -1210,6 +1222,7 @@ fn compute_track(
                         latch,
                         bridge_mismatch,
                         clear_track_head: true,
+                        request,
                     },
                 }
             } else {
@@ -1218,7 +1231,7 @@ fn compute_track(
         }
         FreshDispatch::ScatterOrStop { retry: Some(_), .. } => {
             if dest_nonnull
-                && would_defer_path_search(
+                && let Some(request) = deferred_path_request(
                     view.path_batch,
                     view.resolved_terrain,
                     view.overlay_grid,
@@ -1235,6 +1248,7 @@ fn compute_track(
                         latch,
                         bridge_mismatch,
                         clear_track_head: false,
+                        request,
                     },
                 }
             } else {
@@ -1245,7 +1259,7 @@ fn compute_track(
             if dest_nonnull
                 && entity.navigation.path_runtime().scold_latch_raw() == 0
                 && loco.track_head(family).is_none()
-                && would_defer_path_search(
+                && let Some(request) = deferred_path_request(
                     view.path_batch,
                     view.resolved_terrain,
                     view.overlay_grid,
@@ -1262,6 +1276,7 @@ fn compute_track(
                         latch,
                         bridge_mismatch,
                         clear_track_head: true,
+                        request,
                     },
                 }
             } else {
@@ -1961,6 +1976,33 @@ fn cell_has_gate(view: &ParallelMoveView<'_>, cell: (i16, i16), mover_id: u64) -
 // Direct-slot commit of pure movement updates
 // ---------------------------------------------------------------------------
 
+/// Push the deferral `request` the worker answered for `id`'s `asked`
+/// ([`register_deferred_path_search`]); asked again here, the check answers
+/// the same. A code-2 re-path may pass its answer as `asked`: that asks the
+/// same.
+fn register_deferred(
+    path_batch: &mut Option<PathBatch>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlay_grid: Option<&OverlayGrid>,
+    entities: &EntityStore,
+    id: u64,
+    asked: WaitingRequest,
+    request: WaitingRequest,
+) {
+    debug_assert!(
+        entities.get(id).is_some_and(|foot| deferred_path_request(
+            path_batch.as_ref(),
+            resolved_terrain,
+            overlay_grid,
+            foot,
+            id,
+            asked,
+        ) == Some(request)),
+        "a pure deferral of {id} registers as its worker answered"
+    );
+    register_deferred_path_search(path_batch, id, request);
+}
+
 fn raw_mark_track_at(
     raw_cell_occupation: &mut RawCellOccupationGrid,
     entities: &mut EntityStore,
@@ -2010,7 +2052,7 @@ fn apply_pure_one(
     path_batch: &mut Option<PathBatch>,
     locomotor_rests: &mut u64,
     stats: &mut MovementTickStats,
-    claimed_vehicle_cells: &mut HashSet<(u16, u16)>,
+    claimed_vehicle_cells: &mut LookupSet<(u16, u16)>,
     path_grid: Option<&PathGrid>,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     overlay_grid: Option<&OverlayGrid>,
@@ -2041,17 +2083,20 @@ fn apply_pure_one(
                 super::walk_admission::clear_walk_doing(entity);
             }
         }
-        PureMove::WalkNoQueueDeferPath { write_clear_doing } => {
+        PureMove::WalkNoQueueDeferPath {
+            write_clear_doing,
+            request,
+        } => {
             stats.movers_total = stats.movers_total.saturating_add(1);
-            let deferred = defer_path_search_in(
+            register_deferred(
                 path_batch,
                 resolved_terrain,
                 overlay_grid,
                 entities,
                 id,
                 WaitingRequest::NoQueue,
+                request,
             );
-            debug_assert!(deferred, "pure Walk no-queue deferral must register");
             if write_clear_doing && let Some(entity) = entities.get_mut_at_slot(slot, id) {
                 super::walk_admission::clear_walk_doing(entity);
             }
@@ -2089,7 +2134,7 @@ fn apply_pure_one(
         PureMove::WalkBlockedCode2 {
             bridge_mismatch,
             new_runtime,
-            defer_urgency,
+            defer_path,
         } => {
             stats.movers_total = stats.movers_total.saturating_add(1);
             if let Some(entity) = entities.get_mut_at_slot(slot, id) {
@@ -2102,19 +2147,22 @@ fn apply_pure_one(
                 super::walk_admission::clear_walk_doing(entity);
                 *entity.navigation.path_runtime_mut() = new_runtime;
             }
-            if let Some(urgency) = defer_urgency {
-                let deferred = defer_path_search_in(
+            if let Some(request) = defer_path {
+                register_deferred(
                     path_batch,
                     resolved_terrain,
                     overlay_grid,
                     entities,
                     id,
-                    WaitingRequest::Code2Ladder { urgency },
+                    request,
+                    request,
                 );
-                debug_assert!(deferred, "pure Walk code-2 deferral must register");
             }
         }
-        PureMove::WalkRetryDeferPath { bridge_mismatch } => {
+        PureMove::WalkRetryDeferPath {
+            bridge_mismatch,
+            request,
+        } => {
             stats.movers_total = stats.movers_total.saturating_add(1);
             if let Some(entity) = entities.get_mut_at_slot(slot, id) {
                 if bridge_mismatch {
@@ -2131,15 +2179,15 @@ fn apply_pure_one(
                     .path_runtime_mut()
                     .start_movement(binary_frame, 0);
             }
-            let deferred = defer_path_search_in(
+            register_deferred(
                 path_batch,
                 resolved_terrain,
                 overlay_grid,
                 entities,
                 id,
                 WaitingRequest::RetryRecursion,
+                request,
             );
-            debug_assert!(deferred, "pure Walk retry deferral must register");
         }
         PureMove::WalkFreshAccept {
             bridge_mismatch,
@@ -2317,16 +2365,16 @@ fn apply_pure_one(
                     entity.foot_speed.set_speed_fraction(SIM_ZERO);
                 }
             }
-            if let Some(waiting) = defer_path {
-                let deferred = defer_path_search_in(
+            if let Some(request) = defer_path {
+                register_deferred(
                     path_batch,
                     resolved_terrain,
                     overlay_grid,
                     entities,
                     id,
-                    waiting,
+                    WaitingRequest::NoQueue,
+                    request,
                 );
-                debug_assert!(deferred, "pure Drive/Ship no-queue deferral must register");
             }
         }
         PureMove::TrackDoorWait {
@@ -2408,7 +2456,7 @@ fn apply_pure_one(
             latch,
             bridge_mismatch,
             new_runtime,
-            defer_urgency,
+            defer_path,
             rest_speed_zero,
         } => {
             stats.movers_total = stats.movers_total.saturating_add(1);
@@ -2438,16 +2486,16 @@ fn apply_pure_one(
                     entity.foot_speed.set_speed_fraction(SIM_ZERO);
                 }
             }
-            if let Some(urgency) = defer_urgency {
-                let deferred = defer_path_search_in(
+            if let Some(request) = defer_path {
+                register_deferred(
                     path_batch,
                     resolved_terrain,
                     overlay_grid,
                     entities,
                     id,
-                    WaitingRequest::Code2Ladder { urgency },
+                    request,
+                    request,
                 );
-                debug_assert!(deferred, "pure Drive/Ship code-2 deferral must register");
             }
         }
         PureMove::TrackRetryDeferPath {
@@ -2456,6 +2504,7 @@ fn apply_pure_one(
             latch,
             bridge_mismatch,
             clear_track_head,
+            request,
         } => {
             stats.movers_total = stats.movers_total.saturating_add(1);
             if let Some(entity) = entities.get_mut_at_slot(slot, id) {
@@ -2486,15 +2535,15 @@ fn apply_pure_one(
                     .path_runtime_mut()
                     .start_movement(binary_frame, 0);
             }
-            let deferred = defer_path_search_in(
+            register_deferred(
                 path_batch,
                 resolved_terrain,
                 overlay_grid,
                 entities,
                 id,
                 WaitingRequest::RetryRecursion,
+                request,
             );
-            debug_assert!(deferred, "pure Drive/Ship retry deferral must register");
         }
         PureMove::TrackFreshAccept {
             family,
@@ -2904,7 +2953,7 @@ mod tests {
                 latch: None,
                 bridge_mismatch: false,
                 new_runtime: FootPathRuntime::default(),
-                defer_urgency: None,
+                defer_path: None,
                 rest_speed_zero: false,
             },
         ];

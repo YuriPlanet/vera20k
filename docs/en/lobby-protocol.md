@@ -840,6 +840,9 @@ retail or loose files when possible. It can also reuse a verified download
 from the profile's `OfficialRules/<sha256>.vri` cache across rooms and restarts.
 A missing or damaged copy is fetched from
 `GET /v1/rulesets/<version>/<sha256>?offset=<offset>` in 32 KiB chunks.
+A launcher's game takes the pin and the host's options from a file its launcher writes and builds
+the package the same way, but never fetches it: the launcher's probe does
+([external launches](spawn.md#online-rooms)).
 The game verifies the package and the individual gameplay files and loads
 them in memory. Players keep their personal files. The host can select such
 room settings as starting credits, game speed and the map. Only a maintainer

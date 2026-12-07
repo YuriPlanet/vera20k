@@ -21,7 +21,7 @@ use crate::app::maps::Maps;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
 use crate::render::batch::SpriteInstance;
-use crate::render::bit_font::BitFont;
+use crate::render::bit_font::{BitFont, TextRaster};
 use crate::render::hud_paint::{HudPaint, Material};
 use crate::render::shell_paint::{
     ModalDepths, ModalDraw, SHELL_TEXT_RGB_ENABLED, paint_modal_sprites,
@@ -201,6 +201,7 @@ pub(crate) fn paint_shell_box(
 pub(crate) struct SkirmishBoxDraw {
     paint: HudPaint,
     dialog: RectPx,
+    raster: TextRaster,
 }
 
 impl SkirmishBoxDraw {
@@ -213,7 +214,7 @@ impl SkirmishBoxDraw {
     /// `exclude_under`.
     pub(crate) fn push_texts(&mut self, out: &mut Vec<ShellTextDraw>, exclude_under: bool) {
         if exclude_under {
-            super::text::exclude_text_under(out, self.dialog);
+            super::text::exclude_text_under(out, self.dialog, self.raster);
         }
         out.append(&mut self.paint.texts);
     }
@@ -263,6 +264,7 @@ fn skirmish_box_into(
     SkirmishBoxDraw {
         paint,
         dialog: parts.dialog,
+        raster: bit_font.raster(),
     }
 }
 
@@ -384,4 +386,98 @@ pub(crate) fn choose_map_prompt_box(
         paint, ime, bit_font, shell_art, dialogs, rules, strings, atlas, tree, shell_box, parts,
         &pressed, look,
     )
+}
+
+#[cfg(all(test, tests_app_frontend))]
+mod tests {
+    use super::*;
+    use crate::render::shell_text::{TextRect, draw_in_rect_scaled};
+    use crate::ui::shell::geom::ShellAlign;
+
+    #[test]
+    fn skirmish_box_draw_push_texts_excludes_underlying_in_font_raster() {
+        let font = crate::render::bit_font::tests::make_test_font(&[(b'A' as u16, 6)], 4);
+        let raster = TextRaster {
+            scale: 2.0,
+            origin: [32.0, 16.0],
+            camera: [0.0, 0.0],
+        };
+        font.set_raster(raster);
+
+        let shell_box = ShellBox::message(
+            "Delete saved game?".into(),
+            "Yes".into(),
+            "No".into(),
+            String::new(),
+        );
+        let parts = skirmish_parts(&shell_box, (800, 600));
+        // An underlying saved-game list row sitting squarely under the confirmation dialog,
+        // plus a wider row extending past the dialog's left edge.
+        let covered_row = RectPx::new(
+            parts.dialog.x + 20,
+            parts.dialog.y + 30,
+            (parts.dialog.w - 40).max(16),
+            18,
+        );
+        let partial_row = RectPx::new((parts.dialog.x - 40).max(0), parts.dialog.y + 60, 80, 18);
+        let mut texts = vec![
+            draw_in_rect_scaled(
+                &font,
+                "AAA",
+                TextRect::of(covered_row),
+                SHELL_TEXT_RGB_ENABLED,
+                ShellAlign::NONE,
+                [0.0, 0.0],
+                super::super::SHELL_CONTROL_TEXT_DEPTH,
+                1.0,
+            ),
+            draw_in_rect_scaled(
+                &font,
+                "AAA",
+                TextRect::of(partial_row),
+                SHELL_TEXT_RGB_ENABLED,
+                ShellAlign::NONE,
+                [0.0, 0.0],
+                super::super::SHELL_CONTROL_TEXT_DEPTH,
+                1.0,
+            ),
+        ];
+
+        let ime = ImeState::default();
+        let shell_art = ShellArt::default();
+        let mut dialogs = DialogController::default();
+        let root = dialogs
+            .gui_mut()
+            .create(vera20k_gui::NodeKind::Dialog, None)
+            .unwrap();
+        crate::ui::shell::page::ensure_built(dialogs.gui_mut(), root, || shell_box.nodes());
+        shell_box.sync(dialogs.gui_mut(), root, &parts);
+        let strings = Strings::new(None);
+        let mut draw = skirmish_box(
+            &ime,
+            &font,
+            &shell_art,
+            &dialogs,
+            None,
+            &strings,
+            None,
+            Some((dialogs.gui(), root)),
+            &shell_box,
+            &parts,
+            |_| false,
+            BoxLook::prompt(None),
+        );
+        let expected_box_texts = draw.paint.texts.len();
+        assert!(
+            expected_box_texts > 0,
+            "synced dialog must emit its own text"
+        );
+        draw.push_texts(&mut texts, true);
+
+        // Covered row is dropped; partial row keeps only the strip left of the dialog;
+        // the box's own texts are appended intact afterward.
+        let dialog_left = (raster.origin[0] + parts.dialog.x as f32 * raster.scale).round() as u32;
+        assert_eq!(texts.len(), 1 + expected_box_texts);
+        assert_eq!(texts[0].scissor.x + texts[0].scissor.w, dialog_left);
+    }
 }

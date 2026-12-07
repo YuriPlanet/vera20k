@@ -45,6 +45,34 @@ struct NamedArchive {
     archive: MixArchive,
 }
 
+/// The size from which [`LooseAsset::shared`] maps a loose file rather than
+/// reading it: pictures, not the small INIs profile and editor owners
+/// rewrite while the game runs.
+#[cfg(not(any(
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
+    target_os = "wasi"
+)))]
+const MAPPED_LOOSE_BYTES: u64 = 1 << 20;
+
+/// Whether [`LooseAsset::shared`] maps a loose file of `len` bytes at `path`:
+/// one from [`MAPPED_LOOSE_BYTES`], and on a phone a picture (PNG or WebP) of
+/// a memory page or more.
+/// Pictures are art nothing rewrites while the game runs, and the sprite
+/// atlas's picture budget keeps every one it drew to draw its frames again
+/// (`render/sprite_atlas_budget.rs`): mapped, their pages are the file's,
+/// which the system takes back when it needs them, not the app's memory.
+#[cfg(not(any(
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
+    target_os = "wasi"
+)))]
+fn mapped_loose(path: &std::path::Path, len: u64) -> bool {
+    const PAGE: u64 = 16 << 10;
+    let picture = path.extension().is_some_and(|extension| {
+        extension.eq_ignore_ascii_case("png") || extension.eq_ignore_ascii_case("webp")
+    });
+    len >= MAPPED_LOOSE_BYTES || (cfg!(target_os = "android") && picture && len >= PAGE)
+}
+
 #[cfg_attr(any(test, feature = "test-support"), derive(Clone))]
 struct LooseAsset {
     path: PathBuf,
@@ -104,6 +132,30 @@ impl LooseAsset {
 
     fn bytes(&self) -> Option<&[u8]> {
         self.snapshot().as_deref()
+    }
+
+    /// The file's bytes for a reader that keeps its own share: the snapshot
+    /// when a borrowed lookup made one; else a file of
+    /// [`MAPPED_LOOSE_BYTES`] or more mapped and not kept here, and a
+    /// smaller one read once into the snapshot, as before. An HD art pack's
+    /// pictures run to hundreds of MiB, read for a header and kept by the
+    /// atlas to stream frames from, so a snapshot of each large one would
+    /// hold them all in the process's own memory, which a phone counts
+    /// against the app.
+    fn shared(&self) -> Option<SharedBytes> {
+        if let Some(snapshot) = self.bytes.get() {
+            return snapshot.clone().map(Into::into);
+        }
+        #[cfg(not(any(
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
+            target_os = "wasi"
+        )))]
+        if std::fs::metadata(&self.path).is_ok_and(|meta| mapped_loose(&self.path, meta.len()))
+            && let Ok(mapped) = SharedBytes::map_file(&self.path)
+        {
+            return Some(mapped);
+        }
+        self.snapshot().clone().map(Into::into)
     }
 
     fn bytes_bounded(&self, maximum: usize) -> Result<Option<&[u8]>, AssetError> {
@@ -1446,11 +1498,8 @@ impl<Room: RoomIniSources> AssetStore<Room> {
     /// [`Self::get_ref`]'s file as a share of its storage, for a reader that
     /// outlives the borrow (a theme song the audio device streams).
     pub fn get_shared(&self, name: &str) -> Option<SharedBytes> {
-        if let Some(bytes) = self
-            .loose_asset(name)
-            .and_then(|loose| loose.snapshot().clone())
-        {
-            return Some(bytes.into());
+        if let Some(bytes) = self.loose_asset(name).and_then(LooseAsset::shared) {
+            return Some(bytes);
         }
         let (named, entry_id) = self.lookup_asset_entry(name)?;
         named.archive.get_shared_by_id(entry_id)
@@ -3022,6 +3071,35 @@ mod tests {
         assert!(
             !manager.contains("taunts\\tauam01.wav"),
             "the startup loose catalog stays top-level"
+        );
+    }
+
+    /// A share of a loose file of 1 MiB or more maps it and the store keeps
+    /// nothing; a smaller one is read once into the snapshot, so a second
+    /// share or an existence check does not read the disk again.
+    #[test]
+    fn large_loose_files_are_shared_mapped_and_small_ones_from_the_snapshot() {
+        let dir = TestDirectory::new("shared-loose");
+        let big = vec![7u8; 1 << 20];
+        std::fs::write(dir.path().join("big.png"), &big).unwrap();
+        std::fs::write(dir.path().join("small.png"), b"small").unwrap();
+        let manager = empty_manager(dir.path());
+        assert_eq!(manager.get_shared("BIG.PNG").as_deref(), Some(&big[..]));
+        assert_eq!(
+            manager.get_shared("small.png").as_deref(),
+            Some(&b"small"[..])
+        );
+        let kept = |name| manager.loose_asset(name).unwrap().bytes.get().is_some();
+        #[cfg(not(any(
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
+            target_os = "wasi"
+        )))]
+        assert!(!kept("big.png"));
+        assert!(kept("small.png"));
+        std::fs::write(dir.path().join("small.png"), b"other").unwrap();
+        assert_eq!(
+            manager.get_shared("small.png").as_deref(),
+            Some(&b"small"[..])
         );
     }
 

@@ -109,6 +109,11 @@ pub(super) enum Request {
     /// place of `/v1/sessions`. Polling starts with the first event.
     AdoptSession {
         token: String,
+        /// `[Relay] Cursor` (docs/en/spawn.md "Online rooms"): where the
+        /// launcher's reading of the session's events ended. A new launch
+        /// reads the events after it, so history the lobby dropped before the
+        /// launch never fails its reads.
+        cursor: u64,
         /// A returning player's match and the end of its event history; the
         /// `timing_confirmed` before it belongs to the process that left.
         resume: Option<(String, u64)>,
@@ -787,6 +792,9 @@ struct Client {
     active_match: Option<String>,
     /// The bearer came from an external launcher, not `/v1/sessions`.
     spawned: bool,
+    /// What starts this worker's command request IDs: empty for its own
+    /// session, else one this process drew ([`spawned_request_prefix`]).
+    request_prefix: String,
     /// The adopted bearer is a watcher's: no polling of its own and no
     /// commands, only `Request::PollEvents`.
     watching: bool,
@@ -804,6 +812,27 @@ struct Client {
 fn watch_renewal_refused(error: &RequestFailure) -> bool {
     let status = error.status();
     (400..500).contains(&status) && !matches!(status, 408 | 429)
+}
+
+/// A spawned game's request ID prefix (docs/en/spawn.md "Online rooms"). It
+/// shares its launcher's session, whose lobby keeps the last 256 request IDs:
+/// one used again for the same command is answered without acting, and for
+/// another refused (409 `request_conflict`). Each game numbers its commands
+/// from 1, so each process draws its own prefix.
+fn spawned_request_prefix() -> String {
+    let mut bytes = [0u8; 8];
+    if getrandom::fill(&mut bytes).is_err() {
+        // No system randomness: the clock still parts two games, which a
+        // launcher starts seconds apart at least.
+        use crate::util::time::{SystemTime, UNIX_EPOCH};
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        bytes = (nanos as u64).to_le_bytes();
+    }
+    let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    format!("g{hex}-")
 }
 
 fn decode_session(value: Value, requested_nickname: &str) -> Result<Session, RequestFailure> {
@@ -852,6 +881,7 @@ impl Client {
             changes: String::new(),
             active_match: None,
             spawned: false,
+            request_prefix: String::new(),
             watching: false,
             watch_refused: false,
             abandoned: false,
@@ -872,12 +902,20 @@ impl Client {
         )
     }
 
-    fn adopt_session(&mut self, token: String, resume: Option<(String, u64)>, watch: bool) {
+    fn adopt_session(
+        &mut self,
+        token: String,
+        cursor: u64,
+        resume: Option<(String, u64)>,
+        watch: bool,
+    ) {
         self.token = Some(token);
-        let (active_match, cursor) = resume.map_or((None, 0), |(id, cursor)| (Some(id), cursor));
+        let (active_match, cursor) =
+            resume.map_or((None, cursor), |(id, cursor)| (Some(id), cursor));
         self.cursor = cursor;
         self.active_match = active_match;
         self.spawned = true;
+        self.request_prefix = spawned_request_prefix();
         self.watching = watch;
     }
 
@@ -1166,7 +1204,9 @@ macro_rules! serial_driver {
             error,
             RequestFailure::Status(401) | RequestFailure::LostCursor
         ) {
-            if error == RequestFailure::LostCursor && self.token.is_some() {
+            // A launcher's bearer is the launcher's to log out: its own reads
+            // may still hold the session.
+            if error == RequestFailure::LostCursor && self.token.is_some() && !self.spawned {
                 // The bearer still owns this guest name, even though its
                 // event history cannot be replayed. Ordinary logout accepts
                 // an expired cursor and retires only this session. If the
@@ -1412,9 +1452,9 @@ macro_rules! serial_driver {
                 probes.on_hold_match(match_id.is_some());
                 client.active_match = match_id;
             }
-            Some(Request::AdoptSession { token, resume, watch }) => {
+            Some(Request::AdoptSession { token, cursor, resume, watch }) => {
                 if client.token.is_none() {
-                    client.adopt_session(token, resume, watch);
+                    client.adopt_session(token, cursor, resume, watch);
                     failed_polls = 0;
                 }
             }
@@ -1471,7 +1511,7 @@ macro_rules! serial_driver {
                     let _ = output.send(Response::CommandCompleted { id, operation });
                     continue;
                 }
-                let body = json!({"request_id":id.to_string(),"after":client.cursor,"operation":operation,"payload":payload});
+                let body = json!({"request_id":format!("{}{id}", client.request_prefix),"after":client.cursor,"operation":operation,"payload":payload});
                 let mut response = platform_await!(client.request("/v1/commands", Some(&body)));
                 if response == Err(RequestFailure::Status(0)) {
                     response = platform_await!(client.request("/v1/commands", Some(&body)));
@@ -2008,5 +2048,118 @@ mod tests {
         };
         assert_eq!(event.kind, "relay_renewed");
         assert_eq!(event.payload["match_id"], id);
+    }
+
+    /// docs/en/spawn.md "Online rooms": a game reads its launcher's session
+    /// on from the launcher's cursor, or from a resumed match's, and numbers
+    /// its commands apart from the launcher's and from every other game's.
+    #[test]
+    fn an_adopted_session_reads_on_from_the_launchers_cursor_with_its_own_request_ids() {
+        let mut client = test_client();
+        client.adopt_session("synthetic-test-session".into(), 4096, None, false);
+        assert_eq!(client.cursor, 4096);
+        assert!(client.active_match.is_none());
+        let prefix = client.request_prefix.clone();
+        assert!(
+            prefix.len() == 18
+                && prefix.starts_with('g')
+                && prefix.ends_with('-')
+                && prefix[1..17].bytes().all(|byte| byte.is_ascii_hexdigit()),
+            "{prefix}"
+        );
+        let mut resumed = test_client();
+        let resume = Some(("11111111-1111-1111-1111-111111111111".to_owned(), 30));
+        resumed.adopt_session("synthetic-test-session".into(), 4096, resume, false);
+        assert_eq!(resumed.cursor, 30);
+        assert_ne!(resumed.request_prefix, prefix);
+        // A session of its own keeps numbering its commands from 1.
+        assert!(test_client().request_prefix.is_empty());
+
+        let (address, lobby) = local_lobby(|head, _| match request_path(head) {
+            "/v1/commands" | "/v1/events?after=4096" => (200, json!({"cursor":4096,"events":[]})),
+            _ => (404, json!({})),
+        });
+        let (requests, input) = std::sync::mpsc::channel();
+        let (output, responses) = std::sync::mpsc::channel();
+        let stopping = Arc::new(AtomicBool::new(false));
+        let worker = {
+            let stopping = Arc::clone(&stopping);
+            let base = format!("http://{address}");
+            std::thread::spawn(move || run(base, input, output, stopping))
+        };
+        requests
+            .send(Request::AdoptSession {
+                token: "synthetic-test-session".into(),
+                cursor: 4096,
+                resume: None,
+                watch: false,
+            })
+            .unwrap();
+        requests
+            .send(Request::Command {
+                id: 1,
+                operation: "ready",
+                payload: json!({}),
+            })
+            .unwrap();
+        assert!(matches!(
+            responses.recv_timeout(Duration::from_secs(10)).unwrap(),
+            Response::CommandCompleted {
+                id: 1,
+                operation: "ready"
+            }
+        ));
+        stopping.store(true, Ordering::Release);
+        drop(requests);
+        worker.join().unwrap();
+        let seen = close_lobby(address, lobby);
+        let paths: Vec<_> = seen.iter().map(|(head, _)| request_path(head)).collect();
+        assert!(
+            paths
+                .iter()
+                .all(|path| matches!(*path, "/v1/commands" | "/v1/events?after=4096")),
+            "{paths:?}"
+        );
+        let (_, command) = seen
+            .iter()
+            .find(|(head, _)| request_path(head) == "/v1/commands")
+            .unwrap();
+        assert_eq!(command["after"], 4096);
+        let id = command["request_id"].as_str().unwrap();
+        assert!(
+            id.len() == 19 && id.starts_with('g') && id.ends_with("-1"),
+            "{id}"
+        );
+    }
+
+    /// A launcher's bearer whose event history the lobby lost is the
+    /// launcher's to log out: the game only stops using it. A session of the
+    /// game's own is logged out as before.
+    #[test]
+    fn a_lost_history_leaves_a_launchers_session_to_the_launcher() {
+        let (address, lobby) = local_lobby(|_, _| (200, json!({})));
+        let client = || {
+            Client::new(
+                Arc::new(AtomicBool::new(false)),
+                ureq::Agent::new_with_defaults(),
+                format!("http://{address}"),
+            )
+        };
+        let (output, input) = std::sync::mpsc::channel();
+        let mut spawned = client();
+        spawned.adopt_session("synthetic-test-session".into(), 4096, None, false);
+        assert!(spawned.session_failed(RequestFailure::LostCursor, &output));
+        assert!(spawned.token.is_none());
+        assert!(matches!(input.try_recv(), Ok(Response::Offline)));
+        let mut own = client();
+        own.token = Some("synthetic-test-session".to_owned());
+        assert!(own.session_failed(RequestFailure::LostCursor, &output));
+        assert!(matches!(input.try_recv(), Ok(Response::Offline)));
+        let seen = close_lobby(address, lobby);
+        let operations: Vec<_> = seen
+            .iter()
+            .map(|(head, body)| (request_path(head), body["operation"].as_str()))
+            .collect();
+        assert_eq!(operations, [("/v1/commands", Some("logout"))]);
     }
 }

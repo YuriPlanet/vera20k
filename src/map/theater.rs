@@ -1516,6 +1516,16 @@ fn read_general_u16(general: Option<&IniSection>, key: &str) -> Option<u16> {
     u16::try_from(general?.read_int(key, -1)).ok()
 }
 
+/// The iso, unit and theater (ore) palette file names of `theater_name`.
+pub fn theater_palette_names(theater_name: &str) -> Option<[&'static str; 3]> {
+    let def = theater_def(theater_name)?;
+    Some([
+        def.iso_palette_name,
+        def.unit_palette_name,
+        def.theater_palette_name,
+    ])
+}
+
 /// The theater's unit and iso palettes, by their exact names: the one choice
 /// [`load_theater`] publishes and mid-match atlas growth re-reads, so pages
 /// grown later key on the load-time RGBA rows.
