@@ -196,6 +196,7 @@ impl PickSource for PresentedWorld<'_> {
             crate::app::presentation::instances::translucent_fog_conceals(
                 self.sim,
                 viewer,
+                entity.stable_id(),
                 &entity.position,
                 entity.owner(),
             )
@@ -211,7 +212,14 @@ impl ScreenPickSource for PresentedWorld<'_> {
             return (x, y);
         }
         let (x, y) = crate::render::locomotor_visual::screen_position(entity, self.high_terrain);
-        (x, y - f32::from(entity.ion_blast_lift_pixels()))
+        (
+            x,
+            y - f32::from(
+                self.sim
+                    .entities()
+                    .ion_blast_lift_pixels(entity.stable_id()),
+            ),
+        )
     }
 }
 impl PickWorld for PresentedWorld<'_> {

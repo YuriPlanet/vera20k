@@ -7,19 +7,21 @@ oracle families index their own fixtures and producers.
 
 | Job | Owner / entry point |
 | --- | --- |
-| Build the optional browser client and minimal preview page | [Wasm guide](../docs/wasm.md), `python3 tools/wasm/build.py` |
+| Build the optional browser client and minimal preview page | [Wasm guide](../docs/en/wasm.md), `python3 tools/wasm/build.py` |
 | Observe match data or explicitly enable offline trainer/event tools | [Telemetry dashboard and debug build](telemetry-dashboard/README.md) |
 | Give a new worktree its ignored `ini/` and `config.toml`, or a clone its `config.toml`; report what the game, retail tests and oracles still need | `python -m tools.prepare_checkout` |
 | Run all Python tool and source-skill tests | `python -m tools.run_tests` (below) |
+| Plan the fast PR CI gate's Rust, Python and diff-scoped test groups | `.github/workflows/pr-fast.yml`, `python -m tools.pr_fast_plan` |
 | Play a client built on the relay protocol crate of every build the lobby admits against a relay change (CI only) | `.github/workflows/relay-compat.yml`, `tools/relay_compat.py` |
 | Play a launcher's (`-SPAWN`) match on loopback: direct, through a local relay with a stand-in lobby, or with browser players | [spawn runs](spawn/README.md), `tools/spawn/run.sh` |
 | Inspect process audio definitions, sample sources and retention evidence | [Process audio catalog owner](audio_catalog_owner.md), `asset sound` |
 | Wait for builds; test, check, lint or build the current checkout; preserve A/B binaries | `python -m tools.cargo_run` (below) |
 | Avoid shell traps that make a failed run look clean | [shell pitfalls](#shell-pitfalls) |
-| Compile and test one optional capability (`phobos`, diagnostic builds), or all of them | [capabilities](../docs/capabilities.md), `python -m tools.capability_tests` |
-| Run a committed test map headless or interactive, by scenario name | [capabilities](../docs/capabilities.md#test-maps), `python -m tools.run_test_map` |
+| Compile and test one optional capability (`phobos`, diagnostic builds), or all of them | [capabilities](../docs/en/capabilities.md), `python -m tools.capability_tests` |
+| Run a committed test map headless or interactive, by scenario name | [capabilities](../docs/en/capabilities.md#test-maps), `python -m tools.run_test_map` |
 | Generate a large map, such as 500×500 with 30 starts | `python -m tools.scale_map large500.map --size 500 --starts 30` |
-| Time the 20,000-unit, 30-house battle: the simulation tick and the client frame, on the shipping profile | [the scale benchmark](../docs/scale-benchmark.md), `python -m tools.scale_bench` |
+| Time the 20,000-unit, 30-house battle: the simulation tick and the client frame, on the shipping profile | [the scale benchmark](../docs/en/scale-benchmark.md), `python -m tools.scale_bench` |
+| Rebuild the docs Atlas index, search index and per-document content packs | `python -m tools.build_docs_atlas` |
 | Find a built or preserved host executable for shell use | `python -m tools.cargo_run --resolve asset --profile release` (below) |
 | Run retail corpus checks or export a decoder-baseline candidate | [retail corpus](retail_corpus.md) |
 | Check hermetic gameplay fixtures against production-selected retail sources | [retail fixture contracts](retail_fixture_contracts.md), ordinary library tests with `RA2_DIR` |
@@ -27,6 +29,9 @@ oracle families index their own fixtures and producers.
 | Inspect exact retail INI values through production sources and readers | [INI lookup](ini_lookup.md), `asset ini-get` |
 | Select media archives without ambient argument parsing | [media policy](media_policy.md) |
 | Inspect/extract/render assets | [asset browser](asset_browser/README.md), `asset` binary |
+| Convert a game folder's Bink movies to AV1 WebM replacements in rebuilt movie archives | [WebM movies](../docs/en/webm-movies.md), `python3 -m tools.movies_webm --game-dir <game> --out <dir>` |
+| Convert an HD art pack's PNG pictures to WebP twins a viewer cannot tell apart at 1:1 | [HD art](../docs/en/hd-art.md#install-an-hd-art-pack), `python3 -m tools.webp_twins <pack> <out>` |
+| Make a smaller copy of a game folder whose sounds, music and taunts are Opus (docs/en/opus-audio.md) | `python3 -m tools.opus_pack --asset <asset> --src <game> --out <new>`; `asset mix-rebuild`, `asset audio-export` |
 | Convert RA3's end-game art into `[EndGameScreens]` pictures: banners unclipped, score pages filled | `python -m tools.end_game_cards --sources <dir> --out <dir>` |
 | Reproduce FireAt-tail launch goldens | [projectile fixture family](projectile_oracle/README.md) |
 | Reproduce native projectile launch, timer, collision and arc-domain goldens | [projectile comparisons](projectile_oracle/README.md); shared [slope initializer](native_slope.py) |
@@ -95,7 +100,7 @@ Library tests that need the retail install, take minutes or need a device are
 `run` is their routine run. Before any build it requires `RA2_DIR` to be the game
 folder (with `ra2md.mix` and `gamemd.exe`) and `ini/rulesmd.ini` to exist, the
 checks `prepare_checkout` reports; a missing one exits 2. It then lists the
-ignored tests of both crates through `cargo_run` (`--lib`), keeps the selected
+ignored tests of every crate with test groups through `cargo_run` (`--lib`), keeps the selected
 ones and runs them with `--ignored --exact`, `VERA20K_REQUIRE_RETAIL_INI=1` and
 `VERA20K_REQUIRE_RETAIL_ASSETS=1`, so a fixture without its input fails instead
 of printing `SKIPPED` and passing. The closing summary names each selected test
@@ -166,7 +171,8 @@ python -m tools.group_tests lend sim::deploy_tests sim-movement
 Each crate's test modules belong to groups. A group is a `tests-<group>` feature
 and, under `[package.metadata.test-groups]` in the crate's Cargo.toml
 (`src/Cargo.toml` for the engine), the module path prefixes it owns; the longest
-prefix that starts a module's path owns it. A test module is declared
+prefix that starts a module's path owns it. The tools find the crates from the
+workspace: every member whose manifest has that table, the client last. A test module is declared
 `#[cfg(all(test, tests_<group>))]`. The crate's build script
 (`src/test_group_cfgs.rs`) switches every group on, so `cargo test`, a
 `--workspace` run, the Test workflow and the Release test job compile and run
@@ -589,12 +595,12 @@ Requires Python 3.12+ (including Windows junction detection). The runner finds
 `test_*.py` recursively under `tools/` and authoritative `.agents/skills/`, including
 folders without `__init__.py`; it excludes generated `.claude` mirrors and the
 machine-local `ghidra-up` skill. It prints every module and its test count, fails
-on import errors or empty test modules, and propagates test failures. Focus a
-module with ordinary `python -m unittest <module> -v` when investigating a failure.
-Agents run it once on the final candidate for Python tool or skill-script
-changes (AGENTS.md). Markdown-only skills need content, link and example checks
-plus relevant tooling such as skill sync; they do not need the full suite. The
-`python-tools` workflow runs the same suite and the skill-mirror check on Linux,
+on import errors or empty test modules, and propagates test failures.
+
+Before opening a PR for a Python tool or skill script, run the relevant test
+modules with `python -m unittest <module> -v`. For Markdown-only skills, check
+content, links, examples and skill sync as applicable. The `python-tools` workflow
+runs the full suite and the skill-mirror check on Linux,
 macOS and Windows when a maintainer dispatches it. No Cargo, game executable, GPU
 or retail install is needed; Unicorn exercises synthetic x86 in the runner failure tests.
 This protects native execution contracts; it does not reproduce retail goldens.

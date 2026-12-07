@@ -18,7 +18,7 @@
 //! device rate would not play the same samples.
 //!
 //! VERA extension: a `<name>.opus` file replaces the sample `name` wherever
-//! it is found ([`ClipCache::load_override`], docs/opus-audio.md). Whether a
+//! it is found ([`ClipCache::load_override`], docs/en/opus-audio.md). Whether a
 //! name has one is looked up once per name and kept; retail data has none,
 //! so a stock game pays one name-hash miss per sample name and decodes what
 //! it always did.

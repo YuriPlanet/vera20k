@@ -38,15 +38,19 @@ fn terrain_directory() -> io::Result<PathBuf> {
         return Ok(packaged);
     }
     // When Cargo runs the uninstalled game or tools, use the pack from the
-    // checkout that compiled them. Labeled games carry their own Terrain.
+    // checkout that compiled them: from the checkout itself, or from `src/` or
+    // a crate folder under it, where Cargo runs the library tests. This
+    // crate's manifest sits in the checkout's `src/assets/`. Labeled games
+    // carry their own Terrain.
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let source = manifest.parent().unwrap_or(manifest);
+    let checkout = source.parent().unwrap_or(source);
     if program
         .ancestors()
         .any(|dir| dir.join(".rustc_info.json").is_file())
-        || std::env::current_dir()
-            .is_ok_and(|dir| dir == manifest || Some(dir.as_path()) == manifest.parent())
+        || std::env::current_dir().is_ok_and(|dir| dir == checkout || dir.starts_with(source))
     {
-        return Ok(manifest.join("..").join(DIRECTORY));
+        return Ok(checkout.join("data").join(DIRECTORY));
     }
     Ok(program.join(DIRECTORY))
 }
@@ -133,7 +137,7 @@ mod tests {
 
     #[test]
     fn installation_rejects_a_changed_pack_and_repairs_a_partial_upgrade() {
-        let terrain = Path::new(env!("CARGO_MANIFEST_DIR")).join("../Terrain");
+        let terrain = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/Terrain");
         let profile = tempfile::tempdir().unwrap();
         let dir = profile.path().join(DIRECTORY);
         let [mix, ini] = FILE_NAMES;

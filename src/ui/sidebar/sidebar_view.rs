@@ -17,32 +17,32 @@ use super::gadget_flash::SidebarGadgetState;
 /// request/clock. The same Factory can appear on multiple cameos after a rearm;
 /// queue badges still use the separate House/type count.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct CameoFactoryStatus {
-    pub(crate) type_id: InternedId,
-    pub(crate) progress: u16,
-    pub(crate) is_ready: bool,
-    pub(crate) is_building: bool,
-    pub(crate) is_on_hold: bool,
+pub struct CameoFactoryStatus {
+    pub type_id: InternedId,
+    pub progress: u16,
+    pub is_ready: bool,
+    pub is_building: bool,
+    pub is_on_hold: bool,
 }
 
 /// One retained object cameo's live inputs to `StripClass::Draw @ 0x006A9540`,
 /// gathered by the app's sidebar projection for every drawn frame.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct ObjectCameoDrawInputs {
+pub struct ObjectCameoDrawInputs {
     /// A live Factory link, which clears the unavailable overlay (Draw6A98D3).
-    pub(crate) linked: bool,
+    pub linked: bool,
     /// The retained strip's request word for this entry.
-    pub(crate) request: Option<CameoRequestState>,
+    pub request: Option<CameoRequestState>,
     /// Draw's own `FindFactory(1, 1, 1)`, `CanBuild(type, 0, 0)` and
     /// `CheckBuildLimit` answers.
-    pub(crate) draw: CameoDrawState,
+    pub draw: CameoDrawState,
     /// Draw6A978C: another BuildingType entry of this strip is pending or
     /// producing.
-    pub(crate) strip_blocks: bool,
+    pub strip_blocks: bool,
     /// The linked Factory's or pending request's stage, Ready and Hold.
-    pub(crate) status: Option<CameoFactoryStatus>,
+    pub status: Option<CameoFactoryStatus>,
     /// The armed building placement names this type.
-    pub(crate) armed: bool,
+    pub armed: bool,
     /// The House's primary Factory for this type's kind holds this type,
     /// finished or not: `StripClass::Draw` fetches it with BuildCat 0
     /// (`0x006A9C52..0x006A9C67`,
@@ -50,7 +50,7 @@ pub(crate) struct ObjectCameoDrawInputs {
     /// and compares its product (`Factory+0x58`) with the entry's type
     /// (`0x006A9CB0..0x006A9CC3`) before drawing a count of one. The cameo's
     /// own Factory link plays no part.
-    pub(crate) primary_holds_type: bool,
+    pub primary_holds_type: bool,
 }
 
 /// The one rule for a retained object cameo's drawn state: the unavailable
@@ -59,7 +59,7 @@ pub(crate) struct ObjectCameoDrawInputs {
 /// every later frame take these fields from here.
 /// Executed controls: tools/sidebar_oracle/draw_availability.json and
 /// factory_sale_sidebar.json.
-pub(crate) fn draw_object_cameo(item: &mut SidebarItem, inputs: &ObjectCameoDrawInputs) {
+pub fn draw_object_cameo(item: &mut SidebarItem, inputs: &ObjectCameoDrawInputs) {
     // Request2 darkens even an Infantry/Vehicle source until its Factory
     // arrives. A live link still overrides.
     item.enabled = inputs.linked
@@ -116,7 +116,7 @@ use super::{
 };
 
 #[cfg(test)]
-pub(crate) fn build_sidebar_view(
+pub fn build_sidebar_view(
     screen_w: f32,
     screen_h: f32,
     active_tab: SidebarTab,
@@ -161,7 +161,7 @@ pub(crate) fn build_sidebar_view(
     )
 }
 
-pub(crate) fn build_sidebar_view_with_spec(
+pub fn build_sidebar_view_with_spec(
     layout_spec: SidebarChromeLayoutSpec,
     frame: SidebarFrame,
     active_tab: SidebarTab,
@@ -395,7 +395,7 @@ fn strip_entries<'a>(
     )),
     expect(dead_code, reason = "only the touch HUD lists whole strips")
 )]
-pub(crate) fn strip_items(
+pub fn strip_items(
     tab: SidebarTab,
     queue_items: &[QueueItemView],
     build_options: &[BuildOption],
@@ -428,7 +428,7 @@ pub(crate) fn strip_items(
 /// view: each shows one tab's strip from its own scroll row, clamped to the
 /// rows the strip has. The sidebar's own grid, tabs and scroll row are as the
 /// builder left them.
-pub(crate) fn append_added_grids(
+pub fn append_added_grids(
     view: &mut SidebarView,
     layout_spec: SidebarChromeLayoutSpec,
     grids: &[super::AddedGrid],
@@ -489,7 +489,7 @@ pub(crate) fn append_added_grids(
 /// 0x006A6610`'s observer branch (`0x006A66EA..`) enables both arrows while
 /// they do not all fit (`count * 4 > rows * 2`). A layout without the strip
 /// shows no House.
-pub(crate) fn apply_observer_strip(
+pub fn apply_observer_strip(
     view: &mut SidebarView,
     layout_spec: SidebarChromeLayoutSpec,
     houses: Vec<super::ObserverEntry>,
@@ -521,7 +521,10 @@ pub(crate) fn apply_observer_strip(
             })
             .collect(),
     );
-    // The observer branch of StripDraw draws Houses, not empty records.
+    // StripClass::Draw jumps past the production slots to the observer
+    // cards at 0x006A964E.
+    view.items.clear();
+    view.added_grids.clear();
     view.flash_empty_slots.clear();
     view.scroll_rows = top;
     view.max_scroll_rows = max_top;

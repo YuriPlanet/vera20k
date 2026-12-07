@@ -232,6 +232,22 @@ impl TryFrom<SkirmishLaunchModeInput> for SkirmishLaunchMode {
 }
 
 impl SkirmishLaunchMode {
+    /// The lobby selects a rules package by mode number, class and override INI.
+    pub fn same_rules_entry(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.class == other.class
+            && self
+                .override_file
+                .eq_ignore_ascii_case(&other.override_file)
+    }
+
+    pub fn apply_official_settings(&mut self, published: &Self) {
+        self.allies_allowed = published.allies_allowed;
+        self.must_ally = published.must_ally;
+        self.map_filter.clone_from(&published.map_filter);
+        self.random_maps_allowed = published.random_maps_allowed;
+    }
+
     pub fn from_game_mode(mode: &SkirmishGameMode) -> Self {
         Self {
             class: mode.class,
@@ -265,6 +281,36 @@ impl SkirmishLaunchMode {
             7 => (ManBattle, "MeatGrind", "MPMeatMD.ini", "meatgrind", false, true, false),
             8 => (ManBattle, "NavalWar", "MPNavalMD.ini", "navalwar", false, true, false),
             9 => (Battle, "TeamGame", "MPTeamMD.ini", "teamgame", false, true, true),
+            _ => return None,
+        };
+        Some(Self {
+            class,
+            id,
+            ui_name_key: format!("GUI:{name}"),
+            tooltip_key: format!("STT:Mode{name}"),
+            override_file: override_file.to_owned(),
+            map_filter: map_filter.to_owned(),
+            random_maps_allowed: random_maps,
+            allies_allowed: allies,
+            must_ally,
+        })
+    }
+
+    /// Stock classic Red Alert 2 `MPModes.ini` row `id` after its override INI.
+    pub fn stock_ra2(id: i32) -> Option<Self> {
+        use crate::skirmish_modes::MpModeClass::{
+            Battle, Cooperative, FreeForAll, ManBattle, Unholy,
+        };
+        #[rustfmt::skip]
+        let (class, name, override_file, map_filter, random_maps, allies, must_ally) = match id {
+            1 => (Battle, "Battle", "MPBattle.ini", "standard", true, true, false),
+            2 => (FreeForAll, "FreeForAll", "MPFreeForAll.ini", "standard", true, true, false),
+            3 => (Cooperative, "Cooperative", "MPCoop.ini", "cooperative", false, false, false),
+            4 => (Unholy, "UnholyAlliance", "MPUnholy.ini", "standard", false, true, false),
+            5 => (ManBattle, "Megawealth", "MPMW.ini", "megawealth", false, true, false),
+            6 => (ManBattle, "Duel", "MPDuel.ini", "duel", false, true, false),
+            7 => (ManBattle, "MeatGrind", "MPMeat.ini", "meatgrind", false, true, false),
+            8 => (ManBattle, "NavalWar", "MPNaval.ini", "navalwar", false, true, false),
             _ => return None,
         };
         Some(Self {
@@ -1037,11 +1083,14 @@ pub struct SkirmishLaunchSession {
     pub mod_ai_slots: Vec<u8>,
     /// VERA AI: the computer seats (their `raw_slot_index`) that play
     /// Original AI whatever the match's `[General] VeraAI=` says
-    /// (docs/vera-ai.md). No room offers it yet; sim-bench seats one AI
+    /// (docs/en/vera-ai.md). No room offers it yet; sim-bench seats one AI
     /// against the other with it. Left out while empty, so a launch without
     /// such seats serializes as before. A replay rebuilds its seats without
     /// it, as it does the mod AI seats.
     pub original_ai_slots: Vec<u8>,
+    /// VERA seats that use the pre-commander team AI. Historical replays
+    /// and benchmark matches set this before the houses generate their bases.
+    pub previous_vera_slots: Vec<u8>,
 }
 
 #[derive(Debug, Clone)]
@@ -1070,6 +1119,8 @@ struct LaunchSessionView<'a> {
     mod_ai_slots: &'a [u8],
     #[serde(skip_serializing_if = "no_seats")]
     original_ai_slots: &'a [u8],
+    #[serde(skip_serializing_if = "no_seats")]
+    previous_vera_slots: &'a [u8],
 }
 
 fn no_seats(slots: &&[u8]) -> bool {
@@ -1120,6 +1171,8 @@ struct SkirmishLaunchSessionInput {
     mod_ai_slots: Vec<u8>,
     #[serde(default)]
     original_ai_slots: Vec<u8>,
+    #[serde(default)]
+    previous_vera_slots: Vec<u8>,
 }
 
 impl TryFrom<SkirmishLaunchSessionInput> for SkirmishLaunchSession {
@@ -1183,6 +1236,7 @@ impl TryFrom<SkirmishLaunchSessionInput> for SkirmishLaunchSession {
         session.retain_recorded_house_roster(input.pre_fill_house_roster);
         session.mod_ai_slots = input.mod_ai_slots;
         session.original_ai_slots = input.original_ai_slots;
+        session.previous_vera_slots = input.previous_vera_slots;
         Ok(session)
     }
 }
@@ -1347,6 +1401,7 @@ impl SkirmishLaunchSession {
             options,
             mod_ai_slots: Vec::new(),
             original_ai_slots: Vec::new(),
+            previous_vera_slots: Vec::new(),
         }
     }
 
@@ -1384,6 +1439,7 @@ impl SkirmishLaunchSession {
             options: &self.options,
             mod_ai_slots: &self.mod_ai_slots,
             original_ai_slots: &self.original_ai_slots,
+            previous_vera_slots: &self.previous_vera_slots,
         }
     }
 
@@ -2054,14 +2110,26 @@ mod tests {
         assert!(a.house_roster_is_consistent());
     }
 
+    /// Every mode lets players share a start, Cooperative's two partners
+    /// too; a player on Random shares none.
     #[test]
     fn shares_start_follows_mode_policy_shared_start_positions() {
+        use crate::skirmish_modes::MpModeClass;
         let mut session = random_test_session();
         session.local_slot_mut().start_position = LaunchStartPosition::Position(2);
-        let battle_human = session.humans[0].clone();
-
-        assert!(session.shares_start(&battle_human));
-        session.mode.class = crate::skirmish_modes::MpModeClass::Cooperative;
-        assert!(!session.shares_start(&battle_human));
+        let human = session.humans[0].clone();
+        for class in [
+            MpModeClass::Battle,
+            MpModeClass::ManBattle,
+            MpModeClass::Siege,
+            MpModeClass::Unholy,
+            MpModeClass::FreeForAll,
+            MpModeClass::Cooperative,
+        ] {
+            session.mode.class = class;
+            assert!(session.shares_start(&human), "{}", class.section());
+        }
+        session.local_slot_mut().start_position = LaunchStartPosition::Auto;
+        assert!(!session.shares_start(&session.humans[0]));
     }
 }

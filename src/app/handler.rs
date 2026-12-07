@@ -493,6 +493,21 @@ impl App {
                 }
             }
             ScreenPage::Mods if left => Self::handle_mods_mouse(state, down),
+            ScreenPage::Replays if left => {
+                if let Some(step) = Self::handle_replays_mouse(
+                    &state.renderer,
+                    &state.shell_layout,
+                    &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.match_state,
+                    &state.shell_rules,
+                    &state.process_assets,
+                    &mut state.audio,
+                    down,
+                ) {
+                    Self::apply_step(state, step);
+                }
+            }
             ScreenPage::Campaign if left => match down {
                 None => {
                     let rules = crate::app::shell_rules::active_rules(
@@ -1244,7 +1259,9 @@ impl App {
     /// finishes the task on BACK (`input::android_back`).
     #[cfg(target_os = "android")]
     fn android_back_consumes(state: &AppState) -> bool {
-        if state.frontend.shell_message_box.is_some() || state.frontend.screen == GameScreen::InGame
+        if state.frontend.replays.playing()
+            || state.frontend.shell_message_box.is_some()
+            || state.frontend.screen == GameScreen::InGame
         {
             return true;
         }
@@ -1277,6 +1294,7 @@ impl App {
                 | ScreenPage::SinglePlayer
                 | ScreenPage::MoviesAndCredits
                 | ScreenPage::MovieList
+                | ScreenPage::Replays
                 | ScreenPage::Mods
                 | ScreenPage::Campaign
                 | ScreenPage::LoadSavedGame
@@ -1318,6 +1336,13 @@ impl App {
         // The shell's own box answers Back as its Cancel before any page.
         if state.frontend.shell_message_box.is_some() {
             Self::resolve_shell_message_box(state, 1);
+            return;
+        }
+        if state.frontend.replays.playing() {
+            Self::apply_step(
+                state,
+                crate::app::shell_main_menu::ClientStep::ReturnToReplays,
+            );
             return;
         }
         if state.frontend.screen == GameScreen::InGame {
@@ -1396,6 +1421,9 @@ impl App {
                         &mut state.dialogs,
                     )
                 })
+            }
+            ScreenPage::Replays => {
+                Self::apply_step(state, crate::app::shell_main_menu::ClientStep::CloseReplays)
             }
             ScreenPage::Mods => Self::leave_shell_dialog(state, ShellSlideKind::Mods, |state| {
                 Self::close_mods_page(&mut state.frontend, &mut state.dialogs);
@@ -1957,6 +1985,24 @@ impl App {
             ScreenPage::Wol => {
                 return Self::handle_wol_key(state, Some(code), pressed, event.text.as_deref());
             }
+            ScreenPage::Replays => {
+                if fresh_press {
+                    match code {
+                        KeyCode::Escape => Self::apply_step(
+                            state,
+                            crate::app::shell_main_menu::ClientStep::CloseReplays,
+                        ),
+                        KeyCode::Enter | KeyCode::NumpadEnter => Self::apply_step(
+                            state,
+                            crate::app::shell_main_menu::ClientStep::WatchReplay(
+                                crate::app::frontend::shell_transition::ShellSlideKind::Replays,
+                            ),
+                        ),
+                        _ => {}
+                    }
+                }
+                return;
+            }
             // The saved-game loop takes the key on the menu's page and in
             // the in-game dialog alike.
             ScreenPage::LoadSavedGame | ScreenPage::InGameShell(InGameMenuState::SavedGame(_)) => {
@@ -2140,6 +2186,13 @@ impl App {
                 &state.shell_layout,
                 lines,
             ),
+            ScreenPage::Replays => Self::handle_replays_wheel(
+                &state.renderer,
+                &state.shell_layout,
+                &state.frontend,
+                &mut state.dialogs,
+                lines,
+            ),
             ScreenPage::Skirmish => {
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
@@ -2219,7 +2272,9 @@ impl App {
         sfx_player: &mut Option<SfxPlayer>,
     ) -> Option<Instant> {
         match crate::app::input::precedence::route_page(frontend, saved_games, movies) {
-            ScreenPage::MovieList | ScreenPage::Mods => Self::poll_family_list(window, dialogs),
+            ScreenPage::MovieList | ScreenPage::Mods | ScreenPage::Replays => {
+                Self::poll_family_list(window, dialogs)
+            }
             // A mission catalog's or Ares's list, which shows no emblem.
             ScreenPage::Campaign
                 if process_assets.client_campaigns().is_some()
@@ -2349,7 +2404,7 @@ impl App {
                         .and_then(|mismatch| mismatch.parts.clone());
                     let error = format!("CnCNet startup failed: {error:#}");
                     log::error!("{error}");
-                    // docs/spawn.md: the page keeps its engine and may start
+                    // docs/en/spawn.md: the page keeps its engine and may start
                     // another launch; the report follows the Ready status.
                     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
                     {
@@ -2694,6 +2749,25 @@ impl ApplicationHandler for App {
         {
             return;
         }
+        // The Lock Cursor option in the browser: while the page holds the
+        // pointer, the game's cursor is where the mouse's motion took it
+        // (`PlatformState::browser_cursor_position`). Skip synthetic touch
+        // events and already-recorded locked/replayed cursor moves.
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let event = {
+            let rewrite_browser_cursor = !self.dispatching_touch && !self.replaying_cursor_moved;
+            match (event, self.state.as_mut()) {
+                (WindowEvent::CursorMoved { device_id, position }, Some(state))
+                    if rewrite_browser_cursor =>
+                {
+                    WindowEvent::CursorMoved {
+                        device_id,
+                        position: state.platform.browser_cursor_position(position),
+                    }
+                }
+                (event, _) => event,
+            }
+        };
         // Any event but a redraw may change the next picture; pointer motion
         // alone has a limit of its own.
         if let Some(state) = self.state.as_mut() {
@@ -2705,7 +2779,7 @@ impl ApplicationHandler for App {
                 _ => state.platform.redraw_gate.note_input(),
             }
         }
-        // docs/sim-thread.md: an event may write the world, which takes it
+        // docs/en/sim-thread.md: an event may write the world, which takes it
         // back from a tick still on the simulation thread. The browser's main
         // thread cannot wait for that, and on desktop the wait would hold the
         // picture. Every event but a redraw waits, in order, for the pass that
@@ -2913,12 +2987,14 @@ impl ApplicationHandler for App {
         // the next player, Escape leaves the match and its mouse moves the
         // view.
         let replay = state.match_state.match_diagnostics.is_replay_playback();
-        let watching = !replay
-            && state.frontend.screen == GameScreen::InGame
-            && crate::app::match_runtime::watching::active(&state.match_state);
+        let in_game = state.frontend.screen == GameScreen::InGame;
+        let watching =
+            !replay && in_game && crate::app::match_runtime::watching::active(&state.match_state);
+        let replay_observer = replay && in_game && state.frontend.replays.playing();
+        let observer_mouse = watching || replay_observer;
         if replay || watching {
             match &event {
-                WindowEvent::CloseRequested if replay => {
+                WindowEvent::CloseRequested if replay && !state.frontend.replays.playing() => {
                     event_loop.exit();
                     return;
                 }
@@ -2927,13 +3003,13 @@ impl ApplicationHandler for App {
                         let pressed = event.state.is_pressed();
                         // The modules' hotkeys read Shift/Ctrl/Alt from the
                         // key edges, as a player's keys do below.
-                        state.platform.modifiers.record_key(
+                        state.platform.modifiers.record_key_event(
                             &mut state.match_state.input.hotkey_modifiers,
-                            code,
-                            pressed,
+                            event.physical_key,
+                            &event.logical_key,
+                            event.state,
                             false,
                         );
-                        let in_game = state.frontend.screen == GameScreen::InGame;
                         let rules_source = crate::app::shell_rules::RulesSource::of(
                             state.frontend.shell_route,
                             &state.frontend.screen,
@@ -2947,7 +3023,12 @@ impl ApplicationHandler for App {
                             // Esc dismissed a client module's node before
                             // the viewer's own Esc (RFC 0001 section 10).
                         } else if replay && code == KeyCode::Escape {
-                            if pressed {
+                            if pressed && !event.repeat && state.frontend.replays.playing() {
+                                Self::apply_step(
+                                    state,
+                                    crate::app::shell_main_menu::ClientStep::ReturnToReplays,
+                                );
+                            } else if pressed && !state.frontend.replays.playing() {
                                 event_loop.exit();
                             }
                         } else if watching
@@ -3011,19 +3092,33 @@ impl ApplicationHandler for App {
                     }
                     return;
                 }
-                // Client module nodes take a viewer's buttons first; a
-                // replay's do nothing else.
+                // Client module nodes take a viewer's buttons first, then the
+                // observer's sidebar, camera and minimap controls.
                 WindowEvent::MouseInput {
                     state: button_state,
                     button,
                     ..
                 } => {
+                    if observer_mouse && button_state.is_pressed() {
+                        state
+                            .platform
+                            .relock_cursor_on_click(state.settings.lock_cursor());
+                    }
                     if !crate::app::ui_modules::pointer_button(
                         state,
                         *button,
                         button_state.is_pressed(),
-                    ) && watching
+                    ) && observer_mouse
                     {
+                        if state.frontend.replays.playing()
+                            && crate::app::input::chrome_input::mouse_button(
+                                state,
+                                *button,
+                                button_state.is_pressed(),
+                            ) == crate::app::input::chrome_input::ChromeRoute::Consumed
+                        {
+                            return;
+                        }
                         let rules_source = crate::app::shell_rules::RulesSource::of(
                             state.frontend.shell_route,
                             &state.frontend.screen,
@@ -3049,10 +3144,27 @@ impl ApplicationHandler for App {
                             (position.y as f32 / 30.0).clamp(-3.0, 3.0)
                         }
                     };
-                    crate::app::input::camera::wheel_zoom(&mut state.match_state.input, lines);
+                    if replay_observer {
+                        crate::app::input::chrome_input::scroll_sidebar(
+                            &state.platform,
+                            &state.renderer,
+                            &state.diag,
+                            &state.frontend,
+                            &mut state.match_state,
+                            &state.shell_rules,
+                            &state.process_assets,
+                            &state.strings,
+                            &mut state.audio,
+                            &state.settings,
+                            crate::app::input::chrome_input::SidebarScroll::ObserverWheel(lines),
+                        );
+                    } else {
+                        crate::app::input::camera::wheel_zoom(&mut state.match_state.input, lines);
+                    }
                     return;
                 }
-                // A watcher's window closes as a player's does.
+                // A watcher or a replay opened from the shell uses the normal
+                // close path, including any pending online match cleanup.
                 WindowEvent::CloseRequested
                 | WindowEvent::Resized(_)
                 | WindowEvent::ScaleFactorChanged { .. }
@@ -3275,13 +3387,12 @@ impl ApplicationHandler for App {
         // Key edges own the modifier views on every screen, including utility
         // cards that consume command input. A release there must not stay held
         // after returning to the shell or entering another match.
-        if let WindowEvent::KeyboardInput { event, .. } = &event
-            && let PhysicalKey::Code(code) = event.physical_key
-        {
-            state.platform.modifiers.record_key(
+        if let WindowEvent::KeyboardInput { event, .. } = &event {
+            state.platform.modifiers.record_key_event(
                 &mut state.match_state.input.hotkey_modifiers,
-                code,
-                event.state.is_pressed(),
+                event.physical_key,
+                &event.logical_key,
+                event.state,
                 paused,
             );
         }
@@ -3654,6 +3765,37 @@ impl ApplicationHandler for App {
         }
     }
 
+    /// The mouse's motion while the page holds the pointer (the Lock Cursor
+    /// option in the browser) moves the game's cursor as a pointer move would.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    fn device_event(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        device_id: winit::event::DeviceId,
+        event: winit::event::DeviceEvent,
+    ) {
+        let winit::event::DeviceEvent::MouseMotion { delta } = event else {
+            return;
+        };
+        let Some(state) = self.state.as_mut() else {
+            return;
+        };
+        let Some(position) = state.platform.move_locked_cursor(delta) else {
+            return;
+        };
+        let window_id = state.platform.window.id();
+        self.replaying_cursor_moved = true;
+        self.window_event(
+            event_loop,
+            window_id,
+            WindowEvent::CursorMoved {
+                device_id,
+                position,
+            },
+        );
+        self.replaying_cursor_moved = false;
+    }
+
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         // `resumed` and `about_to_wait` may share the first event-loop turn.
         // A newly created continuation must wait for new_events, otherwise
@@ -3747,6 +3889,10 @@ impl ApplicationHandler for App {
             // cursor lock: the OS drops the clip on focus loss /
             // Windows key, so re-assert the player's choice every frame while
             // the window is focused. Presentation-only, never part of the sim.
+            // The cursor lock holds only during a match (`OsPointer::in_match`).
+            state
+                .platform
+                .follow_match_screen(state.frontend.screen == GameScreen::InGame);
             state.platform.reassert_cursor_confinement();
             // Captures keep their sealed input; they never ask for an IME.
             // The browser's composed text waits with the window events a
@@ -4292,7 +4438,7 @@ impl ApplicationHandler for App {
 
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
         if let Some(state) = self.state.as_mut() {
-            crate::app::match_runtime::sim_tick::flush_replay_log(state);
+            let _ = crate::app::match_runtime::sim_tick::flush_replay_log(state);
             state.maps.stop_pictures_for_exit();
             crate::app::mods::left(&mut state.frontend);
         }

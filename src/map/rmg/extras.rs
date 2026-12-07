@@ -7,7 +7,7 @@
 //! when it is not `0`, and rides in the share code
 //! ([`RmgOptions::share_code`](super::options::RmgOptions::share_code)).
 //! What the Extras place and the light of the moods are `RMGMD.INI
-//! [Extras]` keys ([`ExtrasSettings`]); `docs/random-map-extras.md` lists them.
+//! [Extras]` keys ([`ExtrasSettings`]); `docs/en/random-map-extras.md` lists them.
 
 use crate::rules::ini_parser::IniSection;
 use crate::rules::ini_value::strtrim_ascii;

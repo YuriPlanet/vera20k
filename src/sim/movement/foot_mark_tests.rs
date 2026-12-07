@@ -10,7 +10,6 @@ fn actor(id: u64, category: EntityCategory, kind: LocomotorKind) -> GameEntity {
     entity.set_category_for_test(category);
     entity.lifecycle.set_in_limbo_for_test(false);
     entity.lifecycle.set_cell_marked_for_test(false);
-    entity.set_foot_occupation_enabled(true);
     entity.locomotor = Some(LocomotorState::for_test_kind(kind));
     entity.position.set_exact_z_leptons_for_test(Some(0));
     entity

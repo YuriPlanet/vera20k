@@ -227,7 +227,7 @@ impl TerrainObjectType {
         }
     }
 
-    /// VERA-only, experimental (`docs/picture-model-art.md`): the art
+    /// VERA-only, experimental (`docs/en/picture-model-art.md`): the art
     /// section this type reads its image through (`ImageFile`, else its own
     /// name) and that section's `Picture=`, when it declares one.
     pub fn declared_picture<'a>(

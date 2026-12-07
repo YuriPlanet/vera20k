@@ -3,6 +3,7 @@
 //! synchronized record, checksum or simulation step is injected here.
 
 use super::*;
+use crate::sim::replay::ReplayLog;
 
 /// Navigate with the normal buttons before resolving a resource control. Its
 /// visible slot is never the participant's absolute row on an extended roster.
@@ -1548,10 +1549,14 @@ impl LiveLanCapture {
             );
         }
         if committed >= required_frames && self.simulation_hashes.is_empty() {
-            self.simulation_hashes = recorded_simulation_hashes(
-                &state.match_state.match_diagnostics,
-                Some(u64::from(required_frames)),
-            )?;
+            let replay = state
+                .match_state
+                .match_diagnostics
+                .replay_log
+                .as_ref()
+                .context("running match diagnostic replay")?;
+            self.simulation_hashes =
+                recorded_simulation_hashes(replay, Some(u64::from(required_frames)))?;
         }
         let live = state
             .match_state
@@ -2019,13 +2024,9 @@ fn click_main_menu(
 /// Read committed observations from the one diagnostic replay owner. This
 /// capture neither computes another hash nor admits command journals as state.
 fn recorded_simulation_hashes(
-    match_diagnostics: &MatchDiagnosticsState,
+    replay: &ReplayLog,
     through_tick: Option<u64>,
 ) -> Result<Vec<(u64, u64)>> {
-    let replay = match_diagnostics
-        .replay_log
-        .as_ref()
-        .context("running match diagnostic replay")?;
     let hashes: Vec<_> = replay
         .ticks
         .iter()
@@ -2036,7 +2037,10 @@ fn recorded_simulation_hashes(
     Ok(hashes)
 }
 
-fn terminal_simulation_receipt(match_state: &MatchState) -> Result<Value> {
+fn terminal_simulation_receipt(
+    match_state: &MatchState,
+    replay_path: Option<&Path>,
+) -> Result<Value> {
     let sim = &match_state
         .sim_runtime
         .runtime()
@@ -2046,7 +2050,14 @@ fn terminal_simulation_receipt(match_state: &MatchState) -> Result<Value> {
         sim.terminal_score_snapshot().is_some(),
         "multiplayer result has no terminal score snapshot"
     );
-    let hashes = recorded_simulation_hashes(&match_state.match_diagnostics, None)?;
+    let saved_replay;
+    let replay = if let Some(replay) = match_state.match_diagnostics.replay_log.as_ref() {
+        replay
+    } else {
+        saved_replay = ReplayLog::load(replay_path.context("saved match diagnostic replay")?)?;
+        &saved_replay
+    };
+    let hashes = recorded_simulation_hashes(replay, None)?;
     let (tick, hash) = hashes.last().copied().context("terminal replay hash")?;
     ensure!(
         tick == sim.session().tick(),

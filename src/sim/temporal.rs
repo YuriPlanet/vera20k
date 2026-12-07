@@ -210,6 +210,17 @@ pub struct TemporalState {
     head: Option<u64>,
 }
 
+const DEFAULT_TEMPORAL_STATE: TemporalState = TemporalState {
+    link: None,
+    head: None,
+};
+
+impl crate::util::sparse::SparseDefault for TemporalState {
+    fn sparse_default() -> &'static Self {
+        &DEFAULT_TEMPORAL_STATE
+    }
+}
+
 impl TemporalState {
     /// Whether an erase chain currently targets this object (`Techno+278`).
     pub fn is_warped(&self) -> bool {
@@ -268,7 +279,7 @@ impl GameEntity {
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_temporal_for_test(&mut self, state: TemporalState) {
         let _ = self.note_names();
-        self.temporal = state;
+        self.temporal = crate::util::sparse::Sparse::from_value(state);
         self.set_warped_out(self.temporal.is_warped());
         self.set_building_online_for_test(!self.temporal.is_warped());
     }
@@ -409,9 +420,11 @@ impl Simulation {
                             requested,
                             Some((rules, &self.interner)),
                         );
-                        if let Some(firer_entity) = self.substrate.entities.get_mut(firer)
+                        if let Some((firer_entity, passive_scan)) =
+                            self.substrate.entities.get_mut_with_passive_scan(firer)
                             && crate::sim::mission::concrete_effects::represented_assign_target_admitted(
                                 firer_entity,
+                                passive_scan,
                                 requested,
                                 stored,
                                 rules.ares_form(),
@@ -905,7 +918,6 @@ impl Simulation {
         }
         // Phobos TemporalClass_AI hooks 71A88D after the remaining write;
         // early releases above never visit this target's shield.
-        #[cfg(feature = "phobos")]
         if let Some(target) = link.target {
             crate::sim::shield::enter_temporal(
                 &mut self.substrate,

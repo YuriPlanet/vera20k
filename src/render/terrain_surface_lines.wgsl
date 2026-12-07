@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
 // Original4BEAC0/4BDF00/4BFD30/760190/75EDF0: packed operations, strict u16 Z.
 // Signed shifts use WGSL arithmetic shift: https://www.w3.org/TR/WGSL/#bit-expr
 @group(0) @binding(0) var old_words: texture_2d<u32>;

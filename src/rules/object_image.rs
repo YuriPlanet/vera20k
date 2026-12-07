@@ -263,7 +263,13 @@ impl ObjectImageState {
         theater: ImageTheater,
         art: Option<&IniFile>,
     ) {
-        if !self.voxel && kind != ObjectImageKind::Animation {
+        // A blank RA2 animation Image skips its final resolver at 425710.
+        // Its inherited non-voxel load at 5D7B76 still replaces the drawing
+        // image, leaving the constructor's earlier numeric bounds in place.
+        let blank_ra2_anim = kind == ObjectImageKind::Animation
+            && self.image.is_empty()
+            && crate::util::ra2_launch::enabled();
+        if !self.voxel && (kind != ObjectImageKind::Animation || blank_ra2_anim) {
             self.load_unowned_shp(kind, theater, art);
         }
     }
@@ -324,6 +330,22 @@ impl ObjectImageState {
             new_theater: false,
             generic_retry: false,
         }];
+    }
+
+    /// RA2 game.exe 4250F7..425104 loads a named animation's own SHP at
+    /// construction. An unread ART body leaves those bounds in force. A
+    /// restored type can already have a later request for its drawing image.
+    pub(crate) fn load_ra2_anim_constructor(&mut self, stored_id: &str) {
+        let load = ObjectImageLoad {
+            image: stored_id.to_owned(),
+            theater: false,
+            new_theater: false,
+            generic_retry: true,
+        };
+        if self.shp_loads.is_empty() {
+            self.shp_loads.push(load.clone());
+        }
+        self.anim_bounds_loads = Some(vec![load]);
     }
 
     /// AnimTypeClass::LoadImageAndResolveFrameBounds427B50 calls generic

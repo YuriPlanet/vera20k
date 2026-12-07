@@ -17,7 +17,7 @@ use crate::assets::error::AssetError;
 use crate::assets::vxl_file::VxlVoxel;
 
 /// Read a null-terminated ASCII string from a fixed-size byte slice.
-pub(crate) fn read_null_string(bytes: &[u8]) -> String {
+pub fn read_null_string(bytes: &[u8]) -> String {
     let end: usize = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
     String::from_utf8_lossy(&bytes[..end]).to_string()
 }
@@ -27,7 +27,7 @@ pub(crate) fn read_null_string(bytes: &[u8]) -> String {
 /// Uses the column start/end offset tables to locate each (x,y) column,
 /// then walks voxel spans along the Z axis. Each span contains a z_skip
 /// (gap before voxels), a count, then count×2 bytes of color+normal pairs.
-pub(crate) fn decode_limb_voxels(
+pub fn decode_limb_voxels(
     data: &[u8],
     body_start: usize,
     span_start_off: u32,

@@ -417,6 +417,7 @@ impl Simulation {
         }) = foot_arrival_step(
             &self.substrate.occupancy,
             &self.substrate.entities,
+            &self.bombs,
             &self.substrate.voxel_anims,
             &self.interner,
             &self.terrain_objects,
@@ -500,6 +501,7 @@ impl Simulation {
 pub(crate) fn foot_arrival_step(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -522,6 +524,7 @@ pub(crate) fn foot_arrival_step(
         foot_in_auxiliary_search_range(
             occupancy,
             entities,
+            bombs,
             voxel_anims,
             interner,
             terrain_objects,
@@ -602,6 +605,7 @@ fn foot_queue_mission_now(
 fn foot_in_auxiliary_search_range(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -627,6 +631,7 @@ fn foot_in_auxiliary_search_range(
         return crate::sim::world::can_fire_at(
             occupancy,
             entities,
+            bombs,
             voxel_anims,
             interner,
             terrain_objects,

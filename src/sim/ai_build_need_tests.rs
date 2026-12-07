@@ -761,3 +761,100 @@ fn retail_countries_have_their_economy_types() {
     }
     assert!(rules.build_refinery_types.len() >= 2);
 }
+
+/// Original RA2's Check_Build_Need (game.exe `0x004E8D80`) prices both
+/// entries of `BuildRefinery=` (`0x004E8FB9..0x004E8FF7`) and of
+/// `HarvesterUnit=` (`0x004E8E87..0x004E8EC5`) by index, ownable or not, and
+/// needs a rebuild only below both; gamemd prices the country's first
+/// buildable refinery or ownable harvester. Each list's second type here is
+/// Russian and cheaper.
+#[test]
+fn ra2_needs_a_rebuild_only_below_both_listed_prices() {
+    let ini = RULES
+        .replace("HarvesterUnit=HARV\n", "HarvesterUnit=HARV,CMIN\n")
+        .replace("BuildRefinery=REFN\n", "BuildRefinery=REFN,REF2\n")
+        .replace("0=HARV\n1=MCV\n", "0=HARV\n1=MCV\n2=CMIN\n")
+        .replace("5=BUNKER\n", "5=BUNKER\n6=REF2\n")
+        .replace(
+            "[Clear]",
+            "[CMIN]\nStrength=600\nHarvester=yes\nResourceGatherer=yes\nCost=1000\n\
+             Owner=Russians\nSpeed=4\nLocomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
+             [REF2]\nStrength=1000\nRefinery=yes\nResourceDestination=yes\nCost=1000\n\
+             Owner=Russians\n[Clear]",
+        );
+    for ra2 in [false, true] {
+        let mut rules = rules_from(&ini);
+        rules.set_ra2_for_test(ra2);
+        // Without a refinery: 1200 is short of REFN's 2000 only.
+        let (mut sim, rules, owner) = fixture_with(rules, 1200);
+        let need = |sim: &Simulation| {
+            check_build_need(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.production,
+                &sim.session,
+                &sim.houses,
+                &rules,
+                owner,
+            )
+        };
+        assert_eq!(need(&sim), !ra2, "ra2 {ra2}: no refinery, 1200");
+        set_credits(&mut sim, owner, 999);
+        assert!(need(&sim), "ra2 {ra2}: no refinery, 999");
+        // With one: 1200 is short of HARV's 1400 only.
+        spawn(&mut sim, &rules, "REFN", "AIHouse", (14, 10));
+        set_credits(&mut sim, owner, 1200);
+        assert_eq!(need(&sim), !ra2, "ra2 {ra2}: a refinery, 1200");
+        set_credits(&mut sim, owner, 999);
+        assert!(need(&sim), "ra2 {ra2}: a refinery, 999");
+    }
+}
+
+/// Original RA2's Manage_Build_Queue (game.exe `0x004E90F0`) sells every
+/// node building without CanSell (`0x004E91D5..0x004E9309`), so the
+/// `Unsellable=` bunker goes first and its refund counts, and drops every
+/// later node of the refinery's type once it plans the refinery
+/// (`0x004E9584..0x004E9622`), here the lost refinery's.
+#[test]
+fn ra2_rebuild_sells_any_node_building_and_drops_later_refinery_nodes() {
+    let mut rules = rules();
+    rules.set_ra2_for_test(true);
+    let (mut sim, rules, owner) = fixture_with(rules, 1000);
+    let ids = plan(
+        &mut sim,
+        &rules,
+        owner,
+        &[
+            ("YARD", (10, 10)),
+            ("PLAIN", (14, 10)),
+            ("BUNKER", (18, 10)),
+        ],
+    );
+    let lost = BasePlanNode {
+        filled: false,
+        ..node(&rules, "REFN", (30, 10))
+    };
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .base_plan_mut()
+        .nodes_mut_for_test()
+        .insert(1, lost);
+
+    manage_build_queue(&mut sim, &rules, owner, None, &mut FrameEffects::default());
+
+    // 1000 + 900 is not above 2000; 1000 + 1500 is.
+    let sold: Vec<bool> = ids.iter().map(|&id| selling(&sim, id)).collect();
+    assert_eq!(sold, [false, true, true]);
+    assert_eq!(
+        plan_types(&sim, &rules, owner),
+        [
+            ("YARD".into(), (10, 10)),
+            ("REFN".into(), (0, 0)),
+            ("PLAIN".into(), (14, 10)),
+            ("BUNKER".into(), (18, 10)),
+        ]
+    );
+    assert_eq!(sim.houses[&owner].ai_production().mode(), 1);
+    assert!(!hunting(&sim, owner));
+}

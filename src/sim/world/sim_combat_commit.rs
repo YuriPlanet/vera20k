@@ -494,6 +494,7 @@ impl Simulation {
 /// the constructor's immediate update.
 pub(crate) fn commit_fired_wave(
     substrate: &mut ObjectSubstrate,
+    bombs: &crate::sim::bomb::BombList,
     interner: &StringInterner,
     terrain_objects: &mut crate::sim::terrain_object::TerrainObjectStore,
     session: &ScenarioSession,
@@ -532,6 +533,7 @@ pub(crate) fn commit_fired_wave(
         }
         admit_fired_wave(
             substrate,
+            bombs,
             interner,
             terrain_objects,
             session,
@@ -627,6 +629,7 @@ pub(super) fn prepare_fired_wave(
 /// original order. The receiver keeps ownership of all combat/map state.
 pub(super) fn admit_fired_wave(
     substrate: &mut ObjectSubstrate,
+    bombs: &crate::sim::bomb::BombList,
     interner: &StringInterner,
     terrain_objects: &mut crate::sim::terrain_object::TerrainObjectStore,
     session: &ScenarioSession,
@@ -665,6 +668,7 @@ pub(super) fn admit_fired_wave(
     let context = wave_update_context(
         &substrate.occupancy,
         &substrate.entities,
+        bombs,
         &substrate.voxel_anims,
         interner,
         &*terrain_objects,
@@ -712,6 +716,7 @@ impl Simulation {
     ) {
         commit_fired_wave(
             &mut self.substrate,
+            &self.bombs,
             &self.interner,
             &mut self.terrain_objects,
             &self.session,
@@ -741,6 +746,7 @@ impl Simulation {
     ) {
         admit_fired_wave(
             &mut self.substrate,
+            &self.bombs,
             &self.interner,
             &mut self.terrain_objects,
             &self.session,
@@ -1060,6 +1066,7 @@ impl Simulation {
                     {
                         let _wall = {
                             let mut host = SimulationWallRuntimeHost {
+                                buildings: self.substrate.wall_buildings(&self.interner, rules),
                                 dirty_cells: &mut self.dirty_cells,
                                 zone_grid: &mut self.map.zone_grid,
                                 path_grid: &mut self.map.path_grid,
@@ -1074,6 +1081,7 @@ impl Simulation {
                                 raw_ambient_damage,
                                 &mut self.scenario_rng,
                                 Some(&mut host),
+                                rules.general.collapse_isolated_fences,
                             )
                         };
                         #[cfg(any(test, feature = "test-support"))]

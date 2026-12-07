@@ -1,7 +1,5 @@
 //! Scenario-boundary resolution for ordered Team AI definitions.
 
-use std::collections::BTreeMap;
-
 use crate::map::waypoints::decode_waypoint_token;
 use crate::rules::locomotor_type::MovementZone;
 use crate::rules::ruleset::RuleSet;
@@ -391,7 +389,7 @@ enum DefinitionResolution {
 
 fn find_or_allocate_definition<T>(
     requested: &str,
-    definitions: &mut BTreeMap<InternedId, T>,
+    definitions: &mut super::Definitions<T>,
     order: &mut Vec<InternedId>,
     interner: &mut StringInterner,
     placeholder: impl FnOnce(InternedId) -> T,
@@ -407,7 +405,7 @@ fn find_or_allocate_definition<T>(
     }
 
     let id = interner.intern(requested);
-    definitions.entry(id).or_insert_with(|| {
+    definitions.get_or_insert_with(id, || {
         order.push(id);
         placeholder(id)
     });

@@ -50,6 +50,7 @@ pub(crate) enum ScreenPage {
     FullscreenMovie,
     CreditsRoll,
     MovieList,
+    Replays,
     /// VERA's Mods page.
     Mods,
     Campaign,
@@ -269,6 +270,7 @@ pub(crate) fn route_page(
     }
     match frontend.shell_route {
         ShellRoute::MovieList if movies.list().is_some() => ScreenPage::MovieList,
+        ShellRoute::Replays => ScreenPage::Replays,
         ShellRoute::Mods if frontend.mods.page.is_some() => ScreenPage::Mods,
         ShellRoute::Campaign if frontend.campaign.is_some() => ScreenPage::Campaign,
         ShellRoute::LanLobby => ScreenPage::LanLobby,

@@ -145,8 +145,6 @@ pub(crate) fn restore_tactical_view(
     let Some(saved) = saved else {
         return;
     };
-    // A loaded game keeps its saved zoom, HD art or not.
-    renderer.hd_art_zoom.keep_match_zoom();
     let viewport = tactical_centring_size(
         platform,
         renderer,
@@ -158,7 +156,7 @@ pub(crate) fn restore_tactical_view(
         &mut match_state.input,
         &saved,
         viewport,
-        settings.mouse_wheel_zoom(),
+        player_zooms(settings),
     );
     let point = clamp_camera_point_for_state(
         platform,
@@ -170,6 +168,17 @@ pub(crate) fn restore_tactical_view(
     );
     match_state.input.camera_x = point.0;
     match_state.input.camera_y = point.1;
+}
+
+/// Whether the player zooms the camera: by the wheel (`MouseWheelZoom=`), or
+/// by Android's touch HUD pinch ([`pinch_zoom`]), which zooms whether or not
+/// that is on.
+pub(crate) fn player_zooms(settings: &RetailOptionsProfile) -> bool {
+    #[cfg(target_os = "android")]
+    if crate::touch_hud::active() {
+        return true;
+    }
+    settings.mouse_wheel_zoom()
 }
 
 /// Restore the local camera transaction before the map-specific clamp. The
@@ -1141,6 +1150,16 @@ impl TacticalMouseState {
         }
     }
 
+    /// Keep a viewer's camera capture in sync even when a sidebar button
+    /// handles the pointer edge.
+    pub(crate) fn record_viewer_button(&mut self, button: winit::event::MouseButton, held: bool) {
+        if button == winit::event::MouseButton::Right && !held {
+            let _ = self.end_right_press();
+        } else {
+            self.record_physical_button(button, held);
+        }
+    }
+
     pub(crate) fn left_held(&self) -> bool {
         self.left_held
     }
@@ -1966,8 +1985,8 @@ fn middle_press_view_reset(
 }
 
 /// Ease the wheel zoom to `zoom` around the battlefield's centre
-/// (`animate_zoom` keeps it in place): the reset to 1, a capture's wheel
-/// zoom, and HD art's zoomed view (`render::hd_switch::DEFAULT_ZOOM`).
+/// (`animate_zoom` keeps it in place): the reset to 1 and a capture's wheel
+/// zoom.
 pub(crate) fn ease_zoom_to_centre(
     platform: &PlatformState,
     renderer: &RendererState,

@@ -42,6 +42,7 @@ pub mod map_file;
 pub mod overlay;
 pub(crate) mod overlay_mark;
 pub(crate) mod packed;
+pub(crate) mod zone_build;
 pub mod playfield;
 pub mod preview;
 pub mod ranking;

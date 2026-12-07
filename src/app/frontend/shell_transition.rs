@@ -52,6 +52,7 @@ pub(crate) enum ShellSlideKind {
     MoviesAndCredits,
     /// Dialog 0x129 — movie list (Play Movie and Back).
     MovieList,
+    Replays,
     /// VERA's Mods page, from the Mods button of Options.
     Mods,
     /// Dialog 0x102 — offline skirmish setup.
@@ -120,6 +121,7 @@ impl ShellSlideKind {
             ShellSlideKind::SinglePlayer => 0x0100,
             ShellSlideKind::MoviesAndCredits => 0x0101,
             ShellSlideKind::MovieList => 0x0129,
+            ShellSlideKind::Replays => crate::ui::replays_shell::DIALOG.0,
             ShellSlideKind::Mods => crate::ui::mods_shell::DIALOG.0,
             ShellSlideKind::Skirmish => 0x0102,
             ShellSlideKind::Campaign => 0x0094,
@@ -151,8 +153,8 @@ impl ShellSlideKind {
     /// rendered shell has a `slide` table entry, so a miss is a programming
     /// error. Options slides VERA's page buttons and its Mods button under
     /// retail's Keyboard.
-    /// Skirmish slides VERA's Game Options between Start Game and Choose Map,
-    /// and VERA's Setups under Choose Map.
+    /// Skirmish slides VERA's Game Options and Setups under Start Game and
+    /// Choose Map.
     pub(crate) fn column(self, rows: u32, page: Option<&MenuPageSpec>) -> SlideColumn {
         let spec = crate::ui::shell::slide::slide_spec_for(self.dialog_id())
             .expect("rendered shell dialog must have a slide column");
@@ -160,6 +162,9 @@ impl ShellSlideKind {
         // WOL's simplified pages must slide only their visible buttons too.
         let top_buttons = page.map_or_else(
             || match self {
+                ShellSlideKind::MainMenu => {
+                    crate::ui::main_menu_shell::MAIN_MENU_PAGE.stacked.len() as u32
+                }
                 ShellSlideKind::Options => {
                     crate::ui::main_menu_dialogs::options::shell::OPTIONS_PAGE
                         .stacked
@@ -234,6 +239,9 @@ fn new_wave(
         }),
     };
     let mut column = kind.column(rows, page);
+    if kind == ShellSlideKind::Score && frontend.replays.result().is_some() {
+        column.top_buttons += 1;
+    }
     // VERA's wide page has Switch Layout under Setups.
     if kind == ShellSlideKind::Skirmish && frontend.skirmish_shell_state.is_wide() {
         column.top_buttons += 1;
@@ -668,7 +676,7 @@ pub(crate) fn update_check_holds_main_menu(frontend: &FrontendState) -> bool {
         && frontend.shell_route == crate::app::shell_route::ShellRoute::MainMenu
 }
 
-/// Why an external network launch (docs/spawn.md) is at the main menu. It
+/// Why an external network launch (docs/en/spawn.md) is at the main menu. It
 /// shows the empty menu backdrop there and takes no shell input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ExternalMenuWait {
@@ -774,6 +782,7 @@ pub(crate) fn current_shell_slide_target<R>(
         ShellRoute::SinglePlayer => ShellSlideKind::SinglePlayer,
         ShellRoute::MoviesAndCredits => ShellSlideKind::MoviesAndCredits,
         ShellRoute::MovieList => ShellSlideKind::MovieList,
+        ShellRoute::Replays => ShellSlideKind::Replays,
         ShellRoute::Mods => ShellSlideKind::Mods,
         ShellRoute::Campaign => ShellSlideKind::Campaign,
         ShellRoute::LoadSavedGame => ShellSlideKind::LoadSavedGame,
@@ -976,7 +985,14 @@ mod tests {
             let column = kind.column(9, None);
             (column.top_buttons, column.bottom_button, column.map_button)
         };
-        assert_eq!(top_and_bottom(ShellSlideKind::MainMenu), (5, true, false));
+        assert_eq!(
+            top_and_bottom(ShellSlideKind::MainMenu),
+            (
+                5 + u32::from(crate::app::recent_replays::AVAILABLE),
+                true,
+                false
+            )
+        );
         assert_eq!(
             ShellSlideKind::MainMenu.column(9, None).button_above_back,
             crate::ui::main_menu_shell::HAS_EDITION_SWITCH
@@ -999,7 +1015,7 @@ mod tests {
         );
         assert_eq!(top_and_bottom(ShellSlideKind::MovieList), (1, true, false));
         // Retail `0x102` slides Start Game and Choose Map; VERA's Game Options
-        // slides between them and its Setups under them.
+        // and Setups slide under them.
         assert_eq!(top_and_bottom(ShellSlideKind::Skirmish), (4, true, true));
         // Retail `0xD5` slides Keyboard and Network; VERA leaves Network out
         // and slides its six page buttons under Keyboard, then its Mods

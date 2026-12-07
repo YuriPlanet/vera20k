@@ -1,4 +1,4 @@
-//! Ares 3.0 firestorm walls (`docs/ares-firestorm.md`): the House firestorm
+//! Ares 3.0 firestorm walls (`docs/en/ares-firestorm.md`): the House firestorm
 //! a `Type=Firestorm` superweapon (`superweapon::firewall`) or a trigger
 //! raises, and the `Firestorm.Wall=` building sections it powers. Sources:
 //! `src/Ext/Building/Hooks.Firewall.cpp`, `src/Ext/House/Hooks.Firewall.cpp`,
@@ -1269,8 +1269,8 @@ pub(crate) fn ares_fire_at_firestorm(
         })
         .unwrap_or(ProjectileTarget::None);
     projectiles.ares_firestorm_retarget(bullet, content);
-    if let Some(entity) = entities.get_mut(firer) {
-        entity.passive_scan.ares_lose_target_now();
+    if let Some(passive_scan) = entities.passive_scan_mut(firer) {
+        passive_scan.ares_lose_target_now();
     }
 }
 

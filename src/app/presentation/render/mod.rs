@@ -179,6 +179,9 @@ impl RenderPhases {
     }
 }
 
+#[cfg(feature = "perf")]
+use crate::app::diagnostics::perf_recorder::RenderPerfStats;
+
 /// Output retained from one production game render.
 ///
 /// The counts are observation-only evidence derived from the same vectors
@@ -193,6 +196,9 @@ pub(crate) struct GameRenderOutput {
     pub particle_draws: Option<Vec<crate::app::presentation::instances::ParticleDrawObservation>>,
     /// Phase spans of this render, for the dashboard's meter and the performance panel.
     pub phases: Option<RenderPhases>,
+    /// Particle build and GPU pass/packed counters for the `perf` CSV.
+    #[cfg(feature = "perf")]
+    pub perf_stats: RenderPerfStats,
     /// The frame of this render's software cursor sprite, for a zoomed
     /// match's window pass (`window_ui::draw_battlefield`).
     pub software_cursor: Option<crate::app::presentation::ui_overlays::SoftwareCursorDraw>,
@@ -372,35 +378,24 @@ pub(crate) fn render_game(
     // can leave the view outside, until the player scrolls. VERA moves it at once.
     // HD voxels (`render::vxl_raster::VxlHd`): pictures the unit atlas
     // rasterizes from here on (this frame's first draws included) also make
-    // their 2x picture once the camera has zoomed in during this run, so they
-    // show at once when it zooms in again (`UnitAtlas::set_hd_voxels`).
+    // their 2x picture once the camera has zoomed in or HD art has been on
+    // during this run, so they show at once when it zooms in
+    // (`UnitAtlas::set_hd_voxels`). A match starts at 100% with HD art on too.
     let hd_art_on = crate::app::state::hd_art_on(&state.settings).0;
     // The camera's zoom: the wheel's times the Options zoom's.
     let zooms_in = state.match_state.input.zoom_level
         * state.renderer.frame_scale(&state.frontend.screen)
         > 1.0;
-    let hd_voxels = state.renderer.hd_art_zoom.note_camera_zoom(zooms_in);
+    let hd_voxels = state
+        .renderer
+        .hd_art_zoom
+        .note_camera_zoom(zooms_in || hd_art_on);
     if let Some(atlas) = state.match_state.match_presentation.unit_atlas.as_mut() {
         atlas.set_hd_voxels(hd_voxels);
     }
     if let Some(zoom) = crate::render::hd_switch::capture_zoom() {
         state.match_state.input.zoom_level = zoom;
         state.match_state.input.zoom_target = zoom;
-    } else if state.renderer.hd_art_zoom.take_first_frame_ease()
-        && hd_art_on
-        && state.settings.mouse_wheel_zoom()
-        && state.match_state.input.zoom_target < crate::render::hd_switch::EASE_BELOW
-    {
-        // A match's first frame with HD art on starts zoomed in, so the HD
-        // art shows; the wheel zooms out as ever.
-        crate::app::input::camera::ease_zoom_to_centre(
-            &state.platform,
-            &state.renderer,
-            &state.frontend.screen,
-            &mut state.match_state,
-            &state.settings,
-            crate::render::hd_switch::DEFAULT_ZOOM,
-        );
     }
     // Posed voxels are drawn afresh each frame: make their HD picture only
     // while the camera zooms in (`VxlPoseFrameCache::set_hd_switches`).
@@ -425,7 +420,7 @@ pub(crate) fn render_game(
     // palette sampling must use this frame's clamped camera and zoom.
     //
     // One camera draws the battlefield at the window's pixels at every zoom
-    // (`docs/zoom-one-pass.md`): the composition is the frame's rect in the
+    // (`docs/en/zoom-one-pass.md`): the composition is the frame's rect in the
     // window, the world camera's zoom is the wheel zoom times the Options
     // scale `frame_scale`, and the UI camera scales the frame's pixels by
     // `frame_scale`. World pixels stay `frame / z`: what the instances, the
@@ -532,7 +527,7 @@ pub(crate) fn render_game(
     let presentation = &mut state.match_state.match_presentation;
     let (device, batch) = (state.renderer.gpu.device(), &state.renderer.batch_renderer);
     // VERA's HD art (`render::hd_switch`) is sampled inside the ordinary
-    // blitters while the camera zooms in with it on.
+    // blitters while the camera is at 100% or zoomed in with it on.
     crate::render::hd_art::bind_hd_twins(
         device,
         state.renderer.gpu.queue(),
@@ -543,9 +538,9 @@ pub(crate) fn render_game(
         world_camera.zoom,
         hd_art_on,
     );
-    // VERA-only, experimental (docs/zoom-one-pass.md): picture frames of art
+    // VERA-only, experimental (docs/en/zoom-one-pass.md): picture frames of art
     // above 1x stream in at their own resolution while the camera zooms in.
-    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    #[cfg(picture_budget)]
     if let Some(sprites) = presentation.sprite_atlas.as_ref()
         && let Some(runtime) = state.match_state.sim_runtime.presentation()
     {
@@ -705,12 +700,12 @@ pub(crate) fn render_game(
         }
     }
 
-    // Phase 4: Update minimap + build UI instances (selection, health, placement).
+    // Phase 4: Prepare the minimap and build UI instances (selection, health, placement).
     let rules_source = crate::app::shell_rules::RulesSource::of(
         state.frontend.shell_route,
         &state.frontend.screen,
     );
-    build_instances::update_minimap(
+    build_instances::prepare_minimap(
         &state.platform,
         &state.renderer,
         &state.frontend,
@@ -718,7 +713,6 @@ pub(crate) fn render_game(
         rules_source,
         &state.shell_rules,
         &state.settings,
-        &local_owner,
     );
     let rules_source = crate::app::shell_rules::RulesSource::of(
         state.frontend.shell_route,
@@ -768,6 +762,12 @@ pub(crate) fn render_game(
         &state.shell_rules,
         &state.strings,
         &state.settings,
+    );
+    build_instances::update_minimap(
+        &state.config,
+        &state.renderer,
+        &mut state.match_state,
+        local_owner.as_deref(),
     );
     let after_sidebar = render_started.map(|_| Instant::now());
 
@@ -955,6 +955,11 @@ pub(crate) fn render_game(
     // with the action stores (6D48F1), then LineTrail556D40 (6D4673) and the
     // radiation beams. A draw that owes no composite steps none of them.
     let frame_rate = presentation.detail.borrow().frame_rate();
+    let phobos = state
+        .match_state
+        .sim_runtime
+        .presentation()
+        .is_some_and(|runtime| runtime.resources.rules.phobos());
     for _ in 0..steps {
         presentation.lasers.composite(&mut main);
         presentation
@@ -964,7 +969,7 @@ pub(crate) fn render_game(
             });
         presentation
             .airstrike_shades
-            .step(&ui.tactical_line_calls, &main);
+            .step(&ui.tactical_line_calls, &main, phobos);
         presentation.line_trails.composite(
             |id| Some(sim?.projectiles().get(id)?.position()),
             |owner, coord| {
@@ -1155,6 +1160,7 @@ pub(crate) fn render_game(
             viewport_rect: &sidebar.viewport_rect,
             smooth_chrome: sidebar.smooth_chrome,
             smooth_command_bar: sidebar.smooth_command_bar,
+            module_field_sheets: &world.module_field.sheet_runs,
         },
     );
     let finished = render_started.map(|_| Instant::now());
@@ -1202,6 +1208,21 @@ pub(crate) fn render_game(
                 .unwrap()
                 .duration_since(after_lights.unwrap()),
     });
+    #[cfg(feature = "perf")]
+    let perf_stats = {
+        let packed = state.renderer.terrain_draw_renderer.packed_frame_stats();
+        RenderPerfStats {
+            render_particles: world.particle_build.build_time,
+            particles_drawn: world.particle_build.particles_drawn,
+            translucent_particles_drawn: world.particle_build.translucent_particles_drawn,
+            render_passes: state.renderer.terrain_draw_renderer.closed_passes(),
+            render_submissions: state.renderer.terrain_draw_renderer.submissions() + 1,
+            packed_stages: packed.stages,
+            packed_waves: packed.waves,
+            packed_passes: packed.passes,
+            packed_pieces: packed.pieces,
+        }
+    };
     state
         .match_state
         .match_presentation
@@ -1213,6 +1234,8 @@ pub(crate) fn render_game(
         times,
         particle_draws: world.particle_draws,
         phases,
+        #[cfg(feature = "perf")]
+        perf_stats,
         software_cursor: ui.software_cursor_draw,
     })
 }
@@ -1267,7 +1290,7 @@ fn update_native_z_origin(
 ///
 /// The logical pixels are world pixels, the frame's divided by the wheel
 /// zoom. The battlefield is drawn at the window's pixels
-/// (`docs/zoom-one-pass.md`), each logical pixel a block of the world
+/// (`docs/en/zoom-one-pass.md`), each logical pixel a block of the world
 /// camera's zoom (the wheel zoom times the Options scale), so the viewport
 /// takes the camera's zoom (the stores' zoom mode, 1 at the original's).
 pub(crate) fn tactical_surface_line_viewport(
@@ -1539,12 +1562,21 @@ fn upload_to_gpu(
     }
 
     // GScreenClass_DrawText's Phobos build description, the tactical view's
-    // top-right identity box; empty outside Phobos builds.
+    // top-right identity box; empty when Phobos does not play in this game.
+    let build_rules = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        ),
+        &state.shell_rules,
+        &state.match_state.sim_runtime,
+    );
     let (build_text_fill, build_text_text) = crate::app::presentation::build_text::build_instances(
         &state.platform,
         &state.renderer,
         &state.frontend.screen,
         &state.match_state,
+        build_rules,
         &state.settings,
     );
     state.renderer.bit_font.set_raster(frame_raster);
@@ -1696,6 +1728,7 @@ fn upload_to_gpu(
     pool.upload("cell_sparkles", &world.cell_sparkles);
     pool.upload("module_field_fill", &world.module_field.fills);
     pool.upload("module_field_art", &world.module_field.pictures);
+    pool.upload("module_field_sheets", &world.module_field.sheet_pictures);
     pool.upload("module_field_text", &world.module_field.text);
     // The parts' pictures come from the sidebar's atlas and zoom with the frame.
     pool.upload(
@@ -1786,7 +1819,7 @@ fn upload_to_gpu(
 /// stays invisible until they are read again. A building's build-up
 /// (`{type}_MAKE`) is warmed with it. Reads the simulation only; a few
 /// factories, each a map lookup or two.
-#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+#[cfg(picture_budget)]
 fn warm_factory_products(
     sprites: &crate::render::sprite_atlas::SpriteAtlas,
     sim: &crate::sim::world::Simulation,

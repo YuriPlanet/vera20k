@@ -190,7 +190,9 @@ fn approach_crush(
         is_human: houses
             .get(&actor.owner())
             .is_some_and(|house| house.is_human()),
-        passive: actor.passive_scan.acquired(),
+        passive: entities
+            .passive_scan(id)
+            .is_some_and(|scan| scan.acquired()),
     };
     Some((facts, target))
 }
@@ -222,15 +224,18 @@ pub fn object_crushable_by_unit(
     target: u64,
     rules: &RuleSet,
 ) -> bool {
-    let (Some(actor), Some(victim)) = (entities.get(id), entities.get(target)) else {
+    let (Some(actor), Some((victim_slot, victim))) =
+        (entities.get(id), entities.get_in_hot_slot(target))
+    else {
         return false;
     };
+    let victim_mover_facts = entities.mover_facts_at(victim_slot);
     interner
         .object_type(actor.type_ref(), rules)
         .is_some_and(|object| {
             object_is_crushable_by(
                 object.omni_crusher,
-                CrushTarget::from_entity(victim, binary_frame),
+                CrushTarget::from_entity(victim, victim_mover_facts, binary_frame),
                 |owner| {
                     crate::sim::combat::combat_weapon::is_ally_by_object(
                         Some(alliances),
@@ -454,6 +459,7 @@ impl Simulation {
                 self.playfield_bounds(),
                 self.playfield_size_height(),
                 &mut self.substrate,
+                &self.bombs,
                 &mut self.interner,
                 &self.terrain_objects,
                 &self.session,
@@ -506,6 +512,7 @@ impl Simulation {
                 self.playfield_bounds(),
                 self.playfield_size_height(),
                 &mut self.substrate,
+                &self.bombs,
                 &mut self.interner,
                 &self.terrain_objects,
                 &self.session,
@@ -610,6 +617,7 @@ fn approach_infantry_deploy_arm(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
     substrate: &mut ObjectSubstrate,
+    bombs: &crate::sim::bomb::BombList,
     interner: &mut StringInterner,
     terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
@@ -650,6 +658,7 @@ fn approach_infantry_deploy_arm(
         crate::sim::world::can_fire_at(
             &substrate.occupancy,
             &substrate.entities,
+            bombs,
             &substrate.voxel_anims,
             &*interner,
             terrain_objects,
@@ -969,7 +978,12 @@ impl Simulation {
         // Ares 3.0 FootClass_ApproachTarget_Passive (1005C9F0, hook
         // 0x4D5782): a passively acquired Target (`+0x50C`) is not chased
         // either.
-        let passive_target = rules.ares_form() && actor.passive_scan.acquired();
+        let passive_target = rules.ares_form()
+            && self
+                .substrate
+                .entities
+                .passive_scan(id)
+                .is_some_and(|scan| scan.acquired());
         let may_approach = object.can_approach_target
             && actor.drain.target().is_none()
             && actor.bunker.link().installed_in().is_none()
@@ -1244,6 +1258,9 @@ impl Simulation {
         // Every candidate's EstimateZoneCost asks under this Foot's threat;
         // nothing the search does here changes the House threat or zones.
         let zone_costs = ThreatPrecheckMemo::default();
+        // Every candidate's In_Range measures the same attacker, target and
+        // weapon ([`approach_accepts`]).
+        let mut range_memo = in_range::RangeMemo::default();
         'rings: while chosen.is_none() && radius > 204 {
             for offset in OFFSETS {
                 let direction = (i16::from(facing_byte).wrapping_add(offset) as u16) << 8;
@@ -1285,6 +1302,7 @@ impl Simulation {
                     close_range.then_some(own),
                     rules,
                     registry,
+                    &mut range_memo,
                 )? {
                     continue;
                 }
@@ -1346,6 +1364,7 @@ impl Simulation {
                             close_range.then_some(own),
                             rules,
                             registry,
+                            &mut range_memo,
                         )? && approach_admits(
                             self.playfield_bounds(),
                             self.object_placement_scope_depth(),
@@ -1780,6 +1799,11 @@ fn approach_close_range_spot(
 /// (`0x007E9230`; `0x004D61A4..0x004D625C`, `0x004D64C0..0x004D6580`).
 /// No weapon (an empty slot) fails the In_Range half at its
 /// `0x006F7242` test; the CloseRange half never asks the weapon.
+///
+/// `memo` keeps what In_Range read of the attacker and the target for the
+/// search's next candidates, as nothing is written between them; a
+/// CloseRange= mover is picked up around each ([`approach_admits`]), so its
+/// candidates keep nothing (VERA-only cost).
 fn approach_accepts(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
@@ -1795,11 +1819,18 @@ fn approach_accepts(
     close_range_target: Option<DriveCoord>,
     rules: &RuleSet,
     registry: Option<&OverlayTypeRegistry>,
+    memo: &mut in_range::RangeMemo,
 ) -> Result<bool, String> {
     let actor = entities.get(id).ok_or("Approach actor retired")?;
     let cells = NativeCellQuery::canonical(terrain.ok_or("Approach requires map cells")?);
+    let mut own_memo = in_range::RangeMemo::default();
+    let memo = if close_range_target.is_some() {
+        &mut own_memo
+    } else {
+        memo
+    };
     let in_range = weapon.is_some_and(|weapon| {
-        in_range::compute_in_range_in_query(
+        in_range::compute_in_range_kept(
             actor,
             (i64::from(point.x), i64::from(point.y), i64::from(point.z)),
             target,
@@ -1815,6 +1846,7 @@ fn approach_accepts(
                 alliances: Some(alliances),
                 buildings: Some(combat::line_of_fire::CellBuildings::of(occupancy, entities)),
             },
+            memo,
         )
     });
     // The ftol'd distance is an integer: under 307.2 is at most 307.

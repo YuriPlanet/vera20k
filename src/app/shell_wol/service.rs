@@ -86,10 +86,11 @@ pub(crate) struct WolLoginAccepted {
     /// The message of the day the login sink stores in `[0xB73AE0]`.
     pub(crate) motd: String,
     /// VERA: the lobby lets a room's players visit the public lobby
-    /// (docs/lobby-protocol.md "Visiting the lobby").
+    /// (docs/en/lobby-protocol.md "Visiting the lobby").
     pub(crate) lobby_visits: bool,
-    /// VERA: the lobby offers `campaign_rooms` (docs/lobby-protocol.md).
+    /// VERA: the lobby offers `campaign_rooms` (docs/en/lobby-protocol.md).
     pub(crate) campaign_rooms: bool,
+    pub(crate) official_rulesets: bool,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -108,7 +109,7 @@ pub(crate) enum WolServiceRequest {
     /// `0x007864C0`: API+0x14 with the selected record, the nickname and
     /// password copied into it (+0xE4/+0xEE) and the changed byte. VERA
     /// online: an empty password enters as a guest or, with `remember`, as
-    /// the account this computer remembers (docs/lobby-protocol.md
+    /// the account this computer remembers (docs/en/lobby-protocol.md
     /// "Accounts").
     Connect {
         server: WolServer,
@@ -154,7 +155,7 @@ pub(crate) enum WolServiceRequest {
     /// API+0x24: leave the current channel.
     LeaveChannel,
     /// VERA: a game room's member also joins the public lobby to look round
-    /// it, staying in the room (docs/lobby-protocol.md "Visiting the lobby").
+    /// it, staying in the room (docs/en/lobby-protocol.md "Visiting the lobby").
     VisitLobby,
     /// VERA: the visitor leaves the public lobby for their room.
     EndVisit,
@@ -282,7 +283,7 @@ pub(crate) struct WolHighScoreRecord {
     pub(crate) coop: u32,
 }
 
-/// VERA online: one running match (docs/lobby-protocol.md "Watching"), with
+/// VERA online: one running match (docs/en/lobby-protocol.md "Watching"), with
 /// what the game list shows and who plays it: one the player can watch, or
 /// one the list shows only as running.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -345,7 +346,7 @@ pub(crate) enum WolServiceEvent {
     RoomReopened(super::lobby::WolJoined),
     /// VERA: the host left and the lobby made `name` the game room's host,
     /// this user or another, with the room renamed for them where it was
-    /// named as games name rooms (`host_changed`, docs/lobby-protocol.md
+    /// named as games name rooms (`host_changed`, docs/en/lobby-protocol.md
     /// "Host handover").
     HostChanged {
         name: String,
@@ -495,6 +496,11 @@ pub(super) enum Awaiting {
     Servers {
         ready: bool,
         list: Option<WolServerList>,
+    },
+    /// Waiting non-blockingly for the background launcher-ticket exchange to
+    /// settle before opening the sign-in form or auto-connecting.
+    LauncherExchange {
+        deadline: Instant,
     },
     /// `0x007864C0`'s wait: 100 ms polls with a 30 000 ms budget
     /// (`0x007865A4..0x007865CC`); running out fails silently.
@@ -668,6 +674,8 @@ impl WolVisit {
     /// silent limit): the dialog path shows `[0xB77AD0]` and returns 0;
     /// the silent path goes on to `0x10F`.
     fn connect_failed(&mut self) -> WolStep {
+        crate::util::android_autofill::cancel();
+        crate::util::android_credentials::clear_loaded();
         match self.flow.take() {
             Some(flow) if flow.auto => WolStep::AutoLoginFailed,
             _ => self.failed_login_box(),
@@ -744,6 +752,7 @@ impl WolVisit {
                 self.motd = Some(accepted.motd);
                 self.lobby_visits = accepted.lobby_visits;
                 self.lobby_campaign_rooms = accepted.campaign_rooms;
+                self.lobby_official_rulesets = accepted.official_rulesets;
                 self.authenticated = true;
                 // The connect clears [0xB77DC0] (0x007867E6) and the login
                 // sink [0xB77DC2] (0x007A559D).
@@ -802,7 +811,7 @@ impl WolVisit {
     pub(super) fn disconnect(&mut self) -> WolStep {
         match std::mem::take(&mut self.awaiting) {
             // 0x00797640 returns 1: the login flow returns -2.
-            Awaiting::Servers { .. } => WolStep::Leave(-2),
+            Awaiting::Servers { .. } | Awaiting::LauncherExchange { .. } => WolStep::Leave(-2),
             // 0x007864C0 fails silently; 0x00786EF0 shows [0xB77AD0].
             Awaiting::Connect { .. } => {
                 self.requests.push(WolServiceRequest::CancelWait);
@@ -908,6 +917,52 @@ fn after_server_list(state: &mut AppState) {
         .as_ref()
         .is_some_and(|visit| visit.provider == WolProvider::Online)
     {
+        // The launcher signed the player in. Its name goes straight
+        // to the lobby; a sign-in that did not work says so over the form.
+        match super::live_service::launcher_offer(
+            state.frontend.wol.as_ref(),
+            &state.frontend.launcher_sign_in,
+        ) {
+            super::live_service::LauncherOffer::Auto(name) => {
+                let globals = &mut state.frontend.wol_account;
+                globals.nickname = name;
+                globals.password.clear();
+                globals.remember = false;
+                globals.generated_guest = false;
+                let visit = state.frontend.wol.as_mut().expect("WOL visit");
+                let step = match visit.dialog_server("") {
+                    Some(server) => connect(&mut state.frontend, server, true, 0),
+                    None => WolStep::AutoLoginFailed,
+                };
+                apply(state, step);
+                return;
+            }
+            super::live_service::LauncherOffer::Pending => {
+                let visit = state.frontend.wol.as_mut().expect("WOL visit");
+                visit.awaiting = Awaiting::LauncherExchange {
+                    deadline: Instant::now() + super::live_service::LAUNCHER_VISIT_WAIT,
+                };
+                apply(state, WolStep::Wait("TXT_CONNECTING_SERVER"));
+                return;
+            }
+            super::live_service::LauncherOffer::Failed => {
+                apply(
+                    state,
+                    WolStep::Message {
+                        key: "TXT_CANT_CONNECT",
+                        yes_no: false,
+                        then: WolBoxThen::Login,
+                    },
+                );
+                replace_open_box_body(
+                    state.frontend.wol.as_mut(),
+                    &state.platform.window,
+                    &super::live_service::launcher_failed_note(),
+                );
+                return;
+            }
+            super::live_service::LauncherOffer::None => {}
+        }
         super::login::open(
             &mut state.shell_art,
             &mut state.frontend,
@@ -1041,7 +1096,7 @@ pub(super) fn begin_connect(state: &mut AppState) {
         Some(server) => connect(&mut state.frontend, server, false, persona.locale),
         None => {
             visit.flow = None;
-            visit.failed_login_box()
+            visit.connect_failed()
         }
     };
     apply(state, step);
@@ -1566,6 +1621,7 @@ fn connected_persona(
 /// `0x007864C0`'s success continuation (`0x00786795..0x00786A48`), up to
 /// the locale wait.
 fn connect_succeeded(state: &mut AppState) {
+    crate::util::android_autofill::commit();
     // 0xC4 closes. API+0xD4(0x10010) has no service request.
     if let Some(visit) = state.frontend.wol.as_mut() {
         visit.page = WolPage::Backdrop { wait: None };
@@ -1844,6 +1900,28 @@ pub(super) fn box_command(state: &mut AppState, answer: usize) {
 /// The connect and locale waits' silent limit; returns its deadline while
 /// one runs.
 fn poll_deadline(state: &mut AppState) -> Option<Instant> {
+    let awaiting = state.frontend.wol.as_ref()?.awaiting.clone();
+    if let Awaiting::LauncherExchange { deadline } = awaiting {
+        let now = Instant::now();
+        if super::live_service::launcher_pending(
+            state.frontend.wol.as_ref(),
+            &state.frontend.launcher_sign_in,
+        ) {
+            if now < deadline {
+                return Some((now + Duration::from_millis(50)).min(deadline));
+            }
+            super::live_service::expire_launcher_exchange(
+                state.frontend.wol.as_ref(),
+                &state.frontend.launcher_sign_in,
+            );
+        }
+        if let Some(visit) = state.frontend.wol.as_mut() {
+            visit.awaiting = Awaiting::Nothing;
+        }
+        after_server_list(state);
+        state.platform.window.request_redraw();
+        return None;
+    }
     let visit = state.frontend.wol.as_mut()?;
     let deadline = match visit.awaiting {
         Awaiting::Connect { deadline } | Awaiting::Locale { deadline } => deadline,
@@ -2082,6 +2160,7 @@ mod tests {
                 motd: "Welcome".into(),
                 lobby_visits: false,
                 campaign_rooms: true,
+                official_rulesets: false,
             }))),
             WolStep::Accepted
         );

@@ -34,9 +34,9 @@ fn write_fixture() {
     let path = args.next().expect("supply an output path");
     let path = std::path::Path::new(&path);
     assert!(!path.exists(), "choose a new output file");
-    let mode = args
-        .next()
-        .expect("supply skirmish, campaign, tunnel, alpha, sequence, image-states, or temporal");
+    let mode = args.next().expect(
+        "supply skirmish, campaign, tunnel, alpha, sequence, image-states, temporal, or commander",
+    );
     match mode.to_str() {
         Some("campaign") => writer::write(path, true, writer::STANDARD),
         Some("skirmish") => writer::write(path, false, writer::STANDARD),
@@ -45,7 +45,10 @@ fn write_fixture() {
         Some("tunnel") => write_tunnel(path),
         Some("alpha") => write_alpha(path),
         Some("temporal") => write_temporal(path),
-        _ => panic!("supply skirmish, campaign, tunnel, alpha, sequence, image-states, or temporal"),
+        Some("commander") => write_commander(path),
+        _ => panic!(
+            "supply skirmish, campaign, tunnel, alpha, sequence, image-states, temporal, or commander"
+        ),
     }
     println!("layout {:#010X}", sim::snapshot::traced_snapshot_layout());
 }

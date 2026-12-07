@@ -368,8 +368,8 @@ impl AftermathTail {
         if self.flash > 0
             && substrate
                 .entities
-                .get(target)
-                .is_some_and(|entity| self.flash > entity.flashing.frames())
+                .flashing(target)
+                .is_some_and(|flashing| self.flash > flashing.frames())
         {
             Simulation::flash_object(
                 interner,

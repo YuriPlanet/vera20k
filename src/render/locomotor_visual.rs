@@ -97,7 +97,7 @@ pub enum HighTerrainLift {
 /// Extra upward shift of a building on terrain `level`, in pixels: 0 as
 /// gamemd draws it, or [`vera_building_terrain_lift`] when the player turns
 /// on `high_terrain_building_lift` ([`HighTerrainLift::TileRow`]).
-pub(crate) fn building_terrain_correction(level: i32, high_terrain: HighTerrainLift) -> i32 {
+pub fn building_terrain_correction(level: i32, high_terrain: HighTerrainLift) -> i32 {
     match high_terrain {
         HighTerrainLift::Native => 0,
         HighTerrainLift::TileRow => vera_building_terrain_lift(level),
@@ -214,7 +214,7 @@ pub fn facing_step_screen_position(
 /// `no_wobbles` is the value original 4CF8B1 branches on. Retail reads
 /// `TechnoType+C95` (`IsDropship`) there; a Phobos build feeds the resolved
 /// `FlyNoWobbles` value instead, so the flag and not the type field decides.
-pub(crate) fn fly_draw_point_y(
+pub fn fly_draw_point_y(
     frame: u32,
     no_wobbles: bool,
     taking_off: bool,

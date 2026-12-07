@@ -11,7 +11,7 @@
 ; program in its install folder, so logs, saves, replays and its VERA.INI stay
 ; there and never touch the game folder, which may be read-only or shared with
 ; the original game. It makes the Mods folder there too, where a player puts
-; their mods (docs/modding.md), with a Start menu shortcut to it.
+; their mods (docs/en/modding.md), with a Start menu shortcut to it.
 ;
 ; A silent install takes the game folder from /GAMEDIR=<folder>, or else uses
 ; the one it would offer.

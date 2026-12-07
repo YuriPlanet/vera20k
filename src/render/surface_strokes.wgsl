@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
 // The GPU form of `surface_line::SurfaceStroke`: XSurface7BA610's solid
 // walk, DSurface4C0750 / XSurface7BA8C0's patterned walk and FillRect's
 // rectangle, one point per pixel the walk visits (one zoom-sized quad when the
@@ -124,7 +128,7 @@ fn vs_stroke(@builtin(vertex_index) index: u32, piece: Piece) -> Store {
     return out;
 }
 
-// Zoom != 1 (`docs/zoom-one-pass.md`, the battlefield drawn once at the
+// Zoom != 1 (`docs/en/zoom-one-pass.md`, the battlefield drawn once at the
 // wheel zoom): each walked pixel is a two-triangle quad over its whole
 // `zoom`-sized block, snapped as the world blitters snap
 // (`floor(pos - camera_pos + 0.5) * zoom`). Six vertices per pixel.

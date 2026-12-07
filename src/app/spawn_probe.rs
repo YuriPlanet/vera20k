@@ -1,4 +1,4 @@
-//! Launch compatibility probe for external launchers (docs/spawn.md, "Probe").
+//! Launch compatibility probe for external launchers (docs/en/spawn.md, "Probe").
 //!
 //! `vera20k --probe` (desktop) and the browser's `probe()` report what a
 //! spawn.ini launch on this installation will be checked against: the build
@@ -29,7 +29,7 @@ use crate::assets::csf_file::CsfFile;
 pub(crate) struct ProbeGameMode {
     pub id: i32,
     pub rules_digest: String,
-    /// `rules_digest` in parts (docs/spawn.md, "Rules parts").
+    /// `rules_digest` in parts (docs/en/spawn.md, "Rules parts").
     pub rules_parts: RulesParts,
 }
 
@@ -44,7 +44,7 @@ pub(crate) struct ProbeReport {
     /// folder reports the base rules with no mode override. `ExpectedRulesDigest`.
     pub rules_digest: String,
     /// `rules_digest` in parts, which say what differs when two games'
-    /// digests do (docs/spawn.md, "Rules parts"). An older build's report
+    /// digests do (docs/en/spawn.md, "Rules parts"). An older build's report
     /// lacks the field.
     pub rules_parts: RulesParts,
     /// `GameMode=` values and each one's agreement: the digest covers the mode's
@@ -63,7 +63,7 @@ pub(crate) struct ProbeReport {
     /// name), in list order.
     pub campaigns: Vec<ProbeCampaign>,
     /// This build makes random-map files: `--generate-map` on the desktop,
-    /// `generate_map()` in the browser (docs/spawn.md, "Random maps"). An
+    /// `generate_map()` in the browser (docs/en/spawn.md, "Random maps"). An
     /// older build's report lacks the field, and that build would start the
     /// game for `--generate-map` instead.
     pub generate_map: bool,
@@ -72,9 +72,35 @@ pub(crate) struct ProbeReport {
     /// An older build's report lacks the field, and that build seats thirty.
     pub max_offline_houses: u8,
     /// This build reads players who share an explicit `[SpawnLocations]`
-    /// start as one House (docs/spawn.md, "Shared starts"). An older build's
+    /// start as one House (docs/en/spawn.md, "Shared starts"). An older build's
     /// report lacks the field, and that build refuses a shared start.
     pub shared_starts: bool,
+    /// This build reads a shared start in Cooperative too. An older build's
+    /// report lacks the field, and that build refuses one there.
+    pub cooperative_shared_starts: bool,
+    /// `--room`'s agreement (docs/en/spawn.md, "Online rooms"); absent
+    /// without it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub room: Option<ProbeRoom>,
+}
+
+/// What an in-game player of a room reports to the lobby, which a launcher's
+/// `ready`, `map_status` and `start` report too: the rules digest under the
+/// room's official ruleset and host rules, and that ruleset. A launch that
+/// plays the room (`[Relay] Room`) computes the same digest, which its
+/// `ExpectedRulesDigest` then compares.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct ProbeRoom {
+    pub rules_digest: String,
+    pub official_rules_version: String,
+    pub official_rules_digest: String,
+}
+
+/// `--room` and `--service-url`: the room the probe reports an agreement
+/// for, and the lobby it may fetch the room's official rules from.
+pub(crate) struct ProbeRoomInput<'a> {
+    pub room: &'a crate::app::spawn_room::SpawnRoom,
+    pub service_url: Option<&'a str>,
 }
 
 /// One `[Battles]` campaign of the game data, as the campaign startup reads it.
@@ -131,7 +157,7 @@ pub(crate) struct BuildIdentity {
     pub commit: Option<String>,
 }
 
-/// `vera20k --version` and the browser's `version()` (docs/spawn.md,
+/// `vera20k --version` and the browser's `version()` (docs/en/spawn.md,
 /// "Version"): the probe's `version` and `build_identity`, which need no game
 /// folder.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -268,6 +294,7 @@ pub(crate) fn load_process_sources(
     // The probe loads what the same start would: VERA.INI's NPatch setting
     // decides the features and fixes in the sources it reports.
     let npatch_setting = existing_profile(config.paths.settings_dir()).npatch();
+    let phobos_setting = existing_profile(config.paths.settings_dir()).phobos();
     let mut assets = AssetManager::with_mod_and_ares(
         &config.paths.ra2_dir,
         resources.mod_folder.as_deref(),
@@ -279,13 +306,15 @@ pub(crate) fn load_process_sources(
     .context("could not load the game archives")?;
     assets.set_kratos_setting(kratos_setting);
     assets.set_npatch_setting(npatch_setting);
+    assets.set_phobos_setting(phobos_setting);
     let mut process = ProcessAssets::new(media_archive_mode, load_audio_index)
         .with_resources(resources)
         .with_mod_name(active_mod.map(|active| active.folder))
         .with_personal_rules(personal_rules)
         .with_ares_setting(ares_setting)
         .with_kratos_setting(kratos_setting)
-        .with_npatch_setting(npatch_setting);
+        .with_npatch_setting(npatch_setting)
+        .with_phobos_setting(phobos_setting);
     // Startup reads this game's INIs as its launch does
     // (`rules::ares_switch::ares_way`); a caller that plays the game says so
     // after (`AssetManager::open_for_play`).
@@ -302,8 +331,9 @@ pub(crate) fn load_process_sources(
 }
 
 /// Load the process sources as startup does ([`load_process_sources`]) and
-/// report them; `map` is a path to the launcher's map file, and `active_mod`
-/// the mod the launch would read (`mods::launch_mod`).
+/// report them; `map` is a path to the launcher's map file, `active_mod`
+/// the mod the launch would read (`mods::launch_mod`), and `room` an online
+/// room whose agreement the report adds.
 pub(crate) fn probe(
     config: &crate::util::config::GameConfig,
     personal_rules: crate::rules::personal_rules::PersonalRules,
@@ -312,6 +342,7 @@ pub(crate) fn probe(
     active_mod: Option<crate::app::mods::ActiveMod>,
     ares_setting: crate::util::ares_launch::AresSetting,
     kratos_setting: crate::util::kratos_launch::KratosSetting,
+    room: Option<ProbeRoomInput<'_>>,
 ) -> Result<ProbeReport> {
     let root = &config.paths.ra2_dir;
     let (mut process, mut startup_rules, projection) = load_process_sources(
@@ -407,6 +438,10 @@ pub(crate) fn probe(
         })
         .unwrap_or_default();
     let campaigns = campaign_catalog(root, &process, &sides, &csf)?;
+    // Last: the room's official rules replace the sources read above.
+    let room = room
+        .map(|input| room_agreement(config, &mut process, input))
+        .transpose()?;
     Ok(ProbeReport {
         version: agreement::version(),
         build_identity: build_identity(),
@@ -421,6 +456,69 @@ pub(crate) fn probe(
         generate_map: true,
         max_offline_houses: crate::skirmish_launch::SKIRMISH_MAX_SLOT_COUNT as u8,
         shared_starts: true,
+        cooperative_shared_starts: true,
+        room,
+    })
+}
+
+/// The agreement an in-game player of `input`'s room reports, from the
+/// room's launch as that player's game installs it: its mode, computer
+/// players and host rules, under the official ruleset the lobby pinned.
+/// The ruleset comes from this installation or `OfficialRules`, else from
+/// `--service-url`, which then keeps it in `OfficialRules` for the launch.
+fn room_agreement(
+    config: &crate::util::config::GameConfig,
+    process: &mut ProcessAssets,
+    input: ProbeRoomInput<'_>,
+) -> Result<ProbeRoom> {
+    use crate::app::match_runtime::session::{MatchSession, NetworkReturnContext};
+    let room = input.room;
+    let mut launch = room.launch.clone();
+    if room.map_name().is_none() {
+        // A random map plays the file the launcher generated, under that
+        // file's own name (`SpawnRoom::map_name`).
+        launch.selected_map_file = Some("spawnmap.ini".into());
+    }
+    let mode = launch.mode.override_file.clone();
+    let mut session = MatchSession::default();
+    crate::app::shell_network_setup::accept_external_session(
+        &mut session,
+        launch,
+        NetworkReturnContext::Wol,
+    )?;
+    let pin = &room.official_ruleset;
+    let cache = crate::app::spawn_room::official_rules_cache(Some(config));
+    if !crate::app::spawn_room::take_official_rules(
+        &mut session,
+        process,
+        cache.as_deref(),
+        pin.clone(),
+    )? {
+        let service_url = input.service_url.with_context(|| {
+            format!(
+                "this installation lacks official rules {}: --service-url fetches them",
+                pin.version
+            )
+        })?;
+        crate::app::spawn_room::download_official_rules(service_url, pin, &mode, cache.as_deref())?;
+        // The launched game never downloads: it plays what the cache keeps,
+        // so the probe reports those files or nothing.
+        anyhow::ensure!(
+            crate::app::spawn_room::take_official_rules(
+                &mut session,
+                process,
+                cache.as_deref(),
+                pin.clone(),
+            )?,
+            "could not keep official rules {} for the game in its OfficialRules folder",
+            pin.version
+        );
+    }
+    let agreement = agreement::local(Some(config), &session, process)?;
+    Ok(ProbeRoom {
+        rules_digest: agreement.rules_digest,
+        official_rules_version: pin.version.clone(),
+        official_rules_digest: pin.source_sha256.clone(),
     })
 }
 
@@ -678,7 +776,15 @@ pub(crate) fn run_desktop(
     map: Option<&Path>,
     mod_switch: Option<&crate::app::mods::ModSwitch>,
     ares: Option<crate::util::ares_launch::AresSetting>,
+    room: Option<&Path>,
+    service_url: Option<&str>,
 ) -> Result<ProbeReport> {
+    let room = room
+        .map(crate::app::spawn_room::SpawnRoom::read)
+        .transpose()?;
+    let service_url = service_url
+        .map(crate::app::frontend::cncnet_spawn::service_origin)
+        .transpose()?;
     let config = crate::util::config::GameConfig::load()?;
     let mut config = match ra2_dir {
         Some(directory) => config.with_retail_directory(
@@ -710,6 +816,10 @@ pub(crate) fn run_desktop(
         crate::app::mods::launch_mod(&config.paths, mod_switch).map_err(anyhow::Error::msg)?,
         ares,
         profile.kratos(),
+        room.as_ref().map(|room| ProbeRoomInput {
+            room,
+            service_url: service_url.as_deref(),
+        }),
     )
 }
 
@@ -771,6 +881,7 @@ mod tests {
             profile.ares(),
             profile.kratos(),
             profile.npatch(),
+            profile.phobos(),
             profile.ra2_mode(),
             &existing_personal_rules(&profile),
         )
@@ -792,7 +903,7 @@ mod tests {
         let ini = agreed_ini_of(host.path());
         assert_eq!(
             serde_json::to_string(&ini).unwrap(),
-            r#"{"VERA":{"Ares":"On","Kratos":"On","NPatch":"On","RA2Mode":"no","SuperweaponLimit":"7","TerrainDeformation":"yes","WasmBudget":"5000"}}"#
+            r#"{"VERA":{"Ares":"On","Kratos":"On","NPatch":"On","Phobos":"Auto","RA2Mode":"no","SuperweaponLimit":"7","TerrainDeformation":"yes","WasmBudget":"5000"}}"#
         );
         let written: String = ini["VERA"]
             .iter()
@@ -895,6 +1006,8 @@ mod tests {
             generate_map: true,
             max_offline_houses: 120,
             shared_starts: true,
+            cooperative_shared_starts: true,
+            room: None,
         };
         let value = serde_json::to_value(&report).unwrap();
         let mut keys: Vec<_> = value.as_object().unwrap().keys().cloned().collect();
@@ -905,6 +1018,7 @@ mod tests {
                 "build_identity",
                 "campaigns",
                 "colors",
+                "cooperative_shared_starts",
                 "countries",
                 "game_modes",
                 "generate_map",
@@ -917,7 +1031,7 @@ mod tests {
                 "version"
             ]
         );
-        assert_eq!(value["rules_parts"]["v"], 1);
+        assert_eq!(value["rules_parts"]["v"], 2);
         assert_eq!(value["game_modes"][0]["rules_parts"], value["rules_parts"]);
         let map: Vec<_> = value["map"].as_object().unwrap().keys().cloned().collect();
         assert_eq!(
@@ -943,6 +1057,22 @@ mod tests {
         assert!(value["version"].is_string());
         assert_eq!(value["generate_map"], true);
         assert_eq!(value["shared_starts"], true);
+        assert_eq!(value["cooperative_shared_starts"], true);
+        // docs/en/spawn.md "Online rooms": a probe given `--room` adds what
+        // its game reports to that room.
+        let room = ProbeReport {
+            room: Some(ProbeRoom {
+                rules_digest: "w".into(),
+                official_rules_version: "yr-1".into(),
+                official_rules_digest: "o".into(),
+            }),
+            ..report.clone()
+        };
+        assert_eq!(
+            serde_json::to_value(&room).unwrap()["room"],
+            serde_json::json!({"rules_digest":"w","official_rules_version":"yr-1",
+                "official_rules_digest":"o"})
+        );
         let none = ProbeReport {
             map: None,
             max_start_waypoints: None,

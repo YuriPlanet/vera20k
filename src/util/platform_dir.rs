@@ -7,7 +7,7 @@
 //! the settings folder and the log directory the way they always have, so an
 //! unset value is not an error: it means "ask the platform the old way".
 //!
-//! The working directory is a separate matter. [`crate::app::app_bundle`] moves
+//! The working directory is a separate matter. `app::app_bundle` moves
 //! into the data folder on macOS bundles and Linux AppImages and does the same
 //! on Android, so relative paths in the engine keep meaning the same thing on
 //! every platform.

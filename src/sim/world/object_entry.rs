@@ -1,7 +1,9 @@
 //! Shared live cell-entry authority for search, movement and repair +1AC receivers.
 //! Infantry and Unit retain numeric accumulators; consumers project only the
 //! answers they need. Both classes use Foot4D9C60's height/list prelude.
-//! Ordered terminal answers remain significant.
+//! Ordered terminal answers remain significant. A Foot receiver's fact read
+//! here needs its place in a batched path answer's key too
+//! (`path_batch::FootSearchKey`, which lists these reads).
 //! Numeric Unit evidence: tools/spatial_oracle/unit_entry.{py,json,meta.json}.
 use super::Simulation;
 use crate::map::{
@@ -158,11 +160,23 @@ impl<'a> EntryReadContext<'a> {
     /// Blocker `id`'s facts, kept by a search or read where they are asked
     /// ([`Blocker`]), with its entity for the rare reads they leave out.
     fn blocker(&self, id: u64) -> Option<(Blocker<'a>, &'a GameEntity)> {
-        let (slot, entity) = self.entities.get_in_slot(id)?;
+        let (slot, entity) = self.entities.get_in_hot_slot(id)?;
         let frame = self.session.binary_frame();
         let blocker = match self.facts {
-            Some(facts) => Blocker::Kept(facts.blocker(slot, || BlockerFacts::of(entity, frame))),
-            None => Blocker::Live(entity, frame),
+            Some(facts) => Blocker::Kept(facts.blocker(slot.index(), || {
+                BlockerFacts::of(
+                    entity,
+                    self.entities.mover_facts_at(slot),
+                    self.entities.foot_occupation_enabled_at(slot),
+                    frame,
+                )
+            })),
+            None => Blocker::Live(
+                entity,
+                self.entities.mover_facts_at(slot),
+                self.entities.foot_occupation_enabled_at(slot),
+                frame,
+            ),
         };
         Some((blocker, entity))
     }
@@ -414,7 +428,11 @@ enum InfantryTargetAdmission {
 /// 51C2E1..51C37D: the missions whose list walk compares each object with
 /// NavCom and Target. InfantryType EC2=C4 (52453D/825978), EC3=Engineer
 /// (524571/82596C). `ares` is [`RuleSet::ares`].
-fn infantry_mission_tests_targets(mover: &GameEntity, obj: &ObjectType, ares: bool) -> bool {
+pub(crate) fn infantry_mission_tests_targets(
+    mover: &GameEntity,
+    obj: &ObjectType,
+    ares: bool,
+) -> bool {
     // Get_Mission (vt+0x184, 0x005B3040): current, else the queued mission.
     match mover.mission.effective().known() {
         Some(MissionType::Enter | MissionType::Capture | MissionType::Eaten) => true,
@@ -612,6 +630,56 @@ pub(crate) fn foot_can_enter(
     args: crate::sim::movement::infantry_entry::InfantryEntryArgs,
     rules: &RuleSet,
 ) -> Result<u8, String> {
+    foot_can_enter_with_facts(
+        playfield_bounds,
+        object_placement_scope_depth,
+        occupancy,
+        raw_occupation,
+        entities,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        fog,
+        alliances,
+        teams,
+        houses,
+        resolved_terrain,
+        overlays,
+        ares_firestorm,
+        id,
+        cell,
+        args,
+        rules,
+        None,
+    )
+}
+
+/// [`foot_can_enter`] reading kept [`EntryFacts`] when a parallel batch shares
+/// one unchanged world snapshot.
+pub(crate) fn foot_can_enter_with_facts(
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    id: u64,
+    cell: Cell,
+    args: crate::sim::movement::infantry_entry::InfantryEntryArgs,
+    rules: &RuleSet,
+    facts: Option<&EntryFacts>,
+) -> Result<u8, String> {
     if entities.get(id).is_none_or(|e| {
         !matches!(
             e.category(),
@@ -651,7 +719,7 @@ pub(crate) fn foot_can_enter(
         ares_firestorm,
         id,
         rules,
-        None,
+        facts,
     )?
     .can_enter(cell, args)
 }

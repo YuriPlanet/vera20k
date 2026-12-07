@@ -5,7 +5,8 @@
 //! each frame (`render::build_instances`), in world pixels, and drawn in the
 //! tactical pass after the objects, clipped to the view and zoomed with it:
 //! the fills from one white texel, the pictures from the modules' named
-//! pictures, the numbers in the match's font.
+//! pictures (a picture file from its sheet, `render::ui_pictures`), the
+//! numbers in the match's font.
 //!
 //! An object counts when [`ui_overlays::module_status_anchor`] gives it an
 //! anchor: drawn, not in a transport and seen by the local player (the
@@ -30,6 +31,8 @@ use crate::render::batch::SpriteInstance;
 use crate::render::bit_font::BitFont;
 use crate::render::hud_paint::rgba_tint as tint;
 use crate::render::shell_paint::quad;
+use crate::render::sidebar_chrome::SidebarChromeEntry;
+use crate::render::ui_pictures::is_picture_name;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::intern::InternedId;
 use crate::sim::world::Simulation;
@@ -43,7 +46,40 @@ use super::status::{SLOTS, StatusObject};
 pub(crate) struct FieldInstances {
     pub(crate) fills: Vec<SpriteInstance>,
     pub(crate) pictures: Vec<SpriteInstance>,
+    /// The picture files' pictures, after the named ones: each run's on
+    /// its sheet, in [`Self::sheet_runs`]' order.
+    pub(crate) sheet_pictures: Vec<SpriteInstance>,
+    /// The sheet of each run of `sheet_pictures`.
+    pub(crate) sheet_runs: Vec<(u16, std::ops::Range<u32>)>,
     pub(crate) text: Vec<SpriteInstance>,
+}
+
+impl FieldInstances {
+    /// A picture's quad, on the named pictures' texture or on `sheet`.
+    fn push_picture(&mut self, sheet: Option<u16>, quad: SpriteInstance) {
+        let Some(sheet) = sheet else {
+            self.pictures.push(quad);
+            return;
+        };
+        let at = self.sheet_pictures.len() as u32;
+        self.sheet_pictures.push(quad);
+        match self.sheet_runs.last_mut() {
+            Some((last, run)) if *last == sheet => run.end = at + 1,
+            _ => self.sheet_runs.push((sheet, at..at + 1)),
+        }
+    }
+}
+
+/// Art `name`'s frame now and the sheet it is on: a picture file's
+/// (`render::ui_pictures`), its animation played from the interface clock's
+/// start (as last set, as the redraw gate judges it), else the named
+/// pictures' first (`None`).
+fn picture_of(ui: &UiModules, name: &str) -> Option<(SidebarChromeEntry, Option<u16>)> {
+    if is_picture_name(name) {
+        let part = ui.pictures.shown(name, None, ui.tree.clock())?;
+        return Some((part.entry, Some(part.sheet)));
+    }
+    ui.art.art().frames(name).map(|[up, _]| (*up, None))
 }
 
 /// What the frame's objects read beside themselves.
@@ -119,11 +155,10 @@ pub(crate) fn build(ui: &UiModules, view: &FieldView<'_>, font: &BitFont) -> Fie
                 ));
             }
             WorldOp::Image { rect, art } => {
-                let Some(entry) = ui
+                let Some((entry, sheet)) = ui
                     .status
                     .art_name(art)
-                    .and_then(|name| ui.art.art().frames(name))
-                    .map(|[up, _]| *up)
+                    .and_then(|name| picture_of(ui, name))
                 else {
                     continue;
                 };
@@ -132,14 +167,17 @@ pub(crate) fn build(ui: &UiModules, view: &FieldView<'_>, font: &BitFont) -> Fie
                 } else {
                     entry.pixel_size
                 };
-                out.pictures.push(quad(
-                    place(rect.x, rect.y),
-                    [size[0] / zoom, size[1] / zoom],
-                    (entry.uv_origin, entry.uv_size),
-                    [1.0; 3],
-                    1.0,
-                    0.0,
-                ));
+                out.push_picture(
+                    sheet,
+                    quad(
+                        place(rect.x, rect.y),
+                        [size[0] / zoom, size[1] / zoom],
+                        (entry.uv_origin, entry.uv_size),
+                        [1.0; 3],
+                        1.0,
+                        0.0,
+                    ),
+                );
             }
             WorldOp::Number { rect, value, color } => {
                 let [x, y] = place(rect.x, rect.y);
@@ -376,16 +414,19 @@ fn attached_instances(
         let at = [anchor.0 + item.x as f32 / zoom, anchor.1 + item.y as f32 / zoom];
         let mut text_y = at[1];
         if !item.art.is_empty()
-            && let Some([up, _]) = ui.art.art().frames(&item.art)
+            && let Some((up, sheet)) = picture_of(ui, &item.art)
         {
-            out.pictures.push(quad(
-                at,
-                [up.pixel_size[0] / zoom, up.pixel_size[1] / zoom],
-                (up.uv_origin, up.uv_size),
-                [1.0; 3],
-                1.0,
-                0.0,
-            ));
+            out.push_picture(
+                sheet,
+                quad(
+                    at,
+                    [up.pixel_size[0] / zoom, up.pixel_size[1] / zoom],
+                    (up.uv_origin, up.uv_size),
+                    [1.0; 3],
+                    1.0,
+                    0.0,
+                ),
+            );
             text_y += up.pixel_size[1] / zoom;
         }
         let mut text = item.number.map(|number| number.to_string()).unwrap_or_default();

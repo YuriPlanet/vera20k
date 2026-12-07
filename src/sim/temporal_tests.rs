@@ -1362,7 +1362,7 @@ fn native_initiate_warp_corpus() {
             .set_selected_for_test(true);
         if flag("gattling") {
             // Spun up with its loop playing, so one decay tick shows.
-            sim.substrate.entities.get_mut(target).unwrap().gattling =
+            *sim.substrate.entities.get_mut(target).unwrap().gattling =
                 crate::sim::combat::gattling::GattlingState::from_fields(0, 100, true);
         }
         let notices_before = sim.sound_events.len();
@@ -1431,7 +1431,7 @@ fn native_initiate_warp_corpus() {
         // `0x0071B10B`: UpdateGattlingStage(1) on the victim, the original's
         // only tick count here: RateDown 50 takes the spin from 100 to 50 and
         // releases the loop.
-        let gattling = entity(&sim, target).gattling;
+        let gattling = *entity(&sim, target).gattling;
         let released = sim.sound_events[notices_before..].iter().any(|event| {
             matches!(event, SimSoundEvent::GattlingLoopRelease { owner }
                 if *owner == crate::sim::combat::gattling::gattling_sound_owner(target))

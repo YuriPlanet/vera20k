@@ -670,6 +670,12 @@ impl crate::sim::world::Simulation {
             .object_type(victim.type_ref(), rules)
             .map_or(0, |object| rules.cost_of(object, victim_house.as_ref()));
         self.record_kill_tag_prefix(victim_id, source, context.reborrow());
+        let witness_terminal = matches!(callback, KillCallback::Terminal)
+            && self
+                .substrate
+                .entities
+                .get(victim_id)
+                .is_some_and(|victim| !victim.seldom.kill_record.is_recorded());
         // The experience each recipient gained, for the Wasm module
         // `ExperienceGained`; nothing is collected without a listener.
         let mut gained = self
@@ -688,6 +694,45 @@ impl crate::sim::world::Simulation {
             rules,
             gained.as_mut(),
         );
+        // The commanders that see the death as itself are found now; inside
+        // the object pass, which of them have it in sight is asked at its
+        // end (`vera_commander::KillWitnesses`), where a commander's object
+        // that dies now still sees the deaths before its own.
+        if witness_terminal {
+            self.kill_witnesses.fall(
+                &self.substrate.entities,
+                &self.interner,
+                &self.houses,
+                rules,
+                victim_id,
+            );
+        }
+        if witness_terminal
+            && let Some(kill) = crate::sim::vera_commander::kill_seen_by_commanders(
+                &self.substrate.entities,
+                &self.interner,
+                &self.house_alliances,
+                &self.session,
+                &self.fog,
+                &self.houses,
+                rules,
+                victim_id,
+            )
+            && let Some(kill) = self.kill_witnesses.keep(kill)
+        {
+            crate::sim::vera_commander::credit_witnessed_kills(
+                &self.substrate.entities,
+                &self.interner,
+                &self.house_alliances,
+                &self.session,
+                &mut self.houses,
+                self.map.resolved_terrain.as_ref(),
+                &self.power_states,
+                rules,
+                std::slice::from_ref(&kill),
+                &[],
+            );
+        }
         // Wasm module `ExperienceGained` on each recipient, `other` the
         // victim, `value` the gain in hundredths of a rank (the
         // `Experience` property's unit), after the award and before the

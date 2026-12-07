@@ -1,4 +1,4 @@
-//! VERA-only, experimental (`docs/zoom-one-pass.md`, "picture streaming"):
+//! VERA-only, experimental (`docs/en/zoom-one-pass.md`, "picture streaming"):
 //! the sprite atlas's pictures at their own resolution, streamed in while
 //! the camera zooms in, as a 3D game streams its textures.
 //!
@@ -47,8 +47,14 @@ const FAILED: u8 = 4;
 /// summary.
 const NO_ROOM: u8 = 5;
 
-/// The HD pages' byte budget without `VERA_PICTURE_HD_BUDGET_MB`.
+/// The HD pages' byte budget without `VERA_PICTURE_HD_BUDGET_MB`. A phone
+/// or tablet screen of about 4 million pixels shows a few pages' worth of
+/// frames at once, and its memory is shared with the whole app, so its pool
+/// is a quarter of the desktop's.
+#[cfg(not(target_os = "android"))]
 const DEFAULT_BUDGET_MB: u64 = 1024;
+#[cfg(target_os = "android")]
+const DEFAULT_BUDGET_MB: u64 = 256;
 /// An HD page's side in texels (or the device's limit): about 36 MiB with
 /// its mips, index plane and house layer, so a full budget is a few dozen
 /// pages and an eviction frees a small part of it. 512 game pixels for 4x
@@ -75,7 +81,7 @@ const THREADS: bool = !cfg!(all(
 /// The streamed HD copies of the sprite atlas's picture frames: what each
 /// frame and key has, the demand the draws record, the decode workers and
 /// the HD page pool. Owned by the sprite atlas.
-pub(crate) struct PictureStream {
+pub struct PictureStream {
     files: Vec<StreamFile>,
     file_index: HashMap<PictureFile, usize>,
     slots: Vec<Slot>,
@@ -92,7 +98,8 @@ pub(crate) struct PictureStream {
     no_room: Vec<u32>,
     /// Each running job's slots, by file.
     jobs: HashMap<usize, Vec<u32>>,
-    /// The camera zooms in: HD entries are handed out and demand recorded.
+    /// The owner's call this frame ([`Self::frame`]): HD entries are handed
+    /// out and demand recorded.
     active: bool,
     /// Hooks so far: the clock of the pages' last use.
     frame: u64,
@@ -154,7 +161,7 @@ impl Default for PictureStream {
 impl PictureStream {
     /// A stream whose HD pages take at most `budget` bytes and have at most
     /// `max_levels` mip levels.
-    pub(crate) fn with_limits(budget: u64, max_levels: u32) -> Self {
+    pub fn with_limits(budget: u64, max_levels: u32) -> Self {
         Self {
             files: Vec::new(),
             file_index: HashMap::new(),
@@ -176,13 +183,13 @@ impl PictureStream {
     }
 
     /// The mip levels of an HD page of `scale` texels per game pixel.
-    pub(crate) fn levels(&self, scale: u32) -> u32 {
+    pub fn levels(&self, scale: u32) -> u32 {
         page_levels(scale).min(self.max_levels)
     }
 
     /// Take `file`'s frames as streamable from `source` (once per file), on
     /// a device whose textures are at most `max_side` texels a side.
-    pub(crate) fn add_file(&mut self, file: PictureFile, source: HdSource, max_side: u32) {
+    pub fn add_file(&mut self, file: PictureFile, source: HdSource, max_side: u32) {
         self.pool.max_side = max_side;
         if self.file_index.contains_key(&file) {
             return;
@@ -201,7 +208,7 @@ impl PictureStream {
     /// [`Self::add_file`] for a file whose frames are drawn one after
     /// another (a turning body's headings, `render::hd_voxel`): the first
     /// one wanted has them all decoded in one job.
-    pub(crate) fn add_whole_file(&mut self, file: PictureFile, source: HdSource, max_side: u32) {
+    pub fn add_whole_file(&mut self, file: PictureFile, source: HdSource, max_side: u32) {
         self.add_file(file.clone(), source, max_side);
         if let Some(&index) = self.file_index.get(&file) {
             self.files[index].whole = true;
@@ -214,7 +221,7 @@ impl PictureStream {
         all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
         allow(dead_code)
     )]
-    pub(crate) fn add_frame(&mut self, id: &PictureFrameId, origin: [u32; 2], size: [u32; 2]) {
+    pub fn add_frame(&mut self, id: &PictureFrameId, origin: [u32; 2], size: [u32; 2]) {
         if self.slot_index.contains_key(id) {
             return;
         }
@@ -254,12 +261,7 @@ impl PictureStream {
         all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
         allow(dead_code)
     )]
-    pub(crate) fn add_key(
-        &mut self,
-        key: &ShpSpriteKey,
-        frame: &PictureFrameId,
-        entry: &ShpSpriteEntry,
-    ) {
+    pub fn add_key(&mut self, key: &ShpSpriteKey, frame: &PictureFrameId, entry: &ShpSpriteEntry) {
         let Some(&slot) = self.slot_index.get(frame) else {
             return;
         };
@@ -273,10 +275,11 @@ impl PictureStream {
         self.keys.insert(key.clone(), KeyStream { slot, hd });
     }
 
-    /// `key`'s HD entry while the camera zooms in and its frame is on an HD
-    /// page; a frame not there yet is recorded as wanted for the next
+    /// `key`'s HD entry while the stream is active ([`Self::frame`]) and its
+    /// frame is on an HD page; a frame not there yet is recorded as wanted for
+    /// the next
     /// [`Self::frame`]. None otherwise: the game-pixel entry is drawn.
-    pub(crate) fn entry(&self, key: &ShpSpriteKey) -> Option<&ShpSpriteEntry> {
+    pub fn entry(&self, key: &ShpSpriteKey) -> Option<&ShpSpriteEntry> {
         if !self.active {
             return None;
         }
@@ -300,15 +303,17 @@ impl PictureStream {
         None
     }
 
-    /// The frame's hook, before the world's instances are built: with the
-    /// camera zoomed in (`camera_zoom` above 1), start decode jobs for the
+    /// The frame's hook, before the world's instances are built: while
+    /// `zoomed_in` (the owner's call: the sprite atlas's art above 1x asks
+    /// for the camera's zoom above 1, HD art's voxel pictures for HD art
+    /// drawing), start decode jobs for the
     /// frames drawn since the last call, upload finished tiles within the
     /// frame's budget onto HD pages (`pages`, the atlas's, gains a page when
     /// the pool does; `picture_pages` marks it) and hand out their entries,
-    /// made from the game-pixel `entries`. At zoom 1 or below nothing is
-    /// handed out, wanted frames are forgotten and running jobs wait.
+    /// made from the game-pixel `entries`. Otherwise nothing is handed out,
+    /// wanted frames are forgotten and running jobs wait.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn frame(
+    pub fn frame(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -316,10 +321,10 @@ impl PictureStream {
         pages: &mut Vec<SpriteAtlasPage>,
         picture_pages: &mut HashSet<usize>,
         entries: &HashMap<ShpSpriteKey, ShpSpriteEntry>,
-        camera_zoom: f32,
+        zoomed_in: bool,
     ) {
         self.frame += 1;
-        self.active = THREADS && !self.no_worker && camera_zoom > 1.0 && !self.slots.is_empty();
+        self.active = THREADS && !self.no_worker && zoomed_in && !self.slots.is_empty();
         let demand =
             std::mem::take(&mut *self.demand.lock().unwrap_or_else(PoisonError::into_inner));
         if !self.active {
@@ -687,7 +692,7 @@ impl PictureStream {
 /// The game pixels a frame of `size` takes on an HD page: its rectangle,
 /// [`PAGE_GAP`] around it, rounded up to whole texels of the last mip level
 /// so every level's rectangle is whole.
-pub(crate) fn tile_extent(size: [u32; 2]) -> [u32; 2] {
+pub fn tile_extent(size: [u32; 2]) -> [u32; 2] {
     size.map(|side| (side + 2 * PAGE_GAP).next_multiple_of(1 << ZOOM_OUT_LEVELS))
 }
 
@@ -1030,7 +1035,7 @@ impl PagePool {
 /// browser picture budget ask whether a tile would fit without placing it
 /// (`sprite_atlas_budget.rs`).
 #[derive(Clone)]
-pub(crate) struct Shelf {
+pub struct Shelf {
     side: u32,
     x: u32,
     y: u32,
@@ -1038,7 +1043,7 @@ pub(crate) struct Shelf {
 }
 
 impl Shelf {
-    pub(crate) fn new(side: u32) -> Self {
+    pub fn new(side: u32) -> Self {
         Self {
             side,
             x: 0,
@@ -1047,7 +1052,7 @@ impl Shelf {
         }
     }
 
-    pub(crate) fn alloc(&mut self, [width, height]: [u32; 2]) -> Option<[u32; 2]> {
+    pub fn alloc(&mut self, [width, height]: [u32; 2]) -> Option<[u32; 2]> {
         if width > self.side || height > self.side {
             return None;
         }

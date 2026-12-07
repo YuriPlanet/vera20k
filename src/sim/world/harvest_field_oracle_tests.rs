@@ -580,56 +580,81 @@ fn harvest_ore_tick_matches_the_original_tick() {
 fn mission_harvest_states_zero_and_one_match_the_original_dispatch() {
     let corpus = corpus();
     for (row, context) in rows(&corpus, "harvest") {
-        let input = &row["input"];
-        let mut s = row_scene(input);
-        compare_reach(&s, row, &context);
-        let frame = s.sim.session.binary_frame();
-        crate::sim::world::dispatch_foot_mission(
-            &mut s.sim,
-            s.miner,
-            &s.rules,
-            &mut crate::sim::world::ObjectAiCtx {
-                overlay_registry: Some(registry()),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        let entity = s.sim.substrate.entities.get(s.miner).unwrap();
-        let timer = entity.mission.dispatch_timer();
-        assert_eq!(
-            timer.start_frame(),
-            frame as i32,
-            "{context}: epilogue frame"
-        );
-        assert_eq!(
-            i64::from(timer.delay()),
-            row["delay"].as_i64().unwrap(),
-            "{context}: delay"
-        );
-        let status = entity.miner_state().map(MinerState::cursor);
-        assert_eq!(
-            status.map(u64::from),
-            row["state"]["miner_status"].as_u64(),
-            "{context}: Harvest cursor"
-        );
-        if input["cmin"] == true {
-            // The Unit setter's NULL destination on a Teleporter piggybacks
-            // a Drive over the Teleport (the oracle's `begin_piggyback`).
-            let piggybacked = input["loco"] == "drive_piggy"
-                || row["events"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .any(|event| event[0] == "begin_piggyback");
-            assert_eq!(
-                entity.locomotor.as_ref().unwrap().active_kind()
-                    == crate::rules::locomotor_type::LocomotorKind::Drive,
-                piggybacked,
-                "{context}: active locomotor"
-            );
-        }
-        compare_state(&s, row, &context);
+        let mut s = row_scene(&row["input"]);
+        replay_harvest(&mut s, row, &context);
     }
+}
+
+/// RA2 Mode's Mission_Harvest scans `[AI] TiberiumFarScan=` in state 0 and
+/// `TiberiumNearScan=` in state 1 (game.exe `0x0070270C`, `0x00702988..`),
+/// never the `[General]` radii: native rows that find ore within their
+/// radii replay with those radii in the `[AI]` fields and none in
+/// `[General]`.
+#[test]
+fn ra2_mission_harvest_scans_the_ai_sections_radii() {
+    let corpus = corpus();
+    for name in ["s0_ore_nearby", "s1_depleted_hop"] {
+        let (row, context) = rows(&corpus, "harvest")
+            .find(|(_, row_name)| row_name == name)
+            .unwrap();
+        let mut s = row_scene(&row["input"]);
+        s.rules.set_ra2_for_test(true);
+        s.rules.tiberium_far_scan = std::mem::take(&mut s.rules.general.tiberium_long_scan);
+        s.rules.tiberium_near_scan = std::mem::take(&mut s.rules.general.tiberium_short_scan);
+        replay_harvest(&mut s, row, &context);
+    }
+}
+
+/// Dispatches the row's Mission_Harvest once on `s` and compares the result.
+fn replay_harvest(s: &mut Scene, row: &Value, context: &str) {
+    let input = &row["input"];
+    compare_reach(s, row, context);
+    let frame = s.sim.session.binary_frame();
+    crate::sim::world::dispatch_foot_mission(
+        &mut s.sim,
+        s.miner,
+        &s.rules,
+        &mut crate::sim::world::ObjectAiCtx {
+            overlay_registry: Some(registry()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let entity = s.sim.substrate.entities.get(s.miner).unwrap();
+    let timer = entity.mission.dispatch_timer();
+    assert_eq!(
+        timer.start_frame(),
+        frame as i32,
+        "{context}: epilogue frame"
+    );
+    assert_eq!(
+        i64::from(timer.delay()),
+        row["delay"].as_i64().unwrap(),
+        "{context}: delay"
+    );
+    let status = entity.miner_state().map(MinerState::cursor);
+    assert_eq!(
+        status.map(u64::from),
+        row["state"]["miner_status"].as_u64(),
+        "{context}: Harvest cursor"
+    );
+    if input["cmin"] == true {
+        // The Unit setter's NULL destination on a Teleporter piggybacks
+        // a Drive over the Teleport (the oracle's `begin_piggyback`).
+        let piggybacked = input["loco"] == "drive_piggy"
+            || row["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|event| event[0] == "begin_piggyback");
+        assert_eq!(
+            entity.locomotor.as_ref().unwrap().active_kind()
+                == crate::rules::locomotor_type::LocomotorKind::Drive,
+            piggybacked,
+            "{context}: active locomotor"
+        );
+    }
+    compare_state(s, row, context);
 }
 
 #[test]

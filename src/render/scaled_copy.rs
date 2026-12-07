@@ -14,7 +14,7 @@
 const SHADER_SRC: &str = include_str!("scaled_copy.wgsl");
 
 /// The copy's source; the WebGL2 fallback takes it as it is.
-pub(crate) fn shader_source() -> String {
+pub fn shader_source() -> String {
     SHADER_SRC.to_owned()
 }
 
@@ -47,21 +47,23 @@ fn write_placement(
 /// rect by [`ScaledSurface::draw_framed`].
 #[cfg(any(
     test,
+    feature = "test-support",
     target_os = "android",
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
 ))]
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct RoundedFrame {
+pub struct RoundedFrame {
     /// Corner radius in target physical pixels.
-    pub(crate) corner_radius: f32,
+    pub corner_radius: f32,
     /// Inner border thickness in target physical pixels.
-    pub(crate) border_width: f32,
+    pub border_width: f32,
     /// Border sRGB colour `[r, g, b, a]` in `0..=255`.
-    pub(crate) border_rgba: [u8; 4],
+    pub border_rgba: [u8; 4],
 }
 
 #[cfg(any(
     test,
+    feature = "test-support",
     target_os = "android",
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
 ))]
@@ -73,7 +75,7 @@ struct FramedCopy {
 }
 
 /// A source surface and the draw that shows it scaled.
-pub(crate) struct ScaledSurface {
+pub struct ScaledSurface {
     label: &'static str,
     format: wgpu::TextureFormat,
     size: (u32, u32),
@@ -88,6 +90,7 @@ pub(crate) struct ScaledSurface {
     pipeline: wgpu::RenderPipeline,
     #[cfg(any(
         test,
+        feature = "test-support",
         target_os = "android",
         all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
     ))]
@@ -98,7 +101,7 @@ impl ScaledSurface {
     /// A `size` surface in `format`. The copy is drawn into a `format` target
     /// in a pass whose depth attachment, if any, has `target_depth`; the copy
     /// neither tests nor writes it.
-    pub(crate) fn new(
+    pub fn new(
         device: &wgpu::Device,
         label: &'static str,
         format: wgpu::TextureFormat,
@@ -125,6 +128,7 @@ impl ScaledSurface {
             pipeline,
             #[cfg(any(
                 test,
+                feature = "test-support",
                 target_os = "android",
                 all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
             ))]
@@ -137,10 +141,11 @@ impl ScaledSurface {
     /// touch HUD radar column) allocate the extra pipeline and uniform buffer.
     #[cfg(any(
         test,
+        feature = "test-support",
         target_os = "android",
         all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
     ))]
-    pub(crate) fn with_framed(
+    pub fn with_framed(
         mut self,
         device: &wgpu::Device,
         target_depth: Option<wgpu::TextureFormat>,
@@ -175,7 +180,7 @@ impl ScaledSurface {
 
     /// Follow a new size. Only the size-dependent targets are rebuilt, so a
     /// live resize never recompiles the shader.
-    pub(crate) fn resize(&mut self, device: &wgpu::Device, size: (u32, u32)) {
+    pub fn resize(&mut self, device: &wgpu::Device, size: (u32, u32)) {
         if size == self.size {
             return;
         }
@@ -191,6 +196,7 @@ impl ScaledSurface {
         );
         #[cfg(any(
             test,
+            feature = "test-support",
             target_os = "android",
             all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
         ))]
@@ -209,36 +215,32 @@ impl ScaledSurface {
 
     /// Put source pixel (0, 0) at target pixel `origin`, each source pixel
     /// covering `scale` target pixels; `sharp` for a whole scale.
-    pub(crate) fn place(&self, queue: &wgpu::Queue, origin: (f32, f32), scale: f32, sharp: bool) {
+    pub fn place(&self, queue: &wgpu::Queue, origin: (f32, f32), scale: f32, sharp: bool) {
         write_placement(queue, &self.params_buffer, origin, scale, sharp);
     }
 
-    pub(crate) fn color_view(&self) -> &wgpu::TextureView {
+    pub fn color_view(&self) -> &wgpu::TextureView {
         &self.color_view
     }
 
-    pub(crate) fn color_texture(&self) -> &wgpu::Texture {
+    pub fn color_texture(&self) -> &wgpu::Texture {
         &self.color_texture
     }
 
-    pub(crate) fn depth_view(&self) -> &wgpu::TextureView {
+    pub fn depth_view(&self) -> &wgpu::TextureView {
         &self.depth_view
     }
 
     /// The copy's bind group for another `source` of the same size, at the
     /// same placement.
-    pub(crate) fn bind_group_for(
-        &self,
-        device: &wgpu::Device,
-        source: &wgpu::Texture,
-    ) -> wgpu::BindGroup {
+    pub fn bind_group_for(&self, device: &wgpu::Device, source: &wgpu::Texture) -> wgpu::BindGroup {
         create_bind_group(device, self.label, &self.bgl, source, &self.params_buffer)
     }
 
     /// Draw the copy into `pass` over `scissor` (x, y, width, height) of its
     /// target, from the surface or from `source` (`bind_group_for`). The
     /// scissor stays set.
-    pub(crate) fn draw(
+    pub fn draw(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         source: Option<&wgpu::BindGroup>,
@@ -259,10 +261,11 @@ impl ScaledSurface {
     /// border matching `frame`.
     #[cfg(any(
         test,
+        feature = "test-support",
         target_os = "android",
         all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
     ))]
-    pub(crate) fn draw_framed(
+    pub fn draw_framed(
         &self,
         queue: &wgpu::Queue,
         pass: &mut wgpu::RenderPass<'_>,
@@ -285,7 +288,7 @@ impl ScaledSurface {
     }
 }
 
-pub(crate) fn create_color_target(
+pub fn create_color_target(
     device: &wgpu::Device,
     label: &str,
     format: wgpu::TextureFormat,
@@ -293,6 +296,7 @@ pub(crate) fn create_color_target(
 ) -> (wgpu::Texture, wgpu::TextureView) {
     let encoded_view_formats = [format.remove_srgb_suffix()];
     let texture = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some(&format!("{label} Color RT")),
         size: wgpu::Extent3d {
             width: width.max(1),
@@ -309,7 +313,7 @@ pub(crate) fn create_color_target(
             | wgpu::TextureUsages::COPY_DST,
         // Destination-dependent native drawing snapshots encoded channel
         // bytes through the compatible linear view, before RGB565 packing.
-        view_formats: if format.is_srgb() {
+        view_formats: if format.has_srgb_suffix() {
             super::webgl::view_formats(device, &encoded_view_formats)
         } else {
             &[]
@@ -319,12 +323,13 @@ pub(crate) fn create_color_target(
     (texture, view)
 }
 
-pub(crate) fn create_depth_target(
+pub fn create_depth_target(
     device: &wgpu::Device,
     label: &str,
     (width, height): (u32, u32),
 ) -> (wgpu::Texture, wgpu::TextureView) {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some(&format!("{label} Depth RT")),
         size: wgpu::Extent3d {
             width: width.max(1),
@@ -401,6 +406,7 @@ fn create_bind_group(
 
 #[cfg(any(
     test,
+    feature = "test-support",
     target_os = "android",
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
 ))]
@@ -415,6 +421,7 @@ fn create_frame_params_buffer(device: &wgpu::Device, label: &str) -> wgpu::Buffe
 
 #[cfg(any(
     test,
+    feature = "test-support",
     target_os = "android",
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
 ))]
@@ -429,6 +436,7 @@ fn srgb_channel_to_linear(channel: u8) -> f32 {
 
 #[cfg(any(
     test,
+    feature = "test-support",
     target_os = "android",
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
 ))]
@@ -439,7 +447,7 @@ fn write_frame_params(
     rect: [u32; 4],
     frame: RoundedFrame,
 ) {
-    let channel = if format.is_srgb() {
+    let channel = if format.has_srgb_suffix() {
         srgb_channel_to_linear
     } else {
         |c: u8| f32::from(c) / 255.0
@@ -463,6 +471,7 @@ fn write_frame_params(
 
 #[cfg(any(
     test,
+    feature = "test-support",
     target_os = "android",
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
 ))]
@@ -506,6 +515,7 @@ fn create_framed_bgl(device: &wgpu::Device, label: &str) -> wgpu::BindGroupLayou
 
 #[cfg(any(
     test,
+    feature = "test-support",
     target_os = "android",
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
 ))]

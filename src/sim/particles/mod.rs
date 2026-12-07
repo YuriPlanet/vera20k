@@ -1046,7 +1046,39 @@ pub enum DisplayParticlePlace {
     Detached,
 }
 
+/// Live particle and system counts across shared, detached, presentation and
+/// Ares particle storage. Derived observation only; never saved or hashed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ParticleStoreCounts {
+    pub systems: usize,
+    pub particles: usize,
+}
+
 impl ParticleSystemStore {
+    /// Count live particle systems and particles across shared, detached,
+    /// presentation and Ares storage. Derived observation only.
+    pub fn counts(&self) -> ParticleStoreCounts {
+        let system_particles = |sys: &ParticleSystem| {
+            sys.particles.len()
+                + sys
+                    .ares
+                    .as_ref()
+                    .map_or(0, |ext| ext.particles().len() + ext.smoke().len())
+        };
+        let shared_particles: usize = self.systems.values().map(system_particles).sum();
+        let detached_particles = self
+            .detached_particles
+            .values()
+            .filter(|particle| particle.draws())
+            .count();
+        let presented_particles: usize =
+            self.presented.systems.values().map(system_particles).sum();
+        ParticleStoreCounts {
+            systems: self.systems.len() + self.presented.systems.len(),
+            particles: shared_particles + detached_particles + presented_particles,
+        }
+    }
+
     pub(crate) fn gas_cloud_system(&self) -> Option<u64> {
         self.gas_cloud_system
     }

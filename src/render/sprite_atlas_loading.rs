@@ -84,7 +84,7 @@ impl BrowserPictureUpload {
                         target_arch = "wasm32",
                         target_os = "unknown"
                     ))]
-                    if let Some(error) = crate::web::sim_worker::worker_panic() {
+                    if let Some(error) = crate::render::web_host::pool::worker_panic() {
                         anyhow::bail!("picture decoder failed: {error}");
                     }
                     // A wasm trap can terminate a worker without dropping its sender.
@@ -101,7 +101,7 @@ impl BrowserPictureUpload {
                 target_arch = "wasm32",
                 target_os = "unknown"
             ))]
-            if crate::web::sim_worker::pool_started() {
+            if crate::render::web_host::pool::pool_started() {
                 let (send, receive) = mpsc::channel();
                 rayon::spawn(move || {
                     let _ = send.send(group.draw());
@@ -120,7 +120,7 @@ impl BrowserPictureUpload {
         if !submits_textures {
             return Ok(false);
         }
-        queue.submit(std::iter::empty());
+        let _ = queue.submit(std::iter::empty());
         let complete = Arc::new(AtomicBool::new(false));
         let callback = complete.clone();
         queue.on_submitted_work_done(move || callback.store(true, Ordering::Release));
@@ -132,13 +132,13 @@ impl BrowserPictureUpload {
     }
 }
 
-pub(crate) struct SpriteAtlasLoadingJob {
+pub struct SpriteAtlasLoadingJob {
     ready: Option<Option<SpriteAtlas>>,
     upload: Option<LoadingUpload>,
 }
 
 impl PreparedSpriteAtlas {
-    pub(crate) fn start_loading(
+    pub fn start_loading(
         self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -271,7 +271,7 @@ impl SpriteAtlasLoadingJob {
     /// At most one small queue write per event-loop pass, with no GPU wait.
     /// wgpu's completion callback is dispatched by Device::poll(Poll);
     /// unlike PollType::Wait this returns control to the window immediately.
-    pub(crate) fn poll(
+    pub fn poll(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -326,7 +326,7 @@ impl SpriteAtlasLoadingJob {
                 bytes,
             }) => {
                 atlas_growth::write_texels(queue, &upload.indices[page], origin, size, 1, &bytes);
-                queue.submit(std::iter::empty());
+                let _ = queue.submit(std::iter::empty());
                 let complete = Arc::new(AtomicBool::new(false));
                 let callback = complete.clone();
                 queue.on_submitted_work_done(move || callback.store(true, Ordering::Release));

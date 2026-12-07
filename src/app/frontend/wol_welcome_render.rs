@@ -1032,6 +1032,7 @@ pub(crate) fn render_wol_page<R>(
         strings,
         [title, status],
         scale,
+        page.lower_strip,
     );
     text.extend(welcome_texts.into_iter().flatten());
 

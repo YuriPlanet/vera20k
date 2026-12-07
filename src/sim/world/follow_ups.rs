@@ -351,9 +351,9 @@ pub(crate) enum CallFollowUp {
     },
     /// The rest of `BuildingClass::Clear_Factory_Bib @ 0x00449540` after
     /// the busy head Cell `cell`'s Scatters (`0x0044962F..0x0044968F`,
-    /// [`Simulation::scatter_exit_bib_neighbours`]): left behind those
-    /// Scatters, so the eight neighbours are read after them, as gamemd
-    /// reads them. It runs whoever lives; it excludes `producer` only.
+    /// [`crate::sim::world::techno_ai::scatter_exit_bib_neighbour`]): left
+    /// behind those Scatters, so the eight neighbours are read after them, as
+    /// gamemd reads them. It runs whoever lives; it excludes `producer` only.
     ExitBibNeighbours { producer: u64, cell: (u16, u16) },
     /// `Enter_Idle_Mode` (vtable `+0x484`,
     /// [`crate::sim::world::enter_idle_mode`]) its callee made on `id` as its
@@ -550,12 +550,45 @@ pub(crate) enum CallFollowUp {
     /// ([`CallFollowUp::QueueMission`]): the adjacency scan's coil.
     TeslaCharge { id: u64 },
     /// `HouseClass::Update_FactoriesQueues` (`0x00509140`,
-    /// [`crate::sim::production::update_factory_queue`]) of `owner`'s
+    /// [`crate::sim::production::queue_factory_update`]) of `owner`'s
     /// `category` that its callee made as its last act: Ares's
-    /// BuildingExt::UpdateFactoryQueues (`10013250`).
+    /// BuildingExt::UpdateFactoryQueues (`10013250`) and Building GoOffline/
+    /// GoOnline (`0x00452360`, `0x00452260`).
     FactoryQueues {
         owner: InternedId,
         category: crate::sim::production::ProductionCategory,
+    },
+    /// Single-category tail of `HouseClass::Update_FactoriesQueues`
+    /// (`0x00509140`, [`crate::sim::production::update_single_factory_queue`]):
+    /// queued behind `Defense`'s notes under Ares (`10025100`) so `Building`
+    /// runs after `Defense`'s abandon and restart finish.
+    FactoryQueueSingle {
+        owner: InternedId,
+        category: crate::sim::production::ProductionCategory,
+    },
+    /// The tail of `HouseClass::Update_FactoriesQueues` (`0x00509140`,
+    /// [`crate::sim::production::finish_factory_queue_abandon`]) after an
+    /// unbuildable active product's [`CallFollowUp::AbandonTail`] settled:
+    /// starts the next queued build and leaves [`CallFollowUp::DeleteEmptyFactory`].
+    UpdateFactoryQueueTail {
+        owner: InternedId,
+        category: crate::sim::production::ProductionCategory,
+    },
+    /// Delete `owner`'s `category` House factory if `object.is_none() &&
+    /// queue.is_empty()` after `StartNext`'s [`CallFollowUp::BeginProduction`]
+    /// settled (`0x00509290`).
+    DeleteEmptyFactory {
+        owner: InternedId,
+        category: crate::sim::production::ProductionCategory,
+    },
+    /// The tail of `HouseClass::Abandon_Production` (`0x004FAA10`,
+    /// [`crate::sim::production::finish_house_abandon_note`]) after an active
+    /// product's [`CallFollowUp::AbandonTail`] settled: emits the local unlink
+    /// notice and starts the next queued build or deletes the empty factory.
+    FinishHouseAbandon {
+        owner: InternedId,
+        category: crate::sim::production::ProductionCategory,
+        construction_order: u64,
     },
     /// The rest of `FactoryClass::AbandonProduction @ 0x004C9FF0` for the
     /// object `holder`'s factory let go
@@ -851,8 +884,8 @@ pub(crate) enum CallFollowUp {
     /// carried.
     DetachAllExpired { id: u64, facing: Option<u8> },
     /// `HouseClass::UpdateOwnedSupers @ 0x0050AF10` for `owner`
-    /// ([`crate::sim::superweapon::update_owned_supers`]), its caller's last
-    /// act: `BuildingClass::PowerDown @ 0x00451690` once a removed upgrade
+    /// ([`crate::sim::superweapon::begin_owned_supers_walk`]), its caller's
+    /// last act: `BuildingClass::PowerDown @ 0x00451690` once a removed upgrade
     /// provided a Super, and the Building destructor's provider recheck
     /// (`0x0043BE47..0x0043BEF0`).
     OwnedSupers { owner: InternedId },
@@ -1107,6 +1140,10 @@ impl CallFollowUp {
             | Self::ApproachDeployTail { .. }
             | Self::DestroyTeam { .. }
             | Self::FactoryQueues { .. }
+            | Self::FactoryQueueSingle { .. }
+            | Self::UpdateFactoryQueueTail { .. }
+            | Self::DeleteEmptyFactory { .. }
+            | Self::FinishHouseAbandon { .. }
             | Self::ExitBibNeighbours { .. }
             | Self::SettleAbandoned { .. }
             | Self::DeleteFactory { .. }
@@ -1419,15 +1456,40 @@ impl Simulation {
                         rules,
                         frame_effects,
                     );
-                    self.planning_select_tail_node(
-                        id,
-                        super::UninitContext::new(rules).with_effects(frame_effects),
-                    );
+                    let planning_mode = frame_effects.local_planning_active();
+                    if let Some(partners) = self.planning.begin_select_expansion(id, planning_mode)
+                    {
+                        for member in partners {
+                            let selected = self
+                                .substrate
+                                .entities
+                                .get(member)
+                                .is_some_and(|entity| entity.seldom.selection.is_selected());
+                            if !selected {
+                                super::techno_select(
+                                    &mut self.substrate.entities,
+                                    &mut self.substrate.call_follow_ups,
+                                    &self.interner,
+                                    &self.session,
+                                    &self.fog,
+                                    &self.house_alliances,
+                                    &mut self.lifecycle_outputs,
+                                    &self.houses,
+                                    member,
+                                    super::UninitContext::new(rules).with_effects(frame_effects),
+                                );
+                                // Its Tag event and the rest of its Select, inside the guard.
+                                self.apply_call_follow_ups(rules, frame_effects);
+                            }
+                        }
+                        self.planning.end_select_expansion();
+                    }
                 }
                 CallFollowUp::BuildingHitTail { id, source } => {
                     building_hit_retaliation(
                         &self.substrate.occupancy,
                         &mut self.substrate.entities,
+                        &self.bombs,
                         &mut self.substrate.call_follow_ups,
                         &self.substrate.voxel_anims,
                         &self.interner,
@@ -1471,7 +1533,21 @@ impl Simulation {
                     }
                 }
                 CallFollowUp::ExitBibNeighbours { producer, cell } => {
-                    self.scatter_exit_bib_neighbours(producer, cell, rules, frame_effects);
+                    for delta in crate::util::direction::DIRECTION_DELTAS {
+                        if super::techno_ai::scatter_exit_bib_neighbour(
+                            &self.substrate.occupancy,
+                            &self.substrate.entities,
+                            &mut self.substrate.call_follow_ups,
+                            &self.interner,
+                            &self.houses,
+                            producer,
+                            cell,
+                            delta,
+                            rules,
+                        ) {
+                            self.apply_call_follow_ups(rules, frame_effects);
+                        }
+                    }
                 }
                 CallFollowUp::Idle { id } => {
                     super::enter_idle_mode(
@@ -1641,12 +1717,78 @@ impl Simulation {
                     }
                 }
                 CallFollowUp::FactoryQueues { owner, category } => {
-                    crate::sim::production::update_factory_queue(
-                        self,
+                    crate::sim::production::queue_factory_update(
+                        &self.substrate.entities,
+                        &mut self.substrate.call_follow_ups,
+                        &self.interner,
+                        &self.type_tech_levels,
+                        &mut self.production,
+                        &self.session,
+                        &self.debug_tools,
+                        &mut self.houses,
+                        &self.power_states,
+                        &self.trigger_runtime,
+                        &self.ext_modules,
                         rules,
                         owner,
                         category,
-                        frame_effects,
+                    );
+                }
+                CallFollowUp::FactoryQueueSingle { owner, category } => {
+                    crate::sim::production::update_single_factory_queue(
+                        &self.substrate.entities,
+                        &mut self.substrate.call_follow_ups,
+                        &self.interner,
+                        &self.type_tech_levels,
+                        &mut self.production,
+                        &self.session,
+                        &self.debug_tools,
+                        &mut self.houses,
+                        &self.power_states,
+                        &self.trigger_runtime,
+                        &self.ext_modules,
+                        rules,
+                        owner,
+                        category,
+                    );
+                }
+                CallFollowUp::UpdateFactoryQueueTail { owner, category } => {
+                    crate::sim::production::finish_factory_queue_abandon(
+                        &mut self.substrate.call_follow_ups,
+                        &self.interner,
+                        &mut self.production,
+                        rules,
+                        owner,
+                        category,
+                    );
+                }
+                CallFollowUp::DeleteEmptyFactory { owner, category } => {
+                    if self
+                        .production
+                        .factories()
+                        .view(owner, category)
+                        .is_some_and(|factory| factory.object.is_none() && factory.queue.is_empty())
+                    {
+                        self.production.delete_factory(
+                            crate::sim::production::FactoryHolder::House(owner, category),
+                        );
+                    }
+                }
+                CallFollowUp::FinishHouseAbandon {
+                    owner,
+                    category,
+                    construction_order,
+                } => {
+                    crate::sim::production::finish_house_abandon_note(
+                        &mut self.substrate.call_follow_ups,
+                        &self.interner,
+                        &mut self.production,
+                        &self.session,
+                        &mut self.lifecycle_outputs,
+                        rules,
+                        owner,
+                        category,
+                        construction_order,
                     );
                 }
                 CallFollowUp::SettleAbandoned {
@@ -2112,7 +2254,30 @@ impl Simulation {
                         .with_effects(frame_effects),
                 ),
                 CallFollowUp::OwnedSupers { owner } => {
-                    crate::sim::superweapon::update_owned_supers(self, rules, owner, frame_effects);
+                    if let Some(mut walk) = crate::sim::superweapon::begin_owned_supers_walk(
+                        &self.substrate.entities,
+                        &self.interner,
+                        &self.session,
+                        &self.houses,
+                        &self.power_states,
+                        &self.super_weapons,
+                        rules,
+                        owner,
+                    ) {
+                        while crate::sim::superweapon::step_owned_supers_walk(
+                            &mut self.substrate,
+                            &self.interner,
+                            &self.session,
+                            &mut self.sound_events,
+                            &mut self.houses,
+                            &mut self.power_states,
+                            &mut self.super_weapons,
+                            &mut walk,
+                            rules,
+                        ) {
+                            self.apply_call_follow_ups(rules, frame_effects);
+                        }
+                    }
                 }
                 CallFollowUp::McvDeploy { id, registry } => {
                     let registry = registry.then(|| rules.overlay_registry());

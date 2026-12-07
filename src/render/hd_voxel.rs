@@ -1,20 +1,22 @@
 //! HD pictures of voxel units: one picture for each of the 32 headings.
 //!
 //! VERA-only presentation extension, part of HD art (`render::hd_switch`,
-//! docs/hd-art.md "Voxel pictures"). While the camera zooms in with HD art
-//! on, a level voxel body is drawn from the pack's `voxels/<hash>.png` in
-//! place of its voxel raster, and the turret and barrel on it from one
-//! picture of both (`app::presentation::instances::hd_units`). The
-//! simulation, the shadow, the light and the depth stay the voxel's. A
-//! tilted unit keeps its voxel rasters, as does every unit until all its
-//! pictures are ready.
+//! docs/en/hd-art.md "Voxel pictures"). While the camera is at zoom 1 or in
+//! (`hd_art::HD_MIN_ZOOM`) with HD art on, a level voxel body is drawn from
+//! the pack's `voxels/<hash>.png` in place of its voxel raster, and the
+//! turret and barrel on it from one picture of both
+//! (`app::presentation::instances::hd_units`). The simulation, the shadow,
+//! the light and the depth stay the voxel's. A tilted unit keeps its voxel
+//! rasters, as does every unit until all its pictures are ready.
 //!
-//! The picture is an APNG (or animated WebP) of [`HEADINGS`] frames at
-//! [`SCALE`] pixels a game pixel, its centre on the voxel's draw point, with
-//! an optional `<hash>.mask.png` as a declared picture's
-//! (`render::picture_atlas`: red marks house colour). The hash is FNV-1a 64
-//! of the VXL file, or of the turret's and then the barrel's, so a picture
-//! only replaces the model it was drawn for.
+//! The picture is an APNG (or animated WebP) of [`HEADINGS`] frames (or a
+//! positive multiple of [`HEADINGS`] for multi-frame HVA animations, with each
+//! animation frame holding [`HEADINGS`] headings in order) at [`SCALE`] pixels
+//! a game pixel, its centre on the voxel's draw point, with an optional
+//! `<hash>.mask.png` as a declared picture's (`render::picture_atlas`: red
+//! marks house colour). The hash is FNV-1a 64 of the VXL file, or of the
+//! turret's and then the barrel's, so a picture only replaces the model it was
+//! drawn for.
 //! One reader thread opens the files and finds each frame's drawn rectangle;
 //! the frames then stream onto HD pages of the sprite atlas as declared
 //! pictures' do (`render::picture_stream`), in a pool of their own. Nothing
@@ -39,7 +41,7 @@ use crate::rules::house_colors::HouseColorIndex;
 
 /// The voxel facing steps (`vxl_raster::voxel_facing_step`), and the frames
 /// of a picture.
-pub(crate) const HEADINGS: usize = 32;
+pub const HEADINGS: usize = 32;
 
 /// A picture's pixels per game pixel on each axis.
 const SCALE: u32 = 4;
@@ -47,14 +49,20 @@ const SCALE: u32 = 4;
 /// A picture's game pixels per side at most.
 const MAX_SIDE: u32 = 256;
 
-/// An HD page's mip levels: 4x and 2x. The pictures draw only above zoom 1,
-/// where a target pixel spans at most two texels of the 2x level, so linear
-/// filtering still reads them all. With the 1x level of a declared picture's
-/// pages, the zooms just above 1 would magnify that level and look blurred.
+/// An HD page's mip levels: 4x and 2x. The pictures draw only at zoom 1 or
+/// above (`hd_art::HD_MIN_ZOOM`), where a target pixel spans at most two
+/// texels of the 2x level, so linear filtering still reads them all. With
+/// the 1x level of a declared picture's pages, the zooms just above 1 would
+/// magnify that level and look blurred.
 const PAGE_LEVELS: u32 = 2;
 
-/// The HD pages' byte budget, about two models a page.
+/// The HD pages' byte budget, about two models a page. Half on a phone or
+/// tablet, whose memory the whole app shares
+/// (`picture_stream::DEFAULT_BUDGET_MB`).
+#[cfg(not(target_os = "android"))]
 const PAGE_BUDGET: u64 = 512 << 20;
+#[cfg(target_os = "android")]
+const PAGE_BUDGET: u64 = 256 << 20;
 
 /// The picture frame of voxel facing `step`: frame 0 points up the screen
 /// and each next one is a step clockwise. Facing step 0 (north) points to
@@ -65,7 +73,7 @@ fn frame_of_step(step: u8) -> usize {
 
 /// The VXL images one picture stands for, without the extension: a body, or
 /// a turret and its barrel; the second is empty without one.
-pub(crate) type Parts = [SmolStr; 2];
+pub type Parts = [SmolStr; 2];
 
 /// FNV-1a 64 of the bytes of VXL `files`, one after another.
 fn vxl_hash<'a>(files: impl IntoIterator<Item = &'a [u8]>) -> u64 {
@@ -126,15 +134,19 @@ fn read(dir: &Path, name: &str) -> Result<Option<Found>, String> {
     let header = PictureHeader::read(&picture).map_err(|error| error.to_string())?;
     let size = [header.width, header.height];
     let canvas = size.map(|side| side / SCALE);
-    if header.frames as usize != HEADINGS
+    let total = header.frames as usize;
+    if total == 0
+        || total % HEADINGS != 0
+        || total > usize::from(u16::MAX)
         || canvas.map(|side| side * SCALE) != size
         || canvas.iter().any(|&side| side == 0 || side > MAX_SIDE)
     {
         return Err(format!(
-            "{}x{} with {} frames; it must have {HEADINGS}, its sides multiples of {SCALE} up to {}",
+            "{}x{} with {} frames; it must have a positive multiple of {HEADINGS} (up to {}), its sides multiples of {SCALE} up to {}",
             size[0],
             size[1],
             header.frames,
+            u16::MAX,
             MAX_SIDE * SCALE
         ));
     }
@@ -146,7 +158,7 @@ fn read(dir: &Path, name: &str) -> Result<Option<Found>, String> {
     let Some(source) = frames.hd_source() else {
         return Ok(None);
     };
-    let frames = (0..HEADINGS).map(|frame| frames.drawn_rect(frame));
+    let frames = (0..total).map(|frame| frames.drawn_rect(frame));
     Ok(Some(Found {
         source,
         frames: frames.collect(),
@@ -182,7 +194,7 @@ impl Reader {
 
 /// The pack's voxel pictures a match has drawn. Owned by the sprite atlas,
 /// whose pages they stream onto.
-pub(crate) struct HdVoxels {
+pub struct HdVoxels {
     dir: PathBuf,
     /// VXL images → their model in `models`; None while it is being looked
     /// for and when it has no picture.
@@ -200,7 +212,7 @@ pub(crate) struct HdVoxels {
 
 impl HdVoxels {
     /// The pack's pictures, or None for a pack without a `voxels` folder.
-    pub(crate) fn open() -> Option<Self> {
+    pub fn open() -> Option<Self> {
         let dir = super::hd_art::pack_subdir("voxels").filter(|dir| dir.is_dir())?;
         Some(Self::new(dir))
     }
@@ -221,7 +233,7 @@ impl HdVoxels {
     /// The pictures of VXL images `parts` while they are drawn, for
     /// [`Self::entry`]; images not looked for yet are remembered for the
     /// next [`Self::frame`].
-    pub(crate) fn model(&self, parts: Parts) -> Option<usize> {
+    pub fn model(&self, parts: Parts) -> Option<usize> {
         if !self.active {
             return None;
         }
@@ -235,15 +247,21 @@ impl HdVoxels {
         None
     }
 
-    /// `model`'s picture at voxel facing `step` in `house`'s colour, once it
-    /// is on an HD page: placed from the voxel's draw point.
-    pub(crate) fn entry(
+    /// `model`'s picture at voxel facing `step` and HVA `anim_frame` in
+    /// `house`'s colour, once it is on an HD page: placed from the voxel's
+    /// draw point. A 32-frame picture reuses its single animation frame; a
+    /// `32 * N`-frame picture cycles across its `N` animation frames.
+    pub fn entry(
         &self,
         model: usize,
         step: u8,
+        anim_frame: u32,
         house: HouseColorIndex,
     ) -> Option<ShpSpriteEntry> {
-        let key = self.models.get(model)?.get(frame_of_step(step))?.as_ref()?;
+        let keys = self.models.get(model)?;
+        let anim_frames = keys.len() / HEADINGS;
+        let idx = (anim_frame as usize % anim_frames) * HEADINGS + frame_of_step(step);
+        let key = keys.get(idx)?.as_ref()?;
         Some(ShpSpriteEntry {
             source_palette: PICTURE_HOUSE | u32::from(house.0),
             ..*self.stream.entry(key)?
@@ -256,14 +274,13 @@ impl HdVoxels {
     /// frames onto HD pages (`pages` and `picture_pages` are the atlas's).
     /// Returns whether a picture was added.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn frame(
+    pub fn frame(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         batch: &BatchRenderer,
         pages: &mut Vec<SpriteAtlasPage>,
         picture_pages: &mut HashSet<usize>,
-        camera_zoom: f32,
         on: bool,
         vxl: impl Fn(&str) -> Option<SharedBytes>,
     ) -> bool {
@@ -275,7 +292,7 @@ impl HdVoxels {
                 added |= self.add(looked, max_side);
             }
         }
-        let zoom = if on { camera_zoom } else { 1.0 };
+        // `on` already holds the camera's zoom (`hd_art::twins_on`).
         self.stream.frame(
             device,
             queue,
@@ -283,7 +300,7 @@ impl HdVoxels {
             pages,
             picture_pages,
             &self.entries,
-            zoom,
+            on,
         );
         added
     }
@@ -334,7 +351,7 @@ impl HdVoxels {
         );
         self.stream
             .add_whole_file(file.clone(), found.source, max_side);
-        let mut keys = Vec::with_capacity(HEADINGS);
+        let mut keys = Vec::with_capacity(found.frames.len());
         for (frame, drawn) in found.frames.into_iter().enumerate() {
             let Some((origin, size)) = drawn else {
                 keys.push(None);
@@ -439,7 +456,28 @@ mod tests {
         assert_eq!([entry.offset_x, entry.offset_y], [0.0, -4.0]);
         assert_eq!(entry.pixel_size, [1.0, 1.0]);
         // Not on a page yet: the voxel draws.
-        assert!(voxels.entry(0, 0, HouseColorIndex(3)).is_none());
+        assert!(voxels.entry(0, 0, 0, HouseColorIndex(3)).is_none());
+        assert!(voxels.entry(0, 0, 1, HouseColorIndex(3)).is_none());
+
+        // Multi-frame animated pictures (a multiple of 32 frames) are accepted
+        // and indexed by `(anim_frame % anim_frames) * HEADINGS + heading`.
+        write_picture(&dir, b"rotor", HEADINGS * 2);
+        write_picture(&dir, b"bad40", HEADINGS + 8);
+        assert!(look("BAD40", &[b"bad40"]).found.is_none());
+        assert!(voxels.add(look("ROTOR", &[b"rotor"]), 2048));
+        assert_eq!(voxels.model(parts("ROTOR")), Some(1));
+        assert_eq!(voxels.models[1].len(), HEADINGS * 2);
+        assert_eq!(
+            voxels.models[1][frame_of_step(0)].as_ref().unwrap().frame,
+            4
+        );
+        assert_eq!(
+            voxels.models[1][HEADINGS + frame_of_step(0)]
+                .as_ref()
+                .unwrap()
+                .frame,
+            (HEADINGS + 4) as u16
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 

@@ -20,6 +20,7 @@
 //! - Part of rules/ — no dependencies on sim/, render/, ui/, etc.
 
 use crate::rules::ini_parser::IniSection;
+use crate::rules::phobos_switch::phobos_read;
 use crate::rules::phobos_shields::AffectedHouse;
 
 /// A weapon definition parsed from a rules.ini section.
@@ -133,8 +134,8 @@ pub struct WeaponType {
     pub rad_level: i32,
     /// Phobos `RadType=`: the `[RadiationTypes]` entry this weapon's
     /// radiation field uses (`WeaponTypeExt::RadType`, default the
-    /// `Radiation` type). Only read in Phobos builds; `None` binds the
-    /// default type.
+    /// `Radiation` type). Read in every build; the simulation honours it only
+    /// while the game's Phobos switch is on.
     pub rad_type: Option<String>,
 
     // ── String/reference fields ──────────────────────────────────────
@@ -375,12 +376,11 @@ impl WeaponType {
     /// (`0x007729F0`), and `RuleSet` builds each weapon with its retained
     /// values.
     pub fn from_ini_section(id: &str, section: &IniSection) -> Self {
-        // Phobos `WeaponTypeExt::RadType` read; absent (and every build
-        // without the capability) binds the default radiation type.
-        #[cfg(feature = "phobos")]
-        let rad_type = section.read_name("RadType", 0x80).map(str::to_owned);
-        #[cfg(not(feature = "phobos"))]
-        let rad_type = None;
+        // Phobos `WeaponTypeExt::RadType` read; absent (and every game with
+        // the switch off) binds the default radiation type, while the read
+        // itself registers the key with the Phobos switch.
+        let rad_type =
+            phobos_read(|| section.read_name("RadType", 0x80).map(str::to_owned));
         // `WeaponTypeExt::LoadFromINIFile`'s AttachEffect gates. A missing key
         // keeps the constructor's empty list / false.
         #[cfg(feature = "phobos")]

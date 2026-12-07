@@ -2,7 +2,7 @@
 //! A family page shaped like the movie list `0x129`: the mods in the `Mods`
 //! folder with the original game first, what the selected one says of itself,
 //! and Use This Mod, Check Files, New Mod, Add Mod, Open Mods Folder and Back
-//! (docs/modding.md).
+//! (docs/en/modding.md).
 //!
 //! The rows and the choice belong to `app::mods`; this is the page's shape.
 
@@ -13,59 +13,59 @@ use vera20k_gui::shell::list::{ListMetrics, ROW_HEIGHT, ShellListGeometry, list_
 use vera20k_gui::{NodeKind, NodeSpec, Prop, Value};
 
 /// Not a retail dialog: their ids stop near `0xBC7`.
-pub(crate) const DIALOG: DialogResourceId = DialogResourceId(0x7E02);
-pub(crate) const USE: u16 = 0x7E31;
-pub(crate) const OPEN_FOLDER: u16 = 0x7E32;
-pub(crate) const BACK: u16 = 0x7E33;
-pub(crate) const CHECK: u16 = 0x7E34;
-pub(crate) const NEW: u16 = 0x7E35;
+pub const DIALOG: DialogResourceId = DialogResourceId(0x7E02);
+pub const USE: u16 = 0x7E31;
+pub const OPEN_FOLDER: u16 = 0x7E32;
+pub const BACK: u16 = 0x7E33;
+pub const CHECK: u16 = 0x7E34;
+pub const NEW: u16 = 0x7E35;
 #[cfg(any(
     windows,
     target_os = "macos",
     target_os = "linux",
     target_os = "android"
 ))]
-pub(crate) const ADD: u16 = 0x7E36;
+pub const ADD: u16 = 0x7E36;
 /// Android: remove the selected mod's folder (the app owns it).
 #[cfg(target_os = "android")]
-pub(crate) const DELETE: u16 = 0x7E37;
+pub const DELETE: u16 = 0x7E37;
 /// Android: add a home-screen shortcut for the selected mod.
 #[cfg(target_os = "android")]
-pub(crate) const PIN: u16 = 0x7E38;
+pub const PIN: u16 = 0x7E38;
 /// Android: rename the selected mod's folder.
 #[cfg(target_os = "android")]
-pub(crate) const RENAME: u16 = 0x7E39;
+pub const RENAME: u16 = 0x7E39;
 
 /// The Options button's caption and the page's heading.
-pub(crate) const TITLE_KEY: &str = "VERA:Mods";
-pub(crate) const BUTTON_HELP_KEY: &str = "VERA:ModsHelp";
+pub const TITLE_KEY: &str = "VERA:Mods";
+pub const BUTTON_HELP_KEY: &str = "VERA:ModsHelp";
 /// The caption over the list, and the list's status help.
-pub(crate) const PROMPT_KEY: &str = "VERA:ModsPrompt";
+pub const PROMPT_KEY: &str = "VERA:ModsPrompt";
 /// The list's host id, past the dialog's 16-bit control ids as the movie
 /// list's ([`crate::ui::movies_credits_shell::FAMILY_LIST_ID`]): the rect
 /// sync leaves its window alone and no press names it; the painter finds its
 /// rows by it.
-pub(crate) const LIST_ID: i32 = 0x1_0001;
+pub const LIST_ID: i32 = 0x1_0001;
 /// The page's own statics, VERA's: the empty folder's hint across the list,
 /// the selected mod's lines in the box under it (name, state, maker, what
 /// it is, terms) and the caption over the list. A static with no text
 /// shows nothing.
-pub(crate) const HINT_TEXT: u16 = 0x7E40;
-pub(crate) const DETAIL_TEXTS: [u16; 5] = [0x7E41, 0x7E42, 0x7E43, 0x7E44, 0x7E45];
-pub(crate) const PROMPT_TEXT: u16 = 0x7E46;
+pub const HINT_TEXT: u16 = 0x7E40;
+pub const DETAIL_TEXTS: [u16; 5] = [0x7E41, 0x7E42, 0x7E43, 0x7E44, 0x7E45];
+pub const PROMPT_TEXT: u16 = 0x7E46;
 
 /// Android: New Mod's and Rename Mod's name dialog, a page dialog rather than
 /// a message box so the edit keeps its text and focus across frames. Hidden
 /// until one of them opens it (`app::shell_mods`).
 #[cfg(target_os = "android")]
-pub(crate) const NAME_EDIT: u16 = 0x7E62;
+pub const NAME_EDIT: u16 = 0x7E62;
 #[cfg(target_os = "android")]
-pub(crate) const NAME_OK: u16 = 0x7E63;
+pub const NAME_OK: u16 = 0x7E63;
 #[cfg(target_os = "android")]
-pub(crate) const NAME_CLOSE: u16 = 0x7E64;
+pub const NAME_CLOSE: u16 = 0x7E64;
 
 /// The page's buttons, then its statics in the order they paint.
-pub(crate) fn nodes() -> NodeSpec {
+pub fn nodes() -> NodeSpec {
     let text = |id: u16, align: ShellAlign| {
         NodeSpec::new(NodeKind::Text)
             .id(id.into())
@@ -86,20 +86,20 @@ pub(crate) fn nodes() -> NodeSpec {
 /// do (`App::name_dialog_parts`).
 #[cfg(target_os = "android")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct NameDialogRects {
+pub struct NameDialogRects {
     /// The panel: the template's dialog in `PUDLGBGN.SHP`'s shape.
-    pub(crate) panel: RectPx,
+    pub panel: RectPx,
     /// Where the hint and the name field start, as a box's text does.
-    pub(crate) body: RectPx,
-    pub(crate) ok: RectPx,
-    pub(crate) close: RectPx,
+    pub body: RectPx,
+    pub ok: RectPx,
+    pub close: RectPx,
 }
 
 #[cfg(target_os = "android")]
 impl NameDialogRects {
     /// `aspect`: the panel art's height over its width, when it is loaded;
     /// the panel keeps that shape, centred on the template's dialog.
-    pub(crate) fn new(
+    pub fn new(
         dialog: RectPx,
         body: RectPx,
         ok: RectPx,
@@ -121,7 +121,7 @@ impl NameDialogRects {
     }
 
     /// OK's or Close's window.
-    pub(crate) fn rect_of(&self, id: u16) -> Option<RectPx> {
+    pub fn rect_of(&self, id: u16) -> Option<RectPx> {
         match id {
             NAME_OK => Some(self.ok),
             NAME_CLOSE => Some(self.close),
@@ -150,9 +150,9 @@ fn name_dialog_nodes() -> [NodeSpec; 3] {
 /// Android has no file manager path into the app's storage: Add Mod picks
 /// through the system file manager, Open Folder becomes Export Mod through
 /// its folder picker, and Rename, Delete and Add Desktop Entry join the
-/// column (`docs/android.md`).
+/// column (`docs/en/android.md`).
 #[cfg(target_os = "android")]
-pub(crate) const ACTIONS: &[MenuPageButtonSpec] = &[
+pub const ACTIONS: &[MenuPageButtonSpec] = &[
     MenuPageButtonSpec::new(USE, 122, "VERA:ModUse", "VERA:ModUseHelp"),
     MenuPageButtonSpec::new(CHECK, 149, "VERA:ModCheck", "VERA:ModCheckHelp"),
     MenuPageButtonSpec::new(NEW, 176, "VERA:ModNew", "VERA:ModNewHelp"),
@@ -164,7 +164,7 @@ pub(crate) const ACTIONS: &[MenuPageButtonSpec] = &[
 ];
 
 #[cfg(not(target_os = "android"))]
-pub(crate) const ACTIONS: &[MenuPageButtonSpec] = &[
+pub const ACTIONS: &[MenuPageButtonSpec] = &[
     MenuPageButtonSpec::new(USE, 122, "VERA:ModUse", "VERA:ModUseHelp"),
     MenuPageButtonSpec::new(CHECK, 149, "VERA:ModCheck", "VERA:ModCheckHelp"),
     MenuPageButtonSpec::new(NEW, 176, "VERA:ModNew", "VERA:ModNewHelp"),
@@ -178,7 +178,7 @@ pub(crate) const ACTIONS: &[MenuPageButtonSpec] = &[
     ),
 ];
 
-pub(crate) const PAGE: MenuPageSpec = MenuPageSpec {
+pub const PAGE: MenuPageSpec = MenuPageSpec {
     dialog: DIALOG,
     title_key: TITLE_KEY,
     stacked: ACTIONS,
@@ -187,20 +187,20 @@ pub(crate) const PAGE: MenuPageSpec = MenuPageSpec {
 
 /// Where the page's own parts go, left of the right panel.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ModsLayout {
-    pub(crate) page: MenuPageLayout,
+pub struct ModsLayout {
+    pub page: MenuPageLayout,
     /// The caption over the list.
-    pub(crate) prompt: RectPx,
-    pub(crate) list: RectPx,
+    pub prompt: RectPx,
+    pub list: RectPx,
     /// The box under the list that holds the selected mod's own account.
-    pub(crate) details: RectPx,
+    pub details: RectPx,
     /// Its lines, top to bottom: the name, its state (in use, or what it
     /// needs), who made it, what it is, and its terms.
-    pub(crate) name: RectPx,
-    pub(crate) state: RectPx,
-    pub(crate) author: RectPx,
-    pub(crate) about: RectPx,
-    pub(crate) terms: RectPx,
+    pub name: RectPx,
+    pub state: RectPx,
+    pub author: RectPx,
+    pub about: RectPx,
+    pub terms: RectPx,
 }
 
 /// The detail box's single lines stand a list row apart: GAME.FNT's 17 px
@@ -210,7 +210,7 @@ const LINE: i32 = ROW_HEIGHT;
 /// Pixels under the list's last row at 800x600 (the movie list has 19).
 const ROW_SLACK: i32 = 10;
 
-pub(crate) fn compute_layout(screen_w: u32, screen_h: u32) -> ModsLayout {
+pub fn compute_layout(screen_w: u32, screen_h: u32) -> ModsLayout {
     let page = menu_page::compute_layout(&PAGE, screen_w, screen_h);
     // The page left of the right panel and above the lower strip: 632x568 at
     // 800x600 and 472x448 at 640x480, the two sizes the retail layout runs at.
@@ -253,7 +253,7 @@ pub(crate) fn compute_layout(screen_w: u32, screen_h: u32) -> ModsLayout {
 /// VERA's wide page (`[VERA] WideMainMenu=`): the panel as
 /// [`menu_page::compute_wide_layout`] docks it, the rest moved to the middle
 /// of the space left of it. None in a window no wider than 4:3.
-pub(crate) fn compute_wide_layout(screen_w: u32, screen_h: u32) -> Option<ModsLayout> {
+pub fn compute_wide_layout(screen_w: u32, screen_h: u32) -> Option<ModsLayout> {
     let page = menu_page::compute_wide_layout(&PAGE, screen_w, screen_h)?;
     let authored = compute_layout(800, 600);
     let placed = |rect| page.wide_content(rect);
@@ -287,7 +287,7 @@ impl ModsLayout {
     /// hint runs across the list's rows from the third, eight pixels in from
     /// either side, to the list's end; it shows only while no mod is in the
     /// folder, so the list then has no scrollbar.
-    pub(crate) fn rect_of(&self, id: u16) -> Option<RectPx> {
+    pub fn rect_of(&self, id: u16) -> Option<RectPx> {
         if let Some(index) = DETAIL_TEXTS.iter().position(|text| *text == id) {
             return Some([self.name, self.state, self.author, self.about, self.terms][index]);
         }

@@ -3,7 +3,7 @@
 
 /// The words that hold bits `first..=last`, in order, each with the mask of
 /// those bits in it.
-pub(crate) fn span_words(first: usize, last: usize) -> impl Iterator<Item = (usize, u64)> {
+pub fn span_words(first: usize, last: usize) -> impl Iterator<Item = (usize, u64)> {
     debug_assert!(first <= last, "an empty span");
     (first / 64..=last / 64).map(move |word| {
         let low = if word == first / 64 { first % 64 } else { 0 };

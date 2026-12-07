@@ -343,6 +343,11 @@ impl<'a> InGamePaint<'a> {
         );
         let mut paint = HudPaint::from_lane(Material::Controls, controls, texts);
         let scale = crate::ui::shell::geom::RETAIL_SCALE;
+        let style = super::gui_paint::GuiStyle {
+            in_game_menu: true,
+            status_strip: Some(self.shell.layout.closed_status_strip()),
+            ..style
+        };
         for node in ids
             .iter()
             .filter_map(|id| gui.find_id(root, i32::from(*id)))
@@ -589,18 +594,17 @@ fn shell_art_instances(
     // LSPACER reaches the closed left cap as the match's bar lays it out
     // (`spacer_pieces`).
     if let Some(entry) = atlas.command_bar.spacer {
-        let strip = layout.bottom_clip;
-        let cap_x = (layout.closed_left_cap.x - layout.bottom_spacer.x).max(0) as u32;
-        let pieces = spacer_pieces(cap_x, entry.pixel_size[0] as u32);
+        let strip = layout.closed_status_strip();
+        let pieces = spacer_pieces(strip.w as u32, entry.pixel_size[0] as u32);
         for piece in pieces.into_iter().flatten() {
             let rect = RectPx::new(
-                layout.bottom_spacer.x + piece.x as i32,
-                layout.bottom_spacer.y,
+                strip.x + piece.x as i32,
+                strip.y,
                 piece.w as i32,
-                layout.bottom_spacer.h,
+                strip.h,
             );
             let columns = entry.columns(piece.source_x as f32, piece.source_w as f32);
-            push_art_scaled(&mut out, columns, rect, strip);
+            push_art_scaled(&mut out, columns, rect, layout.bottom_clip);
         }
     }
     // 621FCE passes false: closed LENDCAP frame2, without BTTNBKGD repeats.
@@ -939,8 +943,7 @@ pub(super) fn render_shell_frame<R>(
     let cursor_buffer = batch.create_instance_buffer(gpu, &cursor);
     let cursor_texture = match_state
         .match_presentation
-        .software_cursor
-        .as_ref()
+        .shell_cursor()
         .and_then(|c| c.get(crate::app::types::CursorId::Default))
         .and_then(|s| s.frames.first())
         .map(|f| &f.texture);

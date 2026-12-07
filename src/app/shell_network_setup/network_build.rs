@@ -12,7 +12,7 @@ use std::io::BufRead;
 /// builds that differ only in them play together:
 ///
 /// - the test groups, which choose the tests compiled (src/test_group_cfgs.rs);
-/// - `wasm-threads`, the browser package's Web Worker pool (docs/sim-thread.md,
+/// - `wasm-threads`, the browser package's Web Worker pool (docs/en/sim-thread.md,
 ///   "The browser"). With it a tick runs the `sim::parallel` a desktop build
 ///   runs, and without it `sim::parallel_web`, which returns the same results
 ///   in the same order. A launcher seats a threaded browser package and a
@@ -21,7 +21,7 @@ use std::io::BufRead;
 /// - `ui-fonts`, which the Android app library turns on and only its
 ///   map-picture helper, which never plays, leaves off: every other build has
 ///   the fallback fonts whatever its features
-///   (docs/android.md#hd-map-previews), so an APK meets a desktop build.
+///   (docs/en/android.md#hd-map-previews), so an APK meets a desktop build.
 pub fn add_features(
     input: &mut Vec<u8>,
     variables: impl IntoIterator<Item = String>,

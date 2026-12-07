@@ -124,6 +124,7 @@ pub(crate) mod presentation;
 pub(crate) mod process_assets;
 mod process_exit;
 mod process_random;
+mod recent_replays;
 #[cfg(any(feature = "telemetry-dashboard", feature = "perf"))]
 pub(crate) mod process_stats;
 pub(crate) mod radar_movie;
@@ -160,6 +161,7 @@ pub(crate) mod sidebar_projection;
 mod sidebar_projection_tests;
 pub(crate) mod spawn_frame_cost;
 pub(crate) mod spawn_probe;
+pub(crate) mod spawn_room;
 mod startup;
 mod state;
 pub(crate) mod strings;
@@ -195,7 +197,9 @@ pub const WINDOW_TITLE: &str = if crate::rules::PHOBOS_ENABLED {
 pub(crate) const BUILD_STAMP: &str = concat!("VERA20K ", env!("CARGO_PKG_VERSION"));
 
 pub(crate) use shell_random_map::RandomMapGenerationRetention;
-pub(crate) use state::{AppState, PlatformState, reset_scenario_exit_runtime};
+pub(crate) use state::{
+    AppState, PlatformState, reset_scenario_exit_runtime, should_reset_scenario_screen_shake,
+};
 
 /// Top-level application. Implements winit's ApplicationHandler.
 pub struct App {
@@ -211,7 +215,7 @@ pub struct App {
     /// use the command-line screen fields as its current-value defaults.
     startup_options: crate::app::frontend::startup_options::RetailStartupOptions,
     spawn_request: Option<crate::app::frontend::cncnet_spawn::SpawnRequest>,
-    /// `-SPAWN`: where the launch result is written (docs/spawn.md).
+    /// `-SPAWN`: where the launch result is written (docs/en/spawn.md).
     spawn_result_path: Option<std::path::PathBuf>,
     /// `-SPAWN` refused for its `ExpectedRulesDigest`: this game's rules
     /// parts, which the launch result names.
@@ -227,9 +231,15 @@ pub struct App {
     /// (`input::touch`). A synthetic `CursorMoved` must not pass for the OS
     /// pointer, which is what clears the touch-parked cursor.
     dispatching_touch: bool,
+    /// Set in the browser while `window_event` processes a `CursorMoved`
+    /// already synthesized from locked `DeviceEvent::MouseMotion` or replayed
+    /// from `held_window_events`, so `browser_cursor_position` does not
+    /// overwrite its recorded position with a later `locked_position`.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    replaying_cursor_moved: bool,
     #[cfg(target_os = "android")]
     android_pointer: input::android_mouse::PointerTracker,
-    /// docs/sim-thread.md: window events that came while a tick was on the
+    /// docs/en/sim-thread.md: window events that came while a tick was on the
     /// simulation thread, in order, for the pass that finds it back
     /// ([`Self::release_held_events`]).
     held_window_events: Vec<(winit::window::WindowId, winit::event::WindowEvent)>,
@@ -291,6 +301,8 @@ impl App {
             mod_switch: None,
             ask_for_game_folder: false,
             dispatching_touch: false,
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            replaying_cursor_moved: false,
             #[cfg(target_os = "android")]
             android_pointer: Default::default(),
             held_window_events: Vec::new(),
@@ -319,6 +331,8 @@ impl App {
             mod_switch: None,
             ask_for_game_folder: false,
             dispatching_touch: false,
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            replaying_cursor_moved: false,
             #[cfg(target_os = "android")]
             android_pointer: Default::default(),
             held_window_events: Vec::new(),
@@ -349,6 +363,8 @@ impl App {
             mod_switch: None,
             ask_for_game_folder: false,
             dispatching_touch: false,
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            replaying_cursor_moved: false,
             #[cfg(target_os = "android")]
             android_pointer: Default::default(),
             held_window_events: Vec::new(),
@@ -379,6 +395,8 @@ impl App {
             mod_switch: None,
             ask_for_game_folder: false,
             dispatching_touch: false,
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            replaying_cursor_moved: false,
             #[cfg(target_os = "android")]
             android_pointer: Default::default(),
             held_window_events: Vec::new(),
@@ -401,7 +419,7 @@ impl App {
     }
 
     /// The event loop's proxy, which a tick on the simulation thread wakes
-    /// when it ends (docs/sim-thread.md).
+    /// when it ends (docs/en/sim-thread.md).
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn set_sim_wake(&mut self, proxy: winit::event_loop::EventLoopProxy<()>) {
         self.sim_wake = Some(proxy);

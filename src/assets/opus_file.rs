@@ -3,7 +3,7 @@
 //! VERA extension, no native counterpart: gamemd plays only WAV, AUD and the
 //! `audio.bag` IMA ADPCM/PCM entries. A package that ships `<name>.opus`
 //! beside (or instead of) those files has it played in their place; see
-//! docs/opus-audio.md. Retail data holds no `.opus` file, so nothing here runs
+//! docs/en/opus-audio.md. Retail data holds no `.opus` file, so nothing here runs
 //! for a stock game.
 //!
 //! Decoder choice: `opus-pure` (BSD-3-Clause, pure Rust, no dependencies, no

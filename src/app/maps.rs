@@ -253,17 +253,19 @@ impl Maps {
         )
     }
 
-    /// The kept picture of the catalog's map `map_index`, or a run that
-    /// draws it ([`MapPictures::picture_for_map`]).
+    /// The kept picture of the catalog's map `map_index`, or, when the screen
+    /// draws pictures (`draw`), a run that draws it
+    /// ([`MapPictures::picture_for_map`]).
     pub(crate) fn picture_for_map(
         &mut self,
         config: &crate::app::config::Config,
         mods: &crate::app::mods::Mods,
         process_assets: &crate::app::process_assets::ProcessAssets,
         map_index: usize,
+        draw: bool,
     ) -> Option<DecodedPreview> {
         self.pictures
-            .picture_for_map(config, mods, process_assets, &self.catalog, map_index)
+            .picture_for_map(config, mods, process_assets, &self.catalog, map_index, draw)
     }
 
     /// Takes a finished picture run and starts the next while the menus show

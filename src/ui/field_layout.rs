@@ -186,6 +186,9 @@ pub struct FieldLayout {
     pub powers: [i32; 2],
     /// Which of [`FieldPart::ALL`] the battlefield has.
     pub shown: [bool; 4],
+    /// Whether the battlefield's `Parts=` has `Tooltip`: a layout that
+    /// leaves it out draws no tooltips.
+    pub shows_tooltip: bool,
     pub tooltip: TooltipPlace,
 }
 
@@ -203,6 +206,7 @@ impl FieldLayout {
         banner: PartBox::WHOLE,
         powers: [0, 0],
         shown: [true; 4],
+        shows_tooltip: true,
         tooltip: TooltipPlace::ORIGINAL,
     };
 

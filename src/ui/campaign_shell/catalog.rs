@@ -11,10 +11,10 @@ use crate::ui::shell::page;
 use vera20k_gui::shell::list::list_box_rect;
 use vera20k_gui::{Key, NodeKind, NodeSpec, Prop, Value};
 
-pub(crate) const START: u16 = LOAD_BUTTON;
-pub(crate) const LIST: u16 = CAMPAIGN_LIST;
-pub(crate) const GROUP: u16 = 0x40C;
-pub(crate) const DIFFICULTY_LABEL: u16 = 0x670;
+pub const START: u16 = LOAD_BUTTON;
+pub const LIST: u16 = CAMPAIGN_LIST;
+pub const GROUP: u16 = 0x40C;
+pub const DIFFICULTY_LABEL: u16 = 0x670;
 
 const PAGE: MenuPageSpec = MenuPageSpec {
     stacked: &[MenuPageButtonSpec::new(
@@ -27,7 +27,7 @@ const PAGE: MenuPageSpec = MenuPageSpec {
 };
 
 #[derive(Clone)]
-pub(crate) struct Layout {
+pub struct Layout {
     pub page: MenuPageLayout,
     pub list: RectPx,
     group: RectPx,
@@ -43,7 +43,7 @@ vera20k_gui::scaled_rects!(Layout {
     difficulty
 });
 
-pub(crate) fn layout(w: u32, h: u32) -> Layout {
+pub fn layout(w: u32, h: u32) -> Layout {
     let page = menu_page::compute_layout(&PAGE, w, h);
     let width = page.right_panel.top.x;
     let bottom = page.lower_strip.y;
@@ -59,7 +59,7 @@ pub(crate) fn layout(w: u32, h: u32) -> Layout {
 }
 
 /// VERA's wide page, as [`super::compute_wide_layout`] has it.
-pub(crate) fn wide_layout(w: u32, h: u32) -> Option<Layout> {
+pub fn wide_layout(w: u32, h: u32) -> Option<Layout> {
     let page = menu_page::compute_wide_layout(&PAGE, w, h)?;
     let authored = layout(800, 600);
     Some(Layout {
@@ -74,7 +74,7 @@ pub(crate) fn wide_layout(w: u32, h: u32) -> Option<Layout> {
 impl Layout {
     /// VERA: the wide page's grounds behind the heading, the list and,
     /// where the mission has them, the difficulty's label and slider.
-    pub(crate) fn wide_grounds(&self, difficulty: bool) -> Vec<RectPx> {
+    pub fn wide_grounds(&self, difficulty: bool) -> Vec<RectPx> {
         let mut grounds = vec![self.group, self.list];
         if difficulty {
             let pad = self.difficulty.h / 4;
@@ -102,7 +102,7 @@ impl Layout {
 
 /// Row indices are the campaign registry indices. The list widget owns both
 /// selection and scroll position for the life of the dialog.
-pub(crate) fn sync(
+pub fn sync(
     controller: &mut DialogController,
     layout: &Layout,
     rows: &[ClientCampaign],
@@ -177,7 +177,7 @@ pub(crate) fn sync(
 
 /// Like a list press, a key can select a disabled row to read its name.
 /// Start checks the selected record's enabled flag.
-pub(crate) fn navigate(controller: &mut DialogController, key: Key) {
+pub fn navigate(controller: &mut DialogController, key: Key) {
     let Some(node) = find_family_list(controller, CAMPAIGN_DIALOG) else {
         return;
     };

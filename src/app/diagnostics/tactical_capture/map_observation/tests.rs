@@ -121,9 +121,15 @@ fn bomb_and_fire_snapshots_read_retained_owners_without_advancing_state() {
         .unwrap();
     sim.session_mut_for_test().set_binary_frame_for_test(17);
     sim.bomb_attach_for_test(planter, Some(carrier), &rules);
+    sim.entities_mut_for_test()
+        .last_fire_frame_mut_for_test(planter)
+        .unwrap()
+        .set_for_test(16);
+    sim.entities_mut_for_test()
+        .body_frame_counter_mut_for_test(planter)
+        .unwrap()
+        .set_for_test(u32::MAX);
     let entity = sim.entity_mut_for_test(planter).unwrap();
-    entity.last_fire_frame.set_for_test(16);
-    entity.body_frame_counter.set_for_test(u32::MAX);
     entity
         .seldom
         .rearm_timer
@@ -140,7 +146,7 @@ fn bomb_and_fire_snapshots_read_retained_owners_without_advancing_state() {
     assert_eq!(snapshot.records[0].end_frame, 467);
     assert_eq!(bomb_sample_count(&snapshot), 3);
     assert_eq!(
-        fire_observation(sim.entities().get(planter).unwrap(), 17),
+        fire_observation(sim.entities(), sim.entities().get(planter).unwrap(), 17),
         json!({"last_fire_frame": 16, "body_counter": u32::MAX, "stage_value": 0,
             "rearm": {"start_frame": 16, "duration": 50, "remaining": 49}})
     );
@@ -620,7 +626,10 @@ fn building_placement_projection_reads_actual_issuer_and_independent_saved_targe
     assert_eq!(serde_json::to_value(observed).unwrap(), empty);
 
     assert!(input.begin_building_placement("GAPOWR", 20, issuer));
-    input.submit_building_placement(&mut crate::app::sidebar_projection::SidebarModel::default());
+    input.submit_building_placement(
+        &mut crate::app::sidebar_projection::SidebarModel::default(),
+        None,
+    );
     assert!(input.begin_building_placement("GAPILL", 40, issuer));
     let observed = MapBuildingPlacementObservation::capture(&input, &interner);
     assert_eq!(observed.sample_count(), 3);

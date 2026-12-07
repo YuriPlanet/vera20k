@@ -126,11 +126,13 @@ fn detach_sweep_clears_target_when_no_mission_was_suspended() {
         .attack_target
         .set_for_test(Some(TargetKind::Entity(2)));
     attacker
-        .passive_scan
-        .set_passively_acquired_target_for_test(true);
-    attacker
         .mission
         .apply_test_fixture(attack_fixture(MissionType::Attack, MissionId::NONE));
+    sim.substrate
+        .entities
+        .passive_scan_mut_for_test(1)
+        .unwrap()
+        .set_passively_acquired_target_for_test(true);
     sim.lifecycle_test_events.clear();
 
     sim.stop_all_targeting_on_detach(
@@ -141,7 +143,7 @@ fn detach_sweep_clears_target_when_no_mission_was_suspended() {
 
     let attacker = sim.substrate.entities.get(1).unwrap();
     assert!(attacker.attack_target.target().is_none());
-    assert!(!attacker.passive_scan.acquired());
+    assert!(!sim.substrate.entities.passive_scan(1).unwrap().acquired());
     assert_eq!(
         attacker.mission.current(),
         MissionId::from_known(MissionType::Attack),

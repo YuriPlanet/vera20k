@@ -19,6 +19,7 @@
 //! - `super_actions`: the superweapon script actions 55 and 57.
 //! - `orders`: the member virtuals team code calls.
 //! - `team_array`: the live teams, with the index of the objects they name.
+//! - `definitions`: the TeamTypes, TaskForces and ScriptTypes by name.
 //!
 //! Each submodule lists its residuals. The TeamType's Tag (`+0xD0`, created
 //! by the constructor `0x006E4DE0`) is not ported; no retail TeamType names
@@ -40,11 +41,13 @@ use crate::util::lookup_hash::LookupMap;
 use crate::util::native_x87::{MaskedX87Chop53, MaskedX87Ordering, NativeF64Bits};
 
 mod actions;
+mod definitions;
 mod follow_friendlies;
 #[cfg(all(test, tests_sim_t_z))]
 mod follow_friendlies_tests;
 mod membership;
 mod orders;
+mod parallel_team;
 mod registry_install;
 mod reinforcements;
 mod super_actions;
@@ -56,6 +59,7 @@ pub(crate) use actions::team_assign_mission_target;
 pub(crate) use actions::team_fire_once_complete;
 pub(crate) use actions::team_leader;
 pub(crate) use actions::team_scan_limit;
+use definitions::Definitions;
 pub(crate) use membership::destroy_team;
 pub(crate) use membership::leave_team;
 pub(crate) use membership::suspend_teams_for_base_defense;
@@ -870,15 +874,15 @@ pub(crate) const TASK_FORCE_SLOTS: usize = 6;
 /// state.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct TeamScriptVm {
-    scripts: BTreeMap<InternedId, TeamScriptDefinition>,
+    scripts: Definitions<TeamScriptDefinition>,
     #[serde(default)]
     script_order: Vec<InternedId>,
-    task_forces: BTreeMap<InternedId, TeamTaskForceDefinition>,
+    task_forces: Definitions<TeamTaskForceDefinition>,
     #[serde(default)]
     task_force_order: Vec<InternedId>,
-    team_types: BTreeMap<InternedId, TeamTypeDefinition>,
+    team_types: Definitions<TeamTypeDefinition>,
     #[serde(default)]
-    team_type_ini: BTreeMap<InternedId, TeamTypeIniMetadata>,
+    team_type_ini: Definitions<TeamTypeIniMetadata>,
     #[serde(default)]
     ai_triggers: BTreeMap<InternedId, TeamAiTriggerDefinition>,
     #[serde(default)]
@@ -950,7 +954,8 @@ impl TeamScriptVm {
     }
 
     pub fn register_team_type(&mut self, definition: TeamTypeDefinition) {
-        self.team_type_ini.entry(definition.id).or_default();
+        self.team_type_ini
+            .get_or_insert_with(definition.id, TeamTypeIniMetadata::default);
         self.team_types.insert(definition.id, definition);
     }
 

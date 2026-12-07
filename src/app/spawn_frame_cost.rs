@@ -13,7 +13,7 @@
 //!   `render_frame` after the match service;
 //! - **a simulation frame's service**: every `service_match_runtime` pass,
 //!   which runs a finished tick's tail and prepares and lends the next (the
-//!   frame the draw reads and the world copy, docs/sim-thread.md), less the
+//!   frame the draw reads and the world copy, docs/en/sim-thread.md), less the
 //!   ticks it ran inline. Passes that draw nothing count too.
 //!
 //! The two add up to what one picture of one simulation frame costs, whatever

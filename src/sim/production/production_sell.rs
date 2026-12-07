@@ -158,7 +158,7 @@ pub(crate) fn type_refund(
         X87::mul(X87::load_i32(rules.type_cost(object)), X87::load_f32(m2)),
         X87::load_f32(m1),
     ));
-    if house.is_controlled_by_human(policy) {
+    if house.uses_player_rules(policy) {
         X87::ftol_i32_low_masked(X87::mul(X87::load_i32(value), X87::load_f32(pct)))
     } else {
         value
@@ -238,7 +238,7 @@ pub(crate) fn foot_on_sold(
     // runs the rest of On_Sold on the destroyed unit. Only Ares sells a
     // Foot, so this whole function runs only while Ares plays.
     if rules.ares_form() {
-        if bomb_detonates_on_sell(&sim.substrate.entities, &sim.interner, id, rules) {
+        if bomb_detonates_on_sell(&sim.bombs, &sim.interner, id, rules) {
             sim.bomb_detonate(id, rules, context.registry(), context.effects());
         }
         if !sim
@@ -420,7 +420,7 @@ pub(crate) fn sell_after_owner_change(
         || sim
             .houses
             .get(&owner)
-            .is_none_or(|house| house.is_controlled_by_human(sim.session.rule_policy()))
+            .is_none_or(|house| house.uses_player_rules(sim.session.rule_policy()))
         || sim
             .houses
             .get(&initial_owner)
@@ -611,7 +611,7 @@ pub(crate) fn sell_back(
         // the wall's removal; a wall its blast destroys is not removed twice.
         let mut destroyed = false;
         if rules.ares_form() && gates.firestorm_wall {
-            if bomb_detonates_on_sell(&sim.substrate.entities, &sim.interner, id, rules) {
+            if bomb_detonates_on_sell(&sim.bombs, &sim.interner, id, rules) {
                 sim.bomb_detonate(id, rules, registry, frame_effects);
             }
             destroyed = !sim
@@ -717,10 +717,11 @@ pub(crate) fn begin_selling(
         entity.bind_building_sell_rate(sell_rate);
     }
     entity.install_building_down(route);
-    if rules.npatch_fixes() {
-        // NPatch (NPExt item 73, #2970): the sale takes the Selling mission
-        // now, but the gattling report loop would otherwise survive until
-        // stage 2's limbo.
+    // VERA improvement (`[General] StopSoldGattlingSound=`, default true) and
+    // NPatch (NPExt item 73, #2970): the sale takes the Selling mission now,
+    // so release the gattling report loop immediately instead of waiting for
+    // stage 2's limbo.
+    if rules.npatch_fixes() || rules.general.stop_sold_gattling_sound {
         gattling_stop_sale_loop(&mut substrate.entities, sounds, id);
     }
 }
@@ -1320,7 +1321,7 @@ pub(crate) fn sell_complete(
     // after vt+0xE0. RESIDUAL: a blast that destroys the building ends the
     // sale with no refund; native runs the refund and UnInit on it.
     if rules.ares_form() {
-        if bomb_detonates_on_sell(&sim.substrate.entities, &sim.interner, id, rules) {
+        if bomb_detonates_on_sell(&sim.bombs, &sim.interner, id, rules) {
             sim.bomb_detonate(id, rules, registry, context.effects());
         }
         if !sim

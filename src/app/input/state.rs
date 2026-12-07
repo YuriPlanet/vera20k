@@ -6,6 +6,7 @@
 //! queued commands — lives in the simulation, never here.
 
 use crate::sim::intern::InternedId;
+use crate::sim::production::BuildingPlacementPreview;
 use crate::sim::snapshot::saved_local_view::{
     SavedCursorModes, SavedLocalView, SavedLocalViewError, SavedTargeting,
 };
@@ -63,7 +64,8 @@ pub(crate) struct BuildingPlacementInputView<'a> {
 /// than inferring the target from the failing event's type.
 struct SavedBuildingPlacement {
     target: BuildingPlacementTarget,
-    preview: Option<crate::sim::production::BuildingPlacementPreview>,
+    retry_preview: Option<BuildingPlacementPreview>,
+    pending_preview: Option<BuildingPlacementPreview>,
 }
 
 /// A saved view whose identities and selection timeline were checked against
@@ -877,6 +879,7 @@ impl MatchInputState {
     pub(crate) fn submit_building_placement(
         &mut self,
         sidebar: &mut crate::app::sidebar_projection::SidebarModel,
+        pending_preview: Option<BuildingPlacementPreview>,
     ) {
         if let Some(crate::app::types::TargetingMode::BuildingPlacement(target)) =
             &self.targeting_mode
@@ -892,7 +895,8 @@ impl MatchInputState {
                 );
                 self.saved_building_placement = Some(SavedBuildingPlacement {
                     target,
-                    preview: self.building_placement_preview.take(),
+                    retry_preview: self.building_placement_preview.take(),
+                    pending_preview,
                 });
             }
             other => self.targeting_mode = other,
@@ -903,12 +907,10 @@ impl MatchInputState {
     /// marks the saved transaction's cells (flag 4) at the click, and
     /// HousePlace (`0x004FB328`, `0x004FB48F`) and PointerExpired
     /// (`0x006DA58C`) unmark them as they drop it.
-    pub(crate) fn pending_building_placement_preview(
-        &self,
-    ) -> Option<&crate::sim::production::BuildingPlacementPreview> {
+    pub(crate) fn pending_building_placement_preview(&self) -> Option<&BuildingPlacementPreview> {
         self.saved_building_placement
             .as_ref()
-            .and_then(|saved| saved.preview.as_ref())
+            .and_then(|saved| saved.pending_preview.as_ref())
     }
 
     /// HousePlace4FB395..4FB49A restores the saved transaction, including an
@@ -923,7 +925,7 @@ impl MatchInputState {
         self.targeting_mode = Some(crate::app::types::TargetingMode::BuildingPlacement(
             saved.target,
         ));
-        self.building_placement_preview = saved.preview;
+        self.building_placement_preview = saved.retry_preview;
         true
     }
 
@@ -1000,7 +1002,7 @@ impl MatchInputState {
             saved_preview_present: self
                 .saved_building_placement
                 .as_ref()
-                .is_some_and(|saved| saved.preview.is_some()),
+                .is_some_and(|saved| saved.retry_preview.is_some()),
         }
     }
 

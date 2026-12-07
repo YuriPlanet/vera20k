@@ -294,6 +294,23 @@ pub(crate) fn local_side_name<'a>(
     rules.side_name(crate::rules::ruleset::SideIdx(side))
 }
 
+/// The touch HUD's palette name for the local player's side. Custom or
+/// unknown sides fall back to the allied palette, like the HUD itself.
+#[cfg(any(
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+pub(crate) fn touch_hud_side(
+    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+) -> &'static str {
+    match current_sidebar_side(match_state, rules) {
+        1 => "soviet",
+        2 => "yuri",
+        _ => "allied",
+    }
+}
+
 /// Whether the local side uses the allied position table: Phobos'
 /// `Sidebar.GDIPositions=`, else whether its pictures are the Allies'.
 fn gdi_positions(match_state: &MatchState, rules: Option<&crate::rules::ruleset::RuleSet>) -> bool {
@@ -1019,9 +1036,7 @@ fn shows_alt_cameo(
             && match obj.category {
                 ObjectCategory::Infantry => house.veteran_infantry(),
                 ObjectCategory::Vehicle => house.veteran_units(),
-                ObjectCategory::Building => {
-                    house.veteran_units() && obj.undeploys_into.is_some()
-                }
+                ObjectCategory::Building => house.veteran_units() && obj.undeploys_into.is_some(),
                 ObjectCategory::Aircraft => false,
             };
     }
@@ -1677,37 +1692,7 @@ pub(crate) fn begin_main_pass<'a>(
     })
 }
 
-/// Resume the tactical composition after a destination-dependent encoded-byte
-/// surface edit. Both attachments retain the work produced by the first pass.
-pub(crate) fn begin_main_load_pass<'a>(
-    encoder: &'a mut wgpu::CommandEncoder,
-    view: &'a wgpu::TextureView,
-    depth_view: &'a wgpu::TextureView,
-) -> wgpu::RenderPass<'a> {
-    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-        label: Some("Main Pass (resume after combat lights)"),
-        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-            view,
-            resolve_target: None,
-            depth_slice: None,
-            ops: wgpu::Operations {
-                load: wgpu::LoadOp::Load,
-                store: wgpu::StoreOp::Store,
-            },
-        })],
-        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-            view: depth_view,
-            stencil_ops: None,
-            depth_ops: Some(wgpu::Operations {
-                load: wgpu::LoadOp::Load,
-                store: wgpu::StoreOp::Store,
-            }),
-        }),
-        timestamp_writes: None,
-        occlusion_query_set: None,
-        multiview_mask: None,
-    })
-}
+pub(crate) use crate::render::main_pass::begin_main_load_pass;
 
 #[cfg(all(test, tests_app_presentation))]
 mod tests {

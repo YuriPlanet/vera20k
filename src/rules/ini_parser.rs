@@ -338,6 +338,13 @@ impl IniSection {
         self.value(key)
     }
 
+    /// The stored text of `key` without noting the read, for a scanner that
+    /// chooses which reader owns the key before that reader runs. The caller
+    /// must not use this in place of a reader's own [`Self::value`] lookup.
+    pub(crate) fn peek_value(&self, key: &str) -> Option<&str> {
+        self.get(key)
+    }
+
     /// Test builds only: the raw stored text, for tests that inspect storage.
     #[cfg(any(test, feature = "test-support"))]
     pub fn get_for_test(&self, key: &str) -> Option<&str> {

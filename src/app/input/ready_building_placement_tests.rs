@@ -581,11 +581,14 @@ fn submit_current_building(fixture: &mut Fixture, cell: (u16, u16)) -> CommandEn
         Some(fixture.rules.overlay_registry()),
     )
     .expect("ready object's real preview");
+    let active_preview = fixture
+        .input
+        .building_placement_preview
+        .get_or_insert_with(|| preview.clone());
     assert!(
-        preview.in_build_area && preview.foundation_visible,
+        preview.in_build_area && active_preview.foundation_visible,
         "native local proximity/visibility gates admit the PLACE event"
     );
-    fixture.input.building_placement_preview = Some(preview);
     assert_eq!(
         fixture.input.building_placement_issuer(),
         Some(fixture.owner)
@@ -601,11 +604,59 @@ fn submit_current_building(fixture: &mut Fixture, cell: (u16, u16)) -> CommandEn
     );
     fixture
         .input
-        .submit_building_placement(&mut fixture.projection.model);
+        .submit_building_placement(&mut fixture.projection.model, Some(preview));
     assert!(fixture.input.targeting_mode.is_none());
     assert!(fixture.input.building_placement_preview.is_none());
     assert!(fixture.input.building_placement_issuer().is_none());
     command
+}
+
+#[test]
+fn pending_grid_marks_the_release_foundation_and_uses_its_ground_height() {
+    let Some(mut fixture) = paid_ready_fixture() else {
+        return;
+    };
+    let hover = arm_gapowr_with_preview(&mut fixture);
+    let clicked = (8, 6);
+    fixture
+        .sim
+        .resolved_terrain_mut_for_test()
+        .as_mut()
+        .unwrap()
+        .cell_mut_for_test(clicked.0, clicked.1)
+        .unwrap()
+        .level = 2;
+    let _command = submit_current_building(&mut fixture, clicked);
+
+    let draws = crate::render::selection_overlay::placement_cell_draws(
+        fixture.input.building_placement_preview.as_ref(),
+        fixture.input.pending_building_placement_preview(),
+        false,
+    );
+    assert_eq!(
+        draws
+            .iter()
+            .map(|draw| (draw.cell.coord, draw.cell.level, draw.frame))
+            .collect::<Vec<_>>(),
+        [
+            ((8, 6), 2, 1),
+            ((8, 7), 0, 1),
+            ((9, 6), 0, 1),
+            ((9, 7), 0, 1)
+        ]
+    );
+
+    assert!(fixture.input.apply_lifecycle_output(
+        &LifecycleOutput::BuildingPlacementRetry {
+            owner: fixture.owner,
+        },
+        Some(fixture.owner),
+    ));
+    assert!(fixture.input.pending_building_placement_preview().is_none());
+    assert_same_preview(
+        fixture.input.building_placement_preview.as_ref().unwrap(),
+        &hover,
+    );
 }
 
 fn cancel_envelope(fixture: &Fixture, name: &str) -> CommandEnvelope {

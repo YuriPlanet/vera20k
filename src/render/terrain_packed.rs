@@ -13,8 +13,18 @@ use crate::render::batch::{
 };
 use crate::render::tactical_draw_plan::RenderZPolicy;
 
+/// Tactical packed-composite counters accumulated over one rendered frame.
+#[cfg(any(test, feature = "test-support", feature = "perf"))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PackedFrameStats {
+    pub stages: usize,
+    pub waves: usize,
+    pub passes: usize,
+    pub pieces: usize,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PackedSpriteKind {
+pub enum PackedSpriteKind {
     Shp,
     Voxel,
     /// Original source-index stencil, with no palette, A or Z source reads.
@@ -26,7 +36,7 @@ pub(crate) enum PackedSpriteKind {
 /// Same-parent VXL layers compose into one indexed source stencil, then one
 /// scene destination operation. Missing sources are omitted by the caller.
 #[derive(Clone, Copy)]
-pub(crate) struct PackedCompositePiece<'a> {
+pub struct PackedCompositePiece<'a> {
     pub index: u32,
     pub instance: &'a SpriteInstance,
     pub source: &'a wgpu::BindGroup,
@@ -34,7 +44,7 @@ pub(crate) struct PackedCompositePiece<'a> {
     pub kind: PackedSpriteKind,
 }
 
-pub(crate) struct PackedComposite<'a> {
+pub struct PackedComposite<'a> {
     pub pieces: Vec<PackedCompositePiece<'a>>,
     pub render_z: RenderZPolicy,
 }
@@ -48,7 +58,7 @@ struct Params {
     warp: u32,
     reads_depth: u32,
     /// The camera's zoom: a warp's offsets and parities are in world pixels,
-    /// `zoom`-sized blocks of the target (`docs/zoom-one-pass.md`). Fills the
+    /// `zoom`-sized blocks of the target (`docs/en/zoom-one-pass.md`). Fills the
     /// 32 bytes WGSL rounds the uniform struct up to.
     zoom: f32,
 }
@@ -316,6 +326,7 @@ impl PackedSpriteGpu {
         let create = |format| {
             self.device
                 .create_texture(&wgpu::TextureDescriptor {
+                    texture_binding_view_dimension: None,
                     label: Some("Packed composite source stencil"),
                     size,
                     mip_level_count: 1,
@@ -371,7 +382,7 @@ impl PackedSpriteGpu {
 impl TerrainDrawRenderer {
     /// Conservative clip of one sprite group, `[x, y, width, height]`, as
     /// ordinary sprite draws reach it; `None` when no instance is visible.
-    pub(crate) fn sprites_footprint(
+    pub fn sprites_footprint(
         &self,
         group: &[SpriteInstance],
         tactical: [u32; 4],
@@ -385,7 +396,7 @@ impl TerrainDrawRenderer {
     /// Longest adjacent prefix whose complete sprite groups have disjoint
     /// conservative clips. The accumulated union deliberately over-fences;
     /// overlap retains source order, including stores outside a packed marker.
-    pub(crate) fn disjoint_sprite_prefix<'a>(
+    pub fn disjoint_sprite_prefix<'a>(
         &self,
         groups: impl IntoIterator<Item = &'a [SpriteInstance]>,
         tactical: [u32; 4],
@@ -414,7 +425,7 @@ impl TerrainDrawRenderer {
 
     /// Every pixel one composite reads or writes, colour and Z: its clipped
     /// rect plus a warp's read halo. `None` when it draws nothing.
-    pub(crate) fn packed_footprint(
+    pub fn packed_footprint(
         &self,
         composite: &PackedComposite<'_>,
         tactical: [u32; 4],
@@ -437,7 +448,7 @@ impl TerrainDrawRenderer {
     /// resolves its own pixels with its own parameters. Reuse the
     /// destination-edit tile scheduler; a warp's neighbour reads remain strict
     /// sequential fences. The last transaction's resolve is left as the tail.
-    pub(crate) fn draw_packed_span(
+    pub fn draw_packed_span(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         color: &wgpu::TextureView,
@@ -519,10 +530,14 @@ impl TerrainDrawRenderer {
             cursor = end;
         }
         self.packed.batches = batches;
+        #[cfg(any(test, feature = "test-support", feature = "perf"))]
+        if stats.waves > 0 {
+            self.packed_stats.stages += 1;
+        }
         (stats, tail.map(|resolve| LiveTail(Tail::Packed(resolve))))
     }
 
-    pub(crate) fn draw_packed_composite(
+    pub fn draw_packed_composite(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         color: &wgpu::TextureView,
@@ -549,7 +564,7 @@ impl TerrainDrawRenderer {
     /// The same packed transaction on an output-owned surface/camera. Sidebar
     /// StripDraw6A9B46 is a no-Z source-index stencil, rather than a tactical
     /// sprite or another brightness implementation.
-    pub(crate) fn draw_packed_surface(
+    pub fn draw_packed_surface(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         color: &wgpu::TextureView,
@@ -854,8 +869,16 @@ impl TerrainDrawRenderer {
                 })
                 .collect(),
             bindings,
+            #[cfg(any(test, feature = "test-support", feature = "perf"))]
+            tactical: surface.is_none(),
         });
         let scratch = 1 + usize::from(self.packed_snapshot_pipeline.is_none());
+        #[cfg(any(test, feature = "test-support", feature = "perf"))]
+        if surface.is_none() {
+            self.packed_stats.waves += 1;
+            self.packed_stats.passes += scratch;
+            self.packed_stats.pieces += pieces;
+        }
         self.submission.note_closed_passes(encoder, scratch);
         TerrainBatchStats {
             pieces,
@@ -873,6 +896,10 @@ impl TerrainDrawRenderer {
         depth: &wgpu::TextureView,
         resolve: &PackedResolve,
     ) -> usize {
+        #[cfg(any(test, feature = "test-support", feature = "perf"))]
+        if resolve.tactical {
+            self.packed_stats.passes += 1;
+        }
         let label = "Packed whole composite resolve";
         self.live_pass(encoder, color, depth, label, |renderer, pass| {
             renderer.record_packed_resolve(pass, resolve);
@@ -918,6 +945,9 @@ pub(super) struct PackedResolve {
     members: Vec<([u32; 4], usize, u32, bool)>,
     /// One transaction binding per uniform chunk the members' slots lie in.
     bindings: Vec<(usize, wgpu::BindGroup)>,
+    /// True for tactical world draws (excluded for sidebar packed layers).
+    #[cfg(any(test, feature = "test-support", feature = "perf"))]
+    tactical: bool,
 }
 
 /// One composite of a packed transaction: its pieces and Z policy.
@@ -930,7 +960,7 @@ struct Member<'p, 'a> {
 /// Whether a non-empty composite may share a wave with others in
 /// [`TerrainDrawRenderer::draw_packed_span`], whatever its native selector
 /// and Z policy: a warp reads its neighbours' words, so it replays alone.
-pub(crate) fn packed_joins_waves(composite: &PackedComposite<'_>) -> bool {
+pub fn packed_joins_waves(composite: &PackedComposite<'_>) -> bool {
     composite
         .pieces
         .first()
@@ -944,7 +974,7 @@ pub(crate) fn packed_joins_waves(composite: &PackedComposite<'_>) -> bool {
 /// (TEST CX,CX at 0x00437894), whose warp thunk (0x00495530) calls the plain
 /// leaf with warp 0. Unit 0x0073B140, the voxel body these draws come from,
 /// passes DrawVoxelBody's colour word there.
-fn warps(instance: &SpriteInstance, render_z: RenderZPolicy) -> bool {
+pub(super) fn warps(instance: &SpriteInstance, render_z: RenderZPolicy) -> bool {
     instance.draw_state.native_selector_bits() & 8 != 0
         && !matches!(
             render_z,
@@ -961,7 +991,7 @@ fn warps(instance: &SpriteInstance, render_z: RenderZPolicy) -> bool {
 /// the stock tactical view at x 0, so VERA measures it from its tactical
 /// left. `rect` is the composite's clipped rect, in native pixels.
 ///
-/// A zoomed camera (`docs/zoom-one-pass.md`) draws each world pixel as a
+/// A zoomed camera (`docs/en/zoom-one-pass.md`) draws each world pixel as a
 /// `zoom`-sized block, so the parities are of world pixels: the tactical top
 /// and left are the world pixels holding their target pixels (target pixel
 /// `p` is world pixel `floor((p + 0.5) / zoom)`), and the clipped left is the

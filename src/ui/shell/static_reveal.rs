@@ -87,7 +87,7 @@ impl PresentedKind1Static {
         &self.text
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn params(&self) -> Kind1Params {
         self.params
     }
@@ -208,6 +208,12 @@ impl PresentedKind1Static {
                     && running.dirty.is_none()
                     && running.next_timer_at.is_none()
             })
+    }
+
+    /// No timer can repaint this static without a new paint or input: it
+    /// never started, or its reveal ran to completion and is on screen.
+    pub fn is_settled(&self) -> bool {
+        self.running.is_none() || self.is_terminal()
     }
 
     /// [`Self::paint`] with the static's text. While a slide runs no timer
@@ -336,6 +342,13 @@ pub mod tests {
         let window = reveal.paint(now);
         reveal.commit_presented();
         window
+    }
+
+    #[test]
+    fn a_static_that_never_started_is_settled_but_not_terminal() {
+        let static_ = PresentedKind1Static::new(HEADING_KIND1);
+        assert!(static_.is_settled());
+        assert!(!static_.is_terminal());
     }
 
     #[test]

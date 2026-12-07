@@ -597,6 +597,41 @@ impl ObjectSubstrate {
 }
 
 impl ObjectSubstrate {
+    /// Install the authoritative tables into every entity's read cache.
+    /// A load calls this once after the tables are in place; runtime writers
+    /// keep the two in step themselves.
+    pub(crate) fn mirror_manager_caches(&mut self) {
+        for id in self.entities.keys_sorted() {
+            let capture_manager = self.capture_managers.records().get(&id).cloned();
+            let spawn_manager = self.spawn_managers.records().get(&id).cloned();
+            let slave_manager = self.slave_managers.records().get(&id).cloned();
+            let cloak = self.cloaks.records().get(&id).copied();
+            let miner = self.miners.records().get(&id).cloned();
+            let Some(entity) = self.entities.get_mut(id) else {
+                continue;
+            };
+            match capture_manager {
+                Some(record) => entity.install_capture_manager(Box::new(record)),
+                None => entity.clear_capture_manager(),
+            }
+            match spawn_manager {
+                Some(record) => entity.install_spawn_manager(Box::new(record)),
+                None => entity.clear_spawn_manager(),
+            }
+            match slave_manager {
+                Some(record) => entity.install_slave_manager(Box::new(record)),
+                None => entity.clear_slave_manager(),
+            }
+            entity.install_cloak(cloak.map(Box::new));
+            match miner {
+                Some(record) => entity.install_miner(Box::new(record)),
+                None => entity.clear_miner(),
+            }
+        }
+    }
+}
+
+impl ObjectSubstrate {
     /// Shared identity source for every modeled runtime `AbstractClass` analogue.
     ///
     /// `AbstractClass::Create_ID @ 0x00410230` delegates to
@@ -695,18 +730,21 @@ impl ObjectSubstrate {
     /// hidden-occupation count (`+0x100`) is nonzero, except a Cell whose
     /// ground object list (`+0xE4`) holds a Building and whose count is
     /// exactly 1, the building's own contribution. The building walk is
-    /// gated on GameActive (`0x00A8E9A0`), which holds during the AI.
+    /// gated on GameActive (`0x00A8E9A0`), which holds during the AI. Only a
+    /// count of exactly 1 needs the walk (VERA-only order; both only read).
     pub(crate) fn cell_hides_objects(&self, rx: u16, ry: u16) -> bool {
-        let count = self.hidden_occupation.count(rx, ry);
-        let building = self
-            .occupancy
-            .first_building_on_layer(
-                rx,
-                ry,
-                crate::sim::movement::locomotor::MovementLayer::Ground,
-            )
-            .is_some();
-        count != 0 && !(building && count == 1)
+        match self.hidden_occupation.count(rx, ry) {
+            0 => false,
+            1 => self
+                .occupancy
+                .first_building_on_layer(
+                    rx,
+                    ry,
+                    crate::sim::movement::locomotor::MovementLayer::Ground,
+                )
+                .is_none(),
+            _ => true,
+        }
     }
 
     pub(crate) fn fold_hidden_occupation(&self, hasher: &mut impl std::hash::Hasher) {

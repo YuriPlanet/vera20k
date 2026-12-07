@@ -31,19 +31,24 @@ mod wall_placement;
 
 // Re-export everything so external code can still use `production::X`.
 pub(crate) use self::factory::ALL_FACTORY_KINDS;
+pub(crate) use self::factory::AbandonedObject;
 pub use self::factory::{
     CancelOutcome, Factory, FactoryHolder, FactoryRegistry, FactoryView, PRODUCTION_STEPS,
     PendingObject, ProductionState, STEP_RATE_MAX, STEP_RATE_MIN, StepOutcome, TimeToBuildInputs,
     category_for_object, time_to_build, type_base_build_time, type_build_time,
 };
-pub(crate) use self::factory::AbandonedObject;
-pub(crate) use self::factory_lifecycle::enqueue_selected;
 #[cfg(any(test, feature = "test-support"))]
 pub use self::factory_lifecycle::enqueue_by_type;
+pub(crate) use self::factory_lifecycle::enqueue_selected;
 pub(crate) use self::factory_lifecycle::production_selection;
 pub(crate) use self::factory_lifecycle::settle_abandoned;
 pub use self::factory_lifecycle::{FactoryRestoreError, ready_building_entity_for_owner};
-pub use self::factory_lifecycle::{ProductionCancellation, cancel_production_for_owner};
+pub use self::factory_lifecycle::ProductionCancellation;
+#[cfg(any(test, feature = "test-support"))]
+pub use self::factory_lifecycle::cancel_production_for_owner;
+pub(crate) use self::factory_lifecycle::{
+    finish_factory_queue_abandon, finish_house_abandon_note,
+};
 pub(crate) use self::factory_lifecycle::{suspend_production, validate_restored_factory_state};
 pub use self::live_rules::{LiveProductionRules, LiveWrite};
 pub(crate) use self::production_placement::cycle_active_producer_for_owner_category;
@@ -68,11 +73,9 @@ pub use self::production_repair::{
     buildings_wanting_repair, can_repair_building, player_repair_type_admits,
 };
 pub(crate) use self::production_repair::{engineer_repair, repair_step, update_repair_and_power};
-#[cfg(any(test, feature = "test-support"))]
 pub(crate) use self::production_sell::begin_selling;
 pub use self::production_sell::foot_can_be_sold;
 pub(crate) use self::production_sell::foot_on_sold;
-pub(crate) use self::production_sell::{leave_sell_back, sell_back};
 #[cfg(any(test, feature = "test-support"))]
 pub use self::production_sell::sell_building_now_for_test;
 pub use self::production_sell::sell_stage_zero;
@@ -84,6 +87,7 @@ pub(crate) use self::production_sell::{
     archive_less_sale, sell_after_owner_change, sell_complete, sell_stage_one,
     sells_useless_repair_contact, type_refund, undeploy_target,
 };
+pub(crate) use self::production_sell::{leave_sell_back, sell_back};
 pub(crate) use self::production_spawn::is_weapons_factory;
 pub use self::production_tech::{
     CameoDrawState, all_build_options_for_owner, build_options_for_types, cameo_draw_state,
@@ -101,8 +105,9 @@ pub(crate) use self::can_build::ares_build_limit_remaining;
 pub(crate) use self::can_build::can_build;
 pub(crate) use self::can_build::find_factory;
 pub(crate) use self::can_build::object_find_factory;
+pub(crate) use self::can_build::player_factory_for_new_order;
 pub use self::can_build::{AresObjectFactory, ares_object_factory, can_select_factory_primary};
-pub use self::can_build::{CanBuild, primary_factory_category};
+pub use self::can_build::{CanBuild, primary_factory_category, ready_cameo_factory};
 pub(crate) use self::can_build::{RequirementStatus, requirements_met};
 pub(crate) use self::can_build::{buildable_by_player, owns_prerequisites};
 pub(crate) use self::can_build::{initialize_factory_primary, toggle_factory_primary};
@@ -115,9 +120,13 @@ pub use self::factory_lifecycle::complete_held_building_for_test;
 pub(in crate::sim) use self::factory_lifecycle::construct_active_factory_fixture;
 #[cfg(any(test, feature = "test-support"))]
 pub(in crate::sim) use self::factory_lifecycle::release_delivered_mobile;
+#[cfg(any(test, feature = "test-support"))]
+pub(in crate::sim) use self::factory_lifecycle::update_factory_queue;
 pub(in crate::sim) use self::factory_lifecycle::{
-    abandon_house_factories, delete_building_factory, detach_building_production,
-    recalculate_strips, refresh_factory_rates_for_house, step_factories, update_factory_queue,
+    abandon_house_factories, cancel_production_notes, delete_building_factory,
+    detach_building_category_cancel, plan_building_production_detach, queue_factory_update,
+    recalculate_strips, recheck_commander_orders, refresh_factory_rates_for_house, step_factories,
+    update_single_factory_queue,
 };
 pub(in crate::sim) use self::production_queue::exit_produced_object;
 pub(crate) use self::production_tech::factory_category_for_building;

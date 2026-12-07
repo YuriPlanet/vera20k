@@ -32,6 +32,7 @@ use crate::ui::shell::static_reveal::{Kind1Params, Kind1RevealWindow, PresentedK
 
 pub const SCORE_DIALOG: DialogResourceId = DialogResourceId(0x0108);
 pub const CONTINUE_BUTTON: u16 = 0x06D1;
+pub const WATCH_REPLAY: u16 = 0x7FA3;
 /// VERA paging controls; omitted for native-sized result tables.
 pub const PREVIOUS_PAGE: u16 = 0xF201;
 pub const NEXT_PAGE: u16 = 0xF202;
@@ -41,7 +42,12 @@ pub const SCORE_PAGE: MenuPageSpec = MenuPageSpec {
     dialog: SCORE_DIALOG,
     // The template caption; the proc replaces it (`0x005C9BEC..0x005C9C34`).
     title_key: "GUI:MultiplayerScore",
-    stacked: &[],
+    stacked: &[MenuPageButtonSpec::new(
+        WATCH_REPLAY,
+        122,
+        "VERA:WatchReplay",
+        "VERA:WatchReplayHelp",
+    )],
     back: MenuPageButtonSpec::new(
         CONTINUE_BUTTON,
         326,
@@ -75,7 +81,7 @@ pub fn nodes() -> vera20k_gui::NodeSpec {
 }
 
 /// A kind-1 static's `Text` node in its alignment.
-pub(crate) fn static_node(id: u16, align: ShellAlign) -> vera20k_gui::NodeSpec {
+pub fn static_node(id: u16, align: ShellAlign) -> vera20k_gui::NodeSpec {
     use vera20k_gui::{NodeKind, NodeSpec, Prop, Value};
     NodeSpec::new(NodeKind::Text)
         .id(i32::from(id))
@@ -88,10 +94,14 @@ fn table_statics() -> impl Iterator<Item = (u16, ShellAlign)> {
     let (left, right) = (ShellAlign::NONE, ShellAlign::H_RIGHT);
     let column = move |column: usize| if column == 0 { left } else { right };
     let headers = HEADER_IDS.into_iter().enumerate();
-    let cells = ROW_CELL_IDS.into_iter().flat_map(|ids| ids.into_iter().enumerate());
-    [(GAME_LABEL, left), (TIME_LABEL, right)]
+    let cells = ROW_CELL_IDS
         .into_iter()
-        .chain(headers.chain(cells).map(move |(index, id)| (id, column(index))))
+        .flat_map(|ids| ids.into_iter().enumerate());
+    [(GAME_LABEL, left), (TIME_LABEL, right)].into_iter().chain(
+        headers
+            .chain(cells)
+            .map(move |(index, id)| (id, column(index))),
+    )
 }
 
 /// Writes each `Text` node's text under `root` that `text_of` gives by its
@@ -323,6 +333,13 @@ pub fn compute_wide_layout(screen_w: u32, screen_h: u32) -> Option<ScoreLayout> 
 }
 
 impl ScoreLayout {
+    pub fn control_or_static(&self, id: u16, paged: bool, has_replay: bool) -> Option<RectPx> {
+        if id == WATCH_REPLAY && !has_replay {
+            return None;
+        }
+        self.node_rect(id, paged)
+    }
+
     /// The rectangle the proc darkens: from Game's window's top-left to the
     /// bottom-right of the last player row's Score cell (`0x0082FD58` indexed
     /// by the row count), grown by 4 pixels sideways and 8 vertically
@@ -368,9 +385,7 @@ impl ScoreLayout {
         match id {
             HEADING => Some(self.page.title),
             crate::ui::shell::paging::COUNTER => paged.then(|| self.page_label()),
-            id => self
-                .control_rect(id, paged)
-                .or_else(|| self.table.get(id)),
+            id => self.control_rect(id, paged).or_else(|| self.table.get(id)),
         }
     }
 

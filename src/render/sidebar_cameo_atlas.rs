@@ -187,14 +187,7 @@ fn collect_sidebar_cameos(
 /// One cameo as RGBA pixels `(width, height, rgba)`, cropped as the atlas
 /// keeps it: a TechnoType's by its id, or a SuperWeaponType's by its section.
 /// The browser touch HUD draws its production cards with them.
-#[cfg_attr(
-    not(any(
-        target_os = "android",
-        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
-    )),
-    expect(dead_code, reason = "only the touch HUD reads it")
-)]
-pub(crate) fn cameo_picture(
+pub fn cameo_picture(
     key: &str,
     asset_manager: &AssetManager,
     rules: &RuleSet,
@@ -320,7 +313,7 @@ fn render_cameo(
         .object(type_id)
         .map(|obj| obj.image.clone())
         .unwrap_or_else(|| type_id.to_string());
-    // VERA-only (docs/picture-model-art.md): a declared cameo picture is
+    // VERA-only (docs/en/picture-model-art.md): a declared cameo picture is
     // the cameo; no SHP or PCX cameo is opened. One that cannot be drawn
     // takes the placeholder, as a missing cameo SHP does.
     if let [Some(file), _] = rules
@@ -398,7 +391,7 @@ fn render_alt_cameo(
         .object(type_id)
         .map(|obj| obj.image.clone())
         .unwrap_or_else(|| type_id.to_string());
-    // VERA-only (docs/picture-model-art.md): a declared promoted cameo
+    // VERA-only (docs/en/picture-model-art.md): a declared promoted cameo
     // picture is the promoted cameo, with no fallback, as `AltCameo=`.
     if let [_, Some(file)] = rules
         .art()
@@ -454,7 +447,7 @@ fn techno_cameo_palette(
         .and_then(|name| load_cameo_palette(asset_manager, name))
 }
 
-pub(crate) fn load_cameo_palette(asset_manager: &AssetManager, name: &str) -> Option<Palette> {
+pub fn load_cameo_palette(asset_manager: &AssetManager, name: &str) -> Option<Palette> {
     ui_art_candidates(asset_manager, name).find_map(|asset| Palette::from_bytes(asset.bytes).ok())
 }
 
@@ -470,7 +463,7 @@ fn render_superweapon_cameo(
 ) -> Option<RenderedCameo> {
     let key = &sw.id;
     let ares = rules.ares();
-    // VERA-only, experimental (docs/picture-model-art.md, "Interface art"):
+    // VERA-only, experimental (docs/en/picture-model-art.md, "Interface art"):
     // `NAME.png` beside the PCX or SHP a superweapon names, sized by
     // `PictureSize=` of the art section `NAME`.
     let sizes = PictureSizes::Art(rules.art());
@@ -538,10 +531,10 @@ fn render_superweapon_shp(
 }
 
 /// One PCX as gamemd's PCX blit6BA580 draws it.
-pub(crate) struct NativePcxImage {
-    pub(crate) rgba: Vec<u8>,
-    pub(crate) width: u32,
-    pub(crate) height: u32,
+pub struct NativePcxImage {
+    pub rgba: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
 }
 
 /// gamemd PCX blit 6BA580: embedded palette, then RGB(255,0,255) keyed in the
@@ -556,7 +549,7 @@ pub(crate) struct NativePcxImage {
 /// surface. Without Phobos, the load's palette conversion (6B9DA3..6B9EC1)
 /// reads it as one byte per pixel and garbles it; VERA keeps the SHP fallback
 /// instead.
-pub(crate) fn decode_native_pcx(bytes: &[u8]) -> Option<NativePcxImage> {
+pub fn decode_native_pcx(bytes: &[u8]) -> Option<NativePcxImage> {
     render_native_pcx(&PcxFile::from_bytes(bytes).ok()?)
 }
 
@@ -575,12 +568,12 @@ fn render_native_pcx(image: &PcxFile) -> Option<NativePcxImage> {
     })
 }
 
-/// VERA-only, experimental (docs/picture-model-art.md, "Interface art"): a
+/// VERA-only, experimental (docs/en/picture-model-art.md, "Interface art"): a
 /// PCX a rules key names, or `NAME.png` beside it in the same lookup
 /// (`render::interface_picture`), which needs no PCX: one frame, its game
 /// size `PictureSize=`, else the PCX's, else its own, shrunk to it as
 /// picture art is.
-pub(crate) fn load_interface_pcx(
+pub fn load_interface_pcx(
     assets: &AssetManager,
     filename: &str,
     sizes: PictureSizes<'_>,
@@ -607,7 +600,7 @@ pub(crate) fn load_interface_pcx(
     pcx
 }
 
-pub(crate) fn load_native_pcx(assets: &AssetManager, filename: &str) -> Option<NativePcxImage> {
+pub fn load_native_pcx(assets: &AssetManager, filename: &str) -> Option<NativePcxImage> {
     ui_art_candidates(assets, filename).find_map(|asset| {
         let image = if assets.mod_selected() {
             render_native_pcx(&decode_ui_pcx(asset.bytes).ok()?)?
@@ -658,7 +651,7 @@ fn render_pcx_cameo(
 /// the same destination for its PCX cameos).
 const CAMEO_CANVAS: [u32; 2] = [60, 48];
 
-/// VERA-only, experimental (docs/picture-model-art.md): frame 0 of the
+/// VERA-only, experimental (docs/en/picture-model-art.md): frame 0 of the
 /// cameo picture `declared` on the 60x48 cameo canvas. A picture that is a whole
 /// multiple (2x, 4x) of it is shrunk as other pictures are; a pixel at least
 /// half covered is drawn. None, reported in the game, when the file is
@@ -1483,7 +1476,7 @@ mod tests {
         }
     }
 
-    /// VERA-only (docs/picture-model-art.md): a 2x cameo picture draws on
+    /// VERA-only (docs/en/picture-model-art.md): a 2x cameo picture draws on
     /// the 60x48 cameo canvas, cropped to its drawn pixels; one of another
     /// size cannot be drawn.
     #[test]

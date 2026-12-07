@@ -81,7 +81,7 @@ pub(crate) struct ShpInputs<'a> {
     pub house_colors: &'a crate::map::houses::HouseColorMap,
     /// The loaded BUILDNGZ frame's offset in its canvas.
     pub building_zshape: Option<(i32, i32)>,
-    /// VERA-only, experimental (`docs/picture-model-art.md`): the frame's
+    /// VERA-only, experimental (`docs/en/picture-model-art.md`): the frame's
     /// model drawing, for a building whose voxel guns' art declares
     /// `Model=`; None draws no model.
     pub model_frame: Option<&'a std::cell::RefCell<crate::render::model_draw::ModelFrame>>,
@@ -324,9 +324,11 @@ pub(crate) enum ShpDraw<'a> {
     /// The Unit a Carryall carries, which `AircraftClass::Draw_It` draws
     /// before the Carryall's own shadow and body (`0x0041461D..0x00414653`)
     /// at the Carryall's body point `carrier`: its pieces join the Carryall's
-    /// ([`super::units::unit_visitor`]).
+    /// ([`super::units::unit_visitor`]). It is lit at `light_at`, where a
+    /// smoothed Carryall is drawn (`None`: at its own points).
     Carried {
         carrier: [f32; 2],
+        light_at: Option<crate::sim::components::DriveCoord>,
         pieces: &'a mut Vec<ObjectPieceInstance>,
     },
 }
@@ -334,6 +336,24 @@ pub(crate) enum ShpDraw<'a> {
 /// A [`shp_visitor`], as the unit visitor calls it for an SHP cargo.
 pub(crate) type ShpVisit<'v> =
     dyn FnMut(ShpDraw<'_>, &crate::app::presentation::frame::ObjectRecord) + 'v;
+
+/// Whether this SHP body is drawing the Techno's disguise image rather than
+/// its ordinary type. Phobos marks the disguise context at `0x7060D6`; the
+/// later water-image, UnloadingClass and similar replacements do not enter
+/// it. Only SHP Unit and Aircraft use that context.
+fn shp_body_draws_disguise(
+    category: EntityCategory,
+    disguise: Option<&crate::sim::cloak_disguise::DisguiseRuntime>,
+    drawn_type: &str,
+    interner: &crate::sim::intern::StringInterner,
+) -> bool {
+    if !matches!(category, EntityCategory::Unit | EntityCategory::Aircraft) {
+        return false;
+    }
+    disguise
+        .and_then(|state| state.type_id())
+        .is_some_and(|id| interner.resolve(id).eq_ignore_ascii_case(drawn_type))
+}
 
 /// Tests' driver: [`shp_visitor`] over every object in encounter order.
 #[cfg(test)]
@@ -408,9 +428,11 @@ pub(crate) fn shp_visitor<'a>(
     let mut building_pieces = Vec::new();
     move |mut draw: ShpDraw<'_>, entity: &crate::app::presentation::frame::ObjectRecord| {
         let stable_id = entity.stable_id();
-        let carrier = match &draw {
-            ShpDraw::Carried { carrier, .. } => Some(*carrier),
-            ShpDraw::Member(_) => None,
+        let (carrier, carried_light_at) = match &draw {
+            ShpDraw::Carried {
+                carrier, light_at, ..
+            } => (Some(*carrier), *light_at),
+            ShpDraw::Member(_) => (None, None),
         };
         // Only a Unit is lifted (`Simulation::carryall_tote_target`).
         if carrier.is_some() && entity.category() != EntityCategory::Unit {
@@ -539,6 +561,12 @@ pub(crate) fn shp_visitor<'a>(
             type_name
         };
         let type_str = type_name.as_ref();
+        // `TechnoClass_DrawShape_DisguiseTint_SetContext` (`0x7060D6`) marks
+        // only the SHP Unit/Aircraft disguise context; a later water image,
+        // UnloadingClass or other replacement is not that disguise body.
+        let draws_disguise =
+            shp_body_draws_disguise(entity.category(), active_disguise, type_str, sim.interner());
+        let disable_tint = draws_disguise && rules.is_some_and(|rules| rules.phobos());
         // The drawn type's rules record, found once for everything below.
         let object_type = super::units::drawn_model_object(entity, type_str, sim.interner(), rules);
         // One fresh read for this read-only entity draw, reused for the
@@ -779,7 +807,7 @@ pub(crate) fn shp_visitor<'a>(
         // reads them with one read of the file
         // (`render/sprite_atlas_budget.rs`). Those already on a page, or
         // already asked for, cost a map lookup each.
-        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        #[cfg(picture_budget)]
         if is_building_up && let Some(make) = &make_type_id {
             let total = atlas
                 .make_frame_counts
@@ -821,7 +849,7 @@ pub(crate) fn shp_visitor<'a>(
         });
         // Firestorm 2.0 `InfantryClass::Get_Image_Data` 0x004D9030: a man
         // doing Struggle draws `[AudioVisual] WebbedInfantry=`'s image, at
-        // his own Struggle frame (docs/ts-webs.md). The atlas plans it for
+        // his own Struggle frame (docs/en/ts-webs.md). The atlas plans it for
         // each type with a Struggle record.
         let webbed_image = entity
             .infantry_sprite_pose()
@@ -908,20 +936,42 @@ pub(crate) fn shp_visitor<'a>(
             }
         };
         let depth: f32 = base_depth;
-        let extra_light = crate::app::presentation::lighting::body_extra_light(
+        // A smoothed shape reads its light where it is drawn
+        // (`lighting::body_extra_light_at`), a carried one where its smoothed
+        // Carryall is: it has the Carryall's Location (AircraftClass::AI,
+        // SetLocation vt+0x1B4 at `0x004151AA`).
+        let drawn = placement
+            .as_ref()
+            .map(|placement| {
+                let [x, y, z] = placement.coord;
+                crate::sim::components::DriveCoord { x, y, z }
+            })
+            .or(carried_light_at);
+        let extra_light = crate::app::presentation::lighting::body_extra_light_at(
             entity,
+            drawn,
             &runtime.resources.rules,
             sim,
             cells.as_ref(),
         );
-        // Infantry5192C9 retains Object5F69C0 -> Foot4DBDF0's navigation
+        // Stock Infantry5192C9 retains Object5F69C0 -> Foot4DBDF0's navigation
         // Cell for both top-light arms51940A/51943F. A destination alone
         // does not change it: the active locomotor's head/null-current
-        // projection (or Tube exit) owns this read. Physical position still
-        // owns shroud, depth and the extra's side/ground/height queries.
+        // projection (or Tube exit) owns this read. A Phobos Jumpjet
+        // Infantry takes GetLevelIntensity's physical GetMapCoords Cell
+        // instead. Physical position still owns shroud, depth and the
+        // extra's side/ground/height queries; on a smoothed frame depth and
+        // those queries read the drawn point.
         let light_cell = match (entity.category(), entity.scene.radar.navigation_cell_words) {
-            (EntityCategory::Infantry, Some((x, y))) => (x as u16, y as u16),
-            _ => (pos.rx(), pos.ry()),
+            (EntityCategory::Infantry, Some((x, y)))
+                if !crate::app::presentation::lighting::phobos_jumpjet_level_light(
+                    entity,
+                    &runtime.resources.rules,
+                ) =>
+            {
+                (x as u16, y as u16)
+            }
+            _ => crate::app::presentation::lighting::body_light_cell((pos.rx(), pos.ry()), drawn),
         };
         let tint = shp_body_tint(input.lighting, light_cell, entity.category(), extra_light);
         // Asked only where it is used: a building's body takes its own
@@ -952,27 +1002,44 @@ pub(crate) fn shp_visitor<'a>(
         // The shared DrawSHP curtain intensity and the class caller's colour
         // word have separate owners. Infantry tests the Location cell;
         // Building's body/bib/buildup test the object's centre cell.
-        let (body_tint, palette_light) = crate::app::presentation::lighting::techno_effect_light(
-            entity,
-            tint,
-            palette_light,
-            sim,
-            rules,
-            crate::app::presentation::lighting::TechnoDraw::Shape,
-        );
-        let colour_word = match rules {
-            Some(rules) => {
-                crate::app::presentation::lighting::shp_colour_word(entity, sim, rules, || {
-                    let cell = if entity.category() == EntityCategory::Structure {
-                        let crate::sim::components::DriveCoord { x, y, .. } = entity.hud.get_coords;
-                        ((x / 256) as u16, (y / 256) as u16)
-                    } else {
-                        (pos.rx(), pos.ry())
-                    };
-                    shrouded(cell)
-                })
+        let (body_tint, palette_light) = if disable_tint {
+            // `TechnoClass_DrawShape_GetTintIntensity` (`0x70632E`) skips the
+            // curtain and airstrike stages, and the colour hook (`0x706389`)
+            // clears the class and custom word for this body.
+            crate::app::presentation::lighting::techno_effect_light_without_tint(
+                entity,
+                tint,
+                palette_light,
+                sim,
+            )
+        } else {
+            crate::app::presentation::lighting::techno_effect_light(
+                entity,
+                tint,
+                palette_light,
+                sim,
+                rules,
+                crate::app::presentation::lighting::TechnoDraw::Shape,
+            )
+        };
+        let colour_word = if disable_tint {
+            0
+        } else {
+            match rules {
+                Some(rules) => {
+                    crate::app::presentation::lighting::shp_colour_word(entity, sim, rules, || {
+                        let cell = if entity.category() == EntityCategory::Structure {
+                            let crate::sim::components::DriveCoord { x, y, .. } =
+                                entity.hud.get_coords;
+                            ((x / 256) as u16, (y / 256) as u16)
+                        } else {
+                            (pos.rx(), pos.ry())
+                        };
+                        shrouded(cell)
+                    })
+                }
+                _ => 0,
             }
-            _ => 0,
         };
         // Direct SHP and infantry keep native Ground parent order. Infantry
         // does not use the Unit composite bridge split at 0x73B140.
@@ -1397,7 +1464,7 @@ pub(crate) fn shp_visitor<'a>(
             }
         }
         if entity.category() == EntityCategory::Structure {
-            // VERA-only, experimental (docs/picture-model-art.md): guns whose
+            // VERA-only, experimental (docs/en/picture-model-art.md): guns whose
             // art declares `Model=` draw the model; `Some(None)`, a refused
             // model, draws nothing. None keeps the VXL path below.
             let gun_model = object_type
@@ -1426,7 +1493,8 @@ pub(crate) fn shp_visitor<'a>(
                         turret_facing: render_pose.body,
                         barrel_elevation: render_pose.barrel,
                         recoil: render_pose.recoil.0,
-                        turret_offset: art_entry.map_or(0, |art| art.turret_offset),
+                        turret_offset: art_entry
+                            .map_or([0; 3], |art| art.effective_turret_offset(rules.phobos())),
                         anchor: [
                             sx + rules_obj.turret_anim_x as f32,
                             sy + rules_obj.turret_anim_y as f32,
@@ -1451,7 +1519,9 @@ pub(crate) fn shp_visitor<'a>(
                 && building_voxel_turret_visible(entity, rules_obj.artillary)
                 && let Some(unit_atlas) = input.unit_atlas
             {
-                let turret_offset = art_entry.map_or(0, |art| art.turret_offset);
+                let turret_offset = art_entry.map_or([0; 3], |art| {
+                    art.effective_turret_offset(rules.is_some_and(|rules| rules.phobos()))
+                });
                 // TechnoClass::Draw's curtain arm (`0x0070678D..0x007067E2`)
                 // and BuildingClass::Draw's colour word (`0x0043DC1C..
                 // 0x0043DDF1`, DrawBody's) on the voxel cache blit.
@@ -1897,7 +1967,7 @@ fn building_voxel_turret_visible(
 /// (`0x0043E2FA`): the turret's modulo its frame count, the barrel's
 /// modulo its own when there is no turret, else zero. A count is None for
 /// a part that is not there. Shared by the VXL guns and, VERA-only and
-/// experimental (`docs/picture-model-art.md`), a declared model's.
+/// experimental (`docs/en/picture-model-art.md`), a declared model's.
 pub(super) fn building_gun_frames(
     frame_counter: i32,
     turret: Option<u32>,
@@ -1951,7 +2021,7 @@ fn emit_building_turret_vxl(
     barrel_elevation: u16,
     frame_counter: i32,
     (recoil, recoil_active): ([f32; 2], bool),
-    turret_offset: i32,
+    turret_offset: [i32; 3],
     building_sx: f32,
     building_sy: f32,
     lift_px: i32,
@@ -2799,7 +2869,13 @@ fn emit_building_anims(
 /// [`crate::app::presentation::lighting::shp_colour_word`] of the first
 /// building among the ground objects of the cell under its coordinate
 /// (`0x00565730`, `0x0047C520`; off the map, the Dummy, which holds none),
-/// with that cell's shroud; any other anim none. The lookup is read, not
+/// with that cell's shroud. This building-slot path returns none for every
+/// other anim; a Unit's deployment animation takes the ordinary Anim path in
+/// `overlays`, where [`crate::app::presentation::lighting::phobos_deploying_anim_unit`]
+/// applies Phobos' Unit branch. Phobos replaces the building block
+/// through `AnimClass_Draw_TintColor` (`0x00423420`, resuming at `0x004235D3`)
+/// with `GetTintColor(building, true, true, false)` plus the custom tint,
+/// which `shp_colour_word` supplies. The lookup is read, not
 /// executed: the oracle's rows stub the cell.
 fn anim_colour_word(
     rules: Option<&crate::rules::ruleset::RuleSet>,
@@ -3398,6 +3474,53 @@ mod tests {
                 "{case}"
             );
         }
+    }
+
+    #[test]
+    fn a_disguise_body_is_only_the_drawn_disguise_type() {
+        use crate::map::entities::EntityCategory;
+        use crate::sim::cloak_disguise::DisguiseRuntime;
+
+        let mut interner = crate::sim::intern::test_interner();
+        let fake = interner.intern("FAKE");
+        let mut disguise = DisguiseRuntime::new(0);
+        disguise.acquire(0, Some(fake), None);
+        assert!(super::shp_body_draws_disguise(
+            EntityCategory::Unit,
+            Some(&disguise),
+            "FAKE",
+            &interner
+        ));
+        assert!(super::shp_body_draws_disguise(
+            EntityCategory::Aircraft,
+            Some(&disguise),
+            "fake",
+            &interner
+        ));
+        assert!(
+            !super::shp_body_draws_disguise(
+                EntityCategory::Unit,
+                Some(&disguise),
+                "MTNK",
+                &interner
+            ),
+            "a water image or UnloadingClass replacement is not the disguise body"
+        );
+        assert!(
+            !super::shp_body_draws_disguise(
+                EntityCategory::Infantry,
+                Some(&disguise),
+                "FAKE",
+                &interner
+            ),
+            "Infantry has no TechnoClass_DrawShape disguise-tint context"
+        );
+        assert!(!super::shp_body_draws_disguise(
+            EntityCategory::Unit,
+            None,
+            "FAKE",
+            &interner
+        ));
     }
 }
 

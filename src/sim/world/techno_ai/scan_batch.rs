@@ -28,6 +28,11 @@
 //! object, such as the deploy shim's in-place rescan (`0x0051F330`) with the
 //! slot's mask and coordinate, scans live.
 //!
+//! Phase 1's plan (`world::parallel_ai`) reads whether a steady object's
+//! passive block answer picked nothing ([`turn_scan_finds_nothing`]). Its
+//! commit then takes the answer at the object's turn, as the block would
+//! (`target_scan::PassiveScanWorld::take`).
+//!
 //! The team step batches one direct call: a patrolling team's leader
 //! (`TeamClass::Script_Patrol_To_Waypoint`, `0x006ECDDF..0x006ECE06`) scans
 //! with mask 1 around a copy of its Location when its team's scan is due.
@@ -251,6 +256,7 @@ impl ScannerKey {
     fn of(
         occupancy: &OccupancyGrid,
         entities: &EntityStore,
+        bombs: &crate::sim::bomb::BombList,
         voxel_anims: &VoxelAnimStore,
         interner: &StringInterner,
         terrain_objects: &TerrainObjectStore,
@@ -293,6 +299,7 @@ impl ScannerKey {
             fire: FireSubject {
                 occupancy,
                 entities,
+                bombs,
                 voxel_anims,
                 interner,
                 terrain_objects,
@@ -340,6 +347,7 @@ impl PassScans<'_> {
         occupancy: &OccupancyGrid,
         raw_occupation: &RawCellOccupationGrid,
         entities: &EntityStore,
+        bombs: &crate::sim::bomb::BombList,
         voxel_anims: &VoxelAnimStore,
         interner: &StringInterner,
         type_tech_levels: &TypeTechLevels,
@@ -361,8 +369,9 @@ impl PassScans<'_> {
     ) -> Option<ScanAnswer> {
         // Only the Logic list's objects take a turn.
         let id = *logic.as_slice().get(index)?;
-        let (entity, quiet) = entities.get_and_quiet(id)?;
-        if !scan_may_be_due(entity, self.now) {
+        let (slot, entity, quiet) = entities.get_in_hot_slot_and_quiet(id)?;
+        let passive_scan = entities.passive_scan_at(slot);
+        if !scan_may_be_due(entity, passive_scan, self.now) {
             return None;
         }
         self.scan(
@@ -372,6 +381,7 @@ impl PassScans<'_> {
             occupancy,
             raw_occupation,
             entities,
+            bombs,
             voxel_anims,
             interner,
             type_tech_levels,
@@ -395,6 +405,7 @@ impl PassScans<'_> {
                 scan_ahead(
                     occupancy,
                     entities,
+                    bombs,
                     voxel_anims,
                     interner,
                     terrain_objects,
@@ -410,6 +421,7 @@ impl PassScans<'_> {
                     planning,
                     id,
                     entity,
+                    passive_scan,
                     quiet,
                     self.rules,
                     self.overlay_registry,
@@ -429,6 +441,7 @@ impl PassScans<'_> {
         occupancy: &OccupancyGrid,
         raw_occupation: &RawCellOccupationGrid,
         entities: &EntityStore,
+        bombs: &crate::sim::bomb::BombList,
         voxel_anims: &VoxelAnimStore,
         interner: &StringInterner,
         type_tech_levels: &TypeTechLevels,
@@ -468,6 +481,7 @@ impl PassScans<'_> {
                 occupancy,
                 raw_occupation,
                 entities,
+                bombs,
                 voxel_anims,
                 interner,
                 type_tech_levels,
@@ -506,6 +520,7 @@ impl PassScans<'_> {
                 key: ScannerKey::of(
                     occupancy,
                     entities,
+                    bombs,
                     voxel_anims,
                     interner,
                     terrain_objects,
@@ -614,6 +629,7 @@ pub(crate) fn answer_batched_direct_scans(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
     type_tech_levels: &TypeTechLevels,
@@ -655,6 +671,7 @@ pub(crate) fn answer_batched_direct_scans(
             occupancy,
             raw_occupation,
             entities,
+            bombs,
             voxel_anims,
             interner,
             type_tech_levels,
@@ -735,6 +752,7 @@ pub(in crate::sim::world) fn release_batched_scan_pick(
 fn scan_ahead(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -750,6 +768,7 @@ fn scan_ahead(
     planning: &PlanningState,
     id: u64,
     entity: &GameEntity,
+    passive_scan: crate::sim::world::PassiveScan,
     quiet: bool,
     rules: &RuleSet,
     overlay_registry: Option<&OverlayTypeRegistry>,
@@ -782,10 +801,14 @@ fn scan_ahead(
         return Some((ScanMission::Hunt, None));
     }
     let unheld = entity.attack_target.target().is_none();
-    let scans = match super::target_scan::targeting_slot(entity, session.binary_frame()) {
+    let scans = match super::target_scan::targeting_slot(
+        entity,
+        passive_scan,
+        session.binary_frame(),
+    ) {
         TargetingSlot::Skip => false,
         TargetingSlot::ArrivalHandler => matches!(
-            foot_arrival_step(occupancy, entities, voxel_anims, interner, terrain_objects, session, fog, alliances, active_wave_links, houses, terrain, overlays, power_states, id, rules, overlay_registry),
+            foot_arrival_step(occupancy, entities, bombs, voxel_anims, interner, terrain_objects, session, fog, alliances, active_wave_links, houses, terrain, overlays, power_states, id, rules, overlay_registry),
             Some(ArrivalStep::Scan { drop_tarcom, .. }) if drop_tarcom || unheld
         ),
         TargetingSlot::PassiveAcquire => {
@@ -793,6 +816,7 @@ fn scan_ahead(
                 && passive_acquire_gate(
                     occupancy,
                     entities,
+                    bombs,
                     voxel_anims,
                     interner,
                     terrain_objects,
@@ -840,6 +864,7 @@ fn scanner_allies(
 pub(super) fn take_batched_scan(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -866,84 +891,120 @@ pub(super) fn take_batched_scan(
         .ok()?;
     let slot = &mut batch.answers[index].1;
     // Another scan of the object leaves the answer for its own.
-    if !slot.as_ref().is_some_and(|answer| {
+    let answer = slot.as_mut().filter(|answer| {
         (answer.call, answer.mask, answer.scan_coord) == (call, mask, scan_coord)
-    }) {
-        return None;
-    }
-    let answer = slot.take()?;
-    let released = answer
-        .outcome
-        .object()
-        .is_some_and(|pick| batch.released.contains(&pick))
-        || (batch.blink_started && answer.outcome.met_idle_disguise());
-    let scanner = entities.get(id)?;
-    let obj = entity_object_type(interner, scanner, rules)?;
-    if released
-        || ScannerKey::of(
-            occupancy,
-            entities,
-            voxel_anims,
-            interner,
-            terrain_objects,
-            session,
-            alliances,
-            active_wave_links,
-            teams,
-            houses,
-            terrain,
-            overlays,
-            power_states,
-            scanner,
-            obj,
-            rules,
-        ) != answer.key
-    {
-        return None;
-    }
-    if let Some(pick) = answer.outcome.object() {
-        let pick_house = entities.get(pick).map(|pick| {
-            (
-                pick.owner(),
-                scanner_allies(interner, alliances, scanner, pick.owner()),
-            )
-        });
-        if pick_house != answer.pick_house {
-            return None;
-        }
-        let check_range = mask == ScanMission::Guard;
-        let refused = match selected_weapon_fire_error(
-            occupancy,
-            entities,
-            voxel_anims,
-            interner,
-            terrain_objects,
-            session,
-            fog,
-            alliances,
-            active_wave_links,
-            houses,
-            terrain,
-            overlays,
-            power_states,
-            rules,
-            id,
-            TargetKind::Entity(pick),
-            check_range,
-        ) {
-            FireError::Illegal | FireError::Cant => true,
-            FireError::Range => check_range,
-            _ => false,
+    })?;
+    // The answer is checked where it lies and only a kept answer's outcome
+    // moves out; the scan takes it either way.
+    let holds = 'holds: {
+        let released = answer
+            .outcome
+            .object()
+            .is_some_and(|pick| batch.released.contains(&pick))
+            || (batch.blink_started && answer.outcome.met_idle_disguise());
+        let Some(scanner) = entities.get(id) else {
+            break 'holds false;
         };
-        if refused {
-            return None;
+        let Some(obj) = entity_object_type(interner, scanner, rules) else {
+            break 'holds false;
+        };
+        if released
+            || ScannerKey::of(
+                occupancy,
+                entities,
+                bombs,
+                voxel_anims,
+                interner,
+                terrain_objects,
+                session,
+                alliances,
+                active_wave_links,
+                teams,
+                houses,
+                terrain,
+                overlays,
+                power_states,
+                scanner,
+                obj,
+                rules,
+            ) != answer.key
+        {
+            break 'holds false;
         }
-    }
+        if let Some(pick) = answer.outcome.object() {
+            let pick_house = entities.get(pick).map(|pick| {
+                (
+                    pick.owner(),
+                    scanner_allies(interner, alliances, scanner, pick.owner()),
+                )
+            });
+            if pick_house != answer.pick_house {
+                break 'holds false;
+            }
+            let check_range = mask == ScanMission::Guard;
+            let refused = match selected_weapon_fire_error(
+                occupancy,
+                entities,
+                bombs,
+                voxel_anims,
+                interner,
+                terrain_objects,
+                session,
+                fog,
+                alliances,
+                active_wave_links,
+                houses,
+                terrain,
+                overlays,
+                power_states,
+                rules,
+                id,
+                TargetKind::Entity(pick),
+                check_range,
+            ) {
+                FireError::Illegal | FireError::Cant => true,
+                FireError::Range => check_range,
+                _ => false,
+            };
+            if refused {
+                break 'holds false;
+            }
+        }
+        true
+    };
+    let outcome = holds.then(|| std::mem::take(&mut answer.outcome));
+    *slot = None;
     #[cfg(test)]
     {
-        scan_batch_slot.as_mut().unwrap().used += 1;
+        if outcome.is_some() {
+            scan_batch_slot.as_mut().unwrap().used += 1;
+        }
     }
-    Some(answer.outcome)
+    outcome
+}
+
+/// Whether this pass answered `id`'s turn scan by `mask` around `scan_coord`
+/// (`None`: its own coordinate) and the answer picked nothing. The answer
+/// stays for the scan to take ([`take_batched_scan`]), which checks that the
+/// scanner still stands as it did.
+pub(super) fn turn_scan_finds_nothing(
+    scan_batch: Option<&ScanBatch>,
+    id: u64,
+    mask: ScanMission,
+    scan_coord: Option<[i32; 3]>,
+) -> bool {
+    let Some(batch) = scan_batch else {
+        return false;
+    };
+    batch
+        .answers
+        .binary_search_by_key(&id, |&(scanner, _)| scanner)
+        .ok()
+        .and_then(|index| batch.answers[index].1.as_ref())
+        .is_some_and(|answer| {
+            (answer.call, answer.mask, answer.scan_coord) == (ScanCall::Turn, mask, scan_coord)
+                && answer.outcome.target().is_none()
+        })
 }
 
 /// Answers scans took.
@@ -962,7 +1023,11 @@ pub(crate) fn batched_scans_used(
 /// [`Simulation::scan_ahead`] foresees needs one of these, so the pass skips
 /// an object that fails them before its type lookup and the handlers' own
 /// lookups (VERA-only; the same answers).
-fn scan_may_be_due(entity: &GameEntity, now: u32) -> bool {
+fn scan_may_be_due(
+    entity: &GameEntity,
+    passive_scan: crate::sim::world::PassiveScan,
+    now: u32,
+) -> bool {
     use crate::sim::mission::MissionType;
     let unheld = entity.attack_target.target().is_none();
     let handler_scans = unheld
@@ -976,7 +1041,7 @@ fn scan_may_be_due(entity: &GameEntity, now: u32) -> bool {
         )
         && entity.mission_handler_due(now);
     handler_scans
-        || match super::target_scan::targeting_slot(entity, now) {
+        || match super::target_scan::targeting_slot(entity, passive_scan, now) {
             TargetingSlot::Skip => false,
             TargetingSlot::ArrivalHandler => true,
             TargetingSlot::PassiveAcquire => unheld,

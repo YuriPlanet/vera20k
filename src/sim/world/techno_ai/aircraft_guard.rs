@@ -143,6 +143,7 @@ pub(crate) fn house_nearest_bridge_unit(
     terrain: Option<&ResolvedTerrainGrid>,
     house: InternedId,
     coord: [i32; 3],
+    ra2: bool,
 ) -> Option<u64> {
     let center = ((coord[0] / 256) as i16, (coord[1] / 256) as i16);
     let mut best = None;
@@ -173,7 +174,7 @@ pub(crate) fn house_nearest_bridge_unit(
         }
         let there = crate::sim::movement::ground_pose::object_get_coords(unit, terrain);
         let there = [there.x, there.y, there.z];
-        if !house_outside_zones(houses, terrain, owner, there)
+        if !house_outside_zones(houses, terrain, owner, there, ra2)
             || air_movement::current_fly_height(unit, terrain) < BRIDGE_TARGET_MIN_HEIGHT
             || unit.cloak().is_some_and(|cloak| cloak.is_fully_cloaked())
         {
@@ -344,6 +345,7 @@ impl GuardHost for WorldGuard<'_> {
             self.sim.map.resolved_terrain.as_ref(),
             entity.owner(),
             [coord.x, coord.y, coord.z],
+            self.rules.ra2(),
         ) else {
             return;
         };

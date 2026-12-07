@@ -164,10 +164,11 @@ pub(crate) fn open_alliance_walks(
                 || walks.edge_maps.contains(house)
         };
         // A map that hears cell notifications hands them to receivers
-        // beyond the maps: walk every map with it.
+        // beyond the maps: walk every map with it. A Wasm module seat's map
+        // hears none, so it walks alone.
         if quiet
             && paranoid.unsettled.is_some()
-            && !any_fog_client(session, &*houses, reveal_viewers, walked)
+            && !any_notified_fog_client(session, &*houses, reveal_viewers, walked)
         {
             let maps: Vec<_> = houses.order().iter().copied().filter(walked).collect();
             walks.journaled = !maps.is_empty();
@@ -323,7 +324,9 @@ pub(crate) fn initialize_scenario_sight(
     triggers: &TriggerRuntime,
     mut context: UninitContext<'_>,
 ) {
-    let viewers = represented_player_maps(session, &*houses);
+    let mut viewers = represented_player_maps(session, &*houses);
+    // VERA-only: the Wasm module seats' maps take the same first walk.
+    add_module_seats(&mut viewers, &*houses);
     for viewer in viewers {
         walk_map_sight(
             playfield_bounds,
@@ -514,6 +517,16 @@ pub(super) fn walk_map_sight(
                     viewers[index],
                 ),
             )
+        });
+        // VERA-only: a Wasm module seat is the player of its own map
+        // (`fog_viewers`), so its own object takes the Human arm there; a
+        // house knows its own objects.
+        let human_viewer = human_viewer.or_else(|| {
+            houses
+                .is_module_seat(owner)
+                .then(|| viewers.iter().position(|&viewer| viewer == owner))
+                .flatten()
+                .map(|index| (index, true))
         });
         if structure {
             let mut reveal_to_all = None;
@@ -710,6 +723,133 @@ pub(super) fn walk_map_sight(
     }
 }
 
+impl Simulation {
+    /// [`admit_module_seat_sight`] on the world's owners.
+    pub(crate) fn admit_module_seat_sight(&mut self, seat: InternedId, rules: &RuleSet) {
+        admit_module_seat_sight(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &self.interner,
+            &self.session,
+            &mut self.fog,
+            &self.house_alliances,
+            &mut self.houses,
+            &self.reveal_viewers,
+            &self.map.path_grid,
+            &self.map.resolved_terrain,
+            &mut self.map.native_allocated_cell_cursor,
+            &mut self.dirty_cells,
+            &mut self.power_states,
+            &self.trigger_runtime,
+            seat,
+            rules,
+        )
+    }
+
+    /// The end of a load: each Wasm module seat whose map the save does not
+    /// hold takes it, as a house claimed during the match does
+    /// ([`admit_module_seat_sight`]). A save written before seat sight
+    /// (RFC 0001 0.4.1) holds a claim but no map for its house; a later save
+    /// holds a map for every seat whose sight ever reached one.
+    pub(crate) fn admit_unmapped_module_seats(&mut self, rules: &RuleSet) {
+        let unmapped: Vec<_> = self
+            .houses
+            .module_seats()
+            .iter()
+            .copied()
+            .filter(|seat| !self.fog.by_owner().contains_key(seat))
+            .collect();
+        for seat in unmapped {
+            self.admit_module_seat_sight(seat, rules);
+        }
+    }
+}
+
+/// A House that just became a Wasm module seat (RFC 0001 6i,
+/// `ext_modules::claims`) takes on its new map what a player's map holds:
+/// the same `Map4ADCD0` walk a whole-map transition runs ([`walk_map_sight`]
+/// on that map alone), so its own objects, allies' buildings under
+/// `AllyReveal=`, `RevealToAll=` buildings and hostile gaps reach it, and the
+/// whole map when the house's map is clear. Sources the map already holds
+/// take no part. Its cell changes notify nothing ([`reveal_notifies_viewer`]).
+///
+/// [`reveal_notifies_viewer`]: crate::sim::world::reveal_notifies_viewer
+pub(crate) fn admit_module_seat_sight(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &mut FogState,
+    alliances: &HouseAlliances,
+    houses: &mut Houses,
+    reveal_viewers: &RevealViewers,
+    path_grid_slot: &Option<std::sync::Arc<crate::sim::pathfinding::PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    native_allocated_cell_cursor_slot: &mut Option<
+        crate::map::resolved_terrain::NativeAllocatedCellCursor,
+    >,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    seat: InternedId,
+    rules: &RuleSet,
+) {
+    if fog.width() == 0 || fog.height() == 0 {
+        // No map yet: the objects placed later reveal as they unlimbo.
+        return;
+    }
+    walk_map_sight(
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        session,
+        fog,
+        alliances,
+        houses,
+        reveal_viewers,
+        path_grid_slot,
+        resolved_terrain,
+        dirty_cells,
+        power_states,
+        triggers,
+        UninitContext::new(rules),
+        false,
+        Some(&[seat]),
+        false,
+    );
+    // A house whose map is clear (a Spy Satellite online, a Reveal crate)
+    // takes the whole map as its seat map, as `MapClass::Reveal` gave a
+    // player's.
+    if houses.get(&seat).is_some_and(|house| house.map_is_clear()) {
+        reveal_map_for_owner(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            session,
+            fog,
+            alliances,
+            houses,
+            reveal_viewers,
+            path_grid_slot,
+            resolved_terrain,
+            native_allocated_cell_cursor_slot,
+            dirty_cells,
+            power_states,
+            triggers,
+            seat,
+            rules,
+        );
+    }
+}
+
 /// The ground levels a reveal under `config` tests its cells' line of
 /// sight against (`Cell+0x11B`, read at `0x00567CB5`): none unless
 /// `RevealByHeight=`. A handle on the current path grid, which keeps the
@@ -830,6 +970,7 @@ pub(crate) fn reveal_sight_to_current_house(
         {
             continue;
         }
+        let _seat = seat_map_walk(session, &*houses, context.terrain().or(terrain), viewer);
         reveal_sight_for_house(
             playfield_bounds,
             playfield_size_height,
@@ -983,6 +1124,7 @@ pub(crate) fn rereveal_sight_to_current_house(
         {
             continue;
         }
+        let _seat = seat_map_walk(session, &*houses, terrain, client);
         rereveal_sight_for_house(
             playfield_bounds,
             playfield_size_height,

@@ -38,14 +38,14 @@ use super::visibility::{RadarRegistrationVisibilityFacts, radar_cell_shrouded};
 const TRACKER_BUCKET_COUNT: usize = 256;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct RadarTrackerEntry {
+pub struct RadarTrackerEntry {
     pub stable_id: u64,
     pub x: i32,
     pub y: i32,
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(super) struct RadarProjectionFacts {
+pub struct RadarProjectionFacts {
     pub native_surface: Option<NativeRadarSurfaceGeometry>,
     pub world_origin_x: f32,
     pub world_origin_y: f32,
@@ -92,7 +92,7 @@ impl RadarProjectionFacts {
     }
 }
 
-pub(super) fn radar_entity_owner_color(
+pub fn radar_entity_owner_color(
     entity: &impl crate::render::snapshot::SnapshotObject,
     interner: Option<&crate::sim::intern::StringInterner>,
     house_colors: &HouseColorMap,
@@ -156,7 +156,7 @@ pub(super) fn radar_combat_flash_inverts(
 
 /// RenderCellPixel's test of one tracker entry. `pixel_cell` is the cell its
 /// inverse (`0x00655CB8..0x00655D03`) names for the entry's pixel.
-pub(super) fn radar_pixel_candidate_eligible(
+pub fn radar_pixel_candidate_eligible(
     entry: RadarTrackerEntry,
     frame: &impl crate::render::snapshot::SnapshotObjects,
     houses: &crate::sim::houses::Houses,
@@ -224,7 +224,7 @@ struct RadarObjectCache {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct RadarObjectUpdate {
+pub struct RadarObjectUpdate {
     pub stable_id: u64,
     pub owner: InternedId,
     pub origin: (i32, i32),
@@ -252,7 +252,7 @@ pub(super) struct RadarObjectUpdate {
 /// the fresh pixel lies off the surface, and always for Buildings, whose
 /// cached pixel the tracker may test instead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct RadarSurfaceEdge {
+pub struct RadarSurfaceEdge {
     pub size: (i32, i32),
     pub in_playfield_origin: Option<(i32, i32)>,
 }
@@ -264,7 +264,7 @@ impl RadarSurfaceEdge {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct RadarSensedPresentationEvent {
+pub struct RadarSensedPresentationEvent {
     pub stable_id: u64,
     pub out_code: u8,
     pub cell: (u16, u16),
@@ -275,12 +275,13 @@ pub(super) struct RadarSensedPresentationEvent {
 /// it. Bucket order is observable because `RenderCellPixel @ 0x00655C50`
 /// selects the first eligible exact-coordinate entry.
 #[derive(Debug, Clone)]
-pub(super) struct RetainedRadarTracker {
+pub struct RetainedRadarTracker {
     buckets: Vec<Vec<RadarTrackerEntry>>,
     /// By stable id. Its order reaches nothing: stale objects' entries leave
     /// the same buckets in whatever order they are removed.
     objects: LookupMap<u64, RadarObjectCache>,
     action40_building_tail_pending: bool,
+    dirty_pixels: Vec<(i32, i32)>,
 }
 
 /// `RadarClass::CreateTracker @ 0x006558D0` (its sole caller is the random
@@ -293,6 +294,7 @@ impl Default for RetainedRadarTracker {
             buckets: vec![Vec::new(); TRACKER_BUCKET_COUNT],
             objects: LookupMap::default(),
             action40_building_tail_pending: false,
+            dirty_pixels: Vec::new(),
         }
     }
 }
@@ -310,6 +312,7 @@ impl RetainedRadarTracker {
             cache.registered = false;
             cache.pixels.clear();
         }
+        self.dirty_pixels.clear();
         self.action40_building_tail_pending = true;
     }
 
@@ -320,11 +323,16 @@ impl RetainedRadarTracker {
             bucket.clear();
         }
         self.objects.clear();
+        self.dirty_pixels.clear();
         self.action40_building_tail_pending = false;
     }
 
     pub fn take_action40_building_tail_pending(&mut self) -> bool {
         std::mem::take(&mut self.action40_building_tail_pending)
+    }
+
+    pub fn take_dirty_pixels(&mut self) -> Vec<(i32, i32)> {
+        std::mem::take(&mut self.dirty_pixels)
     }
 
     /// Remove objects which no longer exist or have reached an unregistering
@@ -457,6 +465,7 @@ impl RetainedRadarTracker {
         for &(x, y) in pixels {
             let entry = RadarTrackerEntry { stable_id, x, y };
             if self.add(entry, local_front) {
+                self.dirty_pixels.push((x, y));
                 inserted.push((x, y));
             }
         }
@@ -483,6 +492,7 @@ impl RetainedRadarTracker {
                 .position(|entry| entry.stable_id == stable_id && entry.x == x && entry.y == y)
             {
                 bucket.remove(index);
+                self.dirty_pixels.push((x, y));
             }
         }
         cache.registered = false;

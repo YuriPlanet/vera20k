@@ -42,7 +42,9 @@
 //! base coordinate instead (`0x00506329..0x0050640D`, [`SiteKey::InnerBase`]).
 //! Under Ares, `[BuildingType] AIInnerBase=` decides that in place of
 //! `CloakGenerator=` (HouseClass_FindPlaceToBuild_Evaluate, Ares.dll
-//! 10023860, hook 0x506306). RESIDUAL (a game read the stock way): the
+//! 10023860, hook 0x506306). Original RA2 takes it for a `CloakGenerator=`
+//! type from its own centre coordinate (`0x004F05F7..0x004F069F`).
+//! RESIDUAL (a game read the stock way): the
 //! inner-base key is not taken, so a `CloakGenerator=` type takes the
 //! ordinary key. No retail BuildingType sets the key
 //! (`ai_base_building_tests.rs` checks the retail rules).
@@ -236,25 +238,21 @@ pub(crate) fn find_base_building_site(
         .map(|&packed| unpack_base_plan_cell(packed))
         .collect();
     let (width, height) = foundation_size(ty);
-    // Ares 3.0 10023860 (hook 0x506306): `AIInnerBase.Get(CloakGenerator)`
-    // replaces the `CloakGenerator=` test.
-    let key = if rules.ares_form() && ty.building_type_ext().ai_inner_base(ty.cloak_generator) {
-        let origin = house.base_origin();
-        let base = if origin == (0, 0) {
-            [0, 0, 0]
-        } else {
-            let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
-            let coord = crate::sim::movement::target_cell_coord(origin.0, origin.1, cells.as_ref());
-            [coord.x, coord.y, coord.z]
-        };
-        SiteKey::InnerBase { base }
+    let key = inner_base(rules, ty, house, terrain).map_or(key, |base| SiteKey::InnerBase { base });
+    let center = if ty.refinery
+        && house.commander_expands_bases(rules)
+        && house.build_const_order().len() > 1
+    {
+        richest_yard_cell(entities, house, terrain)
+            .map(signed)
+            .unwrap_or_else(|| signed(house.base_plan_center()))
     } else {
-        key
+        signed(house.base_plan_center())
     };
     ordinary_site(
         &mut world,
         &SiteSearch {
-            center: signed(house.base_plan_center()),
+            center,
             origin: signed(house.base_origin()),
             perimeter: &perimeter,
             spacing: rules.ai_base_spacing,
@@ -265,6 +263,80 @@ pub(crate) fn find_base_building_site(
             key,
         },
     )
+}
+
+/// For VERA commander houses (`ExpandBases=yes`) with multiple Construction
+/// Yards, picks the live yard with the most remaining ore within 18 cells so
+/// new Refineries place beside an ore-rich expansion rather than a depleted
+/// main base or a coastal shipyard hub.
+fn richest_yard_cell(
+    entities: &EntityStore,
+    house: &crate::sim::house_state::HouseState,
+    terrain: Option<&ResolvedTerrainGrid>,
+) -> Option<(u16, u16)> {
+    let terrain = terrain?;
+    let ore = crate::rules::terrain_rules::LandType::Tiberium.as_index();
+    let mut best: Option<(u32, (u16, u16))> = None;
+    for &yard_id in house.build_const_order() {
+        let Some(yard) = entities.get(yard_id) else {
+            continue;
+        };
+        if !yard.is_alive() || yard.in_limbo() {
+            continue;
+        }
+        let cell = (yard.position.rx(), yard.position.ry());
+        let mut count = 0u32;
+        let x0 = cell.0.saturating_sub(18);
+        let y0 = cell.1.saturating_sub(18);
+        let x1 = cell.0.saturating_add(18).min(terrain.width().saturating_sub(1));
+        let y1 = cell.1.saturating_add(18).min(terrain.height().saturating_sub(1));
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                let dx = i32::from(x) - i32::from(cell.0);
+                let dy = i32::from(y) - i32::from(cell.1);
+                if dx * dx + dy * dy <= 18 * 18
+                    && terrain.cell(x, y).is_some_and(|c| c.land_type == ore)
+                {
+                    count += 1;
+                }
+            }
+        }
+        if count > 0 && best.is_none_or(|(top, _)| count > top) {
+            best = Some((count, cell));
+        }
+    }
+    best.map(|(_, cell)| cell)
+}
+
+/// The base an inner-base type keys its sites by ([`SiteKey::InnerBase`]),
+/// or `None` for the caller's key. Original RA2 takes the inner-base key for
+/// a `CloakGenerator=` type (`+0x1361`, game.exe `0x004F05F7..0x004F069F`)
+/// from its own centre coordinate ([`HouseState::ra2_center_coord`]: the
+/// centre's own height, 0). gamemd takes it only under Ares, where
+/// `AIInnerBase.Get(CloakGenerator)` replaces the `CloakGenerator=` test
+/// (Ares 3.0 10023860, hook 0x506306), from its base cell's GetCoords.
+///
+/// [`HouseState::ra2_center_coord`]: crate::sim::house_state::HouseState::ra2_center_coord
+fn inner_base(
+    rules: &RuleSet,
+    ty: &ObjectType,
+    house: &crate::sim::house_state::HouseState,
+    terrain: Option<&ResolvedTerrainGrid>,
+) -> Option<[i32; 3]> {
+    if rules.ra2() {
+        return ty.cloak_generator.then(|| house.ra2_center_coord());
+    }
+    if !(rules.ares_form() && ty.building_type_ext().ai_inner_base(ty.cloak_generator)) {
+        return None;
+    }
+    let origin = house.base_origin();
+    Some(if origin == (0, 0) {
+        [0, 0, 0]
+    } else {
+        let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+        let coord = crate::sim::movement::target_cell_coord(origin.0, origin.1, cells.as_ref());
+        [coord.x, coord.y, coord.z]
+    })
 }
 
 /// `HouseClass @ 0x0050B760`: when the admitted rules require it, check for an

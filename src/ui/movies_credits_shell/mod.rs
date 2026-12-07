@@ -8,6 +8,7 @@
 
 mod credits;
 mod movie_list;
+pub use movie_list::{compute_list_layout, compute_wide_list_layout, list_nodes};
 mod page;
 
 pub use credits::{CreditLine, CreditsLayoutFlags, parse_credits};

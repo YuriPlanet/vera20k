@@ -184,14 +184,19 @@ fn retail_balloons_take_their_target_with_vertical_weapons() {
 
 /// A tank with a 4-cell gun, and nothing else.
 fn tank_rules() -> RuleSet {
-    RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+    tank_rules_with("", "")
+}
+
+/// [`tank_rules`] with `tank` keys for the tank and `gun` keys for its gun.
+fn tank_rules_with(tank: &str, gun: &str) -> RuleSet {
+    RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(&format!(
         "[VehicleTypes]\n0=TANK\n\
          [TANK]\nStrength=300\nArmor=heavy\nSpeed=6\nSight=10\nPrimary=TankGun\n\
-         Locomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
-         [TankGun]\nDamage=10\nROF=20\nRange=4\nProjectile=InvisibleAll\nWarhead=HITWH\n\
+         Locomotor={{4A582741-9839-11D1-B709-00A024DDAFD1}}\n{tank}\
+         [TankGun]\nDamage=10\nROF=20\nRange=4\nProjectile=InvisibleAll\nWarhead=HITWH\n{gun}\
          [InvisibleAll]\nInviso=yes\nAA=yes\nAG=yes\n\
          [HITWH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
-    ))
+    )))
     .expect("tank rules")
 }
 
@@ -305,4 +310,75 @@ fn approach_takes_the_first_queued_destination_of_any_kind() {
     assert_eq!(answer, Some(queued[0]));
     assert_eq!(actor.navigation.nav_com(), Some(queued[0]));
     assert_eq!(actor.navigation.nav_queue(), &queued[1..]);
+}
+
+/// The search's In_Range memo answers as reading everything again does: the
+/// same answer, state and stamps on the shared Dummy, for an ordinary tank,
+/// whose candidates share one memo, and a CloseRange= one, whose candidates
+/// keep nothing. A gun whose MinimumRange= every candidate is inside asks
+/// In_Range of each candidate in turn. With its cell unallocated and an
+/// exact point, what the search reads of the target meets the Dummy; there a
+/// memo that kept those reads would leave out stamps, which the comparison
+/// sees.
+#[test]
+fn the_approach_search_memo_answers_as_reading_again() {
+    for (tank, gun) in [
+        ("", ""),
+        ("", "MinimumRange=6\n"),
+        ("CloseRange=yes\n", ""),
+        ("CloseRange=yes\n", "MinimumRange=6\n"),
+    ] {
+        let rules = tank_rules_with(tank, gun);
+        for unallocated in [false, true] {
+            let search = |keep: Option<bool>| {
+                let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x4D5F6F);
+                let spawn = |sim: &mut Simulation, owner: &str, rx: u16| {
+                    sim.spawn_object_at_height("TANK", owner, rx, 10, 0, 0, &rules)
+                        .expect("tank spawns")
+                };
+                let mover = spawn(&mut sim, "Americans", 4);
+                let enemy = spawn(&mut sim, "Russians", 20);
+                if unallocated {
+                    let terrain = sim.map.resolved_terrain.as_mut().unwrap();
+                    let (width, height) = (terrain.width(), terrain.height());
+                    let allocated: Vec<(u16, u16)> = (0..height)
+                        .flat_map(|y| (0..width).map(move |x| (x, y)))
+                        .filter(|&cell| cell != (20, 10))
+                        .collect();
+                    terrain.test_set_native_allocated_cells(&allocated);
+                    sim.substrate
+                        .entities
+                        .get_mut(enemy)
+                        .unwrap()
+                        .position
+                        .set_exact_z_leptons_for_test(Some(0));
+                }
+                sim.substrate
+                    .entities
+                    .get_mut(mover)
+                    .unwrap()
+                    .attack_target
+                    .set_for_test(Some(combat::TargetKind::Entity(enemy)));
+                let dummy = sim
+                    .map
+                    .resolved_terrain
+                    .as_ref()
+                    .unwrap()
+                    .shared_cell_dummy();
+                let (answer, stamps) = in_range::with_forced_keep(keep, || {
+                    dummy.trace_stamps(|| {
+                        sim.approach_foot_target(mover, &rules, None, &mut FrameEffects::default())
+                    })
+                });
+                (answer, stamps, sim.state_hash())
+            };
+            let again = search(Some(false));
+            let name = format!("{tank:?} {gun:?}, unallocated {unallocated}");
+            assert!(again.0.is_ok(), "{name}: {:?}", again.0);
+            assert_eq!(search(None), again, "{name}");
+            if unallocated && tank.is_empty() {
+                assert_ne!(search(Some(true)), again, "{name}: keeping every read");
+            }
+        }
+    }
 }

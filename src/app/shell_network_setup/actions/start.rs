@@ -22,7 +22,7 @@ pub(super) fn request_start(
     maps: &Maps,
     match_state: &mut MatchState,
     rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    shell_rules: &mut crate::app::shell_rules::ShellRules,
     process_assets: &mut ProcessAssets,
     strings: &Strings,
 ) -> anyhow::Result<()> {
@@ -42,6 +42,23 @@ pub(super) fn request_start(
     // C2 ignores Start while its StartGame request is pending (00B77DEC).
     if super::super::start_phase(frontend.network_setup_protocol.as_ref()).in_progress() {
         return Ok(());
+    }
+    if !crate::app::shell_wol::host_start_rules_ready(
+        frontend.wol.as_ref(),
+        &match_state.session,
+        process_assets,
+    ) {
+        return Ok(());
+    }
+    // Applying a pack can precede the next service poll. Project its Countries
+    // before consulting mode rules or consuming any Random assignments.
+    if match_state.session.room_inis().is_some() {
+        process_assets.refresh_room_countries(
+            true,
+            shell_rules,
+            &mut frontend.skirmish_shell_state,
+            &mut frontend.multiplayer_shell_runtime,
+        );
     }
     if match_state.session.campaign_room().is_some() {
         return request_campaign_start(
@@ -698,7 +715,7 @@ fn queue_lan_go(
     protocol.lan_go = Some(super::super::LanGoWait::HostSending { pending });
 }
 
-/// A direct spawn host's start (docs/spawn.md): the launcher already
+/// A direct spawn host's start (docs/en/spawn.md): the launcher already
 /// validated the roster, teams and map, so only BC's tail runs: LAN start
 /// timing, then GO to every admitted guest. GO's replies, drain and
 /// completion are the ordinary LAN owners'.
@@ -747,14 +764,25 @@ pub(crate) fn begin_external_lan_go(
 /// VERA's shared LAN/online admission allows a human to play the ordinary
 /// skirmish AI without creating another network participant. Observers and
 /// a stale declared AI count cannot stand in for an actual opponent slot,
-/// and players sharing a House count once. VERA's own room (`watch_ai`)
-/// also starts with everyone watching while two or more AI play.
+/// and players sharing a House count once, except in Cooperative: Start
+/// adds its AI rows after this check (mode+68, `0x005C30C0`), so its two
+/// partners count even on one start. VERA's own room (`watch_ai`) also
+/// starts with everyone watching while two or more AI play.
 fn has_minimum_players(launch: &SkirmishLaunchSession, watch_ai: bool) -> bool {
     let houses = launch
         .humans_with_house_leaders()
         .filter(|(index, human, leader)| index == leader && !human.is_observer())
         .count();
-    (houses >= 1 || watch_ai) && houses + launch.opponents.len() >= 2
+    let players = if launch.mode.class.uses_cooperative_setup() {
+        launch
+            .humans
+            .iter()
+            .filter(|human| !human.is_observer())
+            .count()
+    } else {
+        houses
+    };
+    (houses >= 1 || watch_ai) && players + launch.opponents.len() >= 2
 }
 
 fn all_allied(session: &MatchSession) -> bool {
@@ -940,6 +968,31 @@ mod tests {
 
         // VERA shared control: two players on one start are one House.
         launch.humans[0].set_observer(false);
+        assert!(!has_minimum_players(&launch, false));
+    }
+
+    /// Start adds Cooperative's AI rows after this check, so its two
+    /// partners count even when they share one start's House; one alone
+    /// still cannot start, nor can two on one start in Battle.
+    #[test]
+    fn cooperative_partners_on_one_start_may_start() {
+        let mut launch = fixture();
+        launch.mode.class = crate::skirmish_modes::MpModeClass::Cooperative;
+        launch.opponents.clear();
+        launch.humans[0].slot.start_position =
+            crate::skirmish_launch::LaunchStartPosition::Position(0);
+        assert!(!has_minimum_players(&launch, false));
+        let mut partner = launch.local_player().clone();
+        partner.name = "Partner".into();
+        partner.raw_slot_index = Some(1);
+        launch.humans.push(partner);
+        let leaders: Vec<_> = launch
+            .humans_with_house_leaders()
+            .map(|(.., leader)| leader)
+            .collect();
+        assert_eq!(leaders, [0, 0]);
+        assert!(has_minimum_players(&launch, false));
+        launch.mode.class = crate::skirmish_modes::MpModeClass::Battle;
         assert!(!has_minimum_players(&launch, false));
     }
 }

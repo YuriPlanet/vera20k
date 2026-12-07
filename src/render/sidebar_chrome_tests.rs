@@ -11,12 +11,15 @@ use crate::assets::mix_hash::mix_hash;
 use crate::assets::pal_file::Palette;
 use crate::assets::shp_file::ShpFile;
 use crate::render::sidebar_chrome::SidebarTheme;
-use crate::util::config::GameConfig;
 
 fn retail_ra2_dir() -> PathBuf {
     std::env::var_os("RA2_DIR")
         .map(PathBuf::from)
-        .or_else(|| GameConfig::load().ok().map(|config| config.paths.ra2_dir))
+        .or_else(|| {
+            crate::test_fixture::game_config()
+                .ok()
+                .map(|config| config.paths.ra2_dir)
+        })
         .expect("set RA2_DIR or provide config.toml for the ignored retail test")
 }
 
@@ -441,4 +444,17 @@ fn retail_radar_histories_match_original_4912b0_stores() {
             }
         }
     }
+}
+
+#[test]
+fn fourth_side_gets_its_sidebar_without_ares() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::native_processing::RulesLayerStack;
+    use crate::rules::ruleset::RuleSet;
+    let ini = IniFile::from_str("[Sides]\nGDI=x\nNod=x\nThirdSide=x\nFourth=x\n");
+    let processed = RulesLayerStack::new(ini).process().unwrap();
+    let rules = RuleSet::from_processed_rules(&processed).unwrap();
+    assert!(!rules.ares());
+    assert_eq!(super::ares_sidebar_config(&rules, 3), Some((1, false)));
+    assert_eq!(super::ares_sidebar_config(&rules, 0), None);
 }

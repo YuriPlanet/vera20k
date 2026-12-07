@@ -4,7 +4,7 @@
 //! dent the ground, and dented it where a meteor landed; this ports both and
 //! Firestorm's dent (Firestorm 2.0 0x51E950), whose corner engine is the one
 //! gamemd keeps for its random map generator (`map::corner_heights`). See
-//! `docs/terrain-deformation.md`.
+//! `docs/en/terrain-deformation.md`.
 
 use crate::map::bridge_facts::{
     BRIDGE_FLAG_DESTROYED_OR_RAMP, BRIDGE_FLAG_DIRECTION_ZERO, BRIDGE_FLAG_STRUCTURAL,

@@ -19,7 +19,7 @@
 //! (`SidebarFrame::in_window`): each sidebar pixel a block of whole window
 //! pixels. Their cameras stay in sidebar pixels, so every draw lands where
 //! it did and covers its pixels' blocks. The match composition is at the
-//! window's pixels too (`docs/zoom-one-pass.md`), so the copy puts them
+//! window's pixels too (`docs/en/zoom-one-pass.md`), so the copy puts them
 //! there at full size, and the UI drawn after it goes over them.
 //!
 //! The column's text always draws at the window's pixels: in the surface
@@ -507,7 +507,7 @@ impl SidebarSurface {
     /// The touch HUD's copy: only `area` of the column (frame pixels),
     /// where its radar aperture sits, clipped to a rounded rectangle with a
     /// border matching Android's `TouchHud.kt` controls (`cornerRadius = 9f`,
-    /// `setStroke(1, Color.argb(150, 112, 165, 170))`).
+    /// `setStroke(1, hudPalette.border)`).
     #[cfg(any(
         test,
         target_os = "android",
@@ -520,11 +520,12 @@ impl SidebarSurface {
         scale: f32,
         target: (u32, u32),
         area: crate::ui::sidebar::Rect,
+        side: &str,
     ) {
         let rect = area_to_target_rect(scale, target, area);
         self.column
             .surface
-            .draw_framed(queue, pass, rect, TOUCH_HUD_RADAR_FRAME);
+            .draw_framed(queue, pass, rect, touch_hud_frame(side));
     }
 
     /// The frame the surfaces are laid out for.
@@ -537,8 +538,27 @@ impl SidebarSurface {
     }
 }
 
-/// Rounded frame matching `TouchHud.kt`'s `hudBackground`: 9 px corner radius,
-/// 1 px inner stroke in `Color.argb(150, 112, 165, 170)`.
+/// The radar frame in the local side's touch-HUD border colour. The allied
+/// frame is the original cold steel; custom/unknown sides use it too.
+#[cfg(any(
+    test,
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+pub(crate) fn touch_hud_frame(side: &str) -> crate::render::scaled_copy::RoundedFrame {
+    let border_rgba = match side {
+        "soviet" => [198, 124, 118, 150],
+        "yuri" => [174, 134, 198, 150],
+        _ => TOUCH_HUD_RADAR_FRAME.border_rgba,
+    };
+    crate::render::scaled_copy::RoundedFrame {
+        border_rgba,
+        ..TOUCH_HUD_RADAR_FRAME
+    }
+}
+
+/// Default (allied) rounded frame matching `TouchHud.kt`'s `hudBackground`:
+/// 9 px corner radius, 1 px inner stroke in `HudPalette.Allied.border`.
 #[cfg(any(
     test,
     target_os = "android",
@@ -765,6 +785,7 @@ mod tests {
         );
         let target = |format: wgpu::TextureFormat, usage: wgpu::TextureUsages| {
             gpu.device.create_texture(&wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
                 label: None,
                 size: extent(frame_size),
                 mip_level_count: 1,
@@ -1403,6 +1424,20 @@ mod tests {
         assert_eq!(phone_frame.draw_scale(), 3.0);
     }
 
+    #[test]
+    fn touch_hud_frame_border_follows_the_side() {
+        assert_eq!(
+            touch_hud_frame("allied").border_rgba,
+            TOUCH_HUD_RADAR_FRAME.border_rgba
+        );
+        assert_eq!(touch_hud_frame("soviet").border_rgba, [198, 124, 118, 150]);
+        assert_eq!(touch_hud_frame("yuri").border_rgba, [174, 134, 198, 150]);
+        assert_eq!(
+            touch_hud_frame("custom").border_rgba,
+            TOUCH_HUD_RADAR_FRAME.border_rgba
+        );
+    }
+
     /// Touch HUD `composite_area` clips square corners so the battlefield shows
     /// through, and draws the 1 px TouchHud-coloured rounded border inside.
     #[test]
@@ -1424,6 +1459,7 @@ mod tests {
         let target_size = (400u32, 300u32);
         let make_target = |format: wgpu::TextureFormat, usage: wgpu::TextureUsages| {
             gpu.device.create_texture(&wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
                 label: None,
                 size: extent(target_size),
                 mip_level_count: 1,
@@ -1486,7 +1522,7 @@ mod tests {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            surface.composite_area(&gpu.queue, &mut pass, 1.0, target_size, area);
+            surface.composite_area(&gpu.queue, &mut pass, 1.0, target_size, area, "allied");
         }
         let readback = crate::render::frame_readback::PendingTextureReadback::encode(
             &gpu.device,

@@ -39,13 +39,13 @@ use crate::rules::ruleset::RuleSet;
 /// What the map load's and each growth's sprite atlas plan asks of the match:
 /// the object types it fields and the AnimTypes its world draws now.
 #[derive(Debug, Default)]
-pub(crate) struct AnimDemand {
+pub struct AnimDemand {
     /// Upper-case ids of the object types this match fields
     /// ([`match_object_types`]). None leaves nothing to growth: a build with
     /// no match (`build_sprite_atlas`) renders what the desktop build does.
-    pub(crate) match_types: Option<HashSet<String>>,
+    pub match_types: Option<HashSet<String>>,
     /// The types of the AnimClass objects the world holds, as interned.
-    pub(crate) live: BTreeSet<String>,
+    pub live: BTreeSet<String>,
 }
 
 impl AnimDemand {
@@ -53,7 +53,7 @@ impl AnimDemand {
     /// building, [`crate::render::sprite_atlas::deployable_building_types`])
     /// keeps those a match type deploys into and every one not drawn from
     /// picture art alone ([`building_drawn_from_pictures`]).
-    pub(crate) fn collect(
+    pub fn collect(
         sim: &crate::sim::world::Simulation,
         rules: Option<&RuleSet>,
         deploy_targets: &mut Vec<&str>,
@@ -84,7 +84,7 @@ impl AnimDemand {
 /// [`match_object_types`] of `sim`'s match: its houses' countries and the
 /// types of the objects it holds. The overlay and bridge atlases take the
 /// picture rubble of these building types alone ([`keeps_rubble`]).
-pub(crate) fn sim_match_object_types(
+pub fn sim_match_object_types(
     sim: &crate::sim::world::Simulation,
     rules: &RuleSet,
 ) -> HashSet<String> {
@@ -104,7 +104,7 @@ pub(crate) fn sim_match_object_types(
 /// rubble `art` (`build_overlay_presentation`): every SHP rubble, as on the
 /// desktop, and a picture rubble when `match_types` (the match's object
 /// types, upper-case; None takes every one) holds its type.
-pub(crate) fn keeps_rubble(
+pub fn keeps_rubble(
     type_id: &str,
     art: &crate::rules::building_rubble::RubbleArt,
     match_types: Option<&HashSet<String>>,
@@ -117,7 +117,7 @@ pub(crate) fn keeps_rubble(
 /// (`Owner=` takes it, `TechLevel=` is not negative), and, repeatedly, the
 /// types those deploy into, undeploy into or spawn. Prerequisites are not
 /// asked: a house that can ever build a type may build it at any time.
-pub(crate) fn match_object_types<'a>(
+pub fn match_object_types<'a>(
     rules: &RuleSet,
     countries: impl IntoIterator<Item = &'a str>,
     present: impl IntoIterator<Item = &'a str>,
@@ -160,7 +160,7 @@ pub(crate) fn match_object_types<'a>(
 /// `DebrisAnims=`, `DeployingAnim=`, `DeadBodies=` and aircraft trailer, and
 /// its art's building animations (every slot, damaged and garrisoned
 /// variants, and the rules turret row).
-pub(crate) fn object_anim_names(rules: &RuleSet, object: &ObjectType) -> Vec<String> {
+pub fn object_anim_names(rules: &RuleSet, object: &ObjectType) -> Vec<String> {
     let mut names: Vec<&str> = Vec::new();
     names.extend(
         object
@@ -225,13 +225,13 @@ pub(crate) fn object_anim_names(rules: &RuleSet, object: &ObjectType) -> Vec<Str
 }
 
 /// Whether every frame the sprite atlas renders for building `type_id` comes
-/// from picture art (docs/picture-model-art.md): its body declares
+/// from picture art (docs/en/picture-model-art.md): its body declares
 /// `Picture=` with a `Buildup=` picture beside it, and every AnimType of its
 /// building animations (every slot, damaged and garrisoned variants, and the
 /// rules turret row) declares `Picture=` too. Its bib and factory doors
 /// beside the declared `Picture=` are pictures already. A building any of
 /// whose frames come from an SHP is never left to growth.
-pub(crate) fn building_drawn_from_pictures(rules: &RuleSet, type_id: &str) -> bool {
+pub fn building_drawn_from_pictures(rules: &RuleSet, type_id: &str) -> bool {
     let art = rules.art();
     let Some(object) = rules.object(type_id) else {
         return false;
@@ -266,7 +266,7 @@ pub(crate) fn building_drawn_from_pictures(rules: &RuleSet, type_id: &str) -> bo
 /// lists that any object's death or damage draws (`InfantryDeathAnims`-style
 /// `InfDeath` anims, `DeadBodies=`, `OnFire=`, `MetallicDebris=`,
 /// `DamageFireTypes=`) stay eager even when an outside type also names one.
-pub(crate) fn deferred_anims(
+pub fn deferred_anims(
     rules: &RuleSet,
     match_types: &HashSet<String>,
     eager: impl Fn(&str) -> bool,

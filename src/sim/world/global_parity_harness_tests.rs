@@ -69,7 +69,7 @@ pub(super) fn record_replay_diagnostic(
         "actors":actors.iter().map(|actor| serde_json::json!({
             "id":actor.stable_id(),
             "coefficient_bits":actor.navigation.path_threat_coefficient().bits(),
-            "cached_contribution":actor.cached_spatial_threat(),
+            "cached_contribution":sim.substrate.entities.cached_spatial_threat(actor.stable_id()),
             "team_override":sim.team_script_vm.member_avoids_threats(actor.stable_id()),
         })).collect::<Vec<_>>(),
         "team_count":sim.team_script_vm.teams_in_order().count(),
@@ -153,10 +153,11 @@ pub(super) fn print_replay_summary(name: &str, sim: &Simulation) {
         .into_iter()
         .map(|id| {
             let e = sim.substrate.entities.get(id).unwrap();
+            let scan = sim.substrate.entities.passive_scan(id).unwrap();
             serde_json::json!({"id":id,"type":sim.resolve(e.type_ref()),
             "health":e.health.current(),"position":e.position,"mission":e.mission,
             "target":e.attack_target,"nav":e.navigation.nav_com(),
-            "passive_timer":e.passive_scan.timer(),"last_scan":e.passive_scan.last_scan_frame(),
+            "passive_timer":scan.timer(),"last_scan":scan.last_scan_frame(),
             "rearm":e.seldom.rearm_timer.timer()})
         })
         .collect();

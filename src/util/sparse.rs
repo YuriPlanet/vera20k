@@ -28,8 +28,17 @@ impl<T> Sparse<T> {
     /// Whether the value has storage of its own: it was written, or loaded
     /// as something other than the default. A value written back to the
     /// default keeps its storage.
+    #[inline]
     pub fn is_stored(&self) -> bool {
         self.0.is_some()
+    }
+}
+
+impl<T: SparseDefault> Sparse<T> {
+    /// Store `value` out of line only when it differs from the sparse default.
+    #[inline]
+    pub fn from_value(value: T) -> Self {
+        Self((value != *T::sparse_default()).then(|| Box::new(value)))
     }
 }
 
@@ -48,6 +57,7 @@ impl<T: Clone> Clone for Sparse<T> {
 impl<T: SparseDefault> Deref for Sparse<T> {
     type Target = T;
 
+    #[inline]
     fn deref(&self) -> &T {
         match &self.0 {
             Some(value) => value,
@@ -57,8 +67,23 @@ impl<T: SparseDefault> Deref for Sparse<T> {
 }
 
 impl<T: SparseDefault> DerefMut for Sparse<T> {
+    #[inline]
     fn deref_mut(&mut self) -> &mut T {
         self.0.get_or_insert_with(Box::default)
+    }
+}
+
+impl<T: SparseDefault + PartialEq> PartialEq for Sparse<T> {
+    fn eq(&self, other: &Self) -> bool {
+        **self == **other
+    }
+}
+
+impl<T: SparseDefault + Eq> Eq for Sparse<T> {}
+
+impl<T: SparseDefault + std::hash::Hash> std::hash::Hash for Sparse<T> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        (**self).hash(state);
     }
 }
 
@@ -152,5 +177,36 @@ mod tests {
             save_codec::layout::describe::<Sparse<Slots>>().unwrap(),
             save_codec::layout::describe::<Slots>().unwrap()
         );
+    }
+
+    #[test]
+    fn unwritten_and_reset_to_default_compare_and_hash_equal() {
+        use std::hash::{Hash, Hasher};
+
+        #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+        struct Counter {
+            value: i32,
+        }
+
+        impl SparseDefault for Counter {
+            fn sparse_default() -> &'static Self {
+                static DEFAULT: Counter = Counter { value: 0 };
+                &DEFAULT
+            }
+        }
+
+        let hash_of = |value: &Sparse<Counter>| {
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            value.hash(&mut hasher);
+            hasher.finish()
+        };
+
+        let unwritten = Sparse::<Counter>::default();
+        let mut reset = Sparse::<Counter>::default();
+        reset.value = 5;
+        reset.value = 0;
+        assert!(reset.is_stored());
+        assert_eq!(unwritten, reset);
+        assert_eq!(hash_of(&unwritten), hash_of(&reset));
     }
 }

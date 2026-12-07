@@ -10,8 +10,8 @@
 //! - Compute and independent blending become ordered render-target passes in
 //!   the owning renderer.
 //!
-//! wgpu-hal 30 GLES reports no VIEW_FORMATS, storage or compute on WebGL:
-//! https://docs.rs/crate/wgpu-hal/30.0.1/source/src/gles/adapter.rs
+//! wgpu-hal 31 GLES reports no VIEW_FORMATS, storage or compute on WebGL:
+//! https://docs.rs/crate/wgpu-hal/31.0.1/source/src/gles/adapter.rs
 
 use super::gpu::webgl_fallback;
 
@@ -20,7 +20,7 @@ const TABLE_WIDTH: u32 = 1024;
 
 /// `formats` on ordinary devices; none on the fallback, which cannot create
 /// textures with additional view formats.
-pub(crate) fn view_formats<'a>(
+pub fn view_formats<'a>(
     device: &wgpu::Device,
     formats: &'a [wgpu::TextureFormat],
 ) -> &'a [wgpu::TextureFormat] {
@@ -29,10 +29,7 @@ pub(crate) fn view_formats<'a>(
 
 /// Format through which a pass reads or writes the encoded bytes of an sRGB
 /// target: its unorm sibling, or the sRGB format itself on the fallback.
-pub(crate) fn encoded_format(
-    device: &wgpu::Device,
-    format: wgpu::TextureFormat,
-) -> wgpu::TextureFormat {
+pub fn encoded_format(device: &wgpu::Device, format: wgpu::TextureFormat) -> wgpu::TextureFormat {
     if webgl_fallback(device) {
         format
     } else {
@@ -42,7 +39,7 @@ pub(crate) fn encoded_format(
 
 /// The shared sRGB transfer functions from `palette_light.wgsl`, for shaders
 /// that do not already include them.
-pub(crate) fn srgb_wgsl() -> &'static str {
+pub fn srgb_wgsl() -> &'static str {
     let source = include_str!("palette_light.wgsl");
     &source[..source
         .find("fn palette_light(")
@@ -52,7 +49,7 @@ pub(crate) fn srgb_wgsl() -> &'static str {
 /// WebGL2 uniform bindings must be a multiple of 16 bytes; the camera
 /// uniforms are 40 (`CameraUniform`) or 24 (combat light) bytes. On the
 /// fallback each `struct Camera` gains a trailing `vec2f`, reaching 48 or 32.
-pub(crate) fn camera_source(device: &wgpu::Device, source: String) -> String {
+pub fn camera_source(device: &wgpu::Device, source: String) -> String {
     if webgl_fallback(device) {
         pad_camera_structs(&source)
     } else {
@@ -60,7 +57,7 @@ pub(crate) fn camera_source(device: &wgpu::Device, source: String) -> String {
     }
 }
 
-pub(crate) fn pad_camera_structs(source: &str) -> String {
+pub fn pad_camera_structs(source: &str) -> String {
     let mut output = String::with_capacity(source.len());
     let mut rest = source;
     while let Some(start) = rest.find("struct Camera {") {
@@ -75,10 +72,7 @@ pub(crate) fn pad_camera_structs(source: &str) -> String {
 
 /// Initial uniform contents, zero-extended to the size `camera_source`
 /// declares on the fallback.
-pub(crate) fn uniform_bytes<'a>(
-    device: &wgpu::Device,
-    bytes: &'a [u8],
-) -> std::borrow::Cow<'a, [u8]> {
+pub fn uniform_bytes<'a>(device: &wgpu::Device, bytes: &'a [u8]) -> std::borrow::Cow<'a, [u8]> {
     if webgl_fallback(device) && !bytes.len().is_multiple_of(16) {
         let mut padded = bytes.to_vec();
         padded.resize(bytes.len().next_multiple_of(16), 0);
@@ -90,7 +84,7 @@ pub(crate) fn uniform_bytes<'a>(
 
 /// `source` with `from` replaced by `to`. The fallback edits ordinary shader
 /// sources rather than keeping copies, so each edit must still apply.
-pub(crate) fn patch(source: &str, from: &str, to: &str) -> String {
+pub fn patch(source: &str, from: &str, to: &str) -> String {
     assert_eq!(
         source.matches(from).count(),
         1,
@@ -103,7 +97,7 @@ pub(crate) fn patch(source: &str, from: &str, to: &str) -> String {
 /// fallback: applies `edits` (each must apply once) and defines
 /// `fallback_load_encoded` (bytes of a loaded texel) and `fallback_store_encoded`
 /// (output whose stored bytes are the given encoded value).
-pub(crate) fn encoded_shader(source: &str, edits: &[(&str, &str)]) -> String {
+pub fn encoded_shader(source: &str, edits: &[(&str, &str)]) -> String {
     let mut output = String::new();
     if !source.contains("fn srgb_encode(") {
         output.push_str(srgb_wgsl());
@@ -123,7 +117,7 @@ fn fallback_store_encoded(c: vec4f) -> vec4f { return vec4f(srgb_decode(c.rgb), 
 
 /// `source` with every `name[index]` rewritten as `function(index)`, for a
 /// read-only storage array replaced by a texture lookup.
-pub(crate) fn index_calls(source: &str, name: &str, function: &str) -> String {
+pub fn index_calls(source: &str, name: &str, function: &str) -> String {
     let opening = format!("{name}[");
     let mut output = String::with_capacity(source.len());
     let mut rest = source;
@@ -162,13 +156,13 @@ pub(crate) fn index_calls(source: &str, name: &str, function: &str) -> String {
 }
 
 /// WGSL for the texel holding element `index` of a [`table_texture`].
-pub(crate) const TABLE_WGSL: &str = "fn fallback_table_texel(index: u32) -> vec2i {
+pub const TABLE_WGSL: &str = "fn fallback_table_texel(index: u32) -> vec2i {
     return vec2i(i32(index % 1024u), i32(index / 1024u));
 }";
 
 /// A read-only 32-bit table as an `R32Float`/`R32Uint` data texture, read
 /// with `textureLoad(table, fallback_table_texel(index), 0).r`.
-pub(crate) fn table_texture(
+pub fn table_texture(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     label: &str,
@@ -181,7 +175,7 @@ pub(crate) fn table_texture(
 }
 
 /// An uninitialized [`table_texture`] holding at least `capacity` words.
-pub(crate) fn empty_table(
+pub fn empty_table(
     device: &wgpu::Device,
     label: &str,
     format: wgpu::TextureFormat,
@@ -192,6 +186,7 @@ pub(crate) fn empty_table(
         wgpu::TextureFormat::R32Float | wgpu::TextureFormat::R32Uint
     ));
     device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some(label),
         size: wgpu::Extent3d {
             width: TABLE_WIDTH,
@@ -208,12 +203,12 @@ pub(crate) fn empty_table(
 }
 
 /// Words a table texture can hold within the device's 2D size limit.
-pub(crate) fn table_capacity(device: &wgpu::Device) -> usize {
+pub fn table_capacity(device: &wgpu::Device) -> usize {
     TABLE_WIDTH as usize * device.limits().max_texture_dimension_2d as usize
 }
 
 /// Write `words` from the table's first element; whole rows are uploaded.
-pub(crate) fn write_table(queue: &wgpu::Queue, texture: &wgpu::Texture, words: &[u8]) {
+pub fn write_table(queue: &wgpu::Queue, texture: &wgpu::Texture, words: &[u8]) {
     assert_eq!(words.len() % 4, 0);
     let rows = ((words.len() / 4).max(1) as u32).div_ceil(TABLE_WIDTH);
     assert!(rows <= texture.height(), "table upload exceeds its texture");

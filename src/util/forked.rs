@@ -234,6 +234,45 @@ impl<T: Clone> DerefMut for Forked<T> {
     }
 }
 
+/// A table whose entries can be found without adding one, such as the
+/// world's string interner (`sim::intern`). [`Forked::intern`] looks an entry
+/// up through a read and writes the table, noting the write, only to add a
+/// new one, so a fork copies the table only then.
+pub trait InternTable {
+    /// What the table hands back for an entry.
+    type Id;
+    /// Another way to name an entry, such as an id or a name.
+    type Key<'a>: Copy;
+    /// The entry `name` names, without adding one.
+    fn find(&self, name: &str) -> Option<Self::Id>;
+    /// The entry `key` names, without adding one.
+    fn find_key(&self, key: Self::Key<'_>) -> Option<Self::Id>;
+    /// The entry `name` names, added when the table has none.
+    fn insert(&mut self, name: &str) -> Self::Id;
+    /// The entry `key` names, added when the table has none.
+    fn insert_key(&mut self, key: Self::Key<'_>) -> Self::Id;
+}
+
+/// A table field's lookups, which hide the table's own methods of the same
+/// name: a name the table already holds is found through a read.
+impl<T: InternTable + Clone> Forked<T> {
+    /// [`InternTable::insert`], writing only for a new entry.
+    pub fn intern(&mut self, name: &str) -> T::Id {
+        match T::find(self, name) {
+            Some(id) => id,
+            None => T::insert(self, name),
+        }
+    }
+
+    /// [`InternTable::insert_key`], writing only for a new entry.
+    pub fn intern_key(&mut self, key: T::Key<'_>) -> T::Id {
+        match T::find_key(self, key) {
+            Some(id) => id,
+            None => T::insert_key(self, key),
+        }
+    }
+}
+
 impl<T> From<T> for Forked<T> {
     #[inline]
     fn from(value: T) -> Self {

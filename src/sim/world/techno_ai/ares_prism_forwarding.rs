@@ -206,7 +206,7 @@ fn weapon0_flh(
             &fire_coord::FireSource::of_entity(entity),
             object,
             0,
-            (entity.seldom.weapon_burst.index() & 1) as u8,
+            entity.seldom.weapon_burst.index(),
             crate::rules::flh::Flh::default(),
         )
         .coord,
@@ -1323,10 +1323,7 @@ pub(super) fn update_prism(
             }
         }
         DelayedFire::Weapon(slot) => {
-            let weapon = match slot {
-                WeaponSlot::Primary => 0,
-                WeaponSlot::Secondary => 1,
-            };
+            let weapon = slot.index();
             if let Some(target) = sim
                 .substrate
                 .entities
@@ -1335,6 +1332,7 @@ pub(super) fn update_prism(
                 && fire_error_at(
                     &sim.substrate.occupancy,
                     &sim.substrate.entities,
+                    &sim.bombs,
                     &sim.substrate.voxel_anims,
                     &sim.interner,
                     &sim.terrain_objects,

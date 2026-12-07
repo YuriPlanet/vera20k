@@ -352,7 +352,7 @@ fn registered_underscore_building_requests_make_frames_from_buildup_asset() {
 
     use std::sync::atomic::{AtomicU64, Ordering};
     static SEQUENCE: AtomicU64 = AtomicU64::new(0);
-    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target");
+    let root = crate::test_fixture::checkout_root().join("target");
     std::fs::create_dir_all(&root).expect("create workspace SHP fixture root");
     let directory = StoredFrameTestDirectory(root.join(format!(
         "gagate-make-{}-{}",
@@ -651,7 +651,7 @@ fn raw_shp(frames: &[([u32; 2], u8)]) -> Vec<u8> {
 
 /// A real loose SHP frame (indices 0..=255) laid out at (3, 1) on a 262x3
 /// atlas page.
-pub(crate) struct NativePaletteProbe {
+pub struct NativePaletteProbe {
     /// The palette row its indices resolve through ([`ShpPalettes`]).
     pub palette_row: Vec<u8>,
     /// The page's palette indices.
@@ -663,17 +663,17 @@ pub(crate) struct NativePaletteProbe {
 
 /// The synthetic palette `tools/palette_oracle` built its native LightConvert
 /// fixtures from: RGB(index, index * 73 mod 256, 255 - index).
-pub(crate) fn native_probe_rgb(index: u8) -> [u8; 3] {
+pub fn native_probe_rgb(index: u8) -> [u8; 3] {
     [index, index.wrapping_mul(73), 255 - index]
 }
 
 /// The probe page in the native fixtures' palette.
-pub(crate) fn native_palette_probe_page() -> NativePaletteProbe {
+pub fn native_palette_probe_page() -> NativePaletteProbe {
     palette_probe_page(&Palette::from_rgb(native_probe_rgb))
 }
 
 /// Real loose SHP decoding and palette registration, laid out on an atlas page.
-pub(crate) fn palette_probe_page(palette: &Palette) -> NativePaletteProbe {
+pub fn palette_probe_page(palette: &Palette) -> NativePaletteProbe {
     let directory = StoredFrameTestDirectory::new();
     let mut bytes = Vec::new();
     for value in [0u16, 256, 1, 1] {
@@ -986,7 +986,7 @@ fn building_palette_groups_survive_refresh_and_palette_texture_growth() {
                 wgpu::LoadOp::Clear(wgpu::Color::BLACK),
             );
             {
-                let mut pass = crate::app::presentation::sidebar_render::begin_main_load_pass(
+                let mut pass = crate::render::main_pass::begin_main_load_pass(
                     &mut encoder,
                     &color,
                     &depth_view,
@@ -1320,7 +1320,7 @@ fn building_type_bounds_publish_with_color_growth_type_growth_and_abort() {
     assert_eq!(extended.building_type_bounds.len(), 2);
 }
 
-/// VERA-only, experimental (docs/zoom-one-pass.md, "picture streaming"): a
+/// VERA-only, experimental (docs/en/zoom-one-pass.md, "picture streaming"): a
 /// 4x picture's frames reach the atlas's pages at game pixels, one texel
 /// each, and its file is handed on to stream at 4x while zoomed in.
 #[test]

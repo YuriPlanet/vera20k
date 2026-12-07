@@ -56,6 +56,287 @@ fn world_with(rules: RuleSet, seed: u64) -> (Simulation, RuleSet, InternedId) {
     (sim, rules, owner)
 }
 
+fn capture_offline_structure(
+    mode: crate::sim::scenario_session::ScenarioGameMode,
+    passive: bool,
+    derelict: bool,
+    structure: &str,
+) -> Option<(crate::sim::runtime::SimRuntime, InternedId, u64, u64)> {
+    use crate::map::entities::parse_map_entities;
+    use crate::sim::command::Command;
+    use crate::sim::house_state::HouseState;
+    use crate::sim::world::{FrameEffects, TickLane};
+
+    let (mut runtime, owner, original) = retail_barracks_sale_runtime(false, false, 50_000)?;
+    let resources = runtime.resources.clone();
+    let rules = &resources.rules;
+    let sim = &mut runtime.simulation;
+    let neutral = sim.intern("Neutral");
+    let mut house = HouseState::new(neutral, 1, Some(neutral), false, 0, 10);
+    house.set_multiplay_passive_for_test(passive);
+    sim.houses.register(house);
+    let mut map_ini = format!("[Structures]\n0=Neutral,{structure},60,24,23,0,None,0,0,0\n");
+    if derelict {
+        map_ini.push_str("[VeraDerelicts]\n0=yes");
+    }
+    let structures = parse_map_entities(&IniFile::from_str(&map_ini), 4);
+    let captured = sim.next_stable_object_id();
+    assert_eq!(sim.spawn_from_map(&structures, Some(rules)), 1);
+    assert_eq!(sim.entities().get(captured).unwrap().owner(), neutral);
+    assert!(!sim.entities().get(captured).unwrap().building_online());
+    sim.session.set_game_mode(mode);
+    let engineer = sim
+        .spawn_object("SENGINEER", "Russians", 24, 26, 0, rules)
+        .unwrap();
+    assert!(sim.rebuild_dynamic_navigation(rules));
+    assert!(sim.apply_command(
+        "Russians",
+        &Command::CaptureBuilding {
+            engineer_id: engineer,
+            target_building_id: captured
+        },
+        Some(rules)
+    ));
+    for _ in 0..600 {
+        if runtime.simulation.entities().get(captured).unwrap().owner() == owner {
+            break;
+        }
+        runtime
+            .advance_frame(&[], 67, TickLane::Ordinary, &mut FrameEffects::default())
+            .unwrap();
+    }
+    let sim = &mut runtime.simulation;
+    assert_eq!(
+        sim.entities().get(captured).unwrap().owner(),
+        owner,
+        "engineer capture"
+    );
+    Some((runtime, owner, original, captured))
+}
+
+#[test]
+fn offline_authored_enemy_and_campaign_barracks_keep_their_power_state() {
+    use crate::sim::scenario_session::ScenarioGameMode::{Campaign, Skirmish};
+    for (mode, passive, derelict) in [
+        (Skirmish, true, false),
+        (Skirmish, false, true),
+        (Campaign, true, true),
+    ] {
+        let Some((runtime, _, _, captured)) =
+            capture_offline_structure(mode, passive, derelict, "NAHAND")
+        else {
+            return;
+        };
+        assert!(
+            !runtime
+                .simulation
+                .entities()
+                .get(captured)
+                .unwrap()
+                .building_online(),
+            "{mode:?}, passive={passive}, derelict={derelict}"
+        );
+    }
+}
+
+/// #5619: a paid Conscript must exit the captured primary, even when the map
+/// starts that barracks offline and the player already has a working barracks.
+#[test]
+fn captured_derelict_primary_barracks_delivers_infantry() {
+    use crate::sim::command::Command;
+    use crate::sim::scenario_session::ScenarioGameMode::Skirmish;
+    use crate::sim::world::{FrameEffects, TickLane};
+
+    let Some((mut runtime, owner, original, captured)) =
+        capture_offline_structure(Skirmish, true, true, "NAHAND")
+    else {
+        return;
+    };
+    let resources = runtime.resources.clone();
+    let rules = &resources.rules;
+    let sim = &mut runtime.simulation;
+    if !sim.production.is_primary_factory(original) {
+        assert!(sim.apply_command(
+            "Russians",
+            &Command::TogglePrimaryFactory {
+                entity_id: original
+            },
+            Some(rules)
+        ));
+    }
+    assert!(sim.apply_command(
+        "Russians",
+        &Command::TogglePrimaryFactory {
+            entity_id: captured
+        },
+        Some(rules)
+    ));
+    assert!(sim.production.is_primary_factory(captured));
+    assert!(!sim.production.is_primary_factory(original));
+    assert!(sim.apply_command(
+        "Russians",
+        &Command::QueueProduction {
+            type_id: sim.interner.get("E2").unwrap()
+        },
+        Some(rules)
+    ));
+    let category = ProductionCategory::Infantry;
+    let product = sim
+        .production
+        .factories()
+        .view(owner, category)
+        .unwrap()
+        .object
+        .unwrap()
+        .entity_id
+        .unwrap();
+    for _ in 0..1500 {
+        let sim = &mut runtime.simulation;
+        if !sim.entities().get(product).unwrap().lifecycle.in_limbo() {
+            break;
+        }
+        let visits = sim.production.factories().strip_visits_for_test(owner);
+        runtime
+            .advance_frame(
+                &[],
+                67,
+                TickLane::Ordinary,
+                &mut FrameEffects::default().with_production_strip(&visits),
+            )
+            .unwrap();
+    }
+    let sim = &runtime.simulation;
+    let conscript = sim.entities().get(product).unwrap();
+    assert!(!conscript.lifecycle.in_limbo());
+    assert!(sim.houses[&owner].economy().spent_credits() > 0);
+    let exit = (conscript.position.rx(), conscript.position.ry());
+    assert!(
+        exit == (25, 24),
+        "Conscript exited at {exit:?}; captured barracks is at (24,23), original at (14,10)"
+    );
+}
+
+/// #5619: a war factory taken from the passive house must come online and run
+/// the vehicle queue, exactly as the barracks does for infantry.
+#[test]
+fn captured_derelict_primary_factory_builds_vehicles() {
+    use crate::sim::command::Command;
+    use crate::sim::scenario_session::ScenarioGameMode::Skirmish;
+    use crate::sim::world::{FrameEffects, TickLane};
+
+    let Some((mut runtime, owner, _, captured)) =
+        capture_offline_structure(Skirmish, true, true, "NAWEAP")
+    else {
+        return;
+    };
+    let resources = runtime.resources.clone();
+    let rules = &resources.rules;
+    let sim = &mut runtime.simulation;
+    assert!(
+        sim.entities().get(captured).unwrap().building_online(),
+        "a captured derelict war factory comes online"
+    );
+    if !sim.production.is_primary_factory(captured) {
+        assert!(sim.apply_command(
+            "Russians",
+            &Command::TogglePrimaryFactory {
+                entity_id: captured
+            },
+            Some(rules)
+        ));
+    }
+    assert!(sim.production.is_primary_factory(captured));
+    assert!(sim.apply_command(
+        "Russians",
+        &Command::QueueProduction {
+            type_id: sim.interner.get("MTNK").unwrap()
+        },
+        Some(rules)
+    ));
+    let category = ProductionCategory::Vehicle;
+    for _ in 0..600 {
+        let progress = runtime
+            .simulation
+            .production
+            .factories()
+            .view(owner, category)
+            .map_or(0, |view| view.progress);
+        if progress > 0 {
+            break;
+        }
+        runtime
+            .advance_frame(&[], 67, TickLane::Ordinary, &mut FrameEffects::default())
+            .unwrap();
+    }
+    let sim = &runtime.simulation;
+    let view = sim
+        .production
+        .factories()
+        .view(owner, category)
+        .expect("the captured war factory holds the vehicle queue");
+    assert!(
+        view.progress > 0,
+        "the captured war factory must run the vehicle queue"
+    );
+}
+
+/// #5619: a derelict Battle Lab has no factory of its own, so a capture rule
+/// written around factory types leaves it dark — and paying no power for the
+/// tech it still grants. Any derelict must come back online.
+#[test]
+fn captured_derelict_battle_lab_comes_online() {
+    use crate::sim::scenario_session::ScenarioGameMode::Skirmish;
+
+    let Some((runtime, _, _, captured)) = capture_offline_structure(Skirmish, true, true, "NATECH")
+    else {
+        return;
+    };
+    assert!(
+        runtime
+            .simulation
+            .entities()
+            .get(captured)
+            .unwrap()
+            .building_online(),
+        "a captured derelict Battle Lab comes online"
+    );
+}
+
+/// #5619: GoOffline452360 admits only positive drain or `Powered=` types, so
+/// a map `derelict` Construction Yard cannot be darkened at all. It stands
+/// online from the start and needs no capture restore — unlike the barracks,
+/// war factory and Battle Lab, which all drain power.
+#[test]
+fn a_derelict_construction_yard_stands_online() {
+    use crate::map::entities::parse_map_entities;
+    use crate::sim::house_state::HouseState;
+    use crate::sim::scenario_session::ScenarioGameMode::Skirmish;
+
+    let Some((mut runtime, _, _)) = retail_barracks_sale_runtime(false, false, 50_000) else {
+        return;
+    };
+    let resources = runtime.resources.clone();
+    let rules = &resources.rules;
+    let sim = &mut runtime.simulation;
+    let neutral = sim.intern("Neutral");
+    let mut house = HouseState::new(neutral, 1, Some(neutral), false, 0, 10);
+    house.set_multiplay_passive_for_test(true);
+    sim.houses.register(house);
+    let structures = parse_map_entities(
+        &IniFile::from_str(
+            "[Structures]\n0=Neutral,NACNST,60,24,23,0,None,0,0,0\n[VeraDerelicts]\n0=yes",
+        ),
+        4,
+    );
+    let captured = sim.next_stable_object_id();
+    assert_eq!(sim.spawn_from_map(&structures, Some(rules)), 1);
+    sim.session.set_game_mode(Skirmish);
+    assert!(
+        sim.entities().get(captured).unwrap().building_online(),
+        "the map's offline column cannot darken a zero-drain Construction Yard"
+    );
+}
+
 /// Original Record_Last_Built4FB6B0 controls supply actor/type layouts and
 /// existing Counter capacity as priors. This compares its four last-type slots,
 /// the existing aggregate built total and all three complete RNG states.

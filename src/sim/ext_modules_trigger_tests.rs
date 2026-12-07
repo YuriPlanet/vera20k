@@ -374,7 +374,7 @@ fn an_overfilled_event_queue_stops_its_module_without_growing() {
 }
 
 /// Runs the SDK's trigger example when `VERA20K_TEST_TRIGGERS_WASM` names
-/// its build (`sdk/examples/panic-triggers`): it binds a `TakeDamage`
+/// its build (`wasm-sdk/examples/rust/panic-triggers`): it binds a `TakeDamage`
 /// trigger to every TechnoType and, through `on_events`, sets local
 /// variable 7 once a record arrives for the hit object.
 #[test]

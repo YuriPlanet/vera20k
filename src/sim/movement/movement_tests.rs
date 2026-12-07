@@ -20,7 +20,6 @@ fn test_drive_arrival_clears_navcom_same_tick() {
 
     let mut e = GameEntity::test_default(1, "HTNK", "Americans", 0, 0);
     e.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
-    e.mover_facts.set_drive_accelerates_for_test(false);
     // One live speed lepton plus residual7 pays the terminal point: the
     // rules-less type speed (10 leptons a frame) at Foot+578 0.15.
     let one_lepton = SimFixed::lit("0.15");
@@ -54,6 +53,10 @@ fn test_drive_arrival_clears_navcom_same_tick() {
     );
     e.lifecycle.set_in_limbo_for_test(false);
     entities.insert(e);
+    entities
+        .mover_facts_mut_for_test(1)
+        .unwrap()
+        .set_drive_accelerates_for_test(false);
 
     // A track that ends at the owner destination stops immediately: the owner
     // destination pair clears on the SAME movement tick, not a deferred pass.

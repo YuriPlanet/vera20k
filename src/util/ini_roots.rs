@@ -104,6 +104,27 @@ impl Default for IniRoots {
 }
 
 impl IniRoots {
+    pub fn with_gameplay_files(&self, rules: &str, art: &str, ai: &str) -> Self {
+        Self {
+            rules: rules.into(),
+            art: art.into(),
+            ai: ai.into(),
+            ..self.clone()
+        }
+    }
+
+    /// Rebind only the three gameplay roots supplied by an official release for
+    /// this installation's edition (`ra2` keeps `rules.ini`/`art.ini`/`ai.ini`;
+    /// YR and custom profiles rebind to `rulesmd.ini`/`artmd.ini`/`aimd.ini`).
+    pub fn with_official_gameplay_files(&self) -> Self {
+        let retail = if self.profile == IniProfile::Ra2 {
+            Self::ra2()
+        } else {
+            Self::default()
+        };
+        self.with_gameplay_files(retail.rules(), retail.art(), retail.ai())
+    }
+
     /// The original Red Alert 2 roots, all read from `ra2.mix -> local.mix`.
     /// RA2 predates the `MD` suffix: its theater control files are bare
     /// `SNOW.INI`/`URBAN.INI`, hence the empty theater suffix. The map catalog
@@ -356,7 +377,7 @@ impl IniRootConfig {
 
 /// Root references are logical basenames, never host paths. Includes and the
 /// existing VFS retain their own lookup policy.
-pub(crate) fn validate_basename(family: &str, name: &str, extension: &str) -> Result<(), String> {
+pub fn validate_basename(family: &str, name: &str, extension: &str) -> Result<(), String> {
     if name.is_empty()
         || name.trim() != name
         || !name.to_ascii_lowercase().ends_with(extension)
@@ -506,6 +527,27 @@ mod tests {
             };
             assert!(request.validate().is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn with_official_gameplay_files_preserves_ra2_roots_and_rebinds_yr_custom_roots() {
+        let ra2 = IniRoots::ra2().with_official_gameplay_files();
+        assert_eq!(ra2.names(), ["rules.ini", "art.ini", "ai.ini"]);
+        assert_eq!(ra2.modes(), "MPModes.ini");
+        assert!(!ra2.is_stock());
+
+        let custom = IniRootConfig {
+            profile: IniProfile::Custom,
+            rules: Some("my-rules.ini".into()),
+            art: Some("my-art.ini".into()),
+            ai: Some("my-ai.ini".into()),
+            ..Default::default()
+        }
+        .resolve(|_| true)
+        .unwrap();
+        let yr_official = custom.with_official_gameplay_files();
+        assert_eq!(yr_official.names(), ["rulesmd.ini", "artmd.ini", "aimd.ini"]);
+        assert!(yr_official.is_stock());
     }
 
     #[test]

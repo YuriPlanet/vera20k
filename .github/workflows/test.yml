@@ -24,11 +24,9 @@ jobs:
   test:
     name: test (${{ inputs.os }})
     runs-on: ${{ inputs.os }}
-    # About twice the slowest normal run, so a hung test still fails without
-    # false timeouts: on macos-15 (Apple Silicon) the test build alone takes
-    # 24-28 min with a warm cache, 37 min without, and up to 43 min on a slow
-    # runner.
-    timeout-minutes: 90
+    # Apple Silicon took 82 minutes on v0.4.5 and was still compiling the
+    # v0.4.6 test binaries when the previous 90-minute limit expired.
+    timeout-minutes: ${{ inputs.os == 'macos-15' && 150 || 90 }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0

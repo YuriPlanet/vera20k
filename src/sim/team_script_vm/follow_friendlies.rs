@@ -1,7 +1,7 @@
 //! Script10 / Team6EDB50 and the action-10 arm of Calc_Center6EAEE0.
 //!
 //! Adapted from the author's earlier ra2-mono follow-friendlies work; supplied
-//! under this repository's GPLv3. See docs/script-action-10.md for the source
+//! under this repository's GPLv3. See docs/en/script-action-10.md for the source
 //! mapping and deliberate differences from the C# implementation.
 
 use super::TeamTarget;
@@ -110,7 +110,7 @@ impl Simulation {
     /// target for live joined, stationary, armed Guard members. A tube exit
     /// is a Cell, so it cannot supply a target. The argument is unused.
     /// Evidence: the author's saved instruction-level action-10 dump from
-    /// gamemd.exe; addresses and evidence boundary in docs/script-action-10.md.
+    /// gamemd.exe; addresses and evidence boundary in docs/en/script-action-10.md.
     pub(super) fn team_action_follow_friendlies(
         &mut self,
         team_id: u64,

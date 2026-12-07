@@ -467,6 +467,7 @@ pub(crate) fn respond_to_base_attack(
     playfield_size_height: Option<i32>,
     occupancy: &OccupancyGrid,
     entity_store: &mut EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     call_follow_ups: &mut CallFollowUps,
     voxel_anims: &VoxelAnimStore,
     string_interner: &StringInterner,
@@ -513,6 +514,9 @@ pub(crate) fn respond_to_base_attack(
         // HouseClass::IsControlledByHuman @ 0x0050B730 also rejects campaign
         // PlayerControl, before suspension, responder RNG and cooldown writes.
         || owner_is_human(session, houses, victim_owner)
+        || houses
+            .get(&victim_owner)
+            .is_some_and(|house| house.commander_controls_units(rules))
         || attacker.lifecycle.in_limbo()
         // `0x00708114`: `[g_GameMode 0x00A8B238] == 0 && this->Is_Armed
         // (vt+0x2AC)` — an armed victim in that game mode defends itself
@@ -573,6 +577,7 @@ pub(crate) fn respond_to_base_attack(
         playfield_size_height,
         occupancy,
         entity_store,
+        bombs,
         call_follow_ups,
         voxel_anims,
         string_interner,
@@ -611,6 +616,7 @@ impl crate::sim::world::Simulation {
             self.playfield_size_height(),
             &self.substrate.occupancy,
             &mut self.substrate.entities,
+            &self.bombs,
             &mut self.substrate.call_follow_ups,
             &self.substrate.voxel_anims,
             &self.interner,
@@ -644,6 +650,7 @@ pub(crate) fn respond_to_base_attack_scan(
     playfield_size_height: Option<i32>,
     occupancy: &OccupancyGrid,
     entity_store: &mut EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     call_follow_ups: &mut CallFollowUps,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -699,6 +706,7 @@ pub(crate) fn respond_to_base_attack_scan(
             if !candidate_admitted(
                 occupancy,
                 &*entity_store,
+                bombs,
                 voxel_anims,
                 interner,
                 terrain_objects,
@@ -833,7 +841,11 @@ pub(crate) fn respond_to_base_attack_scan(
             // Original7085A4/7085A9 evaluate threat first;7085AD then
             // refuses a Unit for a slave victim. Earlier rejection would
             // lose this candidate's shared-Dummy coordinate/layer/zone writes.
-            if class == ResponderClass::Unit && victim.seldom.slave.owner().is_some() {
+            // game.exe (`0x006D3400`, RA2 Mode) has no such gate.
+            if !rules.ra2()
+                && class == ResponderClass::Unit
+                && victim.seldom.slave.owner().is_some()
+            {
                 continue;
             }
             selection.consider(candidate_id, raw_score, class, victim_is_self_anchor);

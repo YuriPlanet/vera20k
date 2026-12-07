@@ -200,7 +200,7 @@ fn load_main_menu_button_frames(assets: &AssetManager) -> Result<Vec<ChromePiece
 
 /// The installer reports both missing sources together. Keep palette fallback,
 /// shape validation and frame decoding shared with the actual menu loader.
-pub(crate) fn inspect_main_menu_button_art(assets: &AssetManager) -> Vec<String> {
+pub fn inspect_main_menu_button_art(assets: &AssetManager) -> Vec<String> {
     let palette = read_main_menu_button_palette(assets);
     let shp = read_main_menu_button_shape(assets);
     match (palette, shp) {
@@ -258,7 +258,7 @@ pub struct CampaignShellArt {
     /// Ares buttons' images. Empty where no emblem shows.
     pub emblems: [Vec<MainMenuShellChromeEntry>; 4],
     /// VERA: the background blurred, for a wide page without a picture.
-    pub(crate) wide_background: Option<crate::render::movie_backdrop::MovieBackdrop>,
+    pub wide_background: Option<crate::render::movie_backdrop::MovieBackdrop>,
     /// TRAKGRIP.PCX, the 12x22 trackbar thumb.
     pub slider_thumb: Option<MainMenuShellChromeEntry>,
     /// The trackbar's two bevel boxes (`0x006208F0`) on a canvas two pixels
@@ -413,10 +413,10 @@ fn finish_campaign_shell_art(
 pub struct WolPageArt {
     pub texture: BatchTexture,
     /// VERA: the background blurred, for a wide page without a picture.
-    pub(crate) wide_background: Option<crate::render::movie_backdrop::MovieBackdrop>,
+    pub wide_background: Option<crate::render::movie_backdrop::MovieBackdrop>,
     /// VERA: built for `[VERA] WideMainMenu=`, with [`Self::wide_background`];
     /// the page loads its art again when the option changes.
-    pub(crate) wide: bool,
+    pub wide: bool,
     /// Frame 0 of the page's background shape through its own palette:
     /// MultiplaySelection for `0x10E` (`0x0072C7E0`), LoginScreen for
     /// `0x10F` (`0x0072C600`). Both loaders load the shape only when the
@@ -431,7 +431,7 @@ pub struct WolPageArt {
 pub struct ScoreArt {
     pub texture: BatchTexture,
     /// VERA: the background blurred, for a wide page without a picture.
-    pub(crate) wide_background: Option<MovieBackdrop>,
+    pub wide_background: Option<MovieBackdrop>,
     pub background: Option<MainMenuShellChromeEntry>,
     /// The background at 37.5 % (`0x00621B80`, colour 0, weight `0x9F`): what
     /// the proc's `WM_PAINT` leaves behind the table.
@@ -453,11 +453,11 @@ pub struct CampaignScoreFrameStrip {
 pub struct CampaignScoreArt {
     pub texture: BatchTexture,
     /// VERA: the background blurred, for a wide page without a picture.
-    pub(crate) wide_background: Option<MovieBackdrop>,
+    pub wide_background: Option<MovieBackdrop>,
     /// VERA: built for the wide page ([`build_campaign_score_art`]'s `wide`),
     /// for the side `side`; the window's change in shape loads it again.
-    pub(crate) wide: bool,
-    pub(crate) side: i32,
+    pub wide: bool,
+    pub side: i32,
     pub background: MainMenuShellChromeEntry,
     /// Every frame from the side/resolution-specific campaign score panel SHP.
     pub scrt: Option<CampaignScoreFrameStrip>,
@@ -646,10 +646,12 @@ fn score_name<'a>(name: Option<&'a str>, stock: &'a str) -> &'a str {
 /// Band `band`'s bar: the side's `MultiplayerScore.Bars=` pattern with the first
 /// `~~` replaced by the two-digit band number (`Game_GetMultiplayerScoreScreenBar`
 /// `0x1002F300`), else the stock name by side (tables `0x00844B24`, `0x00844B4C`,
-/// `0x00844B74`); any other side has none.
-pub fn score_bar_name(bars: Option<&str>, side: i32, band: usize) -> Option<String> {
+/// `0x00844B74`); any other side has none. `start` is the first substituted
+/// number: the native `01`, or NPatch's `00` for the fourth Side.
+pub fn score_bar_name(bars: Option<&str>, start: u32, side: i32, band: usize) -> Option<String> {
     if let Some(pattern) = bars {
-        return Some(pattern.replacen("~~", &format!("{:02}", band + 1), 1));
+        let number = start.saturating_add(u32::try_from(band).unwrap_or(u32::MAX));
+        return Some(pattern.replacen("~~", &format!("{number:02}"), 1));
     }
     let side = match side {
         0 => 'a',
@@ -694,8 +696,12 @@ pub fn build_score_art(
     } else {
         log::warn!("Missing score background {shape}");
     }
-    for band in 0..10 {
-        let Some(file) = score_bar_name(art.multiplayer_bars, side, band) else {
+    let first_bar = art.multiplayer_bars_start.unwrap_or(1);
+    // NPatch's extra Side ships MP04SCRNLBAR00..10, eleven bands; the stock
+    // and Ares tables hold ten (01..10).
+    let bar_count = if first_bar == 0 { 11 } else { 10 };
+    for band in 0..bar_count {
+        let Some(file) = score_bar_name(art.multiplayer_bars, first_bar, side, band) else {
             break;
         };
         // Kind-2 image statics key magenta (`0x006153E0`).
@@ -865,23 +871,32 @@ mod tests {
         assert_eq!(score_art_names(2, 1024), ("MPYSCRNL.SHP", "MPYSCRN.PAL"));
         assert_eq!(score_art_names(4, 800), ("MPYSCRNL.SHP", "MPYSCRN.PAL"));
         assert_eq!(
-            score_bar_name(None, 0, 0).as_deref(),
+            score_bar_name(None, 1, 0, 0).as_deref(),
             Some("mpascrnlbar01.pcx")
         );
         assert_eq!(
-            score_bar_name(None, 2, 9).as_deref(),
+            score_bar_name(None, 1, 2, 9).as_deref(),
             Some("mpyscrnlbar10.pcx")
         );
-        assert_eq!(score_bar_name(None, 3, 0), None);
+        assert_eq!(score_bar_name(None, 1, 3, 0), None);
         // The side's own pattern receives the band number at its first `~~`,
         // and a pattern without the marker keeps every band on one file.
         assert_eq!(
-            score_bar_name(Some("MyBars~~.pcx"), 7, 2).as_deref(),
+            score_bar_name(Some("MyBars~~.pcx"), 1, 7, 2).as_deref(),
             Some("MyBars03.pcx")
         );
         assert_eq!(
-            score_bar_name(Some("only.pcx"), 7, 5).as_deref(),
+            score_bar_name(Some("only.pcx"), 1, 7, 5).as_deref(),
             Some("only.pcx")
+        );
+        // NPatch's extra Side names its eleven bars 00 through 10.
+        assert_eq!(
+            score_bar_name(Some("MP04SCRNLBAR~~.PCX"), 0, 3, 0).as_deref(),
+            Some("MP04SCRNLBAR00.PCX")
+        );
+        assert_eq!(
+            score_bar_name(Some("MP04SCRNLBAR~~.PCX"), 0, 3, 10).as_deref(),
+            Some("MP04SCRNLBAR10.PCX")
         );
     }
 

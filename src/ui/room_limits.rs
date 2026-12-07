@@ -11,9 +11,9 @@ use vera20k_gui::{NodeKind, NodeSpec, Prop, Value};
 /// What the host of VERA's room chose at Create Game: the most people it
 /// holds, and whether later arrivals may watch once its seats are taken.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct RoomLimits {
-    pub(crate) players: u8,
-    pub(crate) spectators: bool,
+pub struct RoomLimits {
+    pub players: u8,
+    pub spectators: bool,
 }
 
 impl Default for RoomLimits {
@@ -26,8 +26,7 @@ impl Default for RoomLimits {
 }
 
 /// The Max players trackbar: two up to every row a room has.
-pub(crate) const PLAYERS: TrackbarRange =
-    TrackbarRange::new(2, NETWORK_PLAYER_SLOT_COUNT as i32, 1);
+pub const PLAYERS: TrackbarRange = TrackbarRange::new(2, NETWORK_PLAYER_SLOT_COUNT as i32, 1);
 
 /// Where a Create Game box puts the two choices.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,7 +49,7 @@ vera20k_gui::scaled_rects!(RoomLimitsLayout {
 /// `spectators`: the Max players trackbar takes the pointer as every shell
 /// trackbar does, and the Allow spectators box toggles on a press on its
 /// icon (`0x006163A0`).
-pub(crate) fn widgets(limits: RoomLimits, players: u16, spectators: u16) -> [NodeSpec; 2] {
+pub fn widgets(limits: RoomLimits, players: u16, spectators: u16) -> [NodeSpec; 2] {
     [
         NodeSpec::new(NodeKind::Trackbar)
             .id(players.into())
