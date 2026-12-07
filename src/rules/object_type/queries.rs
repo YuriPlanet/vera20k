@@ -731,7 +731,6 @@ impl ObjectType {
     }
 
     /// Phobos `ShieldType=`: the bound `[ShieldTypes]` entry name.
-    #[cfg(feature = "phobos")]
     pub(crate) fn shield_type(&self) -> Option<&str> {
         self.shield_type.as_deref()
     }
@@ -756,11 +755,42 @@ impl ObjectType {
     }
 
     /// Phobos `DigitalDisplayTypes=`, in authored list order.
-    #[cfg(feature = "phobos")]
     pub fn digital_display_types(&self) -> &[String] {
         &self.digital_display_types
     }
 
+    /// Phobos `PassengerDeletion.*`; `None` when the merged section configures
+    /// no positive rate.
+    pub fn phobos_passenger_deletion(
+        &self,
+    ) -> Option<&crate::rules::phobos_passenger_deletion::PassengerDeletionSettings> {
+        self.phobos_passenger_deletion.as_ref()
+    }
+
+    /// Phobos `AutoDeath.*`; `Behavior=` absent disables the mechanism.
+    pub fn phobos_auto_death(&self) -> &crate::rules::phobos_auto_death::AutoDeathTypeSettings {
+        &self.phobos_auto_death
+    }
+
+    /// Phobos `HealthBar.Permanent=`.
+    pub fn health_bar_permanent(&self) -> bool {
+        self.health_bar_permanent
+    }
+
+    /// Phobos `HealthBar.Hide=`.
+    pub fn health_bar_hide(&self) -> bool {
+        self.health_bar_hide
+    }
+
+    /// Phobos `HealthBar.HidePips=`.
+    pub fn health_bar_hide_pips(&self) -> bool {
+        self.health_bar_hide_pips
+    }
+
+    /// Phobos `HealthBar.Permanent.PipScale=`.
+    pub fn health_bar_permanent_pip_scale(&self) -> bool {
+        self.health_bar_permanent_pip_scale
+    }
     /// Phobos `AttachEffect.AttachTypes`, in authored list order.
     #[cfg(feature = "phobos")]
     pub fn attach_effect_attach_types(&self) -> &[String] {
@@ -796,7 +826,6 @@ impl ObjectType {
     }
 
     /// Phobos `DigitalDisplay.Disable=`.
-    #[cfg(feature = "phobos")]
     pub fn digital_display_disable(&self) -> bool {
         self.digital_display_disable
     }
@@ -809,7 +838,6 @@ impl ObjectType {
     }
 
     /// Phobos `DigitalDisplay.Health.FakeAtDisguise=`, `None` when inheriting.
-    #[cfg(feature = "phobos")]
     pub fn digital_display_health_fake_at_disguise(&self) -> Option<bool> {
         self.digital_display_health_fake_at_disguise
     }

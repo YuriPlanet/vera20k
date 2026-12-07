@@ -75,7 +75,6 @@ pub struct SelectionOverlay {
     /// One optional custom SHP per `[DigitalDisplayTypes]` catalog entry, in
     /// catalog order. `None` for an entry without `Shape=` or a missing file;
     /// Phobos then draws that display with the game font.
-    #[cfg(feature = "phobos")]
     digital_shapes: Vec<Option<CenteredShapeStrip>>,
     /// Ares/Phobos custom insignia SHPs keyed by their normalized file name.
     insignia_shapes: NamedStrips,
@@ -677,7 +676,6 @@ impl SelectionOverlay {
             repair_wrench,
             power_off,
             pips,
-            #[cfg(feature = "phobos")]
             digital_shapes: Vec::new(),
             insignia_shapes: NamedStrips::default(),
             ares_bomb_images: NamedStrips::default(),
@@ -748,7 +746,6 @@ impl SelectionOverlay {
 
     /// Load each `[DigitalDisplayTypes]` entry's `Shape=`/`Palette=` once per
     /// match, matching `DigitalDisplayTypeClass`'s retained `SHPStruct*`.
-    #[cfg(feature = "phobos")]
     pub(crate) fn load_digital_display_shapes(
         &mut self,
         device: &wgpu::Device,
@@ -761,31 +758,52 @@ impl SelectionOverlay {
         self.digital_shapes = types
             .iter()
             .map(|entry| {
+                let mut candidates: Vec<&str> = entry
+                    .shape_history
+                    .iter()
+                    .rev()
+                    .map(String::as_str)
+                    .collect();
                 let shape = entry.shape.as_deref()?;
+                if candidates.first().copied() != Some(shape) {
+                    candidates.insert(0, shape);
+                }
                 let palette = digital_display_palette(assets, entry.palette_name());
                 if palette != entry.palette_name() {
                     log::warn!(
-                        "Phobos DigitalDisplay {}: cannot load {}; drawing {shape} in {palette}",
+                        "Phobos DigitalDisplay {}: cannot load {}; drawing Shape in {palette}",
                         entry.name,
                         entry.palette_name()
                     );
                 }
-                let strip = CenteredShapeStrip::from_assets_on_device(
-                    device, queue, batch, assets, sizes, shape, palette,
-                );
-                if strip.is_none() {
+                // Phobos keeps the previously loaded `SHPStruct*` when a later
+                // `Shape=` cannot load. Try the newest name first and retain the
+                // first successful image, exactly like that pointer.
+                let mut loaded = None;
+                for shape in candidates {
+                    if let Some(strip) = CenteredShapeStrip::from_assets_on_device(
+                        device, queue, batch, assets, sizes, shape, palette,
+                    ) {
+                        loaded = Some(strip);
+                        break;
+                    }
                     log::warn!(
-                        "Phobos DigitalDisplay {}: cannot load {shape} / {palette}; using text",
+                        "Phobos DigitalDisplay {}: cannot load {shape} / {palette}; trying an earlier Shape",
                         entry.name
                     );
                 }
-                strip
+                if loaded.is_none() {
+                    log::warn!(
+                        "Phobos DigitalDisplay {}: no Shape candidate loaded; using text",
+                        entry.name
+                    );
+                }
+                loaded
             })
             .collect();
     }
 
     /// One catalog entry's custom SHP, when loaded.
-    #[cfg(feature = "phobos")]
     pub(crate) fn digital_shape(&self, index: usize) -> Option<&CenteredShapeStrip> {
         self.digital_shapes.get(index)?.as_ref()
     }
@@ -1079,7 +1097,6 @@ fn generate_diamond_cell(color: [u8; 4]) -> Vec<u8> {
 /// (`src/New/Type/DigitalDisplayTypeClass.cpp:262, 275`), so the Shape still
 /// draws, in `PALETTE.PAL`. Residual: the reader's `~~~` theater suffix
 /// (`ApplyTheaterSuffixToString`) is not applied to the name.
-#[cfg(feature = "phobos")]
 fn digital_display_palette<'a>(assets: &AssetManager, name: &'a str) -> &'a str {
     use crate::render::shell_ui_style_assets::ui_art_candidates;
     if ui_art_candidates(assets, name).any(|asset| Palette::from_bytes(asset.bytes).is_ok()) {
@@ -1093,7 +1110,6 @@ fn digital_display_palette<'a>(assets: &AssetManager, name: &'a str) -> &'a str 
 mod tests {
     use super::*;
 
-    #[cfg(feature = "phobos")]
     #[test]
     fn a_digital_display_palette_that_does_not_load_draws_in_palette_pal() {
         let root = crate::map::source::test_support::TestDirectory::new("digital-display-palette");
