@@ -652,7 +652,6 @@ pub(super) fn build_world_instances(
         let info_shift = crate::app::presentation::health_templates::family(
             crate::app::presentation::health_templates::Mark::InfoLabel,
         );
-        #[cfg(feature = "phobos")]
         let digital_shift = crate::app::presentation::health_templates::family(
             crate::app::presentation::health_templates::Mark::DigitalDisplay,
         );
@@ -736,7 +735,6 @@ pub(super) fn build_world_instances(
                 // Phobos DigitalDisplay: built here because the GAME.FNT atlas
                 // lives on the renderer; the value/position owner is
                 // presentation::digital_display.
-                #[cfg(feature = "phobos")]
                 if match_state.match_presentation.digital_display_enabled
                     && let Some(rules) = crate::app::shell_rules::active_rules(
                         rules_source,
@@ -767,7 +765,9 @@ pub(super) fn build_world_instances(
                         digital
                             .texts
                             .iter_mut()
-                            .flat_map(|text| text.rectangles.iter_mut().chain(text.text.iter_mut()))
+                            .flat_map(|(_, text)| {
+                                text.rectangles.iter_mut().chain(text.text.iter_mut())
+                            })
                             .chain(digital.shapes.iter_mut().map(|(_, shape)| shape)),
                         offset,
                     );
@@ -1879,7 +1879,10 @@ pub(super) fn build_sidebar_instances(
 
     let (minimap, viewport_rect, content_boundary) = if minimap_visible {
         let markers = match_state.ui_modules.as_ref().map(|ui| {
-            let sim = match_state.sim_runtime.presentation().map(|rt| &rt.simulation);
+            let sim = match_state
+                .sim_runtime
+                .presentation()
+                .map(|rt| &rt.simulation);
             let frame = match_state.sim_runtime.frame();
             let player = crate::app::input::commands::preferred_local_owner_name(match_state);
             let player =
@@ -1892,7 +1895,11 @@ pub(super) fn build_sidebar_instances(
             crate::app::ui_modules::field::radar_markers(ui, |id| {
                 let entity = frame?.object(id)?;
                 crate::app::presentation::ui_overlays::module_status_anchor(
-                    sim?, entity, rules, player, match_state.sandbox_full_visibility,
+                    sim?,
+                    entity,
+                    rules,
+                    player,
+                    match_state.sandbox_full_visibility,
                 )?;
                 Some((entity.position.rx(), entity.position.ry()))
             })
