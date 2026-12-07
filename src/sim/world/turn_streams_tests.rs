@@ -882,6 +882,174 @@ fn finished_loops_stay_on_the_parallel_plan_with_the_same_frames() {
     assert_eq!(first_apart, None, "the first frame that differs");
 }
 
+/// Phase 3 plans side by side the turn of an infantryman with a NavCom whose
+/// failed-path byte (`+0x6DC`) is set: the unreachable-NavCom recovery asks
+/// his Can_Enter_Cell only when the rest of it would drop the NavCom, which
+/// never happens to a man walking (`combat::parallel_fire`). GIs and
+/// conscripts of two human houses walk to the middle of the field and fight,
+/// every one with the byte set from his fourth frame on; every frame ends as
+/// it does when each such man goes to the serial walk.
+#[test]
+fn blocked_men_stay_on_the_parallel_plan_with_the_same_frames() {
+    let Some(fixture) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let rules = &fixture.rules;
+    let walk = |serial: bool| {
+        crate::sim::combat::parallel_fire::serial_blocked_entry_for_test(serial);
+        let mut sim = standing_gis(rules, 0, true);
+        let mut orders = Vec::new();
+        for n in 0..6 {
+            for (kind, house, from, to) in [("E1", "Americans", 8, 14), ("E2", "Russians", 24, 18)] {
+                let id = sim
+                    .spawn_object(kind, house, 6 + 3 * n, from, 0, rules)
+                    .expect("a soldier spawns");
+                orders.push((house, id, 6 + 3 * n, to));
+            }
+        }
+        let men: Vec<u64> = orders.iter().map(|&(_, id, _, _)| id).collect();
+        for (house, id, rx, ry) in orders {
+            let owner = sim.interner.intern(house);
+            crate::sim::world::command_schedule::queue_command(
+                &sim.session,
+                &mut sim.pending_commands,
+                &sim.local_commands,
+                &sim.dispatch_reserved_slots,
+                &mut sim.frame_command_admissions,
+                *sim.replaying_recorded_commands,
+                crate::sim::command::CommandEnvelope::new(
+                    owner,
+                    1,
+                    crate::sim::command::Command::Move {
+                        entity_id: id,
+                        target_rx: rx,
+                        target_ry: ry,
+                    },
+                ),
+            );
+        }
+        let hashes: Vec<u64> = (0..200)
+            .map(|step| {
+                if step == 3 {
+                    for &id in &men {
+                        if let Some(infantry) = sim
+                            .substrate
+                            .entities
+                            .get_mut(id)
+                            .and_then(|man| man.infantry.as_mut())
+                        {
+                            infantry.set_cell_entry_blocked_for_test(true);
+                        }
+                    }
+                }
+                frame(&mut sim, rules);
+                sim.state_hash()
+            })
+            .collect();
+        crate::sim::combat::parallel_fire::serial_blocked_entry_for_test(false);
+        (hashes, sim.blocked_men_planned())
+    };
+    let (planned, side_by_side) = walk(false);
+    assert!(
+        side_by_side > 100,
+        "{side_by_side} blocked men planned side by side"
+    );
+    let (serial, none) = walk(true);
+    assert_eq!(none, 0, "the switch sends every blocked man to the serial walk");
+    let first_apart = planned.iter().zip(&serial).position(|(a, b)| a != b);
+    assert_eq!(first_apart, None, "the first frame that differs");
+}
+
+/// Phase 3 plans side by side the turn of a Mirage Tank whose disguise
+/// update writes nothing (`cloak_disguise::unit_disguise_update_writes_nothing`):
+/// moving with no disguise on, or standing disguised with no enemy
+/// infantryman beside it. Its clear, its reveal and its pick, which draws,
+/// stay on the serial walk. Mirage Tanks drive a few cells and stand;
+/// conscripts walk up beside them and are shot; every frame ends as it does
+/// when each Mirage Tank goes to the serial walk.
+#[test]
+fn still_mirages_stay_on_the_parallel_plan_with_the_same_frames() {
+    let Some(fixture) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let rules = &fixture.rules;
+    let meet = |serial: bool| {
+        crate::sim::combat::parallel_fire::serial_disguise_for_test(serial);
+        let mut sim = standing_gis(rules, 0, true);
+        let mut orders = Vec::new();
+        let mut tanks = Vec::new();
+        for n in 0..4 {
+            let id = sim
+                .spawn_object("MGTK", "Americans", 8 + 4 * n, 10, 0, rules)
+                .expect("a Mirage Tank spawns");
+            tanks.push(id);
+            orders.push(("Americans", id, 8 + 4 * n, 13));
+        }
+        for n in 0..6 {
+            let id = sim
+                .spawn_object("E2", "Russians", 7 + 3 * n, 24, 0, rules)
+                .expect("a conscript spawns");
+            orders.push(("Russians", id, 8 + 4 * (n % 4), 14));
+        }
+        for (house, id, rx, ry) in orders {
+            let owner = sim.interner.intern(house);
+            crate::sim::world::command_schedule::queue_command(
+                &sim.session,
+                &mut sim.pending_commands,
+                &sim.local_commands,
+                &sim.dispatch_reserved_slots,
+                &mut sim.frame_command_admissions,
+                *sim.replaying_recorded_commands,
+                crate::sim::command::CommandEnvelope::new(
+                    owner,
+                    1,
+                    crate::sim::command::Command::Move {
+                        entity_id: id,
+                        target_rx: rx,
+                        target_ry: ry,
+                    },
+                ),
+            );
+        }
+        let mut disguised = 0;
+        let mut lost = 0;
+        let mut was = vec![false; tanks.len()];
+        let hashes: Vec<u64> = (0..300)
+            .map(|_| {
+                frame(&mut sim, rules);
+                for (tank, was) in tanks.iter().zip(was.iter_mut()) {
+                    let now = sim
+                        .substrate
+                        .entities
+                        .get(*tank)
+                        .and_then(|tank| tank.seldom.disguise.as_ref())
+                        .is_some_and(|disguise| disguise.is_disguised());
+                    disguised += usize::from(now);
+                    lost += usize::from(*was && !now);
+                    *was = now;
+                }
+                sim.state_hash()
+            })
+            .collect();
+        crate::sim::combat::parallel_fire::serial_disguise_for_test(false);
+        (hashes, sim.disguisers_planned(), disguised, lost)
+    };
+    let (planned, side_by_side, disguised, lost) = meet(false);
+    assert!(disguised > 300, "{disguised} tank-frames disguised");
+    assert!(lost > 0, "a disguise was lost {lost} times");
+    assert!(
+        side_by_side > 300,
+        "{side_by_side} Mirage Tank turns planned side by side"
+    );
+    let (serial, none, ..) = meet(true);
+    assert_eq!(
+        none, 0,
+        "the switch sends every Mirage Tank to the serial walk"
+    );
+    let first_apart = planned.iter().zip(&serial).position(|(a, b)| a != b);
+    assert_eq!(first_apart, None, "the first frame that differs");
+}
+
 /// How many living infantrymen end the frame with their action's loop
 /// over and the sequencer's default arm next.
 fn finished_loops(sim: &Simulation, rules: &RuleSet) -> usize {

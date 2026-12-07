@@ -63,8 +63,9 @@ impl std::fmt::Display for Version {
 
 /// The manifest's name for this build's installer, when the Release workflow
 /// publishes one for it: `windows` (x64 setup), `macos` (Apple Silicon disk
-/// image), `macos-x64` (Intel Mac disk image) or `linux` (x64 AppImage).
-/// Releases before the Intel Mac image have no `macos-x64` installer.
+/// image), `macos-x64` (Intel Mac disk image), `linux` (x64 AppImage) or
+/// `linux-arm64` (ARM64 AppImage). Releases before the Intel Mac image have no
+/// `macos-x64` installer, and those before the ARM64 AppImage no `linux-arm64` one.
 pub(crate) fn platform() -> Option<&'static str> {
     if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
         Some("windows")
@@ -74,6 +75,8 @@ pub(crate) fn platform() -> Option<&'static str> {
         Some("macos-x64")
     } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         Some("linux")
+    } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+        Some("linux-arm64")
     } else {
         None
     }
@@ -85,6 +88,7 @@ fn installer_suffix(platform: &str) -> &'static str {
         "windows" => "-windows-x64-setup.exe",
         "macos" => "-macos-arm64.dmg",
         "macos-x64" => "-macos-x64.dmg",
+        "linux-arm64" => "-linux-arm64.AppImage",
         _ => "-linux-x64.AppImage",
     }
 }
@@ -325,6 +329,7 @@ mod tests {
             ("macos", 39),
             ("macos-x64", 37),
             ("linux", 42),
+            ("linux-arm64", 44),
         ] {
             let Offer::Update(release) =
                 offer(manifest(), signature(), &public_key(), platform).unwrap()

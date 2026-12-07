@@ -52,7 +52,8 @@ lacks the field and would start the game for `--generate-map`, so check it first
 (`[SpawnLocations]`) and `[HouseTeams]` numbers 0 to 119. Every other launch seats at most 30
 houses, with starts and teams 0 to 29. A build that lacks the field seats 30 in every launch.
 `"shared_starts": true` says the build reads [shared starts](#shared-starts); a build without it
-lacks the field and refuses a shared start.
+lacks the field and refuses a shared start. `"cooperative_shared_starts": true` says it reads them
+in Cooperative too; a build without that field refuses one there.
 The game folder comes from `config.toml` unless `--ra2-dir` names one, the mod from `config.toml`
 unless `--mod` or `--no-mod` chooses, the Ares setting from VERA.INI unless `--ares` names the
 one `spawn.ini`'s `[Settings] Ares=` will, and [RA2 Mode](ra2-mode.md) from VERA.INI or `-ra2`, as
@@ -173,20 +174,22 @@ details.
 
 ## Shared starts
 
-In a mode whose players may share a start (Battle, Free for All, ManBattle, Siege, Unholy; not
-Cooperative), two or more playing humans may write the same explicit `[SpawnLocations] MultiN`
-start. They then control one House together, as players who pick the same start in VERA's own
-rooms do ([Networking](Networking.md)). The human with the lowest `SourceIndex` on that start
-leads it: the House plays the leader's `Side`, `Color` and team, and the other players' are
-ignored. The House counts once wherever houses are counted: the map's starts, the distinct
-colours of up to eight houses, the two playing participants a multiplayer launch needs, and the
-teams the mode admits. Each player keeps their own `SourceIndex`, relay grant and `ResumePings`
-entry, so `PlayerCount` and the 30-participant limit still count every human. In `spawn.ini` an
-AI never shares a start, with a human or another AI; a spectator still has none; in Cooperative
-a duplicate start is refused as before. Check the probe's `shared_starts` first. A
-[room file](#online-rooms) seats everyone as its room does instead: there the person on the
-room's lowest row leads a shared start, with the country, colour and team the room gives them,
-and a computer player may stand on a start a person holds.
+In any mode, Cooperative too, two or more playing humans may write the same explicit
+`[SpawnLocations] MultiN` start. They then control one House together, as players who pick the
+same start in VERA's own rooms do ([Networking](Networking.md)). The human with the lowest
+`SourceIndex` on that start leads it: the House plays the leader's `Side`, `Color` and team, and
+the other players' are ignored. The House counts once wherever houses are counted: the map's
+starts, the distinct colours of up to eight houses, the two playing participants a multiplayer
+launch needs (except in Cooperative, where both partners count), and the teams the mode admits.
+In Cooperative the House also stands for the human start the second partner leaves free, so the
+mission's units and reinforcements for that player still reach the pair.
+Each player keeps their own `SourceIndex`, relay grant and `ResumePings` entry, so `PlayerCount`
+and the 30-participant limit still count every human. In `spawn.ini` an AI never shares a start,
+with a human or another AI, and a spectator still has none. Check the probe's `shared_starts`
+first, and for Cooperative its `cooperative_shared_starts`. A [room file](#online-rooms) seats
+everyone as its room does instead: there the person on the room's lowest row leads a shared
+start, with the country, colour and team the room gives them, and a computer player may stand on
+a start a person holds.
 
 ## Random maps
 

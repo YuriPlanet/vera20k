@@ -152,6 +152,7 @@ fork_helpers! {
     bunker_wall_events,
     team_script_vm,
     houses,
+    auto_death_objects,
     movement_pass_cache,
     reveal_viewers,
     civilian_house_memo,

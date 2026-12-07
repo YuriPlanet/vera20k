@@ -1709,6 +1709,14 @@ fn main() -> Result<(), String> {
         "finished_loops planned={}",
         runtime.simulation.finished_loops_planned()
     );
+    println!(
+        "blocked_men planned={}",
+        runtime.simulation.blocked_men_planned()
+    );
+    println!(
+        "disguisers planned={}",
+        runtime.simulation.disguisers_planned()
+    );
     if matches!(plan, Plan::Skirmish) {
         print_computer_houses(runtime, computers);
     }
