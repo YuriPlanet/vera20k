@@ -270,6 +270,9 @@ struct Hud {
     lock: Option<OrderLock>,
     /// A building or a superweapon was being aimed at the last tick.
     aiming: bool,
+    /// The touch that began on the radar during aiming and still owns its
+    /// gesture; cleared on its end, a fresh touch, or leaving aiming.
+    aim_radar_touch: Option<u64>,
     /// The placing building's SHP bounds, by type and theater; read once.
     #[cfg(target_os = "android")]
     placement_bounds: std::collections::HashMap<(String, String, String), Option<[i32; 4]>>,
@@ -281,9 +284,6 @@ const DOUBLE_TAP_MS: f64 = 350.0;
 thread_local! {
     static PUBLISHED: std::cell::RefCell<Published> = std::cell::RefCell::default();
     static HUD: std::cell::RefCell<Hud> = std::cell::RefCell::default();
-    /// A touch that began on the radar during aiming owns the rest of its
-    /// gesture, so dragging just off the edge cannot move the pending target.
-    static AIM_RADAR_CAPTURE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 fn hud<T>(f: impl FnOnce(&mut Hud) -> T) -> T {
@@ -930,6 +930,7 @@ fn keep_modes(state: &mut AppState) {
 /// at the battlefield's centre for the overlay's Confirm button.
 pub(crate) fn aim_touch(
     state: &mut AppState,
+    touch_id: u64,
     phase: winit::event::TouchPhase,
     mut output: crate::app::input::touch::TouchOutput,
 ) -> crate::app::input::touch::TouchOutput {
@@ -939,26 +940,36 @@ pub(crate) fn aim_touch(
         active()
     };
     if !accepts_touch || state.match_state.input.targeting_mode.is_none() {
-        AIM_RADAR_CAPTURE.with(|capture| capture.set(false));
+        hud(|hud| hud.aim_radar_touch = None);
         return output;
     }
     let ended = matches!(
         phase,
         winit::event::TouchPhase::Ended | winit::event::TouchPhase::Cancelled
     );
-    if AIM_RADAR_CAPTURE.with(std::cell::Cell::get) {
-        // The finger began on the radar: swallow the rest of its gesture, so
-        // sliding off the edge cannot move the building/superweapon target.
-        for event in &mut output.events {
-            *event = None;
+    if phase == winit::event::TouchPhase::Started {
+        // A started contact is a new gesture, never the captured one; this
+        // also drops a flag left behind by a focus loss without Ended.
+        hud(|hud| hud.aim_radar_touch = None);
+    }
+    let captured = hud(|hud| hud.aim_radar_touch);
+    if let Some(captured) = captured {
+        if captured == touch_id {
+            // This contact began on the radar: swallow its whole gesture so
+            // sliding just off the edge cannot move the pending target.
+            swallow(&mut output);
+            if ended {
+                hud(|hud| hud.aim_radar_touch = None);
+            }
+            return output;
         }
-        output.tapped = false;
-        output.held = false;
-        output.pan = None;
-        if ended {
-            AIM_RADAR_CAPTURE.with(|capture| capture.set(false));
+        if phase != winit::event::TouchPhase::Started {
+            // Another finger while the radar touch is held is not the radar
+            // gesture and must not move the target either.
+            swallow(&mut output);
+            return output;
         }
-        return output;
+        hud(|hud| hud.aim_radar_touch = None);
     }
     let point = output
         .events
@@ -971,14 +982,9 @@ pub(crate) fn aim_touch(
             _ => None,
         });
     let Some((x, y)) = point else {
-        for event in &mut output.events {
-            if matches!(event, Some(winit::event::WindowEvent::MouseInput { .. })) {
-                *event = None;
-            }
-        }
-        output.tapped = false;
+        drop_aim_clicks(&mut output);
         if ended {
-            AIM_RADAR_CAPTURE.with(|capture| capture.set(false));
+            hud(|hud| hud.aim_radar_touch = None);
         }
         return output;
     };
@@ -986,13 +992,10 @@ pub(crate) fn aim_touch(
         state.match_state.input.cursor_x,
         state.match_state.input.cursor_y,
     );
-    crate::app::state::set_cursor_from_window(
-        &state.platform,
-        &state.renderer,
-        &state.frontend.screen,
-        &mut state.match_state.input,
-        x,
-        y,
+    state.match_state.input.set_cursor_from_window(
+        (x, y),
+        state.renderer.tactical_zoom(&state.frontend.screen),
+        state.platform.confines_pointer(),
     );
     let rules_source = crate::app::shell_rules::RulesSource::of(
         state.frontend.shell_route,
@@ -1024,8 +1027,8 @@ pub(crate) fn aim_touch(
             &state.settings,
         );
     if over_gadget {
-        AIM_RADAR_CAPTURE.with(|capture| capture.set(true));
-        if over_minimap {
+        if over_minimap && phase == winit::event::TouchPhase::Started {
+            hud(|hud| hud.aim_radar_touch = Some(touch_id));
             crate::app::input::radar::centre_view_at_cursor(
                 &state.platform,
                 &mut state.renderer,
@@ -1057,34 +1060,46 @@ pub(crate) fn aim_touch(
                 crate::app::match_runtime::sim_tick::FoundationCentre::Cursor,
             );
         } else {
-            // The radar's black border or an offline radar is still part of
-            // the gadget; leave the pending target where it was.
+            // A battlefield drag that merely crosses the radar, or a start
+            // on its black border/offline area, must not jump the camera.
             state.match_state.input.cursor_x = old_cursor.0;
             state.match_state.input.cursor_y = old_cursor.1;
         }
-        for event in &mut output.events {
-            *event = None;
-        }
-        output.tapped = false;
-        output.held = false;
-        output.pan = None;
+        swallow(&mut output);
         if ended {
-            AIM_RADAR_CAPTURE.with(|capture| capture.set(false));
+            hud(|hud| hud.aim_radar_touch = None);
         }
         return output;
     }
     // Off the radar the finger keeps moving the aim; only its clicks are held
     // back for the overlay's Confirm button.
+    drop_aim_clicks(&mut output);
+    if ended {
+        hud(|hud| hud.aim_radar_touch = None);
+    }
+    output
+}
+
+fn swallow(output: &mut crate::app::input::touch::TouchOutput) {
+    for event in &mut output.events {
+        *event = None;
+    }
+    output.tapped = false;
+    output.held = false;
+    output.pan = None;
+    #[cfg(target_os = "android")]
+    {
+        output.pinch = None;
+    }
+}
+
+fn drop_aim_clicks(output: &mut crate::app::input::touch::TouchOutput) {
     for event in &mut output.events {
         if matches!(event, Some(winit::event::WindowEvent::MouseInput { .. })) {
             *event = None;
         }
     }
     output.tapped = false;
-    if ended {
-        AIM_RADAR_CAPTURE.with(|capture| capture.set(false));
-    }
-    output
 }
 
 /// The object under the cursor, when the player can see it.
