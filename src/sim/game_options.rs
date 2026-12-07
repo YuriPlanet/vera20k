@@ -109,6 +109,13 @@ pub struct GameOptions {
     /// [`ScenarioSession::extra_upgrade_crates`](crate::sim::scenario_session::ScenarioSession::extra_upgrade_crates).
     #[serde(default)]
     pub extra_upgrade_crates: bool,
+    /// VERA's Promotion Upgrades, an option gamemd never had: past elite, an
+    /// object's kills keep counting, and each further promotion (twice the
+    /// points of the one before) grants a random upgrade crate's bonus. Read
+    /// through
+    /// [`ScenarioSession::promotion_upgrades`](crate::sim::scenario_session::ScenarioSession::promotion_upgrades).
+    #[serde(default)]
+    pub promotion_upgrades: bool,
     /// Alliances can be changed mid-game. Rules+0x14BB (YR addition). VERA's
     /// room sets it per match with its In-game Allying checkbox.
     pub ally_change_allowed: bool,
@@ -168,6 +175,7 @@ impl Default for GameOptions {
             no_harvester_auto_attack: false,
             upgrade_crate_limit: 0,
             extra_upgrade_crates: false,
+            promotion_upgrades: false,
             ally_change_allowed: true,
             bans: RoomBans::default(),
             starting_credits: 10000,

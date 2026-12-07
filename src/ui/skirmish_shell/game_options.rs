@@ -56,6 +56,9 @@ pub const UPGRADE_CRATE_LIMIT_OFF: &str = "VERA:UpgradeCrateLimitOff";
 /// VERA's Extra Upgrade Crates (`GameOptions::extra_upgrade_crates`).
 pub const EXTRA_UPGRADE_CRATES_LABEL: &str = "VERA:ExtraUpgradeCrates";
 pub const EXTRA_UPGRADE_CRATES_HELP: &str = "VERA:ExtraUpgradeCratesHelp";
+/// VERA's Promotion Upgrades (`GameOptions::promotion_upgrades`).
+pub const PROMOTION_UPGRADES_LABEL: &str = "VERA:PromotionUpgrades";
+pub const PROMOTION_UPGRADES_HELP: &str = "VERA:PromotionUpgradesHelp";
 
 /// The Tech Level slider of this box and of the room's Game Options, over
 /// the levels `[MultiplayerDialogSettings] TechLevel` holds in retail (10)
@@ -143,6 +146,7 @@ impl MatchRules {
                 Some(&mut self.session.no_harvester_auto_attack)
             }
             GameOptionsControl::ExtraUpgradeCrates => Some(&mut self.session.extra_upgrade_crates),
+            GameOptionsControl::PromotionUpgrades => Some(&mut self.session.promotion_upgrades),
             GameOptionsControl::TerrainDeformation => Some(&mut self.terrain_deformation),
             GameOptionsControl::SkirmishCheats => Some(&mut self.skirmish_cheats),
             GameOptionsControl::Slider(_) | GameOptionsControl::Ok => None,
@@ -191,11 +195,12 @@ pub enum GameOptionsControl {
     TerrainDeformation,
     SkirmishCheats,
     ExtraUpgradeCrates,
+    PromotionUpgrades,
     Ok,
 }
 
 /// Every control in paint order: the sliders, the checkboxes, then OK.
-const CONTROLS: [GameOptionsControl; 12] = [
+const CONTROLS: [GameOptionsControl; 13] = [
     GameOptionsControl::Slider(GameOptionsSlider::SuperweaponLimit),
     GameOptionsControl::Slider(GameOptionsSlider::TechLevel),
     GameOptionsControl::Slider(GameOptionsSlider::UpgradeCrateLimit),
@@ -207,6 +212,7 @@ const CONTROLS: [GameOptionsControl; 12] = [
     GameOptionsControl::TerrainDeformation,
     GameOptionsControl::SkirmishCheats,
     GameOptionsControl::ExtraUpgradeCrates,
+    GameOptionsControl::PromotionUpgrades,
     GameOptionsControl::Ok,
 ];
 
@@ -235,6 +241,7 @@ impl GameOptionsControl {
             Self::NoHarvesterAutoAttack => 12,
             Self::Slider(GameOptionsSlider::UpgradeCrateLimit) => 14,
             Self::ExtraUpgradeCrates => 15,
+            Self::PromotionUpgrades => 16,
         }
     }
 
@@ -248,7 +255,7 @@ impl GameOptionsControl {
     }
 
     /// The checkboxes, in the order the box lays them out.
-    pub const CHECKBOXES: [Self; 8] = [
+    pub const CHECKBOXES: [Self; 9] = [
         Self::Bases,
         Self::FogOfWar,
         Self::MultiEngineer,
@@ -257,6 +264,7 @@ impl GameOptionsControl {
         Self::TerrainDeformation,
         Self::SkirmishCheats,
         Self::ExtraUpgradeCrates,
+        Self::PromotionUpgrades,
     ];
 
     /// The text beside it; OK draws its own.
@@ -273,6 +281,7 @@ impl GameOptionsControl {
             Self::TerrainDeformation => TERRAIN_DEFORMATION_LABEL,
             Self::SkirmishCheats => SKIRMISH_CHEATS_LABEL,
             Self::ExtraUpgradeCrates => EXTRA_UPGRADE_CRATES_LABEL,
+            Self::PromotionUpgrades => PROMOTION_UPGRADES_LABEL,
             Self::Ok => return None,
         })
     }
@@ -292,6 +301,7 @@ impl GameOptionsControl {
             Self::TerrainDeformation => TERRAIN_DEFORMATION_HELP,
             Self::SkirmishCheats => SKIRMISH_CHEATS_HELP,
             Self::ExtraUpgradeCrates => EXTRA_UPGRADE_CRATES_HELP,
+            Self::PromotionUpgrades => PROMOTION_UPGRADES_HELP,
             Self::Ok => return None,
         })
     }
@@ -555,7 +565,7 @@ pub struct GameOptionsLayout {
     pub upgrade_crate_limit_label: RectPx,
     pub upgrade_crate_limit: RectPx,
     /// [`GameOptionsControl::CHECKBOXES`]' rects, in that order.
-    pub checkboxes: [RectPx; 8],
+    pub checkboxes: [RectPx; 9],
     pub ok: RectPx,
     pub scale: ShellScale,
 }
@@ -601,6 +611,7 @@ impl GameOptionsLayout {
                 right(1),
                 right(2),
                 right(3),
+                right(4),
             ],
             ok: popup(276, 292, 124, 24),
             scale,

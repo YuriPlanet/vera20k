@@ -586,6 +586,13 @@ pub(super) fn hash_entity_owed(
         entity.seldom.crate_multipliers.levels().hash(hasher);
         entity.seldom.crate_multipliers.extra_levels().hash(hasher);
     }
+    // VERA's Promotion Upgrades, folded only once an elite object scored.
+    let (points, promotions) = entity.seldom.crate_multipliers.promotion_progress();
+    if points != 0 || promotions != 0 {
+        b"promotion-upgrades-v1".hash(hasher);
+        points.hash(hasher);
+        promotions.hash(hasher);
+    }
     entity.berserk.hash(hasher);
     entity
         .seldom

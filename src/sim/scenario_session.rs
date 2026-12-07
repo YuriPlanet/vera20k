@@ -1257,8 +1257,9 @@ impl ScenarioSession {
     /// `Some(n)` lets an object take each upgrade crate up to `n` times;
     /// `None` plays gamemd's own arms, once. As No Harvester Auto-Attack, a
     /// match plays it only where it plays its room's options. With Extra
-    /// Upgrade Crates on, every upgrade crate counts (at least once), since
-    /// the HP crate shares the Armor crate's multiplier.
+    /// Upgrade Crates or Promotion Upgrades on, every upgrade crate counts
+    /// (at least once), since the HP crate shares the Armor crate's
+    /// multiplier and a promotion grants the crates' bonuses.
     pub const fn upgrade_crate_limit(&self) -> Option<u16> {
         // A room's or save's value plays clamped, as the menu admits it.
         let limit = crate::sim::game_options::admitted_upgrade_crate_limit(
@@ -1268,7 +1269,7 @@ impl ScenarioSession {
             None
         } else if limit > 1 {
             Some(limit)
-        } else if self.game_options.extra_upgrade_crates {
+        } else if self.game_options.extra_upgrade_crates || self.game_options.promotion_upgrades {
             Some(1)
         } else {
             None
@@ -1279,6 +1280,12 @@ impl ScenarioSession {
     /// played only where the match plays its room's options.
     pub const fn extra_upgrade_crates(&self) -> bool {
         self.rule_policy.uses_room_options() && self.game_options.extra_upgrade_crates
+    }
+
+    /// VERA's Promotion Upgrades ([`GameOptions::promotion_upgrades`]),
+    /// played only where the match plays its room's options.
+    pub const fn promotion_upgrades(&self) -> bool {
+        self.rule_policy.uses_room_options() && self.game_options.promotion_upgrades
     }
 
     pub const fn lighting(&self) -> &ScenarioLightingState {
@@ -2540,6 +2547,9 @@ impl ScenarioSession {
         }
         if opts.extra_upgrade_crates {
             b"extra-upgrade-crates-v1".hash(hasher);
+        }
+        if opts.promotion_upgrades {
+            b"promotion-upgrades-v1".hash(hasher);
         }
     }
 

@@ -52,6 +52,7 @@ fn award_kill_experience(
     victim_id: u64,
     points: i32,
     victim_house: Option<&HouseCostFactors>,
+    past_elite: Option<&mut Vec<u64>>,
     gained: Option<&mut Vec<(u64, i64)>>,
 ) {
     if killer_id == RAD_NO_ATTACKER || killer_id == victim_id {
@@ -114,6 +115,19 @@ fn award_kill_experience(
         return;
     };
     if let Some(recipient) = entities.get_mut(recipient_id) {
+        // VERA's Promotion Upgrades: an elite recipient's points count
+        // toward its promotions past elite, one id per promotion.
+        if let Some(past_elite) = past_elite
+            && points > 0
+            && super::veterancy::raw_is_elite(recipient.veterancy.raw())
+        {
+            let promotions = recipient.seldom.crate_multipliers.add_promotion_points(
+                points,
+                recipient_cost,
+                rules.general.veteran_ratio,
+            );
+            past_elite.extend(std::iter::repeat_n(recipient_id, promotions as usize));
+        }
         let before = experience_points(&recipient.veterancy);
         recipient.veterancy.award_kill(
             recipient_cost,
@@ -123,6 +137,76 @@ fn award_kill_experience(
             rules.general.veteran_cap,
         );
         note_experience(gained, recipient_id, before, &recipient.veterancy);
+    }
+}
+
+/// VERA's Promotion Upgrades: each id gains one random upgrade crate's
+/// bonus ([`crate::sim::crates::grant_upgrade`]) and, once per object, the
+/// last gained kind's spoken crate line at it for its owner, as a pickup
+/// plays it. The pick is a hash of the object, the frame and its place in
+/// `ids`, not a Scenario draw, so the random streams stay as they are.
+fn grant_promotion_upgrades(
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    session: &crate::sim::scenario_session::ScenarioSession,
+    sound_events: &mut crate::sim::world::FrameChannel<crate::sim::world::SimSoundEvent>,
+    ids: &[u64],
+    rules: &RuleSet,
+) {
+    if ids.is_empty() {
+        return;
+    }
+    let extra = session.extra_upgrade_crates();
+    let limit = session.upgrade_crate_limit().unwrap_or(1);
+    let frame = session.binary_frame();
+    let mut lines: Vec<(u64, crate::sim::crates::UpgradeKind)> = Vec::new();
+    for (n, &id) in ids.iter().enumerate() {
+        // Range and Rate of Fire only for an armed object, as the crates.
+        let armed = entities.get(id).is_some_and(|entity| {
+            interner
+                .object_type(entity.type_ref(), rules)
+                .is_some_and(|object| {
+                    combat_weapon::is_armed(entity, object, entities, rules, interner)
+                })
+        });
+        let Some(entity) = entities.get_mut(id) else {
+            continue;
+        };
+        let mut hash = id
+            .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            .wrapping_add(u64::from(frame).wrapping_mul(0xBF58_476D_1CE4_E5B9))
+            .wrapping_add(n as u64);
+        hash ^= hash >> 31;
+        let pick = (hash ^ (hash >> 17)) as u32;
+        let Some(kind) =
+            crate::sim::crates::grant_upgrade(entity, rules, interner, extra, armed, limit, pick)
+        else {
+            continue;
+        };
+        match lines.iter_mut().find(|(line_id, _)| *line_id == id) {
+            Some(line) => line.1 = kind,
+            None => lines.push((id, kind)),
+        }
+    }
+    for (id, kind) in lines {
+        let (Some(entity), Some(sound)) = (
+            entities.get(id),
+            crate::sim::crates::upgrade_crate_sound(rules, kind),
+        ) else {
+            continue;
+        };
+        let owner = entity.owner();
+        // A garrison occupant or passenger speaks from its host.
+        let speaker = entity
+            .passenger_role()
+            .inside_transport_id()
+            .and_then(|host| entities.get(host))
+            .unwrap_or(entity);
+        sound_events.emit(crate::sim::world::SimSoundEvent::voc_at_for(
+            rules.sound_name(sound),
+            Some([owner, owner]),
+            &speaker.position,
+        ));
     }
 }
 
@@ -431,6 +515,7 @@ fn record_kill_and_award(
     victim_cost: i32,
     callback: KillCallback,
     rules: &RuleSet,
+    past_elite: Option<&mut Vec<u64>>,
     gained: Option<&mut Vec<(u64, i64)>>,
 ) -> Option<u64> {
     let Some(victim) = entities.get(victim_id) else {
@@ -506,6 +591,7 @@ fn record_kill_and_award(
                 victim_id,
                 points,
                 victim_house.as_ref(),
+                past_elite,
                 gained,
             );
         }
@@ -694,6 +780,8 @@ impl crate::sim::world::Simulation {
             .trigger_runtime
             .module_listens(vera20k_wasm_ext::triggers::EVENT_EXPERIENCE_GAINED)
             .then(Vec::new);
+        let mut past_elite = Vec::new();
+        let promotion_upgrades = self.session.promotion_upgrades();
         let promote_now = record_kill_and_award(
             &mut self.substrate.entities,
             &mut self.houses,
@@ -704,7 +792,16 @@ impl crate::sim::world::Simulation {
             victim_cost,
             callback,
             rules,
+            promotion_upgrades.then_some(&mut past_elite),
             gained.as_mut(),
+        );
+        grant_promotion_upgrades(
+            &mut self.substrate.entities,
+            &self.interner,
+            &self.session,
+            &mut self.sound_events,
+            &past_elite,
+            rules,
         );
         // The commanders that see the death as itself are found now; inside
         // the object pass, which of them have it in sight is asked at its

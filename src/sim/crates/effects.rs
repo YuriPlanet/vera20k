@@ -90,6 +90,14 @@ pub(crate) struct CrateMultipliers {
     /// often the object took the Range, Rate of Fire, HP and Healing crates.
     #[serde(default)]
     extra_levels: [u16; UPGRADE_KINDS - STOCK_UPGRADE_KINDS],
+    /// VERA's Promotion Upgrades (`GameOptions::promotion_upgrades`): kill
+    /// points earned while elite toward the next promotion.
+    #[serde(default)]
+    promotion_points: i64,
+    /// The promotions past elite earned so far; each takes twice the points
+    /// of the one before ([`CrateMultipliers::add_promotion_points`]).
+    #[serde(default)]
+    promotions: u16,
 }
 
 /// The upgrade crates an object keeps a count of: gamemd's Armor, Firepower
@@ -186,6 +194,8 @@ impl Default for CrateMultipliers {
             firepower: NativeF64Bits::ONE,
             levels: [0; STOCK_UPGRADE_KINDS],
             extra_levels: [0; UPGRADE_KINDS - STOCK_UPGRADE_KINDS],
+            promotion_points: 0,
+            promotions: 0,
         }
     }
 }
@@ -243,6 +253,40 @@ impl CrateMultipliers {
             None => self.levels[index] = level,
             Some(extra) => self.extra_levels[extra] = level,
         }
+    }
+
+    /// An elite object's kill `points` toward its promotions past elite.
+    /// Rookie to veteran and veteran to elite each take `cost *
+    /// VeteranRatio` points; the first promotion past elite takes twice
+    /// that, and each one after twice the one before. Returns how many
+    /// promotions the points completed; the remainder carries over.
+    pub(crate) fn add_promotion_points(
+        &mut self,
+        points: i32,
+        cost: i32,
+        veteran_ratio: f64,
+    ) -> u32 {
+        let base = (f64::from(cost.max(1)) * veteran_ratio).ceil().max(1.0) as i64;
+        self.promotion_points = self
+            .promotion_points
+            .saturating_add(i64::from(points.max(0)));
+        let mut completed = 0;
+        loop {
+            let doublings = u32::from(self.promotions).saturating_add(1).min(40);
+            let step = base.saturating_mul(1_i64 << doublings);
+            if self.promotion_points < step || completed >= 1024 {
+                return completed;
+            }
+            self.promotion_points -= step;
+            self.promotions = self.promotions.saturating_add(1);
+            completed += 1;
+        }
+    }
+
+    /// The points toward the next promotion past elite and the promotions
+    /// past elite earned, for the state hash.
+    pub(crate) const fn promotion_progress(&self) -> (i64, u16) {
+        (self.promotion_points, self.promotions)
     }
 
     /// Whether the object took any Range crate.
@@ -470,6 +514,64 @@ pub(crate) fn apply_extra_crate(
         }
     }
     changed_owners
+}
+
+/// VERA's Promotion Upgrades: a promotion past elite grants one upgrade
+/// crate's bonus, as the crate would give it, of the kind `pick` selects
+/// (modulo the kinds with room below `limit`): Armor, Firepower, Speed (a
+/// Foot only, and no Aircraft outside Ares) and, with `extra`, the Extra
+/// Upgrade Crates' kinds (Range and Rate of Fire only when `armed`). `None`
+/// when no kind has room.
+pub(crate) fn grant_upgrade(
+    entity: &mut crate::sim::game_entity::GameEntity,
+    rules: &RuleSet,
+    interner: &StringInterner,
+    extra: bool,
+    armed: bool,
+    limit: u16,
+    pick: u32,
+) -> Option<UpgradeKind> {
+    let speeds = entity.category().is_foot()
+        && (rules.ares() || entity.category() != EntityCategory::Aircraft);
+    let kinds: Vec<UpgradeKind> = UpgradeKind::ALL
+        .into_iter()
+        .filter(|kind| extra || (*kind as usize) < STOCK_UPGRADE_KINDS)
+        .filter(|kind| *kind != UpgradeKind::Speed || speeds)
+        .filter(|kind| armed || !matches!(kind, UpgradeKind::Range | UpgradeKind::RateOfFire))
+        .filter(|kind| entity.seldom.crate_multipliers.level(*kind) < limit)
+        .collect();
+    let kind = *kinds.get(pick as usize % kinds.len().max(1))?;
+    let multipliers = &mut entity.seldom.crate_multipliers;
+    let level = multipliers.level(kind);
+    let magnitude = |slot: usize| f64::from_bits(rules.powerups.magnitudes[slot].bits());
+    let stack = |value: NativeF64Bits, m: f64| {
+        let value =
+            f64::from_bits(value.bits()) * stacked_factor(m, level + 1) / stacked_factor(m, level);
+        NativeF64Bits::from_bits(value.to_bits())
+    };
+    match kind {
+        UpgradeKind::Armor => {
+            let m = magnitude(crate::rules::powerups::POWERUP_ARMOR);
+            multipliers.armor = stack(multipliers.armor, m);
+        }
+        UpgradeKind::Firepower => {
+            let m = magnitude(crate::rules::powerups::POWERUP_FIREPOWER);
+            multipliers.firepower = stack(multipliers.firepower, m);
+        }
+        UpgradeKind::Hp => multipliers.armor = stack(multipliers.armor, 1.0 + HP_STEP),
+        UpgradeKind::Speed => {
+            let m = rules.powerups.magnitudes[crate::rules::powerups::POWERUP_SPEED];
+            entity
+                .foot_speed
+                .stack_speed_crate(speed_level_ratio(m, level));
+        }
+        UpgradeKind::Range | UpgradeKind::RateOfFire | UpgradeKind::Healing => {}
+    }
+    entity.seldom.crate_multipliers.bump(kind);
+    if rules.ares_form() {
+        entity.recompute_ares_attached_stats(rules, interner);
+    }
+    Some(kind)
 }
 
 /// `FCOMP a, b` followed by `TEST AH, 1`: C0 set only for an ordered `a < b`.
@@ -1420,5 +1522,31 @@ mod extra_upgrade_tests {
         assert_eq!(with_crate_heal(1, 0, 99, 100), 1);
         assert_eq!(with_crate_heal(1, 7, 100, 100), 1);
         assert_eq!(with_crate_heal(0, 7, 0, 100), 0);
+    }
+}
+
+#[cfg(all(test, tests_sim_c_g))]
+mod promotion_upgrade_tests {
+    use super::*;
+
+    /// The first promotion past elite takes twice the `cost *
+    /// VeteranRatio` points elite took, each one after twice the one
+    /// before; the remainder carries over.
+    #[test]
+    fn each_promotion_past_elite_takes_twice_the_points_of_the_last() {
+        let mut m = CrateMultipliers::default();
+        // Steps: 1200, 2400, 4800, 9600 (Cost 200 x VeteranRatio 3 = 600).
+        assert_eq!(m.add_promotion_points(500, 200, 3.0), 0);
+        assert_eq!(m.add_promotion_points(700, 200, 3.0), 1);
+        assert_eq!(m.add_promotion_points(2399, 200, 3.0), 0);
+        assert_eq!(m.add_promotion_points(1, 200, 3.0), 1);
+        assert_eq!(m.add_promotion_points(4800 + 9599, 200, 3.0), 1);
+        assert_eq!(m.add_promotion_points(1, 200, 3.0), 1);
+        assert_eq!(m.promotion_progress(), (0, 4));
+        let mut m = CrateMultipliers::default();
+        assert_eq!(m.add_promotion_points(1200 + 2400, 200, 3.0), 2);
+        // A huge haul cannot overflow the doubling.
+        let mut m = CrateMultipliers::default();
+        assert!(m.add_promotion_points(i32::MAX, 1, 1.0) < 40);
     }
 }

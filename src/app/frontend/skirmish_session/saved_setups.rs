@@ -237,6 +237,10 @@ fn setup_values(setup: &SkirmishSavedSetup) -> Vec<(String, String)> {
             "ExtraUpgradeCrates",
             yes_no(setup.session.extra_upgrade_crates).to_owned(),
         ),
+        (
+            "PromotionUpgrades",
+            yes_no(setup.session.promotion_upgrades).to_owned(),
+        ),
     ] {
         values.push((key.to_owned(), value));
     }
@@ -290,6 +294,7 @@ fn read_setup(section: &IniSection) -> Option<SkirmishSavedSetup> {
             ),
             extra_upgrade_crates: section
                 .read_bool("ExtraUpgradeCrates", session.extra_upgrade_crates),
+            promotion_upgrades: section.read_bool("PromotionUpgrades", session.promotion_upgrades),
         },
     })
 }
@@ -434,6 +439,7 @@ mod tests {
                     no_harvester_auto_attack: true,
                     upgrade_crate_limit: 8,
                     extra_upgrade_crates: true,
+                    promotion_upgrades: true,
                 },
             },
         };

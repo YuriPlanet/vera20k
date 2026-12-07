@@ -211,6 +211,11 @@ const UPGRADE_CRATE_LIMIT: u32 = 0xECEB_F24E;
 // Range, Rate of Fire, HP and Healing crates (`CrateMultipliers::extra_levels`).
 // Older worlds had neither: they convert with the option off and no counts.
 const EXTRA_UPGRADE_CRATES: u32 = 0xCC5E_136F;
+// The next writer stores VERA's Promotion Upgrades match option
+// (`GameOptions::promotion_upgrades`) and each object's progress past elite
+// (`CrateMultipliers::promotion_points`, `promotions`). Older worlds had
+// neither: they convert with the option off and no progress.
+const PROMOTION_UPGRADES: u32 = 0xCF26_75F8;
 
 /// An unstarted `CdTimer` (StartTime -1, TimeLeft 0) as the codec writes it.
 /// The AutoDeath and PassengerDeletion clocks are bare timers, whose zero
@@ -256,7 +261,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == EXTRA_UPGRADE_CRATES
+        && snapshot_layout() == PROMOTION_UPGRADES
 }
 
 pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -429,6 +434,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
     // Added after the Upgrade Crate Limit: VERA's Extra Upgrade Crates.
     const EXTRA_CRATES_OPTION: (&str, &[&str]) = ("GameOptions", &["extra_upgrade_crates"]);
     const EXTRA_LEVELS: (&str, &[&str]) = ("CrateMultipliers", &["extra_levels"]);
+    // Added after Extra Upgrade Crates: VERA's Promotion Upgrades.
+    const PROMOTION_OPTION: (&str, &[&str]) = ("GameOptions", &["promotion_upgrades"]);
+    const PROMOTION_PROGRESS: (&str, &[&str]) =
+        ("CrateMultipliers", &["promotion_points", "promotions"]);
     let absent_fields: &'static [_] = match source {
         V0_3_8_AND_0_3_9 | V0_4_0 => &[
             STORM_MORE,
@@ -489,6 +498,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PROMOTION_OPTION,
+            PROMOTION_PROGRESS,
         ],
         ALPHA_SHAPE_LISTENER => &[
             STORM_MORE,
@@ -548,6 +559,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PROMOTION_OPTION,
+            PROMOTION_PROGRESS,
         ],
         ALTERNATE_THEATER_ART => &[
             STORM_MORE,
@@ -606,6 +619,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PROMOTION_OPTION,
+            PROMOTION_PROGRESS,
         ],
         BRIDGE_DECK_AND_FLY_SPIN => &[
             STORM_MORE,
@@ -661,6 +676,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PROMOTION_OPTION,
+            PROMOTION_PROGRESS,
         ],
         HOUSE_DEGRADES => &[
             STORM_MORE,
@@ -715,6 +732,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PROMOTION_OPTION,
+            PROMOTION_PROGRESS,
         ],
         TS_ICE => &[
             STORM_MORE,
@@ -766,6 +785,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PROMOTION_OPTION,
+            PROMOTION_PROGRESS,
         ],
         TERRAIN_DENT => &[
             STORM_MORE,
@@ -816,6 +837,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PROMOTION_OPTION,
+            PROMOTION_PROGRESS,
         ],
         TS_LIMPETS => &[
             STORM_MORE,
@@ -864,6 +887,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PROMOTION_OPTION,
+            PROMOTION_PROGRESS,
         ],
         TS_ANIM_SOUNDS => &[
             STORM_MORE,
@@ -911,6 +936,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PROMOTION_OPTION,
+            PROMOTION_PROGRESS,
         ],
         KRATOS_FLH => &[
             STORM_MORE,
@@ -956,6 +983,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PROMOTION_OPTION,
+            PROMOTION_PROGRESS,
         ],
         TS_WEBS => &[
             STORM_MORE,
@@ -997,6 +1026,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PROMOTION_OPTION,
+            PROMOTION_PROGRESS,
         ],
         WASM_MODULES => &[
             STORM_MORE,
@@ -1039,6 +1070,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PROMOTION_OPTION,
+            PROMOTION_PROGRESS,
         ],
         ART_IMAGE_SWAP => &[
             STORM_MORE,
@@ -1079,6 +1112,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PROMOTION_OPTION,
+            PROMOTION_PROGRESS,
         ],
         MODULES_AND_IMAGE_SWAP => &[
             STORM_MORE,
@@ -1120,6 +1155,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PROMOTION_OPTION,
+            PROMOTION_PROGRESS,
         ],
         CONTROL_POINTS => &[
             STORM_MORE,
@@ -1160,6 +1197,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PROMOTION_OPTION,
+            PROMOTION_PROGRESS,
         ],
         NPATCH_INPUTS => &[
             STORM_MORE,
@@ -1201,6 +1240,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PROMOTION_OPTION,
+            PROMOTION_PROGRESS,
         ],
         MODULES_SWAP_AND_NPATCH => &[
             STORM_MORE,
@@ -1242,6 +1283,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PROMOTION_OPTION,
+            PROMOTION_PROGRESS,
         ],
         CONTROL_POINTS_SWAP_AND_NPATCH => &[
             STORM_MORE,
@@ -1281,6 +1324,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PROMOTION_OPTION,
+            PROMOTION_PROGRESS,
         ],
         CLIENT_MESSAGES => &[
             STORM_MORE,
@@ -1319,6 +1364,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PROMOTION_OPTION,
+            PROMOTION_PROGRESS,
         ],
         HELD_ANIMS => &[
             STORM_MORE,
@@ -1357,6 +1404,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PROMOTION_OPTION,
+            PROMOTION_PROGRESS,
         ],
         HELD_DOORS => &[
             STORM_MORE,
@@ -1395,6 +1444,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PROMOTION_OPTION,
+            PROMOTION_PROGRESS,
         ],
         HELD_IMAGES => &[
             STORM_MORE,
@@ -1432,6 +1483,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PROMOTION_OPTION,
+            PROMOTION_PROGRESS,
         ],
         DRIVER_POLICY => &[
             STORM_MORE,
@@ -1468,6 +1521,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PROMOTION_OPTION,
+            PROMOTION_PROGRESS,
         ],
         SHARED_WARP_OUT => &[
             STORM_MORE,
@@ -1503,6 +1558,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PROMOTION_OPTION,
+            PROMOTION_PROGRESS,
         ],
         NPATCH_SETTING => &[
             STORM_MORE,
@@ -1542,6 +1599,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PROMOTION_OPTION,
+            PROMOTION_PROGRESS,
         ],
         NPATCH_SETTING_AND_SHARED_WARP_OUT => &[
             STORM_MORE,
@@ -1575,6 +1634,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PROMOTION_OPTION,
+            PROMOTION_PROGRESS,
         ],
         HOUSE_PRODUCTION_AND_SENSOR_CENTERS => &[
             STORM_MORE,
@@ -1604,6 +1665,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PROMOTION_OPTION,
+            PROMOTION_PROGRESS,
         ],
         NO_HARVESTER_AUTO_ATTACK | SPARSE_BUILDING_FACTS | WORLD_MAP => &[
             STORM_MORE,
@@ -1632,6 +1695,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PROMOTION_OPTION,
+            PROMOTION_PROGRESS,
         ],
         STORM_INSTANCES => &[
             NPATCH_DEPOSIT,
@@ -1659,6 +1724,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PROMOTION_OPTION,
+            PROMOTION_PROGRESS,
         ],
         NPATCH_SENSOR_DEPOSIT => &[
             HOUSE_AI,
@@ -1685,6 +1752,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PROMOTION_OPTION,
+            PROMOTION_PROGRESS,
         ],
         VERA_AI_PROFILE | BUNKER_AIR => &[
             HOUSE_COMMANDER,
@@ -1710,6 +1779,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PROMOTION_OPTION,
+            PROMOTION_PROGRESS,
         ],
         VERA_AI_COMMANDER => &[
             PHOBOS_KEYS,
@@ -1734,6 +1805,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PROMOTION_OPTION,
+            PROMOTION_PROGRESS,
         ],
         RA2_BUILDING_DROP => &[
             HOUSE_COMMANDER,
@@ -1758,6 +1831,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PROMOTION_OPTION,
+            PROMOTION_PROGRESS,
         ],
         COMMANDER_AND_BUILDING_DROP => &[
             PHOBOS_KEYS,
@@ -1781,6 +1856,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PROMOTION_OPTION,
+            PROMOTION_PROGRESS,
         ],
         PHOBOS_INPUTS | COMMANDER_FACTORY_ORDERS => &[
             NPATCH_SIDE_FIELDS,
@@ -1803,6 +1880,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PROMOTION_OPTION,
+            PROMOTION_PROGRESS,
         ],
         NPATCH_SIDE_FEATURES
         | COMMANDER_ORDERS_AND_NPATCH_SIDES
@@ -1827,6 +1906,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PROMOTION_OPTION,
+            PROMOTION_PROGRESS,
         ],
         RA2_BASE_DEFENSE_AND_MANAGER_STORES => &[
             AIRSTRIKE_MARKER,
@@ -1846,6 +1927,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PROMOTION_OPTION,
+            PROMOTION_PROGRESS,
         ],
         RA2_BASE_DEFENSE => &[
             AIRSTRIKE_MARKER,
@@ -1865,6 +1948,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PROMOTION_OPTION,
+            PROMOTION_PROGRESS,
         ],
         PHOBOS_AIRSTRIKE_MARKER => &[
             PHOBOS_ALTERNATE_FLH_OFFSETS,
@@ -1883,6 +1968,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PROMOTION_OPTION,
+            PROMOTION_PROGRESS,
         ],
         RADIATION_SITE_IDS => &[
             AUTO_DEATH_FIELDS,
@@ -1896,6 +1983,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PROMOTION_OPTION,
+            PROMOTION_PROGRESS,
         ],
         PHOBOS_ALTERNATE_FLH => &[
             RADIATION_WIRE_FIELDS,
@@ -1913,6 +2002,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PROMOTION_OPTION,
+            PROMOTION_PROGRESS,
         ],
         AUTO_DEATH_AND_PASSENGER_DELETION => &[
             PHOBOS_FORCE_FIELDS,
@@ -1927,8 +2018,16 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PROMOTION_OPTION,
+            PROMOTION_PROGRESS,
         ],
-        UPGRADE_CRATE_LIMIT => &[EXTRA_CRATES_OPTION, EXTRA_LEVELS],
+        UPGRADE_CRATE_LIMIT => &[
+            EXTRA_CRATES_OPTION,
+            EXTRA_LEVELS,
+            PROMOTION_OPTION,
+            PROMOTION_PROGRESS,
+        ],
+        EXTRA_UPGRADE_CRATES => &[PROMOTION_OPTION, PROMOTION_PROGRESS],
         _ => return None,
     };
     Some(save_codec::PreviousLayout {
@@ -1948,7 +2047,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_ALTERNATE_FLH
             | AUTO_DEATH_AND_PASSENGER_DELETION
             | PHOBOS_MOVE_TEAM_STATE
-            | UPGRADE_CRATE_LIMIT => &[],
+            | UPGRADE_CRATE_LIMIT
+            | EXTRA_UPGRADE_CRATES => &[],
             _ => &[(
                 "GameEntity",
                 &[
@@ -1982,7 +2082,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | AUTO_DEATH_AND_PASSENGER_DELETION
             | NPATCH_SIDE_FEATURES
             | PHOBOS_MOVE_TEAM_STATE
-            | UPGRADE_CRATE_LIMIT => &[],
+            | UPGRADE_CRATE_LIMIT
+            | EXTRA_UPGRADE_CRATES => &[],
             _ => &[("WeaponSlot", "BunkerAir")],
         },
     })
@@ -2011,7 +2112,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     // from its own bytes, so drop that state before this decode can add to it.
     crate::sim::game_entity::clear_legacy_bomb_decode();
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != EXTRA_UPGRADE_CRATES {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != PROMOTION_UPGRADES {
         return Err(MigrationError::UnsupportedTarget(target));
     }
 
@@ -2049,6 +2150,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
                 | AUTO_DEATH_AND_PASSENGER_DELETION
                 | PHOBOS_MOVE_TEAM_STATE
                 | UPGRADE_CRATE_LIMIT
+                | EXTRA_UPGRADE_CRATES
         ) {
             validate_old_power_latches(&decoded)?;
         }
@@ -2067,6 +2169,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
                 | AUTO_DEATH_AND_PASSENGER_DELETION
                 | PHOBOS_MOVE_TEAM_STATE
                 | UPGRADE_CRATE_LIMIT
+                | EXTRA_UPGRADE_CRATES
         ) && decoded
             .sim
             .production
@@ -2223,7 +2326,7 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), EXTRA_UPGRADE_CRATES);
+        assert_eq!(snapshot_layout(), PROMOTION_UPGRADES);
     }
 
     #[test]
@@ -2285,6 +2388,8 @@ mod tests {
                 ("CrateMultipliers", &["levels"][..]),
                 ("GameOptions", &["extra_upgrade_crates"][..]),
                 ("CrateMultipliers", &["extra_levels"][..]),
+                ("GameOptions", &["promotion_upgrades"][..]),
+                ("CrateMultipliers", &["promotion_points", "promotions"][..]),
             ]
         );
         assert!(previous.removed_fields.is_empty());
@@ -2303,6 +2408,8 @@ mod tests {
                 ("CrateMultipliers", &["levels"][..]),
                 ("GameOptions", &["extra_upgrade_crates"][..]),
                 ("CrateMultipliers", &["extra_levels"][..]),
+                ("GameOptions", &["promotion_upgrades"][..]),
+                ("CrateMultipliers", &["promotion_points", "promotions"][..]),
             ]
         );
         assert!(previous.removed_fields.is_empty());
@@ -2320,6 +2427,25 @@ mod tests {
             &[
                 ("GameOptions", &["extra_upgrade_crates"][..]),
                 ("CrateMultipliers", &["extra_levels"][..]),
+                ("GameOptions", &["promotion_upgrades"][..]),
+                ("CrateMultipliers", &["promotion_points", "promotions"][..]),
+            ]
+        );
+        assert!(previous.removed_fields.is_empty());
+        assert!(previous.absent_variants.is_empty());
+    }
+
+    /// The Extra Upgrade Crates writer lacks only Promotion Upgrades: the
+    /// option and the objects' progress past elite, which convert off and
+    /// empty.
+    #[test]
+    fn the_previous_extra_upgrade_crates_writer_lacks_only_promotion_upgrades() {
+        let previous = previous_layout(EXTRA_UPGRADE_CRATES).unwrap();
+        assert_eq!(
+            previous.absent_fields,
+            &[
+                ("GameOptions", &["promotion_upgrades"][..]),
+                ("CrateMultipliers", &["promotion_points", "promotions"][..]),
             ]
         );
         assert!(previous.removed_fields.is_empty());
@@ -2377,6 +2503,8 @@ mod tests {
                 ("CrateMultipliers", &["levels"][..]),
                 ("GameOptions", &["extra_upgrade_crates"][..]),
                 ("CrateMultipliers", &["extra_levels"][..]),
+                ("GameOptions", &["promotion_upgrades"][..]),
+                ("CrateMultipliers", &["promotion_points", "promotions"][..]),
             ]
         );
         assert!(previous.removed_fields.is_empty());
@@ -2604,6 +2732,8 @@ mod tests {
                     ("CrateMultipliers", &["levels"][..]),
                     ("GameOptions", &["extra_upgrade_crates"][..]),
                     ("CrateMultipliers", &["extra_levels"][..]),
+                    ("GameOptions", &["promotion_upgrades"][..]),
+                    ("CrateMultipliers", &["promotion_points", "promotions"][..]),
                 ]
             );
             assert!(previous.removed_fields.is_empty());
@@ -2692,6 +2822,8 @@ mod tests {
                 ("CrateMultipliers", &["levels"][..]),
                 ("GameOptions", &["extra_upgrade_crates"][..]),
                 ("CrateMultipliers", &["extra_levels"][..]),
+                ("GameOptions", &["promotion_upgrades"][..]),
+                ("CrateMultipliers", &["promotion_points", "promotions"][..]),
             ]
         );
         assert!(previous.removed_fields.is_empty());
@@ -2731,7 +2863,7 @@ mod tests {
             let mut updated = original.to_vec();
             migrate(&mut updated).unwrap();
             let migrated = GameSnapshot::read_preamble(&updated).unwrap();
-            assert_eq!(migrated.layout, EXTRA_UPGRADE_CRATES);
+            assert_eq!(migrated.layout, PROMOTION_UPGRADES);
             GameSnapshot::load_with_resources(&updated).unwrap();
         });
     }
@@ -2783,6 +2915,8 @@ mod tests {
                 "GameOptions",
                 "CrateMultipliers",
                 "GameOptions",
+                "CrateMultipliers",
+                "GameOptions",
                 "CrateMultipliers"
             ]
         );
@@ -2816,7 +2950,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != EXTRA_UPGRADE_CRATES
+            || snapshot_layout() != PROMOTION_UPGRADES
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;

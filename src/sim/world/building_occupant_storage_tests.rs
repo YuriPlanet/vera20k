@@ -667,3 +667,85 @@ mod extra_upgrade_crates {
         }
     }
 }
+
+/// VERA's Promotion Upgrades: an elite GI's kill out of a garrison pays its
+/// promotion past elite, which grants an upgrade crate's bonus and speaks
+/// that crate's line to the GI's owner.
+mod promotion_upgrades {
+    use super::*;
+
+    const OCCUPIABLE: &str = "[YAPOWR]\nCanBeOccupied=yes\nCanOccupyFire=yes\nMaxNumberOccupants=5\nCanPassiveAquire=no\n";
+
+    #[test]
+    fn an_elite_gi_gains_an_upgrade_for_a_promotion_from_the_garrison() {
+        let Some(mut scene) = Scene::new(OCCUPIABLE) else {
+            return;
+        };
+        scene
+            .0
+            .simulation
+            .session
+            .game_options_mut_for_test()
+            .promotion_upgrades = true;
+        let reactor = scene.spawn("YAPOWR", "Americans", (16, 14));
+        let gi = scene.enter("E1", "Americans", reactor, true);
+        let entity = scene.0.simulation.substrate.entities.get_mut(gi).unwrap();
+        entity.veterancy.set_elite();
+        // 1100 of the 1200 points the first promotion past elite takes
+        // (twice Cost 200 x VeteranRatio 3).
+        entity
+            .seldom
+            .crate_multipliers
+            .add_promotion_points(1100, 200, 3.0);
+        let target = scene.spawn("E2", "Russians", (20, 14));
+        scene.command(
+            "Americans",
+            Command::Attack {
+                attacker_id: reactor,
+                target_id: target,
+            },
+        );
+        let mut sounds = Vec::new();
+        for _ in 0..900 {
+            if scene
+                .0
+                .simulation
+                .entities()
+                .get(target)
+                .is_none_or(|t| !t.is_object_alive())
+            {
+                break;
+            }
+            sounds.extend(scene.frame().sound_events);
+        }
+        let levels: u16 = scene
+            .actor(gi)
+            .seldom
+            .crate_multipliers
+            .upgrades()
+            .map(|(_, n)| n)
+            .sum();
+        assert_eq!(levels, 1, "one Conscript completes the promotion");
+        let rules = &scene.0.resources.rules;
+        let general = &rules.general;
+        let lines: Vec<_> = [
+            &general.crate_armour_sound,
+            &general.crate_fire_sound,
+            &general.crate_speed_sound,
+        ]
+        .into_iter()
+        .flatten()
+        .map(|name| rules.sound_name(name))
+        .collect();
+        assert!(!lines.is_empty(), "retail names the crate lines");
+        let americans = scene.0.simulation.interner().get("Americans").unwrap();
+        assert!(
+            sounds.iter().any(|sound| matches!(
+                sound,
+                crate::sim::world::SimSoundEvent::VocAt { sound_id, audible_to, .. }
+                    if lines.contains(sound_id) && *audible_to == Some([americans, americans])
+            )),
+            "no crate line among {sounds:?}"
+        );
+    }
+}
