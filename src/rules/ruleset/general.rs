@@ -1386,6 +1386,13 @@ pub struct GeneralRules {
     /// destroyed. Setting `CollapseIsolatedFences=no` runs gamemd's path
     /// unchanged. Read in every build, outside `phobos_read` and `ares_way`.
     pub collapse_isolated_fences: bool,
+    /// VERA improvement: `[General] CollapseDetachedBridges=` (default true).
+    /// Destroying an ordinary low/high bridge section also collapses any
+    /// standing same-axis body run left detached between destroyed sections
+    /// without a shore ramp or bank. Setting `CollapseDetachedBridges=no` runs
+    /// gamemd's `57BAA0`/`57CCF0` path unchanged. Read in every build, outside
+    /// `phobos_read` and `ares_way`.
+    pub collapse_detached_bridges: bool,
     /// VERA improvement: `[General] PauseUncapturedTechAnims=` (default true).
     /// Unengineered `NeedsEngineer=` buildings (such as neutral Oil Derricks)
     /// pause their powered active animations (`anim_power_policy`) at opening
@@ -2352,6 +2359,7 @@ impl Default for GeneralRules {
             maximum_queued_objects: 5,
             building_production_queue: false,
             collapse_isolated_fences: true,
+            collapse_detached_bridges: true,
             pause_uncaptured_tech_anims: true,
             stop_sold_gattling_sound: true,
             alternate_single_burst_unit_sides: true,
@@ -3490,6 +3498,7 @@ impl GeneralRules {
             maximum_queued_objects: general.read_int("MaximumQueuedObjects", 5),
             building_production_queue: general.read_bool("BuildingProductionQueue", false),
             collapse_isolated_fences: general.read_bool("CollapseIsolatedFences", true),
+            collapse_detached_bridges: general.read_bool("CollapseDetachedBridges", true),
             pause_uncaptured_tech_anims: general.read_bool("PauseUncapturedTechAnims", true),
             stop_sold_gattling_sound: general.read_bool("StopSoldGattlingSound", true),
             alternate_single_burst_unit_sides: general
