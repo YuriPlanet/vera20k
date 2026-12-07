@@ -232,7 +232,7 @@ unlimited. Each player sees only the units their country owns.
 | `StartingDropships` above 3 crashes. | Counts as 3. |
 | The dropship is never filled in Yuri's Revenge. | Filled, from the team house's own loadout. |
 
-## Planned VERA keys (draft for review)
+## VERA keys
 
 > Implemented so far: `DropshipCount`, `DropshipMoney`,
 > `DropshipCostMultiplier`, `DropshipOpenAtStart`, `DropshipAddUnusedMoney`,
@@ -245,7 +245,10 @@ unlimited. Each player sees only the units their country owns.
 > sold), `DropshipCarriers` and `DropshipCarrierSizeLimit` (the aircraft that
 > brings each dropship, and the largest `Size=` it takes: 0 uses the carrier's
 > `SizeLimit=`, none or -1 is no limit; slots that cannot take a unit show a
-> violet frame), and the online wait keys. The rest
+> violet frame), the look and sound keys below (presentation only, outside
+> the multiplayer rules check), and the online wait keys. Not yet: PCX
+> versions of the arrows, title, pilot and row lights, `DropshipListCameos`
+> (the list keeps 8 cells), `DropshipSlotsPerShip` (5 slots a dropship). The rest
 > of this list is still a plan.
 >
 > Every Phobos pull request 2270 key (FS-21,
@@ -294,13 +297,13 @@ Phobos numbers them from 0.
 | --- | --- | --- |
 | `DropshipPalette` | `DropshipLoadout.Palette` | `DROPSHIP.PAL` |
 | `DropshipBackground` / `DropshipBackgroundPCX` | `.Background` / `.BackgroundPCX` | `DROP000n.SHP` / none (PCX wins; `%d` is the dropship count) |
-| `DropshipUpArrow`, `DropshipUpArrowPCX`, `DropshipUpArrowLocation` | `.UpArrow`, `.UpArrowPCX`, `.UpArrowLocation` | `DROPUP.SHP`, none, under the list |
-| `DropshipDownArrow`, `...PCX`, `...Location` | `.DownArrow`, ... | `DROPDOWN.SHP`, none, under the list |
-| `DropshipTitle`, `DropshipTitlePCX`, `DropshipTitleLocation` | `.Loadout`, `.LoadoutPCX`, `.LoadoutLocation` | `LOADOUT.SHP`, none, `45,2` |
-| `DropshipPilotLight`, `...PCX`, `...Location` | `.PilotLit`, `.PilotLitPCX`, `.PilotLitLocation` | `PILOTLIT.SHP`, none, `284,151` |
-| `DropshipRowLights`, `DropshipRowLightsPCX`, `DropshipRowLightCount`, `DropshipRowLightLocationN` | `.DGreenList`, `.DGreenListPCX`, `.DGreenAnimationsCount`, `.DGreenLocationN` | `DGREEN1..4.SHP`, none, 4, `371,10` + 50 per row |
-| `DropshipListCameos`, `DropshipListCameoLocationN` | `.SidebarCameosCount`, `.SidebarCameoLocationN` | 8, the TS grid |
-| `DropshipSlotsPerShip`, `DropshipNSlots`, `DropshipSlotLocationM`, `DropshipNSlotLocationM` | `.DropshipCameosCount`, `.DropshipN.CameosCount`, `.CameoLocationM`, `.DropshipN.CameoLocationM` | 5, the TS layout |
+| `DropshipUpArrow`, `DropshipUpArrowLocation` | `.UpArrow`, `.UpArrowPCX`, `.UpArrowLocation` | `DROPUP.SHP`, none, under the list |
+| `DropshipDownArrow`, `DropshipDownArrowLocation` | `.DownArrow`, ... | `DROPDOWN.SHP`, none, under the list |
+| `DropshipTitle`, `DropshipTitleLocation` | `.Loadout`, `.LoadoutPCX`, `.LoadoutLocation` | `LOADOUT.SHP`, none, `45,2` |
+| `DropshipPilotLight`, `DropshipPilotLightLocation` | `.PilotLit`, `.PilotLitPCX`, `.PilotLitLocation` | `PILOTLIT.SHP`, none, `284,151` |
+| `DropshipRowLights`, `DropshipRowLightLocation1..4` | `.DGreenList`, `.DGreenListPCX`, `.DGreenAnimationsCount`, `.DGreenLocationN` | `DGREEN1..4.SHP`, none, 4, `371,10` + 50 per row |
+| `DropshipListCameoLocation1..8` | `.SidebarCameosCount`, `.SidebarCameoLocationN` | 8, the TS grid |
+| `DropshipSlotLocation1..15`, `Dropship1SlotLocation1..5` (per dropship) | `.DropshipCameosCount`, `.DropshipN.CameosCount`, `.CameoLocationM`, `.DropshipN.CameoLocationM` | 5, the TS layout |
 | `DropshipTheme` | `.Theme` | none |
 | `DropshipStartEVA` | `.StartEVA` | none |
 | `DropshipBuySound`, `DropshipSellSound`, `DropshipArrowSound`, `DropshipDragSound`, `DropshipDropSound` | `.BuyClickSound`, `.SellClickSound`, `.ArrowsClickSound`, `.StartingDragDropSound`, `.EndingDragDropSound` | `GenericClick`, `SellSound`, `GUITabSound`, none, none |

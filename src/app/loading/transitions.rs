@@ -1282,7 +1282,24 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
                             state.process_assets.manager(),
                         )
                     });
+                    // `DropshipTheme` and `DropshipStartEVA` when the screen opens.
+                    let (theme, eva) = screen.as_ref().map_or((None, None), |screen| {
+                        (screen.look.theme.clone(), screen.look.start_eva.clone())
+                    });
                     state.match_state.match_presentation.dropship_screen = screen;
+                    if let Some(assets) = state.process_assets.manager() {
+                        if let Some(theme) = theme {
+                            let wall_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
+                            state.audio.play_theme(&theme, assets, wall_ms);
+                        }
+                        if let (Some(eva), Some(sfx), Some(catalog)) = (
+                            eva,
+                            state.audio.sfx_player.as_mut(),
+                            state.process_assets.audio_catalog(),
+                        ) {
+                            let _ = sfx.play_eva(&eva, None, catalog.eva(), assets, catalog.index());
+                        }
+                    }
                     let source = crate::app::shell_rules::RulesSource::of(
                         state.frontend.chrome.shell_route(),
                         state.frontend.chrome.screen(),

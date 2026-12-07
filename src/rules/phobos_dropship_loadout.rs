@@ -211,6 +211,132 @@ impl DropshipCarrierNames {
     }
 }
 
+/// VERA's look and sound keys for the loadout screen, after PR 2270's
+/// `DropshipLoadout.Palette`, `.Background`, `.BackgroundPCX`, `.UpArrow`,
+/// `.UpArrowLocation`, `.DownArrow`, `.DownArrowLocation`, `.Loadout`,
+/// `.LoadoutLocation`, `.PilotLit`, `.PilotLitLocation`, `.DGreenList`,
+/// `.DGreenLocationN`, `.SidebarCameoLocationN`, `.CameoLocationN`,
+/// `.Theme`, `.StartEVA` and the click and drag sounds. Presentation only:
+/// they stay out of the rules digest. `None` leaves the screen's default.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DropshipLook {
+    pub palette: Option<String>,
+    pub background: Option<String>,
+    pub background_pcx: Option<String>,
+    pub up_arrow: Option<String>,
+    pub up_arrow_location: Option<[i32; 2]>,
+    pub down_arrow: Option<String>,
+    pub down_arrow_location: Option<[i32; 2]>,
+    pub title: Option<String>,
+    pub title_location: Option<[i32; 2]>,
+    pub pilot_light: Option<String>,
+    pub pilot_light_location: Option<[i32; 2]>,
+    pub row_lights: Option<Vec<String>>,
+    pub row_light_locations: [Option<[i32; 2]>; 4],
+    pub list_cameo_locations: [Option<[i32; 2]>; 8],
+    /// Slot `k` (dropship `k / 5`), from `DropshipSlotLocationM` (M = k+1)
+    /// or `DropshipNSlotLocationM` (N the dropship, M its slot, from 1).
+    pub slot_locations: [Option<[i32; 2]>; 15],
+    pub theme: Option<String>,
+    pub start_eva: Option<String>,
+    pub buy_sound: Option<String>,
+    pub sell_sound: Option<String>,
+    pub arrow_sound: Option<String>,
+    pub drag_sound: Option<String>,
+    pub drop_sound: Option<String>,
+}
+
+impl DropshipLook {
+    fn read(section: &IniSection) -> Self {
+        let name = |key: &str| {
+            section
+                .is_present(key)
+                .then(|| section.read_string(key, "", 0x80))
+                .filter(|value| !value.is_empty())
+        };
+        let point = |key: &str| -> Option<[i32; 2]> {
+            match section.read_int_list(key)?.as_slice() {
+                [x, y, ..] => Some([*x, *y]),
+                _ => None,
+            }
+        };
+        Self {
+            palette: name("DropshipPalette"),
+            background: name("DropshipBackground"),
+            background_pcx: name("DropshipBackgroundPCX"),
+            up_arrow: name("DropshipUpArrow"),
+            up_arrow_location: point("DropshipUpArrowLocation"),
+            down_arrow: name("DropshipDownArrow"),
+            down_arrow_location: point("DropshipDownArrowLocation"),
+            title: name("DropshipTitle"),
+            title_location: point("DropshipTitleLocation"),
+            pilot_light: name("DropshipPilotLight"),
+            pilot_light_location: point("DropshipPilotLightLocation"),
+            row_lights: section
+                .read_list("DropshipRowLights", 0x200)
+                .map(|tokens| tokens.into_iter().map(str::to_string).collect()),
+            row_light_locations: std::array::from_fn(|row| {
+                point(&format!("DropshipRowLightLocation{}", row + 1))
+            }),
+            list_cameo_locations: std::array::from_fn(|cell| {
+                point(&format!("DropshipListCameoLocation{}", cell + 1))
+            }),
+            slot_locations: std::array::from_fn(|slot| {
+                point(&format!(
+                    "Dropship{}SlotLocation{}",
+                    slot / 5 + 1,
+                    slot % 5 + 1
+                ))
+                .or_else(|| point(&format!("DropshipSlotLocation{}", slot + 1)))
+            }),
+            theme: name("DropshipTheme"),
+            start_eva: name("DropshipStartEVA"),
+            buy_sound: name("DropshipBuySound"),
+            sell_sound: name("DropshipSellSound"),
+            arrow_sound: name("DropshipArrowSound"),
+            drag_sound: name("DropshipDragSound"),
+            drop_sound: name("DropshipDropSound"),
+        }
+    }
+
+    /// This look over `below`, key by key.
+    fn over(&self, below: &Self) -> Self {
+        fn pick<T: Clone>(a: &Option<T>, b: &Option<T>) -> Option<T> {
+            a.clone().or_else(|| b.clone())
+        }
+        fn points<const N: usize>(
+            a: &[Option<[i32; 2]>; N],
+            b: &[Option<[i32; 2]>; N],
+        ) -> [Option<[i32; 2]>; N] {
+            std::array::from_fn(|i| a[i].or(b[i]))
+        }
+        Self {
+            palette: pick(&self.palette, &below.palette),
+            background: pick(&self.background, &below.background),
+            background_pcx: pick(&self.background_pcx, &below.background_pcx),
+            up_arrow: pick(&self.up_arrow, &below.up_arrow),
+            up_arrow_location: self.up_arrow_location.or(below.up_arrow_location),
+            down_arrow: pick(&self.down_arrow, &below.down_arrow),
+            down_arrow_location: self.down_arrow_location.or(below.down_arrow_location),
+            title: pick(&self.title, &below.title),
+            title_location: self.title_location.or(below.title_location),
+            pilot_light: pick(&self.pilot_light, &below.pilot_light),
+            pilot_light_location: self.pilot_light_location.or(below.pilot_light_location),
+            row_lights: pick(&self.row_lights, &below.row_lights),
+            row_light_locations: points(&self.row_light_locations, &below.row_light_locations),
+            list_cameo_locations: points(&self.list_cameo_locations, &below.list_cameo_locations),
+            slot_locations: points(&self.slot_locations, &below.slot_locations),
+            theme: pick(&self.theme, &below.theme),
+            start_eva: pick(&self.start_eva, &below.start_eva),
+            buy_sound: pick(&self.buy_sound, &below.buy_sound),
+            sell_sound: pick(&self.sell_sound, &below.sell_sound),
+            arrow_sound: pick(&self.arrow_sound, &below.arrow_sound),
+            drag_sound: pick(&self.drag_sound, &below.drag_sound),
+            drop_sound: pick(&self.drop_sound, &below.drop_sound),
+        }
+    }
+}
+
 /// `[Basic]` and every country section that sets one of the keys, under
 /// their Phobos names, and `[General]` and the countries under VERA's.
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -236,6 +362,12 @@ pub struct DropshipLoadoutRules {
     /// A country's own pre-placed units.
     #[serde(default)]
     country_presets: BTreeMap<String, DropshipPresetNames>,
+    /// `[General]`'s look and sound keys.
+    #[serde(default)]
+    general_look: DropshipLook,
+    /// A country's own look and sound keys.
+    #[serde(default)]
+    country_looks: BTreeMap<String, DropshipLook>,
     /// `[General]`'s carriers and size limits.
     #[serde(default)]
     general_carriers: Option<DropshipCarrierNames>,
@@ -287,6 +419,17 @@ impl DropshipLoadoutRules {
                     ))
                 })
                 .collect(),
+            general_look: ini
+                .section("General")
+                .map(DropshipLook::read)
+                .unwrap_or_default(),
+            country_looks: country_names
+                .iter()
+                .filter_map(|name| {
+                    let look = DropshipLook::read(ini.section(name)?);
+                    (look != DropshipLook::default()).then(|| (name.to_ascii_uppercase(), look))
+                })
+                .collect(),
             general_carriers: ini.section("General").and_then(DropshipCarrierNames::read),
             country_carriers: country_names
                 .iter()
@@ -308,6 +451,17 @@ impl DropshipLoadoutRules {
                 })
                 .collect(),
         }
+    }
+
+    /// The screen's look and sounds for a player of `country`: the
+    /// country's own keys over `[General]`'s.
+    pub fn look(&self, country: &str) -> DropshipLook {
+        self.country_looks
+            .get(&country.to_ascii_uppercase())
+            .map_or_else(
+                || self.general_look.clone(),
+                |own| own.over(&self.general_look),
+            )
     }
 
     /// The carriers a player of `country` uses: the country's own, else
@@ -374,7 +528,13 @@ impl DropshipLoadoutRules {
 
     /// The rules digest part: nothing for a game that sets no key.
     pub(crate) fn hash_into<H: Hasher>(&self, hasher: &mut H) {
-        if *self == Self::default() {
+        // The look and sound keys are presentation: no part of the digest.
+        let gameplay = Self {
+            general_look: DropshipLook::default(),
+            country_looks: BTreeMap::new(),
+            ..self.clone()
+        };
+        if gameplay == Self::default() {
             return;
         }
         b"phobos-dropship-loadout-v2".hash(hasher);
@@ -435,6 +595,35 @@ mod tests {
         assert_eq!(american.budget(), Some(500));
         assert_eq!(american.cost_multiplier(), 2.0);
         assert_eq!(rules.for_country("Russians").budget(), Some(1000));
+    }
+
+    #[test]
+    fn look_keys_layer_by_country_and_stay_out_of_the_digest() {
+        let rules = DropshipLoadoutRules::from_ini(&IniFile::from_str(
+            "[Countries]
+0=Americans
+[Americans]
+DropshipTitle=MYTITLE.SHP
+             [General]
+DropshipTitle=TITLE.SHP
+DropshipTitleLocation=10,20
+             Dropship2SlotLocation1=5,6
+DropshipBuySound=BuyIt
+",
+        ));
+        let look = rules.look("Americans");
+        assert_eq!(look.title.as_deref(), Some("MYTITLE.SHP"));
+        assert_eq!(look.title_location, Some([10, 20]));
+        assert_eq!(look.slot_locations[5], Some([5, 6]));
+        assert_eq!(rules.look("Russians").buy_sound.as_deref(), Some("BuyIt"));
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        let empty = hasher.clone().finish();
+        rules.hash_into(&mut hasher);
+        assert_eq!(
+            hasher.finish(),
+            empty,
+            "presentation keys leave the digest alone"
+        );
     }
 
     #[test]

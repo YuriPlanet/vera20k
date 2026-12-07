@@ -10,8 +10,8 @@
 
 use crate::render::batch::{BatchTexture, SpriteInstance};
 use crate::render::chrome_atlas::{
-    ChromeAtlasEntry, ChromePiece, load_palette, load_shp, pack_chrome_atlas, shp_file_piece,
-    shp_piece, solid_piece,
+    ChromeAtlasEntry, ChromePiece, load_palette, load_shp, pack_chrome_atlas, pcx_piece,
+    shp_file_piece, shp_piece, solid_piece,
 };
 use crate::render::shell_paint::{push_entry_native, quad};
 use crate::sim::command::Command;
@@ -50,6 +50,11 @@ pub(crate) struct DropshipScreenLayout {
     pub pilot: [i32; 2],
     pub green: [i32; 2],
     pub green_step: i32,
+    /// `DropshipListCameoLocationN`, `DropshipRowLightLocationN` and the
+    /// slot locations: positions that replace the TS grid's.
+    pub list_locations: [Option<[i32; 2]>; 8],
+    pub green_locations: [Option<[i32; 2]>; 4],
+    pub slot_locations: [Option<[i32; 2]>; 15],
 }
 
 impl Default for DropshipScreenLayout {
@@ -70,6 +75,9 @@ impl Default for DropshipScreenLayout {
             pilot: [284, 151],
             green: [371, 10],
             green_step: 50,
+            list_locations: [None; 8],
+            green_locations: [None; 4],
+            slot_locations: [None; 15],
         }
     }
 }
@@ -85,6 +93,9 @@ enum Hit {
 
 impl DropshipScreenLayout {
     fn cameo_rect(self, i: usize) -> [i32; 4] {
+        if let Some([x, y]) = self.list_locations.get(i).copied().flatten() {
+            return [x, y, self.cameo_size[0], self.cameo_size[1]];
+        }
         [
             self.cameo_origin[0] + self.cameo_step[0] * (i % 2) as i32,
             self.cameo_origin[1] + self.cameo_step[1] * (i / 2) as i32,
@@ -94,6 +105,11 @@ impl DropshipScreenLayout {
     }
 
     fn slot_rect(self, dropships: usize, k: usize) -> Option<[i32; 4]> {
+        if k < dropships * 5
+            && let Some([x, y]) = self.slot_locations.get(k).copied().flatten()
+        {
+            return Some([x, y, self.slot_size[0], self.slot_size[1]]);
+        }
         let ship = k / 5;
         let slot = k % 5;
         let y = *SLOT_YS
@@ -205,6 +221,10 @@ pub(crate) struct DropshipScreen {
     drag: Option<Drag>,
     /// A sound the last input asks for; the caller plays it.
     pub(crate) sound: Option<crate::app::ui_sound::UiSound>,
+    /// A sound by name (`DropshipDragSound`, `DropshipDropSound`).
+    pub(crate) named_sound: Option<String>,
+    /// The country's look and sound keys.
+    pub(crate) look: crate::rules::phobos_dropship_loadout::DropshipLook,
     pub(crate) layout: DropshipScreenLayout,
     art: Option<Art>,
     opened_at_ms: u64,
@@ -230,26 +250,47 @@ impl DropshipScreen {
             .dropship_loadouts()
             .settings(house)
             .starting_dropships();
+        // VERA's look keys for the House's country (PR 2270's art keys).
+        let look = sim
+            .houses()
+            .get(&house)
+            .map(|state| {
+                runtime
+                    .resources
+                    .rules
+                    .dropship_loadout()
+                    .look(sim.interner().resolve(state.house_type_id()))
+            })
+            .unwrap_or_default();
         let art = assets.and_then(|assets| {
-            let palette = load_palette(assets, "DROPSHIP.PAL")?;
-            let mut pieces = vec![
-                shp_file_piece(
-                    assets,
-                    &format!("DROP000{n}.SHP"),
-                    "background",
-                    &palette,
-                    0,
-                )
-                .unwrap_or_else(|| solid_piece("background", 640, 400, [24, 28, 32, 255])),
-            ];
+            let palette = load_palette(assets, look.palette.as_deref().unwrap_or("DROPSHIP.PAL"))?;
+            let background = look
+                .background_pcx
+                .as_deref()
+                .and_then(|pcx| {
+                    let mut piece = pcx_piece(assets, &pcx.replace("%d", &n.to_string()), false)?;
+                    piece.label = "background".into();
+                    Some(piece)
+                })
+                .or_else(|| {
+                    let file = look
+                        .background
+                        .clone()
+                        .unwrap_or_else(|| format!("DROP000{n}.SHP"));
+                    shp_file_piece(assets, &file, "background", &palette, 0)
+                })
+                .unwrap_or_else(|| solid_piece("background", 640, 400, [24, 28, 32, 255]));
+            let mut pieces = vec![background];
             let mut push = |piece: Option<ChromePiece>| {
                 piece.map(|piece| {
                     pieces.push(piece);
                     pieces.len() - 1
                 })
             };
-            let up = push(shp_file_piece(assets, "DROPUP.SHP", "up", &palette, 0));
-            let down = push(shp_file_piece(assets, "DROPDOWN.SHP", "down", &palette, 0));
+            let up_file = look.up_arrow.as_deref().unwrap_or("DROPUP.SHP");
+            let down_file = look.down_arrow.as_deref().unwrap_or("DROPDOWN.SHP");
+            let up = push(shp_file_piece(assets, up_file, "up", &palette, 0));
+            let down = push(shp_file_piece(assets, down_file, "down", &palette, 0));
             let mut frames = |file: &str| -> Vec<usize> {
                 let Some(shp) = load_shp(assets, file) else {
                     return Vec::new();
@@ -260,11 +301,14 @@ impl DropshipScreen {
                     })
                     .collect()
             };
-            let title = frames("LOADOUT.SHP");
-            let pilot = frames("PILOTLIT.SHP");
-            let green: Vec<_> = (1..=4)
-                .map(|row| frames(&format!("DGREEN{row}.SHP")))
-                .collect();
+            let title = frames(look.title.as_deref().unwrap_or("LOADOUT.SHP"));
+            let pilot = frames(look.pilot_light.as_deref().unwrap_or("PILOTLIT.SHP"));
+            let green: Vec<_> = match &look.row_lights {
+                Some(files) => files.iter().map(|file| frames(file)).collect(),
+                None => (1..=4)
+                    .map(|row| frames(&format!("DGREEN{row}.SHP")))
+                    .collect(),
+            };
             let (texture, entries) = pack_chrome_atlas(
                 &renderer.gpu,
                 &renderer.batch_renderer,
@@ -299,7 +343,19 @@ impl DropshipScreen {
             pressed: None,
             drag: None,
             sound: None,
-            layout: DropshipScreenLayout::default(),
+            layout: {
+                let mut layout = DropshipScreenLayout::default();
+                layout.scroll_up = look.up_arrow_location.unwrap_or(layout.scroll_up);
+                layout.scroll_down = look.down_arrow_location.unwrap_or(layout.scroll_down);
+                layout.title = look.title_location.unwrap_or(layout.title);
+                layout.pilot = look.pilot_light_location.unwrap_or(layout.pilot);
+                layout.list_locations = look.list_cameo_locations;
+                layout.green_locations = look.row_light_locations;
+                layout.slot_locations = look.slot_locations;
+                layout
+            },
+            look,
+            named_sound: None,
             art,
             opened_at_ms: crate::app::match_runtime::frame_pacer::wall_clock_ms(),
             green: None,
@@ -387,6 +443,7 @@ impl DropshipScreen {
         {
             // A unit dragged out of a dropship is refunded until it lands.
             drag.active = true;
+            self.named_sound = self.look.drag_sound.clone();
             if let DragSource::Slot(slot) = drag.source {
                 match self.draft.lift(keys, rules, slot) {
                     Some((_, origin)) => drag.origin = origin,
@@ -486,6 +543,7 @@ impl DropshipScreen {
             _ => false,
         };
         if landed {
+            self.named_sound = self.look.drop_sound.clone();
             self.selected = Some(drag.ty);
         } else if let DragSource::Slot(from) = drag.source {
             self.draft.restore(keys, rules, from, &drag.ty, drag.origin);
@@ -572,13 +630,31 @@ pub(crate) fn with_screen<R>(
         runtime.simulation.session().dropship_loadouts(),
         rules,
     );
-    if let Some(sound) = screen.sound.take() {
+    use crate::app::ui_sound::UiSound;
+    // A country's `DropshipBuySound`, `DropshipSellSound` and
+    // `DropshipArrowSound` replace the defaults (GenericClick, SellSound,
+    // GUITabSound); drag and drop sounds play only when named.
+    let named = screen.sound.and_then(|sound| match sound {
+        UiSound::GenericClick => screen.look.buy_sound.clone(),
+        UiSound::Sell => screen.look.sell_sound.clone(),
+        UiSound::GuiTab => screen.look.arrow_sound.clone(),
+        _ => None,
+    });
+    let sound = screen.sound.take().filter(|_| named.is_none());
+    if let Some(sound) = sound {
         crate::app::ui_sound::play_ui_sounds(
             Some(rules),
             process_assets.audio_catalog(),
             &mut audio.sfx_player,
             sound.into(),
         );
+    }
+    for name in named.into_iter().chain(screen.named_sound.take()) {
+        if let (Some(sfx), Some(catalog)) =
+            (audio.sfx_player.as_mut(), process_assets.audio_catalog())
+        {
+            sfx.play_sound(&name, catalog.sounds());
+        }
     }
     Some(out)
 }
@@ -960,8 +1036,11 @@ pub(crate) fn render(
                 push_entry_native(
                     &mut art,
                     entry,
-                    origin[0] + layout.green[0],
-                    origin[1] + layout.green[1] + layout.green_step * row as i32,
+                    origin[0]
+                        + layout.green_locations[row.min(3)].map_or(layout.green[0], |p| p[0]),
+                    origin[1]
+                        + layout.green_locations[row.min(3)]
+                            .map_or(layout.green[1] + layout.green_step * row as i32, |p| p[1]),
                     0.0,
                 );
             }
@@ -1521,6 +1600,8 @@ mod tests {
             drag: None,
             sound: None,
             layout: DropshipScreenLayout::default(),
+            look: Default::default(),
+            named_sound: None,
             art: None,
             opened_at_ms: 0,
             green: None,

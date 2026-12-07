@@ -67,9 +67,9 @@ follow PR 2270 in every game, with or without Phobos keys
 
 ## Paused until PR 2270 merges
 
-These keys wait for Phobos to merge pull request 2270. Those that fit a
+These keys wait for Phobos to merge pull request 2270 under their Phobos names; those that fit a
 start-of-game loadout get VERA names first
-([planned keys](dropship-loadout.md#planned-vera-keys-draft-for-review)):
+([VERA keys](dropship-loadout.md#vera-keys)):
 
 - The SuperWeapon keys.
 - Trigger action 900, Open Dropship Loadout Window, and the screen opening
