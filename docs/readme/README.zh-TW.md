@@ -138,7 +138,8 @@ VERA20K 預設使用《尤里的復仇》原版規則。你可以在 **Options**
 <p>
   <img src="../images/haojun0823.webp" width="64" height="64" align="left" alt="HaoJun0823">
   HaoJun0823 頻道介紹了 VERA20K。<br>
-  <a href="https://www.youtube.com/watch?v=ucz-EiMeW88">在 VERA20K 0.41 中玩《紅色警戒 2》</a><br clear="all">
+  <a href="https://www.youtube.com/watch?v=ucz-EiMeW88">在 VERA20K 0.41 中玩《紅色警戒 2》</a>&nbsp;·
+  <a href="https://www.youtube.com/watch?v=VSY0hmheC1Y">下載與安裝指南及常見問題</a><br clear="all">
 </p>
 
 ## 地圖編輯器
