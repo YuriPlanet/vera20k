@@ -407,8 +407,8 @@ impl PlatformState {
                 ClipCursor(std::ptr::null());
             }
         }
-        // The browser lets go of a locked pointer itself when the page loses
-        // the focus (`apply_cursor_confinement_impl`).
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        crate::web::pointer_lock::release();
         #[cfg(not(any(
             target_os = "windows",
             all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
@@ -436,7 +436,7 @@ impl PlatformState {
         // tab) while the lock stays chosen; a click in the game, which the
         // browser accepts a lock from, asks again. No click, no recapture.
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-        if self.pointer.confined && !self.pointer.held && self.owns_pointer() {
+        if self.pointer.confined && !crate::web::pointer_lock::locked() && self.owns_pointer() {
             self.apply_cursor_confinement();
         }
     }

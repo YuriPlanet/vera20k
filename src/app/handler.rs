@@ -2751,16 +2751,22 @@ impl ApplicationHandler for App {
         }
         // The Lock Cursor option in the browser: while the page holds the
         // pointer, the game's cursor is where the mouse's motion took it
-        // (`PlatformState::browser_cursor_position`).
+        // (`PlatformState::browser_cursor_position`). Skip synthetic touch
+        // events and already-recorded locked/replayed cursor moves.
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-        let event = match (event, self.state.as_mut()) {
-            (WindowEvent::CursorMoved { device_id, position }, Some(state)) => {
-                WindowEvent::CursorMoved {
-                    device_id,
-                    position: state.platform.browser_cursor_position(position),
+        let event = {
+            let rewrite_browser_cursor = !self.dispatching_touch && !self.replaying_cursor_moved;
+            match (event, self.state.as_mut()) {
+                (WindowEvent::CursorMoved { device_id, position }, Some(state))
+                    if rewrite_browser_cursor =>
+                {
+                    WindowEvent::CursorMoved {
+                        device_id,
+                        position: state.platform.browser_cursor_position(position),
+                    }
                 }
+                (event, _) => event,
             }
-            (event, _) => event,
         };
         // Any event but a redraw may change the next picture; pointer motion
         // alone has a limit of its own.
@@ -3093,6 +3099,11 @@ impl ApplicationHandler for App {
                     button,
                     ..
                 } => {
+                    if observer_mouse && button_state.is_pressed() {
+                        state
+                            .platform
+                            .relock_cursor_on_click(state.settings.lock_cursor());
+                    }
                     if !crate::app::ui_modules::pointer_button(
                         state,
                         *button,
@@ -3773,6 +3784,7 @@ impl ApplicationHandler for App {
             return;
         };
         let window_id = state.platform.window.id();
+        self.replaying_cursor_moved = true;
         self.window_event(
             event_loop,
             window_id,
@@ -3781,6 +3793,7 @@ impl ApplicationHandler for App {
                 position,
             },
         );
+        self.replaying_cursor_moved = false;
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {

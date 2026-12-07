@@ -43,10 +43,10 @@ export function requestPointerLock(canvas) {
     try {
         const result = canvas.requestPointerLock({ unadjustedMovement: true });
         result?.catch?.(error => {
-            if (error?.name !== 'NotAllowedError' && !pointerLocked(canvas)) plain();
+            if (error?.name !== 'NotAllowedError' && error?.name !== 'SecurityError' && !pointerLocked(canvas)) plain();
         });
     } catch (error) {
-        if (error?.name !== 'NotAllowedError') plain();
+        if (error?.name !== 'NotAllowedError' && error?.name !== 'SecurityError') plain();
     }
 }
 

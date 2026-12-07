@@ -678,14 +678,24 @@ impl RetailOptionsLoad {
         if let Some(ini) = ini {
             retained_profile.apply_ini(ini);
         }
-        if let Some(on) = lock_cursor_override() {
-            retained_profile.lock_cursor = on;
-        }
 
         Self {
             retained_profile,
             startup_shell_screen,
         }
+    }
+
+    /// Apply the launcher's Lock Cursor override (`?lock-cursor=on|off` in the
+    /// browser, `VERA20K_LOCK_CURSOR=on|off` on desktop) for a non-capture
+    /// player launch. Returns true when it changed the retained profile so the
+    /// caller can persist it.
+    pub(crate) fn apply_lock_cursor_override(&mut self) -> bool {
+        let Some(on) = lock_cursor_override() else {
+            return false;
+        };
+        let changed = self.retained_profile.lock_cursor != on;
+        self.retained_profile.lock_cursor = on;
+        changed
     }
 }
 
