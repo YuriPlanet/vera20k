@@ -236,6 +236,7 @@ pub(crate) enum HotkeyFallback {
     ArrowUp,
     ArrowRight,
     ArrowDown,
+    UnitTabBackward,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -310,7 +311,7 @@ impl HotkeyFallback {
             Self::ArrowUp => Some(KeyCode::ArrowUp),
             Self::ArrowRight => Some(KeyCode::ArrowRight),
             Self::ArrowDown => Some(KeyCode::ArrowDown),
-            Self::DiplomacyDialog => None,
+            Self::DiplomacyDialog | Self::UnitTabBackward => None,
         }
     }
 }
@@ -568,11 +569,12 @@ impl HotkeyBindings {
         }
         // VERA six tabs: Shift with UnitTab's key, when Shift+key is bound to
         // nothing, steps the unit tabs backwards (dispatch drops it without
-        // the six tabs).
+        // the six tabs). Using a distinct fallback keeps an explicit Shift+<key>
+        // binding on `UnitTab` working normally in 4-tab and 6-tab modes.
         if modifier_bits(modifiers) == SHIFT_BIT
             && self.by_key.get(&virtual_key) == Some(&HotkeyCommand::UnitTab)
         {
-            return HotkeyResolution::Command(HotkeyCommand::UnitTab);
+            return HotkeyResolution::Fallback(HotkeyFallback::UnitTabBackward);
         }
         // ProcessCommand55E079 opens Options only after both binding lookups
         // fail, including when A3 reload533D20 has removed the startup binding.
@@ -1139,7 +1141,7 @@ mod tests {
         bindings.assign(HotkeyCommand::UnitTab, 0x52).unwrap();
         assert_eq!(
             bindings.resolve_event(&r, KeyLocation::Standard, shift),
-            HotkeyResolution::Command(HotkeyCommand::UnitTab)
+            HotkeyResolution::Fallback(HotkeyFallback::UnitTabBackward)
         );
         bindings
             .assign(HotkeyCommand::StopObject, 0x52 | SHIFT_BIT)
@@ -1147,6 +1149,15 @@ mod tests {
         assert_eq!(
             bindings.resolve_event(&r, KeyLocation::Standard, shift),
             HotkeyResolution::Command(HotkeyCommand::StopObject)
+        );
+        // Rebinding UnitTab itself to a Shift-modified chord resolves directly
+        // as Command(UnitTab) so stock 4-tab mode still honors it.
+        bindings
+            .assign(HotkeyCommand::UnitTab, 0x52 | SHIFT_BIT)
+            .unwrap();
+        assert_eq!(
+            bindings.resolve_event(&r, KeyLocation::Standard, shift),
+            HotkeyResolution::Command(HotkeyCommand::UnitTab)
         );
     }
 

@@ -387,15 +387,6 @@ impl SidebarChromeAtlas {
         self.six_tabs_middle
     }
 
-    /// Width of one synthesized 6-tab button (`tab_index`), and bay height.
-    pub fn six_tab_sizes(&self) -> Option<[[f32; 2]; 6]> {
-        let mut sizes = [[0.0; 2]; 6];
-        for (i, tab) in self.six_tabs.iter().enumerate() {
-            sizes[i] = tab[0]?.pixel_size;
-        }
-        Some(sizes)
-    }
-
     pub fn source_identity(&self) -> &SidebarChromeAtlasIdentity {
         &self.source_identity
     }

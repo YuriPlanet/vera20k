@@ -183,7 +183,7 @@ pub(super) fn controls(
             // The experimental features, under their master switch.
             heading(&mut row, "VERA:ExperimentalFeaturesHeading", 224);
             check_with_width(&mut row, Check::ExperimentalMaster, x, 250, 420);
-            check(&mut row, Check::SidebarSixTabs, x, 276);
+            check_with_width(&mut row, Check::SidebarSixTabs, x, 276, 420);
         }
         Category::Extensions => {
             let upper = 50;

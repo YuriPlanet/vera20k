@@ -10,7 +10,7 @@ use super::selection_navigation;
 use super::{
     GroupPress, GroupPressAction, TYPE_SELECT_TAP_ACTION_LINE_POLICY, TYPE_SELECT_TAP_VOICE_POLICY,
     WheelAction, apply_selection_action_line_policy, apply_selection_mutation,
-    apply_sidebar_action, handle_control_group_command, is_shift_held, push_local_eva,
+    apply_sidebar_action, handle_control_group_command, push_local_eva,
     queue_control_group_assignment, queue_deploy_undeploy_for_selected, queue_guard_for_selected,
     queue_scatter_for_selected, queue_selection_snapshot_command, queue_stop_for_selected,
     selected_stable_ids_in_order, sidebar_scroll_command,
@@ -290,6 +290,39 @@ fn handle_hotkey_pressed_inner(
                 &mut state.settings,
                 crate::app::input::diplomacy::DiplomacyRequest::Hotkey,
             );
+        }
+        HotkeyResolution::Fallback(HotkeyFallback::UnitTabBackward) => {
+            if state.settings.effective_six_tabs() {
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
+                let mut sounds = UiSounds::default();
+                let index = unit_tab_cycle_index(&state.match_state, &state.settings, true);
+                select_sidebar_tab_command(
+                    &state.platform,
+                    &state.renderer,
+                    &state.diag,
+                    &state.frontend,
+                    &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
+                    &state.strings,
+                    &mut sounds,
+                    &state.settings,
+                    index,
+                );
+                play_ui_sounds(
+                    crate::app::shell_rules::active_rules(
+                        rules_source,
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    ),
+                    state.process_assets.audio_catalog(),
+                    &mut state.audio.sfx_player,
+                    sounds,
+                );
+            }
         }
         HotkeyResolution::Fallback(
             HotkeyFallback::ArrowLeft
@@ -735,26 +768,23 @@ fn dispatch_retail_hotkey(
             2,
         ),
         // With the experimental six tabs R cycles Vehicles, Aircraft and
-        // Naval, Shift+R backwards; with four it is the unit tab.
+        // Naval (Shift+R backwards via `HotkeyFallback::UnitTabBackward`);
+        // with four it is the unit tab.
         HotkeyCommand::UnitTab => {
-            let back = is_shift_held(&match_state.input);
-            // Stock has no Shift+R: only the six tabs step backwards.
-            if !back || settings.effective_six_tabs() {
-                let index = unit_tab_cycle_index(match_state, settings, back);
-                select_sidebar_tab_command(
-                    platform,
-                    renderer,
-                    diag,
-                    frontend,
-                    match_state,
-                    rules_source,
-                    shell_rules,
-                    strings,
-                    &mut sounds,
-                    settings,
-                    index,
-                )
-            }
+            let index = unit_tab_cycle_index(match_state, settings, false);
+            select_sidebar_tab_command(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                match_state,
+                rules_source,
+                shell_rules,
+                strings,
+                &mut sounds,
+                settings,
+                index,
+            )
         }
         // The experimental six tabs' Aircraft and Naval tabs: VERA commands
         // without a default key.

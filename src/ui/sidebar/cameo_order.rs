@@ -609,6 +609,20 @@ impl CameoStrips {
     /// experimental 6-tab mode is active (`None` restores stock 4-tab scrolling).
     pub fn set_six_tab_unit_counts(&mut self, counts: Option<[usize; 3]>) {
         self.six_tab_unit_counts = counts;
+        match counts {
+            None => {
+                self.extra_pending_scroll = [0; 2];
+            }
+            Some([_, aircraft, naval]) => {
+                let per_row = self.columns.0.max(1);
+                for (extra, len) in self.extra_scroll_rows.iter_mut().zip([aircraft, naval]) {
+                    let max_top = len.div_ceil(per_row).saturating_sub(1);
+                    if *extra > max_top {
+                        *extra = max_top;
+                    }
+                }
+            }
+        }
     }
 
     /// Whether the experimental six tabs' Vehicles, Aircraft or Naval tab
@@ -742,7 +756,8 @@ impl CameoStrips {
 
     pub fn has_pending_scroll(&self) -> bool {
         self.pending_scroll.iter().any(|rows| *rows != 0)
-            || self.extra_pending_scroll.iter().any(|rows| *rows != 0)
+            || (self.six_tab_unit_counts.is_some()
+                && self.extra_pending_scroll.iter().any(|rows| *rows != 0))
     }
 
     pub fn saved_identities(&self) -> [Vec<CameoId>; 4] {

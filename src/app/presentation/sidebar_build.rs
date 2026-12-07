@@ -243,7 +243,8 @@ pub(crate) fn draw_sidebar_chrome_with_six_tabs(
             // Every button but the top two falls back to its first frame when
             // the MIX lacks the one asked for.
             PartKind::Button | PartKind::Tab => {
-                if spec.six_tabs && part.kind() == PartKind::Tab {
+                let draw_six_tabs = spec.six_tabs && six_tab_art(0, 0).is_some();
+                if draw_six_tabs && part.kind() == PartKind::Tab {
                     // Experimental 6-tab mode paints all 6 synthesized tabs
                     // inside the Tabs panel instead of the 4 stock wide tabs.
                     inst.button(part as usize, None);
@@ -287,7 +288,9 @@ pub(crate) fn draw_sidebar_chrome_with_six_tabs(
             }
             // Experimental 6-tab mode draws its 6 synthesized buttons inside
             // the Tabs panel so draw order stays identical to stock.
-            PartKind::Panel if spec.six_tabs && part == SidebarPart::Tabs => {
+            PartKind::Panel
+                if spec.six_tabs && part == SidebarPart::Tabs && six_tab_art(0, 0).is_some() =>
+            {
                 for (idx, tab) in view.tabs.iter().enumerate() {
                     if tab.rect.w <= 0.0 || tab.rect.h <= 0.0 {
                         continue;
