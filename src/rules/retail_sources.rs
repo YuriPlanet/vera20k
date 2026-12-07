@@ -53,6 +53,22 @@ pub fn select_ini(assets: &AssetManager, name: &str) -> Result<SelectedIni, Stri
     select_game_ini(assets, name, assets.ships_ares())
 }
 
+/// `uimd.ini` as the game loads it, or `None` without the file. Ares.dll
+/// hooks every `CCINIClass::ReadCCFile` (`0x004741F0`), so a game read the
+/// Ares way expands the file's `[#include]` like any other INI ([`select_ini`]),
+/// and a Phobos build its `$Include`. A file that fails to load reads as
+/// absent, as a missing one does.
+pub fn select_uimd(assets: &AssetManager) -> Option<IniFile> {
+    match select_optional_ini(assets, "UIMD.INI", assets.ships_ares()) {
+        OptionalIniSelection::Absent => None,
+        OptionalIniSelection::Selected(selected) => Some(selected.ini),
+        OptionalIniSelection::SelectionFailed(error) => {
+            log::warn!("Could not load UIMD.INI: {error}");
+            None
+        }
+    }
+}
+
 /// [`select_ini`] for a game that ships `ares.mix` or not: such a game loads
 /// its INIs with Ares' syntax and `[#include]` (`ares_switch::ares_way`), as
 /// its launch does.
@@ -1003,6 +1019,35 @@ mod tests {
                 .read_string("Value", "", 32),
             "bounded"
         );
+    }
+
+    #[test]
+    fn uimd_expands_its_includes_in_an_ares_game() {
+        let directory = TestDirectory::new("uimd-includes");
+        directory.write(
+            "uimd.ini",
+            b"[#include]\n0=mine.ini\n[UISettings]\nOwn=root\n",
+        );
+        directory.write(
+            "mine.ini",
+            b"[AdvancedCommandBar]\nButtonList=Deploy\n[UISettings]\nCampaignList=yes\n",
+        );
+        let read = |assets: &AssetManager| {
+            let ini = select_uimd(assets).expect("uimd.ini is present");
+            (
+                ini.section_or_empty("AdvancedCommandBar")
+                    .read_string("ButtonList", "", 64),
+                ini.section_or_empty("UISettings").read_string("Own", "", 8),
+            )
+        };
+        let ares = AssetManager::from_loose_root_with_ares_for_test(directory.path());
+        assert_eq!(read(&ares), ("Deploy".into(), "root".into()));
+        // A stock game leaves `[#include]` inert, as gamemd without Ares does.
+        let stock = AssetManager::from_loose_root_for_test(directory.path());
+        assert_eq!(read(&stock), (String::new(), "root".into()));
+
+        let empty = TestDirectory::new("uimd-absent");
+        assert!(select_uimd(&AssetManager::from_loose_root_for_test(empty.path())).is_none());
     }
 
     #[test]
