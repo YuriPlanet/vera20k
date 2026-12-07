@@ -200,25 +200,39 @@ impl ObjectType {
             ),
             armor_id: crate::rules::armor::armor_index(&armor),
             armor,
-            #[cfg(feature = "phobos")]
-            shield_type: section
-                .read_name("ShieldType", 0x80)
-                .filter(|name| {
-                    !name.is_empty()
-                        && !name.eq_ignore_ascii_case("none")
-                        && !name.eq_ignore_ascii_case("<none>")
-                })
-                .map(str::to_owned),
-            #[cfg(feature = "phobos")]
-            digital_display_types: section
-                .read_list("DigitalDisplayTypes", 0x100)
-                .map(|tokens| {
-                    tokens
-                        .into_iter()
-                        .map(|token| token.trim().to_owned())
-                        .collect()
-                })
-                .unwrap_or_default(),
+            shield_type: crate::rules::phobos_switch::phobos_read(|| {
+                section
+                    .read_name("ShieldType", 0x80)
+                    .filter(|name| {
+                        !name.is_empty()
+                            && !name.eq_ignore_ascii_case("none")
+                            && !name.eq_ignore_ascii_case("<none>")
+                    })
+                    .map(str::to_owned)
+            }),
+            digital_display_types: crate::rules::phobos_switch::phobos_read(|| {
+                section
+                    .read_list("DigitalDisplayTypes", 0x100)
+                    .map(|tokens| {
+                        tokens
+                            .into_iter()
+                            .map(|token| token.trim().to_owned())
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            }),
+            health_bar_permanent: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("HealthBar.Permanent", false)
+            }),
+            health_bar_hide: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("HealthBar.Hide", false)
+            }),
+            health_bar_hide_pips: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("HealthBar.HidePips", false)
+            }),
+            health_bar_permanent_pip_scale: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("HealthBar.Permanent.PipScale", false)
+            }),
             #[cfg(feature = "phobos")]
             attach_effect_attach_types: section
                 .read_list("AttachEffect.AttachTypes", 0x800)
@@ -245,11 +259,20 @@ impl ObjectType {
             attach_effect_recreation_delays: section
                 .read_int_list("AttachEffect.RecreationDelays")
                 .unwrap_or_default(),
-            #[cfg(feature = "phobos")]
-            digital_display_disable: section.read_bool("DigitalDisplay.Disable", false),
-            #[cfg(feature = "phobos")]
-            digital_display_health_fake_at_disguise: section
-                .read_phobos_nullable_bool("DigitalDisplay.Health.FakeAtDisguise", None),
+            digital_display_disable: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("DigitalDisplay.Disable", false)
+            }),
+            phobos_passenger_deletion: crate::rules::phobos_switch::phobos_read(|| {
+                crate::rules::phobos_passenger_deletion::PassengerDeletionSettings::from_section(
+                    section,
+                )
+            }),
+            phobos_auto_death: crate::rules::phobos_switch::phobos_read(|| {
+                crate::rules::phobos_auto_death::AutoDeathTypeSettings::from_section(section)
+            }),
+            digital_display_health_fake_at_disguise: crate::rules::phobos_switch::phobos_read(
+                || section.read_phobos_nullable_bool("DigitalDisplay.Health.FakeAtDisguise", None),
+            ),
             #[cfg(feature = "phobos")]
             open_topped_use_transport_range_modifiers: section
                 .read_phobos_nullable_bool("OpenTopped.UseTransportRangeModifiers", None),

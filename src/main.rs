@@ -37,6 +37,10 @@ fn main() -> Result<ExitCode> {
 }
 
 fn run() -> Result<i32> {
+    // The launcher's sign-in ticket leaves the environment before
+    // anything else runs, so no process this game starts inherits it.
+    // SAFETY: nothing has started a thread yet; the worker pool starts below.
+    unsafe { vera20k::util::launch_ticket::take_from_env() };
     // Before any switch below simulates: the pool's workers take simulation
     // items and need the game's stack (`sim::parallel::worker_pool`).
     #[cfg(not(target_arch = "wasm32"))]

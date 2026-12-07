@@ -1,4 +1,4 @@
-import init, { fonts_ready, mount_retail, prepare_audio, restore_user_file, set_persistence_callbacks, set_replay_callback, start_game } from './pkg/vera20k.js';
+import init, { fonts_ready, mount_retail, prepare_audio, restore_user_file, set_lock_cursor_override, set_persistence_callbacks, set_replay_callback, start_game } from './pkg/vera20k.js';
 // Only a --threads package exports initThreadPool.
 import * as engine from './pkg/vera20k.js';
 
@@ -158,6 +158,22 @@ fullscreen.closest('label').hidden = !document.fullscreenEnabled;
 try { fullscreen.checked = localStorage.getItem('vera20k-fullscreen') === '1'; } catch {}
 fullscreen.addEventListener('change', () => {
     try { localStorage.setItem('vera20k-fullscreen', fullscreen.checked ? '1' : '0'); } catch {}
+});
+
+// `?lock-cursor=on|off` (a launcher's choice): the Lock Cursor option is set so and saved, over
+// what the player chose before. Without it the saved choice stands.
+const lockCursor = (value => /^(on|1|yes|true)$/i.test(value) ? true : /^(off|0|no|false)$/i.test(value) ? false : undefined)(
+    new URLSearchParams(location.search).get('lock-cursor') ?? '');
+
+// In full screen the game keeps the keys the browser would otherwise take (Keyboard Lock API,
+// Chrome and Edge). Escape among them: a short press reaches the game's pause menu instead of
+// leaving full screen and letting go of a locked pointer (the Lock Cursor option); holding Escape
+// for two seconds still leaves, as the API requires, and F11 stays the browser's. The lock applies only in full screen the page
+// asked for (the start box or the Options page), whichever started it; other browsers ignore it.
+const GAME_KEYS = ['Escape', 'Tab', 'AltLeft', 'AltRight', ...Array.from({ length: 10 }, (_, i) => `F${i + 1}`), 'F12'];
+document.addEventListener('fullscreenchange', () => {
+    if (document.fullscreenElement) navigator.keyboard?.lock?.(GAME_KEYS).catch(() => {});
+    else navigator.keyboard?.unlock?.();
 });
 
 let workers = 0;
@@ -556,6 +572,7 @@ async function launch() {
         await mount_retail(files);
         // The engine began fetching its first fonts when it loaded.
         await fonts_ready();
+        set_lock_cursor_override(lockCursor);
         start_game(canvas, show);
         started = true;
         launcher.classList.add('leaving');

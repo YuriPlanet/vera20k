@@ -102,6 +102,22 @@ class ReleaseDownloadsTests(unittest.TestCase):
         self.assertEqual(files["macos-x64"]["name"], name)
         self.assertEqual((self.root / "objects" / files["macos-x64"]["key"]).read_bytes(), data)
 
+    def test_a_release_with_an_arm64_linux_image_publishes_it_for_arm64_linux(self):
+        name = "vera20k-0.2.2-linux-arm64.AppImage"
+        data = (name + "\n").encode()
+        (self.root / "assets" / name).write_bytes(data)
+        self.config["release"]["assets"].append({"id": 4, "name": name, "size": len(data),
+                                                 "digest": "sha256:" + hashlib.sha256(data).hexdigest(),
+                                                 "state": "uploaded"})
+        # The pointer it replaces may already name both optional installers.
+        self.prior_pointer(platforms=("windows", "macos", "macos-x64", "linux", "linux-arm64"))
+        result = self.run_publisher()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        files = json.loads((self.root / "objects/latest.json").read_text())["files"]
+        self.assertEqual(set(files), {"windows", "macos", "linux", "linux-arm64"})
+        self.assertEqual(files["linux-arm64"]["name"], name)
+        self.assertEqual((self.root / "objects" / files["linux-arm64"]["key"]).read_bytes(), data)
+
     def test_signed_manifest_lists_the_release_pages_changes(self):
         # As .github/release/notes.sh writes it, saved from GitHub's editor.
         body = ("### Changes since v0.2.1\n\n- Play online through Internet → Custom Match.\n"

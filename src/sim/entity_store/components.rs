@@ -253,6 +253,16 @@ impl HotRow {
         &mut self.estimated_health
     }
 
+    /// [`EstimatedHealth::recover`] on the row's estimate, as a counted
+    /// steady visit leaves it (`world::steady_ai`).
+    pub(in crate::sim) fn recover_estimated_health(
+        &mut self,
+        actual_health: i32,
+        binary_frame: u32,
+    ) {
+        self.estimated_health.recover(actual_health, binary_frame);
+    }
+
     #[inline]
     pub(super) fn turret_rotation_latch_mut(&mut self) -> &mut TurretRotationLatch {
         &mut self.turret_rotation_latch

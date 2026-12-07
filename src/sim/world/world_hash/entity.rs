@@ -246,6 +246,21 @@ pub(super) fn hash_entity_owed(
             .wh_anim_remaining_creation_interval
             .hash_state(hasher);
     }
+    // Phobos AutoDeath's countdown, owner-change latch and the
+    // PassengerDeletion countdown all decide future deaths or damage.
+    // Default timers and a clear latch add no bytes, as earlier streams.
+    if entity.auto_death_timer() != Default::default() {
+        b"phobos-auto-death-timer-v1".hash(hasher);
+        entity.auto_death_timer().hash(hasher);
+    }
+    if entity.should_be_dead() {
+        b"phobos-should-be-dead-v1".hash(hasher);
+        true.hash(hasher);
+    }
+    if entity.passenger_deletion_timer() != Default::default() {
+        b"phobos-passenger-deletion-timer-v1".hash(hasher);
+        entity.passenger_deletion_timer().hash(hasher);
+    }
     if entity.tracking_facts().naval_combatant() {
         // Retained across reload: later Remove_Tracking must use the same
         // Naval/Passengers admission as construction, even while in limbo.

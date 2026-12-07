@@ -178,6 +178,18 @@ fn ecs_entity_subrecords_have_closed_owner_slots() {
             "Ares 3.0 extension sub-record stored out of line behind Sparse; its fields keep \
              their own owning modules",
         ),
+        (
+            "Seldom",
+            "should_be_dead",
+            "AutoDeath's one-bit entry/exit state, written only by `sim::auto_death` when the \
+             object enters or leaves limbo",
+        ),
+        (
+            "Seldom",
+            "phobos_revert_on_exit_latch",
+            "the Phobos AutoDeath.RevertOnExit latch, written only by `sim::auto_death` at the \
+             same limbo entry and exit",
+        ),
     ];
     let src_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let files = source_files(&src_root);

@@ -141,6 +141,7 @@ impl App {
             if let Some(sfx) = state.audio.sfx_player.as_mut() {
                 sfx.stop_all();
             }
+            state.platform.release_cursor_confinement();
             state.platform.window.set_cursor_visible(true);
         }
         self.pending_initialization = None;
