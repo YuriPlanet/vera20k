@@ -909,6 +909,18 @@ fn skirmish(
         harvester_truce: boolean(settings, "HarvesterTruce", false)?,
         // VERA's own room option, which no spawner writes.
         no_harvester_auto_attack: false,
+        // VERA's Upgrade Crate Limit, for a client that offers it; absent,
+        // gamemd's own.
+        upgrade_crate_limit: crate::sim::game_options::admitted_upgrade_crate_limit(
+            ranged(
+                settings,
+                "UpgradeCrateLimit",
+                0,
+                0,
+                i32::from(crate::sim::game_options::UPGRADE_CRATE_LIMIT_MAX),
+            )?
+            .into(),
+        ),
         ally_change_allowed: boolean(settings, "AlliesAllowed", false)?,
         bans: Default::default(),
         teams: None,

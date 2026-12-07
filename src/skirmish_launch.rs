@@ -569,6 +569,11 @@ pub struct SkirmishLaunchOptions {
     /// that carry it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_harvester_auto_attack: bool,
+    /// VERA's Upgrade Crate Limit ([`GameOptions::upgrade_crate_limit`]), 0
+    /// for gamemd's own. Left out at 0, so a room without it sends the
+    /// options it sent before the option.
+    #[serde(default, skip_serializing_if = "is_zero_u16")]
+    pub upgrade_crate_limit: u16,
     pub ally_change_allowed: bool,
     /// VERA's room bans. Left out when empty, so a room without bans sends
     /// the same options as before them.
@@ -681,6 +686,10 @@ fn is_zero_u32(value: &u32) -> bool {
     *value == 0
 }
 
+pub fn is_zero_u16(value: &u16) -> bool {
+    *value == 0
+}
+
 /// The Teams counts a VERA room offers besides Off: up to 15, two seats a
 /// team at 30 seats, as the lobby takes them.
 pub const ROOM_TEAMS: std::ops::RangeInclusive<u8> = 2..=15;
@@ -717,6 +726,7 @@ impl Default for SkirmishLaunchOptions {
             multi_engineer: defaults.multi_engineer,
             harvester_truce: defaults.harvester_truce,
             no_harvester_auto_attack: defaults.no_harvester_auto_attack,
+            upgrade_crate_limit: defaults.upgrade_crate_limit,
             ally_change_allowed: defaults.ally_change_allowed,
             bans: RoomBans::default(),
             teams: None,
@@ -755,6 +765,7 @@ impl SkirmishLaunchOptions {
             multi_engineer: options.multi_engineer,
             harvester_truce: options.harvester_truce,
             no_harvester_auto_attack: options.no_harvester_auto_attack,
+            upgrade_crate_limit: options.upgrade_crate_limit,
             ally_change_allowed: options.ally_change_allowed,
             bans: options.bans,
             teams: None,
@@ -779,6 +790,7 @@ impl SkirmishLaunchOptions {
             multi_engineer: self.multi_engineer,
             harvester_truce: self.harvester_truce,
             no_harvester_auto_attack: self.no_harvester_auto_attack,
+            upgrade_crate_limit: self.upgrade_crate_limit,
             ally_change_allowed: self.ally_change_allowed,
             bans: self.bans,
             starting_credits: self.starting_credits,
@@ -817,6 +829,8 @@ pub struct SessionOptions {
     pub harvester_truce: bool,
     /// VERA's; no rules key seeds it ([`GameOptions::no_harvester_auto_attack`]).
     pub no_harvester_auto_attack: bool,
+    /// VERA's Upgrade Crate Limit ([`GameOptions::upgrade_crate_limit`]).
+    pub upgrade_crate_limit: u16,
 }
 
 /// C2's Short Game click (`Dialog0xC2__DlgProc`, `0x0078FB8D..0x0078FBB0`):
@@ -869,6 +883,7 @@ impl SkirmishLaunchOptions {
             multi_engineer: self.multi_engineer,
             harvester_truce: self.harvester_truce,
             no_harvester_auto_attack: self.no_harvester_auto_attack,
+            upgrade_crate_limit: self.upgrade_crate_limit,
         }
     }
 
@@ -879,6 +894,7 @@ impl SkirmishLaunchOptions {
         self.multi_engineer = session.multi_engineer;
         self.harvester_truce = session.harvester_truce;
         self.no_harvester_auto_attack = session.no_harvester_auto_attack;
+        self.upgrade_crate_limit = session.upgrade_crate_limit;
     }
 }
 

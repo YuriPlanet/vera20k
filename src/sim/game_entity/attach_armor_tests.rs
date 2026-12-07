@@ -56,6 +56,15 @@ fn armor(sim: &Simulation, victim: u64) -> f64 {
 }
 
 fn armor_crate(sim: &mut Simulation, rules: &RuleSet, victim: u64) -> bool {
+    armor_crate_up_to(sim, rules, victim, None)
+}
+
+fn armor_crate_up_to(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    victim: u64,
+    limit: Option<u16>,
+) -> bool {
     let p = crate::sim::movement::ground_pose::position_world_coord(
         &sim.entities().get(victim).unwrap().position,
     );
@@ -71,8 +80,35 @@ fn armor_crate(sim: &mut Simulation, rules: &RuleSet, victim: u64) -> bool {
         1,
         NativeF64Bits::from_bits(1.5_f64.to_bits()),
         crate::sim::crates::Multiplier::Armor,
+        limit,
     )
     .is_empty()
+}
+
+/// VERA's Upgrade Crate Limit: each Armor crate up to the limit adds the
+/// first one's bonus (1 + n * 0.5 at magnitude 1.5) and counts; gamemd's
+/// own arm (`None`) takes one and leaves the count alone.
+#[test]
+fn armor_crates_stack_up_to_the_upgrade_crate_limit() {
+    let (mut sim, rules, _, victim) = scene();
+    assert!(armor_crate_up_to(&mut sim, &rules, victim, Some(2)));
+    assert!(armor_crate_up_to(&mut sim, &rules, victim, Some(2)));
+    assert!(!armor_crate_up_to(&mut sim, &rules, victim, Some(2)));
+    assert_eq!(armor(&sim, victim), 2.0);
+    let levels = |sim: &Simulation, victim: u64| {
+        sim.entities()
+            .get(victim)
+            .unwrap()
+            .seldom
+            .crate_multipliers
+            .level(crate::sim::crates::UpgradeKind::Armor)
+    };
+    assert_eq!(levels(&sim, victim), 2);
+    let (mut sim, rules, _, victim) = scene();
+    assert!(armor_crate(&mut sim, &rules, victim));
+    assert!(!armor_crate(&mut sim, &rules, victim));
+    assert_eq!(armor(&sim, victim), 1.5);
+    assert_eq!(levels(&sim, victim), 0);
 }
 
 #[test]

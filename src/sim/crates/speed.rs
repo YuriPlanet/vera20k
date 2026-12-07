@@ -21,6 +21,7 @@ pub(crate) fn apply_speed_crate(
     center: DriveCoord,
     radius: i32,
     multiplier: NativeF64Bits,
+    limit: Option<u16>,
 ) -> bool {
     let ares = rules.ares_form();
     let mut announce = false;
@@ -52,7 +53,23 @@ pub(crate) fn apply_speed_crate(
         if !rules.ares() && entity.category() == EntityCategory::Aircraft {
             continue;
         }
-        if entity.foot_speed.accept_speed_crate(multiplier) {
+        let accepted = match limit {
+            None => entity.foot_speed.accept_speed_crate(multiplier),
+            // VERA's Upgrade Crate Limit: below `limit` Speed crates, one
+            // more stacks ([`super::effects::speed_level_ratio`]).
+            Some(limit) => {
+                let multipliers = &mut entity.seldom.crate_multipliers;
+                let level = multipliers.level(super::effects::UpgradeKind::Speed);
+                level < limit && {
+                    entity
+                        .foot_speed
+                        .stack_speed_crate(super::effects::speed_level_ratio(multiplier, level));
+                    multipliers.bump(super::effects::UpgradeKind::Speed);
+                    true
+                }
+            }
+        };
+        if accepted {
             // Installed Speed2 hook1005FA00 stores Ext+90, then calls
             //100460A0 before returning to the ordinary recipient loop.
             if ares {
@@ -136,6 +153,7 @@ mod tests {
             },
             768,
             multiplier,
+            None,
         );
         assert_eq!(
             sim.substrate
@@ -206,6 +224,7 @@ mod tests {
                     id,
                     LandType::Clear.as_index(),
                     POWERUP_SPEED,
+                    None,
                 );
                 assert_eq!(
                     slot == POWERUP_SPEED,
@@ -225,6 +244,7 @@ mod tests {
                     },
                     1,
                     factor,
+                    None,
                 );
                 assert_eq!(announced, expected, "{category:?} prior={already_upgraded}");
                 let state = &sim.entities().get(id).unwrap().foot_speed;
@@ -239,6 +259,81 @@ mod tests {
                 assert!(!state.attached());
             }
         }
+    }
+
+    /// VERA's Upgrade Crate Limit: a sped-up tank still takes Speed crates
+    /// below the limit, each adding the first one's bonus (1.2, 1.4), and
+    /// refuses the next.
+    #[test]
+    fn speed_crates_stack_up_to_the_upgrade_crate_limit() {
+        use crate::rules::powerups::{POWERUP_MONEY, POWERUP_SPEED};
+        use crate::rules::terrain_rules::LandType;
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[VehicleTypes]\n0=MOVER\n[MOVER]\nStrength=100\nSpeed=4\n",
+        ))
+        .unwrap();
+        let mut sim = Simulation::with_seed(17);
+        let owner = sim.interner.intern("Americans");
+        sim.houses
+            .register(HouseState::new(owner, 0, None, true, 0, 10));
+        let id = sim.substrate.allocate_stable_id();
+        let mut entity = GameEntity::test_default_of_category(
+            id,
+            "MOVER",
+            "Americans",
+            10,
+            10,
+            EntityCategory::Unit,
+        );
+        entity.set_owner_for_test(owner);
+        entity.set_type_ref_for_test(sim.interner.intern("MOVER"));
+        sim.substrate.entities.insert(entity);
+        sim.substrate.display.submit(
+            id,
+            Some(crate::sim::world::display_layers::DisplayLayer::GROUND),
+        );
+        let factor = NativeF64Bits::from_bits(1.2_f64.to_bits());
+        let position = position_world_coord(&sim.entities().get(id).unwrap().position);
+        let center = DriveCoord {
+            x: position.x,
+            y: position.y,
+            z: position.z,
+        };
+        let mut multipliers = Vec::new();
+        for _ in 0..3 {
+            let slot = super::super::pickup::multiplayer_eligible_slot(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.houses,
+                &rules,
+                id,
+                LandType::Clear.as_index(),
+                POWERUP_SPEED,
+                Some(2),
+            );
+            let taken = apply_speed_crate(
+                &mut sim.substrate,
+                &sim.houses,
+                &rules,
+                &sim.interner,
+                center,
+                1,
+                factor,
+                Some(2),
+            );
+            assert_eq!(slot == POWERUP_SPEED, taken);
+            let speed = sim
+                .entities()
+                .get(id)
+                .unwrap()
+                .foot_speed
+                .crate_multiplier();
+            multipliers.push((slot, f64::from_bits(speed.bits())));
+        }
+        assert_eq!(multipliers[0].0, POWERUP_SPEED);
+        assert!((multipliers[0].1 - 1.2).abs() < 1e-12, "{multipliers:?}");
+        assert!((multipliers[1].1 - 1.4).abs() < 1e-12, "{multipliers:?}");
+        assert_eq!(multipliers[2], (POWERUP_MONEY, multipliers[1].1));
     }
 
     #[test]
@@ -351,6 +446,7 @@ mod tests {
                 NativeF64Bits::from_bits(
                     u64::from_str_radix(row["multiplier_bits"].as_str().unwrap(), 16).unwrap(),
                 ),
+                None,
             );
             assert_eq!(announce, row["announce"].as_bool().unwrap(), "{name}");
             assert_eq!(sim.scenario_rng.logical_state(), rng_before, "{name}");

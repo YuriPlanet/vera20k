@@ -580,6 +580,11 @@ pub(super) fn hash_entity_owed(
         b"attached-firepower-v1".hash(hasher);
         entity.firepower_multiplier().bits().hash(hasher);
     }
+    // VERA's Upgrade Crate Limit counts, folded only once one is taken.
+    if entity.seldom.crate_multipliers.has_levels() {
+        b"upgrade-crate-levels-v1".hash(hasher);
+        entity.seldom.crate_multipliers.levels().hash(hasher);
+    }
     entity.berserk.hash(hasher);
     entity
         .seldom

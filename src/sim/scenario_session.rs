@@ -1253,6 +1253,18 @@ impl ScenarioSession {
             }
     }
 
+    /// VERA's Upgrade Crate Limit ([`GameOptions::upgrade_crate_limit`]):
+    /// `Some(n)` lets an object take each upgrade crate up to `n` times;
+    /// `None` plays gamemd's own arms, once. As No Harvester Auto-Attack, a
+    /// match plays it only where it plays its room's options.
+    pub const fn upgrade_crate_limit(&self) -> Option<u16> {
+        if self.rule_policy.uses_room_options() && self.game_options.upgrade_crate_limit > 1 {
+            Some(self.game_options.upgrade_crate_limit)
+        } else {
+            None
+        }
+    }
+
     pub const fn lighting(&self) -> &ScenarioLightingState {
         &self.lighting
     }
@@ -2505,6 +2517,10 @@ impl ScenarioSession {
         // hashes as it did before the option.
         if opts.no_harvester_auto_attack {
             b"no-harvester-auto-attack-v1".hash(hasher);
+        }
+        if opts.upgrade_crate_limit != 0 {
+            b"upgrade-crate-limit-v1".hash(hasher);
+            opts.upgrade_crate_limit.hash(hasher);
         }
     }
 

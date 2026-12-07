@@ -268,6 +268,12 @@ fn announce_upgrade(
 
 /// `0x00481C03..0x00481D6B`: the multiplayer eligibility switch on the
 /// selected slot and the over-water test. Returns the slot the arm runs.
+/// `upgrade_limit` is VERA's Upgrade Crate Limit
+/// ([`ScenarioSession::upgrade_crate_limit`]): with it an actor takes an
+/// Armor, Speed or Firepower crate while below the limit's count of it,
+/// instead of only while its multiplier is still 1.0.
+///
+/// [`ScenarioSession::upgrade_crate_limit`]: crate::sim::scenario_session::ScenarioSession::upgrade_crate_limit
 pub(crate) fn multiplayer_eligible_slot(
     entities: &EntityStore,
     interner: &StringInterner,
@@ -276,6 +282,7 @@ pub(crate) fn multiplayer_eligible_slot(
     actor_id: u64,
     land: u8,
     powerup: usize,
+    upgrade_limit: Option<u16>,
 ) -> usize {
     let Some(actor) = entities.get(actor_id) else {
         return powerup;
@@ -285,6 +292,10 @@ pub(crate) fn multiplayer_eligible_slot(
     };
     let shore = land == LandType::Water.as_index() || land == LandType::Beach.as_index();
     let object = interner.object_type(actor.type_ref(), rules);
+    let below_limit = |kind: effects::UpgradeKind, stock: bool| match upgrade_limit {
+        None => stock,
+        Some(limit) => actor.seldom.crate_multipliers.level(kind) < limit,
+    };
     let eligible = match powerup {
         // `0x00481C1E`: too many vehicles, or a shore cell.
         POWERUP_UNIT => house.tracking().vehicles() <= UNIT_CRATE_MAX_VEHICLES && !shore,
@@ -316,17 +327,26 @@ pub(crate) fn multiplayer_eligible_slot(
         }
         // Stock 481C69; Ares Armor1@1005F840 instead reads the permanent
         // Ext+88, so an attached armor bonus does not consume the crate.
-        POWERUP_ARMOR => actor.seldom.crate_multipliers.crate_armor() == NativeF64Bits::ONE,
+        POWERUP_ARMOR => below_limit(
+            effects::UpgradeKind::Armor,
+            actor.seldom.crate_multipliers.crate_armor() == NativeF64Bits::ONE,
+        ),
         // `0x00481CDE`: an actor already sped up, or an Aircraft.
         POWERUP_SPEED => {
-            actor.foot_speed.crate_multiplier() == NativeF64Bits::ONE
+            below_limit(
+                effects::UpgradeKind::Speed,
+                actor.foot_speed.crate_multiplier() == NativeF64Bits::ONE,
+            )
                 // Ares Speed1@1005F9D0 returns481D52 directly after its
                 // Ext+90 check, bypassing the stock Aircraft(+2C==2) gate.
                 && (rules.ares() || actor.category() != EntityCategory::Aircraft)
         }
         // `0x00481D0B`: an actor already boosted, or unarmed (`Is_Armed`).
         POWERUP_FIREPOWER => {
-            actor.seldom.crate_multipliers.crate_firepower() == NativeF64Bits::ONE
+            below_limit(
+                effects::UpgradeKind::Firepower,
+                actor.seldom.crate_multipliers.crate_firepower() == NativeF64Bits::ONE,
+            )
                 // Installed Firepower1@1005F940 returns481D52 directly,
                 //bypassing stock Is_Armed just as Speed1 bypasses Aircraft.
                 && (rules.ares() || object.is_some_and(|object| {
@@ -539,6 +559,7 @@ pub(crate) fn pickup_crate(
             actor_id,
             land,
             powerup,
+            sim.session.upgrade_crate_limit(),
         );
         // `0x00481D6B..0x00481D81`: game mode 4 counts the slot in the house's
         // statistics block (`0x00749020`). VERA runs no mode-4 session.
@@ -797,6 +818,7 @@ pub(crate) fn pickup_crate(
                     radius,
                     magnitude,
                     Multiplier::Armor,
+                    sim.session.upgrade_crate_limit(),
                 );
                 announce_upgrade(&mut sim.sound_events, &owners, "EVA_UnitArmorUpgraded");
                 play_crate_sound(
@@ -817,6 +839,7 @@ pub(crate) fn pickup_crate(
                     center,
                     radius,
                     magnitude,
+                    sim.session.upgrade_crate_limit(),
                 ) {
                     // `0x00483072`: any recipient whose house has
                     // `PlayerControl` announces.
@@ -846,6 +869,7 @@ pub(crate) fn pickup_crate(
                     radius,
                     magnitude,
                     Multiplier::Firepower,
+                    sim.session.upgrade_crate_limit(),
                 );
                 announce_upgrade(&mut sim.sound_events, &owners, "EVA_UnitFirePowerUpgraded");
                 play_crate_sound(

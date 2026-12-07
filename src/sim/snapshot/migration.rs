@@ -201,6 +201,11 @@ const AUTO_DEATH_AND_PASSENGER_DELETION: u32 = 0x84A0_D500;
 // decode as None/false and None/0, which leaves the team-level
 // `OnlyTargetHouseEnemy=` and the rules' `[General] CloseEnough=` in charge.
 const PHOBOS_MOVE_TEAM_STATE: u32 = 0xE22F_31C7;
+// The next writer stores VERA's Upgrade Crate Limit match option
+// (`GameOptions::upgrade_crate_limit`) and how often each object took each
+// upgrade crate under it (`CrateMultipliers::levels`). Older worlds had
+// neither: they convert with the option off, gamemd's own, and no counts.
+const UPGRADE_CRATE_LIMIT: u32 = 0xECEB_F24E;
 
 /// An unstarted `CdTimer` (StartTime -1, TimeLeft 0) as the codec writes it.
 /// The AutoDeath and PassengerDeletion clocks are bare timers, whose zero
@@ -246,7 +251,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == PHOBOS_MOVE_TEAM_STATE
+        && snapshot_layout() == UPGRADE_CRATE_LIMIT
 }
 
 pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -412,6 +417,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
     // those matches played.
     const PHOBOS_FIRER_HOUSE: (&str, &[&str]) = ("Projectile", &["phobos_firer_house"]);
     const PAYLOAD_SOURCE_HOUSE: (&str, &[&str]) = ("ProjectilePayload", &["source_house"]);
+    // Added after the Phobos team-target and move writer: VERA's Upgrade
+    // Crate Limit.
+    const UPGRADE_LIMIT_OPTION: (&str, &[&str]) = ("GameOptions", &["upgrade_crate_limit"]);
+    const UPGRADE_LEVELS: (&str, &[&str]) = ("CrateMultipliers", &["levels"]);
     let absent_fields: &'static [_] = match source {
         V0_3_8_AND_0_3_9 | V0_4_0 => &[
             STORM_MORE,
@@ -468,6 +477,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             AUTO_DEATH_OBJECTS,
             PHOBOS_FORCE_FIELDS,
             PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
         ],
         ALPHA_SHAPE_LISTENER => &[
             STORM_MORE,
@@ -523,6 +534,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             AUTO_DEATH_OBJECTS,
             PHOBOS_FORCE_FIELDS,
             PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
         ],
         ALTERNATE_THEATER_ART => &[
             STORM_MORE,
@@ -577,6 +590,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             AUTO_DEATH_OBJECTS,
             PHOBOS_FORCE_FIELDS,
             PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
         ],
         BRIDGE_DECK_AND_FLY_SPIN => &[
             STORM_MORE,
@@ -628,6 +643,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             AUTO_DEATH_OBJECTS,
             PHOBOS_FORCE_FIELDS,
             PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
         ],
         HOUSE_DEGRADES => &[
             STORM_MORE,
@@ -678,6 +695,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             AUTO_DEATH_OBJECTS,
             PHOBOS_FORCE_FIELDS,
             PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
         ],
         TS_ICE => &[
             STORM_MORE,
@@ -725,6 +744,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             AUTO_DEATH_OBJECTS,
             PHOBOS_FORCE_FIELDS,
             PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
         ],
         TERRAIN_DENT => &[
             STORM_MORE,
@@ -771,6 +792,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             AUTO_DEATH_OBJECTS,
             PHOBOS_FORCE_FIELDS,
             PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
         ],
         TS_LIMPETS => &[
             STORM_MORE,
@@ -815,6 +838,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             AUTO_DEATH_OBJECTS,
             PHOBOS_FORCE_FIELDS,
             PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
         ],
         TS_ANIM_SOUNDS => &[
             STORM_MORE,
@@ -858,6 +883,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             AUTO_DEATH_OBJECTS,
             PHOBOS_FORCE_FIELDS,
             PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
         ],
         KRATOS_FLH => &[
             STORM_MORE,
@@ -899,6 +926,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             AUTO_DEATH_OBJECTS,
             PHOBOS_FORCE_FIELDS,
             PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
         ],
         TS_WEBS => &[
             STORM_MORE,
@@ -936,6 +965,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             AUTO_DEATH_OBJECTS,
             PHOBOS_FORCE_FIELDS,
             PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
         ],
         WASM_MODULES => &[
             STORM_MORE,
@@ -974,6 +1005,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             AUTO_DEATH_OBJECTS,
             PHOBOS_FORCE_FIELDS,
             PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
         ],
         ART_IMAGE_SWAP => &[
             STORM_MORE,
@@ -1010,6 +1043,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             AUTO_DEATH_OBJECTS,
             PHOBOS_FORCE_FIELDS,
             PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
         ],
         MODULES_AND_IMAGE_SWAP => &[
             STORM_MORE,
@@ -1047,6 +1082,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             AUTO_DEATH_OBJECTS,
             PHOBOS_FORCE_FIELDS,
             PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
         ],
         CONTROL_POINTS => &[
             STORM_MORE,
@@ -1083,6 +1120,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             AUTO_DEATH_OBJECTS,
             PHOBOS_FORCE_FIELDS,
             PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
         ],
         NPATCH_INPUTS => &[
             STORM_MORE,
@@ -1120,6 +1159,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             AUTO_DEATH_OBJECTS,
             PHOBOS_FORCE_FIELDS,
             PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
         ],
         MODULES_SWAP_AND_NPATCH => &[
             STORM_MORE,
@@ -1157,6 +1198,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             AUTO_DEATH_OBJECTS,
             PHOBOS_FORCE_FIELDS,
             PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
         ],
         CONTROL_POINTS_SWAP_AND_NPATCH => &[
             STORM_MORE,
@@ -1192,6 +1235,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             AUTO_DEATH_OBJECTS,
             PHOBOS_FORCE_FIELDS,
             PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
         ],
         CLIENT_MESSAGES => &[
             STORM_MORE,
@@ -1226,6 +1271,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             AUTO_DEATH_OBJECTS,
             PHOBOS_FORCE_FIELDS,
             PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
         ],
         HELD_ANIMS => &[
             STORM_MORE,
@@ -1260,6 +1307,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             AUTO_DEATH_OBJECTS,
             PHOBOS_FORCE_FIELDS,
             PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
         ],
         HELD_DOORS => &[
             STORM_MORE,
@@ -1294,6 +1343,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             AUTO_DEATH_OBJECTS,
             PHOBOS_FORCE_FIELDS,
             PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
         ],
         HELD_IMAGES => &[
             STORM_MORE,
@@ -1327,6 +1378,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             AUTO_DEATH_OBJECTS,
             PHOBOS_FORCE_FIELDS,
             PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
         ],
         DRIVER_POLICY => &[
             STORM_MORE,
@@ -1359,6 +1412,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             AUTO_DEATH_OBJECTS,
             PHOBOS_FORCE_FIELDS,
             PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
         ],
         SHARED_WARP_OUT => &[
             STORM_MORE,
@@ -1390,6 +1445,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             AUTO_DEATH_OBJECTS,
             PHOBOS_FORCE_FIELDS,
             PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
         ],
         NPATCH_SETTING => &[
             STORM_MORE,
@@ -1425,6 +1482,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             AUTO_DEATH_OBJECTS,
             PHOBOS_FORCE_FIELDS,
             PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
         ],
         NPATCH_SETTING_AND_SHARED_WARP_OUT => &[
             STORM_MORE,
@@ -1454,6 +1513,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             AUTO_DEATH_OBJECTS,
             PHOBOS_FORCE_FIELDS,
             PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
         ],
         HOUSE_PRODUCTION_AND_SENSOR_CENTERS => &[
             STORM_MORE,
@@ -1479,6 +1540,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             AUTO_DEATH_OBJECTS,
             PHOBOS_FORCE_FIELDS,
             PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
         ],
         NO_HARVESTER_AUTO_ATTACK | SPARSE_BUILDING_FACTS | WORLD_MAP => &[
             STORM_MORE,
@@ -1503,6 +1566,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             AUTO_DEATH_OBJECTS,
             PHOBOS_FORCE_FIELDS,
             PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
         ],
         STORM_INSTANCES => &[
             NPATCH_DEPOSIT,
@@ -1526,6 +1591,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             AUTO_DEATH_OBJECTS,
             PHOBOS_FORCE_FIELDS,
             PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
         ],
         NPATCH_SENSOR_DEPOSIT => &[
             HOUSE_AI,
@@ -1548,6 +1615,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             AUTO_DEATH_OBJECTS,
             PHOBOS_FORCE_FIELDS,
             PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
         ],
         VERA_AI_PROFILE | BUNKER_AIR => &[
             HOUSE_COMMANDER,
@@ -1569,6 +1638,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             AUTO_DEATH_OBJECTS,
             PHOBOS_FORCE_FIELDS,
             PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
         ],
         VERA_AI_COMMANDER => &[
             PHOBOS_KEYS,
@@ -1589,6 +1660,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             AUTO_DEATH_OBJECTS,
             PHOBOS_FORCE_FIELDS,
             PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
         ],
         RA2_BUILDING_DROP => &[
             HOUSE_COMMANDER,
@@ -1609,6 +1682,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             AUTO_DEATH_OBJECTS,
             PHOBOS_FORCE_FIELDS,
             PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
         ],
         COMMANDER_AND_BUILDING_DROP => &[
             PHOBOS_KEYS,
@@ -1628,6 +1703,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             AUTO_DEATH_OBJECTS,
             PHOBOS_FORCE_FIELDS,
             PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
         ],
         PHOBOS_INPUTS | COMMANDER_FACTORY_ORDERS => &[
             NPATCH_SIDE_FIELDS,
@@ -1646,6 +1723,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             AUTO_DEATH_OBJECTS,
             PHOBOS_FORCE_FIELDS,
             PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
         ],
         NPATCH_SIDE_FEATURES
         | COMMANDER_ORDERS_AND_NPATCH_SIDES
@@ -1666,6 +1745,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             AUTO_DEATH_OBJECTS,
             PHOBOS_FORCE_FIELDS,
             PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
         ],
         RA2_BASE_DEFENSE_AND_MANAGER_STORES => &[
             AIRSTRIKE_MARKER,
@@ -1681,6 +1762,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             AUTO_DEATH_OBJECTS,
             PHOBOS_FORCE_FIELDS,
             PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
         ],
         RA2_BASE_DEFENSE => &[
             AIRSTRIKE_MARKER,
@@ -1696,6 +1779,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             AUTO_DEATH_OBJECTS,
             PHOBOS_FORCE_FIELDS,
             PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
         ],
         PHOBOS_AIRSTRIKE_MARKER => &[
             PHOBOS_ALTERNATE_FLH_OFFSETS,
@@ -1710,6 +1795,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             AUTO_DEATH_OBJECTS,
             PHOBOS_FORCE_FIELDS,
             PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
         ],
         RADIATION_SITE_IDS => &[
             AUTO_DEATH_FIELDS,
@@ -1719,6 +1806,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             AUTO_DEATH_OBJECTS,
             PHOBOS_FORCE_FIELDS,
             PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
         ],
         PHOBOS_ALTERNATE_FLH => &[
             RADIATION_WIRE_FIELDS,
@@ -1732,8 +1821,16 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             AUTO_DEATH_OBJECTS,
             PHOBOS_FORCE_FIELDS,
             PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
         ],
-        AUTO_DEATH_AND_PASSENGER_DELETION => &[PHOBOS_FORCE_FIELDS, PHOBOS_MOVE_FIELDS],
+        AUTO_DEATH_AND_PASSENGER_DELETION => &[
+            PHOBOS_FORCE_FIELDS,
+            PHOBOS_MOVE_FIELDS,
+            UPGRADE_LIMIT_OPTION,
+            UPGRADE_LEVELS,
+        ],
+        PHOBOS_MOVE_TEAM_STATE => &[UPGRADE_LIMIT_OPTION, UPGRADE_LEVELS],
         _ => return None,
     };
     Some(save_codec::PreviousLayout {
@@ -1751,7 +1848,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | RA2_BASE_DEFENSE_AND_MANAGER_STORES
             | PHOBOS_AIRSTRIKE_MARKER
             | PHOBOS_ALTERNATE_FLH
-            | AUTO_DEATH_AND_PASSENGER_DELETION => &[],
+            | AUTO_DEATH_AND_PASSENGER_DELETION
+            | PHOBOS_MOVE_TEAM_STATE => &[],
             _ => &[(
                 "GameEntity",
                 &[
@@ -1783,7 +1881,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_ALTERNATE_FLH
             | RADIATION_SITE_IDS
             | AUTO_DEATH_AND_PASSENGER_DELETION
-            | NPATCH_SIDE_FEATURES => &[],
+            | NPATCH_SIDE_FEATURES
+            | PHOBOS_MOVE_TEAM_STATE => &[],
             _ => &[("WeaponSlot", "BunkerAir")],
         },
     })
@@ -1812,9 +1911,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     // from its own bytes, so drop that state before this decode can add to it.
     crate::sim::game_entity::clear_legacy_bomb_decode();
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-        || target != PHOBOS_MOVE_TEAM_STATE
-    {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != UPGRADE_CRATE_LIMIT {
         return Err(MigrationError::UnsupportedTarget(target));
     }
 
@@ -1849,6 +1946,8 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
                 | PHOBOS_AIRSTRIKE_MARKER
                 | PHOBOS_ALTERNATE_FLH
                 | RADIATION_SITE_IDS
+                | AUTO_DEATH_AND_PASSENGER_DELETION
+                | PHOBOS_MOVE_TEAM_STATE
         ) {
             validate_old_power_latches(&decoded)?;
         }
@@ -1864,6 +1963,8 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
                 | PHOBOS_AIRSTRIKE_MARKER
                 | PHOBOS_ALTERNATE_FLH
                 | RADIATION_SITE_IDS
+                | AUTO_DEATH_AND_PASSENGER_DELETION
+                | PHOBOS_MOVE_TEAM_STATE
         ) && decoded
             .sim
             .production
@@ -2020,7 +2121,7 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), PHOBOS_MOVE_TEAM_STATE);
+        assert_eq!(snapshot_layout(), UPGRADE_CRATE_LIMIT);
     }
 
     #[test]
@@ -2078,9 +2179,28 @@ mod tests {
                     "TeamScriptState",
                     &["phobos_move_close_enough", "phobos_move_mission_end_mode"][..],
                 ),
+                ("GameOptions", &["upgrade_crate_limit"][..]),
+                ("CrateMultipliers", &["levels"][..]),
             ]
         );
         assert!(previous.removed_fields.is_empty());
+    }
+
+    /// The Phobos team-target and move writer lacks only the upgrade crate
+    /// options: the option and the objects' counts, which convert off and
+    /// empty.
+    #[test]
+    fn the_previous_phobos_move_writer_lacks_only_the_upgrade_crate_options() {
+        let previous = previous_layout(PHOBOS_MOVE_TEAM_STATE).unwrap();
+        assert_eq!(
+            previous.absent_fields,
+            &[
+                ("GameOptions", &["upgrade_crate_limit"][..]),
+                ("CrateMultipliers", &["levels"][..]),
+            ]
+        );
+        assert!(previous.removed_fields.is_empty());
+        assert!(previous.absent_variants.is_empty());
     }
 
     /// The AlternateFLH writer already kept the managers in the envelope and
@@ -2130,6 +2250,8 @@ mod tests {
                     "TeamScriptState",
                     &["phobos_move_close_enough", "phobos_move_mission_end_mode"][..],
                 ),
+                ("GameOptions", &["upgrade_crate_limit"][..]),
+                ("CrateMultipliers", &["levels"][..]),
             ]
         );
         assert!(previous.removed_fields.is_empty());
@@ -2353,6 +2475,8 @@ mod tests {
                         "TeamScriptState",
                         &["phobos_move_close_enough", "phobos_move_mission_end_mode"][..],
                     ),
+                    ("GameOptions", &["upgrade_crate_limit"][..]),
+                    ("CrateMultipliers", &["levels"][..]),
                 ]
             );
             assert!(previous.removed_fields.is_empty());
@@ -2437,6 +2561,8 @@ mod tests {
                     "TeamScriptState",
                     &["phobos_move_close_enough", "phobos_move_mission_end_mode"][..],
                 ),
+                ("GameOptions", &["upgrade_crate_limit"][..]),
+                ("CrateMultipliers", &["levels"][..]),
             ]
         );
         assert!(previous.removed_fields.is_empty());
@@ -2476,7 +2602,7 @@ mod tests {
             let mut updated = original.to_vec();
             migrate(&mut updated).unwrap();
             let migrated = GameSnapshot::read_preamble(&updated).unwrap();
-            assert_eq!(migrated.layout, PHOBOS_MOVE_TEAM_STATE);
+            assert_eq!(migrated.layout, UPGRADE_CRATE_LIMIT);
             GameSnapshot::load_with_resources(&updated).unwrap();
         });
     }
@@ -2524,7 +2650,9 @@ mod tests {
                 "AnimObject",
                 "Simulation",
                 "HouseState",
-                "TeamScriptState"
+                "TeamScriptState",
+                "GameOptions",
+                "CrateMultipliers"
             ]
         );
         // A Building stamps all six facts; nesting them one struct deeper
@@ -2557,7 +2685,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_MOVE_TEAM_STATE
+            || snapshot_layout() != UPGRADE_CRATE_LIMIT
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;

@@ -81,6 +81,56 @@ pub(crate) struct CrateMultipliers {
     armor: NativeF64Bits,
     #[serde(default = "one")]
     firepower: NativeF64Bits,
+    /// VERA's Upgrade Crate Limit (`GameOptions::upgrade_crate_limit`): how
+    /// often the object took each upgrade crate, by [`UpgradeKind`]. Counted
+    /// only while the option is on; gamemd's own arms read the multipliers.
+    #[serde(default)]
+    levels: [u16; UPGRADE_KINDS],
+}
+
+/// The upgrade crates an object keeps a count of under VERA's Upgrade Crate
+/// Limit: gamemd's Armor, Firepower and Speed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpgradeKind {
+    Armor = 0,
+    Firepower = 1,
+    Speed = 2,
+}
+
+pub const UPGRADE_KINDS: usize = 3;
+
+impl UpgradeKind {
+    pub const ALL: [Self; UPGRADE_KINDS] = [Self::Armor, Self::Firepower, Self::Speed];
+}
+
+/// A stack of Speed crates ends at three times the speed.
+const SPEED_STACK_CAP: f64 = 3.0;
+
+/// The multiplier of `level` upgrade crates of `magnitude`: each crate adds
+/// the first one's bonus (`1 + level * (magnitude - 1)`), and a magnitude
+/// below one multiplies `level` times (plain products, which round alike on
+/// every platform), down to a thousandth.
+fn stacked_factor(magnitude: f64, level: u16) -> f64 {
+    const FLOOR: f64 = 1e-3;
+    if magnitude >= 1.0 {
+        return 1.0 + f64::from(level) * (magnitude - 1.0);
+    }
+    let mut factor = 1.0;
+    for _ in 0..level {
+        factor *= magnitude;
+        if factor < FLOOR {
+            return FLOOR;
+        }
+    }
+    factor
+}
+
+/// The ratio one more Speed crate of `magnitude` multiplies an object's
+/// crate speed by, at `level` crates taken ([`SPEED_STACK_CAP`] at most).
+pub(crate) fn speed_level_ratio(magnitude: NativeF64Bits, level: u16) -> f64 {
+    let m = f64::from_bits(magnitude.bits());
+    let factor = |n: u16| stacked_factor(m, n).clamp(0.1, SPEED_STACK_CAP);
+    factor(level.saturating_add(1)) / factor(level)
 }
 
 fn one() -> NativeF64Bits {
@@ -93,11 +143,41 @@ impl Default for CrateMultipliers {
         Self {
             armor: NativeF64Bits::ONE,
             firepower: NativeF64Bits::ONE,
+            levels: [0; UPGRADE_KINDS],
         }
     }
 }
 
 impl CrateMultipliers {
+    /// How many `kind` crates the object took under the Upgrade Crate Limit.
+    pub(crate) fn level(&self, kind: UpgradeKind) -> u16 {
+        self.levels[kind as usize]
+    }
+
+    /// Every kind taken at least once, with its count.
+    pub fn upgrades(&self) -> impl Iterator<Item = (UpgradeKind, u16)> + '_ {
+        UpgradeKind::ALL
+            .into_iter()
+            .map(|kind| (kind, self.level(kind)))
+            .filter(|(_, level)| *level > 0)
+    }
+
+    /// Whether the object took any counted upgrade crate.
+    pub(crate) fn has_levels(&self) -> bool {
+        self.levels != [0; UPGRADE_KINDS]
+    }
+
+    /// The counts by kind, for the state hash.
+    pub(crate) const fn levels(&self) -> [u16; UPGRADE_KINDS] {
+        self.levels
+    }
+
+    /// One more `kind` crate taken.
+    pub(crate) fn bump(&mut self, kind: UpgradeKind) {
+        let level = &mut self.levels[kind as usize];
+        *level = level.saturating_add(1);
+    }
+
     /// Permanent armor crate baseline (Ares Ext+88), never an AE product:
     /// `Techno+0x158` itself in a game Ares doesn't play in.
     pub(crate) const fn crate_armor(self) -> NativeF64Bits {
@@ -175,6 +255,11 @@ pub(crate) fn apply_cloak_crate(
 /// objects, in the Ground set's order rather than gamemd's sorted vector's
 /// (`DisplayLayers::submit`); the arm announces when one of them is the
 /// local player (`vt+0x3C` then `0x0050B6F0`, `0x00482E7F..0x00482E8D`).
+///
+/// `limit` is VERA's Upgrade Crate Limit (`GameOptions::upgrade_crate_limit`):
+/// `None` plays gamemd's arm; `Some(n)` lets an object below `n` crates of
+/// this kind take one more, each adding the first one's bonus
+/// ([`stacked_factor`]).
 pub(crate) fn apply_multiplier_crate(
     substrate: &mut ObjectSubstrate,
     rules: &RuleSet,
@@ -183,22 +268,45 @@ pub(crate) fn apply_multiplier_crate(
     radius: i32,
     magnitude: NativeF64Bits,
     which: Multiplier,
+    limit: Option<u16>,
 ) -> Vec<InternedId> {
     let ares = rules.ares_form();
     let mut changed_owners = Vec::new();
+    let kind = match which {
+        Multiplier::Armor => UpgradeKind::Armor,
+        Multiplier::Firepower => UpgradeKind::Firepower,
+    };
     for id in ground_members_in_radius(substrate, center, radius) {
         let Some(entity) = substrate.entities.get_mut(id) else {
             continue;
         };
+        let multipliers = &mut entity.seldom.crate_multipliers;
+        let level = multipliers.level(kind);
         let slot = match which {
-            Multiplier::Armor => &mut entity.seldom.crate_multipliers.armor,
-            Multiplier::Firepower => &mut entity.seldom.crate_multipliers.firepower,
+            Multiplier::Armor => &mut multipliers.armor,
+            Multiplier::Firepower => &mut multipliers.firepower,
         };
-        if *slot != NativeF64Bits::ONE {
-            continue;
+        match limit {
+            None => {
+                if *slot != NativeF64Bits::ONE {
+                    continue;
+                }
+                *slot = X87::store_f64_masked_chop(X87::mul(
+                    X87::load_f64(magnitude),
+                    X87::load_f64(*slot),
+                ));
+            }
+            Some(limit) => {
+                if level >= limit {
+                    continue;
+                }
+                let m = f64::from_bits(magnitude.bits());
+                let value = f64::from_bits(slot.bits()) * stacked_factor(m, level + 1)
+                    / stacked_factor(m, level);
+                *slot = NativeF64Bits::from_bits(value.to_bits());
+                multipliers.bump(kind);
+            }
         }
-        *slot =
-            X87::store_f64_masked_chop(X87::mul(X87::load_f64(magnitude), X87::load_f64(*slot)));
         // Ares Armor2@1005F870 writes Ext+88 then calls RecalculateStats
         // @1005F89D; Firepower2 (1005F970, hook 0x483226) does the same for
         // Ext+80 at 1005F997. Both store the magnitude into a 1.0 slot, the
