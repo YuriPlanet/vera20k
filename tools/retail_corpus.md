@@ -6,7 +6,7 @@ plus separate decoder regression digests. Use the existing coordinated build
 runner from the checkout root:
 
 ```sh
-python -m tools.cargo_run -- test -p vera20k --lib asset_tools::retail_corpus:: -- --ignored
+python -m tools.cargo_run -- test -p vera20k-asset-tools --lib asset_tools::retail_corpus:: -- --ignored
 ```
 
 This selects the retail corpus namespace only. Do not run global `--ignored`:
