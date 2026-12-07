@@ -201,3 +201,70 @@ fn shooters_take_the_fire_decisions_phase_3_made_while_they_hold() {
     let first_apart = taken.iter().zip(&decided_again).position(|(a, b)| a != b);
     assert_eq!(first_apart, None, "the first frame that differs");
 }
+
+/// Phase 1 plans side by side the visit of a steady object whose Move
+/// handler comes due while it moves (`world::parallel_ai`,
+/// `steady_ai::steady_move_handler`): the cadence drawn from its own turn
+/// stream and the dispatch timer armed. Tanks and soldiers of two human
+/// houses, with idle sleep on, cross the field and meet; every frame ends as
+/// it does when each such object goes to the serial walk.
+#[test]
+fn due_move_handlers_stay_on_the_parallel_plan_with_the_same_frames() {
+    let Some(fixture) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let rules = &fixture.rules;
+    let drive = |serial: bool| {
+        super::parallel_ai::serial_move_handler_for_test(serial);
+        let mut sim = standing_gis(rules, 0, true);
+        sim.sleep_idle_objects(true);
+        let mut orders = Vec::new();
+        for n in 0..6 {
+            for (kind, house, from, to) in [
+                ("MTNK", "Americans", 7, 22),
+                ("E1", "Americans", 9, 20),
+                ("HTNK", "Russians", 25, 10),
+                ("E2", "Russians", 23, 12),
+            ] {
+                let id = sim
+                    .spawn_object(kind, house, 6 + 3 * n, from, 0, rules)
+                    .expect("a soldier or tank spawns");
+                orders.push((house, id, 6 + 3 * n, to));
+            }
+        }
+        for (house, id, rx, ry) in orders {
+            let owner = sim.interner.intern(house);
+            crate::sim::world::command_schedule::queue_command(
+                &sim.session,
+                &mut sim.pending_commands,
+                &sim.local_commands,
+                &sim.dispatch_reserved_slots,
+                &mut sim.frame_command_admissions,
+                *sim.replaying_recorded_commands,
+                crate::sim::command::CommandEnvelope::new(
+                    owner,
+                    1,
+                    crate::sim::command::Command::Move {
+                        entity_id: id,
+                        target_rx: rx,
+                        target_ry: ry,
+                    },
+                ),
+            );
+        }
+        let hashes: Vec<u64> = (0..240)
+            .map(|_| {
+                frame(&mut sim, rules);
+                sim.state_hash()
+            })
+            .collect();
+        super::parallel_ai::serial_move_handler_for_test(false);
+        (hashes, sim.steady_move_handlers())
+    };
+    let (planned, handlers) = drive(false);
+    assert!(handlers > 100, "{handlers} Move handlers ran with their planned visit");
+    let (serial, none) = drive(true);
+    assert_eq!(none, 0, "the switch sends every due handler to the serial walk");
+    let first_apart = planned.iter().zip(&serial).position(|(a, b)| a != b);
+    assert_eq!(first_apart, None, "the first frame that differs");
+}

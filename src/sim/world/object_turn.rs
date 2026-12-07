@@ -1983,6 +1983,7 @@ impl Simulation {
                             newly_steady: _,
                             advance_stage,
                             body_frame_before_process,
+                            move_handler,
                         } => {
                             if self.substrate.logic.removals() != logic_removals_before
                                 && !self
@@ -2013,6 +2014,11 @@ impl Simulation {
                                 entered_quiet,
                                 advance_stage,
                                 body_frame_before_process,
+                                move_handler.then_some(super::parallel_ai::MoveHandlerCommit {
+                                    scenario_rng: &mut self.scenario_rng,
+                                    turn_streams: *self.turn_streams,
+                                    rules,
+                                }),
                             ) {
                                 candidates.push(candidate);
                                 #[cfg(feature = "debug-tools")]
