@@ -19,9 +19,10 @@ use std::collections::BTreeMap;
 
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid, SharedCellDummy};
-use crate::rules::infantry_sequence::action_kind;
+use crate::rules::animation_sequence::SequenceSet;
+use crate::rules::infantry_sequence::{action_kind, completion_facing};
 use crate::rules::locomotor_type::MovementZone;
-use crate::rules::object_type::ObjectCategory;
+use crate::rules::object_type::{ObjectCategory, ObjectType};
 use crate::rules::ruleset::RuleSet;
 use crate::rules::sound_ini::SoundReference;
 use crate::sim::bomb::BombList;
@@ -51,9 +52,11 @@ use crate::sim::movement::foot_can_reach_navigation_cell;
 use crate::sim::movement::ground_pose::{
     position_world_coord, query_object_cell, terrain_projection_differs,
 };
+use crate::sim::movement::air_movement::is_high_flying;
 use crate::sim::movement::infantry_action::{
-    DO_CRAWL, DO_FLY, DO_HOVER, DO_PARADROP, DO_SWIM, DO_WALK, PANIC_FEAR_THRESHOLD,
-    doing_owns_sequence, in_death_sequence, is_prone, uses_jumpjet_locomotor,
+    DO_CRAWL, DO_FLY, DO_HOVER, DO_PARADROP, DO_SWIM, DO_WALK, DefaultArm, PANIC_FEAR_THRESHOLD,
+    default_arm_request, doing_owns_sequence, forced_do_action_refused, in_death_sequence,
+    is_prone, sequencer_takes_default_arm, uses_jumpjet_locomotor,
 };
 use crate::sim::movement::locomotor_owner::piggyback_end_admitted;
 use crate::sim::movement::motion_query::{is_moving, is_really_moving_now};
@@ -153,6 +156,10 @@ pub(crate) struct FireAnswers {
     offered: Option<(u64, FireAnswer)>,
     /// Decisions offered and decisions taken so far, for sim-bench.
     counts: (u64, u64),
+    /// Infantrymen whose action's loop was over that the pass planned side
+    /// by side so far ([`PostTurnPlan::PureInfantry`]'s `loop_over`), for
+    /// sim-bench and tests.
+    finished_loops: u64,
     /// Tests: offer nothing, so every fire visit decides again.
     #[cfg(test)]
     off: bool,
@@ -213,6 +220,29 @@ impl FireAnswers {
         self.counts
     }
 
+    /// Count the infantrymen of one pass's `plans` whose finished loop was
+    /// planned side by side.
+    pub(crate) fn note_finished_loops(&mut self, plans: &[PostTurnPlan]) {
+        self.finished_loops += plans
+            .iter()
+            .filter(|plan| {
+                matches!(
+                    plan,
+                    PostTurnPlan::PureInfantry {
+                        loop_over: true,
+                        ..
+                    }
+                )
+            })
+            .count() as u64;
+    }
+
+    /// How many infantrymen whose action's loop was over the passes planned
+    /// side by side so far.
+    pub(crate) fn finished_loops(&self) -> u64 {
+        self.finished_loops
+    }
+
     /// Drop the offer, once its visit has ended.
     pub(crate) fn withdraw(&mut self) {
         self.offered = None;
@@ -250,6 +280,7 @@ fn target_unwritten(entities: &EntityStore, target: TargetKind) -> bool {
 #[cfg(test)]
 thread_local! {
     static SERIAL_GATTLING_TAIL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static SERIAL_DEFAULT_ARM: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Tests: on this thread, leave every Gattling unit's post-movement turn to
@@ -257,6 +288,13 @@ thread_local! {
 #[cfg(test)]
 pub(crate) fn serial_gattling_tail_for_test(serial: bool) {
     SERIAL_GATTLING_TAIL.set(serial);
+}
+
+/// Tests: on this thread, leave every infantryman whose sequence completed
+/// to the serial walk, as before the default arm was planned.
+#[cfg(test)]
+pub(crate) fn serial_default_arm_for_test(serial: bool) {
+    SERIAL_DEFAULT_ARM.set(serial);
 }
 
 /// Whether Gattling units go to the serial walk (tests only). The planner
@@ -305,6 +343,9 @@ pub(crate) enum PostTurnPlan {
         slot: EntitySlot,
         decrement_fear: bool,
         sleep: Option<(u32, u8)>,
+        /// His action's loop was over and the sequencer's default arm asked
+        /// for the action playing, which `Do_Action` refuses.
+        loop_over: bool,
     },
     /// Needs serial `visit_live_object(PostMovement)`.
     Deferred,
@@ -322,11 +363,15 @@ pub(crate) fn compute_post_turn_batch(
     post_survived: &[bool],
 ) -> Vec<PostTurnPlan> {
     let serial_gattling = serial_gattling_tail();
+    #[cfg(test)]
+    let plan_default_arm = !SERIAL_DEFAULT_ARM.get();
+    #[cfg(not(test))]
+    let plan_default_arm = true;
     crate::sim::parallel::filter_map_indices(candidates.len(), |idx| {
         let candidate = candidates[idx];
         let survived = post_survived.get(idx).copied().unwrap_or(false);
         let (plan, stamped, touched) = view.dummy.detached_touches(|| {
-            compute_post_turn_one(view, candidate, survived, serial_gattling)
+            compute_post_turn_one(view, candidate, survived, serial_gattling, plan_default_arm)
         });
         Some(match plan {
             _ if stamped => PostTurnPlan::Deferred,
@@ -400,6 +445,7 @@ pub(crate) fn apply_pure_post_turn_batch(
                 slot,
                 decrement_fear,
                 sleep,
+                loop_over: _,
             } => {
                 if collect_sound_ids {
                     sound_updates.push((slot, candidate.id));
@@ -500,6 +546,7 @@ fn compute_post_turn_one(
     candidate: MoveCandidate,
     survived: bool,
     serial_gattling: bool,
+    plan_default_arm: bool,
 ) -> PostTurnPlan {
     if !survived || cfg!(feature = "debug-tools") {
         return PostTurnPlan::Deferred;
@@ -516,7 +563,9 @@ fn compute_post_turn_one(
         EntityCategory::Unit => {
             compute_pure_unit(view, candidate.id, slot, entity, quiet, serial_gattling)
         }
-        EntityCategory::Infantry => compute_pure_infantry(view, candidate.id, slot, entity, quiet),
+        EntityCategory::Infantry => {
+            compute_pure_infantry(view, candidate.id, slot, entity, quiet, plan_default_arm)
+        }
         _ => PostTurnPlan::Deferred,
     }
 }
@@ -817,12 +866,50 @@ fn compute_pure_unit(
     }
 }
 
+/// Whether the sequencer's default arm leaves the completed action `doing`
+/// as it is (`0x00520CE6..0x00520E3D`): the action ends there, its record
+/// has no facing hint to turn the body to, no designation repeats, and
+/// `Do_Action` refuses what the arm asks for, the action playing. A
+/// walker's Walk and a standing man's Ready end so on every frame once
+/// their first loop is over: the stage keeps growing and the draw wraps.
+/// `fear` is his fear after the fear turn, which precedes the sequencer.
+fn default_arm_changes_nothing(
+    view: &PostTurnView<'_>,
+    entity: &GameEntity,
+    obj: &ObjectType,
+    sequences: Option<&SequenceSet>,
+    doing: i32,
+    fear: u16,
+) -> bool {
+    if !sequencer_takes_default_arm(doing)
+        || sequences
+            .and_then(|set| set.infantry_action(doing))
+            .and_then(|record| completion_facing(record.facing_hint))
+            .is_some()
+    {
+        return false;
+    }
+    let DefaultArm::Request(requested) = default_arm_request(entity, doing) else {
+        return false;
+    };
+    forced_do_action_refused(
+        entity,
+        sequences,
+        obj.movement_zone,
+        obj.crawls,
+        fear,
+        || is_high_flying(entity, view.resolved_terrain, Some((view.rules, view.interner))),
+        requested,
+    ) == Some(true)
+}
+
 fn compute_pure_infantry(
     view: &PostTurnView<'_>,
     stable_id: u64,
     slot: EntitySlot,
     entity: &GameEntity,
     quiet: bool,
+    plan_default_arm: bool,
 ) -> PostTurnPlan {
     if view.rules.ares()
         || !shared_foot_tail_is_pure(view, entity, quiet)
@@ -1006,7 +1093,10 @@ fn compute_pure_infantry(
     };
     let webbed = entity.is_webbed(binary_frame as i32);
     let complete = entity.native_stage().value() >= count && !(webbed && !in_death_sequence(doing));
-    if complete {
+    if complete
+        && !(plan_default_arm
+            && default_arm_changes_nothing(view, entity, obj, sequences, doing, next_fear))
+    {
         return PostTurnPlan::Deferred;
     }
     if entity.native_stage().changed() && obj.sequence_sounds(doing).next().is_some() {
@@ -1121,6 +1211,7 @@ fn compute_pure_infantry(
         slot,
         decrement_fear,
         sleep,
+        loop_over: complete,
     }
 }
 
@@ -1718,6 +1809,7 @@ mod tests {
                 slot: candidates[0].slot,
                 decrement_fear: false,
                 sleep: None,
+                loop_over: false,
             }
         );
         assert_eq!(plans[1], PostTurnPlan::Deferred);
@@ -1727,6 +1819,7 @@ mod tests {
                 slot: candidates[2].slot,
                 decrement_fear: true,
                 sleep: None,
+                loop_over: false,
             }
         );
         assert_eq!(plans[3], PostTurnPlan::Deferred);
@@ -1858,6 +1951,7 @@ mod tests {
                 slot: candidates[0].slot,
                 decrement_fear: true,
                 sleep: None,
+                loop_over: false,
             }
         );
         assert_eq!(plans[1], PostTurnPlan::Deferred);
@@ -1868,6 +1962,7 @@ mod tests {
                 slot: candidates[3].slot,
                 decrement_fear: false,
                 sleep: None,
+                loop_over: false,
             }
         );
         assert_eq!(plans[4], PostTurnPlan::Deferred);
@@ -1877,6 +1972,7 @@ mod tests {
                 slot: candidates[5].slot,
                 decrement_fear: true,
                 sleep: None,
+                loop_over: false,
             }
         );
     }
