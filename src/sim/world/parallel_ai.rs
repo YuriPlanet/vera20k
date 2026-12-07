@@ -24,12 +24,15 @@ use crate::sim::entity_store::{EntitySlot, EntityStore};
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
+use crate::sim::mission::MissionType;
+use crate::sim::mission::authority::rate_epilogue;
 use crate::sim::movement::air_movement::is_high_flying;
 use crate::sim::movement::parallel_pass::MoveCandidate;
 use crate::sim::occupancy::{HiddenOccupationGrid, OccupancyGrid};
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::radiation::RadiationState;
+use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
@@ -44,9 +47,6 @@ use crate::sim::world::planning::PlanningState;
 use crate::sim::world::quiet_units::check_quiet;
 use crate::sim::world::steady_ai::{steady_candidate, steady_move_handler, steady_visit_acts};
 use crate::sim::world::turn_streams::{enter_turn_stream, leave_turn_stream};
-use crate::sim::mission::MissionType;
-use crate::sim::mission::authority::rate_epilogue;
-use crate::sim::rng::SimRng;
 
 /// Narrow read-only component snapshot for parallel Phase 1 pre-movement AI
 /// admission. Holds zero `&Simulation` references.
@@ -64,7 +64,6 @@ pub(super) struct PreMoveView<'a> {
     pub(super) session: &'a ScenarioSession,
     pub(super) fog: &'a FogState,
     pub(super) alliances: &'a HouseAlliances,
-    pub(super) unit_voice_visit_interest: &'a BTreeSet<u64>,
     pub(super) object_custom_sounds: &'a BTreeMap<u64, SoundReference>,
     pub(super) active_wave_links: &'a ActiveWaveLinks,
     pub(super) teams: &'a TeamScriptVm,
@@ -142,8 +141,12 @@ fn compute_pre_move_one(
         && let Some((wake_at, note)) = view.entities.sleeps_until_at(slot)
     {
         let category = view.entities.category_at(slot);
+        // A pending voice is one peer's (the local player's units, with
+        // sound on): it must not choose where a visit runs, or an object
+        // would run at its Logic place on that peer and at the commit on
+        // the others. The commit falls back to the full visit for it, at
+        // the same place on every peer.
         let sleeps_on = frame < wake_at
-            && !view.unit_voice_visit_interest.contains(&stable_id)
             && match category {
                 EntityCategory::Structure => {
                     power_note(view.power_states, frame, view.entities.owner_at(slot)) == note
@@ -229,6 +232,8 @@ fn compute_pre_move_one(
     if move_handler && (serial_handler || !steady_move_handler(entity)) {
         return PreMovePlan::Deferred;
     }
+    // No pending voices here, as for the sleeper above: the commit falls
+    // back for them.
     if steady_visit_acts(
         false,
         view.playfield_bounds,
@@ -243,7 +248,7 @@ fn compute_pre_move_one(
         view.session,
         view.fog,
         view.alliances,
-        view.unit_voice_visit_interest,
+        &BTreeSet::new(),
         view.active_wave_links,
         view.teams,
         view.houses,
@@ -414,7 +419,15 @@ pub(super) fn try_commit_pure_steady_foot(
         entities.wake(stable_id);
         return None;
     }
-    if world_invalidated || unit_voice_visit_interest.contains(&stable_id) {
+    // A pending voice is heard only by its own peer's full visit. Without
+    // turn streams the handler's draw would come from the shared table in
+    // commit order, not in Logic order: only the serial walk draws so.
+    if world_invalidated
+        || unit_voice_visit_interest.contains(&stable_id)
+        || move_handler
+            .as_ref()
+            .is_some_and(|commit| !commit.turn_streams)
+    {
         return None;
     }
     let (actual_slot, _) = entities.get_at_slot(slot, stable_id)?;
@@ -478,7 +491,6 @@ mod tests {
             session: &sim.session,
             fog: &sim.fog,
             alliances: &sim.house_alliances,
-            unit_voice_visit_interest: &sim.unit_voice_visit_interest,
             object_custom_sounds: &sim.object_custom_sounds,
             active_wave_links: &sim.active_wave_links,
             teams: &sim.team_script_vm,

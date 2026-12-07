@@ -1800,7 +1800,6 @@ impl Simulation {
                     session: &self.session,
                     fog: &self.fog,
                     alliances: &self.house_alliances,
-                    unit_voice_visit_interest: &self.unit_voice_visit_interest,
                     object_custom_sounds: &self.object_custom_sounds,
                     active_wave_links: &self.active_wave_links,
                     teams: &self.team_script_vm,
@@ -2005,6 +2004,9 @@ impl Simulation {
                                     && (self.substrate.occupancy.building_entries()
                                         != building_entries_before
                                         || outcome.destroyed_structure));
+                            // A planned Move handler draws for this object's turn.
+                            #[cfg(any(test, feature = "test-support"))]
+                            let _draw_context = crate::sim::rng::observe_logic_object(stable_id);
                             if let Some(candidate) = super::parallel_ai::try_commit_pure_steady_foot(
                                 &mut self.substrate.entities,
                                 &self.bombs,
