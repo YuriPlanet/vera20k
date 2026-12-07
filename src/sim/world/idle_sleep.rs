@@ -30,7 +30,8 @@
 //!
 //! The phased pass (`world::parallel_ai`) counts a sleeper's visit in its
 //! first phase, at the sleeper's own place in Logic order, where its visit
-//! would run. A building's visit is its whole turn there. An infantryman's
+//! would run. A building's visit is its whole turn there, so its count runs
+//! the world work the turn ends with at that place too. An infantryman's
 //! turn goes on in the movement and post-movement phases, so his count
 //! stands for his first visit alone: it wakes him and hands him on to them
 //! (`parallel_ai::counted_infantry_candidate`), and an order that reaches
