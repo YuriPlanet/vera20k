@@ -1349,8 +1349,8 @@ impl Simulation {
             );
             let base = search_steps();
             // Set when the search's Find_Path redirects: see batched_search.
-            let redirected_at = Cell::new(None);
-            let search = |keep_searching: Option<&dyn Fn(u32) -> bool>| {
+            let mut redirected_at = None;
+            let mut search = |keep_searching: Option<&dyn Fn(u32) -> bool>| {
                 dummy.detached(|| {
                     batched_search(
                         sim.playfield_bounds(),
@@ -1379,7 +1379,7 @@ impl Simulation {
                         counts,
                         Some(facts),
                         keep_searching,
-                        &redirected_at,
+                        &mut redirected_at,
                     )
                 })
             };
@@ -1406,7 +1406,7 @@ impl Simulation {
             }));
             let steps = search_steps() - base;
             // A redirected re-path's own search counts toward no budget.
-            let counted = redirected_at.get().map_or(steps, |at| at - base);
+            let counted = redirected_at.map_or(steps, |at| at - base);
             made[index].store(counted, Ordering::Relaxed);
             Some((answer, counted, end.get(), steps))
         };
@@ -1510,7 +1510,7 @@ fn batched_search(
     counts: &BlockerNeighborCounts,
     facts: Option<&EntryFacts>,
     keep_searching: Option<&dyn Fn(u32) -> bool>,
-    redirected_at: &Cell<Option<u64>>,
+    redirected_at: &mut Option<u64>,
 ) -> Option<BatchedSearch> {
     let request = match request {
         WaitingRequest::Code2Ladder { urgency } => {
@@ -1574,11 +1574,11 @@ fn batched_search(
         Some((0, 0)) => return None,
         Some(_) if search_reads(entities.get(id)?, interner, rules)?.nav_com => return None,
         Some(near) => {
-            redirected_at.set(Some(search_steps()));
+            *redirected_at = Some(search_steps());
             DriveCoord::from(cell_center(near.into(), 0))
         }
     };
-    let keep_searching = keep_searching.filter(|_| redirected_at.get().is_none());
+    let keep_searching = keep_searching.filter(|_| redirected_at.is_none());
     let (found, read_own_cell) = foot_core_search(
         playfield_bounds,
         object_placement_scope_depth,

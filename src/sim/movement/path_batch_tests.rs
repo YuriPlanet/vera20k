@@ -355,7 +355,7 @@ fn a_redirected_repath_counts_only_its_expansions_before_the_redirect() {
             .as_ref()
             .unwrap()
             .shared_cell_dummy();
-        let redirected_at = Cell::new(None);
+        let mut redirected_at = None;
         let before = search_steps();
         let answer = dummy.detached(|| {
             batched_search(
@@ -385,11 +385,11 @@ fn a_redirected_repath_counts_only_its_expansions_before_the_redirect() {
                 counts,
                 None,
                 None,
-                &redirected_at,
+                &mut redirected_at,
             )
         });
         let all = search_steps() - before;
-        let counted = redirected_at.get().expect("Find_Path redirects") - before;
+        let counted = redirected_at.expect("Find_Path redirects") - before;
         assert!(answer.is_some(), "the redirect's search finds a route");
         assert!(
             counted < all,
@@ -797,7 +797,7 @@ fn answers_repaths_within_the_budget(repath: WaitingRequest, other: WaitingReque
                             counts,
                             None,
                             None,
-                            &Cell::new(None),
+                            &mut None,
                         )
                     });
                     (answer, search_steps() - before)
