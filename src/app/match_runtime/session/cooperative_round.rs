@@ -51,7 +51,8 @@ pub(crate) struct CooperativeRoundState {
     start: RoundStart,
     /// `0x89E05D`: false on the campaign's last mission.
     can_continue: bool,
-    /// `A8D580`, the human House count of the mission's rows.
+    /// `A8D580`, the human House count of the mission's rows; with shared
+    /// Houses, the mission's playing human count.
     rows: usize,
     next_scenario: usize,
     /// `0x89E04C` once the loop left: true runs the next mission.
@@ -183,13 +184,14 @@ impl MatchSession {
     /// (`0x0046FC00` setup and the 0x497 init `0x0046EBA7`). The round
     /// takes the frozen roster with `next_map_file` (`+0xA0`'s
     /// SelectScenario) and every human's and AI's start reset to Random
-    /// (`0x00696FF0(-2)`, `A8B2DC[i] = -2`). `rows` is the mission's human
-    /// House count.
+    /// (`0x00696FF0(-2)`, `A8B2DC[i] = -2`).
+    /// VERA shared control: partners who share a House keep its start, so
+    /// the next mission seats them on one House again; BC6's start combos
+    /// do not edit.
     pub(crate) fn enter_cooperative_round(
         &mut self,
         next_map_file: Option<String>,
         can_continue: bool,
-        rows: usize,
         next_scenario: usize,
         saved: Option<CampaignCarryOver>,
     ) -> anyhow::Result<()> {
@@ -210,9 +212,22 @@ impl MatchSession {
         if let Some(file) = next_map_file {
             launch.selected_map_file = Some(file);
         }
-        for human in &mut launch.humans {
-            human.slot.start_position = LaunchStartPosition::Auto;
+        let leaders: Vec<usize> = launch
+            .humans_with_house_leaders()
+            .map(|(_, _, leader)| leader)
+            .collect();
+        for (human, leader) in launch.humans.iter_mut().zip(&leaders) {
+            if leaders.iter().filter(|other| *other == leader).count() < 2 {
+                human.slot.start_position = LaunchStartPosition::Auto;
+            }
         }
+        // `A8D580` counts the mission's human Houses, one for each player;
+        // partners who share one are each a player Continue waits for.
+        let rows = launch
+            .humans
+            .iter()
+            .filter(|human| !human.is_observer())
+            .count();
         // RESIDUAL: the 0x497 init (`0x0046EBA7`) also writes every AI
         // country and colour to -1; only the starts reset here. Rows below
         // the next map's NumCoopHumanStartSpots keep their last values in
@@ -817,7 +832,21 @@ mod tests {
         MatchSession,
         Arc<crate::app::match_bootstrap::PreparedNetworkStartup>,
     ) {
+        // The fixture's guest copies the host's start; here each partner has
+        // a House of their own.
         let mut launch = super::super::tests::network_fixture();
+        launch.humans[1].slot.start_position = LaunchStartPosition::Auto;
+        frozen_from(context, launch, local)
+    }
+
+    fn frozen_from(
+        context: NetworkReturnContext,
+        mut launch: SkirmishLaunchSession,
+        local: usize,
+    ) -> (
+        MatchSession,
+        Arc<crate::app::match_bootstrap::PreparedNetworkStartup>,
+    ) {
         launch.local_player_index = local;
         let mut session = MatchSession::default();
         session.enter_network(context);
@@ -837,7 +866,7 @@ mod tests {
     fn a_watcher_cannot_enable_or_submit_the_followed_sources_vote() {
         let (mut session, _) = frozen_in(NetworkReturnContext::Wol, 1);
         session
-            .enter_cooperative_round(Some("C2S02MD.MAP".into()), true, 2, 1, None)
+            .enter_cooperative_round(Some("C2S02MD.MAP".into()), true, 1, None)
             .unwrap();
         assert!(session.cooperative_round_continue_enabled());
         let endpoint = std::net::SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, 1237);
@@ -853,7 +882,7 @@ mod tests {
     fn master_round_begins_on_the_guests_ready_and_leaves_on_its_ack() {
         let (mut session, first) = frozen(0);
         session
-            .enter_cooperative_round(Some("C2S02MD.MAP".into()), true, 2, 0, None)
+            .enter_cooperative_round(Some("C2S02MD.MAP".into()), true, 0, None)
             .unwrap();
         let launch = session.network_setup().unwrap();
         assert_eq!(launch.selected_map_file.as_deref(), Some("C2S02MD.MAP"));
@@ -935,7 +964,7 @@ mod tests {
     fn guest_applies_the_masters_options_and_acks_after_the_begin() {
         let (mut session, _) = frozen(1);
         session
-            .enter_cooperative_round(None, true, 2, 0, None)
+            .enter_cooperative_round(None, true, 0, None)
             .unwrap();
         session.continue_cooperative_round().unwrap();
         assert_eq!(
@@ -983,7 +1012,7 @@ mod tests {
     fn a_departed_peer_leaves_only_quit() {
         let (mut session, _) = frozen(0);
         session
-            .enter_cooperative_round(None, true, 2, 0, None)
+            .enter_cooperative_round(None, true, 0, None)
             .unwrap();
         assert_eq!(
             session
@@ -1002,6 +1031,34 @@ mod tests {
         assert!(session.freeze_cooperative_round(30, 1).is_err());
     }
 
+    /// Partners who share a House keep its start for the next mission, and
+    /// Continue waits for each of them though the mission had one human
+    /// House.
+    #[test]
+    fn partners_on_one_start_keep_it_and_each_count() {
+        let mut launch = super::super::tests::network_fixture();
+        for human in &mut launch.humans {
+            human.slot.start_position = LaunchStartPosition::Position(1);
+        }
+        let (mut session, _) = frozen_from(NetworkReturnContext::LanLobby, launch, 0);
+        session
+            .enter_cooperative_round(None, true, 0, None)
+            .unwrap();
+        assert!(
+            session
+                .network_setup()
+                .unwrap()
+                .humans
+                .iter()
+                .all(|human| human.slot.start_position == LaunchStartPosition::Position(1))
+        );
+        assert!(session.cooperative_round_continue_enabled());
+        session
+            .cooperative_round_event(CooperativeRoundEvent::PeerLeft { source: 1 }, 0)
+            .unwrap();
+        assert!(!session.cooperative_round_continue_enabled());
+    }
+
     /// A WOL relay carries no BC6 record: Continue leaves for the room at
     /// once, and the last mission keeps BC6's own result 0.
     #[test]
@@ -1013,7 +1070,7 @@ mod tests {
         });
         let mode_id = session.network_setup().unwrap().mode.id;
         session
-            .enter_cooperative_round(Some("C2S02MD.MAP".into()), true, 2, 1, None)
+            .enter_cooperative_round(Some("C2S02MD.MAP".into()), true, 1, None)
             .unwrap();
         assert_eq!(
             session.continue_cooperative_round().unwrap(),
@@ -1037,8 +1094,7 @@ mod tests {
         assert!(!session.awaiting_wol_room_return());
 
         let (mut last, _) = frozen_in(NetworkReturnContext::Wol, 0);
-        last.enter_cooperative_round(None, false, 2, 0, None)
-            .unwrap();
+        last.enter_cooperative_round(None, false, 0, None).unwrap();
         assert_eq!(
             last.continue_cooperative_round().unwrap(),
             CooperativeRoundStep::Exit(false)
@@ -1049,7 +1105,7 @@ mod tests {
     fn the_last_mission_cannot_continue() {
         let (mut session, _) = frozen(1);
         session
-            .enter_cooperative_round(None, false, 2, 0, None)
+            .enter_cooperative_round(None, false, 0, None)
             .unwrap();
         assert_eq!(
             session.continue_cooperative_round().unwrap(),
@@ -1064,7 +1120,7 @@ mod tests {
         let (mut session, _) = frozen(1);
         session.report_network_loading_progress(100);
         session
-            .enter_cooperative_round(None, true, 2, 0, None)
+            .enter_cooperative_round(None, true, 0, None)
             .unwrap();
         assert!(session.take_network_loading_progress_reports().is_empty());
     }

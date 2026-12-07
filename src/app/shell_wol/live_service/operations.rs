@@ -128,6 +128,7 @@ impl LiveService {
             ladder_lookup: None,
             lobby,
             signing_in_remembered: false,
+            signing_in_launcher: false,
             watching: None,
             spawned_watch: None,
         }
@@ -455,16 +456,18 @@ impl LiveService {
         if !matches!(failure, http::CommandFailure::Rejected(_)) {
             return false;
         }
-        // A lobby from before leaving was timed by the game refuses
-        // `ended_ago`, one from before team ladders `winners`, one from
-        // before match reports `network_quality` and one from before rooms
-        // came back `back_to_room`: the finish goes again without the newest,
+        // VERA20k Online's lobby refuses a launched game's `opponents_left`,
+        // which a launcher's own game service may take. A lobby from before
+        // leaving was timed by the game refuses `ended_ago`, one from before
+        // team ladders `winners`, one from before match reports
+        // `network_quality` and one from before rooms came back
+        // `back_to_room`: the finish goes again without the first of these,
         // and then as before. A refused finish committed nothing, so its
         // request ID can carry the smaller payload.
         let Some(payload) = finish.payload.as_object_mut() else {
             return false;
         };
-        for field in ["ended_ago", "winners", "network_quality"] {
+        for field in ["opponents_left", "ended_ago", "winners", "network_quality"] {
             if payload.remove(field).is_some() {
                 return false;
             }

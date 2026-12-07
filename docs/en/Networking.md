@@ -888,7 +888,8 @@ Join; a guest who picks no team watches instead, and with no spectator seat open
 host seats a newcomer on the team with the fewest players. With Teams Off the room is
 one box without a caption, free-for-all, and seats newcomers as gamemd does: turning
 Teams Off takes every player and AI off their team, the Team lists close and the host
-keeps a guest's team pick off a team. Nothing new travels: guests send their picks as before, and a released guest, whose
+keeps a guest's team pick off a team. People who still play keep a start they share, and
+an AI on a start someone else holds goes back to Random. Nothing new travels: guests send their picks as before, and a released guest, whose
 team headers have Join too, takes a seat the same way. An older host still seats a
 newcomer on no team; a newer guest lists that player under a No team header without
 Join. A rollback seats newcomers as before.
@@ -903,8 +904,15 @@ each team a start and the spare starts to the teams with the most players for ea
 team's people on one start share its House, as players who pick the same start do, and
 each AI there starts in its own House beside them, its units on the cells nearby
 (`SkirmishLaunchSession::shares_bases`). The map then needs a start for each team.
-Turning Teams Off, or picking a map or mode with fewer seats, makes the people past the
-seats watch rather than leave the room, and the AI there leave. Nothing new travels: the
+Start Game keeps the start each person picked, whatever their team: the people on one
+start play for its leader's team, and Team Starts seats the rest around them. Where the
+picks would leave a team no start, a team that picked several gives up the one the fewest
+people picked, until every team has one: the players there move together to another of
+their team's starts, so people who share a start still share one. An AI keeps a start it
+shares only with its own team. Turning Teams Off, or picking a map or mode with fewer
+seats, makes the people past the seats watch rather than leave the room, and the AI there
+leave.
+Anyone who comes to watch holds no start. Nothing new travels: the
 host's options carry each player's row and start as before, and a room of mixed versions
 cannot start. Online the lobby checks the map's starts against the bases the room needs,
 and the host's game checks the same count before it publishes and says the map is too
@@ -1104,7 +1112,9 @@ replay the room's it recorded. A Quick Match room has none: the guest's game dro
 any its host sends, and the lobby refuses them there. A
 [campaign room](#multiplayer-campaign-rooms) plays none either, whatever its host's
 are (`MatchSession::network_personal_rules`). A launcher's network game
-(`tools/spawn`) has no host to share them, so each player plays their own, which its
+(`tools/spawn`) plays them too when its `[Relay] Room` names the online room it plays, with that
+room's official ruleset ([external launches](spawn.md#online-rooms)). Without one it has no host
+to share them, so each player plays their own, which its
 `ExpectedRulesDigest` compares, and the start barrier compares again; it plays
 without the Building Production Queue, which its probe leaves out too, so a player's
 Options page cannot keep a launch from starting. The Options page's Original AI is

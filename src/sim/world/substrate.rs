@@ -730,18 +730,21 @@ impl ObjectSubstrate {
     /// hidden-occupation count (`+0x100`) is nonzero, except a Cell whose
     /// ground object list (`+0xE4`) holds a Building and whose count is
     /// exactly 1, the building's own contribution. The building walk is
-    /// gated on GameActive (`0x00A8E9A0`), which holds during the AI.
+    /// gated on GameActive (`0x00A8E9A0`), which holds during the AI. Only a
+    /// count of exactly 1 needs the walk (VERA-only order; both only read).
     pub(crate) fn cell_hides_objects(&self, rx: u16, ry: u16) -> bool {
-        let count = self.hidden_occupation.count(rx, ry);
-        let building = self
-            .occupancy
-            .first_building_on_layer(
-                rx,
-                ry,
-                crate::sim::movement::locomotor::MovementLayer::Ground,
-            )
-            .is_some();
-        count != 0 && !(building && count == 1)
+        match self.hidden_occupation.count(rx, ry) {
+            0 => false,
+            1 => self
+                .occupancy
+                .first_building_on_layer(
+                    rx,
+                    ry,
+                    crate::sim::movement::locomotor::MovementLayer::Ground,
+                )
+                .is_none(),
+            _ => true,
+        }
     }
 
     pub(crate) fn fold_hidden_occupation(&self, hasher: &mut impl std::hash::Hasher) {

@@ -333,6 +333,11 @@ fn house_heal_arm(
     rules: &RuleSet,
     infantry: bool,
 ) {
+    // The frame test reads only the frame and Rules, so it goes first
+    // (VERA-only order; [`house_heal_count`] repeats it).
+    if !house_heal_arm_frame(session.binary_frame(), rules, infantry) {
+        return;
+    }
     let Some(entity) = substrate.entities.get(id) else {
         return;
     };
@@ -1323,15 +1328,80 @@ pub(super) fn illegal_target_drop_step(
     id: u64,
     rules: &RuleSet,
 ) {
-    use crate::sim::combat::{TargetKind, fire_error::FireError};
-    if !illegal_target_drop_frame(session.binary_frame()) {
+    if !illegal_target_drops(
+        occupancy,
+        entities,
+        bombs,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        fog,
+        alliances,
+        active_wave_links,
+        houses,
+        terrain,
+        overlays,
+        power_states,
+        id,
+        rules,
+    ) {
         return;
     }
+    //6FA4CB dispatches class+3C8 before this object's mission handler:
+    // Infantry51B1F0 clears68D/requests its action and invalidates5E0.
+    leave_target_represented(
+        entities,
+        call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        terrain,
+        overlays,
+        id,
+        None,
+        rules,
+        true,
+    )
+    .expect("the queried target-drop receiver remains present");
+}
+
+/// Whether [`illegal_target_drop_step`] drops `id`'s target now: the frame
+/// is a sixteenth ([`illegal_target_drop_frame`]), the target resolves, the
+/// mission is neither Capture nor Sabotage, and GetFireError without range
+/// answers ILLEGAL or CANT for the weapon SelectWeapon picks. Only reads:
+/// a steady object's visit asks it too, beside the others
+/// (`world::steady_ai::steady_visit_acts`).
+pub(in crate::sim::world) fn illegal_target_drops(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    active_wave_links: &ActiveWaveLinks,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    power_states: &PowerStates,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    use crate::sim::combat::{TargetKind, fire_error::FireError};
+    if !illegal_target_drop_frame(session.binary_frame()) {
+        return false;
+    }
     let Some(entity) = entities.get(id) else {
-        return;
+        return false;
     };
     let Some(target) = entity.attack_target.target() else {
-        return;
+        return false;
     };
     // A target that no longer resolves never reaches this check natively
     // (`PointerExpired` clears it first); the Attack handler owns VERA's
@@ -1340,10 +1410,10 @@ pub(super) fn illegal_target_drop_step(
         && crate::sim::combat::resolve_target_coords(&target, entities, terrain_objects, terrain)
             .is_none()
     {
-        return;
+        return false;
     }
     if matches!(entity.mission.current().raw(), 8 | 0x11) {
-        return;
+        return false;
     }
     let weapon = target_scan::select_weapon(
         entities,
@@ -1364,7 +1434,7 @@ pub(super) fn illegal_target_drop_step(
             .get(id)
             .is_some_and(|entity| entity.category() == EntityCategory::Aircraft)
     {
-        return;
+        return false;
     }
     let code = target_scan::fire_error_at(
         occupancy,
@@ -1387,27 +1457,7 @@ pub(super) fn illegal_target_drop_step(
         weapon,
         false,
     );
-    if matches!(code, FireError::Illegal | FireError::Cant) {
-        //6FA4CB dispatches class+3C8 before this object's mission handler:
-        // Infantry51B1F0 clears68D/requests its action and invalidates5E0.
-        leave_target_represented(
-            entities,
-            call_follow_ups,
-            voxel_anims,
-            interner,
-            terrain_objects,
-            session,
-            alliances,
-            houses,
-            terrain,
-            overlays,
-            id,
-            None,
-            rules,
-            true,
-        )
-        .expect("the queried target-drop receiver remains present");
-    }
+    matches!(code, FireError::Illegal | FireError::Cant)
 }
 
 /// Whether [`illegal_target_drop_step`] asks at `frame`: every sixteenth
@@ -2544,7 +2594,8 @@ pub(super) fn techno_common_post(
 /// and the reach slot. Buildings step at4509DE in their existing
 /// UpdateAnimation owner. A quiet unit's clock stands still
 /// (`world::quiet_units`); a steady object's counted visit runs this step
-/// alone (`world::steady_ai`).
+/// with its visit counter, and a Gattling's with its sound step
+/// (`world::steady_ai`).
 pub(in crate::sim::world) fn stage_step(entities: &mut EntityStore, binary_frame: u32, id: u64) {
     let now = binary_frame as i32;
     if !entities.is_quiet(id)

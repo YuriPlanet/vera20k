@@ -276,12 +276,34 @@ struct SleepCell {
     /// them, asleep or awake.
     marks: u8,
     /// The last pass ([`EntityStore::begin_pass`]) that wrote the slot's
-    /// entity or this cell. Not part of the mark: waking keeps it.
+    /// entity or this cell, but for a shot's debit of the estimated health
+    /// ([`EntityStore::debit_estimated_health`]). Not part of the mark:
+    /// waking keeps it.
     written: u16,
 }
 
 // The stamp sits in what was padding: a cell stays a quarter of a line.
 const _: () = assert!(std::mem::size_of::<SleepCell>() == 16);
+
+impl SleepCell {
+    /// Clear the sleep mark and turn marks and stamp the cell with `pass`;
+    /// the visits its entity is owed, which the waker settles
+    /// ([`EntityStore::wake_slot`]).
+    #[inline]
+    fn wake(&mut self, pass: u16) -> u32 {
+        self.written = pass;
+        if self.wake_at == 0 {
+            self.marks = 0;
+            return 0;
+        }
+        let owed = self.owed;
+        *self = SleepCell {
+            written: pass,
+            ..SleepCell::default()
+        };
+        owed
+    }
+}
 
 /// A [`SleepCell`] mark: the object is quiet (`world::quiet_units`), its
 /// last turn having left every state its quiet turn skips off.
@@ -449,11 +471,13 @@ impl EntityStore {
 
     /// Note the hand-out of `stable_id`, stored in `slot`, in the touch logs,
     /// where every object but a building is broad ([`Self::narrow_touched`]).
+    /// Repeated hand-outs from one slot name it once until the log's reader
+    /// takes it.
     #[inline]
     fn note_hand_out(&mut self, stable_id: u64, slot: usize) {
         let broad = self.cols.categories[slot] != EntityCategory::Structure;
         self.touched
-            .note_kind(stable_id, broad, self.cols.slot_of.len());
+            .note_kind_at(stable_id, slot, broad, self.cols.slot_of.len());
     }
 
     /// The entities the pointer-expiry index must re-read (sim-scale;
@@ -720,6 +744,9 @@ impl EntityStore {
     /// counts as no lookup and leaves the focus alone.
     #[inline]
     pub(crate) fn warm(&self, stable_id: u64) {
+        if !crate::util::prefetch::ENABLED {
+            return;
+        }
         let cols = self.columns();
         let Some(&slot) = cols.slot_of.get(&stable_id) else {
             return;
@@ -732,13 +759,77 @@ impl EntityStore {
         }
     }
 
+    /// [`Self::warm`] for the object at `slot`, for a commit or turn that
+    /// takes it for writing: its whole record and the `Arc` counts that
+    /// taking it reads (`Arc::make_mut`). Sim-scale, results unchanged: it
+    /// reads no entity, counts as no lookup and leaves the focus alone.
+    #[inline]
+    pub(crate) fn warm_at_slot(&self, slot: EntitySlot) {
+        if !crate::util::prefetch::ENABLED {
+            return;
+        }
+        let cols = self.columns();
+        let idx = slot.index();
+        if cols.sleep.get(idx).is_none_or(|cell| cell.wake_at != 0) {
+            return;
+        }
+        if let Some(entity) = cols.entities.get(idx).and_then(Option::as_deref) {
+            warm_arc_counts(entity);
+            crate::util::prefetch::prefetch(entity);
+        }
+    }
+
+    /// Ask the processor to start loading what a planned steady count of the
+    /// object at `slot` writes ([`Self::count_visit_and_tick_stage_at_slot`]):
+    /// the `Arc` counts that taking the record for writing reads, its
+    /// mission counter and, with `stage`, its stage clock. Sim-scale, results
+    /// unchanged: it reads no entity, counts as no lookup and leaves the focus
+    /// alone.
+    #[inline]
+    pub(crate) fn warm_steady_count_at(&self, slot: EntitySlot, stage: bool) {
+        if !crate::util::prefetch::ENABLED {
+            return;
+        }
+        if let Some(entity) = self
+            .columns()
+            .entities
+            .get(slot.index())
+            .and_then(Option::as_deref)
+        {
+            warm_arc_counts(entity);
+            entity.warm_counters(stage);
+        }
+    }
+
+    /// Ask the processor to start loading what a planned move of the object
+    /// at `slot` most often writes (`movement::parallel_pass`'s commit): the
+    /// `Arc` counts that taking the record for writing reads, and the fields
+    /// [`GameEntity::warm_movement_writes`] names. Sim-scale, results
+    /// unchanged: it reads no entity, counts as no lookup and leaves the focus
+    /// alone.
+    #[inline]
+    pub(crate) fn warm_movement_at(&self, slot: EntitySlot) {
+        if !crate::util::prefetch::ENABLED {
+            return;
+        }
+        if let Some(entity) = self
+            .columns()
+            .entities
+            .get(slot.index())
+            .and_then(Option::as_deref)
+        {
+            warm_arc_counts(entity);
+            entity.warm_movement_writes();
+        }
+    }
+
     /// `stable_id`'s entity and whether it is quiet, in one lookup.
+    #[inline]
     pub(crate) fn get_and_quiet(&self, stable_id: u64) -> Option<(&GameEntity, bool)> {
-        if let Some(view) = self.view.as_deref() {
-            let slot = self.slot_in(&view.base.slot_of, stable_id)?;
-            let focused = stable_id == self.focus.0;
-            let quiet = view.cell(stable_id, focused, slot).marks & QUIET != 0;
-            return Some((view.entity(stable_id, focused, slot)?, quiet));
+        if self.view.is_some() {
+            return self
+                .get_in_view_and_quiet(stable_id)
+                .map(|(_, entity, quiet)| (entity, quiet));
         }
         let slot = self.slot_in(&self.cols.slot_of, stable_id)? as usize;
         Some((
@@ -748,25 +839,36 @@ impl EntityStore {
     }
 
     /// `stable_id`'s hot-column slot, entity and quiet mark in one lookup.
+    #[inline]
     pub(crate) fn get_in_hot_slot_and_quiet(
         &self,
         stable_id: u64,
     ) -> Option<(EntitySlot, &GameEntity, bool)> {
-        if let Some(view) = self.view.as_deref() {
-            let slot = self.slot_in(&view.base.slot_of, stable_id)?;
-            let focused = stable_id == self.focus.0;
-            let quiet = view.cell(stable_id, focused, slot).marks & QUIET != 0;
-            return Some((
-                EntitySlot::from_raw(slot),
-                view.entity(stable_id, focused, slot)?,
-                quiet,
-            ));
+        if self.view.is_some() {
+            return self.get_in_view_and_quiet(stable_id);
         }
         let slot = self.slot_in(&self.cols.slot_of, stable_id)?;
         Some((
             EntitySlot::from_raw(slot),
             self.cols.entities[slot as usize].as_deref()?,
             self.cols.sleep[slot as usize].marks & QUIET != 0,
+        ))
+    }
+
+    /// [`Self::get_in_hot_slot_and_quiet`] through a shared store or a fork.
+    /// No live pass reads through one, so this stays out of line and the
+    /// readers above small enough to inline.
+    #[cold]
+    #[inline(never)]
+    fn get_in_view_and_quiet(&self, stable_id: u64) -> Option<(EntitySlot, &GameEntity, bool)> {
+        let view = self.view.as_deref()?;
+        let slot = self.slot_in(&view.base.slot_of, stable_id)?;
+        let focused = stable_id == self.focus.0;
+        let quiet = view.cell(stable_id, focused, slot).marks & QUIET != 0;
+        Some((
+            EntitySlot::from_raw(slot),
+            view.entity(stable_id, focused, slot)?,
+            quiet,
         ))
     }
 
@@ -906,11 +1008,20 @@ impl EntityStore {
     /// `stable_id`'s sleep cell as the store reads it.
     #[inline]
     fn cell(&self, stable_id: u64) -> Option<SleepCell> {
-        if let Some(view) = self.view.as_deref() {
-            let slot = self.slot_in(&view.base.slot_of, stable_id)?;
-            return Some(view.cell(stable_id, stable_id == self.focus.0, slot));
+        if self.view.is_some() {
+            return self.cell_in_view(stable_id);
         }
         Some(self.cols.sleep[self.slot_in(&self.cols.slot_of, stable_id)? as usize])
+    }
+
+    /// [`Self::cell`] through a shared store or a fork, out of line as
+    /// [`Self::get_in_view`] is.
+    #[cold]
+    #[inline(never)]
+    fn cell_in_view(&self, stable_id: u64) -> Option<SleepCell> {
+        let view = self.view.as_deref()?;
+        let slot = self.slot_in(&view.base.slot_of, stable_id)?;
+        Some(view.cell(stable_id, stable_id == self.focus.0, slot))
     }
 
     /// `stable_id`'s sleep cell for writing, stamped with the pass; a fork's
@@ -932,18 +1043,7 @@ impl EntityStore {
     /// visits it is owed, before anything writes it; stamp it with the pass.
     #[inline]
     fn wake_slot(&mut self, slot: usize) {
-        let pass = self.pass;
-        let cell = &mut self.cols.sleep[slot];
-        cell.written = pass;
-        if cell.wake_at == 0 {
-            cell.marks = 0;
-            return;
-        }
-        let owed = cell.owed;
-        *cell = SleepCell {
-            written: pass,
-            ..SleepCell::default()
-        };
+        let owed = self.cols.sleep[slot].wake(self.pass);
         if owed == 0 {
             return;
         }
@@ -1043,10 +1143,19 @@ impl EntityStore {
     /// The entity in `slot`, which `stable_id`'s is, as the store reads it.
     #[inline]
     fn entity_at(&self, stable_id: u64, slot: u32) -> Option<&GameEntity> {
-        match self.view.as_deref() {
-            Some(view) => view.entity(stable_id, stable_id == self.focus.0, slot),
-            None => self.cols.entities[slot as usize].as_deref(),
+        if self.view.is_some() {
+            return self.entity_in_view(stable_id, slot);
         }
+        self.cols.entities[slot as usize].as_deref()
+    }
+
+    /// [`Self::entity_at`] through a shared store or a fork, out of line as
+    /// [`Self::get_in_view`] is.
+    #[cold]
+    #[inline(never)]
+    fn entity_in_view(&self, stable_id: u64, slot: u32) -> Option<&GameEntity> {
+        let view = self.view.as_deref()?;
+        view.entity(stable_id, stable_id == self.focus.0, slot)
     }
 
     /// A fork's write of `stable_id`'s entity, taken as `write` says: the
@@ -1419,17 +1528,29 @@ impl EntityStore {
     }
 
     /// Look up an entity by stable_id (immutable).
+    #[inline]
     pub fn get(&self, stable_id: u64) -> Option<&GameEntity> {
-        if let Some(view) = self.view.as_deref() {
-            let slot = self.slot_in(&view.base.slot_of, stable_id)?;
-            return view.entity(stable_id, stable_id == self.focus.0, slot);
+        if self.view.is_some() {
+            return self.get_in_view(stable_id);
         }
         let slot = self.slot_in(&self.cols.slot_of, stable_id)?;
         self.cols.entities[slot as usize].as_deref()
     }
 
+    /// [`Self::get`] through a shared store or a fork. No live pass reads
+    /// through one, so this stays out of line and `get` small enough to
+    /// inline.
+    #[cold]
+    #[inline(never)]
+    fn get_in_view(&self, stable_id: u64) -> Option<&GameEntity> {
+        let view = self.view.as_deref()?;
+        let slot = self.slot_in(&view.base.slot_of, stable_id)?;
+        view.entity(stable_id, stable_id == self.focus.0, slot)
+    }
+
     /// `stable_id`'s owner, read from the owner column without touching the
     /// entity. Debug builds check it against the entity (the live-read check).
+    #[inline]
     pub(crate) fn owner_of(&self, stable_id: u64) -> Option<InternedId> {
         let slot = self.slot(stable_id)?;
         let owner = self.columns().owners[slot as usize];
@@ -1444,6 +1565,7 @@ impl EntityStore {
     /// `stable_id`'s category, read from the category column without touching
     /// the entity. Debug builds check it against the entity (the live-read
     /// check).
+    #[inline]
     pub(crate) fn category_of(&self, stable_id: u64) -> Option<EntityCategory> {
         let slot = self.slot(stable_id)?;
         let category = self.columns().categories[slot as usize];
@@ -1943,6 +2065,63 @@ impl EntityStore {
         let slot = self.slot_in(&self.cols.slot_of, stable_id)? as usize;
         self.wake_slot(slot);
         Some(self.cols.hot.estimated_health_mut(slot))
+    }
+
+    /// Techno6F9F6E's recover of `stable_id`'s estimated health toward its
+    /// actual health at `binary_frame` (`EstimatedHealth::recover`), as the
+    /// full AI visit makes it (`world::techno_ai`): when the estimate moves,
+    /// a write that wakes the object. Whether it moved.
+    pub(crate) fn recover_estimated_health_at_slot(
+        &mut self,
+        slot: EntitySlot,
+        stable_id: u64,
+        binary_frame: u32,
+    ) -> bool {
+        let Some((actual_slot, entity)) = self.get_at_slot(slot, stable_id) else {
+            return false;
+        };
+        let actual_health = entity.health.current();
+        if !self
+            .estimated_health_at(actual_slot)
+            .recovers(actual_health, binary_frame)
+        {
+            return false;
+        }
+        if let Some(estimated) = self.estimated_health_mut(stable_id) {
+            estimated.recover(actual_health, binary_frame);
+        }
+        true
+    }
+
+    /// [`Self::recover_estimated_health_at_slot`] by id.
+    pub(crate) fn recover_estimated_health(&mut self, stable_id: u64, binary_frame: u32) -> bool {
+        let Some((slot, _)) = self.get_in_hot_slot(stable_id) else {
+            return false;
+        };
+        self.recover_estimated_health_at_slot(slot, stable_id, binary_frame)
+    }
+
+    /// Take `estimate` off `stable_id`'s estimated health for a shot fired
+    /// at it (`TechnoClass::FireAt`'s debit), waking it as every write does
+    /// but leaving its stamp for the pass ([`Self::written_this_pass`]). Only
+    /// target choice reads the estimate, never a fire decision against the
+    /// object, so a shot leaves standing the decisions other shooters are
+    /// offered against it (`combat::parallel_fire::FireAnswers`).
+    pub(super) fn debit_estimated_health(&mut self, stable_id: u64, estimate: i32) {
+        if self.view.is_some() {
+            if let Some(hot) = self.fork_hot_mut(stable_id) {
+                hot.estimated_health_mut().debit(estimate);
+            }
+            return;
+        }
+        let Some(slot) = self.slot_in(&self.cols.slot_of, stable_id) else {
+            return;
+        };
+        let slot = slot as usize;
+        let written = self.cols.sleep[slot].written;
+        self.wake_slot(slot);
+        self.cols.sleep[slot].written = written;
+        self.cols.hot.estimated_health_mut(slot).debit(estimate);
     }
 
     #[inline]
@@ -2627,6 +2806,49 @@ impl EntityStore {
         }
     }
 
+    /// [`Self::count_mission_ai_visit_at_slot`], then, at `stage_now`,
+    /// [`Self::tick_native_stage_at_slot`], taking the entity for writing
+    /// once: the same counter step, hand-out note, wake and stage tick.
+    #[inline]
+    pub(crate) fn count_visit_and_tick_stage_at_slot(
+        &mut self,
+        slot: EntitySlot,
+        stable_id: u64,
+        stage_now: Option<i32>,
+    ) {
+        let idx = slot.index();
+        if self.view.is_none()
+            && self.cols.ids.get(idx).copied() == Some(stable_id)
+            && self.cols.entities[idx].is_some()
+        {
+            // The note may come before the counter step: nothing reads the
+            // logs in between.
+            if stage_now.is_some() {
+                self.note_hand_out(stable_id, idx);
+            }
+            let pass = self.pass;
+            let cols = &mut self.cols;
+            cols.sleep[idx].written = pass;
+            let Some(entity) = entity_mut(&mut cols.entities[idx]) else {
+                return;
+            };
+            entity.mission.count_ai_visit();
+            if let Some(now) = stage_now {
+                // `wake_slot` on the entity already taken.
+                let owed = cols.sleep[idx].wake(pass);
+                if owed != 0 {
+                    entity.settle_sleep(owed);
+                }
+                entity.tick_native_stage(now);
+            }
+            return;
+        }
+        self.count_mission_ai_visit_at_slot(slot, stable_id);
+        if let Some(now) = stage_now {
+            self.tick_native_stage_at_slot(slot, stable_id, now);
+        }
+    }
+
     /// Keep a building's relight light at `frame` for the draw
     /// ([`crate::sim::building_art::BuildingArt::capture_tint_sample`]),
     /// unless the kept one is current
@@ -2681,6 +2903,7 @@ impl EntityStore {
     }
 
     /// Check if an entity exists.
+    #[inline]
     pub fn contains(&self, stable_id: u64) -> bool {
         self.slot(stable_id).is_some()
     }
@@ -3485,8 +3708,9 @@ impl EntityStore {
 
     /// Whether `stable_id`'s entity or sleep cell was written since
     /// [`Self::begin_pass`]: handed out for writing (or stepped, woken,
-    /// marked) or committed. False before the first pass, for a fork, and
-    /// for an id the store does not hold.
+    /// marked) or committed, a shot's debit of its estimated health aside
+    /// ([`Self::debit_estimated_health`]). False before the first pass, for
+    /// a fork, and for an id the store does not hold.
     pub(crate) fn written_this_pass(&self, stable_id: u64) -> bool {
         self.slot(stable_id)
             .is_some_and(|slot| self.stamped(slot as usize))
@@ -3927,6 +4151,18 @@ fn entity_mut(entity: &mut Option<Arc<GameEntity>>) -> Option<&mut GameEntity> {
     entity.as_mut().map(Arc::make_mut)
 }
 
+/// Ask the processor to start loading the counts an `Arc` keeps just before
+/// `entity`, which [`entity_mut`] reads. A wrong guess of where they sit costs
+/// a wasted hint, never a read (`util::prefetch`).
+#[inline(always)]
+fn warm_arc_counts(entity: &GameEntity) {
+    crate::util::prefetch::prefetch_line(
+        std::ptr::from_ref(entity)
+            .cast::<u8>()
+            .wrapping_sub(2 * std::mem::size_of::<usize>()),
+    );
+}
+
 /// `entity`'s entry in the airborne set, if the AircraftTracker holds it.
 fn airborne_entry(entity: &GameEntity) -> Option<(u16, u64, u64)> {
     entity
@@ -3935,815 +4171,5 @@ fn airborne_entry(entity: &GameEntity) -> Option<(u16, u64, u64)> {
 }
 
 #[cfg(all(test, tests_sim_c_g))]
-mod tests {
-    use super::*;
-    use crate::sim::game_entity::GameEntity;
-
-    /// The descending cursor visits what a copy of the ids taken at its
-    /// start would, in the same order: an entity removed before its turn is
-    /// passed over, one stored during the walk (a fresh, higher id) is not
-    /// visited, unkept categories are skipped, and a compaction mid-walk
-    /// loses nothing.
-    #[test]
-    fn the_descending_cursor_walks_as_a_snapshot_would() {
-        let mut store = EntityStore::new();
-        for id in 1..=100 {
-            store.insert(GameEntity::test_default(id, "MTNK", "Americans", 5, 5));
-        }
-        store.insert(GameEntity::test_default_of_category(
-            101,
-            "GI",
-            "Americans",
-            5,
-            5,
-            EntityCategory::Infantry,
-        ));
-        let mut visited = Vec::new();
-        let mut cursor = EntityStore::descending_ids(|category| category == EntityCategory::Unit);
-        while let Some(id) = cursor.next(&store) {
-            visited.push(id);
-            if id == 90 {
-                // Enough removals below the cursor to compact the store.
-                for removed in 2..80 {
-                    store.remove(removed);
-                }
-                store.insert(GameEntity::test_default(200, "MTNK", "Americans", 5, 5));
-            }
-        }
-        assert!(store.cols.ids.len() < 100, "the walk crossed a compaction");
-        let expected: Vec<u64> = (80..=100).rev().chain([1]).collect();
-        assert_eq!(visited, expected);
-    }
-
-    /// Populated original412B40 ->4137A0 controls. Buckets hold opaque
-    /// tokens; the last numeric row deliberately repeats a token in two
-    /// buckets, which is not a legal EntityStore membership. Its bucket walk
-    /// is still compared, without fabricating two actors with the same ID.
-    #[test]
-    fn shared_air_query_bucket_and_entity_order_match_original() {
-        let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/distributed_fire.json",
-        ))
-        .unwrap();
-        let rows = corpus["air_query"].as_array().unwrap();
-        assert_eq!(rows.len(), 7);
-        let mut materialized = 0;
-        for row in rows {
-            let input = &row["input"];
-            let point = |name: &str| {
-                (
-                    input[name][0].as_u64().unwrap() as u16,
-                    input[name][1].as_u64().unwrap() as u16,
-                )
-            };
-            let center = point("center_cell");
-            let extent = point("map_extent");
-            let radius = input["radius_cells"].as_i64().unwrap() as i32;
-            let actual: Vec<_> = crate::sim::occupancy::air_spatial_query_bucket_order(
-                center.0, center.1, radius, extent.0, extent.1,
-            )
-            .collect();
-            let expected: Vec<_> = row["copied_bucket_order"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|v| v.as_u64().unwrap() as u16)
-                .collect();
-            assert_eq!(actual, expected, "{}", row["name"]);
-            if row["name"] == "retained_order_duplicate_tokens" {
-                continue;
-            }
-            let mut store = EntityStore::new();
-            let mut order = 0;
-            for bucket in input["buckets"].as_array().unwrap() {
-                for token in bucket["ids"].as_array().unwrap() {
-                    order += 1;
-                    let id = token.as_u64().unwrap();
-                    store.insert(make_entity(id).with_air_spatial_membership_for_test(
-                        Some(bucket["bucket"].as_u64().unwrap() as u16),
-                        order,
-                    ));
-                }
-            }
-            let expected: Vec<_> = row["copied_ids"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|v| v.as_u64().unwrap())
-                .collect();
-            let cell = crate::map::resolved_terrain::test_flat_cell(center.0, center.1);
-            assert_eq!(
-                store
-                    .airborne_in_query_order(
-                        &crate::sim::cell_rect::CellRef::Real(&cell),
-                        radius,
-                        extent
-                    )
-                    .collect::<Vec<_>>(),
-                expected,
-                "{}",
-                row["name"]
-            );
-            assert_eq!(row["copied_ids"], row["drained_ids"]);
-            assert_eq!(row["remaining_count"], 0);
-            materialized += 1;
-        }
-        assert_eq!(materialized, 6);
-    }
-
-    fn make_entity(id: u64) -> GameEntity {
-        GameEntity::test_default(id, "HTNK", "Americans", 10, 10)
-    }
-
-    /// The owner walk on the worker pool picks what the owner walk on this
-    /// thread selects, in the same ascending order: only the owners kept,
-    /// an owner change seen, removed entities passed over.
-    #[test]
-    fn par_filter_map_of_owners_picks_as_values_of_owners() {
-        let mut store = EntityStore::new();
-        for id in 1..=40 {
-            store.insert(make_entity(id));
-        }
-        let russians = crate::sim::intern::test_intern("Russians");
-        for id in (3..=40).step_by(3) {
-            store.change_owner(id, russians);
-        }
-        store.remove(9);
-        store.remove(10);
-        let here: Vec<u64> = store
-            .values_of_owners(|_, owner| owner == russians)
-            .map(GameEntity::stable_id)
-            .collect();
-        let pooled = store.par_filter_map_of_owners(
-            |owner| owner == russians,
-            |id, entity| {
-                assert_eq!(entity.owner(), russians);
-                Some(id)
-            },
-        );
-        assert_eq!(pooled, here);
-        assert_eq!(pooled, [3, 6, 12, 15, 18, 21, 24, 27, 30, 33, 36, 39]);
-
-        // A store big enough for the worker pool answers the same way.
-        let mut big = EntityStore::new();
-        let last = OWNER_WALK_POOLED_FROM as u64 + 100;
-        for id in 1..=last {
-            big.insert(make_entity(id));
-            if id % 7 == 0 {
-                big.change_owner(id, russians);
-            }
-        }
-        big.remove(14);
-        let here: Vec<u64> = big
-            .values_of_owners(|_, owner| owner == russians)
-            .map(GameEntity::stable_id)
-            .collect();
-        let pooled = big.par_filter_map_of_owners(|owner| owner == russians, |id, _| Some(id));
-        assert_eq!(pooled, here);
-        assert_eq!(pooled.len() as u64, last / 7 - 1);
-    }
-
-    /// A save writes the store as the former `BTreeMap` storage did, so the
-    /// snapshot format is unchanged, and a restore reads it back in order.
-    #[test]
-    fn saved_form_is_the_ordered_map_form() {
-        let mut store = EntityStore::new();
-        for id in [4, 9, 2, 7] {
-            store.insert(make_entity(id));
-        }
-        store.remove(9);
-        store.change_owner(7, crate::sim::intern::test_intern("Russians"));
-        store.set_air_membership(4, Some(12), 30);
-        store.set_air_membership(2, Some(12), 31);
-        store.estimated_health_mut(4).unwrap().debit(17);
-        store.last_fire_frame_mut(7).unwrap().set_for_test(99);
-        let map: BTreeMap<u64, GameEntityWireRef<'_>> = [2, 4, 7]
-            .into_iter()
-            .map(|id| {
-                (
-                    id,
-                    GameEntityWireRef::from_parts(
-                        store.get(id).unwrap(),
-                        store.hot_of(id).unwrap(),
-                        0,
-                    ),
-                )
-            })
-            .collect();
-        let saved = crate::util::save_codec::serialize(&store).unwrap();
-        assert_eq!(saved, crate::util::save_codec::serialize(&map).unwrap());
-        let restored: EntityStore = crate::util::save_codec::deserialize(&saved).unwrap();
-        assert_eq!(restored.keys_sorted(), [2, 4, 7]);
-        assert_eq!(restored.cols.techno_registry, [2, 4, 7]);
-        for id in [2, 4, 7] {
-            assert_eq!(restored.owner_of(id), Some(store.get(id).unwrap().owner()));
-            assert_eq!(restored.hot_of(id), store.hot_of(id));
-        }
-        let (americans, russians) = (
-            crate::sim::intern::test_intern("Americans"),
-            crate::sim::intern::test_intern("Russians"),
-        );
-        for copy in [&restored, &store.clone()] {
-            assert_eq!(copy.owned_ids(americans, EntityCategory::Unit), [2, 4]);
-            assert_eq!(copy.owned_ids(russians, EntityCategory::Unit), [7]);
-        }
-        let airborne: Vec<u64> = restored.airborne().map(GameEntity::stable_id).collect();
-        assert_eq!(
-            airborne,
-            [4, 2],
-            "tracked entities come back in enter order"
-        );
-        assert_eq!(
-            crate::util::save_codec::serialize(&restored).unwrap(),
-            saved
-        );
-    }
-
-    #[test]
-    fn building_registry_tracks_class_replacement_removal_clone_and_restore() {
-        let mut store = EntityStore::new();
-        let mut building = make_entity(7);
-        building.set_category_for_test(EntityCategory::Structure);
-        store.insert(building);
-        store.insert(make_entity(2));
-        let mut earlier = make_entity(3);
-        earlier.set_category_for_test(EntityCategory::Structure);
-        store.insert(earlier);
-        store
-            .get_mut(3)
-            .unwrap()
-            .lifecycle
-            .set_object_alive_for_test(false);
-        assert_eq!(
-            store.cols.building_registry,
-            [3, 7],
-            "UnInit does not remove a class row"
-        );
-        store.insert(make_entity(3));
-        assert_eq!(store.cols.building_registry, [7]);
-        let mut replacement = make_entity(2);
-        replacement.set_category_for_test(EntityCategory::Structure);
-        store.insert(replacement);
-        assert_eq!(store.building_registry_at(0), Some(2));
-        store.remove(2);
-        assert_eq!(store.building_registry_at(0), Some(7));
-        assert_eq!(store.building_registry_at(1), None);
-        let restored: EntityStore = crate::util::save_codec::deserialize(
-            &crate::util::save_codec::serialize(&store).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(
-            restored.cols.building_registry,
-            store.cols.building_registry
-        );
-        assert_eq!(
-            store.clone().cols.building_registry,
-            store.cols.building_registry
-        );
-    }
-
-    #[test]
-    fn infantry_registry_retains_uninit_compacts_and_rebuilds_after_restore() {
-        use crate::map::entities::EntityCategory;
-        let mut store = EntityStore::new();
-        for id in [1, 2, 3] {
-            let mut e = make_entity(id);
-            e.set_category_for_test(EntityCategory::Infantry);
-            store.insert(e);
-        }
-        store
-            .get_mut(1)
-            .unwrap()
-            .lifecycle
-            .set_object_alive_for_test(false);
-        store
-            .get_mut(1)
-            .unwrap()
-            .lifecycle
-            .set_in_limbo_for_test(true);
-        assert_eq!(store.infantry_registry_at(0), Some(1));
-        store.remove(1);
-        // A caller that just visited index0 next reads index1, skipping2.
-        assert_eq!(store.infantry_registry_at(1), Some(3));
-        let mut appended = make_entity(4);
-        appended.set_category_for_test(EntityCategory::Infantry);
-        store.insert(appended);
-        assert_eq!(store.infantry_registry_at(2), Some(4));
-        // Replacement through the store updates category membership too.
-        store.insert(make_entity(3));
-        assert_eq!(store.cols.infantry_registry, [2, 4]);
-        let restored: EntityStore =
-            serde_json::from_str(&serde_json::to_string(&store).unwrap()).unwrap();
-        assert_eq!(restored.cols.infantry_registry, [2, 4]);
-        assert_eq!(restored.infantry_registry_at(2), None);
-        assert_eq!(store.cols.foot_registry, [2, 3, 4]);
-        assert_eq!(restored.cols.foot_registry, store.cols.foot_registry);
-        let mut building = make_entity(3);
-        building.set_category_for_test(EntityCategory::Structure);
-        store.insert(building);
-        assert_eq!(store.cols.foot_registry, [2, 4]);
-    }
-
-    /// The store's saved form.
-    fn save(store: &EntityStore) -> Vec<u8> {
-        crate::util::save_codec::serialize(store).unwrap()
-    }
-
-    /// A store of `ids`, each a tank standing at its own x.
-    fn store_of(ids: impl IntoIterator<Item = u64>) -> EntityStore {
-        let mut store = EntityStore::new();
-        for id in ids {
-            let mut entity = make_entity(id);
-            entity.position.set_rx_for_test(id as u16);
-            store.insert(entity);
-        }
-        store
-    }
-
-    /// What `store` reads by id for each of `ids`: the entity's slot,
-    /// saved cold record, hot SoA row, and sleep cell's marks.
-    fn reads(store: &EntityStore, ids: &[u64]) -> Vec<Option<(usize, String, HotRow, [u32; 5])>> {
-        ids.iter()
-            .map(|&id| {
-                let (slot, entity) = store.get_in_slot(id)?;
-                assert!(std::ptr::eq(store.get(id)?, entity));
-                let hot = store.hot_of(id)?;
-                let cell = store.cell(id)?;
-                let marks = [
-                    cell.wake_at,
-                    cell.owed,
-                    cell.note.into(),
-                    cell.fit_until,
-                    cell.marks.into(),
-                ];
-                Some((slot, serde_json::to_string(entity).unwrap(), hot, marks))
-            })
-            .collect()
-    }
-
-    /// What `store`'s walks read: each entity's id, x and AI counter, by
-    /// every walk, and the sleep cells' tallies.
-    fn walks(store: &EntityStore) -> Vec<String> {
-        let fact = |entity: &GameEntity| {
-            format!(
-                "{}:{}:{}",
-                entity.stable_id(),
-                entity.position.rx(),
-                entity.mission.ai_counter()
-            )
-        };
-        vec![
-            store.values().map(fact).collect::<Vec<_>>().join(" "),
-            store
-                .iter_sorted()
-                .rev()
-                .map(|(_, entity)| fact(entity))
-                .collect::<Vec<_>>()
-                .join(" "),
-            store
-                .values_of_category(EntityCategory::Unit)
-                .map(fact)
-                .collect::<Vec<_>>()
-                .join(" "),
-            store
-                .values_of_owners(|_, _| true)
-                .map(fact)
-                .collect::<Vec<_>>()
-                .join(" "),
-            store.par_map(|_, entity| fact(entity)).join(" "),
-            store
-                .par_filter_map(|_, entity| Some(fact(entity)))
-                .join(" "),
-            store
-                .par_filter_map_of_owners(|_| true, |_, entity| Some(fact(entity)))
-                .join(" "),
-            format!(
-                "{:?} {:?} {}",
-                store.par_select(|_, entity| entity.position.rx() % 2 == 0),
-                store.owed_in_value_order(),
-                store.sleeping_count()
-            ),
-        ]
-    }
-
-    /// A reader's take of each touch log and of the look log, as sets.
-    fn logged(store: &mut EntityStore) -> [BTreeSet<u64>; 3] {
-        let set = |touched| match touched {
-            Touched::Ids(ids) => ids.into_iter().collect(),
-            Touched::All => panic!("a log of ids"),
-        };
-        [
-            set(store.take_touched(TouchReader::BlockerPlane)),
-            set(store.take_touched(TouchReader::ExpiryListeners)),
-            set(store.take_looks()),
-        ]
-    }
-
-    /// A fork reads as an ordinary copy making the same writes does, through
-    /// its focused entry and the others alike, while its base and a sibling
-    /// fork read as before; committed to the unshared base, its writes leave
-    /// the base as that copy: the same saved form, reads and touch and look
-    /// logs, a log narrowed to buildings included.
-    #[test]
-    #[ignore = "slow; CI runs it"]
-    fn a_fork_reads_and_commits_as_a_copy_making_its_writes() {
-        let ids = [2, 3, 5, 8, 13, 21, 34];
-        let mut base = store_of([2, 3, 5, 8, 13, 21]);
-        base.insert(GameEntity::test_default_of_category(
-            34,
-            "GAPOWR",
-            "Americans",
-            10,
-            10,
-            EntityCategory::Structure,
-        ));
-        base.sleep_until(5, 50, 1);
-        base.owe_visit(5);
-        base.owe_visit(5);
-        base.set_quiet(8);
-        let mut copy = base.clone();
-        // A new store's logs and a clone's report everything: empty them.
-        for store in [&mut base, &mut copy] {
-            store.take_touched(TouchReader::BlockerPlane);
-            store.take_touched(TouchReader::ExpiryListeners);
-            store.take_looks();
-            store.narrow_touched(TouchReader::BlockerPlane, true);
-        }
-        let before = (reads(&base, &ids), walks(&base));
-        base.share();
-        let mut fork = base.fork();
-        let sibling = base.fork();
-        fn worker_safe<T: Send + Sync>(_: &T) {}
-        worker_safe(&fork);
-        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
-        let mut next = |bound: usize| {
-            seed ^= seed << 13;
-            seed ^= seed >> 7;
-            seed ^= seed << 17;
-            (seed % bound as u64) as usize
-        };
-        for step in 0..400_u32 {
-            let id = ids[next(ids.len())];
-            let op = next(13);
-            let x = step as u16;
-            for store in [&mut fork, &mut copy] {
-                match op {
-                    0 => store.focus(id),
-                    1 => {
-                        if let Some(entity) = store.get_mut(id) {
-                            entity.position.set_rx_for_test(x);
-                        }
-                    }
-                    2 => {
-                        if let Some(entity) =
-                            store.get_mut_if(id, |entity| entity.position.rx() % 2 == 0)
-                        {
-                            entity.position.set_rx_for_test(x + 1);
-                        }
-                    }
-                    3 => store.for_each_entry_mut(
-                        |_| true,
-                        |entry| {
-                            if entry.id() == id && entry.get().position.rx() != x {
-                                entry.into_mut().position.set_rx_for_test(x);
-                            }
-                        },
-                    ),
-                    4 => store.count_mission_ai_visit(id),
-                    5 => {
-                        if let Some(entity) = store.unlogged_mut(id) {
-                            entity.position.set_rx_for_test(x + 2);
-                        }
-                    }
-                    6 => store.sleep_until(id, 60 + step, 2),
-                    7 => {
-                        store.owe_visit(id);
-                        store.fit_to_sleep(id, step % 3);
-                    }
-                    8 => store.set_quiet(id),
-                    9 => store.wake(id),
-                    10 => {
-                        if let Some(counter) = store.body_frame_counter_mut(id) {
-                            counter.set_for_test(step);
-                        }
-                    }
-                    11 => {
-                        if let Some((_, scan)) = store.get_mut_with_passive_scan(id) {
-                            scan.arm_timer(step, 10);
-                        }
-                    }
-                    _ => store.note_look(id),
-                }
-            }
-            assert_eq!(reads(&fork, &ids), reads(&copy, &ids), "step {step}");
-        }
-        assert_eq!(walks(&fork), walks(&copy));
-        assert_eq!(
-            (reads(&base, &ids), walks(&base)),
-            before,
-            "the base reads as before"
-        );
-        assert_eq!(
-            (reads(&sibling, &ids), walks(&sibling)),
-            before,
-            "and so does a sibling fork"
-        );
-        let writes = fork.take_fork_writes();
-        assert!(!writes.structural());
-        drop((fork, sibling));
-        base.unshare();
-        base.commit_writes(writes);
-        assert_eq!(save(&base), save(&copy));
-        assert_eq!(
-            (reads(&base, &ids), walks(&base)),
-            (reads(&copy, &ids), walks(&copy))
-        );
-        let logs = logged(&mut copy);
-        assert_eq!(logs[0], BTreeSet::from([34]), "the narrowed log");
-        assert!(logs[1].len() > 1 && !logs[2].is_empty());
-        assert_eq!(logged(&mut base), logs);
-    }
-
-    /// A structural write gives the fork a store of its own: it reads what it
-    /// wrote before and after, through every index, and its writes cannot be
-    /// merged; the base never sees them, and a take returns the fork there.
-    #[test]
-    fn a_structural_write_keeps_the_fork_a_store_of_its_own() {
-        let mut base = store_of([1, 2, 3]);
-        let saved = save(&base);
-        let russians = crate::sim::intern::test_intern("Russians");
-        base.share();
-        let mut fork = base.fork();
-        fork.focus(2);
-        fork.get_mut(2).unwrap().position.set_rx_for_test(77);
-        fork.insert(make_entity(9));
-        fork.remove(1);
-        fork.change_owner(3, russians);
-        fork.get_mut(9).unwrap().position.set_rx_for_test(78);
-        assert_eq!(fork.keys_sorted(), [2, 3, 9]);
-        assert_eq!(
-            [2, 9].map(|id| fork.get(id).unwrap().position.rx()),
-            [77, 78]
-        );
-        assert_eq!(fork.owned_ids(russians, EntityCategory::Unit), [3]);
-        assert_eq!(fork.cols.techno_registry, [2, 3, 9]);
-        let writes = fork.take_fork_writes();
-        assert!(writes.structural() && writes.ids().next().is_none());
-        assert_eq!(save(&fork), saved, "a taken fork reads its base");
-        drop(fork);
-        assert_eq!(save(&base), saved);
-        base.unshare();
-        assert_eq!(save(&base), saved);
-    }
-
-    /// Only a store no fork reads can own its columns again.
-    #[test]
-    #[should_panic(expected = "fork still alive")]
-    fn unsharing_with_a_live_fork_panics() {
-        let mut store = store_of([1]);
-        store.share();
-        let _fork = store.fork();
-        store.unshare();
-    }
-
-    /// `written_this_pass` is false before a pass's first write of an entity
-    /// and true after a hand-out, a sleep-mark write or a commit of it, until
-    /// the next pass begins; a clone or a load starts unstamped.
-    #[test]
-    fn written_this_pass_follows_hand_outs_and_commits() {
-        let mut store = store_of([1, 2, 3]);
-        store.get_mut(1);
-        store.begin_pass();
-        assert!(!store.written_this_pass(1), "written before the pass");
-        store.get_mut(1);
-        store.set_quiet(3);
-        assert_eq!(
-            [1, 2, 3].map(|id| store.written_this_pass(id)),
-            [true, false, true]
-        );
-        store.share();
-        let [first, second] = [store.fork(), store.fork()].map(|mut fork| {
-            fork.get_mut(2);
-            fork.take_fork_writes()
-        });
-        store.unshare();
-        assert!(!store.written_this_pass(2));
-        store.commit_writes(first);
-        assert!(store.written_this_pass(2), "a commit stamps what it writes");
-        assert!(
-            second.ids().any(|id| store.written_this_pass(id)),
-            "so the second turn's write of 2 meets a stamp"
-        );
-        let loaded: EntityStore = crate::util::save_codec::deserialize(&save(&store)).unwrap();
-        for copy in [store.clone(), loaded] {
-            assert!(!copy.written_this_pass(1), "a copy starts unstamped");
-        }
-        store.begin_pass();
-        assert_eq!([1, 2, 3].map(|id| store.written_this_pass(id)), [false; 3]);
-    }
-
-    /// Sharing moves the columns without changing what the store holds: its
-    /// saved form, and a fork's, are the ordinary store's before and after.
-    #[test]
-    fn a_share_and_unshare_leave_the_saved_form_as_it_was() {
-        let mut store = store_of([4, 9, 2]);
-        store.sleep_until(9, 30, 0);
-        store.owe_visit(9);
-        let saved = save(&store);
-        store.share();
-        assert_eq!(save(&store), saved);
-        assert_eq!(save(&store.fork()), saved);
-        store.unshare();
-        assert_eq!(save(&store), saved);
-    }
-
-    /// Hot SoA component columns stay aligned across insert, mutation, sleep
-    /// wake, share/fork/commit, remove + compact, and snapshot wire round-trip.
-    #[test]
-    fn hot_soa_columns_track_insert_compact_fork_and_wire_roundtrip() {
-        let mut store = store_of([1, 2, 3]);
-        store.body_frame_counter_mut(1).unwrap().set_for_test(11);
-        store.unit_firing_counter_mut(1).unwrap().set_for_test(5);
-        store.unit_death_counter_mut(1).unwrap().set_for_test(3);
-        *store.estimated_health_mut(1).unwrap() = EstimatedHealth::from_raw(77);
-        store
-            .turret_rotation_latch_mut(1)
-            .unwrap()
-            .set_for_test(true);
-        store.last_fire_frame_mut(1).unwrap().set_for_test(99);
-        store
-            .turret_rotate_latch_mut(1)
-            .unwrap()
-            .set_for_test(false);
-        store.airstrike_tint_mut(1).unwrap().start(10, 50);
-        store
-            .mover_facts_mut(1)
-            .unwrap()
-            .set_regular_crusher_for_test(true);
-        *store.move_sound_mut(1).unwrap() = MoveSoundState::from_raw_for_test(true, 4);
-        store.passive_scan_mut(1).unwrap().arm_timer(12, 18);
-        store.produce_cash_mut(1).unwrap().arm_for_test(20, 40);
-        store.turret_anim_frame_mut(1).unwrap().set_for_test(6);
-        store.cached_spatial_threat_mut(1).unwrap().publish(42);
-
-        // Mutating a hot column on a sleeping slot wakes it and stamps the pass.
-        store.sleep_until(2, 50, 0);
-        store.begin_pass();
-        assert!(!store.written_this_pass(2));
-        store.body_frame_counter_mut(2).unwrap().set_for_test(22);
-        assert!(store.written_this_pass(2));
-        assert!(store.sleeps_until(2).is_none());
-
-        // Fork writes isolate hot columns across focus switches, sleeping
-        // slots with owed visits, and dual entity+hot mutators until
-        // commit_writes merges them back.
-        store.sleep_until(3, 80, 1);
-        store.owe_visit(3);
-        store.owe_visit(3);
-        let visits_before = store.get(3).unwrap().mission.ai_counter();
-        store.share();
-        let mut fork = store.fork();
-        fork.focus(3);
-        fork.body_frame_counter_mut(3).unwrap().set_for_test(33);
-        fork.last_fire_frame_mut(3).unwrap().set_for_test(333);
-        fork.suspend_foot_occupation(3);
-        fork.lift_by_ion_blast(3, -6);
-        fork.flashing_mut(3).unwrap().start(11);
-        assert!(fork.sleeps_until(3).is_none());
-        assert_eq!(fork.owed_visits(3), 0);
-        assert_eq!(fork.get(3).unwrap().mission.ai_counter(), visits_before + 2);
-        fork.focus(1);
-        assert_eq!(fork.body_frame_counter(3).unwrap().get(), 33);
-        assert!(!fork.foot_occupation_enabled(3));
-        assert_eq!(fork.ion_blast_lift_pixels(3), -6);
-        assert_eq!(fork.flashing(3).unwrap().frames(), 11);
-        assert_eq!(store.body_frame_counter(3).unwrap().get(), 0);
-        assert!(store.foot_occupation_enabled(3));
-        assert_eq!(store.ion_blast_lift_pixels(3), 0);
-        assert_eq!(store.flashing(3).unwrap().frames(), 0);
-        assert_eq!(store.owed_visits(3), 2);
-        {
-            let (entity, cash) = fork.get_mut_with_produce_cash(1).unwrap();
-            entity.position.set_rx_for_test(19);
-            cash.arm_for_test(25, 45);
-        }
-        {
-            let (entity, flashing) = fork.get_mut_with_flashing(1).unwrap();
-            entity.set_emp_remaining_for_test(42);
-            entity.begin_bomb_fall();
-            entity.retain_behind_anim(777);
-            flashing.start(5);
-        }
-        {
-            let (_, scan) = fork.get_mut_with_passive_scan(3).unwrap();
-            scan.arm_timer(30, 15);
-        }
-        // A sibling fork that performs a hot write then a structural write
-        // (`materialise`) preserves the hot write locally without leaking it.
-        let mut structural_fork = store.fork();
-        structural_fork
-            .body_frame_counter_mut(3)
-            .unwrap()
-            .set_for_test(77);
-        structural_fork.insert(make_entity(99));
-        assert_eq!(structural_fork.body_frame_counter(3).unwrap().get(), 77);
-        assert_eq!(store.body_frame_counter(3).unwrap().get(), 0);
-        drop(structural_fork);
-
-        let writes = fork.take_fork_writes();
-        drop(fork);
-        store.unshare();
-        store.commit_writes(writes);
-        assert_eq!(store.body_frame_counter(3).unwrap().get(), 33);
-        assert_eq!(store.last_fire_frame(3).unwrap().frame(), 333);
-        assert!(!store.foot_occupation_enabled(3));
-        assert_eq!(store.ion_blast_lift_pixels(3), -6);
-        assert_eq!(store.flashing(3).unwrap().frames(), 11);
-        assert_eq!(store.flashing(1).unwrap().frames(), 5);
-        assert_eq!(store.get(1).unwrap().emp_remaining(), 42);
-        assert!(store.get(1).unwrap().was_dropped_as_bomb());
-        assert_eq!(store.get(1).unwrap().behind_anim(), Some(777));
-        assert!(store.sleeps_until(3).is_none());
-        assert_eq!(store.owed_visits(3), 0);
-        assert_eq!(
-            store.get(3).unwrap().mission.ai_counter(),
-            visits_before + 2
-        );
-        assert_eq!(store.get(1).unwrap().position.rx(), 19);
-        assert_eq!(store.produce_cash(1).unwrap().timer().start_frame(), 25);
-        assert_eq!(store.passive_scan(3).unwrap().timer().start_frame(), 30);
-
-        // Removing an entity and compacting preserves surviving hot rows.
-        let expected_1 = store.hot_of(1).unwrap();
-        let expected_3 = store.hot_of(3).unwrap();
-        store.remove(2);
-        store.compact();
-        assert_eq!(store.hot_of(1), Some(expected_1));
-        assert_eq!(store.hot_of(2), None);
-        assert_eq!(store.hot_of(3), Some(expected_3));
-
-        // Wire round-trip preserves every extracted hot column and boxed cold field identically.
-        let bytes = save(&store);
-        let loaded: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
-        assert_eq!(loaded.hot_of(1), Some(expected_1));
-        assert_eq!(loaded.hot_of(3), Some(expected_3));
-        assert_eq!(loaded.get(1).unwrap().emp_remaining(), 42);
-        assert!(loaded.get(1).unwrap().was_dropped_as_bomb());
-        assert_eq!(loaded.get(1).unwrap().behind_anim(), Some(777));
-        assert_eq!(loaded.get(3).unwrap().emp_remaining(), 0);
-        assert_eq!(loaded.get(3).unwrap().air_spatial_enter_order(), 3);
-    }
-
-    #[test]
-    fn direct_slot_methods_handle_fork_and_stale_compacted_slots() {
-        let mut store = EntityStore::new();
-        for id in [10u64, 20, 30] {
-            store.insert(GameEntity::test_default(id, "MTNK", "Americans", 5, 5));
-        }
-        let slot30_before = store.get_in_hot_slot(30).expect("slot 30").0;
-
-        // Removing 10 and compacting shifts entity 20 and entity 30 to lower slot indices.
-        store.remove(10);
-        store.compact();
-        let slot20 = store.get_in_hot_slot(20).expect("slot 20 compacted").0;
-        let slot30_after = store.get_in_hot_slot(30).expect("slot 30 compacted").0;
-        assert_ne!(slot30_before, slot30_after);
-
-        // Stale slot for 30 still resolves safely via get_at_slot fallback, and
-        // mutating through the stale slot updates the compacted entity cleanly.
-        let (resolved_slot, entity) = store
-            .get_at_slot(slot30_before, 30)
-            .expect("stale slot resolves");
-        assert_eq!(resolved_slot, slot30_after);
-        assert_eq!(entity.stable_id(), 30);
-
-        store.count_mission_ai_visit_at_slot(slot30_before, 30);
-        assert_eq!(store.get(30).unwrap().mission.ai_counter(), 1);
-        store.advance_turret_anim_frame_at_slot(slot30_before, 30);
-        assert_eq!(store.turret_anim_frame_at(slot30_after).frame(), 1);
-        store.publish_resting_marks_at_slot(slot30_before, 30, Some(true), true);
-        assert!(store.is_quiet_at(slot30_after));
-        assert!(store.is_steady_at(slot30_after));
-        assert!(store.is_locomotor_resting_at(slot30_after));
-
-        // Direct-slot reads and writes on a forked store respect overlays and
-        // commit cleanly without mutating the shared base.
-        store.share();
-        let mut fork = store.fork();
-        let fork_slot = fork.get_in_hot_slot(20).expect("fork slot 20").0;
-        assert_eq!(fork_slot, slot20);
-        fork.count_mission_ai_visit_at_slot(fork_slot, 20);
-        fork.advance_turret_anim_frame_at_slot(fork_slot, 20);
-        assert_eq!(fork.get(20).unwrap().mission.ai_counter(), 1);
-        assert_eq!(fork.turret_anim_frame_at(fork_slot).frame(), 1);
-        assert_eq!(store.get(20).unwrap().mission.ai_counter(), 0);
-        assert_eq!(store.turret_anim_frame_at(slot20).frame(), 0);
-
-        let writes = fork.take_fork_writes();
-        drop(fork);
-        store.unshare();
-        store.commit_writes(writes);
-        assert_eq!(store.get(20).unwrap().mission.ai_counter(), 1);
-        assert_eq!(store.turret_anim_frame_at(slot20).frame(), 1);
-    }
-}
+#[path = "entity_store_tests.rs"]
+mod tests;

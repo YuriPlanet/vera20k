@@ -19,7 +19,7 @@ pub struct NativeF32Bits(u32);
 
 impl NativeF32Bits {
     pub const POSITIVE_ZERO: Self = Self(0x0000_0000);
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub const NEGATIVE_ZERO: Self = Self(0x8000_0000);
     pub const ONE: Self = Self(0x3f80_0000);
 
@@ -42,7 +42,7 @@ pub struct NativeF64Bits(u64);
 
 impl NativeF64Bits {
     pub const POSITIVE_ZERO: Self = Self(0x0000_0000_0000_0000);
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub const NEGATIVE_ZERO: Self = Self(0x8000_0000_0000_0000);
     pub const HALF: Self = Self(0x3fe0_0000_0000_0000);
     pub const ONE: Self = Self(0x3ff0_0000_0000_0000);
@@ -456,7 +456,7 @@ impl X87Chop53 {
 /// gives the same result. A sum past binary32's range stores the largest
 /// finite value, as the masked store does. Debug builds check every result
 /// against [`X87Chop53`].
-pub(crate) fn chop_sum_f32(lhs: f32, rhs: f32) -> f32 {
+pub fn chop_sum_f32(lhs: f32, rhs: f32) -> f32 {
     debug_assert!(lhs >= 0.0 && rhs >= 0.0 && lhs.is_finite() && rhs.is_finite());
     let sum = f64::from(lhs) + f64::from(rhs);
     let nearest = sum as f32;
@@ -494,7 +494,7 @@ pub fn sqrt_approx_f32(value: X87Value) -> Result<NativeF32Bits, NativeX87Error>
 /// the significand, the top 14 bits of that index the mantissa table, and the
 /// exponent is halved arithmetically. Callers answer a zero input themselves.
 /// The random-map generator calls it under its own float model too.
-pub(crate) fn sqrt_approx_bits(bits: u32) -> u32 {
+pub fn sqrt_approx_bits(bits: u32) -> u32 {
     let mut mantissa = bits & 0x007f_ffff;
     let unbiased = ((bits >> 23) & 0xff) as i32 - 127;
     if unbiased & 1 != 0 {
@@ -512,7 +512,7 @@ pub(crate) fn sqrt_approx_bits(bits: u32) -> u32 {
 /// square root. Not shipping it also keeps the retail bytes out of this repo.
 /// `map::rmg::sqrt_table` checks all 16,384 entries against the player's own
 /// `gamemd.exe` (`#[ignore]`d, it needs `RA2_DIR`).
-pub(crate) fn sqrt_approx_table_entry(index: u32) -> u32 {
+pub fn sqrt_approx_table_entry(index: u32) -> u32 {
     let significand = if index < 8192 {
         // Even exponent: the significand lies in [1, 2).
         1.0 + f64::from(index) / 8192.0
@@ -551,7 +551,7 @@ fn sqrt_approx_table() -> &'static [u32] {
 /// is exact in binary64, so the store keeps its top 24 bits and drops the rest,
 /// and the table index reads none of the dropped bits: the same root comes out
 /// of the integer alone. The sign is ignored, as the native helper ignores it.
-pub(crate) fn sqrt_approx_square_bits(squares: i32) -> u32 {
+pub fn sqrt_approx_square_bits(squares: i32) -> u32 {
     let bits = X87Chop53::store_positive_u32_as_f32_bits(squares.unsigned_abs());
     if bits == 0 {
         return NativeF32Bits::POSITIVE_ZERO.bits();

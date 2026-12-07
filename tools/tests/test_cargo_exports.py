@@ -162,7 +162,12 @@ class ExportRetirementTests(unittest.TestCase):
         self.manifest.write_text(self.manifest.read_text().replace('"vera20k"', '"vera20k-core"'))
         self.plan['files'][0]['replacement']['manifest_sha256'] = self.sha(self.manifest)
         self.assertEqual(self.run_plan(True)['state'], 'planned')
+        # A crate split from the client records library tests too.
         self.manifest.write_text(self.manifest.read_text().replace('"vera20k-core"', '"vera20k-ui"'))
+        self.plan['files'][0]['replacement']['manifest_sha256'] = self.sha(self.manifest)
+        self.assertEqual(self.run_plan(True)['state'], 'planned')
+        # A workspace crate without test groups is no engine library test build.
+        self.manifest.write_text(self.manifest.read_text().replace('"vera20k-ui"', '"vera20k-gui"'))
         self.plan['files'][0]['replacement']['manifest_sha256'] = self.sha(self.manifest)
         self.assertEqual(self.run_plan(True)['state'], 'blocked')
 

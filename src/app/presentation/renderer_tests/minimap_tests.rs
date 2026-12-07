@@ -3,17 +3,26 @@
 //! Tests coordinate mapping, owner color logic, pixel setting, and viewport math.
 //! Explicit retail/GPU integration lives in the adjacent minimap_gpu_tests module.
 
-use super::super::helpers::test_radar_session;
-use super::*;
 use crate::map::houses::HouseAllianceMap;
+use crate::map::houses::HouseColorMap;
 use crate::map::playfield::PlayfieldBounds;
+use crate::render::radar::helpers::MINIMAP_HEIGHT;
+use crate::render::radar::helpers::MINIMAP_WIDTH;
+use crate::render::radar::helpers::cell_visibility_color;
+use crate::render::radar::helpers::test_radar_session;
 use crate::render::radar::helpers::*;
+use crate::render::radar::minimap::*;
+use crate::render::radar::tracker::RadarTrackerEntry;
+use crate::render::radar::tracker::radar_entity_owner_color;
+use crate::render::radar::tracker::radar_pixel_candidate_eligible;
 use crate::rules::color_scheme::ColorSchemeEntry;
 use crate::rules::house_colors::{HouseColorIndex, HouseColorRamps};
+use crate::rules::ruleset::RuleSet;
 use crate::sim::components::Position;
 use crate::sim::intern::test_intern;
 use crate::sim::scenario_session::ScenarioGameMode;
 use crate::sim::vision::FogState;
+use crate::sim::world::ControlProjection;
 use std::collections::BTreeSet;
 
 fn expanded_playfield() -> PlayfieldBounds {

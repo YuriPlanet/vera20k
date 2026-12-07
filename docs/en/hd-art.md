@@ -3,7 +3,7 @@
 A VERA-only switch for the battlefield and the sidebar. With HD art on and an
 HD art pack installed, the battlefield draws buildings, infantry, effects, the
 map's tiles, overlays, trees and voxel units from 2x art (upscaled by AI, for
-example), at every mouse-wheel zoom and sharpest at 200%, and the sidebar
+example), from 100% zoom up and sharpest at 200%, and the sidebar
 draws its cameos and frame from HD pictures. gamemd has nothing like it. It
 is off by default; off, or without a pack, the game draws the original
 picture, byte for byte.
@@ -33,6 +33,13 @@ Mods/
         voxels/<hash>.png ...
 ```
 
+Any `<name>.png` of a pack may ship as `<name>.webp` instead (a still or
+animated WebP, the same size and frames), the rule every picture follows
+(`picture_file::find_picture`); the PNG wins where both are.
+`python3 -m tools.webp_twins <pack> <new pack>` converts a pack: each frame
+takes the lowest lossy quality whose SSIMULACRA2 score against the PNG is at
+least 90 at 1:1, else lossless; house-colour masks are lossless.
+
 Pick it in the Mods menu, or import its ZIP with Add Mod. A gameplay mod can
 ship its own `hd_art/pack` the same way, for its own art. The selected mod's
 pack is the one drawn; `VERA20K_HD_ART_PACK=<folder>` replaces it for one
@@ -52,10 +59,10 @@ before a match. A pack only changes what one player sees.
 Options' **HD art** list (General page; Extensions on the launcher) is Off or
 On, applied to the next frame. In a match, **Page Up** (Keyboard Options,
 VERA category: HD art) flips the same setting at once and saves it; the zoom
-stays where it is. The mouse wheel's view distances go to 150% and 200%, and
-a match starts at 200% while HD art is on. Voxels keep making their HD
-pictures once HD art has been on in a run, so turning it on again shows them
-at once.
+stays where it is. The mouse wheel's view distances go to 150% and 200%; a
+match starts at 100%, as without HD art, and the HD art shows there too.
+Voxels keep making their HD pictures once HD art has been on in a run, so
+turning it on again shows them at once.
 
 ## Settings
 
@@ -75,12 +82,14 @@ captures have no wheel gesture.
 
 The battlefield draws once, at the window's resolution, through a camera
 that carries the wheel zoom (docs/en/zoom-one-pass.md). While that camera
-zooms in (above 100%) with HD art on, the ordinary world blitters sample the
-HD art in place of the 1x art (`render::hd_art::bind_hd_twins`, once a
-frame): the same instances, the same light, Z, palette rows, house ramps and
-silhouettes, only the colour comes from the art. Each HD copy has a 2x and a
-1x level, so a zoom between 100% and 200% blends them and 200% or more
-magnifies the 2x one. HD art shows wherever the 1x frame draws, also under
+is at 100% or zoomed in (`hd_art::HD_MIN_ZOOM`) with HD art on, the
+ordinary world blitters sample the HD art in place of the 1x art
+(`render::hd_art::bind_hd_twins`, once a frame): the same instances, the
+same light, Z, palette rows, house ramps and silhouettes, only the colour
+comes from the art. Each HD copy has a 2x and a
+1x level, so 100% reads the art averaged to 1x, a zoom between 100% and 200%
+blends the levels and 200% or more magnifies the 2x one. Zoomed out below
+100%, the 1x art draws. HD art shows wherever the 1x frame draws, also under
 units, effects and fog edges. Not on the WebGL2 fallback.
 
 The art lives in a pack folder ([Install an HD art pack](#install-an-hd-art-pack)). It holds `reference.pal` and one `<hash>.png` per
@@ -94,7 +103,7 @@ upscaler turns those into pack files.
 Every indexed frame of the SHP sprite atlas takes part: buildings, their
 animations and bibs, infantry, and the effects (explosions, fire, smoke,
 debris, muzzle flashes, SHP projectiles and particles). A frame drawn while
-zoomed in is asked for (`hd_art::ShpHd`); desktop reader threads
+HD art draws is asked for (`hd_art::ShpHd`); desktop reader threads
 (`render::hd_loader`) open and decode its picture, and once it is back it
 goes on an HD page of the sprite atlas (at most four 2048x2048 pages, each
 with its 4096x4096 2x copy): the frame's 1x indices at its place, and the
@@ -130,12 +139,16 @@ turret has one such file; one with a turret has two, the body without its
 turret, and the turret with its barrel. The hash is FNV-1a 64 over the bytes
 of the body's VXL file, or of the turret's followed by the barrel's when it
 has one (`GTNKTUR.VXL`, then `GTNKBARL.VXL`), so a picture never replaces
-another model. While the camera zooms in with HD art on, the pictures draw in
-place of the voxel pictures. Off, or at 100% or below, the voxels draw.
+another model. At 100% or zoomed in with HD art on, the pictures draw in
+place of the voxel pictures. Off, or zoomed out below 100%, the voxels draw.
 
-- An APNG (or an animated WebP, `.webp`) of exactly 32 whole frames. Frame 0
-  points straight up the screen, and each next frame is turned 11.25 degrees
-  clockwise. North is frame 4.
+- An APNG (or an animated WebP, `.webp`) of 32 whole frames, or a positive
+  multiple of 32 for multi-frame HVA animations (such as spinning Gattling
+  barrels or helicopter rotors). Within each 32-frame animation bank, frame 0
+  points straight up the screen and each next frame is turned 11.25 degrees
+  clockwise (North is frame 4). The body's picture takes the bank of the
+  body's HVA frame, the turret-and-barrel picture the turret's. A 32-frame
+  picture reuses its single pose for all HVA frames.
 - 4 pixels per game pixel: both sides are multiples of 4, up to 1024. The
   middle of the picture is the point the voxel draws from (its model's
   origin): for a turret, its pivot, which the game places by `TurretOffset=`.
@@ -152,15 +165,16 @@ place of the voxel pictures. Off, or at 100% or below, the voxels draw.
 - The draw blends the 4x picture and a 2x copy of it, so the zooms just above
   100% stay sharp.
 
-It draws a level vehicle whose parts have one HVA frame each. On a slope,
+It draws a level vehicle, multi-frame HVA animations included. On a slope,
 rocking, crashing or otherwise tilted the vehicle keeps its voxels, and so
 does every vehicle until all its pictures are read, off the render thread: a
 turret picture without the body's, or the reverse, is not drawn. A vehicle
 whose turret picks between models (an IFV) takes the picture of the one it
 shows. One with both a `TurretOffset=` and a separate barrel (a Flak Track)
-keeps its voxels, since that barrel also moves with the body's heading. The
-place, depth, light, cloaking and shadow are the voxel's, and nothing else
-changes: the type stays a voxel type in the simulation.
+draws its combined turret-and-barrel picture at the offset turret pivot
+(without reproducing the native pitched-barrel pivot drift). The place, depth,
+light, cloaking and shadow are the voxel's, and nothing else changes: the type
+stays a voxel type in the simulation.
 
 The frames stream onto HD pages of their own (512 MiB at most) the way
 `Picture=` frames do (`render::hd_voxel`, `render::picture_stream`). When the
@@ -172,9 +186,9 @@ for, with the file name it looked for. Not in the browser build.
 `render::hd_terrain` does for the ground what the HD art does for
 buildings. With a pack, the tile atlas and the overlay atlas each make a
 copy of their page at twice the resolution in the same layout
-(`hd_terrain::RgbaTwin`) the first frame they are zoomed in: every picture
+(`hd_terrain::RgbaTwin`) the first frame HD art draws: every picture
 doubled at first, then the pack's picture where it has one, with the 1x
-picture's coverage. While zoomed in, the tile and overlay draws read that
+picture's coverage. While HD art draws, the tile and overlay draws read that
 copy in place of their page; cell lighting, shadows and Z stay the draw's
 own. A copy past the GPU's texture limit is left out, and its page stays 1x.
 
@@ -194,7 +208,10 @@ scorch marks), ore, gems, walls, fences, rocks and the other overlays, and
 trees and the other terrain objects (shadows stay native). Their pictures
 share the pack folder and the hash. In the dump, every overlay frame and
 every TerrainType of the theater is written as `<hash>.srgba`; pad those
-with each sprite's own edge colours instead of the tile lattice.
+with each sprite's own edge colours instead of the tile lattice. Beside them,
+`manifest.tsv` names where each comes from: its hash, SHP file, frame,
+palette file, category (`overlay`, `terrain`, `rubble` or `smudge`) and
+theater, one line per hash, added to by every theater dumped.
 
 ## HD sidebar
 

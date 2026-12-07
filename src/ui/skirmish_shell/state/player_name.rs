@@ -31,7 +31,7 @@ pub fn player_name_from_profile(name: &str) -> String {
 
 /// One visible country row's Ares presentation.
 #[derive(Debug, Clone)]
-pub(crate) struct CountryMenuEntry {
+pub struct CountryMenuEntry {
     country: Option<LaunchCountry>,
     /// `Game_GetFlagSurface @ 0x1001DCE0` answer for this row; `None` keeps the
     /// stock static country table.
@@ -42,7 +42,7 @@ pub(crate) struct CountryMenuEntry {
 /// Derived country-menu projection, refreshed from the canonical Rules
 /// registry at shell entry. It never owns a participant's selected Country.
 #[derive(Debug, Clone)]
-pub(crate) struct CountryMenuCatalog {
+pub struct CountryMenuCatalog {
     items: Vec<super::SkirmishComboItem>,
     entries: Vec<CountryMenuEntry>,
 }
@@ -96,12 +96,12 @@ impl CountryMenuCatalog {
         Self { items, entries }
     }
 
-    pub(crate) fn items(&self) -> &[super::SkirmishComboItem] {
+    pub fn items(&self) -> &[super::SkirmishComboItem] {
         &self.items
     }
 
     /// Flag file this row draws. `None` keeps the stock static fallback.
-    pub(crate) fn flag_for_choice(&self, random: bool, country: LaunchCountry) -> Option<&str> {
+    pub fn flag_for_choice(&self, random: bool, country: LaunchCountry) -> Option<&str> {
         if random {
             return Some("rani.pcx");
         }
@@ -113,10 +113,7 @@ impl CountryMenuCatalog {
     }
 
     /// Status-help CSF key for a row; `None` keeps the stock static fallback.
-    pub(crate) fn status_key_for_choice(
-        &self,
-        choice: super::SkirmishCountryChoice,
-    ) -> Option<&str> {
+    pub fn status_key_for_choice(&self, choice: super::SkirmishCountryChoice) -> Option<&str> {
         match choice {
             super::SkirmishCountryChoice::Random => Some("STT:PlayerSideRandom"),
             super::SkirmishCountryChoice::Country(country) => self
@@ -131,10 +128,10 @@ impl CountryMenuCatalog {
 
 #[derive(Debug)]
 pub struct SkirmishShellState {
-    pub(crate) country_catalog: CountryMenuCatalog,
+    pub country_catalog: CountryMenuCatalog,
     /// The colours the loaded rules list for a lobby: every colour combo,
     /// claim and random draw of the shell reads this copy.
-    pub(crate) lobby_colors: crate::rules::skirmish_colors::SkirmishColorMode,
+    pub lobby_colors: crate::rules::skirmish_colors::SkirmishColorMode,
     pub selected_map_idx: usize,
     pub selected_mode: SkirmishModeSelection,
     /// The name box `0x6A0`'s text; the page's edit types into it.
@@ -172,13 +169,13 @@ pub struct SkirmishShellState {
     /// VERA: the index in [`Self::opponents`] of the first computer row the
     /// page shows. A map with more than eight starts scrolls its computer
     /// rows under the player's own row; 0 on a retail map.
-    pub(crate) first_opponent: usize,
+    pub first_opponent: usize,
     /// VERA's wide page is in use ([`Self::set_wide`]): it has room for the
     /// retail eight rows only, so more players scroll.
-    pub(crate) wide: bool,
+    pub wide: bool,
     /// `[VERA] SkirmishPanelMap=`: the wide page has its map preview in the
     /// right panel, not large under the player rows.
-    pub(crate) panel_map: bool,
+    pub panel_map: bool,
     pub selected_mode_allies_allowed: bool,
     pub selected_mode_must_ally: bool,
     pub choose_map_modal: Option<ChooseMapModalState>,
@@ -198,7 +195,7 @@ pub struct SkirmishShellState {
     /// and key until OK, Enter or Esc closes it.
     pub game_options: Option<crate::ui::skirmish_shell::game_options::GameOptionsBox>,
     /// The kind-1 statics; the status line holds the hover help.
-    pub(crate) statics: SkirmishStatics,
+    pub statics: SkirmishStatics,
 }
 
 /// A family dialog of the Skirmish stack. Choose Map `0x6B` hides `0x102`
@@ -223,7 +220,7 @@ impl SkirmishShellState {
 
     /// VERA's shared profile can remember a country from another mod. Keep
     /// each restored row on a choice the current rules actually offer.
-    pub(crate) fn repair_country_selections(&mut self) {
+    pub fn repair_country_selections(&mut self) {
         let available = |country| {
             self.country_catalog
                 .items()
@@ -350,12 +347,12 @@ impl SkirmishShellState {
 
     /// Whether the window shows VERA's wide page. The rows on show and the
     /// first computer row follow it, for the map's `rows` admitted rows.
-    pub(crate) fn set_wide(&mut self, wide: bool, rows: usize) {
+    pub fn set_wide(&mut self, wide: bool, rows: usize) {
         self.wide = wide;
         self.first_opponent = self.first_opponent.min(self.last_first_opponent(rows));
     }
 
-    pub(crate) fn is_wide(&self) -> bool {
+    pub fn is_wide(&self) -> bool {
         self.wide
     }
 

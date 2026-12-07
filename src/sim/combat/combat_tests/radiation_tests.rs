@@ -637,3 +637,92 @@ fn deployed_desolator_self_irradiates_and_refires_below_third() {
     let site = sim.radiation.site_at((10, 10)).expect("merged site");
     assert!(site.level() > 500, "re-detonation merged effective + added");
 }
+
+/// A field from a save written before the Phobos radiation types keeps
+/// hurting and fading when a game with the Phobos switch on loads it: the
+/// load moves it into the per-site levels the Phobos damage and decay read.
+/// An ordinary player load restarts the level clocks; a custom session's
+/// load keeps its continuation instead.
+#[test]
+fn a_phobos_load_keeps_a_stock_field_hurting_and_fading() {
+    use crate::rules::rule_policy::AllowWinTagsPolicy;
+
+    let stock_rules = radiation_rules();
+    let rules = phobos_radiation_rules();
+    for custom_session in [false, true] {
+        let mut old = radiation_scene(&stock_rules);
+        if custom_session {
+            let stock = old.session.rule_policy();
+            let mut policy = stock.with_allow_win_tags(AllowWinTagsPolicy::RequireClear);
+            if policy == stock {
+                policy = stock.with_allow_win_tags(AllowWinTagsPolicy::Ignore);
+            }
+            old.install_session_admission(
+                old.session.game_mode(),
+                old.session.multiplayer_mode_class(),
+                policy,
+            );
+        }
+        assert_eq!(old.retains_snapshot_continuation(), custom_session);
+        let victim = old
+            .spawn_object("MTNK", "Americans", 5, 5, 0, &stock_rules)
+            .expect("victim spawns");
+        irradiate(&mut old, &stock_rules, (5, 5), 500, 2);
+        assert!(old.radiation.sites().all(|site| site.rad_type().is_none()));
+        let terrain = old.map.resolved_terrain.as_ref().expect("terrain").clone();
+        *old.overlay_grid_mut_for_test() = Some(crate::sim::overlay_grid::OverlayGrid::new(
+            terrain.width(),
+            terrain.height(),
+        ));
+        let bytes = crate::sim::snapshot::GameSnapshot::save(&old, 0, 0, "stock field", 0);
+
+        let (mut sim, _) = crate::sim::snapshot::GameSnapshot::load(&bytes)
+            .expect("the save loads")
+            .restore_player_world(
+                crate::sim::world::SnapshotProcessState::Live(&old),
+                &rules,
+                terrain,
+                Default::default(),
+                crate::sim::snapshot::PlayerSaveCells::FixtureBaseline,
+            )
+            .expect("the player world restores");
+        let site = sim.radiation.site_at((5, 5)).expect("the field survives");
+        assert_eq!(site.rad_type(), Some("Radiation"));
+        assert_eq!(
+            sim.radiation.cell_site_levels((5, 5)).collect::<Vec<_>>(),
+            [(site.id(), 500)],
+            "custom session: {custom_session}"
+        );
+
+        let mut levels = Vec::new();
+        for frame in 1..=500u32 {
+            rad_frame(&mut sim, &rules, frame);
+            if frame == 16 {
+                let health = sim
+                    .substrate
+                    .entities
+                    .get(victim)
+                    .map(|entity| i64::from(entity.health.current()));
+                assert_eq!(
+                    health,
+                    Some(200),
+                    "custom session {custom_session}: the first application hurts, \
+                     level 500 x RadLevelFactor 0.2 through RadSite"
+                );
+            }
+            if [2, 92, 182, 272, 362, 452].contains(&frame) {
+                levels.push(sim.radiation.cell_level((5, 5)));
+            }
+        }
+        assert_eq!(
+            levels,
+            [500.0, 400.0, 300.0, 200.0, 100.0, 0.0],
+            "custom session {custom_session}: one level step per RadLevelDelay"
+        );
+        assert_eq!(
+            sim.radiation.sites().count(),
+            0,
+            "custom session {custom_session}: the field expires on time"
+        );
+    }
+}

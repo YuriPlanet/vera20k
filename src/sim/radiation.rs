@@ -101,9 +101,10 @@ pub struct RadSite {
     /// Phobos `RadSiteExt::Type`: the bound `[RadiationTypes]` entry's
     /// canonical name, or the requested name of an unlisted type native
     /// `FindOrAllocate` created, resolved from the detonating weapon's
-    /// `RadType=`. `None` when the runtime Phobos switch is off, or when a
-    /// stock save restored a site before identities/types were recorded; the
-    /// catalog's default entry then supplies every parameter.
+    /// `RadType=`. `None` when the runtime Phobos switch is off. A site
+    /// restored from a stock save has none either until a Phobos game's load
+    /// binds it to the default entry
+    /// ([`RadiationState::adopt_stock_fields_for_phobos`]).
     rad_type: Option<String>,
     /// Phobos `RadHasOwner`: the house the detonating round belonged to,
     /// kept only when the bound type asks for it. The site's damage then
@@ -750,6 +751,75 @@ impl RadiationState {
         for site in self.sites.values_mut() {
             site.level_timer.start(frame as i32, 0);
             site.light.timer.start(frame as i32, 0);
+        }
+    }
+
+    /// A save written before the Phobos radiation types were compiled in
+    /// stores every field the stock way: a site without a bound type whose
+    /// levels live in the CellClass totals. A Phobos game damages from and
+    /// decays only the per-site `CellExt::RadLevels` slots, so such a field
+    /// would neither hurt nor fade until it expired. When a Phobos game loads
+    /// one, each untyped site binds the default type and takes the slots
+    /// Phobos' level update writes for its remaining lifetime
+    /// ([`phobos_cell_step`]); the stock totals, which no Phobos path reads,
+    /// are dropped. A player load restarts the level clocks, so the first
+    /// frame recomputes those slots; a custom-session continuation keeps its
+    /// clock, and until the site's next level update its field can sit one
+    /// step below the saved level, never above it. A game with the switch off
+    /// keeps its stock field.
+    pub(crate) fn adopt_stock_fields_for_phobos(
+        &mut self,
+        rules: &RuleSet,
+        terrain: Option<&ResolvedTerrainGrid>,
+    ) {
+        if !rules.phobos() {
+            return;
+        }
+        // A distance lookup that misses the map stamps the shared Dummy cell,
+        // as native lookups do. This conversion is no native work, so it
+        // leaves the Dummy as the load left it.
+        let dummy = terrain.map(|terrain| {
+            let dummy = terrain.shared_cell_dummy();
+            let loaded = dummy.fork_query_identity();
+            (dummy, loaded)
+        });
+        let bounds = terrain
+            .map(|t| (t.width(), t.height()))
+            .unwrap_or(FALLBACK_BOUNDS);
+        let bound = bound_radiation_type(rules, None);
+        let mut changed = !self.cells.is_empty();
+        self.cells.clear();
+        for site in self.sites.values_mut() {
+            if site.rad_type.is_some() {
+                continue;
+            }
+            site.rad_type = bound.clone();
+            changed = true;
+            let site: &RadSite = site;
+            let cells = &mut self.site_cells;
+            // A Phobos detonation that merged into the site before this
+            // conversion existed already re-spread it into slots.
+            let mut slotted = false;
+            for_each_square_cell(site.center, site.spread, bounds, |cell| {
+                slotted |= cells
+                    .get(&cell)
+                    .is_some_and(|sites| sites.contains_key(&site.id));
+            });
+            if slotted {
+                continue;
+            }
+            let level_delay = effective_radiation(rules, site.rad_type.as_deref()).level_delay;
+            let steps = site.remaining / level_delay.max(1);
+            for_each_square_cell(site.center, site.spread, bounds, |cell| {
+                let level = phobos_cell_step(site, terrain, cell, steps);
+                set_site_cell_level(cells, cell, site.id, level);
+            });
+        }
+        if let Some((dummy, loaded)) = dummy {
+            dummy.adopt_prepared_load_state(&loaded);
+        }
+        if changed {
+            self.generation = self.generation.wrapping_add(1);
         }
     }
 
@@ -1423,9 +1493,9 @@ impl RadiationState {
             let steps = site.remaining / level_delay.max(1);
             for_each_square_cell(site.center, site.spread, bounds, |cell| {
                 // `RadSiteClass::UpdateLevel` edits an existing
-                // `CellExt::RadLevels` slot; it never inserts one. A stock
-                // save loaded under the Phobos switch therefore keeps its
-                // legacy total until the site re-spreads.
+                // `CellExt::RadLevels` slot; it never inserts one. A site
+                // from a stock save has its slots from the Phobos game's
+                // load (`adopt_stock_fields_for_phobos`).
                 if cells
                     .get(&cell)
                     .is_some_and(|sites| sites.contains_key(&id))

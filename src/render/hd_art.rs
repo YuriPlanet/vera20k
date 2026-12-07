@@ -1,13 +1,13 @@
 //! VERA's HD art: 2x upscaled SHP frames, theater tiles and overlays,
-//! sampled by the ordinary world blitters while the camera zooms in.
+//! sampled by the ordinary world blitters while the camera is at zoom 1 or in.
 //!
 //! VERA-only presentation extension (HD art, `[VERA] HdArt=`,
 //! `render::hd_switch`, off by default), experimental
 //! (`docs/en/zoom-one-pass.md`, phase 2). The battlefield draws once, at the
 //! window's resolution, through a camera whose zoom may be above 1; while it
-//! is and HD art is on ([`bind_hd_twins`]), the atlases bind HD twins of
-//! their pages in place of the 1x ones, and the same instances read them:
-//! SHP frames from [`ShpHd`]'s pages (`sprite_source.wgsl`
+//! is at 1 or above ([`HD_MIN_ZOOM`]) and HD art is on ([`bind_hd_twins`]),
+//! the atlases bind HD twins of their pages in place of the 1x ones, and the
+//! same instances read them: SHP frames from [`ShpHd`]'s pages (`sprite_source.wgsl`
 //! `shp_hd_color`), tiles and overlays from their atlases' twins
 //! (`render::hd_terrain::RgbaTwin`). The 1x index plane, palette row, light,
 //! Z and silhouette stay the 1x pixel's; only the colour comes from the art.
@@ -52,13 +52,14 @@ const UPLOAD_BYTES_PER_FRAME: usize = 32 << 20;
 /// again by the next frame's draws.
 const KEYS_PER_FRAME: usize = 512;
 
-/// Levels of every HD twin: 2x and 1x. The world draws zoomed in only, so a
-/// target pixel never spans more than one 1x texel.
-pub(crate) const TWIN_LEVELS: u32 = 2;
+/// Levels of every HD twin: 2x and 1x. The world draws HD art only at 100%
+/// or zoomed in ([`HD_MIN_ZOOM`]), so a target pixel never spans more than
+/// one 1x texel.
+pub const TWIN_LEVELS: u32 = 2;
 
 /// FNV-1a 64 of a frame: width and height (u16 little-endian), then its
 /// palette indices row by row.
-pub(crate) fn frame_hash(width: u32, height: u32, indices: &[u8]) -> u64 {
+pub fn frame_hash(width: u32, height: u32, indices: &[u8]) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     let mut eat = |byte: u8| {
         hash ^= u64::from(byte);
@@ -80,7 +81,7 @@ pub(crate) fn frame_hash(width: u32, height: u32, indices: &[u8]) -> u64 {
 /// The pack folder: `VERA20K_HD_ART_PACK`, else the selected mod's
 /// `hd_art/pack` (`Mods/<mod>/hd_art/pack`, docs/en/hd-art.md): an HD pack
 /// installs like any mod. None without either.
-pub(crate) fn pack_dir() -> Option<PathBuf> {
+pub fn pack_dir() -> Option<PathBuf> {
     if let Ok(dir) = std::env::var("VERA20K_HD_ART_PACK") {
         return Some(PathBuf::from(dir));
     }
@@ -93,19 +94,19 @@ static PACK_AVAILABLE: std::sync::atomic::AtomicBool = std::sync::atomic::Atomic
 
 /// Look for the pack again: once a start has chosen its mod
 /// (`app::initialize`), and in tests.
-pub(crate) fn refresh_pack_available() {
+pub fn refresh_pack_available() {
     let found = pack_dir().is_some_and(|dir| dir.is_dir());
     PACK_AVAILABLE.store(found, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Whether this start has an HD art pack ([`refresh_pack_available`]):
 /// HD art can be on only with one.
-pub(crate) fn pack_available() -> bool {
+pub fn pack_available() -> bool {
     PACK_AVAILABLE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// A folder of the pack (`terrain`, `sidebar`).
-pub(crate) fn pack_subdir(name: &str) -> Option<PathBuf> {
+pub fn pack_subdir(name: &str) -> Option<PathBuf> {
     Some(pack_dir()?.join(name))
 }
 
@@ -127,7 +128,7 @@ fn load_reference_palette(dir: &Path) -> Option<Vec<u8>> {
 
 /// `VERA20K_HD_ART=debug` (`hd_switch::env_override`): HD texels are tinted
 /// as they are put on their twins, `colour` at 35%.
-pub(crate) fn debug_tint(rgb: [u8; 3], colour: [u8; 3]) -> [u8; 3] {
+pub fn debug_tint(rgb: [u8; 3], colour: [u8; 3]) -> [u8; 3] {
     if !super::hd_switch::env_override().is_some_and(|(_, debug)| debug) {
         return rgb;
     }
@@ -137,25 +138,37 @@ pub(crate) fn debug_tint(rgb: [u8; 3], colour: [u8; 3]) -> [u8; 3] {
 /// The colour the HD art of an indexed SHP frame tints with in debug.
 const SHP_DEBUG: [u8; 3] = [0, 255, 0];
 
-/// Whether this frame's world reads HD twins: the camera zooms in and HD
-/// art is on. Not on the WebGL2 fallback.
-pub(crate) fn twins_on(device: &wgpu::Device, camera_zoom: f32, hd_art_on: bool) -> bool {
-    camera_zoom > 1.0 && hd_art_on && !super::gpu::webgl_fallback(device)
+/// Whether this frame's world reads HD twins: HD art is on and the camera
+/// is at its own scale or zoomed in ([`HD_MIN_ZOOM`]). Not on the WebGL2
+/// fallback.
+pub fn twins_on(device: &wgpu::Device, camera_zoom: f32, hd_art_on: bool) -> bool {
+    camera_zoom >= HD_MIN_ZOOM - ZOOM_SLACK && hd_art_on && !super::gpu::webgl_fallback(device)
 }
+
+/// How far under [`HD_MIN_ZOOM`] the camera may be and still count as at it:
+/// the wheel multiplies its zoom by `exp2(±0.25)` a notch, so notches in and
+/// as many out come back a rounding error short of 1.
+const ZOOM_SLACK: f32 = 1e-4;
+
+/// The least camera zoom HD art draws at: 1, so the middle button's reset
+/// (`input::camera::middle_press_resets_view_distance`) keeps it. At 1 a
+/// twin's level 1 (its art averaged to 1x) is what the camera samples;
+/// zoomed out, the twins' two levels would shimmer, and the 1x art draws.
+pub const HD_MIN_ZOOM: f32 = 1.0;
 
 /// VERA-only, experimental (`docs/en/zoom-one-pass.md`): the frame's one HD art
 /// hook, called once per frame before the world's instances are built and
-/// drawn (and after the unit atlas uploads). While the camera zooms in
-/// (`camera_zoom`, the world camera's zoom) with HD art on (`hd_art_on`,
-/// `app::state::hd_art_on`), the SHP atlas hands out its HD page entries
-/// ([`SpriteAtlas::bind_hd_art`]) and the tile and overlay atlases bind their
+/// drawn (and after the unit atlas uploads). While the camera is at zoom 1
+/// or in (`camera_zoom`, the world camera's zoom, [`twins_on`]) with HD art
+/// on (`hd_art_on`, `app::state::hd_art_on`), the SHP atlas hands out its HD
+/// page entries ([`SpriteAtlas::bind_hd_art`]) and the tile and overlay atlases bind their
 /// twins ([`TileAtlas::bind_hd_twin`], [`OverlayAtlas::bind_hd_twin`]); each
 /// reads a few more pack files a frame until it has them all. Otherwise
 /// every page has its 1x binding back. Voxels need no call: their HD pages
 /// are bound beside the 1x ones and read by the camera's zoom
 /// (`sprite_voxel_shader.wgsl` `voxel_byte_at`).
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn bind_hd_twins(
+pub fn bind_hd_twins(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     batch: &BatchRenderer,
@@ -180,18 +193,14 @@ pub(crate) fn bind_hd_twins(
 /// Whether pack pictures are read at once on the render thread instead of
 /// by the readers: a capture (`hd_switch::capture_zoom`) shows one frame, so
 /// it reads all it needs before drawing it.
-pub(crate) fn read_at_once() -> bool {
+pub fn read_at_once() -> bool {
     super::hd_switch::capture_zoom().is_some()
 }
 
 /// An HD twin texture of `size` texels (level 0): encoded colour
 /// premultiplied by coverage, [`TWIN_LEVELS`] levels, zeroed (no coverage)
 /// until written with [`write_twin`].
-pub(crate) fn create_twin_texture(
-    device: &wgpu::Device,
-    label: &str,
-    size: [u32; 2],
-) -> wgpu::Texture {
+pub fn create_twin_texture(device: &wgpu::Device, label: &str, size: [u32; 2]) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         texture_binding_view_dimension: None,
         label: Some(label),
@@ -212,7 +221,7 @@ pub(crate) fn create_twin_texture(
 /// Write `texels` (premultiplied RGBA, `size` texels, both sides even) at
 /// `origin` (even) of a twin's level 0, and their 2x2 averages at half that
 /// on level 1, so the levels stay one picture.
-pub(crate) fn write_twin(
+pub fn write_twin(
     queue: &wgpu::Queue,
     texture: &wgpu::Texture,
     origin: [u32; 2],
@@ -224,7 +233,45 @@ pub(crate) fn write_twin(
         return;
     }
     super::atlas_growth::write_texels(queue, texture, origin, size, 4, texels);
-    let half = half_level(texels, size);
+    write_level_one(queue, texture, origin, size, &half_level(texels, size));
+}
+
+/// `texels` (as [`write_twin`] takes them) followed by their level 1, for
+/// [`write_twin_levels`]: made where the work can take its time, such as a
+/// pack reader thread (`hd_loader::Prepare`).
+pub fn with_half_level(mut texels: Vec<u8>, size: [u32; 2]) -> Vec<u8> {
+    let half = half_level(&texels, size);
+    texels.extend_from_slice(&half);
+    texels
+}
+
+/// [`write_twin`] of texels already followed by their level 1
+/// ([`with_half_level`]): the render thread only copies them.
+pub fn write_twin_levels(
+    queue: &wgpu::Queue,
+    texture: &wgpu::Texture,
+    origin: [u32; 2],
+    size: [u32; 2],
+    levels: &[u8],
+) {
+    let [width, height] = size;
+    let base = (width * height * 4) as usize;
+    if width == 0 || height == 0 || levels.len() != base + (width / 2 * (height / 2) * 4) as usize {
+        return;
+    }
+    let (level_zero, level_one) = levels.split_at(base);
+    super::atlas_growth::write_texels(queue, texture, origin, size, 4, level_zero);
+    write_level_one(queue, texture, origin, size, level_one);
+}
+
+/// Write `half` at level 1 under the level-0 rectangle `origin`, `size`.
+fn write_level_one(
+    queue: &wgpu::Queue,
+    texture: &wgpu::Texture,
+    origin: [u32; 2],
+    [width, height]: [u32; 2],
+    half: &[u8],
+) {
     let [w, h] = [width / 2, height / 2];
     if w == 0 || h == 0 {
         return;
@@ -240,7 +287,7 @@ pub(crate) fn write_twin(
             },
             aspect: wgpu::TextureAspect::All,
         },
-        &half,
+        half,
         wgpu::TexelCopyBufferLayout {
             offset: 0,
             bytes_per_row: Some(w * 4),
@@ -285,7 +332,7 @@ fn half_level(texels: &[u8], [width, height]: [u32; 2]) -> Vec<u8> {
 /// owner's ramp); otherwise its difference from the reference entry, halved
 /// around 128 (so the row's theater colours come through). A texel the art
 /// leaves uncovered holds no difference: the 1x colour.
-pub(crate) fn compose_shp_twin(
+pub fn compose_shp_twin(
     indices: &[u8],
     [width, height]: [u32; 2],
     art: &[u8],
@@ -338,7 +385,7 @@ pub(crate) fn compose_shp_twin(
 /// pixel's coverage and the colour of `art` (twice `size`, encoded RGBA) where
 /// the art covers it, else the 1x colour, tinted with `debug` in debug
 /// (`debug_tint`); premultiplied.
-pub(crate) fn compose_rgba_twin(
+pub fn compose_rgba_twin(
     native: &[u8],
     [width, height]: [u32; 2],
     art: Option<&[u8]>,
@@ -376,19 +423,14 @@ pub(crate) fn compose_rgba_twin(
 /// VERA-only, experimental (`docs/en/zoom-one-pass.md`): a page's 1x bind group
 /// while its HD binding stands in for it, to put back.
 #[derive(Default)]
-pub(crate) struct TwinSwap {
+pub struct TwinSwap {
     low: Option<wgpu::BindGroup>,
 }
 
 impl TwinSwap {
     /// Put `hd` in `slot`, keeping the 1x binding, when `on` and there is an
     /// HD binding; otherwise the 1x binding back.
-    pub(crate) fn set(
-        &mut self,
-        slot: &mut wgpu::BindGroup,
-        hd: Option<&wgpu::BindGroup>,
-        on: bool,
-    ) {
+    pub fn set(&mut self, slot: &mut wgpu::BindGroup, hd: Option<&wgpu::BindGroup>, on: bool) {
         match hd.filter(|_| on) {
             Some(hd) => {
                 let low = std::mem::replace(slot, hd.clone());
@@ -422,7 +464,7 @@ struct ShpHdPage {
 /// when their picture is back ([`UPLOAD_BYTES_PER_FRAME`] a frame) and stay
 /// for the match: an entry handed out never goes stale. A frame draws 1x
 /// until then.
-pub(crate) struct ShpHd {
+pub struct ShpHd {
     dir: PathBuf,
     dump: Option<PathBuf>,
     reference: Vec<u8>,
@@ -452,7 +494,7 @@ pub(crate) struct ShpHd {
 
 impl ShpHd {
     /// The pack, or None without a pack folder with a reference palette.
-    pub(crate) fn open(device: &wgpu::Device) -> Option<Self> {
+    pub fn open(device: &wgpu::Device) -> Option<Self> {
         let dir = pack_dir()?;
         let reference = load_reference_palette(&dir)?;
         log::info!("HD art pack: {}", dir.display());
@@ -474,13 +516,13 @@ impl ShpHd {
         })
     }
 
-    pub(crate) fn set_active(&mut self, on: bool) {
+    pub fn set_active(&mut self, on: bool) {
         self.active = on;
     }
 
     /// `key`'s HD entry while on; a key not yet looked at is remembered for
     /// the next [`Self::load`].
-    pub(crate) fn entry(&self, key: &ShpSpriteKey) -> Option<&ShpSpriteEntry> {
+    pub fn entry(&self, key: &ShpSpriteKey) -> Option<&ShpSpriteEntry> {
         if !self.active {
             return None;
         }
@@ -497,12 +539,12 @@ impl ShpHd {
     }
 
     /// Whether atlas page `page` is an HD page.
-    pub(crate) fn is_page(&self, page: usize) -> bool {
+    pub fn is_page(&self, page: usize) -> bool {
         self.pages.iter().any(|hd| hd.atlas_page == page)
     }
 
     /// Bind each HD page again with the atlas's grown `palette_rows`.
-    pub(crate) fn rebind(
+    pub fn rebind(
         &self,
         device: &wgpu::Device,
         batch: &BatchRenderer,
@@ -525,7 +567,7 @@ impl ShpHd {
     /// whose picture is still being read is asked for again by a later
     /// frame's draws.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn load(
+    pub fn load(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,

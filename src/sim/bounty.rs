@@ -29,6 +29,16 @@ pub struct BountyText {
     /// Unraised virtual+48 point: IsShrouded586360 reads its height too.
     pub coord: ProjectileCoord,
     pub z_offset: i32,
+    /// Phobos `FlyingStrings::AddMoneyString`'s `displayToHouses` filter;
+    /// `None` keeps the bounty path's unconditional delivery.
+    pub display_to: Option<crate::rules::phobos_shields::AffectedHouse>,
+    /// Phobos `FlyingStrings::AddMoneyString`'s `pOwner`: the House the
+    /// `displayToHouses` filter compares with the viewer. `None` uses the
+    /// anchor object's owner.
+    pub display_owner: Option<crate::sim::intern::InternedId>,
+    /// Screen-pixel offset added after the centred anchor (Phobos
+    /// `DisplaySoylentOffset`); zero for the bounty path.
+    pub pixel_offset: [i32; 2],
 }
 
 /// TechnoExt+A8/AC, cleared by constructor10042DFE/10042E04. This queued
@@ -126,6 +136,9 @@ pub(crate) fn flush_bounty_display(
                 z: coord.z,
             },
             z_offset: lift,
+            display_to: None,
+            display_owner: None,
+            pixel_offset: [0, 0],
         },
     );
 }

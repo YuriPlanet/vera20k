@@ -699,6 +699,7 @@ pub(crate) use object_entry::foot_can_enter;
 pub(crate) use object_entry::foot_can_enter_with_facts;
 pub(crate) use object_entry::foot_entry_receiver;
 pub(crate) use object_entry::infantry_can_enter;
+pub(crate) use object_entry::infantry_mission_tests_targets;
 pub(crate) use object_entry::mover_can_enter;
 pub(crate) use object_sound::emit_trigger_sound;
 pub(crate) use object_sound::trigger_play_sound_at_random_waypoint;
@@ -739,6 +740,7 @@ pub(crate) use shroud_refresh::reveal_notifies_viewer;
 pub(crate) use shroud_refresh::reveal_sight_to_current_house;
 pub(crate) use shroud_refresh::reveal_talk_bubble_actor;
 pub(crate) use shroud_refresh::reveal_uncached_object_sight;
+pub(crate) use shroud_refresh::seat_map_walk;
 pub(crate) use shroud_refresh::sight_height_grid;
 pub(crate) use shroud_refresh::sight_reveal_config;
 pub(crate) use shroud_refresh::trigger_conceal_area;
@@ -1228,6 +1230,11 @@ pub struct Simulation {
     /// Resolved TeamClass/ScriptType runtime; scenario INI parsing remains a
     /// separate refused boundary until its record grammar is evidenced.
     pub(crate) team_script_vm: Forked<TeamScriptVm>,
+    /// Phobos `ScenarioExt::AutoDeathObjects`: limboed types whose behavior is
+    /// set. Ares initial-payload admissions register them; the scenario sweep
+    /// visits them each frame. Saved and hashed.
+    #[serde(default)]
+    pub(crate) auto_death_objects: Forked<Vec<u64>>,
     /// The HouseClass array: each House's state and registration order.
     pub(crate) houses: Forked<crate::sim::houses::Houses>,
     /// Derived movement inputs reused across object turns (blocker plane).
@@ -1242,6 +1249,20 @@ pub struct Simulation {
     /// (`house_defeat::CivilianSideHouse`); never serialized or hashed.
     #[serde(skip)]
     civilian_house_memo: Forked<house_defeat::CivilianSideHouse>,
+    /// The deaths the object pass leaves for its end, for the VERA
+    /// commanders that saw them (`vera_commander::KillWitnesses`); never
+    /// serialized or hashed.
+    #[serde(skip)]
+    pub(crate) kill_witnesses: Forked<crate::sim::vera_commander::KillWitnesses>,
+    /// The fire decision Phase 3 of the object pass made for the shooter
+    /// whose serial visit is running (`combat::parallel_fire::FireAnswers`);
+    /// never serialized or hashed.
+    #[serde(skip)]
+    pub(crate) fire_answers: Forked<crate::sim::combat::parallel_fire::FireAnswers>,
+    /// The VERA commanders' profile table, kept between thinks
+    /// (`vera_commander::ProfilesCache`); never serialized or hashed.
+    #[serde(skip)]
+    pub(crate) commander_profiles: Forked<crate::sim::vera_commander::ProfilesCache>,
     /// Which listeners each pointer expiry reaches (`expiry_listeners`).
     /// Derived from the listener stores; never serialized or hashed.
     #[serde(skip)]

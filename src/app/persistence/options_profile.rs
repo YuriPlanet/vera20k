@@ -195,8 +195,10 @@ pub(crate) struct RetailOptionsProfile {
     /// screen pass, done without the key). VERA-only input preference; off by
     /// default.
     right_click_orders: bool,
-    /// `[VERA] LockCursor=`: keep the pointer inside the game window. Off
-    /// unless the player turns it on, so a new install leaves the pointer free.
+    /// `[VERA] LockCursorInMatch=` (`LOCK_CURSOR_KEY`): keep the pointer inside
+    /// the game window during a match. Off unless the player turns it on, so a
+    /// new install leaves the pointer free; the program that started the game
+    /// may set it (`lock_cursor_override`).
     lock_cursor: bool,
     /// `[VERA] VeraIcon=`: the window, taskbar and Dock show VERA's artwork
     /// instead of Red Alert 2's red star. Off by default on the desktop, where
@@ -377,6 +379,8 @@ pub(crate) struct RetailOptionsProfile {
     /// (Page Up) set it. Client presentation only: the frame reads it live,
     /// and the simulation never sees it.
     hd_art_on: bool,
+    // [VERA] Font, used only by client presentation.
+    font: crate::ui::main_menu_dialogs::options::ClientFont,
     /// `[VERA] TranslateChat=` and `TranslateMatches=`: the language other
     /// players' online chat is translated into (off by default) and whether
     /// a match's chat is too (on by default). Only the online lobby's Options
@@ -553,6 +557,7 @@ impl Default for RetailOptionsProfile {
             phobos: crate::util::phobos_launch::PhobosSetting::Auto,
             color_vision: crate::ui::main_menu_dialogs::options::ColorVisionMode::Off,
             hd_art_on: false,
+            font: Default::default(),
             chat_translation: Default::default(),
             language: None,
             skipped_update: String::new(),
@@ -583,7 +588,7 @@ pub(crate) struct FormattedProfileSections {
     pub(crate) audio: [(&'static str, String); 7],
     pub(crate) network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
-    pub(crate) vera: [(&'static str, String); 59],
+    pub(crate) vera: [(&'static str, String); 60],
 }
 
 impl RetailOptionsLoad {
@@ -678,6 +683,19 @@ impl RetailOptionsLoad {
             retained_profile,
             startup_shell_screen,
         }
+    }
+
+    /// Apply the launcher's Lock Cursor override (`?lock-cursor=on|off` in the
+    /// browser, `VERA20K_LOCK_CURSOR=on|off` on desktop) for a non-capture
+    /// player launch. Returns true when it changed the retained profile so the
+    /// caller can persist it.
+    pub(crate) fn apply_lock_cursor_override(&mut self) -> bool {
+        let Some(on) = lock_cursor_override() else {
+            return false;
+        };
+        let changed = self.retained_profile.lock_cursor != on;
+        self.retained_profile.lock_cursor = on;
+        changed
     }
 }
 
@@ -818,7 +836,12 @@ impl RetailOptionsProfile {
             self.mouse_wheel_zoom = vera.read_bool("MouseWheelZoom", self.mouse_wheel_zoom);
             self.touch_controls = vera.read_bool("TouchControls", self.touch_controls);
             self.right_click_orders = vera.read_bool("RightClickOrders", self.right_click_orders);
-            self.lock_cursor = vera.read_bool("LockCursor", self.lock_cursor);
+            // A `LockCursor=yes` from before the lock held only during a match
+            // was the player's choice; its `no` was what every save wrote.
+            if vera.read_bool("LockCursor", false) {
+                self.lock_cursor = true;
+            }
+            self.lock_cursor = vera.read_bool(LOCK_CURSOR_KEY, self.lock_cursor);
             self.vera_icon = vera.read_bool("VeraIcon", self.vera_icon);
             if let Some(value) = vera.read_name("GraphicsAPI", 32) {
                 self.graphics_api = GraphicsApi::from_ini_value(value);
@@ -915,6 +938,9 @@ impl RetailOptionsProfile {
                 );
             // Absent keeps the current value.
             self.hd_art_on = vera.read_bool("HdArt", self.hd_art_on);
+            if let Some(font) = vera.read_name("Font", 24) {
+                self.font = crate::ui::main_menu_dialogs::options::ClientFont::from_ini_value(font);
+            }
             // `off`, or a tag this build does not offer, is off.
             if let Some(value) = vera.read_name("TranslateChat", 16) {
                 self.chat_translation.language =
@@ -1082,7 +1108,7 @@ impl RetailOptionsProfile {
                 ("HouseColorStrength", self.house_color_strength.to_string()),
                 ("Display", self.display.ini_value().to_owned()),
                 ("AudioOutput", self.audio_output.clone()),
-                ("LockCursor", format_bool(self.lock_cursor).to_string()),
+                (LOCK_CURSOR_KEY, format_bool(self.lock_cursor).to_string()),
                 ("VeraIcon", format_bool(self.vera_icon).to_string()),
                 ("GraphicsAPI", self.graphics_api.ini_value().to_owned()),
                 ("HealthBars", self.health_bars.ini_value().to_string()),
@@ -1169,6 +1195,7 @@ impl RetailOptionsProfile {
                 ),
                 ("ColorVisionMode", self.color_vision.ini_value().to_string()),
                 ("HdArt", format_bool(self.hd_art_on).to_string()),
+                ("Font", self.font.ini_value().to_owned()),
             ],
         }
     }
@@ -1529,6 +1556,14 @@ impl RetailOptionsProfile {
     pub(crate) fn color_vision(&self) -> ColorVisionMode {
         self.color_vision
     }
+    pub(crate) fn font(&self) -> crate::ui::main_menu_dialogs::options::ClientFont {
+        self.font
+    }
+
+    pub(crate) fn choose_font(&mut self, font: crate::ui::main_menu_dialogs::options::ClientFont) {
+        self.font = font;
+    }
+
     pub(crate) fn hd_art_on(&self) -> bool {
         self.hd_art_on
     }
@@ -2040,6 +2075,32 @@ fn upper_only_volume(value: f64) -> f32 {
     if value >= 1.0 { 1.0 } else { value as f32 }
 }
 
+/// The Lock Cursor box's key, `[VERA] LockCursorInMatch=`: the lock holds only
+/// during a match. It replaced `LockCursor=`, which every options save wrote
+/// as `no` whether or not the player chose, so only its `yes` still counts.
+const LOCK_CURSOR_KEY: &str = "LockCursorInMatch";
+
+/// The Lock Cursor box as the program that started the game sets it, over
+/// what the profile held, and saved from then on like the player's own choice
+/// (a launcher holding the pointer for its players): the page's
+/// `?lock-cursor=on|off` in the browser (`web::set_lock_cursor_override`),
+/// `VERA20K_LOCK_CURSOR=on|off` elsewhere. `None` leaves the profile's.
+fn lock_cursor_override() -> Option<bool> {
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    return crate::web::lock_cursor_override();
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    match std::env::var("VERA20K_LOCK_CURSOR")
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "on" | "1" | "yes" | "true" => Some(true),
+        "off" | "0" | "no" | "false" => Some(false),
+        _ => None,
+    }
+}
+
 fn format_bool(value: bool) -> &'static str {
     if value { "yes" } else { "no" }
 }
@@ -2129,6 +2190,22 @@ mod tests {
     use std::cell::{Cell, RefCell};
 
     use super::*;
+
+    #[test]
+    fn client_font_round_trips_and_defaults_to_classic() {
+        let startup = RetailStartupOptions::default();
+        for (input, expected) in [
+            (&b""[..], "Font=Classic"),
+            (&b"[VERA]\nFont=invalid\n"[..], "Font=Classic"),
+            (&b"[VERA]\nFont=NotoSansCJK\n"[..], "Font=NotoSansCJK"),
+        ] {
+            let initial = load_snapshot(&startup, input).retained_profile;
+            let written = initial.transform_settings(input);
+            assert!(String::from_utf8_lossy(&written).contains(expected));
+            let restored = load_snapshot(&startup, &written).retained_profile;
+            assert_eq!(initial.font(), restored.font());
+        }
+    }
 
     #[test]
     fn network_settings_read_native_defaults_and_narrow_socket_only() {
@@ -2456,6 +2533,24 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         assert_eq!(typed.graphics_api.backend(), Some(wgpu::Backend::Vulkan));
         let typed = load_snapshot(&startup, b"[VERA]\nGraphicsAPI=unknown\n").retained_profile;
         assert_eq!(typed.graphics_api, GraphicsApi::Auto);
+    }
+
+    /// Every save wrote `LockCursor=no`, chosen or not, so only its `yes` is
+    /// a choice; `LockCursorInMatch=` replaces it and is what a save writes.
+    #[test]
+    fn lock_cursor_in_match_replaces_the_old_key() {
+        let startup = RetailStartupOptions::default();
+        let read = |ini: &[u8]| load_snapshot(&startup, ini).retained_profile.lock_cursor;
+        assert!(!read(b"[VERA]\nLockCursor=no\n"));
+        assert!(read(b"[VERA]\nLockCursor=yes\n"));
+        assert!(!read(b"[VERA]\nLockCursor=yes\nLockCursorInMatch=no\n"));
+        let profile = RetailOptionsProfile {
+            lock_cursor: true,
+            ..RetailOptionsProfile::default()
+        };
+        assert!(read(
+            &profile.transform_settings(b"[VERA]\nLockCursor=no\n")
+        ));
     }
 
     #[test]

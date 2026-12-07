@@ -945,10 +945,14 @@ impl Simulation {
         handicap: crate::sim::house_state::BenchHandicap,
         rules: &crate::rules::ruleset::RuleSet,
     ) -> bool {
+        let Some(array_index) = self.houses.index_of(house) else {
+            return false;
+        };
+        let frame = self.session.binary_frame() as i32;
         let Some(state) = self.houses.get_mut(&house) else {
             return false;
         };
-        state.set_bench_handicap(handicap, rules);
+        state.set_bench_handicap(handicap, rules, array_index as i32, frame);
         true
     }
 }

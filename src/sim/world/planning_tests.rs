@@ -46,6 +46,37 @@ fn corpus() -> &'static Value {
     crate::test_fixture::json("tools/spatial_oracle/planning_mode.json")
 }
 
+/// A destroyed token leaves the registration order; the others keep their
+/// places, an actor without a token changes nothing, and a new token joins
+/// the end.
+#[test]
+fn destroying_a_token_keeps_the_others_in_registration_order() {
+    let mut sim = Simulation::new();
+    for actor in [7, 3, 9, 5] {
+        super::initialize_planning_token(&mut sim.planning, actor);
+    }
+    for actor in [3, 4, 3] {
+        super::destroy_planning_token(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
+            &mut sim.planning,
+            actor,
+        );
+    }
+    assert_eq!(sim.planning.token_order, [7, 9, 5]);
+    assert_eq!(
+        sim.planning
+            .registered_tokens
+            .iter()
+            .copied()
+            .collect::<Vec<_>>(),
+        [5, 7, 9]
+    );
+    super::initialize_planning_token(&mut sim.planning, 3);
+    assert_eq!(sim.planning.token_order, [7, 9, 5, 3]);
+}
+
 fn path(pending: i32, loop_start: Option<usize>) -> PlanningPath {
     PlanningPath {
         nodes: vec![0, 1, 2],

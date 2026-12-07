@@ -1731,6 +1731,33 @@ impl HouseState {
         }
     }
 
+    /// [`Self::select_vera_commander`] at `frame` for the house at
+    /// `array_index`: a commander seated here first thinks `array_index`
+    /// frames on, wrapping at its `ThinkFrames=`
+    /// ([`CommanderState::delay_first_think`]). One already seated keeps its
+    /// time.
+    ///
+    /// [`CommanderState::delay_first_think`]: crate::sim::vera_commander::CommanderState::delay_first_think
+    fn seat_vera_commander(
+        &mut self,
+        rules: &crate::rules::ruleset::RuleSet,
+        array_index: i32,
+        frame: i32,
+    ) {
+        let seated = self.vera_commander.is_some();
+        self.select_vera_commander(rules);
+        if !seated && self.vera_commander.is_some() {
+            let tuning = self
+                .ai_rules(rules)
+                .vera_brain_tuning()
+                .cloned()
+                .unwrap_or_default();
+            if let Some(commander) = self.vera_commander_mut() {
+                commander.delay_first_think(frame, array_index, tuning.think_frames);
+            }
+        }
+    }
+
     /// Resume the VERA team controller used before the Brutal commander.
     pub(crate) fn keep_team_ai(&mut self) {
         self.vera_commander = None;
@@ -1741,12 +1768,16 @@ impl HouseState {
         self.bench_handicap
     }
 
-    /// Puts `handicap` on this house for a sim-bench run, and takes its
-    /// income cut from the credits it starts with.
+    /// Puts `handicap` on this house, at `array_index`, for a sim-bench run
+    /// at `frame`, and takes its income cut from the credits it starts with.
+    /// A commander it seats first thinks as the launch's do
+    /// ([`Self::seat_vera_commander`]).
     pub(crate) fn set_bench_handicap(
         &mut self,
         handicap: BenchHandicap,
         rules: &crate::rules::ruleset::RuleSet,
+        array_index: i32,
+        frame: i32,
     ) {
         let handicap = BenchHandicap {
             income_cut: handicap.income_cut.min(100),
@@ -1759,7 +1790,7 @@ impl HouseState {
         // started with less.
         self.economy.add_credits(-cut);
         self.bench_handicap = handicap;
-        self.select_vera_commander(rules);
+        self.seat_vera_commander(rules, array_index, frame);
     }
 
     /// VERA AI's commander state (docs/en/vera-ai.md).
@@ -1794,7 +1825,11 @@ impl HouseState {
     /// `TeamDelays=` plus the house's team phase, as SetDifficulty arms it
     /// from the rules' (`0x004F7102..0x004F712D`), and takes its own
     /// `RepairDelay=` in place of the difficulty row's (House+1C0). Original
-    /// AI keeps what SetDifficulty stored.
+    /// AI keeps what SetDifficulty stored. A commander seated here first
+    /// thinks `array_index` frames on, wrapping at its `ThinkFrames=`
+    /// ([`CommanderState::delay_first_think`]).
+    ///
+    /// [`CommanderState::delay_first_think`]: crate::sim::vera_commander::CommanderState::delay_first_think
     pub(crate) fn play_ai_profile(
         &mut self,
         profile: crate::rules::vera_ai::AiProfile,
@@ -1803,7 +1838,7 @@ impl HouseState {
         frame: i32,
     ) {
         self.ai_profile = profile;
-        self.select_vera_commander(rules);
+        self.seat_vera_commander(rules, array_index, frame);
         if profile == crate::rules::vera_ai::AiProfile::Original {
             return;
         }
@@ -2830,14 +2865,10 @@ impl HouseState {
     }
 
     /// `ares` is the caller's `rules.ares_form()`, for the index the writers
-    /// take (`HouseSpatialThreat::caller_index`).
-    pub(crate) fn adjust_spatial_threat(
-        &mut self,
-        cell: (i16, i16),
-        delta: i32,
-        ares: bool,
-    ) -> Result<(), String> {
-        self.spatial_threat.adjust(cell, delta, ares)
+    /// take (`HouseSpatialThreat::caller_index`). An off-grid kernel is
+    /// skipped ([`crate::sim::house_threat::HouseSpatialThreat`]'s `adjust`).
+    pub(crate) fn adjust_spatial_threat(&mut self, cell: (i16, i16), delta: i32, ares: bool) {
+        self.spatial_threat.adjust(cell, delta, ares);
     }
 
     pub(crate) fn clear_spatial_threat(&mut self) {

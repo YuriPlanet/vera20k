@@ -124,6 +124,34 @@ fn only_brutal_vera_computer_seats_play_the_commander() {
     }
 }
 
+/// Each Brutal commander first thinks its house's index of frames into the
+/// match, with the player's house first in the launch's order.
+#[test]
+fn each_brutal_commander_first_thinks_its_house_index_of_frames_in() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[Countries]\n0=Russians\n[Russians]\nSide=Nod\n",
+    ))
+    .unwrap();
+    let sim = launched(
+        &rules,
+        &[
+            seat(&rules, "Human", true, false),
+            seat(&rules, "Brutal1", false, false),
+            seat(&rules, "Original", false, true),
+            seat(&rules, "Brutal2", false, false),
+        ],
+    );
+    let first_think = |name| {
+        house(&sim, name)
+            .vera_commander()
+            .map(|commander| commander.next_think_for_test())
+    };
+    assert_eq!(
+        ["Human", "Brutal1", "Original", "Brutal2"].map(first_think),
+        [None, Some(1), None, Some(3)]
+    );
+}
+
 #[test]
 fn brutal_vera_plays_with_the_players_cash_ore_refunds_and_combat_multipliers() {
     let rules = RuleSet::from_ini(&IniFile::from_str(

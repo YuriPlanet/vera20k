@@ -33,6 +33,8 @@ pub enum PictureError {
     FrameOutside,
     #[error("a WebP animation frame that is not its ANMF size")]
     FrameSize,
+    #[error("not a readable WebP: libwebp could not decode it")]
+    WebpDecode,
 }
 
 /// Maximum bytes for a stream's working canvases or one retained set of
@@ -81,7 +83,10 @@ pub struct FrameStream<'a> {
 
 /// The format's own reader and what it keeps between frames. One lives in
 /// each stream, never in a collection, so the variants' sizes need not match.
-#[allow(clippy::large_enum_variant)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "one lives in each stream, never in a collection"
+)]
 enum Decoder<'a> {
     Png(PngFrames<'a>),
     Webp(WebpFrames<'a>),
@@ -107,12 +112,13 @@ struct PngFrames<'a> {
 /// ([`WebpFrames::draw_next`]): `image-webp` 0.2.4's own compositing clears
 /// a disposed frame's region with RGB strides when the next frame has no
 /// alpha, on an RGBA canvas, so pixels of the frame before stay. Each `ANMF`
-/// frame's bitstream is decoded by `image-webp` as a still image instead.
+/// frame's bitstream is decoded as a still image instead ([`decode_still`]).
 struct WebpFrames<'a> {
     bytes: &'a [u8],
     /// The `ANMF` frames, in order; empty for a still WebP.
     frames: Vec<AnmfFrame>,
-    /// The decoder's output for one frame (RGB or RGBA), at most a canvas.
+    /// The decoder's output for one frame (RGBA; RGB or RGBA on wasm
+    /// targets), at most a canvas.
     buffer: Vec<u8>,
     /// The region the frame on the canvas clears to transparent before the
     /// next frame draws (WebP "dispose to background", transparent as an
@@ -375,17 +381,8 @@ impl WebpFrames<'_> {
             None => (None, [0, 0, size[0], size[1]], false, false),
         };
         let bytes = still.as_deref().unwrap_or(self.bytes);
-        let mut decoder = image_webp::WebPDecoder::new(std::io::Cursor::new(bytes))?;
         let [x, y, w, h] = region;
-        if decoder.dimensions() != (w, h) {
-            return Err(PictureError::FrameSize);
-        }
-        let channels = if decoder.has_alpha() { 4 } else { 3 };
-        let len = decoder
-            .output_buffer_size()
-            .ok_or(PictureError::CanvasTooLarge)?;
-        self.buffer.resize(len, 0);
-        decoder.read_image(&mut self.buffer)?;
+        let channels = decode_still(bytes, [w, h], &mut self.buffer)?;
         if let Some([px, py, pw, ph]) = self.pending.take() {
             for row in canvas
                 .chunks_exact_mut(width as usize * 4)
@@ -418,6 +415,114 @@ impl WebpFrames<'_> {
         }
         Ok(())
     }
+}
+
+/// Decode the still WebP `bytes`, which must be `size` pixels, into `buffer`;
+/// returns its channels (3, or 4 with alpha). libwebp where it is built,
+/// always RGBA; `image-webp` on wasm targets.
+#[cfg(not(target_arch = "wasm32"))]
+fn decode_still(bytes: &[u8], size: [u32; 2], buffer: &mut Vec<u8>) -> Result<usize, PictureError> {
+    warm_libwebp();
+    libwebp_rgba(bytes, size, buffer)
+}
+
+/// libwebp as libwebp-sys builds it (no `WEBP_USE_THREAD`) fills its
+/// function-pointer tables on first use without a lock (`WEBP_DSP_INIT`,
+/// src/dsp/cpu.h): a thread could see a table marked filled before its
+/// pointers, and the picture atlas decodes on many threads at once. One
+/// thread decodes a lossy picture with alpha and a lossless one first, which
+/// fills every table an RGBA decode uses; the others wait for it.
+#[cfg(not(target_arch = "wasm32"))]
+fn warm_libwebp() {
+    static WARM: std::sync::Once = std::sync::Once::new();
+    WARM.call_once(|| {
+        let mut buffer = Vec::new();
+        for bytes in [&WARM_LOSSY_ALPHA[..], &WARM_LOSSLESS[..]] {
+            if libwebp_rgba(bytes, [16, 16], &mut buffer).is_err() {
+                log::warn!("libwebp could not decode its warm-up picture");
+            }
+        }
+    });
+}
+
+/// 16x16 RGBA warm-up pictures for [`warm_libwebp`] (cwebp -q 50 with a
+/// filtered alpha plane, and cwebp -lossless).
+#[cfg(not(target_arch = "wasm32"))]
+const WARM_LOSSY_ALPHA: [u8; 128] = [
+    0x52, 0x49, 0x46, 0x46, 0x78, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x58,
+    0x0a, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x0f, 0x00, 0x00, 0x0f, 0x00, 0x00, 0x41, 0x4c,
+    0x50, 0x48, 0x13, 0x00, 0x00, 0x00, 0x0d, 0x0f, 0x30, 0x01, 0x11, 0x11, 0x42, 0x48, 0x40, 0xf8,
+    0x3f, 0x9a, 0xec, 0x41, 0x44, 0xff, 0x03, 0xec, 0x01, 0x00, 0x56, 0x50, 0x38, 0x20, 0x3e, 0x00,
+    0x00, 0x00, 0xf0, 0x01, 0x00, 0x9d, 0x01, 0x2a, 0x10, 0x00, 0x10, 0x00, 0x02, 0xc0, 0x4c, 0x25,
+    0xb0, 0x02, 0xb0, 0x01, 0x0d, 0xf8, 0x1f, 0x0b, 0x0e, 0x00, 0x00, 0xfe, 0xf5, 0xba, 0x45, 0xce,
+    0xc6, 0x18, 0x4d, 0xd9, 0x7a, 0x93, 0x08, 0x52, 0xad, 0x21, 0x3e, 0x20, 0x52, 0x8d, 0x0b, 0x81,
+    0xb5, 0x10, 0x7c, 0xbc, 0xff, 0x8f, 0xb0, 0xd7, 0xf9, 0xda, 0xf1, 0xfd, 0x00, 0x00, 0x00, 0x00,
+];
+#[cfg(not(target_arch = "wasm32"))]
+const WARM_LOSSLESS: [u8; 96] = [
+    0x52, 0x49, 0x46, 0x46, 0x58, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x4c,
+    0x4c, 0x00, 0x00, 0x00, 0x2f, 0x0f, 0xc0, 0x03, 0x10, 0xcd, 0x95, 0x21, 0xa2, 0xff, 0xb1, 0x8b,
+    0x42, 0x14, 0xbc, 0xff, 0x21, 0x61, 0xdc, 0xb6, 0x6d, 0xa0, 0x8c, 0xd0, 0xfd, 0x07, 0x3e, 0xad,
+    0x90, 0xfb, 0x09, 0x48, 0x5a, 0x0b, 0x04, 0x08, 0x0e, 0xfc, 0x57, 0x4a, 0x98, 0x80, 0x9c, 0x80,
+    0x42, 0xe3, 0x93, 0x0a, 0xec, 0x83, 0xf2, 0x7c, 0xef, 0xbf, 0x26, 0x99, 0x48, 0x26, 0x92, 0x89,
+    0x64, 0x22, 0x99, 0x48, 0x26, 0x92, 0x89, 0x64, 0x22, 0x99, 0x48, 0x26, 0x92, 0x89, 0x64, 0x22,
+];
+
+#[cfg(not(target_arch = "wasm32"))]
+fn libwebp_rgba(bytes: &[u8], size: [u32; 2], buffer: &mut Vec<u8>) -> Result<usize, PictureError> {
+    if bytes.is_empty() {
+        return Err(PictureError::WebpDecode);
+    }
+    let (mut width, mut height) = (0, 0);
+    // SAFETY: `bytes` is non-empty; libwebp reads `bytes.len()` bytes from the
+    // pointer and writes the two sizes.
+    let known =
+        unsafe { libwebp_sys::WebPGetInfo(bytes.as_ptr(), bytes.len(), &mut width, &mut height) };
+    if known == 0 {
+        return Err(PictureError::WebpDecode);
+    }
+    if width <= 0 || height <= 0 || [width as u32, height as u32] != size {
+        return Err(PictureError::FrameSize);
+    }
+    let stride = usize::try_from(size[0])
+        .ok()
+        .and_then(|w| w.checked_mul(4))
+        .ok_or(PictureError::CanvasTooLarge)?;
+    let stride_i32 = i32::try_from(stride).map_err(|_| PictureError::CanvasTooLarge)?;
+    let len = stride
+        .checked_mul(usize::try_from(size[1]).map_err(|_| PictureError::CanvasTooLarge)?)
+        .ok_or(PictureError::CanvasTooLarge)?;
+    buffer.resize(len, 0);
+    // SAFETY: `buffer` holds `len` bytes, `height` rows of `stride`, the
+    // RGBA picture's size checked above; libwebp writes no further.
+    let written = unsafe {
+        libwebp_sys::WebPDecodeRGBAInto(
+            bytes.as_ptr(),
+            bytes.len(),
+            buffer.as_mut_ptr(),
+            len,
+            stride_i32,
+        )
+    };
+    if written.is_null() {
+        return Err(PictureError::WebpDecode);
+    }
+    Ok(4)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn decode_still(bytes: &[u8], size: [u32; 2], buffer: &mut Vec<u8>) -> Result<usize, PictureError> {
+    let mut decoder = image_webp::WebPDecoder::new(std::io::Cursor::new(bytes))?;
+    if decoder.dimensions() != (size[0], size[1]) {
+        return Err(PictureError::FrameSize);
+    }
+    let channels = if decoder.has_alpha() { 4 } else { 3 };
+    let len = decoder
+        .output_buffer_size()
+        .ok_or(PictureError::CanvasTooLarge)?;
+    buffer.resize(len, 0);
+    decoder.read_image(buffer)?;
+    Ok(channels)
 }
 
 impl PngFrames<'_> {
@@ -685,7 +790,7 @@ pub fn drawn_size(bytes: &[u8], frame: usize, canvas: [i32; 2]) -> Option<[i32; 
 
 /// The picture equivalent of the RA2 constructor's largest SHP frame.
 /// Stream the composited frames once. The first equal-area frame wins.
-pub(crate) fn largest_drawn_frame(bytes: &[u8], canvas: [i32; 2]) -> Option<i32> {
+pub fn largest_drawn_frame(bytes: &[u8], canvas: [i32; 2]) -> Option<i32> {
     let mut stream = FrameStream::new(bytes).ok()?;
     let size = stream.size();
     let (canvas, scale) = drawn_canvas(size, canvas)?;
@@ -836,8 +941,8 @@ pub fn encode_timed_frames(
 
 /// An RGBA PNG of `width` x `height`, with `frames` APNG frames when some,
 /// for tests of picture readers.
-#[cfg(test)]
-pub(crate) fn test_picture(width: u32, height: u32, frames: Option<u32>) -> Vec<u8> {
+#[cfg(any(test, feature = "test-support"))]
+pub fn test_picture(width: u32, height: u32, frames: Option<u32>) -> Vec<u8> {
     let mut bytes = Vec::new();
     let mut encoder = png::Encoder::new(&mut bytes, width, height);
     encoder.set_color(png::ColorType::Rgba);
@@ -861,8 +966,8 @@ pub(crate) fn test_picture(width: u32, height: u32, frames: Option<u32>) -> Vec<
 /// tests of picture readers; `image-webp` encodes stills only, so the
 /// animation container is assembled here (WebP container spec, `VP8X`,
 /// `ANIM`, `ANMF`).
-#[cfg(test)]
-pub(crate) fn test_webp(canvas: [u32; 2], frames: &[([u32; 4], u8, Vec<u8>)]) -> Vec<u8> {
+#[cfg(any(test, feature = "test-support"))]
+pub fn test_webp(canvas: [u32; 2], frames: &[([u32; 4], u8, Vec<u8>)]) -> Vec<u8> {
     let still = |[_, _, width, height]: [u32; 4], rgba: &[u8]| {
         let mut bytes = Vec::new();
         image_webp::WebPEncoder::new(&mut bytes)
@@ -934,6 +1039,25 @@ mod tests {
         let mut stream = FrameStream::new(&still).unwrap();
         stream.next_frame().unwrap().unwrap();
         assert_eq!(stream.delay_ms(), None);
+    }
+
+    /// The warm-up decodes for real, so it fills libwebp's tables: the
+    /// lossless picture is the gradient cwebp was given, pixel (x, y) being
+    /// (16x, 16y, 8(x + y), xy).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn libwebp_decodes_its_warm_up_pictures() {
+        let mut buffer = Vec::new();
+        assert_eq!(
+            libwebp_rgba(&WARM_LOSSY_ALPHA, [16, 16], &mut buffer).unwrap(),
+            4
+        );
+        assert_eq!(
+            libwebp_rgba(&WARM_LOSSLESS, [16, 16], &mut buffer).unwrap(),
+            4
+        );
+        let at = (2 * 16 + 3) * 4;
+        assert_eq!(&buffer[at..at + 4], &[48, 32, 40, 6]);
     }
 
     /// A still WebP reads as one frame with its pixels and alpha as stored,

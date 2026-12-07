@@ -7,6 +7,12 @@
       "sha256": "7b115c6f8a66cf4cf819b3f623d2ebe907e0fdcafa604165cc3971ee4b6f0c9c",
       "size": 42
     },
+    "linux-arm64": {
+      "key": "releases/v1.2.3/vera20k-1.2.3-linux-arm64.AppImage",
+      "name": "vera20k-1.2.3-linux-arm64.AppImage",
+      "sha256": "9b5de2c3c1ba91373e64a04b4b22ff8888545d153e08dd0bc2e40da0b7bdb6b0",
+      "size": 44
+    },
     "macos": {
       "key": "releases/v1.2.3/vera20k-1.2.3-macos-arm64.dmg",
       "name": "vera20k-1.2.3-macos-arm64.dmg",
@@ -35,7 +41,7 @@
     "Update downloads the release with progress, installs it and restarts VERA20K."
   ],
   "tag": "v1.2.3",
-  "update_key": "9RgFMsR6olA58x544bkCwjNUbEhkc3SA0i6qaKB8qK4=",
+  "update_key": "G6jTBT4F7HZ+4Bp2FSFJ1Op3NP34Evui3WHGyJl0GrE=",
   "updater": 1,
   "version": "1.2.3"
 }

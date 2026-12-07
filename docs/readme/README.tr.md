@@ -32,6 +32,8 @@ Takıldınız mı? [Yardım sayfasına](https://vera20k.org/tr/help) göz atın.
 
 Nintendo Switch kullanıyorsanız chumenzuoguai'nin resmî olmayan [homebrew sürümünü](https://gitee.com/chumenzuoguai/vera20k-switch/releases) deneyin.
 
+HarmonyOS PC kullanıyorsanız IChuJianI'nin resmî olmayan [HRA20K sürümünü](https://github.com/IChuJianI/HRA20K/releases) deneyin.
+
 ## Durum
 
 Çatışma modu ile yerel ağ ve internet maçları çalışıyor. VERA20K'de diziliş emirleri, arazi deformasyonu ve RA2 modu gibi orijinal oyunda hiç olmayan özellikler de var. Modlar ve haritalar [Wasm modülleriyle](../en/wasm-modules/guide.md) kendi kodlarını da ekleyebilir. Kampanyalar henüz bitmedi. Sırada onları bitirmek, büyük savaşları eski bilgisayarlarda da akıcı hale getirmek ve yeni oyun modları ve özellikler eklemek var. Ayrıca hataları düzeltmek, rastgele harita oluşturucuyu geliştirmek ve özellikle çok oyunculu oyun için arayüzü iyileştirmek istiyoruz.
@@ -137,8 +139,8 @@ Katkıda bulunanlara ödeme yöntemleri:
 <p>
   <img src="../images/cnc-vietnam.webp" width="64" height="64" align="left" alt="Command &amp; Conquer Vietnam (YouTube)">
   Command &amp; Conquer Vietnam kanalında VERA20K tanıtılıyor.<br>
-  <a href="https://www.youtube.com/watch?v=njpQRCTZ_MY">Arctic Circle 30 haritasında 1 oyuncuya karşı 29 Brutal yapay zekâ</a><br>
-  <a href="https://www.youtube.com/watch?v=7r_z_7w0InA&amp;t=1440s">Survival Fortress 5.0</a><br>
+  <a href="https://www.youtube.com/watch?v=njpQRCTZ_MY">Arctic Circle 30 haritasında 1 oyuncuya karşı 29 Brutal yapay zekâ</a>&nbsp;·
+  <a href="https://www.youtube.com/watch?v=7r_z_7w0InA&amp;t=1440s">Survival Fortress 5.0</a>&nbsp;·
   <a href="https://www.youtube.com/watch?v=wHDX_ixacF0&amp;t=329s">FlyingZ Elite Survival Map</a><br clear="all">
 </p>
 

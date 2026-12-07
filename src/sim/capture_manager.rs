@@ -760,6 +760,18 @@ impl MindControlLink {
         self.controller.is_some() || self.permanent
     }
 
+    /// Whether a ring anim (`+0x2C8`) is attached, whose visibility the
+    /// disguise update sets ([`update_disguise_ring_visibility`]).
+    pub(crate) fn has_ring_anim(&self) -> bool {
+        self.ring_anim.is_some()
+    }
+
+    /// Tests: hold `anim` as the ring anim (`+0x2C8`) without spawning it.
+    #[cfg(test)]
+    pub(crate) fn set_ring_anim_for_test(&mut self, anim: Option<AnimId>) {
+        self.ring_anim = anim;
+    }
+
     /// `+0x2C0` MindControlledBy alone, which the deploy and repack tests
     /// read (`0x00700ED0`, `0x00449C15`, `0x0044F614`, `0x00449D50`).
     pub fn controller(&self) -> Option<u64> {

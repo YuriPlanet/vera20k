@@ -22,6 +22,7 @@ pub(crate) mod buddy;
 pub(crate) mod leaf;
 mod live_service;
 pub(super) use live_service::match_returned;
+pub(crate) use live_service::LauncherSignIn;
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 pub(crate) use live_service::{gallery_categories_get, lobby_get};

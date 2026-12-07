@@ -496,11 +496,7 @@ pub fn native_assign_cooperative_launch_starts(
         starts,
         &preassignment,
         human_start_spots,
-        session
-            .humans
-            .iter()
-            .filter(|human| !human.is_observer())
-            .count(),
+        session.pre_fill_house_roster().nonobserver_human_count(),
         rng,
     )
     .expect("test fixtures seat every human in the map's human start spots")

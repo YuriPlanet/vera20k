@@ -29,6 +29,8 @@ VERA20K 由玩家打造、为玩家而做，项目的方向由玩家说了算。
 
 想在 Nintendo Switch 上玩？可以试试 chumenzuoguai 制作的非官方[自制软件移植版](https://gitee.com/chumenzuoguai/vera20k-switch/releases)。
 
+想在鸿蒙电脑上玩？可以试试 IChuJianI 制作的非官方 [HRA20K 移植版](https://github.com/IChuJianI/HRA20K/releases)。
+
 ## 现状
 
 遭遇战、局域网和在线对战都已经能玩，VERA20K 还有不少原版没有的功能，比如阵型指令、地形变形和 RA2 模式。模组和地图还可以用 [Wasm 模块](../zh-CN/wasm-modules/guide.md)加入自己的代码。战役还没做完。接下来我们想把战役做完，让大规模战斗在旧电脑上也能流畅运行，再加入新的游戏模式和功能。我们还想修复 bug，改进随机地图生成器，并把界面做得更好，尤其是多人游戏的界面。
@@ -128,8 +130,8 @@ VERA20K 默认使用《尤里的复仇》原版规则。你可以在 **Options**
 <p>
   <img src="../images/cnc-vietnam.webp" width="64" height="64" align="left" alt="Command &amp; Conquer Vietnam (YouTube)">
   Command &amp; Conquer Vietnam 频道介绍了 VERA20K。<br>
-  <a href="https://www.youtube.com/watch?v=njpQRCTZ_MY">Arctic Circle 30：1 对 29 个冷酷 AI</a><br>
-  <a href="https://www.youtube.com/watch?v=7r_z_7w0InA&amp;t=1440s">Survival Fortress 5.0</a><br>
+  <a href="https://www.youtube.com/watch?v=njpQRCTZ_MY">Arctic Circle 30：1 对 29 个冷酷 AI</a>&nbsp;·
+  <a href="https://www.youtube.com/watch?v=7r_z_7w0InA&amp;t=1440s">Survival Fortress 5.0</a>&nbsp;·
   <a href="https://www.youtube.com/watch?v=wHDX_ixacF0&amp;t=329s">FlyingZ Elite Survival Map</a><br clear="all">
 </p>
 

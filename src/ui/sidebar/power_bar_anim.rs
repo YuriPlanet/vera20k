@@ -50,7 +50,7 @@ impl PowerBarAnimState {
     /// MouseSave5BE715 copies the retained state without pausing Flash. Its
     /// opaque timer words are not semantic fields. The existing Rust draw path
     /// rebuilds meter commands from this owner, without a native dirty latch.
-    pub(crate) fn saved(&self) -> SavedPowerBar {
+    pub fn saved(&self) -> SavedPowerBar {
         SavedPowerBar {
             counts_surplus_output_drain: self.counts,
             cached_output: self.cached_output,
@@ -64,7 +64,7 @@ impl PowerBarAnimState {
     /// Prepare the incoming Power owner before mutating a live app. Ordinary
     /// own writers keep nonnegative bands and Flash0..10. A resize may leave
     /// more bands than today's capacity; caches and timer words stay verbatim.
-    pub(crate) fn from_saved(saved: SavedPowerBar) -> Result<Self, SavedLocalViewError> {
+    pub fn from_saved(saved: SavedPowerBar) -> Result<Self, SavedLocalViewError> {
         if saved
             .counts_surplus_output_drain
             .iter()
@@ -99,7 +99,7 @@ impl PowerBarAnimState {
 
     /// SidebarNoInit6A4F89..94 rearms only slide, preserving the loaded Flash,
     /// bands, caches and active flag. Use the same effective HUD clock as AI.
-    pub(crate) fn reanchor_after_load(&mut self, wall_ms: u64) {
+    pub fn reanchor_after_load(&mut self, wall_ms: u64) {
         self.slide_timer.start(((wall_ms as u32) >> 4) as i32, 0);
     }
 
@@ -142,7 +142,7 @@ impl PowerBarAnimState {
 
     /// One Sidebar Action visit (`63FEA0..640385`, called at `6A7B0A`);
     /// the caller runs as many as the pass holds
-    /// ([`crate::app::presentation::sidebar_gadgets::sidebar_action_visits`]),
+    /// (the app's `presentation::sidebar_gadgets::sidebar_action_visits`),
     /// with its wall clock. The rated-list read runs only after the native
     /// unchanged/idle return.
     pub fn update(

@@ -6,12 +6,12 @@
 
 pub mod choose_map_page;
 mod layout;
-pub(crate) mod online_map_folders;
+pub mod online_map_folders;
 pub mod page;
 pub mod random_map_page;
 mod state;
 mod statics;
-pub(crate) use statics::SkirmishStatics;
+pub use statics::SkirmishStatics;
 
 pub use layout::{
     AdvancedField, CHOOSE_MAP_AUTHOR, CHOOSE_MAP_TITLE_KEY,
@@ -30,8 +30,8 @@ pub use layout::{
     compute_random_map_setup_layout, compute_saved_seed_layout, compute_setups_layout,
     random_map_setup_dropdown_rect, FRAMED_EDIT_TEXT_INSET,
 };
-pub(crate) use state::CountryMenuCatalog;
-pub(crate) use state::status_help_key_for_hover_with_catalog;
+pub use state::CountryMenuCatalog;
+pub use state::status_help_key_for_hover_with_catalog;
 pub use state::{
     ADVANCED_RANGE, AcceptOutcome, CUSTOM_PRESET_SLOTS, ChooseMapContext, ChooseMapHoverTarget,
     ChooseMapModalState, ChooseMapPrompt, ChooseMapPromptAnswer, ChooseMapPromptButton,
@@ -60,4 +60,4 @@ pub use state::{
 };
 
 pub mod game_options;
-pub(crate) use state::saved_seed_browser;
+pub use state::saved_seed_browser;

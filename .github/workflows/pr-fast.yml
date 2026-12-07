@@ -10,7 +10,7 @@ name: Fast PR gate
 # - `test` (Rust gate) runs in parallel with `quick-checks` whenever Rust,
 #   Cargo, or frozen save fixtures change: workspace `cargo check` (libs and
 #   bins), architecture guards, frozen player save checks, and diff-scoped test
-#   groups.
+#   groups of each crate.
 #
 # Full cross-platform library tests remain in the manual platform workflows and
 # the nightly Release workflow.
@@ -33,8 +33,7 @@ jobs:
     outputs:
       run_rust: ${{ steps.plan.outputs.run_rust }}
       run_python_tools: ${{ steps.plan.outputs.run_python_tools }}
-      core_test_features: ${{ steps.plan.outputs.core_test_features }}
-      core_diff_filters: ${{ steps.plan.outputs.core_diff_filters }}
+      crate_test_runs: ${{ steps.plan.outputs.crate_test_runs }}
       client_guard_features: ${{ steps.plan.outputs.client_guard_features }}
       client_diff_filters: ${{ steps.plan.outputs.client_diff_filters }}
     steps:
@@ -113,8 +112,8 @@ jobs:
         run: |
           cargo test --locked -p vera20k --lib --features "$CLIENT_GUARD_FEATURES" --no-fail-fast -- \
             architecture_guards:: \
-            app::persistence::release_save_tests::every_frozen_save_has_a_load_case \
-            app::persistence::release_save_tests::current_writer_has_a_frozen_player_save
+            app::persistence::resource_load::release_save_tests::every_frozen_save_has_a_load_case \
+            app::persistence::resource_load::release_save_tests::current_writer_has_a_frozen_player_save
       - name: Changed client test groups
         if: needs.plan.outputs.client_diff_filters != ''
         env:
@@ -123,11 +122,22 @@ jobs:
         run: |
           read -r -a filters <<< "$CLIENT_DIFF_FILTERS"
           cargo test --locked -p vera20k --lib --features "$CLIENT_GUARD_FEATURES" --no-fail-fast -- "${filters[@]}"
-      - name: Changed core test groups
-        if: needs.plan.outputs.core_test_features != '' && needs.plan.outputs.core_diff_filters != ''
+      # One focused run per engine crate (vera20k-core and the crates split
+      # from it) whose test groups the PR touches; every run goes, then any
+      # failure fails the step.
+      - name: Changed engine test groups
+        if: needs.plan.outputs.crate_test_runs != '' && needs.plan.outputs.crate_test_runs != '[]'
         env:
-          CORE_TEST_FEATURES: ${{ needs.plan.outputs.core_test_features }}
-          CORE_DIFF_FILTERS: ${{ needs.plan.outputs.core_diff_filters }}
+          CRATE_TEST_RUNS: ${{ needs.plan.outputs.crate_test_runs }}
         run: |
-          read -r -a filters <<< "$CORE_DIFF_FILTERS"
-          cargo test --locked -p vera20k-core --lib --features "$CORE_TEST_FEATURES" --no-fail-fast -- "${filters[@]}"
+          # A plan that does not parse ends the step here instead of running nothing.
+          runs=$(python3 -c 'import json, sys
+          for run in json.loads(sys.argv[1]):
+              print(run["package"], run["features"], " ".join(run["filters"]), sep="\t")' "$CRATE_TEST_RUNS")
+          status=0
+          while IFS=$'\t' read -r package features filters; do
+            [ -n "$package" ] || continue
+            read -r -a filter_args <<< "$filters"
+            cargo test --locked -p "$package" --lib --features "$features" --no-fail-fast -- "${filter_args[@]}" < /dev/null || status=1
+          done <<< "$runs"
+          exit "$status"

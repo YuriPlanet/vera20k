@@ -13,12 +13,19 @@ A short map of the code. If it disagrees with the code, the code is right. Each 
 
 ## The code
 
-Source paths below are under `src/`. The workspace has two crates:
+Source paths below are under `src/`. The workspace has these crates:
 
-- `vera20k-core` (`src/Cargo.toml`) contains assets, rules, maps, simulation,
-  networking, shared utilities and the headless/skirmish entry points.
-- `vera20k` (`Cargo.toml`) contains the app, renderer, UI, audio, asset tools and
-  game executable. It re-exports core's modules.
+- `vera20k-util` (`src/util/Cargo.toml`) contains the shared utilities.
+- `vera20k-assets` (`src/assets/Cargo.toml`) contains the asset format readers.
+- `vera20k-core` (`src/Cargo.toml`) contains rules, maps, simulation, networking
+  and the headless/skirmish entry points. It re-exports util and assets.
+- `vera20k-i18n` (`src/i18n/Cargo.toml`) contains VERA's localized text.
+- `vera20k-ui` (`src/ui/Cargo.toml`) contains the menus' and sidebar's layout
+  and state.
+- `vera20k-audio` (`src/audio/Cargo.toml`) contains sound and music playback.
+- `vera20k-render` (`src/render/Cargo.toml`) contains the wgpu renderer.
+- `vera20k-asset-tools` (`src/asset_tools/Cargo.toml`) contains the asset inspection behind the `asset` program.
+- `vera20k` (`Cargo.toml`) contains the app and the game executable. It re-exports the other crates' modules.
 
 - `sim/` — all game state and deterministic gameplay.
 - `render/` — the wgpu renderer.
@@ -68,6 +75,7 @@ simulation, session and network command owners.
 - [Widescreen pictures](widescreen.md): a mod's or a player's own pictures for the `[VERA] WideMainMenu=` menus, score pages and loading screens.
 - [HD art](hd-art.md): the `[VERA] HdArt=` switch, AI-upscaled art over the wheel-zoomed battlefield and an HD sidebar (Page Up flips it).
 - [Opus sounds and music](opus-audio.md): a `<name>.opus` file plays in place of a sound, a music track or a taunt.
+- [WebM movies](webm-movies.md): a `<name>.webm` file (AV1 and Opus) plays in place of a Bink movie.
 - [End-game screens](ini-end-game-screens.md): the verdict card, its theme and the score page's own art.
 - [Ferry order](ferry.md): press J and click a drop spot to have a transport carry units there and come back for more.
 - [Formation line](formation-line.md): hold F and drag with the left button to line a group up along a drawn line.

@@ -390,7 +390,7 @@ impl VoxQueue {
 
     ///7529A0 marks the current entry done and optionally clears waiting
     ///queues. Unlike ResetAll7535D0, it preserves both nested depths.
-    pub(crate) fn stop_all(&mut self, clear_queues: bool) -> bool {
+    pub fn stop_all(&mut self, clear_queues: bool) -> bool {
         let had_current = self.current.is_some();
         if let Some(current) = self.current.take() {
             self.entry_states.insert(current.event, 2);

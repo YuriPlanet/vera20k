@@ -220,29 +220,49 @@ where
             }
             None => None,
         };
-        let (ra2_dir, map) = parse_probe_args(args.into_iter())?;
+        let probe = parse_probe_args(args.into_iter())?;
+        let service_url = probe
+            .service_url
+            .as_deref()
+            .map(|url| url.to_str().context("\"--service-url\" is not UTF-8"))
+            .transpose()?;
         let report = crate::app::spawn_probe::run_desktop(
-            ra2_dir.as_deref(),
-            map.as_deref(),
+            probe.ra2_dir.as_deref(),
+            probe.map.as_deref(),
             mod_switch.as_ref(),
             ares,
+            probe.room.as_deref(),
+            service_url,
         )?;
         Ok(serde_json::to_string(&report)?)
     })())
 }
 
+/// `--probe`'s paths: the game folder, the map, and an online room with the
+/// lobby to fetch its official rules from (docs/en/spawn.md "Online rooms").
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-fn parse_probe_args(
-    args: impl Iterator<Item = OsString>,
-) -> Result<(Option<PathBuf>, Option<PathBuf>)> {
-    const USAGE: &str = "usage: vera20k --probe [--ra2-dir <retail-directory>] [--map <map-file>]";
+#[derive(Debug, Default, PartialEq)]
+struct ProbeArgs {
+    ra2_dir: Option<PathBuf>,
+    map: Option<PathBuf>,
+    room: Option<PathBuf>,
+    service_url: Option<PathBuf>,
+}
+
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+fn parse_probe_args(args: impl Iterator<Item = OsString>) -> Result<ProbeArgs> {
+    const USAGE: &str = "usage: vera20k --probe [--ra2-dir <retail-directory>] [--map <map-file>] [--room <room-file> [--service-url <lobby>]]";
     let mut args = args;
-    let (mut ra2_dir, mut map) = (None, None);
+    let mut probe = ProbeArgs::default();
     while let Some(flag) = args.next() {
         let slot = if flag == OsStr::new("--ra2-dir") {
-            &mut ra2_dir
+            &mut probe.ra2_dir
         } else if flag == OsStr::new("--map") {
-            &mut map
+            &mut probe.map
+        } else if flag == OsStr::new("--room") {
+            &mut probe.room
+        } else if flag == OsStr::new("--service-url") {
+            &mut probe.service_url
         } else {
             bail!("unexpected probe argument {flag:?}; {USAGE}");
         };
@@ -252,7 +272,11 @@ fn parse_probe_args(
                 format!("{flag:?} needs a value; {USAGE}")
             })?));
     }
-    Ok((ra2_dir, map))
+    ensure!(
+        probe.service_url.is_none() || probe.room.is_some(),
+        "\"--service-url\" fetches a room's rules: give \"--room\" too; {USAGE}"
+    );
+    Ok(probe)
 }
 
 /// `vera20k --generate-map (--code <VR1-…> | --sed <file>) --output <path>`
@@ -1033,6 +1057,48 @@ mod tests {
                 PathBuf::from("m.yrm")
             )
         );
+    }
+
+    /// docs/en/spawn.md "Online rooms": the probe reads a room file, and
+    /// fetches its official rules only from a lobby it is given.
+    #[test]
+    fn probe_takes_a_room_and_the_lobby_that_has_its_rules() {
+        let args = |list: &[&str]| list.iter().map(OsString::from).collect::<Vec<_>>();
+        assert_eq!(
+            parse_probe_args(
+                args(&[
+                    "--room",
+                    "room.json",
+                    "--map",
+                    "spawnmap.ini",
+                    "--service-url",
+                    "https://lobby.example"
+                ])
+                .into_iter()
+            )
+            .unwrap(),
+            ProbeArgs {
+                ra2_dir: None,
+                map: Some("spawnmap.ini".into()),
+                room: Some("room.json".into()),
+                service_url: Some("https://lobby.example".into()),
+            }
+        );
+        assert_eq!(
+            parse_probe_args(args(&["--room", "room.json"]).into_iter()).unwrap(),
+            ProbeArgs {
+                room: Some("room.json".into()),
+                ..ProbeArgs::default()
+            }
+        );
+        for bad in [
+            &["--service-url", "https://lobby.example"][..],
+            &["--room"],
+            &["--room", "a.json", "--room", "b.json"],
+            &["--rooms", "room.json"],
+        ] {
+            assert!(parse_probe_args(args(bad).into_iter()).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

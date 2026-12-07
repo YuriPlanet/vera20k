@@ -45,6 +45,16 @@ struct TouchLog {
     /// Set by a reader that derives nothing from the objects its store calls
     /// broad ([`TouchLogs::note_kind`]): their hand-outs are not noted.
     narrow: bool,
+    /// For a store that notes by slot ([`TouchLogs::note_kind_at`]): each
+    /// slot's last id `ids` took from it and the take that was in, so a
+    /// slot's repeated hand-outs of one id are logged once per take. An
+    /// insert, a removal or a slot move can log the id again, which readers
+    /// take as they took repeats. Slots may move, so an entry speaks only for
+    /// its own id.
+    logged_at: Vec<(u64, u32)>,
+    /// The take the log is filling, from 1; entries of earlier ones are
+    /// stale.
+    take: u32,
 }
 
 impl TouchLog {
@@ -55,6 +65,8 @@ impl TouchLog {
             ids: Vec::new(),
             all: true,
             narrow: false,
+            logged_at: Vec::new(),
+            take: 1,
         }
     }
 
@@ -73,6 +85,26 @@ impl TouchLog {
         self.ids.push(id);
     }
 
+    /// [`Self::note`] of `id`, kept in `slot`: an id this take already
+    /// logged from that slot is not logged again.
+    fn note_at(&mut self, id: u64, slot: usize, broad: bool, stored: usize) {
+        if self.all || (broad && self.narrow) || self.ids.last() == Some(&id) {
+            return;
+        }
+        if self.logged_at.get(slot) == Some(&(id, self.take)) {
+            return;
+        }
+        if self.ids.len() > stored.saturating_mul(4) + 4096 {
+            self.note_all();
+            return;
+        }
+        self.ids.push(id);
+        if self.logged_at.len() <= slot {
+            self.logged_at.resize(slot + 1, (0, 0));
+        }
+        self.logged_at[slot] = (id, self.take);
+    }
+
     /// Note that every object may have changed.
     fn note_all(&mut self) {
         self.ids = Vec::new();
@@ -81,19 +113,15 @@ impl TouchLog {
 
     /// Take the log, leaving it empty.
     fn take(&mut self) -> Touched {
-        let log = std::mem::replace(
-            self,
-            Self {
-                ids: Vec::new(),
-                all: false,
-                narrow: self.narrow,
-            },
-        );
-        if log.all {
-            Touched::All
-        } else {
-            Touched::Ids(log.ids)
+        let ids = std::mem::take(&mut self.ids);
+        let all = std::mem::replace(&mut self.all, false);
+        // A new take, which no entry has logged in yet.
+        self.take = self.take.wrapping_add(1);
+        if self.take == 0 {
+            self.logged_at.clear();
+            self.take = 1;
         }
+        if all { Touched::All } else { Touched::Ids(ids) }
     }
 }
 
@@ -137,6 +165,19 @@ impl<const N: usize> TouchLogs<N> {
         }
         for log in &mut self.logs {
             log.note(id, broad, stored);
+        }
+    }
+
+    /// [`Self::note_kind`] by a store that keeps `id` in `slot`: each log
+    /// takes it once until its reader next takes the log, as a repeat tells
+    /// the reader nothing more.
+    pub(crate) fn note_kind_at(&mut self, id: u64, slot: usize, broad: bool, stored: usize) {
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            self.hand_outs += 1;
+        }
+        for log in &mut self.logs {
+            log.note_at(id, slot, broad, stored);
         }
     }
 

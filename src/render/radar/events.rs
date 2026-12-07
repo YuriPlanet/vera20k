@@ -312,7 +312,7 @@ fn native_decelerated_rotation_speed(current: f32, base: NativeF32Bits) -> f32 {
 /// The live event array plus the independent eight-cell review ring from
 /// `InitRadarEvent @ 0x0065FB80`. The live array is intentionally uncapped.
 #[derive(Debug)]
-pub(crate) struct ClientRadarEvents {
+pub struct ClientRadarEvents {
     events: Vec<ClientRadarEvent>,
     /// Erase visits since the last picture, including events with no draw colour.
     erased_outlines: Vec<[(i32, i32); 4]>,
@@ -380,7 +380,7 @@ impl ClientRadarEvents {
     /// Load660840 replaces the outgoing array without calling CreateRadarEvent
     /// or advancing it. PostLoad660C50 clears only the review ring. Validate
     /// before publication so a rejected save leaves the outgoing owner intact.
-    pub(crate) fn from_saved(saved: SavedRadarEvents) -> Result<Self, SavedRadarEventsError> {
+    pub fn from_saved(saved: SavedRadarEvents) -> Result<Self, SavedRadarEventsError> {
         let events = saved
             .events
             .into_iter()
@@ -619,14 +619,7 @@ impl ClientRadarEvents {
 
     /// The cell of the newest live base- or harvester-under-attack event:
     /// what the browser touch HUD points to when it is off the screen.
-    #[cfg_attr(
-        not(any(
-            target_os = "android",
-            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
-        )),
-        expect(dead_code, reason = "only the touch HUD reads it")
-    )]
-    pub(crate) fn newest_attack_cell(&self) -> Option<(u16, u16)> {
+    pub fn newest_attack_cell(&self) -> Option<(u16, u16)> {
         self.events
             .iter()
             .filter(|event| {
@@ -667,7 +660,7 @@ impl ClientRadarEvents {
 }
 
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum SavedRadarEventsError {
+pub enum SavedRadarEventsError {
     #[error("saved radar event {index} has a non-finite animation scalar")]
     NonFiniteAnimation { index: usize },
     #[error("save has no retained radar event array")]
@@ -677,8 +670,8 @@ pub(crate) enum SavedRadarEventsError {
 /// A live two-alert regression fixture built through the normal admission
 /// and animation owners. Native storage semantics come from Save6607D0 /
 /// Load660840; these Rust values are not native animation goldens.
-#[cfg(test)]
-pub(crate) fn saved_radar_fixture() -> SavedRadarEvents {
+#[cfg(any(test, feature = "test-support"))]
+pub fn saved_radar_fixture() -> SavedRadarEvents {
     let mut events = ClientRadarEvents::default();
     let config = RadarEventConfig::default();
     for (kind, cell, frame) in [

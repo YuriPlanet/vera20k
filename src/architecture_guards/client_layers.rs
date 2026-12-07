@@ -240,6 +240,7 @@ const CLIENT_LAYERS: &[(&str, Layer)] = &[
     ("app/shell_wol/test_service.rs", Layer::Services),
     ("app/sidebar_projection.rs", Layer::Presentation),
     ("app/spawn_probe.rs", Layer::Entry),
+    ("app/spawn_room.rs", Layer::Services),
     ("app/state.rs", Layer::Entry),
     ("app/telemetry_capture.rs", Layer::Entry),
     ("app/ui_modules/", Layer::Presentation),
@@ -257,7 +258,6 @@ const CLIENT_LAYERS: &[(&str, Layer)] = &[
     ("ui/", Layer::Ui),
     ("web.rs", Layer::Leaf),
     ("web/", Layer::Leaf),
-    ("web/graphics_loss.rs", Layer::Render),
     ("web/loop_wake.rs", Layer::Entry),
     ("web/sim_worker.rs", Layer::Render),
 ];
@@ -878,7 +878,6 @@ const LAYER_PINS: &[(&str, Layer, usize)] = &[
     ("app/ui_modules/paint.rs", Layer::Entry, 2),
     ("app/updater/mod.rs", Layer::Entry, 7),
     ("app/updater/notes.rs", Layer::Entry, 1),
-    ("web/graphics_loss.rs", Layer::Leaf, 1),
     ("web/sim_worker.rs", Layer::Match, 1),
 ];
 

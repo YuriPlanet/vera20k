@@ -31,6 +31,8 @@ VERA20K هو إعادة تنفيذ مفتوحة المصدر بلغة Rust لم�
 
 هل تلعب على Nintendo Switch؟ جرّب [نسخة homebrew غير رسمية](https://gitee.com/chumenzuoguai/vera20k-switch/releases) من chumenzuoguai.
 
+هل تلعب على حاسوب بنظام HarmonyOS؟ جرّب [نسخة HRA20K غير الرسمية](https://github.com/IChuJianI/HRA20K/releases) من IChuJianI.
+
 ## الحالة
 
 يعمل طور المناوشات ومباريات الشبكة المحلية والإنترنت، وفي VERA20K بالفعل ميزات لم تكن في اللعبة الأصلية، مثل أوامر التشكيل وتشوّه التضاريس ووضع RA2. ويمكن للتعديلات والخرائط أيضًا إضافة شيفرتها الخاصة عبر [وحدات Wasm](../en/wasm-modules/guide.md). أما الحملات فلم تكتمل بعد. نريد بعد ذلك إكمالها، وجعل المعارك الكبيرة تعمل جيدًا على الأجهزة الأقدم، وإضافة أطوار لعب وميزات جديدة. ونريد أيضًا إصلاح الأخطاء، وتحسين مولّد الخرائط العشوائية، وتطوير الواجهة، خاصةً للعب الجماعي.
@@ -132,8 +134,8 @@ cargo run --release --bin vera20k
 <p>
   <img src="../images/cnc-vietnam.webp" width="64" height="64" align="right" alt="Command &amp; Conquer Vietnam (YouTube)">
   تسلّط قناة Command &amp; Conquer Vietnam الضوء على VERA20K.<br>
-  <a href="https://www.youtube.com/watch?v=njpQRCTZ_MY">1 ضد 29 خصمًا من مستوى Brutal على خريطة Arctic Circle 30</a><br>
-  <a href="https://www.youtube.com/watch?v=7r_z_7w0InA&amp;t=1440s">Survival Fortress 5.0</a><br>
+  <a href="https://www.youtube.com/watch?v=njpQRCTZ_MY">1 ضد 29 خصمًا من مستوى Brutal على خريطة Arctic Circle 30</a>&rlm;&nbsp;·
+  <a href="https://www.youtube.com/watch?v=7r_z_7w0InA&amp;t=1440s">Survival Fortress 5.0</a>&rlm;&nbsp;·
   <a href="https://www.youtube.com/watch?v=wHDX_ixacF0&amp;t=329s">FlyingZ Elite Survival Map</a><br clear="all">
 </p>
 

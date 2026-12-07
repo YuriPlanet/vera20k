@@ -6,7 +6,7 @@ use super::surface_line::{MAX_ELLIPSE_RADIUS_PIXELS, SurfaceDraw, SurfaceLine, S
 use crate::util::native_x87::{NativeF64Bits, X87Chop53 as X, X87Value};
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct RadialIndicatorDraw {
+pub struct RadialIndicatorDraw {
     /// CoordsToClient2 plus tactical origin, in logical surface pixels.
     pub center: [i32; 2],
     /// Native +0x18 float radius. Superweapon rings can retain a fractional
@@ -37,7 +37,7 @@ fn div(a: X87Value, b: X87Value) -> X87Value {
 
 ///4569B9..4569DC. Use the existing numeric owner for the native f32 root
 /// and truncation; no fitted screen radius or new x87 implementation.
-pub(crate) fn radius_pixels(radius: f32, truncate_radius: bool) -> Option<i32> {
+pub fn radius_pixels(radius: f32, truncate_radius: bool) -> Option<i32> {
     let radius = X::load_f32(crate::util::native_x87::NativeF32Bits::from_bits(
         radius.to_bits(),
     ))
@@ -63,7 +63,7 @@ pub(crate) fn radius_pixels(radius: f32, truncate_radius: bool) -> Option<i32> {
 }
 
 impl RadialIndicatorDraw {
-    pub(crate) fn draws(self, clip: [i32; 4], mut emit: impl FnMut(SurfaceDraw)) {
+    pub fn draws(self, clip: [i32; 4], mut emit: impl FnMut(SurfaceDraw)) {
         let rx = if self.pixel_radius {
             X::load_f32(crate::util::native_x87::NativeF32Bits::from_bits(
                 self.radius.to_bits(),
@@ -167,6 +167,6 @@ impl RadialIndicatorDraw {
     }
 }
 
-#[cfg(all(test, any(tests_render_a_r, tests_app_presentation, tests_render_s_z)))]
+#[cfg(all(test, any(tests_render_a_r, tests_render_s_z)))]
 #[path = "radial_indicator_tests.rs"]
-pub(crate) mod tests;
+pub mod tests;

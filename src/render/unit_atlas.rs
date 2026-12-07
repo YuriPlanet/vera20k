@@ -26,7 +26,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 #[path = "unit_shadow_cache.rs"]
 mod shadow_cache;
-pub(crate) use shadow_cache::{UnitShadowPart, composite_mask_part};
+pub use shadow_cache::{UnitShadowPart, composite_mask_part};
 
 use crate::assets::asset_manager::AssetManager;
 use crate::assets::hva_file::HvaFile;
@@ -55,10 +55,10 @@ const UNIT_FACING_STEP: u8 = 8;
 const UNIT_FACING_BUCKETS: u16 = crate::render::vxl_raster::VOXEL_FACING_STEPS as u16;
 // Private atlas companion, never a native HVA frame. It preserves the existing
 // geometry when a prepared native shadow's runtime caller is unsupported.
-pub(crate) const LEGACY_SHADOW_FRAME: u32 = u32::MAX;
+pub const LEGACY_SHADOW_FRAME: u32 = u32::MAX;
 /// Unit73C468 separates the grounded composed mask from unmasked flight.
 /// This atlas discriminator never changes the HVA frame used by a shadow.
-pub(crate) const GROUNDED_SHADOW_FRAME_FLAG: u32 = 0x8000_0000;
+pub const GROUNDED_SHADOW_FRAME_FLAG: u32 = 0x8000_0000;
 /// Turret/barrel facing quantization step: 8 = 32 buckets (11.25° per bucket).
 ///
 /// Turret and barrel matrices go through the same 5-bit facing quantization as the
@@ -188,7 +188,7 @@ pub struct UnitAtlasPage {
 /// This excludes CPU caches, pose/slope caches, other atlases and driver overhead.
 /// The default is the receipt of an atlas never built: no sprites and no pages.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
-pub(crate) struct UnitAtlasStatistics {
+pub struct UnitAtlasStatistics {
     pub resident_sprite_count: usize,
     /// Sprites rasterized on first use since the atlas was made, including
     /// shadow sprites; this is not the number successfully admitted to pages.
@@ -198,7 +198,7 @@ pub(crate) struct UnitAtlasStatistics {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub(crate) struct UnitAtlasPageStatistics {
+pub struct UnitAtlasPageStatistics {
     pub extent: [u32; 3],
     pub format: &'static str,
     pub dimension: &'static str,
@@ -393,7 +393,7 @@ pub fn atlas_covers_world(
 
 /// Whether `atlas` has admitted every voxel model `objects` draw: the
 /// atlas check asks this of the objects whose look changed.
-pub(crate) fn atlas_covers_objects<'a>(
+pub fn atlas_covers_objects<'a>(
     atlas: Option<&UnitAtlas>,
     objects: impl Iterator<Item = &'a crate::sim::game_entity::GameEntity> + 'a,
     rules: Option<&'a RuleSet>,
@@ -469,13 +469,13 @@ impl UnitAtlas {
     /// uncached draw (706ED0) reads the actual Type at706F02 and its
     /// UseBuffer at+DAC. UnitClass can select this model through another
     /// type's UnloadingClass (73B4D8). A differing draw needs a style variant.
-    pub(crate) fn raster_style(&self, key: &UnitSpriteKey) -> Option<bool> {
+    pub fn raster_style(&self, key: &UnitSpriteKey) -> Option<bool> {
         self.models.get(&key.type_id).map(|model| model.use_buffer)
     }
 
     /// The pool bytes `key`'s image takes when the original caches it,
     /// drawing it first if no draw has asked for it yet.
-    pub(crate) fn pool_bytes(&self, key: &UnitSpriteKey) -> Option<u32> {
+    pub fn pool_bytes(&self, key: &UnitSpriteKey) -> Option<u32> {
         self.get(key)?;
         self.resident.borrow().pool_bytes.get(key).copied()
     }
@@ -529,22 +529,17 @@ impl UnitAtlas {
     /// VERA's HD voxels, VERA-only, experimental: whether the pictures drawn
     /// from now on (this frame's first draws included) also make their
     /// [`vxl_raster::VxlHd`] picture. `render_game` sets it before each
-    /// frame's first draws, on once the camera has zoomed in during this run
-    /// (it is not part of the HD art switch), so they show at once when it
-    /// zooms in again; pictures drawn before it was on stay native.
-    pub(crate) fn set_hd_voxels(&mut self, on: bool) {
+    /// frame's first draws, on once the camera has zoomed in or HD art has
+    /// been on during this run, so they show at once when it zooms in;
+    /// pictures drawn before it was on stay native.
+    pub fn set_hd_voxels(&mut self, on: bool) {
         self.hd_voxels = on;
     }
 
     /// Create the pages first-use draws opened and write the pictures drawn
     /// since the last upload. A frame calls this after building its objects
     /// and before drawing them; the queue writes land before its draws.
-    pub(crate) fn upload(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        batch: &BatchRenderer,
-    ) {
+    pub fn upload(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, batch: &BatchRenderer) {
         let resident = self.resident.get_mut();
         for &[width, height] in resident
             .page_sizes
@@ -632,7 +627,7 @@ impl UnitAtlas {
 
     /// Derive capture evidence from the actual resources. No simulation state
     /// or per-frame counters are maintained for this observation.
-    pub(crate) fn statistics(&self) -> anyhow::Result<UnitAtlasStatistics> {
+    pub fn statistics(&self) -> anyhow::Result<UnitAtlasStatistics> {
         let mut pages = Vec::with_capacity(self.pages.len());
         let mut total_texel_payload_bytes = 0_u64;
         for page in &self.pages {
@@ -1000,7 +995,7 @@ impl CachedUnitSprite {
 #[cfg(test)]
 use crate::rules::voxel_frame_catalog::voxel_image_id;
 use crate::rules::voxel_frame_catalog::{building_voxel_names, voxel_gun_basename};
-pub(crate) use crate::rules::voxel_frame_catalog::{
+pub use crate::rules::voxel_frame_catalog::{
     detect_hva_frame_count, seed_layers_for, unit_atlas_variants,
 };
 
@@ -1045,7 +1040,7 @@ fn insert_unit_layer_keys(
 /// `FireAngle=` target ([`crate::sim::game_entity::unlimbo_barrel_target`]),
 /// so the steps are those along that turn's short arc, `d32 - 8` of each
 /// heading.
-pub(crate) fn unit_barrel_pitches(fire_angle: i32) -> Vec<i8> {
+pub fn unit_barrel_pitches(fire_angle: i32) -> Vec<i8> {
     use crate::sim::game_entity::{BARREL_LEVEL, unlimbo_barrel_target};
     let arc = i32::from(unlimbo_barrel_target(fire_angle).wrapping_sub(BARREL_LEVEL) as i16);
     let mut pitches = Vec::new();
@@ -1188,8 +1183,8 @@ fn needed_unit_keys(
 /// its picture, as gamemd draws an image on its first cache miss. Map load
 /// and every tick whose world may hold a new model call this; a covered
 /// world costs one check per model.
-#[cfg(test)]
-pub(crate) fn admit_world_models(
+#[cfg(any(test, feature = "test-support"))]
+pub fn admit_world_models(
     atlas: &mut Option<UnitAtlas>,
     entities: &crate::sim::entity_store::EntityStore,
     asset_manager: &AssetManager,
@@ -1210,7 +1205,7 @@ pub(crate) fn admit_world_models(
 
 /// Admit the world's voxel models and the types a Wasm module's
 /// `ImageOverride` draws objects as (`Simulation::ext_module_images`).
-pub(crate) fn admit_world_and_image_models<'i>(
+pub fn admit_world_and_image_models<'i>(
     atlas: &mut Option<UnitAtlas>,
     entities: &crate::sim::entity_store::EntityStore,
     images: impl Iterator<Item = &'i str>,
@@ -1355,7 +1350,7 @@ fn part_native_draw_bounds(
 
 /// A voxel model's files, parsed once and shared by every sprite drawn from
 /// it. They are named by [`crate::rules::voxel_frame_catalog::voxel_image_id`].
-pub(crate) struct UnitModel {
+pub struct UnitModel {
     type_id: String,
     /// Buildings have an SHP hull and only fill their native gun slots.
     body: Option<VoxelPart>,
@@ -1372,7 +1367,7 @@ pub(crate) struct UnitModel {
 /// `type_id` draws a voxel shadow at all ([`ShadowModel::for_type`]), and if
 /// so whether its viewer is halved (`ConsideredAircraft=`), for a declared
 /// model's shadow.
-pub(crate) fn voxel_shadow_viewer(rules: &RuleSet, type_id: &str) -> Option<bool> {
+pub fn voxel_shadow_viewer(rules: &RuleSet, type_id: &str) -> Option<bool> {
     ShadowModel::for_type(rules, type_id).map(|shadow| shadow.considered_aircraft)
 }
 
@@ -1434,7 +1429,7 @@ struct GunParts {
 
 /// One hull raster per pose, shared by every indexed gun. Only requested gun
 /// pairs are rasterized; their parts share the result across layer keys.
-pub(crate) struct PoseParts {
+pub struct PoseParts {
     pose: (u32, u8, u8, Option<VxlSlopeBlend>),
     body: Option<VxlSprite>,
     guns: BTreeMap<i32, RenderedGunParts>,
@@ -1446,7 +1441,7 @@ struct RenderedGunParts {
 }
 
 impl UnitModel {
-    pub(crate) fn load(
+    pub fn load(
         asset_manager: &AssetManager,
         type_id: &str,
         rules: Option<&RuleSet>,
@@ -1524,7 +1519,7 @@ impl UnitModel {
     /// makes the parts' [`vxl_raster::VxlHd`] pictures
     /// ([`vxl_raster::render_vxl`]): the switch its unit atlas or pose cache
     /// keeps for the frame.
-    pub(crate) fn render(
+    pub fn render(
         &self,
         key: &UnitSpriteKey,
         vpl: Option<&VplFile>,
@@ -1540,7 +1535,7 @@ impl UnitModel {
     /// type's `UseBuffer=`. Shadows ignore the flag.
     /// `depth` is the shared depth map the draw reads and writes; None draws
     /// on a clear one.
-    pub(crate) fn render_depth_tested(
+    pub fn render_depth_tested(
         &self,
         key: &UnitSpriteKey,
         vpl: Option<&VplFile>,
@@ -1574,7 +1569,7 @@ impl UnitModel {
     /// independently of the selected model's own UseBuffer default.
     /// `depth` rasterizes the requested part, or each part of a Composite,
     /// on the shared depth map; the parts that only size its padding draw clear.
-    pub(crate) fn render_styled(
+    pub fn render_styled(
         &self,
         key: &UnitSpriteKey,
         vpl: Option<&VplFile>,
@@ -1735,7 +1730,7 @@ impl UnitModel {
     /// main voxel; one that never loaded leaves them at the constructor's
     /// zero (`0x00710C4E`). `depth_tested` is 0xB43180 at the draw; a
     /// drawer whose actual type has `UseBuffer=` always sets it.
-    pub(crate) fn render_pose(
+    pub fn render_pose(
         &self,
         key: &UnitSpriteKey,
         vpl: Option<&VplFile>,
@@ -1751,7 +1746,7 @@ impl UnitModel {
     /// [`Self::render_pose`] on a clear depth map, as an image for the GPU
     /// raster where the pose draws one part; a composite of several stays
     /// on the CPU.
-    pub(crate) fn pose_image(
+    pub fn pose_image(
         &self,
         key: &UnitSpriteKey,
         vpl: Option<&VplFile>,
@@ -1852,7 +1847,7 @@ impl UnitModel {
     /// Invalid indices omit the draw instead of native's unchecked access.
     /// `use_buffer` is 0xB43180 at the
     /// draw; the shadow ignores it.
-    pub(crate) fn render_tumble(
+    pub fn render_tumble(
         body: &VoxelPart,
         section: i32,
         matrix: glam::Mat4,
@@ -1879,7 +1874,7 @@ impl UnitModel {
 
     /// [`Self::render_tumble`] on a clear depth map, as images for the GPU
     /// raster.
-    pub(crate) fn tumble_images<'a>(
+    pub fn tumble_images<'a>(
         body: &'a VoxelPart,
         section: i32,
         matrix: glam::Mat4,
@@ -1911,7 +1906,7 @@ impl UnitModel {
     /// instead selects no HVA and separately renders its shadow. Neither
     /// stores the image: `use_buffer` is 0xB43180 at the draw, and `depth`
     /// the shared depth map it reads and writes (None: a clear one).
-    pub(crate) fn render_matrix(
+    pub fn render_matrix(
         &self,
         matrix: glam::Mat4,
         frame: u32,
@@ -1939,7 +1934,7 @@ impl UnitModel {
 
     /// [`Self::render_matrix`] on a clear depth map, as an image for the GPU
     /// raster.
-    pub(crate) fn matrix_image(
+    pub fn matrix_image(
         &self,
         matrix: glam::Mat4,
         frame: u32,
@@ -2298,10 +2293,10 @@ fn facing_config_for_layer(layer: VxlLayer) -> (u8, u16) {
 #[path = "unit_atlas_tests.rs"]
 mod tests;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl UnitAtlas {
     /// An atlas holding these pages, with no picture on them.
-    pub(crate) fn from_test_pages(pages: Vec<UnitAtlasPage>) -> Self {
+    pub fn from_test_pages(pages: Vec<UnitAtlasPage>) -> Self {
         let atlas = Self {
             pages,
             ..Self::new(8192)
@@ -2315,7 +2310,7 @@ impl UnitAtlas {
     }
 
     /// An atlas whose pictures sit at these entries, with no pages.
-    pub(crate) fn from_test_entries(entries: HashMap<UnitSpriteKey, UnitSpriteEntry>) -> Self {
+    pub fn from_test_entries(entries: HashMap<UnitSpriteKey, UnitSpriteEntry>) -> Self {
         let atlas = Self::new(8192);
         atlas.resident.borrow_mut().entries = entries.into_iter().collect();
         atlas
@@ -2339,7 +2334,7 @@ impl UnitAtlas {
     }
 
     /// Every key the admitted models draw, drawn yet or not.
-    pub(crate) fn admitted_keys(&self) -> HashSet<UnitSpriteKey> {
+    pub fn admitted_keys(&self) -> HashSet<UnitSpriteKey> {
         let resident = self.resident.borrow();
         resident
             .entries

@@ -620,6 +620,62 @@ fn shroud_current_sight_timer_gate_matches_original_signed_frame_cases() {
     }
 }
 
+/// A border's bounds from the rings' extents are its cells' bounds, whether
+/// or not they wrap round the coordinates, and a reused list holds only the
+/// latest border's cells, in spiral order.
+#[test]
+fn sight_border_bounds_are_the_bounds_of_its_cells() {
+    let mut cells = vec![(7, 7); 400];
+    let origins = [
+        (0, 0),
+        (4, 9),
+        (40, 3),
+        (40, 40),
+        (100, 200),
+        (32_760, 32_762),
+        (32_767, 0),
+        (32_768, 65_535),
+        (65_535, 65_535),
+    ];
+    for (x, y) in origins {
+        for z in [-2_000, 0, 1_000] {
+            for radius in -1..=13 {
+                for inner in -1..=9 {
+                    let last = radius.clamp(3, 11) as usize;
+                    let start = if inner <= 0 {
+                        0
+                    } else {
+                        REVEAL_RING_SIZES[inner.min(8) as usize - 1]
+                    };
+                    if start > REVEAL_RING_SIZES[last] {
+                        // The spiral has no such slice.
+                        continue;
+                    }
+                    let origin = (x, y, z);
+                    let bounds = sight_border_into(origin, radius, inner, &mut cells);
+                    let center = height_shifted_cell_origin(origin);
+                    let center = (center.0 as i16, center.1 as i16);
+                    let expected: Vec<(u16, u16)> = REVEAL_SPIRAL[start..REVEAL_RING_SIZES[last]]
+                        .iter()
+                        .map(|&(dx, dy)| {
+                            (
+                                center.0.wrapping_add(i16::from(dx)) as u16,
+                                center.1.wrapping_add(i16::from(dy)) as u16,
+                            )
+                        })
+                        .collect();
+                    assert_eq!(cells, expected, "{origin:?} {radius} {inner}");
+                    assert_eq!(
+                        bounds,
+                        CellBounds::of(&cells),
+                        "{origin:?} {radius} {inner}"
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// Consume the executed561910 table, including the radius11 border tail.
 /// Ring membership alone cannot establish native order or numeric identity.
 #[test]
