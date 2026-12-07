@@ -329,7 +329,7 @@ impl PlatformState {
         {
             use crate::web::pointer_lock;
             let wanted = cursor_clip_wanted(self.lock_applies(), self.focus.window_active())
-                && !crate::app::mobile_hud::active()
+                && !crate::touch_hud::active()
                 && pointer_lock::supported();
             let locked = pointer_lock::locked();
             if !wanted {
@@ -430,6 +430,7 @@ impl PlatformState {
         if lock_cursor && !self.pointer.confined && self.owns_pointer() {
             self.pointer.confined = true;
             self.apply_cursor_confinement();
+            return;
         }
         // The browser lets go of a locked pointer by itself (Escape, another
         // tab) while the lock stays chosen; a click in the game, which the

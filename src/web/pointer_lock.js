@@ -36,8 +36,12 @@ export function requestPointerLock(canvas) {
     const plain = () => {
         try { canvas.requestPointerLock()?.catch?.(() => {}); } catch {}
     };
+    if (isMac(navigator)) {
+        plain();
+        return;
+    }
     try {
-        const result = isMac(navigator) ? canvas.requestPointerLock() : canvas.requestPointerLock({ unadjustedMovement: true });
+        const result = canvas.requestPointerLock({ unadjustedMovement: true });
         result?.catch?.(error => {
             if (error?.name !== 'NotAllowedError' && !pointerLocked(canvas)) plain();
         });
