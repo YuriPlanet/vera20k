@@ -3965,6 +3965,7 @@ dependencies = [
  "typenum",
  "unicode-ident",
  "vera20k-relay-protocol",
+ "vera20k-util",
  "vera20k-wasm-ext",
  "wasm-bindgen",
  "wasm_sync",
@@ -4013,6 +4014,26 @@ dependencies = [
  "sha2",
  "thiserror 2.0.18",
  "zeroize",
+]
+
+[[package]]
+name = "vera20k-util"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "fixed",
+ "flate2",
+ "glam",
+ "js-sys",
+ "libc",
+ "log",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.18",
+ "wasm_sync",
+ "web-time",
+ "zip",
 ]
 
 [[package]]

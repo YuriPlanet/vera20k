@@ -32,6 +32,7 @@ pub mod bink_decode;
 pub mod bink_file;
 pub(crate) mod blowfish;
 pub mod client_install;
+pub mod mod_definition;
 pub mod csf_file;
 pub mod error;
 pub mod fnt_file;

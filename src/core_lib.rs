@@ -59,8 +59,9 @@ pub mod map;
 // Multiplayer — deterministic lockstep command transport.
 pub mod net;
 
-// Shared utilities — config, fixed-point math, color helpers.
-pub mod util;
+// Shared utilities — config, fixed-point math, color helpers. Its own crate,
+// `vera20k-util`; re-exported so `crate::util::...` paths stay as they were.
+pub use vera20k_util::util;
 
 /// Headless retail-scenario loading for parity runs (no GPU, no window).
 pub mod headless_scenario;

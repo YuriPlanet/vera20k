@@ -89,7 +89,7 @@ Das Dialogfeld „Karte generieren“, das in einem eigenen Thread generiert, un
 
 ```sh
 python3 -m unittest tools.tests.test_cargo_run
-python3 -m tools.cargo_run -- test -p vera20k-core --lib --features wasm util::file_system::tests
+python3 -m tools.cargo_run -- test -p vera20k-util --lib --features wasm util::file_system::tests
 python3 -m tools.cargo_run -- test -p vera20k-core --lib --features wasm assets::mix_archive::external::tests
 python3 -m tools.cargo_run -- test -p vera20k-core --lib --features wasm rules::voxel_asset_catalog::lazy_model::tests
 python3 -m tools.cargo_run -- test -p vera20k-core --lib --features wasm sim::parallel_web_tests

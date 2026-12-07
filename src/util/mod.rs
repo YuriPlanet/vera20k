@@ -27,7 +27,7 @@ pub mod phobos_launch;
 pub mod app_icon;
 #[cfg(target_os = "android")]
 pub mod lan_network;
-pub(crate) mod bit_span;
+pub mod bit_span;
 pub mod case_insensitive_path;
 pub mod config;
 pub mod direction;
@@ -50,15 +50,14 @@ pub mod legacy_crt_rng;
 pub mod lepton;
 pub mod logging;
 pub mod lookup_hash;
-pub mod mod_definition;
 pub mod mod_package;
 pub mod lzo;
-pub(crate) mod native_ballistics;
+pub mod native_ballistics;
 pub mod native_color;
-pub(crate) mod native_coord;
-pub(crate) mod native_heap;
-pub(crate) mod native_quaternion;
-pub(crate) mod native_random;
+pub mod native_coord;
+pub mod native_heap;
+pub mod native_quaternion;
+pub mod native_random;
 pub mod native_string;
 pub mod native_trig;
 pub mod native_x87;
@@ -70,16 +69,16 @@ pub mod rect;
 pub mod retail_pointer_sort;
 pub mod retail_trig;
 pub mod save_codec;
-pub(crate) mod sha1;
+pub mod sha1;
 pub mod sha256;
 pub mod transfer_digest;
 pub mod synced;
 pub mod single_instance;
-pub(crate) mod small_ids;
+pub mod small_ids;
 pub mod sparse;
 pub mod version;
 // Portable state hashing; `rules` and `sim` both fold identities through it.
-pub(crate) mod state_hasher;
+pub mod state_hasher;
 // pub mod color;
 
 pub mod native_file_time;
@@ -96,3 +95,8 @@ pub mod thread_stack;
 pub mod time;
 
 pub mod debug_checks;
+
+// Fixture files that library tests read from the checkout; other crates'
+// tests reach them through the `test-support` feature.
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_fixture;
