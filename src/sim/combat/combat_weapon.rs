@@ -1617,6 +1617,35 @@ pub(crate) fn occupied_reach_cells(obj: &ObjectType, rules: &RuleSet) -> i32 {
     half_foundation(obj).wrapping_add(rules.garrison_rules.occupy_weapon_range)
 }
 
+/// [`occupied_reach_cells`] times the occupants' best Range crate factor
+/// (VERA's Extra Upgrade Crates): a garrison of upgraded infantry reaches
+/// farther. Unchanged without one.
+pub(crate) fn occupied_reach_cells_upgraded(
+    building: &GameEntity,
+    obj: &ObjectType,
+    rules: &RuleSet,
+    entities: Option<&EntityStore>,
+) -> i32 {
+    let reach = occupied_reach_cells(obj, rules);
+    let Some(entities) = entities else {
+        return reach;
+    };
+    let factor = building
+        .passenger_role()
+        .occupants()
+        .ids()
+        .iter()
+        .filter_map(|id| entities.get(*id))
+        .filter(|occupant| occupant.seldom.crate_multipliers.has_range())
+        .map(|occupant| occupant.seldom.crate_multipliers.range_factor())
+        .fold(1.0_f64, f64::max);
+    if factor > 1.0 {
+        (f64::from(reach) * factor).min(f64::from(i32::MAX / 512)) as i32
+    } else {
+        reach
+    }
+}
+
 /// The occupant an occupied building ([`is_occupied`]) fires through,
 /// `Occupants[+0x69C]`, while that fire index is below the occupant count
 /// (`+0x694`). Past it, none: `BuildingClass::GetWeapon @ 0x004526F0` then

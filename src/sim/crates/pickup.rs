@@ -90,6 +90,22 @@ const POWERUP_NAPALM: usize = 5;
 const POWERUP_ICBM: usize = 12;
 const POWERUP_GAS: usize = 16;
 const POWERUP_TIBERIUM: usize = 17;
+/// VERA's Extra Upgrade Crates (`GameOptions::extra_upgrade_crates`): the
+/// residual slots their upgrades take, and the kind each stands for.
+const EXTRA_UPGRADE_SLOTS: [(usize, effects::UpgradeKind); 4] = [
+    (POWERUP_EXPLOSION, effects::UpgradeKind::Range),
+    (POWERUP_NAPALM, effects::UpgradeKind::RateOfFire),
+    (POWERUP_GAS, effects::UpgradeKind::Hp),
+    (POWERUP_TIBERIUM, effects::UpgradeKind::Healing),
+];
+
+/// The extra upgrade `slot` stands for while Extra Upgrade Crates is on.
+fn extra_upgrade_kind(extra_upgrades: bool, slot: usize) -> Option<effects::UpgradeKind> {
+    EXTRA_UPGRADE_SLOTS
+        .iter()
+        .find(|(each, _)| extra_upgrades && *each == slot)
+        .map(|(_, kind)| *kind)
+}
 /// The last slot the jump table at `0x004833C4` covers (`CMP EBX,0x11`).
 const LAST_DISPATCHED_SLOT: usize = 0x11;
 /// `[General] CrateRadius=`'s MCV pre-empt credit floor (`0x00481BCC`).
@@ -124,20 +140,24 @@ pub(super) fn select_pickup_outcome(
     overlay_id: Option<u8>,
     stored_selection: u8,
     policy: RulePolicy,
+    extra_upgrades: bool,
 ) -> PickupSelection {
     let mut powerup = usize::from(stored_selection);
     if powerup >= POWERUP_COUNT {
-        let total = rules
-            .powerups
-            .weights
-            .iter()
-            .copied()
-            .fold(0_i32, i32::wrapping_add);
+        // VERA's Extra Upgrade Crates give their slots Firepower's weight
+        // where the rules weight them 0 (retail weights all four 0).
+        let mut weights = rules.powerups.weights;
+        if extra_upgrades {
+            for (slot, _) in EXTRA_UPGRADE_SLOTS {
+                if weights[slot] <= 0 {
+                    weights[slot] = weights[POWERUP_FIREPOWER].max(0);
+                }
+            }
+        }
+        let total = weights.iter().copied().fold(0_i32, i32::wrapping_add);
         let draw = rng.next_range_i32_inclusive(1, total);
         let mut cumulative = 0_i32;
-        powerup = rules
-            .powerups
-            .weights
+        powerup = weights
             .iter()
             .position(|weight| {
                 cumulative = cumulative.wrapping_add(*weight);
@@ -252,6 +272,22 @@ fn play_crate_sound(
     ));
 }
 
+/// The crate pickup sound (the spoken "upgraded" line) of an upgrade kind:
+/// VERA's extra kinds borrow Armor's (HP, Healing) or Firepower's (Range,
+/// Rate of Fire).
+pub(crate) fn upgrade_crate_sound(rules: &RuleSet, kind: effects::UpgradeKind) -> Option<&str> {
+    let general = &rules.general;
+    match kind {
+        effects::UpgradeKind::Armor | effects::UpgradeKind::Hp | effects::UpgradeKind::Healing => {
+            general.crate_armour_sound.as_deref()
+        }
+        effects::UpgradeKind::Speed => general.crate_speed_sound.as_deref(),
+        effects::UpgradeKind::Firepower
+        | effects::UpgradeKind::Range
+        | effects::UpgradeKind::RateOfFire => general.crate_fire_sound.as_deref(),
+    }
+}
+
 /// `VoxClass::PlayEVA @ 0x00752700` of a stat-upgrade line when a changed
 /// object's owner is the local player; emitted per changed house for the
 /// app's local test. Retail `evamd.ini` defines none of the three names, so
@@ -271,7 +307,10 @@ fn announce_upgrade(
 /// `upgrade_limit` is VERA's Upgrade Crate Limit
 /// ([`ScenarioSession::upgrade_crate_limit`]): with it an actor takes an
 /// Armor, Speed or Firepower crate while below the limit's count of it,
-/// instead of only while its multiplier is still 1.0.
+/// instead of only while its multiplier is still 1.0. With
+/// `extra_upgrades` (VERA's Extra Upgrade Crates) the residual slots are
+/// upgrades an actor takes below the limit (once without one); Range and
+/// Rate of Fire need a weapon, and over water each reads Firepower's flag.
 ///
 /// [`ScenarioSession::upgrade_crate_limit`]: crate::sim::scenario_session::ScenarioSession::upgrade_crate_limit
 pub(crate) fn multiplayer_eligible_slot(
@@ -283,6 +322,7 @@ pub(crate) fn multiplayer_eligible_slot(
     land: u8,
     powerup: usize,
     upgrade_limit: Option<u16>,
+    extra_upgrades: bool,
 ) -> usize {
     let Some(actor) = entities.get(actor_id) else {
         return powerup;
@@ -368,15 +408,33 @@ pub(crate) fn multiplayer_eligible_slot(
             object.is_some_and(|object| object.trainable)
                 && !crate::sim::combat::veterancy::raw_is_elite(actor.veterancy.raw())
         }
-        _ => true,
+        slot => match extra_upgrade_kind(extra_upgrades, slot) {
+            None => true,
+            Some(kind) => {
+                actor.seldom.crate_multipliers.level(kind) < upgrade_limit.unwrap_or(1)
+                    && (!matches!(
+                        kind,
+                        effects::UpgradeKind::Range | effects::UpgradeKind::RateOfFire
+                    ) || object.is_some_and(|object| {
+                        crate::sim::combat::combat_weapon::is_armed(
+                            actor, object, entities, rules, interner,
+                        )
+                    }))
+            }
+        },
     };
     let mut slot = if eligible { powerup } else { POWERUP_MONEY };
+    let water_slot = if extra_upgrade_kind(extra_upgrades, slot).is_some() {
+        POWERUP_FIREPOWER
+    } else {
+        slot
+    };
     // `0x00481D52`: on Water the slot needs its over-water flag.
     if land == LandType::Water.as_index()
         && !rules
             .powerups
             .over_water
-            .get(slot)
+            .get(water_slot)
             .copied()
             .unwrap_or(false)
     {
@@ -551,6 +609,7 @@ pub(crate) fn pickup_crate(
         overlay_id,
         stored_selection,
         policy,
+        sim.session.extra_upgrade_crates(),
     );
     let mut powerup = selection.powerup;
     let mut preempted = false;
@@ -569,6 +628,7 @@ pub(crate) fn pickup_crate(
             land,
             powerup,
             sim.session.upgrade_crate_limit(),
+            sim.session.extra_upgrade_crates(),
         );
         // `0x00481D6B..0x00481D81`: game mode 4 counts the slot in the house's
         // statistics block (`0x00749020`). VERA runs no mode-4 session.
@@ -913,7 +973,36 @@ pub(crate) fn pickup_crate(
             // crate sound here, and retail weights all five to 0 so no
             // random pickup reaches them (a map's stored selection or a mod
             // can). Invulnerability (13), IonStorm (15) and Pod (18) have no
-            // native effect arm either.
+            // native effect arm either. VERA's Extra Upgrade Crates take
+            // four of them: they announce and sound as the Armor (HP,
+            // Healing) or Firepower (Range, Rate of Fire) arm.
+            slot if extra_upgrade_kind(sim.session.extra_upgrade_crates(), slot).is_some() => {
+                let kind = extra_upgrade_kind(true, slot).expect("an extra upgrade slot");
+                let owners = effects::apply_extra_crate(
+                    &mut sim.substrate,
+                    rules,
+                    &sim.interner,
+                    center,
+                    radius,
+                    kind,
+                    sim.session.upgrade_crate_limit().unwrap_or(1),
+                );
+                let eva = match kind {
+                    effects::UpgradeKind::Hp | effects::UpgradeKind::Healing => {
+                        "EVA_UnitArmorUpgraded"
+                    }
+                    _ => "EVA_UnitFirePowerUpgraded",
+                };
+                announce_upgrade(&mut sim.sound_events, &owners, eva);
+                play_crate_sound(
+                    &mut sim.sound_events,
+                    rules,
+                    upgrade_crate_sound(rules, kind),
+                    Some(owner),
+                    cell,
+                    center,
+                );
+            }
             POWERUP_EXPLOSION => {
                 effects::apply_explosion_crate(
                     sim,
@@ -1197,6 +1286,7 @@ mod tests {
                 } else {
                     RulePolicy::stock_multiplayer()
                 },
+                false,
             );
             assert_eq!(
                 serde_json::json!([[selection.powerup, selection.solo_money]]),

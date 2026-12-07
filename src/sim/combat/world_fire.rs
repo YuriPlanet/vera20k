@@ -1563,6 +1563,10 @@ fn fireat_launch_aim(
 /// A passenger of an `OpenTopped=` transport (retail: `[BFRT]`) fires with
 /// `+0x82` set (`PerCellProcess 0x0051A45E`/`0x0073A75D` ->
 /// `SetInOpenTransport 0x00710470`), which takes the open-topped stage.
+///
+/// With VERA's Extra Upgrade Crates (`occupant_crates`), a garrison shot
+/// also carries the firing occupant's Firepower crate; gamemd reads the
+/// building's alone.
 fn fire_damage_stages(
     entities: &EntityStore,
     houses: &Houses,
@@ -1570,15 +1574,30 @@ fn fire_damage_stages(
     snap: &AttackerSnapshot,
     obj: &ObjectType,
     is_garrison: bool,
+    occupant_crates: bool,
 ) -> damage::attacker::FireDamageStages {
-    firepower_stages(
-        entities.get(snap.stable_id),
+    let firer = entities.get(snap.stable_id);
+    let mut stages = firepower_stages(
+        firer,
         houses,
         rules,
         Some(obj),
         self::veterancy::rank_from_u16(snap.veterancy),
         is_garrison,
-    )
+    );
+    if occupant_crates
+        && is_garrison
+        && let Some(occupant) = firer
+            .and_then(|building| super::combat_weapon::firing_occupant_id(building, obj))
+            .and_then(|id| entities.get(id))
+        && occupant.seldom.crate_multipliers.crate_firepower()
+            != crate::util::native_x87::NativeF64Bits::ONE
+    {
+        let value = f64::from_bits(stages.unit_firepower.bits())
+            * f64::from_bits(occupant.seldom.crate_multipliers.crate_firepower().bits());
+        stages.unit_firepower = crate::util::native_x87::NativeF64Bits::from_bits(value.to_bits());
+    }
+    stages
 }
 
 /// The firepower stages shared by FireAt's damage build and Phobos'
@@ -1639,7 +1658,7 @@ fn fireat_damage(
     weapon: &crate::rules::weapon_type::WeaponType,
     is_garrison: bool,
 ) -> i32 {
-    let stages = fire_damage_stages(entities, houses, rules, snap, obj, is_garrison);
+    let stages = fire_damage_stages(entities, houses, rules, snap, obj, is_garrison, false);
     damage::attacker::fire_damage(weapon.damage, weapon.fire_damage_zeroed(), &stages)
 }
 
@@ -1950,7 +1969,15 @@ pub(crate) fn snapshot_get_rof(
                     house.rof_bias()
                 }),
             // With the Wasm module `ROFMultiplier` modifiers composed on.
-            ae_rof: firer.map_or(1.0, |entity| entity.effect_rof_multiplier()),
+            // VERA's Extra Upgrade Crates: times the Rate of Fire crates'
+            // factor, exactly 1.0 without one; an occupied building fires
+            // through its occupant, whose crates count.
+            ae_rof: firer.map_or(1.0, |entity| {
+                let upgraded = super::combat_weapon::firing_occupant_id(entity, obj)
+                    .and_then(|id| substrate.entities.get(id))
+                    .unwrap_or(entity);
+                entity.effect_rof_multiplier() * upgraded.seldom.crate_multipliers.rof_factor()
+            }),
             // None describes the unpatched kernel, so a game without Ares
             // keeps the stock building-ammo shortcut and no FMUL.
             attached_rof: rules.ares().then(|| {
@@ -2359,6 +2386,7 @@ pub(super) fn emit_admitted_fire(
         snap,
         obj,
         is_garrison,
+        world.session.extra_upgrade_crates(),
     );
     let base_damage =
         damage::attacker::fire_damage(weapon.damage, weapon.fire_damage_zeroed(), &damage_stages);

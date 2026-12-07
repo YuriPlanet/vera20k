@@ -102,6 +102,13 @@ pub struct GameOptions {
     /// [`ScenarioSession::upgrade_crate_limit`](crate::sim::scenario_session::ScenarioSession::upgrade_crate_limit).
     #[serde(default)]
     pub upgrade_crate_limit: u16,
+    /// VERA's Extra Upgrade Crates, an option gamemd never had: Range, Rate
+    /// of Fire, HP and Healing upgrade crates take the crate slots retail
+    /// weights 0 (Explosion, Napalm, Gas, Tiberium), at Firepower's weight.
+    /// Read through
+    /// [`ScenarioSession::extra_upgrade_crates`](crate::sim::scenario_session::ScenarioSession::extra_upgrade_crates).
+    #[serde(default)]
+    pub extra_upgrade_crates: bool,
     /// Alliances can be changed mid-game. Rules+0x14BB (YR addition). VERA's
     /// room sets it per match with its In-game Allying checkbox.
     pub ally_change_allowed: bool,
@@ -160,6 +167,7 @@ impl Default for GameOptions {
             harvester_truce: false,
             no_harvester_auto_attack: false,
             upgrade_crate_limit: 0,
+            extra_upgrade_crates: false,
             ally_change_allowed: true,
             bans: RoomBans::default(),
             starting_credits: 10000,

@@ -474,6 +474,39 @@ pub(in crate::sim::world) fn house_heals(
         .any(|infantry| house_heal_count(houses, entity, object, frame, rules, infantry).is_some())
 }
 
+/// VERA's Extra Upgrade Crates: the Healing crates of the occupants and
+/// passengers `host` holds, healed through it ([`self_heal_step`]).
+fn heal_upgraded_riders(
+    interner: &StringInterner,
+    substrate: &mut ObjectSubstrate,
+    host: u64,
+    rules: &RuleSet,
+) {
+    let Some(entity) = substrate.entities.get(host) else {
+        return;
+    };
+    let mut riders: Vec<u64> = entity.passenger_role().occupants().ids().to_vec();
+    if let Some(cargo) = entity.passenger_role().cargo() {
+        riders.extend_from_slice(cargo.passengers());
+    }
+    for rider in riders {
+        let Some(rider) = substrate.entities.get_mut(rider) else {
+            continue;
+        };
+        let Some(strength) = interner
+            .object_type(rider.type_ref(), rules)
+            .map(|object| object.strength)
+        else {
+            continue;
+        };
+        let current = rider.health.current();
+        let amount = rider.seldom.crate_multipliers.heal_amount(strength);
+        if amount > 0 && current > 0 && current < strength {
+            rider.health.heal(amount.min(strength - current));
+        }
+    }
+}
+
 /// The self-heal pulse of `TechnoClass::AI_Update @ 0x006FA743..0x006FA757`:
 /// when the eligibility virtual (`vtable+0x294` → `FUN_0070BE80`) holds,
 /// `Health += 1` — a raw `INC` on `+0x6C`, no amount key. Ares adds its
@@ -495,6 +528,14 @@ pub(super) fn self_heal_step(
     id: u64,
     rules: &RuleSet,
 ) -> bool {
+    // VERA's Extra Upgrade Crates heal their Healing crates' share every
+    // `HEAL_PERIOD` frames. Riders in limbo (garrison occupants,
+    // passengers) get no update of their own: their host heals them.
+    let crate_heal_frame = session.extra_upgrade_crates()
+        && session.binary_frame() % crate::sim::crates::HEAL_PERIOD == 0;
+    if crate_heal_frame {
+        heal_upgraded_riders(interner, substrate, id, rules);
+    }
     let Some(entity) = substrate.entities.get(id) else {
         return false;
     };
@@ -530,6 +571,17 @@ pub(super) fn self_heal_step(
                 ),
         )
     };
+    let current = entity.health.current();
+    let crate_heal = if crate_heal_frame && current > 0 && current < object.strength {
+        entity
+            .seldom
+            .crate_multipliers
+            .heal_amount(object.strength)
+            .min(object.strength - current)
+    } else {
+        0
+    };
+    let amount = amount.saturating_add(crate_heal);
     if amount == 0 {
         return false;
     }

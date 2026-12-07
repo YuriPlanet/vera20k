@@ -479,3 +479,140 @@ fn combined_absorber_and_garrison_save_firing_order_then_unload_separate_lists()
     assert!(!scene.actor(first).lifecycle.in_limbo());
     assert_eq!(scene.output("Americans"), 350);
 }
+
+/// VERA's Extra Upgrade Crates on garrisoned and carried infantry: Range
+/// widens a garrison's reach, Rate of Fire and Firepower count from the
+/// firing occupant, and Healing heals riders through their host.
+mod extra_upgrade_crates {
+    use super::*;
+    use crate::sim::crates::UpgradeKind;
+
+    const OCCUPIABLE: &str = "[YAPOWR]\nCanBeOccupied=yes\nCanOccupyFire=yes\nMaxNumberOccupants=5\nCanPassiveAquire=no\n";
+
+    fn extra_upgrade_crates(scene: &mut Scene) {
+        scene
+            .0
+            .simulation
+            .session
+            .game_options_mut_for_test()
+            .extra_upgrade_crates = true;
+    }
+
+    /// A reactor garrisoned by one GI, `setup` applied to the GI.
+    fn garrison(setup: impl FnOnce(&mut GameEntity)) -> Option<(Scene, u64, u64)> {
+        let mut scene = Scene::new(OCCUPIABLE)?;
+        extra_upgrade_crates(&mut scene);
+        let reactor = scene.spawn("YAPOWR", "Americans", (16, 14));
+        let gi = scene.enter("E1", "Americans", reactor, true);
+        setup(scene.0.simulation.substrate.entities.get_mut(gi).unwrap());
+        Some((scene, reactor, gi))
+    }
+
+    /// Shots of `building` at `target` within `frames`.
+    fn shots(scene: &mut Scene, building: u64, target: u64, frames: usize) -> usize {
+        scene.command(
+            "Americans",
+            Command::Attack {
+                attacker_id: building,
+                target_id: target,
+            },
+        );
+        (0..frames)
+            .map(|_| {
+                scene
+                    .frame()
+                    .fire_events
+                    .iter()
+                    .filter(|shot| shot.attacker_id == building)
+                    .count()
+            })
+            .sum()
+    }
+
+    #[test]
+    fn a_range_upgraded_garrison_reaches_past_occupy_weapon_range() {
+        for (level, reaches) in [(0, false), (4, true)] {
+            let Some((mut scene, reactor, _)) = garrison(|gi| {
+                gi.seldom
+                    .crate_multipliers
+                    .set_level_for_test(UpgradeKind::Range, level)
+            }) else {
+                return;
+            };
+            // ~9.5 cells: past OccupyWeaponRange=5 (+1), inside twice that.
+            let target = scene.spawn("SMCV", "Russians", (26, 14));
+            assert_eq!(
+                shots(&mut scene, reactor, target, 120) > 0,
+                reaches,
+                "range level {level}"
+            );
+        }
+    }
+
+    #[test]
+    fn rate_of_fire_and_firepower_crates_count_from_the_garrison() {
+        let mut fired = Vec::new();
+        let mut damage = Vec::new();
+        for upgraded in [false, true] {
+            let Some((mut scene, reactor, _)) = garrison(|gi| {
+                if upgraded {
+                    let crates = &mut gi.seldom.crate_multipliers;
+                    crates.set_level_for_test(UpgradeKind::RateOfFire, 4);
+                    crates.set_firepower_multiplier_for_test(
+                        crate::util::native_x87::NativeF64Bits::from_bits(2.0_f64.to_bits()),
+                    );
+                }
+            }) else {
+                return;
+            };
+            let target = scene.spawn("SMCV", "Russians", (21, 14));
+            let before = scene.actor(target).health.current();
+            fired.push(shots(&mut scene, reactor, target, 300));
+            damage.push(before - scene.actor(target).health.current());
+        }
+        assert!(fired[1] > fired[0], "shots {fired:?}");
+        let per_shot = |i: usize| damage[i] as f64 / fired[i].max(1) as f64;
+        assert!(
+            per_shot(1) > per_shot(0) * 1.5,
+            "damage {damage:?} shots {fired:?}"
+        );
+    }
+
+    #[test]
+    fn healing_crates_heal_in_a_garrison_a_transport_and_the_field() {
+        let Some((mut scene, _, gi)) = garrison(|gi| {
+            gi.seldom
+                .crate_multipliers
+                .set_level_for_test(UpgradeKind::Healing, 3);
+            gi.health.heal(-60);
+        }) else {
+            return;
+        };
+        let ifv = scene.spawn("FV", "Americans", (10, 20));
+        let rider = scene.enter("E1", "Americans", ifv, false);
+        let walker = scene.spawn("E1", "Americans", (8, 8));
+        for id in [rider, walker] {
+            let e = scene.0.simulation.substrate.entities.get_mut(id).unwrap();
+            e.seldom
+                .crate_multipliers
+                .set_level_for_test(UpgradeKind::Healing, 3);
+            e.health.heal(-60);
+        }
+        let ids = [gi, rider, walker];
+        let before = ids.map(|id| scene.actor(id).health.current());
+        for _ in 0..100 {
+            scene.frame();
+        }
+        assert!(scene.actor(gi).lifecycle.in_limbo());
+        assert!(scene.actor(rider).lifecycle.in_limbo());
+        // 3 crates heal 6% of 125 (7) every 45 frames: twice in 100.
+        for (n, id) in ids.into_iter().enumerate() {
+            assert!(
+                scene.actor(id).health.current() >= before[n] + 14,
+                "{n}: {} -> {}",
+                before[n],
+                scene.actor(id).health.current()
+            );
+        }
+    }
+}

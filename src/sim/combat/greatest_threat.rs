@@ -90,10 +90,10 @@ use std::ops::ControlFlow;
 use super::combat_targeting::AttackerSnapshot;
 use super::combat_weapon::{
     AttackerFacts, SelectedWeapon, attacker_facts, controlled_transport_house, current_weapon,
-    get_weapon, get_weapon_against, is_ally_by_object, is_armed, is_occupied, occupied_reach_cells,
-    passive_scan_class_bits, primary_warhead_spares_medium_and_wood, resolve_selected_weapon,
-    resolve_weapon_index_against, techno_target_facts, weapon_damage_value,
-    what_weapon_should_i_use,
+    get_weapon, get_weapon_against, is_ally_by_object, is_armed, is_occupied,
+    occupied_reach_cells_upgraded, passive_scan_class_bits, primary_warhead_spares_medium_and_wood,
+    resolve_selected_weapon, resolve_weapon_index_against, techno_target_facts,
+    weapon_damage_value, what_weapon_should_i_use,
 };
 use super::threat_mask::{self, InfantryScanner};
 use super::threat_range::{PhobosTargetType, ScanMission, ScanRange, scan_range};
@@ -750,7 +750,7 @@ fn scan_radius_cells(
     interner: &StringInterner,
 ) -> i32 {
     if is_occupied(scanner, obj) {
-        return occupied_reach_cells(obj, rules).wrapping_add(1);
+        return occupied_reach_cells_upgraded(scanner, obj, rules, Some(entities)).wrapping_add(1);
     }
     match range {
         ScanRange::Hard(leptons) => lepton_to_cell(leptons),
