@@ -237,6 +237,26 @@ pub enum ScanMission {
         /// warhead-versus-armor and building immunity gates.
         agent_mode: bool,
     },
+    /// Phobos' move script actions (`Mission_Move` in
+    /// `Ext/Script/Mission.Move.cpp`): a scan from the team's first unit over
+    /// every object, choosing the closest or farthest object of a target type
+    /// or of one `[AITargetTypes]` entry. Unlike `PhobosAttack` this scan has
+    /// no target-zone, legal-target, immunity or weapon gate, and it can scan
+    /// allies (`pick_allies`) for the friendly move actions.
+    PhobosMove {
+        /// The action argument of a plain move action: Target Type 1–37.
+        /// `None` for an invalid argument and for list actions.
+        target: Option<PhobosTargetType>,
+        /// The `[AITargetTypes]` index for the list actions.
+        list: Option<usize>,
+        /// The first unit's house enemy when `OnlyTargetHouseEnemy=` or the
+        /// house-wide 14004 force is on.
+        only_target_house_enemy: Option<InternedId>,
+        order: ThreatOrder,
+        /// `Mission_Move`'s `pickAllies`: true keeps allies and drops
+        /// enemies; false keeps enemies and drops allies.
+        pick_allies: bool,
+    },
 }
 
 /// The target types Phobos' `EvaluateObjectWithMask` accepts from an attack
@@ -357,7 +377,7 @@ impl ScanMission {
             // Phobos' argument is a target type, never a native mask. Its
             // scan branch walks the entity store directly; zero keeps any
             // accidental native path on the flat walk.
-            Self::PhobosAttack { .. } => 0,
+            Self::PhobosAttack { .. } | Self::PhobosMove { .. } => 0,
         }
     }
 
@@ -376,15 +396,15 @@ impl ScanMission {
     /// other caller.
     pub(crate) const fn threat_order(self) -> ThreatOrder {
         match self {
-            Self::PhobosAttack { order, .. } => order,
+            Self::PhobosAttack { order, .. } | Self::PhobosMove { order, .. } => order,
             _ => ThreatOrder::Greatest,
         }
     }
 
-    /// The `[AITargetTypes]` list of a Phobos attack action.
+    /// The `[AITargetTypes]` list of a Phobos attack or move action.
     pub(crate) const fn phobos_target_list(self) -> Option<usize> {
         match self {
-            Self::PhobosAttack { list, .. } => list,
+            Self::PhobosAttack { list, .. } | Self::PhobosMove { list, .. } => list,
             _ => None,
         }
     }

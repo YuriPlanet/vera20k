@@ -636,6 +636,32 @@ fn phobos_object_distance(scanner: &GameEntity, candidate: &GameEntity) -> i32 {
     crate::util::native_x87::object_planar_distance(from, to, target_foundation)
 }
 
+/// `MapClass::IsLinkedBridgeDestroyed @ 0x00587410` for `pTechno->GetMapCoords`
+/// (Phobos target types 33 and 37). The complete native query is VERA's
+/// `repair_query::can_repair`, whose Y-major 5x5 tile/overlay selection and
+/// directed record walks are already pinned by the `587410` oracle.
+fn phobos_linked_bridge_destroyed(ctx: &ScanContext<'_>, candidate: &GameEntity) -> bool {
+    let Some(terrain) = ctx.terrain else {
+        return false;
+    };
+    let Some(world) = ctx.fire_world else {
+        return false;
+    };
+    let Some(bridge_state) = world.bridge_state else {
+        // A world-less scan has no MapClass+0x54 record vector; fail closed
+        // instead of guessing the linked bridge state.
+        return false;
+    };
+    let records = bridge_state.endpoint_records();
+    let center = coord_cell(position_world_coord(&candidate.position));
+    crate::sim::bridge_state::repair_query::can_repair(
+        &crate::map::resolved_terrain::NativeCellQuery::canonical(terrain),
+        world.overlays,
+        records,
+        center,
+    )
+}
+
 /// The leader-distance score of Phobos' `calcThreatMode` 2/3: the same
 /// integer `DistanceFrom` the native comparison uses.
 fn phobos_distance_score(ctx: &ScanContext<'_>, candidate: &GameEntity) -> f64 {
@@ -897,6 +923,7 @@ pub(crate) struct ScanWorld<'a> {
     pub(crate) active_wave_links: &'a ActiveWaveLinks,
     pub(crate) teams: &'a TeamScriptVm,
     pub(crate) houses: &'a Houses,
+    pub(crate) bridge_state: Option<&'a crate::sim::bridge_state::BridgeRuntimeState>,
     pub(crate) zone_grid: Option<&'a ZoneGrid>,
     pub(crate) path_grid: Option<&'a PathGrid>,
     pub(crate) terrain: Option<&'a ResolvedTerrainGrid>,
@@ -1833,6 +1860,10 @@ pub(crate) fn greatest_threat(
         let target = phobos_greatest_threat(&ctx, &mut state, scanner_zone);
         return result(target, collected, state);
     }
+    if matches!(attacker.scan_mission, ScanMission::PhobosMove { .. }) {
+        let target = phobos_move_greatest_threat(&ctx, &mut state);
+        return result(target, collected, state);
+    }
 
     if flat {
         let target = global_list_scan(&ctx, &mut state, flags, scanner_zone);
@@ -2242,6 +2273,129 @@ fn phobos_greatest_threat(
     best
 }
 
+/// Phobos `Mission_Move`'s `FindBestObject`: walk every object from the team's
+/// first unit, keep the closest or farthest object of the requested Target
+/// Type or `[AITargetTypes]` entry, and optionally keep allies instead of
+/// enemies. This is deliberately not `Mission_Attack`'s scan: it has no
+/// target-zone, legal-target, immunity or weapon gate, and its ally test has no
+/// mind-control exception.
+fn phobos_move_greatest_threat(
+    ctx: &ScanContext<'_>,
+    state: &mut ScanState,
+) -> Option<u64> {
+    let ScanMission::PhobosMove {
+        target,
+        list,
+        only_target_house_enemy,
+        order,
+        pick_allies,
+    } = ctx.attacker.scan_mission
+    else {
+        return None;
+    };
+    let mut best = None;
+    let mut best_score = -1.0f64;
+    for candidate in ctx.entities.values_sorted() {
+        let Some(candidate_obj) = ctx.interner.object_type(candidate.type_ref(), ctx.rules) else {
+            continue;
+        };
+        // `IsUnitAvailable(pTarget, true)`.
+        if !candidate.is_live_on_map()
+            || candidate.in_limbo()
+            || candidate.health.current() <= 0
+            || candidate.passenger_role().transporter().is_some()
+        {
+            continue;
+        }
+        // `pickAllies != pTechnoOwner->IsAlliedWith(pTargetOwner)`, then
+        // `pTarget == pTechno`. Friendly moves may therefore include another
+        // unit of the same house, but never the scanning first unit itself.
+        if pick_allies != ctx.is_ally(state, candidate) {
+            continue;
+        }
+        if candidate.stable_id() == ctx.scanner.stable_id() {
+            continue;
+        }
+        // `EvaluateObjectWithMask`: a selected list entry wins over the target
+        // type; an invalid type or missing list selects nothing.
+        if let Some(list_index) = list {
+            let Some(names) = ctx.rules.ai_target_types().get(list_index) else {
+                continue;
+            };
+            if !names
+                .iter()
+                .any(|name| name.eq_ignore_ascii_case(&candidate_obj.id))
+            {
+                continue;
+            }
+        } else {
+            let Some(target) = target else {
+                continue;
+            };
+            if !phobos_target_matches(ctx, candidate, candidate_obj, target) {
+                continue;
+            }
+        }
+        if let Some(enemy) = only_target_house_enemy
+            && candidate.owner() != enemy
+        {
+            continue;
+        }
+        // `InvisibleInGame` buildings.
+        if candidate_obj.category == ObjectCategory::Building && candidate_obj.invisible_in_game {
+            continue;
+        }
+        // `CloakState == Cloaked` unless the scanning house has a sensor on
+        // the candidate cell.
+        if candidate
+            .cloak()
+            .is_some_and(|cloak| cloak.is_fully_cloaked())
+        {
+            let coords = object_get_coords(candidate, ctx.terrain);
+            let sensor = ctx.fog.is_some_and(|fog| {
+                fog.has_sensor_for_house(
+                    ctx.attacker.owner,
+                    lepton_to_cell(coords.x) as u16,
+                    lepton_to_cell(coords.y) as u16,
+                )
+            });
+            if !sensor {
+                continue;
+            }
+        }
+        // Naval and land-targeting gates, identical to Mission_Attack's
+        // pre-mask checks.
+        if candidate_obj.naval {
+            if candidate_obj.underwater
+                && candidate
+                    .cloak()
+                    .is_some_and(|cloak| cloak.is_fully_cloaked())
+                && matches!(ctx.attacker_obj.naval_targeting, 0 | 6)
+            {
+                continue;
+            }
+            let water = phobos_cell_is_water(ctx, candidate);
+            if ctx.attacker_obj.land_targeting == 1 && !water {
+                continue;
+            }
+        }
+        let score = f64::from(phobos_object_distance(ctx.scanner, candidate));
+        let keeps = match order {
+            super::ThreatOrder::Farthest | super::ThreatOrder::Greatest => {
+                score > best_score || best_score < 0.0
+            }
+            super::ThreatOrder::Nearest | super::ThreatOrder::Least => {
+                score < best_score || best_score < 0.0
+            }
+        };
+        if keeps {
+            best = Some(candidate.stable_id());
+            best_score = score;
+        }
+    }
+    best
+}
+
 /// Phobos `ScriptExt::IsMindControlledByEnemy`: the candidate's controller is
 /// not allied with the scanning house.
 fn phobos_mind_controlled_by_enemy(
@@ -2451,7 +2605,11 @@ fn phobos_target_matches(
         PhobosTargetType::MobileUnits => {
             non_neutral && (!building || is_vehicle_building || object.resource_gatherer)
         }
-        PhobosTargetType::Capturable => building && object.capturable,
+        PhobosTargetType::Capturable => {
+            building
+                && (object.capturable
+                    || (object.bridge_repair_hut && phobos_linked_bridge_destroyed(ctx, candidate)))
+        }
         PhobosTargetType::AreaThreats => {
             non_neutral
                 && ctx.attacker_obj.guard_range.is_some_and(|range| {
@@ -2466,7 +2624,9 @@ fn phobos_target_matches(
         PhobosTargetType::NonDefensiveStructures => {
             non_neutral && building && !object.is_base_defense && !is_vehicle_building
         }
-        PhobosTargetType::BridgeRepairHuts => building && object.bridge_repair_hut,
+        PhobosTargetType::BridgeRepairHuts => {
+            building && object.bridge_repair_hut && phobos_linked_bridge_destroyed(ctx, candidate)
+        }
     }
 }
 
@@ -4266,7 +4426,7 @@ mod tests {
         }
         let walks = FLAT_WALKS_SIDE_BY_SIDE.get();
         let pick = sim
-            .greatest_threat_represented(
+            .greatest_threat_represented_with_bridge_state(
                 rules,
                 None,
                 rhino,

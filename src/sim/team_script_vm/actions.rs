@@ -69,6 +69,8 @@ use super::super_actions::ChronoshiftTarget;
 
 #[path = "actions/phobos_attack.rs"]
 mod phobos_attack;
+#[path = "actions/phobos_move.rs"]
+mod phobos_move;
 
 #[cfg(all(test, tests_sim_t_z))]
 #[path = "idle_animation_tests.rs"]
@@ -163,6 +165,7 @@ use crate::sim::world::WorldMap;
 use crate::sim::world::lifecycle::ObjectPlacementScope;
 pub(super) use coordinate_move::team_mission_threat;
 pub(super) use coordinate_move::team_phobos_attack_mission;
+pub(super) use coordinate_move::team_phobos_move_mission;
 #[cfg(all(test, tests_sim_t_z))]
 pub(super) use coordinate_move::team_quarry_mission;
 pub(super) use coordinate_move::team_quarry_threat;
@@ -243,8 +246,9 @@ impl Simulation {
     /// destroys the team; the mission target and move target are cleared.
     /// Otherwise the move target falls back to the mission target. Stock
     /// actions outside `0..=0x40` do nothing; a game Ares plays in also
-    /// admits68, and a Phobos game admits its attack actions 10000..=10017
-    /// and `WaitIfNoTarget` (12000).
+    /// admits 68, and a Phobos game admits its attack actions 10000..=10017,
+    /// its move actions 10050..=10061, the move tuners 12001/12002,
+    /// `WaitIfNoTarget` (12000) and `ForceGlobalOnlyTargetHouseEnemy` (14004).
     /// Returns `true` when the script step destroyed the team or ran an action
     /// outside the pure-order allowlist so [`super::parallel_team::TeamPassPrep`]
     /// invalidates its precomputed centers and recruit buckets.
@@ -454,7 +458,22 @@ impl Simulation {
                 registry,
                 frame_effects,
             ),
+            10050..=10061 => self.team_action_phobos_move(
+                team_id,
+                action.action_id,
+                action.argument,
+                rules,
+                registry,
+                frame_effects,
+            ),
             12000 => self.team_action_phobos_wait_if_no_target(team_id, action.argument),
+            12001 => {
+                self.team_action_phobos_modify_target_distance(team_id, action.argument, rules)
+            }
+            12002 => self.team_action_phobos_set_move_mission_end_mode(team_id, action.argument),
+            14004 => {
+                self.team_action_phobos_force_only_target_house_enemy(team_id, action.argument)
+            }
             48 => self.team_action_scout_houses(team_id, rules, registry, frame_effects),
             0 => self.team_action_attack_quarry(
                 team_id,
@@ -2197,6 +2216,7 @@ impl Simulation {
                         self.map.path_grid.as_deref(),
                         self.map.resolved_terrain.as_ref(),
                         self.map.overlay_grid.as_ref(),
+                        self.map.bridge_state.as_ref(),
                         &self.power_states,
                         rules,
                         registry,

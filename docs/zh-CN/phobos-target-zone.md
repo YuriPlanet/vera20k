@@ -82,21 +82,48 @@ TargetZoneScanType=same  ; same、any 或 inrange
   30. Inhibitors：设置过 `InhibitorRange=` 的对象。
   31. Naval Units：非建筑的海军单位或位于水格的对象。
   32. Mobile Units：非建筑对象，或按载具处理/资源采集的建筑。
-  33. Capturable：`Capturable=yes` 的建筑。
+  33. Capturable：`Capturable=yes` 的建筑，或 `BridgeRepairHut=yes` 且所在桥已断
+      （`MapClass::IsLinkedBridgeDestroyed(GetMapCoords())`）的建筑。
   34. Area Threats：位于队长 `GuardRange` 内的非中立对象。
   35. Vehicle & Naval Factory：`Factory=UnitType` 的建筑。
   36. Non-defensive Structures：`IsBaseDefense=no` 的非载具建筑。
-  37. Bridge Repair Huts：`BridgeRepairHut=yes` 的建筑。
+  37. Bridge Repair Huts：`BridgeRepairHut=yes` 且所在桥已断
+      （`MapClass::IsLinkedBridgeDestroyed(GetMapCoords())`）的建筑。
 
 - 扫描海军目标时，候选若是 `Naval=yes`、`Underwater=yes` 且处于完全隐身的
   潜艇，队长 `NavalTargeting=0`（`Underwater_Never`）或 `6`（`Naval_None`）
   会跳过它；其他 `NavalTargeting=` 值保留。
-- 动作 `12000`（`WaitIfNoTarget`）设置下一个攻击动作的重试次数：正数表示等待
-  该次数，非正数表示不限次数。扫描落空时清除保存的随机项；有重试次数时，
-  动作启动 30 帧计时并停留在同一行，扫描到目标时清除等待状态。
+- 动作 `12000`（`WaitIfNoTarget`）只把参数写入下一个攻击或移动动作的
+  `WaitNoTargetAttempts`。Phobos 的 `WaitNoTargetTimer` 默认从未启动，
+  `Completed()` 对未启动计时器返回 false，所以两个启动 30 帧计时等待的分支都
+  不会执行：这个动作实际不产生等待，VERA 复刻该 Phobos 行为。扫描落空时仍会
+  清除保存的随机项。
+- 动作 `14004`（`ForceGlobalOnlyTargetHouseEnemy`）接受 `-1..2`，其他值重置为
+  `-1` 后写入队长所属房屋：`-1` 清除，`0` 关闭，`1` 开启，`2` 按 Scenario
+  RNG 取 0/1。该房屋值覆盖队伍级 `OnlyTargetHouseEnemy=`，作用于所有 Phobos
+  攻击和移动动作。
+- 动作 `10050–10061` 使用 `Mission_Move` 自己的 `FindBestObject`：只按
+  `DistanceFrom` 取最近或最远，不做区域、合法目标、免疫、武器、心控或传送
+  检查；列表参数读 `[AITargetTypes]`，随机项保留到下一次调用。非盟友动作只选
+  非盟友，`PickAllies` 动作只选盟友。`OnlyTargetHouseEnemy=` 与房屋强制值仍按
+  队长房屋和首成员房屋的敌人索引过滤。
+- `Mission_Move` 选中新目标后写队伍焦点，并让每个可用成员清空旧目标与
+  目的地、`ForceMission(Guard)`、`QueueMission(Move)`，再用
+  `PassengerKickOutLocation` 在目标周围找可站立格作为目的地；近邻搜索没有
+  结果时用目标自身格，十次加宽仍被占用时保留最后一次候选（原生原样）。水下且
+  `LandTargeting=Land_Not_OK` 的成员在陆地上改为立即开始的 `Area_Guard`
+  （`QueueMission(Area_Guard, true)`）；已落地且有弹的飞机再排一次 `Move`。没有目标时动作直接完成
+  （`12000` 的等待分支在该实现中不会启动）。已有焦点时由
+  `MoveMissionEndStatus` 判定：模式 `2` 要求所有有效成员进入
+  `CloseEnough`，模式 `1` 任一成员进入即可，模式 `0` 由已发起成员进入即可；
+  远处有弹飞机继续 `Move`，近处无弹飞机进入 idle。
+- 动作 `12001`（`ModifyTargetDistance`）把正参数按格写入队伍
+  `CloseEnough`，非正值恢复 `[General] CloseEnough=` / 256；该值是一次性
+  到达半径，完成判定后清回未设置。`12002`（`SetMoveMissionEndMode`）只接受
+  `0..=2`，其他值保留旧模式。
 - 队伍没有队长、任一机场绑定且已落地的飞机弹药低于 `Ammo=`，或全队成员
-  都没有武器且不在特工/工程师模式时，动作清除等待和随机项并直接结束，不再
-  调用攻击协调。
+  都没有武器且不在特工/工程师模式时，动作清除重试次数和随机项并直接结束，
+  不再调用攻击协调。
 - 已有目标在每次进入时复核：目标必须存活、可被当前武器选中、不是友军
   （被心控的除外），且不是免疫或不可攻击对象；失败时清空目标并重新选择。
 - 攻击成员若为潜艇等 `LandTargeting=Land_Not_OK` 的水下单位且目标在陆地，
@@ -119,9 +146,24 @@ TargetZoneScanType=same  ; same、any 或 inrange
 - `rules/ruleset/loading.rs` — `[AITargetTypes]` 列表。
 - `rules/phobos_switch.rs` — Phobos 是否生效（`RuleSet::phobos`）。
 - `sim/combat/greatest_threat.rs` — 目标类型 1–37（`phobos_target_matches`）、
-  独立对象遍历（`phobos_greatest_threat`）、区域判断（`zone_admits`）与保留顺序。
+  独立对象遍历（`phobos_greatest_threat`）、桥状态查询
+  （`phobos_linked_bridge_destroyed`）、区域判断（`zone_admits`）与保留顺序。
+- `sim/bridge_state/repair_query.rs` — `MapClass::IsLinkedBridgeDestroyed`
+  （`0x00587410`）的完整查询。
 - `sim/team_script_vm/actions/phobos_attack.rs` — 动作表、列表选择、队伍前置
-  条件、已有目标复核、目标分配、成员分支与重复处理。
+  条件、已有目标复核、目标分配、成员分支、12000 与 14004。
+- `sim/team_script_vm/actions/phobos_move.rs` — `Mission_Move`、移动用的
+  `FindBestObject`、`MoveMissionEndStatus`、`PassengerKickOutLocation`、12001
+  与 12002。
+- `sim/team_script_vm/coordinate_move.rs` — `team_phobos_attack_mission` 与
+  `team_phobos_move_mission` 把房屋强制值覆盖到攻击和移动任务。
+- `sim/world/techno_ai/target_scan.rs` — 把实时桥记录传入 Phobos 攻击的直连
+  扫描，供 33/37 使用。
+- `sim/team_script_vm.rs` — 队伍级的 `CloseEnough` 与
+  `MoveMissionEndMode` 状态及世界哈希。
+- `sim/team_script_vm/orders.rs` — `SetDestination(cell, true)` 的
+  `team_member_set_destination_keeping_queue`，保留刚排入的 `Move`。
+- `sim/house_state.rs` — `ForceOnlyTargetHouseEnemy` 的模式与结果。
 
 ## 安全差异
 
@@ -129,15 +171,15 @@ TargetZoneScanType=same  ; same、any 或 inrange
   解引用缺失的 `WeaponType` 去读 `Range`，并在这里出错。VERA 把缺失武器当作
   零射程：非重合的目标一律拒绝，扫描继续；`SelectWeapon` 返回负索引时则和
   Phobos 一样在解引用前直接拒绝。
-- Phobos 的 `CDTimerClass::Completed` 在未启动时返回 false；VERA 的
-  `CdTimer::expired` 把未启动视为到期。攻击动作只在
-  `phobos_wait_no_target_attempts != 0` 时启动 30 帧计时，所以没有 12000 时
-  首次落空仍立即结束，有 12000 时按 30 帧等待。
 
 ## 残留
 
-- 目标类型 33/37 仍只检查 `Capturable=` / `BridgeRepairHut=`，没有读取
-  `MapClass::IsLinkedBridgeDestroyed` 的桥端点状态；因此桥未断时也可能把
-  桥修屋当作可用目标。
-- `ForceGlobalOnlyTargetHouseEnemy`（动作 14004）尚未接入 VERA 的房屋状态；
-  队伍级 `OnlyTargetHouseEnemy=` 已按上面的规则处理。
+- 原生 `TeamExt::TeamLeader` 把选出的队长持久化，直到它失效才重新
+  `FindTheTeamLeader`；VERA 每次移动动作仍由现有 `team_leader()` 重算。两者
+  选到同一成员的常规路径不受影响，只有队长失效的同一帧可能不同。
+- `PassengerKickOutLocation` 的选格由现有 `nearby_passable_cell` 与
+  `mover_can_enter` 组合近似 `MapClass::NearByLocation` 加
+  `TechnoClass::IsCellOccupied`。原生占位、建筑轮廓与 overlay 拒绝的边界若与
+  该组合不同，会改变落点；找不到近邻时回退目标格的行为一致。
+- 原生 `IsUnitAvailable(..., true)` 还拒绝处于 `Absorbed` 状态的目标；VERA 尚未
+  建模该状态，因此被吸收的目标可能仍被当作可用目标。

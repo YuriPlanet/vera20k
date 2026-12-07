@@ -595,6 +595,7 @@ pub(crate) fn dispatch_foot_mission(
                     sim.map.path_grid.as_deref(),
                     sim.map.resolved_terrain.as_ref(),
                     sim.map.overlay_grid.as_ref(),
+                    sim.map.bridge_state.as_ref(),
                     &sim.power_states,
                     rules,
                     ctx.overlay_registry,
@@ -3939,7 +3940,7 @@ fn infantry_deployed_attack_reacquire(
     // scan frame and re-arms the acquisition cadence with its own
     // `RandomRanged(0, 2)` draw, and `0x0051F330` calls `Greatest_Threat`
     // directly through `[vtable+0x3C4]` without either.
-    let pick = sim.greatest_threat_represented(
+    let pick = sim.greatest_threat_represented_with_bridge_state(
         rules,
         ctx.overlay_registry,
         id,

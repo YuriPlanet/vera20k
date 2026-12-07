@@ -1566,6 +1566,7 @@ impl<'r> ScanHost for WorldScan<'_, 'r> {
             self.sim.map.path_grid.as_deref(),
             self.sim.map.resolved_terrain.as_ref(),
             self.sim.map.overlay_grid.as_ref(),
+            self.sim.map.bridge_state.as_ref(),
             &self.sim.power_states,
             ScanCall::Turn,
             self.rules,
@@ -1650,7 +1651,9 @@ impl Simulation {
     /// result latch write before the caller performs any target assignment.
     /// Per-class Greatest_Threat (vtable `+0x3C4`); the latch write is
     /// `FootClass::Greatest_Threat @ 0x004D9920`'s `+0x688` clear (`0x004D9951..0x004D9955`).
-    pub(crate) fn greatest_threat_represented(
+    /// [`greatest_threat_represented_with_bridge_state`] against the live
+    /// world, so a scan sees the bridges a Phobos attack target crosses.
+    pub(crate) fn greatest_threat_represented_with_bridge_state(
         &mut self,
         rules: &RuleSet,
         overlay_registry: Option<&OverlayTypeRegistry>,
@@ -1658,7 +1661,7 @@ impl Simulation {
         mask: ScanMission,
         scan_coord: Option<[i32; 3]>,
     ) -> Option<TargetKind> {
-        greatest_threat_represented(
+        greatest_threat_represented_with_bridge_state(
             self.playfield_bounds(),
             self.playfield_size_height(),
             &mut self.substrate,
@@ -1677,6 +1680,7 @@ impl Simulation {
             self.map.path_grid.as_deref(),
             self.map.resolved_terrain.as_ref(),
             self.map.overlay_grid.as_ref(),
+            self.map.bridge_state.as_ref(),
             &self.power_states,
             rules,
             overlay_registry,
@@ -1692,7 +1696,7 @@ impl Simulation {
 /// result latch write before the caller performs any target assignment.
 /// Per-class Greatest_Threat (vtable `+0x3C4`); the latch write is
 /// `FootClass::Greatest_Threat @ 0x004D9920`'s `+0x688` clear (`0x004D9951..0x004D9955`).
-pub(crate) fn greatest_threat_represented(
+pub(crate) fn greatest_threat_represented_with_bridge_state(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
     substrate: &mut ObjectSubstrate,
@@ -1711,6 +1715,7 @@ pub(crate) fn greatest_threat_represented(
     path_grid: Option<&crate::sim::pathfinding::PathGrid>,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
+    bridge_state: Option<&crate::sim::bridge_state::BridgeRuntimeState>,
     power_states: &PowerStates,
     rules: &RuleSet,
     overlay_registry: Option<&OverlayTypeRegistry>,
@@ -1741,6 +1746,7 @@ pub(crate) fn greatest_threat_represented(
         path_grid,
         terrain,
         overlays,
+        bridge_state,
         power_states,
         rules,
         overlay_registry,
@@ -1751,9 +1757,68 @@ pub(crate) fn greatest_threat_represented(
     Simulation::commit_threat_scan(&mut *rng, &mut substrate.entities, id, result)
 }
 
+/// World-less/fixture entry point: a scan with no bridge records. Production
+/// callers use [`greatest_threat_represented_with_bridge_state`].
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn greatest_threat_represented(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    bombs: &crate::sim::bomb::BombList,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    active_wave_links: &ActiveWaveLinks,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid: Option<&crate::sim::pathfinding::PathGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
+    power_states: &PowerStates,
+    rules: &RuleSet,
+    overlay_registry: Option<&OverlayTypeRegistry>,
+    id: u64,
+    mask: ScanMission,
+    scan_coord: Option<[i32; 3]>,
+) -> Option<TargetKind> {
+    greatest_threat_represented_with_bridge_state(
+        playfield_bounds,
+        playfield_size_height,
+        substrate,
+        bombs,
+        interner,
+        type_tech_levels,
+        terrain_objects,
+        session,
+        rng,
+        fog,
+        alliances,
+        active_wave_links,
+        teams,
+        houses,
+        zone_grid,
+        path_grid,
+        terrain,
+        overlays,
+        None,
+        power_states,
+        rules,
+        overlay_registry,
+        id,
+        mask,
+        scan_coord,
+    )
+}
+
 /// [`Self::greatest_threat_represented`] for a scan the batch answers:
 /// the answer made for `call`'s scan when it takes one
-/// ([`Self::take_batched_scan`]), else the live scan.
+/// ([`Self::take_batched_scan`]), else the live scan. A Phobos attack scan
+/// always takes the live path, since batch answers carry no bridge records.
 fn batched_greatest_threat(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
@@ -1774,6 +1839,7 @@ fn batched_greatest_threat(
     path_grid: Option<&crate::sim::pathfinding::PathGrid>,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
+    bridge_state: Option<&crate::sim::bridge_state::BridgeRuntimeState>,
     power_states: &PowerStates,
     call: ScanCall,
     rules: &RuleSet,
@@ -1782,29 +1848,41 @@ fn batched_greatest_threat(
     mask: ScanMission,
     scan_coord: Option<[i32; 3]>,
 ) -> Option<TargetKind> {
-    let result = match take_batched_scan(
-        &substrate.occupancy,
-        &substrate.entities,
-        bombs,
-        &substrate.voxel_anims,
-        interner,
-        terrain_objects,
-        session,
-        fog,
-        alliances,
-        active_wave_links,
-        teams,
-        houses,
-        scan_batch_slot,
-        terrain,
-        overlays,
-        power_states,
-        call,
-        rules,
-        id,
+    // A batch answer is made without the live bridge record vector, and only
+    // the non-Phobos masks are batched. Phobos attack and move scans therefore
+    // take the live path below so target types 33/37 can read the linked
+    // bridge.
+    let batched = if matches!(
         mask,
-        scan_coord,
+        ScanMission::PhobosAttack { .. } | ScanMission::PhobosMove { .. }
     ) {
+        None
+    } else {
+        take_batched_scan(
+            &substrate.occupancy,
+            &substrate.entities,
+            bombs,
+            &substrate.voxel_anims,
+            interner,
+            terrain_objects,
+            session,
+            fog,
+            alliances,
+            active_wave_links,
+            teams,
+            houses,
+            scan_batch_slot,
+            terrain,
+            overlays,
+            power_states,
+            call,
+            rules,
+            id,
+            mask,
+            scan_coord,
+        )
+    };
+    let result = match batched {
         Some(answer) => answer,
         None => threat_scan(
             playfield_bounds,
@@ -1829,6 +1907,7 @@ fn batched_greatest_threat(
             path_grid,
             terrain,
             overlays,
+            bridge_state,
             power_states,
             rules,
             overlay_registry,
@@ -1877,6 +1956,7 @@ pub(super) fn threat_scan(
     path_grid: Option<&crate::sim::pathfinding::PathGrid>,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
+    bridge_state: Option<&crate::sim::bridge_state::BridgeRuntimeState>,
     power_states: &PowerStates,
     rules: &RuleSet,
     overlay_registry: Option<&OverlayTypeRegistry>,
@@ -1922,6 +2002,7 @@ pub(super) fn threat_scan(
             active_wave_links,
             teams,
             houses,
+            bridge_state,
             zone_grid,
             path_grid,
             terrain,
@@ -1994,6 +2075,7 @@ impl Simulation {
             self.map.path_grid.as_deref(),
             self.map.resolved_terrain.as_ref(),
             self.map.overlay_grid.as_ref(),
+            self.map.bridge_state.as_ref(),
             &self.power_states,
             rules,
             overlay_registry,
@@ -2031,6 +2113,7 @@ pub(crate) fn direct_greatest_threat(
     path_grid: Option<&crate::sim::pathfinding::PathGrid>,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
+    bridge_state: Option<&crate::sim::bridge_state::BridgeRuntimeState>,
     power_states: &PowerStates,
     rules: &RuleSet,
     overlay_registry: Option<&OverlayTypeRegistry>,
@@ -2061,6 +2144,7 @@ pub(crate) fn direct_greatest_threat(
         path_grid,
         terrain,
         overlays,
+        bridge_state,
         power_states,
         ScanCall::Direct,
         rules,

@@ -497,6 +497,10 @@ impl PassScans<'_> {
                 path_grid,
                 terrain,
                 overlays,
+                // Batched masks never include PhobosAttack or PhobosMove;
+                // those masks take the live path so they can read the bridge
+                // records and their own candidate rules.
+                None,
                 power_states,
                 rules,
                 overlay_registry,

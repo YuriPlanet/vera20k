@@ -76,20 +76,55 @@ the stock radius, class bits and ring walk:
   (neutral required); 28 cloak/gap generators; 29 radar jammers; 30
   inhibitors; 31 non-building naval or water-borne objects; 32 non-buildings
   or vehicle-like/resource buildings; 33 capturable buildings (neutral
-  allowed); 34 objects inside the leader's `GuardRange`; 35 any unit factory;
-  36 non-defensive, non-vehicle buildings; 37 bridge repair huts (neutral
-  allowed).
+  allowed) or bridge repair huts on a destroyed linked bridge; 34 objects
+  inside the leader's `GuardRange`; 35 any unit factory; 36 non-defensive,
+  non-vehicle buildings; 37 bridge repair huts on a destroyed linked bridge
+  (`MapClass::IsLinkedBridgeDestroyed(GetMapCoords())`).
 - When scanning naval targets, a fully cloaked `Naval=yes`, `Underwater=yes`
   submarine is skipped by a leader with `NavalTargeting=0`
   (`Underwater_Never`) or `6` (`Naval_None`); other values keep it.
-- Action `12000` (`WaitIfNoTarget`) sets the next attack action's retry count:
-  a positive argument waits that many times, a non-positive one waits without
-  limit. A failed scan drops the saved random pick; with retries left the
-  action starts a 30-frame timer and stays on the line. A scan that finds a
-  target drops the waits.
+- Action `12000` (`WaitIfNoTarget`) only stores its argument in the next
+  attack or move action's `WaitNoTargetAttempts`. Phobos' `WaitNoTargetTimer`
+  is never started, and `Completed()` is false for that state, so neither
+  branch that would start a 30-frame wait runs: the action never actually
+  pauses. VERA reproduces this Phobos behavior. A failed scan still drops the
+  saved random pick.
+- Action `14004` (`ForceGlobalOnlyTargetHouseEnemy`) accepts `-1..2` and
+  resets other values to `-1`, then writes the leader house: `-1` clears, `0`
+  disables, `1` enables, and `2` draws 0/1 from the Scenario RNG. That house
+  value overrides the team-level `OnlyTargetHouseEnemy=` for every Phobos
+  attack and move action.
+- Actions `10050–10061` use `Mission_Move`'s own `FindBestObject`: nearest or
+  farthest by `DistanceFrom` only, without zone, legal-target, immunity,
+  weapon, mind-control or teleport checks. A list argument indexes
+  `[AITargetTypes]`; a random pick persists into the next call. The plain
+  variants take non-allies and the `PickAllies` variants take allies.
+  `OnlyTargetHouseEnemy=` and the house-wide override still filter by the
+  leader house and the first member's enemy index.
+- When `Mission_Move` selects a new target it writes the team focus and gives
+  every available member a cleared target and destination,
+  `ForceMission(Guard)`, `QueueMission(Move)`, then a destination from
+  `PassengerKickOutLocation` around the target, falling back to the target's
+  cell when no nearby cell exists; if all ten widening attempts stay occupied,
+  the last candidate is kept, as in the native routine. An underwater member
+  with `LandTargeting=Land_Not_OK` on land goes to an immediately started
+  `Area_Guard` (`QueueMission(Area_Guard, true)`); a landed aircraft with ammo
+  queues `Move` again. With
+  no target the action completes at once (the `12000` wait never starts in
+  this implementation). An existing focus is judged by
+  `MoveMissionEndStatus`: mode `2` needs every available member inside
+  `CloseEnough`, mode `1` any member, and mode `0` any initiated member.
+  Aircraft outside with ammo keep moving; aircraft inside without ammo enter
+  idle.
+- Action `12001` (`ModifyTargetDistance`) stores a positive argument as cells
+  in the team's `CloseEnough`, and a non-positive one restores
+  `[General] CloseEnough=` / 256. The value is a one-time arrival radius and
+  resets after a completed check. `12002` (`SetMoveMissionEndMode`) accepts
+  only `0..=2`; other arguments keep the old mode.
 - No leader, any airport-bound landed aircraft below its type's `Ammo=`, or a
-  team whose live members are all unarmed and not in agent/engineer mode clears
-  the waits and the random pick and steps without coordinating an attack.
+  team whose live members are all unarmed and not in agent/engineer mode
+  clears the retry count and the random pick and steps without coordinating
+  an attack.
 - A retained focus is rechecked on every visit: it must be alive, selectable
   by the leader's current weapon, not friendly (unless mind-controlled), and
   neither immune nor illegal. A failed check clears it and selects again.
@@ -115,10 +150,28 @@ the stock radius, class bits and ring walk:
 - `rules/phobos_switch.rs` — whether Phobos plays (`RuleSet::phobos`).
 - `sim/combat/greatest_threat.rs` — target types 1–37
   (`phobos_target_matches`), the direct object walk
-  (`phobos_greatest_threat`), the zone test (`zone_admits`) and the keep order.
+  (`phobos_greatest_threat`), the bridge query
+  (`phobos_linked_bridge_destroyed`), the zone test (`zone_admits`) and the
+  keep order.
+- `sim/bridge_state/repair_query.rs` — the complete
+  `MapClass::IsLinkedBridgeDestroyed` (`0x00587410`) query.
 - `sim/team_script_vm/actions/phobos_attack.rs` — the action table, list
   selection, team preconditions, focus recheck, target assignment, member
-  branches and repeat handling.
+  branches, 12000 and 14004.
+- `sim/team_script_vm/actions/phobos_move.rs` — `Mission_Move`, its
+  `FindBestObject`, `MoveMissionEndStatus`, `PassengerKickOutLocation`, 12001
+  and 12002.
+- `sim/team_script_vm/coordinate_move.rs` — `team_phobos_attack_mission` and
+  `team_phobos_move_mission` apply the house-wide override to attack and move
+  missions.
+- `sim/world/techno_ai/target_scan.rs` — carries the live bridge records into
+  the direct Phobos attack scan used by 33/37.
+- `sim/team_script_vm.rs` — the team-level `CloseEnough` and
+  `MoveMissionEndMode` state and its world hash.
+- `sim/team_script_vm/orders.rs` — `team_member_set_destination_keeping_queue`
+  for `SetDestination(cell, true)`, which keeps the `Move` queued just before
+  it.
+- `sim/house_state.rs` — the `ForceOnlyTargetHouseEnemy` mode and result.
 
 ## Safe divergence
 
@@ -127,16 +180,20 @@ the stock radius, class bits and ring walk:
   fault there. VERA models the missing weapon as zero range: a non-coincident
   target is refused and the scan continues. A negative `SelectWeapon` index is
   refused separately, as Phobos does before the dereference.
-- Phobos' `CDTimerClass::Completed` is false when never started; VERA's
-  `CdTimer::expired` treats a never-started timer as expired. The attack action
-  starts its 30-frame timer only while `phobos_wait_no_target_attempts != 0`,
-  so without 12000 the first miss still finishes at once, while with 12000 it
-  waits 30 frames.
 
 ## Residuals
 
-- Target types 33/37 only check `Capturable=` / `BridgeRepairHut=`; they do
-  not read `MapClass::IsLinkedBridgeDestroyed`, so a hut on an intact bridge
-  can still be selected.
-- `ForceGlobalOnlyTargetHouseEnemy` (action 14004) is not wired to VERA's
-  house state; the team-level `OnlyTargetHouseEnemy=` rule above is.
+- Native `TeamExt::TeamLeader` keeps the selected leader until it becomes
+  unavailable and only then runs `FindTheTeamLeader`; VERA's move action still
+  recomputes it through the existing `team_leader()` on every visit. The usual
+  path selects the same member; only the frame where the leader becomes
+  unavailable can differ.
+- `PassengerKickOutLocation`'s cell choice combines the existing
+  `nearby_passable_cell` and `mover_can_enter` as an approximation of
+  `MapClass::NearByLocation` plus `TechnoClass::IsCellOccupied`. Where the
+  native occupancy, building footprint or overlay refusal boundary differs
+  from that combination, the chosen cell can differ; the fallback to the
+  target cell when no nearby cell exists is the same.
+- Native `IsUnitAvailable(..., true)` also rejects a target in the `Absorbed`
+  state. VERA does not model that state yet, so an absorbed target can still
+  count as available.

@@ -663,9 +663,30 @@ pub struct TeamScriptState {
     /// the victim was the team focus, consumed by the next attack action.
     #[serde(default)]
     phobos_last_kill_was_team_target: bool,
+    /// Phobos `TeamExt::CloseEnough`, in cells. `None` is the native
+    /// constructor's -1 and asks for `[General] CloseEnough=`; a set value
+    /// keeps the native double's exact bits so the save round-trip preserves it.
+    #[serde(default)]
+    phobos_move_close_enough: Option<NativeF64Bits>,
+    /// Phobos `TeamExt::MoveMissionEndMode`: 0 leader, 1 any member, 2 all
+    /// members. Native starts at 0; 12002 only accepts 0..=2.
+    #[serde(default)]
+    phobos_move_mission_end_mode: i32,
 }
 
 impl TeamScriptState {
+    /// The saved `TeamExt::CloseEnough` bits; `None` means use the rules.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn phobos_move_close_enough(&self) -> Option<NativeF64Bits> {
+        self.phobos_move_close_enough
+    }
+
+    /// The saved `MoveMissionEndMode`: 0 leader, 1 any member, 2 all members.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn phobos_move_mission_end_mode(&self) -> i32 {
+        self.phobos_move_mission_end_mode
+    }
+
     pub fn id(&self) -> u64 {
         self.id
     }
@@ -1567,6 +1588,8 @@ impl TeamScriptState {
             phobos_wait_no_target_timer: CdTimer::default(),
             phobos_attack_item: None,
             phobos_last_kill_was_team_target: false,
+            phobos_move_close_enough: None,
+            phobos_move_mission_end_mode: 0,
         }
     }
 
@@ -1751,6 +1774,14 @@ impl TeamScriptVm {
             }
             if team.phobos_last_kill_was_team_target {
                 b"team-phobos-last-kill-v1".hash(hasher);
+            }
+            if let Some(close) = team.phobos_move_close_enough {
+                b"team-phobos-move-close-v1".hash(hasher);
+                close.hash(hasher);
+            }
+            if team.phobos_move_mission_end_mode != 0 {
+                b"team-phobos-move-end-mode-v1".hash(hasher);
+                team.phobos_move_mission_end_mode.hash(hasher);
             }
         }
         if self.teams.values().any(|team| team.retarget) {

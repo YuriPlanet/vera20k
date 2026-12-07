@@ -63,21 +63,59 @@ Ringlauf:
   26 Bauhöfe oder `BaseUnit=`-Fahrzeuge; 27 Neutrale (neutral erforderlich);
   28 Tarn-/Lückengeneratoren; 29 Radarstörer; 30 Inhibitoren; 31
   Nicht-Gebäude-Marine-/Wasserobjekte; 32 Nicht-Gebäude oder
-  fahrzeugartige/Ressourcengebäude; 33 eroberbare Gebäude (neutral erlaubt);
+  fahrzeugartige/Ressourcengebäude; 33 eroberbare Gebäude (neutral erlaubt)
+  oder Brückenreparaturhütten auf einer zerstörten verbundenen Brücke;
   34 Objekte in `GuardRange` des Anführers; 35 beliebige Einheitenfabriken;
-  36 nicht verteidigende Nicht-Fahrzeug-Gebäude; 37 Brückenreparaturhütten
-  (neutral erlaubt).
+  36 nicht verteidigende Nicht-Fahrzeug-Gebäude; 37 Brückenreparaturhütten auf
+  einer zerstörten verbundenen Brücke
+  (`MapClass::IsLinkedBridgeDestroyed(GetMapCoords())`).
 - Beim Scannen von Marinezielen überspringt ein Anführer mit
   `NavalTargeting=0` (`Underwater_Never`) oder `6` (`Naval_None`) ein voll
   getarntes `Naval=yes`-, `Underwater=yes`-U-Boot; andere Werte behalten es.
-- Aktion `12000` (`WaitIfNoTarget`) setzt die Wiederholungszahl der nächsten
-  Angriffsaktion: positiv wartet so oft, nichtpositiv ohne Limit. Ein
-  fehlgeschlagener Scan löscht die Zufallswahl; mit Wiederholungen startet die
-  Aktion einen 30-Frame-Timer und bleibt in der Zeile. Ein Treffer löscht die
-  Wartezustände.
+- Aktion `12000` (`WaitIfNoTarget`) schreibt ihr Argument nur in
+  `WaitNoTargetAttempts` der nächsten Angriffs- oder Bewegungsaktion. Phobos'
+  `WaitNoTargetTimer` startet nie, und `Completed()` ist für diesen Zustand
+  false; daher läuft keiner der beiden Zweige für eine 30-Frame-Wartezeit.
+  Die Aktion wartet also nie tatsächlich, und VERA bildet dieses
+  Phobos-Verhalten nach. Ein fehlgeschlagener Scan löscht weiterhin die
+  Zufallswahl.
+- Aktion `14004` (`ForceGlobalOnlyTargetHouseEnemy`) akzeptiert `-1..2`, setzt
+  andere Werte auf `-1` zurück und schreibt den Wert in das Anführerhaus: `-1`
+  löscht, `0` schaltet aus, `1` schaltet ein, `2` zieht 0/1 aus dem
+  Scenario-RNG. Dieser Hauswert überschreibt `OnlyTargetHouseEnemy=` der
+  Teamebene für alle Phobos-Angriffs- und Bewegungsaktionen.
+- Aktionen `10050–10061` nutzen das eigene `FindBestObject` von
+  `Mission_Move`: nur nächstes oder fernstes Ziel nach `DistanceFrom`, ohne
+  Zonen-, Legalitäts-, Immunitäts-, Waffen-, Mind-Control- oder
+  Teleportprüfung. Ein Listenargument indiziert `[AITargetTypes]`; eine
+  Zufallswahl bleibt für den nächsten Aufruf erhalten. Einfache Varianten
+  wählen Nicht-Verbündete, `PickAllies`-Varianten Verbündete.
+  `OnlyTargetHouseEnemy=` und der Hauswert filtern weiterhin über das
+  Anführerhaus und den Feindindex des ersten Mitglieds.
+- Wählt `Mission_Move` ein neues Ziel, schreibt es den Teamfokus und gibt jedem
+  verfügbaren Mitglied ein gelöschtes Ziel und Zielgebiet,
+  `ForceMission(Guard)`, `QueueMission(Move)` und danach ein Zielgebiet aus
+  `PassengerKickOutLocation` um das Ziel; ohne Treffer dient die Zielzelle, und
+  bleiben alle zehn Erweiterungsversuche belegt, bleibt der letzte Kandidat wie
+  in der nativen Routine erhalten. Ein Unterwassermitglied mit
+  `LandTargeting=Land_Not_OK` auf Land wechselt zu einem sofort gestarteten
+  `Area_Guard` (`QueueMission(Area_Guard, true)`); ein gelandetes Flugzeug mit
+  Munition reiht `Move` erneut ein.
+  Ohne Ziel endet die Aktion sofort (die `12000`-Wartezeit startet in dieser
+  Implementierung nie). Ein bestehender Fokus wird durch
+  `MoveMissionEndStatus` bewertet: Modus `2` verlangt alle verfügbaren
+  Mitglieder in `CloseEnough`, Modus `1` ein Mitglied und Modus `0` ein
+  bereits gestartetes Mitglied. Flugzeuge draußen mit Munition fliegen weiter;
+  Flugzeuge drinnen ohne Munition gehen in den Idle-Modus.
+- Aktion `12001` (`ModifyTargetDistance`) speichert ein positives Argument als
+  Zellen im `CloseEnough` des Teams; ein nichtpositives stellt
+  `[General] CloseEnough=` / 256 wieder her. Der Wert ist ein einmaliger
+  Ankunftsradius und wird nach einer abgeschlossenen Prüfung zurückgesetzt.
+  `12002` (`SetMoveMissionEndMode`) akzeptiert nur `0..=2`; andere Argumente
+  behalten den alten Modus.
 - Kein Anführer, ein gelandetes flughafengebundenes Flugzeug unter seinem
   `Ammo=` oder ein Team ohne bewaffnete lebende Mitglieder und ohne Agenten-
-  bzw. Engineer-Modus löscht Warten und Zufallswahl und endet ohne
+  bzw. Engineer-Modus löscht Wiederholungszahl und Zufallswahl und endet ohne
   Angriffskoordination.
 - Ein gehaltenes Fokusziel wird bei jedem Besuch geprüft: lebend, mit der
   aktuellen Waffe wählbar, nicht freundlich (außer gedankenkontrolliert),
@@ -103,10 +141,27 @@ Ringlauf:
 - `rules/phobos_switch.rs` – ob Phobos spielt (`RuleSet::phobos`).
 - `sim/combat/greatest_threat.rs` – Zieltypen 1–37
   (`phobos_target_matches`), der direkte Objektlauf
-  (`phobos_greatest_threat`), der Zonentest (`zone_admits`) und die Reihenfolge.
+  (`phobos_greatest_threat`), die Brückenabfrage
+  (`phobos_linked_bridge_destroyed`), der Zonentest (`zone_admits`) und die
+  Reihenfolge.
+- `sim/bridge_state/repair_query.rs` – die vollständige Abfrage
+  `MapClass::IsLinkedBridgeDestroyed` (`0x00587410`).
 - `sim/team_script_vm/actions/phobos_attack.rs` – Aktionstabelle,
-  Listenauswahl, Teambedingungen, Fokusprüfung, Zielzuweisung, Mitgliedszweige
-  und Wiederholung.
+  Listenauswahl, Teambedingungen, Fokusprüfung, Zielzuweisung, Mitgliedszweige,
+  12000 und 14004.
+- `sim/team_script_vm/actions/phobos_move.rs` – `Mission_Move`, sein
+  `FindBestObject`, `MoveMissionEndStatus`, `PassengerKickOutLocation`, 12001
+  und 12002.
+- `sim/team_script_vm/coordinate_move.rs` – `team_phobos_attack_mission` und
+  `team_phobos_move_mission` übernehmen den Hauswert in Angriffs- und
+  Bewegungsmissionen.
+- `sim/world/techno_ai/target_scan.rs` – reicht die Live-Brückendaten an den
+  direkten Phobos-Angriffsscan für 33/37 weiter.
+- `sim/team_script_vm.rs` – teamweiter `CloseEnough`- und
+  `MoveMissionEndMode`-Zustand samt Welthash.
+- `sim/team_script_vm/orders.rs` – `team_member_set_destination_keeping_queue`
+  für `SetDestination(cell, true)`, das den zuvor eingereihten `Move` behält.
+- `sim/house_state.rs` – Modus und Ergebnis von `ForceOnlyTargetHouseEnemy`.
 
 ## Sichere Abweichung
 
@@ -115,17 +170,20 @@ Ringlauf:
   behandelt die fehlende Waffe als Reichweite null: Ein nicht deckungsgleiches
   Ziel wird abgelehnt und der Scan läuft weiter. Ein negativer
   `SelectWeapon`-Index wird wie bei Phobos vor der Dereferenzierung abgelehnt.
-- Phobos' `CDTimerClass::Completed` ist false, wenn er nie gestartet wurde;
-  VERAs `CdTimer::expired` behandelt einen nie gestarteten Timer als
-  abgelaufen. Die Angriffsaktion startet den 30-Frame-Timer nur, solange
-  `phobos_wait_no_target_attempts != 0`; ohne 12000 endet der erste Fehlschlag
-  daher sofort, mit 12000 wartet er 30 Frames.
 
 ## Reste
 
-- Zieltypen 33/37 prüfen nur `Capturable=` / `BridgeRepairHut=` und lesen
-  `MapClass::IsLinkedBridgeDestroyed` nicht; eine Hütte auf einer intakten
-  Brücke kann daher gewählt werden.
-- `ForceGlobalOnlyTargetHouseEnemy` (Aktion 14004) ist nicht an den
-  Hauszustand von VERA angeschlossen; die Teamebene `OnlyTargetHouseEnemy=`
-  ist es.
+- Das native `TeamExt::TeamLeader` behält den gewählten Anführer, bis er
+  ausfällt, und startet erst dann `FindTheTeamLeader`; VERAs Bewegungsaktion
+  berechnet ihn bei jedem Besuch über das bestehende `team_leader()` neu. Der
+  übliche Pfad wählt dasselbe Mitglied; nur das Frame des Ausfalls kann
+  abweichen.
+- Die Zellwahl von `PassengerKickOutLocation` kombiniert das bestehende
+  `nearby_passable_cell` und `mover_can_enter` als Näherung für
+  `MapClass::NearByLocation` plus `TechnoClass::IsCellOccupied`. Wo die native
+  Belegungs-, Gebäudeumriss- oder Overlay-Ablehnungsgrenze von dieser
+  Kombination abweicht, kann die gewählte Zelle abweichen; der Rückfall auf die
+  Zielzelle ohne Nachbarzelle bleibt gleich.
+- Das native `IsUnitAvailable(..., true)` lehnt außerdem ein Ziel im Zustand
+  `Absorbed` ab. VERA modelliert diesen Zustand noch nicht, daher kann ein
+  absorbiertes Ziel weiterhin als verfügbar gelten.

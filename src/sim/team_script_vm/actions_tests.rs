@@ -1367,10 +1367,10 @@ fn script_action_51_plays_an_animation_and_finishes_the_step() {
     assert_eq!(u16::from(loops[0]), u16::from(loops[1]) * 3);
 }
 
-/// Phobos' `WaitIfNoTarget` (12000) leaves retries for the next attack
-/// action; each miss holds the same line for 30 frames.
+/// Phobos' `WaitIfNoTarget` (12000) stores retries for the next attack
+/// action; its timer never starts, so the action never waits.
 #[test]
-fn phobos_wait_if_no_target_keeps_the_action_for_thirty_frames() {
+fn phobos_wait_if_no_target_never_starts_a_never_started_timer() {
     use crate::rules::retail_ini_fixture::retail_battle_rules;
 
     let Some(retail) = retail_battle_rules() else {
@@ -1439,34 +1439,117 @@ fn phobos_wait_if_no_target_keeps_the_action_for_thirty_frames() {
         .team_type_id = Some(type_id);
     let mut effects = FrameEffects::default();
     sim.session.set_binary_frame_for_test(0);
-    // First visit runs WaitIfNoTarget itself; the next runs the attack.
+    // Phobos 12000 writes only `WaitNoTargetAttempts`. Its `CDTimerClass`
+    // starts never started, and `Completed()` is false for that state, so
+    // both no-target arms that would set the 30-frame counter are skipped.
+    // VERA reproduces that Phobos bug rather than inventing a wait.
     sim.team_step_script(team, &rules, None, &mut effects);
     sim.team_step_script(team, &rules, None, &mut effects);
     let state = sim.team_script_vm.team(team).unwrap();
     assert_eq!(state.phobos_wait_no_target_attempts, 2);
-    assert_eq!(state.phobos_wait_no_target_counter, 30);
-    assert!(!state.advance_pending);
-
-    sim.session.set_binary_frame_for_test(29);
-    sim.team_step_script(team, &rules, None, &mut effects);
-    assert!(
-        !sim.team_script_vm.team(team).unwrap().advance_pending,
-        "the wait still owns the line at frame 29"
-    );
+    assert_eq!(state.phobos_wait_no_target_counter, 0);
+    assert!(state.advance_pending);
 
     sim.session.set_binary_frame_for_test(30);
     sim.team_step_script(team, &rules, None, &mut effects);
     let state = sim.team_script_vm.team(team).unwrap();
-    assert_eq!(state.phobos_wait_no_target_attempts, 1);
-    assert_eq!(state.phobos_wait_no_target_counter, 30);
-    assert!(!state.advance_pending);
-
-    sim.session.set_binary_frame_for_test(60);
-    sim.team_step_script(team, &rules, None, &mut effects);
-    let state = sim.team_script_vm.team(team).unwrap();
-    assert_eq!(state.phobos_wait_no_target_attempts, 0);
+    assert_eq!(state.phobos_wait_no_target_attempts, 2);
     assert_eq!(state.phobos_wait_no_target_counter, 0);
-    assert!(state.advance_pending);
+}
+
+#[test]
+fn phobos_14004_writes_the_house_wide_only_target_house_enemy() {
+    use crate::rules::retail_ini_fixture::retail_battle_rules;
+
+    let Some(retail) = retail_battle_rules() else {
+        return;
+    };
+    let mut rules = retail.rules;
+    rules.set_phobos_for_test(true);
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 0x14004, 48);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    sim.resolve_type_handles(&rules);
+    let hunter = sim
+        .spawn_object("HTNK", "Russians", 20, 24, 64, &rules)
+        .expect("tank on land");
+    let owner = sim.substrate.entities.get(hunter).unwrap().owner();
+    let enemy = sim.intern("Americans");
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .set_enemy_house_for_test(Some(enemy));
+    let script = sim.interner.intern("PHOBOS-FORCE-SCRIPT");
+    let team = sim
+        .team_script_vm
+        .create_team(owner, script, vec![hunter], 0);
+
+    sim.team_action_phobos_force_only_target_house_enemy(team, 1);
+    let house = sim.houses.get(&owner).unwrap();
+    assert_eq!(house.force_only_target_house_enemy_mode(), Some(1));
+    assert!(house.force_only_target_house_enemy());
+    assert_eq!(
+        team_phobos_attack_mission(
+            &sim.team_script_vm,
+            team,
+            Some(crate::sim::combat::PhobosTargetType::Anything),
+            None,
+            crate::sim::combat::ThreatOrder::Greatest,
+            false,
+            owner,
+            &sim.houses,
+        ),
+        crate::sim::combat::ScanMission::PhobosAttack {
+            target: Some(crate::sim::combat::PhobosTargetType::Anything),
+            list: None,
+            only_target_house_enemy: Some(enemy),
+            order: crate::sim::combat::ThreatOrder::Greatest,
+            agent_mode: false,
+        }
+    );
+
+    sim.team_action_phobos_force_only_target_house_enemy(team, 0);
+    let house = sim.houses.get(&owner).unwrap();
+    assert_eq!(house.force_only_target_house_enemy_mode(), Some(0));
+    assert!(!house.force_only_target_house_enemy());
+    assert_eq!(
+        team_phobos_attack_mission(
+            &sim.team_script_vm,
+            team,
+            Some(crate::sim::combat::PhobosTargetType::Anything),
+            None,
+            crate::sim::combat::ThreatOrder::Greatest,
+            false,
+            owner,
+            &sim.houses,
+        ),
+        crate::sim::combat::ScanMission::PhobosAttack {
+            target: Some(crate::sim::combat::PhobosTargetType::Anything),
+            list: None,
+            only_target_house_enemy: None,
+            order: crate::sim::combat::ThreatOrder::Greatest,
+            agent_mode: false,
+        }
+    );
+
+    sim.team_action_phobos_force_only_target_house_enemy(team, 2);
+    let house = sim.houses.get(&owner).unwrap();
+    assert_eq!(house.force_only_target_house_enemy_mode(), Some(2));
+
+    // Native `SetForceOnlyTargetHouseEnemy` clamps every other value to -1.
+    sim.team_action_phobos_force_only_target_house_enemy(team, -1);
+    assert_eq!(
+        sim.houses
+            .get(&owner)
+            .unwrap()
+            .force_only_target_house_enemy_mode(),
+        None
+    );
+    assert!(
+        !sim.houses
+            .get(&owner)
+            .unwrap()
+            .force_only_target_house_enemy()
+    );
 }
 
 #[test]
@@ -1662,6 +1745,76 @@ fn phobos_list_actions_separate_a_missing_list_from_an_empty_random_draw() {
     assert_eq!(run(rules, 10004, 0x10004), (true, -1, 0));
 }
 
+/// Phobos target type 33 through the real attack action: the team scan must
+/// receive the live bridge records, not only the lower-level scan helper.
+#[test]
+fn phobos_attack_action_10000_target_type_33_reads_the_linked_bridge() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::retail_ini_fixture::retail_battle_rules_with_map_patch;
+    use crate::sim::bridge_state::BridgeRuntimeState;
+    use crate::sim::overlay_grid::OverlayGrid;
+
+    let Some(retail) = retail_battle_rules_with_map_patch(&IniFile::from_str(
+        "[HTNK]\nTargetZoneScanType=any\n\
+         [CABHUT]\nImmune=no\nCapturable=no\n",
+    )) else {
+        return;
+    };
+    let rules = retail.rules;
+    assert!(rules.phobos());
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 0x10000, 32);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    sim.resolve_type_handles(&rules);
+    *sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
+    sim.map
+        .resolved_terrain
+        .as_mut()
+        .unwrap()
+        .test_set_high_bridge_set_starts(Some(1000), Some(1001));
+    *sim.map.bridge_state = Some(BridgeRuntimeState::default());
+    let hunter = sim
+        .spawn_object("HTNK", "Russians", 10, 16, 64, &rules)
+        .expect("tank on land");
+    let hut = sim
+        .spawn_object("CABHUT", "Americans", 16, 16, 0, &rules)
+        .expect("bridge repair hut");
+    let owner = sim.substrate.entities.get(hunter).unwrap().owner();
+    let team = sim.team_script_vm.create_team(
+        owner,
+        sim.interner.intern("PHOBOS-33-SCRIPT"),
+        vec![hunter],
+        0,
+    );
+    let set_cap = |sim: &mut crate::sim::world::Simulation, overlay| {
+        sim.map
+            .overlay_grid
+            .as_mut()
+            .unwrap()
+            .cell_mut_for_test(16, 16)
+            .overlay_id = Some(overlay);
+    };
+
+    set_cap(&mut sim, 100);
+    sim.team_action_phobos_attack(team, 10000, 33, &rules, None, &mut FrameEffects::default());
+    assert_eq!(
+        sim.team_script_vm.team(team).unwrap().mission_target,
+        Some(TeamTarget::Object(hut)),
+        "a destroyed linked bridge must admit CABHUT for target type 33"
+    );
+
+    set_cap(&mut sim, 74);
+    if let Some(team) = sim.team_script_vm.teams.get_mut(&team) {
+        team.focus = None;
+        team.mission_target = None;
+    }
+    sim.team_action_phobos_attack(team, 10000, 33, &rules, None, &mut FrameEffects::default());
+    assert_eq!(
+        sim.team_script_vm.team(team).unwrap().mission_target,
+        None,
+        "a standing linked bridge must reject CABHUT for target type 33"
+    );
+}
+
 /// Phobos' `RepeatAttackCloserThreat` (10010) is one of its own attack
 /// missions. Its `GreatestThreat` walk must apply `TargetZoneScanType=`: the
 /// `any` tank takes the Destroyer across the water, while the default `same`
@@ -1742,5 +1895,336 @@ fn phobos_attack_action_10010_follows_the_target_zone() {
             expected_ship,
             "TargetZoneScanType={zone} produced {target:?}"
         );
+    }
+}
+
+#[test]
+fn phobos_move_nearest_farthest_and_allies_follow_find_best_object() {
+    use crate::rules::retail_ini_fixture::retail_battle_rules_with_map_patch;
+
+    let Some(retail) =
+        retail_battle_rules_with_map_patch(&IniFile::from_str("[HTNK]\nTargetZoneScanType=any\n"))
+    else {
+        return;
+    };
+    let rules = retail.rules;
+    assert!(rules.phobos());
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 0x10050, 48);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    sim.resolve_type_handles(&rules);
+    let hunter = sim
+        .spawn_object("HTNK", "Russians", 20, 24, 64, &rules)
+        .expect("tank on land");
+    let enemy_near = sim
+        .spawn_object("HTNK", "Americans", 22, 24, 64, &rules)
+        .expect("near enemy tank");
+    let enemy_far = sim
+        .spawn_object("HTNK", "Americans", 20, 32, 64, &rules)
+        .expect("far enemy tank");
+    let ally = sim
+        .spawn_object("HTNK", "Russians", 24, 24, 64, &rules)
+        .expect("allied tank");
+    let owner = sim.substrate.entities.get(hunter).unwrap().owner();
+    let team = sim.team_script_vm.create_team(
+        owner,
+        sim.interner.intern("PHOBOS-MOVE-DISTANCE"),
+        vec![hunter],
+        0,
+    );
+    let mut effects = FrameEffects::default();
+    let prior = crate::sim::components::NavTargetRef::cell(30, 30);
+    sim.substrate
+        .entities
+        .get_mut(hunter)
+        .unwrap()
+        .navigation
+        .push_nav_queue_for_test(prior);
+
+    sim.team_action_phobos_move(team, 10050, 1, &rules, None, &mut effects);
+    assert_eq!(
+        sim.team_script_vm.team(team).unwrap().focus,
+        Some(TeamTarget::Object(enemy_near)),
+        "enemy-closer must keep the closest enemy object"
+    );
+    let hunter_entity = sim.substrate.entities.get(hunter).unwrap();
+    assert_eq!(
+        hunter_entity.mission.queued(),
+        crate::sim::mission::MissionId::from_known(MissionType::Move),
+        "SetDestination(cell, true) keeps the queued Move"
+    );
+    assert!(
+        matches!(
+            hunter_entity.navigation.nav_com(),
+            Some(crate::sim::components::NavTargetRef::Cell { .. })
+        ),
+        "the member receives a concrete destination cell"
+    );
+    assert_eq!(
+        hunter_entity.navigation.nav_queue().first(),
+        Some(&prior),
+        "SetDestination(cell, true) keeps the existing NavQueue"
+    );
+
+    sim.team_script_vm.teams.get_mut(&team).unwrap().focus = None;
+    sim.team_script_vm
+        .teams
+        .get_mut(&team)
+        .unwrap()
+        .mission_target = None;
+    sim.team_action_phobos_move(team, 10056, 1, &rules, None, &mut effects);
+    assert_eq!(
+        sim.team_script_vm.team(team).unwrap().focus,
+        Some(TeamTarget::Object(enemy_far)),
+        "enemy-farther must keep the farthest enemy object"
+    );
+
+    sim.team_script_vm.teams.get_mut(&team).unwrap().focus = None;
+    sim.team_script_vm
+        .teams
+        .get_mut(&team)
+        .unwrap()
+        .mission_target = None;
+    sim.team_action_phobos_move(team, 10053, 1, &rules, None, &mut effects);
+    assert_eq!(
+        sim.team_script_vm.team(team).unwrap().focus,
+        Some(TeamTarget::Object(ally)),
+        "allies-closer must consider the scanning house's allies"
+    );
+}
+
+#[test]
+fn phobos_move_random_list_without_a_live_match_clears_the_one_shot_close() {
+    use crate::rules::retail_ini_fixture::retail_battle_rules_with_map_patch;
+
+    let Some(retail) = retail_battle_rules_with_map_patch(&IniFile::from_str(
+        "[AITargetTypes]\n0=HTNK\n[HTNK]\nTargetZoneScanType=any\n",
+    )) else {
+        return;
+    };
+    let rules = retail.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 0x10052, 48);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    sim.resolve_type_handles(&rules);
+    let hunter = sim
+        .spawn_object("HTNK", "Russians", 20, 24, 64, &rules)
+        .expect("tank on land");
+    let owner = sim.substrate.entities.get(hunter).unwrap().owner();
+    let team = sim.team_script_vm.create_team(
+        owner,
+        sim.interner.intern("PHOBOS-MOVE-EMPTY-RANDOM"),
+        vec![hunter],
+        0,
+    );
+    let mut effects = FrameEffects::default();
+
+    // The list exists, but its only live object is the scanning team's own
+    // tank, which a non-ally move action rejects. `Mission_Move_List1Random`
+    // still calls `Mission_Move`; its no-target arm drops the stored distance.
+    sim.team_action_phobos_modify_target_distance(team, 5, &rules);
+    sim.team_script_vm
+        .teams
+        .get_mut(&team)
+        .unwrap()
+        .advance_pending = false;
+    sim.team_action_phobos_move(team, 10052, 0, &rules, None, &mut effects);
+    let state = sim.team_script_vm.team(team).unwrap();
+    assert!(state.advance_pending);
+    assert_eq!(state.phobos_move_close_enough(), None);
+    assert_eq!(state.focus, None);
+}
+
+#[test]
+fn phobos_move_random_list_keeps_a_saved_pick_without_a_usable_list() {
+    use crate::rules::retail_ini_fixture::retail_battle_rules_with_map_patch;
+
+    let Some(retail) = retail_battle_rules_with_map_patch(&IniFile::from_str(
+        "[AITargetTypes]\n0=HTNK\n[HTNK]\nTargetZoneScanType=any\n",
+    )) else {
+        return;
+    };
+    let rules = retail.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 0x10052, 48);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    sim.resolve_type_handles(&rules);
+    let hunter = sim
+        .spawn_object("HTNK", "Russians", 20, 24, 64, &rules)
+        .expect("tank on land");
+    let enemy_a = sim
+        .spawn_object("HTNK", "Americans", 22, 24, 64, &rules)
+        .expect("enemy tank a");
+    let enemy_b = sim
+        .spawn_object("HTNK", "Americans", 20, 32, 64, &rules)
+        .expect("enemy tank b");
+    let owner = sim.substrate.entities.get(hunter).unwrap().owner();
+    let team = sim.team_script_vm.create_team(
+        owner,
+        sim.interner.intern("PHOBOS-MOVE-RANDOM"),
+        vec![hunter],
+        0,
+    );
+    let mut effects = FrameEffects::default();
+
+    sim.team_action_phobos_move(team, 10052, 0, &rules, None, &mut effects);
+    let state = sim.team_script_vm.team(team).unwrap();
+    assert_eq!(state.phobos_attack_item, Some(0));
+    assert!(
+        matches!(
+            state.focus,
+            Some(TeamTarget::Object(id)) if id == enemy_a || id == enemy_b
+        ),
+        "the random list still selects a live listed object: {:?}",
+        state.focus
+    );
+
+    // A saved pick with a list index that no longer exists does not call
+    // `Mission_Move` and must not complete the line.
+    let state = sim.team_script_vm.teams.get_mut(&team).unwrap();
+    state.focus = None;
+    state.mission_target = None;
+    state.advance_pending = false;
+    sim.team_action_phobos_move(team, 10052, 99, &rules, None, &mut effects);
+    let state = sim.team_script_vm.team(team).unwrap();
+    assert_eq!(state.phobos_attack_item, Some(0));
+    assert!(!state.advance_pending);
+    assert_eq!(state.focus, None);
+}
+
+#[test]
+fn phobos_move_tuners_store_cells_and_restore_the_rule_distance() {
+    use crate::rules::retail_ini_fixture::retail_battle_rules;
+
+    let Some(retail) = retail_battle_rules() else {
+        return;
+    };
+    let rules = retail.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 0x12001, 32);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    sim.resolve_type_handles(&rules);
+    let hunter = sim
+        .spawn_object("HTNK", "Russians", 10, 16, 64, &rules)
+        .expect("tank on land");
+    let owner = sim.substrate.entities.get(hunter).unwrap().owner();
+    let team = sim.team_script_vm.create_team(
+        owner,
+        sim.interner.intern("PHOBOS-MOVE-TUNERS"),
+        vec![hunter],
+        0,
+    );
+
+    sim.team_action_phobos_modify_target_distance(team, 3, &rules);
+    let state = sim.team_script_vm.team(team).unwrap();
+    assert_eq!(
+        f64::from_bits(
+            state
+                .phobos_move_close_enough()
+                .expect("stored distance")
+                .bits()
+        ),
+        3.0
+    );
+    assert!(state.advance_pending);
+
+    sim.team_script_vm
+        .teams
+        .get_mut(&team)
+        .unwrap()
+        .advance_pending = false;
+    sim.team_action_phobos_modify_target_distance(team, 0, &rules);
+    let state = sim.team_script_vm.team(team).unwrap();
+    assert_eq!(
+        f64::from_bits(
+            state
+                .phobos_move_close_enough()
+                .expect("restored distance")
+                .bits()
+        ),
+        f64::from(rules.general.close_enough) / 256.0
+    );
+
+    sim.team_action_phobos_set_move_mission_end_mode(team, 2);
+    assert_eq!(
+        sim.team_script_vm
+            .team(team)
+            .unwrap()
+            .phobos_move_mission_end_mode,
+        2
+    );
+    sim.team_action_phobos_set_move_mission_end_mode(team, 5);
+    assert_eq!(
+        sim.team_script_vm
+            .team(team)
+            .unwrap()
+            .phobos_move_mission_end_mode,
+        2,
+        "an invalid end mode leaves the previous value"
+    );
+}
+#[test]
+fn phobos_move_end_status_reads_all_three_arrival_modes() {
+    use crate::rules::retail_ini_fixture::retail_battle_rules_with_map_patch;
+    use crate::util::native_x87::NativeF64Bits;
+
+    let Some(retail) =
+        retail_battle_rules_with_map_patch(&IniFile::from_str("[HTNK]\nTargetZoneScanType=any\n"))
+    else {
+        return;
+    };
+    let rules = retail.rules;
+    assert!(rules.phobos());
+    let cases: [(i32, f64, u16, bool, bool); 6] = [
+        // mode, close cells, target x, initiated, completed. The in-range
+        // rows sit exactly on closeEnough so the native `>` keeps them.
+        (2, 2.0, 12, true, true),
+        (2, 1.0, 12, true, false),
+        (1, 2.0, 12, true, true),
+        (1, 1.0, 12, true, false),
+        (0, 2.0, 12, false, false),
+        (0, 2.0, 12, true, true),
+    ];
+    for (mode, close, target_x, initiated, completed) in cases {
+        let mut sim =
+            crate::sim::arena_fixture::rival_arena_with_size(&rules, 0x12002 + mode as u64, 32);
+        intern_rule_type_ids(&mut sim.interner, &rules);
+        sim.resolve_type_handles(&rules);
+        let hunter = sim
+            .spawn_object("HTNK", "Russians", 10, 16, 64, &rules)
+            .expect("tank on land");
+        let target = sim
+            .spawn_object("HTNK", "Americans", target_x, 16, 64, &rules)
+            .expect("target tank");
+        let owner = sim.substrate.entities.get(hunter).unwrap().owner();
+        let team = sim.team_script_vm.create_team(
+            owner,
+            sim.interner.intern("PHOBOS-MOVE-END"),
+            vec![hunter],
+            0,
+        );
+        let state = sim.team_script_vm.teams.get_mut(&team).unwrap();
+        state.focus = Some(TeamTarget::Object(target));
+        state.phobos_move_mission_end_mode = mode;
+        state.phobos_move_close_enough = Some(NativeF64Bits::from_bits(close.to_bits()));
+        state.members[0].initiated = initiated;
+        state.advance_pending = false;
+        sim.team_action_phobos_move(team, 10050, 1, &rules, None, &mut FrameEffects::default());
+        let state = sim.team_script_vm.team(team).unwrap();
+        assert_eq!(
+            state.advance_pending, completed,
+            "mode {mode}, close {close}, initiated {initiated} should complete {completed}"
+        );
+        if completed {
+            assert_eq!(state.phobos_move_mission_end_mode, 0);
+            assert_eq!(state.phobos_move_close_enough(), None);
+        } else {
+            assert_eq!(state.phobos_move_mission_end_mode, mode);
+            assert_eq!(
+                f64::from_bits(
+                    state
+                        .phobos_move_close_enough()
+                        .expect("unfinished move keeps its distance")
+                        .bits()
+                ),
+                close
+            );
+        }
     }
 }

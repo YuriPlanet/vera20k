@@ -34,9 +34,13 @@ struct AttackProfile {
 }
 
 /// Phobos' `[ScriptTypes]` action IDs this module owns: its attack actions
-/// 10000..=10017 and the `WaitIfNoTarget` setup action 12000.
+/// 10000..=10017, its move actions 10050..=10061, the `WaitIfNoTarget` setup
+/// action 12000, the move tuners 12001/12002, and the global
+/// `OnlyTargetHouseEnemy` force action 14004.
 pub(super) const fn is_phobos_script_action(action_id: i32) -> bool {
-    is_phobos_attack(action_id) || action_id == 12000
+    is_phobos_attack(action_id)
+        || super::phobos_move::is_phobos_move(action_id)
+        || matches!(action_id, 12000..=12002 | 14004)
 }
 
 /// Phobos' `[ScriptTypes]` action IDs 10000..=10017. The values are the
@@ -142,13 +146,42 @@ impl Simulation {
 
     /// `ScriptExt::WaitIfNoTarget` (action 12000): leave the retry count for
     /// the next attack action. A non-positive argument means unlimited
-    /// retries, a positive one the number of 30-frame waits.
+    /// retries, a positive one the stored count. Phobos' `WaitNoTargetTimer`
+    /// starts in its never-started state and `Completed()` is false for that
+    /// state, so the action never actually creates a 30-frame wait; VERA
+    /// reproduces that Phobos behavior.
     pub(super) fn team_action_phobos_wait_if_no_target(&mut self, team_id: u64, argument: i32) {
         let Some(team) = self.team_script_vm.teams.get_mut(&team_id) else {
             return;
         };
         team.phobos_wait_no_target_attempts = if argument <= 0 { -1 } else { argument };
         team.advance_pending = true;
+    }
+
+    /// Phobos `ScriptExt::ForceGlobalOnlyTargetHouseEnemy` (action 14004):
+    /// write the house-wide override for Phobos attack actions. `-1` (or any
+    /// other invalid argument) disables it; `2` draws its boolean once.
+    pub(super) fn team_action_phobos_force_only_target_house_enemy(
+        &mut self,
+        team_id: u64,
+        argument: i32,
+    ) {
+        let Some(owner) = self
+            .team_script_vm
+            .teams
+            .get(&team_id)
+            .map(|team| team.owner())
+        else {
+            return;
+        };
+        let mode = (0..=2).contains(&argument).then_some(argument);
+        let random_value = mode == Some(2) && self.scenario_rng.next_range_u32_inclusive(0, 1) != 0;
+        if let Some(house) = self.houses.get_mut(&owner) {
+            house.set_force_only_target_house_enemy(mode, random_value);
+        }
+        if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
+            team.advance_pending = true;
+        }
     }
 
     pub(super) fn team_action_phobos_attack(
@@ -194,15 +227,16 @@ impl Simulation {
         {
             team.phobos_attack_item = None;
         }
-        // `Mission_Attack`'s head: a no-target pause left by the previous
-        // visit keeps the same script line. When its 30 frames expire, clear
-        // the pause and spend one retry.
+        // `Mission_Attack`'s head: an in-progress pause left by a previous
+        // visit keeps the same script line. Phobos' `TimerStruct::Completed`
+        // is false for the never-started timer, and nothing starts it, so this
+        // arm and both no-target arms below are skipped; 12000 never pauses.
         let no_wait_loop = {
             let Some(team) = self.team_script_vm.teams.get_mut(&team_id) else {
                 return;
             };
             if team.phobos_wait_no_target_counter > 0 {
-                if team.phobos_wait_no_target_timer.remaining(frame) != 0 {
+                if team.phobos_wait_no_target_timer.in_progress(frame) {
                     return;
                 }
                 team.phobos_wait_no_target_timer = CdTimer::default();
@@ -303,18 +337,18 @@ impl Simulation {
                 team.phobos_wait_no_target_timer = CdTimer::default();
             }
             if !has_target {
-                // `Mission_Attack`'s no-target arm: start the 30-frame timer,
-                // drop the random-list pick, and stay on the line while
-                // `WaitIfNoTarget` left retries.
-                if !no_wait_loop
-                    && team.phobos_wait_no_target_attempts != 0
-                    && team.phobos_wait_no_target_timer.expired(frame)
-                {
+                // `Mission_Attack` 233–247, in source order. `Completed()` is
+                // false for the never-started timer, so both 30-frame arms
+                // skip: 12000 stores `WaitNoTargetAttempts` but never starts a
+                // pause. This retains Phobos' bug rather than inventing one.
+                if !no_wait_loop && team.phobos_wait_no_target_timer.completed(frame) {
                     team.phobos_wait_no_target_counter = 30;
                     team.phobos_wait_no_target_timer = CdTimer::started(frame, 30);
                 }
                 team.phobos_attack_item = None;
-                if team.phobos_wait_no_target_attempts != 0 {
+                if team.phobos_wait_no_target_attempts != 0
+                    && team.phobos_wait_no_target_timer.completed(frame)
+                {
                     team.phobos_wait_no_target_counter = 30;
                     team.phobos_wait_no_target_timer = CdTimer::started(frame, 30);
                     return;
@@ -812,6 +846,7 @@ impl Simulation {
             self.map.path_grid.as_deref(),
             self.map.resolved_terrain.as_ref(),
             self.map.overlay_grid.as_ref(),
+            self.map.bridge_state.as_ref(),
             &self.power_states,
             leader,
             mission,
