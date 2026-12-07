@@ -477,6 +477,7 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 "map/rmg/saved_seeds.rs",
                 "map/source/cache.rs",
                 "net/live_commands/sequenced.rs",
+                "net/relay_probes.rs",
                 "net/udp.rs",
                 "net/web_socket.rs",
                 "util/logging.rs",

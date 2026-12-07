@@ -93,13 +93,16 @@ pub(super) enum PreMovePlan {
         category: EntityCategory,
     },
     /// Steady Foot skips full Techno AI and Foot prelude, advancing only its
-    /// mission AI visit counter (and optional stage tick) before Phase 2.
+    /// mission AI visit counter (and optional stage tick) before Phase 2. A
+    /// Gattling (`gattling`) still makes its sound step after the commit
+    /// ([`super::steady_ai::steady_gattling_sound_at`]).
     SteadyFoot {
         slot: EntitySlot,
         entered_quiet: bool,
         newly_steady: bool,
         advance_stage: bool,
         body_frame_before_process: Option<u32>,
+        gattling: bool,
         /// Its mission handler is due and is Move's cadence alone
         /// ([`steady_move_handler`]): the commit draws the cadence from the
         /// object's turn stream and arms the dispatch timer, as the visit
@@ -305,12 +308,17 @@ fn compute_pre_move_one(
     } else {
         Some(view.entities.body_frame_counter_at(slot).get())
     };
+    let gattling = view
+        .interner
+        .object_type(entity.type_ref(), view.rules)
+        .is_some_and(|object| object.is_gattling);
     PreMovePlan::SteadyFoot {
         slot,
         entered_quiet,
         newly_steady,
         advance_stage,
         body_frame_before_process,
+        gattling,
         move_handler,
     }
 }
@@ -391,7 +399,9 @@ pub(super) struct MoveHandlerCommit<'a> {
 /// Apply one validated `PreMovePlan::SteadyFoot` directly at its slot when no
 /// earlier deferred Phase 1 turn mutated or woke it. Returns `Some(MoveCandidate)`
 /// if handled purely, or `None` if the caller must fall back to serial
-/// `visit_live_object`.
+/// `visit_live_object`. After `Some`, the caller makes a Gattling's sound
+/// step ([`super::steady_ai::steady_gattling_sound_at`]), which the counted
+/// visit still makes.
 ///
 /// With `move_handler`, the visit's mission handler runs too, as the full
 /// visit runs it (`techno_ai::dispatch_foot_mission`): Move's cadence drawn
@@ -645,6 +655,7 @@ mod tests {
             newly_steady: false,
             advance_stage,
             body_frame_before_process,
+            gattling: false,
             move_handler: false,
         } = plans[0]
         else {

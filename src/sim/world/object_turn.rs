@@ -2002,6 +2002,7 @@ impl Simulation {
                             newly_steady: _,
                             advance_stage,
                             body_frame_before_process,
+                            gattling,
                             move_handler,
                         } => {
                             if self.substrate.logic.removals() != logic_removals_before
@@ -2042,6 +2043,15 @@ impl Simulation {
                                     rules,
                                 }),
                             ) {
+                                if gattling {
+                                    super::steady_ai::steady_gattling_sound_at(
+                                        self.client_world(),
+                                        candidate.slot,
+                                        stable_id,
+                                        rules,
+                                        &mut object_ctx.effects,
+                                    );
+                                }
                                 candidates.push(candidate);
                                 #[cfg(feature = "debug-tools")]
                                 debug_before_list.push(None);
@@ -2266,7 +2276,7 @@ impl Simulation {
                     outcome.bridge_state_changed |= receipt.bridge_state_changed;
                     outcome.destroyed_structure |= receipt.structure_destroyed;
                 }
-                let (deferred_post, sound_updates) = {
+                let (deferred_post, sound_updates, gattling_tails) = {
                     let _area =
                         crate::sim::frame_profile::area(crate::sim::frame_profile::phase::FIRING);
                     let post_plans = {
@@ -2315,10 +2325,39 @@ impl Simulation {
                         &post_plans,
                     )
                 };
+                // The pure Gattlings' tails, in candidate order: each stage
+                // call, its loop's sound events and any report draw on Main,
+                // and the `+0x148` advance by the value it leaves.
+                {
+                    let _area =
+                        crate::sim::frame_profile::area(crate::sim::frame_profile::phase::FIRING);
+                    self.fire_answers.note_gattling_tails(&gattling_tails);
+                    for tail in gattling_tails {
+                        crate::sim::combat::gattling::unit_fire_update_tail(
+                            &mut self.substrate.entities,
+                            &self.interner,
+                            &self.session,
+                            &mut self.main_rng,
+                            &self.fog,
+                            &self.house_alliances,
+                            &mut self.sound_events,
+                            &self.houses,
+                            self.map.resolved_terrain.as_ref(),
+                            &self.super_weapons,
+                            tail.id,
+                            tail.outcome,
+                            rules,
+                            &mut object_ctx.effects,
+                        );
+                    }
+                }
                 // From here every write of an entity stamps it, so a deferred
                 // shooter's fire visit can tell whether the decision made for
                 // it above still holds (`parallel_fire::FireAnswers`). The
-                // pure plans just applied write nothing a fire decision reads.
+                // pure plans just applied write nothing a fire decision
+                // reads. A Gattling tail writes its own Gattling state, which
+                // only its own decision reads, and a pure Gattling has none
+                // this pass.
                 self.substrate.entities.begin_pass();
                 if !sound_updates.is_empty() {
                     for (slot, stable_id) in sound_updates {
