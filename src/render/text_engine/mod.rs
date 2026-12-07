@@ -25,10 +25,10 @@
 
 mod atlas;
 mod fnt_fill;
-pub(crate) mod fnt_font;
-pub(crate) mod fonts;
+pub mod fnt_font;
+pub mod fonts;
 mod pixels;
-pub(crate) mod web_fonts;
+pub mod web_fonts;
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -42,7 +42,7 @@ use parley::{
 
 use crate::render::batch::{BatchRenderer, BatchTexture, SpriteInstance};
 
-pub(crate) use atlas::SUBPIXEL_STEPS;
+pub use atlas::SUBPIXEL_STEPS;
 use atlas::{GlyphAtlas, GlyphKey, SIZE_STEPS};
 use fonts::{BASELINE, CJK_WEIGHT, LATIN_WEIGHT, LATIN_WIDTH_PERCENT, OTHER_WEIGHT, TextClass};
 
@@ -83,44 +83,44 @@ impl Fit {
 
 /// One positioned glyph of a shaped line, in native pixels.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct ShapedGlyph {
+pub struct ShapedGlyph {
     font: u16,
     coords: u16,
-    pub(crate) id: u16,
+    pub id: u16,
     /// Pen position from the line's left edge.
-    pub(crate) x: f32,
+    pub x: f32,
     /// Offset from the baseline, y down.
-    pub(crate) y: f32,
-    pub(crate) size: f32,
+    pub y: f32,
+    pub size: f32,
     /// Byte offset of the glyph's cluster in the shaped text.
-    pub(crate) cluster: u32,
+    pub cluster: u32,
     /// GAME.FNT's missing-glyph stand-in: no font has the character.
-    pub(crate) missing: bool,
+    pub missing: bool,
 }
 
 /// One line of shaped text.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct ShapedLine {
+pub struct ShapedLine {
     /// Byte range in the shaped text, without the trailing whitespace a wrap
     /// broke after.
-    pub(crate) start: usize,
-    pub(crate) end: usize,
+    pub start: usize,
+    pub end: usize,
     /// Advance without trailing whitespace, native pixels.
-    pub(crate) width: f32,
+    pub width: f32,
     /// The paragraph runs right to left.
-    pub(crate) rtl: bool,
+    pub rtl: bool,
     /// A word too long for the line was split at its end.
-    pub(crate) split: bool,
-    pub(crate) glyphs: Vec<ShapedGlyph>,
+    pub split: bool,
+    pub glyphs: Vec<ShapedGlyph>,
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct ShapedText {
-    pub(crate) lines: Vec<ShapedLine>,
+pub struct ShapedText {
+    pub lines: Vec<ShapedLine>,
 }
 
 impl ShapedText {
-    pub(crate) fn width(&self) -> f32 {
+    pub fn width(&self) -> f32 {
         self.lines.iter().map(|line| line.width).fold(0.0, f32::max)
     }
 }
@@ -137,7 +137,7 @@ struct FontSlot {
 }
 
 /// The engine: fonts, cached layouts and the glyph atlas.
-pub(crate) struct TextEngine {
+pub struct TextEngine {
     fonts: FontContext,
     layout_cx: LayoutContext<()>,
     scale_cx: swash::scale::ScaleContext,
@@ -179,7 +179,7 @@ const LAYOUT_CACHE_LIMIT: usize = 8192;
 
 /// How many fonts the browser build has fetched ([`web_fonts`]): text drawn
 /// before one arrived may draw differently after.
-pub(crate) fn fetched_fonts() -> usize {
+pub fn fetched_fonts() -> usize {
     web_fonts::arrivals()
 }
 
@@ -194,7 +194,7 @@ fn original_family(families: &[(f32, String)], fit: Fit) -> Option<&str> {
 }
 
 impl TextEngine {
-    pub(crate) fn new(gpu: Option<(&wgpu::Device, &wgpu::Queue, &BatchRenderer)>) -> Self {
+    pub fn new(gpu: Option<(&wgpu::Device, &wgpu::Queue, &BatchRenderer)>) -> Self {
         Self::with_fonts(gpu, fonts::bundled(), crate::i18n::installed_language_dir())
     }
 
@@ -304,7 +304,7 @@ impl TextEngine {
     /// The engine without GAME.FNT (no game files yet, or a damaged
     /// archive): the letters it lacks, drawn in its style ([`fnt_fill`]),
     /// stand in for all of its own.
-    pub(crate) fn without_fnt(gpu: Option<(&wgpu::Device, &wgpu::Queue, &BatchRenderer)>) -> Self {
+    pub fn without_fnt(gpu: Option<(&wgpu::Device, &wgpu::Queue, &BatchRenderer)>) -> Self {
         use crate::render::bit_font::{BITMAP_ROWS, CELL_HEIGHT};
         let mut engine = Self::new(gpu);
         engine.set_original_font(fnt_font::FntFont::build(
@@ -339,7 +339,7 @@ impl TextEngine {
     }
 
     /// Put GAME.FNT ahead of the bundled fonts.
-    pub(crate) fn set_original_font(&mut self, font: fnt_font::FntFont) {
+    pub fn set_original_font(&mut self, font: fnt_font::FntFont) {
         let first_slot = self.slots.len() as u16;
         self.original_families.clear();
         for (width, data) in font.faces {
@@ -380,33 +380,33 @@ impl TextEngine {
         self.cached_layouts = 0;
     }
 
-    pub(crate) fn set_noto(&mut self, enabled: bool) {
+    pub fn set_noto(&mut self, enabled: bool) {
         if self.noto != enabled {
             self.noto = enabled;
             self.clear_layouts();
         }
     }
 
-    pub(crate) fn uses_noto(&self) -> bool {
+    pub fn uses_noto(&self) -> bool {
         self.noto
     }
 
-    pub(crate) fn atlas_texture(&self) -> Option<&BatchTexture> {
+    pub fn atlas_texture(&self) -> Option<&BatchTexture> {
         self.atlas.texture()
     }
 
-    pub(crate) fn begin_frame(&mut self, gpu: Option<(&wgpu::Device, &BatchRenderer)>) {
+    pub fn begin_frame(&mut self, gpu: Option<(&wgpu::Device, &BatchRenderer)>) {
         self.atlas.begin_frame(gpu);
     }
 
     /// Shape `text` at `fit`, wrapping at `max_width` native pixels (0: one
     /// line per paragraph). Cached.
     #[cfg(test)]
-    pub(crate) fn shape(&mut self, text: &str, max_width: u32, fit: Fit) -> Arc<ShapedText> {
+    pub fn shape(&mut self, text: &str, max_width: u32, fit: Fit) -> Arc<ShapedText> {
         self.shape_weighted(text, max_width, fit, false)
     }
 
-    pub(crate) fn shape_weighted(
+    pub fn shape_weighted(
         &mut self,
         text: &str,
         max_width: u32,
@@ -655,7 +655,7 @@ impl TextEngine {
     /// Emit `line`'s glyphs with its left edge at `origin` (device pixels,
     /// the top of the line) and every native pixel `scale` device pixels.
     /// `tint` picks each glyph's colour, or `None` to leave it out.
-    pub(crate) fn emit_line(
+    pub fn emit_line(
         &mut self,
         line: &ShapedLine,
         origin: [f32; 2],
@@ -784,13 +784,13 @@ impl TextEngine {
 
     /// GAME.FNT's outline font's slot.
     #[cfg(test)]
-    pub(crate) fn original_slot(&self) -> Option<u16> {
+    pub fn original_slot(&self) -> Option<u16> {
         self.original_slot
     }
 
     /// Draw GAME.FNT glyph `id` with its pen at `pen` (device pixels: left
     /// edge, top of the line), every font pixel `scale` device pixels.
-    pub(crate) fn place_original_glyph(
+    pub fn place_original_glyph(
         &mut self,
         id: u16,
         cjk: bool,

@@ -177,7 +177,7 @@ pub fn spec() -> NodeSpec {
 /// 0x0064A7B0 paints it (`timing` is the wait's lag and age for a source;
 /// row 0, the local node, has none) and the list's line count and top.
 /// Sets integers and colours only: nothing allocates.
-pub(crate) fn sync_nodes(
+pub fn sync_nodes(
     gui: &mut Gui,
     root: NodeId,
     page: &ConnectionPage,
@@ -304,30 +304,30 @@ pub fn bar_paint(rect: RectPx, lag: u32, age_ticks: u32) -> BarPaint {
 /// A named node bound at dialog creation. VERA keeps its stable source index
 /// with the retail name snapshot so disconnects cannot retarget a row button.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ConnectionRow {
-    pub(crate) source_index: usize,
-    pub(crate) name: String,
+pub struct ConnectionRow {
+    pub source_index: usize,
+    pub name: String,
 }
 
 /// Pointer state and the list while 0xEA is open. The row names are fixed
 /// at the init arm (0x497): row `i < nodeCount` shows node `i`'s name, the
 /// rest are destroyed.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct ConnectionPage {
-    pub(crate) rows: Vec<ConnectionRow>,
+pub struct ConnectionPage {
+    pub rows: Vec<ConnectionRow>,
     /// VERA's viewport; rows remain the wait owner's complete snapshot.
-    pub(crate) page: super::paging::RowPage,
+    pub page: super::paging::RowPage,
     /// Static 0x650 after its first `TXT_TIME_ALLOWED` write.
-    pub(crate) countdown: Option<String>,
+    pub countdown: Option<String>,
     /// List 0x651.
-    pub(crate) lines: Vec<LanChatLine>,
+    pub lines: Vec<LanChatLine>,
     /// List 0x651's first shown row.
-    pub(crate) top: usize,
+    pub top: usize,
     /// The wait's elapsed buckets at the last full repaint: the bars are
     /// drawn by WM_PAINT, which the wait posts on even countdown seconds.
-    pub(crate) painted_elapsed: u64,
+    pub painted_elapsed: u64,
     /// The dialog's controls are built: a new 0xEA starts them afresh.
-    pub(crate) controls_built: bool,
+    pub controls_built: bool,
 }
 
 impl ConnectionPage {
@@ -401,6 +401,12 @@ const TEMPLATE_PLAYER_ORDER: [u16; CONNECTION_ROWS] =
 mod tests {
     use super::*;
     use crate::ui::shell::in_game_shell::allied_fixture_layout as shell;
+
+    /// The 16-bit RGB565 surface word of a colour, as the renderer packs it
+    /// (`render::native_surface_format::RGB565`): each channel's high bits.
+    fn rgb565([r, g, b]: [u8; 3]) -> u16 {
+        ((u16::from(r) >> 3) << 11) | ((u16::from(g) >> 2) << 5) | (u16::from(b) >> 3)
+    }
 
     fn corpus() -> serde_json::Value {
         serde_json::from_str(crate::test_fixture::text(
@@ -590,9 +596,7 @@ mod tests {
                     case["input"]["name"]
                 );
                 assert_eq!(
-                    u64::from(
-                        crate::render::native_surface_format::RGB565.pack_rgb8(actual.fill_rgb)
-                    ),
+                    u64::from(rgb565(actual.fill_rgb)),
                     fill["color"].as_u64().unwrap(),
                     "{} row {row_index}",
                     case["input"]["name"]

@@ -224,8 +224,8 @@ pub fn ordinary_child_rect(raw: RectPx, width: i32, height: i32) -> RectPx {
 /// The active-game shell over the allied theme's retail art sizes, from the
 /// `tools/storage_oracle/in_game_shell_geometry.json` corpus, for the dialog
 /// layout tests that place children against it.
-#[cfg(test)]
-pub(crate) fn allied_fixture_layout(width: i32, height: i32) -> InGameShellLayout {
+#[cfg(any(test, feature = "test-support"))]
+pub fn allied_fixture_layout(width: i32, height: i32) -> InGameShellLayout {
     let fixture: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
         "tools/storage_oracle/in_game_shell_geometry.json",
     ))

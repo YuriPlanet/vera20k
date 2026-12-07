@@ -13,7 +13,7 @@ use crate::map::lighting::CellLightGrid;
 /// ramps remain palette inputs; this is the shared resolved house RGB reader.
 /// The separate normalized laser color at +56FC is not this value.
 /// Native execution: tools/procedural_drawing_oracle/house_color.
-pub(crate) fn house_color_rgb(
+pub fn house_color_rgb(
     ramps: &crate::rules::house_colors::HouseColorRamps,
     index: crate::rules::house_colors::HouseColorIndex,
 ) -> [u8; 3] {
@@ -28,7 +28,7 @@ pub(crate) fn house_color_rgb(
 /// the same bytes. This is separate from palette remapping and radar RGB.
 /// Native execution covers all 65,536 resolved RGB565 inputs and all 21
 /// physical Colors entries: tools/procedural_drawing_oracle/house_color.
-pub(crate) fn house_laser_rgb(
+pub fn house_laser_rgb(
     ramps: &crate::rules::house_colors::HouseColorRamps,
     index: crate::rules::house_colors::HouseColorIndex,
 ) -> [u8; 3] {
@@ -216,7 +216,7 @@ pub fn native_row(brightness: i32, a: u8, rows: u32) -> u32 {
 /// One shared shader implementation and one existing presentation-profile
 /// owner. wgpu27 sRGB texture reads decode RGB; framebuffer writes encode it.
 /// https://docs.rs/wgpu/27.0.1/wgpu/enum.TextureFormat.html
-pub(crate) fn shader_source(body: &str) -> String {
+pub fn shader_source(body: &str) -> String {
     let profile = super::native_surface_format::ACTIVE_RETAIL_RGB565_PRESENTATION;
     // Decoded here, once, so no pixel pays for the conversion.
     let linear = |bytes: &[u8]| {
@@ -242,7 +242,7 @@ pub(crate) fn shader_source(body: &str) -> String {
 }
 
 #[cfg(test)]
-pub(crate) struct NativePaletteFixture {
+pub struct NativePaletteFixture {
     pub rows: u32,
     pub rgb: [i32; 3],
     pub house: bool,
@@ -251,7 +251,7 @@ pub(crate) struct NativePaletteFixture {
 }
 
 #[cfg(test)]
-pub(crate) fn native_fixtures() -> [NativePaletteFixture; 9] {
+pub fn native_fixtures() -> [NativePaletteFixture; 9] {
     macro_rules! fixture {
         ($n:expr, $rgb:expr, $house:expr, $file:literal) => {
             NativePaletteFixture {

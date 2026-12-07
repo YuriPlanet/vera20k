@@ -382,8 +382,15 @@ impl RuleSet {
             rad_types.sort_unstable_by_key(|&(id, _, _)| id);
             rad_types.hash(&mut hasher);
         }
-        #[cfg(feature = "phobos")]
-        {
+        // Shield keys change what a match plays, so a game that authored one
+        // hashes them. A stock game keeps the original digest.
+        let shield_used = !self.shield_types.is_empty()
+            || self.shield_globals != crate::rules::phobos_shields::ShieldGlobals::default()
+            || self
+                .object_list
+                .iter()
+                .any(|object| object.shield_type().is_some());
+        if shield_used {
             b"phobos-shield-types-v1".hash(&mut hasher);
             self.shield_types.hash(&mut hasher);
             self.shield_globals.apply_armor_mult.hash(&mut hasher);
@@ -405,9 +412,27 @@ impl RuleSet {
                 .map(|object| (&object.id, object.shield_type()))
                 .collect::<Vec<_>>()
                 .hash(&mut hasher);
-            b"phobos-digital-display-v1".hash(&mut hasher);
-            self.digital_display_types.hash(&mut hasher);
-            self.digital_display_globals.hash(&mut hasher);
+        }
+        // A warhead's shield overrides and the global decloak fallback change
+        // damage and cloak outcomes. Hash each only when it leaves the stock
+        // value, so a stock game keeps its original digest.
+        let shield_warheads = Self::by_upper_id(
+            self.warhead_entries()
+                .filter(|(_, warhead)| {
+                    warhead.shield != crate::rules::phobos_shields::ShieldWarheadRules::default()
+                })
+                .map(|(id, warhead)| (id, &warhead.shield)),
+        );
+        if !shield_warheads.is_empty() {
+            b"phobos-shield-warheads-v1".hash(&mut hasher);
+            shield_warheads.hash(&mut hasher);
+        }
+        if !self.general.decloak_damaged_targets {
+            b"phobos-decloak-damaged-targets-v1".hash(&mut hasher);
+            false.hash(&mut hasher);
+        }
+        #[cfg(feature = "phobos")]
+        {
             b"phobos-placement-preview-v1".hash(&mut hasher);
             self.placement_preview_globals.hash(&mut hasher);
             self.object_list
@@ -415,9 +440,6 @@ impl RuleSet {
                 .map(|object| {
                     (
                         &object.id,
-                        object.digital_display_types(),
-                        object.digital_display_disable(),
-                        object.digital_display_health_fake_at_disguise(),
                         object.placement_preview(),
                         object.placement_preview_shape(),
                         object.placement_preview_shape_frame(),
@@ -430,12 +452,111 @@ impl RuleSet {
                 .collect::<Vec<_>>()
                 .hash(&mut hasher);
         }
+        let digital_used = !self.digital_display_types.types().is_empty()
+            || self.digital_display_globals
+                != crate::rules::digital_display::DigitalDisplayGlobals::default()
+            || self.object_list.iter().any(|object| {
+                !object.digital_display_types().is_empty()
+                    || object.digital_display_disable()
+                    || object.digital_display_health_fake_at_disguise().is_some()
+            });
+        if digital_used {
+            b"phobos-digital-display-v1".hash(&mut hasher);
+            self.digital_display_types.hash(&mut hasher);
+            self.digital_display_globals.hash(&mut hasher);
+            self.object_list
+                .iter()
+                .map(|object| {
+                    (
+                        &object.id,
+                        object.digital_display_types(),
+                        object.digital_display_disable(),
+                        object.digital_display_health_fake_at_disguise(),
+                    )
+                })
+                .collect::<Vec<_>>()
+                .hash(&mut hasher);
+        }
+        if self.object_list.iter().any(|object| {
+            object.health_bar_permanent()
+                || object.health_bar_hide()
+                || object.health_bar_hide_pips()
+                || object.health_bar_permanent_pip_scale()
+        }) {
+            b"phobos-health-bar-v1".hash(&mut hasher);
+            self.object_list
+                .iter()
+                .map(|object| {
+                    (
+                        &object.id,
+                        object.health_bar_permanent(),
+                        object.health_bar_hide(),
+                        object.health_bar_hide_pips(),
+                        object.health_bar_permanent_pip_scale(),
+                    )
+                })
+                .collect::<Vec<_>>()
+                .hash(&mut hasher);
+        }
         self.object_list
             .iter()
             .filter(|object| object.category == ObjectCategory::Building)
             .map(|object| (object.id.to_ascii_uppercase(), object.building_upgrade()))
             .collect::<BTreeMap<_, _>>()
             .hash(&mut hasher);
+        // Phobos AutoDeath and PassengerDeletion change when a unit dies or
+        // what a transport does to its passengers. Their per-type settings and
+        // the four AutoDeath globals join the digest only when a type uses the
+        // chain, so a stock game keeps its old hash.
+        if self
+            .object_list
+            .iter()
+            .any(|object| object.phobos_auto_death().behavior.is_some())
+        {
+            b"phobos-auto-death-v1".hash(&mut hasher);
+            self.object_list
+                .iter()
+                .map(|object| (&object.id, object.phobos_auto_death()))
+                .collect::<BTreeMap<_, _>>()
+                .hash(&mut hasher);
+            (
+                self.combat_damage.auto_death_allow_limboed,
+                self.combat_damage.auto_death_technos_exist_allow_limboed,
+                self.combat_damage.auto_death_technos_dont_exist_allow_limboed,
+                self.combat_damage
+                    .auto_death_on_owner_change_ignore_revert_on_exit,
+            )
+                .hash(&mut hasher);
+        }
+        if self
+            .object_list
+            .iter()
+            .any(|object| object.phobos_passenger_deletion().is_some())
+        {
+            b"phobos-passenger-deletion-v1".hash(&mut hasher);
+            for object in &self.object_list {
+                let Some(settings) = object.phobos_passenger_deletion() else {
+                    continue;
+                };
+                object.id.hash(&mut hasher);
+                settings.rate.hash(&mut hasher);
+                settings.rate_size_multiply.hash(&mut hasher);
+                settings.use_cost_as_rate.hash(&mut hasher);
+                settings.cost_multiplier.to_bits().hash(&mut hasher);
+                settings.cost_rate_cap.hash(&mut hasher);
+                settings.allowed_houses.bits().hash(&mut hasher);
+                settings.dont_score.hash(&mut hasher);
+                settings.soylent.hash(&mut hasher);
+                settings.soylent_multiplier.to_bits().hash(&mut hasher);
+                settings.soylent_allowed_houses.bits().hash(&mut hasher);
+                settings.display_soylent.hash(&mut hasher);
+                settings.display_soylent_to_houses.bits().hash(&mut hasher);
+                settings.display_soylent_offset.hash(&mut hasher);
+                settings.report_sound.hash(&mut hasher);
+                settings.anim.hash(&mut hasher);
+                settings.under_emp.hash(&mut hasher);
+            }
+        }
         // The process registry is admitted only when its retained capability
         // matches this binary. Include that immutable build identity even if
         // the selected INIs contain no extension keys. The `false` held the
@@ -1527,6 +1648,9 @@ impl RuleSet {
         // rules keep their existing config hash while explicit `=no` differs.
         if !self.general.collapse_isolated_fences {
             b"no-collapse-isolated-fences".hash(&mut hasher);
+        }
+        if !self.general.collapse_detached_bridges {
+            b"no-collapse-detached-bridges".hash(&mut hasher);
         }
         if !self.general.pause_uncaptured_tech_anims {
             b"no-pause-uncaptured-tech-anims".hash(&mut hasher);

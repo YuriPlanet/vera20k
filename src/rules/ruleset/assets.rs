@@ -639,6 +639,13 @@ impl RuleSet {
         &self.animation_sequences
     }
 
+    /// Whether the retained native AnimType registry contains `name`.
+    pub fn has_anim_type(&self, name: &str) -> bool {
+        self.anim_type_names
+            .iter()
+            .any(|candidate| candidate.eq_ignore_ascii_case(name))
+    }
+
     pub fn animation_sequence(
         &self,
         type_id: &str,

@@ -377,7 +377,7 @@ impl IniRootConfig {
 
 /// Root references are logical basenames, never host paths. Includes and the
 /// existing VFS retain their own lookup policy.
-pub(crate) fn validate_basename(family: &str, name: &str, extension: &str) -> Result<(), String> {
+pub fn validate_basename(family: &str, name: &str, extension: &str) -> Result<(), String> {
     if name.is_empty()
         || name.trim() != name
         || !name.to_ascii_lowercase().ends_with(extension)

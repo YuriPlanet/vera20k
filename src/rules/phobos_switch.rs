@@ -22,7 +22,15 @@
 //! alternate fire FLH space/carrier gates (`[General]` and a TechnoType's
 //! `AlternateFLH.OnTurret` and `AlternateFLH.ApplyVehicle`), and the
 //! building-provided self-heal caps, sharing switches, pip frames/offsets and
-//! a TechnoType's `SelfHealGainType`.
+//! a TechnoType's `SelfHealGainType`, and DigitalDisplay
+//! (`[DigitalDisplayTypes]`, the `[AudioVisual]` default lists and
+//! `DigitalDisplay.Health.FakeAtDisguise`, and a TechnoType's
+//! `DigitalDisplayTypes`, `DigitalDisplay.Disable`,
+//! `DigitalDisplay.Health.FakeAtDisguise`, `HealthBar.Permanent`,
+//! `HealthBar.Hide`, `HealthBar.HidePips` and
+//! `HealthBar.Permanent.PipScale`), and Phobos Shields (`[ShieldTypes]`, a
+//! TechnoType's `ShieldType=`, the shield globals and the warhead shield
+//! keys).
 //! `AllowParallelAIQueues`, which Ares reads too, turns neither switch on.
 //! Retail data holds none of these keys, so a retail game plays as gamemd.
 //!

@@ -23,13 +23,13 @@ enum Kind {
 }
 
 /// `text` was shaped for drawing or measuring.
-pub(crate) fn laid_out(text: &str) {
+pub fn laid_out(text: &str) {
     note(Kind::LaidOut, text);
 }
 
 /// `text` is wider than `width` native pixels, or needs more lines than its
 /// box holds, at every squeeze.
-pub(crate) fn cut_off(text: &str, width: u32) {
+pub fn cut_off(text: &str, width: u32) {
     note(Kind::CutOff, &format!("{text} (box {width} px)"));
 }
 

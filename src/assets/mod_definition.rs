@@ -17,13 +17,13 @@
 
 use std::{path::Path, sync::Arc};
 
-use crate::assets::client_install::ClientInstall;
+use super::client_install::ClientInstall;
 
-use super::archive_names::ArchiveNames;
-use super::ares_launch::AresSetting;
-use super::file_system;
-use super::ini_roots::{IniProfile, IniRootConfig, IniRoots};
-use super::mod_package::ModFolder;
+use crate::util::archive_names::ArchiveNames;
+use crate::util::ares_launch::AresSetting;
+use crate::util::file_system;
+use crate::util::ini_roots::{IniProfile, IniRootConfig, IniRoots};
+use crate::util::mod_package::ModFolder;
 
 const MANIFEST: &str = "mod.ini";
 const FILE_LIMIT: u64 = 64 * 1024;
@@ -102,7 +102,7 @@ impl ModDefinition {
     /// Missing manifests preserve ordinary folder mods. An existing manifest
     /// with invalid loading declarations is refused with its file name.
     pub fn read(dir: &Path) -> Result<Self, String> {
-        let Some(path) = super::case_insensitive_path::find(dir, MANIFEST) else {
+        let Some(path) = crate::util::case_insensitive_path::find(dir, MANIFEST) else {
             return Ok(Self::default());
         };
         let metadata = file_system::metadata(&path)
@@ -265,7 +265,7 @@ fn stock_files() -> IniRootConfig {
     }
 }
 
-#[cfg(all(test, tests_util))]
+#[cfg(all(test, tests_assets))]
 mod tests {
     use super::*;
 

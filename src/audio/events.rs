@@ -319,7 +319,7 @@ pub enum GameSoundEvent {
     /// A superweapon fired: its `[AudioVisual]` cue and/or its EVA warning.
     ///
     /// `SuperClass::Launch @ 0x006CC390` decides both per `Type=` case; see
-    /// [`crate::app::match_runtime::sound_dispatch::superweapon_launch_cue`] for the
+    /// the app's `match_runtime::sound_dispatch::superweapon_launch_cue` for the
     /// case-by-case table and its addresses. Every cue in that table is played
     /// by `VocClass::PlayAtCoord @ 0x00750E20` (or `PlayAt @ 0x007509E0` for
     /// `ForceShield`) at the target coordinate, hence `source`.
@@ -365,7 +365,7 @@ pub enum GameSoundEvent {
 impl GameSoundEvent {
     /// Resolve without changing the simulation or consuming RNG. Missing local
     /// audio is silent; the authored request still lives in the shared world.
-    pub(crate) fn resolve_trigger_audio(
+    pub fn resolve_trigger_audio(
         &self,
         sounds: &crate::rules::sound_ini::SoundRegistry,
         eva: &crate::rules::sound_ini::EvaRegistry,
@@ -675,7 +675,7 @@ impl GameSoundEvent {
 ///
 /// **Superweapon launch cues are landed** — see
 /// [`GameSoundEvent::SuperWeaponActivated`] and
-/// [`crate::app::match_runtime::sound_dispatch::superweapon_launch_cue`]. Their
+/// the app's `match_runtime::sound_dispatch::superweapon_launch_cue`. Their
 /// EVA suppression flag `[0x00A8B538]` is the current house's defeat
 /// ([`crate::sim::world::Simulation::local_player_defeated`]).
 #[derive(Debug, Default)]

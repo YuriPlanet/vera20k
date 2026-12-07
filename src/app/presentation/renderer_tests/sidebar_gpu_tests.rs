@@ -1,11 +1,12 @@
 //! Actual batch-shader readback for retained sidebar pixels. This harness uses
 //! the production shader and SpriteInstance; native frame goldens are checked
 //! separately through the production SHP/palette preparation.
-use super::{
+
+use crate::render::gpu::block_on;
+use crate::render::{
     batch::{BatchRenderer, BatchTexture, CameraUniform, SpriteInstance},
     frame_readback::PendingTextureReadback,
 };
-use crate::render::gpu::block_on;
 use bytemuck::Zeroable;
 use std::{mem::size_of, time::Duration};
 use wgpu::util::DeviceExt;
@@ -78,7 +79,10 @@ impl Gpu {
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: None,
                 source: wgpu::ShaderSource::Wgsl(
-                    super::tactical_shader::sprite_source(include_str!("batch_shader.wgsl")).into(),
+                    crate::render::tactical_shader::sprite_source(include_str!(
+                        "../../../render/batch_shader.wgsl"
+                    ))
+                    .into(),
                 ),
             });
         let pipeline = self
@@ -113,7 +117,7 @@ impl Gpu {
                 cache: None,
             });
         let (neutral_a, neutral_a_uniform) =
-            super::shroud_buffer::neutral_gpu_source(&self.device, &self.queue);
+            crate::render::shroud_buffer::neutral_gpu_source(&self.device, &self.queue);
         let camera_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &pipeline.get_bind_group_layout(0),
@@ -309,13 +313,14 @@ fn retail_command_bar_atlas_and_production_append_match_native_capture() {
     )
     .unwrap();
     assets.load_nested("localmd.mix").unwrap();
-    let (art, rgba, size) = super::sidebar_chrome::packed_command_bar_fixture(
+    let (art, rgba, size) = crate::render::sidebar_chrome::packed_command_bar_fixture(
         &assets,
-        super::sidebar_chrome::SidebarTheme::Allied,
+        crate::render::sidebar_chrome::SidebarTheme::Allied,
     );
     assert_eq!(art.slots[0], [0, 1, 3, 4, 6, 9].map(Some));
-    let canvas =
-        |entry: super::sidebar_chrome::SidebarChromeEntry| entry.pixel_size.map(|n| n as u32);
+    let canvas = |entry: crate::render::sidebar_chrome::SidebarChromeEntry| {
+        entry.pixel_size.map(|n| n as u32)
+    };
     let layout = CommandBarLayout::new(
         [800, 600],
         168,
@@ -370,7 +375,7 @@ fn retail_command_bar_atlas_and_production_append_match_native_capture() {
 #[test]
 #[ignore = "requires a wgpu adapter; checks production retained owner across availability changes"]
 fn production_radar_loss_and_reversal_preserve_final_gpu_pixels() {
-    use super::radar::anim::{RadarAnimPhase, RadarAnimState};
+    use crate::render::radar::anim::{RadarAnimPhase, RadarAnimState};
     let gpu = Gpu::new();
     let batch = BatchRenderer::new_with_device(&gpu.device, &gpu.queue, FORMAT);
     let origin = [632.25, -413.75];
@@ -407,9 +412,9 @@ fn production_radar_loss_and_reversal_preserve_final_gpu_pixels() {
     let white = batch.create_texture_on_device(&gpu.device, &gpu.queue, &[255; 16], 2, 2, None);
     let housing = quad(origin, [168., 110.]);
     let geometry =
-        super::radar::geometry::NativeRadarSurfaceGeometry::from_raw_rect(30, 20, 300, 180)
+        crate::render::radar::geometry::NativeRadarSurfaceGeometry::from_raw_rect(30, 20, 300, 180)
             .unwrap();
-    let copy = super::radar::projection::generated_primary_copy_frame(geometry, 140., 108.);
+    let copy = crate::render::radar::projection::generated_primary_copy_frame(geometry, 140., 108.);
     let mut map = quad(
         [
             origin[0] + 16. + copy.offset[0],
@@ -420,9 +425,9 @@ fn production_radar_loss_and_reversal_preserve_final_gpu_pixels() {
     map.uv_origin = copy.uv_origin;
     map.uv_size = copy.uv_size;
     let mut line = quad([origin[0] + 20., origin[1] + 8.], [120., 1.]);
-    line.tint = super::sidebar_text::native_outline_from(
+    line.tint = crate::render::sidebar_text::native_outline_from(
         crate::ui::sidebar::SidebarChromeLayoutSpec::for_theme(
-            super::sidebar_chrome::SidebarTheme::Allied,
+            crate::render::sidebar_chrome::SidebarTheme::Allied,
         )
         .side_text,
     );
@@ -506,20 +511,20 @@ fn native_radar_outline_all_themes_match_gpu_presentation() {
     let gpu = Gpu::new();
     for (theme, rgba) in [
         (
-            super::sidebar_chrome::SidebarTheme::Allied,
+            crate::render::sidebar_chrome::SidebarTheme::Allied,
             [164, 210, 255, 255],
         ),
         (
-            super::sidebar_chrome::SidebarTheme::Soviet,
+            crate::render::sidebar_chrome::SidebarTheme::Soviet,
             [255, 255, 0, 255],
         ),
         (
-            super::sidebar_chrome::SidebarTheme::Yuri,
+            crate::render::sidebar_chrome::SidebarTheme::Yuri,
             [255, 255, 0, 255],
         ),
     ] {
         let mut line = quad([0.; 2], [168., 1.]);
-        line.tint = super::sidebar_text::native_outline_from(
+        line.tint = crate::render::sidebar_text::native_outline_from(
             crate::ui::sidebar::SidebarChromeLayoutSpec::for_theme(theme).side_text,
         );
         let actual = gpu.render(

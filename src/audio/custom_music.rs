@@ -22,7 +22,7 @@ use crate::rules::theme_ini::ThemeEntry;
 /// Internal marker on a custom track's `Sound` stem. The character cannot
 /// occur in a retail INI value, so a player file named like a retail song
 /// never shadows that song when both are in the append playlist.
-pub(crate) const CUSTOM_STEM_PREFIX: &str = "\u{1}vera:";
+pub const CUSTOM_STEM_PREFIX: &str = "\u{1}vera:";
 
 /// One loadable music file found in `musics/`.
 #[derive(Clone)]
@@ -38,7 +38,7 @@ struct CustomTrack {
 
 /// The indexed, immutable set of player-supplied tracks for one process.
 #[derive(Clone)]
-pub(crate) struct CustomMusicLibrary {
+pub struct CustomMusicLibrary {
     exclusive: bool,
     tracks: Vec<CustomTrack>,
 }
@@ -55,22 +55,26 @@ impl std::fmt::Debug for CustomMusicLibrary {
 
 impl CustomMusicLibrary {
     /// `ExclusiveMode=yes`: only these tracks feed the in-match random draw.
-    pub(crate) fn exclusive(&self) -> bool {
+    pub fn exclusive(&self) -> bool {
         self.exclusive
     }
 
-    pub(crate) fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.tracks.len()
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.tracks.is_empty()
+    }
+
     /// Catalog-style entry for a virtual index past the retail catalog.
-    pub(crate) fn entry(&self, index: usize) -> Option<&ThemeEntry> {
+    pub fn entry(&self, index: usize) -> Option<&ThemeEntry> {
         self.tracks.get(index).map(|track| &track.entry)
     }
 
     /// Bytes for a virtual custom index, and whether they are Ogg Opus, used
     /// by the Theme AI's prepare closure when a custom track was selected.
-    pub(crate) fn file_at(&self, index: usize) -> Option<(&SharedBytes, bool)> {
+    pub fn file_at(&self, index: usize) -> Option<(&SharedBytes, bool)> {
         self.tracks
             .get(index)
             .map(|track| (&track.bytes, track.opus))
@@ -82,7 +86,7 @@ impl CustomMusicLibrary {
 /// Returns `None` when the config is absent, `enable` is off, no file is
 /// loadable, or the browser VFS has nothing indexed. Any such failure keeps
 /// the retail playlist in force.
-pub(crate) fn load(dir: &Path) -> Option<Arc<CustomMusicLibrary>> {
+pub fn load(dir: &Path) -> Option<Arc<CustomMusicLibrary>> {
     let config = crate::util::file_system::read_to_string(dir.join("music.ini")).ok()?;
     let ini = IniFile::from_str(&config);
     if !read_switch(&ini, "enable", false) {

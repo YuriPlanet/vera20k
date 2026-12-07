@@ -20,7 +20,7 @@ const MOD_FOLDER: &str = "widescreen";
 
 /// The selected mod's own wide pictures ([`MOD_FOLDER`]). None where it
 /// brings no such folder, or without a mod.
-pub(crate) fn mod_picture_folder() -> Option<PathBuf> {
+pub fn mod_picture_folder() -> Option<PathBuf> {
     folder_in_mod(crate::map::source::mod_dir())
 }
 
@@ -35,7 +35,7 @@ fn folder_in_mod(mod_dir: Option<&Path>) -> Option<PathBuf> {
 /// The one folder every wide picture comes from, so that two sets never
 /// mix: the selected mod's ([`mod_picture_folder`]), or else `settings`,
 /// VERA.INI's, for the player's own.
-pub(crate) fn picture_folder(settings: Option<&Path>) -> Option<PathBuf> {
+pub fn picture_folder(settings: Option<&Path>) -> Option<PathBuf> {
     folder_of(mod_picture_folder(), settings)
 }
 
@@ -50,7 +50,7 @@ const PLAYER_PICTURE: &str = "MenuBackground.png";
 
 /// A page the player can give its own wide background.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WidePage {
+pub enum WidePage {
     MainMenu,
     SinglePlayer,
     /// Skirmish, and VERA's game room.
@@ -111,7 +111,7 @@ impl WidePage {
     const COUNT: usize = Self::InGameYuri as usize + 1;
 
     /// The picture for a match's menus under `theme`'s sidebar.
-    pub(crate) const fn in_game(theme: SidebarTheme) -> Self {
+    pub const fn in_game(theme: SidebarTheme) -> Self {
         match theme {
             SidebarTheme::Allied => Self::InGameAllied,
             SidebarTheme::Soviet => Self::InGameSoviet,
@@ -120,7 +120,7 @@ impl WidePage {
     }
 
     /// The pictures for `side`'s score `0x108`, the first one there is.
-    pub(crate) fn score(side: i32, ra2_mode: bool) -> &'static [Self] {
+    pub fn score(side: i32, ra2_mode: bool) -> &'static [Self] {
         match side {
             0 => &[Self::ScoreAllied],
             1 if ra2_mode => &[Self::ScoreSovietRa2, Self::ScoreSoviet],
@@ -130,7 +130,7 @@ impl WidePage {
     }
 
     /// `side`'s picture for the campaign and Cooperative scores.
-    pub(crate) const fn campaign_score(side: i32) -> Self {
+    pub const fn campaign_score(side: i32) -> Self {
         match side {
             0 => Self::CampaignScoreAllied,
             1 => Self::CampaignScoreSoviet,
@@ -178,7 +178,7 @@ impl WidePage {
 /// is first drawn, or as a match starts for its menus. They last as long as
 /// their owner: the menus' art, or the match.
 #[derive(Default)]
-pub(crate) struct PlayerPictures {
+pub struct PlayerPictures {
     folder: Option<PathBuf>,
     pages: [OnceLock<Option<MovieBackdrop>>; WidePage::COUNT],
     shared: OnceLock<Option<MovieBackdrop>>,
@@ -186,7 +186,7 @@ pub(crate) struct PlayerPictures {
 
 impl PlayerPictures {
     /// The pictures in `folder` ([`picture_folder`]).
-    pub(crate) fn new(folder: Option<PathBuf>) -> Self {
+    pub fn new(folder: Option<PathBuf>) -> Self {
         Self {
             folder,
             ..Self::default()
@@ -196,7 +196,7 @@ impl PlayerPictures {
     /// `page`'s own picture, or else the one for every page. None without
     /// either: the blurred copies stand in. One that cannot be read or is too
     /// large for this GPU counts as missing. Only a wide page asks.
-    pub(crate) fn get(
+    pub fn get(
         &self,
         gpu: &GpuContext,
         batch: &BatchRenderer,
@@ -213,13 +213,13 @@ impl PlayerPictures {
         test,
         all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
     ))]
-    pub(crate) fn forget_device_art(&mut self) {
+    pub fn forget_device_art(&mut self) {
         self.pages = Default::default();
         self.shared = Default::default();
     }
 
     /// `page`'s own picture alone, read as [`Self::get`] reads it.
-    pub(crate) fn own(
+    pub fn own(
         &self,
         gpu: &GpuContext,
         batch: &BatchRenderer,
@@ -255,7 +255,7 @@ const MOVIE_BRIGHTNESS: u32 = 115;
 /// that is darker already stays as it is.
 const STILL_MEAN: u32 = 28;
 
-pub(crate) struct MovieBackdrop {
+pub struct MovieBackdrop {
     texture: wgpu::Texture,
     batch_texture: BatchTexture,
     size: (usize, usize),
@@ -265,24 +265,19 @@ pub(crate) struct MovieBackdrop {
 }
 
 impl MovieBackdrop {
-    pub(crate) fn movie(
-        gpu: &GpuContext,
-        batch: &BatchRenderer,
-        rgba: &[u8],
-        size: (u32, u32),
-    ) -> Self {
+    pub fn movie(gpu: &GpuContext, batch: &BatchRenderer, rgba: &[u8], size: (u32, u32)) -> Self {
         Self::new(gpu, batch, rgba, size, MOVIE_BRIGHTNESS)
     }
 
     /// A page's still background `piece`, blurred behind its wide page.
-    pub(crate) fn still(gpu: &GpuContext, batch: &BatchRenderer, piece: &ChromePiece) -> Self {
+    pub fn still(gpu: &GpuContext, batch: &BatchRenderer, piece: &ChromePiece) -> Self {
         let (rgba, size) = (&piece.rgba, (piece.width, piece.height));
         Self::new(gpu, batch, rgba, size, still_brightness(rgba))
     }
 
     /// The player's own wide picture in `folder` for the loading screen that
     /// draws `art` ([`loading_picture`]).
-    pub(crate) fn loading(
+    pub fn loading(
         gpu: &GpuContext,
         batch: &BatchRenderer,
         folder: &Path,
@@ -357,7 +352,7 @@ impl MovieBackdrop {
     }
 
     /// Follow the movie's new frame.
-    pub(crate) fn update(&self, gpu: &GpuContext, rgba: &[u8]) {
+    pub fn update(&self, gpu: &GpuContext, rgba: &[u8]) {
         let source = (self.source.0 as usize, self.source.1 as usize);
         let pixels = blurred(rgba, source, self.size, self.brightness);
         let (width, height) = (self.size.0 as u32, self.size.1 as u32);
@@ -377,12 +372,12 @@ impl MovieBackdrop {
         );
     }
 
-    pub(crate) fn batch_texture(&self) -> &BatchTexture {
+    pub fn batch_texture(&self) -> &BatchTexture {
         &self.batch_texture
     }
 
     /// The quad covering `area`, its picture cut evenly on the longer axis.
-    pub(crate) fn instance(&self, area: RectPx, depth: f32) -> SpriteInstance {
+    pub fn instance(&self, area: RectPx, depth: f32) -> SpriteInstance {
         let (uv_origin, uv_size) = cover_uv(self.source, area);
         SpriteInstance {
             position: [area.x as f32, area.y as f32],
@@ -399,7 +394,7 @@ impl MovieBackdrop {
     /// The quads covering `area` as [`Self::instance`] does, with the
     /// picture's own frame on every side: the two edges that would be cut
     /// off show over what remains.
-    pub(crate) fn framed(&self, area: RectPx, depth: f32) -> Vec<SpriteInstance> {
+    pub fn framed(&self, area: RectPx, depth: f32) -> Vec<SpriteInstance> {
         let whole = self.instance(area, depth);
         let quad = |part: FramePart| SpriteInstance {
             position: part.position,
@@ -416,12 +411,7 @@ impl MovieBackdrop {
     /// art in its middle lies where the dialog has it in every window. Across
     /// a `screen` narrower than the picture its frame stays whole
     /// ([`Self::framed`]); a wider one keeps the whole picture in its middle.
-    pub(crate) fn around_dialog(
-        &self,
-        screen: RectPx,
-        dialog: RectPx,
-        depth: f32,
-    ) -> Vec<SpriteInstance> {
+    pub fn around_dialog(&self, screen: RectPx, dialog: RectPx, depth: f32) -> Vec<SpriteInstance> {
         self.framed(area_around(self.source, screen, dialog), depth)
     }
 
@@ -430,12 +420,7 @@ impl MovieBackdrop {
     /// framing the middle of the picture frames the movie in every window. A
     /// wider window continues it mirrored. A picture no wider than the movie
     /// would hide behind it and covers `screen` instead ([`Self::instance`]).
-    pub(crate) fn around_movie(
-        &self,
-        screen: RectPx,
-        movie: RectPx,
-        depth: f32,
-    ) -> Vec<SpriteInstance> {
+    pub fn around_movie(&self, screen: RectPx, movie: RectPx, depth: f32) -> Vec<SpriteInstance> {
         let whole = self.instance(screen, depth);
         let Some(tiles) = tiles_around(self.source, screen, movie) else {
             return vec![whole];
@@ -457,7 +442,7 @@ impl MovieBackdrop {
 /// left of its docked panel, which starts at `panel_x`, and above the lower
 /// strip. The 4:3 page's background ends there too, so neither covers a
 /// frame around the picture.
-pub(crate) fn beside_panel(panel_x: i32, scale: ShellScale) -> RectPx {
+pub fn beside_panel(panel_x: i32, scale: ShellScale) -> RectPx {
     let page = scale.scale_rect(RectPx::new(0, 0, 1, PARENT_BACKGROUND_H));
     RectPx::new(0, 0, panel_x, page.y + page.h)
 }

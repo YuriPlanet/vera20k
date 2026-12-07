@@ -62,6 +62,31 @@ impl HouseTracking {
             .or_default();
         *count = count.wrapping_add(delta);
     }
+
+    /// `RemoveFromLimboTracking` for one delivered building: its type's
+    /// separate limbo counter drops by one.
+    pub(crate) fn remove_limbo_delivered_tracking(
+        &mut self,
+        category: EntityCategory,
+        type_id: InternedId,
+    ) {
+        let count = self.phobos_limbo_counts[category_index(category)]
+            .entry(type_id)
+            .or_default();
+        *count = count.wrapping_add(-1);
+    }
+}
+
+impl HouseState {
+    /// `RemoveFromLimboTracking` for a delivered building.
+    pub(crate) fn remove_limbo_delivered_tracking(
+        &mut self,
+        category: EntityCategory,
+        type_id: InternedId,
+    ) {
+        self.tracking_mut(WRITE)
+            .remove_limbo_delivered_tracking(category, type_id);
+    }
 }
 
 /// ScenarioClass_ReadINI_StartTracking @ 0x00687B18 seeds limboed Foot
@@ -69,6 +94,7 @@ impl HouseTracking {
 pub(crate) fn begin_phobos_map_objects(
     phobos_limbo_control: &mut crate::sim::world::gated::PhobosLimboControl,
     houses: &mut Houses,
+    _active: bool,
 ) {
     phobos_limbo_control.enabled = false;
     for house in houses.values_mut() {
@@ -80,7 +106,12 @@ pub(crate) fn finish_phobos_map_objects(
     entities: &EntityStore,
     phobos_limbo_control: &mut crate::sim::world::gated::PhobosLimboControl,
     houses: &mut Houses,
+    active: bool,
 ) {
+    if !active {
+        phobos_limbo_control.enabled = false;
+        return;
+    }
     for entity in entities.values_sorted() {
         if entity.category().is_foot()
             && entity.lifecycle.in_limbo()
@@ -100,6 +131,8 @@ pub(crate) fn phobos_tracking_before_unlimbo(
     entities: &mut EntityStore,
     phobos_limbo_control: &crate::sim::world::gated::PhobosLimboControl,
     houses: &mut Houses,
+    auto_death: bool,
+    auto_death_objects: &mut Vec<u64>,
     id: u64,
 ) {
     if let Some(entity) = entities.get_mut(id) {
@@ -110,6 +143,15 @@ pub(crate) fn phobos_tracking_before_unlimbo(
             house
                 .tracking_mut(WRITE)
                 .change_phobos_limbo_count(entity, -1);
+        }
+        // `TechnoClass_Unlimbo_RemoveTracking @ 0x006F6D85`: the first
+        // placement also registers a type with `AutoDeath.Behavior=` in
+        // `ScenarioExt::AutoDeathObjects`, so a later limbo still receives
+        // the scenario sweep.
+        if !entity.seldom.phobos_placement.has_been_placed && !auto_death_objects.contains(&id) {
+            if auto_death {
+                auto_death_objects.push(id);
+            }
         }
         entity.seldom.phobos_placement.has_been_placed = true;
     }

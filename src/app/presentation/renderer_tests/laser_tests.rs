@@ -1,10 +1,12 @@
 //! Original full LaserDraw -> software DSurface comparisons, including live
 //! production GPU destination blending and immutable native depth.
-use super::*;
+
 use crate::app::presentation::lasers::Lasers;
 use crate::render::batch::BatchRenderer;
 use crate::render::laser::{LaserDraw, LaserDrawColor};
+use crate::render::surface_line::SurfaceLineViewport;
 use crate::render::surface_line::{SurfaceLine, SurfaceLineBlend};
+use crate::render::terrain_draw::TerrainDrawRenderer;
 use crate::render::terrain_draw_gpu_tests::{Gpu, camera, clear, encoded, seed_depth_grid};
 use crate::sim::combat::laser::{LaserBirth, LaserColor};
 use crate::sim::intern::InternedId;
@@ -200,7 +202,7 @@ fn production_laser_pixels_match_original_software_surface() {
                 {
                     continue;
                 }
-                terrain.surface_lines.test_operation_limit = chunk;
+                terrain.set_surface_line_operation_limit(chunk);
                 let bytes = encoded(
                     input["background"].as_u64().unwrap_or(0x39e7) as u16,
                     format,

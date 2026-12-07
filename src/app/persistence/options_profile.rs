@@ -184,6 +184,11 @@ pub(crate) struct RetailOptionsProfile {
     /// camera, continuously (`app::input::camera::wheel_zoom`). Off by
     /// default; this is a local camera preference.
     mouse_wheel_zoom: bool,
+    /// `[VERA] ScrollWheelQueue=`: let the mouse wheel increment or decrement
+    /// a mobile unit's production queue when hovering its cameo
+    /// (`app::input::dispatch::sidebar_cameo_wheel`). On by default; turning it
+    /// off restores gamemd's strip-only mouse wheel scrolling.
+    scroll_wheel_queue: bool,
     /// `[VERA] TouchControls=`: Android's battles play with the touch
     /// overlay (`app::mobile_hud`) in place of the sidebar and the command
     /// bar. Read as each battle begins (`touch_hud::set_enabled`), so a change
@@ -195,8 +200,10 @@ pub(crate) struct RetailOptionsProfile {
     /// screen pass, done without the key). VERA-only input preference; off by
     /// default.
     right_click_orders: bool,
-    /// `[VERA] LockCursor=`: keep the pointer inside the game window. Off
-    /// unless the player turns it on, so a new install leaves the pointer free.
+    /// `[VERA] LockCursorInMatch=` (`LOCK_CURSOR_KEY`): keep the pointer inside
+    /// the game window during a match. Off unless the player turns it on, so a
+    /// new install leaves the pointer free; the program that started the game
+    /// may set it (`lock_cursor_override`).
     lock_cursor: bool,
     /// `[VERA] VeraIcon=`: the window, taskbar and Dock show VERA's artwork
     /// instead of Red Alert 2's red star. Off by default on the desktop, where
@@ -525,6 +532,7 @@ impl Default for RetailOptionsProfile {
             skip_intro: false,
             show_string_keys: false,
             mouse_wheel_zoom: false,
+            scroll_wheel_queue: false,
             touch_controls: true,
             right_click_orders: false,
             lock_cursor: false,
@@ -597,7 +605,7 @@ pub(crate) struct FormattedProfileSections {
     pub(crate) audio: [(&'static str, String); 7],
     pub(crate) network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
-    pub(crate) vera: [(&'static str, String); 62],
+    pub(crate) vera: [(&'static str, String); 63],
 }
 
 impl RetailOptionsLoad {
@@ -692,6 +700,19 @@ impl RetailOptionsLoad {
             retained_profile,
             startup_shell_screen,
         }
+    }
+
+    /// Apply the launcher's Lock Cursor override (`?lock-cursor=on|off` in the
+    /// browser, `VERA20K_LOCK_CURSOR=on|off` on desktop) for a non-capture
+    /// player launch. Returns true when it changed the retained profile so the
+    /// caller can persist it.
+    pub(crate) fn apply_lock_cursor_override(&mut self) -> bool {
+        let Some(on) = lock_cursor_override() else {
+            return false;
+        };
+        let changed = self.retained_profile.lock_cursor != on;
+        self.retained_profile.lock_cursor = on;
+        changed
     }
 }
 
@@ -830,9 +851,15 @@ impl RetailOptionsProfile {
             self.skip_intro = vera.read_bool("SkipIntro", legacy_skip);
             self.show_string_keys = vera.read_bool("ShowStringKeys", self.show_string_keys);
             self.mouse_wheel_zoom = vera.read_bool("MouseWheelZoom", self.mouse_wheel_zoom);
+            self.scroll_wheel_queue = vera.read_bool("ScrollWheelQueue", self.scroll_wheel_queue);
             self.touch_controls = vera.read_bool("TouchControls", self.touch_controls);
             self.right_click_orders = vera.read_bool("RightClickOrders", self.right_click_orders);
-            self.lock_cursor = vera.read_bool("LockCursor", self.lock_cursor);
+            // A `LockCursor=yes` from before the lock held only during a match
+            // was the player's choice; its `no` was what every save wrote.
+            if vera.read_bool("LockCursor", false) {
+                self.lock_cursor = true;
+            }
+            self.lock_cursor = vera.read_bool(LOCK_CURSOR_KEY, self.lock_cursor);
             self.vera_icon = vera.read_bool("VeraIcon", self.vera_icon);
             if let Some(value) = vera.read_name("GraphicsAPI", 32) {
                 self.graphics_api = GraphicsApi::from_ini_value(value);
@@ -1092,6 +1119,10 @@ impl RetailOptionsProfile {
                     format_bool(self.mouse_wheel_zoom).to_string(),
                 ),
                 (
+                    "ScrollWheelQueue",
+                    format_bool(self.scroll_wheel_queue).to_string(),
+                ),
+                (
                     "TouchControls",
                     format_bool(self.touch_controls).to_string(),
                 ),
@@ -1102,7 +1133,7 @@ impl RetailOptionsProfile {
                 ("HouseColorStrength", self.house_color_strength.to_string()),
                 ("Display", self.display.ini_value().to_owned()),
                 ("AudioOutput", self.audio_output.clone()),
-                ("LockCursor", format_bool(self.lock_cursor).to_string()),
+                (LOCK_CURSOR_KEY, format_bool(self.lock_cursor).to_string()),
                 ("VeraIcon", format_bool(self.vera_icon).to_string()),
                 ("GraphicsAPI", self.graphics_api.ini_value().to_owned()),
                 ("HealthBars", self.health_bars.ini_value().to_string()),
@@ -1455,6 +1486,9 @@ impl RetailOptionsProfile {
     pub(crate) fn mouse_wheel_zoom(&self) -> bool {
         self.mouse_wheel_zoom
     }
+    pub(crate) fn scroll_wheel_queue(&self) -> bool {
+        self.scroll_wheel_queue
+    }
     #[cfg(target_os = "android")]
     pub(crate) fn touch_controls(&self) -> bool {
         self.touch_controls
@@ -1693,6 +1727,7 @@ macro_rules! stored_box {
             #[cfg(target_os = "android")]
             C::Ra2Mode => $($borrow)+ $profile.ra2_mode,
             C::MouseWheelZoom => $($borrow)+ $profile.mouse_wheel_zoom,
+            C::ScrollWheelQueue => $($borrow)+ $profile.scroll_wheel_queue,
             #[cfg(target_os = "android")]
             C::TouchControls => $($borrow)+ $profile.touch_controls,
             C::RightClickOrders => $($borrow)+ $profile.right_click_orders,
@@ -2082,6 +2117,32 @@ fn upper_only_volume(value: f64) -> f32 {
     // An explicit branch matters for NaN: native's ordered comparison is
     // false, so NaN passes through instead of `min` selecting the other input.
     if value >= 1.0 { 1.0 } else { value as f32 }
+}
+
+/// The Lock Cursor box's key, `[VERA] LockCursorInMatch=`: the lock holds only
+/// during a match. It replaced `LockCursor=`, which every options save wrote
+/// as `no` whether or not the player chose, so only its `yes` still counts.
+const LOCK_CURSOR_KEY: &str = "LockCursorInMatch";
+
+/// The Lock Cursor box as the program that started the game sets it, over
+/// what the profile held, and saved from then on like the player's own choice
+/// (a launcher holding the pointer for its players): the page's
+/// `?lock-cursor=on|off` in the browser (`web::set_lock_cursor_override`),
+/// `VERA20K_LOCK_CURSOR=on|off` elsewhere. `None` leaves the profile's.
+fn lock_cursor_override() -> Option<bool> {
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    return crate::web::lock_cursor_override();
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    match std::env::var("VERA20K_LOCK_CURSOR")
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "on" | "1" | "yes" | "true" => Some(true),
+        "off" | "0" | "no" | "false" => Some(false),
+        _ => None,
+    }
 }
 
 fn format_bool(value: bool) -> &'static str {
@@ -2518,6 +2579,24 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         assert_eq!(typed.graphics_api, GraphicsApi::Auto);
     }
 
+    /// Every save wrote `LockCursor=no`, chosen or not, so only its `yes` is
+    /// a choice; `LockCursorInMatch=` replaces it and is what a save writes.
+    #[test]
+    fn lock_cursor_in_match_replaces_the_old_key() {
+        let startup = RetailStartupOptions::default();
+        let read = |ini: &[u8]| load_snapshot(&startup, ini).retained_profile.lock_cursor;
+        assert!(!read(b"[VERA]\nLockCursor=no\n"));
+        assert!(read(b"[VERA]\nLockCursor=yes\n"));
+        assert!(!read(b"[VERA]\nLockCursor=yes\nLockCursorInMatch=no\n"));
+        let profile = RetailOptionsProfile {
+            lock_cursor: true,
+            ..RetailOptionsProfile::default()
+        };
+        assert!(read(
+            &profile.transform_settings(b"[VERA]\nLockCursor=no\n")
+        ));
+    }
+
     #[test]
     fn opengl_in_vera_ini_selects_gl_and_survives_a_settings_save() {
         let startup = RetailStartupOptions::default();
@@ -2736,6 +2815,30 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         let written = profile.transform_settings(&written);
         let reloaded = load_snapshot(&startup, &written).retained_profile;
         assert!(!reloaded.mouse_wheel_zoom);
+        assert!(String::from_utf8_lossy(&written).contains("Unowned=keep"));
+    }
+
+    #[test]
+    fn scroll_wheel_queue_preference_defaults_off_and_round_trips() {
+        let startup = RetailStartupOptions::default();
+        assert!(
+            !load_snapshot(&startup, b"")
+                .retained_profile
+                .scroll_wheel_queue
+        );
+        let input = b"[VERA]\nScrollWheelQueue=yes\nUnowned=keep\n";
+        let mut profile = load_snapshot(&startup, input).retained_profile;
+        assert!(profile.scroll_wheel_queue);
+        let written = profile.transform_settings(input);
+        assert!(
+            load_snapshot(&startup, &written)
+                .retained_profile
+                .scroll_wheel_queue
+        );
+        profile.scroll_wheel_queue = false;
+        let written = profile.transform_settings(&written);
+        let reloaded = load_snapshot(&startup, &written).retained_profile;
+        assert!(!reloaded.scroll_wheel_queue);
         assert!(String::from_utf8_lossy(&written).contains("Unowned=keep"));
     }
 

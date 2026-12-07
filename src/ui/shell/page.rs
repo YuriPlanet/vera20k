@@ -71,7 +71,7 @@ pub fn ensure_built(gui: &mut Gui, root: NodeId, spec: impl FnOnce() -> NodeSpec
 
 /// Puts every control under `root` on its layout rect; a control without
 /// one is hidden. It allocates nothing, so a renderer may run it every
-/// frame ([`crate::app::input::dialog_page::sync_dialog`]).
+/// frame (the app's `input::dialog_page::sync_dialog`).
 pub fn sync_rects(gui: &mut Gui, root: NodeId, rect_of: impl Fn(u16) -> Option<RectPx>) {
     sync_rects_from(gui, root, &rect_of);
 }

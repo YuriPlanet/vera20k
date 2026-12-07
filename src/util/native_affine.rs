@@ -138,7 +138,7 @@ pub fn translate(matrix: Mat4, offset: [f32; 3]) -> Mat4 {
 /// before its single float store, and the X row sums Y/Z before X.
 /// Keep the scalar and vector entry points distinct: regrouping or their
 /// different reloads can move a fired projectile by a whole lepton.
-pub(crate) fn translate_xyz(matrix: Mat4, offset: [f32; 3]) -> Mat4 {
+pub fn translate_xyz(matrix: Mat4, offset: [f32; 3]) -> Mat4 {
     let [x, y, z] = offset.map(|value| load(value).expect("finite native translation"));
     let mut result = matrix;
     for row in 0..3 {

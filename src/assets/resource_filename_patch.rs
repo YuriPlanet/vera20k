@@ -5,7 +5,7 @@ use super::asset_manager::MediaArchiveMode;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(crate) enum ResourceSlot {
+pub enum ResourceSlot {
     Rules,
     Art,
     Ai,
@@ -28,7 +28,7 @@ pub(crate) enum ResourceSlot {
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(crate) enum CdMovieLiteral {
+pub enum CdMovieLiteral {
     RootWildcard,
     SubdirWildcard,
     Root01,
@@ -177,7 +177,7 @@ fn replacement(slot: ResourceSlot, stock: &str, offset: usize, bytes: &[u8]) -> 
 
 /// Keep the field indeterminate when any contributing file declares a
 /// different value or an unsupported write overlaps the same retail slot.
-pub(crate) fn merge_name(names: &mut Names, slot: ResourceSlot, value: Option<String>) {
+pub fn merge_name(names: &mut Names, slot: ResourceSlot, value: Option<String>) {
     match names.entry(slot) {
         std::collections::btree_map::Entry::Vacant(entry) => {
             entry.insert(value);
@@ -190,7 +190,7 @@ pub(crate) fn merge_name(names: &mut Names, slot: ResourceSlot, value: Option<St
     }
 }
 
-pub(crate) fn finish_names(names: &mut Names, mode: MediaArchiveMode) -> Result<(), String> {
+pub fn finish_names(names: &mut Names, mode: MediaArchiveMode) -> Result<(), String> {
     if mode == MediaArchiveMode::CdWildcard {
         names.remove(&MapPrefix);
         if let Some(cd_maps) = names.remove(&CdMapWildcard) {
@@ -253,7 +253,7 @@ struct Dll<'a> {
 }
 
 /// Return the next required prefix size when an initial header read is short.
-pub(crate) fn patch_header(prefix: &[u8]) -> Result<bool, usize> {
+pub fn patch_header(prefix: &[u8]) -> Result<bool, usize> {
     Ok(pe_headers(prefix)?.is_some_and(|(_, _, table)| {
         table
             .chunks_exact(40)
@@ -426,11 +426,7 @@ impl<'a> Dll<'a> {
 /// Read the declared portion of one eligible DLL's .patch section as data.
 /// Any malformed framing invalidates the whole stream. No target VA is ever
 /// dereferenced. A zero address ends the record stream.
-pub(crate) fn read(
-    image: &[u8],
-    external_hooks: impl FnOnce() -> bool,
-    host: &str,
-) -> Option<Names> {
+pub fn read(image: &[u8], external_hooks: impl FnOnce() -> bool, host: &str) -> Option<Names> {
     let dll = Dll::parse(image)?;
     let mut data = dll.records(external_hooks, host)?;
     let mut names = Names::new();
@@ -471,7 +467,7 @@ pub(crate) fn read(
 }
 
 #[cfg(test)]
-pub(crate) fn fixture(records: &[(u32, &[u8])]) -> Vec<u8> {
+pub fn fixture(records: &[(u32, &[u8])]) -> Vec<u8> {
     let mut patch = Vec::new();
     for &(address, data) in records {
         patch.extend(address.to_le_bytes());

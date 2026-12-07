@@ -164,9 +164,10 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
     ),
     (
         "sim/vera_commander/mod.rs",
-        1,
-        "never looks a cell up: a VERA commander's witness walk reads each \
-         object's owner, life, limbo, its type's Sight and its position",
+        2,
+        "never looks a cell up: a VERA commander's witness walk and the sight \
+         index a pass's deaths share read each object's owner, life, limbo, \
+         its type's Sight and its position",
     ),
     (
         "sim/vision/planes.rs",

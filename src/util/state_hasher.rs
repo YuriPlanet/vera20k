@@ -20,7 +20,7 @@ use std::hash::{Hash, Hasher};
 /// where std's `DefaultHasher` promises none. A write costs one
 /// folded multiply, and long byte runs (the per-House fog grids) mix in four
 /// independent lanes. Not for adversarial input.
-pub(crate) struct StateHasher {
+pub struct StateHasher {
     state: u64,
 }
 
@@ -41,7 +41,7 @@ fn folded_multiply(value: u64, multiplier: u64) -> u64 {
 }
 
 impl StateHasher {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self { state: SEED }
     }
 
@@ -55,7 +55,7 @@ impl StateHasher {
 /// item count; `record` gives one item's little-endian bytes. A write per
 /// field would cost a mix per field per item, and the grids this serves hold
 /// a value per map cell.
-pub(crate) fn hash_records<T, const N: usize>(
+pub fn hash_records<T, const N: usize>(
     items: &[T],
     hasher: &mut impl Hasher,
     record: impl Fn(&T) -> [u8; N],
@@ -65,7 +65,7 @@ pub(crate) fn hash_records<T, const N: usize>(
 
 /// [`hash_records`] over `len` items from any iterator, in the same batches,
 /// so the bytes written match the slice form's exactly.
-pub(crate) fn hash_record_iter<'a, T: 'a, const N: usize>(
+pub fn hash_record_iter<'a, T: 'a, const N: usize>(
     len: usize,
     items: impl IntoIterator<Item = &'a T>,
     hasher: &mut impl Hasher,
@@ -93,7 +93,7 @@ pub(crate) fn hash_record_iter<'a, T: 'a, const N: usize>(
 /// Feed `indices` to `hasher` as a 64-bit target feeds a `[usize]`: the
 /// count, then every index as eight little-endian bytes in one write. std
 /// writes a `[usize]` at the native width, four bytes an index on wasm32.
-pub(crate) fn hash_indices(indices: &[usize], hasher: &mut impl Hasher) {
+pub fn hash_indices(indices: &[usize], hasher: &mut impl Hasher) {
     indices.len().hash(hasher);
     let bytes: Vec<u8> = indices
         .iter()

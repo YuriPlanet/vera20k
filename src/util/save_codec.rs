@@ -86,7 +86,7 @@ pub fn serialize<T: Serialize + ?Sized>(value: &T) -> Result<Vec<u8>, Error> {
 /// Variant indices are written as they are, so a value must not hold
 /// `layout`'s absent variant. Tests use it for an old save of a current world.
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn serialize_previous<T: Serialize + ?Sized>(
+pub fn serialize_previous<T: Serialize + ?Sized>(
     value: &T,
     layout: &PreviousLayout,
 ) -> Result<Vec<u8>, Error> {
@@ -111,7 +111,7 @@ pub fn deserialize<'de, T: serde::Deserialize<'de>>(bytes: &'de [u8]) -> Result<
 /// Decode a value and return the bytes that its decoder did not read. Kept
 /// apart from [`deserialize`], which every load calls: handing the value back
 /// in a pair costs an unoptimized build another copy of it on the stack.
-pub(crate) fn deserialize_with_remainder<'de, T: serde::Deserialize<'de>>(
+pub fn deserialize_with_remainder<'de, T: serde::Deserialize<'de>>(
     bytes: &'de [u8],
 ) -> Result<(T, &'de [u8]), Error> {
     let mut decoder = Deserializer {
@@ -128,7 +128,7 @@ pub(crate) fn deserialize_with_remainder<'de, T: serde::Deserialize<'de>>(
 /// variant. A struct may be named in more than one entry, one per change that
 /// added fields.
 #[derive(Clone, Copy)]
-pub(crate) struct PreviousLayout {
+pub struct PreviousLayout {
     pub absent_fields: &'static [(&'static str, &'static [&'static str])],
     /// Fields the source layout wrote and this layout no longer stores. Their
     /// bytes are decoded and their spans recorded so the converter can remove
@@ -140,7 +140,7 @@ pub(crate) struct PreviousLayout {
 impl PreviousLayout {
     /// Whether this historical layout stored the six legacy manager caches on
     /// `GameEntity` instead of the envelope `ManagerStores` block.
-    pub(crate) fn uses_legacy_entity_manager_caches(&self) -> bool {
+    pub fn uses_legacy_entity_manager_caches(&self) -> bool {
         lacks(self.removed_fields, "GameEntity", "bomb")
     }
 }
@@ -155,7 +155,7 @@ thread_local! {
 /// Whether [`serialize_previous`] or [`deserialize_previous_with_removals`] is
 /// running for a pre-manager-store layout whose manager caches lived on
 /// `GameEntity`.
-pub(crate) fn historical_layout() -> bool {
+pub fn historical_layout() -> bool {
     HISTORICAL_LAYOUT.get()
 }
 
@@ -192,7 +192,7 @@ fn removes(layout: &PreviousLayout, owner: &str, field: &str) -> bool {
 /// width. The caller can then preserve every original byte, including
 /// normalized values.
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn deserialize_previous<'de, T: serde::Deserialize<'de>>(
+pub fn deserialize_previous<'de, T: serde::Deserialize<'de>>(
     bytes: &'de [u8],
     layout: PreviousLayout,
     missing_fields: &mut Vec<(usize, usize)>,
@@ -205,7 +205,7 @@ pub(crate) fn deserialize_previous<'de, T: serde::Deserialize<'de>>(
 
 /// Decode an old layout and record both the bytes a new field adds and the
 /// spans of fields the current type no longer stores.
-pub(crate) fn deserialize_previous_with_removals<'de, T: serde::Deserialize<'de>>(
+pub fn deserialize_previous_with_removals<'de, T: serde::Deserialize<'de>>(
     bytes: &'de [u8],
     layout: PreviousLayout,
     missing_fields: &mut Vec<(usize, usize)>,

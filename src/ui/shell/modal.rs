@@ -432,7 +432,7 @@ pub struct WolCreateGameLayout {
 impl WolCreateGameLayout {
     /// The left-hand title of an online setting, on the same baseline
     /// beside its control as Password is beside its edit.
-    pub(crate) fn setting_label(&self, control: RectPx) -> RectPx {
+    pub fn setting_label(&self, control: RectPx) -> RectPx {
         self.password_label
             .translate(0, control.y - self.password.y)
     }
@@ -440,7 +440,7 @@ impl WolCreateGameLayout {
 
 /// Label and trackbar in one row of the in-room Game Options form, in
 /// authored pixels. Create Room uses the same rows for its settings.
-pub(crate) fn game_options_form_row(dialog: RectPx, index: usize) -> (RectPx, RectPx) {
+pub fn game_options_form_row(dialog: RectPx, index: usize) -> (RectPx, RectPx) {
     let y = dialog.y + 30 + 30 * index as i32;
     (
         RectPx::new(dialog.x + 24, y + 2, 185, 17),
@@ -457,7 +457,7 @@ fn new_edit_window(rect: RectPx) -> RectPx {
 const ONLINE_STATUS_INSET: i32 = 10;
 
 /// Width of the online Create Room player slider, including its value plaque.
-pub(crate) const ONLINE_CREATE_PLAYERS_WIDTH: i32 = 161;
+pub const ONLINE_CREATE_PLAYERS_WIDTH: i32 = 161;
 
 /// VERA's online lobby uses the in-room Game Options columns for its
 /// labels and controls. The native lobby uses the 0xC3 template.

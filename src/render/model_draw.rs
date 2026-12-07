@@ -113,7 +113,7 @@ const _: () = assert!(
 );
 
 /// One object's model in one pose.
-pub(crate) struct ModelPose {
+pub struct ModelPose {
     pub model: Arc<DeclaredModel>,
     /// The camera-space draw matrices of the body, the turret and the barrel,
     /// in voxel units (`vxl_raster::ground_unit_pose_matrices`).
@@ -136,7 +136,7 @@ pub(crate) struct ModelPose {
 /// VERA-only, experimental (`docs/en/picture-model-art.md`): how a pose is
 /// lit, as the VXL it stands in for is lit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) enum ModelLight {
+pub enum ModelLight {
     /// A Techno's voxel draw (`TechnoClass::Render 0x00706ED0` ->
     /// `0x00753D00`, [`crate::render::vxl_normals::blinn_phong_pages`]):
     /// diffuse plus the Schlick term of the halfway vector, strength 3.
@@ -150,7 +150,7 @@ pub(crate) enum ModelLight {
 
 /// One object's model shadow, drawn at HVA frame zero as `0x00707280`
 /// samples it.
-pub(crate) struct ModelShadow {
+pub struct ModelShadow {
     pub model: Arc<DeclaredModel>,
     /// The shadow's draw matrix in the voxel camera's space: its facing and
     /// slope, no locomotor arm (`vxl_raster::body_draw_matrix` of the shadow
@@ -166,7 +166,7 @@ pub(crate) struct ModelShadow {
 /// VERA-only, experimental (`docs/en/picture-model-art.md`): which nodes a
 /// pose draws, and at which of its three matrices.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) enum ModelNodes {
+pub enum ModelNodes {
     /// A voxel unit: `body` at matrix 0 and, with the pose's gun, its
     /// `turretN` at 1 and `barrelN` at 2. A projectile draws the body alone.
     Unit,
@@ -186,7 +186,7 @@ pub(crate) enum ModelNodes {
 
 /// Where a pose's image is this frame.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct ModelImage {
+pub struct ModelImage {
     /// The sprite atlas page ([`SpriteAtlas::model_page`]).
     pub page: usize,
     /// The image's place on the page, which holds it at the frame's scale.
@@ -599,7 +599,7 @@ impl ModelFrame {
     /// images, and hold a page in `atlas` big enough for the frame before,
     /// drawn at the scale `camera_zoom` (the world camera's zoom: wheel zoom
     /// times the Options scale) asks for ([`page_scale`]).
-    pub(crate) fn begin_frame(
+    pub fn begin_frame(
         &mut self,
         device: &wgpu::Device,
         batch: &BatchRenderer,
@@ -701,17 +701,13 @@ impl ModelFrame {
     /// This frame's image of `pose`, placing it on the page the first time
     /// the frame asks for it. None when the frame has no page, the pose draws
     /// nothing, or the page is full (the next frame's page is bigger).
-    pub(crate) fn request(&mut self, pose: ModelPose) -> Option<ModelImage> {
+    pub fn request(&mut self, pose: ModelPose) -> Option<ModelImage> {
         self.request_nodes(pose, ModelNodes::Unit)
     }
 
     /// [`Self::request`] for a pose that draws `nodes`: a building's guns,
     /// a projectile or a debris piece (`docs/en/picture-model-art.md`).
-    pub(crate) fn request_nodes(
-        &mut self,
-        pose: ModelPose,
-        nodes: ModelNodes,
-    ) -> Option<ModelImage> {
+    pub fn request_nodes(&mut self, pose: ModelPose, nodes: ModelNodes) -> Option<ModelImage> {
         self.page.as_ref()?;
         let model = self.hold(&pose.model);
         let animated = !pose.model.model.animations.is_empty();
@@ -778,7 +774,7 @@ impl ModelFrame {
     /// This frame's shadow mask of `shadow`, placed as [`Self::request`]
     /// places an image: the nodes [`Layout::shadow_of`] picks, flattened
     /// onto their bottom face ([`shadow_camera`]).
-    pub(crate) fn request_shadow(&mut self, shadow: ModelShadow) -> Option<ModelImage> {
+    pub fn request_shadow(&mut self, shadow: ModelShadow) -> Option<ModelImage> {
         self.page.as_ref()?;
         let model = self.hold(&shadow.model);
         let key = PoseKey::Shadow {
@@ -877,7 +873,7 @@ impl ModelFrame {
 
     /// Draw this frame's images onto the page, before the world's draws
     /// sample it. A frame that asked for none draws nothing.
-    pub(crate) fn encode(
+    pub fn encode(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,

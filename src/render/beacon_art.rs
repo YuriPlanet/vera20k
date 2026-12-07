@@ -196,11 +196,7 @@ impl BeaconArt {
 
     /// MarkPixelDirty in 0x00430650 covers the whole canvas through the
     /// first dark frame. An explicit erase visits it in any phase.
-    pub(crate) fn radar_erase_rect(
-        &self,
-        center: (i32, i32),
-        frame: Option<u32>,
-    ) -> Option<[i32; 4]> {
+    pub fn radar_erase_rect(&self, center: (i32, i32), frame: Option<u32>) -> Option<[i32; 4]> {
         let ([width, height], frames) = if let Some(picture) = &self.radar_picture {
             (picture.canvas, picture.frames)
         } else {

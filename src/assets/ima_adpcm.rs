@@ -51,7 +51,7 @@
 ///
 /// Machine-read from `gamemd.exe` at `0x00816558` (89 x i32) — see
 /// `ima_step_table_matches_image_bytes`.
-pub(crate) const STEP_TABLE: [i32; 89] = [
+pub const STEP_TABLE: [i32; 89] = [
     7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66,
     73, 80, 88, 97, 107, 118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449,
     494, 544, 598, 658, 724, 796, 876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272,
@@ -65,24 +65,24 @@ pub(crate) const STEP_TABLE: [i32; 89] = [
 /// 8..15 (`[-1,-1,-1,-1,2,4,6,8]` twice), so indexing it by the full nibble is
 /// identical to indexing these 8 entries by `nibble & 7` — see
 /// `ima_index_table_matches_image_bytes`.
-pub(crate) const INDEX_ADJUST: [i32; 8] = [-1, -1, -1, -1, 2, 4, 6, 8];
+pub const INDEX_ADJUST: [i32; 8] = [-1, -1, -1, -1, 2, 4, 6, 8];
 
 /// Highest legal step index; the native clamps to this and rejects any block
 /// preamble declaring more (`0x0040AAE8: CMP EDX,0x58 / JG reject`).
-pub(crate) const MAX_STEP_INDEX: i32 = 0x58;
+pub const MAX_STEP_INDEX: i32 = 0x58;
 
 /// IMA ADPCM decoder state: the running predictor and step index.
 ///
 /// `IMA_ADPCM__DecodeSample @ 0x0040ACD0` keeps this as two `i32` at
 /// `[EDX]` (predictor) and `[EDX+4]` (step index).
 #[derive(Clone, Copy)]
-pub(crate) struct ImaAdpcmState {
+pub struct ImaAdpcmState {
     index: i32,
     predicted: i32,
 }
 
 impl ImaAdpcmState {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             index: 0,
             predicted: 0,
@@ -90,7 +90,7 @@ impl ImaAdpcmState {
     }
 
     /// Initialize state from a block preamble (predictor + step_index).
-    pub(crate) fn set_state(&mut self, predicted: i32, index: i32) {
+    pub fn set_state(&mut self, predicted: i32, index: i32) {
         self.predicted = predicted;
         self.index = index.clamp(0, MAX_STEP_INDEX);
     }
@@ -101,7 +101,7 @@ impl ImaAdpcmState {
     /// the predictor clamps (`0x0040AD0F`/`0x0040AD1F`) *before* the index
     /// update (`0x0040AD2C`), and the returned sample is the clamped predictor
     /// re-read as a 16-bit word (`0x0040AD5A: MOV AX, word ptr [EDX]`).
-    pub(crate) fn decode_nibble(&mut self, nibble: u8) -> i16 {
+    pub fn decode_nibble(&mut self, nibble: u8) -> i16 {
         let step: i32 = STEP_TABLE[self.index as usize];
         let code: u8 = nibble & 0x07;
 
@@ -138,7 +138,7 @@ impl ImaAdpcmState {
 /// The native's inner loops fetch `BL = [EBP]`, decode `BL & 0xF` then
 /// `BL >> 4` (`0x0040AB83`/`0x0040AB99` mono, `0x0040AC36`/`0x0040AC50`
 /// stereo), so the low nibble is always the earlier sample.
-pub(crate) fn decode_nibbles(data: &[u8], state: &mut ImaAdpcmState, out: &mut Vec<i16>) {
+pub fn decode_nibbles(data: &[u8], state: &mut ImaAdpcmState, out: &mut Vec<i16>) {
     for &byte in data {
         out.push(state.decode_nibble(byte & 0x0F));
         out.push(state.decode_nibble((byte >> 4) & 0x0F));
@@ -231,7 +231,7 @@ pub fn decode_blocks(data: &[u8], channels: u16, block_align: u32) -> Vec<i16> {
 /// decodes as its output pulls it, as the native pump calls
 /// `IMA_ADPCM__DecodeBlock @ 0x0040AA70` once per refill rather than once per
 /// file.
-pub(crate) struct ImaBlockDecoder {
+pub struct ImaBlockDecoder {
     channels: usize,
     block_align: usize,
     /// Payload offset of the next block.
@@ -242,7 +242,7 @@ pub(crate) struct ImaBlockDecoder {
 }
 
 impl ImaBlockDecoder {
-    pub(crate) fn new(channels: u16, block_align: u32) -> Self {
+    pub fn new(channels: u16, block_align: u32) -> Self {
         // VERA-internal, gamemd equivalent UNCHECKED: with `+0xA4 == 0` the native's
         // stereo loop at `0x0040ABED` subtracts 0 per pass and spins forever, so
         // there is no native behavior to match. No retail entry declares 0 channels
@@ -267,7 +267,7 @@ impl ImaBlockDecoder {
     /// Append the next block of `data` — the whole payload, passed again on
     /// every call — to `out` as interleaved frames; `false`, appending
     /// nothing, once the stream has ended.
-    pub(crate) fn decode_next(&mut self, data: &[u8], out: &mut Vec<i16>) -> bool {
+    pub fn decode_next(&mut self, data: &[u8], out: &mut Vec<i16>) -> bool {
         let (channels, block_align, pos) = (self.channels, self.block_align, self.pos);
         if self.ended || pos >= data.len() {
             return false;

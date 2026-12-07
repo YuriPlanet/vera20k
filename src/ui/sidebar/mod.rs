@@ -6,8 +6,8 @@
 //! Native screen geometry comes from `6A5090`/`6A5130`, with shape sizes
 //! from the loaded assets and fixed 60×48 cameo hit zones (`6A8220`).
 
-pub(crate) mod cameo_order;
-#[cfg(all(test, any(tests_ui, tests_app_presentation)))]
+pub mod cameo_order;
+#[cfg(all(test, tests_ui))]
 mod cameo_order_tests;
 pub mod command_bar;
 mod frame;
@@ -23,16 +23,16 @@ pub use layout_spec::{
     ArtKey, PartKind, SidebarChromeLayoutSpec, SidebarPart, SidebarTheme, six_tab_spans,
 };
 pub use power_bar_anim::PowerBarAnimState;
-pub(crate) use sidebar_view::ArmedSidebarEntry;
-pub(crate) use sidebar_view::append_added_grids;
+pub use sidebar_view::ArmedSidebarEntry;
+pub use sidebar_view::append_added_grids;
 #[cfg(any(
     target_os = "android",
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
 ))]
-pub(crate) use sidebar_view::strip_items;
-pub(crate) use sidebar_view::apply_observer_strip;
-pub(crate) use sidebar_view::build_sidebar_view_with_spec;
-pub(crate) use sidebar_view::{
+pub use sidebar_view::strip_items;
+pub use sidebar_view::apply_observer_strip;
+pub use sidebar_view::build_sidebar_view_with_spec;
+pub use sidebar_view::{
     CameoFactoryStatus, ObjectCameoDrawInputs, draw_object_cameo, six_tab_unit_counts,
 };
 
@@ -80,7 +80,7 @@ impl SidebarTab {
     /// TypeToTab 6ABC60 / GetObjectTabIdx 6ABCD0: buildings 0, or 1 with a
     /// combat BuildCat (production_tech's Defense), infantry 2, units and
     /// aircraft 3. Super weapons take strip 1 in `CameoStrips`.
-    pub(crate) fn for_category(category: ProductionCategory) -> Self {
+    pub fn for_category(category: ProductionCategory) -> Self {
         match category {
             ProductionCategory::Building => Self::Building,
             ProductionCategory::Defense => Self::Defense,
@@ -481,7 +481,7 @@ pub fn default_active_tab() -> SidebarTab {
 /// ([`SidebarFrame::layout_screen`]): the sidebar at the frame's left edge
 /// for it, filling the screen's height. The item count only affects
 /// scrolling.
-pub(crate) fn compute_layout_with_spec(
+pub fn compute_layout_with_spec(
     spec: SidebarChromeLayoutSpec,
     frame: SidebarFrame,
 ) -> SidebarLayout {
@@ -535,7 +535,7 @@ pub fn power_bar_rect(layout: &SidebarLayout, spec: SidebarChromeLayoutSpec) -> 
 
 /// Forward cameo presses to the live Super or Factory click decision.
 /// Draw flags and the currently armed mode do not decide admission here.
-pub(crate) fn hit_test_item(item: &SidebarItem, right_click: bool, shift: bool) -> SidebarAction {
+pub fn hit_test_item(item: &SidebarItem, right_click: bool, shift: bool) -> SidebarAction {
     if !item.is_superweapon {
         return SidebarAction::CameoPress {
             type_id: item.type_id.clone(),

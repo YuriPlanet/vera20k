@@ -6,7 +6,7 @@
 //! after the previous frame's submits. The first window of every buffer is
 //! never written and stays zero ([`UniformWindows::zeros`]).
 
-pub(crate) struct UniformWindows {
+pub struct UniformWindows {
     device: wgpu::Device,
     queue: wgpu::Queue,
     layout: wgpu::BindGroupLayout,
@@ -28,7 +28,7 @@ struct Slots {
 impl UniformWindows {
     /// Windows of `window` bytes at `binding` of a layout of their own, with
     /// room for `windows` passes before the buffer first grows.
-    pub(crate) fn new(
+    pub fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         label: &'static str,
@@ -65,24 +65,24 @@ impl UniformWindows {
         }
     }
 
-    pub(crate) fn layout(&self) -> &wgpu::BindGroupLayout {
+    pub fn layout(&self) -> &wgpu::BindGroupLayout {
         &self.layout
     }
 
     /// Start a frame: its passes reuse the buffer after the zero window.
-    pub(crate) fn begin_frame(&mut self) {
+    pub fn begin_frame(&mut self) {
         self.slots.used = self.window.next_multiple_of(self.alignment);
     }
 
     /// A window of zeros, for a pass whose records would all be zero.
-    pub(crate) fn zeros(&self) -> (wgpu::BindGroup, u32) {
+    pub fn zeros(&self) -> (wgpu::BindGroup, u32) {
         (self.slots.bind_group.clone(), 0)
     }
 
     /// Write one pass's records to a fresh window of this frame: the binding
     /// and its dynamic offset. Grows the buffer when it is full; earlier
     /// passes keep the buffer they bound.
-    pub(crate) fn write(&mut self, records: &[u8]) -> (wgpu::BindGroup, u32) {
+    pub fn write(&mut self, records: &[u8]) -> (wgpu::BindGroup, u32) {
         assert!(
             records.len() as u64 <= self.window,
             "records fit one window"

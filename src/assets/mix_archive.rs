@@ -62,12 +62,12 @@ use crate::util::read_helpers::{read_u16_le, read_u32_le};
 
 // The browser build's archives in files the page keeps (and its host tests).
 #[cfg(any(
-    all(test, feature = "wasm"),
+    all(any(test, feature = "test-support"), feature = "wasm"),
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
 ))]
 mod external;
 #[cfg(any(
-    all(test, feature = "wasm"),
+    all(any(test, feature = "test-support"), feature = "wasm"),
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
 ))]
 pub use external::Reread;
@@ -129,7 +129,7 @@ enum MixBytes {
     /// An archive read an entry at a time (`external`). `start` and `len`
     /// place it in its file.
     #[cfg(any(
-        all(test, feature = "wasm"),
+        all(any(test, feature = "test-support"), feature = "wasm"),
         all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
     ))]
     External(Arc<external::ExternalMix>),
@@ -174,7 +174,7 @@ impl MixData {
             // whole archive (`validate_complete_layout`, for a map sent over
             // the network, never external) finds no bytes and refuses it.
             #[cfg(any(
-                all(test, feature = "wasm"),
+                all(any(test, feature = "test-support"), feature = "wasm"),
                 all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
             ))]
             MixBytes::External(_) => return &[],
@@ -260,10 +260,16 @@ impl SharedBytes {
 
 // The browser build's (and its host tests').
 #[cfg(any(
-    all(test, feature = "wasm"),
+    all(any(test, feature = "test-support"), feature = "wasm"),
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
 ))]
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+#[cfg_attr(
+    not(target_arch = "wasm32"),
+    allow(
+        dead_code,
+        reason = "only host wasm tests call SharedBytes::into_arc outside wasm32"
+    )
+)]
 impl SharedBytes {
     /// The bytes as one `Arc`, without a copy when they are a whole
     /// allocation of their own, as an entry an external archive read for this
@@ -445,7 +451,7 @@ impl MixArchive {
     /// archive holds repeated hash IDs).
     pub fn entry_bytes(&self, entry: &MixEntry) -> Option<&[u8]> {
         #[cfg(any(
-            all(test, feature = "wasm"),
+            all(any(test, feature = "test-support"), feature = "wasm"),
             all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
         ))]
         if let MixBytes::External(external) = &self.data.bytes {
@@ -473,7 +479,7 @@ impl MixArchive {
     pub fn get_shared_by_id(&self, id: i32) -> Option<SharedBytes> {
         let entry = self.entry_by_id(id)?;
         #[cfg(any(
-            all(test, feature = "wasm"),
+            all(any(test, feature = "test-support"), feature = "wasm"),
             all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
         ))]
         if let MixBytes::External(external) = &self.data.bytes {
@@ -491,7 +497,7 @@ impl MixArchive {
             return Ok(None);
         };
         #[cfg(any(
-            all(test, feature = "wasm"),
+            all(any(test, feature = "test-support"), feature = "wasm"),
             all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
         ))]
         if let MixBytes::External(external) = &data.bytes {
@@ -523,7 +529,7 @@ impl MixArchive {
     /// Ordinary retail asset loading keeps its permissive index lookup. A
     /// network map additionally forbids aliases, overlapping entries and
     /// hidden body/trailer data. The caller owns allowed padding byte types.
-    pub(crate) fn validate_complete_layout(
+    pub fn validate_complete_layout(
         &self,
         padding_byte_allowed: impl Fn(u8) -> bool,
     ) -> Result<(), AssetError> {
@@ -789,6 +795,51 @@ impl MixArchive {
             return None;
         }
         self.data.subrange(start, end)
+    }
+}
+
+/// MIX archives for tests, shared with other crates' tests through
+/// `test-support`.
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support {
+    use crate::assets::mix_hash::mix_hash;
+
+    /// The bytes of an unencrypted new-format MIX holding `entries`, in order.
+    #[cfg_attr(
+        not(test),
+        expect(clippy::expect_used, reason = "test archives fit the format's sizes")
+    )]
+    pub fn make_new_format_mix_bytes(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let body_size: usize = entries.iter().map(|(_, body)| body.len()).sum();
+        let mut data = Vec::new();
+        data.extend_from_slice(&0u16.to_le_bytes());
+        data.extend_from_slice(&0u16.to_le_bytes());
+        data.extend_from_slice(
+            &u16::try_from(entries.len())
+                .expect("test MIX entry count")
+                .to_le_bytes(),
+        );
+        data.extend_from_slice(
+            &u32::try_from(body_size)
+                .expect("test MIX body size")
+                .to_le_bytes(),
+        );
+
+        let mut offset = 0u32;
+        for (name, body) in entries {
+            data.extend_from_slice(&mix_hash(name).to_le_bytes());
+            data.extend_from_slice(&offset.to_le_bytes());
+            data.extend_from_slice(
+                &u32::try_from(body.len())
+                    .expect("test MIX entry size")
+                    .to_le_bytes(),
+            );
+            offset += u32::try_from(body.len()).expect("test MIX entry offset");
+        }
+        for (_, body) in entries {
+            data.extend_from_slice(body);
+        }
+        data
     }
 }
 

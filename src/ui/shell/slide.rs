@@ -26,12 +26,12 @@ use super::descriptor::DialogResourceId;
 use super::geom::RightPanelRects;
 
 /// One animation tick per 30 ms, advancing exactly one frame (never skipped).
-pub(crate) const WAVE_TICK_MS: u32 = 30;
+pub const WAVE_TICK_MS: u32 = 30;
 /// Extra ticks after the last schedule entry so the ramp completes. The loop
 /// bound is `max(schedule entry) + WAVE_TAIL_TICKS` (`0x006076A4`).
-pub(crate) const WAVE_TAIL_TICKS: u32 = 6;
+pub const WAVE_TAIL_TICKS: u32 = 6;
 /// Linear ramp length (delta 0..=5 inclusive => 6 steps).
-pub(crate) const WAVE_RAMP_STEPS: i32 = 6;
+pub const WAVE_RAMP_STEPS: i32 = 6;
 
 /// SDBTNANM frames of one button group and direction: held before the row's
 /// entry, the ramp `base + delta * dir` (-1 on slide-in, +1 on slide-out) and
@@ -46,7 +46,7 @@ struct WaveFrames {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WaveDirection {
+pub enum WaveDirection {
     SlideIn,
     /// Slide-OUT (close) ramp run by the teardown slide (`0x00608070` ->
     /// `0x006071E0` with `DL = 0`): the same schedule with the OUT frames.
@@ -60,7 +60,7 @@ pub(crate) enum WaveDirection {
 /// list), the bottom button (counted by `0x0060A250` through the `0x00609730`
 /// list) and the record flags set at creation (`0x00622820`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct SlideDialogSpec {
+pub struct SlideDialogSpec {
     pub dialog_id: u16,
     pub top_buttons: u32,
     pub bottom_button: bool,
@@ -108,7 +108,7 @@ impl SlideDialogSpec {
     }
 
     /// The column at a resolution with `rows` right-panel tile rows.
-    pub(crate) fn column(self, rows: u32) -> SlideColumn {
+    pub fn column(self, rows: u32) -> SlideColumn {
         SlideColumn {
             rows,
             top_buttons: self.top_buttons,
@@ -146,7 +146,7 @@ impl SlideDialogSpec {
 /// (LAN Cooperative campaign end): `0x103`'s record, Continue `0x6D1`. `0x105`
 /// (random map): Use Map, Load, Save and Delete Map, and the top panel
 /// (`0x0062290E`). VERA's Mods page: Use This Mod and Open Mods Folder.
-pub(crate) const RENDERED_SHELL_SLIDES: &[SlideDialogSpec] = &[
+pub const RENDERED_SHELL_SLIDES: &[SlideDialogSpec] = &[
     SlideDialogSpec::new(0x00BB, 2),
     SlideDialogSpec::new(0x00BC, 2).map_button().top_panel(),
     SlideDialogSpec::new(0x00BD, 1).map_button().top_panel(),
@@ -191,7 +191,7 @@ pub(crate) const RENDERED_SHELL_SLIDES: &[SlideDialogSpec] = &[
 /// setup dialogs. `0xB7` slides only outside a suspended game (`0x00612690`),
 /// which is the only place it is rendered as a family page. Message boxes
 /// (`0x120` confirm, `0xCE` body-ok) are not in it.
-pub(crate) fn slide_spec_for(id: DialogResourceId) -> Option<SlideDialogSpec> {
+pub fn slide_spec_for(id: DialogResourceId) -> Option<SlideDialogSpec> {
     RENDERED_SHELL_SLIDES
         .iter()
         .find(|spec| spec.dialog_id == id.0)
@@ -209,7 +209,7 @@ pub(crate) fn slide_spec_for(id: DialogResourceId) -> Option<SlideDialogSpec> {
 /// the rest empty tiles (group B). The bottom button is drawn over the last
 /// tile row with its own entry at `rows`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct SlideColumn {
+pub struct SlideColumn {
     /// An action in the physical slot immediately above Back.
     pub button_above_back: bool,
     /// Right-panel tile rows (`[0x00B0FA20]`, from `0x0072EE88`).
@@ -225,14 +225,14 @@ pub(crate) struct SlideColumn {
 /// One SDBTNANM draw of the slide engine: the panel tile row (0 = the first
 /// tile under the top panel) and the frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ColumnDraw {
+pub struct ColumnDraw {
     pub row: u32,
     pub frame: usize,
 }
 
 /// One top-panel draw of the slide engine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PanelArt {
+pub enum PanelArt {
     /// SDTP.SHP at the panel top: 0 = the warning housing, 1 = the open top.
     Sdtp(usize),
     /// SDWRNTMP.SHP at the panel top: the warning display moving (0..=5).
@@ -251,7 +251,7 @@ pub(crate) enum PanelArt {
 /// Top-left of a top-panel shape of `shape_w` x `shape_h`: SDTP and SDWRNTMP
 /// at the panel top; SDMPBTN right-aligned with its bottom on the first tile
 /// row's bottom, where the steady map button also sits.
-pub(crate) fn panel_art_origin(
+pub fn panel_art_origin(
     panel: RightPanelRects,
     art: PanelArt,
     shape_w: i32,
@@ -270,7 +270,7 @@ pub(crate) fn panel_art_origin(
 
 impl SlideColumn {
     /// Loop bound: the top panel's entry `rows + 3` plus the ramp tail.
-    pub(crate) fn total_ticks(self) -> u32 {
+    pub fn total_ticks(self) -> u32 {
         self.rows + 3 + WAVE_TAIL_TICKS
     }
 
@@ -289,7 +289,7 @@ impl SlideColumn {
         }
     }
 
-    pub(crate) fn button_draws(self, tick: u32, direction: WaveDirection) -> Vec<ColumnDraw> {
+    pub fn button_draws(self, tick: u32, direction: WaveDirection) -> Vec<ColumnDraw> {
         let tick = tick as i32;
         let first = u32::from(self.map_button);
         // Top buttons claim their rows even where the bottom button already
@@ -326,7 +326,7 @@ impl SlideColumn {
     /// shows SDTP 0 (in) or 1 (out) until its entry at `rows + 3`, then SDTP 1
     /// with the warning display over it (`0x0060787F..0x00607935`). A map
     /// button closed by a slide-out is drawn under the top panel (`0x0060777F`).
-    pub(crate) fn panel_art(self, tick: u32, direction: WaveDirection) -> Vec<PanelArt> {
+    pub fn panel_art(self, tick: u32, direction: WaveDirection) -> Vec<PanelArt> {
         let entering = direction == WaveDirection::SlideIn;
         let tick = tick as i32;
         // Campaign score `0x103`/`0xBC7`: the compositor draws the SCRT
@@ -380,7 +380,7 @@ impl SlideColumn {
 /// step each, never skipped; the slide ends when the tick reaches the loop
 /// bound, so the bound itself is never drawn.
 #[derive(Debug, Clone)]
-pub(crate) struct ShellFrameWave {
+pub struct ShellFrameWave {
     last_step_at: Instant,
     tick: u32,
     column: SlideColumn,
@@ -388,7 +388,7 @@ pub(crate) struct ShellFrameWave {
 }
 
 impl ShellFrameWave {
-    pub(crate) fn new(column: SlideColumn, direction: WaveDirection, now: Instant) -> Self {
+    pub fn new(column: SlideColumn, direction: WaveDirection, now: Instant) -> Self {
         Self {
             last_step_at: now,
             tick: 0,
@@ -398,23 +398,23 @@ impl ShellFrameWave {
     }
 
     /// Every tick has been shown.
-    pub(crate) fn is_complete(&self) -> bool {
+    pub fn is_complete(&self) -> bool {
         self.tick >= self.column.total_ticks()
     }
 
-    pub(crate) fn tick(&self) -> u32 {
+    pub fn tick(&self) -> u32 {
         self.tick
     }
 
     /// Shell capture only: keep the wave at its current tick (the next step
     /// never becomes due).
-    pub(crate) fn hold_for_capture(&mut self) {
+    pub fn hold_for_capture(&mut self) {
         self.last_step_at = Instant::now() + Duration::from_secs(3600);
     }
 
     /// Advance at most ONE tick per call, only once >= 30 ms has elapsed.
     /// Never collapses multiple indices (faithful to one-frame-per-Sleep).
-    pub(crate) fn advance(&mut self, now: Instant) {
+    pub fn advance(&mut self, now: Instant) {
         let step = Duration::from_millis(u64::from(WAVE_TICK_MS));
         if !self.is_complete() && now.duration_since(self.last_step_at) >= step {
             self.tick += 1;
@@ -423,12 +423,12 @@ impl ShellFrameWave {
     }
 
     /// The column's SDBTNANM draws on the current tick, in draw order.
-    pub(crate) fn button_draws(&self) -> Vec<ColumnDraw> {
+    pub fn button_draws(&self) -> Vec<ColumnDraw> {
         self.column.button_draws(self.tick, self.direction)
     }
 
     /// The top-panel draws on the current tick.
-    pub(crate) fn panel_art(&self) -> Vec<PanelArt> {
+    pub fn panel_art(&self) -> Vec<PanelArt> {
         self.column.panel_art(self.tick, self.direction)
     }
 }

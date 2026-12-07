@@ -173,7 +173,7 @@ fn edition_button(ra2: bool) -> MenuPageButtonSpec {
     MenuPageButtonSpec::new(SWITCH_EDITION, 0, key, "VERA:SwitchEditionHelp")
 }
 
-pub(crate) fn nodes(ra2: bool) -> vera20k_gui::NodeSpec {
+pub fn nodes(ra2: bool) -> vera20k_gui::NodeSpec {
     use vera20k_gui::{NodeKind, NodeSpec};
     NodeSpec::new(NodeKind::Dialog).children(
         MAIN_MENU_PAGE
@@ -187,7 +187,7 @@ pub(crate) fn nodes(ra2: bool) -> vera20k_gui::NodeSpec {
 }
 
 /// A short retail surface cannot hold the full column.
-pub(crate) fn retail_column_fits(screen_w: i32, screen_h: i32) -> bool {
+pub fn retail_column_fits(screen_w: i32, screen_h: i32) -> bool {
     right_panel_rects(screen_w, screen_h).tile_count
         >= MAIN_MENU_PAGE.stacked.len() as i32 + 1 + i32::from(HAS_EDITION_SWITCH)
 }

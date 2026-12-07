@@ -189,6 +189,13 @@ const PHOBOS_ALTERNATE_FLH: u32 = 0x9F61_3D16;
 // maps, per-site cells and `RadSite.id` are absent before this writer, and so
 // are the Phobos fallback Houses it compiled into every projectile.
 const RADIATION_SITE_IDS: u32 = 0x914E_4CE9;
+// The next writer stores Phobos's per-object shield and placement history, its
+// AutoDeath timer and flag, its PassengerDeletion timer and the owner-change
+// revert latch. It also keeps the House limbo counters, the DigitalDisplay
+// shape history and the scenario's AutoDeath object ids. Older worlds ran none
+// of these: no shield, placement history, timer, pending death or deletion, no
+// latched revert and no registrations.
+const AUTO_DEATH_AND_PASSENGER_DELETION: u32 = 0x84A0_D500;
 
 /// The rules digest a converted save carries: the loader takes the rules the
 /// game has instead of proving the digest the old writer computed, whose
@@ -228,7 +235,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == RADIATION_SITE_IDS
+        && snapshot_layout() == AUTO_DEATH_AND_PASSENGER_DELETION
 }
 
 pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -311,6 +318,30 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
     // Phobos' single marker owner, absent from every world written before this
     // branch. Its field sits between the Techno+294 link and the manager.
     const AIRSTRIKE_MARKER: (&str, &[&str]) = ("AirstrikeState", &["marker_owner"]);
+    // The scenario's limboed AutoDeath object ids, absent from every world
+    // written before #5835; an old save had no such registrations.
+    const AUTO_DEATH_OBJECTS: (&str, &[&str]) = ("Simulation", &["auto_death_objects"]);
+    // Phobos House limbo counters joined the retained House tracking with
+    // #5835, before the BasePlan every House serializes.
+    const PHOBOS_LIMBO_COUNTS: (&str, &[&str]) = ("HouseTracking", &["phobos_limbo_counts"]);
+    // Phobos's shield, placement history, AutoDeath and PassengerDeletion
+    // state, and the owner-change revert latch, absent from every world
+    // written before #5835.
+    const AUTO_DEATH_FIELDS: (&str, &[&str]) = (
+        "Seldom",
+        &[
+            "shield",
+            "auto_death_timer",
+            "should_be_dead",
+            "passenger_deletion_timer",
+            "phobos_revert_on_exit_latch",
+            "phobos_placement",
+        ],
+    );
+    // The retained DigitalDisplay catalog's ordered Shape history, which keeps
+    // later names for the pointer fallback; older catalogs held one name.
+    const DIGITAL_DISPLAY_SHAPE_HISTORY: (&str, &[&str]) =
+        ("DigitalDisplayType", &["shape_history"]);
     // Phobos' sixth AlternateFLH port, UnitType multi-turret fields and
     // AlternateFLH ART gates, absent from every world written before PR #5731.
     const PHOBOS_ALTERNATE_FLH_OFFSETS: (&str, &[&str]) = (
@@ -394,6 +425,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RADIATION_SITE_ID_FIELD,
             PHOBOS_FIRER_HOUSE,
             PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            AUTO_DEATH_OBJECTS,
         ],
         ALPHA_SHAPE_LISTENER => &[
             STORM_MORE,
@@ -442,6 +477,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RADIATION_SITE_ID_FIELD,
             PHOBOS_FIRER_HOUSE,
             PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            AUTO_DEATH_OBJECTS,
         ],
         ALTERNATE_THEATER_ART => &[
             STORM_MORE,
@@ -489,6 +528,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RADIATION_SITE_ID_FIELD,
             PHOBOS_FIRER_HOUSE,
             PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            AUTO_DEATH_OBJECTS,
         ],
         BRIDGE_DECK_AND_FLY_SPIN => &[
             STORM_MORE,
@@ -533,6 +576,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RADIATION_SITE_ID_FIELD,
             PHOBOS_FIRER_HOUSE,
             PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            AUTO_DEATH_OBJECTS,
         ],
         HOUSE_DEGRADES => &[
             STORM_MORE,
@@ -576,6 +623,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RADIATION_SITE_ID_FIELD,
             PHOBOS_FIRER_HOUSE,
             PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            AUTO_DEATH_OBJECTS,
         ],
         TS_ICE => &[
             STORM_MORE,
@@ -616,6 +667,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RADIATION_SITE_ID_FIELD,
             PHOBOS_FIRER_HOUSE,
             PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            AUTO_DEATH_OBJECTS,
         ],
         TERRAIN_DENT => &[
             STORM_MORE,
@@ -655,6 +710,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RADIATION_SITE_ID_FIELD,
             PHOBOS_FIRER_HOUSE,
             PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            AUTO_DEATH_OBJECTS,
         ],
         TS_LIMPETS => &[
             STORM_MORE,
@@ -692,6 +751,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RADIATION_SITE_ID_FIELD,
             PHOBOS_FIRER_HOUSE,
             PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            AUTO_DEATH_OBJECTS,
         ],
         TS_ANIM_SOUNDS => &[
             STORM_MORE,
@@ -728,6 +791,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RADIATION_SITE_ID_FIELD,
             PHOBOS_FIRER_HOUSE,
             PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            AUTO_DEATH_OBJECTS,
         ],
         KRATOS_FLH => &[
             STORM_MORE,
@@ -762,6 +829,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RADIATION_SITE_ID_FIELD,
             PHOBOS_FIRER_HOUSE,
             PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            AUTO_DEATH_OBJECTS,
         ],
         TS_WEBS => &[
             STORM_MORE,
@@ -792,6 +863,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RADIATION_SITE_ID_FIELD,
             PHOBOS_FIRER_HOUSE,
             PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            AUTO_DEATH_OBJECTS,
         ],
         WASM_MODULES => &[
             STORM_MORE,
@@ -823,6 +898,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RADIATION_SITE_ID_FIELD,
             PHOBOS_FIRER_HOUSE,
             PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            AUTO_DEATH_OBJECTS,
         ],
         ART_IMAGE_SWAP => &[
             STORM_MORE,
@@ -852,6 +931,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RADIATION_SITE_ID_FIELD,
             PHOBOS_FIRER_HOUSE,
             PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            AUTO_DEATH_OBJECTS,
         ],
         MODULES_AND_IMAGE_SWAP => &[
             STORM_MORE,
@@ -882,6 +965,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RADIATION_SITE_ID_FIELD,
             PHOBOS_FIRER_HOUSE,
             PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            AUTO_DEATH_OBJECTS,
         ],
         CONTROL_POINTS => &[
             STORM_MORE,
@@ -911,6 +998,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RADIATION_SITE_ID_FIELD,
             PHOBOS_FIRER_HOUSE,
             PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            AUTO_DEATH_OBJECTS,
         ],
         NPATCH_INPUTS => &[
             STORM_MORE,
@@ -941,6 +1032,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RADIATION_SITE_ID_FIELD,
             PHOBOS_FIRER_HOUSE,
             PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            AUTO_DEATH_OBJECTS,
         ],
         MODULES_SWAP_AND_NPATCH => &[
             STORM_MORE,
@@ -971,6 +1066,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RADIATION_SITE_ID_FIELD,
             PHOBOS_FIRER_HOUSE,
             PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            AUTO_DEATH_OBJECTS,
         ],
         CONTROL_POINTS_SWAP_AND_NPATCH => &[
             STORM_MORE,
@@ -999,6 +1098,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RADIATION_SITE_ID_FIELD,
             PHOBOS_FIRER_HOUSE,
             PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            AUTO_DEATH_OBJECTS,
         ],
         CLIENT_MESSAGES => &[
             STORM_MORE,
@@ -1026,6 +1129,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RADIATION_SITE_ID_FIELD,
             PHOBOS_FIRER_HOUSE,
             PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            AUTO_DEATH_OBJECTS,
         ],
         HELD_ANIMS => &[
             STORM_MORE,
@@ -1053,6 +1160,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RADIATION_SITE_ID_FIELD,
             PHOBOS_FIRER_HOUSE,
             PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            AUTO_DEATH_OBJECTS,
         ],
         HELD_DOORS => &[
             STORM_MORE,
@@ -1080,6 +1191,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RADIATION_SITE_ID_FIELD,
             PHOBOS_FIRER_HOUSE,
             PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            AUTO_DEATH_OBJECTS,
         ],
         HELD_IMAGES => &[
             STORM_MORE,
@@ -1106,6 +1221,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RADIATION_SITE_ID_FIELD,
             PHOBOS_FIRER_HOUSE,
             PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            AUTO_DEATH_OBJECTS,
         ],
         DRIVER_POLICY => &[
             STORM_MORE,
@@ -1131,6 +1250,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RADIATION_SITE_ID_FIELD,
             PHOBOS_FIRER_HOUSE,
             PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            AUTO_DEATH_OBJECTS,
         ],
         SHARED_WARP_OUT => &[
             STORM_MORE,
@@ -1155,6 +1278,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RADIATION_SITE_ID_FIELD,
             PHOBOS_FIRER_HOUSE,
             PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            AUTO_DEATH_OBJECTS,
         ],
         NPATCH_SETTING => &[
             STORM_MORE,
@@ -1183,6 +1310,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RADIATION_SITE_ID_FIELD,
             PHOBOS_FIRER_HOUSE,
             PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            AUTO_DEATH_OBJECTS,
         ],
         NPATCH_SETTING_AND_SHARED_WARP_OUT => &[
             STORM_MORE,
@@ -1205,6 +1336,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RADIATION_SITE_ID_FIELD,
             PHOBOS_FIRER_HOUSE,
             PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            AUTO_DEATH_OBJECTS,
         ],
         HOUSE_PRODUCTION_AND_SENSOR_CENTERS => &[
             STORM_MORE,
@@ -1223,6 +1358,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RADIATION_SITE_ID_FIELD,
             PHOBOS_FIRER_HOUSE,
             PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            AUTO_DEATH_OBJECTS,
         ],
         NO_HARVESTER_AUTO_ATTACK | SPARSE_BUILDING_FACTS | WORLD_MAP => &[
             STORM_MORE,
@@ -1240,6 +1379,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RADIATION_SITE_ID_FIELD,
             PHOBOS_FIRER_HOUSE,
             PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            AUTO_DEATH_OBJECTS,
         ],
         STORM_INSTANCES => &[
             NPATCH_DEPOSIT,
@@ -1256,6 +1399,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RADIATION_SITE_ID_FIELD,
             PHOBOS_FIRER_HOUSE,
             PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            AUTO_DEATH_OBJECTS,
         ],
         NPATCH_SENSOR_DEPOSIT => &[
             HOUSE_AI,
@@ -1271,6 +1418,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RADIATION_SITE_ID_FIELD,
             PHOBOS_FIRER_HOUSE,
             PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            AUTO_DEATH_OBJECTS,
         ],
         VERA_AI_PROFILE | BUNKER_AIR => &[
             HOUSE_COMMANDER,
@@ -1285,6 +1436,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RADIATION_SITE_ID_FIELD,
             PHOBOS_FIRER_HOUSE,
             PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            AUTO_DEATH_OBJECTS,
         ],
         VERA_AI_COMMANDER => &[
             PHOBOS_KEYS,
@@ -1298,6 +1453,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RADIATION_SITE_ID_FIELD,
             PHOBOS_FIRER_HOUSE,
             PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            AUTO_DEATH_OBJECTS,
         ],
         RA2_BUILDING_DROP => &[
             HOUSE_COMMANDER,
@@ -1311,6 +1470,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RADIATION_SITE_ID_FIELD,
             PHOBOS_FIRER_HOUSE,
             PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            AUTO_DEATH_OBJECTS,
         ],
         COMMANDER_AND_BUILDING_DROP => &[
             PHOBOS_KEYS,
@@ -1323,6 +1486,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RADIATION_SITE_ID_FIELD,
             PHOBOS_FIRER_HOUSE,
             PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            AUTO_DEATH_OBJECTS,
         ],
         PHOBOS_INPUTS | COMMANDER_FACTORY_ORDERS => &[
             NPATCH_SIDE_FIELDS,
@@ -1334,6 +1501,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RADIATION_SITE_ID_FIELD,
             PHOBOS_FIRER_HOUSE,
             PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            AUTO_DEATH_OBJECTS,
         ],
         NPATCH_SIDE_FEATURES
         | COMMANDER_ORDERS_AND_NPATCH_SIDES
@@ -1347,6 +1518,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RADIATION_SITE_ID_FIELD,
             PHOBOS_FIRER_HOUSE,
             PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            AUTO_DEATH_OBJECTS,
         ],
         RA2_BASE_DEFENSE_AND_MANAGER_STORES => &[
             AIRSTRIKE_MARKER,
@@ -1355,6 +1530,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RADIATION_SITE_ID_FIELD,
             PHOBOS_FIRER_HOUSE,
             PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            AUTO_DEATH_OBJECTS,
         ],
         RA2_BASE_DEFENSE => &[
             AIRSTRIKE_MARKER,
@@ -1363,6 +1542,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RADIATION_SITE_ID_FIELD,
             PHOBOS_FIRER_HOUSE,
             PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            AUTO_DEATH_OBJECTS,
         ],
         PHOBOS_AIRSTRIKE_MARKER => &[
             PHOBOS_ALTERNATE_FLH_OFFSETS,
@@ -1370,12 +1553,26 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RADIATION_SITE_ID_FIELD,
             PHOBOS_FIRER_HOUSE,
             PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            AUTO_DEATH_OBJECTS,
+        ],
+        RADIATION_SITE_IDS => &[
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            AUTO_DEATH_OBJECTS,
         ],
         PHOBOS_ALTERNATE_FLH => &[
             RADIATION_WIRE_FIELDS,
             RADIATION_SITE_ID_FIELD,
             PHOBOS_FIRER_HOUSE,
             PAYLOAD_SOURCE_HOUSE,
+            AUTO_DEATH_FIELDS,
+            DIGITAL_DISPLAY_SHAPE_HISTORY,
+            PHOBOS_LIMBO_COUNTS,
+            AUTO_DEATH_OBJECTS,
         ],
         _ => return None,
     };
@@ -1384,7 +1581,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         // Six manager caches lived on GameEntity until the manager-store
         // writer moved them into the envelope block.
         removed_fields: match source {
-            NPATCH_MANAGER_STORES
+            RADIATION_SITE_IDS
+            | NPATCH_MANAGER_STORES
             | DERELICT_MANAGER_STORES
             | RA2_BASE_DEFENSE_AND_MANAGER_STORES
             | PHOBOS_AIRSTRIKE_MARKER
@@ -1418,6 +1616,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | RA2_BASE_DEFENSE_AND_MANAGER_STORES
             | PHOBOS_AIRSTRIKE_MARKER
             | PHOBOS_ALTERNATE_FLH
+            | RADIATION_SITE_IDS
             | NPATCH_SIDE_FEATURES => &[],
             _ => &[("WeaponSlot", "BunkerAir")],
         },
@@ -1447,7 +1646,9 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     // from its own bytes, so drop that state before this decode can add to it.
     crate::sim::game_entity::clear_legacy_bomb_decode();
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != RADIATION_SITE_IDS {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
+        || target != AUTO_DEATH_AND_PASSENGER_DELETION
+    {
         return Err(MigrationError::UnsupportedTarget(target));
     }
 
@@ -1650,7 +1851,7 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), RADIATION_SITE_IDS);
+        assert_eq!(snapshot_layout(), AUTO_DEATH_AND_PASSENGER_DELETION);
     }
 
     #[test]
@@ -1682,6 +1883,20 @@ mod tests {
                 ("RadSite", &["id"][..]),
                 ("Projectile", &["phobos_firer_house"][..]),
                 ("ProjectilePayload", &["source_house"][..]),
+                (
+                    "Seldom",
+                    &[
+                        "shield",
+                        "auto_death_timer",
+                        "should_be_dead",
+                        "passenger_deletion_timer",
+                        "phobos_revert_on_exit_latch",
+                        "phobos_placement",
+                    ][..],
+                ),
+                ("DigitalDisplayType", &["shape_history"][..]),
+                ("HouseTracking", &["phobos_limbo_counts"][..]),
+                ("Simulation", &["auto_death_objects"][..]),
             ]
         );
         assert!(previous.removed_fields.is_empty());
@@ -1708,6 +1923,20 @@ mod tests {
                 ("RadSite", &["id"][..]),
                 ("Projectile", &["phobos_firer_house"][..]),
                 ("ProjectilePayload", &["source_house"][..]),
+                (
+                    "Seldom",
+                    &[
+                        "shield",
+                        "auto_death_timer",
+                        "should_be_dead",
+                        "passenger_deletion_timer",
+                        "phobos_revert_on_exit_latch",
+                        "phobos_placement",
+                    ][..],
+                ),
+                ("DigitalDisplayType", &["shape_history"][..]),
+                ("HouseTracking", &["phobos_limbo_counts"][..]),
+                ("Simulation", &["auto_death_objects"][..]),
             ]
         );
         assert!(previous.removed_fields.is_empty());
@@ -1835,6 +2064,20 @@ mod tests {
                     ("RadSite", &["id"][..]),
                     ("Projectile", &["phobos_firer_house"][..]),
                     ("ProjectilePayload", &["source_house"][..]),
+                    (
+                        "Seldom",
+                        &[
+                            "shield",
+                            "auto_death_timer",
+                            "should_be_dead",
+                            "passenger_deletion_timer",
+                            "phobos_revert_on_exit_latch",
+                            "phobos_placement",
+                        ][..],
+                    ),
+                    ("DigitalDisplayType", &["shape_history"][..]),
+                    ("HouseTracking", &["phobos_limbo_counts"][..]),
+                    ("Simulation", &["auto_death_objects"][..]),
                 ]
             );
             assert!(previous.removed_fields.is_empty());
@@ -1874,7 +2117,7 @@ mod tests {
             let mut updated = original.to_vec();
             migrate(&mut updated).unwrap();
             let migrated = GameSnapshot::read_preamble(&updated).unwrap();
-            assert_eq!(migrated.layout, RADIATION_SITE_IDS);
+            assert_eq!(migrated.layout, AUTO_DEATH_AND_PASSENGER_DELETION);
             GameSnapshot::load_with_resources(&updated).unwrap();
         });
     }
@@ -1914,7 +2157,11 @@ mod tests {
                 "RadiationStateWire",
                 "RadSite",
                 "Projectile",
-                "ProjectilePayload"
+                "ProjectilePayload",
+                "Seldom",
+                "DigitalDisplayType",
+                "HouseTracking",
+                "Simulation"
             ]
         );
         // A Building stamps all six facts; nesting them one struct deeper
@@ -1947,7 +2194,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != RADIATION_SITE_IDS
+            || snapshot_layout() != AUTO_DEATH_AND_PASSENGER_DELETION
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;
@@ -2061,10 +2308,10 @@ mod tests {
         )
         .unwrap();
         // The AI profile, then the commander and the bench handicap, sit
-        // before the policy and are the later additions.
-        let &[(_, 4), (_, 1), (_, 3), (policy_offset, 4)] = added.as_slice() else {
+        // before the policy; the House's limbo counters sit after it.
+        let &[(_, 4), (_, 1), (_, 3), (policy_offset, 4), (_, 32)] = added.as_slice() else {
             panic!(
-                "the old house lacks only its AI profile, commander, bench handicap and four neutral policy bytes"
+                "the old house lacks its AI profile, commander, bench handicap, four neutral policy bytes and limbo counters: {added:?}"
             );
         };
         // The preceding byte was the external controller's ownership flag.

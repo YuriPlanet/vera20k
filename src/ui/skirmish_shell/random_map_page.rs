@@ -67,7 +67,7 @@ const COLUMN: [u16; 9] = [
 ];
 
 const YELLOW: Value = Value::Rgba(Rgba(0xFF, 0xFF, 0, 0xFF));
-/// The disabled owner-draw caption ([`crate::render::shell_paint::SHELL_TEXT_RGB_DISABLED`]).
+/// The disabled owner-draw caption (the renderer's `shell_paint::SHELL_TEXT_RGB_DISABLED`).
 const DISABLED: Value = Value::Rgba(Rgba(0x48, 0, 0, 0xFF));
 
 const ROWS: u16 = AdvancedField::PAGE_SIZE as u16;
@@ -522,15 +522,29 @@ mod tests {
         let wait = rect(&modal, &layout, PROGRESS).unwrap();
         assert!(wait.x + wait.w <= layout.rect(RandomMapSetupLayout::PROGRESS_BAR).x);
 
-        modal.finish_generate(None);
-        modal.fairness = Some(Default::default());
-        let caption = progress_text(&modal, &|_, fallback| fallback.to_owned()).unwrap();
-        let area = rect(&modal, &layout, PROGRESS).unwrap();
-        let font = crate::render::bit_font::tests::make_vector_test_font();
-        let wrapped = font.wrap_layout(&caption, area.w as u32);
-        assert!(wrapped.height <= area.h as u32, "{caption}: {wrapped:?}");
+        let (_, area) = completed_fairness_caption();
         assert!(area.y + area.h <= layout.rect(0x620).y);
     }
+}
+
+/// The Progress caption of a completed fairness report at 800x600 and the
+/// rect it shows in. The renderer's tests check that its font fits the
+/// caption there (`render::bit_font`).
+#[cfg(any(test, feature = "test-support"))]
+pub fn completed_fairness_caption() -> (String, RectPx) {
+    let layout = crate::ui::skirmish_shell::compute_random_map_setup_layout(800, 600);
+    let options = crate::map::rmg::options::RmgOptions {
+        seed: 1,
+        ..Default::default()
+    };
+    let mut modal = RandomMapSetupModalState::open(options, None, false);
+    modal.begin_generate();
+    modal.finish_generate(None);
+    modal.fairness = Some(Default::default());
+    let caption = progress_text(&modal, &|_, fallback| fallback.to_owned())
+        .expect("a completed fairness report has a caption");
+    let area = rect(&modal, &layout, PROGRESS).expect("the Progress caption shows");
+    (caption, area)
 }
 
 /// Whether something holds the mouse: an open list (`ComboDropWin`

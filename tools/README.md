@@ -100,7 +100,7 @@ Library tests that need the retail install, take minutes or need a device are
 `run` is their routine run. Before any build it requires `RA2_DIR` to be the game
 folder (with `ra2md.mix` and `gamemd.exe`) and `ini/rulesmd.ini` to exist, the
 checks `prepare_checkout` reports; a missing one exits 2. It then lists the
-ignored tests of both crates through `cargo_run` (`--lib`), keeps the selected
+ignored tests of every crate with test groups through `cargo_run` (`--lib`), keeps the selected
 ones and runs them with `--ignored --exact`, `VERA20K_REQUIRE_RETAIL_INI=1` and
 `VERA20K_REQUIRE_RETAIL_ASSETS=1`, so a fixture without its input fails instead
 of printing `SKIPPED` and passing. The closing summary names each selected test
@@ -171,7 +171,8 @@ python -m tools.group_tests lend sim::deploy_tests sim-movement
 Each crate's test modules belong to groups. A group is a `tests-<group>` feature
 and, under `[package.metadata.test-groups]` in the crate's Cargo.toml
 (`src/Cargo.toml` for the engine), the module path prefixes it owns; the longest
-prefix that starts a module's path owns it. A test module is declared
+prefix that starts a module's path owns it. The tools find the crates from the
+workspace: every member whose manifest has that table, the client last. A test module is declared
 `#[cfg(all(test, tests_<group>))]`. The crate's build script
 (`src/test_group_cfgs.rs`) switches every group on, so `cargo test`, a
 `--workspace` run, the Test workflow and the Release test job compile and run
