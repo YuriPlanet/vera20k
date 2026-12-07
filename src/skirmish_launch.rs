@@ -2110,14 +2110,26 @@ mod tests {
         assert!(a.house_roster_is_consistent());
     }
 
+    /// Every mode lets players share a start, Cooperative's two partners
+    /// too; a player on Random shares none.
     #[test]
     fn shares_start_follows_mode_policy_shared_start_positions() {
+        use crate::skirmish_modes::MpModeClass;
         let mut session = random_test_session();
         session.local_slot_mut().start_position = LaunchStartPosition::Position(2);
-        let battle_human = session.humans[0].clone();
-
-        assert!(session.shares_start(&battle_human));
-        session.mode.class = crate::skirmish_modes::MpModeClass::Cooperative;
-        assert!(!session.shares_start(&battle_human));
+        let human = session.humans[0].clone();
+        for class in [
+            MpModeClass::Battle,
+            MpModeClass::ManBattle,
+            MpModeClass::Siege,
+            MpModeClass::Unholy,
+            MpModeClass::FreeForAll,
+            MpModeClass::Cooperative,
+        ] {
+            session.mode.class = class;
+            assert!(session.shares_start(&human), "{}", class.section());
+        }
+        session.local_slot_mut().start_position = LaunchStartPosition::Auto;
+        assert!(!session.shares_start(&session.humans[0]));
     }
 }
