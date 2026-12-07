@@ -74,7 +74,6 @@ pub use self::production_repair::{
     buildings_wanting_repair, can_repair_building, player_repair_type_admits,
 };
 pub(crate) use self::production_repair::{engineer_repair, repair_step, update_repair_and_power};
-#[cfg(any(test, feature = "test-support"))]
 pub(crate) use self::production_sell::begin_selling;
 pub use self::production_sell::foot_can_be_sold;
 pub(crate) use self::production_sell::foot_on_sold;

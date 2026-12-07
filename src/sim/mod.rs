@@ -198,15 +198,16 @@ pub mod smudge_grid;
 // --- Per-cell radiation field (sites, spread/decay; damage applied by combat) ---
 pub mod radiation;
 
-// --- Phobos Shields: per-object shield points, absorption and recovery ---
-#[cfg(feature = "phobos")]
+// --- Phobos DigitalDisplay: read-only numeric projections ---
 pub mod digital_display;
-#[cfg(feature = "phobos")]
+// --- Phobos Shields: per-object shield points, absorption and recovery ---
 pub mod shield;
 
 // --- Passengers, transport, slaves ---
 pub mod parity_digest;
 pub mod passenger;
+pub(crate) mod passenger_deletion;
+pub(crate) mod auto_death;
 pub(crate) mod slave_deposit;
 pub mod slave_manager;
 pub mod spawn_manager;

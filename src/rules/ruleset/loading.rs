@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use crate::rules::combat_damage::CombatDamageDefaults;
 use crate::rules::crate_rules::CrateRules;
 use crate::rules::error::RulesError;
-use crate::rules::ini_parser::IniFile;
+use crate::rules::ini_parser::{IniFile, IniSection};
 use crate::rules::ini_value::NPATCH_ACTION_NAMES;
 use crate::rules::mission_data::MissionControl;
 use crate::rules::native_processing::{
@@ -69,6 +69,20 @@ impl RuleSet {
         rules.ares = processed.ares_inputs().decide(ares_global, &reads);
         rules.ares_kept_off = processed.ares_inputs().kept_off(ares_global, &reads);
         rules.phobos = processed.phobos_inputs().decide(phobos_global, &reads);
+        if rules.phobos
+            && !rules
+                .warheads
+                .contains_key(crate::rules::phobos_radiation::DEFAULT_RADIATION_WARHEAD_ID)
+        {
+            let id = crate::rules::phobos_radiation::DEFAULT_RADIATION_WARHEAD_ID;
+            rules
+                .warhead_types
+                .push(WarheadType::from_ini_section(id, IniSection::empty()));
+            rules.warheads.insert(
+                id.to_owned(),
+                WarheadHandle(rules.warhead_types.len() as u32 - 1),
+            );
+        }
         rules.kratos = processed.kratos_inputs().decide(kratos_global, &reads);
         let npatch_inputs = processed.npatch_inputs();
         let npatch_global = rules.general.npatch_enabled;
@@ -1560,7 +1574,6 @@ impl RuleSet {
         let insignia_types = processed.insignia_types().cloned().unwrap_or_default();
         #[cfg(feature = "phobos")]
         let phobos_draw_globals = crate::rules::insignia_type::PhobosDrawGlobals::from_ini(ini);
-        #[cfg(feature = "phobos")]
         let (shield_types, shield_globals) = {
             let shield_types = processed.shield_types().cloned().unwrap_or_default();
             log::info!(
@@ -1572,7 +1585,6 @@ impl RuleSet {
                 crate::rules::phobos_shields::ShieldGlobals::from_ini(ini),
             )
         };
-        #[cfg(feature = "phobos")]
         let (digital_display_types, digital_display_globals) = {
             let digital_display_types = processed
                 .digital_display_types()
@@ -1602,7 +1614,6 @@ impl RuleSet {
         #[cfg(feature = "phobos")]
         let placement_preview_globals =
             crate::rules::phobos_placement_preview::PlacementPreviewGlobals::from_ini(ini);
-        #[cfg(feature = "phobos")]
         let radiation = {
             let mut radiation = radiation;
             radiation.radiation_types = processed.radiation_types().cloned().unwrap_or_default();
@@ -1812,6 +1823,10 @@ impl RuleSet {
                 log::trace!("Warhead '{}' referenced but has no section", warhead_id);
             }
         }
+        // Phobos' `Nullable<WarheadTypeClass*>::Read<true>` turns an unknown
+        // `RadSiteWarhead=` into a constructor-default WarheadType. The
+        // switch-on path registers one reserved entry after deciding
+        // `rules.phobos`, so stock rules keep their exact warhead registry.
 
         // Step 4: Collect projectile IDs referenced by weapons and parse them.
         let mut projectiles: LookupMap<String, ProjectileHandle> = LookupMap::default();
@@ -2111,13 +2126,11 @@ impl RuleSet {
             elevation_model,
             radiation,
             radiation_site_warhead: None,
-            #[cfg(feature = "phobos")]
             shield_types,
             #[cfg(feature = "phobos")]
             insignia_types,
             #[cfg(feature = "phobos")]
             phobos_draw_globals,
-            #[cfg(feature = "phobos")]
             shield_globals,
             #[cfg(feature = "phobos")]
             crit_globals: crate::rules::phobos_crit::CritGlobals::from_ini(ini),
@@ -2127,9 +2140,7 @@ impl RuleSet {
             #[cfg(feature = "phobos")]
             phobos_warhead_anim:
                 crate::rules::phobos_warhead_anim::PhobosWarheadAnimGlobals::from_ini(ini),
-            #[cfg(feature = "phobos")]
             digital_display_types,
-            #[cfg(feature = "phobos")]
             digital_display_globals,
             #[cfg(feature = "phobos")]
             attach_effect_types,

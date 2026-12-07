@@ -354,6 +354,30 @@ fn change_owner_moves_the_counts() {
     );
 }
 
+/// `TechnoClass_UnInit_Wrapper` pairs `begin_uninit` with `end_uninit`, so a
+/// later Limbo still adds its count. A depth left above zero would refuse
+/// every later `Limbo_AddTracking`.
+#[test]
+fn uninit_restores_the_phobos_limbo_tracking_depth() {
+    let (mut sim, rules, house) = one_house();
+    let dead = sim
+        .spawn_object_at_height("TANK", "Americans", 10, 10, 0, 0, &rules)
+        .unwrap();
+    sim.uninit_with_rules(dead, &rules);
+    sim.flush_pending_delete();
+    let tank = sim
+        .spawn_object_at_height("TANK", "Americans", 14, 10, 0, 0, &rules)
+        .unwrap();
+    let tank_type = sim.substrate.entities.get(tank).unwrap().type_ref();
+    sim.techno_limbo_with_rules(tank, &rules);
+    assert_eq!(
+        sim.houses[&house]
+            .tracking()
+            .count_owned_present_and_limboed(EntityCategory::Unit, tank_type),
+        1,
+    );
+}
+
 /// A Helipad's `NumberOfDocks=` join its house's AirportDocks (`+0x2D4`) at
 /// its first Grand_Opening (`0x004463C0`), not at a capture's; a capture
 /// moves them, the old house unclamped (`0x00448B4C`, `0x00449229`); its

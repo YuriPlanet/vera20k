@@ -27,7 +27,6 @@ use crate::sim::intern::StringInterner;
 use crate::sim::power_system::PowerStates;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::timer::CdTimer;
-use crate::sim::world::Simulation;
 
 /// One `CDTimerClass` with the one bit [`CdTimer`] cannot carry: whether it was
 /// ever started. A never-started timer is neither `Completed` nor `InProgress`;
@@ -97,11 +96,7 @@ pub struct ShieldState {
     temporal: bool,
     self_healing_enabled: bool,
     /// `ShieldClass::LastBreakFrame`: retained state for the later
-    /// `Shield.MinimumReplaceDelay`/idle-anim chain; no consumer in this one.
-    #[cfg_attr(
-        not(feature = "phobos"),
-        expect(dead_code, reason = "only the Phobos state hash reads it so far")
-    )]
+    /// `Shield.MinimumReplaceDelay`/idle-anim chain; the state hash reads it.
     last_break_frame: u32,
     timers: ShieldTimers,
 }
@@ -526,7 +521,6 @@ fn shield_stage(
 /// `GeneralUtils::GetWarheadVersusArmor(WH, Techno, Type)` for the split
 /// targeting check: the shield's armor while it is active and the warhead
 /// cannot penetrate it, else the TechnoType's.
-#[cfg(feature = "phobos")]
 pub(crate) fn warhead_armor_for_target(
     interner: &StringInterner,
     rules: &crate::rules::ruleset::RuleSet,
@@ -843,7 +837,7 @@ fn self_healing(state: &mut ShieldState, ty: &ShieldType, frame: i32) {
     }
 }
 
-#[cfg(all(test, tests_sim_p_s, feature = "phobos"))]
+#[cfg(all(test, tests_sim_p_s))]
 #[path = "shield_tests.rs"]
 mod tests;
 

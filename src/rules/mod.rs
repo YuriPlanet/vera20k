@@ -161,6 +161,8 @@ pub mod phobos_sw_sidebar;
 #[cfg(feature = "phobos")]
 pub mod phobos_warhead_anim;
 pub mod phobos_radiation;
+pub mod phobos_passenger_deletion;
+pub mod phobos_auto_death;
 pub mod phobos_shields;
 /// False in every build: `phobos` is no Cargo feature, so the unported Phobos
 /// code still behind `cfg(feature = "phobos")` is compiled by no build. Whether

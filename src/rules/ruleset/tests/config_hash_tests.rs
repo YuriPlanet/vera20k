@@ -455,6 +455,109 @@ fn simulation_config_hash_covers_retained_references_and_range() {
 }
 
 #[test]
+fn simulation_config_hash_covers_radiation_globals_and_weapon_rad_level() {
+    let ini = IniFile::from_str(
+        "[WeaponTypes]\n0=GUN\n\
+         [GUN]\nRadType=Custom\nRadLevel=10\n\
+         [RadiationTypes]\n0=Custom\n\
+         [Custom]\nRadLevelFactor=0.5\n",
+    );
+    let rules = RuleSet::from_ini(&ini).unwrap();
+    let base = rules.simulation_config_hash();
+
+    let edits: Vec<(&str, Box<dyn Fn(&mut RuleSet)>)> = vec![
+        (
+            "RadDurationMultiple",
+            Box::new(|rules| rules.radiation.duration_multiple += 1),
+        ),
+        (
+            "RadApplicationDelay",
+            Box::new(|rules| rules.radiation.application_delay += 1),
+        ),
+        (
+            "RadApplicationDelay.Building",
+            Box::new(|rules| rules.radiation.application_delay_building += 1),
+        ),
+        (
+            "RadLevelMax",
+            Box::new(|rules| rules.radiation.level_max += 1),
+        ),
+        (
+            "RadLevelDelay",
+            Box::new(|rules| rules.radiation.level_delay += 1),
+        ),
+        (
+            "RadLightDelay",
+            Box::new(|rules| rules.radiation.light_delay += 1),
+        ),
+        (
+            "RadLevelFactor",
+            Box::new(|rules| rules.radiation.level_factor += 0.1),
+        ),
+        (
+            "RadLightFactor",
+            Box::new(|rules| {
+                rules.radiation.light_factor = crate::util::fixed_math::SimFixed::from_num(0.2_f32);
+            }),
+        ),
+        (
+            "RadTintFactor",
+            Box::new(|rules| {
+                rules.radiation.tint_factor = crate::util::fixed_math::SimFixed::from_num(0.2_f32);
+            }),
+        ),
+        (
+            "RadColor",
+            Box::new(|rules| rules.radiation.color = (255, 0, 0)),
+        ),
+        (
+            "RadSiteWarhead.Detonate",
+            Box::new(|rules| rules.radiation.site_warhead_detonate = true),
+        ),
+        (
+            "RadSiteWarhead.Detonate.Full",
+            Box::new(|rules| rules.radiation.site_warhead_detonate_full = false),
+        ),
+        (
+            "RadHasOwner",
+            Box::new(|rules| rules.radiation.has_owner = true),
+        ),
+        (
+            "RadHasInvoker",
+            Box::new(|rules| rules.radiation.has_invoker = true),
+        ),
+        (
+            "UseGlobalRadApplicationDelay",
+            Box::new(|rules| rules.radiation.use_global_rad_application_delay = false),
+        ),
+    ];
+    for (key, edit) in edits {
+        let mut changed = rules.clone();
+        edit(&mut changed);
+        assert_ne!(changed.simulation_config_hash(), base, "{key}");
+    }
+
+    let changed_weapon = RuleSet::from_ini(&IniFile::from_str(
+        "[WeaponTypes]\n0=GUN\n\
+         [GUN]\nRadType=Custom\nRadLevel=11\n\
+         [RadiationTypes]\n0=Custom\n\
+         [Custom]\nRadLevelFactor=0.5\n",
+    ))
+    .unwrap();
+    assert_ne!(
+        changed_weapon.simulation_config_hash(),
+        base,
+        "weapon RadLevel="
+    );
+
+    // Phobos reads this counter but never increments it, so changing it
+    // cannot change play and must not refuse a multiplayer start by itself.
+    let mut inert = rules.clone();
+    inert.radiation.building_damage_max_count += 1;
+    assert_eq!(inert.simulation_config_hash(), base);
+}
+
+#[test]
 fn simulation_config_hash_covers_effective_projectile_launch_art_and_load() {
     use crate::rules::art_data::ArtRegistry;
     use crate::sim::snapshot::{GameSnapshot, SnapshotError};
@@ -784,5 +887,49 @@ fn file_inputs_hash_follows_what_the_simulation_reads_from_files() {
         (hash(&scorch_frame(60, 50)), "a small scorching frame"),
     ] {
         assert_eq!(drawn, base, "{what}");
+    }
+}
+
+#[test]
+fn simulation_config_hash_covers_shield_warheads_and_decloak() {
+    let make = |extra: &str| {
+        RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[WarheadTypes]\n0=WH\n[WH]\nVerses=100%,100%,100%\n{extra}"
+        )))
+        .expect("shield hash rules")
+    };
+    let phobos = make("[General]\nPhobos=yes\n");
+    assert_ne!(
+        phobos.simulation_config_hash(),
+        make("[General]\nPhobos=yes\nShield.Penetrate=yes\n").simulation_config_hash(),
+        "a warhead shield override changes the simulation configuration"
+    );
+    assert_ne!(
+        phobos.simulation_config_hash(),
+        make("[General]\nPhobos=yes\nDecloakDamagedTargets=no\n").simulation_config_hash(),
+        "turning decloak off changes the simulation configuration"
+    );
+}
+
+#[test]
+fn simulation_config_hash_covers_health_bar_switches() {
+    let make = |extra: &str| {
+        RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[General]\nPhobos=yes\n[VehicleTypes]\n0=TEST\n[TEST]\nStrength=100\n{extra}"
+        )))
+        .expect("health bar hash rules")
+    };
+    let plain = make("");
+    for key in [
+        "HealthBar.Permanent=yes\n",
+        "HealthBar.Hide=yes\n",
+        "HealthBar.HidePips=yes\n",
+        "HealthBar.Permanent.PipScale=yes\n",
+    ] {
+        assert_ne!(
+            plain.simulation_config_hash(),
+            make(key).simulation_config_hash(),
+            "{key}"
+        );
     }
 }

@@ -532,11 +532,8 @@ impl RulesPassProcessor {
         // keeps their order.
         self.missile_spawn.apply_pass(pass);
         self.allocate_radiation_references(pass);
-        #[cfg(feature = "phobos")]
         self.allocate_radiation_types(pass);
-        #[cfg(feature = "phobos")]
         self.allocate_shield_types(pass);
-        #[cfg(feature = "phobos")]
         self.allocate_digital_display_types(pass);
         #[cfg(feature = "phobos")]
         self.allocate_attach_effect_types(pass);

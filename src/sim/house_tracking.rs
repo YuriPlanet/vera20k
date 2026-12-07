@@ -176,23 +176,14 @@ pub struct DeathRecord {
     pub health_permille: i32,
 }
 
-#[cfg(feature = "phobos")]
 mod phobos;
-#[cfg(feature = "phobos")]
 pub(crate) use phobos::begin_phobos_map_objects;
-#[cfg(feature = "phobos")]
 pub(crate) use phobos::finish_phobos_map_objects;
-#[cfg(feature = "phobos")]
 pub(crate) use phobos::phobos_tracking_before_limbo;
-#[cfg(feature = "phobos")]
 pub(crate) use phobos::phobos_tracking_before_unlimbo;
-#[cfg(feature = "phobos")]
 pub(crate) use phobos::phobos_tracking_begin_uninit;
-#[cfg(feature = "phobos")]
 pub(crate) use phobos::phobos_tracking_change_owner;
-#[cfg(feature = "phobos")]
 pub(crate) use phobos::phobos_tracking_end_uninit;
-#[cfg(feature = "phobos")]
 pub(crate) use phobos::{PhobosLimboControl, PhobosPlacement};
 
 /// House counts and the infantry latches that gate them are written together.
@@ -333,6 +324,13 @@ impl TrackingFacts {
         self.dont_score
     }
 
+    /// The `!Insignificant && !DontScore` gate Phobos' limbo tracking shares
+    /// with the native tracking writers (`AddToLimboTracking` /
+    /// `RemoveFromLimboTracking`, `Ext/House/Body.cpp`).
+    pub(crate) const fn counts_toward_limbo_tracking(self) -> bool {
+        !self.insignificant && !self.dont_score
+    }
+
     /// The retained type admission used by both tracking writers and hashing.
     pub(crate) const fn naval_combatant(self) -> bool {
         self.naval_combatant
@@ -397,7 +395,7 @@ impl InfantryTrackingLatches {
         self.counted_infantry_total
     }
 
-    #[cfg(any(test, feature = "test-support"))]
+    /// Techno `+0x439`: `Add_Tracking` skips the total arm while set.
     pub(crate) fn is_absorbed(&self) -> bool {
         self.skip_infantry_total_on_add
     }
@@ -551,7 +549,6 @@ impl ForceValues {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HouseTracking {
     /// Phobos HouseExt's separate limbo counters, in Unit/Infantry/Building/Aircraft order.
-    #[cfg(feature = "phobos")]
     #[serde(default)]
     phobos_limbo_counts: [BTreeMap<InternedId, i32>; 4],
     /// `HouseClass+0x2F0`.
@@ -956,8 +953,7 @@ impl HouseTracking {
     /// the gatherer count joined it (schema `HouseDefeatTracking`).
     pub(crate) fn hash_defeat_counters(&self, hasher: &mut impl std::hash::Hasher) {
         use std::hash::Hash;
-        #[cfg(feature = "phobos")]
-        {
+        if self.phobos_limbo_counts != <[BTreeMap<InternedId, i32>; 4]>::default() {
             b"phobos-house-limbo-v1".hash(hasher);
             self.phobos_limbo_counts.hash(hasher);
         }

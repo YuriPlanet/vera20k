@@ -47,6 +47,9 @@ pub(crate) struct SpawnRequest {
     /// The launch file, read again once the mode roster is loaded
     /// ([`SpawnRequest::admit_loaded_modes`]).
     text: String,
+    /// `[Relay] Room`'s file name until [`SpawnRequest::read`] reads it
+    /// beside the launch file.
+    room_file: Option<String>,
 }
 
 /// One MPModesMD.ini row by id, or none.
@@ -127,6 +130,23 @@ impl SpawnExpectations {
                 "ExpectedVersion {expected:?} does not match this build's version {version:?}"
             );
         }
+        self.rules_mismatch(rules_digest)?;
+        if let Some(expected) = &self.map_digest {
+            let actual = map_digest()?;
+            ensure!(
+                *expected == actual,
+                "ExpectedMapDigest {expected} does not match the client map's SHA-256 {actual}"
+            );
+        }
+        Ok(())
+    }
+
+    /// `ExpectedRulesDigest` against the digest of the rules this launch
+    /// plays: a [`RulesMismatch`] when they differ.
+    pub(crate) fn rules_mismatch(
+        &self,
+        rules_digest: impl FnOnce() -> Result<String>,
+    ) -> Result<()> {
         if let Some(expected) = &self.rules_digest {
             let actual = rules_digest()?;
             if *expected != actual {
@@ -138,13 +158,6 @@ impl SpawnExpectations {
                 }
                 .into());
             }
-        }
-        if let Some(expected) = &self.map_digest {
-            let actual = map_digest()?;
-            ensure!(
-                *expected == actual,
-                "ExpectedMapDigest {expected} does not match the client map's SHA-256 {actual}"
-            );
         }
         Ok(())
     }
@@ -184,6 +197,13 @@ pub(crate) struct NetworkSpawn {
     pub(crate) transport: SpawnTransport,
 }
 
+impl NetworkSpawn {
+    /// The launch plays an online room's rules (`[Relay] Room`).
+    pub(crate) fn plays_room(&self) -> bool {
+        matches!(&self.transport, SpawnTransport::Relay(relay) if relay.room.is_some())
+    }
+}
+
 #[derive(Debug)]
 pub(crate) enum SpawnTransport {
     Relay(RelaySpawn),
@@ -216,6 +236,13 @@ pub(crate) struct RelaySpawn {
     /// `[Relay] ResumePings`/`ResumeCursor`: this process replaces one that
     /// left a match already under way.
     pub(crate) resume: Option<RelayResume>,
+    /// `[Relay] Cursor`: where the launcher's reading of its session's
+    /// events ended; this game reads the events after it. 0 without it.
+    pub(crate) cursor: u64,
+    /// `[Relay] Room` (docs/en/spawn.md "Online rooms"): the room this
+    /// match plays, whose mode settings, options and seats
+    /// [`SpawnRequest::read`] put in the session.
+    pub(crate) room: Option<crate::app::spawn_room::SpawnRoom>,
 }
 
 /// What a returning player's new process cannot measure or read again: the
@@ -238,6 +265,14 @@ impl std::fmt::Debug for RelaySpawn {
             .field("game_speed", &self.game_speed)
             .field("admission_timeout", &self.admission_timeout)
             .field("resume", &self.resume)
+            .field("cursor", &self.cursor)
+            .field(
+                "room",
+                &self
+                    .room
+                    .as_ref()
+                    .map(|room| &room.official_ruleset.version),
+            )
             .field("watch", &self.watch)
             .finish_non_exhaustive()
     }
@@ -346,6 +381,17 @@ impl SpawnRequest {
             std::path::absolute(path)?
         };
         let directory = absolute.parent().context("launch file has no directory")?;
+        if let Some(file) = request.room_file.take() {
+            let room = crate::app::spawn_room::SpawnRoom::read(&directory.join(file))?;
+            let SpawnGame::Network(network) = &mut request.game else {
+                unreachable!("[Relay] makes a network launch");
+            };
+            room.apply(&mut network.session)?;
+            let SpawnTransport::Relay(relay) = &mut network.transport else {
+                unreachable!("[Relay] Room is read with the relay");
+            };
+            relay.room = Some(room);
+        }
         match &mut request.game {
             SpawnGame::Skirmish(session) => resolve_client_map(directory, session)?,
             SpawnGame::Network(network) => resolve_client_map(directory, &mut network.session)?,
@@ -357,6 +403,16 @@ impl SpawnRequest {
             }
         }
         Ok(request)
+    }
+
+    /// `[Relay] Room` is read beside the launch file ([`Self::read`]): a
+    /// launch read from its text alone cannot play the room.
+    pub(crate) fn check_room_read(&self) -> Result<()> {
+        ensure!(
+            self.room_file.is_none(),
+            "[Relay] Room needs the launch file's folder"
+        );
+        Ok(())
     }
 
     /// Checks an offline launch against the stock Battle row whatever its
@@ -556,6 +612,27 @@ impl SpawnRequest {
                 Default::default()
             })
         });
+        // A file name beside the launch file, which `read` opens.
+        let room_file = match &game {
+            SpawnGame::Network(network)
+                if matches!(network.transport, SpawnTransport::Relay(_)) =>
+            {
+                let relay = ini.section("Relay").expect("relay launch");
+                relay
+                    .is_present("Room")
+                    .then(|| {
+                        let file = self::text(relay, "Room")?;
+                        ensure!(
+                            crate::map::source::is_logical_name(&file)
+                                && !file.contains(['/', '\\']),
+                            "[Relay] Room must name a file beside the launch file"
+                        );
+                        Ok(file)
+                    })
+                    .transpose()?
+            }
+            _ => None,
+        };
         Ok(Self {
             game,
             game_speed,
@@ -563,6 +640,7 @@ impl SpawnRequest {
             expected,
             ares_setting,
             text: text.to_owned(),
+            room_file,
         })
     }
 }
@@ -1240,6 +1318,18 @@ fn transport(
             .is_present("ResumePings")
             .then(|| relay_resume(relay, player_count))
             .transpose()?;
+        // A returning process reads from its ResumeCursor instead.
+        let cursor = if relay.is_present("Cursor") {
+            ensure!(
+                !relay.is_present("ResumeCursor"),
+                "[Relay] Cursor cannot go with ResumeCursor"
+            );
+            text(relay, "Cursor")?
+                .parse::<u64>()
+                .map_err(|_| anyhow!("[Relay] Cursor must be a whole number"))?
+        } else {
+            0
+        };
         return Ok(SpawnTransport::Relay(RelaySpawn {
             address,
             match_id,
@@ -1255,6 +1345,8 @@ fn transport(
             game_speed,
             admission_timeout: crate::util::time::Duration::from_secs(admission_timeout as u64),
             resume,
+            cursor,
+            room: None,
         }));
     }
     let mut peers = vec![None; player_count];
@@ -1306,7 +1398,7 @@ fn relay_resume(relay: &IniSection, player_count: usize) -> Result<RelayResume> 
 
 /// `ServiceUrl` is an origin: HTTPS, or HTTP to a loopback host for
 /// development. Returned without a trailing slash.
-fn service_origin(url: &str) -> Result<String> {
+pub(crate) fn service_origin(url: &str) -> Result<String> {
     relay_origin("ServiceUrl", url, "https", "http")
 }
 

@@ -148,6 +148,9 @@ pub struct VoxelImageCache {
     images: LookupMap<VoxelImageKey, CachedDraw>,
     /// Pool flushes so far; derived image stores keyed on it drop older fills.
     flushes: u32,
+    /// Times records were dropped: a pool flush, a new scenario's reloaded
+    /// types, a loaded game ([`Self::generation`]).
+    generation: u64,
     /// `0xB1D5E0`.
     depth: Box<DepthMap>,
     /// `0xB2FB60..6C`: the last render's crop x, y, width and height in the
@@ -164,6 +167,7 @@ impl Default for VoxelImageCache {
             pool_used: 0,
             images: Default::default(),
             flushes: 0,
+            generation: 0,
             depth: vec![0; 65536]
                 .into_boxed_slice()
                 .try_into()
@@ -308,6 +312,20 @@ impl VoxelImageCache {
         self.flushes
     }
 
+    /// A count that moves on whenever records were dropped, so what keeps
+    /// their images (`unit_pose_cache`'s retained pages) can let go of those
+    /// no record names any more.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// The pose pages the stored images rasterized over stale depth are on.
+    pub fn stale_pages(&self) -> impl Iterator<Item = usize> + '_ {
+        self.images
+            .values()
+            .filter_map(|stored| stored.stale.map(|entry| entry.page))
+    }
+
     /// `0x006C89E0` fails when the image does not fit; the caller then frees
     /// every cache (`0x005F99E0`) and stores again (`0x00706AD5..0x00706B0A`).
     fn store(&mut self, image: VoxelImageKey, drawn: CachedDraw, bytes: u32) {
@@ -315,6 +333,7 @@ impl VoxelImageCache {
             self.images.clear();
             self.pool_used = 0;
             self.flushes += 1;
+            self.generation += 1;
         }
         // An image larger than the whole pool is stored as null and never
         // drawn again natively; a VERA image never approaches that size.
@@ -332,6 +351,7 @@ impl VoxelImageCache {
     pub fn start_scenario(&mut self, reloaded: impl Fn(&str) -> bool) {
         self.images
             .retain(|image, _| !reloaded(&image.sprite.type_id));
+        self.generation += 1;
     }
 
     /// A loaded game: each type's Load frees its four caches
@@ -339,6 +359,7 @@ impl VoxelImageCache {
     /// and `0xB43180` carry over as for a new scenario.
     pub fn load_game(&mut self) {
         self.images.clear();
+        self.generation += 1;
     }
 }
 

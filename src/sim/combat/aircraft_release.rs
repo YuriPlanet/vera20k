@@ -430,6 +430,19 @@ impl FireAtHost for AircraftFireAt<'_, '_, '_, '_> {
         })
     }
 
+    fn seat_map_walk(
+        &mut self,
+        client: InternedId,
+    ) -> Option<crate::map::resolved_terrain::DetachedRun> {
+        let world = &*self.strike.world;
+        crate::sim::world::seat_map_walk(
+            &world.session,
+            &world.houses,
+            world.map.resolved_terrain.as_ref(),
+            client,
+        )
+    }
+
     fn location(&mut self) -> ProjectileCoord {
         let world = &*self.strike.world;
         self.entity()

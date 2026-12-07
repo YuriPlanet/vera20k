@@ -72,33 +72,54 @@ fn walks(setup: impl Fn(&RuleSet, &mut Simulation)) -> Option<(usize, usize)> {
     Some((walks, every_walks))
 }
 
+/// A powered Russian Gap Generator.
+fn gap_generator(rules: &RuleSet, sim: &mut Simulation) {
+    let gap = sim
+        .spawn_object("GAGAP", "Russians", 48, 45, 0, rules)
+        .unwrap();
+    crate::sim::power_system::tick_power_states(
+        &mut sim.power_states,
+        &mut sim.substrate.entities,
+        rules,
+        &sim.interner,
+        sim.session.binary_frame(),
+    );
+    assert_eq!(
+        building_operational_state(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.power_states,
+            sim.session.binary_frame(),
+            gap,
+            rules
+        ),
+        Some(true)
+    );
+}
+
 /// A Russian Gap Generator turns friendly on each new ally's map
 /// (`0x006FB170`/`0x006FB470` take the friendly arm) as the Reactor's sight
 /// opens there, and the brackets after leave the maps they settled unwalked.
 #[test]
 fn paranoid_skips_settled_maps_around_a_gap_generator() {
+    let Some((walks, every)) = walks(gap_generator) else {
+        return;
+    };
+    assert!(walks < every, "{walks} of {every} walks");
+}
+
+/// With `Russians` a Wasm module seat (RFC 0001 6i), its map, whose
+/// alliance reads each bracket changes, hears no cell notifications, so it
+/// does not make the brackets walk every map.
+#[test]
+fn paranoid_skips_settled_maps_beside_a_seat_map() {
     let Some((walks, every)) = walks(|rules, sim| {
-        let gap = sim
-            .spawn_object("GAGAP", "Russians", 48, 45, 0, rules)
-            .unwrap();
-        crate::sim::power_system::tick_power_states(
-            &mut sim.power_states,
-            &mut sim.substrate.entities,
-            rules,
-            &sim.interner,
-            sim.session.binary_frame(),
-        );
-        assert_eq!(
-            building_operational_state(
-                &sim.substrate.entities,
-                &sim.interner,
-                &sim.power_states,
-                sim.session.binary_frame(),
-                gap,
-                rules
-            ),
-            Some(true)
-        );
+        gap_generator(rules, sim);
+        let russians = sim.interner.get("Russians").unwrap();
+        let index = sim.houses.index_of(russians).unwrap();
+        assert_eq!(sim.houses.seat_module_houses([index]), [russians]);
+        sim.admit_module_seat_sight(russians, rules);
+        assert!(sim.fog.by_owner().contains_key(&russians));
     }) else {
         return;
     };

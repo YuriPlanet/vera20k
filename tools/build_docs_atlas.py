@@ -16,6 +16,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 from collections import Counter
 from datetime import date
 from pathlib import Path
@@ -34,6 +35,18 @@ BASELINE = OUT / "translation-baseline.json"
 REVIEW = OUT / "review-state.json"
 SHELL = Path(__file__).resolve().parent / "docs_atlas_shell.json"
 REVIEW_STATUSES = {"todo", "ok", "issue", "fixed"}
+SUPPORT_STATES = {
+    "implemented", "partial", "not-ported", "planned", "in-progress",
+    "not-applicable",
+}
+SUPPORT_NAMES = {
+    "phobos": "Phobos",
+    "ares": "Ares",
+    "npatch": "NPatch",
+    "kratos": "Kratos",
+    "verax": "VeraX",
+    "npbug": "NPBug",
+}
 
 LANGS = ["de", "zh-CN", "ar", "ru", "sv", "th", "tr"]
 SEARCH_LANGS = ["en", *LANGS]
@@ -134,6 +147,74 @@ def file_sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
 
 
+def crlf_sha(path: Path) -> str:
+    """A text file's hash with CRLF line endings: a baseline recorded on a
+    Windows checkout holds this, so an LF checkout must accept it too."""
+    lf = path.read_bytes().replace(b"\r\n", b"\n")
+    return hashlib.sha256(lf.replace(b"\n", b"\r\n")).hexdigest()
+
+
+def text_bytes(path: Path) -> int:
+    """A page's size with line endings normalized, for the same reason as
+    ``file_sha``: a CRLF checkout publishes the lengths an LF checkout does."""
+    return len(path.read_bytes().replace(b"\r\n", b"\n"))
+
+
+def parse_git_log(output: str, root_rel: str) -> dict[str, str]:
+    """Return the newest commit date for each Markdown path in ``git log``.
+
+    The log is newest first. ``%x00`` before each date makes a commit boundary
+    unambiguous even when a path contains spaces.
+    """
+    prefix = root_rel.strip("/") + "/" if root_rel.strip("/") else ""
+    dates = {}
+    current = None
+    for line in output.splitlines():
+        if line.startswith("\x00"):
+            current = line[1:].strip()
+            continue
+        path = line.strip()
+        if not current or not path.endswith(".md"):
+            continue
+        if prefix:
+            if not path.startswith(prefix):
+                continue
+            path = path[len(prefix):]
+        dates.setdefault(path, current)
+    return dates
+
+
+def git_updated(root: Path) -> dict[str, str]:
+    """Read per-file commit dates, or return {} when ``root`` is not in Git."""
+    try:
+        top = subprocess.run(
+            ["git", "-C", str(root), "rev-parse", "--show-toplevel"],
+            capture_output=True, text=True, timeout=10,
+        )
+        if top.returncode != 0:
+            return {}
+        repo = Path(top.stdout.strip())
+        root_rel = root.resolve().relative_to(repo.resolve()).as_posix()
+        if root_rel == ".":
+            root_rel = ""
+        cmd = [
+            "git", "-C", str(repo), "-c", "core.quotepath=false",
+            "log", "--format=%x00%cs", "--name-only", "--no-renames",
+            "--diff-filter=AM", "--date-order",
+        ]
+        if root_rel:
+            cmd += ["--", root_rel]
+        log = subprocess.run(
+            cmd, capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=30,
+        )
+        if log.returncode != 0:
+            return {}
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return {}
+    return parse_git_log(log.stdout, root_rel)
+
+
 def digest_json(value) -> str:
     """A stable cache key for one JSON payload, independent of build order."""
     payload = json.dumps(
@@ -179,6 +260,107 @@ def strip_front(text: str) -> str:
         if end != -1:
             return text[end + 4:]
     return text
+
+
+def front_matter(text: str) -> str:
+    """Return the YAML front matter between the first pair of ``---`` lines."""
+    text = text.lstrip("\ufeff").replace("\r\n", "\n")
+    if not text.startswith("---\n"):
+        return ""
+    end = text.find("\n---", 4)
+    return text[4:end] if end != -1 else ""
+
+
+def support_scalar(value: str) -> str:
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        value = value[1:-1]
+    return value
+
+
+def parse_support(text):
+    """Read the optional ``support:`` list from a page's front matter.
+
+    The shape is deliberately small so docs do not need a YAML dependency:
+
+        support:
+          - extension: Phobos
+            state: implemented
+            tested: false
+            optional: true
+
+    States are ``implemented``, ``partial``, ``not-ported``, ``planned``,
+    ``in-progress`` and ``not-applicable``. ``tested: false`` marks an
+    implemented or partial feature as untested; legacy
+    ``implemented-untested``/``untested`` states are split into
+    ``implemented`` plus ``tested: false``. ``optional``, ``tested``,
+    ``experimental`` and ``default-off`` are booleans. Unknown states are
+    retained as ``unknown`` so a typo cannot hide a page from the Atlas; an
+    entry without an extension is ignored.
+    """
+    fm = front_matter(text)
+    if not fm:
+        return []
+    lines = fm.splitlines()
+    entries = []
+    current = None
+    in_support = False
+    for raw in lines:
+        if not in_support:
+            if re.match(r"^support:\s*$", raw):
+                in_support = True
+            elif re.match(r"^support:\s*\[\s*\]\s*$", raw):
+                return []
+            continue
+        if not raw.strip():
+            continue
+        if not raw[0].isspace():
+            break
+        match = re.match(r"^\s*-\s*extension:\s*(.+?)\s*$", raw)
+        if match:
+            if current is not None:
+                entries.append(current)
+            current = {
+                "extension": support_scalar(match.group(1)),
+                "state": "unknown",
+                "optional": False,
+            }
+            continue
+        match = re.match(
+            r"^\s*(state|optional|tested|experimental|default-off):\s*(.*?)\s*$",
+            raw,
+        )
+        if match and current is not None:
+            key, value = match.group(1), support_scalar(match.group(2))
+            if key == "state":
+                state = value.lower().replace("_", "-").replace(" ", "-")
+                if state == "notported":
+                    state = "not-ported"
+                elif state == "inprogress":
+                    state = "in-progress"
+                elif state == "notapplicable":
+                    state = "not-applicable"
+                elif state in {"implemented-untested", "implementeduntested", "untested"}:
+                    state = "implemented"
+                    current["tested"] = False
+                elif state in {"partial-untested", "partialuntested"}:
+                    state = "partial"
+                    current["tested"] = False
+                current["state"] = state if state in SUPPORT_STATES else "unknown"
+            else:
+                current[key] = value.lower() in {"true", "yes", "1", "on"}
+    if current is not None:
+        entries.append(current)
+
+    result = []
+    for entry in entries:
+        extension = entry["extension"].strip()
+        if not extension:
+            continue
+        key = re.sub(r"[^a-z0-9]", "", extension.lower())
+        entry["extension"] = SUPPORT_NAMES.get(key, extension)
+        result.append(entry)
+    return result
 
 
 def clean_inline(s: str) -> str:
@@ -289,11 +471,20 @@ def analyse(path: Path):
         summary = clean_inline(" ".join(para))
     if len(summary) > 280:
         summary = summary[:277].rstrip() + "…"
+    fm = front_matter(text)
+    updated = ""
+    if fm:
+        # A front matter date wins; otherwise main() uses the file's Git date.
+        match = re.search(r"^updated:\s*(\S+)\s*$", fm, re.MULTILINE)
+        if match:
+            value = support_scalar(match.group(1))
+            if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+                updated = value
     return {
         "title": title or path.stem,
         "summary": summary,
         "content": content.strip("\n"),
-        "bytes": len(path.read_bytes()),
+        "bytes": text_bytes(path),
         "lines": len(text.splitlines()),
         "words": len(body.split()),
         "headings": len(HEAD.findall(body)),
@@ -303,6 +494,8 @@ def analyse(path: Path):
         "machine": ("Maschinelle Erstübersetzung" in text) or ("机器翻译" in text)
                    or ("machine translation" in text.lower()),
         "fm": text.startswith("---\n"),
+        "updated": updated,
+        "support": parse_support(text),
     }
 
 
@@ -331,9 +524,20 @@ def check_links(path: Path, text: str, base: Path):
 
 def main():
     global BUILD_ID
-    files = sorted(p for p in ROOT.rglob("*.md")
-                   if not ({"images", "examples", "readme", "atlas"} & set(p.relative_to(ROOT).parts))
-                   and p.relative_to(ROOT).as_posix() != "index.md")
+    # Number the documents by their POSIX path string. Sorting Path objects
+    # compares case-folded on Windows and case-sensitively on POSIX, so the
+    # same tree would get different ids, shard cut-offs and cache keys on
+    # each host.
+    files = sorted(
+        (
+            p
+            for p in ROOT.rglob("*.md")
+            if not ({"images", "examples", "readme", "atlas"} & set(p.relative_to(ROOT).parts))
+            and p.relative_to(ROOT).as_posix() != "index.md"
+        ),
+        key=lambda p: p.relative_to(ROOT).as_posix(),
+    )
+    git_dates = git_updated(ROOT)
 
     # A content digest keeps unchanged rebuilds byte-identical, while a docs or
     # generator change gets a new cache key for every served asset.
@@ -365,6 +569,7 @@ def main():
     # canonical docs
     docs = []
     by_rel = {}
+    support_by_base = {}
     for rel, p in canon:
         meta = analyse(p)
         target, pillar = target_of(rel)
@@ -383,6 +588,15 @@ def main():
                 langs[lang] = alt
         if src_lang == "en":
             langs["en"] = rel
+        support = meta["support"]
+        if not support:
+            for alt in langs.values():
+                alt_meta = analyse(ROOT / alt)
+                if alt_meta["support"]:
+                    support = alt_meta["support"]
+                    break
+        if support:
+            support_by_base[base] = support
         doc = {
             "id": len(docs),
             "path": rel,
@@ -392,6 +606,7 @@ def main():
             "title": meta["title"],
             "summary": meta["summary"],
             "bytes": meta["bytes"],
+            "updated": meta["updated"] or git_dates.get(rel, ""),
             "lines": meta["lines"],
             "words": meta["words"],
             "headings": meta["headings"],
@@ -401,6 +616,7 @@ def main():
             "inboundFrom": [],
             "langs": langs,
             "defaultLang": src_lang,
+            "support": support,
         }
         docs.append(doc)
         by_rel[rel] = doc
@@ -445,6 +661,7 @@ def main():
         elif base in en_by_rel:
             family["en"] = "en/" + base
         en_meta = analyse(en_by_rel[base]) if base in en_by_rel else None
+        support = meta["support"] or support_by_base.get(base, [])
         docs.append({
             "id": len(docs), "path": rel, "target": f"i18n/{rel}", "pillar": "i18n",
             "title": meta["title"], "summary": meta["summary"],
@@ -453,8 +670,10 @@ def main():
             "zhTitle": base_meta["title"] if base_is_zh else None,
             "zhSummary": base_meta["summary"] if base_is_zh else None,
             "bytes": meta["bytes"], "lines": meta["lines"], "words": meta["words"],
+            "updated": meta["updated"] or git_dates.get(rel, ""),
             "headings": meta["headings"], "outlinks": 0, "content": None,
             "inbound": 0, "inboundFrom": [], "langs": family, "defaultLang": lang,
+            "support": support,
         })
         by_rel[rel] = docs[-1]
 
@@ -509,10 +728,16 @@ def main():
             if meta["fences"] != src_meta["fences"]:
                 struct_detail.append(f"代码块 {meta['fences']}→{src_meta['fences']}")
         entry = baseline.get(rel) if lang != "en" else None
+        base = info[1] if info else (rel[3:] if rel.startswith("en/") else rel)
+        support = meta["support"] or support_by_base.get(base, [])
         stale = False
         if entry and src_path:
             src_file = ROOT / "en" / src_path
-            stale = entry.get("sourceHash") not in (sha(src_file), file_sha(src_file))
+            stale = entry.get("sourceHash") not in (
+                sha(src_file),
+                file_sha(src_file),
+                crlf_sha(src_file),
+            )
         issues = []
         if not meta["fm"]:
             issues.append("无 front matter")
@@ -528,12 +753,14 @@ def main():
             "lang": lang,
             "title": meta["title"],
             "bytes": meta["bytes"],
+            "updated": meta["updated"] or git_dates.get(rel, ""),
             "lines": meta["lines"],
             "headings": meta["headings"],
             "fileHash": file_sha(p),
             "role": "canonical" if lang == "en" else "translation",
             "docId": doc_id,
             "docLang": None,
+            "support": support,
             "health": {
                 "fm": meta["fm"],
                 "h1": bool(meta["title"]) and meta["title"] != p.stem,

@@ -164,9 +164,10 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
     ),
     (
         "sim/vera_commander/mod.rs",
-        1,
-        "never looks a cell up: a VERA commander's witness walk reads each \
-         object's owner, life, limbo, its type's Sight and its position",
+        2,
+        "never looks a cell up: a VERA commander's witness walk and the sight \
+         index a pass's deaths share read each object's owner, life, limbo, \
+         its type's Sight and its position",
     ),
     (
         "sim/vision/planes.rs",
@@ -449,9 +450,10 @@ const SHARED_STATE_PINS: &[(&str, usize, &str)] = &[
     ),
     (
         "sim/world/entry_facts.rs",
-        8,
-        "a path batch's facts table, each entry kept once and read by every worker; \
-         emptied each batch, never saved or hashed",
+        10,
+        "a path batch's facts table, each entry kept once and read by every worker, \
+         with its kept-entry marks and their words' marks; emptied each batch, never \
+         saved or hashed",
     ),
 ];
 

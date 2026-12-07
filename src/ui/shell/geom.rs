@@ -221,11 +221,12 @@ impl RightPanelRects {
     /// How far these rects sit from the 168x199 SDTP canvas the panel art is
     /// authored against: `(1.0, 1.0)` on the retail layout at every screen size,
     /// the shell's scale factor once the 800x600 dialog is scaled into the
-    /// window. Both axes clamp at one, so an unscaled panel never shrinks its art.
+    /// window, below one too in a window smaller than 800x600 (960x480 is
+    /// 0.8x), where the art shrinks with the rest of the page.
     pub fn stretch(&self) -> (f32, f32) {
         (
-            (self.tile.w as f32 / RIGHT_PANEL_WIDTH as f32).max(1.0),
-            (self.top.h as f32 / RIGHT_PANEL_TOP_H as f32).max(1.0),
+            self.tile.w as f32 / RIGHT_PANEL_WIDTH as f32,
+            self.top.h as f32 / RIGHT_PANEL_TOP_H as f32,
         )
     }
 }

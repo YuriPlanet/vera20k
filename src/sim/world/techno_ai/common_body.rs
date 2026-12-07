@@ -333,6 +333,11 @@ fn house_heal_arm(
     rules: &RuleSet,
     infantry: bool,
 ) {
+    // The frame test reads only the frame and Rules, so it goes first
+    // (VERA-only order; [`house_heal_count`] repeats it).
+    if !house_heal_arm_frame(session.binary_frame(), rules, infantry) {
+        return;
+    }
     let Some(entity) = substrate.entities.get(id) else {
         return;
     };
@@ -2544,7 +2549,8 @@ pub(super) fn techno_common_post(
 /// and the reach slot. Buildings step at4509DE in their existing
 /// UpdateAnimation owner. A quiet unit's clock stands still
 /// (`world::quiet_units`); a steady object's counted visit runs this step
-/// alone (`world::steady_ai`).
+/// with its visit counter, and a Gattling's with its sound step
+/// (`world::steady_ai`).
 pub(in crate::sim::world) fn stage_step(entities: &mut EntityStore, binary_frame: u32, id: u64) {
     let now = binary_frame as i32;
     if !entities.is_quiet(id)

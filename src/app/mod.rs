@@ -168,6 +168,7 @@ pub(crate) mod sidebar_projection;
 mod sidebar_projection_tests;
 pub(crate) mod spawn_frame_cost;
 pub(crate) mod spawn_probe;
+pub(crate) mod spawn_room;
 mod startup;
 mod state;
 pub(crate) mod strings;

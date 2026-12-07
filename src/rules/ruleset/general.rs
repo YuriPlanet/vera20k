@@ -1731,7 +1731,6 @@ pub struct GeneralRules {
     /// Phobos `[General] DecloakDamagedTargets` (`RulesExt`, default true):
     /// the fallback for a warhead's `Nullable<bool>` when the warhead section
     /// leaves it unset.
-    #[cfg(feature = "phobos")]
     pub decloak_damaged_targets: bool,
     /// Phobos `[CombatDamage] ROF.RandomDelay` (`RulesExt`,
     /// `PartialVector2D<int>`, default `{0, 2}`): the full rearm's jitter
@@ -2443,7 +2442,6 @@ impl Default for GeneralRules {
             infantry_auto_deploy: false,
             #[cfg(feature = "phobos")]
             allow_damage_on_self: false,
-            #[cfg(feature = "phobos")]
             decloak_damaged_targets: true,
             #[cfg(feature = "phobos")]
             rof_random_delay: crate::rules::ini_value::PartialIntPair {
@@ -3628,8 +3626,9 @@ impl GeneralRules {
             infantry_auto_deploy: general.read_bool("InfantryAutoDeploy", false),
             #[cfg(feature = "phobos")]
             allow_damage_on_self: general.read_bool("AllowDamageOnSelf", false),
-            #[cfg(feature = "phobos")]
-            decloak_damaged_targets: general.read_bool("DecloakDamagedTargets", true),
+            decloak_damaged_targets: crate::rules::phobos_switch::phobos_read(|| {
+                general.read_bool("DecloakDamagedTargets", true)
+            }),
             #[cfg(feature = "phobos")]
             rof_random_delay: crate::rules::ares_switch::not_ares_read(|| {
                 combat_damage.read_ares_partial_int_pair(

@@ -793,10 +793,23 @@ pub(crate) fn dispatch_foot_mission(
                 ) else {
                     return Ok(bridge_changed);
                 };
-                let below = sim.radiation.site_at(at).is_none_or(|site| {
-                    crate::sim::radiation::RadiationState::current_site_level(site)
-                        < weapon.weapon.rad_level / 3
-                });
+                let below = {
+                    let spread = weapon
+                        .weapon
+                        .warhead
+                        .as_deref()
+                        .and_then(|id| rules.warhead(id))
+                        .map_or(0, |warhead| {
+                            crate::sim::combat::cell_spread::whole_cells(warhead.cell_spread_f64)
+                        });
+                    let level = sim.radiation.deployment_site_level(
+                        at,
+                        spread,
+                        weapon.weapon.rad_type.as_deref(),
+                        rules,
+                    );
+                    level < weapon.weapon.rad_level / 3
+                };
                 let mut fired = false;
                 if below {
                     //521411 setter precedes521426's fixed-index legality.

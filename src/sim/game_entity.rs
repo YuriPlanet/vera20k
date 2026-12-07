@@ -709,9 +709,35 @@ pub struct Seldom {
     #[serde(skip)]
     pub(crate) module_modifiers: Option<Box<crate::sim::ext_modules::modifiers::ModifierTerms>>,
     /// Phobos ShieldClass state: shield points and their recovery timers.
-    #[cfg(feature = "phobos")]
     #[serde(default)]
     pub(super) shield: Option<crate::sim::shield::ShieldState>,
+    /// Phobos `TechnoExt::AutoDeathTimer` (`Ext/Techno/Body.h:43`), a
+    /// `CDTimerClass` whose constructor leaves StartTime -1 / TimeLeft 0.
+    /// `sim::auto_death` starts it with `AutoDeath.AfterDelay=`;
+    /// `FootExt::UpdateTypeData` stops it when the new type has no timed
+    /// AutoDeath. `start_frame() == PAUSED_START_FRAME` is `HasStarted() ==
+    /// false`.
+    #[serde(default)]
+    pub(crate) auto_death_timer: crate::sim::timer::CdTimer,
+    /// Phobos `TechnoExt::ShouldBeDead` (`Ext/Techno/Body.h`): set by the
+    /// owner-change hook (`0x7015C9`) and consumed by
+    /// `CheckDeathConditions`, which kills on it first
+    /// (`Ext/Techno/Body.Update.cpp:159-163`).
+    #[serde(default)]
+    pub(crate) should_be_dead: bool,
+    /// Phobos `TechnoExt::PassengerDeletionTimer` (`Ext/Techno/Body.h:40`),
+    /// started by `TechnoExt::EatPassengers` (`Ext/Techno/Body.Update.cpp:261`)
+    /// and stopped by `FootExt::UpdateTypeData` when the new type configures no
+    /// positive rate.
+    #[serde(default)]
+    pub(crate) passenger_deletion_timer: crate::sim::timer::CdTimer,
+    /// Phobos `FootExt::IsOwnerChangeFromRevertOnExit`
+    /// (`Ext/Foot/Body.h:27`), held `true` only across the exit revert's own
+    /// owner change; FootExt does not serialize it
+    /// (`Ext/Foot/Body.cpp:952`). The AutoDeath owner-change hook reads it
+    /// (`Ext/House/Hooks.cpp:225`).
+    #[serde(default)]
+    pub(crate) phobos_revert_on_exit_latch: bool,
     /// Low word of the one raw Scenario RNG draw performed by the active-retail
     /// `TechnoClass` constructor (`0x006F3254`, stored at native `+0x3C8`).
     /// Later report-selection consumers read this persistent value; placement
@@ -785,7 +811,6 @@ pub struct Seldom {
     #[serde(default)]
     house_tracking_latches: crate::sim::house_tracking::InfantryTrackingLatches,
     /// Phobos placement history, written only by the house-tracking owner.
-    #[cfg(feature = "phobos")]
     #[serde(default)]
     pub(crate) phobos_placement: crate::sim::house_tracking::PhobosPlacement,
     /// Phobos `TechnoExt::WHAnimRemainingCreationInterval`: shared by every
@@ -1256,9 +1281,42 @@ pub(crate) fn clear_legacy_bomb_decode() {
 impl GameEntity {
     /// Read-only Phobos shield state for presentation. Construction and the
     /// shield owner retain simulation-side mutation authority.
-    #[cfg(feature = "phobos")]
     pub fn shield(&self) -> Option<&crate::sim::shield::ShieldState> {
         self.seldom.shield.as_ref()
+    }
+
+    /// Phobos `TechnoExt::AutoDeathTimer`; an unstarted clock reads as
+    /// `start_frame() == PAUSED_START_FRAME`, which is `HasStarted() == false`.
+    pub fn auto_death_timer(&self) -> crate::sim::timer::CdTimer {
+        self.seldom.auto_death_timer
+    }
+
+    pub(crate) fn auto_death_timer_mut(&mut self) -> &mut crate::sim::timer::CdTimer {
+        &mut self.seldom.auto_death_timer
+    }
+
+    pub(crate) fn passenger_deletion_timer(&self) -> crate::sim::timer::CdTimer {
+        self.seldom.passenger_deletion_timer
+    }
+
+    pub(crate) fn passenger_deletion_timer_mut(&mut self) -> &mut crate::sim::timer::CdTimer {
+        &mut self.seldom.passenger_deletion_timer
+    }
+
+    pub(crate) const fn should_be_dead(&self) -> bool {
+        self.seldom.should_be_dead
+    }
+
+    pub(crate) fn set_should_be_dead(&mut self, value: bool) {
+        self.seldom.should_be_dead = value;
+    }
+
+    pub(crate) fn phobos_revert_on_exit_latch(&self) -> bool {
+        self.seldom.phobos_revert_on_exit_latch
+    }
+
+    pub(crate) fn set_phobos_revert_on_exit_latch(&mut self, value: bool) {
+        self.seldom.phobos_revert_on_exit_latch = value;
     }
 
     /// Infantry+6D9: building survivor identity, not Type.Nominal.
@@ -1792,6 +1850,33 @@ impl GameEntity {
     /// Advance the common clock at this class's native scheduling point.
     pub(crate) fn tick_native_stage(&mut self, now: i32) -> bool {
         self.stage.advance(now)
+    }
+
+    /// Ask the processor to start loading the mission counter and, with
+    /// `stage`, the stage clock: what a planned steady count writes
+    /// (`EntityStore::warm_steady_count_at`). Sim-scale, results unchanged.
+    #[inline]
+    pub(crate) fn warm_counters(&self, stage: bool) {
+        crate::util::prefetch::prefetch(&self.mission);
+        if stage {
+            crate::util::prefetch::prefetch(&self.stage);
+        }
+    }
+
+    /// Ask the processor to start loading what a planned move most often
+    /// writes (`EntityStore::warm_movement_at`): the locomotor, the speed, the
+    /// position and facing, and the path runtime. Sim-scale, results
+    /// unchanged.
+    #[inline]
+    pub(crate) fn warm_movement_writes(&self) {
+        use crate::util::prefetch::prefetch;
+        if let Some(locomotor) = &self.locomotor {
+            prefetch(locomotor);
+        }
+        prefetch(&self.foot_speed);
+        prefetch(&self.position);
+        prefetch(&self.body_facing);
+        prefetch(self.navigation.path_runtime());
     }
 
     /// Start a class action/control without altering independent FC/110 state.
@@ -2704,7 +2789,6 @@ impl GameEntity {
             seldom: Box::new(Seldom {
                 tracking_facts: Default::default(),
                 house_tracking_latches: Default::default(),
-                #[cfg(feature = "phobos")]
                 phobos_placement: Default::default(),
                 #[cfg(feature = "phobos")]
                 wh_anim_remaining_creation_interval: Default::default(),
@@ -2798,8 +2882,11 @@ impl GameEntity {
                 transport_unload_keep_count: Default::default(),
                 limpets: Default::default(),
                 web: Default::default(),
-                #[cfg(feature = "phobos")]
                 shield: None,
+                auto_death_timer: Default::default(),
+                should_be_dead: false,
+                passenger_deletion_timer: Default::default(),
+                phobos_revert_on_exit_latch: false,
             }),
         }
     }
@@ -2936,6 +3023,12 @@ impl GameEntity {
     pub(crate) fn note_names(&mut self) -> NameNote {
         self.names_unread.0 = true;
         NameNote(())
+    }
+
+    /// Whether the entity was noted ([`Self::note_names`]) since the store
+    /// last asked, without forgetting it.
+    pub(crate) fn names_unread(&self) -> bool {
+        self.names_unread.0
     }
 
     /// Whether the entity was noted ([`Self::note_names`]) since the store

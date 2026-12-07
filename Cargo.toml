@@ -196,9 +196,9 @@ log = { workspace = true }
 # (`OverflowWrap::Anywhere` in text_engine), sometimes inside a word.
 parley = { version = "0.12", default-features = false, features = ["std"] }
 # Glyph outlines for the runs parley shapes, through the same skrifa parley
-# reads them with; VERA draws them as whole pixels itself
+# reads them with. Classic uses the whole-pixel path and Noto uses coverage
 # (src/render/text_engine/pixels.rs).
-swash = { version = "0.2.10", default-features = false, features = ["std", "scale"] }
+swash = { version = "0.2.10", default-features = false, features = ["std", "render"] }
 # CLDR plural rules for the language files' plural forms (src/i18n), from the
 # ICU4X release parley's line breaking already uses.
 icu_plurals = { version = "2.4", default-features = false, features = ["compiled_data"] }

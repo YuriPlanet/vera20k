@@ -803,7 +803,7 @@ pub(crate) fn shp_visitor<'a>(
         // reads them with one read of the file
         // (`render/sprite_atlas_budget.rs`). Those already on a page, or
         // already asked for, cost a map lookup each.
-        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        #[cfg(picture_budget)]
         if is_building_up && let Some(make) = &make_type_id {
             let total = atlas
                 .make_frame_counts
