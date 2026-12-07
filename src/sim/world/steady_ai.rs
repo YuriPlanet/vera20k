@@ -4,9 +4,9 @@
 //!
 //! `TechnoClass::AI_Update @ 0x006F9E50`, which `UnitClass::AI` and
 //! `InfantryClass::AI` reach every frame, and the leaf steps before it act on
-//! what the object holds: a queued mission, a curtain, a drain, a manager, a
-//! clock of its own, a target, damage. An object holding none of the first
-//! five, moving or standing, finds every step off but
+//! what the object holds: a curtain, a drain, a manager, a clock of its own,
+//! a queued mission, a target, damage. An object holding none of the first
+//! four, moving or standing, finds every step off but
 //! - the `+0xC4` counter (`0x006FA646`), which every visit steps;
 //! - the common stage clock (Techno6FABC4), on the frames it advances;
 //! - `MissionClass::AI @ 0x005B3060`'s handler, when its dispatch timer runs
@@ -18,11 +18,22 @@
 //! - with a target, the illegal drop (`0x006FA472`) on every sixteenth
 //!   frame, the reach block (`0x006FAB48`) outside a team, and the allied
 //!   drop (`0x006FA30C`) when its house is allied with the target's;
-//! - hurt, the house heal arms (`0x006FA79A`) on their frames.
+//! - hurt, the house heal arms (`0x006FA79A`) on their frames;
+//! - with a mission queued, the Ready/Commence (`0x00736465`, `0x0051BC51`)
+//!   when the object is ready to commence it: a mover on another mission
+//!   waits ([`queued_mission_commences`]).
+//!
+//! [`queued_mission_commences`]: crate::sim::mission::authority::queued_mission_commences
+//!
+//! A Gattling's sound step (`Techno6F9E70`) moves the loop on its `+0x4A4`
+//! handle to the Location, a client effect the count makes too
+//! ([`steady_gattling_sound`]).
 //!
 //! What reads the object alone stays off by its mark: a target's
 //! off-mission clear (`0x006FA5E8`) and a healer's drops (`0x006FA9D8`), a
-//! hurt self-healer's pulse (`0x006FA743`) and a hurt type's damage sparks.
+//! hurt self-healer's pulse (`0x006FA743`), a hurt type's damage sparks, and
+//! a charge turret's index (`0x006FA4FB`) once its rearm countdown no longer
+//! runs.
 //!
 //! After the object pass every Unit and Infantryman is asked [`ai_rests`]
 //! ([`Simulation::mark_resting_after_pass`]), and whether a trigger
@@ -37,7 +48,8 @@
 //! departure changes, and those wake every object. The next turn's head
 //! ([`Simulation::steady_ai_visit`]) asks the rest of the list, which read
 //! timers, the frame, the client's voice set, its team, its house's heal
-//! count and its target's owner; when none acts, it steps the counter and
+//! count, its target's owner and, with a mission queued, whether it is
+//! ready to commence it; when none acts, it steps the counter and
 //! the stage clock in place of the visit. The rest of the turn (the
 //! locomotor, the fire visit) runs as before.
 //!
@@ -181,15 +193,73 @@ impl Simulation {
             self.session.binary_frame(),
             id,
         );
+        steady_gattling_sound(self.client_world(), id, rules, &mut ctx.effects);
         ObjectAiOutcome::visited()
     }
 }
 
+/// A steady Gattling's sound step (`Techno6F9E70..6F9EA8`), which its
+/// counted visit still makes: the client moves the loop on its `+0x4A4`
+/// handle to the object's Location. The step writes no simulation state, and
+/// nothing a steady visit counts moves the object, so the count makes it at
+/// the Location the full visit would.
+pub(super) fn steady_gattling_sound(
+    world: super::ClientWorld<'_>,
+    id: u64,
+    rules: &RuleSet,
+    effects: &mut super::FrameEffects<'_>,
+) {
+    if !effects.has_sound_boundary() {
+        return;
+    }
+    if let Some(entity) = world.entities().get(id)
+        && world
+            .interner()
+            .object_type(entity.type_ref(), rules)
+            .is_some_and(|object| object.is_gattling)
+    {
+        gattling_sound_step(world, entity, id, rules, effects);
+    }
+}
+
+/// [`steady_gattling_sound`] for the Phase 1 commit of a Gattling its plan
+/// found (`PreMovePlan::SteadyFoot`'s `gattling`), read at its slot.
+pub(super) fn steady_gattling_sound_at(
+    world: super::ClientWorld<'_>,
+    slot: crate::sim::entity_store::EntitySlot,
+    id: u64,
+    rules: &RuleSet,
+    effects: &mut super::FrameEffects<'_>,
+) {
+    if !effects.has_sound_boundary() {
+        return;
+    }
+    if let Some((_, entity)) = world.entities().get_at_slot(slot, id) {
+        gattling_sound_step(world, entity, id, rules, effects);
+    }
+}
+
+/// The client's loop move on the Gattling's `+0x4A4` handle.
+fn gattling_sound_step(
+    world: super::ClientWorld<'_>,
+    entity: &GameEntity,
+    id: u64,
+    rules: &RuleSet,
+    effects: &mut super::FrameEffects<'_>,
+) {
+    effects.update_looping_sound(
+        || world,
+        rules,
+        crate::sim::combat::gattling::gattling_sound_owner(id),
+        Simulation::movement_sound_world(entity),
+    );
+}
+
 /// Whether steady `id`'s visit acts on more than its counter and stage
-/// clock this frame: its mission handler (asked only with `handler`) or
-/// passive block is due, its estimated health moves, the client waits on its
-/// voice, a target step that reads more than the object asks, or a house heal
-/// arm heals it.
+/// clock this frame: its queued mission commences, its mission handler
+/// (asked only with `handler`) or passive block is due, its estimated
+/// health moves, the client waits on its voice, a target step that reads
+/// more than the object asks, or a house heal arm heals it.
 pub(super) fn steady_visit_acts(
     handler: bool,
     playfield_bounds: Option<PlayfieldBounds>,
@@ -287,6 +357,11 @@ pub(super) fn steady_visit_acts(
                         interner, session, houses, alliances, entity, object, frame, rules,
                     )
                 }))
+        // With a mission queued, the Ready/Commence (`0x00736465`,
+        // `0x0051BC51`) when the object is ready to commence it.
+        || crate::sim::mission::authority::queued_mission_commences(
+            occupancy, entities, interner, houses, terrain, frame, id, rules,
+        )
 }
 
 /// Whether steady `entity`'s due mission handler would only draw its cadence
@@ -297,9 +372,10 @@ pub(super) fn steady_visit_acts(
 /// door first (`UnitClass::Mission_Move @ 0x00740A90`, `0x00740AB8`), which
 /// changes nothing on a door closed at rest, and goes to Guard while deployed
 /// (`0x00740AEF`); an Infantryman in a deploy action takes its own arms
-/// (`InfantryClass::Mission_Move @ 0x0051F660`). A steady object holds no
-/// queued mission, so the handler's queued test and `UnitClass::AI`'s
-/// Commence find nothing.
+/// (`InfantryClass::Mission_Move @ 0x0051F660`). It asks for no queued
+/// mission, so the handler's queued test and `UnitClass::AI`'s Commence
+/// find nothing; a steady mover with one goes to the serial walk when its
+/// handler comes due.
 pub(super) fn steady_move_handler(entity: &GameEntity) -> bool {
     if entity.mission.current().known() != Some(crate::sim::mission::MissionType::Move)
         || entity.mission.queued() != MissionId::NONE
@@ -529,7 +605,9 @@ pub(super) fn mark_resting_after_pass(
 /// type `object`) but those [`Simulation::steady_ai_visit`] asks about finds
 /// it off at `frame` and at every later frame while its state stays as it
 /// is. The healer drops and the Behind indicator's Cell are asked apart
-/// ([`Simulation::steady_candidate`]).
+/// ([`Simulation::steady_candidate`]). A Gattling's sound step
+/// (`0x006F9E70..0x006F9EA8`) is not off, but it writes no simulation state,
+/// and the count makes it ([`steady_gattling_sound`]).
 ///
 /// What a busy object fails comes first, so most answer after a few reads
 /// (every term only reads, so the order changes no answer).
@@ -550,8 +628,6 @@ fn ai_rests(
         && health <= object.strength
         && (health == object.strength
             || !crate::sim::combat::veterancy::holds_self_heal(entity, object))
-        // Ready/Commence (Unit736465, Infantry51BC51).
-        && entity.mission.queued() == MissionId::NONE
         // A target's off-mission clear (`0x006FA5E8`); its drops and reach
         // block the head asks, the healer drops the mark.
         && !super::techno_ai::off_mission_clear_drops(entity, entities.passive_scan_at(slot))
@@ -572,21 +648,22 @@ fn ai_rests(
         && !entities.unit_death_counter_at(slot).running()
         && !entities.unit_firing_counter_at(slot).counting()
         && object.deploys_into.is_none()
-        // The Gattling sound (Techno6F9E70) and the ambient sound.
-        && !object.is_gattling
+        // The ambient sound. A Gattling's sound step (Techno6F9E70) only
+        // moves its loop to the Location, a client effect the count makes
+        // too ([`steady_gattling_sound`]).
         && object.ambient_sound.is_none()
         // The tint step: no curtain, or a spent one at stage 0.
         && entity
             .invulnerability
             .as_ref()
             .is_none_or(|curtain| !curtain.updates(frame as i32))
-        // Berserk, promotion, rocking, recoil, ChargeTurret, the Door clock
-        // and a retained Behind indicator.
+        // Berserk, promotion, rocking, recoil, a charge turret's index
+        // (Techno6FA4FB), the Door clock and a retained Behind indicator.
         && !entity.berserk.is_active()
         && !entity.veterancy.rank_changed()
         && !crate::sim::rocking::updates(entity)
         && !entity.voxel_recoil_moves()
-        && !GameEntity::charges_turret(object)
+        && entity.charge_turret_rests(frame as i32, object)
         && entity.door_rests()
         && entity.behind_anim().is_none()
         // ObjectClass::AI's fall block.

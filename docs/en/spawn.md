@@ -181,9 +181,12 @@ leads it: the House plays the leader's `Side`, `Color` and team, and the other p
 ignored. The House counts once wherever houses are counted: the map's starts, the distinct
 colours of up to eight houses, the two playing participants a multiplayer launch needs, and the
 teams the mode admits. Each player keeps their own `SourceIndex`, relay grant and `ResumePings`
-entry, so `PlayerCount` and the 30-participant limit still count every human. An AI never
-shares a start, with a human or another AI; a spectator still has none; in Cooperative a
-duplicate start is refused as before. Check the probe's `shared_starts` first.
+entry, so `PlayerCount` and the 30-participant limit still count every human. In `spawn.ini` an
+AI never shares a start, with a human or another AI; a spectator still has none; in Cooperative
+a duplicate start is refused as before. Check the probe's `shared_starts` first. A
+[room file](#online-rooms) seats everyone as its room does instead: there the person on the
+room's lowest row leads a shared start, with the country, colour and team the room gives them,
+and a computer player may stand on a start a person holds.
 
 ## Random maps
 
@@ -259,10 +262,8 @@ the room's `official_ruleset` and `options` as the lobby last sent them:
 ```
 
 Other fields are ignored. The launch is read as an in-game player reads it, so a room this build
-cannot play is refused. So is a room with Teams set that puts a computer player on a start another
-player also holds: in-game players' games start it beside them, which `spawn.ini` cannot ask for.
-So is a campaign room (an authored campaign or Co-op), whose campaign `spawn.ini` cannot ask for
-either. With the file the game:
+cannot play is refused. So is a campaign room (an authored campaign or Co-op), whose campaign
+`spawn.ini` cannot ask for. With the file the game:
 
 - plays the room's `GameMode` with the room's mode settings, and refuses a `spawn.ini` that names
   another mode;
@@ -271,6 +272,15 @@ either. With the file the game:
   the room's [host rules](Networking.md#room-rules), bans, No Harvester Auto-Attack and Teams
   setting, which `spawn.ini` has no keys for, in place of the player's own rules. The room's Game
   Speed must be the relay clock's;
+- seats everyone as the room does, in place of `spawn.ini`'s players, computer players, spectators
+  and teams: on the rows and starts the room's host gave them, which every player's start check
+  binds, with the spectators' own colour, by which every game orders the Houses. A computer player
+  the room puts on a person's start takes that start, and the person starts on another, or beside
+  it in a room with Teams set, as in in-game players' games. `spawn.ini`'s people, spectators
+  included, must be the room's in `SourceIndex` order (the lobby's `game_started` order), and only
+  `SourceIndex` places the local player; `spawn.ini`'s own seats must still read. A room whose
+  host left a Random country or colour is refused, naming the seat: hosts settle them before the
+  start;
 - names the map as the room does (`selected_map_file`), since every player's world hashes that
   name, except in a random-map room (below);
 - loads the [official ruleset](lobby-protocol.md#official-online-rulesets) the lobby pinned: from
