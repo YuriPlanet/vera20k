@@ -18,8 +18,9 @@ It is off unless a map sets `StartingDropships`. Stock maps play as before.
 
 1. When the map has loaded, before the first frame, the loadout screen opens.
    It shows the units the player may buy, their credits, and one group of
-   five slots per dropship. Online, the match runs behind the screen and a
-   "Starting in" countdown accepts the picks after 60 seconds.
+   five slots per dropship. The match waits behind the screen; online, a
+   countdown (60 seconds by default) accepts the picks made so far when it
+   runs out (see [Multiplayer](#multiplayer)).
 2. Click a unit's picture to buy it into the first free slot. Drag a picture
    onto a slot to buy it there: onto a taken slot it pushes that dropship's
    units down a slot, or, when the dropship is full or the money is short,
