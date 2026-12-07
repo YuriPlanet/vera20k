@@ -380,6 +380,83 @@ fn due_move_handlers_stay_on_the_parallel_plan_with_the_same_frames() {
     assert_eq!(first_apart, None, "the first frame that differs");
 }
 
+/// Phase 1 plans side by side the visit of a steady object whose passive
+/// block comes due and whose scan finds nothing (`world::parallel_ai`,
+/// `techno_ai::passive_scan_finds_nothing`): its commit takes the pass's
+/// answer, stamps the scan, draws the delay's jitter from its own turn
+/// stream and arms the targeting timer (`Retaliate_And_Scan @ 0x00709820`).
+/// Tanks and soldiers of two human houses, with idle sleep and batched scans
+/// on, stand out of each other's reach, then cross the field and meet; every
+/// frame ends as it does when each such object goes to the serial walk.
+#[test]
+fn empty_passive_scans_stay_on_the_parallel_plan_with_the_same_frames() {
+    let Some(fixture) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let rules = &fixture.rules;
+    let drive = |serial: bool| {
+        super::parallel_ai::serial_passive_scan_for_test(serial);
+        let mut sim = standing_gis(rules, 0, true);
+        sim.sleep_idle_objects(true);
+        sim.batch_target_scans();
+        let mut orders = Vec::new();
+        for n in 0..6 {
+            for (kind, house, from, to) in [
+                ("MTNK", "Americans", 5, 22),
+                ("E1", "Americans", 7, 20),
+                ("HTNK", "Russians", 27, 10),
+                ("E2", "Russians", 25, 12),
+            ] {
+                let id = sim
+                    .spawn_object(kind, house, 6 + 3 * n, from, 0, rules)
+                    .expect("a soldier or tank spawns");
+                orders.push((house, id, 6 + 3 * n, to));
+            }
+        }
+        let mut hashes = Vec::new();
+        for step in 0..360 {
+            if step == 120 {
+                for &(house, id, rx, ry) in &orders {
+                    let owner = sim.interner.intern(house);
+                    crate::sim::world::command_schedule::queue_command(
+                        &sim.session,
+                        &mut sim.pending_commands,
+                        &sim.local_commands,
+                        &sim.dispatch_reserved_slots,
+                        &mut sim.frame_command_admissions,
+                        *sim.replaying_recorded_commands,
+                        crate::sim::command::CommandEnvelope::new(
+                            owner,
+                            sim.session.tick() + 1,
+                            crate::sim::command::Command::Move {
+                                entity_id: id,
+                                target_rx: rx,
+                                target_ry: ry,
+                            },
+                        ),
+                    );
+                }
+            }
+            frame(&mut sim, rules);
+            hashes.push(sim.state_hash());
+        }
+        super::parallel_ai::serial_passive_scan_for_test(false);
+        (hashes, sim.steady_scans())
+    };
+    let (planned, scans) = drive(false);
+    assert!(
+        scans > 100,
+        "{scans} empty passive scans ran with their planned visit"
+    );
+    let (serial, none) = drive(true);
+    assert_eq!(
+        none, 0,
+        "the switch sends every due passive block to the serial walk"
+    );
+    let first_apart = planned.iter().zip(&serial).position(|(a, b)| a != b);
+    assert_eq!(first_apart, None, "the first frame that differs");
+}
+
 /// Phase 1 plans side by side the visit of a steady object whose estimated
 /// health recovers (`world::parallel_ai`, `world::steady_ai`): its commit
 /// recovers the estimate (Techno6F9F6E) with the counter and the stage
