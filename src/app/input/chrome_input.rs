@@ -32,8 +32,8 @@
 //! layout's buttons (each added at the head, so the last first), the timer
 //! dock, the sidebar's ten buttons (the tabs, Repair, Sell, the scroll
 //! pair, Diplomacy, Options, whatever the layout's order of its parts), the
-//! battlefield, the radar, the cameos, the command bar (its commands in
-//! order, the thumb last).
+//! radar, the cameos, the command bar (its commands in order, the thumb
+//! last), and the battlefield's full-frame catch-all last of all.
 //!
 //! The nodes take their rects from the sidebar view, the frame and the
 //! layout before each pointer edge. A change of places also updates hover
@@ -337,13 +337,15 @@ fn build(gui: &mut Gui) -> Result<ChromeNodes, Refused> {
     let part = |part: SidebarPart| sidebar_parts[part as usize];
     let tabs = SidebarPart::TABS.map(part);
     let top = [part(SidebarPart::Diplomacy), part(SidebarPart::Options)];
-    let tactical = catcher(gui, root)?;
     let minimap = catcher(gui, root)?;
     let cameo_group = gui.create(NodeKind::Panel, Some(root))?;
     let bar = gui.create(NodeKind::Panel, Some(root))?;
     gui.set(bar, Prop::Name, Value::Text("CommandBar".to_owned()))?;
     let bar_base = gui.create(NodeKind::Panel, Some(bar))?;
     let command_bar = command_bar::build(gui, bar)?;
+    // The full-frame tactical catcher is the fallback: create it after every
+    // chrome node so a floating layout's minimap or bar wins an overlap.
+    let tactical = catcher(gui, root)?;
     Ok(ChromeNodes {
         layer,
         serial: BUILDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1,
@@ -932,17 +934,23 @@ fn write_layout_buttons(
     let part = |index: usize| {
         parts
             .get(index)
-            .map_or(("", NodeKind::Button), |(name, kind)| (name.as_str(), *kind))
+            .map_or(("", NodeKind::Button), |(name, kind)| {
+                (name.as_str(), *kind)
+            })
     };
-    let stale = nodes.layout_buttons.iter().enumerate().any(|(index, &node)| {
-        let (name, kind) = part(index);
-        let named = match gui.get(node, Prop::Name) {
-            Ok(Some(Value::Text(own))) => own == name,
-            Ok(_) => name.is_empty(),
-            Err(_) => false,
-        };
-        index < parts.len() && (gui.tree().kind(node) != Ok(kind) || !named)
-    });
+    let stale = nodes
+        .layout_buttons
+        .iter()
+        .enumerate()
+        .any(|(index, &node)| {
+            let (name, kind) = part(index);
+            let named = match gui.get(node, Prop::Name) {
+                Ok(Some(Value::Text(own))) => own == name,
+                Ok(_) => name.is_empty(),
+                Err(_) => false,
+            };
+            index < parts.len() && (gui.tree().kind(node) != Ok(kind) || !named)
+        });
     if nodes.layout_buttons.len() < rects.len() || stale {
         for node in nodes.layout_buttons.drain(..) {
             let _ = gui.remove(node);
@@ -1074,8 +1082,16 @@ pub(crate) fn mouse_button(
         None
     };
     let event = match pressed {
-        true => InputEvent::PointerDown { x, y, button: gui_button },
-        false => InputEvent::PointerUp { x, y, button: gui_button },
+        true => InputEvent::PointerDown {
+            x,
+            y,
+            button: gui_button,
+        },
+        false => InputEvent::PointerUp {
+            x,
+            y,
+            button: gui_button,
+        },
     };
     let Some((result, events, hovered, held)) =
         route(&mut state.match_state.match_presentation, event)
@@ -1101,7 +1117,11 @@ pub(crate) fn mouse_button(
     let routed = classify(&state.match_state.match_presentation, result);
     if let Some((arrow, down)) = replay_arrow {
         if routed == ChromeRoute::Consumed {
-            state.match_state.input.tactical_mouse.record_viewer_button(button, pressed);
+            state
+                .match_state
+                .input
+                .tactical_mouse
+                .record_viewer_button(button, pressed);
         }
         if fired.is_some_and(|(node, _)| node == arrow) {
             scroll_sidebar(
@@ -2107,6 +2127,17 @@ mod tests {
             }
         }
         assert!(overlaps > 0, "the Soviet tabs overlap on the GDI table");
+    }
+
+    #[test]
+    fn the_full_frame_tactical_catcher_does_not_shadow_the_minimap() {
+        let (mut gui, nodes) = test_layer();
+        place(&mut gui, nodes.tactical, Some(r(0, 0, 800, 600)), true);
+        place(&mut gui, nodes.minimap, Some(r(20, 20, 160, 120)), true);
+        let (press, _) = edge(&mut gui, 60, 60, GuiButton::Left, true);
+        assert_eq!(press.passthrough, Some(nodes.minimap));
+        let (release, _) = edge(&mut gui, 60, 60, GuiButton::Left, false);
+        assert_eq!(release.passthrough, Some(nodes.minimap));
     }
 
     #[test]

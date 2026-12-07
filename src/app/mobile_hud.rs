@@ -925,7 +925,7 @@ fn keep_modes(state: &mut AppState) {
 /// While a building or a superweapon is aimed, a finger only moves the aim:
 /// its clicks are dropped, and the overlay's button places or fires.
 pub(crate) fn aim_touch(
-    state: &AppState,
+    state: &mut AppState,
     mut output: crate::app::input::touch::TouchOutput,
 ) -> crate::app::input::touch::TouchOutput {
     let accepts_touch = if cfg!(target_os = "android") {
@@ -934,6 +934,58 @@ pub(crate) fn aim_touch(
         active()
     };
     if accepts_touch && state.match_state.input.targeting_mode.is_some() {
+        // A HUD minimizing tap during aiming still centres the view instead of
+        // being swallowed with the aim clicks. Move the cursor to the touch
+        // point first: the radar hit test and centre both read it.
+        let point = output
+            .events
+            .iter()
+            .flatten()
+            .find_map(|event| match event {
+                winit::event::WindowEvent::CursorMoved { position, .. } => {
+                    Some((position.x as f32, position.y as f32))
+                }
+                _ => None,
+            });
+        if let Some((x, y)) = point {
+            crate::app::state::set_cursor_from_window(
+                &state.platform,
+                &state.renderer,
+                &state.frontend.screen,
+                &mut state.match_state.input,
+                x,
+                y,
+            );
+            let over_minimap = crate::app::presentation::sidebar_render::is_cursor_over_minimap(
+                &state.platform,
+                &state.renderer,
+                &state.frontend,
+                &state.match_state,
+                crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                ),
+                &state.settings,
+            );
+            if over_minimap {
+                crate::app::input::radar::centre_view_at_cursor(
+                    &state.platform,
+                    &mut state.renderer,
+                    &state.frontend,
+                    &mut state.match_state,
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.settings,
+                );
+            }
+        }
         for event in &mut output.events {
             if matches!(event, Some(winit::event::WindowEvent::MouseInput { .. })) {
                 *event = None;
@@ -1024,6 +1076,23 @@ fn poll_long_press(state: &mut AppState) {
 /// A long press: the object under it gets an info card (true); on empty
 /// ground the caller draws the select box (false). Aiming, it does nothing.
 pub(crate) fn long_press(state: &mut AppState) -> bool {
+    if crate::app::presentation::sidebar_render::is_cursor_over_radar_gadget(
+        &state.platform,
+        &state.renderer,
+        &state.frontend,
+        &state.match_state,
+        crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        ),
+        &state.settings,
+    ) {
+        return true;
+    }
     if state.match_state.input.targeting_mode.is_some() {
         return true;
     }
@@ -1039,6 +1108,23 @@ pub(crate) fn long_press(state: &mut AppState) -> bool {
 /// A tap that clicked: a second one on the same own unit type soon after
 /// selects every one of them on the screen.
 pub(crate) fn tapped(state: &mut AppState) {
+    if crate::app::presentation::sidebar_render::is_cursor_over_radar_gadget(
+        &state.platform,
+        &state.renderer,
+        &state.frontend,
+        &state.match_state,
+        crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        ),
+        &state.settings,
+    ) {
+        return;
+    }
     let now = crate::app::match_runtime::frame_pacer::wall_clock_ms() as f64;
     let own_type = object_under_cursor(state).and_then(|id| {
         let sim = &state.match_state.sim_runtime.runtime()?.simulation;

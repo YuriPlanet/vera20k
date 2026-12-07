@@ -77,16 +77,16 @@ pub(crate) use dev_tools::{
     cycle_terrain_cost_speed_type, request_debug_frame_step, toggle_debug_overlay,
     toggle_debug_pause,
 };
-#[cfg(any(
-    target_os = "android",
-    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
-))]
-pub(crate) use hotkey_dispatch::{dispatch_hud_hotkey, dispatch_hud_type_select};
 use hotkey_dispatch::{centre_placement_on_factory, open_pause_menu, press_super_weapon};
 pub(crate) use hotkey_dispatch::{
     dispatch_command_bar, handle_hotkey_pressed, handle_type_select_key_edge,
     place_ready_building_for_tab, run_window_command,
 };
+#[cfg(any(
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+pub(crate) use hotkey_dispatch::{dispatch_hud_hotkey, dispatch_hud_type_select};
 pub(crate) use selection::{
     CommittedSelection, KeyModifiers, is_alt_held, is_ctrl_held, is_shift_held,
     queue_selection_snapshot_command, reconcile_selection_order_after_sim, selected_in_order,
@@ -1828,6 +1828,31 @@ pub(crate) fn minimap_mouse(
     btn_state: ElementState,
 ) {
     if crate::app::input::campaign_input::is_locked(match_state) {
+        return;
+    }
+    // The touch HUD has no right button on a radar click. A left touch that
+    // reaches the minimap always centres the view, even with a selection or
+    // an aimed building/superweapon; the HUD's own Confirm button issues the
+    // order. Without this, the selected unit's Move/Attack action consumes
+    // the click and the camera never moves.
+    #[cfg(any(
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    ))]
+    if crate::touch_hud::active()
+        && match_state.input.cursor_from_touch
+        && button == MouseButton::Left
+        && btn_state.is_pressed()
+    {
+        crate::app::input::radar::centre_view_at_cursor(
+            platform,
+            renderer,
+            frontend,
+            match_state,
+            rules_source,
+            shell_rules,
+            settings,
+        );
         return;
     }
     let right_click_orders = settings.right_click_orders();
