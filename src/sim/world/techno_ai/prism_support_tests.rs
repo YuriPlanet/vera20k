@@ -436,7 +436,14 @@ impl Fixture {
         );
         if let Some(counter) = native["turret_counter"].as_i64() {
             assert_eq!(
-                i64::from(entity.turret_anim_frame.frame()),
+                i64::from(
+                    self.sim
+                        .substrate
+                        .entities
+                        .turret_anim_frame(entity.stable_id())
+                        .unwrap()
+                        .frame()
+                ),
                 counter,
                 "{at} {name} +0x148"
             );

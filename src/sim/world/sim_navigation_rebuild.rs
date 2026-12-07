@@ -903,10 +903,12 @@ impl Simulation {
         &mut self,
         target: crate::sim::overlay_grid::WallPointerTarget,
         damage: i32,
+        rules: &RuleSet,
         overlay_registry: &crate::rules::overlay_types::OverlayTypeRegistry,
     ) {
         apply_wall_damage(
             self.playfield_bounds(),
+            self.substrate.wall_buildings(&self.interner, rules),
             &mut self.scenario_rng,
             &mut self.map.zone_grid,
             &mut self.map.path_grid,
@@ -926,6 +928,7 @@ impl Simulation {
 /// the latter's additional outer detach belongs to its own caller.
 pub(crate) fn apply_wall_damage(
     playfield_bounds: Option<PlayfieldBounds>,
+    buildings: crate::sim::cell_kernel::WallBuildings<'_>,
     rng: &mut SimRng,
     zone_grid_slot: &mut Option<ZoneGrid>,
     path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
@@ -940,7 +943,9 @@ pub(crate) fn apply_wall_damage(
     let Some(grid) = overlay_grid_owner.as_mut() else {
         return;
     };
+    let collapse_isolated_fences = buildings.rules.general.collapse_isolated_fences;
     let mut host = SimulationWallRuntimeHost {
+        buildings,
         dirty_cells: &mut *dirty_cells,
         zone_grid: &mut *zone_grid_slot,
         path_grid: &mut *path_grid_slot,
@@ -955,5 +960,6 @@ pub(crate) fn apply_wall_damage(
         damage,
         &mut *rng,
         Some(&mut host),
+        collapse_isolated_fences,
     );
 }

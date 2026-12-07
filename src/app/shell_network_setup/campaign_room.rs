@@ -611,12 +611,7 @@ pub(crate) fn report_local_files(
     if let Some(protocol) = &mut frontend.network_setup_protocol {
         protocol.accept_eligible = verified;
         if !session.host() && !protocol.external {
-            protocol
-                .requests
-                .retain(|request| !matches!(request, super::NetworkSetupRequest::MapStatus(_)));
-            protocol
-                .requests
-                .push(super::NetworkSetupRequest::MapStatus(status));
+            protocol.report_map_status(status);
         }
     }
     if !verified {
@@ -671,8 +666,10 @@ pub(crate) fn online_map_metadata(
     ))
 }
 
-pub(crate) fn online_agreement(room: &CampaignRoom) -> (&str, &str) {
-    (&room.map_sha256, &room.effective_map_digest)
+impl CampaignRoom {
+    pub(crate) fn online_agreement(&self) -> (&str, &str) {
+        (&self.map_sha256, &self.effective_map_digest)
+    }
 }
 
 pub(super) fn speed_and_options(session: &MatchSession) -> Result<i32> {
@@ -1277,9 +1274,7 @@ mod tests {
 
     #[test]
     fn continuation_checks_minimum_against_the_surviving_roster() {
-        use crate::app::match_runtime::session::{
-            CampaignResult, MatchSession, NetworkReturnContext,
-        };
+        use crate::app::match_runtime::session::{CampaignResult, MatchSession, NetworkReturnContext};
         use crate::sim::house_state::HouseOutcomeKind;
         use crate::sim::world::Simulation;
 

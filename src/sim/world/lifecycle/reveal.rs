@@ -23,7 +23,6 @@ use crate::sim::cell_neighbors::foot_neighbors_after_unlimbo;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_threat::spatial_threat_after_unlimbo;
-#[cfg(feature = "phobos")]
 use crate::sim::house_tracking::phobos_tracking_before_unlimbo;
 use crate::sim::light_sources::LightingSources;
 use crate::sim::light_sources::light_building;
@@ -42,8 +41,10 @@ use crate::sim::world::lifecycle::discovery::discover_building_owner_after_unlim
 use crate::sim::world::lifecycle::discovery::discover_by_player;
 use crate::sim::world::lifecycle::discovery::discover_techno;
 use crate::sim::world::lifecycle::logic_objects::register_logic_object;
+use crate::sim::world::lifecycle::placement::begin_mark_entity_put;
 use crate::sim::world::lifecycle::placement::fill_base_plan_from_successful_building_unlimbo;
 use crate::sim::world::lifecycle::placement::mark_building_base_reservation_with_arg;
+use crate::sim::world::lifecycle::placement::mark_building_cell_put;
 use crate::sim::world::lifecycle::placement::reveal_position_is_in_playfield;
 use crate::sim::world::playfield_membership::entity_playfield_membership_mode_one;
 use crate::sim::world::playfield_membership::establish_entity_playfield_membership_on_unlimbo;
@@ -434,7 +435,48 @@ impl Simulation {
             return RevealOutcome::Failed(RevealFailure::MarkFailed);
         }
 
-        if !self.mark_entity_put(stable_id, context.reborrow()) {
+        // Test composite: `Simulation::mark_entity_put`.
+        let marked = match begin_mark_entity_put(
+            self.playfield_bounds(),
+            &mut self.substrate,
+            &self.interner,
+            &self.session,
+            &self.object_placement_scope,
+            &self.fog,
+            &mut self.lifecycle_test_events,
+            &mut self.houses,
+            &mut self.map,
+            &mut self.power_states,
+            &self.trigger_runtime,
+            stable_id,
+            context.reborrow(),
+        ) {
+            super::MarkPut::Done(ok) => ok,
+            super::MarkPut::Building(put) => {
+                for index in 0..put.linked_cell_count() {
+                    mark_building_cell_put(
+                        &mut self.substrate.occupancy,
+                        &mut self.substrate.entities,
+                        &mut self.substrate.call_follow_ups,
+                        &self.interner,
+                        &self.session,
+                        &self.object_placement_scope,
+                        &self.fog,
+                        &mut self.houses,
+                        &self.map,
+                        &mut self.power_states,
+                        &self.trigger_runtime,
+                        stable_id,
+                        &put,
+                        index,
+                        context.reborrow(),
+                    );
+                    self.apply_call_follow_ups(context.rules(), context.effects());
+                }
+                self.finish_building_put(stable_id, put, context.reborrow())
+            }
+        };
+        if !marked {
             if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
                 entity.lifecycle.in_limbo = true;
             }
@@ -488,11 +530,21 @@ impl Simulation {
         // (`0x006F6D8F`), behind its alive gate (`0x006F6D04`: a dead Techno
         // returns success before it).
         if techno_alive_on_entry {
-            #[cfg(feature = "phobos")]
+            let auto_death = self
+                .substrate
+                .entities
+                .get(stable_id)
+                .and_then(|entity| {
+                    self.interner
+                        .object_type(entity.type_ref(), context.rules())
+                })
+                .is_some_and(|object| object.phobos_auto_death().behavior.is_some());
             phobos_tracking_before_unlimbo(
                 &mut self.substrate.entities,
                 &self.substrate.phobos_limbo_control,
                 &mut self.houses,
+                auto_death,
+                &mut self.auto_death_objects,
                 stable_id,
             );
             house_added_to_game(
@@ -908,6 +960,12 @@ impl Simulation {
                 .is_some_and(|entity| entity.category() == EntityCategory::Structure)
         {
             for &viewer in fog_viewers(&self.session, &self.houses, &self.reveal_viewers).iter() {
+                let _seat = crate::sim::world::seat_map_walk(
+                    &self.session,
+                    &self.houses,
+                    context.terrain().or(self.map.resolved_terrain.as_ref()),
+                    viewer,
+                );
                 freeze_building_in_fog(
                     &mut self.substrate.entities,
                     &self.substrate.anims,
@@ -1064,6 +1122,7 @@ impl Simulation {
                 context.rules(),
             );
         }
+        self.refresh_building_walls(stable_id, context.rules(), false);
         // While Ares plays, BuildingClass_Put_DontSpawnSpotlight (1004EA10,
         // hook 0x441163) skips this: TechnoClass's Put hook built the light.
         if !context.rules.ares() {
@@ -1181,13 +1240,23 @@ impl Simulation {
                 ))
             })
         {
-            crate::sim::production::update_factory_queue(
-                self,
+            crate::sim::production::queue_factory_update(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                &self.type_tech_levels,
+                &mut self.production,
+                &self.session,
+                &self.debug_tools,
+                &mut self.houses,
+                &self.power_states,
+                &self.trigger_runtime,
+                &self.ext_modules,
                 rules,
                 owner,
                 category,
-                context.effects(),
             );
+            self.apply_call_follow_ups(rules, context.effects());
         }
         RevealOutcome::Revealed { logic_registered }
     }

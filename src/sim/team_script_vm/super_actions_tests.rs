@@ -406,3 +406,78 @@ fn ares_iron_curtain_action_matches_ai_mode_and_group() {
         assert!(sim.team_script_vm.teams[&team].advance_pending);
     }
 }
+
+/// `tools/ra2_ai_oracle/super_action.json`, game.exe's action 55
+/// (`0x006BE010`) run natively: a charged Super fires whatever the power
+/// (`0x006BE0E6..0x006BE0EB`), one nearly charged by its type's
+/// `RechargeTime=` waits. Native execution read no house field but the
+/// Supers vector (`house_reads`: +0x1A0, +0x1AC), so the replay's house runs
+/// with no power and must give the same answers. Fire_SW's first
+/// argument is the `Type=` (1), which names the Super at that index: a
+/// MultiMissile no house holds stands before the row's Super.
+#[test]
+fn ra2_iron_curtain_action_matches_native() {
+    let oracle: Value = serde_json::from_str(crate::test_fixture::text(
+        "tools/ra2_ai_oracle/super_action.json",
+    ))
+    .unwrap();
+    for mut row in oracle.as_array().unwrap().clone() {
+        assert_eq!(
+            row["house_reads"],
+            serde_json::json!([0x1A0, 0x1AC]),
+            "{}",
+            row["name"]
+        );
+        row["members"] = serde_json::json!([
+            { "rating": 0, "live": true, "joined": true, "aircraft": false }
+        ]);
+        row["only_enemy"] = Value::Bool(false);
+        row["output"] = 0.into();
+        row["drain"] = 100.into();
+        let own = row["supers"][0].take();
+        row["supers"] = serde_json::json!([
+            { "kind": 0, "recharge": 0, "charged": false, "granted": false, "start": -1, "left": 0 },
+            own
+        ]);
+        let Replay {
+            mut sim,
+            mut rules,
+            team,
+            ..
+        } = replay(&row, false);
+        rules.set_ra2_for_test(true);
+        AI_FIRE_LOG.set(Some(Vec::new()));
+        sim.team_action_iron_curtain(
+            team,
+            0,
+            &rules,
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+        let fired: Vec<_> = AI_FIRE_LOG
+            .take()
+            .unwrap()
+            .into_iter()
+            .filter_map(|event| match event {
+                AiFireEvent::Fire(id, cell) => Some((sim.interner.resolve(id).to_owned(), cell)),
+                _ => None,
+            })
+            .collect();
+        let expected: Vec<_> = row["fired"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|fire| {
+                let cell = |at: usize| u16::try_from(fire[1][at].as_u64().unwrap()).unwrap();
+                (format!("SW{}", int(&fire[0])), (cell(0), cell(1)))
+            })
+            .collect();
+        let name = &row["name"];
+        assert_eq!(fired, expected, "{name}");
+        assert_eq!(
+            sim.team_script_vm.teams[&team].advance_pending,
+            flag(&row["complete"]),
+            "{name}"
+        );
+    }
+}

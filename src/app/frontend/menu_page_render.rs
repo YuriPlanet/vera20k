@@ -386,6 +386,7 @@ pub(crate) fn paint_panel_statics(
     strings: &Strings,
     statics: [Option<PanelStatic<'_>>; 2],
     scale: crate::ui::shell::geom::ShellScale,
+    strip: RectPx,
 ) -> Vec<crate::render::shell_text::ShellTextDraw> {
     // The render holds `frontend` shared; the panel's tree is the one piece it
     // writes (a borrow flag, no lock).
@@ -417,6 +418,7 @@ pub(crate) fn paint_panel_statics(
     };
     let style = GuiStyle {
         reveal_of: Some(&reveal_of),
+        status_strip: Some(strip),
         ..Default::default()
     };
     let mut paint = HudPaint::default();
@@ -436,6 +438,25 @@ pub(crate) fn paint_panel_statics(
         style,
     );
     paint.texts
+}
+
+pub(crate) fn family_status_strip(
+    scale: crate::ui::shell::geom::ShellScale,
+    width: i32,
+    height: i32,
+) -> RectPx {
+    use crate::ui::shell::geom::{lower_strip_rect, right_panel_rects};
+
+    if scale.is_unscaled() {
+        lower_strip_rect(width, height)
+    } else {
+        let mut strip = scale.scale_rect(lower_strip_rect(800, 600));
+        if scale.is_anchored_right() {
+            strip.x = 0;
+            strip.w = right_panel_rects(800, 600).scaled(scale).top.x;
+        }
+        strip
+    }
 }
 
 /// Advance the showing family dialog's `0x71C` for this recomposition; the
@@ -490,6 +511,7 @@ pub(crate) fn active_page_title_text(
             crate::ui::movies_credits_shell::MOVIES_CREDITS_PAGE.title_key
         }
         ShellSlideKind::MovieList => crate::ui::movies_credits_shell::MOVIE_LIST_PAGE.title_key,
+        ShellSlideKind::Replays => crate::ui::replays_shell::PAGE.title_key,
         ShellSlideKind::Mods => crate::ui::mods_shell::PAGE.title_key,
         ShellSlideKind::Campaign => crate::ui::campaign_shell::CAMPAIGN_PAGE.title_key,
         ShellSlideKind::LoadSavedGame => saved_games.browser().map_or(
@@ -913,6 +935,7 @@ pub(crate) fn encode_family_page<R>(
         strings,
         [title, status],
         scale,
+        layout.lower_strip,
     ));
     // The column's widgets, then what goes over them, lane by lane: a
     // paint's own buffer where it alone holds the lane.
@@ -978,6 +1001,21 @@ pub(crate) fn encode_family_page<R>(
 mod tests {
     use super::*;
     use crate::ui::single_player_shell::SINGLE_PLAYER_PAGE;
+
+    #[test]
+    fn wide_options_status_spans_the_drawn_lower_strip() {
+        let page = crate::ui::shell::menu_page::compute_wide_layout(
+            &crate::ui::main_menu_dialogs::options::shell::OPTIONS_PAGE,
+            1920,
+            1080,
+        )
+        .unwrap();
+        assert!(page.scale.dialog_rect().x > 0);
+        assert_eq!(
+            family_status_strip(page.scale, 1920, 1080),
+            page.lower_strip
+        );
+    }
 
     #[test]
     fn the_wol_login_heading_comes_from_the_drawn_page() {

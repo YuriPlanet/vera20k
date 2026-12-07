@@ -597,6 +597,11 @@ impl OwnerVisibility {
         }
     }
 
+    /// Borrow the published row-major flags for presentation.
+    pub fn cell_flags(&self) -> &[u8] {
+        &self.cells
+    }
+
     /// The raw cell flags in row-major order.
     pub fn cells_raw(&self) -> Vec<u8> {
         self.cells.to_vec()
@@ -833,6 +838,13 @@ pub struct FogState {
     /// hashed, so it restarts at 0 after a load.
     #[serde(skip)]
     view_generation: u64,
+    /// A native regrowth writer ran during this scenario. The radar now
+    /// needs its retained pixel visibility instead of the current plane.
+    #[serde(skip)]
+    radar_regrowth: bool,
+    /// Full RefreshRadar requests issued by map and gap visibility writers.
+    #[serde(skip)]
+    radar_refreshes: std::collections::BTreeSet<InternedId>,
     /// Native CellClass::FoggedObjects vectors, keyed by viewer and cell. IDs
     /// may be shared across every cell in one building footprint.
     #[serde(default)]
@@ -1001,6 +1013,8 @@ impl FogState {
                 .filter(mine)
                 .collect(),
             view_generation: self.view_generation,
+            radar_regrowth: self.radar_regrowth,
+            radar_refreshes: Default::default(),
             fogged_object_cells: self
                 .fogged_object_cells
                 .iter()
@@ -2018,6 +2032,22 @@ impl FogState {
         self.view_generation
     }
 
+    pub fn radar_regrowth(&self) -> bool {
+        self.radar_regrowth
+    }
+
+    pub(crate) fn refresh_radar(&mut self, viewer: InternedId) {
+        self.radar_refreshes.insert(viewer);
+    }
+
+    pub(crate) fn has_radar_refreshes(&self) -> bool {
+        !self.radar_refreshes.is_empty()
+    }
+
+    pub(crate) fn take_radar_refreshes(&mut self) -> std::collections::BTreeSet<InternedId> {
+        std::mem::take(&mut self.radar_refreshes)
+    }
+
     /// Store a recorded native `Cell+0x12C` ground byte for `owner`: its
     /// `0x08`/`0x10` in [`GROUND_VISIBLE`]/[`GROUND_OPEN`], and its `0x08` as
     /// the mapped knowledge that [`cell_ground_mapped`] reads.
@@ -2963,23 +2993,63 @@ pub(crate) fn sight_border_cells(
     radius: i32,
     inner_height: i32,
 ) -> Vec<(u16, u16)> {
+    let mut cells = Vec::new();
+    sight_border_into(origin, radius, inner_height, &mut cells);
+    cells
+}
+
+/// [`sight_border_cells`] written over `cells`, and their bounds
+/// ([`CellBounds::of`]). The bounds come from the rings' extents
+/// ([`REVEAL_RING_EXTENTS`]) when no cell wraps round the coordinates,
+/// which keeps each cell at its centre plus its offset.
+fn sight_border_into(
+    origin: (u16, u16, i32),
+    radius: i32,
+    inner_height: i32,
+    cells: &mut Vec<(u16, u16)>,
+) -> Option<CellBounds> {
     let center = height_shifted_cell_origin(origin);
     let center = (center.0 as i16, center.1 as i16);
-    let end = REVEAL_RING_SIZES[radius.clamp(3, 11) as usize];
-    let start = if inner_height <= 0 {
+    let last_ring = radius.clamp(3, 11) as usize;
+    let first_ring = if inner_height <= 0 {
         0
     } else {
-        REVEAL_RING_SIZES[inner_height.min(8) as usize - 1]
+        inner_height.min(8) as usize
     };
-    REVEAL_SPIRAL[start..end]
-        .iter()
-        .map(|&(x, y)| {
+    let start = first_ring
+        .checked_sub(1)
+        .map_or(0, |ring| REVEAL_RING_SIZES[ring]);
+    let entries = &REVEAL_SPIRAL[start..REVEAL_RING_SIZES[last_ring]];
+    cells.clear();
+    cells.extend(entries.iter().map(|&(x, y)| {
+        (
+            center.0.wrapping_add(i16::from(x)) as u16,
+            center.1.wrapping_add(i16::from(y)) as u16,
+        )
+    }));
+    if entries.is_empty() {
+        return None;
+    }
+    let (min, max) = REVEAL_RING_EXTENTS[first_ring..=last_ring].iter().fold(
+        ((i8::MAX, i8::MAX), (i8::MIN, i8::MIN)),
+        |(min, max), &(ring_min, ring_max)| {
             (
-                center.0.wrapping_add(i16::from(x)) as u16,
-                center.1.wrapping_add(i16::from(y)) as u16,
+                (min.0.min(ring_min.0), min.1.min(ring_min.1)),
+                (max.0.max(ring_max.0), max.1.max(ring_max.1)),
             )
-        })
-        .collect()
+        },
+    );
+    let span = |at: i16, low: i8, high: i8| {
+        let (low, high) = (
+            i32::from(at) + i32::from(low),
+            i32::from(at) + i32::from(high),
+        );
+        (low >= 0 && high <= i32::from(i16::MAX)).then_some((low as u16, high as u16))
+    };
+    match (span(center.0, min.0, max.0), span(center.1, min.1, max.1)) {
+        (Some(x), Some(y)) => Some(CellBounds::from_corners((x.0, y.0), (x.1, y.1))),
+        _ => CellBounds::of(cells),
+    }
 }
 
 /// One Map567DA0 disc, in its original spiral order (duplicates included).
@@ -3077,6 +3147,39 @@ const REVEAL_SPIRAL: [(i8, i8); 369] = [
 ///
 /// RevealArea clamps at10; the shared Border567DA0 traversal reaches11.
 const REVEAL_RING_SIZES: [usize; 12] = [1, 9, 21, 37, 61, 89, 121, 161, 205, 253, 309, 369];
+
+/// Each ring's extent in [`REVEAL_SPIRAL`]: the least and the greatest
+/// `(dx, dy)` of its entries, ring 0 being the centre.
+const REVEAL_RING_EXTENTS: [((i8, i8), (i8, i8)); 12] = reveal_ring_extents();
+
+const fn reveal_ring_extents() -> [((i8, i8), (i8, i8)); 12] {
+    let mut extents = [((0, 0), (0, 0)); 12];
+    let (mut ring, mut start) = (0, 0);
+    while ring < REVEAL_RING_SIZES.len() {
+        let (mut min, mut max) = (REVEAL_SPIRAL[start], REVEAL_SPIRAL[start]);
+        let mut entry = start;
+        while entry < REVEAL_RING_SIZES[ring] {
+            let (x, y) = REVEAL_SPIRAL[entry];
+            if x < min.0 {
+                min.0 = x;
+            }
+            if y < min.1 {
+                min.1 = y;
+            }
+            if x > max.0 {
+                max.0 = x;
+            }
+            if y > max.1 {
+                max.1 = y;
+            }
+            entry += 1;
+        }
+        extents[ring] = (min, max);
+        start = REVEAL_RING_SIZES[ring];
+        ring += 1;
+    }
+    extents
+}
 
 /// Mirror/direction table for height-based LOS checks (RevealByHeight).
 ///
@@ -3535,6 +3638,15 @@ pub(crate) fn apply_gap_generator_sources_with_spy_sat(
     }
 }
 
+impl GapGeneratorSource {
+    pub(crate) fn covers(self, x: i32, y: i32) -> bool {
+        let dx = i64::from(x) - i64::from(self.rx as i16);
+        let dy = i64::from(y) - i64::from(self.ry as i16);
+        let edge = i64::from(self.radius) + 1;
+        self.radius > 0 && dx * dx + dy * dy < edge * edge
+    }
+}
+
 fn gap_footprint(generator: GapGeneratorSource, width: usize, height: usize) -> Vec<usize> {
     let (cx, cy, radius) = (
         i32::from(generator.rx as i16),
@@ -3544,11 +3656,10 @@ fn gap_footprint(generator: GapGeneratorSource, width: usize, height: usize) -> 
     if radius <= 0 {
         return Vec::new();
     }
-    let threshold = (radius + 1) * (radius + 1);
     let mut cells = Vec::new();
-    for y in (cy - radius).max(0)..=(cy + radius).min(height as i32 - 1) {
-        for x in (cx - radius).max(0)..=(cx + radius).min(width as i32 - 1) {
-            if (x - cx) * (x - cx) + (y - cy) * (y - cy) < threshold {
+    for y in cy.saturating_sub(radius).max(0)..=cy.saturating_add(radius).min(height as i32 - 1) {
+        for x in cx.saturating_sub(radius).max(0)..=cx.saturating_add(radius).min(width as i32 - 1) {
+            if generator.covers(x, y) {
                 cells.push(y as usize * width + x as usize);
             }
         }
@@ -3595,6 +3706,8 @@ pub(crate) fn publish_gap_generator_event(
     // admitted269 transition, including friendly events with no hostile cells.
     fog.note_map(viewer);
     fog.whole_map_revealed_owners.remove(&viewer);
+    // Both tails issue the full RefreshRadar (6FB44B/6FB728).
+    fog.refresh_radar(viewer);
     let width = usize::from(fog.width);
     let height = usize::from(fog.height);
     if let Some(vis) = fog.by_owner.get_mut(&viewer) {

@@ -1,5 +1,5 @@
 //! `asset export-model <NAME>`: a voxel unit as model art
-//! (`docs/picture-model-art.md`, "Model: NAME.glb"): `<out>/model/NAME.glb`
+//! (`docs/en/picture-model-art.md`, "Model: NAME.glb"): `<out>/model/NAME.glb`
 //! from `NAME.VXL`, `NAMETUR.VXL` and `NAMEBARL.VXL` and their HVAs (for the
 //! building gun GTGCANTUR, its barrel GTGCANBARL), and
 //! `<out>/model/NAME.mask.png` beside it when the unit has house colour.

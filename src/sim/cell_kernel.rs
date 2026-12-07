@@ -7,7 +7,10 @@ use crate::map::cell_index::NativeCellIdentity;
 use crate::map::resolved_terrain::NativeCellQuery;
 
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::intern::StringInterner;
+use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::OccupancyGrid;
 #[cfg(any(test, feature = "test-support"))]
 use crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS;
@@ -30,12 +33,91 @@ const INFANTRY_ALTERNATE_SEQUENCE: [[u8; 4]; 4] =
 
 /// Native480510's overlay prefix returns here or continues through the
 /// corresponding Building/Gate object-list arm. Direction is read only by
-/// those continuations; the supported overlay-only queries need no direction.
+/// those continuations; overlay-only queries need no direction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum WallConnectionStep {
     Return(bool),
-    GdiBuildings,
-    NodBuildings,
+    Buildings(WallFamily),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WallFamily {
+    Gdi,
+    Nod,
+}
+
+/// BuildingType identities read by Cell480510 and Building Unlimbo/Limbo.
+/// One type can fill several rules slots.
+pub(crate) struct WallBuildingRoles {
+    pub tower: bool,
+    pub gdi_ew: bool,
+    pub gdi_ns: bool,
+    pub nod_ew: bool,
+    pub nod_ns: bool,
+}
+
+impl WallBuildingRoles {
+    pub(crate) fn for_type(rules: &RuleSet, type_id: &str) -> Self {
+        let types = &rules.general.building_types;
+        let matches = |name: &Option<String>| {
+            name.as_deref()
+                .is_some_and(|name| name.eq_ignore_ascii_case(type_id))
+        };
+        Self {
+            tower: matches(&types.wall_tower),
+            gdi_ew: matches(&types.gdi_gate_one),
+            gdi_ns: matches(&types.gdi_gate_two),
+            nod_ew: matches(&types.nod_gate_one),
+            nod_ns: matches(&types.nod_gate_two),
+        }
+    }
+}
+
+/// The live ground list for the building continuations at 0x0048055F and 0x004805BF.
+#[derive(Clone, Copy)]
+pub(crate) struct WallBuildings<'a> {
+    pub occupancy: &'a OccupancyGrid,
+    pub entities: &'a EntityStore,
+    pub interner: &'a StringInterner,
+    pub rules: &'a RuleSet,
+}
+
+impl crate::sim::world::ObjectSubstrate {
+    pub(crate) fn wall_buildings<'a>(
+        &'a self,
+        interner: &'a StringInterner,
+        rules: &'a RuleSet,
+    ) -> WallBuildings<'a> {
+        WallBuildings {
+            occupancy: &self.occupancy,
+            entities: &self.entities,
+            interner,
+            rules,
+        }
+    }
+}
+
+impl WallBuildings<'_> {
+    pub(crate) fn connects(self, cell: (u16, u16), family: WallFamily, east_west: bool) -> bool {
+        let Some(occupants) = self.occupancy.get(cell.0, cell.1) else {
+            return false;
+        };
+        occupants
+            .iter_layer(MovementLayer::Ground)
+            .filter(|occupant| occupant.is_building)
+            .filter_map(|occupant| self.entities.get(occupant.entity_id))
+            .filter(|building| building.is_alive())
+            .filter_map(|building| self.interner.try_resolve(building.type_ref()))
+            .any(|type_id| {
+                let roles = WallBuildingRoles::for_type(self.rules, type_id);
+                match (family, east_west) {
+                    (WallFamily::Gdi, true) => roles.tower || roles.gdi_ew,
+                    (WallFamily::Gdi, false) => roles.tower || roles.gdi_ns,
+                    (WallFamily::Nod, true) => roles.nod_ew,
+                    (WallFamily::Nod, false) => roles.nod_ns,
+                }
+            })
+    }
 }
 
 /// `CellClass::IsWallConnectableInDirection @ 0x00480510..0x00480622`.
@@ -49,27 +131,29 @@ pub(crate) enum WallConnectionStep {
 /// The physical ordered registry readers, rather than key-minus-one, own IDs.
 ///
 /// All negative-type LOS/Bullet/bounce/Spark callers and CAFNCB203 cleanup
-/// resolve in this prefix. The distinct Building/Gate continuations stay
-/// explicit rather than pretending this is a whole-function port.
+/// resolve in this prefix. Named wall updates continue through the neighbor's
+/// ground building list when the overlay alone did not connect.
 ///
 /// `overlays` is the OverlayType array a game read the Ares way (`ares`, the
 /// caller's `rules.ares_form()`) tests instead of the three literals; `None`
 /// (a caller or fixture without one) keeps them. Only the `requested == -1`
-/// query reads either.
+/// query reads either. `npatch` is the NPatch `OverlayWalls=` list when NPatch
+/// plays; its entries join the wall set, including the fourth side's wall.
 pub(crate) fn wall_connection_step(
     stored: i32,
     requested: i32,
     overlays: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     ares: bool,
+    npatch: Option<&crate::rules::ruleset::GeneralBuildingTypes>,
 ) -> WallConnectionStep {
     if stored != -1 && stored == requested {
         WallConnectionStep::Return(true)
     } else if requested == -1 {
-        WallConnectionStep::Return(any_wall_overlay(stored, overlays, ares))
+        WallConnectionStep::Return(any_wall_overlay(stored, overlays, ares, npatch))
     } else {
         match requested {
-            0 | 2 => WallConnectionStep::GdiBuildings,
-            26 => WallConnectionStep::NodBuildings,
+            0 | 2 => WallConnectionStep::Buildings(WallFamily::Gdi),
+            26 => WallConnectionStep::Buildings(WallFamily::Nod),
             _ => WallConnectionStep::Return(false),
         }
     }
@@ -81,7 +165,17 @@ fn any_wall_overlay(
     stored: i32,
     overlays: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     ares: bool,
+    npatch: Option<&crate::rules::ruleset::GeneralBuildingTypes>,
 ) -> bool {
+    // NPatch `[General] OverlayWalls=`: the four side wall overlays and any
+    // later ordinary wall entries answer true in this query.
+    if let Some(npatch) = npatch
+        && u8::try_from(stored)
+            .ok()
+            .is_some_and(|id| npatch.is_wall_overlay(id))
+    {
+        return true;
+    }
     // Ares 3.0 CellClass_AttachesToNeighbourOverlay 10015740 (hook
     // 0x480534): a nonnegative index whose OverlayType is `Wall=yes`
     // (0x480549), so sandbags, fences and the Kremlin wall count too;
@@ -515,7 +609,7 @@ mod tests {
                 let stored = i32::try_from(row["stored"].as_i64().unwrap()).unwrap();
                 let requested = i32::try_from(row["requested"].as_i64().unwrap()).unwrap();
                 assert_eq!(
-                    wall_connection_step(stored, requested, None, false),
+                    wall_connection_step(stored, requested, None, false, None),
                     WallConnectionStep::Return(row["returned_low_byte"].as_u64().unwrap() != 0),
                     "original480510 query {row}"
                 );
@@ -535,7 +629,7 @@ mod tests {
             ),
             None,
         );
-        let any_wall = |stored| wall_connection_step(stored, -1, Some(&overlays), true);
+        let any_wall = |stored| wall_connection_step(stored, -1, Some(&overlays), true, None);
         assert_eq!(any_wall(0), WallConnectionStep::Return(true));
         assert_eq!(any_wall(1), WallConnectionStep::Return(false));
         // GAWALL's index without `Wall=yes` is no wall here.
@@ -543,8 +637,26 @@ mod tests {
         assert_eq!(any_wall(-1), WallConnectionStep::Return(false));
         // A requested type still takes the stock arms.
         assert_eq!(
-            wall_connection_step(0, 2, Some(&overlays), true),
-            WallConnectionStep::GdiBuildings
+            wall_connection_step(0, 2, Some(&overlays), true, None),
+            WallConnectionStep::Buildings(WallFamily::Gdi)
+        );
+    }
+
+    #[test]
+    fn npatch_any_wall_query_reads_overlay_walls() {
+        let mut gates = crate::rules::ruleset::GeneralBuildingTypes::default();
+        gates.overlay_walls = vec![2, 26, 243, 250, 251];
+        assert_eq!(
+            wall_connection_step(250, -1, None, false, Some(&gates)),
+            WallConnectionStep::Return(true)
+        );
+        assert_eq!(
+            wall_connection_step(251, -1, None, false, Some(&gates)),
+            WallConnectionStep::Return(true)
+        );
+        assert_eq!(
+            wall_connection_step(252, -1, None, false, Some(&gates)),
+            WallConnectionStep::Return(false)
         );
     }
 

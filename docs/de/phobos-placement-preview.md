@@ -1,0 +1,68 @@
+---
+layout: default
+title: "Optionale Phobos-Platzierungsvorschau"
+lang: de
+---
+
+# Optionale Phobos-Platzierungsvorschau
+
+*Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
+
+Ein Build mit `--features phobos` ist nötig, um die Grafik eines Gebäudes auf dem Platzierungsraster zu zeichnen. Die Funktion folgt den Phobos `BuildingTypeExt`-Platzierungsfeldern und ihren beiden Hooks: `TacticalClass_DrawPlacement_PlacementPreview @ 0x6D528A` (`src/Ext/BuildingType/Hooks.cpp`) und `CellClass_Draw_It_SetPlacementGridTranslucency @ 0x47EFAE`.
+
+Die Vorschau benötigt drei Schalter gleichzeitig: den globalen Regel `[AudioVisual] PlacementPreview=yes`, den Client `[Phobos] ShowPlacementPreview=yes` und den eigenen Gebäudetyp `PlacementPreview=yes` (Standard: ja).
+
+```ini
+[Phobos]                          ; RA2MD.INI, imported into VERA.INI
+ShowPlacementPreview=yes          ; source default yes
+
+[AudioVisual]
+PlacementPreview=no               ; source default no
+PlacementPreview.Translucency=75  ; 0|25|50|75, default 75
+PlacementGrid.Translucency=0      ; 0|25|50|75, default 0
+PlacementGrid.TranslucencyWithPreview= ; default = PlacementGrid.Translucency
+
+[SOMEBUILDING]
+PlacementPreview=yes                    ; default yes
+PlacementPreview.Shape=                 ; .shp name, `~~~` takes the theater suffix
+PlacementPreview.ShapeFrame=            ; integer; default 0, or the buildup's last frame
+PlacementPreview.Offset=0,-15,1         ; X,Y,Z leptons (X/Y are pixels)
+PlacementPreview.Remap=yes              ; default yes
+PlacementPreview.Palette=               ; palette file name (as written) used when Remap=no
+PlacementPreview.Translucency=          ; 0|25|50|75; unset inherits the global
+```
+
+Die oben genannten b36-Namen ersetzen die älteren `BuildingPlacementGrid.TranslucentLevel`, `BuildingPlacementPreview.DefaultTranslucentLevel`, `PlacementPreview.Show` und `PlacementPreview.TranslucentLevel`. Es werden nur die b36-Schlüssel gelesen. `ShowBuildingPlacementPreview` wird ebenfalls durch `ShowPlacementPreview` ersetzt.
+
+## Bild und Palette
+
+`PlacementPreview.Shape` benennt ein SHP; `~~~` im Namen wird durch die aktive Theatererweiterung ersetzt und `.shp` wird angehängt, wenn es fehlt, passend zu `TheaterSpecificSHP::Read`. Ohne eine nutzbare Form wird das `Buildup=` SHP des Gebäudes bei `Frames / 2 - 1` (dem letzten Aufbaurahmen vor seiner Schattenhälfte) verwendet; ohne Aufbau wird der Frame 0 der Karosserie-SHP verwendet. `PlacementPreview.ShapeFrame=` überschreibt diesen Frame.
+
+`Remap=yes` (Standard) zeichnet mit der Theatereinheitspalette plus dem Farbverlauf des platzierenden Hauses, wie die Gebäudeschublade. `Remap=no` verwendet beim Laden `PlacementPreview.Palette=`, ansonsten die Einheitenpalette. Eine fehlende Form oder Palette fällt genau wie oben zurück.
+
+Die Vorschau wird auf `Cell2Coord(cell, floor + Offset.Z)` zentriert, auf den Bildschirm projiziert und dann um `Offset.X/Y` Pixel verschoben. Die Zelle ist der Fundamentursprung: Die `0x88095C` Mitte des Hakens plus `0x880960` Versatz entspricht dem von `tools/spatial_oracle/placement_render.py` aufgezeichneten Markierungsursprung, der derselbe ist, den `BuildingPlacementPreview.rx/ry` VERA bereits berechnet hat. Seine Transluzenz ist der Wert pro Typ, sonst `[AudioVisual] PlacementPreview.Translucency`.
+
+## Raster und Zeichnung
+
+`PlacementGrid.Translucency` gilt, während ein Gebäude platziert wird. `PlacementGrid.TranslucencyWithPreview` ersetzt es, wenn sowohl `PlacementPreview` als auch `ShowPlacementPreview` aktiviert sind, auch wenn das aktuelle Gebäude `PlacementPreview=no` festlegt (der native Grid-Hook konsultiert den Typ nicht). Die Werte verwenden die native Zuordnung 0/25/50/75 (0 = undurchsichtig, 25 = 75 % Deckkraft, 50 = 50 %, 75 = 25 %).
+
+Der Geist wird nach den PLACE-Zellen im Platzierungsdurchgang durch das vorhandene alpha-gemischte Oberflächenmaterial übermittelt. Der Strip-Cache ist pro Spiel und nach Typ, erstellter Form/Palette und Platzierungshausfarbe codiert.
+
+## Wo VERA20K es besitzt
+
+- `rules/phobos_placement_preview.rs` – der `Translucency` Wert (über die gemeinsame Animationstransluzenztabelle) und `[AudioVisual]` globale Werte.
+- `rules/object_type.rs` – die Felder pro Gebäudetyp `PlacementPreview*`.
+- `rules/ruleset.rs` – unveränderlicher Projektions- und Konfigurations-Hash.
+- `app/persistence/phobos_settings.rs` – der `[Phobos]` Client wechselt.
+- `app/presentation/placement_preview.rs` – SHP-/Palettenauflösung, Cache und Bildschirmpunkt. Die Einheitenpalette stammt vom Theaterbesitzer (`map::theater::load_theater_unit_and_iso_palettes`) und die Aufbaudateien von `render::sprite_atlas::buildup_shp_candidates`.
+- `app/presentation/render/build_instances.rs` / `draw_passes.rs` – Raster-Alpha und der Vorschaudurchlauf.
+
+## Reste
+
+- Die Vorschau verwendet die Theatereinheitenpalette für `Remap=yes`; ein Gebäude, dessen native Schublade eine separate zusätzliche Gebäudepalette auswählt, wird nicht reproduziert.
+- Die Bodenhöhe ergibt sich aus der vorzeichenbehafteten Ebene der Platzierungszelle. Brückendecks und ungewöhnliche höhenkorrigierte Zellen werden nicht separat abgefragt.
+- `ShapeFrame` wird an den letzten Frame des geladenen SHP geklemmt; die native Klemme ermöglicht ein Überschreiten des letzten Frames.
+- Der Geist zeichnet nur das Rumpf-/Aufbaubild; Startnummern, Aufbauanimationen, Schatten und eingebettete Schatten sind nicht Teil der Platzierungsvorschau.
+- Der Client-Switch folgt standardmäßig der Quelle (`yes`); im UI-Dokument steht `no`. Die globalen Regeln sind weiterhin standardmäßig auf `no` eingestellt, daher müssen beide aktiviert sein.
+- gamemd zeichnet die automatischen Wandfüllmarkierungen (`0x6D5730`/`0x6D59D0`/`0x6D5C50`) nach dem `0x6D528A`-Hook; VERA zeichnet die Vorschau nach jeder PLACE-Zelle, die sich nur beim Platzieren von Wänden unterscheidet.
+- Noch gibt es keinen Test, der die Vorschaubild-, Frame- oder Palettenauswahl mit Retail-Ressourcen oder nativer Ausgabe vergleicht.

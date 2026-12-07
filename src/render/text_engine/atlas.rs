@@ -18,6 +18,7 @@ pub(crate) struct GlyphKey {
     pub(crate) font: u16,
     pub(crate) coords: u16,
     pub(crate) glyph: u16,
+    pub(crate) smooth: bool,
     /// Pixel size in 1/[`SIZE_STEPS`] px.
     pub(crate) size: u32,
     /// Horizontal offset in 1/[`SUBPIXEL_STEPS`] px.
@@ -230,6 +231,7 @@ mod tests {
             font: 0,
             coords: 0,
             glyph,
+            smooth: false,
             size: 16 * 16,
             subpixel: 0,
             native: 0,

@@ -143,7 +143,10 @@ impl TacticalCaptureSession {
                         "undeploying_6e2": leaf.deploy_reverse_active(),
                         "landing_for_deploy_134": entity.landing_for_deploy(),
                         "deploy_anim_130": animation, "stage_f8": entity.native_stage().value(),
-                        "body_counter_538": entity.body_frame_counter,
+                        "body_counter_538": sim
+                            .entities()
+                            .body_frame_counter(entity.stable_id())
+                            .unwrap_or_default(),
                         "current_weapon_138": entity.current_weapon_number(),
                         "current_turret_124": entity.current_turret_index()})
                 });
@@ -181,7 +184,11 @@ impl TacticalCaptureSession {
                     "voxel_gun": {
                         "facing": entity.body_facing_current(sim.session().binary_frame()),
                         "elevation": entity.barrel_elevation().current(sim.session().binary_frame()),
-                        "hva_counter": entity.turret_anim_frame.frame(),
+                        "hva_counter": sim
+                            .entities()
+                            .turret_anim_frame(entity.stable_id())
+                            .unwrap_or_default()
+                            .frame(),
                         "recoil": entity.voxel_recoil().0,
                         "recoil_active": entity.voxel_recoil().1
                     }}))
@@ -233,7 +240,10 @@ impl TacticalCaptureSession {
                     "health": entity.health.current(), "active": entity.is_active(),
                     "veterancy_raw_bits": entity.veterancy.raw().bits(),
                     "veterancy_rank_cache": entity.veterancy.rank_cache(),
-                    "elite_flash_frames": entity.flashing.frames(),
+                    "elite_flash_frames": sim
+                        .entities()
+                        .flashing(id)
+                        .map_or(0, |flashing| flashing.frames()),
                     "object_alive": entity.is_object_alive(),
                     "in_limbo": entity.lifecycle.in_limbo(), "dying": entity.death.is_dying(),
                     // Techno +0x1C8, the offline latch (`sim::powered_unit`).
@@ -272,8 +282,11 @@ impl TacticalCaptureSession {
                     || profile.observe_temporal == Some(true)
                     || profile.observe_cloak == Some(true)
                 {
-                    observation["fire"] =
-                        fire_observation(entity, sim.session().binary_frame() as i32);
+                    observation["fire"] = fire_observation(
+                        sim.entities(),
+                        entity,
+                        sim.session().binary_frame() as i32,
+                    );
                 }
                 if profile.observe_temporal == Some(true) {
                     observation["temporal"] = temporal_observation(entity);
@@ -314,7 +327,7 @@ impl TacticalCaptureSession {
                                 entity, object, sim.entities(), rules, sim.interner())
                                 .map(|weapon| weapon.id.as_str()),
                             "turret_offset": crate::sim::combat::fire_coord::firer_art(rules, object)
-                                .map_or(0, |art| art.turret_offset),
+                                .map_or(0, |art| art.turret_offset[0]),
                             "rocking_angles_fixed_bits": entity.rocking.as_ref().map(|rocking| [
                                 rocking.angle_sideways().to_bits(), rocking.angle_forwards().to_bits()]),
                         })

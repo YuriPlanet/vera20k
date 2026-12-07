@@ -300,15 +300,28 @@ fn query_flight_predicate(
     )>,
     high: bool,
 ) -> bool {
+    flight_predicate_with(entity, rules_context, high, || {
+        queried_flight_height(entity, cells)
+    })
+}
+
+/// [`is_high_flying_in_query`] (`high`) or [`is_low_flying_in_query`] with
+/// the height [`queried_flight_height`] gives from `height`, which runs only
+/// when the predicate reads it: a caller asking again may keep the height.
+pub(crate) fn flight_predicate_with(
+    entity: &crate::sim::game_entity::GameEntity,
+    rules_context: Option<(
+        &crate::rules::ruleset::RuleSet,
+        &crate::sim::intern::StringInterner,
+    )>,
+    high: bool,
+    height: impl FnOnce() -> i32,
+) -> bool {
     if let Some(moving) = missile_flight_override(entity, rules_context) {
         // Aircraft41B920 returns moving; Aircraft41B980 returns !moving.
         return moving == high;
     }
-    object_flight_predicate(
-        entity.lifecycle.cell_marked(),
-        || queried_flight_height(entity, cells),
-        high,
-    )
+    object_flight_predicate(entity.lifecycle.cell_marked(), height, high)
 }
 
 /// Shared Object virtual+50/+54 (5F6B60/5F6B90), after class overrides.

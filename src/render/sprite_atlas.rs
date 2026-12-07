@@ -48,10 +48,7 @@ pub(crate) use loading::SpriteAtlasLoadingJob;
 mod prepare;
 pub(crate) use prepare::prepare_sprite_atlas;
 
-#[cfg(any(
-    all(test, tests_render_s_z),
-    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
-))]
+#[cfg(any(all(test, tests_render_s_z), picture_budget))]
 #[path = "sprite_atlas_budget.rs"]
 mod budget;
 
@@ -167,7 +164,7 @@ fn collect_building_make_asset_requests(
         let count = match make_frame_counts.get(&make_key) {
             Some(&count) => count,
             None => {
-                // VERA-only, experimental (docs/picture-model-art.md): beside
+                // VERA-only, experimental (docs/en/picture-model-art.md): beside
                 // a declared Picture=, Buildup= names a picture whose frames
                 // are counted from its header; the SHP is never opened.
                 let picture = pictures.as_deref_mut().and_then(|routes| {
@@ -291,7 +288,7 @@ fn register_building_anim(
 ) {
     let upper = anim_type.to_ascii_uppercase();
     if !scanned.contains_key(&upper) {
-        // VERA-only, experimental (docs/picture-model-art.md): a declared
+        // VERA-only, experimental (docs/en/picture-model-art.md): a declared
         // picture's frames are counted from its header; its SHP is never
         // opened.
         match pictures.and_then(|routes| routes.anim_frames(anim_type)) {
@@ -646,6 +643,7 @@ impl ShpPalettes {
                 .max(SHP_PALETTE_ROWS)
                 .min(max_rows);
             let texture = device.create_texture(&wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
                 label: Some("SHP atlas palette rows"),
                 size: wgpu::Extent3d {
                     width: 256,
@@ -813,9 +811,9 @@ pub struct SpriteAtlas {
     /// The browser build's: its picture pages within a fixed GPU byte
     /// budget, frames drawn in when drawn and the pages drawn longest ago
     /// emptied (`sprite_atlas_budget.rs`). Its pages are among `pages`.
-    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    #[cfg(picture_budget)]
     picture_budget: budget::PictureBudget,
-    /// VERA-only, experimental (`docs/zoom-one-pass.md`): VERA's HD art
+    /// VERA-only, experimental (`docs/en/zoom-one-pass.md`): VERA's HD art
     /// pages of SHP frames ([`Self::bind_hd_art`]); `Some(None)` once a look
     /// found no pack. Their pages are among `pages`.
     hd: Option<Option<crate::render::hd_art::ShpHd>>,
@@ -828,7 +826,7 @@ pub struct SpriteAtlas {
     /// found no page. A refresh draws only frames missing here.
     picture_frames:
         HashMap<crate::render::picture_atlas::PictureFrameId, Option<PictureFramePlace>>,
-    /// VERA-only, experimental (`docs/zoom-one-pass.md`): the picture
+    /// VERA-only, experimental (`docs/en/zoom-one-pass.md`): the picture
     /// frames of art above 1x at their own resolution, streamed onto HD
     /// pages among `pages` while the camera zooms in
     /// ([`Self::stream_pictures`]).
@@ -909,7 +907,7 @@ impl SpriteAtlas {
             growth_indices: HashMap::new(),
             palettes,
             picture_pages: HashSet::new(),
-            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            #[cfg(picture_budget)]
             picture_budget: budget::PictureBudget::new(
                 budget::budget_bytes(),
                 crate::render::picture_atlas::BROWSER_PAGE_SIDE,
@@ -922,7 +920,7 @@ impl SpriteAtlas {
         }
     }
 
-    /// VERA-only, experimental (`docs/picture-model-art.md`): add the new
+    /// VERA-only, experimental (`docs/en/picture-model-art.md`): add the new
     /// frames of `pictures` on picture pages of their own, each frame once at
     /// game pixels with its zoom-out mip level (`render::picture_zoom`), and
     /// its keys, placed as SHP frames, from those frames or the ones the
@@ -944,7 +942,7 @@ impl SpriteAtlas {
             keys,
             ramps,
             hd_sources,
-            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            #[cfg(picture_budget)]
             redraw,
         } = pictures;
         let max_side = device.limits().max_texture_dimension_2d;
@@ -954,7 +952,7 @@ impl SpriteAtlas {
         // The browser build streams nothing at its own resolution (its
         // `hd_sources` are empty): it keeps each file to draw its frames
         // again from once the picture budget emptied their page.
-        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        #[cfg(picture_budget)]
         for (file, bytes, canvas) in redraw {
             self.picture_budget.add_source(file, bytes, canvas);
         }
@@ -965,10 +963,9 @@ impl SpriteAtlas {
             batch.write_picture_ramps(queue, &ramps);
         }
         let new: Vec<_> = frames.iter().map(|(id, _)| id.clone()).collect();
-        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        #[cfg(not(picture_budget))]
         {
-            let mut pages =
-                crate::render::picture_atlas::pack_picture_pages(frames, max_side).into_iter();
+            let mut pages = crate::render::picture_atlas::pack_picture_pages(frames, max_side);
             while let Some(page) = pages.next() {
                 let index = self.pages.len();
                 let Ok(page_byte) = u8::try_from(index) else {
@@ -977,8 +974,9 @@ impl SpriteAtlas {
                         page.frames.len()
                     );
                     // Every file left out, this page's and the later ones'.
+                    let rest: Vec<_> = pages.by_ref().collect();
                     let files: std::collections::BTreeSet<&str> = std::iter::once(&page)
-                        .chain(pages.as_slice())
+                        .chain(&rest)
                         .flat_map(|page| &page.frames)
                         .map(|(frame, _)| frame.id.file.as_str())
                         .collect();
@@ -1022,7 +1020,7 @@ impl SpriteAtlas {
                 );
             }
         }
-        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        #[cfg(picture_budget)]
         self.add_budget_pictures(device, queue, batch, frames);
         // A new frame no page took (too large, or no page left) draws nothing.
         for id in new {
@@ -1049,16 +1047,16 @@ impl SpriteAtlas {
             };
             #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
             self.picture_stream.add_key(&key.key, &key.frame, &entry);
-            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            #[cfg(picture_budget)]
             self.picture_budget.add_key(&key.key, &key.frame);
             self.entries.insert(key.key.clone(), entry);
         }
     }
 
-    /// The browser build's: put the new picture `frames` on the picture
-    /// budget's pages, each while the budget has room, else on the blank
-    /// page until it is drawn (`sprite_atlas_budget.rs`).
-    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    /// The picture budget's builds: put the new picture `frames` on its
+    /// pages, each while the budget has room, else on the blank page until
+    /// it is drawn (`sprite_atlas_budget.rs`).
+    #[cfg(picture_budget)]
     fn add_budget_pictures(
         &mut self,
         device: &wgpu::Device,
@@ -1084,17 +1082,43 @@ impl SpriteAtlas {
             frames: &mut self.picture_frames,
         };
         let (count, mut on_pages) = (frames.len(), 0);
-        for (id, frame) in frames {
-            let place =
+        // A phone's staging copies of the page uploads, retired a page's
+        // worth at a time (`retire_page_upload`).
+        #[cfg(target_os = "android")]
+        let mut staged = 0u64;
+        for (id, mut frame) in frames {
+            // As the budget draws a frame again (`redraw_page_sprites`): a
+            // house layer without a house-colour texel goes on a page
+            // without one.
+            crate::render::picture_atlas::drop_empty_house_layer(&mut frame.sprite);
+            // The zoomed camera streams the frame at its own resolution.
+            #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+            self.picture_stream
+                .add_frame(&id, frame.sprite.origin, frame.sprite.size);
+            let placed =
                 self.picture_budget
                     .add_frame(&gpu, &mut atlas, &id, frame.canvas, &frame.sprite);
             drop(frame);
-            if let Some(place) = place {
+            if let Some((place, uploaded)) = placed {
+                #[cfg(target_os = "android")]
+                if uploaded > 0 {
+                    staged += uploaded;
+                    if staged >= 32 << 20 {
+                        crate::render::picture_zoom::retire_page_upload(device, queue);
+                        staged = 0;
+                    }
+                }
+                #[cfg(not(target_os = "android"))]
+                let _ = uploaded;
                 if Some(place.page) != self.picture_budget.blank() {
                     on_pages += 1;
                 }
                 atlas.frames.insert(id, Some(place));
             }
+        }
+        #[cfg(target_os = "android")]
+        if staged > 0 {
+            crate::render::picture_zoom::retire_page_upload(device, queue);
         }
         log::info!(
             "Sprite atlas pictures: {count} new frames, {on_pages} on pages, the rest drawn in \
@@ -1115,7 +1139,7 @@ impl SpriteAtlas {
     /// The returned entry includes a `page` field identifying which atlas page
     /// holds this sprite's texture data.
     ///
-    /// VERA-only, experimental (`docs/zoom-one-pass.md`): while the camera
+    /// VERA-only, experimental (`docs/en/zoom-one-pass.md`): while the camera
     /// zooms in, a picture frame of art above 1x on an HD page
     /// ([`Self::stream_pictures`]) is drawn from there, and one not there
     /// yet is asked for; while [`Self::bind_hd_art`] has VERA's HD art on, a
@@ -1134,7 +1158,7 @@ impl SpriteAtlas {
         // The browser build's picture budget: a picture frame drawn from the
         // blank page is drawn in by the next frame's hook, and the page of
         // one drawn from a page was drawn now (`sprite_atlas_budget.rs`).
-        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        #[cfg(picture_budget)]
         if let Some(entry) = self.entries.get(key) {
             self.picture_budget.drawn(key, entry);
         }
@@ -1146,7 +1170,7 @@ impl SpriteAtlas {
     /// before it is drawn, as a draw ([`Self::get`]) would ask for it. For
     /// frames each drawn once, such as a building's build-up, which a read
     /// at their draw would always miss (`sprite_atlas_budget.rs`).
-    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    #[cfg(picture_budget)]
     pub fn want(&self, key: &ShpSpriteKey) {
         self.picture_budget.want(key);
     }
@@ -1155,15 +1179,15 @@ impl SpriteAtlas {
     /// `type_id` is about to be drawn (a factory's product nearly built), so
     /// those on a page stay there and the rest are read
     /// (`sprite_atlas_budget.rs`).
-    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    #[cfg(picture_budget)]
     pub fn warm_type(&self, type_id: &str) {
         self.picture_budget.warm_type(type_id);
     }
 
-    /// VERA-only, experimental (`docs/zoom-one-pass.md`): whether this
+    /// VERA-only, experimental (`docs/en/zoom-one-pass.md`): whether this
     /// frame's SHP frames are drawn from VERA's HD art pack
-    /// (`render::hd_art::ShpHd`): `on` while the battlefield draws zoomed in
-    /// with HD art on. On, [`Self::get`] hands out the HD page entry of every
+    /// (`render::hd_art::ShpHd`): `on` while the battlefield draws at 100% or
+    /// zoomed in with HD art on. On, [`Self::get`] hands out the HD page entry of every
     /// frame the pack has art for, and the frames asked for since the last
     /// call that have not been looked at are read from the pack (a few a
     /// frame) and put on the HD pages. Off, every entry is the 1x one. Called
@@ -1209,7 +1233,7 @@ impl SpriteAtlas {
         );
     }
 
-    /// VERA-only, experimental (docs/hd-art.md "Voxel pictures"): the
+    /// VERA-only, experimental (docs/en/hd-art.md "Voxel pictures"): the
     /// frame's hook for HD art's pictures of voxel units, `on` as
     /// [`Self::bind_hd_art`]'s. `vxl` gives a VXL image's file and `ramps`
     /// the house ramps the pictures read (`picture_atlas::ramp_strip`).
@@ -1219,7 +1243,6 @@ impl SpriteAtlas {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         batch: &BatchRenderer,
-        camera_zoom: f32,
         on: bool,
         vxl: impl Fn(&str) -> Option<SharedBytes>,
         ramps: impl FnOnce() -> Option<Vec<u8>>,
@@ -1236,7 +1259,6 @@ impl SpriteAtlas {
             batch,
             &mut self.pages,
             &mut self.picture_pages,
-            camera_zoom,
             on,
             vxl,
         );
@@ -1250,7 +1272,7 @@ impl SpriteAtlas {
         self.hd_voxels.as_ref()?.as_ref()
     }
 
-    /// VERA-only, experimental (`docs/zoom-one-pass.md`, "picture
+    /// VERA-only, experimental (`docs/en/zoom-one-pass.md`, "picture
     /// streaming"): the frame's picture streaming hook, once a frame before
     /// the world's instances are built (after `begin_model_frame`). With the
     /// world camera's zoom (`camera_zoom`) above 1, the picture frames
@@ -1269,7 +1291,7 @@ impl SpriteAtlas {
     ) {
         // The browser build draws in the picture frames drawn from the blank
         // page since the last call (`sprite_atlas_budget.rs`).
-        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        #[cfg(picture_budget)]
         self.picture_budget.frame(
             &budget::Gpu {
                 device,
@@ -1290,7 +1312,7 @@ impl SpriteAtlas {
             &mut self.pages,
             &mut self.picture_pages,
             &self.entries,
-            camera_zoom,
+            camera_zoom > 1.0,
         );
     }
 
@@ -1350,13 +1372,13 @@ impl SpriteAtlas {
         self.pages.get(idx)
     }
 
-    /// VERA-only, experimental (`docs/picture-model-art.md`): the page
+    /// VERA-only, experimental (`docs/en/picture-model-art.md`): the page
     /// [`Self::install_model_page`] holds, if any.
     pub(crate) fn model_page(&self) -> Option<usize> {
         self.model_page
     }
 
-    /// VERA-only, experimental (`docs/picture-model-art.md`): hold `texture`,
+    /// VERA-only, experimental (`docs/en/picture-model-art.md`): hold `texture`,
     /// a frame's render target of declared models (`render::model_draw`), as
     /// an RGBA page drawn by the SHP blitters' RGBA source mode; it replaces
     /// the one held before at the same index. None when no page index is left.
@@ -2630,7 +2652,7 @@ fn insert_new_object_keys(
                         )
                     })
                     .and_then(|set| set.infantry_actions());
-                // VERA-only, experimental (docs/picture-model-art.md): the
+                // VERA-only, experimental (docs/en/picture-model-art.md): the
                 // records select frames of a declared picture's frame count;
                 // its SHP is never opened.
                 if let Some(count) = pictures
@@ -2685,7 +2707,7 @@ fn insert_new_object_keys(
             // Resolve the actual theater/rules-selected object source once and
             // retain it for rendering. Its physical frame count establishes
             // the embedded shadow half; Type.Image text alone does not.
-            // VERA-only, experimental (docs/picture-model-art.md): a declared
+            // VERA-only, experimental (docs/en/picture-model-art.md): a declared
             // picture's frame count stands in, and its SHP is never opened.
             let picture_count = pictures
                 .as_deref_mut()
@@ -2845,7 +2867,7 @@ fn register_projectile_frames(
         }
         let id = projectile.id.to_ascii_uppercase();
         let (_, count) = files.entry(id.clone()).or_insert_with(|| {
-            // VERA-only, experimental (docs/picture-model-art.md): a declared
+            // VERA-only, experimental (docs/en/picture-model-art.md): a declared
             // picture's frames, with no file; its SHP is never opened.
             if let Some(routes) = pictures.as_deref_mut()
                 && let Some(source) = routes.projectile(projectile)
@@ -2873,7 +2895,7 @@ fn register_projectile_frames(
     }
 }
 
-/// VERA-only, experimental (docs/picture-model-art.md): a rules object's body
+/// VERA-only, experimental (docs/en/picture-model-art.md): a rules object's body
 /// picture, declared in the section its image resolves to: the one its art
 /// metadata and Buildup are read through. None draws it from its SHP.
 pub(crate) fn object_picture(
@@ -2885,7 +2907,7 @@ pub(crate) fn object_picture(
     PictureRoutes::declared(art, type_id, &object.image)
 }
 
-/// VERA-only, experimental (docs/picture-model-art.md): a building's Buildup
+/// VERA-only, experimental (docs/en/picture-model-art.md): a building's Buildup
 /// picture: `Buildup=` beside its declared `Picture=` names `NAME.png`
 /// ([`buildup_shp_candidates`] otherwise).
 pub(crate) fn buildup_picture(
@@ -2901,7 +2923,7 @@ pub(crate) fn buildup_picture(
     Some(source.named(buildup))
 }
 
-/// VERA-only, experimental (docs/picture-model-art.md): which atlas keys are
+/// VERA-only, experimental (docs/en/picture-model-art.md): which atlas keys are
 /// drawn from a declared picture instead of an SHP, and those pictures' frame
 /// counts. Built only when some art section declares `Picture=`; with none
 /// (retail data) every key takes its SHP path and no picture is looked up.
@@ -3508,6 +3530,13 @@ impl ShpAtlasUpload {
             atlas.page_count(),
             atlas.unrenderable.len(),
         );
+        // The match-start memory peak is what the low-memory killer sees
+        // (docs/en/android.md, "Memory at match start"): the log carries it.
+        #[cfg(target_os = "android")]
+        if initial {
+            crate::util::android_memory::release_free_memory();
+            crate::util::android_memory::log_resident("the sprite atlas build");
+        }
     }
 }
 
@@ -3964,7 +3993,7 @@ fn register_custom_harvest_frames(
     mut pictures: Option<&mut PictureRoutes<'_>>,
 ) {
     for anim in rules.harvest_overlay_anim_types() {
-        // VERA-only, experimental (docs/picture-model-art.md): a declared
+        // VERA-only, experimental (docs/en/picture-model-art.md): a declared
         // picture's frames; its SHP is never opened.
         let count = match pictures
             .as_deref_mut()
@@ -4343,12 +4372,12 @@ fn upload_shelves(
     for (origin, size, bytes) in ShpUploadBands::new(sprites, placed, indices.width(), band_bytes) {
         atlas_growth::write_texels(queue, indices, origin, size, 1, &bytes);
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-        queue.submit(std::iter::empty());
+        let _ = queue.submit(std::iter::empty());
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         let submission_index = queue.submit(std::iter::empty());
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         if let Err(error) = device.poll(wgpu::PollType::Wait {
-            submission_index: Some(submission_index),
+            submission_index,
             timeout: Some(PACK_BAND_TIMEOUT),
         }) {
             log::warn!("Sprite atlas upload could not wait for the GPU: {error}");

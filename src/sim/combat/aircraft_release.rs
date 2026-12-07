@@ -219,6 +219,7 @@ impl CombatStrike<'_, '_, '_> {
         Some(ask(&fire_error_world::FireSubject {
             occupancy: &world.substrate.occupancy,
             entities: &world.substrate.entities,
+            bombs: &world.bombs,
             voxel_anims: &world.substrate.voxel_anims,
             interner: &world.interner,
             terrain_objects: &world.terrain_objects,
@@ -427,6 +428,19 @@ impl FireAtHost for AircraftFireAt<'_, '_, '_, '_> {
                 entity.owner(),
             )
         })
+    }
+
+    fn seat_map_walk(
+        &mut self,
+        client: InternedId,
+    ) -> Option<crate::map::resolved_terrain::DetachedRun> {
+        let world = &*self.strike.world;
+        crate::sim::world::seat_map_walk(
+            &world.session,
+            &world.houses,
+            world.map.resolved_terrain.as_ref(),
+            client,
+        )
     }
 
     fn location(&mut self) -> ProjectileCoord {

@@ -22,6 +22,9 @@ use super::{
     SkirmishShellState, combo_items, selected_combo_item,
 };
 
+/// A seat team `apply` leaves as the page has it.
+const KEEP_TEAM: i32 = i32::MIN;
+
 /// One row's Side, Color, Start and Team picks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SkirmishSetupSeat {
@@ -80,6 +83,14 @@ impl SkirmishSavedSetup {
             crates: state.crates,
             mcv_redeploy: state.mcv_redeploy,
             session: state.session,
+        }
+    }
+
+    /// Leave every computer row's team as the page gives it when `apply`
+    /// opens the row.
+    pub fn keep_computer_teams_shown(&mut self) {
+        for computer in &mut self.computers {
+            computer.seat.team = KEEP_TEAM;
         }
     }
 
@@ -200,6 +211,9 @@ fn pick_seat(
             SkirmishComboItem::Team(seat.team),
         ),
     ] {
+        if item == SkirmishComboItem::Team(KEEP_TEAM) {
+            continue;
+        }
         pick(state, maps, id, item);
     }
 }

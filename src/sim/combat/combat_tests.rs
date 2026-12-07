@@ -94,6 +94,7 @@ mod damage_commit_tests;
 mod damage_response_tests;
 mod death_effects_tests;
 mod fire_path_tests;
+mod neutral_retaliation_tests;
 mod overlays_tests;
 mod projectiles_tests;
 mod radiation_tests;

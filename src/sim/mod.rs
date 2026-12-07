@@ -194,15 +194,16 @@ pub mod smudge_grid;
 // --- Per-cell radiation field (sites, spread/decay; damage applied by combat) ---
 pub mod radiation;
 
-// --- Phobos Shields: per-object shield points, absorption and recovery ---
-#[cfg(feature = "phobos")]
+// --- Phobos DigitalDisplay: read-only numeric projections ---
 pub mod digital_display;
-#[cfg(feature = "phobos")]
+// --- Phobos Shields: per-object shield points, absorption and recovery ---
 pub mod shield;
 
 // --- Passengers, transport, slaves ---
 pub mod parity_digest;
 pub mod passenger;
+pub(crate) mod passenger_deletion;
+pub(crate) mod auto_death;
 pub(crate) mod slave_deposit;
 pub mod slave_manager;
 pub mod spawn_manager;
@@ -228,6 +229,7 @@ pub mod house_state;
 pub(crate) mod house_strategy;
 pub mod house_tracking;
 pub mod houses;
+pub mod self_heal; // Phobos GainedSelfHeal shared house counts
 
 // --- Trigger runtime (map trigger evaluation during gameplay) ---
 pub mod team_script_vm;
@@ -240,6 +242,7 @@ pub(crate) mod ai_build_need;
 pub mod ai_buildable;
 pub(crate) mod ai_team_creation;
 pub(crate) mod ai_unit_choice;
+pub(crate) mod vera_commander;
 pub(crate) mod naval_base_placement;
 pub mod replay;
 #[cfg(all(test, tests_sim_p_s))]

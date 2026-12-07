@@ -24,6 +24,19 @@ use crate::util::lepton::absolute_leptons_to_screen;
 use super::helpers::{TacticalAdmission, compute_sprite_depth_params_lifted, projection_admitted};
 use super::overlays::DisplayEffectInputs;
 
+/// Per-frame particle presentation build counters (derived timing/counts only).
+#[cfg(any(test, feature = "perf"))]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct ParticleBuildStats {
+    pub build_time: crate::util::time::Duration,
+    pub particles_drawn: usize,
+    pub translucent_particles_drawn: usize,
+}
+
+#[cfg(not(any(test, feature = "perf")))]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct ParticleBuildStats;
+
 /// Read-only projection of the actual piece submitted by this builder. It is
 /// collected only under the existing map diagnostic presentation policy.
 #[derive(Debug, Clone, serde::Serialize)]
@@ -202,6 +215,7 @@ pub(super) fn build_particle_instance(
     objects: &mut PlannedObjects,
     order: &NativeDisplayOrder,
     observations: &mut Option<Vec<ParticleDrawObservation>>,
+    stats: Option<&mut ParticleBuildStats>,
 ) {
     let Some(mut parent) = order.object_draw(particle.stable_id(), SpriteEncoding::Plain) else {
         return;
@@ -267,6 +281,12 @@ pub(super) fn build_particle_instance(
                 )
                 .expect("produced point-particle state has finite native arithmetic")
             {
+                #[cfg(any(test, feature = "perf"))]
+                if let Some(stats) = stats {
+                    stats.particles_drawn += 1;
+                }
+                #[cfg(not(any(test, feature = "perf")))]
+                let _ = stats;
                 objects.object(parent, []).body_draw =
                     Some(ObjectBodyDraw::Surface(SurfaceDraw::Point(point)));
             }
@@ -316,6 +336,15 @@ pub(super) fn build_particle_instance(
             },
         });
     }
+    #[cfg(any(test, feature = "perf"))]
+    if let Some(stats) = stats {
+        stats.particles_drawn += 1;
+        if flags & 6 != 0 {
+            stats.translucent_particles_drawn += 1;
+        }
+    }
+    #[cfg(not(any(test, feature = "perf")))]
+    let _ = stats;
     objects.object(parent, [piece]);
 }
 
@@ -397,6 +426,7 @@ pub(super) fn build_ares_particle_draws(
     input: &DisplayEffectInputs<'_>,
     context: &ParticleDrawContext,
     objects: &mut PlannedObjects,
+    mut stats: Option<&mut ParticleBuildStats>,
 ) {
     use crate::render::tactical_compat::{
         PreparedSparkPoint, adjust_for_z, project_spark_point, z_candidate,
@@ -493,6 +523,12 @@ pub(super) fn build_ares_particle_draws(
                 ),
                 rgb: rgb.map(i32::from),
             };
+            #[cfg(any(test, feature = "perf"))]
+            if let Some(stats) = stats.as_deref_mut() {
+                stats.particles_drawn += 1;
+            }
+            #[cfg(not(any(test, feature = "perf")))]
+            let _ = &mut stats;
             objects
                 .object(next_parent(BlitPolicy::z_read(SpriteEncoding::Plain)), [])
                 .body_draw = Some(ObjectBodyDraw::Surface(SurfaceDraw::Point(point)));
@@ -530,6 +566,13 @@ pub(super) fn build_ares_particle_draws(
                 &mut parent,
                 context.axis,
             ) {
+                #[cfg(any(test, feature = "perf"))]
+                if let Some(stats) = stats.as_deref_mut() {
+                    stats.particles_drawn += 1;
+                    if selector != 0 {
+                        stats.translucent_particles_drawn += 1;
+                    }
+                }
                 objects.object(parent, [piece]);
             }
         }

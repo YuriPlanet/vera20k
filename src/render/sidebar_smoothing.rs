@@ -64,9 +64,10 @@ impl SmoothSource {
         let stride = self.size[0] as usize;
         let row = stride * scale;
         let mut out = vec![0; row * self.size[1] as usize * scale * 4];
-        for &piece in &self.pieces {
+        let scaled_pieces = scale_pieces(&self.rgba, stride, &self.pieces, factor, hd_art);
+        for (&piece, scaled) in self.pieces.iter().zip(scaled_pieces) {
             let [x, y, width, _] = piece.map(|value| value as usize);
-            let Some(scaled) = scale_piece(&self.rgba, stride, piece, factor, hd_art) else {
+            let Some(scaled) = scaled else {
                 continue;
             };
             for (line, pixels) in scaled.chunks_exact(width * factor * 4).enumerate() {
@@ -161,6 +162,48 @@ pub fn cameo_name_pixels(
 /// toward xBR's, in tenths. Full xBR, then half, looked too soft in play.
 const STRENGTH: u16 = 4;
 
+/// [`scale_piece`] of each of `pieces`, in order: split among a few threads
+/// where the build has them, since with HD art on each piece opens and
+/// resamples a pack picture, and the sidebar's copies have hundreds.
+fn scale_pieces(
+    rgba: &[u8],
+    stride: usize,
+    pieces: &[[u32; 4]],
+    factor: usize,
+    hd_art: bool,
+) -> Vec<Option<Vec<u8>>> {
+    let scale = |part: &[[u32; 4]]| -> Vec<Option<Vec<u8>>> {
+        part.iter()
+            .map(|&piece| scale_piece(rgba, stride, piece, factor, hd_art))
+            .collect()
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let threads = std::thread::available_parallelism()
+            .map_or(1, std::num::NonZeroUsize::get)
+            .clamp(1, 8);
+        if threads > 1 && pieces.len() >= 2 * threads {
+            let per = pieces.len().div_ceil(threads);
+            return std::thread::scope(|scope| {
+                let parts: Vec<_> = pieces
+                    .chunks(per)
+                    .map(|part| scope.spawn(move || scale(part)))
+                    .collect();
+                parts
+                    .into_iter()
+                    // A chunk that panicked panics here too: an empty chunk
+                    // would shift every later piece onto the wrong rectangle.
+                    .flat_map(|part| {
+                        part.join()
+                            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+                    })
+                    .collect()
+            });
+        }
+    }
+    scale(pieces)
+}
+
 /// One piece of `rgba`, `stride` pixels wide, scaled alone by xBR `factor` at
 /// [`STRENGTH`], or with `hd_art` on taken from the pack's picture of it when
 /// there is one. xBR continues a piece's edge pixels past it, so a piece that
@@ -208,10 +251,12 @@ fn piece_pixels(rgba: &[u8], stride: usize, piece: [u32; 4]) -> Vec<u8> {
 fn hd_picture(pixels: &[u8], width: usize, height: usize, factor: usize) -> Option<Vec<u8>> {
     let hash = crate::render::hd_art::frame_hash(width as u32, height as u32, pixels);
     let path = crate::render::hd_art::pack_subdir("sidebar")?.join(format!("{hash:016x}.png"));
-    let picture = image::open(path).ok()?.into_rgba8();
-    if picture.dimensions() != (width as u32 * 4, height as u32 * 4) {
-        return None;
-    }
+    let size = [width as u32 * 4, height as u32 * 4];
+    let picture = image::RgbaImage::from_raw(
+        size[0],
+        size[1],
+        crate::render::hd_loader::read_picture(&path, size)?,
+    )?;
     let picture = if factor == 4 {
         picture
     } else {
@@ -249,10 +294,9 @@ fn dump_pieces(rgba: &[u8], stride: usize, pieces: &[[u32; 4]]) {
             "{:016x}",
             crate::render::hd_art::frame_hash(width, height, &pixels)
         );
-        if pack
-            .as_ref()
-            .is_some_and(|pack| pack.join(format!("{name}.png")).exists())
-        {
+        if pack.as_ref().is_some_and(|pack| {
+            crate::render::hd_loader::resolve(&pack.join(format!("{name}.png"))).is_some()
+        }) {
             continue;
         }
         let mut bytes = Vec::with_capacity(4 + pixels.len());

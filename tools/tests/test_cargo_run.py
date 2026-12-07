@@ -208,14 +208,31 @@ class CargoRunTests(unittest.TestCase):
                 rendered = cargo_run.cargo_args(args, None)
                 self.assertEqual(rendered, [args[0], '--message-format=json-render-diagnostics', *args[1:], *added])
 
+    def test_a_split_crates_own_test_run_enables_what_the_workspace_enables_on_it(self):
+        crates = {
+            'vera20k-util': ('src/util/Cargo.toml', 'src/util/lib.rs',
+                             {'features': {'test-support': [], 'wasm': []}}),
+            'vera20k-core': ('src/Cargo.toml', 'src/core_lib.rs', {'features': {}}),
+        }
+        with patch('tools.group_tests.manifests', return_value=crates):
+            self.assertEqual(cargo_run.test_features('test', ['test', '-p', 'vera20k-util', '--lib'], None),
+                             ['--features', 'test-support'])
+            # Core keeps its own list; a feature choice of the caller's stands.
+            self.assertEqual(cargo_run.test_features('test', ['test', '-p', 'vera20k-core', '--lib'], None),
+                             ['--features', ','.join(cargo_run.WORKSPACE_CORE_FEATURES)])
+            self.assertEqual(cargo_run.test_features(
+                'test', ['test', '-p', 'vera20k-util', '--lib', '--features', 'wasm'], None), [])
+            self.assertEqual(cargo_run.test_features('build', ['build', '-p', 'vera20k-util'], None), [])
+
     def test_a_filtered_one_crate_test_run_compiles_only_the_groups_its_filters_name(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / 'src').mkdir()
-            (root / 'Cargo.toml').write_text('[package]\nname = "vera20k"\n')
+            (root / 'Cargo.toml').write_text('[package]\nname = "vera20k"\n\n[workspace]\nmembers = ["src"]\n')
             (root / 'src/lib.rs').write_text('mod app;\n')
             (root / 'src/core_lib.rs').write_text('pub mod sim;\n')
             (root / 'src/Cargo.toml').write_text(
+                '[package]\nname = "vera20k-core"\n\n[lib]\npath = "core_lib.rs"\n\n'
                 '[package.metadata.test-groups]\nsim = ["sim"]\nsim-combat = ["sim::combat"]\n'
                 'sim-world = ["sim::world"]\n')
             core = ['test', '-p', 'vera20k-core', '--lib']
@@ -298,10 +315,12 @@ class CargoRunTests(unittest.TestCase):
 
     def test_a_focused_build_that_needs_another_groups_test_code_compiles_every_test_instead(self):
         (self.root / 'src').mkdir()
-        (self.root / 'Cargo.toml').write_text('[package]\nname = "vera20k"\n')
+        (self.root / 'Cargo.toml').write_text('[package]\nname = "vera20k"\n\n[workspace]\nmembers = ["src"]\n')
         (self.root / 'src/lib.rs').write_text('mod app;\n')
         (self.root / 'src/core_lib.rs').write_text('pub mod sim;\n')
-        (self.root / 'src/Cargo.toml').write_text('[package.metadata.test-groups]\nsim = ["sim"]\n')
+        (self.root / 'src/Cargo.toml').write_text(
+            '[package]\nname = "vera20k-core"\n\n[lib]\npath = "core_lib.rs"\n\n'
+            '[package.metadata.test-groups]\nsim = ["sim"]\n')
         commands = []
         actual_popen = subprocess.Popen
 
@@ -561,8 +580,8 @@ class CargoRunTests(unittest.TestCase):
                 cargo_run.run(self.root, ['check'], None, 0)
 
     def test_preserved_executable_keeps_its_terrain_when_the_checkout_changes(self):
-        source = self.root / 'Terrain'
-        source.mkdir()
+        source = self.root / 'data' / 'Terrain'
+        source.mkdir(parents=True)
         for name in ('vera_ice.mix', 'vera_ice_tiles.ini'):
             (source / name).write_text(name)
         self.assertEqual(self.invoke(), 0)

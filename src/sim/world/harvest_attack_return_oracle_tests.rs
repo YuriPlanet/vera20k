@@ -121,8 +121,13 @@ impl Replay {
             entity.seldom.mega_mission =
                 crate::sim::mission::mega_mission::MegaMission::attack_move(None);
         }
-        entity
-            .passive_scan
+        let miner_id = entity.stable_id();
+        scene
+            .sim
+            .substrate
+            .entities
+            .passive_scan_mut_for_test(miner_id)
+            .unwrap()
             .set_passive_scan_timer_for_test(MissionTimer::armed(
                 int(&before["targeting_words"][0]) as u32,
                 int(&before["targeting_words"][2]) as u32,
@@ -231,10 +236,17 @@ impl Replay {
             native["dispatch_timer"],
             "{context}: dispatch timer"
         );
+        let scan = self
+            .scene
+            .sim
+            .substrate
+            .entities
+            .passive_scan(e.stable_id())
+            .unwrap();
         assert_eq!(
             json!([
-                e.passive_scan.timer().start_frame() as i32,
-                e.passive_scan.timer().duration() as i32
+                scan.timer().start_frame() as i32,
+                scan.timer().duration() as i32
             ]),
             json!([native["targeting_words"][0], native["targeting_words"][2]]),
             "{context}: passive timer"

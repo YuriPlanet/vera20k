@@ -1,7 +1,7 @@
 //! Rust regression tests for the batched path searches ([`super`]) and the
-//! Find_Path redirects they leave to the Foot. A batched answer is checked
-//! against Find_Path's own search on the same world; no native behavior is
-//! claimed for it.
+//! Find_Path redirects they search toward or leave to the Foot. A batched
+//! answer is checked against Find_Path's own search on the same world; no
+//! native behavior is claimed for it.
 use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::components::NavTargetRef;
@@ -12,7 +12,7 @@ use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::batch_target_scans;
 use crate::sim::world::path_grid_snapshot;
-use crate::util::fixed_math::SIM_ONE;
+use crate::util::fixed_math::{SIM_ONE, SimFixed};
 
 impl Simulation {
     /// A pass's searches alone, within `bounds`.
@@ -29,13 +29,14 @@ const WEST_STEP: u8 = 6;
 /// out asks it.
 const CODE2: WaitingRequest = WaitingRequest::Code2Ladder { urgency: 1 };
 
-/// A tank, a tank that cannot move, an armed tank, an infantryman and a
-/// one-cell building.
+/// A tank, a tank that cannot move, an armed tank, a tank with two turrets,
+/// an infantryman, an engineer and a one-cell building.
 fn rules() -> RuleSet {
     // This synthetic scene needs native buildable Clear ground and the
     // explicitly intended one-cell HUT foundation in the fixed ART reader.
     let ini = crate::sim::arena_fixture::clear_ground_ini(
-        "[VehicleTypes]\n0=TANK\n1=STUCK\n2=GUNTANK\n[InfantryTypes]\n0=E1\n\
+        "[VehicleTypes]\n0=TANK\n1=STUCK\n2=GUNTANK\n3=IFV\n\
+         [InfantryTypes]\n0=E1\n1=ENGR\n\
          [BuildingTypes]\n0=HUT\n\
          [TANK]\nStrength=300\nSpeed=6\n\
          Locomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
@@ -43,10 +44,14 @@ fn rules() -> RuleSet {
          Locomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
          [GUNTANK]\nStrength=300\nSpeed=6\nPrimary=TankGun\n\
          Locomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
+         [IFV]\nStrength=200\nSpeed=6\nTurretCount=2\n\
+         Locomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
          [TankGun]\nDamage=10\nROF=20\nRange=4\nProjectile=InvisibleAll\nWarhead=HITWH\n\
          [InvisibleAll]\nInviso=yes\nAA=yes\nAG=yes\n\
          [HITWH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
          [E1]\nStrength=100\nSpeed=4\n\
+         Locomotor={4A582744-9839-11D1-B709-00A024DDAFD1}\n\
+         [ENGR]\nStrength=75\nSpeed=4\nEngineer=yes\n\
          Locomotor={4A582744-9839-11D1-B709-00A024DDAFD1}\n\
          [HUT]\nStrength=100\n",
     );
@@ -218,6 +223,188 @@ fn a_code7_redirect_without_a_nearby_cell_heads_for_the_zero_cell() {
     assert_eq!(unused, 0, "each Find_Path asked for one nearby cell");
 }
 
+/// A tank at (10,10) sent to (20,10), where a HUT then stands, so Find_Path
+/// answers code 7 there and redirects, with `set` applied; registered and
+/// answered by the pass when `batched`. Returns the sim and the tank.
+fn redirected(
+    rules: &RuleSet,
+    batched: bool,
+    set: impl FnOnce(&mut GameEntity),
+) -> (Simulation, u64) {
+    let (mut sim, _) = arena(rules);
+    let tank = spawn(&mut sim, rules, "TANK", (10, 10));
+    send(&mut sim, rules, tank, (20, 10));
+    spawn(&mut sim, rules, "HUT", (20, 10));
+    set(sim.substrate.entities.get_mut(tank).unwrap());
+    if batched {
+        batch_path_searches(&mut sim.path_batch);
+        register_as(&mut sim, &[tank], WaitingRequest::NoQueue);
+        sim.answer_searches_within(rules, RepathBounds::PASS);
+    }
+    (sim, tank)
+}
+
+/// The answer the pass left `foot`, if any.
+fn has_answer(sim: &Simulation, foot: u64) -> bool {
+    sim.path_batch.as_ref().unwrap().ready[&foot]
+        .answer
+        .is_some()
+}
+
+/// A request whose Find_Path redirects is searched toward the redirect's
+/// cell (0x004D3A92..0x004D3E0A). The Foot's own Find_Path redirects as it
+/// would, takes the answer, and leaves the route and NavCom its own search
+/// leaves without the batch.
+#[test]
+fn a_redirected_request_takes_the_answer_its_own_search_finds() {
+    let rules = rules();
+    let run = |batched: bool| {
+        let (mut sim, tank) = redirected(&rules, batched, |_| {});
+        if batched {
+            assert!(has_answer(&sim, tank), "the pass answers the request");
+        }
+        let request = no_queue_request(sim.playfield_bounds(), &sim.substrate.entities, tank)
+            .expect("the tank has its destination");
+        let found = sim.foot_find_path(&request, &rules, None, &mut FrameEffects::default());
+        if batched {
+            assert_eq!(
+                sim.path_batch.as_ref().unwrap().used,
+                [1, 0],
+                "Find_Path takes the answer"
+            );
+        }
+        let foot = sim.substrate.entities.get(tank).unwrap();
+        let route = foot
+            .navigation
+            .path_replay()
+            .remaining_directions()
+            .to_vec();
+        (found, foot.navigation.nav_com(), route)
+    };
+    let (found, nav_com, route) = run(true);
+    assert_eq!(found, Ok(crate::sim::movement::FindPathResult::Route));
+    assert!(
+        nav_com.is_some_and(|nav_com| nav_com != NavTargetRef::cell(20, 10)),
+        "the redirect retargets NavCom: {nav_com:?}"
+    );
+    assert!(!route.is_empty(), "a route");
+    assert_eq!((found, nav_com, route), run(false));
+}
+
+/// A Unit that enters compares each blocker with its NavCom (Unit
+/// `0x0073F5EF`), which the redirect retargets before the search, so the
+/// pass leaves its redirected request to its own Find_Path; a Unit on Guard
+/// does not read NavCom and gets its answer.
+#[test]
+fn a_redirect_leaves_a_nav_com_readers_request_to_its_find_path() {
+    let rules = rules();
+    for (mission, enters) in [(MissionType::Enter, true), (MissionType::Guard, false)] {
+        let (sim, tank) = redirected(&rules, true, |foot| {
+            foot.mission
+                .set_current_for_test(MissionId::from_known(mission), 0);
+        });
+        assert_eq!(has_answer(&sim, tank), !enters, "{mission:?}");
+    }
+}
+
+/// A code-7 redirect whose Find_Nearby_Passable_Cell finds nothing heads for
+/// the zero cell, the shared Dummy on retail maps, which the redirect
+/// stamps; the pass leaves that request to the Foot's own Find_Path. The
+/// supplied answer is read on the pass's only worker.
+#[test]
+fn a_redirect_to_the_zero_cell_is_left_to_the_foot() {
+    use crate::sim::movement::fresh_oracle_seam;
+    let rules = rules();
+    crate::sim::parallel::on_single_worker_for_test(|| {
+        fresh_oracle_seam::install_nearby_only(vec![None]);
+        let (sim, tank) = redirected(&rules, true, |_| {});
+        let (_, unused) = fresh_oracle_seam::finish();
+        assert_eq!(unused, 0, "the pass asked for a nearby cell");
+        assert!(!has_answer(&sim, tank));
+    });
+}
+
+/// A re-path whose Find_Path redirects searches outside its turn's budget,
+/// as its Foot's own search did before the batch searched redirects: only
+/// its expansions before the redirect's search count toward the budget. A
+/// tank sent where a hut then stands asks first in its turn and a plain tank
+/// after it; a budget the redirected one's whole search would spend still
+/// answers both, at either urgency.
+#[test]
+fn a_redirected_repath_counts_only_its_expansions_before_the_redirect() {
+    let rules = rules();
+    for repath in [CODE2, URGENT] {
+        let (mut sim, tank) = redirected(&rules, false, |_| {});
+        let plain = spawn(&mut sim, &rules, "TANK", (10, 14));
+        send(&mut sim, &rules, plain, (20, 14));
+        batch_path_searches(&mut sim.path_batch);
+        let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
+        sim.movement_pass_cache.blocker_plane(
+            &mut sim.substrate.entities,
+            &grid,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.terrain_objects,
+            sim.map.overlay_grid.as_ref(),
+            &sim.interner,
+            &rules,
+        );
+        let counts = sim.movement_pass_cache.current_blocker_plane();
+        let dummy = sim
+            .map
+            .resolved_terrain
+            .as_ref()
+            .unwrap()
+            .shared_cell_dummy();
+        let mut redirected_at = None;
+        let before = search_steps();
+        let answer = dummy.detached(|| {
+            batched_search(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.map.zone_grid.as_ref(),
+                sim.map.path_grid.as_deref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
+                tank,
+                repath,
+                &rules,
+                &grid,
+                counts,
+                None,
+                None,
+                &mut redirected_at,
+            )
+        });
+        let all = search_steps() - before;
+        let counted = redirected_at.expect("Find_Path redirects") - before;
+        assert!(answer.is_some(), "the redirect's search finds a route");
+        assert!(
+            counted < all,
+            "{counted} of {all} expansions before the redirect's search"
+        );
+        register_as(&mut sim, &[tank, plain], repath);
+        sim.answer_searches_within(&rules, within(counted + 1));
+        assert_eq!(
+            sim.path_batch.as_ref().unwrap().answered,
+            [tank, plain],
+            "{repath:?}"
+        );
+    }
+}
+
 /// Whole frames do not depend on the thread count, nor on the thread that
 /// runs them taking searches itself: tanks and infantrymen crossing each
 /// other's rows re-path through the batch, with the pass's target scans
@@ -298,6 +485,74 @@ fn registrations_survive_a_save_and_answers_do_not() {
         serial.sim.path_batch.is_none(),
         "a serial game stays serial"
     );
+}
+
+/// A movement worker's deferral answer ([`deferred_path_request`]) is the
+/// request the serial registration pushes, left-outs included, and asking
+/// again with it answers the same, so a pure commit pushes it as it is.
+#[test]
+fn a_deferral_answer_is_the_request_the_registration_pushes() {
+    let rules = rules();
+    let (mut sim, [tank, infantry]) = jam(&rules);
+    batch_path_searches(&mut sim.path_batch);
+    let batch = sim.path_batch.as_mut().unwrap();
+    batch.left_out_code2.insert(tank, 2);
+    batch.left_out_recursions.insert(
+        infantry,
+        WaitingRequest::StraightReentry { allow_retry: true },
+    );
+    batch.ready.insert(
+        infantry,
+        ReadySlot {
+            claimed: false,
+            request: CODE2,
+            answer: None,
+        },
+    );
+    let answer = |sim: &Simulation, id: u64, request| {
+        deferred_path_request(
+            sim.path_batch.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            sim.substrate.entities.get(id).unwrap(),
+            id,
+            request,
+        )
+    };
+    let register = |sim: &mut Simulation, id: u64, request| {
+        crate::sim::world::Simulation::defer_path_search(
+            &mut sim.path_batch,
+            &sim.map.resolved_terrain,
+            &sim.map.overlay_grid,
+            &sim.substrate.entities,
+            id,
+            request,
+        )
+    };
+    // An unclaimed answer is taken, not waited for.
+    assert_eq!(answer(&sim, infantry, CODE2), None);
+    assert!(!register(&mut sim, infantry, CODE2));
+    for (id, request, registered) in [
+        (tank, CODE2, URGENT),
+        (tank, WaitingRequest::NoQueue, WaitingRequest::NoQueue),
+        (
+            tank,
+            WaitingRequest::RetryRecursion,
+            WaitingRequest::RetryRecursion,
+        ),
+        (infantry, CODE2, CODE2),
+        (
+            infantry,
+            WaitingRequest::NoQueue,
+            WaitingRequest::StraightReentry { allow_retry: true },
+        ),
+    ] {
+        assert_eq!(answer(&sim, id, request), Some(registered), "{request:?}");
+        assert_eq!(answer(&sim, id, registered), Some(registered), "again");
+        assert!(register(&mut sim, id, request));
+        let pending = &sim.path_batch.as_ref().unwrap().pending;
+        assert_eq!(pending.last(), Some(&(id, registered)));
+    }
 }
 
 /// The request that takes a Drive retry recursion's answer resumes with the
@@ -542,6 +797,7 @@ fn answers_repaths_within_the_budget(repath: WaitingRequest, other: WaitingReque
                             counts,
                             None,
                             None,
+                            &mut None,
                         )
                     });
                     (answer, search_steps() - before)
@@ -643,5 +899,340 @@ fn a_foot_registered_every_pass_gets_its_turn_within_one_sweep() {
                 "from turn {start}: still waiting after {passes} passes"
             );
         }
+    }
+}
+
+/// A Foot of `type_name` at (10,10) sent to (20,10), beside two huts it can
+/// name, set up by `set`, whose no-queue request the pass has answered.
+fn answered(
+    rules: &RuleSet,
+    type_name: &str,
+    set: impl FnOnce(&mut GameEntity, [u64; 2]),
+) -> (Simulation, u64, [u64; 2]) {
+    answered_as(rules, type_name, WaitingRequest::NoQueue, set)
+}
+
+/// [`answered`], with `request` registered and answered.
+fn answered_as(
+    rules: &RuleSet,
+    type_name: &str,
+    request: WaitingRequest,
+    set: impl FnOnce(&mut GameEntity, [u64; 2]),
+) -> (Simulation, u64, [u64; 2]) {
+    let (mut sim, _) = arena(rules);
+    let huts = [(5, 5), (5, 15)].map(|cell| spawn(&mut sim, rules, "HUT", cell));
+    let foot = spawn(&mut sim, rules, type_name, (10, 10));
+    send(&mut sim, rules, foot, (20, 10));
+    set(sim.substrate.entities.get_mut(foot).unwrap(), huts);
+    batch_path_searches(&mut sim.path_batch);
+    register_as(&mut sim, &[foot], request);
+    sim.answer_searches_within(rules, RepathBounds::PASS);
+    assert!(
+        sim.path_batch.as_ref().unwrap().ready[&foot]
+            .answer
+            .is_some(),
+        "the pass answers {type_name}"
+    );
+    (sim, foot, huts)
+}
+
+/// Whether `foot`'s own Find_Path takes the answer to its no-queue request
+/// once `set` has changed it; taking the answer uses it up.
+fn takes_answer(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    foot: u64,
+    set: impl FnOnce(&mut GameEntity),
+) -> bool {
+    takes_answer_to(sim, rules, foot, WaitingRequest::NoQueue, |goal| goal, set)
+}
+
+/// [`takes_answer`] for `request`, whose Find_Path searches toward the goal
+/// `goal` makes of the request's destination.
+fn takes_answer_to(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    foot: u64,
+    request: WaitingRequest,
+    goal: impl FnOnce(DriveCoord) -> DriveCoord,
+    set: impl FnOnce(&mut GameEntity),
+) -> bool {
+    set(sim.substrate.entities.get_mut(foot).unwrap());
+    let bounds = sim.playfield_bounds();
+    let request = match request {
+        WaitingRequest::Code2Ladder { urgency } => {
+            code2_ladder_request(bounds, &sim.substrate.entities, foot, urgency)
+        }
+        _ => no_queue_request(bounds, &sim.substrate.entities, foot),
+    }
+    .expect("the Foot still has its destination");
+    take_batched_search(
+        bounds,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.team_script_vm,
+        &mut sim.path_batch,
+        sim.map.resolved_terrain.as_ref(),
+        &request,
+        goal(request.destination),
+        rules,
+    )
+    .is_some()
+}
+
+/// Can_Enter_Cell reads `MissionClass::Get_Mission @ 0x005B3040`, the queued
+/// mission of a Foot with no current one: a new queued mission refuses the
+/// answer, and the answer serves again once the mission is back.
+#[test]
+fn a_new_queued_mission_refuses_the_answer() {
+    let rules = rules();
+    let queue = |mission| {
+        move |foot: &mut GameEntity| {
+            crate::sim::mission::authority::queue_entity_mission_deferred(
+                foot,
+                MissionId::from_known(mission),
+            );
+        }
+    };
+    let (mut sim, infantry, _) = answered(&rules, "E1", |foot, _| {
+        foot.mission.set_current_for_test(MissionId::NONE, 0);
+        queue(MissionType::Guard)(foot);
+    });
+    assert!(!takes_answer(
+        &mut sim,
+        &rules,
+        infantry,
+        queue(MissionType::AreaGuard)
+    ));
+    assert!(takes_answer(
+        &mut sim,
+        &rules,
+        infantry,
+        queue(MissionType::Guard)
+    ));
+}
+
+/// An AreaGuard escort refuses the cell of what its ArchiveTarget names
+/// (Unit `0x0073F84A..0x0073F85F`), so a new one refuses its answer; a Unit
+/// on another mission does not read it.
+#[test]
+fn a_new_archive_target_refuses_only_an_escorts_answer() {
+    let rules = rules();
+    for (mission, escort) in [(MissionType::AreaGuard, true), (MissionType::Guard, false)] {
+        let (mut sim, tank, huts) = answered(&rules, "TANK", |foot, huts| {
+            foot.mission
+                .set_current_for_test(MissionId::from_known(mission), 0);
+            foot.set_archive_target(Some(TargetKind::Entity(huts[0])));
+        });
+        let guard = |hut| {
+            move |foot: &mut GameEntity| {
+                foot.set_archive_target(Some(TargetKind::Entity(hut)));
+            }
+        };
+        if escort {
+            assert!(!takes_answer(&mut sim, &rules, tank, guard(huts[1])));
+            assert!(takes_answer(&mut sim, &rules, tank, guard(huts[0])));
+        } else {
+            assert!(takes_answer(&mut sim, &rules, tank, guard(huts[1])));
+        }
+    }
+}
+
+/// An infantryman's Can_Enter_Cell reads its tether latch (Techno+0x418;
+/// Infantry `0x0051C553..0x0051C573` and the land row), so releasing it
+/// refuses the answer. Native keeps a bool, so a latch another partner set
+/// keeps it.
+#[test]
+fn a_released_tether_refuses_an_infantrymans_answer() {
+    let rules = rules();
+    let (mut sim, infantry, huts) = answered(&rules, "E1", |foot, huts| {
+        foot.seldom.tether.set_for_test(Some(huts[0]));
+    });
+    assert!(!takes_answer(&mut sim, &rules, infantry, |foot| {
+        foot.seldom.tether.set_for_test(None)
+    }));
+    assert!(takes_answer(&mut sim, &rules, infantry, |foot| {
+        foot.seldom.tether.set_for_test(Some(huts[1]))
+    }));
+}
+
+/// A Unit's head-on test reads the 8-way direction of its body facing, not
+/// the facing: a turn within the direction keeps its answer and one past it
+/// refuses it. An infantryman's search at urgency 0 reads neither.
+#[test]
+fn only_a_new_direction_refuses_a_units_answer() {
+    let rules = rules();
+    let facing = |to| move |foot: &mut GameEntity| foot.body_facing = FacingClass::new(to, 0);
+    let (mut sim, tank, _) = answered(&rules, "TANK", |foot, _| facing(EAST)(foot));
+    assert!(!takes_answer(&mut sim, &rules, tank, facing(EAST + 0x1000)));
+    assert!(takes_answer(&mut sim, &rules, tank, facing(EAST - 0x0800)));
+    let (mut sim, infantry, _) = answered(&rules, "E1", |foot, _| facing(EAST)(foot));
+    assert!(takes_answer(&mut sim, &rules, infantry, facing(WEST)));
+}
+
+/// An infantryman's code-2 re-path at urgency 1 reads the 8-way direction of
+/// its body facing for the bridge markers
+/// (`PathfinderClass::UpdateBridgePassability @ 0x0042ACF0`), so a new
+/// direction refuses its answer and a turn within the direction keeps it.
+#[test]
+fn a_new_direction_refuses_an_infantrymans_repath() {
+    let rules = rules();
+    let facing = |to| move |foot: &mut GameEntity| foot.body_facing = FacingClass::new(to, 0);
+    let (mut sim, infantry, _) = answered_as(&rules, "E1", CODE2, |foot, _| facing(EAST)(foot));
+    let takes = |sim: &mut Simulation, to| {
+        takes_answer_to(sim, &rules, infantry, CODE2, |goal| goal, facing(to))
+    };
+    assert!(!takes(&mut sim, WEST));
+    assert!(takes(&mut sim, EAST + 0x0800));
+}
+
+/// The core search reads only its goal's cell, so a goal moved within that
+/// cell keeps the answer and one moved to the next cell refuses it.
+#[test]
+fn a_goal_moved_within_its_cell_keeps_the_answer() {
+    let rules = rules();
+    let (mut sim, tank, _) = answered(&rules, "TANK", |_, _| {});
+    let takes = |sim: &mut Simulation, x: i32| {
+        let moved = move |goal: DriveCoord| DriveCoord {
+            x: goal.x / 256 * 256 + x,
+            ..goal
+        };
+        takes_answer_to(sim, &rules, tank, WaitingRequest::NoQueue, moved, |_| {})
+    };
+    assert!(!takes(&mut sim, 256 + 16));
+    assert!(takes(&mut sim, 16));
+}
+
+/// A Unit's head-on and Grinding tests read its coordinate, so a move within
+/// its cell refuses its answer; an infantryman's search reads only its cell.
+#[test]
+fn a_move_within_the_cell_refuses_only_a_units_answer() {
+    let rules = rules();
+    for (type_name, unit) in [("TANK", true), ("E1", false)] {
+        let (mut sim, foot, _) = answered(&rules, type_name, |_, _| {});
+        let moved = |foot: &mut GameEntity| {
+            foot.position
+                .put_cell_offset(SimFixed::from_num(40), SimFixed::from_num(200));
+        };
+        assert_eq!(
+            takes_answer(&mut sim, &rules, foot, moved),
+            !unit,
+            "{type_name}"
+        );
+    }
+}
+
+/// A Unit that enters compares each blocker with its NavCom (Unit
+/// `0x0073F5EF`), so a new NavCom refuses its answer; a Unit on Guard does
+/// not read NavCom.
+#[test]
+fn a_new_nav_com_refuses_only_an_entering_units_answer() {
+    let rules = rules();
+    for (mission, enters) in [(MissionType::Enter, true), (MissionType::Guard, false)] {
+        let head_for = |hut| {
+            move |foot: &mut GameEntity| {
+                foot.navigation
+                    .set_nav_com_for_test(Some(NavTargetRef::object(hut)));
+            }
+        };
+        let (mut sim, tank, huts) = answered(&rules, "TANK", |foot, huts| {
+            foot.mission
+                .set_current_for_test(MissionId::from_known(mission), 0);
+            head_for(huts[0])(foot);
+        });
+        assert_eq!(
+            takes_answer(&mut sim, &rules, tank, head_for(huts[1])),
+            !enters,
+            "{mission:?}"
+        );
+    }
+}
+
+/// An Engineer on Guard compares each blocker with its NavCom and Target
+/// (Infantry `0x0051C2E1..0x0051C37D`), so a new Target refuses its answer;
+/// another infantryman on Guard does not read Target.
+#[test]
+fn a_new_target_refuses_only_an_engineers_answer() {
+    let rules = rules();
+    for (type_name, engineer) in [("ENGR", true), ("E1", false)] {
+        let aim = |hut| {
+            move |foot: &mut GameEntity| {
+                foot.attack_target
+                    .set_for_test(Some(TargetKind::Entity(hut)));
+            }
+        };
+        let (mut sim, infantry, huts) = answered(&rules, type_name, |foot, huts| {
+            foot.mission
+                .set_current_for_test(MissionId::from_known(MissionType::Guard), 0);
+            aim(huts[0])(foot);
+        });
+        assert_eq!(
+            takes_answer(&mut sim, &rules, infantry, aim(huts[1])),
+            !engineer,
+            "{type_name}"
+        );
+    }
+}
+
+/// A Unit's Can_Enter_Cell asks whether it is in radio contact with each
+/// Building it meets (Unit `0x0073F57C..0x0073F5A2`), so a new contact
+/// refuses its answer; an infantryman's search does not read its contacts.
+#[test]
+fn a_new_radio_contact_refuses_only_a_units_answer() {
+    let rules = rules();
+    for (type_name, unit) in [("TANK", true), ("E1", false)] {
+        let contact =
+            |hut| move |foot: &mut GameEntity| foot.seldom.radio_contacts.set_slot(0, hut);
+        let (mut sim, foot, huts) =
+            answered(&rules, type_name, |foot, huts| contact(huts[0])(foot));
+        assert_eq!(
+            takes_answer(&mut sim, &rules, foot, contact(huts[1])),
+            !unit,
+            "{type_name}"
+        );
+    }
+}
+
+/// An infantryman's Can_Enter_Cell reads its SlaveOwner (`TechnoClass+0x2DC`)
+/// for the slave's deposit, so a new master refuses its answer; a Unit's
+/// search does not read it.
+#[test]
+fn a_new_master_refuses_only_an_infantrymans_answer() {
+    let rules = rules();
+    for (type_name, infantry) in [("E1", true), ("TANK", false)] {
+        let serve = |hut| {
+            move |foot: &mut GameEntity| {
+                *foot.seldom.slave =
+                    crate::sim::slave_manager::SlaveLink::for_test(Some(hut), Vec::new());
+            }
+        };
+        let (mut sim, foot, huts) = answered(&rules, type_name, |foot, huts| serve(huts[0])(foot));
+        assert_eq!(
+            takes_answer(&mut sim, &rules, foot, serve(huts[1])),
+            !infantry,
+            "{type_name}"
+        );
+    }
+}
+
+/// Is_Armed, the weapon damage value and a Unit's weapon against a tree
+/// read the gunner slot (`TechnoClass+0x138`) of a type with turrets
+/// (`TechnoClass::What_Weapon_Should_I_Use @ 0x006F3330` at `0x006F333B`),
+/// so a new slot refuses its answer; a tank without turrets does not read
+/// it.
+#[test]
+fn a_new_gunner_slot_refuses_only_a_turreted_units_answer() {
+    let rules = rules();
+    for (type_name, turrets) in [("IFV", true), ("TANK", false)] {
+        let object = rules.object(type_name).expect("the type");
+        let ares = rules.ares();
+        let (mut sim, unit, _) = answered(&rules, type_name, |_, _| {});
+        let switched = |foot: &mut GameEntity| foot.set_gunner_weapon(1, object, ares);
+        assert_eq!(
+            takes_answer(&mut sim, &rules, unit, switched),
+            !turrets,
+            "{type_name}"
+        );
     }
 }

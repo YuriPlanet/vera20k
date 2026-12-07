@@ -65,7 +65,7 @@ fn inspect(game_dir: &Path) -> InstallReport {
         .extend(crate::audio::theme::missing_install_music(&assets));
     // Sound effects are optional at runtime too: the game logs a missing or
     // malformed index and continues without its sound bank. A package that
-    // ships its sounds as `.opus` overrides instead (docs/opus-audio.md) has
+    // ships its sounds as `.opus` overrides instead (docs/en/opus-audio.md) has
     // no bank to miss; that is asked only when the bank is absent.
     match assets.load_audio_index() {
         Ok(Some(_)) => {}

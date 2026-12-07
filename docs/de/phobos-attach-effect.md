@@ -1,0 +1,148 @@
+---
+layout: default
+title: "Optionaler Phobos AttachEffect"
+lang: de
+---
+
+# Optionaler Phobos AttachEffect
+
+*Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
+
+Ein Build mit `--features phobos` ist nötig, um `[AttachEffectTypes]` zu registrieren, diese Effekte von Sprengköpfen und TechnoTypes hinzuzufügen und die Werte, Waffen, Tönungen, Abwürfe und Blöcke für kritische Treffer zu lesen, die jeder Effekt enthält. Standard-Builds haben nirgendwo im Spiel einen Anhängevektor, Instanzlebenszyklus oder Waffenauslöser.
+
+```ini
+[AttachEffectTypes]
+1=EXAMPLEBUFF
+
+[EXAMPLEBUFF]                       ; AttachEffectType
+Duration=0                          ; game frames; negative = indefinite
+Duration.ApplyFirepowerMult=no      ; fold FirepowerMultiplier into Duration
+Cumulative=no                       ; same-type instances stack
+Cumulative.MaxCount=0               ; 0 = uncapped
+Powered=no                          ; an unpowered carrier pauses the effect
+Cloakable=no                        ; the effect hides while the carrier is cloaked
+ForceDecloak=no                     ; attach decloaks the carrier
+Unkillable=no                       ; clamps lethal damage; the carrier survives
+PenetratesIronCurtain=no
+AllowTransfer=                      ; move to a passenger/convert recipient
+AllowTransfer.Convert=              ; move across a type conversion
+Animation=                          ; AnimType shown on the carrier
+Animation.ResetOnReapply=no
+Animation.UseInvokerAsOwner=no
+Animation.HideIfAttachedWith=       ; hide while these AttachEffectTypes are held
+Tint.Color=255,0,0                  ; 0..255 per channel
+Tint.Intensity=0.0
+Tint.Cumulative=no
+FirepowerMultiplier=1.0
+ArmorMultiplier=1.0                 ; conditional block below
+ArmorMultiplier.Chance=0.0
+ArmorMultiplier.Delay=0
+ArmorMultiplier.AffectsHouse=       ; owner/allies/enemies/neutral flags
+ArmorMultiplier.HitAnim=            ; one plays when the multiplier applies
+SpeedMultiplier=1.0
+ROFMultiplier=1.0
+WeaponRange.Multiplier=1.0
+WeaponRange.ExtraRange=0.0          ; cells
+WeaponRange.AllowWeapons=           ; empty list = every weapon
+WeaponRange.DisallowWeapons=
+Crit.Multiplier=1.0                 ; critical-hit block, see the crit page
+Crit.ExtraChance=0.0
+Crit.AllowWarheads=
+Crit.DisallowWarheads=
+DisableWeapons=no
+AffectsTarget=All                   ; None/Land/Water/NoContent/Infantry/Unit/
+                                    ; Building/Aircraft/All/AllCells/AllTechnos
+AffectTypes=                        ; only these TechnoTypes carry the effect
+IgnoreTypes=                        ; never these TechnoTypes
+Groups=                             ; ownership groups for Count gates
+DiscardOn=                          ; comma-separated discard conditions
+DiscardOn.Health.BelowPercent=0.0
+DiscardOn.Health.AbovePercent=0.0
+DiscardOn.Ammo.MinimumAmount=0
+DiscardOn.Ammo.MaximumAmount=0
+DiscardOn.Firing.Count=0
+DiscardOn.Missions=                 ; carrier enters one of these Missions
+DiscardOn.AIMissions=
+DiscardOn.LandTypes=
+DiscardOn.Sequences=
+LaserTrail.Type=                    ; reserved; no LaserTrail owner yet
+ExpireWeapon=                       ; WeaponType fired when the effect ends;
+                                    ; ExpireWeapon.TriggerOn=expire/remove/
+                                    ; death/discard (comma-separated flags)
+RevengeWeapon=                      ; WeaponType fired back at a damaging firer
+ReflectDamage=yes/no                ; reflect a hit back at its firer
+ReflectDamage.Warhead=              ; the reflected warhead
+ReflectDamage.Override=             ; fixed damage instead of the mirror
+ReflectDamage.Multiplier=1.0
+ReflectDamage.Chance=1.0            ; 0..1 probability
+ReflectDamage.Delay=0
+ReflectDamage.AffectsHouse=         ; owner/allies/enemies/neutral flags
+                                    ; (the .AffectsHouses spelling is honoured)
+```
+
+TechnoTypes weisen bei ihrer Erstellung Effekte auf sich selbst zu:
+
+```ini
+[TANK]
+AttachEffect.AttachTypes=EXAMPLEBUFF
+AttachEffect.Delays=                ; per-list-position attach delay, frames
+AttachEffect.InitialDelays=         ; per-list-position initial delay, frames
+AttachEffect.DurationOverrides=     ; per-list-position Duration override
+AttachEffect.RecreationDelays=      ; per-list-position re-create delay, frames
+```
+
+Sprengköpfe haben Auswirkungen auf die Detonation:
+
+```ini
+EXAMPLEWH
+AttachEffect.AttachTypes=EXAMPLEBUFF
+AttachEffect.DurationOverrides=
+AttachEffect.CumulativeSourceMaxCount=-1   ; negative = no cap
+AttachEffect.CumulativeRefreshAll=no
+AttachEffect.CumulativeRefreshAll.OnAttach=no
+AttachEffect.CumulativeRefreshSameSourceOnly=no
+AttachEffect.ReplaceLongerDuration=
+AttachEffect.RemoveTypes=
+AttachEffect.RemoveGroups=
+AttachEffect.CumulativeRemoveMinCounts=
+AttachEffect.CumulativeRemoveMaxCounts=
+```
+
+Waffen richten ihre Schüsse auf die gehaltenen Effekte des Trägers (`TechnoClass_CanFire 0x6FC339`):
+
+```ini
+[SOMEWEAPON]
+AttachEffect.RequiredTypes=               ; carrier must hold these
+AttachEffect.RequiredGroups=
+AttachEffect.RequiredMinCounts=           ; per list position
+AttachEffect.RequiredMaxCounts=
+AttachEffect.Required.Any=no              ; any one suffices instead of all
+AttachEffect.Required.Houses=             ; carrier's owner among these
+AttachEffect.DisallowedTypes=
+AttachEffect.DisallowedGroups=
+AttachEffect.DisallowedMinCounts=
+AttachEffect.DisallowedMaxCounts=
+AttachEffect.Disallowed.Any=no
+AttachEffect.Disallowed.Houses=
+AttachEffect.CheckOnFirer=no              ; test the firer instead of the target
+AttachEffect.IgnoreFromSameSource=no
+AttachEffect.SameSourceOnly=no            ; match only same-source instances
+```
+
+## Wo VERA20K es besitzt
+
+- `rules/attach_effect.rs`: der `[AttachEffectTypes]`-Katalog (`AttachEffectTypeClass`, ein `Enumerable`, dessen Einträge bei jedem erreichten Regeldurchlauf ihren eigenen Abschnitt neu lesen und dabei den vorherigen Wert für einen fehlenden Schlüssel beibehalten).
+- `rules/phobos_crit.rs` und `sim/combat/crit.rs`: der `Crit.*`-Block und der Gefechtskopfdurchgang pro Ziel; siehe [critical hits](phobos-critical-hit.md).
+- `rules/warhead_type.rs` und `rules/object_type.rs`: die Sprengkopf- und TechnoType-seitigen `AttachEffect.*`-Listen oben.
+- `sim/attach_effect.rs`: Der Timing-Status einer Instanz und der AI-Walk pro Frame – anfängliche Verzögerung, Verzögerung bei der Neuerstellung, Daueraktualisierung, Dauertick und die Animation, die jeder Effekt zeigt (`AttachEffectClass::AI`).
+- `sim/game_entity/attach_effect.rs`: die trägerseitigen Befestigungsstellen (`CreateAndAttach` Gate, Stacking Counts, Source House).
+- `sim/combat/world_receiver.rs`: Schadenszeit-Waffen – verfallen/Rachewaffen bei Tod (`0x702050`), reflektieren Schaden und den Durchgang pro Ziel, der AttachEffect-Listen und kritische Treffer vor dem nativen Bereichsschaden ausführt (`BulletClass_Detonate 0x46920B`, `MapClass_DamageArea 0x489286`).
+- `sim/combat/fire_error.rs` und das waffenseitige Tor: `Required`/ `Disallowed` Typen und Gruppen, Zählungen, `CheckOnFirer`, `IgnoreFromSameSource`, `SameSourceOnly`, `Required.Any`/ `Disallowed.Any`, `Required.Houses`/`Disallowed.Houses` (`TechnoClass_CanFire 0x6FC339`).
+- Darstellung: Der Tönungsblock speist die vorhandene Schadens-Tönungsspur; der `ForceDecloak` eines Trägers durchläuft die Original-Cloak-Übergänge.
+
+## Reste
+
+- `LaserTrail.Type` wird als Rohschlüsseltext beibehalten: VERA20K hat noch keinen LaserTrail-Katalog oder Trail-Besitzer, daher wird kein Trail gezeichnet.
+- `AllowTransfer` wird beibehalten (`Nullable<bool>`, `AllowTransfer.Convert` daneben), aber noch keine Übertragungsstelle verbraucht es.
+- `Duration.ApplyFirepowerMult` faltet einen Feuerkraftmultiplikator in die Dauer ein, so wie der Leser ihn speichert; `ArmorMultiplier` faltet sich auf die Rüstung des Ziels, der Besitzer der gemeinsamen Kampfstatistiken faltet bereits Ares-Anhänge durch.
+- Der Pro-Ziel-Pass läuft nur im normalen Schadensarm der Kugeldetonation und `DamageArea`; ein Sprengkopf an einem Spezialarm (Ivan-Bombe, Gedankenkontrolle, Zeit-, Bewegungs-, ...) überspringt seine zielbezogenen Effekte und Präfixzüge.

@@ -87,6 +87,9 @@ pub(crate) const DO_IDLE1: i32 = 9;
 pub(crate) const DO_IDLE2: i32 = 0x0A;
 pub(crate) const DO_TREAD: i32 = 0x10;
 pub(crate) const DO_SWIM: i32 = 0x11;
+/// `InfantryClass::Do_Action @ 0x0051D6F0`: `DO_WALK` remaps to `DO_PANIC`
+/// once fear reaches this threshold.
+pub(crate) const PANIC_FEAR_THRESHOLD: u16 = 200;
 pub(crate) const DO_HOVER: i32 = 0x17;
 pub(crate) const DO_FLY: i32 = 0x18;
 pub(crate) const DO_FIRE_FLY: i32 = 0x1A;
@@ -150,7 +153,14 @@ pub(crate) fn takes_default_arm(action: i32) -> bool {
     )
 }
 
-fn is_prone(entity: &GameEntity) -> bool {
+/// Whether [`Simulation::infantry_sequencer`] ends completed `action` in
+/// the default arm: [`takes_default_arm`], but for Firestorm 2.0's
+/// Struggle, which ends in its own arm (`0x004D8A92`).
+pub(crate) fn sequencer_takes_default_arm(action: i32) -> bool {
+    action != DO_STRUGGLE && takes_default_arm(action)
+}
+
+pub(crate) fn is_prone(entity: &GameEntity) -> bool {
     entity
         .infantry
         .as_ref()
@@ -546,6 +556,88 @@ fn infantry_do_action_from(
     )
 }
 
+/// Whether `action`'s record in `sequences` has frames: `Do_Action`
+/// refuses a request whose count is zero before any state (`0x0051D70F`,
+/// Type `+0xE3C`). A type without native records answers from its draw
+/// layout. Raw WetDie20/21 and Guard1 have native records though the
+/// presentation vocabulary has no SequenceKind for them.
+fn sequence_has_frames(
+    sequences: Option<&crate::rules::animation_sequence::SequenceSet>,
+    action: i32,
+) -> bool {
+    match sequences.and_then(|set| set.infantry_action(action)) {
+        Some(record) => record.frames_per_facing != 0,
+        None => action_kind(action)
+            .and_then(|kind| sequences.and_then(|set| set.get(&kind)))
+            .is_some_and(|sequence| sequence.frame_count != 0),
+    }
+}
+
+/// Whether the Hover record starts past frame 0, signed (`0x0051D8E0`),
+/// which an airborne Ready needs to become Hover.
+fn hover_starts_past_zero(sequences: Option<&crate::rules::animation_sequence::SequenceSet>) -> bool {
+    match sequences.and_then(|set| set.infantry_action(DO_HOVER)) {
+        Some(record) => record.start_frame > 0,
+        None => sequences
+            .and_then(|set| set.get(&crate::sim::animation::SequenceKind::Hover))
+            .is_some_and(|sequence| sequence.start_frame > 0),
+    }
+}
+
+/// Whether `Do_Action` ([`apply_infantry_do_action`]), asked for
+/// `requested` by force with no random start while the infantryman's fear
+/// is `fear`, refuses before it writes or plays anything: the request has
+/// no record or no frames (`0x0051D70F`), a falling paradropper keeps
+/// Paradrop (`0x0051D722`), Down needs `Crawls=` (`0x0051D77A`), or, after
+/// the airborne and fear remaps (`0x0051D8BF..0x0051D906`), the action
+/// asked for is the one playing (`0x0051D9C7`). `high_flying` answers the
+/// airborne test (vtable `+0x54`), asked of every Ready that gets this far.
+///
+/// `None` when the answer turns on more than the infantryman and his type:
+/// an AmphibiousDestroyer's water state is written before any refusal
+/// (`0x0051D8B8`), and a slave's Walk becomes Carry when his owner is full
+/// (`0x0051D739`).
+pub(crate) fn forced_do_action_refused(
+    actor: &GameEntity,
+    sequences: Option<&crate::rules::animation_sequence::SequenceSet>,
+    movement_zone: MovementZone,
+    crawls: bool,
+    fear: u16,
+    high_flying: impl FnOnce() -> bool,
+    requested: i32,
+) -> Option<bool> {
+    if requested == -1
+        || action_record(requested).is_none()
+        || !sequence_has_frames(sequences, requested)
+    {
+        return Some(true);
+    }
+    let current = actor.mission_leaf.as_infantry()?.doing();
+    if (current == DO_PARADROP && actor.is_falling_down()) || (requested == DO_DOWN && !crawls) {
+        return Some(true);
+    }
+    if (requested == DO_WALK && actor.seldom.slave.owner().is_some())
+        || movement_zone == MovementZone::AmphibiousDestroyer
+    {
+        return None;
+    }
+    let mut requested = requested;
+    // The airborne test before the bridge and the Hover record, as the
+    // serial Do_Action asks it of a Ready (gamemd's call at `0x0051D8C3`
+    // precedes both): a lookup it stamps sends the man to the serial walk.
+    if requested == DO_READY
+        && high_flying()
+        && !actor.on_bridge()
+        && hover_starts_past_zero(sequences)
+    {
+        requested = DO_HOVER;
+    }
+    if requested == DO_WALK && fear >= PANIC_FEAR_THRESHOLD {
+        requested = DO_PANIC;
+    }
+    Some(!do_action_admits(current, requested, true))
+}
+
 /// `InfantryClass::Do_Action` 0x0051D6F0.
 ///
 /// In order:
@@ -619,21 +711,12 @@ pub(super) fn apply_infantry_do_action(
             "Do_Action request {requested} has no native action record"
         ));
     }
-    // Raw WetDie20/21 and Guard1 have native records even though the
-    // presentation vocabulary has no corresponding SequenceKind.
-    let kind = action_kind(requested);
     let sequences = rules.animation_sequence_by_handle(facts.handle);
     // The type's native records (Type `+0xE3C`), signed as the reader
     // stores them; a type without them answers from its draw layout.
     let record = |action: i32| sequences.and_then(|set| set.infantry_action(action));
     //0x51D70F: a zero requested-sequence count refuses before any state.
-    let has_sequence = match record(requested) {
-        Some(record) => record.frames_per_facing != 0,
-        None => kind
-            .and_then(|kind| sequences.and_then(|set| set.get(&kind)))
-            .is_some_and(|sequence| sequence.frame_count != 0),
-    };
-    if !has_sequence {
+    if !sequence_has_frames(sequences, requested) {
         return Ok(false);
     }
     let actor = substrate
@@ -727,13 +810,7 @@ pub(super) fn apply_infantry_do_action(
         .entities
         .get(id)
         .ok_or("retired Do_Action receiver")?;
-    //0x51D8E0: the Hover record's start frame, signed.
-    let hover_frames = match record(DO_HOVER) {
-        Some(record) => record.start_frame > 0,
-        None => sequences
-            .and_then(|set| set.get(&crate::sim::animation::SequenceKind::Hover))
-            .is_some_and(|sequence| sequence.start_frame > 0),
-    };
+    let hover_frames = hover_starts_past_zero(sequences);
     if requested == DO_READY
         && crate::sim::movement::air_movement::is_high_flying(
             actor,
@@ -749,7 +826,7 @@ pub(super) fn apply_infantry_do_action(
         .infantry
         .as_ref()
         .map_or(0, |infantry| infantry.fear_level());
-    if requested == DO_WALK && fear >= 200 {
+    if requested == DO_WALK && fear >= PANIC_FEAR_THRESHOLD {
         requested = DO_PANIC;
     }
     if !do_action_admits(current, requested, force) {
@@ -2086,66 +2163,8 @@ fn infantry_default_action(
     let Some(actor) = substrate.entities.get(id) else {
         return;
     };
-    //520D38 dispatches ILocomotion+10 for every family, including
-    //ordinary Teleport requests. Keep Rocket's existing false fallback
-    //until its destination producer/lifecycle supplies the common query.
-    //Evidence: jumpjet_infantry_actions --default-motion (54 original
-    //Teleport/Infantry sequencer controls) and existing Walk/Jumpjet rows.
-    let is_moving = super::motion_query::is_moving(actor) == Some(true);
-    let moving = is_moving && actor.foot_speed.above_tenth();
-    // Infantry520D7E..520E00 repeats a stationary designation action
-    // while TarCom and the Airstrike link remain. This uses Is_Moving,
-    // without the default walk arm's speed threshold.
-    if matches!(action, 40 | 41)
-        && actor.airstrike_link().is_some()
-        && actor.attack_target.target().is_some()
-        && !is_moving
-    {
-        let requested = if is_prone(actor) { 41 } else { 40 };
-        if let Err(cause) = infantry_do_action(
-            playfield_bounds,
-            playfield_size_height,
-            object_placement_scope_depth,
-            substrate,
-            interner,
-            terrain_objects,
-            session,
-            debug_tools,
-            rng,
-            fog,
-            alliances,
-            lifecycle_test_events,
-            sounds,
-            teams,
-            houses,
-            zone_grid,
-            path_grid_slot,
-            resolved_terrain,
-            shared_cell_dummy,
-            overlays,
-            ares_firestorm,
-            triggers,
-            id,
-            requested,
-            true,
-            rules,
-        ) {
-            log::debug!("infantry {id} designation repeat: {cause}");
-        }
-        if let Some(actor) = substrate.entities.get_mut(id) {
-            actor.mission_leaf.set_foot_firing_sequence(0);
-        }
-        return;
-    }
-    let requested = if moving {
-        if is_prone(actor) { DO_CRAWL } else { DO_WALK }
-    } else if deploy_action(action) {
-        DO_DEPLOYED
-    } else if is_prone(actor) {
-        DO_PRONE
-    } else {
-        DO_READY
-    };
+    let arm = default_arm_request(actor, action);
+    let (DefaultArm::Designation(requested) | DefaultArm::Request(requested)) = arm;
     let result = infantry_do_action(
         playfield_bounds,
         playfield_size_height,
@@ -2174,9 +2193,60 @@ fn infantry_default_action(
         true,
         rules,
     );
-    if let Err(cause) = result {
-        log::debug!("infantry {id} action {action} completion: {cause}");
+    match arm {
+        DefaultArm::Designation(_) => {
+            if let Err(cause) = result {
+                log::debug!("infantry {id} designation repeat: {cause}");
+            }
+            if let Some(actor) = substrate.entities.get_mut(id) {
+                actor.mission_leaf.set_foot_firing_sequence(0);
+            }
+        }
+        DefaultArm::Request(_) => {
+            if let Err(cause) = result {
+                log::debug!("infantry {id} action {action} completion: {cause}");
+            }
+        }
     }
+}
+
+/// What the sequencer's default arm asks `Do_Action` for once `action`
+/// completes ([`infantry_default_action`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DefaultArm {
+    /// `0x00520D7E..0x00520E00`: a stationary designator repeats his
+    /// designation (40, or 41 lying down) while TarCom and the Airstrike
+    /// link remain, then clears his firing latch.
+    Designation(i32),
+    /// Walk or Crawl while he moves above a tenth of his speed, Deployed
+    /// after a deploy action, Prone lying down, Ready otherwise.
+    Request(i32),
+}
+
+/// The default arm's request for an infantryman whose `action` completed.
+/// `0x00520D38` dispatches `ILocomotion+10` for every family, including
+/// ordinary Teleport requests; Rocket keeps its false fallback until its
+/// destination producer supplies the common query. The designation repeat
+/// uses Is_Moving alone, without the walk arm's speed threshold.
+pub(crate) fn default_arm_request(actor: &GameEntity, action: i32) -> DefaultArm {
+    let is_moving = super::motion_query::is_moving(actor) == Some(true);
+    if matches!(action, 40 | 41)
+        && actor.airstrike_link().is_some()
+        && actor.attack_target.target().is_some()
+        && !is_moving
+    {
+        return DefaultArm::Designation(if is_prone(actor) { 41 } else { 40 });
+    }
+    let moving = is_moving && actor.foot_speed.above_tenth();
+    DefaultArm::Request(if moving {
+        if is_prone(actor) { DO_CRAWL } else { DO_WALK }
+    } else if deploy_action(action) {
+        DO_DEPLOYED
+    } else if is_prone(actor) {
+        DO_PRONE
+    } else {
+        DO_READY
+    })
 }
 
 impl crate::sim::world::ObjectSubstrate {

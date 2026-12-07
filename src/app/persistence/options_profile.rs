@@ -207,7 +207,7 @@ pub(crate) struct RetailOptionsProfile {
     /// instead of Red Alert 2's red star. Off by default on the desktop, where
     /// the installed program's own icon stays the red star either way. On
     /// Android it picks the launcher icon and is on by default, matching the
-    /// manifest's enabled alias: the VERA emblem on a radar (`docs/android.md`).
+    /// manifest's enabled alias: the VERA emblem on a radar (`docs/en/android.md`).
     vera_icon: bool,
     /// `[VERA] GraphicsAPI=`: see [`GraphicsApi`]. `auto` by default.
     graphics_api: GraphicsApi,
@@ -262,20 +262,20 @@ pub(crate) struct RetailOptionsProfile {
     shift_queue_count: u32,
     /// `[VERA] AutoRepair=`: the Options page's Auto Repair box. On, the
     /// player's own game sends the ordinary Repair order for each of their
-    /// damaged buildings (`app::input::auto_repair`, `docs/auto-repair.md`).
+    /// damaged buildings (`app::input::auto_repair`, `docs/en/auto-repair.md`).
     /// A local input preference: nothing in the rules or on the network
     /// changes. Off by default, so buildings wait for the wrench as in gamemd.
     auto_repair: bool,
     /// `[VERA] MinimapBeacons=`: the Options page's Minimap Beacons box. On,
     /// a left click on the radar in Place Beacon mode, with nothing selected,
     /// places the beacon at that cell (`app::input::radar`,
-    /// `docs/minimap-beacons.md`); gamemd's radar answers that click with no
+    /// `docs/en/minimap-beacons.md`); gamemd's radar answers that click with no
     /// action and only recentres the view. A local input preference: the
     /// beacon travels as the ordinary beacon record. Off by default.
     minimap_beacons: bool,
     /// `[VERA] TerrainDeformation=`: the skirmish Game Options' Terrain Deformation
     /// box. Explosions dent open ground as in Tiberian Sun and a nuke leaves a
-    /// crater (`docs/terrain-deformation.md`). Unlike the presentation boxes it
+    /// crater (`docs/en/terrain-deformation.md`). Unlike the presentation boxes it
     /// changes the rules each new game reads, so online peers must agree on it
     /// ([`crate::rules::personal_rules::PersonalRules::set_terrain_deformation`]).
     /// Off by default.
@@ -284,7 +284,7 @@ pub(crate) struct RetailOptionsProfile {
     skirmish_cheats: bool,
     /// `[VERA] SuperweaponLimit=`: the skirmish Game Options' Superweapon Limit.
     /// Each superweapon may be built that many times and each building
-    /// charges its own shot (`docs/superweapon-limit.md`). Like Terrain
+    /// charges its own shot (`docs/en/superweapon-limit.md`). Like Terrain
     /// Deformation it changes the rules each new game reads
     /// ([`crate::rules::personal_rules::PersonalRules::set_superweapon_limit`]).
     /// 0, off, by default; read as
@@ -310,7 +310,7 @@ pub(crate) struct RetailOptionsProfile {
     /// `[VERA] MovieSubtitleOutline=`: draw a one-movie-pixel dark stroke under
     /// movie subtitles, so dark cue colours and pale text over bright frames
     /// stay legible. Off by default: retail draws subtitles in one flat colour
-    /// and this option changes that look (`docs/movie-subtitles.md`).
+    /// and this option changes that look (`docs/en/movie-subtitles.md`).
     movie_subtitle_outline: bool,
     /// `[VERA] CommanderFeedback=`: draw the computer opponents' skirmish
     /// talking-head clips and their subtitles. On by default so a stock
@@ -361,7 +361,13 @@ pub(crate) struct RetailOptionsProfile {
     /// the game's data in charge, including `[General] NPatch=`; an unknown
     /// value reads as Auto.
     npatch: crate::util::npatch_launch::NpatchSetting,
-    /// `[VERA] RA2Mode=`: the player's saved edition (docs/ra2-mode.md).
+    /// `[VERA] Phobos=Auto|On|Off`: the Phobos extension setting
+    /// (`util::phobos_launch::PhobosSetting`). Read at start, like the other
+    /// extension settings: a change applies from the next start. Auto keeps
+    /// the game's data in charge, including `[General] Phobos=`; an unknown
+    /// value reads as Auto.
+    phobos: crate::util::phobos_launch::PhobosSetting,
+    /// `[VERA] RA2Mode=`: the player's saved edition (docs/en/ra2-mode.md).
     /// On, the game plays original Red Alert 2 from the installation's
     /// non-md files (`util::ra2_launch`). Read at start, like the Ares
     /// setting: a change applies from the next start. Off by default.
@@ -376,6 +382,8 @@ pub(crate) struct RetailOptionsProfile {
     /// (Page Up) set it. Client presentation only: the frame reads it live,
     /// and the simulation never sees it.
     hd_art_on: bool,
+    // [VERA] Font, used only by client presentation.
+    font: crate::ui::main_menu_dialogs::options::ClientFont,
     /// `[VERA] TranslateChat=` and `TranslateMatches=`: the language other
     /// players' online chat is translated into (off by default) and whether
     /// a match's chat is too (on by default). Only the online lobby's Options
@@ -428,7 +436,7 @@ pub(crate) struct RetailOptionsProfile {
     /// rooms play without it. Off by default, so gamemd play is unchanged.
     building_production_queue: bool,
     /// `[VERA] OriginalAI=`: computer houses play the original game's AI in
-    /// place of VERA AI (docs/vera-ai.md). A rule switch
+    /// place of VERA AI (docs/en/vera-ai.md). A rule switch
     /// (`rules::personal_rules`): offline scenarios read it as `[General]
     /// VeraAI=no`; network rooms and a launcher's network matches play VERA
     /// AI. Off by default, so computers play VERA AI.
@@ -550,8 +558,10 @@ impl Default for RetailOptionsProfile {
             ares: crate::util::ares_launch::AresSetting::Auto,
             kratos: crate::util::kratos_launch::KratosSetting::Auto,
             npatch: crate::util::npatch_launch::NpatchSetting::Auto,
+            phobos: crate::util::phobos_launch::PhobosSetting::Auto,
             color_vision: crate::ui::main_menu_dialogs::options::ColorVisionMode::Off,
             hd_art_on: false,
+            font: Default::default(),
             chat_translation: Default::default(),
             language: None,
             skipped_update: String::new(),
@@ -582,7 +592,7 @@ pub(crate) struct FormattedProfileSections {
     pub(crate) audio: [(&'static str, String); 7],
     pub(crate) network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
-    pub(crate) vera: [(&'static str, String); 59],
+    pub(crate) vera: [(&'static str, String); 61],
 }
 
 impl RetailOptionsLoad {
@@ -903,6 +913,10 @@ impl RetailOptionsProfile {
             self.npatch = crate::util::npatch_launch::NpatchSetting::from_ini_text(
                 &vera.read_string("NPatch", self.npatch.ini_value(), 16),
             );
+            // Absent keeps the current value; an unknown one reads as Auto.
+            self.phobos = crate::util::phobos_launch::PhobosSetting::from_ini_text(
+                &vera.read_string("Phobos", self.phobos.ini_value(), 16),
+            );
             // Absent keeps the current value; a value this build does not know
             // reads as Off instead of enabling a filter with no matrix.
             self.color_vision =
@@ -911,6 +925,9 @@ impl RetailOptionsProfile {
                 );
             // Absent keeps the current value.
             self.hd_art_on = vera.read_bool("HdArt", self.hd_art_on);
+            if let Some(font) = vera.read_name("Font", 24) {
+                self.font = crate::ui::main_menu_dialogs::options::ClientFont::from_ini_value(font);
+            }
             // `off`, or a tag this build does not offer, is off.
             if let Some(value) = vera.read_name("TranslateChat", 16) {
                 self.chat_translation.language =
@@ -1089,6 +1106,7 @@ impl RetailOptionsProfile {
                 ("Ares", self.ares.ini_value().to_string()),
                 ("Kratos", self.kratos.ini_value().to_string()),
                 ("NPatch", self.npatch.ini_value().to_string()),
+                ("Phobos", self.phobos.ini_value().to_string()),
                 ("HdRadar", format_bool(self.hd_radar).to_string()),
                 (
                     "SmoothSidebar",
@@ -1168,6 +1186,7 @@ impl RetailOptionsProfile {
                 ),
                 ("ColorVisionMode", self.color_vision.ini_value().to_string()),
                 ("HdArt", format_bool(self.hd_art_on).to_string()),
+                ("Font", self.font.ini_value().to_owned()),
             ],
         }
     }
@@ -1522,12 +1541,23 @@ impl RetailOptionsProfile {
     pub(crate) fn npatch(&self) -> NpatchSetting {
         self.npatch
     }
+    pub(crate) fn phobos(&self) -> crate::util::phobos_launch::PhobosSetting {
+        self.phobos
+    }
     pub(crate) fn ra2_mode(&self) -> bool {
         self.ra2_mode
     }
     pub(crate) fn color_vision(&self) -> ColorVisionMode {
         self.color_vision
     }
+    pub(crate) fn font(&self) -> crate::ui::main_menu_dialogs::options::ClientFont {
+        self.font
+    }
+
+    pub(crate) fn choose_font(&mut self, font: crate::ui::main_menu_dialogs::options::ClientFont) {
+        self.font = font;
+    }
+
     pub(crate) fn hd_art_on(&self) -> bool {
         self.hd_art_on
     }
@@ -1735,6 +1765,11 @@ impl RetailOptionsProfile {
         self.npatch = setting;
     }
 
+    /// The Options page's Phobos list, read at the next start.
+    pub(crate) fn choose_phobos(&mut self, setting: crate::util::phobos_launch::PhobosSetting) {
+        self.phobos = setting;
+    }
+
     /// The Options page's Graphics API list, read at the next start.
     pub(crate) fn choose_graphics_api(&mut self, api: GraphicsApi) {
         self.graphics_api = api;
@@ -1872,7 +1907,7 @@ impl RetailOptionsProfile {
         self.allow_hi_res_modes = false;
     }
 
-    /// The main menu's edition switch (docs/ra2-mode.md), read at the next
+    /// The main menu's edition switch (docs/en/ra2-mode.md), read at the next
     /// start. The profile with the new edition is written to `settings_dir`
     /// first and keeps it only once the file holds it, so a failed write
     /// leaves the edition this run saved before.
@@ -2124,6 +2159,22 @@ mod tests {
     use std::cell::{Cell, RefCell};
 
     use super::*;
+
+    #[test]
+    fn client_font_round_trips_and_defaults_to_classic() {
+        let startup = RetailStartupOptions::default();
+        for (input, expected) in [
+            (&b""[..], "Font=Classic"),
+            (&b"[VERA]\nFont=invalid\n"[..], "Font=Classic"),
+            (&b"[VERA]\nFont=NotoSansCJK\n"[..], "Font=NotoSansCJK"),
+        ] {
+            let initial = load_snapshot(&startup, input).retained_profile;
+            let written = initial.transform_settings(input);
+            assert!(String::from_utf8_lossy(&written).contains(expected));
+            let restored = load_snapshot(&startup, &written).retained_profile;
+            assert_eq!(initial.font(), restored.font());
+        }
+    }
 
     #[test]
     fn network_settings_read_native_defaults_and_narrow_socket_only() {

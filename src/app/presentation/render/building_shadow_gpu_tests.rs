@@ -89,6 +89,7 @@ fn assert_retail_embedded_shadow(expected_type: &str, expected_frame_count: u16)
     // build_shp_instances; the helper receives this actual body key and entry.
     let art = rules.art().resolve_metadata_entry(type_id, &object.image);
     let occupants = entity.passenger_role().occupants().count();
+    let hot = sim.entities().hot_of(entity.stable_id()).unwrap();
     let body_frame = if entity.category() == crate::map::entities::EntityCategory::Unit {
         i32::from(
             crate::sim::animation::resolve_shp_vehicle_body_frame(
@@ -101,11 +102,11 @@ fn assert_retail_embedded_shadow(expected_type: &str, expected_frame_count: u16)
                     false,
                     false,
                 ),
-                entity.body_frame_counter.get(),
-                entity.unit_firing_counter.get(),
-                entity.unit_death_counter.get(),
+                hot.body_frame_counter().get(),
+                hot.unit_firing_counter().get(),
+                hot.unit_death_counter().get(),
                 crate::sim::movement::motion_query::is_moving(entity) == Some(true),
-                entity.foot_occupation_enabled(),
+                hot.foot_occupation_enabled_flag(),
             )
             .expect("admitted retail Unit body frame"),
         )

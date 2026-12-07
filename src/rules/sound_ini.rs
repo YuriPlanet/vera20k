@@ -391,14 +391,17 @@ pub(crate) struct GlobalSoundReferences {
     mastermind_overload: Option<String>,
     /// RulesCtor666009: +6EC starts at -1.
     building_slam: Option<String>,
+    /// RA2 Rules+6E8, constructor 6415A7. Kept across TypeReset with the other Voc IDs.
+    pub(crate) building_drop: Option<String>,
 }
 
 impl GlobalSoundReferences {
-    pub(crate) fn ui_sounds(&self) -> [Option<&str>; 3] {
+    pub(crate) fn ui_sounds(&self) -> [Option<&str>; 4] {
         [
             self.gui_build.as_deref(),
             self.gui_tab.as_deref(),
             self.building_slam.as_deref(),
+            self.building_drop.as_deref(),
         ]
     }
 
@@ -460,6 +463,11 @@ impl GlobalSoundReferences {
         // ReadAudioVisual66AA93..66AAC9, after the earlier AV sound reads.
         self.building_slam =
             sounds.read_rules_reference(section, "BuildingSlam", self.building_slam.take());
+        if crate::util::ra2_launch::enabled() {
+            // game.exe 645A51..645A7E retains the current fixed Voc ID on a miss.
+            self.building_drop =
+                sounds.read_rules_reference(section, "BuildingDrop", self.building_drop.take());
+        }
     }
 }
 

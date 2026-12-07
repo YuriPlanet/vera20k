@@ -508,7 +508,7 @@ async function dropped(items) {
 }
 
 // The engine reads the game files on demand from the origin private file system, so they are
-// never held whole in memory (docs/wasm.md "Game files"). A picked folder is not there: copy the
+// never held whole in memory (docs/en/wasm.md "Game files"). A picked folder is not there: copy the
 // chosen files in, fresh at each start so two installs never mix, then mount the copies.
 const STORAGE_FOLDER = 'vera20k-game-files';
 async function copyToStorage(onFile) {

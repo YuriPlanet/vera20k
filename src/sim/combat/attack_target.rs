@@ -247,15 +247,32 @@ pub(crate) fn resolve_target_coords(
     terrain_objects: &TerrainObjectStore,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
 ) -> Option<(u16, u16, SimFixed, SimFixed)> {
-    match *target {
-        TargetKind::Entity(id) => {
-            entities.get(id).map(target_coords).or_else(|| {
-                // Terrain7F522C+48 inherits Object5F65A0. Keep its retained
-                // coordinate readable during expiry, before Limbo/unlink.
-                let target = terrain_objects.objects().get(&id)?.world_coord();
-                Some(target_xy_coords([target.x, target.y]))
-            })
-        }
+    let entity = match *target {
+        TargetKind::Entity(id) => entities.get(id),
+        TargetKind::Cell(..) => None,
+    };
+    let terrain_object = match *target {
+        TargetKind::Entity(id) if entity.is_none() => terrain_objects.objects().get(&id),
+        _ => None,
+    };
+    resolved_target_coords(*target, entity, terrain_object, terrain)
+}
+
+/// [`resolve_target_coords`] of an Object target already resolved: the
+/// object `entity`, else the Terrain object `terrain_object`.
+pub(crate) fn resolved_target_coords(
+    target: TargetKind,
+    entity: Option<&GameEntity>,
+    terrain_object: Option<&crate::sim::terrain_object::TerrainObjectState>,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+) -> Option<(u16, u16, SimFixed, SimFixed)> {
+    match target {
+        TargetKind::Entity(_) => entity.map(target_coords).or_else(|| {
+            // Terrain7F522C+48 inherits Object5F65A0. Keep its retained
+            // coordinate readable during expiry, before Limbo/unlink.
+            let target = terrain_object?.world_coord();
+            Some(target_xy_coords([target.x, target.y]))
+        }),
         TargetKind::Cell(..) => target
             .tarcom_cell(terrain)
             .map(|(rx, ry)| cell_center_coords(rx, ry)),
@@ -334,8 +351,8 @@ pub fn install_entity_attack_target_for_test(
     if entities.get(target_id).is_none() {
         return false;
     }
-    let attacker = match entities.get_mut(attacker_id) {
-        Some(a) => a,
+    let (attacker, passive_scan) = match entities.get_mut_with_passive_scan(attacker_id) {
+        Some(pair) => pair,
         None => return false,
     };
 
@@ -343,6 +360,7 @@ pub fn install_entity_attack_target_for_test(
     // empty rules a fixture without rules runs on.
     crate::sim::mission::concrete_effects::represented_assign_target_admitted(
         attacker,
+        passive_scan,
         Some(TargetKind::Entity(target_id)),
         Some(TargetKind::Entity(target_id)),
         RuleSet::empty_for_test().ares_form(),
@@ -386,13 +404,14 @@ pub fn install_cell_attack_target_for_test(
         return false;
     }
 
-    let attacker = match entities.get_mut(attacker_id) {
-        Some(a) => a,
+    let (attacker, passive_scan) = match entities.get_mut_with_passive_scan(attacker_id) {
+        Some(pair) => pair,
         None => return false,
     };
 
     crate::sim::mission::concrete_effects::represented_assign_target(
         attacker,
+        passive_scan,
         Some(TargetKind::Cell(target_rx, target_ry)),
         // An armed attacker was read from these rules above.
         rules.is_some_and(RuleSet::ares_form),

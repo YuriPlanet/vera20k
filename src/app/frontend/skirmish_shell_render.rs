@@ -601,8 +601,11 @@ pub(crate) fn render_skirmish_shell_to_target(
         .and_then(|index| state.maps.catalog().shell_maps().get(index));
     // Read the picture's run here, while only the catalog is borrowed: the
     // page paints and mutates its own state before the text is collected.
-    let hd_picture_pending = preview::selected_record_file_name(&state.frontend, &state.maps)
-        .is_some_and(|name| crate::app::map_picture::drawing_map(state.maps.pictures(), name));
+    // Only Android's black box says what it waits for, as its helper waits for
+    // the page's entrance before it starts; elsewhere the box stays plain.
+    let hd_picture_pending = cfg!(target_os = "android")
+        && preview::selected_record_file_name(&state.frontend, &state.maps)
+            .is_some_and(|name| crate::app::map_picture::drawing_map(state.maps.pictures(), name));
     // The waiting line's rect, at the top of the preview box; its plate goes in
     // with the markers, the text later with the other shell text.
     let hd_status_rect = hd_picture_pending.then(|| {
@@ -1243,8 +1246,7 @@ pub(crate) fn render_skirmish_shell_to_target(
     let cursor_texture = state
         .match_state
         .match_presentation
-        .software_cursor
-        .as_ref()
+        .shell_cursor()
         .and_then(|cursor| cursor.get(crate::app::types::CursorId::Default))
         .and_then(|sequence| sequence.frames.first())
         .map(|frame| &frame.texture);

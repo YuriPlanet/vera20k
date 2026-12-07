@@ -6,9 +6,11 @@
 use std::collections::BTreeSet;
 
 use crate::map::houses::HouseAllianceMap;
+use crate::map::houses::HouseRoster;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
+use crate::sim::house_diplomacy::apply_squad_alliances;
 use crate::sim::house_diplomacy::computer_paranoid;
 use crate::sim::house_diplomacy::make_ally;
 use crate::sim::house_diplomacy::make_enemy;
@@ -150,6 +152,82 @@ fn ai_nearest_enemy_keeps_the_computers_from_banding_against_the_human() {
     assert!(sim.houses[&ids[1]].grudge_scores().is_empty());
 }
 
+/// Original RA2's gate (game.exe `0x004EC5E0..0x004EC602`) is Yuri's
+/// Revenge's: Cooperative's vt+4 or Rules `AlliesAllowed=`, which Free For
+/// All turns off and Battle on.
+#[test]
+fn ra2_computer_paranoid_needs_allies_allowed() {
+    let mut rules = rules();
+    rules.set_ra2_for_test(true);
+    let houses = [
+        ("Player", "Americans", true),
+        ("Computer1", "Russians", false),
+        ("Computer2", "Russians", false),
+    ];
+    for allies_allowed in [false, true] {
+        rules.general.allies_allowed = allies_allowed;
+        let (mut sim, ids) = sim_with(&rules, &houses);
+        paranoid(&mut sim, &rules);
+        assert_eq!(
+            allies(&sim, "Computer1") == set(&["Computer2"]),
+            allies_allowed,
+            "AlliesAllowed={allies_allowed}"
+        );
+        assert_eq!(
+            sim.houses[&ids[1]].enemy_house(),
+            allies_allowed.then_some(ids[0])
+        );
+    }
+}
+
+/// VERA's RA2 Mode lobby has teams, which game.exe's lacks: a computer
+/// slot on a team closes the gate as in Yuri's Revenge
+/// (`0x00501668..0x00501675`), so a computer on the human's team stays its
+/// ally and the other computer its enemy.
+#[test]
+fn ra2_a_computer_on_the_humans_team_stays_its_ally() {
+    use crate::sim::scenario_bootstrap::{
+        NormalizedSkirmishSlot, launch_alliance_map, populate_launch_houses,
+    };
+    use crate::skirmish_launch::{LaunchCountry, LaunchStartPosition, LaunchTeam};
+    let mut rules = rules();
+    rules.set_ra2_for_test(true);
+    let slot = |name: &str, human, team| NormalizedSkirmishSlot {
+        owner_name: name.to_string(),
+        country: LaunchCountry::from_country_index(if human { 0 } else { 1 }),
+        color_index: 0,
+        start_position: LaunchStartPosition::Auto,
+        team: LaunchTeam::Team(team),
+        is_human: human,
+        observer: false,
+        controllers: Vec::new(),
+        handle: None,
+        difficulty: crate::sim::house_state::HouseDifficulty::Normal,
+        commander: None,
+        original_ai: false,
+        previous_vera: false,
+    };
+    let mut sim = Simulation::with_seed(9);
+    sim.session
+        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
+    let slots = [
+        slot("Player", true, 0),
+        slot("Computer1", false, 0),
+        slot("Computer2", false, 1),
+    ];
+    populate_launch_houses(&mut sim, &slots, &rules);
+    // The launch's team alliances (`apply_skirmish_launch_alliances`).
+    let alliances = launch_alliance_map(&slots, sim.session.rule_policy());
+    sim.install_house_alliances(
+        crate::sim::house_diplomacy::HouseAllianceAdmission::Admitted(alliances),
+        &rules,
+    );
+    paranoid(&mut sim, &rules);
+    assert_eq!(allies(&sim, "Player"), set(&["Computer1"]));
+    assert_eq!(allies(&sim, "Computer1"), set(&["Player"]));
+    assert!(allies(&sim, "Computer2").is_empty());
+}
+
 /// The gate (`0x00501640..0x00501675`): the mode's vt+4 (Cooperative only)
 /// or Rules `AlliesAllowed=`, and no computer slot with a team, which
 /// `Create_Houses` records (`0x006881F5..0x00688209`).
@@ -184,6 +262,7 @@ fn computer_paranoid_needs_allies_allowed_and_no_computer_team() {
         difficulty: crate::sim::house_state::HouseDifficulty::Normal,
         commander: None,
         original_ai: false,
+        previous_vera: false,
     };
     for (human_team, computer_team, paranoid_runs) in [
         (LaunchTeam::Team(0), LaunchTeam::None, true),
@@ -767,4 +846,111 @@ fn a_large_sparse_graph_uses_by_name_alliances() {
         alliances.matrix(&names).is_none(),
         "a sparse graph needs no large bitmap"
     );
+}
+
+/// `Apply_Squad_Alliances` (0x0069B170) runs while Read_Scenario holds
+/// ScenarioInit, but its GameMode 4 pairs still take Make_Ally's live tail
+/// (`0x004F9C1F..0x004F9C28` skips the initialization bypass). The squad's
+/// humans ally, and the computer turns on them.
+#[test]
+fn wol_squad_alliances_run_make_ally_live_tail_inside_scenario_init() {
+    let rules = rules();
+    let (mut sim, ids) = sim_with(
+        &rules,
+        &[
+            ("A", "Americans", true),
+            ("B", "Americans", true),
+            ("C", "Russians", false),
+        ],
+    );
+    for (id, name) in ids.iter().zip(["Ann", "Bob", "Cid"]) {
+        sim.houses
+            .get_mut(id)
+            .unwrap()
+            .initialize_scenario_name(name);
+    }
+    sim.session
+        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Wol);
+    sim.session
+        .install_wol_start(2, [vec!["Ann".into(), "Bob".into()], vec!["Cid".into()]]);
+    sim.with_object_placement_scope(|sim| {
+        apply_squad_alliances(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.terrain_objects,
+            &mut sim.session,
+            &sim.object_placement_scope,
+            &mut sim.fog,
+            &mut sim.house_alliances,
+            &mut sim.sound_events,
+            &sim.projectiles,
+            &sim.team_script_vm,
+            &mut sim.houses,
+            &mut sim.reveal_viewers,
+            &sim.map,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            &rules,
+            None,
+        );
+    });
+
+    assert_eq!(allies(&sim, "A"), set(&["B"]));
+    assert_eq!(allies(&sim, "B"), set(&["A"]));
+    // Make_Ally's live tail reached Computer_Paranoid for both humans; each
+    // pair direction runs it once.
+    assert_eq!(sim.houses[&ids[2]].grudge_scores().get(&ids[0]), Some(&2));
+    assert_eq!(sim.houses[&ids[2]].grudge_scores().get(&ids[1]), Some(&2));
+}
+
+/// The production post-map call must hold ScenarioInit around the WOL squad
+/// pass. A defeated second squad member is refused by Can_Ally's live
+/// remaining-enemy gate, but admitted by its ScenarioInit arm.
+#[test]
+fn wol_squad_alliances_in_production_finalize_see_scenario_init() {
+    let rules = rules();
+    let (mut sim, ids) = sim_with(
+        &rules,
+        &[
+            ("A", "Americans", true),
+            ("B", "Americans", true),
+            ("C", "Neutral", false),
+        ],
+    );
+    for (id, name) in ids.iter().zip(["Ann", "Bob", "Cid"]) {
+        sim.houses
+            .get_mut(id)
+            .unwrap()
+            .initialize_scenario_name(name);
+    }
+    sim.houses
+        .get_mut(&ids[1])
+        .unwrap()
+        .set_is_defeated_for_test(true);
+    sim.session
+        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Wol);
+    sim.session
+        .install_wol_start(2, [vec!["Ann".into(), "Bob".into()], vec!["Cid".into()]]);
+
+    let roster = HouseRoster::default();
+    let input = crate::sim::scenario_post_map::ScenarioPostMapInput {
+        map_width: 0,
+        map_height: 0,
+        fill_silos: false,
+        rules: &rules,
+        overlay_registry: rules.overlay_registry(),
+        house_roster: &roster,
+        construction_rules: sim.session.rule_policy(),
+        skirmish_session: None,
+        campaign_map: None,
+        stage_home_global: None,
+    };
+    sim.finalize_scenario_post_map(input)
+        .expect("post-map initialization");
+
+    assert_eq!(allies(&sim, "A"), set(&["B"]));
+    assert_eq!(allies(&sim, "B"), set(&["A"]));
 }

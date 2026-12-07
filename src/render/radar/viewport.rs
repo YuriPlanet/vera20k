@@ -176,10 +176,8 @@ pub(super) struct NativeRadarViewportTransition {
 
 /// Client-local current/previous `RadarClass+0x14DC..0x14F8` lifecycle.
 ///
-/// VERA clears and redraws the GPU target every frame, so old border pixels are
-/// already output-equivalently restored. The exact native dirty visit list is
-/// nevertheless retained here to pin chronology and avoid losing it if the
-/// sidebar becomes a retained software surface later.
+/// Old border pixels also resample terrain visibility when they are restored
+/// to the retained radar picture.
 #[derive(Debug, Clone, Default)]
 pub(super) struct NativeRadarViewportState {
     current: Option<NativeRadarRect>,

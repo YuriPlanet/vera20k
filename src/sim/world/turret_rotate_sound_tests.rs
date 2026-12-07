@@ -287,7 +287,7 @@ fn turret_events(rules: &RuleSet, sim: &Simulation, id: u64) -> Vec<String> {
 }
 
 fn latch(entities: &crate::sim::entity_store::EntityStore, id: u64) -> bool {
-    entities.get(id).unwrap().turret_rotate_latch.is_armed()
+    entities.turret_rotate_latch(id).unwrap().is_armed()
 }
 
 fn tick(sim: &mut Simulation, rules: &RuleSet) {
@@ -338,16 +338,14 @@ fn the_latch_is_hashed_state_and_load_rebuilds_the_handle() {
     let live = sim.state_hash();
     sim.substrate
         .entities
-        .get_mut(id)
+        .turret_rotate_latch_mut_for_test(id)
         .unwrap()
-        .turret_rotate_latch
         .set_for_test(true);
     assert_ne!(sim.state_hash(), live, "the loop's latch is hashed");
     sim.substrate
         .entities
-        .get_mut(id)
+        .turret_rotate_latch_mut_for_test(id)
         .unwrap()
-        .turret_rotate_latch
         .set_for_test(false);
     assert_eq!(sim.state_hash(), live);
 
@@ -359,9 +357,8 @@ fn the_latch_is_hashed_state_and_load_rebuilds_the_handle() {
         !restored
             .substrate
             .entities
-            .get(id)
+            .turret_rotate_latch(id)
             .unwrap()
-            .turret_rotate_latch
             .is_armed(),
         "the saved bit itself round-trips"
     );
@@ -373,9 +370,8 @@ fn the_latch_is_hashed_state_and_load_rebuilds_the_handle() {
         !restored
             .substrate
             .entities
-            .get(id)
+            .turret_rotate_latch(id)
             .unwrap()
-            .turret_rotate_latch
             .is_armed(),
         "Load must preserve the saved unarmed latch"
     );
@@ -546,9 +542,8 @@ fn turret_rotate_sound_matches_native_control_corpus() {
         entity.position.set_exact_z_leptons_for_test(Some(z));
         sim.substrate
             .entities
-            .get_mut(id)
+            .turret_rotate_latch_mut_for_test(id)
             .unwrap()
-            .turret_rotate_latch
             .set_for_test(history["initial_latch"].as_bool().unwrap());
         for visit in history["visits"].as_array().unwrap() {
             let prior = latch(sim.entities(), id);
@@ -615,6 +610,7 @@ fn turret_rotate_sound_matches_native_control_corpus() {
                 if call["call"] == "coordinate" || call["call"] == "play" {
                     let world = looping_sound_owner_coord(
                         &sim.substrate.entities,
+                        &sim.bombs,
                         &sim.substrate.anims,
                         sim.map.resolved_terrain.as_ref(),
                         turret_rotate_sound_owner(id),

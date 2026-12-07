@@ -286,10 +286,16 @@ fn assert_source(fixture: &SuppliedFootFixture, expected: &Value, name: &str) {
         ),
         "{name}: rearm"
     );
+    let scan = fixture
+        .sim
+        .substrate
+        .entities
+        .passive_scan(actor.stable_id())
+        .unwrap();
     assert_eq!(
         (
-            actor.passive_scan.timer().start_frame() as i32,
-            actor.passive_scan.timer().duration() as i32
+            scan.timer().start_frame() as i32,
+            scan.timer().duration() as i32
         ),
         (
             signed(&expected["targeting_timer_words"][0]),
@@ -353,6 +359,7 @@ fn recorded_fire_error(fixture: &SuppliedFootFixture, case: &Value, rules: &Rule
     FireSubject {
         occupancy: &fixture.sim.substrate.occupancy,
         entities: &fixture.sim.substrate.entities,
+        bombs: &fixture.sim.bombs,
         voxel_anims: &fixture.sim.substrate.voxel_anims,
         interner: &fixture.sim.interner,
         terrain_objects: &fixture.sim.terrain_objects,

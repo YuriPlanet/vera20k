@@ -1,4 +1,4 @@
-//! Ares tiberium effects on objects (`docs/ares-tiberium.md`).
+//! Ares tiberium effects on objects (`docs/en/ares-tiberium.md`).
 //!
 //! - Damage: `FootClass_UpdatePosition_TiberiumDamage @ 10049280` (hook
 //!   `0x4D85E4`, the head of `FootClass::Per_Cell_Process @ 0x004D85D0` for

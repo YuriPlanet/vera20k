@@ -201,7 +201,7 @@ impl Scene {
             "frame": self.sim.session.binary_frame(),
             "unit_coordinate": [at.x,at.y,at.z],
             "health": unit.health.current(),
-            "estimate": unit.estimated_health.get(),
+            "estimate": self.sim.substrate.entities.estimated_health(unit.stable_id()).unwrap().get(),
             "balance": house.economy().credits(),
             "spent": house.economy().spent_credits(),
             "unit_mission": unit.mission.current().raw(),
@@ -474,7 +474,6 @@ fn scene(golden: &Value, row: &Value) -> Scene {
             );
         }
         unit.health.set_for_test(int(&before["health"]));
-        unit.estimated_health = EstimatedHealth::from_raw(int(&before["estimate"]));
         let at = &before["unit_coordinate"];
         unit.position.set_rx_for_test((int(&at[0]) / 256) as u16);
         unit.position.set_ry_for_test((int(&at[1]) / 256) as u16);
@@ -525,6 +524,10 @@ fn scene(golden: &Value, row: &Value) -> Scene {
             unit.locomotor.as_mut().unwrap().power_on();
         }
     }
+    *sim.substrate
+        .entities
+        .estimated_health_mut_for_test(tank)
+        .unwrap() = EstimatedHealth::from_raw(int(&before["estimate"]));
     {
         let building = sim.substrate.entities.get_mut(depot).unwrap();
         building

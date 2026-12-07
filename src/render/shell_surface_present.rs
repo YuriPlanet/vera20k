@@ -55,6 +55,8 @@ pub(crate) struct ShellSurfacePresenter {
     bind_group: wgpu::BindGroup,
     effects_bind_group: wgpu::BindGroup,
     pipeline: wgpu::RenderPipeline,
+    /// The same presentation that reads `effects` (`fs_effects`).
+    effects_pipeline: wgpu::RenderPipeline,
     surface_format: wgpu::TextureFormat,
     encoded_format: wgpu::TextureFormat,
     width: u32,
@@ -110,7 +112,13 @@ impl ShellSurfacePresenter {
             usage: effects_usage,
             mapped_at_creation: false,
         });
-        let pipeline = create_pipeline(gpu.device(), &bind_group_layout, encoded_format);
+        let pipeline = create_pipeline(gpu.device(), &bind_group_layout, encoded_format, "fs_main");
+        let effects_pipeline = create_pipeline(
+            gpu.device(),
+            &bind_group_layout,
+            encoded_format,
+            "fs_effects",
+        );
         let targets = create_targets(
             gpu.device(),
             &bind_group_layout,
@@ -135,6 +143,7 @@ impl ShellSurfacePresenter {
             bind_group: targets.bind_group,
             effects_bind_group: targets.effects_bind_group,
             pipeline,
+            effects_pipeline,
             surface_format,
             encoded_format,
             width: gpu.config().width,
@@ -223,7 +232,7 @@ impl ShellSurfacePresenter {
         encoder: &mut wgpu::CommandEncoder,
         destination: &wgpu::Texture,
     ) {
-        self.encode_present_with_group(encoder, destination, &self.bind_group);
+        self.encode_present_with_group(encoder, destination, &self.pipeline, &self.bind_group);
     }
 
     /// Present with native 16-bit surface effects. The effects buffer is
@@ -241,13 +250,19 @@ impl ShellSurfacePresenter {
             0,
             bytemuck::cast_slice(&effects.words(self.height)),
         );
-        self.encode_present_with_group(encoder, destination, &self.effects_bind_group);
+        self.encode_present_with_group(
+            encoder,
+            destination,
+            &self.effects_pipeline,
+            &self.effects_bind_group,
+        );
     }
 
     fn encode_present_with_group(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         destination: &wgpu::Texture,
+        pipeline: &wgpu::RenderPipeline,
         bind_group: &wgpu::BindGroup,
     ) {
         debug_assert!(destination.width() <= self.width);
@@ -275,7 +290,7 @@ impl ShellSurfacePresenter {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            pass.set_pipeline(&self.pipeline);
+            pass.set_pipeline(pipeline);
             pass.set_bind_group(0, bind_group, &[]);
             pass.draw(0..3, 0..1);
         }
@@ -356,6 +371,7 @@ fn create_targets(
         depth_or_array_layers: 1,
     };
     let source_texture = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("Stock shell sRGB composition surface"),
         size: extent,
         mip_level_count: 1,
@@ -381,6 +397,7 @@ fn create_targets(
         ..Default::default()
     });
     let presented_texture = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("Stock shell quantized presentation surface"),
         size: extent,
         mip_level_count: 1,
@@ -514,6 +531,7 @@ fn create_pipeline(
     device: &wgpu::Device,
     bind_group_layout: &wgpu::BindGroupLayout,
     encoded_format: wgpu::TextureFormat,
+    fragment_entry: &str,
 ) -> wgpu::RenderPipeline {
     let source = shader_source(super::gpu::webgl_fallback(device));
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -537,7 +555,7 @@ fn create_pipeline(
         },
         fragment: Some(wgpu::FragmentState {
             module: &shader,
-            entry_point: Some("fs_main"),
+            entry_point: Some(fragment_entry),
             targets: &[Some(wgpu::ColorTargetState {
                 format: encoded_format,
                 blend: None,
@@ -572,6 +590,34 @@ mod tests {
         );
         assert!(encoded_surface_format(wgpu::TextureFormat::Bgra8Unorm).is_err());
         assert!(encoded_surface_format(wgpu::TextureFormat::Rgba16Float).is_err());
+    }
+
+    /// Ordinary presentation never reads the effects uniform: on an Adreno
+    /// 540 that read returned a nonzero fade and every shell page went black.
+    #[test]
+    fn only_the_effects_entry_point_reads_the_effects_uniform() {
+        let module = naga::front::wgsl::parse_str(SHADER_SOURCE).expect("the shader parses");
+        let info = naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::empty(),
+        )
+        .validate(&module)
+        .expect("the shader validates");
+        let (effects, _) = module
+            .global_variables
+            .iter()
+            .find(|(_, global)| global.name.as_deref() == Some("effects"))
+            .expect("the effects uniform");
+        let reads = |name: &str| {
+            let index = module
+                .entry_points
+                .iter()
+                .position(|entry| entry.name == name)
+                .expect("entry point");
+            !info.get_entry_point(index)[effects].is_empty()
+        };
+        assert!(!reads("fs_main"));
+        assert!(reads("fs_effects"));
     }
 
     #[test]
@@ -625,7 +671,7 @@ mod tests {
             1,
             HEIGHT,
         );
-        let pipeline = create_pipeline(&device, &layout, format);
+        let pipeline = create_pipeline(&device, &layout, format, "fs_effects");
         queue.write_texture(
             targets.source_texture.as_image_copy(),
             &[255; HEIGHT as usize * 4],

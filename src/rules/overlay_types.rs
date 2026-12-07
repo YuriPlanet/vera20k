@@ -554,7 +554,7 @@ impl OverlayTypeRegistry {
             .and_then(|i| self.flags.get(i))
     }
 
-    /// VERA-only, experimental (`docs/picture-model-art.md`): the art section
+    /// VERA-only, experimental (`docs/en/picture-model-art.md`): the art section
     /// overlay type `name` reads its image through (its rules `Image=`, else
     /// its own name) and that section's `Picture=`, when it declares one. Such
     /// an overlay's frames are the picture's and its SHP is never opened.

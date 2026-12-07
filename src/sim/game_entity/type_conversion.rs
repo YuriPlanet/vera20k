@@ -20,7 +20,9 @@ use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::movement::{FacingClass, ground_pose};
 use crate::sim::temporal::temporal_clear_linked_list;
 use crate::sim::world::WorldMap;
+use crate::sim::world::begin_house_removed_from_game;
 use crate::sim::world::entity_object_type;
+use crate::sim::world::finish_house_removed_from_game;
 use crate::sim::world::house_added_to_game;
 use crate::sim::world::{FrameEffects, Simulation, UninitContext};
 
@@ -91,6 +93,9 @@ fn replace_live_type<'w>(
     let new_type = interner.intern(&destination.id);
     // The new type is a new look for the presentation's atlas check.
     entities.note_look(id);
+    if let Some(mover_facts) = entities.mover_facts_mut(id) {
+        *mover_facts = crate::sim::world::MoverFacts::stamp(destination);
+    }
     let actor = entities.get_mut(id)?;
     actor.type_ref = new_type;
     actor.is_voxel = GameEntity::object_uses_voxel(&destination.id, destination, rules);
@@ -138,8 +143,25 @@ impl Simulation {
             .entities
             .get(id)
             .is_some_and(|actor| !actor.lifecycle.in_limbo())
+            && let Some((owner, structure)) = begin_house_removed_from_game(
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                &mut self.houses,
+                id,
+                rules,
+            )
         {
-            self.house_removed_from_game(id, rules, effects);
+            self.apply_call_follow_ups(rules, effects);
+            finish_house_removed_from_game(
+                &mut self.substrate.entities,
+                &mut self.houses,
+                &mut self.power_states,
+                id,
+                owner,
+                structure,
+                rules,
+            );
         }
         HouseTracking::unregister_object(&mut self.substrate, &mut self.houses, id);
 
@@ -155,6 +177,40 @@ impl Simulation {
             rules,
         )
         .expect("retained conversion actor");
+        // Phobos `FootExt::UpdateTypeData` (`Ext/Foot/Body.cpp:219-221`,
+        // called from `TechnoClass::ChangeType` at `Ext/Techno/Body.cpp:366`):
+        // a running countdown is dropped when the new type has no timed
+        // AutoDeath. The untimed type then never re-arms it.
+        if let Some(actor) = self.substrate.entities.get_mut(id) {
+            if actor.auto_death_timer().start_frame() != crate::sim::timer::PAUSED_START_FRAME
+                && destination.phobos_auto_death().after_delay <= 0
+            {
+                *actor.auto_death_timer_mut() = crate::sim::timer::CdTimer::default();
+            }
+        }
+        // `FootExt::UpdateTypeData` (`Ext/Foot/Body.cpp:227-232`) removes a
+        // converted object whose new type no longer sets `AutoDeath.Behavior=`.
+        if source.phobos_auto_death().behavior.is_some()
+            && destination.phobos_auto_death().behavior.is_none()
+        {
+            self.auto_death_objects.retain(|&candidate| candidate != id);
+        }
+        // Phobos `FootExt::UpdateTypeData` (`Ext/Foot/Body.cpp:223-225`): the
+        // passenger-deletion countdown stops when the new type configures a
+        // PassengerDeletion with `Rate <= 0`. A type with no config at all
+        // leaves the clock running, as native does.
+        if let Some(actor) = self.substrate.entities.get_mut(id) {
+            if actor.passenger_deletion_timer().start_frame()
+                != crate::sim::timer::PAUSED_START_FRAME
+                && destination
+                    .phobos_passenger_deletion()
+                    .is_some_and(|settings| settings.rate <= 0)
+            {
+                actor
+                    .passenger_deletion_timer_mut()
+                    .start(crate::sim::timer::PAUSED_START_FRAME, 0);
+            }
+        }
         // RESIDUAL: construction alone builds some Type-derived state, and
         // nothing here refreshes it: passenger capacity (PassengerCargo from
         // Passengers=/SizeLimit=), the SHP vehicle Animation component, the
@@ -164,12 +220,7 @@ impl Simulation {
         // shoreline crossing. Effect: the object keeps the old type's values;
         // converting a transport is the visible case, keeping its old capacity.
         self.substrate.change_miner_type(id, destination);
-        let actor = self
-            .substrate
-            .entities
-            .get_mut(id)
-            .expect("retained conversion actor");
-        health.apply(actor);
+        health.apply_in_store(&mut self.substrate.entities, id);
         HouseTracking::register_object(&mut self.substrate, &mut self.houses, id);
         if self
             .substrate

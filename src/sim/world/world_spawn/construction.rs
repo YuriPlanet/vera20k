@@ -254,7 +254,6 @@ impl Simulation {
         // Phobos `TechnoClass_Init` (`Hooks.cpp:297..301`): allocate the
         // ShieldClass only when the bound type resolves and its `Strength` is
         // above zero; `SetHP(InitialStrength.Get(Strength))` clamps at creation.
-        #[cfg(feature = "phobos")]
         if let Some(object) = obj
             && let Some(name) = object.shield_type()
             && let Some(ty) = rules.shield_type(name)
@@ -422,7 +421,9 @@ impl Simulation {
         if let Some(manager) = crate::sim::capture_manager::init_capture_manager(obj, rules) {
             ge.install_capture_manager(Box::new(manager));
         }
-        ge.temporal = crate::sim::temporal::init_temporal(obj, rules);
+        ge.temporal = crate::util::sparse::Sparse::from_value(crate::sim::temporal::init_temporal(
+            obj, rules,
+        ));
         if let Some(manager) = crate::sim::spawn_manager::init_spawn_manager(
             obj,
             rules,
@@ -528,7 +529,6 @@ impl GameEntity {
         if let Some(object) = object {
             self.seldom.sight.stamp_type_sight(object.sight);
             self.seldom.crushable_facts = CrushableFacts::stamp(object);
-            self.mover_facts = MoverFacts::stamp(object);
             self.seldom.removal_facts.stamp_occupier(object.occupier);
             stamp_building_cell_profile(self, Some(object));
         }
@@ -606,7 +606,7 @@ impl Default for CrushableFacts {
 
 impl CrushableFacts {
     /// Copy the type's facts.
-    fn stamp(obj: &ObjectType) -> Self {
+    pub(in crate::sim) fn stamp(obj: &ObjectType) -> Self {
         Self {
             crushable: obj.crushable,
             deployed_crushable: obj.deployed_crushable,
@@ -664,7 +664,7 @@ impl Default for MoverFacts {
 
 impl MoverFacts {
     /// Copy the type's facts.
-    fn stamp(obj: &ObjectType) -> Self {
+    pub(in crate::sim) fn stamp(obj: &ObjectType) -> Self {
         Self {
             omni_crusher: obj.omni_crusher,
             regular_crusher: obj.crusher,

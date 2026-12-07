@@ -31,6 +31,7 @@ pub(super) fn controls(
             column(CATEGORY_BUTTONS[0], Link(Category::Enhancements));
             column(CATEGORY_BUTTONS[1], Link(Category::Experimental));
             column(CATEGORY_BUTTONS[2], Link(Category::Extensions));
+            column(CATEGORY_BUTTONS[3], Link(Category::General));
             if HAS_MODS {
                 let rail = panel.right_panel;
                 let rect =
@@ -39,10 +40,18 @@ pub(super) fn controls(
             }
             controls.push((Control::Button(Exit(Back)), back));
         }
-        Category::Enhancements | Category::Experimental | Category::Extensions => {
+        Category::Enhancements
+        | Category::Experimental
+        | Category::Extensions
+        | Category::General => {
             controls.push((Control::Button(Link(Category::LauncherMain)), back));
         }
         _ => return None,
+    }
+    if category == Category::General {
+        let end = page_rows(&mut controls, &category.settings(), FIRST_ROW, &px);
+        controls.extend(page_button(category, end, px));
+        return Some(controls);
     }
     let mut row = |control, rect| controls.push((control, px(rect)));
     if let (Category::LauncherMain, Some(columns)) = (category, wide) {
@@ -175,10 +184,14 @@ pub(super) fn controls(
         Category::Extensions => {
             let upper = 50;
             let lower = 204;
+            // NPatch's three-row dropdown ends below `lower`'s label; the next
+            // combo in the column starts under it.
+            let under_npatch = lower + 126;
             for (heading, id, column, y) in [
                 ("VERA:ExtensionsAresHeading", Combo::Ares, x, upper),
                 ("VERA:KratosSetting", Combo::Kratos, right, upper),
                 ("VERA:NPatchSetting", Combo::Npatch, x, lower),
+                ("VERA:PhobosSetting", Combo::Phobos, x, under_npatch),
             ] {
                 row(
                     Control::Label(PageLabel::Localized(heading)),
@@ -306,12 +319,7 @@ impl WideColumns {
 }
 
 /// `category`'s heading over a column at `x`; where its first row starts.
-fn wide_heading(
-    row: &mut impl FnMut(Control, RectPx),
-    category: Category,
-    x: i32,
-    y: i32,
-) -> i32 {
+fn wide_heading(row: &mut impl FnMut(Control, RectPx), category: Category, x: i32, y: i32) -> i32 {
     row(
         Control::Label(PageLabel::Section(category)),
         RectPx::new(x, y, WIDE_COLUMN_W, 17),

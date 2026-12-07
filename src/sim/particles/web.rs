@@ -1,5 +1,5 @@
 //! Firestorm 2.0's `BehavesLike=Web` particles: the webs a Webby warhead
-//! leaves in each cell it webs (docs/ts-webs.md).
+//! leaves in each cell it webs (docs/en/ts-webs.md).
 //!
 //! The system AI, Firestorm 2.0 `ParticleSystemClass::AI_Web` 0x005A7170,
 //! walks its particles the way gamemd's Gas system does, so a Web system runs

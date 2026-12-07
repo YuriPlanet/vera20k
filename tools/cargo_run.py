@@ -202,11 +202,32 @@ def _selection(options: list[str]) -> tuple[list[str], list[str]]:
     return packages, feature_options
 
 
+# Of these, the ones another crate split from the engine or the client
+# declares: the crates above it enable them on it in `cargo test --workspace`,
+# so its own test run builds it alike.
+WORKSPACE_SPLIT_FEATURES = ('dev-overlays', 'test-support')
+
+
+def _split_crate_features(package: str) -> tuple[str, ...]:
+    """WORKSPACE_SPLIT_FEATURES that PACKAGE, a split crate of this checkout, declares."""
+    from tools.group_tests import manifests
+    try:
+        crates = manifests(Path(__file__).resolve().parents[1])
+    except (OSError, ValueError, KeyError):
+        return ()
+    if package not in crates or package in {'vera20k', 'vera20k-core'}:
+        return ()
+    declared = crates[package][2].get('features', {})
+    return tuple(name for name in WORKSPACE_SPLIT_FEATURES if name in declared)
+
+
 def test_features(command: str, options: list[str], focus: tuple[str, list[str]] | None) -> list[str]:
     packages, feature_options = _selection(options)
     names = []
     if command == 'test' and packages == ['vera20k-core'] and not feature_options:
         names += WORKSPACE_CORE_FEATURES
+    elif command == 'test' and len(packages) == 1 and not feature_options:
+        names += _split_crate_features(packages[0])
     if focus:
         from tools.group_tests import FOCUS_FEATURE, feature
         names += [FOCUS_FEATURE, *map(feature, focus[1])]
@@ -727,7 +748,7 @@ def _run(root: Path, args: list[str], label: str | None, timeout: float, policy,
                         destination.parent.mkdir()
                         shutil.copy2(path, destination)
                         # Preserved games/tools can outlive their source checkout.
-                        terrain = root / 'Terrain'
+                        terrain = root / 'data' / 'Terrain'
                         if terrain.is_dir():
                             loose = destination.parent / terrain.name
                             loose.mkdir()

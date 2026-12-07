@@ -1,7 +1,7 @@
 //! The browser's touch HUD (experiment): the interface a page draws over the
 //! game canvas in place of the sidebar and the command bar on a phone or
 //! tablet. The page owns the overlay and decides when to use it; the engine
-//! only offers four calls (docs/wasm.md "Touch HUD"):
+//! only offers four calls (docs/en/wasm.md "Touch HUD"):
 //!
 //! - [`set_touch_hud`] before a launch switches the match to the touch
 //!   layout and gestures (`app::mobile_hud`);

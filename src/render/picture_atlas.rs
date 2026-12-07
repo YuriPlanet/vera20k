@@ -1,5 +1,5 @@
 //! VERA-only, experimental picture art (`Picture=`,
-//! `docs/picture-model-art.md`): a declared picture's frames as the SHP
+//! `docs/en/picture-model-art.md`): a declared picture's frames as the SHP
 //! blitters' RGBA source pages.
 //!
 //! Each frame is shrunk to game pixels (`PictureSize=`) on the CPU, for what
@@ -33,7 +33,7 @@ use crate::assets::picture_file::{FrameStream, PictureError, check_picture_stora
 
 #[path = "picture_batches.rs"]
 mod batches;
-#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+#[cfg(picture_budget)]
 pub(crate) use batches::BROWSER_PAGE_SIDE;
 pub(crate) use batches::{BufferedPictureFrames, PictureBatch};
 
@@ -543,7 +543,7 @@ pub(crate) fn hd_page_sprite(
 /// last frame wanted, and only the wanted frames are shrunk: the picture
 /// budget draws frames again this way once their page was emptied
 /// (`sprite_atlas_budget.rs`).
-#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+#[cfg(picture_budget)]
 pub(crate) fn redraw_page_sprites(
     bytes: &PictureBytes,
     canvas: Option<[u32; 2]>,
@@ -736,7 +736,7 @@ fn shrink_frame(
 }
 
 /// A mask pixel's class: red at 128 or more marks house colour, else green at
-/// 128 or more marks an unlit pixel (`docs/picture-model-art.md`).
+/// 128 or more marks an unlit pixel (`docs/en/picture-model-art.md`).
 fn mask_class(pixel: &[u8]) -> MaskClass {
     if pixel[0] >= 128 {
         MaskClass::House
@@ -852,7 +852,7 @@ pub(crate) struct PreparedPictures {
     /// shrunk to (`PictureSize=`), which [`redraw_page_sprites`] draws
     /// frames from again once the picture budget emptied their page
     /// (`sprite_atlas_budget.rs`).
-    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    #[cfg(picture_budget)]
     pub redraw: Vec<(PictureFile, PictureBytes, Option<[u32; 2]>)>,
 }
 
@@ -869,7 +869,7 @@ pub(crate) struct PictureSource {
 impl PictureSource {
     /// The picture `name` names beside this section's `Picture=`: `NAME.png`,
     /// on the same `PictureSize=` canvas (a building's `Buildup=` and
-    /// `BibShape=`, `docs/picture-model-art.md`).
+    /// `BibShape=`, `docs/en/picture-model-art.md`).
     pub(crate) fn named(&self, name: &str) -> Self {
         Self {
             section: self.section.clone(),
@@ -923,6 +923,21 @@ impl PictureSources {
         self.decoded_frames(source)
     }
 
+    /// Forget the decoded pictures of `sources` and of the `files` they
+    /// were decoded from, once their frames are drawn: the atlas build that
+    /// draws a map's pictures a group at a time frees each group's before
+    /// decoding the next. A source another holder still shares stays alive.
+    pub(crate) fn release<'s>(
+        &mut self,
+        sources: impl IntoIterator<Item = &'s PictureSource>,
+        files: std::collections::HashSet<&PictureFile>,
+    ) {
+        for source in sources {
+            self.decoded.remove(source);
+        }
+        self.files.retain(|file, _| !files.contains(file));
+    }
+
     /// Decode each of `sources` not decoded yet, every file once, side by
     /// side on the worker pool, so the atlas build that follows finds them
     /// all decoded. A map whose art declares many pictures otherwise decodes
@@ -961,9 +976,17 @@ impl PictureSources {
                     .then(|| (key, bytes.clone(), &source.decl))
             })
             .collect();
+        let started = crate::util::time::Instant::now();
         let decoded = crate::sim::parallel::map(&files, |((file, _), bytes, decl)| {
             decode_file(file, bytes.clone(), decl, asset_manager)
         });
+        if !files.is_empty() {
+            log::info!(
+                "Picture art: {} files decoded in {} ms",
+                files.len(),
+                started.elapsed().as_millis()
+            );
+        }
         for ((key, _, _), decoded) in files.into_iter().zip(decoded) {
             self.files.insert(key, decoded);
         }
@@ -1028,6 +1051,22 @@ impl PictureSources {
     /// ([`GamePictureFrames::hd_source`]), once decoded.
     pub(crate) fn hd_source(&self, source: &PictureSource) -> Option<HdSource> {
         self.decoded_frames(source)?.hd_source()
+    }
+
+    /// What the picture budget draws `source`'s frames again from once their
+    /// page is emptied (`sprite_atlas_budget.rs`): clones the decoded picture's
+    /// already-mapped bytes and mask without opening or mapping the file again,
+    /// and skips files whose decode failed.
+    #[cfg(picture_budget)]
+    pub(crate) fn redraw_source(
+        &self,
+        source: &PictureSource,
+    ) -> Option<(PictureBytes, Option<[u32; 2]>)> {
+        let frames = self.decoded_frames(source)?;
+        Some((
+            frames.bytes.clone(),
+            source.decl.size.map(|s| s.map(i32::unsigned_abs)),
+        ))
     }
 
     /// `source`'s picture if [`Self::frames`] decoded it.
@@ -1394,10 +1433,7 @@ impl PicturePage {
 /// one (`BatchRenderer::create_picture_hd_binding`): `sprite_source.wgsl`
 /// adds the owner's colour only where the layer's coverage is above 0, and a
 /// house-colour texel's coverage is 255.
-#[cfg(any(
-    all(test, tests_render_a_r),
-    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
-))]
+#[cfg(any(all(test, tests_render_a_r), picture_budget))]
 pub(crate) fn drop_empty_house_layer(sprite: &mut PageSprite) {
     if sprite
         .house
@@ -1411,14 +1447,14 @@ pub(crate) fn drop_empty_house_layer(sprite: &mut PageSprite) {
 /// A packed picture page and the frames on it, each at its game-pixel
 /// corner. The browser build packs no pages: its frames go onto the picture
 /// budget's pages one at a time (`sprite_atlas_budget.rs`).
-#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+#[cfg(not(picture_budget))]
 pub(crate) struct PackedPicturePage {
     pub page: PicturePage,
     pub frames: Vec<(PagedFrame, [u32; 2])>,
 }
 
 /// A frame on a page: what an atlas entry drawn from it needs.
-#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+#[cfg(not(picture_budget))]
 pub(crate) struct PagedFrame {
     pub id: PictureFrameId,
     pub canvas: [u32; 2],
@@ -1427,29 +1463,33 @@ pub(crate) struct PagedFrame {
 }
 
 /// `levels` mip levels of `level0`, `channels` bytes a texel: each the 2x2
-/// mean of the level above, one after another, level 0 first.
+/// mean of the level above, one after another, level 0 first. Each level is
+/// read from the chain being built, so the only copy of `level0` is the
+/// chain's own.
 fn mip_chain(level0: &[u8], size: [u32; 2], channels: usize, levels: u32) -> Vec<u8> {
-    let mut chain = level0.to_vec();
-    let (mut level, mut size) = (level0.to_vec(), size);
+    let mut chain =
+        Vec::with_capacity(level0.len() + level0.len() / 3 + channels * levels as usize);
+    chain.extend_from_slice(level0);
+    let (mut from, mut size) = (0, size);
     for _ in 1..levels {
         let next = size.map(|side| (side / 2).max(1));
-        let mut out = Vec::with_capacity(next[0] as usize * next[1] as usize * channels);
+        let level_len = size[0] as usize * size[1] as usize * channels;
         for y in 0..next[1] {
             for x in 0..next[0] {
                 let mut sum = [0u32; 4];
                 for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
                     let sx = (x * 2 + dx).min(size[0] - 1);
                     let sy = (y * 2 + dy).min(size[1] - 1);
-                    let at = (sy * size[0] + sx) as usize * channels;
+                    let at = from + (sy * size[0] + sx) as usize * channels;
                     for channel in 0..channels {
-                        sum[channel] += u32::from(level[at + channel]);
+                        sum[channel] += u32::from(chain[at + channel]);
                     }
                 }
-                out.extend(sum[..channels].iter().map(|total| ((total + 2) / 4) as u8));
+                chain.extend(sum[..channels].iter().map(|total| ((total + 2) / 4) as u8));
             }
         }
-        chain.extend_from_slice(&out);
-        (level, size) = (out, next);
+        from += level_len;
+        size = next;
     }
     chain
 }
@@ -1460,11 +1500,16 @@ fn mip_chain(level0: &[u8], size: [u32; 2], channels: usize, levels: u32) -> Vec
 ///
 /// Art of each page scale packs onto pages of its own, a page side of at
 /// most `max_side / scale` game pixels.
-#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+///
+/// The frames are placed at once, but a page is composed only when the
+/// iterator reaches it, and its frames' texels are freed with it: a caller
+/// that uploads each page before asking for the next holds one page's copy
+/// of the texels, not all of them twice.
+#[cfg(not(picture_budget))]
 pub(crate) fn pack_picture_pages(
     frames: Vec<(PictureFrameId, PictureFrame)>,
     max_side: u32,
-) -> Vec<PackedPicturePage> {
+) -> impl Iterator<Item = PackedPicturePage> {
     // A browser adapter can advertise 16384. A page that size needs over a
     // GiB of upload buffers. Normally use at most 2048, but preserve a
     // larger single sprite when the actual adapter supports it.
@@ -1495,17 +1540,16 @@ pub(crate) fn pack_picture_pages(
     }
     by_scale
         .into_iter()
-        .flat_map(|(scale, group)| pack_scale(group, max_side, scale))
-        .collect()
+        .flat_map(move |(scale, group)| pack_scale(group, max_side, scale))
 }
 
 /// [`pack_picture_pages`] for frames of one page `scale`.
-#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+#[cfg(not(picture_budget))]
 fn pack_scale(
     mut frames: Vec<(PictureFrameId, PictureFrame)>,
     max_side: u32,
     scale: u32,
-) -> Vec<PackedPicturePage> {
+) -> impl Iterator<Item = PackedPicturePage> {
     let page_side = max_side / scale;
     frames.sort_by_key(|(_, frame)| std::cmp::Reverse(frame.sprite.size[1]));
     let mut placed: Vec<Vec<((PictureFrameId, PictureFrame), [u32; 2])>> = Vec::new();
@@ -1547,7 +1591,7 @@ fn pack_scale(
     placed
         .into_iter()
         .zip(extents)
-        .map(|(frames, extent)| {
+        .map(move |(frames, extent)| {
             let sprites: Vec<(&PageSprite, [u32; 2])> = frames
                 .iter()
                 .map(|((_, frame), at)| (&frame.sprite, *at))
@@ -1571,7 +1615,6 @@ fn pack_scale(
                     .collect(),
             }
         })
-        .collect()
 }
 
 /// Copy a `size` plane of `channels` bytes a texel to `at` on a page plane
@@ -1651,7 +1694,7 @@ mod tests {
     /// frame no page fits is left out.
     #[test]
     fn pictures_pack_in_shelves_with_a_gap_around_each_and_keep_their_texels() {
-        let pages = pack_picture_pages(
+        let pages: Vec<_> = pack_picture_pages(
             vec![
                 plain_frame(0, [3, 1], 10),
                 plain_frame(1, [2, 2], 20),
@@ -1661,7 +1704,8 @@ mod tests {
                 plain_frame(4, [1, 37], 50),
             ],
             40,
-        );
+        )
+        .collect();
         assert_eq!(
             placements(&pages),
             [vec![(3, [2, 2]), (2, [14, 2]), (1, [36, 2]), (0, [2, 34])]]
@@ -1678,10 +1722,11 @@ mod tests {
         assert!(page.house.is_none());
 
         // Two frames that do not share a 20 page.
-        let pages = pack_picture_pages(
+        let pages: Vec<_> = pack_picture_pages(
             vec![plain_frame(0, [10, 10], 1), plain_frame(1, [10, 10], 2)],
             20,
-        );
+        )
+        .collect();
         assert_eq!(placements(&pages), [vec![(0, [2, 2])], vec![(1, [2, 2])]]);
         assert_eq!(pages[1].page.size, [14, 14]);
     }

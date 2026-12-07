@@ -423,7 +423,10 @@ pub(super) fn commit_receiver_health(
                 delta,
                 world.session.rule_policy(),
                 rules.ares_form(),
-                rules.general.ai_nearest_enemy,
+                crate::sim::house_strategy::NearestEnemy::of(
+                    rules,
+                    world.map.resolved_terrain.as_ref(),
+                ),
             );
         }
         Some(delta)

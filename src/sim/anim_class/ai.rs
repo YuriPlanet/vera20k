@@ -1981,7 +1981,7 @@ pub(super) fn switch_anim_type(
 /// The damage step's gate (`AnimClass::AI 0x00424513..0x00424532`): the
 /// type's Damage is above zero (zero, negative and unordered are refused) and
 /// the anim does not bounce (`+0x194`).
-fn deals_frame_damage(config: &AnimTypeRuntimeConfig, anim: &AnimObject) -> bool {
+pub(super) fn deals_frame_damage(config: &AnimTypeRuntimeConfig, anim: &AnimObject) -> bool {
     f64::from_bits(config.damage.bits()) > 0.0 && anim.bounce.is_none()
 }
 
@@ -1989,7 +1989,7 @@ fn deals_frame_damage(config: &AnimTypeRuntimeConfig, anim: &AnimObject) -> bool
 /// frame (`+0x298`, zero meaning Start already ran Middle) calls Middle
 /// unless the anim is bouncing (`+0x194`, the constructor's byte, which a
 /// `Next=` switch keeps), before the boundary tail.
-fn reaches_middle(config: &AnimTypeRuntimeConfig, anim: &AnimObject) -> bool {
+pub(super) fn reaches_middle(config: &AnimTypeRuntimeConfig, anim: &AnimObject) -> bool {
     middle_frame(config)
         .is_some_and(|middle| config.start.wrapping_add(anim.runtime.current_frame) == middle)
         && anim.bounce.is_none()
@@ -1998,18 +1998,19 @@ fn reaches_middle(config: &AnimTypeRuntimeConfig, anim: &AnimObject) -> bool {
 /// `AnimClass::Middle @ 0x00424F00`'s height gate (`0x00425057`).
 pub(crate) const ANIM_MIDDLE_MAX_HEIGHT: i32 = 30;
 
-/// The type's middle frame, `AnimTypeClass+0x298`: the raw SHP frame count
-/// halved (`AnimTypeClass::Load_Image @ 0x00427B50`). None when it is zero,
-/// where Start runs Middle instead.
+/// The type's bound middle frame (`AnimTypeClass+0x298` in YR). Start runs
+/// Middle immediately when that frame is zero.
 pub(super) fn middle_frame(config: &AnimTypeRuntimeConfig) -> Option<i32> {
-    // AnimTypeLoad428855 calls generic LoadSHP, not bounds resolver427B50;
-    // an unread type's newly resident header must not replace ctor Middle0.
-    if !config.art_body_read {
-        return None;
-    }
+    // Only a reached YR ART reader can derive Middle from a bare count.
+    // An unread type uses the value its edition's constructor bound.
     config
         .middle_frame
-        .or_else(|| config.raw_shp_frame_count.map(|raw| raw / 2))
+        .or_else(|| {
+            config
+                .raw_shp_frame_count
+                .filter(|_| config.art_body_read)
+                .map(|raw| raw / 2)
+        })
         .filter(|&middle| middle != 0)
 }
 

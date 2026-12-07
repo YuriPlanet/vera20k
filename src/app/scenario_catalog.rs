@@ -248,13 +248,67 @@ impl ScenarioCatalog {
         assets: &AssetManager,
         ares: bool,
     ) -> Option<crate::map::source::LoadedMapIni> {
+        let seed = crate::map::rmg::is_seed_selection(file);
+        self.find_network_map_input(file, metadata, root, assets, None, |loaded| {
+            Self::verify_transferred_network_map(loaded, metadata, seed, ares)
+        })
+    }
+
+    /// Re-expand the admitted physical map after changing room rules or taking
+    /// over as host. Its local name can differ from the previous host's.
+    pub(crate) fn recheck_host_map(
+        &self,
+        file: &str,
+        metadata: &NetworkMapMetadata,
+        root: &Path,
+        assets: &AssetManager,
+        ares: bool,
+        retained: Option<&crate::map::source::LoadedMapSource>,
+    ) -> Option<crate::map::source::LoadedMapIni> {
+        let total = usize::try_from(metadata.byte_length).ok()?;
+        self.find_network_map_input(file, metadata, root, assets, retained, |loaded| {
+            if loaded.source.physical_identity() != Some((total, metadata.source_sha256.as_str())) {
+                return false;
+            }
+            let mut selected = metadata.clone();
+            selected.effective_digest =
+                crate::map::source::effective_network_map_digest(&loaded.ini, false, ares);
+            Self::verify_transferred_network_map(loaded, &selected, false, ares)
+        })
+    }
+
+    fn find_network_map_input(
+        &self,
+        file: &str,
+        metadata: &NetworkMapMetadata,
+        root: &Path,
+        assets: &AssetManager,
+        retained: Option<&crate::map::source::LoadedMapSource>,
+        accept: impl Fn(&crate::map::source::LoadedMapIni) -> bool,
+    ) -> Option<crate::map::source::LoadedMapIni> {
+        use crate::map::source::LoadedMapSource;
         crate::map::source::validate_network_map_name(file).ok()?;
         let seed = crate::map::rmg::is_seed_selection(file);
         let verified = |name: &str| {
             let loaded = crate::map::source::load_network_map_ini(root, name, assets).ok()?;
-            Self::verify_transferred_network_map(&loaded, metadata, seed, ares).then_some(loaded)
+            accept(&loaded).then_some(loaded)
         };
-        verified(file).or_else(|| {
+        let held = retained.and_then(|source| {
+            let name = match source {
+                LoadedMapSource::Loose { path, .. } => path.to_str()?,
+                LoadedMapSource::Mix { logical_name, .. }
+                | LoadedMapSource::Bundled { logical_name, .. } => logical_name.as_str(),
+                _ => return None,
+            };
+            let mut loaded = verified(name)?;
+            if source.physical_identity() != loaded.source.physical_identity() {
+                return None;
+            }
+            // Keep the installed file's cache lease after re-reading its bytes.
+            loaded.source = source.clone();
+            Some(loaded)
+        });
+        held.or_else(|| verified(file)).or_else(|| {
             // VERA: the same map under another name or case, as a map received
             // or downloaded earlier is kept (`keep_received_map`): a loose map
             // in the game folder or VERA's Maps folder whose bytes verify.
@@ -424,6 +478,75 @@ mod tests {
             catalog
                 .network_map_metadata("RandMap.Sed", root.path(), &assets, false)
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn host_handover_rechecks_the_advertised_bytes_under_another_name_and_in_cache() {
+        let _reader = crate::rules::ares_switch::read_ares_way(true);
+        let root = TestDirectory::new("official-handover-map");
+        let map = "[Map]\nTheater=TEMPERATE\nSize=0,0,2,1\nLocalSize=0,0,2,1\n[IsoMapPack5]\n1=DwALABwBAAIA/////wAAABEAAA==\n[Basic]\nMaxPlayers=2\n[Waypoints]\n0=1001\n1=1002\n[#include]\n1=mode.ini\n";
+        root.write("host.yrm", map.as_bytes());
+        root.write("mode.ini", b"[TANK]\nCost=411\n");
+        let record = SkirmishScenarioRecord::concrete_from_ini(
+            0,
+            SkirmishScenarioSource::Synthetic,
+            "host.yrm",
+            &IniFile::from_str(map),
+        );
+        let catalog = ScenarioCatalog::from_records(vec![record]);
+        let open = || AssetManager::from_loose_root_with_ares_for_test(root.path());
+        let published = catalog
+            .network_map_metadata("host.yrm", root.path(), &open(), true)
+            .unwrap();
+        std::fs::rename(
+            root.path().join("host.yrm"),
+            root.path().join("local-copy.yrm"),
+        )
+        .unwrap();
+        root.write("host.yrm", map.replace("1=1002", "1=1003").as_bytes());
+        root.write("mode.ini", b"[TANK]\nCost=900\n");
+        let assets = open();
+        let rechecked = catalog
+            .recheck_host_map("host.yrm", &published, root.path(), &assets, true, None)
+            .unwrap();
+        assert_eq!(
+            rechecked.source.physical_identity().unwrap().1,
+            published.source_sha256
+        );
+        assert_ne!(
+            crate::map::source::effective_network_map_digest(&rechecked.ini, false, true),
+            published.effective_digest
+        );
+        std::fs::create_dir(root.path().join("held")).unwrap();
+        let cached = root.path().join("held").join("local.yrm");
+        std::fs::rename(root.path().join("local-copy.yrm"), &cached).unwrap();
+        let assets = open();
+        let held = crate::map::source::load_network_map_ini(
+            root.path(),
+            cached.to_str().unwrap(),
+            &assets,
+        )
+        .unwrap()
+        .source;
+        assert!(
+            catalog
+                .recheck_host_map("host.yrm", &published, root.path(), &assets, true, None)
+                .is_none()
+        );
+        let verified = catalog
+            .recheck_host_map(
+                "host.yrm",
+                &published,
+                root.path(),
+                &assets,
+                true,
+                Some(&held),
+            )
+            .unwrap();
+        assert_eq!(
+            verified.source.physical_identity(),
+            held.physical_identity()
         );
     }
 

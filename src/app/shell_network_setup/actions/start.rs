@@ -22,7 +22,7 @@ pub(super) fn request_start(
     maps: &Maps,
     match_state: &mut MatchState,
     rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    shell_rules: &mut crate::app::shell_rules::ShellRules,
     process_assets: &mut ProcessAssets,
     strings: &Strings,
 ) -> anyhow::Result<()> {
@@ -42,6 +42,23 @@ pub(super) fn request_start(
     // C2 ignores Start while its StartGame request is pending (00B77DEC).
     if super::super::start_phase(frontend.network_setup_protocol.as_ref()).in_progress() {
         return Ok(());
+    }
+    if !crate::app::shell_wol::host_start_rules_ready(
+        frontend.wol.as_ref(),
+        &match_state.session,
+        process_assets,
+    ) {
+        return Ok(());
+    }
+    // Applying a pack can precede the next service poll. Project its Countries
+    // before consulting mode rules or consuming any Random assignments.
+    if match_state.session.room_inis().is_some() {
+        process_assets.refresh_room_countries(
+            true,
+            shell_rules,
+            &mut frontend.skirmish_shell_state,
+            &mut frontend.multiplayer_shell_runtime,
+        );
     }
     if match_state.session.campaign_room().is_some() {
         return request_campaign_start(
@@ -698,7 +715,7 @@ fn queue_lan_go(
     protocol.lan_go = Some(super::super::LanGoWait::HostSending { pending });
 }
 
-/// A direct spawn host's start (docs/spawn.md): the launcher already
+/// A direct spawn host's start (docs/en/spawn.md): the launcher already
 /// validated the roster, teams and map, so only BC's tail runs: LAN start
 /// timing, then GO to every admitted guest. GO's replies, drain and
 /// completion are the ordinary LAN owners'.

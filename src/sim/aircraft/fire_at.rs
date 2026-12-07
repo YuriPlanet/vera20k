@@ -26,7 +26,9 @@
 //!   (`MapClass::RevealArea @ 0x005678E0` by height, final 0 then final 1),
 //!   which maps those cells for good. RevealArea's house gate
 //!   (`0x00567AB0..0x00567B12`) writes that client's map for the owner
-//!   itself or, under `AllyReveal=`, an ally.
+//!   itself or, under `AllyReveal=`, an ally. VERA-only: a Wasm module
+//!   seat's map is a client of its own house's shots; its questions leave
+//!   the shared Dummy cell alone (`FireAtHost::seat_map_walk`).
 //! - Last, with or without a bullet, an aircraft with `+0x6CA` is removed
 //!   (UnInit, vt+0xF8 = `FootClass::UnInit @ 0x004DE5D0`). Only the kamikaze
 //!   tracker's Push sets it (`crate::sim::kamikaze`), on a missile whose
@@ -115,6 +117,15 @@ pub(crate) trait FireAtHost {
     /// `MapClass::RevealArea(Location, AttackingAircraftSightRange, owner, 0,
     /// 0, 0, 1, final)` on `client`'s map.
     fn reveal_area(&mut self, client: InternedId, final_pass: bool);
+    /// VERA-only: held across `client`'s questions and reveal when its map
+    /// is a Wasm module seat's, whose lookups must leave the shared Dummy
+    /// alone (`crate::sim::world::seat_map_walk`).
+    fn seat_map_walk(
+        &mut self,
+        _client: InternedId,
+    ) -> Option<crate::map::resolved_terrain::DetachedRun> {
+        None
+    }
     /// `+0x6CA`.
     fn destroy_after_firing(&mut self) -> bool;
     /// UnInit (vt+0xF8).
@@ -144,6 +155,7 @@ pub(crate) fn fire_at(host: &mut impl FireAtHost) {
             host.set_velocity(aircraft_bullet_velocity(shot.velocity, course));
         }
         for &client in host.player_clients().iter() {
+            let _seat = host.seat_map_walk(client);
             let location = host.location();
             let shrouded = SHROUD_PROBES.iter().any(|&(dx, dy)| {
                 host.is_shrouded(

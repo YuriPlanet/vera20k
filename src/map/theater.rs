@@ -253,7 +253,7 @@ pub struct TilesetLookup {
     /// Existing suffix siblings are discovered after theater archive activation.
     /// Empty means that this tile has only its pristine file.
     variant_filenames: Vec<Vec<String>>,
-    /// VERA-only, experimental (`docs/picture-model-art.md`): tile_id → the
+    /// VERA-only, experimental (`docs/en/picture-model-art.md`): tile_id → the
     /// stem of its template picture, `{PictureFileName}{NN:02}`, when its
     /// tileset declares `PictureFileName=`; None draws the TMP's pixels.
     picture_stems: Vec<Option<String>>,
@@ -361,7 +361,7 @@ impl TilesetLookup {
             .unwrap_or(&[])
     }
 
-    /// VERA-only, experimental (`docs/picture-model-art.md`): the picture
+    /// VERA-only, experimental (`docs/en/picture-model-art.md`): the picture
     /// that draws template `tile_id`'s file `variant` in place of its TMP's
     /// pixels: `{stem}.png` for the pristine file, `{stem}a.png`, `b`, ...
     /// for its suffix siblings. None when its tileset declares no
@@ -516,7 +516,7 @@ fn parse_tileset_sections(ini: &IniFile, extension: &str) -> Result<TilesetLooku
         // blank instead (every retail tileset names its file).
         let filename: &str = section.read_name("FileName", 0x40).unwrap_or("");
         let set_name: &str = section.read_name("SetName", 0x40).unwrap_or("No Name");
-        // VERA-only, experimental (docs/picture-model-art.md): the set's
+        // VERA-only, experimental (docs/en/picture-model-art.md): the set's
         // templates draw from `{PictureFileName}{NN:02}.png`.
         let picture_name = section.read_name("PictureFileName", 0x40);
         let last_tiles_in_set = section.read_int("LastTilesInSet", -1);
@@ -712,7 +712,7 @@ pub struct TheaterData {
     /// Tile-identity `[General]` keys consumed by the random-map generator.
     pub rmg_tiles: RmgTileKeys,
     /// First tiles of `[General] Ice1Set`/`Ice2Set`/`Ice3Set`, the Firestorm
-    /// ice chain's three families (docs/ts-ice.md). `None` keeps ice off.
+    /// ice chain's three families (docs/en/ts-ice.md). `None` keeps ice off.
     pub ice_sets: Option<[u16; 3]>,
     pub(crate) terrain_files: TerrainFiles,
 }
@@ -1516,6 +1516,16 @@ fn read_general_u16(general: Option<&IniSection>, key: &str) -> Option<u16> {
     u16::try_from(general?.read_int(key, -1)).ok()
 }
 
+/// The iso, unit and theater (ore) palette file names of `theater_name`.
+pub fn theater_palette_names(theater_name: &str) -> Option<[&'static str; 3]> {
+    let def = theater_def(theater_name)?;
+    Some([
+        def.iso_palette_name,
+        def.unit_palette_name,
+        def.theater_palette_name,
+    ])
+}
+
 /// The theater's unit and iso palettes, by their exact names: the one choice
 /// [`load_theater`] publishes and mid-match atlas growth re-reads, so pages
 /// grown later key on the load-time RGBA rows.
@@ -1664,7 +1674,7 @@ pub fn inject_template_tiles(
     Ok(())
 }
 
-/// VERA-only, experimental (`docs/picture-model-art.md`): a template's
+/// VERA-only, experimental (`docs/en/picture-model-art.md`): a template's
 /// picture, one frame per TMP cell slot in file order (empty slots
 /// included), each cell's canvas (`pixel_width` x `pixel_height`, the
 /// diamond and its extra data) at the frame's top-left corner, the frames as

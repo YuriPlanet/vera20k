@@ -524,13 +524,49 @@ pub(crate) fn mission_host_promote(
     now: u32,
     rules: &RuleSet,
 ) {
-    let queued = entities
+    if queued_mission_commences(
+        occupancy,
+        &*entities,
+        interner,
+        houses,
+        terrain,
+        binary_frame,
+        receiver,
+        rules,
+    ) && let Some(entity) = entities.get_mut(receiver)
+    {
+        commence_entity_mission(entity, now);
+    }
+}
+
+/// Whether [`mission_host_promote`] commences `receiver`'s queued mission:
+/// one is queued and the object is ready to commence it
+/// (`UnitClass::Is_Ready_To_Commence @ 0x00744270`,
+/// `InfantryClass::Is_Ready_To_Commence @ 0x00521B60`). A moving object is
+/// not, so the queued mission waits and the step writes nothing, unless its
+/// mission is Guard or an Attack without a target, or Hunt for an
+/// infantryman; a Unit also passes with a queued Enter, a negative height or
+/// its movement bypass latch. Readiness changes with no write to the object:
+/// a hull turn ends with the frame alone, and a radio contact or the
+/// building under a Unit belongs to another object. So the passes that plan
+/// visits side by side ask it at each visit.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn queued_mission_commences(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    receiver: u64,
+    rules: &RuleSet,
+) -> bool {
+    entities
         .get(receiver)
-        .is_some_and(|entity| entity.mission.queued() != MissionId::NONE);
-    if queued
+        .is_some_and(|entity| entity.mission.queued() != MissionId::NONE)
         && mission_ready_to_commence(
             occupancy,
-            &*entities,
+            entities,
             interner,
             houses,
             terrain,
@@ -538,10 +574,6 @@ pub(crate) fn mission_host_promote(
             receiver,
             rules,
         )
-        && let Some(entity) = entities.get_mut(receiver)
-    {
-        commence_entity_mission(entity, now);
-    }
 }
 
 /// `Ready_To_Commence` (vt+0x200) as a query, also for handlers that act
@@ -1676,9 +1708,6 @@ mod tests {
                 actor
                     .mission_leaf
                     .set_foot_firing_sequence(before["firing_latch"].as_u64().unwrap() as u8);
-                actor.passive_scan.set_passively_acquired_target_for_test(
-                    before["passive"].as_u64().unwrap() != 0,
-                );
                 let prior_target =
                     (before["target"] == "new_target").then_some(TargetKind::Entity(2));
                 actor
@@ -1712,6 +1741,13 @@ mod tests {
                     ),
                 );
                 sim.substrate.entities.insert(actor);
+                sim.substrate
+                    .entities
+                    .passive_scan_mut_for_test(1)
+                    .unwrap()
+                    .set_passively_acquired_target_for_test(
+                        before["passive"].as_u64().unwrap() != 0,
+                    );
                 sim.substrate
                     .entities
                     .insert(GameEntity::new_at_frame_zero_for_test(
@@ -1798,7 +1834,7 @@ mod tests {
                     "{name}",
                 );
                 assert_eq!(
-                    actor.passive_scan.acquired(),
+                    sim.substrate.entities.passive_scan(1).unwrap().acquired(),
                     after["passive"].as_u64().unwrap() != 0,
                     "{name}",
                 );

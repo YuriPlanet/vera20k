@@ -105,14 +105,14 @@ CAPABILITIES: tuple[Capability, ...] = (
         "video",
         ("video",),
         "Replay to MP4: the hidden --replay-video run, its ffmpeg encoder, "
-        "watermark and audio capture (docs/replay-video.md).",
+        "watermark and audio capture (docs/en/replay-video.md).",
         focus=("replay_video",),
     ),
     Capability(
         "ui-fonts",
         ("ui-fonts",),
         "The embedded Noto/Unifont fallback fonts on Android, where the app "
-        "library turns them on (docs/android.md#hd-map-previews); every other "
+        "library turns them on (docs/en/android.md#hd-map-previews); every other "
         "build has them whatever its features, so desktop compiles it unchanged.",
         test=False,
     ),
@@ -212,7 +212,7 @@ def command_focus(capability_name: str, extra: Sequence[str]) -> int:
     if not spec.focus:
         print(f"{capability_name} has no dedicated module selectors; use `test`")
         return 0
-    # One run over both crates: a selector may name tests in only one of them,
+    # One run over every crate: a selector may name tests in only some of them,
     # and tools/cargo_run.py fails a run in which no test matched at all.
     status = run_cargo(
         ["test", "--workspace", "--lib", "--features", spec.flag, "--", *spec.focus, *extra]

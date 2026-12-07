@@ -35,7 +35,7 @@ fn a_watcher_follows_the_first_player_or_where_only_ai_play_an_observer() {
     assert_eq!(followed(false, false), Some("Host"));
 }
 
-fn control_service(
+pub(super) fn control_service(
     match_id: Option<&str>,
 ) -> (LiveService, Receiver<http::Request>, Sender<http::Response>) {
     let (requests, input) = mpsc::channel();
@@ -209,6 +209,82 @@ fn a_refused_start_shows_the_lobbys_reason() {
 }
 
 #[test]
+fn temporary_room_publication_failures_retry_the_same_seats_until_acknowledged() {
+    let (mut service, input, _) = control_service(None);
+    let options: wire::Options = serde_json::from_value(
+        crate::test_fixture::json("tests/fixtures/lobby/options.json")["rooms"]["cooperative"]
+            .clone(),
+    )
+    .unwrap();
+    let receive = || {
+        let http::Request::Command {
+            id,
+            operation: "options",
+            payload,
+        } = input.try_recv().unwrap()
+        else {
+            panic!("expected room options")
+        };
+        (id, payload)
+    };
+    let now = Instant::now();
+    service.publish_room_options(options.clone());
+    let original = receive();
+    assert!(service.note_room_options_failure(original.0, http::CommandFailure::Retryable, now));
+    service.poll_room_options(now + Duration::from_secs(1));
+    assert!(input.try_recv().is_err());
+    service.poll_room_options(now + Duration::from_secs(2));
+    assert_eq!(receive(), original);
+    assert!(service.note_room_options_failure(
+        original.0,
+        http::CommandFailure::Retryable,
+        now + Duration::from_secs(2)
+    ));
+    service.poll_room_options(now + Duration::from_secs(5));
+    assert!(input.try_recv().is_err());
+    service.poll_room_options(now + Duration::from_secs(6));
+    assert_eq!(receive(), original);
+    assert!(
+        service
+            .complete_room_publication(original.0, &MatchSession::default())
+            .is_none()
+    );
+    service.poll_room_options(now + Duration::from_secs(90));
+    assert!(input.try_recv().is_err());
+
+    service.publish_room_options(options.clone());
+    let superseded = receive();
+    assert!(service.note_room_options_failure(superseded.0, http::CommandFailure::Retryable, now));
+    let mut changed = options.clone();
+    changed.launch.options.short_game = !changed.launch.options.short_game;
+    service.publish_room_options(changed);
+    let latest = receive();
+    assert_ne!(superseded, latest);
+    assert!(
+        service
+            .complete_room_publication(superseded.0, &MatchSession::default())
+            .is_none()
+    );
+    assert!(service.is_room_publication(latest.0));
+    service.poll_room_options(now + Duration::from_secs(90));
+    assert!(input.try_recv().is_err());
+    assert!(service.note_room_options_failure(latest.0, http::CommandFailure::Retryable, now));
+    assert!(!service.note_room_options_failure(
+        latest.0,
+        http::CommandFailure::InvalidOptions,
+        now
+    ));
+    service.poll_room_options(now + Duration::from_secs(90));
+    assert!(input.try_recv().is_err());
+    service.publish_room_options(options);
+    let leaving = receive();
+    assert!(service.note_room_options_failure(leaving.0, http::CommandFailure::Retryable, now));
+    service.room.stop_waiting();
+    service.poll_room_options(now + Duration::from_secs(90));
+    assert!(input.try_recv().is_err());
+}
+
+#[test]
 fn a_legacy_reply_can_only_retry_its_unchanged_publication_once() {
     let (mut service, input, _) = control_service(None);
     let options: wire::Options = serde_json::from_value(
@@ -243,4 +319,37 @@ fn host_options_need_one_map_start_per_playing_team() {
     assert!(check_map_capacity(&room).is_ok());
     room.map_metadata.player_capacity = 14;
     assert_eq!(check_map_capacity(&room).unwrap_err().0, 14);
+}
+
+/// A launcher's game finishes with its result and whether every opponent
+/// left, which a launcher's own game service may take. VERA20k Online's
+/// lobby refuses that field (docs/en/lobby-protocol.md), so the finish goes
+/// again without it, under the same request ID, and keeps the rest.
+#[test]
+fn a_launchers_game_finishes_again_without_what_the_lobby_refuses() {
+    let (mut service, _input, _output) = control_service(Some("m"));
+    service.spawned = true;
+    service.finish_result = Some("won");
+    service.finish_opponents_left = true;
+    service.network_quality = Some(json!({"frames": 1}));
+    let now = Instant::now();
+    service.begin_finish(now);
+    let sent = |service: &LiveService| {
+        let finish = service.finishing.as_ref().expect("a finish");
+        (finish.request_id, finish.payload.clone())
+    };
+    let (id, payload) = sent(&service);
+    assert_eq!(
+        payload,
+        json!({"match_id": "m", "network_quality": {"frames": 1}, "result": "won",
+               "opponents_left": true})
+    );
+    assert!(!service.finish_failed(id, http::CommandFailure::Rejected(0x8000_4005), now));
+    assert_eq!(
+        sent(&service),
+        (
+            id,
+            json!({"match_id": "m", "network_quality": {"frames": 1}, "result": "won"})
+        )
+    );
 }

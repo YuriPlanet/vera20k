@@ -54,10 +54,10 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::air_movement::{
-    is_high_flying, is_high_flying_in_query, is_low_flying_in_query,
+    flight_predicate_with, is_high_flying, queried_flight_height,
 };
 use crate::sim::movement::ground_pose::{
-    object_center_xy, object_get_coords, object_world_z_leptons,
+    object_center_xy, object_get_coords, object_world_z_leptons, position_world_coord,
 };
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::overlay_grid::OverlayGrid;
@@ -94,22 +94,15 @@ fn cells_fixed_to_leptons(cells: SimFixed) -> i64 {
 /// reach in place of that ([`occupied_range_leptons`]); then the bunker and
 /// open-topped bonuses. Each arm adds its own elevation bonus, and the
 /// non-arcing arm the target's foundation ([`foundation_reach_leptons`]).
+/// `weapon_range` is the weapon's [`modified_weapon_range`].
 fn reach_leptons(
     attacker: &GameEntity,
     target_flies_high: bool,
-    weapon: &WeaponType,
+    weapon_range: i64,
     rules: &RuleSet,
     interner: &StringInterner,
-    entities: Option<&crate::sim::entity_store::EntityStore>,
 ) -> i64 {
-    let source =
-        crate::sim::attach_effect::range_modifier_source(attacker, entities, rules, interner);
-    let mut range_lep: i64 = i64::from(crate::sim::attach_effect::range_with_attach_effects(
-        source,
-        &weapon.id,
-        weapon.range_leptons,
-        rules,
-    ));
+    let mut range_lep = weapon_range;
     if target_flies_high
         && let Some(attacker_obj) = interner.object_type(attacker.type_ref(), rules)
         && let Some(air_bonus) = attacker_obj.air_range_bonus
@@ -134,6 +127,219 @@ fn reach_leptons(
         );
     }
     range_lep + open_topped_range_bonus_leptons(attacker, rules)
+}
+
+/// The weapon's range with the AttachEffect and module modifiers of the
+/// object whose modifiers count ([`crate::sim::attach_effect::range_modifier_source`]):
+/// what the sentinel test reads and [`reach_leptons`] starts from.
+fn modified_weapon_range(
+    attacker: &GameEntity,
+    weapon: &WeaponType,
+    rules: &RuleSet,
+    interner: &StringInterner,
+    entities: Option<&crate::sim::entity_store::EntityStore>,
+) -> i64 {
+    let source =
+        crate::sim::attach_effect::range_modifier_source(attacker, entities, rules, interner);
+    i64::from(crate::sim::attach_effect::range_with_attach_effects(
+        source,
+        &weapon.id,
+        weapon.range_leptons,
+        rules,
+    ))
+}
+
+/// What a range question reads that a later read of the same attacker,
+/// target and weapon would repeat: both flight heights, the modified range
+/// and the reach, the elevation drop, the target's point and the bridge
+/// ceiling's flags. A value that read only real cells, or none, is kept:
+/// such a lookup stamps nothing, so reading it again would only repeat it.
+/// One that met the shared Dummy is read again each time, so its stamps keep
+/// their order.
+///
+/// A memo serves one attacker, target and weapon while nothing is written
+/// (VERA-only cost): one GetFireError (`fire_error_world::WorldQuery`), one
+/// Approach search whose mover is not picked up between candidates
+/// (`movement::foot_approach`), one greatest-threat candidate's source and
+/// range (`greatest_threat::evaluate_candidate`), and one call of each
+/// wrapper here: [`cell_target_in_range`] and [`can_fire_at_target_in_query`]
+/// for the source and the range, [`compute_in_range_in_query`],
+/// [`fire_source_coords_in_query`] and [`resolve_target_coords_3d`] for one
+/// question.
+#[derive(Default)]
+pub(crate) struct RangeMemo {
+    /// The attacker's and the target's [`queried_flight_height`]: `None`
+    /// unread, `Some(None)` read through the Dummy.
+    attacker_height: Option<Option<i32>>,
+    target_height: Option<Option<i32>>,
+    weapon_range: Option<i64>,
+    /// [`reach_leptons`], by whether the target flies high.
+    reach: Option<(bool, i64)>,
+    elevation: Option<Option<(i32, i32)>>,
+    coords: Option<Option<(i64, i64, i64)>>,
+    /// The flags of the cell under a target point (the bridge ceiling's).
+    ceiling: Option<((i64, i64), u32)>,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test builds: what every [`RangeMemo`] on this thread keeps; see
+    /// [`with_forced_keep`].
+    static FORCED_KEEP: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// Test builds: `work` with every [`RangeMemo`] on this thread keeping each
+/// read (`Some(true)`, even one that stamped the Dummy), none (`Some(false)`,
+/// as reading everything again), or what its rule keeps (`None`).
+#[cfg(test)]
+pub(crate) fn with_forced_keep<R>(keep: Option<bool>, work: impl FnOnce() -> R) -> R {
+    let enclosing = FORCED_KEEP.replace(keep);
+    let result = work();
+    FORCED_KEEP.set(enclosing);
+    result
+}
+
+/// Whose flight height [`RangeMemo::flies`] reads.
+#[derive(Clone, Copy)]
+enum Party {
+    Attacker,
+    Target,
+}
+
+impl RangeMemo {
+    /// The attacker's `ObjectClass::IsHighFlying @ 0x005F6B90` (`high`) or
+    /// `ObjectClass::IsLowFlying @ 0x005F6B60`, through its kept height.
+    pub(crate) fn attacker_flies(
+        &mut self,
+        attacker: &GameEntity,
+        cells: Option<&NativeCellQuery<'_>>,
+        rules_context: (&RuleSet, &StringInterner),
+        high: bool,
+    ) -> bool {
+        self.flies(Party::Attacker, attacker, cells, rules_context, high)
+            .0
+    }
+
+    /// The target's `ObjectClass::IsHighFlying @ 0x005F6B90` (`high`) or
+    /// `ObjectClass::IsLowFlying @ 0x005F6B60`, through its kept height.
+    pub(crate) fn target_flies(
+        &mut self,
+        target: &GameEntity,
+        cells: Option<&NativeCellQuery<'_>>,
+        rules_context: (&RuleSet, &StringInterner),
+        high: bool,
+    ) -> bool {
+        self.flies(Party::Target, target, cells, rules_context, high)
+            .0
+    }
+
+    /// Whether a read is kept: when `quiet` answers that it stamped nothing,
+    /// unless a test forces the answer ([`with_forced_keep`]).
+    fn keeps(quiet: impl FnOnce() -> bool) -> bool {
+        #[cfg(test)]
+        {
+            if let Some(keep) = FORCED_KEEP.get() {
+                return keep;
+            }
+        }
+        quiet()
+    }
+
+    /// `ObjectClass::IsHighFlying @ 0x005F6B90` (`high`) or
+    /// `ObjectClass::IsLowFlying @ 0x005F6B60` of the attacker or the target
+    /// through its kept height, and whether it read a kept height, or none.
+    fn flies(
+        &mut self,
+        party: Party,
+        entity: &GameEntity,
+        cells: Option<&NativeCellQuery<'_>>,
+        (rules, interner): (&RuleSet, &StringInterner),
+        high: bool,
+    ) -> (bool, bool) {
+        let slot = match party {
+            Party::Attacker => &mut self.attacker_height,
+            Party::Target => &mut self.target_height,
+        };
+        let mut quiet = true;
+        let answer = flight_predicate_with(entity, Some((rules, interner)), high, || {
+            let height = match *slot {
+                Some(Some(height)) => height,
+                Some(None) => queried_flight_height(entity, cells),
+                None => {
+                    let height = queried_flight_height(entity, cells);
+                    let kept = Self::keeps(|| flight_height_is_quiet(entity, cells));
+                    *slot = Some(kept.then_some(height));
+                    height
+                }
+            };
+            quiet = matches!(slot, Some(Some(_)));
+            height
+        });
+        (answer, quiet)
+    }
+
+    /// [`elevation_drop`], kept when it read only real cells.
+    fn elevation(
+        &mut self,
+        attacker: &GameEntity,
+        target: RangeTarget<'_>,
+        rules: &RuleSet,
+        interner: &StringInterner,
+        cells: &NativeCellQuery<'_>,
+    ) -> Option<(i32, i32)> {
+        if let Some(drop) = self.elevation {
+            return drop;
+        }
+        let (drop, quiet) = elevation_drop(attacker, target, rules, interner, cells, self);
+        if Self::keeps(|| quiet) {
+            self.elevation = Some(drop);
+        }
+        drop
+    }
+
+    /// The flags of the cell under the target point
+    /// (`MapClass::Get_CellClass_At_Coord @ 0x00565730`), kept when that cell
+    /// is real.
+    fn ceiling_flags(&mut self, (x, y): (i64, i64), cells: &NativeCellQuery<'_>) -> u32 {
+        if let Some((point, flags)) = self.ceiling
+            && point == (x, y)
+        {
+            return flags;
+        }
+        let cell = cells.lookup_world(x as i32, y as i32);
+        let flags = cells.flags(cell);
+        if Self::keeps(|| matches!(cell, NativeCellIdentity::Real(_))) {
+            self.ceiling = Some(((x, y), flags));
+        }
+        flags
+    }
+}
+
+/// Whether reading `entity`'s flight height ([`queried_flight_height`])
+/// stamps nothing: it needs no lookup, or its lookup finds a real cell.
+/// Debug builds read the height again apart from the shared Dummy, and check
+/// that a read called quiet stamps nothing.
+pub(crate) fn flight_height_is_quiet(
+    entity: &GameEntity,
+    cells: Option<&NativeCellQuery<'_>>,
+) -> bool {
+    let Some(cells) = cells else {
+        return true;
+    };
+    let quiet = entity.position.exact_z_leptons().is_none() || {
+        let point = position_world_coord(&entity.position);
+        cells.find_world(point.x, point.y).is_some()
+    };
+    if quiet {
+        debug_assert!(
+            !cells
+                .dummy()
+                .detached_stamps(|| queried_flight_height(entity, Some(cells)))
+                .1,
+            "a flight height called quiet stamped the Dummy"
+        );
+    }
+    quiet
 }
 
 /// `0x006F7525..0x006F7554`, on the non-arcing arm after the target's
@@ -266,45 +472,60 @@ enum ElevationArm {
 /// `ElevationIncrementBonus=` cells, at most `ElevationBonusCap=`, chopped to
 /// whole cells by ftol and shifted to leptons. The arcing arm returns that; the
 /// direct arm the Sqrt_Approx length of it and the drop at 104 leptons a level
-/// (`[0x00B0EB34]`), squared and summed in signed 32 bits.
+/// (`[0x00B0EB34]`), squared and summed in signed 32 bits
+/// ([`elevation_arm_leptons`]).
+///
+/// This answers the bonus in leptons and the drop in levels, `None` for no
+/// bonus, and whether it read only real cells, so a later read may keep it.
 ///
 /// Native execution: `tools/spatial_oracle/walk_cell_range.py` (its elevation
 /// rows), through `TechnoClass::InRange`.
-fn elevation_bonus_leptons(
+fn elevation_drop(
     attacker: &GameEntity,
     target: RangeTarget<'_>,
-    arm: ElevationArm,
     rules: &RuleSet,
     interner: &StringInterner,
     cells: &NativeCellQuery<'_>,
-) -> i64 {
-    if !is_low_flying_in_query(attacker, cells, Some((rules, interner))) {
-        return 0;
+    memo: &mut RangeMemo,
+) -> (Option<(i32, i32)>, bool) {
+    let context = (rules, interner);
+    let (low, mut quiet) = memo.flies(Party::Attacker, attacker, Some(cells), context, false);
+    if !low {
+        return (None, quiet);
     }
     let target_xy = match target {
         RangeTarget::Techno(target) => {
-            if !is_low_flying_in_query(target, cells, Some((rules, interner))) {
-                return 0;
+            let (low, target_quiet) =
+                memo.flies(Party::Target, target, Some(cells), context, false);
+            quiet &= target_quiet;
+            if !low {
+                return (None, quiet);
             }
             object_center_xy(target)
         }
         RangeTarget::Terrain(target) => {
+            // Its flight test makes lookups the memo does not track, so the
+            // drop is never kept.
+            quiet = false;
             if !target.is_low_flying_in_query(Some(cells)) {
-                return 0;
+                return (None, quiet);
             }
             let point = target.world_coord();
             [point.x, point.y]
         }
         RangeTarget::Cell(cell) => {
+            // A Dummy's point is its latest stamp: never kept.
+            quiet &= matches!(cell, NativeCellIdentity::Real(_));
             if cells.terrain().native_cell_is_water_set_tile(cell) {
-                return 0;
+                return (None, quiet);
             }
             crate::sim::cell_kernel::native_cell_own_xy(cell, cells)
         }
-        RangeTarget::Missing => return 0,
+        RangeTarget::Missing => return (None, quiet),
     };
-    let height = |[x, y]: [i32; 2]| {
+    let mut height = |[x, y]: [i32; 2]| {
         let cell = cells.lookup(((x / 256) as i16, (y / 256) as i16));
+        quiet &= matches!(cell, NativeCellIdentity::Real(_));
         let view = crate::sim::map::bridge_topology::CellBridgeView::from_query(cells, cell);
         if view.is_anchor()
             && let Some(deck) = cells.terrain().corrected_high_bridge_deck_at(cell)
@@ -320,13 +541,13 @@ fn elevation_bonus_leptons(
     // `IDIV` at `0x006F705A`/`0x006F71D6` faults on the constructor's
     // ElevationIncrement=0; see the residual in `rules::ruleset::ElevationModel`.
     let Some(steps) = drop.checked_div(model.increment) else {
-        return 0;
+        return (None, quiet);
     };
     let load = |bits: NativeF64Bits| X87Chop53::load_f64(bits).ok();
     let (Some(increment_bonus), Some(cap)) = (load(model.increment_bonus), load(model.bonus_cap))
     else {
         // A non-finite key is outside the emulated x87 domain.
-        return 0;
+        return (None, quiet);
     };
     let scaled = X87Chop53::mul(X87Chop53::load_i32(steps), increment_bonus);
     // FCOMPP against the cap: the scaled bonus survives only when it is below.
@@ -336,6 +557,14 @@ fn elevation_bonus_leptons(
         cap
     };
     let bonus = X87Chop53::ftol_i32_low_masked(capped).wrapping_shl(8);
+    (Some((bonus, drop)), quiet)
+}
+
+/// The bonus `arm` adds for an [`elevation_drop`] of `drop`.
+fn elevation_arm_leptons(drop: Option<(i32, i32)>, arm: ElevationArm) -> i64 {
+    let Some((bonus, drop)) = drop else {
+        return 0;
+    };
     let leptons = match arm {
         ElevationArm::Arcing => bonus,
         ElevationArm::Direct => {
@@ -417,6 +646,36 @@ pub(crate) fn compute_in_range_in_query(
     cells: &NativeCellQuery<'_>,
     los: &LineOfFireInputs<'_>,
 ) -> bool {
+    compute_in_range_kept(
+        attacker,
+        src,
+        target,
+        weapon,
+        rules,
+        interner,
+        entities,
+        terrain_objects,
+        cells,
+        los,
+        &mut RangeMemo::default(),
+    )
+}
+
+/// [`compute_in_range_in_query`] through the caller's memo, for a caller that
+/// asks it again of the same attacker, target and weapon from other sources.
+pub(crate) fn compute_in_range_kept(
+    attacker: &GameEntity,
+    src: (i64, i64, i64),
+    target: &TargetKind,
+    weapon: &WeaponType,
+    rules: &RuleSet,
+    interner: &StringInterner,
+    entities: &crate::sim::entity_store::EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    cells: &NativeCellQuery<'_>,
+    los: &LineOfFireInputs<'_>,
+    memo: &mut RangeMemo,
+) -> bool {
     compute_range_target(
         attacker,
         src,
@@ -427,6 +686,7 @@ pub(crate) fn compute_in_range_in_query(
         cells,
         los,
         Some(entities),
+        memo,
     )
 }
 
@@ -479,9 +739,17 @@ pub(crate) fn cell_target_in_range(
 ) -> Option<bool> {
     let cells = NativeCellQuery::canonical(terrain);
     let target = RangeTarget::Cell(target);
-    let source = fire_source_for_target(attacker, target, weapon, &cells, (rules, interner))?;
+    let mut memo = RangeMemo::default();
+    let source = fire_source_for_target(
+        attacker,
+        target,
+        weapon,
+        &cells,
+        (rules, interner),
+        &mut memo,
+    )?;
     Some(compute_range_target(
-        attacker, source, target, weapon, rules, interner, &cells, los, entities,
+        attacker, source, target, weapon, rules, interner, &cells, los, entities, &mut memo,
     ))
 }
 
@@ -495,15 +763,11 @@ pub(crate) fn compute_range_target(
     cells: &NativeCellQuery<'_>,
     los: &LineOfFireInputs<'_>,
     entities: Option<&crate::sim::entity_store::EntityStore>,
+    memo: &mut RangeMemo,
 ) -> bool {
-    let source =
-        crate::sim::attach_effect::range_modifier_source(attacker, entities, rules, interner);
-    let weapon_range_lep: i64 = i64::from(crate::sim::attach_effect::range_with_attach_effects(
-        source,
-        &weapon.id,
-        weapon.range_leptons,
-        rules,
-    ));
+    let weapon_range_lep = *memo
+        .weapon_range
+        .get_or_insert_with(|| modified_weapon_range(attacker, weapon, rules, interner, entities));
 
     // Sentinel — always-in-range short-circuit (`CMP EDI,0xFFFFFE00` at
     // 0x006F724E, before every other read).
@@ -513,34 +777,38 @@ pub(crate) fn compute_range_target(
 
     let target_flies_high = match target {
         RangeTarget::Techno(target) => {
-            is_high_flying_in_query(target, cells, Some((rules, interner)))
+            memo.target_flies(target, Some(cells), (rules, interner), true)
         }
         RangeTarget::Terrain(target) => target.is_high_flying_in_query(Some(cells)),
         RangeTarget::Cell(_) | RangeTarget::Missing => false,
     };
-    let initial_range_lep = reach_leptons(
-        attacker,
-        target_flies_high,
-        weapon,
-        rules,
-        interner,
-        entities,
-    );
+    let initial_range_lep = match memo.reach {
+        Some((high, reach)) if high == target_flies_high => reach,
+        _ => {
+            let reach = reach_leptons(
+                attacker,
+                target_flies_high,
+                weapon_range_lep,
+                rules,
+                interner,
+            );
+            memo.reach = Some((target_flies_high, reach));
+            reach
+        }
+    };
 
     let projectile = rules.weapon_projectile(weapon);
     let subject_to_elevation = projectile.is_some_and(|p| p.subject_to_elevation);
-    let elevation_bonus = |arm| {
-        if subject_to_elevation {
-            elevation_bonus_leptons(attacker, target, arm, rules, interner, cells)
-        } else {
-            0
-        }
-    };
     // `0x006F72E3..0x006F7306`: the direct bonus is computed here for both
     // arms, before the target's coordinates, so its cell lookups come first.
-    let direct_range_lep = initial_range_lep + elevation_bonus(ElevationArm::Direct);
+    // Only the direct arm adds it, so it finishes it there.
+    let direct_drop = if subject_to_elevation {
+        memo.elevation(attacker, target, rules, interner, cells)
+    } else {
+        None
+    };
 
-    let coords = range_target_coords_3d(target, rules, interner, cells);
+    let coords = range_target_coords_3d(target, rules, interner, cells, memo);
     let Some((tx, ty, tz)) = coords else {
         return false;
     };
@@ -557,7 +825,13 @@ pub(crate) fn compute_range_target(
     // without the direct bonus or a building's foundation (`EBX = EDI` at
     // `0x006F7457`), plus the arcing bonus.
     if let Some(projectile) = projectile.filter(|p| p.arcing) {
-        let range = initial_range_lep + elevation_bonus(ElevationArm::Arcing);
+        // `0x006F746B`: the arcing bonus reads the drop again.
+        let drop = if subject_to_elevation {
+            memo.elevation(attacker, target, rules, interner, cells)
+        } else {
+            None
+        };
+        let range = initial_range_lep + elevation_arm_leptons(drop, ElevationArm::Arcing);
         if !arcing_reaches(src, (tx, ty, tz), range, projectile, rules) {
             return false;
         }
@@ -568,7 +842,7 @@ pub(crate) fn compute_range_target(
         // (`0x006F7336`) lifts a marked target under the deck there too, so a
         // cannon at the bridge's ground level can shell neither.
         let rise = (tz as i32).wrapping_sub(src.2 as i32);
-        let cell = cells.lookup_world(tx as i32, ty as i32);
+        let flags = memo.ceiling_flags((tx, ty), cells);
         // NPatch (NPExt bug-fix changelog item 84, issue #2948): the ceiling
         // consults the projectile's SubjectToCliffs=. A projectile that
         // ignores cliffs (the retail Ballistic, Lobbed and GrandCannonBall
@@ -576,7 +850,7 @@ pub(crate) fn compute_range_target(
         // levels up; native (0x006F74D7..0x006F7504) refuses regardless of
         // any flag.
         if !(rules.npatch_fixes() && !projectile.subject_to_cliffs)
-            && cells.flags(cell) & 0x100 != 0
+            && flags & 0x100 != 0
             && i64::from(rise) >= 3 * LEPTONS_PER_LEVEL
         {
             return false;
@@ -599,7 +873,8 @@ pub(crate) fn compute_range_target(
         );
     }
 
-    let mut max_range_lep = direct_range_lep;
+    let mut max_range_lep =
+        initial_range_lep + elevation_arm_leptons(direct_drop, ElevationArm::Direct);
     if let RangeTarget::Techno(entity) = target {
         max_range_lep += foundation_reach_leptons(entity, rules, interner);
     }
@@ -684,16 +959,23 @@ pub(crate) fn resolve_target_coords_3d(
         rules,
         interner,
         cells,
+        &mut RangeMemo::default(),
     )
 }
 
+/// The target's point as InRange measures to it, kept in `memo` when it read
+/// only real cells.
 fn range_target_coords_3d(
     target: RangeTarget<'_>,
     rules: &RuleSet,
     interner: &StringInterner,
     cells: &NativeCellQuery<'_>,
+    memo: &mut RangeMemo,
 ) -> Option<(i64, i64, i64)> {
-    match target {
+    if let Some(coords) = memo.coords {
+        return coords;
+    }
+    let (coords, quiet) = match target {
         RangeTarget::Techno(target) => {
             let (rx, ry, sub_x, sub_y) = super::target_coords(target);
             let tx = i64::from(rx) * 256 + sub_x.to_num::<i64>();
@@ -701,55 +983,88 @@ fn range_target_coords_3d(
             // Virtual+48 precedes +50. The predicate reads physical XY;
             // Map queries use GetCoords (including a foundation centre).
             let own_z = i64::from(object_world_z_leptons(target, Some(cells.terrain())));
-            let tz = if is_low_flying_in_query(target, cells, Some((rules, interner))) {
-                native_ground_target_z(tx as i32, ty as i32, cells)?
+            let (low, quiet) =
+                memo.flies(Party::Target, target, Some(cells), (rules, interner), false);
+            if low {
+                let (tz, ground_quiet) = ground_target_z(tx as i32, ty as i32, cells);
+                (tz.map(|tz| (tx, ty, tz)), quiet && ground_quiet)
             } else {
-                own_z
-            };
-            Some((tx, ty, tz))
+                (Some((tx, ty, own_z)), quiet)
+            }
         }
         RangeTarget::Terrain(target) => {
             // Terrain VT7F522C+48=5F65A0 retains Object Location; +50
-            // remains Object5F6B60 before InRange6F7332's ground snap.
+            // remains Object5F6B60 before InRange6F7332's ground snap. That
+            // flight test makes lookups the memo does not track, so the point
+            // is not kept.
             let point = target.world_coord();
             let z = if target.is_low_flying_in_query(Some(cells)) {
-                native_ground_target_z(point.x, point.y, cells)?
+                native_ground_target_z(point.x, point.y, cells)
             } else {
-                i64::from(point.z)
+                Some(i64::from(point.z))
             };
-            Some((i64::from(point.x), i64::from(point.y), z))
+            (
+                z.map(|z| (i64::from(point.x), i64::from(point.y), z)),
+                false,
+            )
         }
-        RangeTarget::Cell(cell) => native_cell_range_coords(cell, cells),
-        RangeTarget::Missing => None,
+        RangeTarget::Cell(cell) => cell_range_coords(cell, cells),
+        RangeTarget::Missing => (None, true),
+    };
+    if RangeMemo::keeps(|| quiet) {
+        memo.coords = Some(coords);
     }
+    coords
 }
 
 pub(crate) fn native_cell_range_coords(
     cell: NativeCellIdentity,
     cells: &NativeCellQuery<'_>,
 ) -> Option<(i64, i64, i64)> {
-    let (x, y, mut z) = native_cell_own_coords(cell, cells)?;
+    cell_range_coords(cell, cells).0
+}
+
+/// [`native_cell_range_coords`], and whether it read only real cells.
+fn cell_range_coords(
+    cell: NativeCellIdentity,
+    cells: &NativeCellQuery<'_>,
+) -> (Option<(i64, i64, i64)>, bool) {
+    // A Dummy's point is its latest stamp: never kept.
+    let real = matches!(cell, NativeCellIdentity::Real(_));
+    let Some((x, y, z)) = native_cell_own_coords(cell, cells) else {
+        return (None, real);
+    };
     // Cell vt+0x50 (`0x004867E0`): true outside the WaterSet window.
-    if !cells.terrain().native_cell_is_water_set_tile(cell) {
-        z = native_ground_target_z(x as i32, y as i32, cells)?;
+    if cells.terrain().native_cell_is_water_set_tile(cell) {
+        return (Some((x, y, z)), real);
     }
-    Some((x, y, z))
+    let (z, quiet) = ground_target_z(x as i32, y as i32, cells);
+    (z.map(|z| (x, y, z)), real && quiet)
 }
 
 /// InRange6F7340/6F7353: first read ground through Map578080, then
 /// independently resolve Cell flags through Map565730. Both may stamp Dummy.
 pub(crate) fn native_ground_target_z(x: i32, y: i32, cells: &NativeCellQuery<'_>) -> Option<i64> {
-    let ground = crate::sim::movement::ground_pose::query_ground_height(
+    ground_target_z(x, y, cells).0
+}
+
+/// [`native_ground_target_z`], and whether it read only real cells: both
+/// lookups are at `(x, y)`, so the second answers for the first too.
+fn ground_target_z(x: i32, y: i32, cells: &NativeCellQuery<'_>) -> (Option<i64>, bool) {
+    let Ok(ground) = crate::sim::movement::ground_pose::query_ground_height(
         cells,
         crate::sim::components::DriveCoord { x, y, z: 0 },
-    )
-    .ok()?;
+    ) else {
+        // Its cell is not known here, so nothing is kept.
+        return (None, false);
+    };
     let cell = cells.lookup_world(x, y);
-    Some(i64::from(if cells.flags(cell) & 0x100 != 0 {
+    let z = i64::from(if cells.flags(cell) & 0x100 != 0 {
         crate::sim::movement::ground_pose::deck_surface_z(cells, cell, ground)
     } else {
         ground
-    }))
+    });
+    (Some(z), matches!(cell, NativeCellIdentity::Real(_)))
 }
 
 /// InRange6F7601 first reads source flags; only a structural span reaches
@@ -856,15 +1171,19 @@ pub(crate) fn fire_source_coords_in_query(
         weapon,
         cells,
         rules_context,
+        &mut RangeMemo::default(),
     )
 }
 
+/// [`fire_source_coords`] for a resolved target, reading the attacker's
+/// flight height through `memo`.
 pub(crate) fn fire_source_for_target(
     attacker: &GameEntity,
     target: RangeTarget<'_>,
     weapon: &WeaponType,
     cells: &NativeCellQuery<'_>,
     rules_context: (&RuleSet, &StringInterner),
+    memo: &mut RangeMemo,
 ) -> Option<(i64, i64, i64)> {
     let terrain = cells.terrain();
     // `this->GetCoords()` at `0x006F77D3`, for every target class: a
@@ -893,7 +1212,7 @@ pub(crate) fn fire_source_for_target(
         };
     }
 
-    if is_high_flying_in_query(attacker, cells, Some(rules_context)) {
+    if memo.attacker_flies(attacker, Some(cells), rules_context, true) {
         z = target_own_z_leptons(target, cells)?;
     }
 
@@ -1091,14 +1410,27 @@ pub fn can_fire_at_target_in_query(
     };
     // CanFireAt6F77B0 reads GetWeapon(index), not a Warhead pointer. Keep
     // selection's index even when the selected slot has no resolved warhead.
-    let Some(weapon) =
-        combat_weapon::get_weapon(attacker, attacker_obj, index, entities, rules, interner)
-    else {
+    let Some(weapon) = combat_weapon::get_weapon_against(
+        attacker,
+        attacker_obj,
+        index,
+        entities,
+        rules,
+        interner,
+        selection_target.copied(),
+    ) else {
         return false;
     };
     let target = RangeTarget::from_target(target, entities, terrain_objects, cells.terrain());
-    let Some(source) = fire_source_for_target(attacker, target, weapon, cells, (rules, interner))
-    else {
+    let mut memo = RangeMemo::default();
+    let Some(source) = fire_source_for_target(
+        attacker,
+        target,
+        weapon,
+        cells,
+        (rules, interner),
+        &mut memo,
+    ) else {
         return false;
     };
     compute_range_target(
@@ -1111,6 +1443,7 @@ pub fn can_fire_at_target_in_query(
         cells,
         los,
         Some(entities),
+        &mut memo,
     )
 }
 
@@ -1156,7 +1489,13 @@ pub fn mapless_in_range(
     };
     let flies_high =
         techno.is_some_and(|entity| is_high_flying(entity, None, Some((rules, interner))));
-    let range = reach_leptons(attacker, flies_high, weapon, rules, interner, entities);
+    let range = reach_leptons(
+        attacker,
+        flies_high,
+        modified_weapon_range(attacker, weapon, rules, interner, entities),
+        rules,
+        interner,
+    );
     let source = object_get_coords(attacker, None);
     let src = (
         i64::from(source.x),
@@ -1468,8 +1807,16 @@ mod tests {
                         "direct" => ElevationArm::Direct,
                         _ => ElevationArm::Arcing,
                     };
+                    let (drop, _) = elevation_drop(
+                        &actor,
+                        target,
+                        rules,
+                        &interner,
+                        cells,
+                        &mut RangeMemo::default(),
+                    );
                     assert_eq!(
-                        elevation_bonus_leptons(&actor, target, arm, rules, &interner, cells),
+                        elevation_arm_leptons(drop, arm),
                         bonus[1].as_i64().unwrap(),
                         "row {index}: {} bonus",
                         bonus[0]
@@ -1553,9 +1900,15 @@ mod tests {
             let identity = terrain.native_cell_identity(coord);
             let range_target = RangeTarget::Cell(identity);
             let cells = NativeCellQuery::canonical(&terrain);
-            let source =
-                fire_source_for_target(&actor, range_target, &weapon, &cells, (rules, &interner))
-                    .unwrap();
+            let source = fire_source_for_target(
+                &actor,
+                range_target,
+                &weapon,
+                &cells,
+                (rules, &interner),
+                &mut RangeMemo::default(),
+            )
+            .unwrap();
             assert_eq!(
                 serde_json::json!([source.0, source.1, source.2]),
                 native_source[1],
@@ -1646,6 +1999,246 @@ mod tests {
                 RangeTarget::Cell(identity),
                 &NativeCellQuery::canonical(&terrain),
             );
+        }
+    }
+
+    /// The body [`NativeCellQuery::lookup_world`] had before it asked
+    /// [`NativeCellQuery::find_world`], kept as the reference: the real cell
+    /// it found, or the coordinate its miss stamped.
+    fn old_lookup_world(cells: &NativeCellQuery<'_>, x: i32, y: i32) -> Result<usize, (i16, i16)> {
+        let (x, y) = (x / 256, y / 256);
+        let grid = cells.terrain().cell_grid();
+        let index = y.wrapping_shl(grid.shift()).wrapping_add(x);
+        if let Some((rx, ry)) = grid.coord_from_index(i64::from(index))
+            && let Some(real) = cells
+                .terrain()
+                .native_fixed_cell_index(rx as i16, ry as i16)
+        {
+            return Ok(real);
+        }
+        Err((x as i16, y as i16))
+    }
+
+    /// [`NativeCellQuery::find_world`] finds the cell the old lookup
+    /// arithmetic found, and stamps nothing, and
+    /// [`NativeCellQuery::lookup_world`] answers and stamps as that body did:
+    /// on both grid widths, at points that wrap by row or past `i32`, are
+    /// negative, lie off the map, or fall on a cell left unallocated.
+    #[test]
+    fn find_world_finds_what_the_old_lookup_arithmetic_found() {
+        let mut unallocated = flat_terrain(16, 16);
+        let allocated: Vec<(u16, u16)> = (0..16)
+            .flat_map(|y| (0..16).map(move |x| (x, y)))
+            .filter(|&cell| cell != (3, 4))
+            .collect();
+        unallocated.test_set_native_allocated_cells(&allocated);
+        let (mut real, mut missed) = (0, 0);
+        for terrain in [flat_terrain(16, 16), unallocated, flat_terrain(520, 3)] {
+            let cells = NativeCellQuery::canonical(&terrain);
+            let side = i32::from(terrain.cell_grid().side());
+            let axis = [
+                i32::MIN,
+                i32::MIN + 255,
+                -side * 256 - 1,
+                -(side - 3) * 256 - 7,
+                -257,
+                -256,
+                -255,
+                -1,
+                0,
+                128,
+                3 * 256 + 5,
+                4 * 256 + 128,
+                15 * 256 + 255,
+                16 * 256,
+                519 * 256,
+                520 * 256,
+                (side + 3) * 256 + 9,
+                i32::MAX - 256,
+                i32::MAX,
+            ];
+            for x in axis {
+                for y in axis {
+                    let old = old_lookup_world(&cells, x, y);
+                    cells.dummy().stamp_coord(1, 1);
+                    assert_eq!(cells.find_world(x, y), old.ok(), "({x}, {y})");
+                    assert_eq!(cells.coord(NativeCellIdentity::Dummy), (1, 1), "({x}, {y})");
+                    let cell = cells.lookup_world(x, y);
+                    let stamped = cells.coord(NativeCellIdentity::Dummy);
+                    match old {
+                        Ok(index) => {
+                            assert_eq!(cell, NativeCellIdentity::Real(index), "({x}, {y})");
+                            assert_eq!(stamped, (1, 1), "({x}, {y})");
+                            real += 1;
+                        }
+                        Err(stamp) => {
+                            assert_eq!(cell, NativeCellIdentity::Dummy, "({x}, {y})");
+                            assert_eq!(stamped, stamp, "({x}, {y})");
+                            missed += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(real > 0 && missed > 0, "{real} found, {missed} missed");
+        // Points that wrap onto real cells of the 512-wide grid: by row, both
+        // ways, and past `i32` in the row shift.
+        let terrain = flat_terrain(16, 16);
+        let cells = NativeCellQuery::canonical(&terrain);
+        for ((x, y), cell) in [
+            ((513 * 256, 128), (1, 1)),
+            ((-509 * 256 - 7, 4 * 256 + 128), (3, 3)),
+            ((128, i32::MIN), (0, 0)),
+            ((515 * 256 + 9, i32::MAX), (3, 0)),
+        ] {
+            let found = cells
+                .find_world(x, y)
+                .map(|index| cells.coord(NativeCellIdentity::Real(index)));
+            assert_eq!(found, Some(cell), "({x}, {y})");
+        }
+    }
+
+    /// A memo kept across one attacker's range questions answers, and stamps
+    /// the shared Dummy, as reading everything again does: it keeps only the
+    /// reads that stamped nothing. Every case but the first reads one of the
+    /// memo's values through the Dummy (an attacker or a target off the map,
+    /// a target with no exact point, the bridge ceiling's cell), and each
+    /// question's stamps are compared in order. A memo that kept everything
+    /// leaves some of them out, which the comparison sees.
+    #[test]
+    fn a_kept_range_memo_answers_and_stamps_as_reading_again() {
+        let elevation = "[ElevationModel]\nElevationIncrement=1\n\
+                         ElevationIncrementBonus=1\nElevationBonusCap=4\n";
+        let interner = test_interner();
+        let mut terrain = flat_terrain(16, 16);
+        // The attacker's half stands four levels up.
+        for cell in terrain
+            .cells_mut_for_test()
+            .iter_mut()
+            .filter(|cell| cell.rx < 8)
+        {
+            cell.level = 4;
+        }
+        let at = |mut entity: GameEntity, z: Option<i32>| {
+            entity.position.set_exact_z_leptons_for_test(z);
+            entity
+        };
+        let up = Some(4 * LEPTONS_PER_LEVEL as i32);
+        let attacker = at(ground_attacker(6, 8, 4, "ATKR"), up);
+        let target = at(ground_target(11, 8, 0, "TGT"), Some(0));
+        let off_target = at(ground_target(40, 3, 0, "TGT"), Some(0));
+        let mut unmarked = off_target.clone();
+        unmarked.lifecycle.set_cell_marked_for_test(false);
+        // Each case, and the arms (`Arcing=`) on which it reads a value the
+        // memo could keep through the Dummy.
+        let cases: [(&str, GameEntity, GameEntity, &[&str]); 6] = [
+            ("both on the map", attacker.clone(), target.clone(), &[]),
+            (
+                "a high attacker off the map",
+                at(ground_attacker(20, 8, 4, "ATKR"), up),
+                target.clone(),
+                &["yes", "no"],
+            ),
+            (
+                "a low attacker off the map",
+                at(ground_attacker(20, 8, 4, "ATKR"), Some(0)),
+                target,
+                &["yes", "no"],
+            ),
+            (
+                "a target off the map",
+                attacker.clone(),
+                off_target,
+                &["yes", "no"],
+            ),
+            (
+                "a target off the map with no exact point",
+                attacker.clone(),
+                at(ground_target(40, 3, 0, "TGT"), None),
+                &["yes", "no"],
+            ),
+            // Only the arcing arm's ceiling reads its cell.
+            (
+                "an unmarked target off the map",
+                attacker,
+                unmarked,
+                &["yes"],
+            ),
+        ];
+        let sources = [
+            (6, 8, 4),
+            (2, 8, 4),
+            (9, 8, 0),
+            (13, 3, 0),
+            (-3, 8, 0),
+            (6, 30, 0),
+            (20, 8, 0),
+            (36, 3, 0),
+            (38, 3, 0),
+            (41, 5, 0),
+        ]
+        .map(|(x, y, level)| (x * 256 + 128, y * 256 + 128, level * LEPTONS_PER_LEVEL));
+        for arcing in ["yes", "no"] {
+            let rules = rules_with_weapon(
+                &format!(
+                    "Damage=10\nROF=20\nRange=6\nWarhead=WH\nProjectile=SHOT\n\n\
+                     [SHOT]\nArcing={arcing}\nSubjectToElevation=yes\n\n{elevation}"
+                ),
+                "",
+                "",
+            );
+            let weapon = rules.weapon("GUN").expect("weapon");
+            for (name, attacker, target, dummy_arms) in &cases {
+                // Each question's answer, its stamps in order and the Dummy
+                // after it, with one memo kept across the questions.
+                let ask_all = |keep: Option<bool>| {
+                    with_forced_keep(keep, || {
+                        let cells = NativeCellQuery::canonical(&terrain);
+                        let mut memo = RangeMemo::default();
+                        let asked: Vec<_> = sources
+                            .iter()
+                            .map(|&src| {
+                                cells.dummy().stamp_coord(1, 1);
+                                let (answer, stamps) = cells.dummy().trace_stamps(|| {
+                                    compute_range_target(
+                                        attacker,
+                                        src,
+                                        RangeTarget::Techno(target),
+                                        weapon,
+                                        &rules,
+                                        &interner,
+                                        &cells,
+                                        &LineOfFireInputs::default(),
+                                        None,
+                                        &mut memo,
+                                    )
+                                });
+                                (answer, stamps, cells.coord(NativeCellIdentity::Dummy))
+                            })
+                            .collect();
+                        (asked, memo)
+                    })
+                };
+                let (again, _) = ask_all(Some(false));
+                let (kept, memo) = ask_all(None);
+                assert_eq!(kept, again, "{name}, arcing {arcing}");
+                if dummy_arms.contains(&arcing) {
+                    assert_ne!(
+                        ask_all(Some(true)).0,
+                        again,
+                        "{name}, arcing {arcing}: keeping every read leaves out no stamp"
+                    );
+                } else if dummy_arms.is_empty() {
+                    // Every read found a real cell, so all of them are kept.
+                    assert!(
+                        matches!(memo.attacker_height, Some(Some(_)))
+                            && matches!(memo.target_height, Some(Some(_)))
+                            && matches!(memo.elevation, Some(Some(_)))
+                            && matches!(memo.coords, Some(Some(_))),
+                        "{name}, arcing {arcing}"
+                    );
+                }
+            }
         }
     }
 

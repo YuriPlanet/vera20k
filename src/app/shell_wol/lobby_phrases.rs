@@ -2,7 +2,7 @@
 //!
 //! Chat the lobby writes itself, from its notice sender and the matchbot's
 //! `Info` lines, carries `phrases` beside its English `text`
-//! (`docs/lobby-protocol.md`): each sentence a key that VERA's language files
+//! (`docs/en/lobby-protocol.md`): each sentence a key that VERA's language files
 //! hold as `VERA:Lobby<key>`, with the values to fill in. VERA shows the
 //! sentences in the language in use, and the lobby's `text` when a language
 //! file lacks a key, as for a key added to the lobby after this release, or

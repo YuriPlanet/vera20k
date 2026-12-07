@@ -284,8 +284,10 @@ fn accepted_chain_preserves_call_budget_and_reloads_callback_queue_once() {
 fn apply_one_marks_handoff_and_full_head_without_foot_enable() {
     for family in [TrackFamily::Drive, TrackFamily::Ship] {
         let (mut sim, _, _) = fixture(family, 0);
+        sim.substrate
+            .entities
+            .set_foot_occupation_enabled_for_test(1, false);
         let entity = sim.substrate.entities.get_mut(1).unwrap();
-        entity.set_foot_occupation_enabled(false);
         assert!(
             entity
                 .locomotor
@@ -330,13 +332,7 @@ fn apply_one_marks_handoff_and_full_head_without_foot_enable() {
                 & 0x20,
             0x20
         );
-        assert!(
-            !sim.substrate
-                .entities
-                .get(1)
-                .unwrap()
-                .foot_occupation_enabled()
-        );
+        assert!(!sim.substrate.entities.foot_occupation_enabled(1));
     }
 }
 
@@ -571,7 +567,7 @@ fn native_depot_arrival_uses_the_original_terminal_handoff() {
             "frame": sim.session.binary_frame(),
             "unit_coordinate": [at.x,at.y,at.z],
             "health": unit.health.current(),
-            "estimate": unit.estimated_health.get(),
+            "estimate": sim.substrate.entities.estimated_health(unit.stable_id()).unwrap().get(),
             "balance": house.economy().credits(),
             "spent": house.economy().spent_credits(),
             "unit_mission": unit.mission.current().raw(),
@@ -796,7 +792,7 @@ fn native_depot_arrival_uses_the_original_terminal_handoff() {
         unit.position
             .set_exact_z_leptons_for_test(Some(coordinate.z));
         unit.health.set_for_test(integer(&before["health"]));
-        unit.estimated_health = EstimatedHealth::from_raw(integer(&before["estimate"]));
+        let unit_id = unit.stable_id();
         unit.navigation.set_nav_com_for_test(
             before["unit_nav"]
                 .is_string()
@@ -834,6 +830,10 @@ fn native_depot_arrival_uses_the_original_terminal_handoff() {
         if integer(&before["locomotor_powered"]) == 0 {
             unit.locomotor.as_mut().unwrap().power_off();
         }
+        *sim.substrate
+            .entities
+            .estimated_health_mut_for_test(unit_id)
+            .unwrap() = EstimatedHealth::from_raw(integer(&before["estimate"]));
         let building = sim.substrate.entities.get_mut(depot).unwrap();
         building
             .mission_leaf
@@ -1116,11 +1116,13 @@ fn drive_crush_fixture(
         }
     }
     *sim.map.overlay_grid = Some(overlays);
+    sim.substrate
+        .entities
+        .mover_facts_mut_for_test(1)
+        .unwrap()
+        .set_drive_accelerates_for_test(input["accelerates"].as_bool().unwrap());
     let actor = sim.substrate.entities.get_mut(1).unwrap();
     actor.health = crate::sim::combat::Health::new(300);
-    actor
-        .mover_facts
-        .set_drive_accelerates_for_test(input["accelerates"].as_bool().unwrap());
     actor.foot_speed.set_speed_fraction(SIM_ONE);
     actor
         .foot_speed
@@ -1255,8 +1257,10 @@ fn crusher_all_paid_crossing_caps_the_next_track_speed_prefix() {
         assert!(marked);
         assert_crush_history_state(sim.substrate.entities.get(1).unwrap(), &row["pre_entry"]);
         let advance_speed = |sim: &mut Simulation| {
+            let mover_facts = sim.substrate.entities.mover_facts(1).unwrap_or_default();
             super::super::track_speed::advance(
                 sim.substrate.entities.get_mut(1).unwrap(),
+                mover_facts,
                 rules.object("MTNK"),
                 &rules,
                 &sim.houses,
@@ -1382,8 +1386,10 @@ fn retail_battle_fortress_preserves_nonaccelerating_speed_during_crush() {
     let actor = sim.substrate.entities.get_mut(1).unwrap();
     actor.set_type_ref_for_test(type_ref);
     actor.health = crate::sim::combat::Health::new(object.strength);
-    actor
-        .mover_facts
+    sim.substrate
+        .entities
+        .mover_facts_mut_for_test(1)
+        .unwrap()
         .set_drive_accelerates_for_test(object.accelerates);
     // The paid fixture supplies only track admission/budget. Type gates and
     // speed parameters below are read through the stock production reader.
@@ -1391,6 +1397,7 @@ fn retail_battle_fortress_preserves_nonaccelerating_speed_during_crush() {
         sim.run_track_points(invocation, 8, Some(&rules), Some(&registry)),
         1
     );
+    let mover_facts = sim.substrate.entities.mover_facts(1).unwrap_or_default();
     let actor = sim.substrate.entities.get_mut(1).unwrap();
     assert!(actor.foot_speed.crush_slowdown());
     assert_eq!(
@@ -1400,6 +1407,7 @@ fn retail_battle_fortress_preserves_nonaccelerating_speed_during_crush() {
     );
     super::super::track_speed::advance(
         actor,
+        mover_facts,
         Some(object),
         &rules,
         &sim.houses,

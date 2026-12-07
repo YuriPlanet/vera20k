@@ -81,31 +81,35 @@ fn a_short_entry_weighs_only_objects_of_a_task_force_type() {
     let before = sim.substrate.entities.lookups().0;
 
     let mut walks = membership::RecruitWalks::default();
-    assert!(team_recruit(
-        sim.playfield_bounds(),
-        &sim.substrate.occupancy,
-        &sim.substrate.raw_cell_occupation,
-        &mut sim.substrate.entities,
-        &mut sim.substrate.call_follow_ups,
-        &sim.substrate.voxel_anims,
-        &sim.interner,
-        &sim.type_tech_levels,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.debug_tools,
-        &sim.object_placement_scope,
-        &sim.fog,
-        &sim.house_alliances,
-        &mut sim.team_script_vm,
-        &sim.houses,
-        &sim.map,
-        &sim.ares_firestorm,
-        &mut sim.trigger_runtime,
-        team,
-        0,
-        &mut walks,
-        &rules
-    ));
+    assert!(
+        team_recruit(
+            sim.playfield_bounds(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &mut sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.object_placement_scope,
+            &sim.fog,
+            &sim.house_alliances,
+            &mut sim.team_script_vm,
+            &sim.houses,
+            &sim.map,
+            &sim.ares_firestorm,
+            &mut sim.trigger_runtime,
+            team,
+            0,
+            &mut walks,
+            None,
+            &rules
+        )
+        .is_some()
+    );
 
     let lookups = sim.substrate.entities.lookups().0 - before;
     assert!(
@@ -130,7 +134,8 @@ fn short_entries_of_one_class_walk_the_house_once() {
     let owned = 64;
     let before = sim.substrate.entities.lookups().0;
 
-    sim.team_recruit_short_entries(team, &rules, &mut FrameEffects::default());
+    let mut prep = super::parallel_team::TeamPassPrep::default();
+    sim.team_recruit_short_entries(team, &rules, &mut FrameEffects::default(), &mut prep);
 
     let lookups = sim.substrate.entities.lookups().0 - before;
     assert!(

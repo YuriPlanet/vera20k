@@ -222,8 +222,11 @@ pub(crate) const OPTIONS_PAGE: MenuPageSpec = MenuPageSpec {
 /// through the older column.
 pub(crate) fn launcher_slide_column(category: Category) -> Option<(u32, bool)> {
     match category {
-        Category::LauncherMain => Some((4, HAS_MODS)),
-        Category::Enhancements | Category::Experimental | Category::Extensions => Some((0, false)),
+        Category::LauncherMain => Some((5, HAS_MODS)),
+        Category::Enhancements
+        | Category::Experimental
+        | Category::Extensions
+        | Category::General => Some((0, false)),
         _ => None,
     }
 }
@@ -332,6 +335,10 @@ fn page_rows(
                 let face = RectPx::new(at.x, at.y + 16, OPTIONS_COMBO_W, COMBO_FACE_H);
                 out.push((control, px(face)));
                 top += LIST_PITCH;
+                // The Font popup has two rows below its face.
+                if setting == Setting::List(LauncherComboId::Font) {
+                    top += 30;
+                }
             }
             // Trackbar art exists for retail's windows only: 150 DLUs with
             // a value plaque (Generate Map's), 120 without (Visual Details').
@@ -580,7 +587,7 @@ impl LauncherOptionsLayout {
             .filter(|setting| match setting {
                 Setting::Slider(LauncherTrackbarId::GameSpeed) => game_speed,
                 // The clips play in a skirmish only (`app::commander_feedback`),
-                // and Original AI changes only offline games (docs/vera-ai.md);
+                // and Original AI changes only offline games (docs/en/vera-ai.md);
                 // under FF's group a 640x480 page has no row left for either box.
                 Setting::Checkbox(
                     LauncherCheckboxId::CommanderFeedback | LauncherCheckboxId::OriginalAi,
@@ -1054,6 +1061,12 @@ impl OptionsDialogState {
                 |s| super::npatch_label(*s),
                 E::NpatchSelected,
             ),
+            LauncherComboId::Phobos => LauncherList::new(
+                super::phobos_choices(),
+                &v.phobos,
+                |s| super::phobos_label(*s),
+                E::PhobosSelected,
+            ),
             LauncherComboId::GraphicsApi => LauncherList::new(
                 super::GraphicsApi::choices(),
                 &v.graphics_api,
@@ -1076,6 +1089,12 @@ impl OptionsDialogState {
                     E::DisplaySelected,
                 )
             }
+            LauncherComboId::Font => LauncherList::new(
+                super::ClientFont::CHOICES.to_vec(),
+                &v.font,
+                |font| crate::i18n::tr(font.label()),
+                E::FontSelected,
+            ),
             LauncherComboId::Language => {
                 let tags = self
                     .languages
@@ -1662,16 +1681,18 @@ mod tests {
 
     #[test]
     fn launcher_extensions_align_each_group_and_keep_dropdowns_clear() {
-        use LauncherComboId::{Ares, HdLook, Kratos, Npatch};
+        use LauncherComboId::{Ares, HdLook, Kratos, Npatch, Phobos};
 
         for (w, h) in [(800, 600), (1920, 1080)] {
             let layout = LauncherOptionsLayout::responsive(w, h, Category::Extensions);
-            let [ares, kratos, npatch, hd] =
-                [Ares, Kratos, Npatch, HdLook].map(|id| layout.combo_rect(id).unwrap());
+            let [ares, kratos, npatch, phobos, hd] =
+                [Ares, Kratos, Npatch, Phobos, HdLook].map(|id| layout.combo_rect(id).unwrap());
             assert_eq!((ares.x, ares.w), (npatch.x, npatch.w));
+            assert_eq!((npatch.x, npatch.w), (phobos.x, phobos.w));
             assert_eq!((kratos.x, kratos.w), (hd.x, hd.w));
             assert_eq!((ares.y, ares.w), (kratos.y, kratos.w));
             assert!(ares.x + ares.w < kratos.x && ares.y + ares.h < npatch.y);
+            assert!(npatch.y + npatch.h < phobos.y);
             let checks: Vec<_> = layout
                 .settings()
                 .filter_map(|(setting, rect)| {
@@ -1684,7 +1705,13 @@ mod tests {
                 assert!(npatch.y <= rect.y && rect.y + rect.h < hd.y);
             }
 
-            for (id, face) in [(Ares, ares), (Kratos, kratos), (Npatch, npatch), (HdLook, hd)] {
+            for (id, face) in [
+                (Ares, ares),
+                (Kratos, kratos),
+                (Npatch, npatch),
+                (Phobos, phobos),
+                (HdLook, hd),
+            ] {
                 let mut dialog = state();
                 dialog.select_category(Category::Extensions);
                 dialog.values.hd_look_available = true;
@@ -1694,7 +1721,10 @@ mod tests {
                 assert!(popup.rect.y + popup.rect.h <= layout.status_help.y);
                 for (other, rect) in layout.settings() {
                     if other != Setting::List(id) {
-                        assert!(disjoint(popup.rect, rect), "{id:?} dropdown overlaps {other:?}");
+                        assert!(
+                            disjoint(popup.rect, rect),
+                            "{id:?} dropdown overlaps {other:?}"
+                        );
                     }
                 }
                 let first = popup.row_rect(0);
@@ -1881,6 +1911,48 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn general_font_fits_and_can_be_selected_at_640() {
+        use super::super::ClientFont;
+        let launcher = LauncherOptionsLayout::responsive(640, 480, Category::LauncherMain);
+        assert!(
+            launcher
+                .button_rect(LauncherButton::Category(Category::General))
+                .is_some()
+        );
+        for layout in [
+            LauncherOptionsLayout::responsive(640, 480, Category::General),
+            in_game((640, 480), Category::General, false),
+        ] {
+            let mut dialog = state();
+            dialog.select_category(Category::General);
+            let face = layout.combo_rect(LauncherComboId::Font).unwrap();
+            let language = layout.combo_rect(LauncherComboId::Language).unwrap();
+            assert!(language.y + language.h <= face.y);
+            dialog.shell_mouse_down(face.x + 5, face.y + 5, &layout);
+            let popup = dialog.shell_popup(&layout).unwrap();
+            let hd_label = layout
+                .rect(Control::Label(PageLabel::Caption(Setting::List(
+                    LauncherComboId::HdLook,
+                ))))
+                .unwrap();
+            assert_eq!((popup.combo, popup.rows), (LauncherComboId::Font, 2));
+            assert!(popup.rect.y + popup.rect.h <= hd_label.y);
+            if let Some(update) = layout.button_rect(LauncherButton::CheckForUpdates) {
+                assert!(update.y + update.h <= 448);
+            }
+            let noto = popup.row_rect(1);
+            dialog.shell_mouse_down(noto.x + 5, noto.y + 3, &layout);
+            assert_eq!(dialog.values.font, ClientFont::Noto);
+            assert!(
+                dialog
+                    .drain_output()
+                    .events
+                    .contains(&LauncherOptionsEvent::FontSelected(ClientFont::Noto))
+            );
         }
     }
 

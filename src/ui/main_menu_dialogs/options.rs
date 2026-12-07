@@ -125,6 +125,22 @@ pub(crate) fn npatch_label(setting: crate::util::npatch_launch::NpatchSetting) -
     })
 }
 
+/// The `[VERA] Phobos=` list's rows, top to bottom; the first is the default.
+pub(crate) fn phobos_choices() -> Vec<crate::util::phobos_launch::PhobosSetting> {
+    use crate::util::phobos_launch::PhobosSetting;
+    vec![PhobosSetting::Auto, PhobosSetting::On, PhobosSetting::Off]
+}
+
+/// The `[VERA] Phobos=` list's row text.
+pub(crate) fn phobos_label(setting: crate::util::phobos_launch::PhobosSetting) -> String {
+    use crate::util::phobos_launch::PhobosSetting;
+    crate::i18n::tr(match setting {
+        PhobosSetting::Auto => "VERA:PhobosSettingAuto",
+        PhobosSetting::On => "VERA:PhobosSettingOn",
+        PhobosSetting::Off => "VERA:PhobosSettingOff",
+    })
+}
+
 /// A Zoom row: the zoom and the battle's size in game pixels in this window,
 /// what `App::sync_zoom_pass` will give the match.
 pub(crate) fn zoom_label(zoom: Zoom, (width, height): (u32, u32), original_shape: bool) -> String {
@@ -813,10 +829,48 @@ impl DisplayTarget {
     }
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ClientFont {
+    #[default]
+    Classic,
+    Noto,
+}
+
+impl ClientFont {
+    pub(crate) fn uses_noto(self) -> bool {
+        self == Self::Noto
+    }
+
+    pub(crate) const CHOICES: [Self; 2] = [Self::Classic, Self::Noto];
+
+    pub(crate) fn from_ini_value(value: &str) -> Self {
+        if value.eq_ignore_ascii_case("NotoSansCJK") {
+            Self::Noto
+        } else {
+            Self::Classic
+        }
+    }
+
+    pub(crate) const fn ini_value(self) -> &'static str {
+        match self {
+            Self::Classic => "Classic",
+            Self::Noto => "NotoSansCJK",
+        }
+    }
+
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::Classic => "VERA:FontClassic",
+            Self::Noto => "VERA:FontNoto",
+        }
+    }
+}
+
 /// The page's lists. Each list's rows, face and picks come from
 /// `OptionsDialogState::shell_list`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LauncherComboId {
+    Font,
     Zoom,
     Sidebar,
     SidebarColumns,
@@ -838,6 +892,9 @@ pub(crate) enum LauncherComboId {
     /// The NPatch extension setting, from the next start
     /// (`util::npatch_launch::NpatchSetting`).
     Npatch,
+    /// The Phobos extension setting, from the next start
+    /// (`util::phobos_launch::PhobosSetting`).
+    Phobos,
     /// The `[VERA] GraphicsAPI=` list: the renderer, from the next start;
     /// on the page where it chooses anything ([`HAS_GRAPHICS_API`]).
     GraphicsApi,
@@ -1044,7 +1101,7 @@ pub(crate) enum LauncherCheckboxId {
     CustomEndGameScore,
     CustomEndGameMovie,
     /// A mod's or map's computer commanders play their clips in the radar in
-    /// skirmish (`docs/ini-commander-personalities.md`).
+    /// skirmish (`docs/en/ini-commander-personalities.md`).
     CommanderFeedback,
     DetailedEvaText,
     /// Quick status rows (repair/reload countdowns today, more later).
@@ -1060,7 +1117,7 @@ pub(crate) enum LauncherCheckboxId {
     GroupedSuperTimers,
     /// VERA improvement: computer players play the original game's AI in
     /// place of VERA AI, a rule switch the next offline scenario reads
-    /// (`rules::personal_rules`, docs/vera-ai.md).
+    /// (`rules::personal_rules`, docs/en/vera-ai.md).
     OriginalAi,
 }
 
@@ -1191,6 +1248,7 @@ pub(crate) const ROWS: &[Row] = {
         row!(Gameplay, List(Ares), "AresSetting"),
         row!(Gameplay, List(Kratos), "KratosSetting"),
         row!(Extensions, List(Npatch), "NPatchSetting"),
+        row!(Extensions, List(Phobos), "PhobosSetting"),
         row!(
             Gameplay,
             Checkbox(CustomEndGameBanner),
@@ -1267,6 +1325,7 @@ pub(crate) const ROWS: &[Row] = {
         row!(Controls, Checkbox(TouchControls), "TouchControls"),
         row!(Controls, Checkbox(LockCursor), "LockCursor"),
         row!(General, List(Language), "Language"),
+        row!(General, List(Font), "Font"),
         // VERA's HD art switch; Display is full at 640x480.
         row!(General, List(HdLook), "HdLook"),
         row!(General, Checkbox(YrOriginalStyle), "YrOriginalStyle"),
@@ -1407,11 +1466,14 @@ pub(crate) enum LauncherOptionsEvent {
     /// Played from the next start.
     KratosSelected(crate::util::kratos_launch::KratosSetting),
     NpatchSelected(crate::util::npatch_launch::NpatchSetting),
+    /// Played from the next start.
+    PhobosSelected(crate::util::phobos_launch::PhobosSetting),
     /// The `[VERA] GraphicsAPI=` list's pick, read at the next start.
     GraphicsApiSelected(GraphicsApi),
     ColorVisionModeSelected(ColorVisionMode),
     /// The HD art list's pick, applied to the next frame.
     HdLookSelected(HdLook),
+    FontSelected(ClientFont),
     DisplaySelected(DisplayTarget),
     /// The Output Device list's pick: a device id, empty for the system
     /// default. Both outputs move to it at once.
@@ -1476,11 +1538,13 @@ pub(crate) struct LauncherOptionsValues {
     pub(crate) ares: crate::util::ares_launch::AresSetting,
     pub(crate) kratos: crate::util::kratos_launch::KratosSetting,
     pub(crate) npatch: crate::util::npatch_launch::NpatchSetting,
+    pub(crate) phobos: crate::util::phobos_launch::PhobosSetting,
     /// The Graphics API list's choice; it applies from the next start.
     pub(crate) graphics_api: GraphicsApi,
     pub(crate) color_vision: ColorVisionMode,
     /// Whether HD art is on.
     pub(crate) hd_look: HdLook,
+    pub(crate) font: ClientFont,
     /// Whether the running mod brings an HD art pack: without one the list
     /// offers only Off and its help names what it needs.
     pub(crate) hd_look_available: bool,
@@ -1512,9 +1576,11 @@ impl Default for LauncherOptionsValues {
             ares: Default::default(),
             kratos: Default::default(),
             npatch: Default::default(),
+            phobos: Default::default(),
             graphics_api: GraphicsApi::default(),
             color_vision: ColorVisionMode::default(),
             hd_look: HdLook::default(),
+            font: ClientFont::default(),
             hd_look_available: false,
         }
     }
@@ -1954,9 +2020,11 @@ impl OptionsDialogState {
             E::AresSelected(setting) => v.ares = *setting,
             E::KratosSelected(setting) => v.kratos = *setting,
             E::NpatchSelected(setting) => v.npatch = *setting,
+            E::PhobosSelected(setting) => v.phobos = *setting,
             E::GraphicsApiSelected(api) => v.graphics_api = *api,
             E::ColorVisionModeSelected(mode) => v.color_vision = *mode,
             E::HdLookSelected(look) => v.hd_look = *look,
+            E::FontSelected(font) => v.font = *font,
             E::DisplaySelected(display) if *display == self.display => return,
             E::DisplaySelected(display) => self.display = display.clone(),
             E::AudioOutputSelected(id) if *id == self.audio_output => return,
@@ -2238,16 +2306,16 @@ mod tests {
         assert_eq!(count(|s| matches!(s, Setting::Checkbox(_))), boxes);
         // Every slider but Game Speed and Sidebar Columns, whose slider only
         // the launcher's Enhancements page shows (`shell::launcher_pages`);
-        // these pages keep its list. All eight lists, and Graphics API and
-        // Output Device where the build has them.
+        // these pages keep its list.
         assert_eq!(
             count(|s| matches!(s, Setting::Slider(_))),
             LauncherTrackbarId::COUNT - 2
         );
         assert_eq!(
             count(|s| matches!(s, Setting::List(_))),
-            // HD art's list included.
-            10 + usize::from(HAS_GRAPHICS_API) + usize::from(HAS_AUDIO_OUTPUT)
+            // Eleven common lists, including Font and HD Art, plus the
+            // platform-dependent Graphics API and Output Device lists.
+            11 + usize::from(HAS_GRAPHICS_API) + usize::from(HAS_AUDIO_OUTPUT)
         );
         for (index, setting) in placed.iter().enumerate() {
             assert!(!placed[index + 1..].contains(setting), "{setting:?}");

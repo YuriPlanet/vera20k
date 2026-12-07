@@ -11,7 +11,6 @@
 //! the full native copy/final-paint remains unproven.
 
 use std::collections::VecDeque;
-use std::sync::Arc;
 
 use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
@@ -29,6 +28,7 @@ use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::assets::asset_manager::AssetManager;
 use crate::assets::audio_bag::AudioIndex;
+use crate::assets::movie_media;
 use crate::audio::arbiter::HandleOwner;
 use crate::audio::sfx::SpatialGain;
 use crate::render::bink_movie::BinkMovieSurface;
@@ -215,27 +215,28 @@ pub(crate) fn enqueue_file(
     pause_simulation: bool,
 ) -> bool {
     let file_name = format!("{stem}.BIK");
-    let Some((bytes, source)) = process_assets.manager().and_then(|assets| {
-        assets
-            .get_with_source_ref(&file_name)
-            .map(|(bytes, source)| (Arc::<[u8]>::from(bytes), source.to_string()))
-    }) else {
+    // `<stem>.webm` plays in its place when installed (docs/en/webm-movies.md).
+    let Some(media) = process_assets
+        .manager()
+        .and_then(|assets| movie_media::open_movie(assets, &file_name))
+    else {
         log::info!("Radar movie {file_name} is not installed");
         return false;
     };
-    match BinkMovieSurface::from_bytes(
-        &renderer.gpu,
-        &renderer.batch_renderer,
-        bytes,
-        source,
-        false,
-        wgpu::FilterMode::Nearest,
-    ) {
+    match media.and_then(|(media, source)| {
+        BinkMovieSurface::from_media(
+            &renderer.gpu,
+            &renderer.batch_renderer,
+            media,
+            source,
+            false,
+            wgpu::FilterMode::Nearest,
+        )
+    }) {
         Ok(surface) => {
             // BinkMovie_Open 0x00432750 resolves cues when the clip is admitted.
-            let header = &surface.file().header;
             let subtitles = movie_subtitles::cues_for_movie(process_assets.manager(), stem)
-                .and_then(|cues| SubtitleTrack::new(cues, header.fps_num, header.fps_den));
+                .and_then(|cues| SubtitleTrack::new(cues, surface.fps_num(), surface.fps_den()));
             log::info!(
                 "Radar movie admitted: {file_name}, source={}, pause={pause_simulation}",
                 surface.source_archive()

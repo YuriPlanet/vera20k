@@ -6,11 +6,12 @@ use anyhow::Context;
 
 use crate::app::frontend::startup_options::{RetailStartupOptions, ScreenSize};
 use crate::app::persistence::options_profile::{RetailOptionsLoad, RetailOptionsProfile};
+use crate::render::cursor_atlas::{build_ra2_shell_cursor, build_software_cursor};
 
 use super::{
-    ActiveEventLoop, App, AppState, Arc, AssetManager, BTreeMap, BasicSection,
-    BitFont, GameConfig, GameScreen, GpuContext, HashMap, HouseRoster, Instant, PhysicalSize,
-    PlatformState, RandomMapGenerationRetention, Result, SidebarChromeLayoutSpec, SidebarTab,
+    ActiveEventLoop, App, AppState, Arc, AssetManager, BTreeMap, BasicSection, BitFont, GameConfig,
+    GameScreen, GpuContext, HashMap, HouseRoster, Instant, PhysicalSize, PlatformState,
+    RandomMapGenerationRetention, Result, SidebarChromeLayoutSpec, SidebarTab,
     StartupAudioDisposition, Window, WindowAttributes, frontend::startup_splash,
 };
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
@@ -423,7 +424,9 @@ impl App {
                 && let Err(error) =
                     crate::assets::ice_pack::install_editor_files(config.paths.settings_dir())
             {
-                log::warn!("Could not copy the installed terrain files for the map editor: {error}");
+                log::warn!(
+                    "Could not copy the installed terrain files for the map editor: {error}"
+                );
             }
             crate::map::source::set_downloaded_maps_dir(maps_dir);
         }
@@ -480,6 +483,15 @@ impl App {
             log::info!(
                 "NPatch setting for this start: {}",
                 npatch_setting.ini_value()
+            );
+        }
+        // The Phobos setting holds for the whole launch too; the rules the
+        // manager selects carry it into every game (`RuleSet::phobos`).
+        let phobos_setting = options_profile.phobos();
+        if phobos_setting != crate::util::phobos_launch::PhobosSetting::Auto {
+            log::info!(
+                "Phobos setting for this start: {}",
+                phobos_setting.ini_value()
             );
         }
         // Before the first CSF load below, which layers this language over it.
@@ -772,6 +784,7 @@ impl App {
                 ares_setting,
                 kratos_setting,
                 npatch_setting,
+                phobos_setting,
             )
         };
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
@@ -803,6 +816,7 @@ impl App {
         ares_setting: crate::util::ares_launch::AresSetting,
         kratos_setting: crate::util::kratos_launch::KratosSetting,
         npatch_setting: crate::util::npatch_launch::NpatchSetting,
+        phobos_setting: crate::util::phobos_launch::PhobosSetting,
     ) -> Result<InitializationStep> {
         let crate::app::renderer_state::RendererParts {
             batch_renderer,
@@ -830,7 +844,7 @@ impl App {
                     &resources.archives,
                 )
                 .and_then(|assets| assets.with_resource_config(&resources))
-                    .with_context(|| crate::i18n::tr("VERA:CannotLoadArchives")),
+                .with_context(|| crate::i18n::tr("VERA:CannotLoadArchives")),
                 &mut main_menu_shell_error,
             )
         });
@@ -838,6 +852,7 @@ impl App {
         if let Some(assets) = &mut startup_asset_manager {
             assets.set_kratos_setting(kratos_setting);
             assets.set_npatch_setting(npatch_setting);
+            assets.set_phobos_setting(phobos_setting);
             assets.open_for_play();
         }
         // Native process startup seeds Scenario before the MPModes loader. The
@@ -869,7 +884,7 @@ impl App {
         let startup_fnt = startup_asset_manager
             .as_ref()
             .and_then(crate::render::shell_ui_style_assets::load_game_font);
-        let bit_font = match startup_fnt.as_ref() {
+        let mut bit_font = match startup_fnt.as_ref() {
             Some(fnt) => BitFont::from_fnt(gpu.device(), gpu.queue(), &batch_renderer, fnt),
             None => BitFont::without_fnt(gpu.device(), gpu.queue(), &batch_renderer),
         };
@@ -889,6 +904,7 @@ impl App {
         // `[VERA] SkipIntro=` starts straight at the main menu: no logo, no
         // splash and no first-run intro, which stays due for a later start.
         // The load then runs behind the black frame presented below.
+        bit_font.set_noto(options_profile.font().uses_noto());
         let play_startup = process_movies && !options_profile.skip_intro();
         let mut startup_splash = if play_startup {
             startup_asset_manager.as_ref().and_then(|assets| {
@@ -961,7 +977,8 @@ impl App {
             .with_personal_rules(personal_rules)
             .with_ares_setting(ares_setting)
             .with_kratos_setting(kratos_setting)
-            .with_npatch_setting(npatch_setting);
+            .with_npatch_setting(npatch_setting)
+            .with_phobos_setting(phobos_setting);
             let strings = crate::app::strings::Strings::new(startup_csf);
             let (startup_rules, startup_rules_projection) = startup_asset_manager
                 .as_ref()
@@ -1119,22 +1136,18 @@ impl App {
                 // Build the software cursor at startup so the main menu draws the SHP
                 // arrow and hides the OS cursor, matching the original which hides the
                 // OS cursor for the whole process and blits the cursor SHP every frame.
-                let startup_software_cursor = startup_asset_manager.as_ref().and_then(|assets| {
-                    // Before a match, `mouse.png`'s `PictureSize=` comes
-                    // from the process's fixed art INI.
-                    let sizes = process_assets.native_rules().map_or(
-                        crate::render::interface_picture::PictureSizes::None,
-                        |rules| {
-                            crate::render::interface_picture::PictureSizes::Ini(rules.fixed_art())
-                        },
-                    );
-                    crate::render::cursor_atlas::build_software_cursor(
-                        &gpu,
-                        &batch_renderer,
-                        assets,
-                        sizes,
-                    )
-                });
+                let sizes = process_assets.shell_cursor_picture_sizes();
+                let (software_cursor, ra2_shell_cursor) = match startup_asset_manager.as_ref() {
+                    Some(assets) if crate::util::ra2_launch::enabled() => (
+                        None,
+                        build_ra2_shell_cursor(&gpu, &batch_renderer, assets, sizes),
+                    ),
+                    Some(assets) => (
+                        build_software_cursor(&gpu, &batch_renderer, assets, sizes),
+                        None,
+                    ),
+                    None => (None, None),
+                };
                 let hotkey_bindings = game_config.as_ref().map_or_else(
                     || crate::app::input::hotkeys::HotkeyBindings::from_ini_bytes(None),
                     |config| {
@@ -1177,9 +1190,9 @@ impl App {
                 // Player-supplied in-match music: read once at startup from
                 // <settings>/musics/music.ini. Any absence or error keeps the
                 // retail playlist; this is a VERA-only, data-gated extension.
-                let custom_music = game_config
-                    .as_ref()
-                    .and_then(|config| crate::audio::custom_music::load(&config.paths.musics_dir()));
+                let custom_music = game_config.as_ref().and_then(|config| {
+                    crate::audio::custom_music::load(&config.paths.musics_dir())
+                });
                 let mut startup_theme = crate::audio::theme::ThemeRuntime::default();
                 startup_theme.set_custom_music(custom_music);
                 let mut startup_audio_runtime = crate::app::audio_runtime::AppAudioRuntime::new(
@@ -1197,11 +1210,10 @@ impl App {
                     process_assets.return_from_loading(assets);
                 }
                 // Phobos `[Phobos]` client switches (RA2MD.INI, imported into
-                // VERA.INI). The `phobos` build is the capability; the profile keys are
-                // the user's switches. Sealed capture keeps the source defaults, like
-                // the retail options snapshot, so operator profile state cannot change
-                // captured output.
-                #[cfg(feature = "phobos")]
+                // VERA.INI). Every build compiles the capability; the profile
+                // keys are the user's switches. Sealed capture keeps the source
+                // defaults, like the retail options snapshot, so operator
+                // profile state cannot change captured output.
                 let phobos_client = match game_config.as_ref() {
                     Some(config) if capture_dimensions.is_none() => {
                         crate::app::persistence::phobos_settings::read(config.paths.settings_dir())
@@ -1311,6 +1323,7 @@ impl App {
                                 super_timer_blinks: Default::default(),
                                 super_timer_next_flip_ms: None,
                                 super_timer_dock: Default::default(),
+                                touch_hud_rects: Default::default(),
                                 super_timer_frame: Default::default(),
                                 super_timer_hud: crate::app::presentation::text_hud::TextHud::named(
                                     "Timers",
@@ -1333,7 +1346,6 @@ impl App {
                                 has_radar: false,
                                 loaded_radar_housing: None,
                                 selection_overlay: None,
-                                #[cfg(feature = "phobos")]
                                 digital_display_enabled: phobos_client.digital_display_enabled,
                                 #[cfg(feature = "phobos")]
                                 show_placement_preview: phobos_client.show_placement_preview,
@@ -1393,7 +1405,8 @@ impl App {
                                 status_texts: Default::default(),
                                 end_game_banner: None,
                                 outcome_banner_presentation: Default::default(),
-                                software_cursor: startup_software_cursor,
+                                software_cursor,
+                                ra2_shell_cursor,
                             },
                         match_audio: Default::default(),
                         match_diagnostics: Default::default(),
@@ -1482,6 +1495,7 @@ impl App {
                         wol_lobby_globals: Default::default(),
                         wol_preferences: Default::default(),
                         score_page: None,
+                        replays: Default::default(),
                         campaign_score_page: None,
                         coop_score_page: None,
                         score_art: None,

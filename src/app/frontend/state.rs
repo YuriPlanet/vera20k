@@ -135,6 +135,7 @@ pub(crate) struct FrontendState {
     /// for result screens with no native score analogue (a load failure, a
     /// trigger-driven campaign end), which keep the non-art fallback.
     pub(crate) score_page: Option<crate::ui::score_shell::ScorePage>,
+    pub(crate) replays: crate::app::recent_replays::ReplayPage,
     /// Campaign victory dialog `0x103`, separate from Skirmish score dialog `0x108`.
     pub(crate) campaign_score_page: Option<crate::ui::campaign_score_shell::CampaignScorePage>,
     /// The LAN co-op result dialog `0xBC6` between missions. Its `SCRBK`

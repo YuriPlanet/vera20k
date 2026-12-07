@@ -1,7 +1,7 @@
 //! Physical RushHr building through the production SHP atlas and emitter.
 //! Component admission and pixels through the actual lowerer, BUILDNGZ, SHP
 //! dispatcher, drawn at a wheel zoom of 4 by the world camera
-//! (`docs/zoom-one-pass.md`). This is not a native whole-Display capture.
+//! (`docs/en/zoom-one-pass.md`). This is not a native whole-Display capture.
 
 use super::draw_plan_lowering::{NativeDisplayOrder, PlannedObjects, lower_object_instances};
 use super::merge_passes::{ObjectDrawPhase, draw_native_object_pass};
@@ -42,6 +42,7 @@ fn retail_rushhr_roof_below_viewport_keeps_its_visible_body() {
     assert!(building.passenger_role().occupants().is_empty());
     let pose = crate::app::presentation::render_pose::RenderPose::read(
         building,
+        sim.entities().ion_blast_lift_pixels(building.stable_id()),
         sim.session().binary_frame(),
         crate::render::locomotor_visual::HighTerrainLift::Native,
     );

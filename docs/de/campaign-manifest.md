@@ -6,38 +6,59 @@ lang: de
 
 # Kampagnenserien
 
-[English](../campaign-manifest.md) · [简体中文](../zh-CN/campaign-manifest.md) · **Deutsch** · [العربية](../ar/campaign-manifest.md) · [Русский](../ru/campaign-manifest.md) · [Svenska](../sv/campaign-manifest.md) · [ไทย](../th/campaign-manifest.md) · [Türkçe](../tr/campaign-manifest.md)
+Eine Serie steht in `campaigns/<Serie>/campaign.ini`. Jede Mission nennt eine Karte und kann Regeln, Rollen, Routen und den in die nächste Mission zu übernehmenden Zustand festlegen. Die Anleitung beginnt mit einer Karte. Rollen kommen hinzu, wenn die Mission mehr Spieler braucht.
 
-In `campaigns/<Serie>/campaign.ini` steht, welche Karte zu jeder Mission einer Serie gehört. Dort legst du auch Regeln, Rollen, Routen und die Übergabe an die nächste Mission fest. Für den ersten Versuch reicht eine Karte.
+Mit `asset campaign-check` prüfst du eine Mission, ohne einen Raum zu öffnen. Zum Spielen läuft eine ausgearbeitete Mission in einem Raum mit einem Spieler oder mit einem Spieler je zugewiesener Rolle. Interneträume brauchen zusätzlich Lobby-Unterstützung. Das gewöhnliche Menü **Kampagne** verwendet die Kampagnenliste aus der `battlemd.ini` des Spiels.
 
-Mit `asset campaign-check` startest du eine Prüfung ohne Raum. Zum Spielen öffnest du einen Raum für eine Person oder für mehrere Spieler mit eigenen Rollen. Für Internetspiel muss die Lobby Kampagnenräume unterstützen. Das normale Menü **Kampagne** verwendet die Kampagnenliste aus `battlemd.ini`.
-
-[Schlüsselverzeichnis](campaign-manifest-keys.md) mit Werten, Voreinstellungen und Wirkung aller Schlüssel.
+[Schlüsselverzeichnis](campaign-manifest-keys.md) listet die zulässigen Werte, Voreinstellungen und Lesestellen jedes Abschnitts.
 
 ## Mit einer Mission beginnen
 
-Speichere `campaign.ini` als UTF‑8 unter `campaigns/broken-line/`. Lege die Karte daneben unter `maps/opening.map` ab. Die Datei darf bis zu 64 KiB groß sein. Verwende relative Pfade mit `/`.
+Beginne mit diesem Serienaufbau.
+
+```text
+campaigns/broken-line/
+  campaign.ini
+  maps/opening.map
+```
 
 ```ini
 [Stage Opening]
 Map=maps/opening.map
 ```
 
-Eine Mission ohne Rollen übernimmt die Fraktion aus `[Basic] Player`. Sie hat einen Spielerplatz.
+Mit dieser Datei verwendet die ausgearbeitete Mission die Fraktion aus `[Basic] Player` der Karte. Die Autorenprüfung führt sie mit einer lokalen Quelle aus. Ein Raum mit derselben Mission hat einen Spielplatz.
 
-## Eine Mission ohne Raum prüfen
+Speichere `campaign.ini` als UTF-8 und halte sie unter 64 KiB. Semikolons beginnen Kommentare. Abschnittsnamen, Schlüssel, Missions-, Rollen- und Routen-IDs werden ohne Rücksicht auf ASCII-Groß- und Kleinschreibung verglichen. IDs verwenden ASCII-Buchstaben, Ziffern, Unterstriche und Bindestriche. Der Kartenpfad ist relativ zum Serienordner und verwendet Schrägstriche. Manifest und Karten müssen innerhalb der Serie auflösbar sein. Verwende gewöhnliche Dateinamen ohne Laufwerksbuchstaben, übergeordnete Pfadsegmente oder reservierte Windows-Gerätenamen wie `CON` und `COM1`.
+
+Die Titelsuche verwendet die genaue Locale, dann die Basissprache, dann `Title`. Beispielsweise steht `Title.zh-CN` vor `Title.zh`. Die Listen im Setup sortieren nach dem aufgelösten Titel. Liefere ein Manifest mit allen Übersetzungen aus. Der Manifest-Digest umfasst Kommentare und Zeilenenden, und der Raum vergleicht ihn zusammen mit dem exakten SHA-256 der Karte und dem Digest der nach den Includes erweiterten Karte.
+
+## Die Autorenprüfung ausführen
 
 ```text
 asset campaign-check campaigns/broken-line/campaign.ini Opening 120 --ra2-dir "/path/to/Yuri's Revenge"
 ```
 
-Gib die Missions-ID und eine positive Bildzahl an. Der Prüflauf lädt die Karte, baut das Spiel aus der Aufzeichnung erneut auf und vergleicht die Zustände Bild für Bild. Bei einem Fehler in der INI nennt das Werkzeug Datei, Abschnitt, Schlüssel, Zeile und eine Korrektur. Wenn die Dateien im Raum abweichen, prüfe auch die eingebundenen INIs.
+Verwende die Missions-ID und eine positive Bildzahl. Das Werkzeug lädt die ausgearbeitete Karte und prüft jede referenzierte Fraktion. Es führt die Mission auf Normal mit festem Startwert aus, baut sie aus der Diagnoseaufzeichnung neu auf und prüft jedes angeforderte Bild. Das Ergebnis ist JSON mit `stage`, `manifest_sha256`, `map_sha256`, `checked_frames` und `final_state_hash`. Führe die Prüfung für jedes Ziel aus, mit einer Bildzahl, die die Mission erreichen kann.
 
-## Rollen hinzufügen
+Ein Manifestfehler nennt Datei, Abschnitt, Schlüssel, Zeilennummer und einen Korrekturvorschlag. Bei **Grant-Namen für eine nicht deklarierte Rolle** prüfe den Teil vor dem Punkt gegen `[Roles <id>]`. Bei einer unbekannten Fraktion prüfe die tatsächlichen `[Houses]`-IDs der Karte. Bei einer Dateiabweichung im Raum vergleiche die beiden Digests und prüfe die eingebundenen Karten-INIs. Führe eine LAN-Sitzung aus, um tatsächliche Rollenwahl, Zwischensequenzen und Routenabstimmungen zu prüfen.
 
-Mit `[Roles Opening]` können mehrere Personen mitspielen. Die Fraktionsnamen stammen aus `[Houses]` auf der Karte.
+## Rollen und eine zweite Mission hinzufügen
+
+Die Eröffnungs- und die Finale-Karte in diesem Beispiel brauchen jeweils `Americans` und `Russians` in `[Houses]`. Beide Missionen haben zwei Spielerplätze. Füge passende Rollen zu jedem Ziel hinzu, das diese Spieler erreichen können.
 
 ```ini
+[Campaign]
+Title=Broken Line
+Title.zh-CN=断线
+
+[Stage Opening]
+Map=maps/opening.map
+Title=Breakthrough
+Title.zh-CN=突破
+MinPlayers=2
+MaxPlayers=2
+
 [Roles Opening]
 Lead=Americans
 Support=Americans
@@ -45,20 +66,61 @@ Support=Americans
 [Grants Opening]
 Lead.Russians=FullControl
 Support.Russians=UnitsOnly
+
+[Rules Opening]
+NetworkDiplomacyBriefing=Yes
+
+[Routes Opening]
+Coast=Finale
+
+[CarryOver Opening]
+Globals=Yes
+Countdown=Yes
+House.Americans=Credits,Difficulty
+House.Russians=Credits
+
+[Stage Finale]
+Map=maps/finale.map
+MinPlayers=2
+MaxPlayers=2
+
+[Roles Finale]
+Lead=Americans
+Support=Americans
 ```
 
-`Lead` und `Support` teilen sich `Americans`. `FullControl` erlaubt auch Befehle, die volle Kontrolle über `Russians` erfordern. `UnitsOnly` erlaubt taktische Befehle. Lege die Spielerzahl mit `MinPlayers` und `MaxPlayers` fest. In `[Routes Opening]` verweist beispielsweise `Coast=Finale` auf eine bereits deklarierte Mission. `[CarryOver Opening]` legt fest, welche Werte mitgenommen werden.
+`Lead` und `Support` haben volle Befugnis über ihre Hauptfraktion `Americans`. `Lead` darf außerdem taktische Befehle erteilen und Befehle, die volle Kontrolle über `Russians` erfordern. `Support` darf taktische Befehle für `Russians` erteilen. Ein zusätzlicher Grant gehört für diese Mission zu seiner Rolle. Deklariere ihn im Finale erneut, wenn die Rolle ihn dort braucht.
+
+Der Ergebnisbildschirm beschriftet jeden Zweig mit dem Titel der Zielmission. Das eingebaute **Wiederholen** verwendet die aktuelle Mission und ihre eingehende Übergabe. Der Name Wiederholen ist für die aktuelle Mission reserviert. Lass ihn weg, um die eingebaute Aktion zu verwenden. Verwende eine andere Routen-ID für eine Route, die unter **Fortsetzen** erscheint. Eine geschlossene Schleife kann eine Mission erneut besuchen und den ausgehenden Datensatz anwenden.
+
+`Globals`, `Countdown` und `MapStage` akzeptieren boolesche Werte und sind standardmäßig `No`. `House.<id>` nimmt `Credits`, `Difficulty` oder beides als kommagetrennte Liste. Jede empfangende Karte muss die übernommenen Fraktions-IDs enthalten. Ihr `[Basic] CarryOverMoney` skaliert die Gutschrift, und `CarryOverCap` begrenzt sie. Mit `CarryOverMoney=100%` und `CarryOverCap=-1` wird der volle übernommene Betrag dem Budget der empfangenden Fraktion gutgeschrieben. Setze `TimerInherit=Yes` in der empfangenden Karte, um einen gespeicherten Countdown zu übernehmen.
+
+### Regelüberschreibungen
+
+Setze `NetworkDiplomacyBriefing=Yes`, um die Mission sowie die schreibgeschützte Rollen- und Befugnisübersicht unter **Diplomatie** anzuzeigen. Lege das Briefing in `[Basic] Briefing` oder das Briefing des Szenarios in `MISSIONMD.INI` ab. Verwende `@` für einen Zeilenumbruch in Kartentext.
 
 ## Installieren und einen Raum öffnen
 
-Lege den Serienordner unter `campaigns/<Serie>/` im Spielordner oder im aktiven Mod ab. Alle Spieler brauchen denselben Spielbuild, dieselben Regeln und dieselben Kampagnendateien. Übernimm auch die Ordnerstruktur und die von den Karten eingebundenen INI-Dateien.
+Lege die Serie unter `campaigns/<Serie>/` im Spielordner oder im aktiven Mod ab. Alle Spieler brauchen denselben Spielbuild, dieselben Regeln und dieselben Kampagnendateien. Behalte den Ordneraufbau bei, einschließlich aller von den Karten eingebundenen Dateien. Enthalten beide Orte eine Serie mit demselben Namen, liefert der aktive Mod sie.
 
-1. Erstelle einen LAN-Raum und wähle die Kampagne in der Modusliste. **Standard-Mehrspieler** führt zu den üblichen Spielmodi.
-2. Wähle eine Mission und den Schwierigkeitsgrad. Hat die Karte Rollen, weise in der Spalte **Rolle** jedem Mitspieler eine eigene zu. Zwei Rollen können dieselbe Fraktion steuern.
-3. Starte, wenn alle bereit sind. Prüfe bei einer Startverweigerung zuerst die Dateien, die Rollenzuweisung und die Spielergrenzen der Mission.
+1. Erstelle einen LAN-Raum. Wähle die Kampagne in der Modusliste über ihren Titel. **Standard-Mehrspieler** führt zu den üblichen Spielmodi zurück. Die Kampagnenliste erscheint, wenn der Host mindestens eine lesbare `campaign.ini` hat.
+2. Wähle eine Mission und einen Schwierigkeitsgrad. Listet die Mission Rollen, weise in der Spalte **Rolle** jedem Spieler eine zu. Zwei verschiedene Rollen können dieselbe Fraktion verwenden. Eine Mission ohne Rollenliste verwendet `[Basic] Player` und belegt einen Spielerplatz.
+3. Starte, wenn der Raum bereit ist. Eine fehlende Rolle, abweichende Dateien oder eine Spielerzahl außerhalb der Missionsgrenzen verhindern den Start.
 
-Ein Internetraum setzt einen WOL-Lobbyserver mit `campaign_rooms` voraus. Er muss die Kampagnenoptionen auch beim Start und beim Zuschauen weitergeben. Meldet die Lobby, dass Kampagnenräume fehlen, verwende LAN. Zuschauer im Beobachtungsmodus belegen keine Rolle. Räume vor dem Start gegebenenfalls die normalen Zuschauerplätze.
+Interneträume brauchen eine WOL-Lobby, die `campaign_rooms` bewirbt und die Kampagnenoptionen bei der Aufnahme, beim Start und an Zuschauer weitergibt. Verwende LAN, wenn die Internetlobby meldet, dass Kampagnenräume nicht verfügbar sind. [Netzwerk-Referenz](../en/Networking.md#multiplayer-campaign-rooms)
 
-Bei einer Zwischensequenz wartet das Spiel auf die Mitspieler. Nach der Mission wechselt **Andere Route** das angezeigte Ziel. **Fortsetzen** stimmt für dieses Ziel. **Wiederholen** startet die Mission mit dem Stand bei ihrem Eintritt neu. Alle Mitspieler müssen dieselbe Wahl treffen. Zuschauer stimmen nicht ab.
+Eine Rolle kann taktische Befugnis über andere Fraktionen erwerben. Ein Autor kann der Schaltfläche **Diplomatie** im Spiel ein schreibgeschütztes Briefing und eine Rollenübersicht hinzufügen. Die Spalte **Rolle** ist für Spieler. Zuschauer auf Verbindungsebene haben keine Rolle und zählen nicht gegen die Missionskapazität. Hat der Host Zuschauer in den normalen Lobbyzeilen platziert, räume diese Zeilen vor dem Start der Kampagne. Verwende die Aktion **Beobachten** der Lobby, wo sie verfügbar ist.
 
-[Vollständiges INI-Format und Wiedergabe auf Englisch](../campaign-manifest.md) · [Netzwerkprotokoll auf Englisch](../Networking.md#multiplayer-campaign-rooms)
+Eine Zwischensequenz im Spiel kann das Match anhalten, bis alle Spieler denselben Punkt erreichen. Am Ergebnisbildschirm startet **Wiederholen** die Mission aus ihrem Eintrittsdatensatz. **Andere Route** wechselt durch die verfügbaren Ziele. **Fortsetzen** stimmt für das angezeigte Ziel und übernimmt den gewählten Zustand der ausgehenden Mission. Jeder Spieler bei der Ergebnisabstimmung muss dieselbe Aktion wählen. Zuschauer dürfen während der Abstimmung gehen.
+
+<a id="replay-a-played-stage"></a>
+## Eine gespielte Mission wiedergeben
+
+Verwende den Spielbuild und die Assets, die zur Aufzeichnung passen. Halte die Karte an ihrem aufgezeichneten Pfad unter `campaigns/<Serie>/`. Eine Diagnoseaufzeichnung enthält die aufgenommenen Rollen, Grants und Übergaben sowie die während der Zwischensequenz-Pausen verwendeten Simulationsparameter.
+
+```text
+vera20k --replay replays/session.json --ra2-dir "/path/to/Yuri's Revenge"
+vera20k --replay-verify replays/session.json --ra2-dir "/path/to/Yuri's Revenge"
+```
+
+Der erste Befehl öffnet die Wiedergabe. Der zweite prüft sie ohne Fenster oder Lobbyverbindung und gibt den finalen Zustands-Hash aus. Der Headless-Prüfer verwendet Retail-Regeln. Lege eine neue Diagnoseaufzeichnung an, wenn das Spiel eine inkompatible Version meldet. [Diagnose-Wiedergabeformat](../en/Networking.md#diagnostic-replays)

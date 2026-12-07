@@ -2,10 +2,8 @@
 //!
 //! More than one harvester type carries one: a War or Chrono Miner and a
 //! Slave Miner (`UnitClass` Techno Storage `+0x33C`). The entity's
-//! `GameEntity::miner` box is a derived read/save cache kept in step here; the
-//! table is the only gameplay writer, so a load rebuilds it from the saved
-//! caches ([`ObjectSubstrate::rebuild_miners`]) exactly as the capture, spawn,
-//! slave, bomb and cloak owners do.
+//! `GameEntity::miner` box is a derived read cache kept in step here; the
+//! table is the only gameplay writer, and the snapshot carries the table.
 
 use std::collections::BTreeMap;
 
@@ -19,6 +17,16 @@ use super::{Miner, MinerConfig, miner_kind_for_object};
 #[derive(Debug, Clone, Default)]
 pub(crate) struct MinerStore {
     records: BTreeMap<u64, Miner>,
+}
+
+impl MinerStore {
+    pub(crate) fn records(&self) -> &BTreeMap<u64, Miner> {
+        &self.records
+    }
+
+    pub(crate) fn replace_records(&mut self, records: BTreeMap<u64, Miner>) {
+        self.records = records;
+    }
 }
 
 impl crate::sim::world::Simulation {
@@ -130,18 +138,6 @@ impl ObjectSubstrate {
         {
             self.miners.records.insert(id, miner);
         }
-    }
-
-    /// A load starts from `Default` and rebuilds every record from the saved
-    /// entity caches, the only serialized copy.
-    pub(crate) fn rebuild_miners(&mut self) {
-        self.miners.records = self
-            .entities
-            .iter_sorted()
-            .filter_map(|(id, entity)| entity.miner().cloned().map(|miner| (id, miner)))
-            .collect();
-        #[cfg(debug_assertions)]
-        self.debug_assert_miners();
     }
 
     /// Drop the record with its object; nothing else may outlive the entity.

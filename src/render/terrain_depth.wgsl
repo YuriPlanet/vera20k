@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
 // Terrain edits (DrawIt 0071C304/0071C34E -> 004990E0/00497390) and read-only
 // Bullet edits (DrawIt 00468090 -> 00494B60/00497FD0, 00492D20/00496820)
 // against the live Depth32Float test instead of a snapshot of old Z. VERA

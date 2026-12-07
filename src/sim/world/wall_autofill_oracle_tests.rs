@@ -326,10 +326,16 @@ impl Scene {
                 u8::from(entity.lifecycle.cell_marked()),
                 int(&native["marked"]) as u8
             );
+            let passive = self
+                .sim
+                .substrate
+                .entities
+                .passive_scan(entity.stable_id())
+                .unwrap();
             assert_eq!(
                 [
-                    entity.passive_scan.timer().start_frame() as i32,
-                    entity.passive_scan.timer().duration() as i32
+                    passive.timer().start_frame() as i32,
+                    passive.timer().duration() as i32
                 ],
                 [
                     int(&native["passive_scan_timer"][0]),

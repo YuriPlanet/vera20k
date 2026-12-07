@@ -178,10 +178,7 @@ fn kill(sim: &mut Simulation, rules: &RuleSet, id: u64) {
 }
 
 fn bomb(sim: &Simulation, id: u64) -> Option<&Bomb> {
-    sim.substrate
-        .entities
-        .get(id)
-        .and_then(|entity| entity.bomb())
+    sim.bombs.record(id)
 }
 
 /// The human Americans send every order, a computer House's unit's too:
@@ -361,6 +358,7 @@ fn native_fire_error_corpus() {
         let code = crate::sim::combat::fire_error_world::FireSubject {
             occupancy: &sim.substrate.occupancy,
             entities: &sim.substrate.entities,
+            bombs: &sim.bombs,
             voxel_anims: &sim.substrate.voxel_anims,
             interner: &sim.interner,
             terrain_objects: &sim.terrain_objects,
@@ -474,11 +472,6 @@ fn native_world(input: &serde_json::Value, rules: &RuleSet) -> NativeWorld {
             bomb.seen_by = house_bit(&sim.houses.order(), local);
         }
         sim.bombs.records.insert(ids[slot], bomb.clone());
-        sim.substrate
-            .entities
-            .get_mut(ids[slot])
-            .unwrap()
-            .set_bomb_for_test(bomb);
         sim.bombs.carriers.insert(ids[slot]);
     }
     sim.sound_events.clear_for_test();
@@ -547,7 +540,7 @@ fn check_world_case(case: &NativeBombCase, name: &str, section: &str, delay: i32
                     );
                     assert!(sim.bombs.carriers.contains(&carrier), "{name}");
                     assert_eq!(
-                        bomb_ticking_sound(&sim.substrate.entities, carrier),
+                        bomb_ticking_sound(&sim.bombs, carrier),
                         (native["ticking_sound"].as_i64() != Some(-1))
                             .then_some("CrazyIvanBombTick"),
                         "{name}: the ticking cue is captured"
@@ -706,7 +699,13 @@ fn native_update_all_corpus() {
         for (slot, native) in case.technos.iter().enumerate() {
             if bomb(&sim, ids[slot]).is_some() {
                 assert_eq!(
-                    bomb_seen_by(&sim.substrate.entities, &sim.houses, ids[slot], local),
+                    bomb_seen_by(
+                        &sim.substrate.entities,
+                        &sim.bombs,
+                        &sim.houses,
+                        ids[slot],
+                        local
+                    ),
                     native["visible"] == 1,
                     "{name}: techno{slot} BombVisible"
                 );
@@ -729,10 +728,11 @@ fn native_update_all_corpus() {
                     } else {
                         (&event[1], &event[2])
                     };
-                    let at = bomb_ticking_coord(&sim.substrate.entities, carrier_of(owner))
-                        .unwrap_or_else(|| panic!("{name}: the loop plays"));
+                    let at =
+                        bomb_ticking_coord(&sim.substrate.entities, &sim.bombs, carrier_of(owner))
+                            .unwrap_or_else(|| panic!("{name}: the loop plays"));
                     assert_eq!(
-                        bomb_ticking_sound(&sim.substrate.entities, carrier_of(owner)),
+                        bomb_ticking_sound(&sim.bombs, carrier_of(owner)),
                         Some("CrazyIvanBombTick"),
                         "{name}: the retained cue plays"
                     );
@@ -747,7 +747,7 @@ fn native_update_all_corpus() {
                 "voc_release" => {
                     let carrier = carrier_of(&event[1]);
                     assert!(
-                        bomb_ticking_coord(&sim.substrate.entities, carrier).is_none(),
+                        bomb_ticking_coord(&sim.substrate.entities, &sim.bombs, carrier).is_none(),
                         "{name}"
                     );
                     assert!(
@@ -769,7 +769,7 @@ fn native_update_all_corpus() {
             assert!(
                 bomb_carriers(&sim.bombs)
                     .iter()
-                    .all(|&carrier| bomb_ticking_sound(&sim.substrate.entities, carrier).is_none()),
+                    .all(|&carrier| bomb_ticking_sound(&sim.bombs, carrier).is_none()),
                 "{name}"
             );
         }
@@ -892,7 +892,7 @@ fn retail_non_fire_once_shot_retains_target() {
     assert!(!rules.weapon("M1Carbine").unwrap().fire_once);
     attack(&mut sim, gi, tank);
     run_until(&mut sim, rules, &grid, 200, |sim| {
-        entity(sim, gi).last_fire_frame.frame() >= 0
+        sim.substrate.entities.last_fire_frame(gi).unwrap().frame() >= 0
     })
     .expect("the stock GI fires");
     assert_eq!(
@@ -944,6 +944,7 @@ fn a_bomb_survives_a_snapshot() {
     let russians = sim.interner.get("Russians").unwrap();
     assert!(bomb_seen_by(
         &sim.substrate.entities,
+        &sim.bombs,
         &sim.houses,
         tank,
         russians
@@ -1071,15 +1072,11 @@ fn ares_death_bombs_wait_for_their_carrier_and_resist_engineers() {
     );
     assert!(bomb(&sim, enemy).is_some(), "a death bomb has no fuse");
 
-    assert!(!bomb_detachable(
-        &sim.substrate.entities,
-        &sim.interner,
-        enemy,
-        &rules
-    ));
+    assert!(!bomb_detachable(&sim.bombs, &sim.interner, enemy, &rules));
     let code = crate::sim::combat::fire_error_world::FireSubject {
         occupancy: &sim.substrate.occupancy,
         entities: &sim.substrate.entities,
+        bombs: &sim.bombs,
         voxel_anims: &sim.substrate.voxel_anims,
         interner: &sim.interner,
         terrain_objects: &sim.terrain_objects,
@@ -1158,4 +1155,39 @@ fn ares_clock_frame_counts_stages_over_the_image() {
     assert_eq!(clock(&bomb, 75, 1, 8), Some(0));
     bomb.death_bomb = true;
     assert_eq!(clock(&bomb, 75, 13, 8), Some(12));
+}
+
+/// `TechnoClass::AI_Update`'s fuse check (`0x006FA6F5`) does not run for a
+/// carrier in limbo: native adds and removes the carrier from the tick list
+/// with Unlimbo and Limbo. The fuse still expires while it waits.
+#[test]
+fn a_limbo_carrier_does_not_expire_its_bomb() {
+    let rules = rules();
+    let (mut sim, _grid) = arena(59, &rules);
+    let carrier = spawn(&mut sim, &rules, "HTNK", "Americans", 10, 10);
+    let bomb = native_bomb(&serde_json::json!({"start": 0, "end": 5}));
+    sim.bombs.records.insert(carrier, bomb);
+    sim.bombs.carriers.insert(carrier);
+    sim.session.set_binary_frame_for_test(6);
+
+    let expired = |sim: &Simulation| {
+        bomb_fuse_expired(&sim.substrate.entities, &sim.bombs, &sim.session, carrier)
+    };
+    assert!(expired(&sim));
+
+    sim.substrate
+        .entities
+        .get_mut(carrier)
+        .unwrap()
+        .lifecycle
+        .set_in_limbo_for_test(true);
+    assert!(!expired(&sim), "a limbo carrier waits");
+
+    sim.substrate
+        .entities
+        .get_mut(carrier)
+        .unwrap()
+        .lifecycle
+        .set_in_limbo_for_test(false);
+    assert!(expired(&sim), "the fuse does not restart on unlimbo");
 }

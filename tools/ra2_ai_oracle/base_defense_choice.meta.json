@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "unicorn_binding": "2.1.4",
+  "unicorn_core": [
+    2,
+    1,
+    33621247
+  ],
+  "scope": "RA2 game.exe HouseClass AI_ChooseNextProduction 0x004F1190 from entry (node 0, no threat-cell vector) to the pick or the no-candidate exit, on retail RA2 rules.ini BuildingTypes",
+  "assumptions": [
+    "fresh emulator per case; x87 control word 0x0E7F (53-bit chop)",
+    "values from the original 0x0045EAA0 on each IsBaseDefense= type, or the case's values written over them",
+    "BuildingClass objects use the original vtable 0x0079CBBC; cell = coordinate / 256; upgrade slots at Building+0x4C0",
+    "the Scenario RandomClass ([0x00A3D290]+0x218) seeded by 0x00638790(seed), then drawn Random(0, 99) 'prerolls' times"
+  ],
+  "substitutions": [
+    "operator new 0x00782017 / delete 0x00781D3B: bump allocator / no-op",
+    "BuildingType Cost=, BuildCat=, TechLevel=, Owner=, Prerequisite= and the [AI] Build* lists written as their readers store them"
+  ],
+  "entry_points": {
+    "AI_ChooseNextProduction": "0x004F1190"
+  },
+  "replay_command": "python -m tools.ra2_ai_oracle.base_defense_choice",
+  "payload_sha256": "d6780ac4dab9fa2d3a9fe5de6de108f8367ef236c3cfc894c6d4187d888c5f89"
+}

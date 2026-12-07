@@ -248,13 +248,22 @@ fn stock_airburst_reads_live_source_and_requires_a_represented_parent() {
     let before = world.projectiles.iter().count();
     let rng = world.scenario_rng.native_state_hex();
     emit(
-        &mut world,
+        &mut world.substrate,
+        &mut world.interner,
+        &world.terrain_objects,
+        &mut world.scenario_rng,
+        &mut world.native_unique_ids,
+        &world.house_alliances,
+        &world.projectiles,
+        &world.map,
         &rules,
         &ProjectileDetonation {
             projectile_id: u64::MAX,
             ..request
         },
     );
+    assert!(world.substrate.call_follow_ups.is_empty());
+    world.apply_call_follow_ups_for_test(&rules);
     assert_eq!(world.projectiles.iter().count(), before);
     assert_eq!(world.scenario_rng.native_state_hex(), rng);
 }

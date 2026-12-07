@@ -579,6 +579,7 @@ pub(crate) fn dispatch_foot_mission(
                     sim.playfield_bounds(),
                     sim.playfield_size_height(),
                     &mut sim.substrate,
+                    &sim.bombs,
                     &sim.interner,
                     &sim.type_tech_levels,
                     &sim.terrain_objects,
@@ -792,10 +793,23 @@ pub(crate) fn dispatch_foot_mission(
                 ) else {
                     return Ok(bridge_changed);
                 };
-                let below = sim.radiation.site_at(at).is_none_or(|site| {
-                    crate::sim::radiation::RadiationState::current_site_level(site)
-                        < weapon.weapon.rad_level / 3
-                });
+                let below = {
+                    let spread = weapon
+                        .weapon
+                        .warhead
+                        .as_deref()
+                        .and_then(|id| rules.warhead(id))
+                        .map_or(0, |warhead| {
+                            crate::sim::combat::cell_spread::whole_cells(warhead.cell_spread_f64)
+                        });
+                    let level = sim.radiation.deployment_site_level(
+                        at,
+                        spread,
+                        weapon.weapon.rad_type.as_deref(),
+                        rules,
+                    );
+                    level < weapon.weapon.rad_level / 3
+                };
                 let mut fired = false;
                 if below {
                     //521411 setter precedes521426's fixed-index legality.
@@ -806,6 +820,7 @@ pub(crate) fn dispatch_foot_mission(
                     let error = crate::sim::combat::fire_error_world::FireSubject {
                         occupancy: &sim.substrate.occupancy,
                         entities: &sim.substrate.entities,
+                        bombs: &sim.bombs,
                         voxel_anims: &sim.substrate.voxel_anims,
                         interner: &sim.interner,
                         terrain_objects: &sim.terrain_objects,
@@ -1320,20 +1335,14 @@ pub(crate) fn dispatch_foot_mission(
             id,
             &mut ctx.effects,
         )),
-        // SKIP/PROVE (GSI-07.09) — Mission 4 Retreat is a dead slot for foot
-        // objects, and pass 1's reason was wrong. `FootClass::Mission_Retreat @
-        // 0x004DA2C0` (slot `+0x230`, proven from the dispatch jump table at
-        // `0x005B34E8` entry 4) is a two-state destination oscillator returning
-        // `ftol(.1 * 900) + RandomRanged(0, 2)` unconditionally — but a bounded
-        // assigner sweep (every `Queue_Mission` two-push site, all 29
-        // `Assign_Mission` sites, and every direct `mov [this+0xAC], 4`) finds
-        // mission 4 queued at exactly four addresses, ALL of them
-        // `AircraftClass` (ParaDropApproach, Open, Rescue, Receive_Radio) — and
-        // aircraft dispatch through `0x00415A50`, not this body. So the
-        // frequency is zero because no foot assigner exists, not because this
-        // project lacks an AI. Keep the enum slot; the only cost of the missing
-        // arm is that a Retreat-committed foot object would leave its timer
-        // untouched, which nothing can produce today.
+        (EntityCategory::Unit | EntityCategory::Infantry, Some(MissionType::Retreat)) => {
+            MissionHandlerEvaluation::cadence(crate::sim::mission::retreat::mission_retreat(
+                sim,
+                id,
+                rules,
+                &mut ctx.effects,
+            ))
+        }
         // Everything else: the object still reaches a handler and still re-arms
         // its timer. Where that handler is the un-overridden base one, the
         // return value is a verified constant and no RNG is drawn; where the
@@ -1553,7 +1562,7 @@ fn infantry_automatic_guard_delay(
     //521570..521574: ADD wraps before the signed CMP/JGE. A subtraction
     // of unsigned elapsed frames changes admission across the sign boundary.
     let deadline = (actor.mission.mission_start_frame() as i32)
-        // VERA improvement: VERA AI's own delay (docs/vera-ai.md).
+        // VERA improvement: VERA AI's own delay (docs/en/vera-ai.md).
         .wrapping_add(house.difficulty_value(house.ai_rules(rules).ai_auto_deploy_frame_delay()));
     if deadline >= session.binary_frame() as i32 {
         return -1;
@@ -2615,8 +2624,15 @@ fn computer_capture_building(
         return None;
     }
     let object = interner.object_type(entity.type_ref(), rules)?;
+    // VERA improvement: the infantry of a house VERA AI's commander plays
+    // garrisons no building it fires on, as a player's does not, and stays
+    // with its army (`[VeraAIBrain] Garrison=`, docs/en/vera-ai.md).
+    let garrisons = houses
+        .get(&entity.owner())
+        .is_none_or(|house| house.garrisons_attack_targets(rules));
     (object.infiltrate
         || ((object.occupier || object.assaulter)
+            && garrisons
             && crate::sim::passenger::building_can_be_occupied_by(
                 playfield_bounds,
                 entities,
@@ -2658,6 +2674,7 @@ fn area_guard_post_off_building(
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
     ext_modules: &ExtModules,
+    rules: &RuleSet,
     id: u64,
 ) {
     use crate::rules::locomotor_type::{MovementZone, SpeedType};
@@ -2689,6 +2706,9 @@ fn area_guard_post_off_building(
     ) || owner_is_human(session, houses, owner)
         // A house whose `Forces` a Wasm module claims (RFC 0001 6i).
         || module_claims(houses, ext_modules, owner, vera20k_wasm_ext::DOMAIN_FORCES)
+        || houses
+            .get(&owner)
+            .is_some_and(|house| house.commander_controls_units(rules))
         || (entity.category() == EntityCategory::Unit && entity.is_harvester())
     {
         return;
@@ -2761,8 +2781,8 @@ fn area_guard_scan_point(
     post: Option<crate::sim::combat::TargetKind>,
 ) -> Option<[i32; 3]> {
     let timer_due = entities
-        .get(id)
-        .is_some_and(|entity| entity.passive_scan.timer().due(session.binary_frame()));
+        .passive_scan(id)
+        .is_some_and(|scan| scan.timer().due(session.binary_frame()));
     if !(can_acquire_target(entities, interner, session, houses, id, rules) && timer_due) {
         return None;
     }
@@ -2925,6 +2945,7 @@ pub(super) fn evaluate_foot_area_guard(
         sim.map.resolved_terrain.as_ref(),
         sim.map.overlay_grid.as_ref(),
         &sim.ext_modules,
+        rules,
         id,
     );
     if sim
@@ -3894,6 +3915,7 @@ fn infantry_deployed_attack_reacquire(
         super::target_scan::can_fire_at(
             &sim.substrate.occupancy,
             &sim.substrate.entities,
+            &sim.bombs,
             &sim.substrate.voxel_anims,
             &sim.interner,
             &sim.terrain_objects,
