@@ -4,9 +4,9 @@
 //!
 //! `TechnoClass::AI_Update @ 0x006F9E50`, which `UnitClass::AI` and
 //! `InfantryClass::AI` reach every frame, and the leaf steps before it act on
-//! what the object holds: a queued mission, a curtain, a drain, a manager, a
-//! clock of its own, a target, damage. An object holding none of the first
-//! five, moving or standing, finds every step off but
+//! what the object holds: a curtain, a drain, a manager, a clock of its own,
+//! a queued mission, a target, damage. An object holding none of the first
+//! four, moving or standing, finds every step off but
 //! - the `+0xC4` counter (`0x006FA646`), which every visit steps;
 //! - the common stage clock (Techno6FABC4), on the frames it advances;
 //! - `MissionClass::AI @ 0x005B3060`'s handler, when its dispatch timer runs
@@ -18,7 +18,12 @@
 //! - with a target, the illegal drop (`0x006FA472`) on every sixteenth
 //!   frame, the reach block (`0x006FAB48`) outside a team, and the allied
 //!   drop (`0x006FA30C`) when its house is allied with the target's;
-//! - hurt, the house heal arms (`0x006FA79A`) on their frames.
+//! - hurt, the house heal arms (`0x006FA79A`) on their frames;
+//! - with a mission queued, the Ready/Commence (`0x00736465`, `0x0051BC51`)
+//!   when the object is ready to commence it: a mover on another mission
+//!   waits ([`queued_mission_commences`]).
+//!
+//! [`queued_mission_commences`]: crate::sim::mission::authority::queued_mission_commences
 //!
 //! A Gattling's sound step (`Techno6F9E70`) moves the loop on its `+0x4A4`
 //! handle to the Location, a client effect the count makes too
@@ -43,7 +48,8 @@
 //! departure changes, and those wake every object. The next turn's head
 //! ([`Simulation::steady_ai_visit`]) asks the rest of the list, which read
 //! timers, the frame, the client's voice set, its team, its house's heal
-//! count and its target's owner; when none acts, it steps the counter and
+//! count, its target's owner and, with a mission queued, whether it is
+//! ready to commence it; when none acts, it steps the counter and
 //! the stage clock in place of the visit. The rest of the turn (the
 //! locomotor, the fire visit) runs as before.
 //!
@@ -250,10 +256,10 @@ fn gattling_sound_step(
 }
 
 /// Whether steady `id`'s visit acts on more than its counter and stage
-/// clock this frame: its mission handler (asked only with `handler`) or
-/// passive block is due, its estimated health moves, the client waits on its
-/// voice, a target step that reads more than the object asks, or a house heal
-/// arm heals it.
+/// clock this frame: its queued mission commences, its mission handler
+/// (asked only with `handler`) or passive block is due, its estimated
+/// health moves, the client waits on its voice, a target step that reads
+/// more than the object asks, or a house heal arm heals it.
 pub(super) fn steady_visit_acts(
     handler: bool,
     playfield_bounds: Option<PlayfieldBounds>,
@@ -351,6 +357,11 @@ pub(super) fn steady_visit_acts(
                         interner, session, houses, alliances, entity, object, frame, rules,
                     )
                 }))
+        // With a mission queued, the Ready/Commence (`0x00736465`,
+        // `0x0051BC51`) when the object is ready to commence it.
+        || crate::sim::mission::authority::queued_mission_commences(
+            occupancy, entities, interner, houses, terrain, frame, id, rules,
+        )
 }
 
 /// Whether steady `entity`'s due mission handler would only draw its cadence
@@ -361,9 +372,10 @@ pub(super) fn steady_visit_acts(
 /// door first (`UnitClass::Mission_Move @ 0x00740A90`, `0x00740AB8`), which
 /// changes nothing on a door closed at rest, and goes to Guard while deployed
 /// (`0x00740AEF`); an Infantryman in a deploy action takes its own arms
-/// (`InfantryClass::Mission_Move @ 0x0051F660`). A steady object holds no
-/// queued mission, so the handler's queued test and `UnitClass::AI`'s
-/// Commence find nothing.
+/// (`InfantryClass::Mission_Move @ 0x0051F660`). It asks for no queued
+/// mission, so the handler's queued test and `UnitClass::AI`'s Commence
+/// find nothing; a steady mover with one goes to the serial walk when its
+/// handler comes due.
 pub(super) fn steady_move_handler(entity: &GameEntity) -> bool {
     if entity.mission.current().known() != Some(crate::sim::mission::MissionType::Move)
         || entity.mission.queued() != MissionId::NONE
@@ -616,8 +628,6 @@ fn ai_rests(
         && health <= object.strength
         && (health == object.strength
             || !crate::sim::combat::veterancy::holds_self_heal(entity, object))
-        // Ready/Commence (Unit736465, Infantry51BC51).
-        && entity.mission.queued() == MissionId::NONE
         // A target's off-mission clear (`0x006FA5E8`); its drops and reach
         // block the head asks, the healer drops the mark.
         && !super::techno_ai::off_mission_clear_drops(entity, entities.passive_scan_at(slot))
