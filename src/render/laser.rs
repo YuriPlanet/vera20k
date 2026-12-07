@@ -10,7 +10,7 @@ use crate::util::native_x87::{NativeF32Bits, X87Chop53 as X};
 /// missing outer color means the native base outer RGB was entirely zero;
 /// a sampled Some([0; 3]) still selects the ordinary outer-line arm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LaserDrawColor {
+pub enum LaserDrawColor {
     House([u8; 3]),
     Explicit {
         inner: [u8; 3],
@@ -19,7 +19,7 @@ pub(crate) enum LaserDrawColor {
 }
 
 impl LaserDrawColor {
-    pub(crate) fn inner(self) -> [u8; 3] {
+    pub fn inner(self) -> [u8; 3] {
         match self {
             Self::House(rgb) | Self::Explicit { inner: rgb, .. } => rgb,
         }
@@ -27,7 +27,7 @@ impl LaserDrawColor {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct LaserDraw {
+pub struct LaserDraw {
     pub from: ProjectileCoord,
     pub to: ProjectileCoord,
     pub z_adjust: i32,
@@ -43,7 +43,7 @@ pub(crate) struct LaserDraw {
 impl LaserDraw {
     /// The native f32 store precedes both downstream consumers. Reuse the
     /// existing finite numeric owner rather than an independent approximation.
-    pub(crate) fn intensity(self) -> NativeF32Bits {
+    pub fn intensity(self) -> NativeF32Bits {
         // Draw5505EF: (start - end) * (duration - age) / duration + end.
         // No INI value reaches these: sim::combat::laser::construct seeds 1.0,
         // and its callers pass the constants 0.0 or 0.5 (railgun 0.5 start).
@@ -61,12 +61,7 @@ impl LaserDraw {
         .unwrap_or(NativeF32Bits::POSITIVE_ZERO)
     }
 
-    pub(crate) fn lines(
-        self,
-        camera: [i32; 2],
-        high_detail: bool,
-        mut emit: impl FnMut(SurfaceLine),
-    ) {
+    pub fn lines(self, camera: [i32; 2], high_detail: bool, mut emit: impl FnMut(SurfaceLine)) {
         // Draw550268 skips nonpositive duration. Expiry belongs to Update;
         // a prepared age == duration object still reaches this draw leaf.
         if self.duration <= 0 {

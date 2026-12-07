@@ -1,8 +1,9 @@
 //! Reads HD art pack pictures off the render thread.
 //!
 //! VERA-only presentation extension, part of HD art (`render::hd_switch`).
-//! A pack picture (`<hash>.png`) costs a file open, which a virus scanner
-//! can make several milliseconds the first time, and a PNG decode. Read on
+//! A pack picture (`<hash>.png`, or its `<hash>.webp` twin) costs a file
+//! open, which a virus scanner can make several milliseconds the first
+//! time, and a PNG decode. Read on
 //! the render thread, a screen of new buildings or ground stalls the frames
 //! that meet it; here a few worker threads read and decode them, and the
 //! passes (`render::hd_art`, `render::hd_terrain`) take the finished
@@ -19,14 +20,14 @@ const WORKERS: usize = 3;
 
 /// A finished read: the picture's RGBA (or what the request's [`Prepare`]
 /// made of it), or `None` when the pack has no picture of the expected size.
-pub(crate) struct Loaded {
+pub struct Loaded {
     pub key: u64,
     pub rgba: Option<Vec<u8>>,
 }
 
 /// Work a request does on the reader thread with the picture's RGBA once it
 /// is read, so the render thread only uploads the result.
-pub(crate) type Prepare = Box<dyn FnOnce(Vec<u8>) -> Vec<u8> + Send>;
+pub type Prepare = Box<dyn FnOnce(Vec<u8>) -> Vec<u8> + Send>;
 
 struct Job {
     key: u64,
@@ -48,9 +49,33 @@ impl Job {
     }
 }
 
-/// `path`'s PNG as RGBA when it is `size` pixels, else `None`.
-pub(crate) fn read_picture(path: &Path, size: [u32; 2]) -> Option<Vec<u8>> {
-    let bytes = std::fs::read(path).ok()?;
+/// The file of the pack picture named `path` (`<dir>/<stem>.png`): that PNG,
+/// else its WebP twin `<stem>.webp` (`picture_file::find_picture`, the rule
+/// every picture follows); `None` when neither is there. It looks at the
+/// disk, so a frame's many pictures leave it to the readers
+/// ([`read_picture`]).
+pub fn resolve(path: &Path) -> Option<PathBuf> {
+    let dir = path.parent()?;
+    let name = path.file_name()?.to_str()?;
+    crate::assets::picture_file::find_picture(name, |name| {
+        let path = dir.join(name);
+        path.is_file().then_some(path)
+    })
+    .map(|(_, path)| path)
+}
+
+/// The picture named `path` (a PNG, or its WebP twin's first frame, as
+/// [`resolve`] finds it) as RGBA when it is `size` pixels, else `None`.
+pub fn read_picture(path: &Path, size: [u32; 2]) -> Option<Vec<u8>> {
+    let bytes = std::fs::read(resolve(path)?).ok()?;
+    if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+        let header = crate::assets::picture_file::PictureHeader::read(&bytes).ok()?;
+        if [header.width, header.height] != size {
+            return None;
+        }
+        let mut stream = crate::assets::picture_file::FrameStream::new(&bytes).ok()?;
+        return stream.next_frame()?.ok().map(<[u8]>::to_vec);
+    }
     let image = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)
         .ok()?
         .into_rgba8();
@@ -59,7 +84,7 @@ pub(crate) fn read_picture(path: &Path, size: [u32; 2]) -> Option<Vec<u8>> {
 
 /// One pass's readers. Dropping it ends the threads once their current
 /// picture is read.
-pub(crate) struct HdLoader {
+pub struct HdLoader {
     /// `None` where no thread runs (a browser build, or a failed spawn): the
     /// picture is then read at once.
     jobs: Option<Sender<Job>>,
@@ -69,7 +94,7 @@ pub(crate) struct HdLoader {
 }
 
 impl HdLoader {
-    pub(crate) fn new(name: &str) -> Self {
+    pub fn new(name: &str) -> Self {
         let (finished_tx, finished) = channel();
         Self {
             jobs: spawn_workers(name, &finished_tx),
@@ -80,12 +105,12 @@ impl HdLoader {
     }
 
     /// Pictures asked for and not yet taken.
-    pub(crate) fn in_flight(&self) -> usize {
+    pub fn in_flight(&self) -> usize {
         self.in_flight
     }
 
     /// Read `path` (expected `size` pixels) for `key`.
-    pub(crate) fn request(&mut self, key: u64, path: PathBuf, size: [u32; 2]) {
+    pub fn request(&mut self, key: u64, path: PathBuf, size: [u32; 2]) {
         self.send(Job {
             key,
             path,
@@ -95,13 +120,7 @@ impl HdLoader {
     }
 
     /// [`Self::request`], handing the picture to `prepare` on the reader.
-    pub(crate) fn request_prepared(
-        &mut self,
-        key: u64,
-        path: PathBuf,
-        size: [u32; 2],
-        prepare: Prepare,
-    ) {
+    pub fn request_prepared(&mut self, key: u64, path: PathBuf, size: [u32; 2], prepare: Prepare) {
         self.send(Job {
             key,
             path,
@@ -123,7 +142,7 @@ impl HdLoader {
     }
 
     /// A finished picture, if one is ready.
-    pub(crate) fn take(&mut self) -> Option<Loaded> {
+    pub fn take(&mut self) -> Option<Loaded> {
         let loaded = self.finished.try_recv().ok()?;
         self.in_flight = self.in_flight.saturating_sub(1);
         Some(loaded)
@@ -197,6 +216,38 @@ mod tests {
             Some(32)
         );
         assert!(super::read_picture(&path, [2, 4]).is_none());
+    }
+
+    #[test]
+    fn a_pack_ships_webp_twins_under_png_names() {
+        let dir = crate::assets::asset_manager::test_support::TestDirectory::new("hd-webp-twin");
+        // A lossless 2x1 WebP (libwebp): a red pixel and a half-transparent
+        // blue one.
+        let webp: [u8; 40] = [
+            82, 73, 70, 70, 32, 0, 0, 0, 87, 69, 66, 80, 86, 80, 56, 76, 19, 0, 0, 0, 47, 1, 0, 0,
+            16, 15, 16, 251, 63, 255, 15, 252, 143, 10, 21, 136, 232, 127, 0, 0,
+        ];
+        std::fs::write(dir.path().join("00000000000000aa.webp"), webp).unwrap();
+        std::fs::write(dir.path().join("00000000000000bb.png"), b"png").unwrap();
+        std::fs::write(dir.path().join("00000000000000bb.webp"), webp).unwrap();
+        // The readers take the PNG name and find the twin themselves.
+        let png = dir.path().join("00000000000000aa.png");
+        assert_eq!(
+            super::resolve(&png),
+            Some(dir.path().join("00000000000000aa.webp"))
+        );
+        assert_eq!(
+            super::read_picture(&png, [2, 1]),
+            Some(vec![255, 0, 0, 255, 0, 0, 255, 128])
+        );
+        assert!(super::read_picture(&png, [1, 2]).is_none());
+        // The PNG wins where both are; neither: nothing.
+        assert_eq!(
+            super::resolve(&dir.path().join("00000000000000bb.png")),
+            Some(dir.path().join("00000000000000bb.png"))
+        );
+        assert!(super::resolve(&dir.path().join("00000000000000cc.png")).is_none());
+        assert!(super::read_picture(&dir.path().join("00000000000000cc.png"), [2, 1]).is_none());
     }
 
     #[test]

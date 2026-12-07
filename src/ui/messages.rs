@@ -25,7 +25,7 @@ pub const MESSAGE_PREFIX_SEPARATOR: &str = ":";
 pub const MESSAGE_MAX_VISIBLE_RETAIL: usize = 6;
 /// The units behind a TextLabel's reveal count that blend toward white;
 /// the renderer's Path-A reveal draws this span.
-pub(crate) const TEXT_LABEL_HIGHLIGHT_UNITS: u32 = 8;
+pub const TEXT_LABEL_HIGHLIGHT_UNITS: u32 = 8;
 /// Read_Scenario's Init MaxChars `0x62` (`0x00684ABB`, clamp `0x70`): the
 /// edit holds at most `MaxChars − 1` typed units.
 const MESSAGE_EDIT_MAX_CHARS: usize = 0x62;
@@ -40,7 +40,7 @@ const MESSAGE_EDIT_WIDTH_MARGIN_PX: i32 = 10;
 /// Set_View_Dimensions (`0x004A8B9B..0x004A8BB8`) pass them: X = tactical
 /// x + 3, Y = tactical y, Width = tactical w − 6, of which Init `0x005D3A60`
 /// keeps Width − 8.
-pub(crate) const MESSAGE_X_INSET: i32 = 3;
+pub const MESSAGE_X_INSET: i32 = 3;
 const MESSAGE_INIT_WIDTH_INSET: i32 = 6 + 8;
 /// SetWidth `0x005D4AD0` keeps its argument − 8; Set_View_Dimensions
 /// passes the whole tactical width (`0x004A8BBD..0x004A8BC9`).

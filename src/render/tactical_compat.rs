@@ -65,14 +65,14 @@ pub struct TacticalPointViewport {
 /// ParticleDraw62D02C's pure presentation inputs. A and Z are tested during
 /// ordered GPU replay, after this frame's shroud composition.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct PreparedSparkPoint {
+pub struct PreparedSparkPoint {
     pub screen: IVec2,
     pub candidate_z: i32,
     pub rgb: [i32; 3],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SparkPointPreparation {
+pub enum SparkPointPreparation {
     Rejected(PointRejectReason),
     Ready { point: PreparedSparkPoint },
 }
@@ -106,7 +106,7 @@ fn gate_rejection(command: SparkPointCommand) -> Option<PointRejectReason> {
 
 /// Shared ParticleDraw62CEC0 numeric preparation. Interpolation is pure and
 /// precedes the GPU's live A and Z tests for valid produced Spark color states.
-pub(crate) fn prepare_spark_point(
+pub fn prepare_spark_point(
     command: SparkPointCommand,
     color_list: &[[u8; 3]],
     viewport: TacticalPointViewport,
@@ -161,7 +161,7 @@ pub fn project_spark_point(
 /// module's `projection_preserves_native_wrap_before_each_half_term` test.
 /// (The i64 no-wrap form for ordinary in-range coordinates is
 /// `util::lepton::project_absolute_lepton_xy`.)
-pub(crate) fn project_native_planar(world_x: i32, world_y: i32) -> (i32, i32) {
+pub fn project_native_planar(world_x: i32, world_y: i32) -> (i32, i32) {
     let planar_x =
         projection_half_term(world_x, 60).wrapping_add(projection_half_term(world_y, -60)) / 256;
     let planar_y =
@@ -392,6 +392,6 @@ mod tests {
     }
 }
 
-#[cfg(test)] // shared by test groups
+#[cfg(any(test, feature = "test-support"))]
 #[path = "tactical_compat_welding_tests.rs"]
-pub(crate) mod welding_tests;
+pub mod welding_tests;

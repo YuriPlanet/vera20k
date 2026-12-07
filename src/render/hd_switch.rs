@@ -18,7 +18,7 @@
 /// before and after pictures with one build. `debug` is on with the HD art
 /// tinted green and the HD terrain magenta as it is put on its twins.
 /// Returns (on, debug tint).
-pub(crate) fn env_override() -> Option<(bool, bool)> {
+pub fn env_override() -> Option<(bool, bool)> {
     static ENV: std::sync::OnceLock<Option<(bool, bool)>> = std::sync::OnceLock::new();
     *ENV.get_or_init(|| parse_env(&std::env::var("VERA20K_HD_ART").ok()?))
 }
@@ -36,7 +36,7 @@ fn parse_env(text: &str) -> Option<(bool, bool)> {
 /// (the wheel's range, 50 to 400) for this process. Tactical captures have no wheel gesture;
 /// this lets them show the HD art. Presentation only: the camera's zoom never
 /// reaches the simulation.
-pub(crate) fn capture_zoom() -> Option<f32> {
+pub fn capture_zoom() -> Option<f32> {
     static ZOOM: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
     *ZOOM.get_or_init(|| {
         let percent: f32 = std::env::var("VERA20K_HD_CAPTURE_ZOOM")

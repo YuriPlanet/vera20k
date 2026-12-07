@@ -357,12 +357,14 @@ impl RendererState {
     /// again (`FntFont::build`) and draw every glyph into an empty atlas.
     pub(crate) fn use_game_font(&mut self, fnt: &crate::assets::fnt_file::FntFile) {
         if !self.bit_font.is_built_from(fnt) {
+            let noto = self.bit_font.uses_noto();
             self.bit_font = BitFont::from_fnt(
                 self.gpu.device(),
                 self.gpu.queue(),
                 &self.batch_renderer,
                 fnt,
             );
+            self.bit_font.set_noto(noto);
         }
     }
 
@@ -483,20 +485,7 @@ impl RendererState {
     }
 }
 
-/// [`RendererState::frame_to_composition`] at `scale` composition pixels per
-/// frame pixel, cut to `target`.
-pub(crate) fn scale_frame_rect(
-    scale: f32,
-    (target_width, target_height): (u32, u32),
-    (x, y, width, height): (u32, u32, u32, u32),
-) -> [u32; 4] {
-    let edge = |v: u32, limit: u32| ((v as f32 * scale).round() as u32).min(limit);
-    let left = edge(x, target_width);
-    let top = edge(y, target_height);
-    let right = edge(x.saturating_add(width), target_width);
-    let bottom = edge(y.saturating_add(height), target_height);
-    [left, top, right - left, bottom - top]
-}
+pub(crate) use crate::render::upscale_pass::scale_frame_rect;
 
 /// Loading uses tactical dimensions only for pending match-resource setup;
 /// its own artwork uses the window directly. Frontend layout and hit testing

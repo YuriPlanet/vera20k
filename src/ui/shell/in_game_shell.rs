@@ -55,6 +55,14 @@ pub struct InGameShellLayout {
 }
 
 impl InGameShellLayout {
+    /// The LSPACER rail on a modal page, up to the closed LENDCAP (`B0FC64`).
+    pub fn closed_status_strip(&self) -> RectPx {
+        RectPx {
+            w: (self.closed_left_cap.x - self.bottom_spacer.x).max(0),
+            ..self.bottom_spacer
+        }
+    }
+
     /// Native layout for valid loaded art; absent divisor dimensions cannot
     /// produce a usable layout. Stock positive dimensions are oracle-covered.
     pub fn new(width: i32, height: i32, sizes: InGameShellSizes) -> Option<Self> {
@@ -216,8 +224,8 @@ pub fn ordinary_child_rect(raw: RectPx, width: i32, height: i32) -> RectPx {
 /// The active-game shell over the allied theme's retail art sizes, from the
 /// `tools/storage_oracle/in_game_shell_geometry.json` corpus, for the dialog
 /// layout tests that place children against it.
-#[cfg(test)]
-pub(crate) fn allied_fixture_layout(width: i32, height: i32) -> InGameShellLayout {
+#[cfg(any(test, feature = "test-support"))]
+pub fn allied_fixture_layout(width: i32, height: i32) -> InGameShellLayout {
     let fixture: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
         "tools/storage_oracle/in_game_shell_geometry.json",
     ))

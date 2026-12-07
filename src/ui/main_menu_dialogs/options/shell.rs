@@ -35,7 +35,7 @@ mod launcher_pages;
 
 /// Something on a page, as the node standing for it in the tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Control {
+pub enum Control {
     Label(PageLabel),
     Setting(Setting),
     Button(LauncherButton),
@@ -43,7 +43,7 @@ pub(crate) enum Control {
 
 /// A caption the page paints, by what it names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PageLabel {
+pub enum PageLabel {
     /// The category's name, in a retail band heading's place.
     Heading,
     Section(Category),
@@ -160,8 +160,8 @@ impl ShellGui {
     }
 }
 
-pub(crate) const KEYBOARD_BUTTON: u16 = 0x05CE;
-pub(crate) const MAIN_MENU_BUTTON: u16 = 0x0686;
+pub const KEYBOARD_BUTTON: u16 = 0x05CE;
+pub const MAIN_MENU_BUTTON: u16 = 0x0686;
 /// VERA's category buttons under Keyboard, in [`Category::ALL`]'s order. Not
 /// retail controls: the ids only name their rects in the page layout.
 const CATEGORY_BUTTONS: [u16; 6] = [0x7FF0, 0x7FF1, 0x7FF2, 0x7FF3, 0x7FF4, 0x7FF5];
@@ -200,7 +200,7 @@ const COLUMN: &[MenuPageButtonSpec] = &[
 /// and VERA's LAN runs on IPv4 UDP. VERA's category buttons take the six
 /// tiles under Keyboard, and VERA's Mods the one after them, where the build
 /// has mods ([`HAS_MODS`]). Button captions come from the dialog's own labels.
-pub(crate) const OPTIONS_PAGE: MenuPageSpec = MenuPageSpec {
+pub const OPTIONS_PAGE: MenuPageSpec = MenuPageSpec {
     dialog: DialogResourceId(0x00D5),
     title_key: "GUI:OptionsMenu",
     stacked: if HAS_MODS {
@@ -220,10 +220,13 @@ pub(crate) const OPTIONS_PAGE: MenuPageSpec = MenuPageSpec {
 /// The launcher page's slide column: its top buttons, and whether a button
 /// stands on the tile above Back. None for a page the launcher reaches only
 /// through the older column.
-pub(crate) fn launcher_slide_column(category: Category) -> Option<(u32, bool)> {
+pub fn launcher_slide_column(category: Category) -> Option<(u32, bool)> {
     match category {
-        Category::LauncherMain => Some((4, HAS_MODS)),
-        Category::Enhancements | Category::Experimental | Category::Extensions => Some((0, false)),
+        Category::LauncherMain => Some((5, HAS_MODS)),
+        Category::Enhancements
+        | Category::Experimental
+        | Category::Extensions
+        | Category::General => Some((0, false)),
         _ => None,
     }
 }
@@ -233,7 +236,7 @@ pub(crate) fn launcher_slide_column(category: Category) -> Option<(u32, bool)> {
 /// column, so `0xD5` takes the fitted 800x600 page there instead: not native,
 /// and the only size whose Options art is scaled while the other pages keep
 /// the 640-wide set.
-pub(crate) fn retail_column_fits(width: i32, height: i32) -> bool {
+pub fn retail_column_fits(width: i32, height: i32) -> bool {
     right_panel_rects(width, height).tile_count > OPTIONS_PAGE.stacked.len() as i32
 }
 
@@ -263,7 +266,7 @@ const ESC_MENU_ROW_PITCH: i32 = 40;
 const ESC_MENU_COLUMN_GAP: i32 = 18;
 /// Retail's status help for the in-game Game Options Keyboard button, which
 /// the in-game menu shows for its own (`app::input::pause_menu`).
-pub(crate) const IN_GAME_KEYBOARD_HELP: &str = "STT:IGGameOptButtonKeyboard";
+pub const IN_GAME_KEYBOARD_HELP: &str = "STT:IGGameOptButtonKeyboard";
 /// What a greyed control says on the in-game menu: a setting the next game
 /// starts with ([`LauncherTrackbarId::fixed_in_match`]), or Check for Updates.
 const NOT_IN_MATCH_HELP: &str = "VERA:NotInMatchHelp";
@@ -287,21 +290,21 @@ enum OptionsSurface {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct LauncherOptionsLayout {
+pub struct LauncherOptionsLayout {
     /// The category whose page this is.
-    pub(crate) category: Category,
-    pub(crate) title: RectPx,
-    pub(crate) warning: RectPx,
+    pub category: Category,
+    pub title: RectPx,
+    pub warning: RectPx,
     /// Status line `0x695`.
-    pub(crate) status_help: RectPx,
+    pub status_help: RectPx,
     /// Every control in hit and paint order: the column's buttons top to
     /// bottom (on the in-game menu, the ones it gives the column's rows),
     /// then the page's captions, settings and own buttons.
-    pub(crate) controls: Vec<(Control, RectPx)>,
+    pub controls: Vec<(Control, RectPx)>,
     /// The mapping the rects are in: `RETAIL_SCALE` centres the
     /// authored dialog in the window, otherwise the authored dialog is
     /// scaled to fit it, centred. Control sub-rects and art fits key on this.
-    pub(crate) scale: ShellScale,
+    pub scale: ShellScale,
     /// The window, which a match shares: the zoom list depends on it.
     screen: (u32, u32),
     /// A battle's frame in this window at the chosen zoom and shape: the
@@ -332,6 +335,10 @@ fn page_rows(
                 let face = RectPx::new(at.x, at.y + 16, OPTIONS_COMBO_W, COMBO_FACE_H);
                 out.push((control, px(face)));
                 top += LIST_PITCH;
+                // The Font popup has two rows below its face.
+                if setting == Setting::List(LauncherComboId::Font) {
+                    top += 30;
+                }
             }
             // Trackbar art exists for retail's windows only: 150 DLUs with
             // a value plaque (Generate Map's), 120 without (Visual Details').
@@ -385,7 +392,7 @@ impl LauncherOptionsLayout {
     /// Gamemd's centred `0xD5`: the authored dialog placed in the window at
     /// `RETAIL_SCALE`, or fitted where the panel is too short for the
     /// column ([`retail_column_fits`]).
-    pub(crate) fn new(width: i32, height: i32, category: Category) -> Self {
+    pub fn new(width: i32, height: i32, category: Category) -> Self {
         let scale = if retail_column_fits(width, height) {
             crate::ui::shell::geom::RETAIL_SCALE
         } else {
@@ -400,7 +407,7 @@ impl LauncherOptionsLayout {
     /// where the 4:3 page has them, the middle of that space, so only the
     /// panel moves. All four pages go wide together. None in a window that
     /// cannot hold the columns, and for a page the launcher does not show.
-    pub(crate) fn wide(width: i32, height: i32, category: Category) -> Option<Self> {
+    pub fn wide(width: i32, height: i32, category: Category) -> Option<Self> {
         launcher_slide_column(category)?;
         let scale = crate::ui::shell::geom::shell_scale(width, height).anchored_right();
         let docked = scale.dialog_rect().x;
@@ -430,12 +437,12 @@ impl LauncherOptionsLayout {
     }
 
     /// Whether this is [`Self::wide`]'s: no other page stands off centre.
-    pub(crate) fn is_wide(&self) -> bool {
+    pub fn is_wide(&self) -> bool {
         self.scale.is_anchored_right()
     }
 
     /// Where the wide main page rules a line under each section's heading.
-    pub(crate) fn wide_heading_lines(&self) -> impl Iterator<Item = RectPx> + '_ {
+    pub fn wide_heading_lines(&self) -> impl Iterator<Item = RectPx> + '_ {
         let px = |authored: f32| (authored * self.scale.factor()).round().max(1.0) as i32;
         let thick = px(1.0);
         let gap = px(4.0);
@@ -448,7 +455,7 @@ impl LauncherOptionsLayout {
     }
 
     /// The same dialog scaled to fit the window.
-    pub(crate) fn responsive(width: i32, height: i32, category: Category) -> Self {
+    pub fn responsive(width: i32, height: i32, category: Category) -> Self {
         let scale = crate::ui::shell::geom::shell_scale(width, height);
         Self::build(width, height, scale, category)
     }
@@ -544,7 +551,7 @@ impl LauncherOptionsLayout {
     /// AI, which only offline games read, and
     /// `ff_group` leaves room for FF's own group above the Game Options rows,
     /// which a relay match's menu has none of.
-    pub(crate) fn in_game(
+    pub fn in_game(
         (width, height): (i32, i32),
         column: &[RectPx],
         category: Category,
@@ -627,7 +634,7 @@ impl LauncherOptionsLayout {
 
     /// Fit the settings between the top of the Allied box and its action row.
     /// The footer supplies the side margins and the native button dimensions.
-    pub(crate) fn esc_menu(
+    pub fn esc_menu(
         width: i32,
         height: i32,
         scale: ShellScale,
@@ -707,13 +714,13 @@ impl LauncherOptionsLayout {
 
     /// The same page for a battle frame other than the window: a zoomed or
     /// 4:3 match (`App::match_zoom_geometry`).
-    pub(crate) fn with_battle_frame(mut self, battle_frame: (u32, u32)) -> Self {
+    pub fn with_battle_frame(mut self, battle_frame: (u32, u32)) -> Self {
         self.battle_frame = battle_frame;
         self
     }
 
     /// `control`'s rect when this page has it.
-    pub(crate) fn rect(&self, control: Control) -> Option<RectPx> {
+    pub fn rect(&self, control: Control) -> Option<RectPx> {
         self.controls
             .iter()
             .find(|(candidate, _)| *candidate == control)
@@ -722,7 +729,7 @@ impl LauncherOptionsLayout {
 
     /// The page's buttons, the column's first.
     #[cfg(all(test, tests_ui))]
-    pub(crate) fn buttons(&self) -> impl Iterator<Item = (LauncherButton, RectPx)> + '_ {
+    pub fn buttons(&self) -> impl Iterator<Item = (LauncherButton, RectPx)> + '_ {
         self.controls
             .iter()
             .filter_map(|&(control, rect)| match control {
@@ -732,8 +739,8 @@ impl LauncherOptionsLayout {
     }
 
     /// The page's settings, top to bottom.
-    #[cfg(test)]
-    pub(crate) fn settings(&self) -> impl Iterator<Item = (Setting, RectPx)> + '_ {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn settings(&self) -> impl Iterator<Item = (Setting, RectPx)> + '_ {
         self.controls
             .iter()
             .filter_map(|&(control, rect)| match control {
@@ -742,22 +749,22 @@ impl LauncherOptionsLayout {
             })
     }
 
-    pub(crate) fn button_rect(&self, id: LauncherButton) -> Option<RectPx> {
+    pub fn button_rect(&self, id: LauncherButton) -> Option<RectPx> {
         self.rect(Control::Button(id))
     }
 
-    #[cfg(test)]
-    pub(crate) fn trackbar_rect(&self, id: LauncherTrackbarId) -> Option<RectPx> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn trackbar_rect(&self, id: LauncherTrackbarId) -> Option<RectPx> {
         self.rect(Control::Setting(Setting::Slider(id)))
     }
 
-    #[cfg(test)]
-    pub(crate) fn checkbox_rect(&self, id: LauncherCheckboxId) -> Option<RectPx> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn checkbox_rect(&self, id: LauncherCheckboxId) -> Option<RectPx> {
         self.rect(Control::Setting(Setting::Checkbox(id)))
     }
 
-    #[cfg(test)]
-    pub(crate) fn combo_rect(&self, id: LauncherComboId) -> Option<RectPx> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn combo_rect(&self, id: LauncherComboId) -> Option<RectPx> {
         self.rect(Control::Setting(Setting::List(id)))
     }
 }
@@ -790,10 +797,10 @@ fn audio_output_popup(face: RectPx, layout: &LauncherOptionsLayout, rows: usize)
 
 /// A list's rows on a layout, the row and text its face shows, and what a pick
 /// of each row publishes.
-pub(crate) struct LauncherList {
-    pub(crate) rows: Vec<String>,
-    pub(crate) shown: Option<usize>,
-    pub(crate) face: String,
+pub struct LauncherList {
+    pub rows: Vec<String>,
+    pub shown: Option<usize>,
+    pub face: String,
     picks: Vec<LauncherOptionsEvent>,
 }
 
@@ -818,23 +825,23 @@ impl OptionsDialogState {
     /// Native61E3AF..61E44E drops held/drag state once MK_LBUTTON is absent.
     /// Focus loss is the host's authoritative lost-gesture boundary; an open
     /// list stays.
-    pub(crate) fn shell_cancel_pointer_gesture(&mut self) {
+    pub fn shell_cancel_pointer_gesture(&mut self) {
         self.shell.gui.cancel_pointer();
     }
 
     /// Whether an open list or a held slider has the pointer, so nothing
     /// outside the dialog should answer it.
-    pub(crate) fn shell_pointer_taken(&self) -> bool {
+    pub fn shell_pointer_taken(&self) -> bool {
         self.shell_list_open() || self.shell.held_slider().is_some()
     }
 
     /// Whether a list is open.
-    pub(crate) fn shell_list_open(&self) -> bool {
+    pub fn shell_list_open(&self) -> bool {
         self.shell.gui.popup().is_some()
     }
 
     /// Close the open list with its close sound. False when none was open.
-    pub(crate) fn shell_close_list(&mut self) -> bool {
+    pub fn shell_close_list(&mut self) -> bool {
         let closed = self.shell.gui.close_popup();
         if closed {
             self.pending_cues.push(PageCue::ComboClose);
@@ -843,12 +850,12 @@ impl OptionsDialogState {
     }
 
     /// The tree the page paints from, and the nodes' parent.
-    pub(crate) fn shell_gui(&self) -> (&Gui, NodeId) {
+    pub fn shell_gui(&self) -> (&Gui, NodeId) {
         (&self.shell.gui, self.shell.panel)
     }
 
     /// The control whose node has `Prop::Id` `id`.
-    pub(crate) fn shell_control(&self, id: i32) -> Option<Control> {
+    pub fn shell_control(&self, id: i32) -> Option<Control> {
         self.shell.control(u16::try_from(id).ok()?)
     }
 
@@ -856,7 +863,7 @@ impl OptionsDialogState {
     /// face, its rows on this window's dropdown device metrics. Unlike the
     /// template's 74-DLU drop allocation (ComboDropWin `0x006180CF..0x00618205`,
     /// five whole rows), it grows with the choices, so it never scrolls.
-    pub(crate) fn shell_popup_rect(&self) -> Option<RectPx> {
+    pub fn shell_popup_rect(&self) -> Option<RectPx> {
         let node = self.shell.gui.popup()?;
         Some(self.shell.gui.combo_drop_down(node)?.popup.rect)
     }
@@ -929,7 +936,7 @@ impl OptionsDialogState {
         }
     }
 
-    pub(crate) fn shell_button_label(&self, id: LauncherButton) -> Cow<'_, str> {
+    pub fn shell_button_label(&self, id: LauncherButton) -> Cow<'_, str> {
         self.text(match id {
             LauncherButton::Exit(LauncherParentResult::Keyboard)
             | LauncherButton::InGameKeyboard => "GUI:Keyboard",
@@ -951,12 +958,12 @@ impl OptionsDialogState {
     }
 
     /// Whether `id` is the column button of the page that shows.
-    pub(crate) fn shell_button_selected(&self, id: LauncherButton) -> bool {
+    pub fn shell_button_selected(&self, id: LauncherButton) -> bool {
         id == LauncherButton::Category(self.category)
     }
 
     /// The dialog's heading, the same on every page.
-    pub(crate) fn shell_title_text(&self) -> &str {
+    pub fn shell_title_text(&self) -> &str {
         self.labels.get("GUI:OptionsMenu")
     }
 
@@ -979,7 +986,7 @@ impl OptionsDialogState {
     /// `combo`'s list on this page. The Display list shows a screen the window
     /// layer no longer lists by its id, numbering the others from 1; the
     /// Language list names each language in its own words.
-    pub(crate) fn shell_list(
+    pub fn shell_list(
         &self,
         combo: LauncherComboId,
         layout: &LauncherOptionsLayout,
@@ -1082,6 +1089,12 @@ impl OptionsDialogState {
                     E::DisplaySelected,
                 )
             }
+            LauncherComboId::Font => LauncherList::new(
+                super::ClientFont::CHOICES.to_vec(),
+                &v.font,
+                |font| crate::i18n::tr(font.label()),
+                E::FontSelected,
+            ),
             LauncherComboId::Language => {
                 let tags = self
                     .languages
@@ -1113,7 +1126,7 @@ impl OptionsDialogState {
     /// the last dialog hit test wrote. While a slider or button holds the
     /// mouse capture, or a list is open, the dialog gets no hit test and the
     /// text stays.
-    pub(crate) fn shell_status_help(&self) -> Option<&str> {
+    pub fn shell_status_help(&self) -> Option<&str> {
         self.shell.status_help.as_deref()
     }
 
@@ -1285,7 +1298,7 @@ impl OptionsDialogState {
 
     /// Bring the tree in line with `layout` and the values. Every pointer
     /// message does first; the hosts do before they paint.
-    pub(crate) fn shell_sync(&mut self, layout: &LauncherOptionsLayout) {
+    pub fn shell_sync(&mut self, layout: &LauncherOptionsLayout) {
         let wanted = self.shell_wanted(layout);
         self.shell.sync(wanted, layout.scale);
     }
@@ -1302,7 +1315,7 @@ impl OptionsDialogState {
     }
 
     /// The caller routes all pointer messages here while this parent is topmost.
-    pub(crate) fn shell_mouse_down(&mut self, x: i32, y: i32, layout: &LauncherOptionsLayout) {
+    pub fn shell_mouse_down(&mut self, x: i32, y: i32, layout: &LauncherOptionsLayout) {
         self.shell_sync(layout);
         let down = InputEvent::PointerDown {
             x,
@@ -1325,13 +1338,13 @@ impl OptionsDialogState {
         self.shell_events(layout);
     }
 
-    pub(crate) fn shell_mouse_move(&mut self, x: i32, y: i32, layout: &LauncherOptionsLayout) {
+    pub fn shell_mouse_move(&mut self, x: i32, y: i32, layout: &LauncherOptionsLayout) {
         self.shell_sync(layout);
         self.shell_pointer_moved(x, y);
         self.shell_events(layout);
     }
 
-    pub(crate) fn shell_mouse_up(&mut self, x: i32, y: i32, layout: &LauncherOptionsLayout) {
+    pub fn shell_mouse_up(&mut self, x: i32, y: i32, layout: &LauncherOptionsLayout) {
         self.shell_sync(layout);
         let up = InputEvent::PointerUp {
             x,
@@ -1417,18 +1430,18 @@ impl OptionsDialogState {
 /// An open list, for tests: one row per choice, in order.
 #[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct LauncherComboPopup {
-    pub(crate) combo: LauncherComboId,
-    pub(crate) rect: RectPx,
-    pub(crate) row_height: i32,
-    pub(crate) rows: usize,
-    pub(crate) selected: usize,
-    pub(crate) hovered: Option<usize>,
+pub struct LauncherComboPopup {
+    pub combo: LauncherComboId,
+    pub rect: RectPx,
+    pub row_height: i32,
+    pub rows: usize,
+    pub selected: usize,
+    pub hovered: Option<usize>,
 }
 
 #[cfg(test)]
 impl LauncherComboPopup {
-    pub(crate) fn row_rect(self, row: usize) -> RectPx {
+    pub fn row_rect(self, row: usize) -> RectPx {
         let y = self.rect.y + row as i32 * self.row_height;
         RectPx::new(self.rect.x, y, self.rect.w, self.row_height)
     }
@@ -1436,7 +1449,7 @@ impl LauncherComboPopup {
 
 #[cfg(test)]
 impl OptionsDialogState {
-    pub(crate) fn shell_trackbar_thumb_left(
+    pub fn shell_trackbar_thumb_left(
         &self,
         id: LauncherTrackbarId,
         window: RectPx,
@@ -1455,14 +1468,14 @@ impl OptionsDialogState {
 
     /// The slider holding the mouse, and whether it follows the pointer.
     #[cfg(test)]
-    pub(crate) fn shell_trackbar_hold(&self) -> Option<(LauncherTrackbarId, bool)> {
+    pub fn shell_trackbar_hold(&self) -> Option<(LauncherTrackbarId, bool)> {
         self.shell
             .held_slider()
             .map(|id| (id, self.shell.gui.dragging()))
     }
 
     /// The open list as the tree hangs it, and the row its face showed.
-    pub(crate) fn shell_popup(&self, _: &LauncherOptionsLayout) -> Option<LauncherComboPopup> {
+    pub fn shell_popup(&self, _: &LauncherOptionsLayout) -> Option<LauncherComboPopup> {
         let node = self.shell.gui.popup()?;
         let Some(Control::Setting(Setting::List(combo))) = self.shell.control_of(node) else {
             return None;
@@ -1672,8 +1685,8 @@ mod tests {
 
         for (w, h) in [(800, 600), (1920, 1080)] {
             let layout = LauncherOptionsLayout::responsive(w, h, Category::Extensions);
-            let [ares, kratos, npatch, phobos, hd] = [Ares, Kratos, Npatch, Phobos, HdLook]
-                .map(|id| layout.combo_rect(id).unwrap());
+            let [ares, kratos, npatch, phobos, hd] =
+                [Ares, Kratos, Npatch, Phobos, HdLook].map(|id| layout.combo_rect(id).unwrap());
             assert_eq!((ares.x, ares.w), (npatch.x, npatch.w));
             assert_eq!((npatch.x, npatch.w), (phobos.x, phobos.w));
             assert_eq!((kratos.x, kratos.w), (hd.x, hd.w));
@@ -1846,7 +1859,7 @@ mod tests {
     /// and with authored art for each slider and list.
     #[test]
     fn every_in_game_page_fits_beside_the_sidebar() {
-        use crate::render::skirmish_shell_chrome::trackbar_frame_slot;
+        use crate::ui::shell::trackbar_frames::trackbar_frame_slot;
         const SIDEBAR_W: i32 = 168;
         for (size, internet) in [
             ((640, 480), false),
@@ -1898,6 +1911,48 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn general_font_fits_and_can_be_selected_at_640() {
+        use super::super::ClientFont;
+        let launcher = LauncherOptionsLayout::responsive(640, 480, Category::LauncherMain);
+        assert!(
+            launcher
+                .button_rect(LauncherButton::Category(Category::General))
+                .is_some()
+        );
+        for layout in [
+            LauncherOptionsLayout::responsive(640, 480, Category::General),
+            in_game((640, 480), Category::General, false),
+        ] {
+            let mut dialog = state();
+            dialog.select_category(Category::General);
+            let face = layout.combo_rect(LauncherComboId::Font).unwrap();
+            let language = layout.combo_rect(LauncherComboId::Language).unwrap();
+            assert!(language.y + language.h <= face.y);
+            dialog.shell_mouse_down(face.x + 5, face.y + 5, &layout);
+            let popup = dialog.shell_popup(&layout).unwrap();
+            let hd_label = layout
+                .rect(Control::Label(PageLabel::Caption(Setting::List(
+                    LauncherComboId::HdLook,
+                ))))
+                .unwrap();
+            assert_eq!((popup.combo, popup.rows), (LauncherComboId::Font, 2));
+            assert!(popup.rect.y + popup.rect.h <= hd_label.y);
+            if let Some(update) = layout.button_rect(LauncherButton::CheckForUpdates) {
+                assert!(update.y + update.h <= 448);
+            }
+            let noto = popup.row_rect(1);
+            dialog.shell_mouse_down(noto.x + 5, noto.y + 3, &layout);
+            assert_eq!(dialog.values.font, ClientFont::Noto);
+            assert!(
+                dialog
+                    .drain_output()
+                    .events
+                    .contains(&LauncherOptionsEvent::FontSelected(ClientFont::Noto))
+            );
         }
     }
 

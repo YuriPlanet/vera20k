@@ -1,6 +1,6 @@
 //! Physical CRATER11 through the ordinary atlas, instance, pool and world blit.
 //! Original Cell480350/Smudge6B55F0 captures supply the expected color/Z stores.
-use super::build_visible_instances;
+
 use crate::assets::asset_manager::{AssetManager, MediaArchiveMode};
 use crate::map::lighting::{LightingProfileUnits, build_cell_light_grid_from_heights_and_units};
 use crate::map::map_file::MapSmudgeEntry;
@@ -8,6 +8,7 @@ use crate::map::terrain::{TilePlacement, iso_to_screen};
 use crate::render::batch::{BatchRenderer, CameraUniform, InstanceBufferPool};
 use crate::render::overlay_atlas::{OverlayAtlas, build_overlay_atlas_on_device, smudge_key};
 use crate::render::shroud_buffer::ShroudBuffer;
+use crate::render::smudge::build_visible_instances;
 use crate::render::terrain_draw_gpu_tests::{
     Gpu, assert_native_color_and_depth, camera, clear, encoded, extent,
 };
@@ -121,8 +122,7 @@ fn read_raster(
         wgpu::LoadOp::Load,
     );
     {
-        let mut pass =
-            crate::app::presentation::sidebar_render::begin_main_load_pass(&mut encoder, &cv, &dv);
+        let mut pass = crate::render::main_pass::begin_main_load_pass(&mut encoder, &cv, &dv);
         let clip: [u32; 4] = std::array::from_fn(|i| input["clip"][i].as_u64().unwrap() as u32);
         pass.set_scissor_rect(clip[0], clip[1], clip[2], clip[3]);
         if let Some((buffer, count)) = pool.get("smudge") {

@@ -2211,6 +2211,34 @@ mod tests {
     use super::{crt_atoi, parse_leading_f32};
     use crate::rules::ini_parser::{IniFile, IniSection};
 
+    /// S0 GATE (design Correction 1): pin the ReadDouble->SimFixed quantization.
+    /// gamemd computes `(double)(float)sscanf("%f")`, times the binary64 0.01
+    /// under its chop control word if the value holds a '%', and keeps the raw
+    /// double ([`super::parse_read_double`], the production reader).
+    /// SimFixed (I16F16) is coarser (16 frac bits), so there is no
+    /// "bit-identical to gamemd" target — the gate is the quantization rounding mode.
+    /// `crate::util::fixed_math::SimFixed::from_num` rounds NEAREST-TIES-EVEN (NOT truncate), so the f32-path
+    /// and f64-path must land on the SAME 16.16 value over the stock boundary domain.
+    #[test]
+    fn test_read_double_precision_matches_gamemd() {
+        let rows = [
+            "0", "1", "7", "0.5", ".9", "0.016", "100%", "50%", "12.5%",
+            "-50%", // NEGATIVE + percent (design §10 requires it)
+            "10%0", // "%f" reads 10 (stops at '%'), strchr('%') matches
+                    // ANYWHERE -> ×0.01 -> 0.1 (plan-review C-R1). NOT 0.0.
+        ];
+        for s in rows {
+            let reference = super::parse_read_double(s);
+            let from_f64 = crate::util::fixed_math::SimFixed::from_num(reference);
+            let from_f32 = crate::util::fixed_math::SimFixed::from_num(reference as f32);
+            // The f32 and f64 paths agree after 16.16 quantization.
+            assert_eq!(
+                from_f64, from_f32,
+                "path divergence for {s:?}: f64={from_f64} f32={from_f32}"
+            );
+        }
+    }
+
     fn sec(body: &str) -> IniFile {
         IniFile::from_str(body)
     }

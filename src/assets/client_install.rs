@@ -21,7 +21,7 @@ const MAX_ENTRIES: usize = 65_536;
 /// Which top-level DLL names the client's Windows launcher asks Syringe to
 /// consider, and the game executable named in that launch.
 #[derive(Debug)]
-pub(crate) enum ResourceDlls {
+pub enum ResourceDlls {
     None,
     All,
     Include(Vec<String>),
@@ -74,7 +74,7 @@ impl ResourceDlls {
         }
     }
 
-    pub(crate) fn host_for(&self, dll_basename: &str) -> Option<&'static str> {
+    pub fn host_for(&self, dll_basename: &str) -> Option<&'static str> {
         let allowed = match self {
             Self::None => false,
             Self::All => true,
@@ -155,9 +155,7 @@ impl ClientInstall {
         Ok(Self::read_with_resource_dlls(root)?.0)
     }
 
-    pub(crate) fn read_with_resource_dlls(
-        root: &Path,
-    ) -> Result<(Option<Self>, ResourceDlls), String> {
+    pub fn read_with_resource_dlls(root: &Path) -> Result<(Option<Self>, ResourceDlls), String> {
         let root = canonical(root)?;
         let Some(definitions) = resolve_file(&root, "Resources/ClientDefinitions.ini")? else {
             return Ok((None, ResourceDlls::All));
@@ -489,7 +487,7 @@ pub fn resolve_client_file(root: &Path, name: &str) -> Result<Option<PathBuf>, S
 }
 
 impl ClientInstall {
-    pub(crate) fn loose_campaign(&self, name: &str) -> Option<&ClientCampaign> {
+    pub fn loose_campaign(&self, name: &str) -> Option<&ClientCampaign> {
         let name = name.replace('\\', "/");
         self.campaigns
             .as_ref()?
@@ -499,7 +497,7 @@ impl ClientInstall {
 }
 
 impl ClientCampaign {
-    pub(crate) fn loose_path(&self, root: &Path) -> Result<PathBuf, String> {
+    pub fn loose_path(&self, root: &Path) -> Result<PathBuf, String> {
         match resolve_client_file(root, &self.scenario)? {
             Some(path) if path == root.join(&self.scenario) => Ok(path),
             _ => Err(format!(

@@ -106,7 +106,10 @@ class RetailTestsTests(unittest.TestCase):
               contextlib.redirect_stderr(io.StringIO())):
             self.assertEqual(retail_tests.main(['ci']), 2)
         invoke.assert_not_called()
+        # The two library crates the made-up build names, whatever crates the
+        # workspace holds.
         with (mock.patch.dict(os.environ, {'GITHUB_ACTIONS': 'true'}),
+              mock.patch.object(retail_tests, 'CI_TARGETS', ('vera20k_core', 'vera20k')),
               mock.patch.object(retail_tests, 'scan', return_value=inventory),
               mock.patch.object(retail_tests, 'invoke', side_effect=cargo),
               mock.patch.object(retail_tests, 'libtest', side_effect=libtest),

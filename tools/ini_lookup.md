@@ -57,9 +57,9 @@ readers' documented differences.
 Focused checks run as library tests:
 
 ```sh
-python -m tools.cargo_run -- test -p vera20k --lib asset_tools::verb_ini::
-python -m tools.cargo_run -- test -p vera20k --lib asset_tools::args::
-python -m tools.cargo_run -- test -p vera20k --lib asset_tools::verb_ini::tests::retail_yro_scenario_inspection_uses_retained_discovery -- --ignored --exact
+python -m tools.cargo_run -- test -p vera20k-asset-tools --lib asset_tools::verb_ini::
+python -m tools.cargo_run -- test -p vera20k-asset-tools --lib asset_tools::args::
+python -m tools.cargo_run -- test -p vera20k-asset-tools --lib asset_tools::verb_ini::tests::retail_yro_scenario_inspection_uses_retained_discovery -- --ignored --exact
 ```
 
 The source selector transfers its snapshots into `NativeRulesProcessOwner`; it

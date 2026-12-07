@@ -28,7 +28,7 @@ const TABLE_VA: u32 = 0x0084_F084;
 /// offset run past the end of the sine range without wrapping; the final exact
 /// `1.0` is part of the retail data extent even though the lookup ceilings stop
 /// one entry before it.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub const TABLE_LEN: usize = 0x2801;
 /// Entries in one full turn.
 const PERIOD: i32 = 0x2000;
@@ -43,13 +43,13 @@ const COS_CEILING: i32 = PERIOD + QUARTER - 1;
 /// The index derivation halves the caller's value before using it as a table
 /// index, so one caller unit is half a table step and a full turn is twice the
 /// table period.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 const UNITS_PER_TURN: f64 = (2 * PERIOD) as f64;
 
 /// FNV-1a (64-bit) over the table's raw little-endian bytes in the retail
 /// image, machine-derived by reading all 40964 bytes out of the binary. This is
 /// the whole-table check: it is a genuine exhaustive comparison, not a sample.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub const RETAIL_FNV1A64: u64 = 0x74ac_b749_b33d_5aa7;
 
 /// Virtual address of `Acos_lookup @ 0x004CADB0`'s signed arcsine table.
@@ -60,7 +60,7 @@ const ACOS_TABLE_VA: u32 = 0x0085_9094;
 pub const ACOS_TABLE_LEN: usize = 0x1001;
 /// FNV-1a (64-bit) over the retail table's 16388 little-endian bytes, read out
 /// of the binary.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub const ACOS_RETAIL_FNV1A64: u64 = 0x9251_751b_f328_3bc1;
 /// `[0x007E8978]`: binary32 -2048, `Acos_lookup`'s negative index scale.
 const ACOS_INDEX_SCALE: NativeF32Bits = NativeF32Bits::from_bits(0xc500_0000);
@@ -146,7 +146,7 @@ impl AcosTable {
     /// ulps from a truncation boundary, and none but entry 2048's zero is an
     /// exact binary32, so any `asin` within a few ulps of correct builds the same
     /// table on every platform.
-    pub(crate) fn retail() -> &'static Self {
+    pub fn retail() -> &'static Self {
         static TABLE: OnceLock<AcosTable> = OnceLock::new();
         TABLE.get_or_init(|| Self {
             entries: (0..ACOS_TABLE_LEN)
@@ -161,7 +161,7 @@ impl AcosTable {
         })
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn entry(&self, index: usize) -> f32 {
         self.entries[index]
     }
@@ -170,7 +170,7 @@ impl AcosTable {
     /// FADD 1.0f; FMUL -2048.0f; Math::ftol`, then the entry at `0x00859094`
     /// minus four times that offset, subtracted from double pi/2. Returns the
     /// entry index with the angle.
-    pub(crate) fn acos_lookup(&self, argument: X87Value) -> (usize, X87Value) {
+    pub fn acos_lookup(&self, argument: X87Value) -> (usize, X87Value) {
         let (index, angle) = self.asin_lookup(argument);
         (
             index,
@@ -180,7 +180,7 @@ impl AcosTable {
 
     /// Original AsinFromTable4CAD80: current double argument, native index,
     /// and the raw arcsine entry (Acos4CADB0 subtracts this from pi/2).
-    pub(crate) fn asin_lookup(&self, argument: X87Value) -> (usize, X87Value) {
+    pub fn asin_lookup(&self, argument: X87Value) -> (usize, X87Value) {
         let argument = X87Chop53::store_f64(argument)
             .and_then(X87Chop53::load_f64)
             .expect("AsinFromTable takes a finite double");
@@ -195,7 +195,7 @@ impl AcosTable {
     /// `Acos_lookup` for a NaN argument (a native 0/0): `Math::ftol` returns the
     /// integer indefinite `0x80000000`, which `SHL 2` wraps to offset zero, so
     /// the lookup reads entry 0.
-    pub(crate) fn acos_lookup_nan(&self) -> X87Value {
+    pub fn acos_lookup_nan(&self) -> X87Value {
         self.lookup_angle(0)
     }
 
@@ -287,8 +287,8 @@ fn table_value(entry: f32) -> X87Value {
         .unwrap_or_else(|_| X87Chop53::load_i32(0))
 }
 
-#[cfg(all(test, any(tests_util, tests_map)))]
-pub(crate) mod executable;
+#[cfg(any(test, feature = "test-support"))]
+pub mod executable;
 #[cfg(all(test, tests_util))]
 mod executable_tests;
 

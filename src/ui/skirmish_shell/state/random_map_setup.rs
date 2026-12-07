@@ -330,7 +330,7 @@ pub struct RandomMapSetupModalState {
     /// True while the synchronous generate block owns the dialog.
     pub generating: bool,
     /// Last percentage reported by the active map generator.
-    pub(crate) progress_percent: u8,
+    pub progress_percent: u8,
     /// Load/Delete enablement. Starts at saved-seed availability, but the
     /// generate action turns it on unconditionally, as the original does.
     pub saved_seed_buttons_enabled: bool,
@@ -346,7 +346,7 @@ pub struct RandomMapSetupModalState {
     pub previous_selection: Option<ChooseMapSelection>,
     /// Heading `0x694` and status line `0x695`, alive while the seed browser
     /// hides the dialog.
-    pub(crate) statics: DialogStatics,
+    pub statics: DialogStatics,
     /// VERA extension: the option rows show the Advanced sliders instead of
     /// the original controls.
     pub advanced: bool,
@@ -562,7 +562,7 @@ impl RandomMapSetupModalState {
 
     /// The Players slider's new position. The slider notifies (`WM_HSCROLL`,
     /// case `0x00596B04`) only when its position changes (`0x0061E609`).
-    pub(crate) fn change_num_players(&mut self, value: i32) -> bool {
+    pub fn change_num_players(&mut self, value: i32) -> bool {
         let changed = self.options.num_players != value;
         if changed {
             self.set_num_players(value);

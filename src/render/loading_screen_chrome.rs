@@ -13,7 +13,7 @@ use crate::render::batch::{BatchRenderer, BatchTexture};
 /// Loading-screen palettes come from ConvertClass__BuildFromPaletteFile
 /// `0x0072ADE0` and the meter base from Init_Game's TEMPERAT.PAL loop
 /// (`0x0052BC6A..0x0052BCB9`); both convert like every other palette load.
-pub(crate) use crate::render::chrome_atlas::load_palette as load_named_ui_palette;
+pub use crate::render::chrome_atlas::load_palette as load_named_ui_palette;
 use crate::render::chrome_atlas::{
     ChromeAtlasEntry, ChromePiece, load_palette, load_shp, pack_chrome_atlas, pcx_piece,
     shp_file_piece, shp_piece,
@@ -239,7 +239,7 @@ pub struct LoadingScreenArtInput<'a> {
 
 impl LoadingScreenArtInput<'_> {
     /// The background SHP these choose at `width`.
-    pub(crate) fn background_name(&self, width: LoadingScreenWidth) -> Option<String> {
+    pub fn background_name(&self, width: LoadingScreenWidth) -> Option<String> {
         match (&self.background, self.variant) {
             (Some(background), _) => Some(background.name.to_owned()),
             (None, variant) => Some(variant?.manifest().background_asset(width)),
@@ -290,7 +290,7 @@ pub struct LoadingScreenAtlas {
     pub texture: BatchTexture,
     /// VERA: the player's own picture, which a wide window shows instead of
     /// the country's background ([`LoadingScreenArtInput::background_name`]).
-    pub(crate) wide_picture: Option<crate::render::movie_backdrop::MovieBackdrop>,
+    pub wide_picture: Option<crate::render::movie_backdrop::MovieBackdrop>,
     pub background: Option<LoadingScreenEntry>,
     pub progress_frame0: LoadingScreenEntry,
     /// Source-node order, matching ProgressScreen643C0B's row iteration.

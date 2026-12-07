@@ -61,7 +61,7 @@ pub struct VxlPoseFrameCache {
     /// as the pose pages. The loader resets them together on asset changes.
     buffered_bodies: BufferedBodies,
     /// This picture's use of the buffered draw path, for the spawn benchmark.
-    pub(crate) buffered_draws: BufferedDraws,
+    pub buffered_draws: BufferedDraws,
     /// The GPU raster that draws the images it admits.
     gpu: VoxelGpu,
     /// This frame's HD voxel switches ([`Self::set_hd_switches`]).
@@ -75,25 +75,25 @@ pub struct VxlPoseFrameCache {
 /// frame's posed bodies make while the camera zooms in. Both off draws them
 /// as the original does.
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct HdSwitches {
+pub struct HdSwitches {
     /// Voxel draws also make their [`crate::render::vxl_raster::VxlHd`]
     /// picture: on once the camera has zoomed in during this run.
-    pub(crate) voxels: bool,
+    pub voxels: bool,
     /// This frame's posed voxels (tilted, crashing, rocking, tumbling) are
     /// rasterized on the CPU, which makes their HD picture, instead of by
     /// the GPU raster, which makes none: on while the camera zooms in (a
     /// zoom above 1).
-    pub(crate) poses: bool,
+    pub poses: bool,
 }
 
 /// The native byte depth stays available for the next object's draw. With
 /// a clean crop the existing atlas supplies the colour. A stale crop needs
 /// a new GPU image made from the stores this depth map actually accepted.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
-pub(crate) struct BufferedDraws {
-    pub(crate) atlas: usize,
-    pub(crate) gpu: usize,
-    pub(crate) cpu: usize,
+pub struct BufferedDraws {
+    pub atlas: usize,
+    pub gpu: usize,
+    pub cpu: usize,
 }
 
 type BufferedBody = (
@@ -269,7 +269,7 @@ fn image_model<'a>(
 impl VxlPoseFrameCache {
     /// Read only the visible body's frame-local pixels through their owner.
     /// Stable atlas pieces use the same native composite copy owner.
-    pub(crate) fn stamp_shadow_parts(
+    pub fn stamp_shadow_parts(
         &self,
         atlas: &crate::render::unit_atlas::UnitAtlas,
         parts: &[crate::render::unit_atlas::UnitShadowPart],
@@ -359,7 +359,7 @@ impl VxlPoseFrameCache {
 
     /// Unit73C472's uncached low-flight shadow uses this frame's body mask.
     /// Storage and upload follow the same owner as the visible posed body.
-    pub(crate) fn render_unit_shadow(
+    pub fn render_unit_shadow(
         &mut self,
         atlas: &crate::render::unit_atlas::UnitAtlas,
         key: &UnitSpriteKey,
@@ -408,7 +408,7 @@ impl VxlPoseFrameCache {
 
     /// This frame's HD voxel switches, which every pose rasterized from now
     /// on follows. `render_game` sets them before each frame's first draws.
-    pub(crate) fn set_hd_switches(&mut self, hd: HdSwitches) {
+    pub fn set_hd_switches(&mut self, hd: HdSwitches) {
         self.hd = hd;
     }
 
@@ -539,7 +539,7 @@ impl VxlPoseFrameCache {
     /// the serial depth update (0x00757980 / 0x00757BF0) and let the GPU
     /// supply the colour for stable single-part bodies. Other model layouts
     /// and the separate HD picture keep the existing live raster.
-    pub(crate) fn uncached_body(
+    pub fn uncached_body(
         &mut self,
         assets: &AssetManager,
         rules: Option<&RuleSet>,
@@ -817,26 +817,21 @@ impl VxlPoseFrameCache {
 
     /// [`Self::encode`] alone in a submission, for a test that reads the
     /// pages.
-    #[cfg(test)]
-    pub(crate) fn submit(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        batch: &BatchRenderer,
-    ) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn submit(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, batch: &BatchRenderer) {
         let mut encoder = device.create_command_encoder(&Default::default());
         self.encode(device, queue, batch, &mut encoder);
         let _ = queue.submit([encoder.finish()]);
     }
 
     /// The pixels `entry` names on its page.
-    #[cfg(test)]
-    pub(crate) fn texels(&self, entry: UnitSpriteEntry) -> Vec<u8> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn texels(&self, entry: UnitSpriteEntry) -> Vec<u8> {
         self.entry_pixels(&entry).expect("an entry on a page")
     }
 
-    #[cfg(test)]
-    pub(crate) fn from_test_textures(textures: Vec<BatchTexture>) -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn from_test_textures(textures: Vec<BatchTexture>) -> Self {
         Self {
             pages: textures
                 .into_iter()
@@ -850,8 +845,8 @@ impl VxlPoseFrameCache {
     }
 
     /// Exercise production overflow allocation in GPU replay fixtures.
-    #[cfg(test)]
-    pub(crate) fn fill_test_page(&mut self) -> UnitSpriteEntry {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn fill_test_page(&mut self) -> UnitSpriteEntry {
         place_sprite(
             &mut self.pages,
             VxlSprite {

@@ -1696,12 +1696,32 @@ fn main() -> Result<(), String> {
     let (asleep, counted) = runtime.simulation.idle_sleep_counts();
     let steady = runtime.simulation.steady_ai_visits();
     let locomotor_rests = runtime.simulation.locomotor_rest_visits();
+    let move_handlers = runtime.simulation.steady_move_handlers();
+    let recovers = runtime.simulation.steady_recovers();
+    let target_checks = runtime.simulation.steady_target_checks();
+    let scans = runtime.simulation.steady_scans();
     println!(
-        "idle_sleep asleep_now={asleep} visits_counted={counted} steady_ai_visits={steady} locomotor_rests={locomotor_rests}"
+        "idle_sleep asleep_now={asleep} visits_counted={counted} steady_ai_visits={steady} locomotor_rests={locomotor_rests} steady_move_handlers={move_handlers} steady_scans={scans} steady_recovers={recovers} steady_target_checks={target_checks}"
+    );
+    let (offered, reused) = runtime.simulation.fire_answer_counts();
+    println!("fire_answers offered={offered} reused={reused}");
+    println!(
+        "finished_loops planned={}",
+        runtime.simulation.finished_loops_planned()
+    );
+    println!(
+        "blocked_men planned={}",
+        runtime.simulation.blocked_men_planned()
+    );
+    println!(
+        "disguisers planned={}",
+        runtime.simulation.disguisers_planned()
     );
     if matches!(plan, Plan::Skirmish) {
         print_computer_houses(runtime, computers);
     }
+    let (tails, charging) = runtime.simulation.gattling_tails_planned();
+    println!("gattling_tails planned={tails} charging={charging}");
     if let Plan::Battle(battle) = &plan {
         println!(
             "battle fewest_mobile={} lost={} objects_made={}",

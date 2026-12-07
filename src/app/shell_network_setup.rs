@@ -622,7 +622,7 @@ pub(crate) fn accept_external_session(
 
 /// Install an external launch's setup without a dialog
 /// (`NetworkSetupProtocol::dialogless`): the launcher already agreed the
-/// room.
+/// room. `room_map` is the map's name in an online room (`[Relay] Room`).
 pub(crate) fn install_external_setup(
     game_config: Option<&GameConfig>,
     frontend: &mut FrontendState,
@@ -631,21 +631,27 @@ pub(crate) fn install_external_setup(
     process_assets: &ProcessAssets,
     launch: SkirmishLaunchSession,
     context: crate::app::match_runtime::session::NetworkReturnContext,
+    room_map: Option<&str>,
 ) -> anyhow::Result<()> {
     // The parser resolved the launcher's map beside spawn.ini to a local
     // path. Participants keep it in different directories, and the world
     // hashes the map name, so load that file as this client's physical
-    // source under its shared logical name, as a LAN guest's download.
+    // source under its shared logical name, as a LAN guest's download: the
+    // room's name, which its in-game players' worlds hash too, else the
+    // file's.
     let mut launch = launch;
     let path = launch
         .selected_map_file
         .clone()
         .ok_or_else(|| anyhow::anyhow!("external launch has no map"))?;
-    let logical = std::path::Path::new(&path)
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or_else(|| anyhow::anyhow!("external map has no file name"))?
-        .to_owned();
+    let logical = match room_map {
+        Some(name) => name.to_owned(),
+        None => std::path::Path::new(&path)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(|| anyhow::anyhow!("external map has no file name"))?
+            .to_owned(),
+    };
     crate::map::source::validate_network_map_name(&logical)?;
     let loaded = {
         let root = &game_config

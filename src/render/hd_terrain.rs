@@ -35,8 +35,11 @@ use crate::util::time::{Duration, Instant};
 
 /// Pictures asked of the pack readers (`render::hd_loader`) and not yet
 /// back: the whole map's ground arrives over a few frames instead of
-/// stalling one.
+/// stalling one. A phone holds fewer read pictures at once.
+#[cfg(not(target_os = "android"))]
 const MAX_IN_FLIGHT: usize = 512;
+#[cfg(target_os = "android")]
+const MAX_IN_FLIGHT: usize = 64;
 
 /// RGBA bytes of finished pictures put on the twin in one frame, so a burst
 /// of arrivals spreads over a few frames.
@@ -48,7 +51,7 @@ const UPLOAD_BYTES_PER_FRAME: usize = 16 << 20;
 const UPLOAD_TIME_PER_FRAME: Duration = Duration::from_millis(3);
 
 /// FNV-1a 64 of a tile: width and height (u16 little-endian), then its RGBA.
-pub(crate) fn tile_hash(width: u32, height: u32, rgba: &[u8]) -> u64 {
+pub fn tile_hash(width: u32, height: u32, rgba: &[u8]) -> u64 {
     super::hd_art::frame_hash(width, height, rgba)
 }
 
@@ -59,7 +62,7 @@ fn pack_dir() -> Option<PathBuf> {
 
 /// Write every tile of `images` the pack lacks as `<hash>.rgba` into the
 /// `VERA20K_HD_DUMP_TERRAIN` folder. Nothing when it is unset.
-pub(crate) fn dump_tiles<'a>(images: impl IntoIterator<Item = &'a crate::map::theater::TileImage>) {
+pub fn dump_tiles<'a>(images: impl IntoIterator<Item = &'a crate::map::theater::TileImage>) {
     dump_rgba(
         images
             .into_iter()
@@ -72,10 +75,7 @@ pub(crate) fn dump_tiles<'a>(images: impl IntoIterator<Item = &'a crate::map::th
 /// `<hash>.<extension>` into the `VERA20K_HD_DUMP_TERRAIN` folder: `rgba` for
 /// tiles, which the upscaler pads with copies of themselves, `srgba` for
 /// overlay and terrain object sprites, padded with their edge colours.
-pub(crate) fn dump_rgba<'a>(
-    pictures: impl IntoIterator<Item = (u32, u32, &'a [u8])>,
-    extension: &str,
-) {
+pub fn dump_rgba<'a>(pictures: impl IntoIterator<Item = (u32, u32, &'a [u8])>, extension: &str) {
     let Some(dump) = std::env::var_os("VERA20K_HD_DUMP_TERRAIN").map(PathBuf::from) else {
         return;
     };
@@ -87,10 +87,9 @@ pub(crate) fn dump_rgba<'a>(
             continue;
         }
         let name = format!("{:016x}", tile_hash(width, height, rgba));
-        if pack
-            .as_ref()
-            .is_some_and(|pack| pack.join(format!("{name}.png")).exists())
-        {
+        if pack.as_ref().is_some_and(|pack| {
+            super::hd_loader::resolve(&pack.join(format!("{name}.png"))).is_some()
+        }) {
             continue;
         }
         let path = dump.join(format!("{name}.{extension}"));
@@ -113,20 +112,20 @@ pub(crate) fn dump_rgba<'a>(
 
 /// Where a dumped sprite was decoded from: its SHP file, frame index and
 /// palette file, as the sprite's renderer read them.
-pub(crate) struct SpriteSource {
-    pub(crate) file: String,
-    pub(crate) frame: usize,
-    pub(crate) palette: &'static str,
+pub struct SpriteSource {
+    pub file: String,
+    pub frame: usize,
+    pub palette: &'static str,
 }
 
 /// One dumped sprite and its origin, for [`dump_manifest`].
-pub(crate) struct ManifestRow<'a> {
-    pub(crate) width: u32,
-    pub(crate) height: u32,
-    pub(crate) rgba: &'a [u8],
-    pub(crate) source: &'a SpriteSource,
+pub struct ManifestRow<'a> {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: &'a [u8],
+    pub source: &'a SpriteSource,
     /// `overlay`, `terrain`, `rubble` or `smudge`.
-    pub(crate) category: &'a str,
+    pub category: &'a str,
 }
 
 /// The manifest's file name in the `VERA20K_HD_DUMP_TERRAIN` folder.
@@ -140,7 +139,7 @@ const MANIFEST_HEADER: &str = "hash\tfile\tframe\tpalette\tcategory\ttheater";
 /// picture: the hash of [`dump_rgba`]'s `<hash>.srgba`, then the SHP file,
 /// frame, palette, category and `theater`, tab-separated. Nothing when the
 /// variable is unset.
-pub(crate) fn dump_manifest<'a>(theater: &str, rows: impl IntoIterator<Item = ManifestRow<'a>>) {
+pub fn dump_manifest<'a>(theater: &str, rows: impl IntoIterator<Item = ManifestRow<'a>>) {
     let Some(dump) = std::env::var_os("VERA20K_HD_DUMP_TERRAIN").map(PathBuf::from) else {
         return;
     };
@@ -223,7 +222,7 @@ fn manifest_lines<'a>(
 /// its 1x pixels doubled (nearest). The page draws 1x until every picture
 /// is on the twin, then swaps to it, so no frame puts the whole page up.
 /// A twin the device cannot hold is left out, and the page stays 1x.
-pub(crate) struct RgbaTwin {
+pub struct RgbaTwin {
     dir: PathBuf,
     /// The 1x page's encoded RGBA, until every picture's art is back.
     rgba: Vec<u8>,
@@ -252,7 +251,7 @@ pub(crate) struct RgbaTwin {
 impl RgbaTwin {
     /// The twin of page `rgba` (`size`, encoded RGBA) holding `pictures`;
     /// None without the pack's terrain folder.
-    pub(crate) fn new(
+    pub fn new(
         label: &'static str,
         rgba: Vec<u8>,
         size: [u32; 2],
@@ -348,14 +347,14 @@ impl RgbaTwin {
     /// A number that changes whenever the twin's texels change under its
     /// binding. The page binds the twin only once every picture is on it
     /// ([`Self::bind`]), so until then nothing drawn changes: 0.
-    pub(crate) fn generation(&self) -> u64 {
+    pub fn generation(&self) -> u64 {
         if self.complete { self.generation } else { 0 }
     }
 
     /// Put the twin's binding (`make` makes it from the twin's view) in
     /// `slot` when `on`, making the twin first and reading more of its art;
     /// otherwise the 1x binding back.
-    pub(crate) fn bind(
+    pub fn bind(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,

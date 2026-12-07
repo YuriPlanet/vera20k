@@ -41,7 +41,7 @@ use crate::rules::house_colors::HouseColorIndex;
 
 /// The voxel facing steps (`vxl_raster::voxel_facing_step`), and the frames
 /// of a picture.
-pub(crate) const HEADINGS: usize = 32;
+pub const HEADINGS: usize = 32;
 
 /// A picture's pixels per game pixel on each axis.
 const SCALE: u32 = 4;
@@ -56,8 +56,13 @@ const MAX_SIDE: u32 = 256;
 /// magnify that level and look blurred.
 const PAGE_LEVELS: u32 = 2;
 
-/// The HD pages' byte budget, about two models a page.
+/// The HD pages' byte budget, about two models a page. Half on a phone or
+/// tablet, whose memory the whole app shares
+/// (`picture_stream::DEFAULT_BUDGET_MB`).
+#[cfg(not(target_os = "android"))]
 const PAGE_BUDGET: u64 = 512 << 20;
+#[cfg(target_os = "android")]
+const PAGE_BUDGET: u64 = 256 << 20;
 
 /// The picture frame of voxel facing `step`: frame 0 points up the screen
 /// and each next one is a step clockwise. Facing step 0 (north) points to
@@ -68,7 +73,7 @@ fn frame_of_step(step: u8) -> usize {
 
 /// The VXL images one picture stands for, without the extension: a body, or
 /// a turret and its barrel; the second is empty without one.
-pub(crate) type Parts = [SmolStr; 2];
+pub type Parts = [SmolStr; 2];
 
 /// FNV-1a 64 of the bytes of VXL `files`, one after another.
 fn vxl_hash<'a>(files: impl IntoIterator<Item = &'a [u8]>) -> u64 {
@@ -189,7 +194,7 @@ impl Reader {
 
 /// The pack's voxel pictures a match has drawn. Owned by the sprite atlas,
 /// whose pages they stream onto.
-pub(crate) struct HdVoxels {
+pub struct HdVoxels {
     dir: PathBuf,
     /// VXL images → their model in `models`; None while it is being looked
     /// for and when it has no picture.
@@ -207,7 +212,7 @@ pub(crate) struct HdVoxels {
 
 impl HdVoxels {
     /// The pack's pictures, or None for a pack without a `voxels` folder.
-    pub(crate) fn open() -> Option<Self> {
+    pub fn open() -> Option<Self> {
         let dir = super::hd_art::pack_subdir("voxels").filter(|dir| dir.is_dir())?;
         Some(Self::new(dir))
     }
@@ -228,7 +233,7 @@ impl HdVoxels {
     /// The pictures of VXL images `parts` while they are drawn, for
     /// [`Self::entry`]; images not looked for yet are remembered for the
     /// next [`Self::frame`].
-    pub(crate) fn model(&self, parts: Parts) -> Option<usize> {
+    pub fn model(&self, parts: Parts) -> Option<usize> {
         if !self.active {
             return None;
         }
@@ -246,7 +251,7 @@ impl HdVoxels {
     /// `house`'s colour, once it is on an HD page: placed from the voxel's
     /// draw point. A 32-frame picture reuses its single animation frame; a
     /// `32 * N`-frame picture cycles across its `N` animation frames.
-    pub(crate) fn entry(
+    pub fn entry(
         &self,
         model: usize,
         step: u8,
@@ -269,7 +274,7 @@ impl HdVoxels {
     /// frames onto HD pages (`pages` and `picture_pages` are the atlas's).
     /// Returns whether a picture was added.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn frame(
+    pub fn frame(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,

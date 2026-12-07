@@ -63,7 +63,7 @@ impl MenuPageButtonSpec {
         }
     }
 
-    pub(crate) fn node(&self) -> NodeSpec {
+    pub fn node(&self) -> NodeSpec {
         NodeSpec::new(NodeKind::Button)
             .id(i32::from(self.id))
             .label(self.csf_key)

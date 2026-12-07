@@ -276,6 +276,7 @@ fn batched_patrol_answers_do_not_depend_on_the_thread_count() {
                         &sim.team_script_vm,
                         &sim.scan_batch,
                         sim.session.binary_frame(),
+                        rules.general.patrol_scan_frames(),
                         &rules,
                     )
                     .len();

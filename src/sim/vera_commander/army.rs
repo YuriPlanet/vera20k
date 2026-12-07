@@ -1903,7 +1903,7 @@ pub(crate) fn think(
         list
     };
     let home_reach = home_reaches.first().copied();
-    if frame == 0 {
+    if frame < tuning.think_frames.max(1) as u32 {
         let reached: Vec<String> = view
             .starts
             .iter()

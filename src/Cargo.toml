@@ -41,7 +41,6 @@ required-features = ["test-support"]
 # Test groups: the module path prefixes each one owns; the longest prefix
 # decides. `python -m tools.group_tests check` holds the test modules to it.
 [package.metadata.test-groups]
-assets = ["assets"]
 map = ["map"]
 net = ["net"]
 rules-a-n = [
@@ -73,14 +72,13 @@ sim-world-c-o = [
 sim-world-p-s = ["sim::world::p", "sim::world::q", "sim::world::r", "sim::world::s"]
 sim-world-t-z = ["sim::world"]
 sim-world-techno = ["sim::world::techno"]
-util = ["util"]
 
 [features]
 # Forwarded by the client only for an explicitly requested browser build.
-wasm = ["dep:web-time", "dep:getrandom", "dep:js-sys"]
-wasm-net = ["wasm", "dep:wasm-bindgen"]
+wasm = ["vera20k-util/wasm", "vera20k-assets/wasm", "dep:web-time", "dep:getrandom", "dep:js-sys"]
+wasm-net = ["wasm", "vera20k-util/wasm-net", "dep:wasm-bindgen"]
 wasm-lan = ["wasm-net"]
-wasm-threads = ["wasm", "dep:rayon", "dep:wasm_sync"]
+wasm-threads = ["wasm", "vera20k-util/wasm-threads", "dep:rayon", "dep:wasm_sync"]
 # Ares and NPatch need no feature: they switch on from a game's data in every
 # build (`rules::ares_switch`, `rules::npatch_switch`), as does the ported part
 # of Phobos (`rules::phobos_switch`). `phobos` and `verax` are not features:
@@ -89,17 +87,16 @@ wasm-threads = ["wasm", "dep:rayon", "dep:wasm_sync"]
 # The client's Ctrl+Shift dev chord reaches simulation and utility hooks.
 dev-overlays = []
 # Read-only snapshots and opt-in frame timing for the browser dashboard.
-telemetry = []
+telemetry = ["vera20k-util/telemetry"]
 # Offline trainer state and diagnostic event hooks, absent from normal builds.
 debug-tools = ["telemetry"]
 # Test fixtures and helpers that client tests share; the client enables it
 # through its dev-dependency.
-test-support = []
+test-support = ["vera20k-util/test-support", "vera20k-assets/test-support"]
 # A focused test build (tools/README.md, "Test groups"): with `test-focus` only
 # the test groups whose `tests-*` feature is on compile. Without it every test
 # compiles, so a plain `cargo test` is always the full suite.
 test-focus = []
-tests-assets = []
 tests-map = []
 tests-net = []
 tests-rules-a-n = []
@@ -122,9 +119,12 @@ tests-sim-world-c-o = []
 tests-sim-world-p-s = []
 tests-sim-world-t-z = []
 tests-sim-world-techno = []
-tests-util = []
 
 [dependencies]
+# Shared utilities and the asset readers, split from this crate; re-exported
+# as `util` and `assets`.
+vera20k-util = { path = "util" }
+vera20k-assets = { path = "assets" }
 # Shared authenticated datagram codec used by the standalone relay.
 vera20k-relay-protocol = { path = "../services/relay-protocol" }
 # Wasm extension modules (docs/en/rfcs/0001-wasm-extension-modules.md).
@@ -148,26 +148,8 @@ serde_json = { workspace = true }
 # compressed saves too.
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 
-# --- Binary parsing ---
-# RA2's binary asset formats (.mix, .shp, .vxl, .pal, .tmp, .hva) are parsed by
-# hand-written readers in `assets/` — no parser library, no RA2-specific crates.
-# memmap2 maps disk MIX archives instead of reading them into memory.
-
-# --- Picture art ---
-# VERA's experimental `Picture=` art (docs/en/picture-model-art.md) reads PNG and
-# APNG headers in the core crate: their frame counts reach the simulation as an
-# SHP header's do. `png` is already in the lock via `image`.
-png = "0.18"
-
-# --- Opus audio overrides ---
-# `<name>.opus` files that replace retail sounds and music (docs/en/opus-audio.md).
-# Pure Rust with Ogg demuxing built in, no dependencies; the choice is argued in
-# src/assets/opus_file.rs.
-opus-pure = "0.2.5"
-# The same facts and frames from a WebP picture (still or animated), which an
-# art pack ships to be small. Pure Rust with no threads or files, so the
-# browser build decodes it too. Read only when a `.webp` file is used.
-image-webp = "0.2.4"
+# The asset formats' readers and their decoders (PNG, WebP, Opus, AV1, MIX
+# mapping) are vera20k-assets' dependencies (src/assets/Cargo.toml).
 
 # --- Error handling ---
 thiserror = { workspace = true }
@@ -191,11 +173,8 @@ num-bigint = "0.4"
 # Local time and the user's locale (src/util/native_file_time.rs). The
 # lockfile already carries libc 0.2.
 [target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
-memmap2 = "0.9.12"
 rayon = "1.11"
-# Desktop mod packages accept ZIPs with Stored and DEFLATE entries.
 tempfile = "=3.27.0"
-zip = { version = "=9.8.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 web-time = { version = "1", optional = true }
@@ -219,6 +198,9 @@ libc = "0.2"
 # crates' build profile the same. tools/tests/test_cargo_run.py checks the
 # features still match.
 [dev-dependencies]
+# The split crates' test fixtures and test-only helpers for this crate's tests.
+vera20k-util = { path = "util", features = ["test-support"] }
+vera20k-assets = { path = "assets", features = ["test-support"] }
 # Native binary64 test values must survive their JSON decimal transport exactly.
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 bytemuck = { version = "1", default-features = false, features = ["derive", "extern_crate_alloc", "min_const_generics"] }

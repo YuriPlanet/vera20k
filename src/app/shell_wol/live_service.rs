@@ -4,6 +4,7 @@
 
 mod events;
 mod http;
+mod launcher_sign_in;
 mod maps;
 mod match_start;
 mod operations;
@@ -71,7 +72,13 @@ use responses::{
     validate_online_identity,
 };
 pub(crate) use responses::{DecodedRelayGrant, decode_external_relay_grant};
-pub(super) use sign_in::remembered_name;
+pub(super) use launcher_sign_in::{
+    Offer as LauncherOffer, VISIT_WAIT as LAUNCHER_VISIT_WAIT, failed_note as launcher_failed_note,
+};
+pub(crate) use launcher_sign_in::LauncherSignIn;
+pub(super) use sign_in::{
+    expire_launcher_exchange, launcher_offer, launcher_pending, remembered_name,
+};
 use sign_in::{
     forget_deleted_account, forget_sign_in, remember_online_name, remember_sign_in, settings_dir,
     sign_in_credential,
@@ -411,6 +418,9 @@ pub(super) struct LiveService {
     lobby: String,
     /// The current sign-in sends this computer's remembered sign-in.
     signing_in_remembered: bool,
+    /// The current sign-in sends the launcher's sign-in
+    /// ([`launcher_sign_in`]).
+    signing_in_launcher: bool,
     /// VERA: the match this game watches, from its `watch_started` until it
     /// leaves with `unwatch`.
     watching: Option<Watching>,

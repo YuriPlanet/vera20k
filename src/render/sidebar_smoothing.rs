@@ -251,10 +251,12 @@ fn piece_pixels(rgba: &[u8], stride: usize, piece: [u32; 4]) -> Vec<u8> {
 fn hd_picture(pixels: &[u8], width: usize, height: usize, factor: usize) -> Option<Vec<u8>> {
     let hash = crate::render::hd_art::frame_hash(width as u32, height as u32, pixels);
     let path = crate::render::hd_art::pack_subdir("sidebar")?.join(format!("{hash:016x}.png"));
-    let picture = image::open(path).ok()?.into_rgba8();
-    if picture.dimensions() != (width as u32 * 4, height as u32 * 4) {
-        return None;
-    }
+    let size = [width as u32 * 4, height as u32 * 4];
+    let picture = image::RgbaImage::from_raw(
+        size[0],
+        size[1],
+        crate::render::hd_loader::read_picture(&path, size)?,
+    )?;
     let picture = if factor == 4 {
         picture
     } else {
@@ -292,10 +294,9 @@ fn dump_pieces(rgba: &[u8], stride: usize, pieces: &[[u32; 4]]) {
             "{:016x}",
             crate::render::hd_art::frame_hash(width, height, &pixels)
         );
-        if pack
-            .as_ref()
-            .is_some_and(|pack| pack.join(format!("{name}.png")).exists())
-        {
+        if pack.as_ref().is_some_and(|pack| {
+            crate::render::hd_loader::resolve(&pack.join(format!("{name}.png"))).is_some()
+        }) {
             continue;
         }
         let mut bytes = Vec::with_capacity(4 + pixels.len());

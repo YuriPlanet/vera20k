@@ -25,7 +25,7 @@ const MAX_SAMPLE_NAMES: usize = 128;
 const MAX_FORMATS: usize = 64;
 
 #[derive(Clone, Debug)]
-pub(crate) struct PcmObservationConfig {
+pub struct PcmObservationConfig {
     pub sound_ids: Vec<String>,
     pub max_events: usize,
     pub max_samples_per_event: usize,
@@ -482,7 +482,7 @@ mod tests {
 }
 
 impl PcmObservationConfig {
-    pub(crate) fn validate(&self) -> Result<(), &'static str> {
+    pub fn validate(&self) -> Result<(), &'static str> {
         if self.sound_ids.is_empty()
             || self.sound_ids.len() > 16
             || self
@@ -508,14 +508,14 @@ impl PcmObservationConfig {
 /// not an exact simulation timestamp for an audio action or a PCM sample.
 /// Input-driven restore refreshes the loaded frame/tick without adding a step.
 #[derive(Clone, Copy, Debug, Default, Serialize)]
-pub(crate) struct PcmObservationContext {
+pub struct PcmObservationContext {
     pub completed_steps: u64,
     pub simulation_tick: u64,
     pub binary_frame: u32,
 }
 
 #[derive(Debug, Serialize)]
-pub(crate) struct OutputAction {
+pub struct OutputAction {
     pub kind: &'static str,
     /// SfxPlayer's last serviced wall-clock value. Actions between service
     /// passes retain it; this is not the action's independently sampled time.
@@ -541,7 +541,7 @@ impl VoiceLatchState {
 }
 
 #[derive(Debug, Serialize)]
-pub(crate) struct VoiceAction {
+pub struct VoiceAction {
     owner: u64,
     action: OutputAction,
     before: VoiceLatchState,
@@ -552,13 +552,13 @@ pub(crate) struct VoiceAction {
 }
 
 #[derive(Debug, Serialize)]
-pub(crate) struct PcmFormat {
+pub struct PcmFormat {
     pub first_sample: usize,
     pub channels: u16,
     pub sample_rate: u32,
 }
 
-pub(crate) struct ObservedOutput {
+pub struct ObservedOutput {
     pub submission: usize,
     pub event: u32,
     pub event_serial: u32,
@@ -580,7 +580,7 @@ pub(crate) struct ObservedOutput {
     pub truncated: bool,
 }
 
-pub(crate) struct PcmObservationReport {
+pub struct PcmObservationReport {
     pub outputs: Vec<ObservedOutput>,
     pub voice_actions: Vec<VoiceAction>,
     pub truncated: bool,
@@ -592,7 +592,7 @@ pub(crate) struct PcmObservationReport {
 }
 
 impl PcmObservationReport {
-    pub(crate) fn into_json(self) -> serde_json::Value {
+    pub fn into_json(self) -> serde_json::Value {
         let outputs = self.outputs.into_iter().map(|output| {
             let bytes: Vec<u8> = output.sample_bits.iter().flat_map(|bits| bits.to_le_bytes()).collect();
             let mut hex = String::with_capacity(bytes.len() * 2);

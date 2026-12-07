@@ -94,18 +94,38 @@ impl GameEntity {
         if !Self::charges_turret(object) {
             return;
         }
-        let rearm_remaining = self.seldom.rearm_timer.remaining(frame);
-        let selection = &self.seldom.turret_selection;
-        let index = if selection.charge_turret_delay <= 0 {
-            0
-        } else {
-            (object.turret_count.wrapping_mul(rearm_remaining) / selection.charge_turret_delay)
-                .clamp(0, object.turret_count - 1)
-        };
+        let index = self.charge_turret_index(frame, object);
         // An unchanged index writes nothing.
-        if selection.current_turret_index != index {
+        if self.seldom.turret_selection.current_turret_index != index {
             self.seldom.turret_selection.current_turret_index = index;
         }
+    }
+
+    /// The index [`Self::update_charge_turret`] computes at `frame`.
+    fn charge_turret_index(&self, frame: i32, object: &ObjectType) -> i32 {
+        let rearm_remaining = self.seldom.rearm_timer.remaining(frame);
+        let delay = self.seldom.turret_selection.charge_turret_delay;
+        if delay <= 0 {
+            0
+        } else {
+            (object.turret_count.wrapping_mul(rearm_remaining) / delay)
+                .clamp(0, object.turret_count - 1)
+        }
+    }
+
+    /// Whether [`Self::update_charge_turret`] writes nothing at `frame` and
+    /// at every later frame while the object stays as it is: not a charge
+    /// turret, or its index already the one the step computes from a rearm
+    /// countdown that no longer runs (paused or out; a running one moves the
+    /// index as it falls).
+    pub(crate) fn charge_turret_rests(&self, frame: i32, object: &ObjectType) -> bool {
+        if !Self::charges_turret(object) {
+            return true;
+        }
+        let timer = self.seldom.rearm_timer.timer();
+        (timer.is_paused() || timer.expired(frame))
+            && self.seldom.turret_selection.current_turret_index
+                == self.charge_turret_index(frame, object)
     }
 
     /// Raw native state for component oracle inputs; production uses the

@@ -30,6 +30,8 @@ VERA20K สร้างโดยเกมเมอร์ เพื่อเก�
 
 เล่นบน Nintendo Switch ใช่ไหม ลองเล่น[เวอร์ชัน homebrew ที่ไม่เป็นทางการ](https://gitee.com/chumenzuoguai/vera20k-switch/releases)ของ chumenzuoguai
 
+เล่นบนคอมพิวเตอร์ HarmonyOS ใช่ไหม ลองเล่น[เวอร์ชัน HRA20K ที่ไม่เป็นทางการ](https://github.com/IChuJianI/HRA20K/releases)ของ IChuJianI
+
 ## สถานะ
 
 โหมด Skirmish และการเล่นผ่าน LAN หรือออนไลน์เล่นได้แล้ว และตอนนี้ VERA20K มีฟีเจอร์ที่เกมต้นฉบับไม่เคยมี เช่น คำสั่งจัดแถว การเปลี่ยนรูปภูมิประเทศ และโหมด RA2 ม็อดและแผนที่ยังใช้ [โมดูล Wasm](../en/wasm-modules/guide.md) เพิ่มโค้ดของตัวเองได้ด้วย แคมเปญยังไม่เสร็จ ต่อไปเราอยากทำแคมเปญให้เสร็จ ทำให้การรบขนาดใหญ่ลื่นไหลบนพีซีรุ่นเก่า และเพิ่มโหมดเกมและฟีเจอร์ใหม่ ๆ นอกจากนี้เรายังอยากแก้บั๊ก ปรับปรุงตัวสร้างแผนที่สุ่ม และทำ UI ให้ดีขึ้น โดยเฉพาะสำหรับการเล่นหลายคน
@@ -121,8 +123,8 @@ VERA20K ใช้กติกาของ Yuri's Revenge ภาคต้นฉ�
 <p>
   <img src="../images/cnc-vietnam.webp" width="64" height="64" align="left" alt="Command &amp; Conquer Vietnam (YouTube)">
   ช่อง Command &amp; Conquer Vietnam นำเสนอ VERA20K<br>
-  <a href="https://www.youtube.com/watch?v=njpQRCTZ_MY">1 ปะทะ AI ระดับ Brutal 29 ฝ่ายบน Arctic Circle 30</a><br>
-  <a href="https://www.youtube.com/watch?v=7r_z_7w0InA&amp;t=1440s">Survival Fortress 5.0</a><br>
+  <a href="https://www.youtube.com/watch?v=njpQRCTZ_MY">1 ปะทะ AI ระดับ Brutal 29 ฝ่ายบน Arctic Circle 30</a>&nbsp;·
+  <a href="https://www.youtube.com/watch?v=7r_z_7w0InA&amp;t=1440s">Survival Fortress 5.0</a>&nbsp;·
   <a href="https://www.youtube.com/watch?v=wHDX_ixacF0&amp;t=329s">FlyingZ Elite Survival Map</a><br clear="all">
 </p>
 

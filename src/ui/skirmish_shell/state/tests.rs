@@ -2,8 +2,8 @@
 
 use super::combos::apply_combo_selection as apply_combo_selection_for_test;
 use super::*;
-use crate::app::loading::init::MapMenuEntry;
 use crate::map::preview::PreviewSection;
+use crate::map::scenario_menu::MapMenuEntry;
 use crate::map::skirmish_scenarios::{SkirmishScenarioRecord, SkirmishScenarioSource};
 use crate::map::waypoints::Waypoint;
 use crate::rules::ini_parser::IniFile;

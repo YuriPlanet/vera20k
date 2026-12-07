@@ -32,15 +32,23 @@ use crate::util::small_ids::SmallIds;
 /// [`Self::get`]: a team handed out for writing on every object's step would
 /// be read again at every expiry.
 ///
-/// Neither index is saved or hashed; a load builds the slots and starts
-/// with every team unread. Debug builds under the live-read check compare
-/// each slot with its id and each [`Self::naming`] answer with a walk of the
-/// teams.
+/// VERA-only too: each team's write stamp ([`Self::write_stamp`]), which
+/// those same ways change, so that a pass can tell a team it read is as it
+/// was.
+///
+/// Neither index nor the stamps are saved or hashed; a load builds the
+/// slots and starts with every team unread. Debug builds under the
+/// live-read check compare each slot with its id and each [`Self::naming`]
+/// answer with a walk of the teams.
 #[derive(Debug, Clone, Default)]
 pub(super) struct TeamArray {
     slots: Vec<Slot>,
     slot_of: LookupMap<u64, u32>,
     named: NamedObjects,
+    /// The ways to a team for writing taken so far: the last one's stamp.
+    writes: u64,
+    /// The stamp of the last walk of every team for writing.
+    all_written: u64,
 }
 
 /// One place in the array: a team, or the gap a removed one left.
@@ -48,6 +56,8 @@ pub(super) struct TeamArray {
 struct Slot {
     id: u64,
     team: Option<TeamScriptState>,
+    /// The stamp of the last way to this team for writing.
+    written: u64,
 }
 
 /// The gaps the array keeps beyond as many as it has teams before it closes
@@ -199,8 +209,18 @@ impl TeamArray {
             slot.id
         );
         let team = slot.team.as_mut()?;
+        self.writes += 1;
+        slot.written = self.writes;
         self.named.mark(*id, self.slot_of.len());
         Some(team)
+    }
+
+    /// Team `id`'s write stamp, which changes with every way to it for
+    /// writing: while it stays the same, the team does.
+    pub(super) fn write_stamp(&self, id: &u64) -> Option<u64> {
+        let slot = self.slots.get(*self.slot_of.get(id)? as usize)?;
+        slot.team.as_ref()?;
+        Some(slot.written.max(self.all_written))
     }
 
     pub(super) fn contains_key(&self, id: &u64) -> bool {
@@ -210,11 +230,13 @@ impl TeamArray {
     /// Add team `id`, or replace it. Ids rise with construction, so a new
     /// team joins the end; any other id takes its place in id order.
     pub(super) fn insert(&mut self, id: u64, team: TeamScriptState) -> Option<TeamScriptState> {
+        self.writes += 1;
+        let written = self.writes;
         let replaced = match self.slot_of.get(&id) {
-            Some(&slot) => self
-                .slots
-                .get_mut(slot as usize)
-                .and_then(|slot| slot.team.replace(team)),
+            Some(&slot) => self.slots.get_mut(slot as usize).and_then(|slot| {
+                slot.written = written;
+                slot.team.replace(team)
+            }),
             None => {
                 let place = match self.slots.last() {
                     Some(last) if last.id >= id => self.slots.partition_point(|slot| slot.id < id),
@@ -222,10 +244,13 @@ impl TeamArray {
                 };
                 match self.slots.get_mut(place) {
                     // The gap this id left.
-                    Some(gap) if gap.id == id => gap.team = Some(team),
+                    Some(gap) if gap.id == id => {
+                        gap.team = Some(team);
+                        gap.written = written;
+                    }
                     _ => {
                         let team = Some(team);
-                        self.slots.insert(place, Slot { id, team });
+                        self.slots.insert(place, Slot { id, team, written });
                     }
                 }
                 self.index_from(place);
@@ -279,6 +304,8 @@ impl TeamArray {
 
     pub(super) fn values_mut(&mut self) -> impl DoubleEndedIterator<Item = &mut TeamScriptState> {
         self.named.mark_all();
+        self.writes += 1;
+        self.all_written = self.writes;
         self.slots.iter_mut().filter_map(|slot| slot.team.as_mut())
     }
 
@@ -357,7 +384,11 @@ impl<'de> Deserialize<'de> for TeamArray {
         let mut array = Self::default();
         array.slots.extend(teams.into_iter().map(|(id, team)| {
             let team = Some(team);
-            Slot { id, team }
+            Slot {
+                id,
+                team,
+                written: 0,
+            }
         }));
         array.index_from(0);
         array.named.mark_all();
@@ -479,5 +510,45 @@ mod tests {
         }
         check(&mut array, &[]);
         assert!(array.named.by_object.get(&TARGET).is_none());
+    }
+
+    /// A team's write stamp changes with every way to it for writing, even
+    /// one that changes nothing, and with nothing else: a read and another
+    /// team's write leave it.
+    #[test]
+    fn a_write_stamp_changes_with_each_way_to_write_the_team() {
+        let mut array = TeamArray::default();
+        for id in [1, 2, 3] {
+            array.insert(id, team(id));
+        }
+        let stamps = |array: &TeamArray| [1, 2, 3].map(|id| array.write_stamp(&id));
+        let before = stamps(&array);
+        assert!(array.get(&2).is_some());
+        array.get_mut(&1).expect("team 1 is live");
+        let after = stamps(&array);
+        assert_ne!(after[0], before[0], "a write that changes nothing");
+        assert_eq!(after[1..], before[1..], "a read and another team's write");
+        array.insert(3, team(3));
+        assert_ne!(stamps(&array)[2], after[2], "a replacement");
+        let before = stamps(&array);
+        for team in array.values_mut() {
+            team.cursor = 0;
+        }
+        let after = stamps(&array);
+        assert!(
+            before
+                .iter()
+                .zip(&after)
+                .all(|(before, after)| before != after),
+            "a walk for writing reaches every team"
+        );
+        array.remove(&2);
+        assert_eq!(array.write_stamp(&2), None);
+        array.insert(2, team(2));
+        assert!(
+            array
+                .write_stamp(&2)
+                .is_some_and(|stamp| Some(stamp) != after[1])
+        );
     }
 }

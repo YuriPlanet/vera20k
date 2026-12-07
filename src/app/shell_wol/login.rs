@@ -69,7 +69,11 @@ pub(super) fn open(
     renderer: &RendererState,
     options_profile: &RetailOptionsProfile,
 ) {
-    let remembered = super::live_service::remembered_name(frontend.wol.as_ref(), game_config);
+    let remembered = super::live_service::remembered_name(
+        frontend.wol.as_ref(),
+        &frontend.launcher_sign_in,
+        game_config,
+    );
     let last = options_profile.online_name();
     let Some(visit) = frontend.wol.as_mut() else {
         return;

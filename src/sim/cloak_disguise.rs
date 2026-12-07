@@ -1263,8 +1263,169 @@ pub(crate) fn disguise_as(
     }
 }
 
+/// What UpdateDisguise7468C0 does to a disguising Unit this frame
+/// ([`unit_disguise_step`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DisguiseStep {
+    /// Nothing to change.
+    Keep,
+    /// Moving: the disguise worn is cleared (`Unit746720`).
+    Clear,
+    /// Standing beside an enemy infantryman: the re-disguise block restarts
+    /// and the disguise is cleared.
+    Reveal,
+    /// Standing undisguised and unblocked: a disguise is picked, with a
+    /// Scenario draw.
+    Pick,
+}
+
+/// UpdateDisguise7468C0's decision for `id`: `None` for an object it does
+/// not admit (no Unit, or no `CanDisguise=` without `PermaDisguise=`), which
+/// then skips the ring tail too. A moving Unit's clear is `Keep` when nothing
+/// is worn. It writes nothing but the shared Dummy, which its neighbour
+/// lookups stamp off the map; Phase 3's planner (`combat::parallel_fire`)
+/// asks it inside `detached_touches`, where such a stamp defers the Unit.
+pub(crate) fn unit_disguise_step(
+    occupancy: &crate::sim::occupancy::OccupancyGrid,
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &crate::sim::intern::StringInterner,
+    session: &ScenarioSession,
+    alliances: &crate::sim::house_diplomacy::HouseAlliances,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> Result<Option<DisguiseStep>, String> {
+    use crate::map::cell_index::NativeCellIdentity;
+    use crate::map::entities::EntityCategory;
+    use crate::map::resolved_terrain::NativeCellQuery;
+    use crate::sim::movement::locomotor::MovementLayer;
+
+    // The category column first: most visitors are no Unit, and it spares
+    // them the entity and type reads (VERA-only order; all only read).
+    if entities.category_of(id) != Some(EntityCategory::Unit) {
+        return Ok(None);
+    }
+    let Some(entity) = entities.get(id) else {
+        return Ok(None);
+    };
+    let Some(object_type) = interner.object_type(entity.type_ref(), rules) else {
+        return Ok(None);
+    };
+    if !object_type.can_disguise || object_type.perma_disguise {
+        return Ok(None);
+    }
+    let frame = session.binary_frame();
+    let worn = entity.seldom.disguise.as_ref();
+    // Both original calls ask ILoco+10, not the queued Move/NavCom. The
+    // predicate has no intervening simulation writer on this route.
+    let moving = crate::sim::movement::motion_query::is_moving(entity)
+        .ok_or_else(|| format!("UpdateDisguise7468C0: Unit {id} has no locomotor"))?;
+    if moving {
+        let wears =
+            worn.is_some_and(|d| d.is_disguised() || d.type_id().is_some() || d.house().is_some());
+        return Ok(Some(if wears {
+            DisguiseStep::Clear
+        } else {
+            DisguiseStep::Keep
+        }));
+    }
+    //74696F scans on seven of eight frames, including while already
+    //revealed.47EC40 returns only the first Infantry on each selected
+    //list; an allied first Infantry hides any hostile later member.
+    //Ordinary live Logic runs with game-active A8E9A0=1. Modal/native
+    //shutdown calls with that global cleared are outside this visit.
+    if (frame as i32) % 8 != 0 {
+        let terrain = resolved_terrain
+            .ok_or_else(|| format!("UpdateDisguise7468C0: Unit {id} has no resolved map"))?;
+        let position = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
+        //41BEA0 writes two narrowed signed cell words.5F6960 resolves
+        //the current Cell independently from raw Object X/Y.
+        let origin = ((position.x / 256) as i16, (position.y / 256) as i16);
+        let query = NativeCellQuery::canonical(terrain);
+        let current = query.lookup_world(position.x, position.y);
+        let layer = if terrain.native_cell_is_concrete_bridge(current) {
+            MovementLayer::Bridge
+        } else {
+            MovementLayer::Ground
+        };
+        for (dx, dy) in crate::util::direction::DIRECTION_DELTAS {
+            let cell = query.lookup((
+                origin.0.wrapping_add(dx as i16),
+                origin.1.wrapping_add(dy as i16),
+            ));
+            //The shared fallback Cell has no registered object list.
+            if matches!(cell, NativeCellIdentity::Dummy) {
+                continue;
+            }
+            let (x, y) = query.coord(cell);
+            if let Some(neighbor) = occupancy
+                .first_category_on_layer(
+                    x as u16,
+                    y as u16,
+                    layer,
+                    EntityCategory::Infantry,
+                    entities,
+                )
+                .and_then(|other| entities.get(other))
+                && !crate::sim::combat::combat_weapon::is_ally_by_object(
+                    Some(alliances),
+                    interner,
+                    entity.owner(),
+                    neighbor.owner(),
+                )
+            {
+                return Ok(Some(DisguiseStep::Reveal));
+            }
+        }
+    }
+    let acquire = !worn.is_some_and(|d| d.is_disguised())
+        && object_type.disguise_when_still
+        && entity.seldom.radio_contacts.slot(0).is_none();
+    Ok(Some(
+        if acquire && !worn.is_some_and(|d| d.reveal_blocks(frame)) {
+            DisguiseStep::Pick
+        } else {
+            DisguiseStep::Keep
+        },
+    ))
+}
+
+/// Whether [`update_unit_disguise`] writes nothing for `id` this visit:
+/// it does not admit him, or its step is [`DisguiseStep::Keep`] and he has
+/// no mind-control ring whose visibility its tail sets. Phase 3's planner
+/// asks it (`combat::parallel_fire`); an unsupported input, which the visit
+/// reports, is no answer.
+pub(crate) fn unit_disguise_update_writes_nothing(
+    occupancy: &crate::sim::occupancy::OccupancyGrid,
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &crate::sim::intern::StringInterner,
+    session: &ScenarioSession,
+    alliances: &crate::sim::house_diplomacy::HouseAlliances,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> bool {
+    match unit_disguise_step(
+        occupancy,
+        entities,
+        interner,
+        session,
+        alliances,
+        resolved_terrain,
+        id,
+        rules,
+    ) {
+        Ok(None) => true,
+        Ok(Some(DisguiseStep::Keep)) => entities
+            .get(id)
+            .is_some_and(|entity| !entity.seldom.mind_control.has_ring_anim()),
+        Ok(Some(_)) | Err(_) => false,
+    }
+}
+
 /// UnitAI736479..73649C, immediately after FootAI, admits the one
-/// UpdateDisguise7468C0 owner. Original executable comparisons live in
+/// UpdateDisguise7468C0 owner ([`unit_disguise_step`] decides, this
+/// writes). Original executable comparisons live in
 /// `tools/spatial_oracle/mirage_disguise`; this is not a Techno pre-step.
 pub(crate) fn update_unit_disguise(
     substrate: &mut ObjectSubstrate,
@@ -1277,99 +1438,32 @@ pub(crate) fn update_unit_disguise(
     id: u64,
     rules: &crate::rules::ruleset::RuleSet,
 ) -> Result<(), String> {
-    use crate::map::cell_index::NativeCellIdentity;
-    use crate::map::entities::EntityCategory;
-    use crate::map::resolved_terrain::NativeCellQuery;
-    use crate::sim::movement::locomotor::MovementLayer;
-
-    let Some(entity) = substrate.entities.get(id) else {
+    let Some(step) = unit_disguise_step(
+        &substrate.occupancy,
+        &substrate.entities,
+        interner,
+        session,
+        alliances,
+        resolved_terrain,
+        id,
+        rules,
+    )?
+    else {
         return Ok(());
     };
-    let Some(object_type) = interner.object_type(entity.type_ref(), rules) else {
-        return Ok(());
-    };
-    if entity.category() != EntityCategory::Unit
-        || !object_type.can_disguise
-        || object_type.perma_disguise
-    {
-        return Ok(());
-    }
     let frame = session.binary_frame();
-    // Both original calls ask ILoco+10, not the queued Move/NavCom. The
-    // predicate has no intervening simulation writer on this route.
-    let moving = crate::sim::movement::motion_query::is_moving(entity)
-        .ok_or_else(|| format!("UpdateDisguise7468C0: Unit {id} has no locomotor"))?;
-    let acquire = !entity
-        .seldom
-        .disguise
-        .as_ref()
-        .is_some_and(|d| d.is_disguised())
-        && !moving
-        && object_type.disguise_when_still
-        && entity.seldom.radio_contacts.slot(0).is_none();
-    if moving {
-        if let Some(disguise) = substrate
-            .entities
-            .get_mut(id)
-            .and_then(|e| e.seldom.disguise.as_mut())
-        {
-            disguise.clear_unit();
-        }
-    } else {
-        //74696F scans on seven of eight frames, including while already
-        //revealed.47EC40 returns only the first Infantry on each selected
-        //list; an allied first Infantry hides any hostile later member.
-        //Ordinary live Logic runs with game-active A8E9A0=1. Modal/native
-        //shutdown calls with that global cleared are outside this visit.
-        let mut adjacent_enemy = false;
-        if (frame as i32) % 8 != 0 {
-            let terrain = resolved_terrain
-                .ok_or_else(|| format!("UpdateDisguise7468C0: Unit {id} has no resolved map"))?;
-            let position =
-                crate::sim::movement::ground_pose::position_world_coord(&entity.position);
-            //41BEA0 writes two narrowed signed cell words.5F6960 resolves
-            //the current Cell independently from raw Object X/Y.
-            let origin = ((position.x / 256) as i16, (position.y / 256) as i16);
-            let query = NativeCellQuery::canonical(terrain);
-            let current = query.lookup_world(position.x, position.y);
-            let layer = if terrain.native_cell_is_concrete_bridge(current) {
-                MovementLayer::Bridge
-            } else {
-                MovementLayer::Ground
-            };
-            for (dx, dy) in crate::util::direction::DIRECTION_DELTAS {
-                let cell = query.lookup((
-                    origin.0.wrapping_add(dx as i16),
-                    origin.1.wrapping_add(dy as i16),
-                ));
-                //The shared fallback Cell has no registered object list.
-                if matches!(cell, NativeCellIdentity::Dummy) {
-                    continue;
-                }
-                let (x, y) = query.coord(cell);
-                if let Some(neighbor) = substrate
-                    .occupancy
-                    .first_category_on_layer(
-                        x as u16,
-                        y as u16,
-                        layer,
-                        EntityCategory::Infantry,
-                        &substrate.entities,
-                    )
-                    .and_then(|other| substrate.entities.get(other))
-                    && !crate::sim::combat::combat_weapon::is_ally_by_object(
-                        Some(alliances),
-                        &*interner,
-                        entity.owner(),
-                        neighbor.owner(),
-                    )
-                {
-                    adjacent_enemy = true;
-                    break;
-                }
+    match step {
+        DisguiseStep::Keep => {}
+        DisguiseStep::Clear => {
+            if let Some(disguise) = substrate
+                .entities
+                .get_mut(id)
+                .and_then(|e| e.seldom.disguise.as_mut())
+            {
+                disguise.clear_unit();
             }
         }
-        if adjacent_enemy {
+        DisguiseStep::Reveal => {
             let state = substrate
                 .entities
                 .get_mut(id)
@@ -1377,13 +1471,8 @@ pub(crate) fn update_unit_disguise(
                 .disguise_mut(frame);
             state.block_reacquisition(frame, rules.general.infantry_blink_disguise_time);
             state.clear_unit();
-        } else if acquire
-            && !entity
-                .seldom
-                .disguise
-                .as_ref()
-                .is_some_and(|d| d.reveal_blocks(frame))
-        {
+        }
+        DisguiseStep::Pick => {
             //Native has no empty-vector guard and reaches an invalid slot.
             //Stop this unsupported input explicitly; do not invent a tree
             //or silently spend a different Scenario draw. Retail has4.

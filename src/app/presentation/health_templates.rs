@@ -86,7 +86,11 @@ const BUILDING_EMPTY_FRAME: u32 = 0;
 /// has them at 15/16/17; YR's (conqmd) inserts an insignia at 15 and shifts
 /// them to 16/17/18. The `-ra2` launch flag says which strip is loaded.
 fn unit_frame(band: HealthBand) -> u32 {
-    let first = if crate::util::ra2_launch::enabled() { 15 } else { 16 };
+    let first = if crate::util::ra2_launch::enabled() {
+        15
+    } else {
+        16
+    };
     first
         + match band {
             HealthBand::Green => 0,
@@ -195,7 +199,10 @@ const fn mark_bit(mark: Mark) -> u32 {
     4 << mark as u32
 }
 
-const _: () = assert!(mark_bit(Mark::TalkBubble) < SHIELD, "the marks' bits stay clear of the shield's");
+const _: () = assert!(
+    mark_bit(Mark::TalkBubble) < SHIELD,
+    "the marks' bits stay clear of the shield's"
+);
 
 /// PIPBRD frames are told apart from PIPS frames by this bit of the art id.
 const BORDER_ART: u32 = 1 << 16;
@@ -583,7 +590,6 @@ pub(crate) fn mark(
 /// bracket, a unit's lowered by its bracket delta) as the built-in shield
 /// templates lay them out: each pip's frame and point to `out`, in order.
 /// `frames` are the frames the shield type picks for each pip in turn.
-#[cfg(feature = "phobos")]
 pub(crate) fn shield_pips(
     class: HealthClass,
     frames: impl IntoIterator<Item = usize>,
@@ -614,7 +620,6 @@ pub(crate) fn family(family: Mark) -> Option<[i32; 2]> {
 }
 
 /// `instances` moved by a template's `offset`, where it has one.
-#[cfg(feature = "phobos")]
 pub(crate) fn shift_instances<'a>(
     instances: impl IntoIterator<Item = &'a mut crate::render::batch::SpriteInstance>,
     offset: [i32; 2],
@@ -656,7 +661,9 @@ mod tests {
         health: Option<(HealthBand, i32, i32)>,
     ) -> Vec<HealthDraw> {
         let mut out = Vec::new();
-        bar(class, background, health, (100.0, 50.0), |draw| out.push(draw));
+        bar(class, background, health, (100.0, 50.0), |draw| {
+            out.push(draw)
+        });
         out
     }
 
@@ -671,7 +678,11 @@ mod tests {
     #[test]
     fn a_vehicle_bar_is_its_background_then_its_full_pips() {
         assert_eq!(
-            bars(HealthClass::Vehicle, true, Some((HealthBand::Yellow, 3, 17))),
+            bars(
+                HealthClass::Vehicle,
+                true,
+                Some((HealthBand::Yellow, 3, 17))
+            ),
             [
                 draw(true, 0, 101.0, 24.0),
                 draw(false, 17, 85.0, 25.0),
@@ -702,8 +713,16 @@ mod tests {
     #[test]
     fn a_scale_row_starts_at_its_class_place_and_keeps_its_lift() {
         let row = [
-            ScalePipDraw { slot: 0, frame: 1, lift: 0 },
-            ScalePipDraw { slot: 2, frame: 13, lift: -3 },
+            ScalePipDraw {
+                slot: 0,
+                frame: 1,
+                lift: 0,
+            },
+            ScalePipDraw {
+                slot: 2,
+                frame: 13,
+                lift: -3,
+            },
         ];
         let mut out = Vec::new();
         for class in [
@@ -736,7 +755,11 @@ mod tests {
             }
             assert_eq!(super::mark(mark, None, 14), Some((14, [0, 0])));
             assert_eq!(super::mark(mark, None, 0), Some((0, [0, 0])));
-            assert_eq!(super::mark(mark, None, MAX_SLOT_ARTS), None, "past the table");
+            assert_eq!(
+                super::mark(mark, None, MAX_SLOT_ARTS),
+                None,
+                "past the table"
+            );
         }
         assert_eq!(
             super::mark(Mark::SelfHeal, Some(HealthClass::Vehicle), 0x14),
@@ -759,6 +782,9 @@ mod tests {
         }
         let point = (-0.0f32, 12.5f32);
         let kept = shifted(point, [0, 0]);
-        assert_eq!((kept.0.to_bits(), kept.1.to_bits()), (point.0.to_bits(), point.1.to_bits()));
+        assert_eq!(
+            (kept.0.to_bits(), kept.1.to_bits()),
+            (point.0.to_bits(), point.1.to_bits())
+        );
     }
 }

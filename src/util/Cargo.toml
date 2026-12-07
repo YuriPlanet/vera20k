@@ -1,0 +1,68 @@
+[package]
+name = "vera20k-util"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+description = "VERA20k's shared utilities: configuration, native and fixed-point math, files, saves and logging"
+publish = false
+# The manifest sits in `src/util/` and the library root declares the `util`
+# module, so rustc names every file `src/util/...` and every test `util::...`,
+# as when this was a module of vera20k-core. The build script emits the test
+# group cfgs (tools/README.md, "Test groups") and the game's version, which
+# is the root manifest's: this package's own version is its own.
+build = "../util_build.rs"
+autobins = false
+autotests = false
+autoexamples = false
+autobenches = false
+
+[lib]
+path = "lib.rs"
+
+[package.metadata.test-groups]
+util = ["util"]
+
+[features]
+# Browser builds; vera20k-core forwards its own features of the same names.
+wasm = ["dep:web-time", "dep:js-sys"]
+wasm-net = ["wasm"]
+wasm-threads = ["wasm", "dep:wasm_sync"]
+# Log records for the browser dashboard (`util::logging`).
+telemetry = []
+# Test fixtures and helpers that other crates' tests share
+# (`util::test_fixture`); their dev-dependencies enable it.
+test-support = []
+# A focused test build (tools/README.md, "Test groups").
+test-focus = []
+tests-util = []
+
+[dependencies]
+glam = { workspace = true }
+fixed = { version = "1", features = ["serde"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+thiserror = { workspace = true }
+anyhow = { workspace = true }
+log = { workspace = true }
+
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
+tempfile = "=3.27.0"
+zip = { version = "=9.8.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+web-time = { version = "1", optional = true }
+# The browser's main thread may not block, so the locks a tick and the draw
+# share spin there (`util::sync`).
+wasm_sync = { version = "0.1.2", optional = true }
+js-sys = { version = "0.3", optional = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+# Native binary64 test values must survive their JSON decimal transport exactly.
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+
+[lints]
+workspace = true

@@ -10,7 +10,10 @@
 
 // Everything but the status parser is used only on Android; the module
 // builds everywhere so the parser's test runs on the host.
-#![cfg_attr(not(target_os = "android"), allow(dead_code))]
+#![cfg_attr(
+    not(target_os = "android"),
+    allow(dead_code, reason = "only the status parser runs off Android")
+)]
 
 /// `mallopt` options of bionic's `malloc.h`: `M_PURGE` (API 28) releases
 /// the allocator's free pages; `M_PURGE_ALL` (API 34) also empties the
