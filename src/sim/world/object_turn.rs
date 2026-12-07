@@ -1728,6 +1728,9 @@ impl Simulation {
         // Its garrisonable civilian buildings walk the Houses for the
         // Civilian-side one once between them (`CivilianSideHouse`).
         self.civilian_house_memo.begin();
+        // Its deaths count for the VERA commanders that saw them at its end
+        // (`vera_commander::KillWitnesses`).
+        self.kill_witnesses.begin();
         // A projectile's or warhead's name is first interned when something
         // fires it, and an anim's when it spawns; bind the names interned
         // since last frame, so a bullet's visits and hits and an anim's
@@ -2579,6 +2582,22 @@ impl Simulation {
         // its sight (`ext_modules::claims`).
         self.settle_module_seats(rules);
         self.civilian_house_memo.end();
+        {
+            let _area = crate::sim::frame_profile::area(crate::sim::frame_profile::phase::COMBAT);
+            let (kills, fallen) = self.kill_witnesses.take();
+            crate::sim::vera_commander::credit_witnessed_kills(
+                &self.substrate.entities,
+                &self.interner,
+                &self.house_alliances,
+                &self.session,
+                &mut self.houses,
+                self.map.resolved_terrain.as_ref(),
+                &self.power_states,
+                rules,
+                &kills,
+                &fallen,
+            );
+        }
         finish_batched_path_searches(&mut self.path_batch);
         finish_batched_scans(&mut self.scan_batch);
         end_turn_streams(&mut self.scenario_rng, *self.turn_streams);
