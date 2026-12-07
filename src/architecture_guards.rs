@@ -223,6 +223,10 @@ fn raw_ini_walks_have_pinned_production_callers() {
                 ("map/map_export.rs", 1),
                 // `[Colors]` entries copied into the processed registry.
                 ("rules/native_processing/pass_processor.rs", 1),
+                // Phobos `[AITargetTypes]`: each key is a type name whose
+                // comma-separated list keeps INI order, so no named reader
+                // can walk it.
+                ("rules/ruleset/loading.rs", 1),
             ],
         ),
         (

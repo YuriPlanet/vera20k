@@ -22,6 +22,8 @@ Um die Bedeutung eines Felds zu ändern, fügen Sie einen Speicherstand hinzu, d
 
 Das Layout `0x84A0D500` speichert den Phobos-Zustand für AutoDeath und PassengerDeletion: Schild und Platzierungsverlauf jedes Objekts, seine AutoDeath- und PassengerDeletion-Timer, seine Flags für ausstehenden Tod und Rückkehr beim Verlassen, die getrennten Limbo-Zähler jedes Hauses, den Verlauf der DigitalDisplay-Formen, den Invoker und das Invoker-Haus jeder Animation sowie die registrierten AutoDeath-Objekt-IDs der Szene. Eine Speicherung mit `0x914E4CE9` wird mit diesen Feldern leer oder ausgeschaltet konvertiert, so wie diese Spiele liefen; ihre vorhandenen Objekte, Häuser und Projektil-Fallback-Häuser behalten ihren gespeicherten Zustand.
 
+Das Layout `0xE22F31C7` speichert die Phobos-Vorgabe für Häuser und die Zugparameter der Teams: die `OnlyTargetHouseEnemy`-Überschreibung jedes Hauses (deaktiviert, fest aus oder an, oder ihr gespeicherter Zufallswert) und die `CloseEnough`-Distanz sowie den `MoveMissionEndStatus` jedes Teamskripts (0 Anführer, 1 ein beliebiges Mitglied, 2 alle Mitglieder). Eine Speicherung mit `0x84A0D500` wird mit deaktivierter Überschreibung und nicht gesetzter Distanz konvertiert, sodass diese Spiele die Hausvorgabe weiterhin aus dem teamweiten `OnlyTargetHouseEnemy=` und die Distanz aus `[General] CloseEnough=` bestimmen und die Ankunftsprüfung nur für den Anführer behalten. Ihre vorhandenen Objekte, Häuser und Teamskripte behalten ihren gespeicherten Zustand.
+
 Führen Sie mit diesem Befehl die Menü- und Kompatibilitätstests aus.
 
 ```sh

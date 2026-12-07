@@ -182,6 +182,15 @@ A `0x914E4CE9` save converts with each of those empty or off, as those games
 played; its existing objects, Houses and projectile fallback Houses keep their
 saved state.
 
+Layout `0xE22F31C7` stores the Phobos house force and team Move tuning: each
+House's `OnlyTargetHouseEnemy` override (disabled, forced off or on, or its
+stored random draw) and each team script's `CloseEnough` distance and
+`MoveMissionEndStatus` (0 leader, 1 any member, 2 all members). A `0x84A0D500`
+save converts with the override disabled and the distance unset, so those games
+keep deciding the house force from the team-level `OnlyTargetHouseEnemy=` and
+the distance from `[General] CloseEnough=`, and keep the leader-only arrival
+check. Its existing objects, Houses and team scripts keep their saved state.
+
 Run the menu and compatibility tests with this command.
 
 ```sh
