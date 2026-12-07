@@ -73,18 +73,23 @@ pub(crate) fn in_game_pointer(
                 renderer.render_width(screen) as i32,
                 renderer.render_height(screen) as i32,
             ];
+            let settings_dir = config
+                .game_config()
+                .map(|game| game.paths.settings_dir().to_path_buf());
             let finish = crate::app::dropship_screen::with_screen(
                 match_state,
                 process_assets,
                 audio,
                 |screen, keys, rules| {
-                    screen.pointer(
+                    let finish = screen.pointer(
                         [x.round() as i32, y.round() as i32],
                         size,
                         down,
                         keys,
                         rules,
-                    )
+                    );
+                    screen.save_layout(settings_dir.as_deref());
+                    finish
                 },
             )
             .unwrap_or(false);

@@ -231,6 +231,8 @@ pub struct DropshipLook {
     pub down_arrow_location: Option<[i32; 2]>,
     pub title: Option<String>,
     pub title_location: Option<[i32; 2]>,
+    /// VERA's position of the "Press SPACE" hint rectangle.
+    pub continue_location: Option<[i32; 2]>,
     pub pilot_light: Option<String>,
     pub pilot_light_location: Option<[i32; 2]>,
     pub row_lights: Option<Vec<String>>,
@@ -274,6 +276,7 @@ impl DropshipLook {
             down_arrow_location: point("DropshipDownArrowLocation"),
             title: name("DropshipTitle"),
             title_location: point("DropshipTitleLocation"),
+            continue_location: point("DropshipContinueLocation"),
             pilot_light: name("DropshipPilotLight"),
             pilot_light_location: point("DropshipPilotLightLocation"),
             row_lights: section
@@ -325,6 +328,7 @@ impl DropshipLook {
             down_arrow_location: self.down_arrow_location.or(below.down_arrow_location),
             title: pick(&self.title, &below.title),
             title_location: self.title_location.or(below.title_location),
+            continue_location: self.continue_location.or(below.continue_location),
             pilot_light: pick(&self.pilot_light, &below.pilot_light),
             pilot_light_location: self.pilot_light_location.or(below.pilot_light_location),
             row_lights: pick(&self.row_lights, &below.row_lights),

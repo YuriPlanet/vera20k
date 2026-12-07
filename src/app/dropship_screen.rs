@@ -91,6 +91,66 @@ enum Hit {
     Continue,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EditPart {
+    Slot(usize),
+    List(usize),
+    Title,
+    Pilot,
+    RowLight(usize),
+    Up,
+    Down,
+    Continue,
+}
+
+impl EditPart {
+    fn name(self) -> String {
+        match self {
+            Self::Slot(k) => format!("Slot {}.{}", k / 5 + 1, k % 5 + 1),
+            Self::List(i) => format!("List {}", i + 1),
+            Self::Title => "Title".into(),
+            Self::Pilot => "Pilot".into(),
+            Self::RowLight(i) => format!("Row light {}", i + 1),
+            Self::Up => "Up".into(),
+            Self::Down => "Down".into(),
+            Self::Continue => "Press SPACE".into(),
+        }
+    }
+
+    fn key(self) -> String {
+        match self {
+            Self::Slot(k) => format!("DropshipSlotLocation{}", k + 1),
+            Self::List(i) => format!("DropshipListCameoLocation{}", i + 1),
+            Self::Title => "DropshipTitleLocation".into(),
+            Self::Pilot => "DropshipPilotLightLocation".into(),
+            Self::RowLight(i) => format!("DropshipRowLightLocation{}", i + 1),
+            Self::Up => "DropshipUpArrowLocation".into(),
+            Self::Down => "DropshipDownArrowLocation".into(),
+            Self::Continue => "DropshipContinueLocation".into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EditButton {
+    Save,
+    Reset,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct EditGrab {
+    part: EditPart,
+    cursor: [i32; 2],
+    position: [i32; 2],
+}
+
+#[derive(Debug, Clone)]
+struct LayoutEdit {
+    before: DropshipScreenLayout,
+    grab: Option<EditGrab>,
+    button: Option<EditButton>,
+}
+
 impl DropshipScreenLayout {
     fn cameo_rect(&self, i: usize) -> [i32; 4] {
         if let Some([x, y]) = self.list_locations.get(i).copied().flatten() {
@@ -190,7 +250,10 @@ impl DropshipScreenLayout {
 }
 
 fn contains(r: [i32; 4], p: [i32; 2]) -> bool {
-    p[0] >= r[0] && p[1] >= r[1] && p[0] < r[0] + r[2] && p[1] < r[1] + r[3]
+    p[0] >= r[0]
+        && p[1] >= r[1]
+        && p[0] < r[0].saturating_add(r[2])
+        && p[1] < r[1].saturating_add(r[3])
 }
 
 /// The single right-edge strip from the local side's sidebar art.
@@ -377,6 +440,12 @@ pub(crate) struct DropshipScreen {
     /// The country's look and sound keys.
     pub(crate) look: crate::rules::phobos_dropship_loadout::DropshipLook,
     pub(crate) layout: DropshipScreenLayout,
+    /// Positions from the mod/map at screen opening, for Reset and INI diffs.
+    opened_layout: DropshipScreenLayout,
+    edit: Option<LayoutEdit>,
+    save_requested: bool,
+    edit_status: Option<String>,
+    edit_status_until_ms: u64,
     art: Option<Art>,
     opened_at_ms: u64,
     /// The DGREEN row lit by the last purchase, and when it started.
@@ -519,6 +588,10 @@ impl DropshipScreen {
                 layout.scroll_up = look.up_arrow_location.unwrap_or(layout.scroll_up);
                 layout.scroll_down = look.down_arrow_location.unwrap_or(layout.scroll_down);
                 layout.title = look.title_location.unwrap_or(layout.title);
+                if let Some([x, y]) = look.continue_location {
+                    layout.continue_button[0] = x;
+                    layout.continue_button[1] = y;
+                }
                 layout.pilot = look.pilot_light_location.unwrap_or(layout.pilot);
                 layout.list_locations = look.list_cameo_locations.to_vec();
                 layout.green_locations = look.row_light_locations;
@@ -534,7 +607,13 @@ impl DropshipScreen {
             committed_at_ms: 0,
             column: None,
             hangar_scale: 1,
+            opened_layout: DropshipScreenLayout::default(),
+            edit: None,
+            save_requested: false,
+            edit_status: None,
+            edit_status_until_ms: 0,
         };
+        screen.opened_layout = screen.layout.clone();
         // `DropshipStyle=Sidebar`, when the side's sidebar art is loaded.
         if runtime.resources.rules.general.dropship_sidebar
             && let Some((atlas, spec)) = sidebar
@@ -618,6 +697,240 @@ impl DropshipScreen {
         }
     }
 
+    fn edit_parts(&self) -> Vec<EditPart> {
+        let mut parts = (0..usize::from(self.draft.dropships()) * SLOTS_PER_DROPSHIP)
+            .map(EditPart::Slot)
+            .collect::<Vec<_>>();
+        if self.column.is_none() {
+            parts.extend((0..8).map(EditPart::List));
+            parts.extend([EditPart::Up, EditPart::Down]);
+        }
+        parts.extend([EditPart::Title, EditPart::Pilot]);
+        parts.extend((0..4).map(EditPart::RowLight));
+        parts.push(EditPart::Continue);
+        parts
+    }
+
+    fn part_position(&self, layout: &DropshipScreenLayout, part: EditPart) -> Option<[i32; 2]> {
+        Some(match part {
+            EditPart::Slot(k) => {
+                let [x, y, ..] = layout.slot_rect(usize::from(self.draft.dropships()), k)?;
+                [x, y]
+            }
+            EditPart::List(i) => {
+                let [x, y, ..] = layout.cameo_rect(i);
+                [x, y]
+            }
+            EditPart::Title => layout.title,
+            EditPart::Pilot => layout.pilot,
+            EditPart::RowLight(i) => layout.green_locations[i].unwrap_or([
+                layout.green[0],
+                layout.green[1] + i as i32 * layout.green_step,
+            ]),
+            EditPart::Up => layout.scroll_up,
+            EditPart::Down => layout.scroll_down,
+            EditPart::Continue => [layout.continue_button[0], layout.continue_button[1]],
+        })
+    }
+
+    fn set_part_position(&mut self, part: EditPart, at: [i32; 2]) {
+        match part {
+            EditPart::Slot(k) => self.layout.slot_locations[k] = Some(at),
+            EditPart::List(i) => self.layout.list_locations[i] = Some(at),
+            EditPart::Title => self.layout.title = at,
+            EditPart::Pilot => self.layout.pilot = at,
+            EditPart::RowLight(i) => self.layout.green_locations[i] = Some(at),
+            EditPart::Up => self.layout.scroll_up = at,
+            EditPart::Down => self.layout.scroll_down = at,
+            EditPart::Continue => self.layout.continue_button[..2].copy_from_slice(&at),
+        }
+    }
+
+    fn part_rect(&self, part: EditPart, origin: [i32; 2]) -> Option<[i32; 4]> {
+        let [x, y] = self.part_position(&self.layout, part)?;
+        let size = match part {
+            EditPart::Slot(_) => self.layout.slot_size,
+            EditPart::List(_) => self.layout.cameo_size,
+            EditPart::Title => [180, 24],
+            EditPart::Pilot | EditPart::RowLight(_) => [64, 48],
+            EditPart::Up | EditPart::Down => self.layout.scroll_size,
+            EditPart::Continue => [
+                self.layout.continue_button[2],
+                self.layout.continue_button[3],
+            ],
+        };
+        let scale = self.hangar_scale;
+        Some([
+            origin[0].saturating_add(x.saturating_mul(scale)),
+            origin[1].saturating_add(y.saturating_mul(scale)),
+            size[0].saturating_mul(scale),
+            size[1].saturating_mul(scale),
+        ])
+    }
+
+    fn edit_button_rect(&self, button: EditButton, origin: [i32; 2]) -> [i32; 4] {
+        let bg = self.size();
+        let width = if self.column.is_some() {
+            (self.layout.cameo_origin[0] - 12).clamp(0, bg[0])
+        } else {
+            bg[0]
+        };
+        let right = origin[0] + width * self.hangar_scale;
+        let bottom = origin[1] + bg[1] * self.hangar_scale;
+        [
+            right - if button == EditButton::Save { 116 } else { 62 },
+            bottom - 40,
+            50,
+            22,
+        ]
+    }
+
+    fn restore_positions(&mut self, source: &DropshipScreenLayout) {
+        self.layout.slot_locations = source.slot_locations;
+        self.layout.title = source.title;
+        self.layout.pilot = source.pilot;
+        self.layout.green_locations = source.green_locations;
+        self.layout.continue_button = source.continue_button;
+        if self.column.is_none() {
+            self.layout.list_locations = source.list_locations.clone();
+            self.layout.scroll_up = source.scroll_up;
+            self.layout.scroll_down = source.scroll_down;
+        }
+    }
+
+    /// The shared Edit Layout binding enters or cancels this screen's mode.
+    pub(crate) fn toggle_layout_edit(&mut self) {
+        // A live unit drag has already lifted a unit from the draft. Let its
+        // release settle before switching the pointer to layout editing.
+        if self.edit.is_none() && self.drag.as_ref().is_some_and(|drag| drag.active) {
+            return;
+        }
+        if let Some(edit) = self.edit.take() {
+            self.restore_positions(&edit.before);
+        } else if !self.committed {
+            self.pressed = None;
+            self.drag = None;
+            self.hovered_cameo = None;
+            self.hovered_slot = None;
+            self.edit = Some(LayoutEdit {
+                before: self.layout.clone(),
+                grab: None,
+                button: None,
+            });
+        }
+        self.edit_status = None;
+    }
+
+    pub(crate) fn editing_layout(&self) -> bool {
+        self.edit.is_some()
+    }
+
+    fn show_edit_status(&mut self, message: String) {
+        self.edit_status = Some(message);
+        self.edit_status_until_ms =
+            crate::app::match_runtime::frame_pacer::wall_clock_ms().saturating_add(5_000);
+    }
+
+    fn edit_pointer(&mut self, point: [i32; 2], origin: [i32; 2], down: Option<bool>) {
+        let buttons = [EditButton::Save, EditButton::Reset];
+        let hovered_button = buttons
+            .into_iter()
+            .find(|&button| contains(self.edit_button_rect(button, origin), point));
+        let hovered_part = self.edit_parts().into_iter().rev().find(|&part| {
+            self.part_rect(part, origin)
+                .is_some_and(|rect| contains(rect, point))
+        });
+        match down {
+            Some(true) => {
+                let grab = hovered_part.and_then(|part| {
+                    Some(EditGrab {
+                        part,
+                        cursor: point,
+                        position: self.part_position(&self.layout, part)?,
+                    })
+                });
+                if let Some(edit) = self.edit.as_mut() {
+                    edit.button = hovered_button;
+                    edit.grab = if hovered_button.is_none() { grab } else { None };
+                }
+            }
+            None => {
+                if let Some(grab) = self.edit.as_ref().and_then(|edit| edit.grab) {
+                    let scale = self.hangar_scale.max(1) as f64;
+                    let at = std::array::from_fn(|axis| {
+                        grab.position[axis].saturating_add(
+                            ((point[axis].saturating_sub(grab.cursor[axis])) as f64 / scale).round()
+                                as i32,
+                        )
+                    });
+                    self.set_part_position(grab.part, at);
+                }
+            }
+            Some(false) => {
+                if let Some(edit) = self.edit.as_mut() {
+                    let button = edit
+                        .button
+                        .take()
+                        .filter(|button| Some(*button) == hovered_button);
+                    edit.grab = None;
+                    match button {
+                        Some(EditButton::Save) => self.save_requested = true,
+                        Some(EditButton::Reset) => {
+                            let source = self.opened_layout.clone();
+                            self.restore_positions(&source);
+                            self.show_edit_status("Layout reset to map/mod positions".into());
+                        }
+                        None => {}
+                    }
+                }
+            }
+        }
+    }
+
+    fn layout_ini_text(&self) -> String {
+        let mut text = String::from("[General]\n");
+        for part in self.edit_parts() {
+            let now = self.part_position(&self.layout, part);
+            if now != self.part_position(&self.opened_layout, part)
+                && let Some([x, y]) = now
+            {
+                text.push_str(&format!("{}={x},{y}\n", part.key()));
+            }
+        }
+        text
+    }
+
+    /// Save only positions that differ from the mod/map defaults. An error
+    /// stays on the screen so the modder can retry without losing the drag.
+    pub(crate) fn save_layout(&mut self, settings_dir: Option<&std::path::Path>) {
+        if !std::mem::take(&mut self.save_requested) {
+            return;
+        }
+        let Some(dir) = settings_dir else {
+            self.show_edit_status("Could not save layout: settings folder unavailable".into());
+            log::warn!("Dropship layout could not be saved: settings folder unavailable");
+            return;
+        };
+        let path = dir.join("DropshipLayout.ini");
+        let result = crate::util::file_system::create_dir_all(dir).and_then(|()| {
+            crate::util::file_system::write(&path, self.layout_ini_text().as_bytes())
+        });
+        match result {
+            Ok(()) => {
+                self.show_edit_status(format!("Layout saved: {}", path.display()));
+                log::info!("Dropship layout saved to {}", path.display());
+                self.edit = None;
+            }
+            Err(error) => {
+                self.show_edit_status(format!("Could not save {}: {error}", path.display()));
+                log::warn!(
+                    "Dropship layout could not be saved to {}: {error}",
+                    path.display()
+                );
+            }
+        }
+    }
+
     /// One left-button message (`down`: `None` moves) at `point`. Returns
     /// whether it continues to the match.
     pub(crate) fn pointer(
@@ -631,6 +944,11 @@ impl DropshipScreen {
         use crate::app::ui_sound::UiSound;
         self.layout_for(size);
         let origin = self.origin(size);
+        self.cursor = point;
+        if self.edit.is_some() {
+            self.edit_pointer(point, origin, down);
+            return false;
+        }
         let hit = self.layout.hit(
             point,
             origin,
@@ -638,7 +956,6 @@ impl DropshipScreen {
             self.column.is_some(),
             usize::from(self.draft.dropships()),
         );
-        self.cursor = point;
         if self.committed {
             // Locked: hovering still shows the tooltip.
             self.hovered_cameo = None;
@@ -778,7 +1095,10 @@ impl DropshipScreen {
         keys: &crate::sim::dropship_loadout::DropshipLoadouts,
         rules: &crate::rules::ruleset::RuleSet,
     ) {
-        if self.committed || self.drag.as_ref().is_some_and(|drag| drag.active) {
+        if self.committed
+            || self.edit.is_some()
+            || self.drag.as_ref().is_some_and(|drag| drag.active)
+        {
             return;
         }
         self.layout_for(size);
@@ -808,7 +1128,7 @@ impl DropshipScreen {
         keys: &crate::sim::dropship_loadout::DropshipLoadouts,
         rules: &crate::rules::ruleset::RuleSet,
     ) {
-        if self.committed {
+        if self.committed || self.edit.is_some() {
             return;
         }
         self.selected = None;
@@ -819,6 +1139,9 @@ impl DropshipScreen {
 
     /// The wheel or the arrow keys scroll the list a row (two pictures).
     pub(crate) fn wheel(&mut self, lines: f32, size: [i32; 2]) {
+        if self.edit.is_some() {
+            return;
+        }
         self.layout_for(size);
         if lines > 0.0 {
             self.scroll(-1);
@@ -828,6 +1151,9 @@ impl DropshipScreen {
     }
 
     pub(crate) fn arrow(&mut self, up: bool, size: [i32; 2]) {
+        if self.edit.is_some() {
+            return;
+        }
         self.layout_for(size);
         self.scroll(if up { -1 } else { 1 });
         self.sound = Some(crate::app::ui_sound::UiSound::GuiTab);
@@ -891,7 +1217,7 @@ pub(crate) fn commit(match_state: &mut crate::app::match_runtime::state::MatchSt
     let Some(screen) = match_state.dropship_screen.as_ref() else {
         return false;
     };
-    if screen.committed {
+    if screen.committed || screen.editing_layout() {
         return false;
     }
     let Some(runtime) = match_state.sim_runtime.runtime() else {
@@ -1168,9 +1494,19 @@ fn filled(out: &mut Vec<SpriteInstance>, r: [i32; 4], tint: [f32; 3], alpha: f32
 
 fn outline(out: &mut Vec<SpriteInstance>, r: [i32; 4], tint: [f32; 3]) {
     filled(out, [r[0], r[1], r[2], 1], tint, 1.0);
-    filled(out, [r[0], r[1] + r[3] - 1, r[2], 1], tint, 1.0);
+    filled(
+        out,
+        [r[0], r[1].saturating_add(r[3].saturating_sub(1)), r[2], 1],
+        tint,
+        1.0,
+    );
     filled(out, [r[0], r[1], 1, r[3]], tint, 1.0);
-    filled(out, [r[0] + r[2] - 1, r[1], 1, r[3]], tint, 1.0);
+    filled(
+        out,
+        [r[0].saturating_add(r[2].saturating_sub(1)), r[1], 1, r[3]],
+        tint,
+        1.0,
+    );
 }
 
 fn shifted(r: [i32; 4], origin: [i32; 2]) -> [i32; 4] {
@@ -1244,6 +1580,8 @@ pub(crate) fn render(
     let mut tip_box = Vec::new();
     let mut texts = Vec::new();
     let mut tip_texts = Vec::new();
+    let mut edit_fills = Vec::new();
+    let mut edit_texts = Vec::new();
     let background = shifted([0, 0, bg[0], bg[1]], origin);
     // `DropshipStyle=Sidebar`: one strip beside the cropped hangar.
     let column = screen.column.as_ref();
@@ -1497,8 +1835,12 @@ pub(crate) fn render(
         &mut texts,
         renderer,
         &hint,
-        origin[0] + (bg[0] - 175) / 2 - hint_width / 2,
-        origin[1] + bg[1] - 15,
+        origin[0]
+            .saturating_add(layout.continue_button[0])
+            .saturating_add((layout.continue_button[2] - hint_width) / 2),
+        origin[1]
+            .saturating_add(layout.continue_button[1])
+            .saturating_add(2),
         if column.is_some()
             && !screen.committed
             && layout.hit(
@@ -1518,15 +1860,20 @@ pub(crate) fn render(
     // VERA: the wait, read from the synchronized loadout phase online. The
     // status sits at the bottom left; online, each player's name has a
     // ready mark in the list above it.
-    let status = match wait(&state.match_state, now) {
-        Some(Wait::Choosing(Some(seconds))) => Some(format!("Choose your units: {seconds}")),
-        Some(Wait::Others { pending, seconds }) => Some(match seconds {
-            Some(seconds) => format!("Ready, waiting for {pending} players: {seconds}"),
-            None => format!("Ready, waiting for {pending} players"),
-        }),
-        Some(Wait::Starting(seconds)) => Some(format!("Starting in {seconds}")),
-        _ => None,
-    };
+    let status = screen
+        .edit_status
+        .as_ref()
+        .filter(|_| now < screen.edit_status_until_ms)
+        .cloned()
+        .or_else(|| match wait(&state.match_state, now) {
+            Some(Wait::Choosing(Some(seconds))) => Some(format!("Choose your units: {seconds}")),
+            Some(Wait::Others { pending, seconds }) => Some(match seconds {
+                Some(seconds) => format!("Ready, waiting for {pending} players: {seconds}"),
+                None => format!("Ready, waiting for {pending} players"),
+            }),
+            Some(Wait::Starting(seconds)) => Some(format!("Starting in {seconds}")),
+            _ => None,
+        });
     if let Some(status) = status {
         text(
             &mut texts,
@@ -1594,6 +1941,7 @@ pub(crate) fn render(
             .and_then(|k| screen.draft.slots().get(k).cloned().flatten())
     });
     if drag.is_none()
+        && screen.edit.is_none()
         && let (Some(ty), Some(keys), Some(rules)) = (hovered, keys, rules)
     {
         tooltip(
@@ -1612,6 +1960,43 @@ pub(crate) fn render(
                 [origin[0], origin[1], bg[0], bg[1]]
             },
         );
+    }
+    if screen.edit.is_some() {
+        for part in screen.edit_parts() {
+            if let Some(rect) = screen.part_rect(part, origin) {
+                outline(&mut edit_fills, rect, YELLOW);
+                let name = part.name();
+                let label_width = renderer.bit_font.text_width(&name) as i32 + 4;
+                let label_height = renderer.bit_font.cell_height() as i32 + 2;
+                filled(
+                    &mut edit_fills,
+                    [rect[0], rect[1], label_width, label_height],
+                    [0.0; 3],
+                    0.85,
+                );
+                text(
+                    &mut edit_texts,
+                    renderer,
+                    &name,
+                    rect[0] + 2,
+                    rect[1] + 1,
+                    YELLOW,
+                );
+            }
+        }
+        for (button, label) in [(EditButton::Save, "Save"), (EditButton::Reset, "Reset")] {
+            let rect = screen.edit_button_rect(button, origin);
+            filled(&mut edit_fills, rect, [0.08, 0.12, 0.15], 1.0);
+            outline(&mut edit_fills, rect, YELLOW);
+            text(
+                &mut edit_texts,
+                renderer,
+                label,
+                rect[0] + 5,
+                rect[1] + 4,
+                YELLOW,
+            );
+        }
     }
     let mut draws = Vec::new();
     draws.push(TexturedDraw {
@@ -1661,6 +2046,14 @@ pub(crate) fn render(
     draws.push(TexturedDraw {
         texture: renderer.bit_font.atlas(),
         instances: tip_texts,
+    });
+    draws.push(TexturedDraw {
+        texture: renderer.status_screen_fill(),
+        instances: edit_fills,
+    });
+    draws.push(TexturedDraw {
+        texture: renderer.bit_font.atlas(),
+        instances: edit_texts,
     });
     // ShowCursor at the Ares 0x4B769B hook: offer the shell image to the
     // window system, or paint mouse.sha in the frame when it cannot take it.
@@ -2048,6 +2441,11 @@ mod tests {
             drag: None,
             sound: None,
             layout: DropshipScreenLayout::default(),
+            opened_layout: DropshipScreenLayout::default(),
+            edit: None,
+            save_requested: false,
+            edit_status: None,
+            edit_status_until_ms: 0,
             look: Default::default(),
             named_sound: None,
             art: None,
@@ -2258,5 +2656,113 @@ mod tests {
         assert_eq!(s.selected.as_ref().map(|ty| ty.id.as_str()), Some("MTNK"));
         assert!(!s.pointer(hint, size, Some(true), &keys, &rules));
         assert!(s.pointer(hint, size, Some(false), &keys, &rules));
+    }
+
+    #[test]
+    fn layout_drag_uses_hangar_pixels_and_escape_restores_positions() {
+        let (mut s, keys, rules) = screen(2000);
+        s.column = Some(SidebarColumn::new(
+            stock_sidebar_art(),
+            crate::ui::sidebar::SidebarChromeLayoutSpec::stock(),
+        ));
+        let size = [1920, 1080];
+        s.layout_for(size);
+        assert_eq!(s.hangar_scale, 2);
+        let origin = s.origin(size);
+        let before = s.layout.slot_rect(2, 0).unwrap();
+        let start = [
+            origin[0] + 2 * (before[0] + 5),
+            origin[1] + 2 * (before[1] + 5),
+        ];
+        s.toggle_layout_edit();
+        let list_cell = [size[0] - 168 + 30, 40];
+        s.pointer(list_cell, size, Some(true), &keys, &rules);
+        s.pointer(list_cell, size, Some(false), &keys, &rules);
+        assert_eq!(ids(&s)[0], None);
+        s.pointer(start, size, Some(true), &keys, &rules);
+        s.pointer([start[0] + 10, start[1] - 5], size, None, &keys, &rules);
+        s.pointer(
+            [start[0] + 10, start[1] - 5],
+            size,
+            Some(false),
+            &keys,
+            &rules,
+        );
+        assert_eq!(
+            s.layout.slot_locations[0],
+            Some([before[0] + 5, before[1] - 3])
+        );
+        assert_eq!(ids(&s)[0], None);
+        s.toggle_layout_edit(); // Esc follows this cancellation path.
+        assert_eq!(s.layout.slot_rect(2, 0), Some(before));
+    }
+
+    #[test]
+    fn saved_layout_round_trips_only_changed_slot_and_continue_hint() {
+        let (mut s, keys, rules) = screen(2000);
+        s.toggle_layout_edit();
+        let start = SLOT_0;
+        s.pointer(start, SIZE, Some(true), &keys, &rules);
+        s.pointer([start[0] + 10, start[1] - 5], SIZE, None, &keys, &rules);
+        s.pointer(
+            [start[0] + 10, start[1] - 5],
+            SIZE,
+            Some(false),
+            &keys,
+            &rules,
+        );
+        let hint = [
+            s.layout.continue_button[0] + 5,
+            s.layout.continue_button[1] + 5,
+        ];
+        s.pointer(hint, SIZE, Some(true), &keys, &rules);
+        s.pointer([hint[0] + 7, hint[1] - 3], SIZE, None, &keys, &rules);
+        s.pointer([hint[0] + 7, hint[1] - 3], SIZE, Some(false), &keys, &rules);
+        let dir = std::env::temp_dir().join(format!(
+            "vera-dropship-layout-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let save = s.edit_button_rect(EditButton::Save, [0, 0]);
+        let click = [save[0] + 4, save[1] + 4];
+        s.pointer(click, SIZE, Some(true), &keys, &rules);
+        s.pointer(click, SIZE, Some(false), &keys, &rules);
+        s.save_layout(Some(&dir));
+        let path = dir.join("DropshipLayout.ini");
+        let text = crate::util::file_system::read_to_string(&path).unwrap();
+        assert_eq!(
+            text,
+            "[General]\nDropshipSlotLocation1=63,64\nDropshipContinueLocation=149,380\n"
+        );
+        let look = crate::rules::phobos_dropship_loadout::DropshipLoadoutRules::from_ini(
+            &IniFile::from_str(&text),
+        )
+        .look("Americans");
+        assert_eq!(look.slot_locations[0], Some([63, 64]));
+        assert_eq!(look.continue_location, Some([149, 380]));
+        crate::util::file_system::remove_file(&path).unwrap();
+        std::fs::remove_dir(&dir).unwrap();
+    }
+
+    #[test]
+    fn reset_restores_opened_positions_without_leaving_edit_mode() {
+        let (mut s, keys, rules) = screen(2000);
+        s.toggle_layout_edit();
+        s.pointer(SLOT_0, SIZE, Some(true), &keys, &rules);
+        s.pointer([SLOT_0[0] + 10, SLOT_0[1]], SIZE, None, &keys, &rules);
+        s.pointer(
+            [SLOT_0[0] + 10, SLOT_0[1]],
+            SIZE,
+            Some(false),
+            &keys,
+            &rules,
+        );
+        assert_eq!(s.layout.slot_locations[0], Some([63, 69]));
+        let reset = s.edit_button_rect(EditButton::Reset, [0, 0]);
+        let click = [reset[0] + 4, reset[1] + 4];
+        s.pointer(click, SIZE, Some(true), &keys, &rules);
+        s.pointer(click, SIZE, Some(false), &keys, &rules);
+        assert!(s.editing_layout());
+        assert_eq!(s.layout_ini_text(), "[General]\n");
     }
 }

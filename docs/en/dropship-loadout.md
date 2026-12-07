@@ -222,6 +222,23 @@ list. A mod sets it once in its `rulesmd.ini`; a mode INI or a map's
 - The art follows the side's sidebar (Allied, Soviet or Yuri, and a mod's
   own); without it the classic screen opens.
 
+## Editing the layout
+
+On the loadout screen, press the **Edit Layout** key (Ctrl+Alt+E by default)
+to outline the parts you can move. Drag a labelled part to place it. Unit
+picks are frozen while editing. **Save** writes the changed positions to
+`DropshipLayout.ini` in the player's settings folder; copy its `[General]`
+keys into a mod or map INI to ship the layout. **Reset** restores the
+positions supplied by the mod and map so you can save that result. **Esc** or
+the Edit Layout key again leaves without saving and restores the positions
+from when editing began.
+
+In Classic style, slots, list cells, arrows, title, pilot light, row lights
+and the "Press SPACE" line can move. In Sidebar style, the sidebar list cells
+and arrows stay in the sidebar column; the hangar parts can move. Saved `x,y`
+coordinates are hangar pixels at 1× scale, even when the sidebar hangar is
+shown larger. The hint line uses `DropshipContinueLocation`.
+
 ## Multiplayer
 
 - The screen opens in campaign, skirmish and online games. Offline, Space
@@ -327,6 +344,7 @@ Phobos numbers them from 0.
 | `DropshipUpArrow`, `DropshipUpArrowLocation` | `.UpArrow`, `.UpArrowPCX`, `.UpArrowLocation` | `DROPUP.SHP`, none, under the list |
 | `DropshipDownArrow`, `DropshipDownArrowLocation` | `.DownArrow`, ... | `DROPDOWN.SHP`, none, under the list |
 | `DropshipTitle`, `DropshipTitleLocation` | `.Loadout`, `.LoadoutPCX`, `.LoadoutLocation` | `LOADOUT.SHP`, none, `45,2` |
+| `DropshipContinueLocation` | none | `142,383`, the corner of the "Press SPACE" hint rectangle |
 | `DropshipPilotLight`, `DropshipPilotLightLocation` | `.PilotLit`, `.PilotLitPCX`, `.PilotLitLocation` | `PILOTLIT.SHP`, none, `284,151` |
 | `DropshipRowLights`, `DropshipRowLightLocation1..4` | `.DGreenList`, `.DGreenListPCX`, `.DGreenAnimationsCount`, `.DGreenLocationN` | `DGREEN1..4.SHP`, none, 4, `371,10` + 50 per row |
 | `DropshipListCameoLocation1..8` | `.SidebarCameosCount`, `.SidebarCameoLocationN` | 8, the TS grid |

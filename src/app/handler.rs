@@ -2136,6 +2136,49 @@ impl App {
         let menu = state.match_state.menus.in_game_menu();
         match screen {
             ScreenPage::InGameShell(InGameMenuState::DropshipLoadout) => {
+                // This page consumes keys before the normal match dispatcher.
+                // Resolve the same player binding that dispatches LayoutEdit
+                // in a match, including remapped keys.
+                if fresh_press {
+                    let unmodified = event.key_without_modifiers();
+                    let key = crate::app::input::hotkeys::binding_logical_key(
+                        &event.logical_key,
+                        &unmodified,
+                        event.location,
+                    );
+                    let resolution = state.match_state.input.hotkey_bindings.resolve_event(
+                        key,
+                        event.location,
+                        state.platform.modifiers.live(),
+                    );
+                    if resolution
+                        == crate::app::input::hotkeys::HotkeyResolution::Command(
+                            HotkeyCommand::LayoutEdit,
+                        )
+                    {
+                        if let Some(screen) = state
+                            .match_state
+                            .match_presentation
+                            .dropship_screen
+                            .as_mut()
+                        {
+                            screen.toggle_layout_edit();
+                        }
+                        return;
+                    }
+                }
+                if let Some(screen) = state
+                    .match_state
+                    .match_presentation
+                    .dropship_screen
+                    .as_mut()
+                    && screen.editing_layout()
+                {
+                    if is_escape {
+                        screen.toggle_layout_edit();
+                    }
+                    return;
+                }
                 // PR 2270: Esc sells everything, the arrow keys scroll.
                 if fresh_press
                     && matches!(
