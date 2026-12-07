@@ -17,9 +17,16 @@
 //! Start_Scenario's call of `Dropship_Screen` and resumes at `0x00683D9C`; its
 //! `OpenAtStart` and `StartingDropships` decide whether the screen opens.
 //!
-//! Not ported yet: the SuperWeapon keys, the per-ship lists (fixed and initial
-//! units, `AllowableUnitsN`), carriers, art, position, palette, theme, EVA and
-//! sound keys (docs/en/phobos-dropship-loadout.md).
+//! VERA reads the same settings under plain names that leave Phobos off
+//! (`DropshipCount`, `DropshipMoney`, `DropshipCostMultiplier`,
+//! `DropshipOpenAtStart`, `DropshipAddUnusedMoney`) from `[General]` of the
+//! rules, mode INI and map, and from a country's section. A VERA name beats
+//! its Phobos alias at the same level, and a country beats `[General]`
+//! (docs/en/dropship-loadout.md, "VERA keys").
+//!
+//! Paused until PR 2270 merges: the SuperWeapon keys, the per-ship lists
+//! (fixed and initial units, `AllowableUnitsN`), carriers, art, position,
+//! palette, theme, EVA and sound keys (docs/en/phobos-dropship-loadout.md).
 
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
@@ -32,6 +39,15 @@ const MONEY: &str = "DropshipLoadout.Money";
 const COST_MULTIPLIER: &str = "DropshipLoadout.CostMultiplier";
 const OPEN_AT_START: &str = "DropshipLoadout.OpenAtStart";
 const ADD_UNUSED_MONEY: &str = "DropshipLoadout.AddUnusedMoneyToPlayer";
+
+/// The VERA names of the same five keys, in that order.
+const VERA_KEYS: [&str; 5] = [
+    "DropshipCount",
+    "DropshipMoney",
+    "DropshipCostMultiplier",
+    "DropshipOpenAtStart",
+    "DropshipAddUnusedMoney",
+];
 
 /// One layer's values: `[Basic]`, or a country's overrides. `None` is an
 /// absent key, which leaves the layer below (Phobos's nullable reads).
@@ -70,6 +86,19 @@ impl DropshipLoadoutLayer {
             add_unused_money_to_player: phobos_read(|| {
                 present(ADD_UNUSED_MONEY).then(|| section.read_bool(ADD_UNUSED_MONEY, false))
             }),
+        }
+    }
+
+    /// The VERA names in `section`: plain reads, so Phobos stays off.
+    fn read_vera(section: &IniSection) -> Self {
+        let [count, money, multiplier, open, unused] = VERA_KEYS;
+        let present = |key: &str| section.is_present(key);
+        Self {
+            starting_dropships: present(count).then(|| section.read_int(count, 0)),
+            money: present(money).then(|| section.read_int(money, -1)),
+            cost_multiplier: present(multiplier).then(|| section.read_double(multiplier, 1.0)),
+            open_at_start: present(open).then(|| section.read_bool(open, true)),
+            add_unused_money_to_player: present(unused).then(|| section.read_bool(unused, false)),
         }
     }
 
@@ -116,12 +145,19 @@ impl DropshipLoadoutLayer {
     }
 }
 
-/// `[Basic]` and every country section that sets one of the keys.
+/// `[Basic]` and every country section that sets one of the keys, under
+/// their Phobos names, and `[General]` and the countries under VERA's.
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct DropshipLoadoutRules {
     basic: DropshipLoadoutLayer,
     /// Upper-cased country ID to its own keys; only countries that set one.
     countries: BTreeMap<String, DropshipLoadoutLayer>,
+    /// The VERA names in `[General]`.
+    #[serde(default)]
+    general: DropshipLoadoutLayer,
+    /// The VERA names in country sections; only countries that set one.
+    #[serde(default)]
+    vera_countries: BTreeMap<String, DropshipLoadoutLayer>,
 }
 
 impl DropshipLoadoutRules {
@@ -130,7 +166,7 @@ impl DropshipLoadoutRules {
             .section("Basic")
             .map(DropshipLoadoutLayer::read)
             .unwrap_or_default();
-        let countries = ini
+        let country_names: Vec<String> = ini
             .section("Countries")
             .into_iter()
             .flat_map(|registry| {
@@ -138,13 +174,49 @@ impl DropshipLoadoutRules {
                     .keys()
                     .map(|key| registry.read_string(key, "", 0x80))
             })
-            .filter_map(|name| {
-                let layer = DropshipLoadoutLayer::read(ini.section(&name)?);
-                (layer != DropshipLoadoutLayer::default())
-                    .then(|| (name.to_ascii_uppercase(), layer))
-            })
             .collect();
-        Self { basic, countries }
+        let by_country = |read: fn(&IniSection) -> DropshipLoadoutLayer| {
+            country_names
+                .iter()
+                .filter_map(|name| {
+                    let layer = read(ini.section(name)?);
+                    (layer != DropshipLoadoutLayer::default())
+                        .then(|| (name.to_ascii_uppercase(), layer))
+                })
+                .collect()
+        };
+        Self {
+            basic,
+            countries: by_country(DropshipLoadoutLayer::read),
+            general: ini
+                .section("General")
+                .map(DropshipLoadoutLayer::read_vera)
+                .unwrap_or_default(),
+            vera_countries: by_country(DropshipLoadoutLayer::read_vera),
+        }
+    }
+
+    /// The scenario's settings: VERA's `[General]` names over the Phobos
+    /// `[Basic]` ones, which count only while Phobos plays.
+    pub fn scenario(&self, phobos: bool) -> DropshipLoadoutLayer {
+        let basic = if phobos {
+            self.basic
+        } else {
+            DropshipLoadoutLayer::default()
+        };
+        self.general.over(basic)
+    }
+
+    /// A player of `country`'s settings: its VERA names, its Phobos names
+    /// (while Phobos plays), then [`Self::scenario`].
+    pub fn country(&self, country: &str, phobos: bool) -> DropshipLoadoutLayer {
+        let key = country.to_ascii_uppercase();
+        let own = self.vera_countries.get(&key).copied().unwrap_or_default();
+        let alias = phobos
+            .then(|| self.countries.get(&key).copied())
+            .flatten()
+            .unwrap_or_default();
+        own.over(alias).over(self.scenario(phobos))
     }
 
     /// The `[Basic]` keys.
@@ -170,6 +242,15 @@ impl DropshipLoadoutRules {
         for (name, layer) in &self.countries {
             name.hash(hasher);
             layer.hash_into(hasher);
+        }
+        // VERA's names; absent, the digest stays as before.
+        if self.general != DropshipLoadoutLayer::default() || !self.vera_countries.is_empty() {
+            b"vera-dropship-loadout-v1".hash(hasher);
+            self.general.hash_into(hasher);
+            for (name, layer) in &self.vera_countries {
+                name.hash(hasher);
+                layer.hash_into(hasher);
+            }
         }
     }
 }
@@ -199,5 +280,21 @@ mod tests {
         assert_eq!(american.budget(), Some(500));
         assert_eq!(american.cost_multiplier(), 2.0);
         assert_eq!(rules.for_country("Russians").budget(), Some(1000));
+    }
+
+    #[test]
+    fn vera_names_beat_their_phobos_aliases_and_count_without_phobos() {
+        let rules = DropshipLoadoutRules::from_ini(&IniFile::from_str(
+            "[Countries]\n0=Americans\n1=Russians\n[Americans]\nDropshipMoney=500\n\
+             DropshipLoadout.Money=9\n[Russians]\nSide=Nod\n[Basic]\nDropshipLoadout.Money=1000\n\
+             [General]\nDropshipMoney=700\nDropshipCostMultiplier=2\n",
+        ));
+        // Phobos off: only the VERA names count.
+        assert_eq!(rules.country("Americans", false).budget(), Some(500));
+        assert_eq!(rules.country("Russians", false).budget(), Some(700));
+        assert_eq!(rules.scenario(false).cost_multiplier(), 2.0);
+        // Phobos on: the aliases fill what the VERA names leave.
+        assert_eq!(rules.country("Americans", true).budget(), Some(500));
+        assert_eq!(rules.scenario(true).budget(), Some(700));
     }
 }

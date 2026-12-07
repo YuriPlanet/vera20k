@@ -222,14 +222,15 @@ impl DropshipLoadouts {
         rules: &RuleSet,
         house_types: &[(InternedId, &str)],
     ) -> Self {
-        let phobos = rules.phobos_dropship_loadout();
-        let scenario = LoadoutSettings::of(basic.starting_dropships, phobos.map(|p| *p.basic()));
+        let keys = rules.dropship_loadout();
+        let phobos = rules.phobos();
+        let scenario = LoadoutSettings::of(basic.starting_dropships, Some(keys.scenario(phobos)));
         let house_settings = house_types
             .iter()
             .filter_map(|&(house, country)| {
                 let settings = LoadoutSettings::of(
                     basic.starting_dropships,
-                    Some(phobos?.for_country(country)),
+                    Some(keys.country(country, phobos)),
                 );
                 (settings != scenario).then_some((house, settings))
             })

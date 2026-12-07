@@ -1999,6 +1999,13 @@ impl RuleSet {
         })
     }
 
+    /// The dropship loadout settings under VERA's and Phobos's names
+    /// ([`crate::rules::phobos_dropship_loadout`]); the Phobos names count only
+    /// while Phobos plays.
+    pub fn dropship_loadout(&self) -> &crate::rules::phobos_dropship_loadout::DropshipLoadoutRules {
+        &self.dropship_loadout
+    }
+
     /// Phobos `[Basic] DropshipLoadout.*` keys, while Phobos plays.
     pub fn phobos_dropship_loadout(
         &self,

@@ -234,7 +234,12 @@ unlimited. Each player sees only the units their country owns.
 
 ## Planned VERA keys (draft for review)
 
-> Draft: not implemented yet. Every Phobos pull request 2270 key (FS-21,
+> Implemented so far: `DropshipCount`, `DropshipMoney`,
+> `DropshipCostMultiplier`, `DropshipOpenAtStart` and `DropshipAddUnusedMoney`
+> (in `[General]` and country sections), and the online wait keys. The rest
+> of this list is still a plan.
+>
+> Every Phobos pull request 2270 key (FS-21,
 > "Dropship Loadout") gets a plain VERA20K name that works without Phobos.
 > The Phobos `DropshipLoadout.*` names stay as aliases: they still switch
 > Phobos on and act as before. When both are set, the VERA name wins.
