@@ -75,7 +75,7 @@ You need your own copy of Yuri's Revenge.
 
 - **Windows:** run the `-setup.exe`. If SmartScreen warns, click More info, then Run anyway.
 - **macOS:** open the `macos-arm64.dmg` (Apple Silicon) or `macos-x64.dmg` (Intel) and drag VERA20K into Applications.
-- **Linux:** make the `.AppImage` executable and start it.
+- **Linux:** make the `linux-x64.AppImage` (most PCs) or `linux-arm64.AppImage` (64-bit ARM, such as a Raspberry Pi 5) executable and start it.
 EOF
   echo
   echo "Source code is free software under the [GNU GPL version 3]($repo_url/blob/$COMMIT/LICENSE-GPL) (see [LEGAL.md]($repo_url/blob/$COMMIT/LEGAL.md))."
