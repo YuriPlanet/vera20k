@@ -25,9 +25,9 @@ Level=0.032
 [Waypoints]
 0=100060
 1=60100
-2=100066
-3=60106
-4=42042
+8=100066
+9=60106
+10=42042
 
 [Terrain]
 19092=TREE10
@@ -3233,13 +3233,13 @@ Name=Dropship
 
 [SCDS]
 Name=Dropship landing A
-0=3,2
-1=8,2
+0=3,8
+1=8,8
 
 [SCDB]
 Name=Dropship landing B
-0=3,3
-1=8,3
+0=3,9
+1=8,9
 
 [TeamTypes]
 0=TTDS
@@ -3250,7 +3250,7 @@ Name=Dropship A
 House=<Player @ A>
 TaskForce=TFDS
 Script=SCDS
-Waypoint=E
+Waypoint=K
 Max=5
 Priority=5
 TransportsReturnOnUnload=yes
@@ -3260,7 +3260,7 @@ Name=Dropship B
 House=<Player @ B>
 TaskForce=TFDS
 Script=SCDB
-Waypoint=E
+Waypoint=K
 Max=5
 Priority=5
 TransportsReturnOnUnload=yes

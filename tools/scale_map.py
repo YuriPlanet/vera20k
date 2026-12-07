@@ -790,14 +790,15 @@ PowerPlantEnhancer.MaxCount=2
         # Each start gets its own team, landing six cells right of that start:
         # a skirmish or online match seats either player at either start.
         # Action 7 creates the team at its TeamType waypoint, so both come in
-        # from the neutral top edge (waypoint 4), never over a base.
+        # from the neutral top edge (waypoint 10), never over a base. Waypoints
+        # 0-7 are start positions, so the scene's own cells are 8 and up.
         landings = [(x + 6, y) for x, y in start_cells]
         entry = ((size + 4) // 2, (size + 4) // 2)
         if not all(in_diamond(size, *cell) for cell in [*landings, entry]):
             raise ValueError('dropship scene needs six clear cells right of each start')
         name = 'VERA Dropship Loadout Test'
         home_cell = 'HomeCell=0\n'
-        battle_waypoints = {2: landings[0], 3: landings[1], 4: entry}
+        battle_waypoints = {8: landings[0], 9: landings[1], 10: entry}
         basic_extra = ('StartingDropships=2\n'
                        'AllowableUnits=E1,E2,GGI,MTNK,HTNK,FV\n'
                        'AllowableUnitMaximums=3,3,2\n'
@@ -845,13 +846,13 @@ Name=Dropship
 
 [SCDS]
 Name=Dropship landing A
-0=3,2
-1=8,2
+0=3,8
+1=8,8
 
 [SCDB]
 Name=Dropship landing B
-0=3,3
-1=8,3
+0=3,9
+1=8,9
 
 [TeamTypes]
 0=TTDS
@@ -862,7 +863,7 @@ Name=Dropship A
 House=<Player @ A>
 TaskForce=TFDS
 Script=SCDS
-Waypoint=E
+Waypoint=K
 Max=5
 Priority=5
 TransportsReturnOnUnload=yes
@@ -872,7 +873,7 @@ Name=Dropship B
 House=<Player @ B>
 TaskForce=TFDS
 Script=SCDB
-Waypoint=E
+Waypoint=K
 Max=5
 Priority=5
 TransportsReturnOnUnload=yes

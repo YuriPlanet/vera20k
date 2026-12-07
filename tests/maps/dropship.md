@@ -26,12 +26,12 @@ python -m tools.run_test_map dropship --interactive
 | `AllowableUnitMaximums` | `3,3,2`: GI and Conscript 3, Guardian GI 2, the rest unlimited (padded) |
 | `DropshipLoadout.Money` | `6000`, a budget separate from the house's money |
 | `VDROP` | `IsDropship=yes`, `Passengers=5`, Black Eagle art |
-| `TTDS`, `TTDB` | `<Player @ A>`'s and `<Player @ B>`'s teams: one `VDROP` each, from waypoint 4, script move to waypoint 2 (A) or 3 (B) then unload |
+| `TTDS`, `TTDB` | `<Player @ A>`'s and `<Player @ B>`'s teams: one `VDROP` each, from waypoint 10, script move to waypoint 8 (A) or 9 (B) then unload |
 | `RDS1`, `RDS2` | elapsed 3 s and 40 s: action 7, reinforce `TTDS` and `TTDB` |
 | `AMCV` | the human player's, six cells left of start 0 |
 
-Waypoints 2 and 3, the landing cells, are six cells right of starts 0 and 1.
-Both teams' own waypoint is 4, on the top edge away from both bases: action 7
+Waypoints 8 and 9, the landing cells, are six cells right of starts 0 and 1
+(waypoints 0 to 7 are start positions). Both teams' own waypoint is 10, on the top edge away from both bases: action 7
 creates a team at that waypoint, so a team starting at the other player's
 start would appear over the enemy base and be shot down in a skirmish.
 

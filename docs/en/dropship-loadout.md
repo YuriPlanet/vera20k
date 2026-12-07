@@ -114,7 +114,9 @@ beside that start, and fire all of them from the same trigger: any player
 can sit at any start, and each must get their own dropship. The team's
 `Waypoint=` is where the dropship appears (the reinforcement creates the
 team there), so put it on a map edge away from every base, never on
-another player's start, or the dropship arrives over the enemy base.
+another player's start, or the dropship arrives over the enemy base. Use
+waypoints 8 and up for landing and entry cells: 0 to 7 are start positions,
+and each one there adds a start to the map.
 
 ```ini
 [TeamTypes]
@@ -125,7 +127,7 @@ Name=Dropship
 House=<Player @ A>
 TaskForce=TFDS
 Script=SCDS
-Waypoint=E    ; an edge waypoint away from every base
+Waypoint=K    ; an edge waypoint (10) away from every base
 Max=5
 Priority=5
 TransportsReturnOnUnload=yes

@@ -92,6 +92,8 @@ class ScaleMapTests(unittest.TestCase):
         cell = lambda index: divmod(int(ini['Waypoints'][str(index)]), 1000)[::-1]
         dist = lambda a, b: max(abs(a[0] - b[0]), abs(a[1] - b[1]))
         starts = {'A': cell(0), 'B': cell(1)}
+        # Waypoints 0-7 are start positions: the scene's own cells must not add starts.
+        self.assertEqual([int(i) for i in ini['Waypoints'] if int(i) < 8], [0, 1])
         teams = {ini[t]['House']: ini[t] for t in ini['TeamTypes'].values()}
         self.assertEqual(set(teams), {'<Player @ A>', '<Player @ B>'})
         for slot, start in starts.items():
