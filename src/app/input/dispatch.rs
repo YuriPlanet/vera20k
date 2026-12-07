@@ -1836,8 +1836,7 @@ pub(crate) fn minimap_mouse(
     ))]
     if button == MouseButton::Left
         && !btn_state.is_pressed()
-        && crate::touch_hud::active()
-        && match_state.input.cursor_from_touch
+        && match_state.input.minimap_press_button() == Some(MouseButton::Left)
         && match_state.input.take_minimap_drag()
     {
         match_state.input.cancel_minimap_press();
@@ -1847,6 +1846,41 @@ pub(crate) fn minimap_mouse(
     match (button, btn_state.is_pressed()) {
         (MouseButton::Left, true)
             if right_click_orders && match_state.input.minimap_press_active() => {}
+        #[cfg(any(
+            target_os = "android",
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+        ))]
+        (MouseButton::Left, true)
+            if crate::touch_hud::active()
+                && match_state.input.cursor_from_touch
+                && match_state.input.touch_mapper.drag_active() =>
+        {
+            if crate::app::input::radar::begin_order_press(
+                platform,
+                renderer,
+                frontend,
+                match_state,
+                rules_source,
+                shell_rules,
+                settings,
+                MouseButton::Left,
+            ) {
+                // The finger already passed the touch drag threshold: pan the
+                // camera immediately and finish on release without issuing a
+                // minimap order (also when RightClickOrders is enabled or a
+                // second finger interrupts the drag).
+                match_state.input.note_minimap_drag();
+                crate::app::input::radar::centre_view_at_cursor(
+                    platform,
+                    renderer,
+                    frontend,
+                    match_state,
+                    rules_source,
+                    shell_rules,
+                    settings,
+                );
+            }
+        }
         (MouseButton::Left, true)
             if left_click_can_issue_orders(&match_state.input, settings)
                 || match_state.input.targeting_mode.is_some()
@@ -2144,9 +2178,10 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
         target_os = "android",
         all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
     ))]
-    if state.match_state.input.minimap_press_active()
+    if state.match_state.input.minimap_press_button() == Some(MouseButton::Left)
         && crate::touch_hud::active()
         && state.match_state.input.cursor_from_touch
+        && !crate::app::input::campaign_input::is_locked(&state.match_state)
     {
         state.match_state.input.note_minimap_drag();
         let rules_source = crate::app::shell_rules::RulesSource::of(

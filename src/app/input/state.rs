@@ -694,7 +694,7 @@ impl MatchInputState {
             tactical_tip_seen: Default::default(),
             cursor_feedback_seen: Default::default(),
             minimap_press_button: None,
-        minimap_drag: false,
+            minimap_drag: false,
             touch_mapper: crate::app::input::touch::TouchMouseMapper::new(),
             touch_force_fire: false,
             cursor_from_touch: false,
@@ -1017,10 +1017,26 @@ impl MatchInputState {
         self.minimap_press_button
     }
 
+    #[cfg_attr(
+        not(any(
+            all(test, tests_app_input_d_z),
+            target_os = "android",
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+        )),
+        expect(dead_code, reason = "only the touch HUD drives minimap drags")
+    )]
     pub(crate) fn note_minimap_drag(&mut self) {
         self.minimap_drag = true;
     }
 
+    #[cfg_attr(
+        not(any(
+            all(test, tests_app_input_d_z),
+            target_os = "android",
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+        )),
+        expect(dead_code, reason = "only the touch HUD drives minimap drags")
+    )]
     pub(crate) fn take_minimap_drag(&mut self) -> bool {
         std::mem::take(&mut self.minimap_drag)
     }
@@ -1253,5 +1269,21 @@ mod pause_resync_tests {
             input.keys_held.contains(&KeyCode::ArrowUp),
             "a key still down keeps scrolling"
         );
+    }
+
+    #[test]
+    fn minimap_drag_flag_resets_across_press_lifecycle() {
+        let mut input = MatchInputState::new(Default::default());
+        assert!(!input.take_minimap_drag());
+        assert!(input.begin_minimap_press(MouseButton::Left));
+        input.note_minimap_drag();
+        assert!(input.take_minimap_drag());
+        assert!(!input.take_minimap_drag(), "consumed on first take");
+        input.note_minimap_drag();
+        input.cancel_minimap_press();
+        assert!(!input.take_minimap_drag(), "cleared on cancel");
+        input.note_minimap_drag();
+        assert!(input.begin_minimap_press(MouseButton::Left));
+        assert!(!input.take_minimap_drag(), "cleared on fresh press");
     }
 }

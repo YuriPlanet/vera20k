@@ -1336,39 +1336,6 @@ pub(crate) fn update_camera_from_minimap_cursor(
     );
 }
 
-/// Live generated-primary screen rectangle used by the retained input region.
-/// Centered letterbox margins are not part of RadarClass's click surface.
-pub(crate) fn active_minimap_content_screen_rect(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &MatchState,
-    rules: Option<&crate::rules::ruleset::RuleSet>,
-    settings: &RetailOptionsProfile,
-) -> crate::ui::sidebar::Rect {
-    let aperture =
-        active_minimap_screen_rect(platform, renderer, frontend, match_state, rules, settings);
-    let Some(minimap) = match_state.match_presentation.minimap.as_ref() else {
-        return crate::ui::sidebar::Rect {
-            x: aperture.x,
-            y: aperture.y,
-            w: 0.0,
-            h: 0.0,
-        };
-    };
-    let Some([x, y, w, h]) =
-        minimap.content_screen_rect_in_rect(aperture.x, aperture.y, aperture.w, aperture.h)
-    else {
-        return crate::ui::sidebar::Rect {
-            x: aperture.x,
-            y: aperture.y,
-            w: 0.0,
-            h: 0.0,
-        };
-    };
-    crate::ui::sidebar::Rect { x, y, w, h }
-}
-
 /// The cursor in the sidebar's layout space, where the minimap rects are.
 fn sidebar_cursor(
     platform: &PlatformState,

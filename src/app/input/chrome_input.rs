@@ -548,22 +548,28 @@ fn places(
         &match_state.match_presentation,
         settings,
     );
-    // Minimap region rect = the live minimap screen rect; off when the radar
-    // is offline or the minimap is absent (the gate `is_cursor_over_minimap`
-    // uses, `presentation::sidebar_render`).
-    let minimap = minimap_available(&match_state.match_presentation).then(|| {
-        rect_px(
-            frame,
-            crate::app::presentation::sidebar_render::active_minimap_content_screen_rect(
-                platform,
-                renderer,
-                frontend,
-                match_state,
-                rules,
-                settings,
-            ),
-        )
-    });
+    // Minimap region rect = the radar's map gadget (`0x00B04A10`), online or
+    // offline, including letterbox bars: `minimap_mouse` gates actions on
+    // `is_cursor_over_minimap`, and keeping the full aperture on this catcher
+    // prevents clicks on a floating HUD's offline radar or border from leaking
+    // through to the full-frame tactical catcher underneath.
+    let minimap = match_state
+        .match_presentation
+        .sidebar_layout_spec
+        .shows(SidebarPart::Radar)
+        .then(|| {
+            rect_px(
+                frame,
+                crate::app::presentation::sidebar_render::active_minimap_screen_rect(
+                    platform,
+                    renderer,
+                    frontend,
+                    match_state,
+                    rules,
+                    settings,
+                ),
+            )
+        });
     Places {
         tabs: [tab(0), tab(1), tab(2), tab(3), tab(4), tab(5)],
         repair: rect_px(frame, view.repair_button.rect),
@@ -600,11 +606,6 @@ fn places(
             settings,
         ),
     }
-}
-
-fn minimap_available(presentation: &MatchPresentationState) -> bool {
-    crate::app::presentation::sidebar_render::minimap_shown(presentation)
-        && presentation.minimap.is_some()
 }
 
 /// The timer dock's arrow: the dock keeps its areas in the pixels of the
@@ -744,7 +745,9 @@ fn sync_key(
             &match_state.match_presentation.sidebar_layout_spec,
         ),
         command_bar_closed: presentation.sidebar_gadget_state.command_bar_closed,
-        minimap: minimap_available(&match_state.match_presentation),
+        minimap: presentation
+            .sidebar_layout_spec
+            .shows(SidebarPart::Radar),
         timer: timer_rect(
             platform,
             renderer,
@@ -2150,6 +2153,11 @@ mod tests {
         assert_eq!(press.passthrough, Some(nodes.minimap));
         let (release, _) = edge(&mut gui, 60, 60, GuiButton::Left, false);
         assert_eq!(release.passthrough, Some(nodes.minimap));
+        // Dragging off the minimap keeps its release on the minimap catcher.
+        let (drag_press, _) = edge(&mut gui, 60, 60, GuiButton::Left, true);
+        assert_eq!(drag_press.passthrough, Some(nodes.minimap));
+        let (drag_release, _) = edge(&mut gui, 400, 300, GuiButton::Left, false);
+        assert_eq!(drag_release.passthrough, Some(nodes.minimap));
     }
 
     #[test]

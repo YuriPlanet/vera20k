@@ -170,6 +170,11 @@ impl App {
         // inhibit, so it dies on the same edge as the rest of the pointer
         // state.
         match_state.input.touch_mapper.reset();
+        #[cfg(any(
+            target_os = "android",
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+        ))]
+        crate::app::mobile_hud::cancel_aim_radar_touch();
         crate::app::input::chrome_input::cancel(&mut match_state.match_presentation);
         let presentation = &mut match_state.match_presentation;
         presentation.dialog_ui.gui_mut().cancel_pointer();
@@ -2925,19 +2930,18 @@ impl ApplicationHandler for App {
                         return;
                     }
                 }
-                if let Some((dx, dy)) = output.pan
-                    && in_game
-                {
-                    pan_touch_camera(&mut state.match_state.input, dx, dy);
-                }
                 // The browser touch HUD aims a building or a superweapon
                 // with taps and fires from its own button.
                 #[cfg(any(
                     target_os = "android",
                     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
                 ))]
-                let output =
-                    crate::app::mobile_hud::aim_touch(state, touch.id, touch.phase, output);
+                let output = crate::app::mobile_hud::aim_touch(state, touch, output);
+                if let Some((dx, dy)) = output.pan
+                    && in_game
+                {
+                    pan_touch_camera(&mut state.match_state.input, dx, dy);
+                }
                 #[cfg(any(
                     target_os = "android",
                     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
