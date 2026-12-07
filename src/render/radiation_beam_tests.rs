@@ -3,25 +3,25 @@
 use super::*;
 use serde_json::Value;
 
-pub(crate) fn corpus() -> &'static Value {
+pub fn corpus() -> &'static Value {
     crate::test_fixture::json("tools/procedural_drawing_oracle/rad_beam.json")
 }
-pub(crate) fn integer(v: &Value) -> i32 {
+pub fn integer(v: &Value) -> i32 {
     v.as_i64().unwrap().try_into().unwrap()
 }
-pub(crate) fn array<const N: usize>(v: &Value) -> [i32; N] {
+pub fn array<const N: usize>(v: &Value) -> [i32; N] {
     std::array::from_fn(|i| integer(&v[i]))
 }
-pub(crate) fn coord(v: &Value) -> ProjectileCoord {
+pub fn coord(v: &Value) -> ProjectileCoord {
     let [x, y, z] = array(v);
     ProjectileCoord::new(x, y, z)
 }
-pub(crate) fn bits(v: &Value) -> u64 {
+pub fn bits(v: &Value) -> u64 {
     let text = v.as_str().unwrap();
     let bytes = std::array::from_fn(|i| u8::from_str_radix(&text[i * 2..i * 2 + 2], 16).unwrap());
     u64::from_le_bytes(bytes)
 }
-pub(crate) fn birth(v: &Value) -> RadiationBeamBirth {
+pub fn birth(v: &Value) -> RadiationBeamBirth {
     RadiationBeamBirth {
         frame: 200,
         from: coord(&v["source"]),
@@ -35,7 +35,7 @@ pub(crate) fn birth(v: &Value) -> RadiationBeamBirth {
         eruption: false,
     }
 }
-pub(crate) fn viewport(row: &Value) -> SurfaceLineViewport {
+pub fn viewport(row: &Value) -> SurfaceLineViewport {
     let mut camera: [i32; 2] = array(&row["viewport"]["camera"]);
     camera[1] += 15; // Shared VERA world-row convention, as Laser/EBolt fixtures.
     SurfaceLineViewport {
@@ -45,7 +45,7 @@ pub(crate) fn viewport(row: &Value) -> SurfaceLineViewport {
         zoom: 1.0,
     }
 }
-pub(crate) fn drawing_rows() -> impl Iterator<Item = &'static Value> {
+pub fn drawing_rows() -> impl Iterator<Item = &'static Value> {
     corpus()["geometry_rows"]
         .as_array()
         .unwrap()
@@ -61,7 +61,7 @@ pub(crate) fn drawing_rows() -> impl Iterator<Item = &'static Value> {
         // retained disabled control documents that separate caller domain.
         .filter(|row| row["input"]["draw_enabled"] != false)
 }
-pub(crate) fn lines(row: &Value) -> Vec<SurfaceLine> {
+pub fn lines(row: &Value) -> Vec<SurfaceLine> {
     let birth = birth(&row["supplied_birth"]);
     let geometry = BeamGeometry::new(birth.from, birth.to);
     let mut lines = Vec::new();

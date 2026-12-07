@@ -79,6 +79,10 @@ impl OrdinaryBridgeHost for Observed<'_, '_> {
 }
 
 impl OrdinaryDamageHost for Observed<'_, '_> {
+    fn collapse_detached_spans(&self) -> bool {
+        self.inner.collapse_detached_spans()
+    }
+
     fn notify_span(&mut self, first: CellCoord, end: CellCoord) -> Result<(), String> {
         self.inner.notify_span(first, end)
     }

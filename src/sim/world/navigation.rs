@@ -155,6 +155,32 @@ impl NavigationCaches<'_> {
         interner: &StringInterner,
         rules: &RuleSet,
     ) -> Result<BTreeSet<(u16, u16)>, String> {
+        self.rebuild_dynamic_with_mode(terrain, bridges, entities, interner, rules, false)
+    }
+
+    /// Like [`Self::rebuild_dynamic`], but forces a full zone rebuild even when
+    /// `PathGrid` already received cell updates earlier in the same frame
+    /// (e.g. `Recalc_Ice`, cliff collapse, or firestorm fallback).
+    pub(super) fn rebuild_dynamic_full(
+        &mut self,
+        terrain: &ResolvedTerrainGrid,
+        bridges: Option<&BridgeRuntimeState>,
+        entities: &EntityStore,
+        interner: &StringInterner,
+        rules: &RuleSet,
+    ) -> Result<BTreeSet<(u16, u16)>, String> {
+        self.rebuild_dynamic_with_mode(terrain, bridges, entities, interner, rules, true)
+    }
+
+    fn rebuild_dynamic_with_mode(
+        &mut self,
+        terrain: &ResolvedTerrainGrid,
+        bridges: Option<&BridgeRuntimeState>,
+        entities: &EntityStore,
+        interner: &StringInterner,
+        rules: &RuleSet,
+        force_full_zones: bool,
+    ) -> Result<BTreeSet<(u16, u16)>, String> {
         let mut grid = PathGrid::from_resolved_terrain_with_bridges(terrain, self.overlays);
 
         let structure_cells: BTreeSet<_> =
@@ -175,6 +201,8 @@ impl NavigationCaches<'_> {
                 self.playfield_bounds,
             )?;
             *self.path = Some(Arc::new(grid));
+        } else if force_full_zones {
+            self.rebuild_zones_full(Arc::new(grid), terrain, bridges);
         } else {
             self.rebuild_zones(Arc::new(grid), terrain, bridges);
         }
@@ -225,7 +253,7 @@ impl NavigationCaches<'_> {
             && prev
                 .diff_cells(&path_grid)
                 .is_some_and(|changed| changed.is_empty())
-            && zones.movement_classes_match(terrain)
+            && (terrain.zone_types_cleared_by_user_load() || zones.movement_classes_match(terrain))
         {
             // PathGrid does not carry CellClass reduced zone type.
             // Both path state and retained base classes must match.
@@ -243,18 +271,31 @@ impl NavigationCaches<'_> {
         terrain: &ResolvedTerrainGrid,
         bridges: Option<&BridgeRuntimeState>,
     ) {
-        *self.zones = Some(
+        let records = bridges
+            .map(BridgeRuntimeState::endpoint_records)
+            .unwrap_or(&[]);
+        let source_size = bridges.and_then(BridgeRuntimeState::native_zone_source_size);
+        let rebuilt = if terrain.zone_types_cleared_by_user_load()
+            && let Some(existing) = self.zones.as_ref()
+            && (existing.width(), existing.height()) == (terrain.width(), terrain.height())
+        {
+            existing.rebuild_from_retained_classes_with_native_map_context(
+                &path_grid,
+                terrain,
+                records,
+                source_size,
+                self.playfield_bounds,
+            )
+        } else {
             ZoneGrid::build_with_native_map_context(
                 &path_grid,
                 terrain,
-                bridges
-                    .map(BridgeRuntimeState::endpoint_records)
-                    .unwrap_or(&[]),
-                bridges.and_then(BridgeRuntimeState::native_zone_source_size),
+                records,
+                source_size,
                 self.playfield_bounds,
             )
-            .into(),
-        );
+        };
+        *self.zones = Some(rebuilt);
         *self.path = Some(path_grid);
     }
 }

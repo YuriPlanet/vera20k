@@ -36,8 +36,20 @@
 compile_error!("browser builds require --features wasm");
 
 // Asset parsers — .mix, .shp, .vxl, .pal, .tmp, .hva, .csf, .aud
-// No dependencies on game modules. Standalone parser library.
-pub mod assets;
+// No dependencies on game modules. Its own crate, `vera20k-assets`,
+// re-exported so `crate::assets::...` paths stay as they were, with the
+// game's store, which binds the rules' room INIs, as
+// `asset_manager::AssetManager`.
+pub mod assets {
+    pub use vera20k_assets::assets::*;
+
+    /// The asset store, and the game's store bound to the rules' room INIs.
+    pub mod asset_manager {
+        pub use vera20k_assets::assets::asset_manager::*;
+
+        pub use crate::GameAssetManager as AssetManager;
+    }
+}
 /// The game asset store, including the gameplay INIs bound to an online room.
 pub type GameAssetManager = assets::asset_manager::AssetStore<rules::room_inis::BoundRoomInis>;
 
@@ -59,8 +71,9 @@ pub mod map;
 // Multiplayer — deterministic lockstep command transport.
 pub mod net;
 
-// Shared utilities — config, fixed-point math, color helpers.
-pub mod util;
+// Shared utilities — config, fixed-point math, color helpers. Its own crate,
+// `vera20k-util`; re-exported so `crate::util::...` paths stay as they were.
+pub use vera20k_util::util;
 
 /// Headless retail-scenario loading for parity runs (no GPU, no window).
 pub mod headless_scenario;
@@ -68,6 +81,11 @@ pub mod headless_scenario;
 // App-level skirmish startup contract shared by the menu shell and map loader.
 pub mod skirmish_launch;
 pub mod skirmish_modes;
+
+// JSON Lines control of one GPU-free skirmish (src/play_cli/README.md). A tool
+// module beside the engine: it reads the simulation's own owners and issues
+// its commands through them, and changes no gameplay.
+pub mod play_cli;
 
 // Fixture files that library tests read from the checkout; client tests reach
 // them through the `test-support` feature.

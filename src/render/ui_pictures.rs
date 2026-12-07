@@ -44,25 +44,25 @@ use crate::render::gpu::GpuContext;
 use crate::render::sidebar_chrome::SidebarChromeEntry;
 
 /// A sheet's side in texels, where the device allows it.
-pub(crate) const SHEET_SIDE: u32 = 2048;
+pub const SHEET_SIDE: u32 = 2048;
 /// The longest side a picture may have: the interface art's
 /// (`shell_ui_style_assets`, `MAX_UI_ART_DIMENSION`).
 const PICTURE_SIDE_MAX: u32 = 4096;
 /// The bytes the sheets take at most.
-pub(crate) const SHEET_BYTES_MAX: u64 = 128 << 20;
+pub const SHEET_BYTES_MAX: u64 = 128 << 20;
 /// Empty texels right of and under every picture on a sheet.
 const GAP: u32 = 2;
 /// The frames of an animation that play at most.
-pub(crate) const FRAMES_MAX: usize = 1024;
+pub const FRAMES_MAX: usize = 1024;
 /// The decoded bytes one animation's frames may take at most (each frame
 /// its canvas): past them it plays the frames within.
-pub(crate) const ANIMATION_BYTES_MAX: u64 = 64 << 20;
+pub const ANIMATION_BYTES_MAX: u64 = 64 << 20;
 /// The fastest an animation plays, in percent of its file's speed.
-pub(crate) const SPEED_MAX: u32 = 1000;
+pub const SPEED_MAX: u32 = 1000;
 
 /// Whether `name` names a picture file (`.png` or `.webp`, in any case)
 /// rather than an SHP or a PCX.
-pub(crate) fn is_picture_name(name: &str) -> bool {
+pub fn is_picture_name(name: &str) -> bool {
     name.rsplit_once('.').is_some_and(|(_, extension)| {
         extension.eq_ignore_ascii_case("png") || extension.eq_ignore_ascii_case("webp")
     })
@@ -70,15 +70,15 @@ pub(crate) fn is_picture_name(name: &str) -> bool {
 
 /// Where a picture is drawn from: its sheet, and its part of it.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct SheetPart {
-    pub(crate) sheet: u16,
-    pub(crate) entry: SidebarChromeEntry,
+pub struct SheetPart {
+    pub sheet: u16,
+    pub entry: SidebarChromeEntry,
 }
 
 /// A button's look that has a picture of its own beside the button's
 /// picture, named with its [`ButtonLook::suffix`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ButtonLook {
+pub enum ButtonLook {
     Hovered,
     Pressed,
     Disabled,
@@ -119,7 +119,7 @@ struct Loaded {
 /// When each frame of an animation starts and how long all of them play,
 /// in milliseconds; empty for a still picture.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Timeline {
+pub struct Timeline {
     starts: Vec<u64>,
     total: u64,
 }
@@ -140,18 +140,18 @@ impl Timeline {
     }
 
     /// How long the frames play, once each; 0 for a still picture.
-    pub(crate) fn total(&self) -> u64 {
+    pub fn total(&self) -> u64 {
         self.total
     }
 
     /// When frame `frame` starts; 0 for a frame it does not have.
-    pub(crate) fn start(&self, frame: usize) -> u64 {
+    pub fn start(&self, frame: usize) -> u64 {
         self.starts.get(frame).copied().unwrap_or(0)
     }
 
     /// The frame shown `position` milliseconds into playing: from the first
     /// again after the last when `looped`, else the last held.
-    pub(crate) fn frame_at(&self, position: u64, looped: bool) -> usize {
+    pub fn frame_at(&self, position: u64, looped: bool) -> usize {
         if self.total == 0 {
             return 0;
         }
@@ -167,7 +167,7 @@ impl Timeline {
 
     /// Whether playing once has shown its last frame for its time by
     /// `position`.
-    pub(crate) fn ended(&self, position: u64, looped: bool) -> bool {
+    pub fn ended(&self, position: u64, looped: bool) -> bool {
         !looped && self.total > 0 && position >= self.total
     }
 }
@@ -177,7 +177,7 @@ impl Timeline {
 /// position into the animation at a time, moving on at `speed`. Counted on
 /// past the animation's end; [`Timeline::frame_at`] wraps or holds it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ArtPlay {
+pub struct ArtPlay {
     /// Percent of the file's own speed, 0 to [`SPEED_MAX`]; 0 holds the
     /// frame.
     speed: u32,
@@ -192,7 +192,7 @@ pub(crate) struct ArtPlay {
 impl ArtPlay {
     /// Playing from the first frame at time `now`, at the file's speed,
     /// looped.
-    pub(crate) fn from(now: u64) -> Self {
+    pub fn from(now: u64) -> Self {
         Self {
             speed: 100,
             looped: true,
@@ -201,36 +201,36 @@ impl ArtPlay {
         }
     }
 
-    pub(crate) fn speed(&self) -> u32 {
+    pub fn speed(&self) -> u32 {
         self.speed
     }
 
-    pub(crate) fn looped(&self) -> bool {
+    pub fn looped(&self) -> bool {
         self.looped
     }
 
     /// The position at time `now`.
-    pub(crate) fn position(&self, now: u64) -> u64 {
+    pub fn position(&self, now: u64) -> u64 {
         let elapsed = now.saturating_sub(self.since);
         self.at + elapsed.saturating_mul(u64::from(self.speed)) / 100
     }
 
     /// Play on from `position` at time `now`.
-    pub(crate) fn seek(&mut self, position: u64, now: u64) {
+    pub fn seek(&mut self, position: u64, now: u64) {
         self.at = position;
         self.since = now;
     }
 
     /// Play on at `speed` (clamped to 0 to [`SPEED_MAX`]) from where it is
     /// at time `now`.
-    pub(crate) fn set_speed(&mut self, speed: i64, now: u64) {
+    pub fn set_speed(&mut self, speed: i64, now: u64) {
         self.seek(self.position(now), now);
         self.speed = speed.clamp(0, i64::from(SPEED_MAX)) as u32;
     }
 
     /// Loop or play once from time `now`. Turning the loop off finishes
     /// the current round of `timeline`, not the rounds already played.
-    pub(crate) fn set_looped(&mut self, looped: bool, timeline: Option<&Timeline>, now: u64) {
+    pub fn set_looped(&mut self, looped: bool, timeline: Option<&Timeline>, now: u64) {
         let position = self.position(now);
         let total = timeline.map_or(0, Timeline::total);
         let position = if self.looped && !looped && total > 0 {
@@ -280,7 +280,7 @@ struct Sheet {
 
 /// The picture files client nodes name, by name: see the module.
 #[derive(Default)]
-pub(crate) struct UiPictures {
+pub struct UiPictures {
     /// Every name asked for, in the order asked, with where it is drawn
     /// from: `None` for one not found or not drawn.
     known: Vec<(String, Option<Found>)>,
@@ -295,7 +295,7 @@ pub(crate) struct UiPictures {
 impl UiPictures {
     /// Find the `names` not asked for yet and write each picture found onto
     /// its sheet.
-    pub(crate) fn ask(
+    pub fn ask(
         &mut self,
         gpu: &GpuContext,
         batch: &BatchRenderer,
@@ -360,13 +360,13 @@ impl UiPictures {
 
     /// Where picture `name` is drawn from, without regard to capitals;
     /// `None` when it was not found, could not be drawn or was never named.
-    pub(crate) fn picture(&self, name: &str) -> Option<SheetPart> {
+    pub fn picture(&self, name: &str) -> Option<SheetPart> {
         self.found(name)?.frames.first().copied()
     }
 
     /// Picture `name`'s frame as `play` shows it at time `now` (`None`:
     /// playing from the clock's start); its first for a still picture.
-    pub(crate) fn shown(&self, name: &str, play: Option<&ArtPlay>, now: u64) -> Option<SheetPart> {
+    pub fn shown(&self, name: &str, play: Option<&ArtPlay>, now: u64) -> Option<SheetPart> {
         let found = self.found(name)?;
         let play = play.copied().unwrap_or(ArtPlay::from(0));
         let frame = found.timeline.frame_at(play.position(now), play.looped);
@@ -375,17 +375,17 @@ impl UiPictures {
 
     /// Picture `name`'s frames: 1 for a still picture, 0 when it was not
     /// found or not drawn.
-    pub(crate) fn frame_count(&self, name: &str) -> usize {
+    pub fn frame_count(&self, name: &str) -> usize {
         self.found(name).map_or(0, |found| found.frames.len())
     }
 
     /// Picture `name`'s timeline, when it is found.
-    pub(crate) fn timeline(&self, name: &str) -> Option<&Timeline> {
+    pub fn timeline(&self, name: &str) -> Option<&Timeline> {
         Some(&self.found(name)?.timeline)
     }
 
     /// Whether any picture found is an animation.
-    pub(crate) fn animates(&self) -> bool {
+    pub fn animates(&self) -> bool {
         self.known
             .iter()
             .any(|(_, found)| found.as_ref().is_some_and(|found| found.timeline.total > 0))
@@ -393,7 +393,7 @@ impl UiPictures {
 
     /// Picture `name`'s picture for button look `look`, when one is beside
     /// it.
-    pub(crate) fn look(&self, name: &str, look: ButtonLook) -> Option<SheetPart> {
+    pub fn look(&self, name: &str, look: ButtonLook) -> Option<SheetPart> {
         let at = ButtonLook::ALL.iter().position(|of| *of == look)?;
         self.found(name)?.looks[at]
     }
@@ -404,19 +404,19 @@ impl UiPictures {
     }
 
     /// Picture `name`'s size in pixels: [`Self::picture`]'s.
-    pub(crate) fn size(&self, name: &str) -> Option<[u32; 2]> {
+    pub fn size(&self, name: &str) -> Option<[u32; 2]> {
         let pixels = self.picture(name)?.entry.pixel_size;
         Some(pixels.map(|side| side as u32))
     }
 
     /// Whether names wait to be looked for again ([`Self::forget`]): the
     /// next [`Self::ask`] finds them even when nothing new is named.
-    pub(crate) fn has_pending(&self) -> bool {
+    pub fn has_pending(&self) -> bool {
         !self.again.is_empty()
     }
 
     /// Sheet `sheet`'s texture, once a picture was written on it.
-    pub(crate) fn sheet(&self, sheet: u16) -> Option<&BatchTexture> {
+    pub fn sheet(&self, sheet: u16) -> Option<&BatchTexture> {
         let (_, texture) = self.sheets.get(usize::from(sheet))?.texture.as_ref()?;
         Some(texture)
     }
@@ -427,7 +427,7 @@ impl UiPictures {
         not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
         allow(dead_code, reason = "the browser build alone loses its device")
     )]
-    pub(crate) fn forget(&mut self) {
+    pub fn forget(&mut self) {
         let mut again = std::mem::take(&mut self.again);
         again.extend(std::mem::take(&mut self.known).into_iter().map(|(name, _)| name));
         *self = Self {
@@ -441,8 +441,8 @@ impl UiPictures {
     /// Pictures already found at the given places, each with its looks'
     /// pictures ([`ButtonLook::ALL`]'s order), for the tests of the code
     /// that draws them.
-    #[cfg(test)] // shared by test groups
-    pub(crate) fn with_known(known: &[(&str, SheetPart, [Option<SheetPart>; 3])]) -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_known(known: &[(&str, SheetPart, [Option<SheetPart>; 3])]) -> Self {
         let mut pictures = Self::default();
         for (name, part, looks) in known {
             pictures
@@ -460,8 +460,8 @@ impl UiPictures {
 
     /// An animation already found: `frames` shown `delays` milliseconds
     /// each, for the tests of the code that plays it.
-    #[cfg(test)] // shared by test groups
-    pub(crate) fn with_animation(name: &str, frames: &[SheetPart], delays: &[u32]) -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_animation(name: &str, frames: &[SheetPart], delays: &[u32]) -> Self {
         let mut pictures = Self::with_known(&[(name, frames[0], [None; 3])]);
         if let Some((_, Some(found))) = pictures.known.last_mut() {
             found.frames = frames.to_vec();

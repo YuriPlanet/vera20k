@@ -153,6 +153,7 @@ check a mod's terms before you use it here. VERA20k doesn't support such mods.
 | An archive whose name starts with `ecache` or `elocal`, such as `ecachemd01.mix` | Adds the files inside it, as the original game does. All `ecache` archives load before all `elocal` ones, each group by name. They load after the `expandmd` archives and the game's main, cache and local archives, which keep a file name they share, and before the game's art, cameo and theater archives, whose copies they replace. |
 | Maps | Adds them to the map list while the mod is in use. |
 | Only INI files the game doesn't read, such as an AI another author made | Adds them to the map of every Skirmish and online match. See [Add to every map](#add-to-every-map). |
+| `strings.ini`, `strings.<language>.ini` | Change single texts the game shows, such as a button's name. Players need not share them. See [Changing the game's text](#changing-the-games-text). |
 | `veraui.ini` | Lays out the match screen: which edge the sidebar and the command bar sit on, where the sidebar's parts sit, which it has, and how big it is. See [interface layout](interface-layout.md). |
 | `mod.ini` | Supplies display information, resource filenames and extension requirements. Optional. |
 | An `hd_art` folder | An HD art pack: 2x pictures the game draws instead of the original art when HD art is on. Players need not share it. See [HD art](hd-art.md). |
@@ -339,8 +340,8 @@ folder, names each one. Get the mod again to fix your copy.
 
 If you made the mod, press **Make File List** in that box before you share it, and
 **Update File List** after you change the mod. The list has one line for each file: the
-SHA-256 of what the file holds, its size in bytes and its path. `mod.ini`, `veraui.ini`
-and the list itself are not in it. Don't edit it by hand.
+SHA-256 of what the file holds, its size in bytes and its path. `mod.ini`, `veraui.ini`,
+`strings.ini`, `strings.<language>.ini` and the list itself are not in it. Don't edit it by hand.
 
 Playing online never trusts the list: the game still compares the files themselves, as
 [Playing with others](#playing-with-others) says.
@@ -426,8 +427,8 @@ cooperative ones too, and random maps play without it.
 
 This works only while the folder holds nothing else the game reads. Besides INI files
 with names the game doesn't use, it may hold notes and pictures (such as `.txt`, `.md`,
-`.pdf` and `.png` files, or a `LICENSE`), subfolders, `mod.ini`, `veraui.ini` and
-`mod-files.txt`. Names that end in `md.ini`, such as `rulesmd.ini` or a mission's
+`.pdf` and `.png` files, or a `LICENSE`), subfolders, `mod.ini`, `veraui.ini`,
+`strings.ini`, `strings.<language>.ini` and `mod-files.txt`. Names that end in `md.ini`, such as `rulesmd.ini` or a mission's
 `all04dmd.ini`, belong to the game, as do the files selected by `[Files]`. A folder with
 such a file, or any other, such as an archive, is an ordinary mod and adds nothing to
 maps. The game's log says which files it adds.
@@ -444,6 +445,36 @@ maps. The game's log says which files it adds.
   Everyone in an online match needs the same files, as with any mod.
 - If a file can't be read, the game names it when a match starts. Fix the file, or pick
   another mod.
+
+### Changing the game's text
+
+To change a few of the texts the game shows, such as a button's name, without replacing the
+whole string table (`ra2md.csf`), put a `strings.ini` in your mod's folder. Each line names a
+label and its new text:
+
+```ini
+; strings.ini: UTF-8 text
+[Strings]
+GUI:ExitGame=Leave the battlefield
+NAME:MTNK=Grizzly Battle Tank
+VERA:ChooseMap=Pick a battlefield
+```
+
+- A label is a name from the game's string table, such as `GUI:ExitGame` or `NAME:MTNK`, or
+  one of VERA20k's own (`VERA:...`). To see a screen's labels, tick **Show String Keys** on
+  Options' Developer page and press Ctrl+Alt+K.
+- `\n` in a text is a line break. A line starting with `;` is a comment; a `;` after a text is
+  part of it. Save the file as UTF-8.
+- `strings.<language>.ini`, such as `strings.th.ini` or `strings.de.ini`, changes texts only
+  while that language is chosen under Options › Language. Its texts win over `strings.ini`'s,
+  which apply in every language. The language is named by the tag of VERA20k's language file
+  (`vera20k.<tag>.ini`).
+- These texts win over the game's string table and over VERA20k's language files. With
+  **Show String Keys** on, labels still show their keys.
+- A `strings.ini` can also go in the game folder. A mod's `strings.ini` replaces the game
+  folder's whole file, not label by label.
+- The game reads them when it loads its text: restart it after you change one.
+- They only change what you see, so players with other texts play together.
 
 ### Add a map
 
@@ -485,7 +516,8 @@ Production Queue** don't need to match: a room plays its host's, and a match a l
 starts plays without the queue. With a mod in use,
 everyone also needs the same theater INIs (such as `snowmd.ini`) and terrain tiles, and the same
 files in the mod's folder: every file there is compared by
-its name and what it holds, except `mod.ini`, `veraui.ini` and `mod-files.txt`, and except files that
+its name and what it holds, except `mod.ini`, `veraui.ini`, `mod-files.txt`, `strings.ini` and
+`strings.<language>.ini`, and except files that
 only show, play or tell you something: text (`.csf`), fonts (`.fnt`), movies (`.bik`, `.vqa`), pictures
 only a screen draws (`.pcx`, `.png`, `.jpg`, `.jpeg`, `.bmp`, `.gif`, `.ico`, `mouse.sha`) and documents
 (`.txt`, `.md`, `.pdf`, `.rtf`, `.htm`, `.html`, `.url`, `.log`). So a mod with its text translated plays

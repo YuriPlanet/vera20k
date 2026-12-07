@@ -12,13 +12,13 @@ use crate::render::surface_line::{
 /// A frame-local range in the shared line upload. Display parents and the
 /// later Tactical effects pass replay their own ranges against the live Z.
 #[derive(Debug, Default, Clone, Copy)]
-pub(crate) struct SurfaceLineBatch {
+pub struct SurfaceLineBatch {
     start: usize,
     end: usize,
 }
 
 impl SurfaceLineBatch {
-    pub(crate) fn is_empty(self) -> bool {
+    pub fn is_empty(self) -> bool {
         self.start == self.end
     }
 }
@@ -488,7 +488,7 @@ pub(super) struct SurfaceLineGpu {
     bound_a_view: Option<wgpu::TextureView>,
     batches: Vec<Prepared>,
     active: usize,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     test_operation_limit: Option<usize>,
     work: Vec<([i32; 2], Operation)>,
     /// Derived solely from work's output points; clear on every upload,
@@ -627,7 +627,7 @@ impl SurfaceLineGpu {
             bound_a_view: None,
             batches: Vec::new(),
             active: 0,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             test_operation_limit: None,
             work: Vec::new(),
             written: Default::default(),
@@ -787,15 +787,15 @@ impl SurfaceLineGpu {
 }
 
 impl TerrainDrawRenderer {
-    #[cfg(test)]
-    pub(crate) fn set_surface_line_operation_limit(&mut self, limit: Option<usize>) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_surface_line_operation_limit(&mut self, limit: Option<usize>) {
         self.surface_lines.test_operation_limit = limit;
     }
 
     /// Bind the A plane later surface-line draws read, or the neutral 127
     /// without one (sandbox, no world). Cached by the plane's view, which
     /// stays the same until a resize.
-    pub(crate) fn bind_surface_line_a(
+    pub fn bind_surface_line_a(
         &mut self,
         device: &wgpu::Device,
         source: Option<&crate::render::shroud_buffer::ShroudBuffer>,
@@ -812,8 +812,8 @@ impl TerrainDrawRenderer {
 
     /// Bind an A plane of `size` logical pixels holding `a` at each, for
     /// tests that drive surface lines without a world.
-    #[cfg(test)]
-    pub(crate) fn bind_surface_line_a_fixture(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn bind_surface_line_a_fixture(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -831,7 +831,7 @@ impl TerrainDrawRenderer {
     }
 
     /// Recycle the derived upload ranges before preparing this composite.
-    pub(crate) fn begin_surface_lines(&mut self) {
+    pub fn begin_surface_lines(&mut self) {
         self.surface_lines.active = 0;
         self.surface_lines.work.clear();
         self.surface_lines.written.clear();
@@ -839,7 +839,7 @@ impl TerrainDrawRenderer {
 
     /// Prepare only actual raster operations; empty frames allocate/upload nothing.
     /// Native exactness is zoom1. Other zooms expand the same logical pixels.
-    pub(crate) fn prepare_surface_lines(
+    pub fn prepare_surface_lines(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -860,7 +860,7 @@ impl TerrainDrawRenderer {
         let size = [targets.source_color.width(), targets.source_color.height()];
         let limit = operation_limit(device).min(1_048_576);
         assert!(limit >= 2, "the native pair must fit one storage binding");
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let limit = self
             .surface_lines
             .test_operation_limit
@@ -987,7 +987,7 @@ impl TerrainDrawRenderer {
     /// its chunks' scissors, which hold each output pixel and the gate and
     /// displaced-source pixels its snapshot covers. `None` when it draws no
     /// pixel.
-    pub(crate) fn surface_line_footprint(&self, range: SurfaceLineBatch) -> Option<[u32; 4]> {
+    pub fn surface_line_footprint(&self, range: SurfaceLineBatch) -> Option<[u32; 4]> {
         self.surface_lines.batches[range.start..range.end]
             .iter()
             .map(|chunk| chunk.scissor)
@@ -1004,7 +1004,7 @@ impl TerrainDrawRenderer {
     /// each chunk still observes its own range's earlier chunks. Ranges drawn
     /// together must have pairwise disjoint [`Self::surface_line_footprint`]s:
     /// none may read another's output in the same pair.
-    pub(crate) fn draw_surface_lines(
+    pub fn draw_surface_lines(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         color: &wgpu::TextureView,
@@ -1092,10 +1092,6 @@ impl TerrainDrawRenderer {
 mod tests;
 
 #[cfg(all(test, tests_render_s_z))]
-#[path = "laser_tests.rs"]
-mod laser_tests;
-
-#[cfg(all(test, tests_render_s_z))]
 #[path = "electric_bolt_tests.rs"]
 mod electric_bolt_tests;
 
@@ -1107,9 +1103,9 @@ mod radiation_beam_tests;
 #[path = "radial_indicator_gpu_tests.rs"]
 mod radial_indicator_tests;
 
-#[cfg(all(test, tests_render_s_z))]
+#[cfg(any(test, feature = "test-support"))]
 #[path = "welding_gpu_tests.rs"]
-mod welding_tests;
+pub mod welding_tests;
 
 #[cfg(all(test, tests_render_s_z))]
 #[path = "spotlight_tests.rs"]

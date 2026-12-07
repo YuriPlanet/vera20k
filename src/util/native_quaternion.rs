@@ -20,9 +20,7 @@ fn stored(value: X87Value) -> Result<X87Value, NativeX87Error> {
 /// `Quaternion_ToMatrix @ 0x00646980`, rows `[m0, m1, m2, 0]`. Some products
 /// are stored as floats before their sums and some stay on the stack, which
 /// is why the rows are not written symmetrically.
-pub(crate) fn quaternion_to_matrix(
-    q: [NativeF32Bits; 4],
-) -> Result<[NativeF32Bits; 12], NativeX87Error> {
+pub fn quaternion_to_matrix(q: [NativeF32Bits; 4]) -> Result<[NativeF32Bits; 12], NativeX87Error> {
     let [x, y, z, w] = load_all(q)?;
     let mul = X87Chop53::mul;
     let one = X87Chop53::load_f32(NativeF32Bits::ONE)?;

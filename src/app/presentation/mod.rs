@@ -10,7 +10,6 @@ pub(crate) mod building_anim;
 pub(crate) mod combat_lights;
 pub(crate) mod control_links;
 pub(crate) mod detail;
-#[cfg(feature = "phobos")]
 pub(crate) mod digital_display;
 pub(crate) mod display_members;
 pub(crate) mod electric_bolts;
@@ -74,6 +73,9 @@ mod ammo_pip_tests;
 
 #[cfg(all(test, tests_app_presentation))]
 mod spawn_pip_tests;
+
+#[cfg(all(test, tests_app_presentation_render))]
+mod renderer_tests;
 
 #[cfg(all(test, tests_app_presentation))]
 mod absorber_pip_tests;

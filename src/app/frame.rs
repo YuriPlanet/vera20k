@@ -199,8 +199,16 @@ impl App {
         }
         sim_tick::finish_threaded_frame(state);
         state.platform.release_window_events();
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        {
+            self.replaying_cursor_moved = true;
+        }
         for (window, event) in std::mem::take(&mut self.held_window_events) {
             winit::application::ApplicationHandler::window_event(self, event_loop, window, event);
+        }
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        {
+            self.replaying_cursor_moved = false;
         }
     }
 

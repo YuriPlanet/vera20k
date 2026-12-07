@@ -521,9 +521,9 @@ impl Simulation {
         self.restore_map_authority_after_load(rules, overlay_registry, prepare_terrain_assets, None)
     }
 
-    /// Player-file CellLoad4839F0 / Map no-init565190 crate resets.
-    /// Internal simulation continuations and Ares games keep their saved
-    /// crates.
+    /// Player-file load: the saved Cell Land values replace the map's, and the
+    /// saved crates stay (CellLoad4839F0 / Map no-init565190 cleared them
+    /// natively; every VERA game keeps them, as Ares does).
     pub(crate) fn restore_map_authority_after_user_load(
         &mut self,
         rules: &crate::rules::ruleset::RuleSet,
@@ -676,7 +676,7 @@ impl Simulation {
             });
         }
 
-        if let Some(saved_land) = saved_land.as_ref() {
+        if saved_land.is_some() {
             // MouseLoad restores Map+68/raw rows before LoadContent67E8CD's
             // hierarchy pass. A user file cannot invent that saved topology
             // from the Cell+4C values which CellLoad has just reset to zero.
@@ -688,13 +688,15 @@ impl Simulation {
             if !zones.is_native_load_pending() {
                 return Err(SnapshotRestoreError::NavigationAuthorityPublicationFailed);
             }
-            // Ares skips both resets, so a loaded Ares game keeps its crates:
-            // CellClass_Load_Crates (hook 0x00483BF1 -> 0x00483BFE, Ares.dll
-            // 1006ADE0) and MapClass_CTOR_NoInit_Crates (0x00565215 ->
-            // 0x0056522D, 1006AEC0).
-            if !retains_snapshot_continuation(&self.session) && !rules.ares() {
-                self.reset_crates_after_user_load(saved_land)?;
-            }
+            // Every game keeps its saved crates. Natively CellClass::Load
+            // clears a CRATE or WCRATE overlay (179, 242) and Map's no-init
+            // constructor empties all 256 crate slots, so a loaded game loses
+            // its crates and their emptied slots never regenerate (only a
+            // trigger's or a CrateBeneath= building's crate can take one).
+            // Ares skips both (CellClass_Load_Crates 0x00483BF1 -> 0x00483BFE,
+            // Ares.dll 1006ADE0; MapClass_CTOR_NoInit_Crates 0x00565215 ->
+            // 0x0056522D, 1006AEC0); VERA does so in every game, as a save
+            // bug fixed without a switch.
         }
 
         // Reproject runtime isometric replacements onto the pristine

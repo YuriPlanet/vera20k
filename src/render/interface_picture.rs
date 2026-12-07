@@ -24,14 +24,14 @@ use crate::rules::ini_parser::IniFile;
 /// What the file beside the picture gives it: the canvas in game pixels and
 /// the frame count (an SHP header's words; a PCX is one frame its size).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ArtShape {
+pub struct ArtShape {
     pub canvas: [u32; 2],
     pub frames: usize,
 }
 
 impl ArtShape {
     /// Whether a picture can use this file's canvas, including its art INI size.
-    pub(crate) fn fits_picture(
+    pub fn fits_picture(
         self,
         header: PictureHeader,
         section: &str,
@@ -46,7 +46,7 @@ impl ArtShape {
         .is_ok()
     }
 
-    pub(crate) fn of_shp(shp: &ShpFile) -> Self {
+    pub fn of_shp(shp: &ShpFile) -> Self {
         Self {
             canvas: [u32::from(shp.width), u32::from(shp.height)],
             frames: shp.frames.len(),
@@ -87,7 +87,7 @@ impl PictureSizes<'_> {
 }
 
 /// A fitting picture for an interface file.
-pub(crate) struct InterfacePicture {
+pub struct InterfacePicture {
     pub picture: PictureFrames,
     /// Picture pixels per game pixel.
     pub scale: u32,
@@ -105,13 +105,13 @@ impl InterfacePicture {
     /// on the canvas, at game pixels for what the CPU reads and draws (the
     /// radar beacon, the cameos); the strip's picture page streams its own
     /// resolution from it (`GamePictureFrames::hd_page_sprites`).
-    pub(crate) fn game_frames(&self) -> Option<GamePictureFrames> {
+    pub fn game_frames(&self) -> Option<GamePictureFrames> {
         GamePictureFrames::stream(self.bytes.clone(), Some(self.canvas)).ok()
     }
 }
 
 /// `NAME.png` for the file `file_name` (any extension).
-pub(crate) fn picture_name(file_name: &str) -> String {
+pub fn picture_name(file_name: &str) -> String {
     format!("{}.png", stem(file_name))
 }
 
@@ -129,7 +129,7 @@ fn stem(file_name: &str) -> &str {
 /// which has neither, two name lookups once a load. None without the
 /// picture; None, reported in the game, for one that cannot be read or does
 /// not fit.
-pub(crate) fn find<'a>(
+pub fn find<'a>(
     file_name: &str,
     original: Option<ArtShape>,
     sizes: PictureSizes<'_>,

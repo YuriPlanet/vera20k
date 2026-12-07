@@ -38,7 +38,7 @@ impl From<i32> for SkirmishModeSelection {
 }
 
 impl SkirmishModeSelection {
-    pub(crate) fn for_skirmish_row(index: usize, modes: &[SkirmishGameMode]) -> Option<Self> {
+    pub fn for_skirmish_row(index: usize, modes: &[SkirmishGameMode]) -> Option<Self> {
         let mode = modes.get(index)?;
         // The catalog is sorted by ID. Only a duplicate needs a row index.
         let use_index = index > 0 && modes[index - 1].id == mode.id;
@@ -204,7 +204,7 @@ impl SkirmishModeSelection {
         ONLINE_CATEGORIES.get(usize::try_from(index).ok()?).copied()
     }
 
-    pub(crate) fn online_category_label(self) -> Option<&'static str> {
+    pub fn online_category_label(self) -> Option<&'static str> {
         self.online_category().map(|(_, label)| label)
     }
 }
@@ -279,7 +279,7 @@ pub struct ChooseMapModalState {
     /// the chooser. A child writes the status help from its own mouse moves;
     /// `0x6B` has no dialog hit test that clears it, so it keeps the last
     /// text over the background (`0x00611CBA..0x00611E8B`).
-    pub(crate) statics: DialogStatics,
+    pub statics: DialogStatics,
     /// Use Map's two-button box while it shows.
     pub message_box: Option<ChooseMapPrompt>,
     /// The map Use Map accepted, kept here while `0x6B` slides out so a
@@ -524,7 +524,7 @@ impl ChooseMapModalState {
         }
     }
 
-    pub(crate) fn set_online_categories(&mut self, folders: OnlineMapFolders) {
+    pub fn set_online_categories(&mut self, folders: OnlineMapFolders) {
         self.online_folders = folders;
     }
 

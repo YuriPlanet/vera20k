@@ -755,6 +755,10 @@ impl AppAudioRuntime {
 }
 
 #[cfg(all(test, tests_app))]
+#[path = "audio_runtime_theme_tests.rs"]
+mod theme_tests;
+
+#[cfg(all(test, tests_app))]
 mod tests {
     use super::*;
 

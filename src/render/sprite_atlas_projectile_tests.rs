@@ -297,12 +297,7 @@ fn firer_registration_covers_each_house_scheme_and_lookup_uses_the_supplied_one(
 fn retail_hills_projectile_assets_match_original_reader_and_physical_bytes() {
     let root = std::env::var("RA2_DIR")
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|_| {
-            crate::util::config::GameConfig::load()
-                .unwrap()
-                .paths
-                .ra2_dir
-        });
+        .unwrap_or_else(|_| crate::test_fixture::game_config().unwrap().paths.ra2_dir);
     let scenario = crate::headless_scenario::load(&root, "Hills.mmx", 0x0B21_D6E5).unwrap();
     let rules = &scenario.runtime.resources.rules;
     let art = rules.art();

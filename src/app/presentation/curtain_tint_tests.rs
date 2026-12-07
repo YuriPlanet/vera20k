@@ -1494,7 +1494,7 @@ fn jumpjet_bridge_test_matches_the_native_cell_flags() {
         cells[own_cell - 1].bridge_facts.raw_flags = west;
         let terrain = ResolvedTerrainGrid::from_cells(8, 8, cells);
         let query = NativeCellQuery::canonical(&terrain);
-        phobos_is_on_bridge(&record, &query)
+        phobos_is_on_bridge(&record, None, &query)
     };
 
     assert!(!bridge(0, 0, 0));

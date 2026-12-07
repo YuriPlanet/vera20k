@@ -20,53 +20,53 @@ use crate::ui::shell::menu_page::{MenuPageButtonSpec, MenuPageLayout, MenuPageSp
 use crate::ui::shell::page;
 use crate::ui::wol_lobby::{AdmissionContext, LOBBY_PREFIX, WolChannel, WolLobbyRow, admit};
 
-pub(crate) const DIALOG: DialogResourceId = DialogResourceId(0x0116);
-pub(crate) const ADD_DIALOG: DialogResourceId = DialogResourceId(0x0115);
-pub(crate) const CREATE: u16 = 0x062B;
-pub(crate) const JOIN: u16 = 0x062D;
-pub(crate) const PAGE_BUTTON: u16 = 0x05C2;
-pub(crate) const ADD: u16 = 0x0702;
-pub(crate) const REMOVE: u16 = 0x0703;
-pub(crate) const BACK: u16 = 0x0686;
-pub(crate) const LIST: u16 = 0x0689;
-pub(crate) const REFRESH: u16 = 0x0704;
-pub(crate) const HEADING: u16 = 0x06EF;
-pub(crate) const WINS: u16 = 0x06F0;
-pub(crate) const LOSSES: u16 = 0x06F1;
-pub(crate) const DISCONNECTS: u16 = 0x0701;
-pub(crate) const RANK: u16 = 0x06F4;
-pub(crate) const POINTS: u16 = 0x06F5;
-pub(crate) const OBSERVER_IMAGE: u16 = 0x075F;
-pub(crate) const OBSERVER_TOGGLE: u16 = 0x0760;
+pub const DIALOG: DialogResourceId = DialogResourceId(0x0116);
+pub const ADD_DIALOG: DialogResourceId = DialogResourceId(0x0115);
+pub const CREATE: u16 = 0x062B;
+pub const JOIN: u16 = 0x062D;
+pub const PAGE_BUTTON: u16 = 0x05C2;
+pub const ADD: u16 = 0x0702;
+pub const REMOVE: u16 = 0x0703;
+pub const BACK: u16 = 0x0686;
+pub const LIST: u16 = 0x0689;
+pub const REFRESH: u16 = 0x0704;
+pub const HEADING: u16 = 0x06EF;
+pub const WINS: u16 = 0x06F0;
+pub const LOSSES: u16 = 0x06F1;
+pub const DISCONNECTS: u16 = 0x0701;
+pub const RANK: u16 = 0x06F4;
+pub const POINTS: u16 = 0x06F5;
+pub const OBSERVER_IMAGE: u16 = 0x075F;
+pub const OBSERVER_TOGGLE: u16 = 0x0760;
 /// `0x115`'s name edit.
-pub(crate) const NAME: u16 = 0x0540;
+pub const NAME: u16 = 0x0540;
 /// `0x115`'s caption static (no control id in gamemd; VERA's handle).
-pub(crate) const NICKNAME_CAPTION: u16 = 0xF001;
+pub const NICKNAME_CAPTION: u16 = 0xF001;
 
 /// The value statics in template order.
-pub(crate) const STATS: [u16; 5] = [WINS, LOSSES, DISCONNECTS, RANK, POINTS];
+pub const STATS: [u16; 5] = [WINS, LOSSES, DISCONNECTS, RANK, POINTS];
 
 /// The list's column stops (`0x4A6` at `0x497`, x from `0x0084A1C4`): name,
 /// game type, password, limit/observer, status and ping.
-pub(crate) const NAME_X: i32 = 4;
-pub(crate) const NAME_W: i32 = 202;
-pub(crate) const TYPE_X: i32 = 210;
-pub(crate) const PASSWORD_X: i32 = 227;
-pub(crate) const LIMIT_X: i32 = 240;
-pub(crate) const STATUS_X: i32 = 257;
-pub(crate) const STATUS_W: i32 = 155;
-pub(crate) const PING_X: i32 = 416;
+pub const NAME_X: i32 = 4;
+pub const NAME_W: i32 = 202;
+pub const TYPE_X: i32 = 210;
+pub const PASSWORD_X: i32 = 227;
+pub const LIMIT_X: i32 = 240;
+pub const STATUS_X: i32 = 257;
+pub const STATUS_W: i32 = 155;
+pub const PING_X: i32 = 416;
 
 /// Refresh's pictures (`0x49C`/`0x4AA`), the lobby's pair.
-pub(crate) const REFRESH_FACES: (&str, &str) = ("wouref.pcx", "wodref.pcx");
+pub const REFRESH_FACES: (&str, &str) = ("wouref.pcx", "wodref.pcx");
 
 /// Row colours (`COLORREF`, `00BBGGRR`).
-pub(crate) const GREY: u32 = 0x0080_8080;
-pub(crate) const ONLINE_COLOR: u32 = 0x0000_F0F0;
-pub(crate) const CHAT_COLOR: u32 = 0x00FF_4000;
-pub(crate) const GAME_COLOR: u32 = 0x00FF_FF00;
-pub(crate) const PLAYING_COLOR: u32 = 0x0030_50FF;
-pub(crate) const QUICK_MATCH_COLOR: u32 = 0x0080_FF00;
+pub const GREY: u32 = 0x0080_8080;
+pub const ONLINE_COLOR: u32 = 0x0000_F0F0;
+pub const CHAT_COLOR: u32 = 0x00FF_4000;
+pub const GAME_COLOR: u32 = 0x00FF_FF00;
+pub const PLAYING_COLOR: u32 = 0x0030_50FF;
+pub const QUICK_MATCH_COLOR: u32 = 0x0080_FF00;
 
 const fn button(
     id: u16,
@@ -80,7 +80,7 @@ const fn button(
 /// RT_DIALOG `0x116`: Create Game, Join, Page, Add and Remove stacked by
 /// their template tops (Join, Page and Remove created disabled), Back on
 /// the bottom row. Help keys from the executed `0x006040B0`.
-pub(crate) const PAGE: MenuPageSpec = MenuPageSpec {
+pub const PAGE: MenuPageSpec = MenuPageSpec {
     dialog: DIALOG,
     title_key: "GUI:BuddyTitle",
     stacked: &[
@@ -95,7 +95,7 @@ pub(crate) const PAGE: MenuPageSpec = MenuPageSpec {
 
 /// The captions: the two column headers, then the statistics' labels (ids
 /// `0xFF00..`; their rects are `shell_layout.ini`'s).
-pub(crate) const LABELS: [&str; 7] = [
+pub const LABELS: [&str; 7] = [
     "GUI:BuddyName",
     "GUI:Status",
     "GUI:LadderWins",
@@ -106,13 +106,13 @@ pub(crate) const LABELS: [&str; 7] = [
 ];
 
 /// The statistics' group box (template static `0xFFFF#2`).
-pub(crate) const GROUP_BOX: u16 = 0xFF07;
+pub const GROUP_BOX: u16 = 0xFF07;
 
 /// The statistics' template caption, kept until the first fill.
-pub(crate) const UNKNOWN_STATS_KEY: &str = "GUI:UnknownStats";
+pub const UNKNOWN_STATS_KEY: &str = "GUI:UnknownStats";
 
 /// Status help of `0x116`'s children (executed `0x006040B0`).
-pub(crate) fn tooltip_key(control: u16) -> Option<&'static str> {
+pub fn tooltip_key(control: u16) -> Option<&'static str> {
     if let Some(spec) = PAGE.button(control) {
         return Some(spec.tooltip_key);
     }
@@ -131,20 +131,20 @@ pub(crate) fn tooltip_key(control: u16) -> Option<&'static str> {
 
 /// The status texts `0x0079AF10` loads, resolved by the caller.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct BuddyTexts {
-    pub(crate) find_disabled: String,
-    pub(crate) offline: String,
-    pub(crate) online: String,
-    pub(crate) playing: String,
-    pub(crate) quick_matching: String,
-    pub(crate) unknown: String,
+pub struct BuddyTexts {
+    pub find_disabled: String,
+    pub offline: String,
+    pub online: String,
+    pub playing: String,
+    pub quick_matching: String,
+    pub unknown: String,
     /// `TXT_LOB_1..8`.
-    pub(crate) lobby_names: [String; 8],
+    pub lobby_names: [String; 8],
 }
 
 impl BuddyTexts {
     /// The CSF keys in field order.
-    pub(crate) const KEYS: [&str; 6] = [
+    pub const KEYS: [&str; 6] = [
         "WOL:BuddyDisabledFind",
         "WOL:BuddyOffline",
         "WOL:BuddyOnline",
@@ -158,14 +158,14 @@ impl BuddyTexts {
 /// `wolclan` for a clan game, else `gt18.bmp`, which the PCX cache does
 /// not hold, so nothing shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum BuddyGameType {
+pub enum BuddyGameType {
     Plain,
     Clan,
     Tournament,
 }
 
 impl BuddyGameType {
-    pub(crate) fn file(self) -> Option<&'static str> {
+    pub fn file(self) -> Option<&'static str> {
         match self {
             Self::Plain => None,
             Self::Clan => Some("wolclan.pcx"),
@@ -176,28 +176,28 @@ impl BuddyGameType {
 
 /// The cells of a buddy in a listed game.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct BuddyGameCells {
-    pub(crate) kind: BuddyGameType,
-    pub(crate) keyed: bool,
-    pub(crate) limit_icon: Option<&'static str>,
+pub struct BuddyGameCells {
+    pub kind: BuddyGameType,
+    pub keyed: bool,
+    pub limit_icon: Option<&'static str>,
     /// The integer cell (type 3) at x=416.
-    pub(crate) ping: i32,
+    pub ping: i32,
 }
 
 /// One buddy row (`0x0079AF10`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct WolBuddyRow {
-    pub(crate) name: String,
+pub struct WolBuddyRow {
+    pub name: String,
     /// The x=257 cell.
-    pub(crate) status: String,
+    pub status: String,
     /// The name's and the status's colour.
-    pub(crate) color: u32,
-    pub(crate) game: Option<BuddyGameCells>,
+    pub color: u32,
+    pub game: Option<BuddyGameCells>,
 }
 
 /// `0x0079AF10`'s cells for one buddy: `status` from the status map,
 /// `channel` its record in the channel map and `games` the game list.
-pub(crate) fn buddy_row(
+pub fn buddy_row(
     name: &str,
     status: Option<i32>,
     channel: Option<&WolChannel>,
@@ -257,7 +257,7 @@ pub(crate) fn buddy_row(
 
 /// `0x0079BC80`: Join may run for the selected buddy: in a chat channel,
 /// or in a listed game the admission `0x0079BA60` takes silently.
-pub(crate) fn join_enabled(
+pub fn join_enabled(
     selected: &str,
     status: Option<i32>,
     channel: Option<&WolChannel>,
@@ -294,13 +294,13 @@ pub(crate) fn join_enabled(
 }
 
 /// Page follows a selected buddy whose status is known and outside 0..2.
-pub(crate) fn page_enabled(selected: &str, status: Option<i32>) -> bool {
+pub fn page_enabled(selected: &str, status: Option<i32>) -> bool {
     !selected.is_empty() && status.is_some_and(|status| !(0..=2).contains(&status))
 }
 
 /// What one `0x116` or `0x115` interaction asks the app's owner to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum WolBuddyAction {
+pub enum WolBuddyAction {
     /// Create (`0x62B`), Join (`0x62D`) or Back (`0x686`): the dialog ends
     /// with that id and the runner acts on it.
     End(u16),
@@ -325,7 +325,7 @@ pub(crate) enum WolBuddyAction {
 /// The Add Buddy popup `0x115` while it runs. Its edit and Add's enable
 /// live in its widgets ([`add_spec`]) under [`ADD_DIALOG`], the top dialog.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct WolAddBuddy;
+pub struct WolAddBuddy;
 
 /// `EM_LIMITTEXT 9` and `0x4D1(1)` (byte characters only). VERA deviation:
 /// the lobby's names run to 24 characters.
@@ -333,7 +333,7 @@ const NAME_LIMIT: usize = crate::ui::wol_account::NAME_LIMIT;
 
 /// `0x115`'s widgets (`0x497`): the empty edit, which takes the focus, and
 /// Add created disabled.
-pub(crate) fn add_spec() -> NodeSpec {
+pub fn add_spec() -> NodeSpec {
     use crate::ui::wol_page::{button, static_text};
     NodeSpec::new(NodeKind::Dialog)
         .child(static_text(
@@ -352,14 +352,14 @@ pub(crate) fn add_spec() -> NodeSpec {
 }
 
 impl WolAddBuddy {
-    pub(crate) fn text(c: &DialogController) -> String {
+    pub fn text(c: &DialogController) -> String {
         c.text(ADD_DIALOG, NAME)
     }
 
     /// A key or typed text into the edit: every edit notification re-reads
     /// the text, and Add follows `valid`. Enter (`0x4DA`) posts `BM_CLICK`
     /// to Add, which a disabled button ignores.
-    pub(crate) fn input(
+    pub fn input(
         c: &mut DialogController,
         event: InputEvent,
         valid: &dyn Fn(&str) -> bool,
@@ -377,7 +377,7 @@ impl WolAddBuddy {
 
     /// `0x702` reads and clears the edit and always ends the dialog; Back
     /// ends it.
-    pub(crate) fn activate(c: &mut DialogController, control: u16) -> Option<WolBuddyAction> {
+    pub fn activate(c: &mut DialogController, control: u16) -> Option<WolBuddyAction> {
         c.root_in(ADD_DIALOG)?;
         match control {
             ADD if c.flag(ADD_DIALOG, ADD, Prop::Enabled, true) => {
@@ -393,33 +393,33 @@ impl WolAddBuddy {
 
 /// The page's nodes its painter reaches for, found once per tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct BuddyNodes {
-    pub(crate) root: NodeId,
-    pub(crate) refresh: Option<NodeId>,
-    pub(crate) list: NodeId,
+pub struct BuddyNodes {
+    pub root: NodeId,
+    pub refresh: Option<NodeId>,
+    pub list: NodeId,
 }
 
 /// `0x116` while it runs.
 #[derive(Debug, Clone)]
-pub(crate) struct WolBuddyPage {
-    pub(crate) rows: Vec<WolBuddyRow>,
+pub struct WolBuddyPage {
+    pub rows: Vec<WolBuddyRow>,
     /// The list's selection; its scroll is the list widget's.
-    pub(crate) selected: Option<usize>,
+    pub selected: Option<usize>,
     disabled: Vec<u16>,
     /// `[0xAC10C8]`'s view; the multiplayer preference owner keeps it.
-    pub(crate) observer: bool,
+    pub observer: bool,
     /// The heading and statistics `0x0079C040` wrote; `None` keeps the
     /// template captions.
-    pub(crate) texts: Option<Vec<(u16, String)>>,
+    pub texts: Option<Vec<(u16, String)>>,
     /// The modal Add Buddy `0x115`.
-    pub(crate) add: Option<WolAddBuddy>,
+    pub add: Option<WolAddBuddy>,
     /// Its tree's nodes, found when the tree is built ([`Self::nodes`]).
     nodes: std::cell::Cell<Option<BuddyNodes>>,
 }
 
 impl WolBuddyPage {
     /// `0x497`: an empty list; Join, Page and Remove disabled.
-    pub(crate) fn new(observer: bool) -> Self {
+    pub fn new(observer: bool) -> Self {
         Self {
             rows: Vec::new(),
             selected: None,
@@ -433,7 +433,7 @@ impl WolBuddyPage {
 
     /// The tree under `root`'s Refresh and list: found the first time the
     /// built tree is asked for, then kept while `root` stays its root.
-    pub(crate) fn nodes(&self, gui: &Gui, root: NodeId) -> Option<BuddyNodes> {
+    pub fn nodes(&self, gui: &Gui, root: NodeId) -> Option<BuddyNodes> {
         if let Some(nodes) = self.nodes.get().filter(|nodes| nodes.root == root) {
             return Some(nodes);
         }
@@ -446,11 +446,11 @@ impl WolBuddyPage {
         Some(nodes)
     }
 
-    pub(crate) fn enabled(&self, control: u16) -> bool {
+    pub fn enabled(&self, control: u16) -> bool {
         !self.disabled.contains(&control)
     }
 
-    pub(crate) fn set_enabled(&mut self, control: u16, enabled: bool) {
+    pub fn set_enabled(&mut self, control: u16, enabled: bool) {
         self.disabled.retain(|known| *known != control);
         if !enabled {
             self.disabled.push(control);
@@ -460,7 +460,7 @@ impl WolBuddyPage {
     /// Shows the page in its widgets: the list's rows and selection, the
     /// enables, the observer boxes and the heading and statistics (the
     /// template's `GUI:UnknownStats`, `unknown`, until the first fill).
-    pub(crate) fn present(&self, gui: &mut Gui, root: NodeId, unknown: &str) {
+    pub fn present(&self, gui: &mut Gui, root: NodeId, unknown: &str) {
         let mut set = |id: u16, prop: Prop, value: Value| page::set(gui, root, id, prop, value);
         set(LIST, Prop::RowCount, Value::Int(self.rows.len() as i32));
         set(
@@ -495,7 +495,7 @@ impl WolBuddyPage {
     /// updated in place, else appended (`0x4C8`); rows leave only through
     /// Remove. Then `selected`'s row is selected again (none for an empty
     /// name or an unlisted one).
-    pub(crate) fn update_rows(&mut self, rows: Vec<WolBuddyRow>, selected: &str) {
+    pub fn update_rows(&mut self, rows: Vec<WolBuddyRow>, selected: &str) {
         for row in rows {
             match self
                 .rows
@@ -516,20 +516,20 @@ impl WolBuddyPage {
     }
 
     /// The enables `0x0079AF10` and LBN_SELCHANGE end with.
-    pub(crate) fn set_enables(&mut self, remove: bool, join: bool, page: bool) {
+    pub fn set_enables(&mut self, remove: bool, join: bool, page: bool) {
         self.set_enabled(REMOVE, remove);
         self.set_enabled(JOIN, join);
         self.set_enabled(PAGE_BUTTON, page);
     }
 
-    pub(crate) fn selected_name(&self) -> Option<&str> {
+    pub fn selected_name(&self) -> Option<&str> {
         self.selected
             .and_then(|row| self.rows.get(row))
             .map(|row| row.name.as_str())
     }
 
     /// A press on a row (`LBN_SELCHANGE`).
-    pub(crate) fn select(&mut self, row: usize) -> Option<WolBuddyAction> {
+    pub fn select(&mut self, row: usize) -> Option<WolBuddyAction> {
         let name = self.rows.get(row)?.name.clone();
         self.selected = Some(row);
         Some(WolBuddyAction::Select(name))
@@ -538,7 +538,7 @@ impl WolBuddyPage {
     /// `LBN_DBLCLK` (`0x0079EB52`): `BM_CLICK` on Join when it may run,
     /// else on Page for a known status outside 0..2. The clicks reach only
     /// an enabled button.
-    pub(crate) fn double_click(&mut self, join: bool, page: bool) -> Option<WolBuddyAction> {
+    pub fn double_click(&mut self, join: bool, page: bool) -> Option<WolBuddyAction> {
         if join {
             self.activate(JOIN)
         } else if page {
@@ -549,7 +549,7 @@ impl WolBuddyPage {
     }
 
     /// Remove's `LB_DELETESTRING` and the cleared selection.
-    pub(crate) fn delete_row(&mut self, name: &str) {
+    pub fn delete_row(&mut self, name: &str) {
         if let Some(index) = self.rows.iter().position(|row| row.name == name) {
             self.rows.remove(index);
         }
@@ -557,7 +557,7 @@ impl WolBuddyPage {
     }
 
     /// A released button or picture.
-    pub(crate) fn activate(&mut self, control: u16) -> Option<WolBuddyAction> {
+    pub fn activate(&mut self, control: u16) -> Option<WolBuddyAction> {
         if !self.enabled(control) {
             return None;
         }
@@ -583,19 +583,19 @@ impl WolBuddyPage {
 /// `0x116` at the current screen: the family right panel and status line,
 /// the left children at their template places (`0x0060B950`).
 #[derive(Debug, Clone)]
-pub(crate) struct WolBuddyLayout {
-    pub(crate) page: MenuPageLayout,
-    pub(crate) rects: RectTable,
+pub struct WolBuddyLayout {
+    pub page: MenuPageLayout,
+    pub rects: RectTable,
 }
 
 impl WolBuddyLayout {
-    pub(crate) fn new(width: i32, height: i32, scale: ShellScale) -> Self {
+    pub fn new(width: i32, height: i32, scale: ShellScale) -> Self {
         let (page, rects) = layout_data::menu_page(&PAGE, "0x116", scale, width, height);
         Self { page, rects }
     }
 
     /// Where control `id` sits.
-    pub(crate) fn rect_of(&self, id: u16) -> Option<RectPx> {
+    pub fn rect_of(&self, id: u16) -> Option<RectPx> {
         self.rects.get(id).or_else(|| self.page.button_rect(id))
     }
 }
@@ -606,7 +606,7 @@ impl WolBuddyLayout {
 /// statistics' labels SS_RIGHT), the heading and the statistics with their
 /// status help. The observer image `0x75F` (no help) is a box toggled
 /// anywhere on it, which the page paints as its image.
-pub(crate) fn spec() -> NodeSpec {
+pub fn spec() -> NodeSpec {
     let align = |a: ShellAlign| Value::Int(i32::from(a.0));
     let help = |kind: NodeKind, id: u16| {
         let node = NodeSpec::new(kind).id(id.into());

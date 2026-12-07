@@ -1,0 +1,53 @@
+[package]
+name = "vera20k-asset-tools"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+description = "VERA20k's headless asset inspection behind the `asset` program"
+publish = false
+# The manifest sits in `src/asset_tools/` and the library root declares the
+# `asset_tools` module, so rustc names every file `src/asset_tools/...` and
+# every test `asset_tools::...`, as when this was a module of the client. The
+# build script emits the test group cfgs (tools/README.md, "Test groups").
+build = "../test_groups_build.rs"
+autobins = false
+autotests = false
+autoexamples = false
+autobenches = false
+
+[lib]
+path = "lib.rs"
+
+[package.metadata.test-groups]
+asset-tools = ["asset_tools"]
+
+[features]
+# Browser builds: the engine's archive lookups hand out owned bytes there.
+wasm = ["vera20k-core/wasm", "vera20k-render/wasm"]
+# A focused test build (tools/README.md, "Test groups").
+test-focus = []
+tests-asset-tools = []
+
+[dependencies]
+vera20k-core = { path = ".." }
+# The CPU-only parts: the voxel rasteriser and normals, the unit compositor
+# and the bitmap font.
+vera20k-render = { path = "../render" }
+# Wasm module load checks for `asset wasm-*` (RFC 0001).
+vera20k-wasm-ext = { path = "../../crates/wasm-ext" }
+anyhow = { workspace = true }
+glam = { workspace = true }
+log = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+# PNG output of the render and export verbs.
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[dev-dependencies]
+# The features the workspace's test build enables on core and render, so this
+# crate's own test run shares that build of them.
+vera20k-core = { path = "..", features = ["dev-overlays", "test-support"] }
+vera20k-render = { path = "../render", features = ["test-support"] }
+
+[lints]
+workspace = true

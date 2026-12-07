@@ -124,7 +124,8 @@ fn client_missions(
     external: &TestDirectory,
 ) -> (CampaignRegistry, AssetManager) {
     use crate::assets::client_install::ClientInstall;
-    use crate::util::{mod_definition::ResourceConfig, mod_package::ModFolder};
+    use crate::assets::mod_definition::ResourceConfig;
+    use crate::util::mod_package::ModFolder;
     for folder in ["Resources", "INI", "Missions"] {
         std::fs::create_dir(package.path().join(folder)).unwrap();
     }

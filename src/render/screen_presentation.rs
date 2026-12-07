@@ -9,7 +9,7 @@
 
 /// GPU-only resources derived from the destination extent and format. The
 /// offset itself remains borrowed input from the presentation-state owner.
-pub(crate) struct ScreenPresentationPass {
+pub struct ScreenPresentationPass {
     scratch: Option<wgpu::Texture>,
     scratch_extent: Option<wgpu::Extent3d>,
     scratch_format: Option<wgpu::TextureFormat>,
@@ -17,7 +17,7 @@ pub(crate) struct ScreenPresentationPass {
 
 impl ScreenPresentationPass {
     /// Start without a snapshot; the first nonzero offset allocates one.
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             scratch: None,
             scratch_extent: None,
@@ -33,7 +33,7 @@ impl ScreenPresentationPass {
     /// write the same texture. A black clear followed by four complement
     /// restores and one overlapping source copy leaves only the translated
     /// central region changed. i64 keeps negating i32::MIN well-defined.
-    pub(crate) fn apply_offset_px(
+    pub fn apply_offset_px(
         &mut self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,

@@ -8,15 +8,20 @@ autobins = false
 # Shipped as release builds (.github/workflows/release.yml), never on crates.io.
 publish = false
 
-# Two crates so an edit recompiles only its own crate's incremental graph:
-# `vera20k-core` (src/Cargo.toml: util, assets, rules, map, sim, net and the
-# headless scenario) and this package, the client (app, render, ui, audio,
-# asset tools and the game binary). The core manifest sits in `src/`, so rustc
-# still names every source file `src/...`.
+# Separate crates so an edit recompiles only its own crate's incremental graph
+# and the crates above it: `vera20k-util` (src/util/Cargo.toml),
+# `vera20k-assets` (src/assets/Cargo.toml), `vera20k-core` (src/Cargo.toml:
+# rules, map, sim, net and the headless scenario), `vera20k-i18n`
+# (src/i18n/Cargo.toml), `vera20k-ui` (src/ui/Cargo.toml), `vera20k-audio`
+# (src/audio/Cargo.toml), `vera20k-render` (src/render/Cargo.toml),
+# `vera20k-asset-tools` (src/asset_tools/Cargo.toml) and this package, the
+# client (app and the game binary). Every manifest
+# sits in `src/` or a module folder under it, so rustc still names every source
+# file `src/...`.
 [workspace]
-members = ["src", "crates/gui", "crates/wasm-ext", "services/relay-protocol", "services/relay", "android/lib_main", "android/lib_mappic"]
-# Plain `cargo build`/`cargo test --lib` cover both crates.
-default-members = [".", "src"]
+members = ["src", "src/util", "src/assets", "src/i18n", "src/ui", "src/audio", "src/render", "src/asset_tools", "crates/gui", "crates/wasm-ext", "services/relay-protocol", "services/relay", "android/lib_main", "android/lib_mappic"]
+# Plain `cargo build`/`cargo test --lib` cover the engine and client crates.
+default-members = [".", "src", "src/util", "src/assets", "src/i18n", "src/ui", "src/audio", "src/render", "src/asset_tools"]
 
 [workspace.package]
 # Source code: GPLv3 with Section 7 additional terms where applicable; standalone branding is All Rights Reserved (see LEGAL.md).
@@ -58,27 +63,18 @@ app-match = ["app::match_runtime"]
 app-presentation = ["app::presentation"]
 app-presentation-instances = ["app::presentation::instances"]
 app-presentation-render = ["app::presentation::render"]
-asset-tools = ["asset_tools"]
-audio = ["audio"]
-render-a-r = [
-    "render::a", "render::b", "render::c", "render::d", "render::e", "render::f", "render::g",
-    "render::h", "render::i", "render::j", "render::k", "render::l", "render::m", "render::n",
-    "render::o", "render::p", "render::q", "render::r",
-]
-render-s-z = ["render"]
-root = ["i18n", "web", "entry", "architecture_guards", "browser_", "touch_hud"]
-ui = ["ui"]
+root = ["web", "entry", "architecture_guards", "browser_", "touch_hud"]
 
 [features]
 # Browser host support; target selection still controls every platform implementation.
-wasm = ["vera20k-core/wasm", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-sys", "dep:console_log", "dep:console_error_panic_hook", "getrandom/wasm_js", "sys-locale/js"]
+wasm = ["vera20k-core/wasm", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-sys", "dep:console_log", "dep:console_error_panic_hook", "getrandom/wasm_js", "vera20k-i18n/wasm", "vera20k-ui/wasm", "vera20k-audio/wasm", "vera20k-render/wasm", "vera20k-asset-tools/wasm"]
 # Optional browser networking; desktop targets keep their native transport.
 wasm-net = ["wasm", "vera20k-core/wasm-net"]
 # Browser LAN play over WebRTC; the gateway only coordinates the handshake.
 wasm-lan = ["wasm-net", "vera20k-core/wasm-lan"]
 # Browser simulation work on a Web Worker pool. It needs shared Wasm memory, so
 # tools/wasm/build.py --threads builds it with a pinned nightly and its own std.
-wasm-threads = ["wasm", "vera20k-core/wasm-threads", "dep:wasm-bindgen-rayon", "dep:rayon"]
+wasm-threads = ["wasm", "vera20k-core/wasm-threads", "vera20k-render/wasm-threads", "dep:wasm-bindgen-rayon", "dep:rayon"]
 # Development builds carry the Ctrl+Shift dev chord. The release workflow builds
 # with `--no-default-features`, so shipped binaries do not.
 default = ["dev-overlays"]
@@ -92,7 +88,7 @@ default = ["dev-overlays"]
 # them whatever its features; on Android the app library turns this on and the
 # map-picture helper, whose only text is GAME.FNT's, leaves it off. It does not
 # enter the network build (`network_build::add_features`).
-ui-fonts = []
+ui-fonts = ["vera20k-render/ui-fonts"]
 # The Ctrl+Shift dev chord: renderer-native diagnostic overlays (grid, heightmap,
 # pathgrid, foot path, fog), the debug pause and quicksave/quickload. Captures
 # rely on it (literal Ctrl+Shift+M/N quicksave/quickload).
@@ -100,7 +96,7 @@ dev-overlays = ["vera20k-core/dev-overlays"]
 # Hidden replay-to-video renderer and its CLI. A tool, not a game switch: the
 # default and shipping builds carry none of the encoder, ffmpeg or watermark
 # code. Build it with `cargo build --features video`.
-video = []
+video = ["vera20k-audio/video"]
 # Optional read-only local browser dashboard, absent from default/shipping builds.
 telemetry-dashboard = ["vera20k-core/telemetry", "dep:sha1"]
 # Explicit offline trainer and per-unit event hooks. Never enabled by the
@@ -110,7 +106,7 @@ debug-tools = ["telemetry-dashboard", "dev-overlays", "vera20k-core/debug-tools"
 # render phase plus path/process/GPU counters to ./perf/. A tool feature (never
 # shipped, PC-only): the recorder is on for the whole run, with no runtime
 # toggle. Enables the derived timing ledgers it reads.
-perf = ["vera20k-core/telemetry"]
+perf = ["vera20k-core/telemetry", "vera20k-render/perf"]
 # A focused test build (tools/README.md, "Test groups"): with `test-focus` only
 # the test groups whose `tests-*` feature is on compile. Without it every test
 # compiles, so a plain `cargo test` is always the full suite. Neither reaches
@@ -124,18 +120,25 @@ tests-app-match = []
 tests-app-presentation = []
 tests-app-presentation-instances = []
 tests-app-presentation-render = []
-tests-asset-tools = []
-tests-audio = []
-tests-render-a-r = []
-tests-render-s-z = []
 tests-root = []
-tests-ui = []
 
 [dependencies]
 # The GPU-free engine. Its dev features follow this package's.
 vera20k-core = { path = "src" }
 vera20k-gui = { path = "crates/gui" }
-# Wasm module load checks for `asset wasm-*` (RFC 0001).
+# VERA's localized text and the menus' layout and state, split from this crate;
+# re-exported as `i18n` and `ui`.
+vera20k-i18n = { path = "src/i18n" }
+vera20k-ui = { path = "src/ui" }
+# Sound and music, split from this crate; re-exported as `audio`.
+vera20k-audio = { path = "src/audio" }
+# The renderer, split from this crate; re-exported as `render`.
+vera20k-render = { path = "src/render" }
+# The `asset` program's inspection, split from this crate; re-exported as
+# `asset_tools`.
+vera20k-asset-tools = { path = "src/asset_tools" }
+# The client extension modules' (`ui.wasm`) host interface (`app::ui_modules`,
+# RFC 0001).
 vera20k-wasm-ext = { path = "crates/wasm-ext" }
 
 # Background HTTPS lobby I/O; verified TLS is independent of simulation.
@@ -146,14 +149,15 @@ getrandom = { version = "=0.3.4" }
 sha1 = { version = "=0.10.6", optional = true }
 
 # --- GPU rendering ---
-wgpu = "31.0.1"
+wgpu = { workspace = true }
 # winit 0.30 is the latest stable. 0.31 is still in beta.
 # Uses the ApplicationHandler trait pattern (deferred window creation).
 # The supported no-title CSD keeps Wayland borders/buttons and window title
 # metadata, but omits drawn title text when the compositor needs client-side
 # decorations. It avoids ab_glyph's unmaintained ttf-parser; X11/server-side
 # decorations and the macOS/Windows title bars keep their normal text.
-winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen", "wayland-csd-adwaita-notitle"] }
+# The features are the workspace's (below), which vera20k-ui shares.
+winit = { workspace = true }
 # raw-window-handle + windows-sys let us clip the OS cursor to the game window
 # with the Win32 ClipCursor API . That is reliable on frameless
 # windows. winit's CursorGrabMode::Confined instead clips a *hidden* cursor to a
@@ -194,13 +198,9 @@ parley = { version = "0.12", default-features = false, features = ["std"] }
 # reads them with. Classic uses the whole-pixel path and Noto uses coverage
 # (src/render/text_engine/pixels.rs).
 swash = { version = "0.2.10", default-features = false, features = ["std", "render"] }
-# CLDR plural rules for the language files' plural forms (src/i18n), from the
-# ICU4X release parley's line breaking already uses.
+# CLDR plural rules for the lobby's phrases (src/app/shell_wol/lobby_phrases.rs),
+# the release vera20k-i18n's plural forms use.
 icu_plurals = { version = "2.4", default-features = false, features = ["compiled_data"] }
-icu_locale_core = { version = "2.4", default-features = false }
-# The system's preferred languages, which choose VERA's language until the
-# player picks one (src/i18n).
-sys-locale = "0.3"
 
 # --- Image processing ---
 # Used for texture atlas creation and debug image output, not for asset parsing.
@@ -246,7 +246,7 @@ wasm-bindgen-rayon = { version = "1.3", optional = true, features = ["no-bundler
 # Whether that pool runs, before the simulation worker starts (src/web/sim_worker.rs).
 rayon = { version = "1.11", optional = true, features = ["web_spin_lock"] }
 # Browser WebGL2 fallback for pages without WebGPU; desktop backends are unchanged.
-wgpu = { version = "31.0.1", features = ["webgl"] }
+wgpu = { workspace = true, features = ["webgl"] }
 
 [target.'cfg(unix)'.dependencies]
 # Continuing presentation uptime across saved-game process restarts. The
@@ -259,12 +259,12 @@ x11-dl = "2.21"
 
 # --- Android ---
 # The client crate also builds for Android, where winit refuses to compile
-# without a platform backend feature; the desktop features above stay in the
-# unconditional table, and winit gates their crates by target internally, so
-# this only adds the Android backend: `android-game-activity`, whose
+# without a platform backend feature; the workspace's desktop features stay in
+# the unconditional table, and winit gates their crates by target internally,
+# so this only adds the Android backend: `android-game-activity`, whose
 # GameActivity carries the platform's text input (docs/en/android.md).
 [target.'cfg(target_os = "android")'.dependencies]
-winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "android-game-activity"] }
+winit = { workspace = true, features = ["android-game-activity"] }
 
 # --- macOS application icon and game folder chooser ---
 # macOS has no per-window icon; the Dock shows NSApplication's icon image, which
@@ -319,8 +319,12 @@ features = [
 winresource = { version = "0.1.34", default-features = false }
 
 [dev-dependencies]
-# Client tests use core's test fixtures and helpers.
+# Client tests use core's, i18n's and ui's test fixtures and helpers.
 vera20k-core = { path = "src", features = ["test-support"] }
+vera20k-i18n = { path = "src/i18n", features = ["test-support"] }
+vera20k-ui = { path = "src/ui", features = ["test-support"] }
+vera20k-audio = { path = "src/audio", features = ["test-support"] }
+vera20k-render = { path = "src/render", features = ["test-support"] }
 # wgpu's own naga, with the GLSL ES writer its WebGL2 backend uses, so the
 # browser fallback's shaders are translated in ordinary test runs.
 naga = { version = "31.0.1", features = ["wgsl-in", "glsl-out"] }
@@ -329,6 +333,11 @@ naga = { version = "31.0.1", features = ["wgsl-in", "glsl-out"] }
 [workspace.dependencies]
 # glam provides fast vector/matrix math for rendering (screen coords, camera).
 glam = "0.29"
+# The GPU API and the window and input layer, shared by the client and the
+# crates split from it so they resolve alike. Desktop backends: winit gates
+# their crates by target itself; the client adds Android's.
+wgpu = "31.0.1"
+winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen", "wayland-csd-adwaita-notitle"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # thiserror for structured library errors (AssetError, RulesError, etc.)
@@ -402,6 +411,22 @@ opt-level = 0
 # frames (sim::rng tests), and its test builds keep about 1 GiB of objects for it.
 # Dependencies keep the dev settings, so test and dev builds share them.
 [profile.test.package.vera20k]
+debug = false
+
+# The same for the crates split from the client.
+[profile.test.package.vera20k-i18n]
+debug = false
+
+[profile.test.package.vera20k-ui]
+debug = false
+
+[profile.test.package.vera20k-audio]
+debug = false
+
+[profile.test.package.vera20k-render]
+debug = false
+
+[profile.test.package.vera20k-asset-tools]
 debug = false
 
 # Play-tests and captures after an edit: release optimization, but the

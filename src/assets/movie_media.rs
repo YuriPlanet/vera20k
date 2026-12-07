@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 
-use crate::assets::asset_manager::AssetManager;
+use crate::assets::asset_manager::{AssetStore, RoomIniSources};
 use crate::assets::av1_decode::Av1Decoder;
 use crate::assets::bink_file::BinkFile;
 use crate::assets::error::AssetError;
@@ -68,7 +68,7 @@ impl MovieMedia {
 /// Whether the movie `file_name` (`NAME.BIK`) can play: its replacement or
 /// the Bink file is installed. Catalog presence only. A wasm build plays no
 /// replacement, so only the Bink file counts there.
-pub fn movie_installed(assets: &AssetManager, file_name: &str) -> bool {
+pub fn movie_installed<Room: RoomIniSources>(assets: &AssetStore<Room>, file_name: &str) -> bool {
     (PLAYS_REPLACEMENTS && assets.contains(&replacement_name(file_name)))
         || assets.contains(file_name)
 }
@@ -81,8 +81,8 @@ const PLAYS_REPLACEMENTS: bool = cfg!(not(target_arch = "wasm32"));
 /// it came from. The replacement plays when it parses and its first picture
 /// decodes; otherwise the Bink file does. `None` when neither file is
 /// installed; an error when the installed file cannot play.
-pub fn open_movie(
-    assets: &AssetManager,
+pub fn open_movie<Room: RoomIniSources>(
+    assets: &AssetStore<Room>,
     file_name: &str,
 ) -> Option<Result<(MovieMedia, String), AssetError>> {
     let replacement = if PLAYS_REPLACEMENTS {
@@ -104,8 +104,8 @@ pub fn open_movie(
 /// The `.webm` replacement of `file_name`, admitted only when its first
 /// picture decodes (a picture that is not 8-bit 4:2:0 fails there). `None`
 /// when it is not installed; an error, logged, when it cannot play.
-fn open_replacement(
-    assets: &AssetManager,
+fn open_replacement<Room: RoomIniSources>(
+    assets: &AssetStore<Room>,
     file_name: &str,
 ) -> Option<Result<(MovieMedia, String), AssetError>> {
     let replacement = replacement_name(file_name);
@@ -142,6 +142,7 @@ fn open_replacement(
 #[cfg(all(test, tests_assets))]
 mod tests {
     use super::*;
+    use crate::assets::asset_manager::AssetManager;
 
     /// `tests/fixtures/webm/solid_sine.webm` with its first AV1 packet
     /// overwritten by 0xFF: it still parses, but no AV1 decoder can show its

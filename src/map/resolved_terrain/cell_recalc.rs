@@ -825,11 +825,11 @@ impl ResolvedTerrainGrid {
     /// 0x0047D2B0` (`0x0047DB59..0x0047DD2A`, then RecalcZoneType at
     /// `0x0047DD36`) for a runtime tile stamp whose other attributes are
     /// already written ([`recalc_dynamic_tile_attributes`]).
-    pub(super) fn reclass_cell_behind_cliff(&mut self, index: usize, rock: &LandTypeSemantics) {
+    pub(super) fn reclass_cell_behind_cliff(&mut self, index: usize, rock: &LandTypeSemantics) -> bool {
         if !cliff_back_normal_reclass_applies(self.cells[index].land_type)
             || !self.authored_load_cell_is_behind_cliff(index)
         {
-            return;
+            return false;
         }
         self.write_cliff_back_rock(index, rock, true, true);
         let cell = &mut self.cells[index];
@@ -842,6 +842,7 @@ impl ResolvedTerrainGrid {
             cell.speed_costs.wheel,
             cell.terrain_object_occupation,
         );
+        true
     }
 
     fn write_cliff_back_rock(
@@ -950,6 +951,10 @@ impl ResolvedTerrainGrid {
             );
             refreshed.push((cell.rx, cell.ry));
         }
+        // Every allocated cell's `zone_type` was just recomputed from current
+        // playfield bounds, overlays, and land types, so cleared post-load
+        // bytes no longer remain on the grid.
+        self.zone_types_cleared_by_user_load = false;
         refreshed
     }
 }

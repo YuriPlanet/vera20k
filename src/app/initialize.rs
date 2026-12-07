@@ -9,9 +9,9 @@ use crate::app::persistence::options_profile::{RetailOptionsLoad, RetailOptionsP
 use crate::render::cursor_atlas::{build_ra2_shell_cursor, build_software_cursor};
 
 use super::{
-    ActiveEventLoop, App, AppState, Arc, AssetManager, BTreeMap, BasicSection,
-    BitFont, GameConfig, GameScreen, GpuContext, HashMap, HouseRoster, Instant, PhysicalSize,
-    PlatformState, RandomMapGenerationRetention, Result, SidebarChromeLayoutSpec, SidebarTab,
+    ActiveEventLoop, App, AppState, Arc, AssetManager, BTreeMap, BasicSection, BitFont, GameConfig,
+    GameScreen, GpuContext, HashMap, HouseRoster, Instant, PhysicalSize, PlatformState,
+    RandomMapGenerationRetention, Result, SidebarChromeLayoutSpec, SidebarTab,
     StartupAudioDisposition, Window, WindowAttributes, frontend::startup_splash,
 };
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
@@ -424,7 +424,9 @@ impl App {
                 && let Err(error) =
                     crate::assets::ice_pack::install_editor_files(config.paths.settings_dir())
             {
-                log::warn!("Could not copy the installed terrain files for the map editor: {error}");
+                log::warn!(
+                    "Could not copy the installed terrain files for the map editor: {error}"
+                );
             }
             crate::map::source::set_downloaded_maps_dir(maps_dir);
         }
@@ -432,7 +434,7 @@ impl App {
             config_file: GameConfig::path(),
             problem: startup_problem,
         };
-        let options_load = select_startup_options_load(
+        let mut options_load = select_startup_options_load(
             capture_dimensions,
             &startup_options,
             game_config
@@ -440,6 +442,15 @@ impl App {
                 .map(|config| config.paths.settings_dir()),
             RetailOptionsLoad::from_settings,
         );
+        if capture_dimensions.is_none()
+            && options_load.apply_lock_cursor_override()
+            && let Some(config) = game_config.as_ref()
+            && let Err(error) = options_load
+                .retained_profile
+                .commit_settings(config.paths.settings_dir())
+        {
+            log::warn!("Failed to persist LockCursorInMatch override to VERA.INI: {error}");
+        }
         let profile_screen = crate::app::persistence::options_profile::player_launch_window_size(
             options_load.startup_shell_screen,
         );
@@ -455,6 +466,17 @@ impl App {
         if crate::util::ra2_launch::enabled() {
             log::info!("RA2 mode for this start");
         }
+        // The launcher's sign-in ticket, if any, is exchanged now in
+        // the background (it lives a minute), for this start's edition.
+        // Captures, `-SPAWN`, and `-REPLAY` runs never consume a launcher ticket.
+        let launcher_sign_in = if capture_dimensions.is_none()
+            && !external_launch
+            && replay_retail_directory.is_none()
+        {
+            crate::app::shell_wol::LauncherSignIn::start()
+        } else {
+            crate::app::shell_wol::LauncherSignIn::default()
+        };
         personal_rules.set_terrain_deformation(options_profile.terrain_deformation());
         personal_rules.set_superweapon_limit(i32::from(options_profile.superweapon_limit()));
         personal_rules.set_building_production_queue(options_profile.building_production_queue());
@@ -772,6 +794,7 @@ impl App {
                 personal_rules,
                 mods,
                 options_profile,
+                launcher_sign_in,
                 startup_options,
                 startup_audio,
                 capture_dimensions,
@@ -804,13 +827,14 @@ impl App {
         personal_rules: crate::rules::personal_rules::PersonalRules,
         mods: crate::app::mods::Mods,
         options_profile: RetailOptionsProfile,
+        launcher_sign_in: crate::app::shell_wol::LauncherSignIn,
         startup_options: RetailStartupOptions,
         startup_audio: StartupAudioDisposition,
         capture_dimensions: Option<(u32, u32)>,
         launch_window_size: ScreenSize,
         external_launch: bool,
         quickplay_allowed: bool,
-        resources: crate::util::mod_definition::ResourceConfig,
+        resources: crate::assets::mod_definition::ResourceConfig,
         ares_setting: crate::util::ares_launch::AresSetting,
         kratos_setting: crate::util::kratos_launch::KratosSetting,
         npatch_setting: crate::util::npatch_launch::NpatchSetting,
@@ -842,7 +866,7 @@ impl App {
                     &resources.archives,
                 )
                 .and_then(|assets| assets.with_resource_config(&resources))
-                    .with_context(|| crate::i18n::tr("VERA:CannotLoadArchives")),
+                .with_context(|| crate::i18n::tr("VERA:CannotLoadArchives")),
                 &mut main_menu_shell_error,
             )
         });
@@ -897,8 +921,14 @@ impl App {
         // returned success (`0x0052C5A1..A3`), and VERA plays nothing for a
         // sealed capture or a client-selected launch. A client-selected game
         // enters scenario loading directly, with no splash either.
-        let process_movies =
-            !external_launch && capture_dimensions.is_none() && main_menu_shell_error.is_none();
+        // `RA2_QUICKPLAY` starts its match as the load ends, so it plays no
+        // movie either: an unfinished logo would stay behind and take every
+        // click or touch on the score page as its skip.
+        let quickplay = quickplay_allowed && std::env::var_os("RA2_QUICKPLAY").is_some();
+        let process_movies = !external_launch
+            && !quickplay
+            && capture_dimensions.is_none()
+            && main_menu_shell_error.is_none();
         // `[VERA] SkipIntro=` starts straight at the main menu: no logo, no
         // splash and no first-run intro, which stays due for a later start.
         // The load then runs behind the black frame presented below.
@@ -1188,9 +1218,9 @@ impl App {
                 // Player-supplied in-match music: read once at startup from
                 // <settings>/musics/music.ini. Any absence or error keeps the
                 // retail playlist; this is a VERA-only, data-gated extension.
-                let custom_music = game_config
-                    .as_ref()
-                    .and_then(|config| crate::audio::custom_music::load(&config.paths.musics_dir()));
+                let custom_music = game_config.as_ref().and_then(|config| {
+                    crate::audio::custom_music::load(&config.paths.musics_dir())
+                });
                 let mut startup_theme = crate::audio::theme::ThemeRuntime::default();
                 startup_theme.set_custom_music(custom_music);
                 let mut startup_audio_runtime = crate::app::audio_runtime::AppAudioRuntime::new(
@@ -1208,11 +1238,10 @@ impl App {
                     process_assets.return_from_loading(assets);
                 }
                 // Phobos `[Phobos]` client switches (RA2MD.INI, imported into
-                // VERA.INI). The `phobos` build is the capability; the profile keys are
-                // the user's switches. Sealed capture keeps the source defaults, like
-                // the retail options snapshot, so operator profile state cannot change
-                // captured output.
-                #[cfg(feature = "phobos")]
+                // VERA.INI). Every build compiles the capability; the profile
+                // keys are the user's switches. Sealed capture keeps the source
+                // defaults, like the retail options snapshot, so operator
+                // profile state cannot change captured output.
                 let phobos_client = match game_config.as_ref() {
                     Some(config) if capture_dimensions.is_none() => {
                         crate::app::persistence::phobos_settings::read(config.paths.settings_dir())
@@ -1345,7 +1374,6 @@ impl App {
                                 has_radar: false,
                                 loaded_radar_housing: None,
                                 selection_overlay: None,
-                                #[cfg(feature = "phobos")]
                                 digital_display_enabled: phobos_client.digital_display_enabled,
                                 #[cfg(feature = "phobos")]
                                 show_placement_preview: phobos_client.show_placement_preview,
@@ -1478,6 +1506,7 @@ impl App {
                         campaign_art: None,
                         wol: None,
                         online_cleanup: Default::default(),
+                        launcher_sign_in,
                         wol_account: Default::default(),
                         wol_test_credentials: Vec::new(),
                         wol_capture_provider: None,

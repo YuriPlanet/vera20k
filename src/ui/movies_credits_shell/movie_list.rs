@@ -64,11 +64,7 @@ pub fn compute_movie_list_layout(screen_w: u32, screen_h: u32) -> MovieListLayou
     compute_list_layout(&MOVIE_LIST_PAGE, screen_w, screen_h)
 }
 
-pub(crate) fn compute_list_layout(
-    page: &MenuPageSpec,
-    screen_w: u32,
-    screen_h: u32,
-) -> MovieListLayout {
+pub fn compute_list_layout(page: &MenuPageSpec, screen_w: u32, screen_h: u32) -> MovieListLayout {
     MovieListLayout {
         page: menu_page::compute_layout(page, screen_w, screen_h),
         list: dlu_rect(80, 79, 266, 187),
@@ -84,7 +80,7 @@ pub fn compute_wide_movie_list_layout(screen_w: u32, screen_h: u32) -> Option<Mo
     compute_wide_list_layout(&MOVIE_LIST_PAGE, screen_w, screen_h)
 }
 
-pub(crate) fn compute_wide_list_layout(
+pub fn compute_wide_list_layout(
     spec: &MenuPageSpec,
     screen_w: u32,
     screen_h: u32,
@@ -116,7 +112,7 @@ pub fn movie_list_nodes() -> NodeSpec {
     list_nodes(&MOVIE_LIST_PAGE, MOVIE_LIST_PROMPT_KEY)
 }
 
-pub(crate) fn list_nodes(page: &MenuPageSpec, prompt: &str) -> NodeSpec {
+pub fn list_nodes(page: &MenuPageSpec, prompt: &str) -> NodeSpec {
     let centred = Value::Int(ShellAlign::H_CENTER.0.into());
     page.nodes().child(
         NodeSpec::new(NodeKind::Text)

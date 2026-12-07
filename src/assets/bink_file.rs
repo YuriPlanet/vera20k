@@ -140,7 +140,7 @@ const MAX_AUDIO_TRACKS: u32 = 256;
 ///
 /// Returns the parsed header and the offset in `data` where the audio-track
 /// descriptors (if any) start.
-pub(crate) fn parse_fixed_header(data: &[u8]) -> Result<(BinkHeader, usize), AssetError> {
+pub fn parse_fixed_header(data: &[u8]) -> Result<(BinkHeader, usize), AssetError> {
     // The whole 0x2C-byte prefix is read before any field is judged.
     let field = |offset: usize| {
         read_u32_le(data, offset).ok_or_else(|| AssetError::BinkError {
@@ -227,7 +227,7 @@ pub(crate) fn parse_fixed_header(data: &[u8]) -> Result<(BinkHeader, usize), Ass
 
 /// Parse the audio-track descriptors, returning the offset where the frame
 /// index table starts.
-pub(crate) fn parse_audio_tracks(
+pub fn parse_audio_tracks(
     data: &[u8],
     header: &mut BinkHeader,
     start: usize,
@@ -276,7 +276,7 @@ pub struct FrameIndexEntry {
 }
 
 /// Parse the frame index table. `start` is the offset of the first uint32.
-pub(crate) fn parse_frame_index(
+pub fn parse_frame_index(
     data: &[u8],
     header: &BinkHeader,
     start: usize,

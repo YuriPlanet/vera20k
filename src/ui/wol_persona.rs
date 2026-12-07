@@ -25,18 +25,18 @@ use crate::ui::shell::layout_data;
 use crate::ui::shell::menu_page::{MenuPageButtonSpec, MenuPageLayout, MenuPageSpec};
 use crate::ui::shell::page;
 
-pub(crate) const AUTO_LOGIN_DIALOG: DialogResourceId = DialogResourceId(0x0112);
-pub(crate) const LOCALE_DIALOG: DialogResourceId = DialogResourceId(0x00FE);
-pub(crate) const ADD_BUDDY_DIALOG: DialogResourceId = DialogResourceId(0x0122);
+pub const AUTO_LOGIN_DIALOG: DialogResourceId = DialogResourceId(0x0112);
+pub const LOCALE_DIALOG: DialogResourceId = DialogResourceId(0x00FE);
+pub const ADD_BUDDY_DIALOG: DialogResourceId = DialogResourceId(0x0122);
 /// IDOK/IDCANCEL: Yes/No on `0x112` and `0x122`, OK/Cancel on `0xFE`.
-pub(crate) const ACCEPT: u16 = 0x0001;
-pub(crate) const DECLINE: u16 = 0x0002;
-pub(crate) const DO_NOT_ASK: u16 = 0x06F9;
-pub(crate) const LOCALE_LIST: u16 = 0x03F0;
+pub const ACCEPT: u16 = 0x0001;
+pub const DECLINE: u16 = 0x0002;
+pub const DO_NOT_ASK: u16 = 0x06F9;
+pub const LOCALE_LIST: u16 = 0x03F0;
 
 /// RT_DIALOG `0x112`: Yes on top, No on the bottom row. Help keys from the
 /// executed `0x006040B0`.
-pub(crate) const AUTO_LOGIN_PAGE: MenuPageSpec = MenuPageSpec {
+pub const AUTO_LOGIN_PAGE: MenuPageSpec = MenuPageSpec {
     dialog: AUTO_LOGIN_DIALOG,
     title_key: "GUI:AutoLoginQueryTitle",
     stacked: &[MenuPageButtonSpec::new(ACCEPT, 116, "GUI:Yes", "STT:WOLAutoLoginYes").returning(1)],
@@ -45,7 +45,7 @@ pub(crate) const AUTO_LOGIN_PAGE: MenuPageSpec = MenuPageSpec {
 
 /// RT_DIALOG `0xFE`: OK (created disabled, `0x5800000B`) on top, Cancel on
 /// the bottom row.
-pub(crate) const LOCALE_PAGE: MenuPageSpec = MenuPageSpec {
+pub const LOCALE_PAGE: MenuPageSpec = MenuPageSpec {
     dialog: LOCALE_DIALOG,
     title_key: "GUI:Location",
     stacked: &[MenuPageButtonSpec::new(ACCEPT, 116, "GUI:OK", "STT:WOLLocaleOK").returning(1)],
@@ -54,7 +54,7 @@ pub(crate) const LOCALE_PAGE: MenuPageSpec = MenuPageSpec {
 
 /// RT_DIALOG `0x122`: Yes on top, No on the bottom row, and no heading
 /// `0x694` in the template.
-pub(crate) const ADD_BUDDY_PAGE: MenuPageSpec = MenuPageSpec {
+pub const ADD_BUDDY_PAGE: MenuPageSpec = MenuPageSpec {
     dialog: ADD_BUDDY_DIALOG,
     title_key: "",
     stacked: &[
@@ -64,15 +64,15 @@ pub(crate) const ADD_BUDDY_PAGE: MenuPageSpec = MenuPageSpec {
 };
 
 /// The question text: a centred static (`0x50020201`).
-pub(crate) const AUTO_LOGIN_TEXT_KEY: &str = "GUI:AutoLoginQuery";
+pub const AUTO_LOGIN_TEXT_KEY: &str = "GUI:AutoLoginQuery";
 /// `0x122`'s question `0x71B`, which init formats with the opponent.
-pub(crate) const ADD_BUDDY_TEXT_KEY: &str = "WOL:AddBuddyQuery";
-pub(crate) const DO_NOT_ASK_KEY: &str = "GUI:DoNotAsk";
+pub const ADD_BUDDY_TEXT_KEY: &str = "WOL:AddBuddyQuery";
+pub const DO_NOT_ASK_KEY: &str = "GUI:DoNotAsk";
 /// The list's caption (`0x50020001`, centred).
-pub(crate) const LOCALE_LABEL_KEY: &str = "GUI:YourLocation";
+pub const LOCALE_LABEL_KEY: &str = "GUI:YourLocation";
 
 /// Status help of the two pages' children (executed `0x006040B0`).
-pub(crate) fn tooltip_key(dialog: DialogResourceId, control: u16) -> Option<&'static str> {
+pub fn tooltip_key(dialog: DialogResourceId, control: u16) -> Option<&'static str> {
     match (dialog, control) {
         (AUTO_LOGIN_DIALOG, DO_NOT_ASK) => Some("STT:WOLAutoLoginDoNotAsk"),
         (AUTO_LOGIN_DIALOG, _) => AUTO_LOGIN_PAGE.button(control).map(|spec| spec.tooltip_key),
@@ -86,7 +86,7 @@ pub(crate) fn tooltip_key(dialog: DialogResourceId, control: u16) -> Option<&'st
 
 /// How `0x112` closed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum AutoLoginAnswer {
+pub enum AutoLoginAnswer {
     /// `WM_COMMAND 1`: the nickname becomes `[DefaultPersona] AutoLogin`
     /// (`0x0079AEE7`); `[Ask]` is untouched.
     Yes,
@@ -98,10 +98,10 @@ pub(crate) enum AutoLoginAnswer {
 /// Dialog `0x112` or `0x122` while it exists; its Don't Ask box (unchecked
 /// at init) lives in the dialog's widgets. There is no Escape or Enter case.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct WolAutoLoginQuery;
+pub struct WolAutoLoginQuery;
 
 impl WolAutoLoginQuery {
-    pub(crate) fn activate(control: u16, do_not_ask: bool) -> Option<AutoLoginAnswer> {
+    pub fn activate(control: u16, do_not_ask: bool) -> Option<AutoLoginAnswer> {
         match control {
             ACCEPT => Some(AutoLoginAnswer::Yes),
             DECLINE => Some(AutoLoginAnswer::No {
@@ -114,13 +114,13 @@ impl WolAutoLoginQuery {
 
 /// `WOL:Locale00..37`: every locale the retail CSF names. WOLAPI asked the
 /// server for the count (API+0xD0); VERA's services answer with this one.
-pub(crate) const LOCALE_COUNT: i32 = 38;
+pub const LOCALE_COUNT: i32 = 38;
 
 /// One row of `0xFE`'s list: the `WOL:Locale%02d` text and its item data.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct LocaleRow {
-    pub(crate) text: String,
-    pub(crate) locale: i32,
+pub struct LocaleRow {
+    pub text: String,
+    pub locale: i32,
 }
 
 /// The locale rows of `0xFE`'s list and `0x114`'s locale combo
@@ -129,7 +129,7 @@ pub(crate) struct LocaleRow {
 /// locales 2 and up, which the sorted list or combo (`0x0061B481`) adds by
 /// name, and with `0x4CC`/`0x4C1` (insert at row 0) for 0 and 1. So Unknown
 /// and Rest of World lead and the others follow by name.
-pub(crate) fn locale_rows(texts: impl IntoIterator<Item = (i32, String)>) -> Vec<LocaleRow> {
+pub fn locale_rows(texts: impl IntoIterator<Item = (i32, String)>) -> Vec<LocaleRow> {
     let mut sorted: Vec<LocaleRow> = Vec::new();
     let mut leading: Vec<LocaleRow> = Vec::new();
     let mut texts: Vec<(i32, String)> = texts.into_iter().collect();
@@ -157,20 +157,20 @@ pub(crate) fn locale_rows(texts: impl IntoIterator<Item = (i32, String)>) -> Vec
 /// after the fill's LB_SETCURSEL(-1), so OK starts disabled) lives in the
 /// dialog's widgets.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct WolLocalePage {
-    pub(crate) rows: Vec<LocaleRow>,
+pub struct WolLocalePage {
+    pub rows: Vec<LocaleRow>,
 }
 
 impl WolLocalePage {
     /// Init `0x497` (`0x00796C8E..0x00796D2F`): the rows of
     /// [`locale_rows`].
-    pub(crate) fn fill(&mut self, texts: impl IntoIterator<Item = (i32, String)>) {
+    pub fn fill(&mut self, texts: impl IntoIterator<Item = (i32, String)>) {
         self.rows = locale_rows(texts);
     }
 
     /// OK closes with the selected row's item data, Cancel with 0. OK is
     /// enabled exactly while a row is selected (LBN_SELCHANGE `0x00796C3C`).
-    pub(crate) fn activate(&self, control: u16, selected: Option<usize>) -> Option<i32> {
+    pub fn activate(&self, control: u16, selected: Option<usize>) -> Option<i32> {
         match control {
             ACCEPT => Some(self.rows.get(selected?)?.locale),
             DECLINE => Some(0),
@@ -180,12 +180,12 @@ impl WolLocalePage {
 }
 
 /// The question or the list's caption (a static without an id).
-pub(crate) const TEXT: u16 = 0xFFFF;
+pub const TEXT: u16 = 0xFFFF;
 
 /// A persona page's widgets: the column's buttons, the centred question and
 /// Don't Ask (`OwnerDraw_CheckBox 0x006163A0`, toggled on its icon's press),
 /// or the caption and the locale list (`0x00618D40`, every press selects).
-pub(crate) fn spec(dialog: DialogResourceId) -> NodeSpec {
+pub fn spec(dialog: DialogResourceId) -> NodeSpec {
     let text = NodeSpec::new(NodeKind::Text).id(TEXT.into());
     let (text, control) = if dialog == LOCALE_DIALOG {
         let list = NodeSpec::new(NodeKind::List);
@@ -233,16 +233,16 @@ fn control_id(dialog: DialogResourceId) -> u16 {
 /// status line and the left children at their template places
 /// (`0x0060C0C0`).
 #[derive(Debug, Clone)]
-pub(crate) struct WolPersonaLayout {
-    pub(crate) dialog: DialogResourceId,
-    pub(crate) page: MenuPageLayout,
+pub struct WolPersonaLayout {
+    pub dialog: DialogResourceId,
+    pub page: MenuPageLayout,
     /// The question or the list's caption [`TEXT`], and Don't Ask or the
     /// list `0x3F0`.
-    pub(crate) rects: RectTable,
+    pub rects: RectTable,
 }
 
 impl WolPersonaLayout {
-    pub(crate) fn spec(dialog: DialogResourceId) -> &'static MenuPageSpec {
+    pub fn spec(dialog: DialogResourceId) -> &'static MenuPageSpec {
         match dialog {
             LOCALE_DIALOG => &LOCALE_PAGE,
             ADD_BUDDY_DIALOG => &ADD_BUDDY_PAGE,
@@ -250,12 +250,7 @@ impl WolPersonaLayout {
         }
     }
 
-    pub(crate) fn new(
-        dialog: DialogResourceId,
-        width: i32,
-        height: i32,
-        scale: ShellScale,
-    ) -> Self {
+    pub fn new(dialog: DialogResourceId, width: i32, height: i32, scale: ShellScale) -> Self {
         let section = format!("{:#X}", dialog.0);
         let (page, rects) =
             layout_data::menu_page(Self::spec(dialog), &section, scale, width, height);
@@ -267,7 +262,7 @@ impl WolPersonaLayout {
     }
 
     /// Where control `id` sits.
-    pub(crate) fn rect_of(&self, id: u16) -> Option<RectPx> {
+    pub fn rect_of(&self, id: u16) -> Option<RectPx> {
         self.rects.get(id).or_else(|| self.page.button_rect(id))
     }
 }

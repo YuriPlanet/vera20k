@@ -64,6 +64,11 @@ pub(crate) struct DestroyableCliffMutation {
     pub original_footprint: Vec<(u16, u16)>,
     pub animation_cells: Vec<(i16, i16)>,
     pub changed_cells: Vec<(u16, u16)>,
+    /// Cells whose `zone_type` / `level` were actually recalculated during the
+    /// collapse (replacement stamps and cliff-back reclassifications), excluding
+    /// LAT-only cardinal neighbors whose cleared post-load `zone_type` was not
+    /// recomputed.
+    pub recalculated_cells: Vec<(u16, u16)>,
 }
 
 impl ResolvedTerrainGrid {
@@ -252,6 +257,7 @@ impl ResolvedTerrainGrid {
             DestroyableCliffFamily::B => [(3, origin), (2, (origin.0, origin.1.wrapping_add(3)))],
         };
         let mut changed_cells = Vec::new();
+        let mut recalculated_cells = Vec::new();
         for (template_index, anchor) in stamps {
             let template = &catalog.replacements[template_index];
             for y in 0..template.height {
@@ -303,6 +309,9 @@ impl ResolvedTerrainGrid {
                     if !changed_cells.contains(&(x, y)) {
                         changed_cells.push((x, y));
                     }
+                    if !recalculated_cells.contains(&(x, y)) {
+                        recalculated_cells.push((x, y));
+                    }
                 }
             }
         }
@@ -317,7 +326,11 @@ impl ResolvedTerrainGrid {
         if let Some(rock) = cliff_back_rock {
             for &(x, y) in &original_footprint {
                 let index = self.index(x, y).expect("validated real cell");
-                self.reclass_cell_behind_cliff(index, rock);
+                if self.reclass_cell_behind_cliff(index, rock)
+                    && !recalculated_cells.contains(&(x, y))
+                {
+                    recalculated_cells.push((x, y));
+                }
             }
         }
 
@@ -342,6 +355,7 @@ impl ResolvedTerrainGrid {
             original_footprint,
             animation_cells,
             changed_cells,
+            recalculated_cells,
         })
     }
 

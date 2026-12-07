@@ -13,7 +13,7 @@ pub const MAIN_MENU_DIALOG: DialogResourceId = DialogResourceId(0x00E2);
 
 /// Browser launchers select the edition outside the engine, and Android
 /// cannot restart itself through the desktop restart path.
-pub(crate) const HAS_EDITION_SWITCH: bool = !cfg!(any(
+pub const HAS_EDITION_SWITCH: bool = !cfg!(any(
     target_os = "android",
     all(target_arch = "wasm32", target_os = "unknown")
 ));
@@ -81,7 +81,7 @@ pub enum MainMenuShellAction {
 #[derive(Debug, Clone, Default)]
 pub struct MainMenuShellState {
     /// Process-wide like `0x00A8F7B8`: a new 0xE2 keeps the typed letters.
-    pub(crate) typed_codes: super::MainMenuTypedCodes,
+    pub typed_codes: super::MainMenuTypedCodes,
 }
 
 /// The 0xE2 button held down, read from the controller's live 0xE2 instance.

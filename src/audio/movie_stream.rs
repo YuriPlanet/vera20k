@@ -204,7 +204,7 @@ impl MovieAudioStream {
         Self::connect_with_activity(mixer, sample_rate, channels, volume, true)
     }
 
-    pub(crate) fn connect_with_activity(
+    pub fn connect_with_activity(
         mixer: &Mixer,
         sample_rate: u32,
         channels: u16,
@@ -256,7 +256,7 @@ impl MovieAudioStream {
 
     /// Take an underrun notification and read the current media cursor. The
     /// producer may already have refilled the ring since the consumer went dry.
-    pub(crate) fn take_underrun_position(&self) -> Option<Duration> {
+    pub fn take_underrun_position(&self) -> Option<Duration> {
         if !self.ring.take_underrun() {
             return None;
         }

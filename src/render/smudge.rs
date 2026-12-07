@@ -28,10 +28,6 @@ use crate::render::terrain_instances::walk_key;
 use crate::rules::smudge_type::{SmudgeTypeDef, SmudgeTypeRegistry};
 use crate::sim::smudge_grid::{SmudgeCell, SmudgeGrid};
 
-#[cfg(all(test, tests_render_s_z))]
-#[path = "smudge_gpu_tests.rs"]
-mod gpu_tests;
-
 /// Type alias for clarity at call sites.
 ///
 /// Smudges share `SpriteInstance` with every other static decal in the engine —

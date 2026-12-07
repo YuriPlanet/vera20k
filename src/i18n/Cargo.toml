@@ -1,0 +1,53 @@
+[package]
+name = "vera20k-i18n"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+description = "VERA20k's own localized text, layered over the retail string table"
+publish = false
+# The manifest sits in `src/i18n/` and the library root declares the `i18n`
+# module, so rustc names every file `src/i18n/...` and every test `i18n::...`,
+# as when this was a module of the client. The build script emits the test
+# group cfgs and the language files the build compiles in.
+build = "../i18n_build.rs"
+autobins = false
+autotests = false
+autoexamples = false
+autobenches = false
+
+[lib]
+path = "lib.rs"
+
+[package.metadata.test-groups]
+i18n = ["i18n"]
+
+[features]
+# Browser builds: the browser reports the preferred languages.
+wasm = ["vera20k-util/wasm", "vera20k-assets/wasm", "sys-locale/js"]
+# Test helpers other crates' tests use; their dev-dependencies enable it.
+test-support = []
+# A focused test build (tools/README.md, "Test groups").
+test-focus = []
+tests-i18n = []
+
+[dependencies]
+# Below the engine: the string tables and paths only.
+vera20k-util = { path = "../util" }
+vera20k-assets = { path = "../assets" }
+log = { workspace = true }
+# CLDR plural rules for the language files' plural forms, from the ICU4X
+# release parley's line breaking already uses.
+icu_plurals = { version = "2.4", default-features = false, features = ["compiled_data"] }
+icu_locale_core = { version = "2.4", default-features = false }
+# The system's preferred languages, which choose VERA's language until the
+# player picks one.
+sys-locale = "0.3"
+
+[dev-dependencies]
+# Tests read the retail install's cameos through the engine's fixtures.
+# The features the workspace's test build enables on core, so this crate's
+# own test run shares that build of it.
+vera20k-core = { path = "..", features = ["dev-overlays", "test-support"] }
+
+[lints]
+workspace = true

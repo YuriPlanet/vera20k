@@ -10,7 +10,7 @@
 //! routing still needs its own tests/comparison.
 //!
 //! Run explicitly on a machine with a wgpu adapter:
-//! `cargo test -p vera20k --lib render::depth_gpu_tests:: -- --ignored`
+//! `cargo test -p vera20k-render --lib render::depth_gpu_tests:: -- --ignored`
 
 use std::mem::size_of;
 use std::time::Duration;
@@ -23,14 +23,14 @@ use super::frame_readback::PendingTextureReadback;
 use super::gpu::block_on;
 use super::native_z::{Z_GRADIENT_ZSHAPE_FLAG, ZGradient};
 
-const SIDE: u32 = 8;
+pub const SIDE: u32 = 8;
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8UnormSrgb;
-const RED: [u8; 4] = [255, 0, 0, 255];
-const GREEN: [u8; 4] = [0, 255, 0, 255];
-const BLUE: [u8; 4] = [0, 0, 255, 255];
+pub const RED: [u8; 4] = [255, 0, 0, 255];
+pub const GREEN: [u8; 4] = [0, 255, 0, 255];
+pub const BLUE: [u8; 4] = [0, 0, 255, 255];
 
 #[derive(Clone, Copy, Debug)]
-enum Shader {
+pub enum Shader {
     Batch,
     Terrain,
     SpriteRead,
@@ -57,9 +57,9 @@ impl Shader {
 }
 
 #[derive(Clone)]
-struct Layer {
+pub struct Layer {
     shader: Shader,
-    instance: SpriteInstance,
+    pub instance: SpriteInstance,
     rgba: Vec<u8>,
     z_bytes: Vec<u8>,
     source_size: [u32; 2],
@@ -74,7 +74,7 @@ struct Layer {
 }
 
 impl Layer {
-    fn solid(shader: Shader, rgba: [u8; 4], z_adjust: f32) -> Self {
+    pub fn solid(shader: Shader, rgba: [u8; 4], z_adjust: f32) -> Self {
         Self {
             shader,
             instance: SpriteInstance {
@@ -98,20 +98,20 @@ impl Layer {
         }
     }
 
-    fn hole(&mut self, x: u32, y: u32) {
+    pub fn hole(&mut self, x: u32, y: u32) {
         let pixel = (y * self.source_size[0] + x) as usize;
         self.rgba[pixel * 4 + 3] = 0;
         self.indices[pixel] = 0;
     }
 }
 
-struct Gpu {
+pub struct Gpu {
     device: wgpu::Device,
     queue: wgpu::Queue,
 }
 
 impl Gpu {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends: wgpu::Backends::PRIMARY,
             ..wgpu::InstanceDescriptor::new_without_display_handle()
@@ -156,7 +156,7 @@ impl Gpu {
             .create_view(&Default::default())
     }
 
-    fn render(&self, layers: &[Layer]) -> Vec<[u8; 4]> {
+    pub fn render(&self, layers: &[Layer]) -> Vec<[u8; 4]> {
         self.render_sized(layers, [SIDE; 2])
     }
 
@@ -860,7 +860,7 @@ fn indexed_shp_pages_draw_the_pixels_their_rgba_pages_drew() {
 
 /// Offscreen consumer seam for app-layer tests of production lighting inputs.
 /// Uses the ordinary terrain WGSL and real TMP pixels; no CPU color substitute.
-pub(crate) fn render_terrain_lighting_probe(
+pub fn render_terrain_lighting_probe(
     tile: &crate::map::theater::TileImage,
     instance: SpriteInstance,
 ) -> Vec<[u8; 4]> {
@@ -876,82 +876,4 @@ pub(crate) fn render_terrain_lighting_probe(
         palette_rows: None,
     };
     Gpu::new().render_sized(&[layer], [tile.width, tile.height])
-}
-
-#[test]
-#[ignore = "requires a wgpu adapter; run explicitly"]
-fn bunker_front_wall_interleaves_with_indexed_voxel_without_writing_z() {
-    use super::tactical_draw_plan::{RenderZPolicy, SpriteEncoding};
-    use crate::app::presentation::render::draw_plan_lowering::{
-        NativeDisplayOrder, ObjectPieceInstance, ObjectTexture, OwnedPlannedObject,
-        lower_ground_object_instances,
-    };
-    let native: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-        "tools/spatial_oracle/building_slot_replacement.display.json",
-    ))
-    .unwrap();
-    let ids = [11, 20, 10]; // back wall, tank, front wall; deliberately not id order.
-    let ordered: Vec<_> = native["orders"][0]["order"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|value| ids[value.as_u64().unwrap() as usize])
-        .collect();
-    let order = NativeDisplayOrder::new(&ordered);
-    let gpu = Gpu::new();
-    // Synthetic texels and seed isolate the production GPU's read-only
-    // SHP/VXL compositing. These are not stock NATBNK/LTNK pixel goldens.
-    let back = Layer::solid(Shader::SpriteRead, RED, -12.0);
-    let tank = Layer::solid(Shader::Voxel, BLUE, -24.0);
-    let mut front = Layer::solid(Shader::SpriteRead, GREEN, -12.0);
-    for y in 0..SIDE / 2 {
-        for x in 0..SIDE {
-            front.hole(x, y);
-        }
-    }
-    let layers = [back, tank, front];
-    let planned: Vec<_> = [2usize, 0, 1]
-        .into_iter()
-        .map(|index| {
-            let encoding = if index == 1 {
-                SpriteEncoding::Voxel
-            } else {
-                SpriteEncoding::Plain
-            };
-            OwnedPlannedObject::object(
-                order.object_draw(ids[index], encoding).unwrap(),
-                vec![ObjectPieceInstance {
-                    target: if index == 1 {
-                        ObjectTexture::UnitAtlasPage(0)
-                    } else {
-                        ObjectTexture::ShpPage(index)
-                    },
-                    render_z: RenderZPolicy::ReadOnly,
-                    instance: layers[index].instance,
-                }],
-            )
-        })
-        .collect();
-    let lowered = lower_ground_object_instances(planned);
-    assert_eq!(lowered.owners, ordered);
-    let submitted: Vec<_> = lowered
-        .owners
-        .iter()
-        .map(|id| layers[ids.iter().position(|candidate| candidate == id).unwrap()].clone())
-        .collect();
-    let pixels = gpu.render(&submitted);
-    for y in 0..SIDE {
-        for x in 0..SIDE {
-            assert_eq!(
-                pixels[(y * SIDE + x) as usize],
-                if y < SIDE / 2 { BLUE } else { GREEN },
-                "wall must cover hull only where its source texel exists: ({x},{y})"
-            );
-        }
-    }
-    let wrong = gpu.render(&[layers[0].clone(), layers[2].clone(), layers[1].clone()]);
-    assert!(
-        wrong.iter().all(|pixel| *pixel == BLUE),
-        "negative control: submitting both walls before the tank reproduces the uncovered hull"
-    );
 }

@@ -1386,6 +1386,13 @@ pub struct GeneralRules {
     /// destroyed. Setting `CollapseIsolatedFences=no` runs gamemd's path
     /// unchanged. Read in every build, outside `phobos_read` and `ares_way`.
     pub collapse_isolated_fences: bool,
+    /// VERA improvement: `[General] CollapseDetachedBridges=` (default true).
+    /// Destroying an ordinary low/high bridge section also collapses any
+    /// standing same-axis body run left detached between destroyed sections
+    /// without a shore ramp or bank. Setting `CollapseDetachedBridges=no` runs
+    /// gamemd's `57BAA0`/`57CCF0` path unchanged. Read in every build, outside
+    /// `phobos_read` and `ares_way`.
+    pub collapse_detached_bridges: bool,
     /// VERA improvement: `[General] PauseUncapturedTechAnims=` (default true).
     /// Unengineered `NeedsEngineer=` buildings (such as neutral Oil Derricks)
     /// pause their powered active animations (`anim_power_policy`) at opening
@@ -1731,7 +1738,6 @@ pub struct GeneralRules {
     /// Phobos `[General] DecloakDamagedTargets` (`RulesExt`, default true):
     /// the fallback for a warhead's `Nullable<bool>` when the warhead section
     /// leaves it unset.
-    #[cfg(feature = "phobos")]
     pub decloak_damaged_targets: bool,
     /// Phobos `[CombatDamage] ROF.RandomDelay` (`RulesExt`,
     /// `PartialVector2D<int>`, default `{0, 2}`): the full rearm's jitter
@@ -2353,6 +2359,7 @@ impl Default for GeneralRules {
             maximum_queued_objects: 5,
             building_production_queue: false,
             collapse_isolated_fences: true,
+            collapse_detached_bridges: true,
             pause_uncaptured_tech_anims: true,
             stop_sold_gattling_sound: true,
             alternate_single_burst_unit_sides: true,
@@ -2443,7 +2450,6 @@ impl Default for GeneralRules {
             infantry_auto_deploy: false,
             #[cfg(feature = "phobos")]
             allow_damage_on_self: false,
-            #[cfg(feature = "phobos")]
             decloak_damaged_targets: true,
             #[cfg(feature = "phobos")]
             rof_random_delay: crate::rules::ini_value::PartialIntPair {
@@ -3492,6 +3498,7 @@ impl GeneralRules {
             maximum_queued_objects: general.read_int("MaximumQueuedObjects", 5),
             building_production_queue: general.read_bool("BuildingProductionQueue", false),
             collapse_isolated_fences: general.read_bool("CollapseIsolatedFences", true),
+            collapse_detached_bridges: general.read_bool("CollapseDetachedBridges", true),
             pause_uncaptured_tech_anims: general.read_bool("PauseUncapturedTechAnims", true),
             stop_sold_gattling_sound: general.read_bool("StopSoldGattlingSound", true),
             alternate_single_burst_unit_sides: general
@@ -3628,8 +3635,9 @@ impl GeneralRules {
             infantry_auto_deploy: general.read_bool("InfantryAutoDeploy", false),
             #[cfg(feature = "phobos")]
             allow_damage_on_self: general.read_bool("AllowDamageOnSelf", false),
-            #[cfg(feature = "phobos")]
-            decloak_damaged_targets: general.read_bool("DecloakDamagedTargets", true),
+            decloak_damaged_targets: crate::rules::phobos_switch::phobos_read(|| {
+                general.read_bool("DecloakDamagedTargets", true)
+            }),
             #[cfg(feature = "phobos")]
             rof_random_delay: crate::rules::ares_switch::not_ares_read(|| {
                 combat_damage.read_ares_partial_int_pair(
