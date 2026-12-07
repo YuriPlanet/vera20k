@@ -4,7 +4,7 @@
 //! as the lobby sent them (`{"official_ruleset": …, "options": …}`,
 //! docs/en/lobby-protocol.md). The game then plays the official ruleset the
 //! lobby pinned and the room's options whole, whatever spawn.ini's option
-//! keys say, under the room's map name.
+//! keys say, under the room's map name, with the room's seats.
 //! Its world and its agreement are then an in-game player's, and the probe
 //! reports that agreement (`spawn_probe`), so a launcher's players and the
 //! in-game lobby's play in one room.
@@ -82,11 +82,6 @@ impl SpawnRoom {
             .personal_rules()
             .map_err(|error| anyhow!("the room's host rules do not read: {error}"))?;
         room.official_ruleset.validate(&launch.mode.override_file)?;
-        ensure!(
-            !computer_player_shares_a_start(&launch),
-            "the room starts a computer player beside another player on one start, \
-             which spawn.ini cannot ask for"
-        );
         Ok(Self {
             official_ruleset: room.official_ruleset,
             launch,
@@ -103,12 +98,20 @@ impl SpawnRoom {
             .filter(|file| !crate::map::rmg::is_seed_selection(file))
     }
 
-    /// Play the room in `launch`, the session spawn.ini describes: its mode
-    /// settings, and its options whole, as an in-game player's game takes
-    /// them (`MatchSession::accept_network_host_setup`). Every player's world
-    /// hashes the options. spawn.ini has no keys for some (the host's rules,
-    /// the bans, No Harvester Auto-Attack, Teams), and a launcher may leave
-    /// out others whose default is not the room's, such as AIDifficulty.
+    /// Play the room in `launch`, the session spawn.ini describes, as an
+    /// in-game player's game takes the host's options
+    /// (`MatchSession::accept_network_host_setup`): the room's mode settings,
+    /// its options whole and its seats. spawn.ini keeps only the local
+    /// player's place (SourceIndex) and the map file beside it.
+    ///
+    /// Every player's world hashes the options. spawn.ini has no keys for
+    /// some (the host's rules, the bans, No Harvester Auto-Attack, Teams), and
+    /// a launcher may leave out others whose default is not the room's, such
+    /// as AIDifficulty. Nor does it hold the room's seats: it numbers people
+    /// by SourceIndex and computer players after them, where the room keeps
+    /// the rows its host seated everyone on, which every player's start check
+    /// binds; and its spectators take colour 0, where the room's take the
+    /// observer's, and Houses are built in colour order.
     pub(crate) fn apply(&self, launch: &mut SkirmishLaunchSession) -> Result<()> {
         ensure!(
             self.launch.mode.id == launch.mode.id,
@@ -123,37 +126,45 @@ impl SpawnRoom {
             self.launch.options.game_speed,
             launch.options.game_speed
         );
+        // The lobby starts the room's people in its order, and SourceIndex
+        // is a place in it (docs/en/lobby-protocol.md, `game_started`).
+        let names = |launch: &SkirmishLaunchSession| {
+            let names: Vec<_> = launch
+                .humans
+                .iter()
+                .map(|human| human.name.as_str())
+                .collect();
+            names.join(", ")
+        };
+        ensure!(
+            launch.humans.len() == self.launch.humans.len()
+                && launch
+                    .humans
+                    .iter()
+                    .zip(&self.launch.humans)
+                    .all(|(ours, room)| ours.name.eq_ignore_ascii_case(&room.name)),
+            "[Relay] Room seats {}, not spawn.ini's {} by SourceIndex",
+            names(&self.launch),
+            names(launch)
+        );
+        // Its host settles every Random choice before the start, and an
+        // in-game player's game refuses a start that left one.
+        crate::sim::scenario_bootstrap::MatchLaunchDescriptor::from_resolved(self.launch.clone())
+            .map_err(|error| anyhow!("[Relay] Room leaves a choice to chance: {error}"))?;
         self.official_ruleset.validate(&launch.mode.override_file)?;
+        let mut mode = launch.mode.clone();
         // An in-game player takes them as `MatchSession::apply_published_mode`.
-        launch.mode.apply_official_settings(&self.launch.mode);
-        launch.options = self.launch.options.clone();
+        mode.apply_official_settings(&self.launch.mode);
+        let local_player_index = launch.local_player_index;
+        let selected_map_file = launch.selected_map_file.take();
+        *launch = self.launch.clone();
+        launch.mode = mode;
+        launch.local_player_index = local_player_index;
+        launch.selected_map_file = selected_map_file;
+        // Its Houses follow those seats, as a guest's do.
+        launch.use_live_house_rows();
         Ok(())
     }
-}
-
-/// True when the room shares bases and a computer player asks for a start
-/// another House asks for too. Every in-game player's game starts it beside
-/// that House (`SkirmishLaunchSession::shares_bases`), while spawn.ini gives
-/// each computer player a start of its own, so a launch could not share
-/// their world and the relay would refuse it at the start.
-fn computer_player_shares_a_start(launch: &SkirmishLaunchSession) -> bool {
-    use crate::skirmish_launch::LaunchStartPosition;
-    if !launch.shares_bases() {
-        return false;
-    }
-    let mut held: std::collections::BTreeSet<u8> = launch
-        .humans
-        .iter()
-        .filter(|human| !human.is_observer())
-        .filter_map(|human| match human.slot.start_position {
-            LaunchStartPosition::Position(start) => Some(start),
-            _ => None,
-        })
-        .collect();
-    launch.opponents.iter().any(|ai| match ai.start_position {
-        LaunchStartPosition::Position(start) => !held.insert(start),
-        _ => false,
-    })
 }
 
 /// The folder official ruleset downloads are kept in, beside the game's
@@ -418,20 +429,143 @@ mod tests {
         }));
     }
 
-    /// A room with Teams set starts a computer player whose start another
-    /// player holds beside them, which spawn.ini cannot ask for: the launch
-    /// is refused at once, not by the relay at the start.
-    #[test]
-    fn a_teams_room_with_a_computer_player_on_a_held_start_is_refused() {
+    /// A room's seats as an in-game host leaves them at the start: it added a
+    /// computer player (row 1) before Guest joined (row 2), and Watcher sits
+    /// on the first row past the map's four starts with the observer's
+    /// colour.
+    fn seated_room_json() -> serde_json::Value {
         let mut json = room_json();
-        json["options"]["launch"]["options"]["teams"] = 2.into();
-        SpawnRoom::parse(json.to_string().as_bytes()).expect("each House on its own start");
-        json["options"]["launch"]["opponents"][0]["start_position"] =
-            serde_json::json!({"Position": 1});
-        let error = SpawnRoom::parse(json.to_string().as_bytes())
+        let launch = &mut json["options"]["launch"];
+        let player = |name: &str, row: u8, color: u8, country: u8| {
+            serde_json::json!({
+                "name": name, "raw_slot_index": row, "role": {"Player": {"group": 0}},
+                "slot": {"color_index": color, "color_random": false, "country": country,
+                         "country_random": false, "start_position": "Auto", "team": "None"},
+            })
+        };
+        let mut watcher = player("Watcher", 4, 8, 0);
+        watcher["role"] = "Observer".into();
+        launch["humans"] =
+            serde_json::json!([player("Host", 0, 2, 0), player("Guest", 2, 5, 5), watcher]);
+        launch["opponents"][0]["raw_slot_index"] = 1.into();
+        launch["opponents"][0]["start_position"] = "Auto".into();
+        json
+    }
+
+    /// The session a launcher's spawn.ini gives seat `local` of that room
+    /// (`cncnet_spawn`): people on their SourceIndex, the computer player
+    /// after them, and the spectator on colour 0.
+    fn spawned_seats(room: &SpawnRoom, local: usize) -> SkirmishLaunchSession {
+        let mut humans = room.launch.humans.clone();
+        for (source, human) in humans.iter_mut().enumerate() {
+            human.raw_slot_index = Some(source as u8);
+            if human.is_observer() {
+                human.slot.color_index = 0;
+            }
+        }
+        let mut opponents = room.launch.opponents.clone();
+        opponents[0].raw_slot_index = humans.len() as u8;
+        SkirmishLaunchSession::from_rows(
+            room.launch.mode.clone(),
+            Some("spawnmap.ini".into()),
+            humans,
+            local,
+            opponents,
+            room.launch.options.clone(),
+        )
+    }
+
+    /// A launcher's game plays the seats an in-game player's game plays
+    /// (`MatchSession::accept_network_host_setup`), whichever seat it holds:
+    /// the start check binds each person's row to its House, and the Houses
+    /// are built in colour order.
+    #[test]
+    fn a_launch_plays_the_rooms_seats() {
+        let room = SpawnRoom::parse(seated_room_json().to_string().as_bytes()).unwrap();
+        for local in 0..room.launch.humans.len() {
+            let mut launch = spawned_seats(&room, local);
+            assert_ne!(launch.humans, room.launch.humans);
+            room.apply(&mut launch).unwrap();
+            assert_eq!(launch.humans, room.launch.humans);
+            assert_eq!(launch.opponents, room.launch.opponents);
+            assert_eq!(launch.ai_player_count, room.launch.ai_player_count);
+            assert_eq!(launch.local_player_index, local);
+            assert_eq!(launch.selected_map_file.as_deref(), Some("spawnmap.ini"));
+
+            let mut guest = room.launch.clone();
+            guest.local_player_index = local;
+            guest.use_live_house_rows();
+            assert_eq!(
+                launch.pre_fill_house_roster(),
+                guest.pre_fill_house_roster()
+            );
+            let rows: Vec<_> = launch
+                .humans
+                .iter()
+                .map(|human| human.raw_slot_index)
+                .collect();
+            assert_eq!(rows, [Some(0), Some(2), Some(4)]);
+            let first = launch.pre_fill_house_roster().human_nodes()[0];
+            assert_eq!(
+                (first.priority, first.observer),
+                (2, false),
+                "Host's House first"
+            );
+        }
+    }
+
+    /// The room's people must be spawn.ini's, in SourceIndex order, and the
+    /// room's host must have settled its Random choices.
+    #[test]
+    fn a_room_seating_other_players_is_refused() {
+        let room = SpawnRoom::parse(seated_room_json().to_string().as_bytes()).unwrap();
+        let mut renamed = spawned_seats(&room, 1);
+        renamed.humans[1].name = "Someone".into();
+        let error = room.apply(&mut renamed).unwrap_err().to_string();
+        assert!(
+            error.contains("Room seats Host, Guest, Watcher, not spawn.ini's"),
+            "{error}"
+        );
+        let mut reordered = spawned_seats(&room, 1);
+        reordered.humans.swap(0, 1);
+        assert!(room.apply(&mut reordered).is_err());
+        let mut fewer = spawned_seats(&room, 1);
+        fewer.humans.pop();
+        assert!(room.apply(&mut fewer).is_err());
+        let mut case = spawned_seats(&room, 1);
+        case.humans[1].name = "GUEST".into();
+        room.apply(&mut case)
+            .expect("names compare as the lobby's do");
+        assert_eq!(case.humans[1].name, "Guest", "the room's spelling plays");
+
+        let mut json = seated_room_json();
+        json["options"]["launch"]["opponents"][0]["country_random"] = true.into();
+        let random = SpawnRoom::parse(json.to_string().as_bytes()).unwrap();
+        let error = random
+            .apply(&mut spawned_seats(&random, 1))
             .unwrap_err()
             .to_string();
-        assert!(error.contains("computer player beside"), "{error}");
+        assert!(error.contains("leaves a choice to chance"), "{error}");
+    }
+
+    /// A room with Teams set may start a computer player on a start another
+    /// player holds, beside them. spawn.ini gives it a start of its own, and
+    /// the room's seat replaces it.
+    #[test]
+    fn a_teams_room_with_a_computer_player_on_a_held_start_plays() {
+        let mut json = room_json();
+        json["options"]["launch"]["options"]["teams"] = 2.into();
+        json["options"]["launch"]["opponents"][0]["start_position"] =
+            serde_json::json!({"Position": 1});
+        let room = SpawnRoom::parse(json.to_string().as_bytes()).unwrap();
+        assert!(room.launch.shares_bases());
+        let mut launch = room.launch.clone();
+        launch.opponents[0].start_position = crate::skirmish_launch::LaunchStartPosition::Auto;
+        room.apply(&mut launch).unwrap();
+        assert_eq!(
+            launch.opponents[0].start_position,
+            crate::skirmish_launch::LaunchStartPosition::Position(1)
+        );
     }
 
     /// The rulesmd.ini the fixture pin's release ships.

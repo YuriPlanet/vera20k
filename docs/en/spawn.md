@@ -259,10 +259,8 @@ the room's `official_ruleset` and `options` as the lobby last sent them:
 ```
 
 Other fields are ignored. The launch is read as an in-game player reads it, so a room this build
-cannot play is refused. So is a room with Teams set that puts a computer player on a start another
-player also holds: in-game players' games start it beside them, which `spawn.ini` cannot ask for.
-So is a campaign room (an authored campaign or Co-op), whose campaign `spawn.ini` cannot ask for
-either. With the file the game:
+cannot play is refused. So is a campaign room (an authored campaign or Co-op), whose campaign
+`spawn.ini` cannot ask for. With the file the game:
 
 - plays the room's `GameMode` with the room's mode settings, and refuses a `spawn.ini` that names
   another mode;
@@ -271,6 +269,13 @@ either. With the file the game:
   the room's [host rules](Networking.md#room-rules), bans, No Harvester Auto-Attack and Teams
   setting, which `spawn.ini` has no keys for, in place of the player's own rules. The room's Game
   Speed must be the relay clock's;
+- seats everyone as the room does, in place of `spawn.ini`'s players, computer players, spectators
+  and teams: on the rows the room's host gave them, which every player's start check binds, with
+  the spectators' own colour, by which every game orders the Houses. A computer player in a room
+  with Teams set may share a teammate's start, as in-game. `spawn.ini`'s players must be the room's
+  in `SourceIndex` order (the lobby's `game_started` order), and only `SourceIndex` places the
+  local player. A room whose host left a Random country or colour is refused: hosts settle them
+  before the start;
 - names the map as the room does (`selected_map_file`), since every player's world hashes that
   name, except in a random-map room (below);
 - loads the [official ruleset](lobby-protocol.md#official-online-rulesets) the lobby pinned: from
