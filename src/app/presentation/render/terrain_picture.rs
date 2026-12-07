@@ -268,6 +268,7 @@ fn kept_texture(
     usage: wgpu::TextureUsages,
 ) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some(label),
         size: target.size(),
         mip_level_count: 1,
@@ -366,6 +367,17 @@ pub(crate) struct TerrainPicture {
 }
 
 impl TerrainPicture {
+    /// Drop cached terrain textures and atlas bind groups when leaving or
+    /// replacing a match, while keeping the compiled depth-shift pipeline.
+    pub(crate) fn clear(&mut self) {
+        self.drawn = None;
+        self.drawn_draws = DrawnDraws::default();
+        self.kept = None;
+        self.valid = false;
+        self.ground = None;
+        self.frames_since_keep = 0;
+    }
+
     /// How this frame gets its layer. The WebGL fallback and a target that
     /// cannot be copied always draw it.
     pub(super) fn step(
@@ -679,6 +691,7 @@ mod tests {
             block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
         const SIDE: u32 = 16;
         let color = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: None,
             size: wgpu::Extent3d {
                 width: SIDE,
@@ -779,7 +792,7 @@ mod tests {
             },
         );
         picture.keep_ground(&device, &mut encoder, NO_GROUND);
-        queue.submit([encoder.finish()]);
+        let _ = queue.submit([encoder.finish()]);
 
         // The Z seed panned with the row the view moved down, so the kept
         // depth stays (`native_z::ZSeed`).
@@ -851,7 +864,7 @@ mod tests {
             },
             color.size(),
         );
-        queue.submit([encoder.finish()]);
+        let _ = queue.submit([encoder.finish()]);
         for buffer in [&color_read, &depth_read] {
             buffer.slice(..).map_async(wgpu::MapMode::Read, |_| {});
         }
@@ -885,6 +898,7 @@ mod tests {
         let (device, queue) =
             block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
         let color = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: None,
             size: wgpu::Extent3d {
                 width: 4,
@@ -997,7 +1011,7 @@ mod tests {
             },
             size,
         );
-        queue.submit([encoder.finish()]);
+        let _ = queue.submit([encoder.finish()]);
         for buffer in [&color_read, &depth_read] {
             buffer.slice(..).map_async(wgpu::MapMode::Read, |_| {});
         }

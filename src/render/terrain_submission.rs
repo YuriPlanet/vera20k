@@ -25,13 +25,13 @@ use crate::util::time::{Duration, Instant};
 /// Closed passes per command buffer on a GPU with its own memory. Windows
 /// judges each command buffer on its own against its two-second timeout, so
 /// a frame that takes longer survives as long as no one buffer does.
-pub(crate) const CLOSED_PASSES_PER_SUBMISSION: usize = 128;
+pub const CLOSED_PASSES_PER_SUBMISSION: usize = 128;
 /// The same on a GPU that draws from the system's memory
 /// (`gpu::shared_memory_graphics`): its passes take many times longer, and an
 /// Intel HD 620 lost its device to that timeout seconds into every match. A
 /// frame of short buffers stays slow, but the game keeps its device and the
 /// log keeps telling why the frame is slow.
-pub(crate) const SHARED_MEMORY_PASSES_PER_SUBMISSION: usize = 8;
+pub const SHARED_MEMORY_PASSES_PER_SUBMISSION: usize = 8;
 
 pub(super) struct PassSubmission {
     device: wgpu::Device,
@@ -111,7 +111,7 @@ impl PassSubmission {
         self.timer.end(&mut completed);
         self.timer.begin(encoder);
         let started = Instant::now();
-        self.queue.submit([completed.finish()]);
+        let _ = self.queue.submit([completed.finish()]);
         self.submit_time += started.elapsed();
         self.pending_passes = 0;
         self.submissions += 1;

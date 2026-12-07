@@ -276,6 +276,7 @@ fn batched_patrol_answers_do_not_depend_on_the_thread_count() {
                         &sim.team_script_vm,
                         &sim.scan_batch,
                         sim.session.binary_frame(),
+                        rules.general.patrol_scan_frames(),
                         &rules,
                     )
                     .len();
@@ -962,12 +963,8 @@ fn the_threat_modes_read_each_building_s_getcoords_cell() {
         let house = sim.houses.get_mut(&russians).unwrap();
         house.clear_spatial_threat();
         if threat {
-            house
-                .adjust_spatial_threat((5, 21), 1000, rules.ares_form())
-                .unwrap();
-            house
-                .adjust_spatial_threat((29, 21), 400, rules.ares_form())
-                .unwrap();
+            house.adjust_spatial_threat((5, 21), 1000, rules.ares_form());
+            house.adjust_spatial_threat((29, 21), 400, rules.ares_form());
         }
         let (_, target) = attack_building_target(&mut sim, &rules, &grid, team);
         assert_eq!(

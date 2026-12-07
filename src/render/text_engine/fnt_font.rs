@@ -51,18 +51,18 @@ fn family_name(width: f32) -> String {
 }
 
 /// GAME.FNT's TrueType faces, as designed and narrowed.
-pub(crate) struct FntFont {
+pub struct FntFont {
     /// Each face's width, as a share of the designed one, and its bytes: as
     /// designed first, then each width a [`super::Fit`] step narrows to.
-    pub(crate) faces: Vec<(f32, Vec<u8>)>,
+    pub faces: Vec<(f32, Vec<u8>)>,
     /// The glyph each mapped code point draws with, in every face.
-    pub(crate) glyph_ids: std::collections::HashMap<u16, u16>,
+    pub glyph_ids: std::collections::HashMap<u16, u16>,
 }
 
 impl FntFont {
     /// `baseline_row`: the first bitmap row below the baseline.
     /// `missing`: native's missing-glyph stand-in, drawn for glyph 0.
-    pub(crate) fn build(fnt: &FntFile, baseline_row: u32, missing: Option<&FntGlyph>) -> Self {
+    pub fn build(fnt: &FntFile, baseline_row: u32, missing: Option<&FntGlyph>) -> Self {
         let fill_ins = super::fnt_fill::glyphs(fnt, baseline_row);
         let mut codepoints: Vec<(u16, &FntGlyph)> = fnt
             .drawn_codepoints()

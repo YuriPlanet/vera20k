@@ -2,8 +2,8 @@
 //!
 //! Native owner: `BombListClass` (the live list at `0x0087F5D8`) and its
 //! `BombClass` records; the carrier holds its bomb at `ObjectClass+0x38`.
-//! Here the carrier's `GameEntity::bomb` is the record and `Simulation::bombs`
-//! the list; only this module writes either.
+//! Here `Simulation::bombs` owns the record; `GameEntity` keeps none. Only
+//! this module writes it.
 //!
 //! - Planting: the IvanBomb arm of `BulletClass::DetonateAtCoord`
 //!   (`0x00469343`, on both deliveries: the stock bombs are Inviso) calls
@@ -40,7 +40,7 @@
 //!   CanDetonateTimeBomb=`/`CanDetonateDeathBomb=` allow its kind, both no in
 //!   retail ([`Simulation::bomb_detonate_action`]); the click sends DETONATE
 //!   with the bomb's house, whose Execute sets it off
-//!   ([`Simulation::bomb_detonate`]).
+//!   ([`Simulation::execute_detonate_event`]).
 //! - Who sees it (`BombListClass::UpdateAll @ 0x00438BF0`, every frame before
 //!   the object AI): every 46th call, and the second call after an attach, the
 //!   carrier's `+0x68` becomes "the local player owns the planter's house or a
@@ -99,7 +99,6 @@ use crate::sim::combat::world_receiver::{
 use crate::sim::combat::{DeathEffects, UnderAttackEvent};
 use crate::sim::components::DriveCoord;
 use crate::sim::entity_store::EntityStore;
-#[cfg(debug_assertions)]
 use crate::sim::game_entity::GameEntity;
 use crate::sim::game_entity::ares_cell_spread_technos;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -116,17 +115,16 @@ use crate::sim::world::control_projection;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
 /// `BombListClass` (`0x0087F5D8`): the authoritative BombClass records and the
-/// BombVisible countdown. Each carrier's `GameEntity::bomb` is a derived
-/// read/save cache kept in step by this module. A load starts from `Default`
-/// (`BombListClass::Clear`) and rebuilds both from the saved entity caches
-/// ([`Simulation::rebuild_bomb_carriers`]).
+/// BombVisible countdown. A current save writes the records from this list; a
+/// load installs them, and an old save's entity caches are moved into the list
+/// by the layout converter.
 #[derive(Debug, Clone)]
 pub(crate) struct BombList {
     /// The authoritative BombClass records, keyed by carrier stable id.
     records: BTreeMap<u64, Bomb>,
-    /// An index of the objects whose `GameEntity::bomb` cache is set. This
-    /// module's writers (attach, defuse, blast) change both together; debug
-    /// builds check the two agree at every BombVisible refresh.
+    /// The carriers of `records`. This module's writers (attach, defuse,
+    /// blast) change both together; debug builds check the two agree at every
+    /// BombVisible refresh.
     carriers: BTreeSet<u64>,
     /// `+0x30`: UpdateAll calls left before the next BombVisible refresh.
     /// `BombListClass::Clear @ 0x00439110` sets 45 when a scenario starts and
@@ -148,6 +146,30 @@ impl Default for BombList {
 }
 
 impl BombList {
+    pub(crate) fn records(&self) -> &BTreeMap<u64, Bomb> {
+        &self.records
+    }
+
+    pub(crate) fn record(&self, carrier: u64) -> Option<&Bomb> {
+        self.records.get(&carrier)
+    }
+
+    pub(crate) fn has_bomb(&self, carrier: u64) -> bool {
+        self.records.contains_key(&carrier)
+    }
+
+    pub(crate) fn replace_records(&mut self, records: BTreeMap<u64, Bomb>) {
+        self.records = records;
+        self.carriers = self.records.keys().copied().collect();
+    }
+
+    /// Fixtures install a record without running the attach path.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn insert_for_test(&mut self, carrier: u64, bomb: Bomb) {
+        self.records.insert(carrier, bomb);
+        self.carriers.insert(carrier);
+    }
+
     #[cfg(debug_assertions)]
     fn debug_assert_consistent(&self, substrate: &ObjectSubstrate) {
         debug_assert!(
@@ -163,14 +185,24 @@ impl BombList {
                 "the authoritative bomb record outlives carrier {carrier}"
             );
         }
-        for (id, entity) in substrate.entities.iter_sorted() {
-            debug_assert_eq!(
-                entity.bomb(),
-                self.records.get(&id),
-                "the derived entity cache disagrees with the authoritative bomb record"
-            );
-        }
     }
+}
+
+/// The carrier's fuse (`BombClass::IsTimerExpired @ 0x00438A70`): its record's
+/// end is before the current binary frame. A carrier in limbo waits until it
+/// is admitted again.
+pub(crate) fn bomb_fuse_expired(
+    entities: &EntityStore,
+    bombs: &BombList,
+    session: &ScenarioSession,
+    carrier: u64,
+) -> bool {
+    entities.get(carrier).is_some_and(|entity| {
+        !entity.lifecycle.in_limbo()
+            && bombs
+                .record(carrier)
+                .is_some_and(|bomb| bomb.expired(session.binary_frame() as i32))
+    })
 }
 
 /// One armed bomb (`BombClass`), held by its carrier.
@@ -280,6 +312,26 @@ fn within_bomb_sight(detector: DriveCoord, carrier: DriveCoord, range: i32) -> b
 }
 
 impl Bomb {
+    /// A stock timed bomb with no Ares weapon, for snapshot fixtures.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn for_test(
+        planter: Option<u64>,
+        planter_house: InternedId,
+        start_frame: i32,
+        end_frame: i32,
+    ) -> Self {
+        Self {
+            planter,
+            planter_house,
+            start_frame,
+            end_frame,
+            ticking_sound: None,
+            seen_by: 0,
+            weapon: None,
+            death_bomb: false,
+        }
+    }
+
     /// `+0x24`: the planter, until its pointer expires.
     pub(crate) fn planter(&self) -> Option<u64> {
         self.planter
@@ -320,7 +372,6 @@ impl Bomb {
     /// and its second frame in the blink half of `2 * rate`. A rate below 1
     /// counts `elapsed / (delay / frames)` over single frames, capped at the
     /// last stage's index. `None` where native divides by zero.
-    #[cfg(all(test, tests_sim_a_b))]
     fn ares_clock_frame(&self, frame: i32, frames: i32, delay: i32, rate: i32) -> Option<i32> {
         ares_clock_frame(
             self.start_frame,
@@ -412,21 +463,16 @@ pub(crate) fn bomb_carriers(bombs: &crate::sim::bomb::BombList) -> &BTreeSet<u64
 }
 
 impl Simulation {
-    /// Rebuild the authoritative records and carrier index from the derived
-    /// entity caches after a load.
-    pub(crate) fn rebuild_bomb_carriers(substrate: &ObjectSubstrate, bombs: &mut BombList) {
-        bombs.records = substrate
-            .entities
-            .iter_sorted()
-            .filter_map(|(id, entity)| entity.bomb().cloned().map(|bomb| (id, bomb)))
-            .collect();
-        bombs.carriers = bombs.records.keys().copied().collect();
-    }
-
     /// Whether the player owning `house` sees the carrier's bomb: its
     /// BombVisible (`+0x68`) as of the last refresh.
     pub fn bomb_seen_by(&self, carrier: u64, house: InternedId) -> bool {
-        bomb_seen_by(&self.substrate.entities, &self.houses, carrier, house)
+        bomb_seen_by(
+            &self.substrate.entities,
+            &self.bombs,
+            &self.houses,
+            carrier,
+            house,
+        )
     }
 }
 
@@ -434,29 +480,34 @@ impl Simulation {
 /// BombVisible (`+0x68`) as of the last refresh.
 pub fn bomb_seen_by(
     entities: &EntityStore,
+    bombs: &BombList,
     houses: &Houses,
     carrier: u64,
     house: InternedId,
 ) -> bool {
-    entities
-        .get(carrier)
-        .and_then(|entity| entity.bomb())
-        .is_some_and(|bomb| bomb.seen_by & house_bit(&houses.order(), house) != 0)
+    entities.get(carrier).is_some()
+        && bombs
+            .record(carrier)
+            .is_some_and(|bomb| bomb.seen_by & house_bit(&houses.order(), house) != 0)
 }
 
 impl Simulation {
     /// Where the carrier's ticking loop plays: its Location (`+0x9C`), while it
     /// carries a bomb out of limbo (`0x00438C84..0x00438CFE`); `None` stops it.
     pub fn bomb_ticking_coord(&self, carrier: u64) -> Option<AnimWorldCoord> {
-        bomb_ticking_coord(&self.substrate.entities, carrier)
+        bomb_ticking_coord(&self.substrate.entities, &self.bombs, carrier)
     }
 }
 
 /// Where the carrier's ticking loop plays: its Location (`+0x9C`), while it
 /// carries a bomb out of limbo (`0x00438C84..0x00438CFE`); `None` stops it.
-pub fn bomb_ticking_coord(entities: &EntityStore, carrier: u64) -> Option<AnimWorldCoord> {
+pub fn bomb_ticking_coord(
+    entities: &EntityStore,
+    bombs: &BombList,
+    carrier: u64,
+) -> Option<AnimWorldCoord> {
     let entity = entities.get(carrier)?;
-    (entity.bomb().is_some() && !entity.lifecycle.in_limbo())
+    (bombs.has_bomb(carrier) && !entity.lifecycle.in_limbo())
         .then(|| Simulation::movement_sound_world(entity))
 }
 
@@ -464,14 +515,14 @@ impl Simulation {
     /// The cue captured by this bomb at attach. `BombListClass::UpdateAll`
     /// reads the retained `+0x50` at `0x00438C7C`, including after a load.
     pub fn bomb_ticking_sound(&self, carrier: u64) -> Option<&str> {
-        bomb_ticking_sound(&self.substrate.entities, carrier)
+        bomb_ticking_sound(&self.bombs, carrier)
     }
 }
 
 /// The cue captured by this bomb at attach. `BombListClass::UpdateAll`
 /// reads the retained `+0x50` at `0x00438C7C`, including after a load.
-pub fn bomb_ticking_sound(entities: &EntityStore, carrier: u64) -> Option<&str> {
-    entities.get(carrier)?.bomb()?.ticking_sound.as_deref()
+pub fn bomb_ticking_sound(bombs: &BombList, carrier: u64) -> Option<&str> {
+    bombs.record(carrier)?.ticking_sound.as_deref()
 }
 
 impl Simulation {
@@ -497,8 +548,8 @@ impl Simulation {
                 continue;
             };
             if entity.lifecycle.in_limbo()
-                && entity
-                    .bomb()
+                && bombs
+                    .record(carrier)
                     .is_some_and(|bomb| bomb.ticking_sound.is_some())
             {
                 sound_events.emit(SimSoundEvent::AnimationStopped {
@@ -565,11 +616,6 @@ impl Simulation {
                     bomb.seen_by
                 );
                 bomb.seen_by = seen_by;
-                if let Some(entity) = substrate.entities.get_mut(carrier)
-                    && let Some(cached) = entity.bomb_mut()
-                {
-                    cached.seen_by = seen_by;
-                }
             }
         }
     }
@@ -686,11 +732,10 @@ pub(crate) fn bomb_attach(
     sounds.emit(SimSoundEvent::ObjectSoundDetached {
         owner: ticking_sound_owner(target),
     });
-    bombs.records.insert(target, bomb.clone());
-    if let Some(carrier) = object_substrate.entities.get_mut(target) {
-        carrier.attach_bomb(bomb);
-    }
+    bombs.records.insert(target, bomb);
     bombs.carriers.insert(target);
+    // Wake the carrier so steady/sleeping AI skips cannot bypass `bomb_fuse_step`.
+    object_substrate.entities.wake(target);
     // 0x00438FCA: the carrier is seen from the second UpdateAll on.
     bombs.visibility_countdown = 1;
     log::info!(
@@ -823,7 +868,7 @@ impl Simulation {
     /// (TechnoClass_CanFire_IvanBomb 10056C60, hook 0x6FCBAD;
     /// InfantryClass_GetActionOnObject2 10056C00, hook 0x51E488).
     pub fn bomb_detachable(&self, carrier: u64, rules: &RuleSet) -> bool {
-        bomb_detachable(&self.substrate.entities, &self.interner, carrier, rules)
+        bomb_detachable(&self.bombs, &self.interner, carrier, rules)
     }
 }
 
@@ -832,13 +877,13 @@ impl Simulation {
 /// (TechnoClass_CanFire_IvanBomb 10056C60, hook 0x6FCBAD;
 /// InfantryClass_GetActionOnObject2 10056C00, hook 0x51E488).
 pub fn bomb_detachable(
-    entities: &EntityStore,
+    bombs: &BombList,
     interner: &StringInterner,
     carrier: u64,
     rules: &RuleSet,
 ) -> bool {
     if rules.ares_form()
-        && let Some(bomb) = entities.get(carrier).and_then(|entity| entity.bomb())
+        && let Some(bomb) = bombs.record(carrier)
     {
         return bomb.ares_settings(interner, rules).detachable;
     }
@@ -853,7 +898,7 @@ impl Simulation {
     /// `None` without a bomb or where native divides by zero.
     pub fn bomb_clock_frame(&self, carrier: u64, rules: &RuleSet, frames: usize) -> Option<i32> {
         bomb_clock_frame(
-            &self.substrate.entities,
+            &self.bombs,
             &self.interner,
             self.session.binary_frame(),
             carrier,
@@ -869,7 +914,7 @@ impl Simulation {
 /// weapon's `IvanBomb.Delay`/`IvanBomb.FlickerRate` over the Rules ones.
 /// `None` without a bomb or where native divides by zero.
 pub fn bomb_clock_frame(
-    entities: &EntityStore,
+    bombs: &BombList,
     interner: &StringInterner,
     binary_frame: u32,
     carrier: u64,
@@ -878,9 +923,9 @@ pub fn bomb_clock_frame(
 ) -> Option<i32> {
     let frame = binary_frame as i32;
     if rules.ares_form() {
-        bomb_clock(entities, interner, carrier, rules)?.frame(frame, frames)
+        bomb_clock(bombs, interner, carrier, rules)?.frame(frame, frames)
     } else {
-        let bomb = entities.get(carrier)?.bomb()?;
+        let bomb = bombs.record(carrier)?;
         bomb.clock_frame(
             frame,
             rules.combat_damage.ivan_timed_delay,
@@ -893,19 +938,19 @@ impl Simulation {
     /// The Ares clock of the carrier's bomb, with the planting weapon's
     /// `IvanBomb.Delay`/`IvanBomb.FlickerRate` over the Rules ones.
     pub fn bomb_clock(&self, carrier: u64, rules: &RuleSet) -> Option<BombClock> {
-        bomb_clock(&self.substrate.entities, &self.interner, carrier, rules)
+        bomb_clock(&self.bombs, &self.interner, carrier, rules)
     }
 }
 
 /// The Ares clock of the carrier's bomb, with the planting weapon's
 /// `IvanBomb.Delay`/`IvanBomb.FlickerRate` over the Rules ones.
 pub fn bomb_clock(
-    entities: &EntityStore,
+    bombs: &BombList,
     interner: &StringInterner,
     carrier: u64,
     rules: &RuleSet,
 ) -> Option<BombClock> {
-    let bomb = entities.get(carrier)?.bomb()?;
+    let bomb = bombs.record(carrier)?;
     let settings = bomb.ares_settings(interner, rules);
     Some(BombClock {
         start_frame: bomb.start_frame,
@@ -924,7 +969,7 @@ impl Simulation {
     /// (TechnoClass_DrawExtras_IvanBombImage 10056CC0, hook 0x6F523C, draws
     /// the last that loads in place of BOMBCURS.SHP).
     pub fn bomb_images<'r>(&self, carrier: u64, rules: &'r RuleSet) -> &'r [String] {
-        bomb_images(&self.substrate.entities, &self.interner, carrier, rules)
+        bomb_images(&self.bombs, &self.interner, carrier, rules)
     }
 }
 
@@ -932,14 +977,13 @@ impl Simulation {
 /// (TechnoClass_DrawExtras_IvanBombImage 10056CC0, hook 0x6F523C, draws
 /// the last that loads in place of BOMBCURS.SHP).
 pub fn bomb_images<'r>(
-    entities: &EntityStore,
+    bombs: &BombList,
     interner: &StringInterner,
     carrier: u64,
     rules: &'r RuleSet,
 ) -> &'r [String] {
-    entities
-        .get(carrier)
-        .and_then(|entity| entity.bomb())
+    bombs
+        .record(carrier)
         .map_or(&[], |bomb| &bomb.ares_settings(interner, rules).image)
 }
 
@@ -948,17 +992,15 @@ pub fn bomb_images<'r>(
 /// BuildingClass_Mi_Selling_DetonatePostBuildup (10056AB0, hook 0x44A1FF)
 /// and FootClass_Sell_Detonate (10056AD0, hook 0x4D9F7B): whether the sold
 /// carrier's bomb goes off, as its weapon's `IvanBomb.DetonateOnSell` (the
-/// default) says. The sale sets it off ([`Simulation::bomb_detonate`]), then
-/// goes on only while the carrier is still alive.
+/// default) says.
 pub(crate) fn bomb_detonates_on_sell(
-    entities: &EntityStore,
+    bombs: &BombList,
     interner: &StringInterner,
     carrier: u64,
     rules: &RuleSet,
 ) -> bool {
-    entities
-        .get(carrier)
-        .and_then(|entity| entity.bomb())
+    bombs
+        .record(carrier)
         .is_some_and(|bomb| bomb.ares_settings(interner, rules).detonate_on_sell)
 }
 
@@ -981,17 +1023,12 @@ pub(crate) fn transfer_ivan_bomb(
         return;
     };
     bombs.carriers.remove(&from);
-    if let Some(entity) = entities.get_mut(from) {
-        entity.clear_bomb();
-    }
     sounds.emit(SimSoundEvent::ObjectSoundDetached {
         owner: ticking_sound_owner(from),
     });
-    if let Some(entity) = entities.get_mut(to) {
-        bombs.records.insert(to, bomb.clone());
-        entity.attach_bomb(bomb);
-    }
+    bombs.records.insert(to, bomb);
     bombs.carriers.insert(to);
+    entities.wake(to);
     log::info!("BOMB moved from {from} to {to}");
 }
 
@@ -1008,33 +1045,21 @@ impl Simulation {
     ) {
         if bombs.records.remove(&carrier).is_some() {
             bombs.carriers.remove(&carrier);
-            if let Some(entity) = substrate.entities.get_mut(carrier) {
-                entity.clear_bomb();
-                sound_events.emit(SimSoundEvent::ObjectSoundDetached {
-                    owner: ticking_sound_owner(carrier),
-                });
-            }
+            sound_events.emit(SimSoundEvent::ObjectSoundDetached {
+                owner: ticking_sound_owner(carrier),
+            });
         }
     }
 
     /// `BombListClass::PointerGotInvalid @ 0x00439150`: bombs planted by the
     /// expired object lose their source.
-    pub(crate) fn bomb_planter_expired(
-        substrate: &mut ObjectSubstrate,
-        bombs: &mut BombList,
-        expired: u64,
-    ) {
+    pub(crate) fn bomb_planter_expired(bombs: &mut BombList, expired: u64) {
         for (&carrier, bomb) in bombs.records.iter_mut() {
             // Every object's expiry comes here, so a carrier whose bomb
             // another object planted is only read: a hand-out would wake it
             // and enter the store's touch logs.
             if bomb.planter == Some(expired) {
                 bomb.planter = None;
-                if let Some(entity) = substrate.entities.get_mut(carrier)
-                    && let Some(cached) = entity.bomb_mut()
-                {
-                    cached.planter = None;
-                }
             }
         }
     }
@@ -1054,9 +1079,6 @@ impl Simulation {
     ) -> Option<BombBlast> {
         let bomb = bombs.records.remove(&carrier)?;
         bombs.carriers.remove(&carrier);
-        if let Some(entity) = substrate.entities.get_mut(carrier) {
-            entity.clear_bomb();
-        }
         let entity = substrate.entities.get(carrier)?;
         if entity.lifecycle.in_limbo() {
             log::info!("BOMB {carrier} went off in limbo, silently");
@@ -1107,19 +1129,27 @@ impl Simulation {
         })
     }
 
-    /// For a test: the fuse check and its blast as the carrier's object visit
-    /// makes them ([`bomb_fuse_expired`], then [`Self::bomb_detonate`]).
-    #[cfg(any(test, feature = "test-support"))]
+    /// The fuse check in `TechnoClass::AI_Update` (`0x006FA6F5..0x006FA717`),
+    /// in the carrier's own object visit. The blast runs outside any damage
+    /// transaction ([`apply_area_damage`]). Returns whether a bridge changed.
     pub(crate) fn bomb_fuse_step(
         &mut self,
         carrier: u64,
         rules: &RuleSet,
         overlay_registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
-    ) {
-        if bomb_fuse_expired(&self.substrate.entities, &self.session, carrier) {
-            self.bomb_detonate(carrier, rules, overlay_registry, frame_effects);
+    ) -> bool {
+        let Some(entity) = self.substrate.entities.get(carrier) else {
+            return false;
+        };
+        let expired = self
+            .bombs
+            .record(carrier)
+            .is_some_and(|bomb| bomb.expired(self.session.binary_frame() as i32));
+        if !expired || entity.lifecycle.in_limbo() {
+            return false;
         }
+        self.bomb_detonate(carrier, rules, overlay_registry, frame_effects)
     }
 
     /// The Detonate rung of `TechnoClass::What_Action_OnObject`
@@ -1138,7 +1168,7 @@ impl Simulation {
     /// Rules keys.
     pub fn bomb_detonate_action(&self, carrier: u64, rules: &RuleSet) -> bool {
         bomb_detonate_action(
-            &self.substrate.entities,
+            &self.bombs,
             &self.interner,
             &self.session,
             &self.houses,
@@ -1146,24 +1176,6 @@ impl Simulation {
             rules,
         )
     }
-}
-
-/// The fuse check in `TechnoClass::AI_Update` (`0x006FA6F5..0x006FA717`),
-/// in the carrier's own object visit: whether its bomb's fuse has run out
-/// while it is out of limbo. The visit then sets the bomb off
-/// ([`Simulation::bomb_detonate`]), outside any damage transaction
-/// ([`apply_area_damage`]).
-pub(crate) fn bomb_fuse_expired(
-    entities: &EntityStore,
-    session: &ScenarioSession,
-    carrier: u64,
-) -> bool {
-    entities.get(carrier).is_some_and(|entity| {
-        !entity.lifecycle.in_limbo()
-            && entity
-                .bomb()
-                .is_some_and(|bomb| bomb.expired(session.binary_frame() as i32))
-    })
 }
 
 /// The Detonate rung of `TechnoClass::What_Action_OnObject`
@@ -1181,14 +1193,14 @@ pub(crate) fn bomb_fuse_expired(
 /// weapon's `IvanBomb.CanDetonateTimeBomb`/`.CanDetonateDeathBomb` over the
 /// Rules keys.
 pub fn bomb_detonate_action(
-    entities: &EntityStore,
+    bombs: &BombList,
     interner: &StringInterner,
     session: &ScenarioSession,
     houses: &Houses,
     carrier: u64,
     rules: &RuleSet,
 ) -> bool {
-    let Some(bomb) = entities.get(carrier).and_then(|entity| entity.bomb()) else {
+    let Some(bomb) = bombs.record(carrier) else {
         return false;
     };
     let combat = &rules.combat_damage;
@@ -1210,19 +1222,44 @@ pub fn bomb_detonate_action(
 }
 
 impl Simulation {
+    /// The DETONATE arm of `EventClass::Execute @ 0x004C6CB0`
+    /// (`0x004C7823..0x004C7850`): the event's object as a Techno
+    /// (`TargetClass::As_Techno`) drops its planning tokens
+    /// (`TechnoClass::ClearPlanningTokens`, [`Self::planning_detach_actor`]),
+    /// then its bomb, if any, goes off ([`Self::bomb_detonate`]). The event's
+    /// house and the carrier's owner are not asked here; online, the VERA
+    /// network gate (`network_command_actor_foreign`) has already refused
+    /// another House's bomb. Answers whether a bomb went off.
+    pub(crate) fn execute_detonate_event(
+        &mut self,
+        carrier: u64,
+        rules: &RuleSet,
+        overlay_registry: Option<&OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> bool {
+        // Every entity in the store is a Techno.
+        let Some(entity) = self.substrate.entities.get(carrier) else {
+            return false;
+        };
+        let armed = self.bombs.has_bomb(carrier);
+        self.planning_detach_actor(carrier);
+        if !armed {
+            return false;
+        }
+        self.bomb_detonate(carrier, rules, overlay_registry, frame_effects);
+        true
+    }
+
     /// `BombClass::Detonate @ 0x00438720` outside any damage transaction
-    /// ([`apply_area_damage`]): the fuse ([`bomb_fuse_expired`]), a player's
-    /// DETONATE event and Ares's sale detonation ([`bomb_detonates_on_sell`]),
-    /// each set off by its world caller. A bridge the blast changes tells the
-    /// frame's end itself: the area damage's commit and the hut's collapse
-    /// ([`Self::bomb_blast_tail`]) each report it.
+    /// ([`apply_area_damage`]): the fuse, a player's DETONATE event and
+    /// Ares's sale detonation. Returns whether a bridge changed.
     pub(crate) fn bomb_detonate(
         &mut self,
         carrier: u64,
         rules: &RuleSet,
         overlay_registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
-    ) {
+    ) -> bool {
         let Some(blast) = Self::take_bomb_blast(
             &self.interner,
             &self.session,
@@ -1233,13 +1270,13 @@ impl Simulation {
             carrier,
             rules,
         ) else {
-            return;
+            return false;
         };
         let Some(warhead) = blast.warhead(rules) else {
             self.sound_events.emit(SimSoundEvent::ObjectSoundDetached {
                 owner: ticking_sound_owner(carrier),
             });
-            return;
+            return false;
         };
         let origin = blast.origin(&mut self.interner, warhead);
         let receipt = apply_area_damage(
@@ -1253,14 +1290,15 @@ impl Simulation {
             origin,
             frame_effects,
         );
-        self.bomb_blast_tail(
-            &blast,
-            carrier,
-            warhead,
-            rules,
-            receipt.crit_active,
-            frame_effects,
-        );
+        receipt.bridge_state_changed
+            | self.bomb_blast_tail(
+                &blast,
+                carrier,
+                warhead,
+                rules,
+                receipt.crit_active,
+                frame_effects,
+            )
     }
 
     /// A dying carrier's bomb (`TechnoClass::ReceiveDamage` `0x0070267F`,
@@ -1292,7 +1330,7 @@ impl Simulation {
             return None;
         };
         let origin = blast.origin(&mut self.interner, warhead);
-        let (effects, crit_active, _area_result) = apply_area_damage_in_run(
+        let (mut effects, crit_active, _area_result) = apply_area_damage_in_run(
             self,
             run,
             rules,
@@ -1302,9 +1340,11 @@ impl Simulation {
             warhead,
             true,
             origin,
+            None,
             pings,
         );
-        self.bomb_blast_tail(&blast, carrier, warhead, rules, crit_active, run.effects());
+        effects.bridge_state_changed |=
+            self.bomb_blast_tail(&blast, carrier, warhead, rules, crit_active, run.effects());
         Some(effects)
     }
 
@@ -1312,9 +1352,8 @@ impl Simulation {
     /// IvanWarhead's explosion anim at the carrier's Location, chosen by that
     /// cell's current land (`0x0043880A..0x00438852`), then a
     /// `BridgeRepairHut=` carrier's bridge (`0x0043896A`/`0x00438982`), then
-    /// detach the cue (`0x00438995`, VocHandle405FD0). Detonate reads nothing
-    /// back from the bridge: the hut's collapse tells the frame's end itself
-    /// (`bridge_orchestrator`).
+    /// detach the cue (`0x00438995`, VocHandle405FD0).
+    /// Returns whether a bridge changed.
     fn bomb_blast_tail(
         &mut self,
         blast: &BombBlast,
@@ -1323,7 +1362,7 @@ impl Simulation {
         rules: &RuleSet,
         crit_active: bool,
         frame_effects: &mut FrameEffects<'_>,
-    ) {
+    ) -> bool {
         let land = crate::sim::combat::detonation_anim::land_at(
             self.map.resolved_terrain.as_ref(),
             &self.map.shared_cell_dummy,
@@ -1369,18 +1408,21 @@ impl Simulation {
                 effect,
             );
         }
-        if blast.bridge_hut {
+        let bridge_changed = if blast.bridge_hut {
             let (rx, ry, ..) = crate::sim::combat::projectile_impact_cell(blast.location);
             crate::sim::world::bridge_orchestrator::dispatch_bridge_collapse_from_hut_with_overlay_registry(
                 self,
                 rules,
                 (rx, ry),
                 frame_effects,
-            );
-        }
+            )
+        } else {
+            false
+        };
         self.sound_events.emit(SimSoundEvent::ObjectSoundDetached {
             owner: ticking_sound_owner(carrier),
         });
+        bridge_changed
     }
 }
 
@@ -1419,7 +1461,7 @@ impl BombBlast {
 #[path = "bomb_tests.rs"]
 mod tests;
 
-/// Ares BombClass_GetCurrentFrame for a bomb started at `start_frame`.
+/// [`Bomb::ares_clock_frame`] of a bomb started at `start_frame`.
 fn ares_clock_frame(
     start_frame: i32,
     death_bomb: bool,

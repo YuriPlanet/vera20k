@@ -312,7 +312,12 @@ pub fn visit_paid_deso_light_lifecycle(
         }
         let mut phase = None;
         for event in &output.lighting_events {
-            if let LightingEvent::Radiation { center: at, source } = event {
+            if let LightingEvent::Radiation {
+                site: _,
+                center: at,
+                source,
+            } = event
+            {
                 assert_eq!(*at, center, "one ordinary local radiation site");
                 if let Some(source) = source {
                     let site = scene

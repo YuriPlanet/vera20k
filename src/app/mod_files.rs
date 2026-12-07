@@ -6,7 +6,7 @@
 //! so players start a match only with the same files. And a mod can carry
 //! the list as `mod-files.txt`, written by its maker, so a player's game can
 //! say whether their copy is the mod as it was made: the Mods page's Check
-//! Files ([`start`], `app::shell_mods`; docs/modding.md).
+//! Files ([`start`], `app::shell_mods`; docs/en/modding.md).
 //!
 //! The list in the folder is a claim, never proof: the pre-match check always
 //! reads the files themselves.
@@ -32,7 +32,7 @@ const FILES_DEPTH: usize = 6;
 /// Files in a mod's folder itself that players need not share, by
 /// [`name_key`]: `mod.ini`, the mod's account of itself; `veraui.ini`, which
 /// lays out the sidebar and only changes what a player sees
-/// (docs/interface-layout.md); and the list, which only says what the others
+/// (docs/en/interface-layout.md); and the list, which only says what the others
 /// are.
 const UNCOMPARED: [&str; 3] = [
     "MOD.INI",
@@ -43,9 +43,11 @@ const UNCOMPARED: [&str; 3] = [
 /// [`name_key`]: neither compared nor listed (`collect_files`).
 const HD_ART_FOLDER: &str = "HD_ART";
 /// `name`, a file in a mod's folder itself, is one that players need not
-/// share ([`UNCOMPARED`]).
+/// share ([`UNCOMPARED`]), or one of the mod's text files,
+/// `strings.ini` and `strings.<tag>.ini`, which only change what one player
+/// reads (`i18n::is_mod_strings_file`).
 pub(crate) fn uncompared(name: &str) -> bool {
-    UNCOMPARED.contains(&name_key(name).as_str())
+    UNCOMPARED.contains(&name_key(name).as_str()) || crate::i18n::is_mod_strings_file(name)
 }
 
 /// Kinds of file, by the ending of their [`name_key`], that players of one
@@ -73,9 +75,9 @@ pub(crate) fn uncompared(name: &str) -> bool {
 /// WAV is there (`rules::theme_ini`), and whether a palette loads decides a
 /// building's death animation (`rules::effect_asset_catalog`). An archive
 /// can hold any file, so every archive counts whatever it is named for.
-const SHOWN_KINDS: [&str; 19] = [
-    "CSF", "FNT", "BIK", "VQA", "PCX", "PNG", "JPG", "JPEG", "BMP", "GIF", "ICO", "TXT", "MD",
-    "PDF", "RTF", "HTM", "HTML", "URL", "LOG",
+const SHOWN_KINDS: [&str; 21] = [
+    "CSF", "FNT", "BIK", "WEBM", "VQA", "PCX", "PNG", "WEBP", "JPG", "JPEG", "BMP", "GIF", "ICO",
+    "TXT", "MD", "PDF", "RTF", "HTM", "HTML", "URL", "LOG",
 ];
 /// The mouse pointer's shapes, which only the screen draws: the one file
 /// among [`SHOWN_KINDS`] known by its whole name.
@@ -146,7 +148,7 @@ impl FileList {
         collect_files(dir, ("", ""), FILES_DEPTH, &mut files)?;
         let mut entries = Vec::with_capacity(files.len());
         for (path, key, at) in files {
-            if UNCOMPARED.contains(&key.as_str()) {
+            if !key.contains('/') && uncompared(&key) {
                 continue;
             }
             if stop.load(Ordering::Relaxed) {
@@ -182,14 +184,32 @@ impl FileList {
     /// play together. Only what can be read as a file counts: a link to
     /// nothing, a pipe or a device is none of the mod's files.
     pub(crate) fn digest(&self) -> [u8; 32] {
+        self.digest_entries(|_| true).0
+    }
+
+    pub(crate) fn outside_room_inis(
+        &self,
+        shared: &std::collections::BTreeSet<String>,
+    ) -> Option<[u8; 32]> {
+        let (digest, any) = self.digest_entries(|key| !shared.contains(key));
+        any.then_some(digest)
+    }
+
+    fn digest_entries(&self, include: impl Fn(&str) -> bool) -> ([u8; 32], bool) {
         let mut all = crate::util::sha256::Sha256::new();
         all.update(b"VERA20k mod files v1\0");
-        for entry in self.entries.iter().filter(|entry| !only_shown(&entry.key)) {
+        let mut any = false;
+        for entry in self
+            .entries
+            .iter()
+            .filter(|entry| !only_shown(&entry.key) && include(&entry.key))
+        {
+            any = true;
             all.update(&(entry.key.len() as u64).to_le_bytes());
             all.update(entry.key.as_bytes());
             all.update(&entry.digest);
         }
-        all.finalize()
+        (all.finalize(), any)
     }
 
     /// The start of [`FileList::digest`] in a form two players can read to
@@ -389,7 +409,7 @@ fn collect_files(
             continue;
         };
         if kind.is_dir() {
-            // An HD art pack (`render::hd_art`, docs/hd-art.md): tens of
+            // An HD art pack (`render::hd_art`, docs/en/hd-art.md): tens of
             // thousands of pictures only the screen draws, which players need
             // not share and the check need not read.
             if prefix.1.is_empty() && key == HD_ART_FOLDER {
@@ -568,6 +588,21 @@ mod tests {
     }
 
     #[test]
+    fn host_inis_replace_only_the_mod_files_the_room_supplies() {
+        let (root, write) = folder("room-rules");
+        let shared = ["RULESMD.INI".to_string()].into_iter().collect();
+        write("One/rulesmd.ini", b"host rules");
+        write("Two/RULESMD.INI", b"guest rules");
+        let remaining = |dir: &str| checked(&root.join(dir)).found.outside_room_inis(&shared);
+        assert_eq!(remaining("One"), None);
+        write("One/tank.vxl", b"host model");
+        assert_ne!(remaining("One"), remaining("Two"));
+        write("Two/tank.vxl", b"host model");
+        assert_eq!(remaining("One"), remaining("Two"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn a_mods_files_digest_follows_what_the_files_hold_not_their_spelling_or_the_mods_name() {
         let (root, write) = folder("digest");
         write("One/rulesmd.ini", b"[General]\n");
@@ -582,6 +617,19 @@ mod tests {
         write("Two/.DS_Store", b"x");
         write("Two/veraui.ini", b"[Layouts]\n");
         write("Two/Mod-Files.txt", b"anything");
+        // And the mod's text for every language, or for one.
+        write(
+            "Two/strings.ini",
+            b"[Strings]
+GUI:Ok=Fine
+",
+        );
+        write(
+            "Two/Strings.th.ini",
+            b"[Strings]
+GUI:Ok=OK
+",
+        );
         let digest = |folder: &str| checked(&root.join(folder)).found.digest();
         assert_eq!(digest("One"), digest("Two"));
 
@@ -616,9 +664,11 @@ mod tests {
         for path in [
             "game.fnt",
             "intro.bik",
+            "intro.webm",
             "Movies/ending.VQA",
             "glsl.pcx",
             "Resources/logo.png",
+            "Resources/logo.webp",
             "Mouse.sha",
             "Readme.TXT",
             "debug.log",
@@ -628,7 +678,7 @@ mod tests {
         let found = |folder: &str| checked(&root.join(folder)).found;
         assert_eq!(found("One").digest(), found("Two").digest());
         assert_eq!(found("One").code(), found("Two").code());
-        assert_eq!((found("One").len(), found("Two").len()), (2, 10));
+        assert_eq!((found("One").len(), found("Two").len()), (2, 12));
 
         for path in ["Two/theme.wav", "Two/unittem.pal", "Two/tank.sha"] {
             write(path, b"read");

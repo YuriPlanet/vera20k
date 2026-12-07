@@ -49,23 +49,23 @@ use super::helpers::{
 };
 pub use super::helpers::{OverlayClassification, default_minimap_rect};
 use super::helpers::{OverlayPixel, TerrainPixels};
-pub(crate) use super::helpers::{minimap_overlay_datum, overlay_classification};
+pub use super::helpers::{minimap_overlay_datum, overlay_classification};
 use super::projection::{MinimapPlayfieldProjection, aperture_pixel, generated_primary_copy_frame};
 use super::terrain::NativeRadarTerrainSurface;
 use super::terrain_updates::{
     RadarTerrainBacklog, RadarTerrainUpdateLayers, stage_radar_terrain_dirty_generation,
 };
-#[cfg(test)]
-use super::tracker::RadarTrackerEntry;
 use super::tracker::{
     RadarObjectUpdate, RadarProjectionFacts, RetainedRadarTracker, radar_combat_flash_inverts,
     radar_entity_owner_color, radar_pixel_candidate_eligible,
 };
 use super::viewport::NativeRadarViewportState;
 use super::visibility::{build_radar_object_update, radar_object_update_is_dummy_free};
+use super::visibility_cache::{DirtyRadarPixels, fill_visibility, repaint_visibility};
+use crate::sim::dirty_cells::RadarVisibilityMarks;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum MinimapCellRadarSource {
+pub enum MinimapCellRadarSource {
     Overlay {
         overlay_id: u8,
         frame: u8,
@@ -77,7 +77,7 @@ pub(crate) enum MinimapCellRadarSource {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct MinimapOverlayDatum {
+pub struct MinimapOverlayDatum {
     pub rx: u16,
     pub ry: u16,
     pub classification: OverlayClassification,
@@ -85,12 +85,12 @@ pub(crate) struct MinimapOverlayDatum {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct PlayfieldAuthorityStamp {
-    bounds: Option<PlayfieldBounds>,
-    revision: u64,
+pub struct PlayfieldAuthorityStamp {
+    pub bounds: Option<PlayfieldBounds>,
+    pub revision: u64,
 }
 
-fn playfield_authority_needs_reconcile(
+pub fn playfield_authority_needs_reconcile(
     installed: Option<PlayfieldAuthorityStamp>,
     bounds: Option<PlayfieldBounds>,
     revision: u64,
@@ -123,6 +123,7 @@ fn prepare_logic_order_updates<'a>(
     projection: RadarProjectionFacts,
     playfield_bounds: Option<PlayfieldBounds>,
     resolved_terrain: Option<&'a crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    conceal_unseen: bool,
 ) -> Vec<Option<RadarObjectUpdate>> {
     crate::sim::parallel::map_with(
         logic_order,
@@ -133,9 +134,12 @@ fn prepare_logic_order_updates<'a>(
                 entity,
                 local_owner,
                 full_visibility,
+                rules,
+                interner,
                 projection,
                 playfield_bounds,
                 resolved_terrain,
+                conceal_unseen,
             ) {
                 return None;
             }
@@ -156,9 +160,46 @@ fn prepare_logic_order_updates<'a>(
                 projection,
                 playfield_bounds,
                 cells.as_deref(),
+                conceal_unseen,
             ))
         },
     )
+}
+
+#[derive(Clone, Copy)]
+struct ObjectPixel {
+    actor: u64,
+    store: RadarStore,
+}
+
+fn live_radar_visibility<'a>(
+    fog: &'a FogState,
+    viewer: Option<InternedId>,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+) -> RadarVisibility<'a> {
+    let Some(owner) = viewer else {
+        return RadarVisibility::Revealed;
+    };
+    let Some(plane) = fog.by_owner().get(&owner) else {
+        return RadarVisibility::Shrouded;
+    };
+    let dummy_open = terrain.is_some_and(|terrain| {
+        crate::sim::vision::cell_ground_mapped(
+            fog,
+            terrain,
+            owner,
+            crate::map::cell_index::NativeCellIdentity::Dummy,
+        )
+    });
+    RadarVisibility::Plane {
+        flags: plane.cell_flags(),
+        size: (plane.width(), plane.height()),
+        dummy: if dummy_open {
+            crate::sim::vision::FLAG_REVEALED
+        } else {
+            0
+        },
+    }
 }
 
 /// Minimap renderer — manages terrain image, unit overlay, and viewport rectangle.
@@ -170,7 +211,12 @@ pub struct MinimapRenderer {
     /// The GPU composition and the pictures drawn from it.
     compositor: RadarCompositor,
     /// This update's object, radar-event and beacon pixels, in store order.
-    stores: Vec<RadarStore>,
+    pub stores: Vec<RadarStore>,
+    object_pixels: Vec<ObjectPixel>,
+    cached_visibility: Vec<u8>,
+    pub pending_beacon_rects: Vec<[i32; 4]>,
+    pending_visibility: RadarVisibilityMarks,
+    pub(super) previous_border_pixels: Vec<(i32, i32)>,
     /// The fog generation, viewer and full-visibility switch whose cell
     /// flags the compositor holds.
     uploaded_visibility: Option<(u64, Option<InternedId>, bool)>,
@@ -195,7 +241,7 @@ pub struct MinimapRenderer {
     pub(super) map_pixel_h: f32,
     /// Exact generated primary-surface geometry used by native radar events.
     pub(super) native_radar_surface: Option<NativeRadarSurfaceGeometry>,
-    native_radar_terrain: Option<NativeRadarTerrainSurface>,
+    pub native_radar_terrain: Option<NativeRadarTerrainSurface>,
     /// BRIDGE1 frame-0 SHP header RGB used by CellClass flag-0x100 cells.
     structural_bridge_radar_color: [u8; 3],
     /// Last simulation tick used to refresh the texture.
@@ -208,6 +254,9 @@ pub struct MinimapRenderer {
     /// Last relation-colours generation painted, so a toggle while paused still
     /// forces a minimap repaint (see `MatchPresentationState::relation_color_generation`).
     last_relation_color_generation: u64,
+    /// Last `conceal_unseen` flag painted, so toggling translucent fog while
+    /// paused refreshes enemy radar dots immediately.
+    last_conceal_unseen: bool,
     /// The drained simulation radar marks this minimap has not uploaded yet.
     radar_terrain_backlog: RadarTerrainBacklog,
     pub(super) playfield_bounds: Option<PlayfieldBounds>,
@@ -234,7 +283,7 @@ impl MinimapRenderer {
     /// queries live Cell47C060 at654F99. Use the same current authority as
     /// dirty updates and reconciliation; authored rows are only the explicit
     /// fallback when no simulation runtime is installed.
-    pub(crate) fn new(
+    pub fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         batch: &BatchRenderer,
@@ -280,6 +329,11 @@ impl MinimapRenderer {
             base_terrain_rgba: projection.base_rgba,
             compositor,
             stores: Vec::new(),
+            object_pixels: Vec::new(),
+            cached_visibility: Vec::new(),
+            pending_beacon_rects: Vec::new(),
+            pending_visibility: RadarVisibilityMarks::default(),
+            previous_border_pixels: Vec::new(),
             uploaded_visibility: None,
             rgba_scratch,
             white_texture,
@@ -303,6 +357,7 @@ impl MinimapRenderer {
             last_visibility_owner: None,
             last_radar_terrain_dirty_generation: u64::MAX,
             last_relation_color_generation: u64::MAX,
+            last_conceal_unseen: false,
             radar_terrain_backlog: RadarTerrainBacklog::default(),
             playfield_bounds,
             installed_playfield_authority: Some(PlayfieldAuthorityStamp {
@@ -318,7 +373,7 @@ impl MinimapRenderer {
     /// VERA's HD radar: draw the radar at `scale` times its native pixels, or
     /// natively for none or 1. Only a generated surface has an HD form; the
     /// mapless fallback stays native.
-    pub(crate) fn set_hd_scale(
+    pub fn set_hd_scale(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -348,7 +403,7 @@ impl MinimapRenderer {
     /// Synchronously install a changed normalized LocalSize authority and
     /// rebuild the radar surface/mapping. The revision is part of the gate so
     /// a repeated writer still performs native's full RefreshRadar path.
-    pub(crate) fn reconcile_playfield(
+    pub fn reconcile_playfield(
         &mut self,
         gpu: &GpuContext,
         grid: &TerrainGrid,
@@ -405,6 +460,9 @@ impl MinimapRenderer {
             &self.base_terrain_rgba,
         );
         self.uploaded_visibility = None;
+        self.cached_visibility.clear();
+        self.previous_border_pixels.clear();
+        self.pending_beacon_rects.clear();
         self.structural_bridge_radar_color =
             super::helpers::structural_bridge_radar_color(overlay_radar_colors);
         self.playfield_bounds = playfield_bounds;
@@ -425,7 +483,7 @@ impl MinimapRenderer {
         true
     }
 
-    pub(crate) fn needs_playfield_reconcile(
+    pub fn needs_playfield_reconcile(
         &self,
         playfield_bounds: Option<PlayfieldBounds>,
         playfield_revision: u64,
@@ -447,6 +505,10 @@ impl MinimapRenderer {
         self.radar_terrain_backlog.extend(cells);
     }
 
+    pub fn queue_radar_visibility_marks(&mut self, marks: RadarVisibilityMarks) {
+        self.pending_visibility.merge(marks);
+    }
+
     pub fn mark_stale(&mut self) {
         self.last_sim_tick = u64::MAX;
         self.last_fog_generation = u64::MAX;
@@ -455,6 +517,11 @@ impl MinimapRenderer {
         // timeline, so that timeline's undrawn marks go too.
         self.last_radar_terrain_dirty_generation = u64::MAX;
         self.radar_terrain_backlog.clear();
+        self.pending_visibility = RadarVisibilityMarks::default();
+        self.previous_border_pixels.clear();
+        self.pending_beacon_rects.clear();
+        self.cached_visibility.clear();
+        self.object_pixels.clear();
         self.uploaded_visibility = None;
         self.installed_playfield_authority = None;
         self.radar_tracker.reset_for_load_or_view();
@@ -462,16 +529,14 @@ impl MinimapRenderer {
         self.viewport_state.reset_for_rebuild();
     }
 
-    pub(crate) fn saved_radar_events(
-        &self,
-    ) -> crate::sim::snapshot::saved_local_view::SavedRadarEvents {
+    pub fn saved_radar_events(&self) -> crate::sim::snapshot::saved_local_view::SavedRadarEvents {
         self.radar_events.saved()
     }
 
     /// Successful Load660840/PostLoad660C50 replaces the live alert array,
     /// retaining animation while the already-prepared owner has an empty
     /// review ring and a fresh sighting baseline.
-    pub(crate) fn restore_radar_events(&mut self, events: ClientRadarEvents) {
+    pub fn restore_radar_events(&mut self, events: ClientRadarEvents) {
         self.radar_events = events;
     }
 
@@ -480,7 +545,7 @@ impl MinimapRenderer {
     /// pixels, uploaded for [`Self::encode_composition`] to compose.
     /// Returns a dirty generation only after completion so the app can ack it;
     /// unchanged simulation/view inputs reuse the existing picture.
-    pub(crate) fn update_unit_dots(
+    pub fn update_unit_dots(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -505,27 +570,38 @@ impl MinimapRenderer {
             &[crate::render::beacon_art::BeaconDraw],
         )>,
         relation_color_generation: u64,
+        conceal_unseen: bool,
     ) -> Option<u64> {
-        // RESIDUAL (dormant: retail rules set ShroudGrow=no and FogOfWar=no):
-        // gamemd repaints a radar cell only once it is marked
-        // (RadarClass::MarkCellPixelsDirty 0x006565A0, reached only through
-        // MapClass::NotifyCellVisibilityChanged 0x005865F0). Neither regrowth
-        // pass (RegrowShroud 0x004ACAC0, RegrowFog 0x004ACBC0) marks one;
-        // the 120-frame edge sweep 0x00578100 does only where a cell's shroud
-        // edge becomes -2. So its radar shows regrown cells late or, for fog,
-        // not at all. VERA composes shroud and fog from the live cell flags
-        // on every fog change and shows the regrowth at once.
+        let retain_pixels = self.native_radar_terrain.is_some()
+            && fog.radar_regrowth()
+            && !full_visibility
+            && local_owner.is_some();
+        let same_view = self
+            .uploaded_visibility
+            .is_some_and(|(_, owner, full)| owner == local_owner && full == full_visibility);
         let fog_generation = if full_visibility {
             0
         } else {
             fog.view_generation()
         };
         let visibility_owner = local_owner;
-        if sim_tick == self.last_sim_tick
+        let previous_border = std::mem::take(&mut self.previous_border_pixels);
+        let needs_hd_seed = retain_pixels
+            && self
+                .compositor
+                .hd()
+                .is_some_and(|hd| !hd.has_cached_visibility());
+        if !needs_hd_seed
+            && sim_tick == self.last_sim_tick
             && fog_generation == self.last_fog_generation
             && visibility_owner == self.last_visibility_owner
             && self.radar_terrain_backlog.generation() == self.last_radar_terrain_dirty_generation
             && relation_color_generation == self.last_relation_color_generation
+            && conceal_unseen == self.last_conceal_unseen
+            && same_view
+            && self.pending_visibility.is_empty()
+            && (!retain_pixels
+                || (!self.cached_visibility.is_empty() && previous_border.is_empty()))
         {
             return None;
         }
@@ -587,6 +663,7 @@ impl MinimapRenderer {
                     projection,
                     self.playfield_bounds,
                     cells.as_ref(),
+                    conceal_unseen,
                 );
                 if let Some(event) = self.radar_tracker.update_object(update, true) {
                     self.create_enemy_sensed_event(event, sim_tick, rules);
@@ -606,6 +683,7 @@ impl MinimapRenderer {
             projection,
             self.playfield_bounds,
             resolved_terrain,
+            conceal_unseen,
         );
         for (&stable_id, prepared) in logic_order.iter().zip(prepared) {
             let Some(entity) = frame.object(stable_id) else {
@@ -624,6 +702,7 @@ impl MinimapRenderer {
                     projection,
                     self.playfield_bounds,
                     cells.as_ref(),
+                    conceal_unseen,
                 )
             });
             if let Some(event) = self.radar_tracker.update_object(update, false) {
@@ -667,7 +746,13 @@ impl MinimapRenderer {
                 cells.as_ref(),
             )
         });
-        self.stores.clear();
+        let mut current_objects = if retain_pixels {
+            Vec::with_capacity(winners.len())
+        } else {
+            let mut objects = std::mem::take(&mut self.object_pixels);
+            objects.clear();
+            objects
+        };
         // An undisguised object's pixel takes its owner's colour, the same
         // for every pixel of that house in this update.
         let mut owner_colors: Vec<(InternedId, [u8; 4])> = Vec::new();
@@ -716,9 +801,114 @@ impl MinimapRenderer {
                 && let Some(pixel) =
                     aperture_pixel(self.native_radar_surface, (entry.x as u32, entry.y as u32))
             {
-                self.stores.extend(RadarStore::at(pixel, color));
+                if let Some(store) = RadarStore::at(pixel, color) {
+                    current_objects.push(ObjectPixel {
+                        actor: entry.stable_id,
+                        store,
+                    });
+                }
             }
         }
+
+        let visibility = (fog_generation, visibility_owner, full_visibility);
+        let (full_refresh, marked_cells) =
+            std::mem::take(&mut self.pending_visibility).take_for(visibility_owner);
+        let tracker_pixels = self.radar_tracker.take_dirty_pixels();
+        let erased_outlines = self.radar_events.take_erased_outlines();
+        let beacon_rects = std::mem::take(&mut self.pending_beacon_rects);
+        if retain_pixels && let Some(terrain) = self.native_radar_terrain.as_ref() {
+            current_objects.sort_unstable_by_key(|pixel| pixel.store.pixel());
+            let geometry = terrain.geometry();
+            let mut dirty = DirtyRadarPixels::new(geometry);
+            for cell in marked_cells {
+                dirty.mark_cell(cell);
+            }
+            if let Some(rect) = staged_radar_terrain_update.repaint_rect {
+                dirty.mark_rect(rect);
+            }
+            for rect in beacon_rects {
+                dirty.mark_rect(rect);
+            }
+            for outline in erased_outlines {
+                dirty.mark_outline(outline);
+            }
+            for pixel in tracker_pixels.into_iter().chain(previous_border) {
+                dirty.mark(pixel);
+            }
+            // Animate or recolor the same tracked dot. A change of eligibility
+            // on its own does not repaint its old pixel after regrowth.
+            for old in &self.object_pixels {
+                let coord = old.store.pixel();
+                if let Ok(index) =
+                    current_objects.binary_search_by_key(&coord, |entry| entry.store.pixel())
+                {
+                    let current = current_objects[index];
+                    if current.actor == old.actor && current.store != old.store {
+                        dirty.mark_aperture(coord);
+                    }
+                }
+            }
+            let rebuild = full_refresh || !same_view;
+            let first_cache = self.cached_visibility.is_empty();
+            if rebuild || first_cache || needs_hd_seed || dirty.any() {
+                let live = live_radar_visibility(fog, local_owner, resolved_terrain);
+                if rebuild {
+                    fill_visibility(&mut self.cached_visibility, terrain.shroud_cells(), live);
+                } else {
+                    if first_cache {
+                        let previous = self.compositor.uploaded_live_visibility().unwrap_or(live);
+                        fill_visibility(
+                            &mut self.cached_visibility,
+                            terrain.shroud_cells(),
+                            previous,
+                        );
+                    }
+                    repaint_visibility(
+                        &mut self.cached_visibility,
+                        terrain.shroud_cells(),
+                        live,
+                        &dirty,
+                    );
+                }
+                self.compositor
+                    .repaint_hd_visibility(queue, live, &dirty, rebuild, first_cache);
+                let (width, height) = geometry.generated_size();
+                self.compositor.set_visibility(
+                    device,
+                    queue,
+                    RadarVisibility::Pixels {
+                        flags: &self.cached_visibility,
+                        size: (width as u16, height as u16),
+                    },
+                );
+            }
+            if rebuild {
+                self.object_pixels = current_objects;
+            } else {
+                self.object_pixels
+                    .retain(|entry| !dirty.contains_aperture(entry.store.pixel()));
+                self.object_pixels.extend(
+                    current_objects
+                        .into_iter()
+                        .filter(|entry| dirty.contains_aperture(entry.store.pixel())),
+                );
+            }
+        } else {
+            self.cached_visibility.clear();
+            self.object_pixels = current_objects;
+            if self.native_radar_terrain.is_some() && self.uploaded_visibility != Some(visibility) {
+                let live = live_radar_visibility(
+                    fog,
+                    local_owner.filter(|_| !full_visibility),
+                    resolved_terrain,
+                );
+                self.compositor.set_visibility(device, queue, live);
+            }
+        }
+        self.uploaded_visibility = Some(visibility);
+        self.stores.clear();
+        self.stores
+            .extend(self.object_pixels.iter().map(|entry| entry.store));
 
         // `RadarClass::Update @ 0x00656EC0` composes object pixels, then the
         // ascending radar-event array, then the beacon loop (`0x00431700` →
@@ -739,6 +929,9 @@ impl MinimapRenderer {
                 .flat_map(|(art, records)| records.iter().map(move |beacon| (art, beacon)))
             {
                 let center = surface.world_to_surface_pixel(beacon.coord[0], beacon.coord[1], true);
+                if let Some(rect) = art.radar_erase_rect(center, Some(binary_frame)) {
+                    self.pending_beacon_rects.push(rect);
+                }
                 art.blit_radar(beacon.house, binary_frame, center, |(x, y), color| {
                     if let (Ok(x), Ok(y)) = (u32::try_from(x), u32::try_from(y))
                         && let Some(pixel) = aperture_pixel(Some(surface), (x, y))
@@ -749,48 +942,11 @@ impl MinimapRenderer {
             }
         }
 
-        let visibility = (fog_generation, visibility_owner, full_visibility);
         let consumed_radar_terrain_generation = staged_radar_terrain_update.finish_infallible(
             &mut self.last_radar_terrain_dirty_generation,
             || {
                 if let Some(terrain) = &self.native_radar_terrain {
                     self.compositor.refresh_terrain(queue, terrain);
-                    if self.uploaded_visibility != Some(visibility) {
-                        // The plane's flags, gathered from its shared chunks.
-                        let plane = local_owner.filter(|_| !full_visibility).map(|owner| {
-                            fog.by_owner()
-                                .get(&owner)
-                                .map(|plane| (plane.cells_raw(), (plane.width(), plane.height())))
-                        });
-                        // The fallback Cell a raised pixel can land on: open
-                        // as the viewer's retained Dummy record says.
-                        let dummy =
-                            local_owner
-                                .zip(resolved_terrain)
-                                .is_some_and(|(owner, terrain)| {
-                                    crate::sim::vision::cell_ground_mapped(
-                                        fog,
-                                        terrain,
-                                        owner,
-                                        crate::map::cell_index::NativeCellIdentity::Dummy,
-                                    )
-                                });
-                        let shown = match &plane {
-                            None => RadarVisibility::Revealed,
-                            Some(None) => RadarVisibility::Shrouded,
-                            Some(Some((flags, size))) => RadarVisibility::Plane {
-                                flags,
-                                size: *size,
-                                dummy: if dummy {
-                                    crate::sim::vision::FLAG_REVEALED
-                                } else {
-                                    0
-                                },
-                            },
-                        };
-                        self.compositor.set_visibility(device, queue, shown);
-                        self.uploaded_visibility = Some(visibility);
-                    }
                 } else {
                     self.compositor.set_fallback_base(queue, &self.rgba_scratch);
                 }
@@ -800,7 +956,19 @@ impl MinimapRenderer {
         self.last_sim_tick = sim_tick;
         (self.last_fog_generation, self.last_visibility_owner) = (fog_generation, visibility_owner);
         self.last_relation_color_generation = relation_color_generation;
+        self.last_conceal_unseen = conceal_unseen;
         consumed_radar_terrain_generation
+    }
+
+    /// DeleteBeacon 0x004312E6 requests an erase even if the beacon is dark.
+    pub fn erase_beacon(&mut self, art: &crate::render::beacon_art::BeaconArt, coord: [i32; 3]) {
+        if let Some(surface) = self.native_radar_surface {
+            let center = surface.world_to_surface_pixel(coord[0], coord[1], true);
+            if let Some(rect) = art.radar_erase_rect(center, None) {
+                self.pending_beacon_rects.push(rect);
+                self.last_fog_generation = u64::MAX;
+            }
+        }
     }
 
     /// The mapless fallback's terrain and overlays, under `viewer`'s shroud
@@ -883,7 +1051,7 @@ impl MinimapRenderer {
     /// `CreateRadarEvent @ 0x0065FA70` for a simulation-published request the
     /// app already passed through the native caller's own gate. The result
     /// gates that caller's EVA line.
-    pub(crate) fn admit_radar_event(
+    pub fn admit_radar_event(
         &mut self,
         request: crate::sim::radar::RadarEventRequest,
         sim_tick: u64,
@@ -907,27 +1075,17 @@ impl MinimapRenderer {
     /// The allied successful reinforcement caller65DB97 only remembers its
     /// requested origin. Native660B80 shares the existing radar review ring;
     /// it does not admit a live radar event or request any announcement.
-    pub(crate) fn remember_event_cell(&mut self, cell: (i16, i16)) {
+    pub fn remember_event_cell(&mut self, cell: (i16, i16)) {
         self.radar_events.remember_event_cell(cell);
     }
 
     /// The newest live attack event's cell ([`ClientRadarEvents::newest_attack_cell`]).
-    #[cfg_attr(
-        not(any(
-            target_os = "android",
-            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
-        )),
-        expect(dead_code, reason = "only the touch HUD reads it")
-    )]
-    pub(crate) fn newest_attack_cell(&self) -> Option<(u16, u16)> {
+    pub fn newest_attack_cell(&self) -> Option<(u16, u16)> {
         self.radar_events.newest_attack_cell()
     }
 
     /// Spacebar review of the eight most recent accepted event cells.
-    pub(crate) fn cycle_radar_event(
-        &mut self,
-        now: crate::util::time::Instant,
-    ) -> Option<(u16, u16)> {
+    pub fn cycle_radar_event(&mut self, now: crate::util::time::Instant) -> Option<(u16, u16)> {
         self.radar_events.cycle_cell(now)
     }
 
@@ -1039,11 +1197,3 @@ fn create_white_texture(
     ];
     batch.create_texture_on_device(device, queue, &white_rgba, 2, 2, None)
 }
-
-#[cfg(all(test, tests_render_a_r))]
-#[path = "minimap_tests.rs"]
-mod tests;
-
-#[cfg(all(test, tests_render_a_r))]
-#[path = "minimap_gpu_tests.rs"]
-mod gpu_tests;

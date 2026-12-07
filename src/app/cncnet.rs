@@ -1,7 +1,7 @@
 //! CnCNet/spawn.ini admission. This adapter never constructs gameplay state:
 //! normalized requests enter the same campaign/skirmish owners as the shell,
 //! and relay multiplayer enters the online lobby's start owners
-//! (docs/spawn.md).
+//! (docs/en/spawn.md).
 
 use anyhow::{Context, Result, ensure};
 
@@ -16,10 +16,10 @@ use crate::app::match_bootstrap::{MatchSeedClock, MatchSeedSource, OrdinaryMatch
 /// The exit status of a launch that failed, as before (anyhow's error exit).
 pub(crate) const FAILED_LAUNCH_EXIT_CODE: i32 = 1;
 
-/// The result file the desktop writes beside spawn.ini (docs/spawn.md).
+/// The result file the desktop writes beside spawn.ini (docs/en/spawn.md).
 pub(crate) const SPAWN_RESULT_FILE: &str = "spawn_result.json";
 
-/// `spawn_result.json` / the `spawn:finished:` payload (docs/spawn.md).
+/// `spawn_result.json` / the `spawn:finished:` payload (docs/en/spawn.md).
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub(crate) struct ExternalLaunchReport {
     /// `won`, `lost`, `draw`, `disconnected`, `quit` or `failed`.
@@ -30,7 +30,7 @@ pub(crate) struct ExternalLaunchReport {
     pub(crate) match_id: Option<String>,
     /// Multiplayer launches only: the local SourceIndex; none for a watcher.
     pub(crate) source_index: Option<usize>,
-    /// `true` for a watcher's launch (docs/spawn.md "Watching"), whose
+    /// `true` for a watcher's launch (docs/en/spawn.md "Watching"), whose
     /// result is always `quit`; absent otherwise.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) watch: bool,
@@ -52,7 +52,7 @@ pub(crate) struct ExternalLaunchReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) failure: Option<&'static str>,
     /// With that failure: this game's rules parts for the launched mode
-    /// (docs/spawn.md, "Rules parts").
+    /// (docs/en/spawn.md, "Rules parts").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) rules_parts: Option<crate::app::rules_parts::RulesParts>,
 }
@@ -170,7 +170,7 @@ fn running_match_result(
     Some((result, match_winners(session, sim)))
 }
 
-/// docs/spawn.md "Opponent departure": true when the local player plays,
+/// docs/en/spawn.md "Opponent departure": true when the local player plays,
 /// at least one opposing human exists, no opposing AI exists, and every
 /// opposing human is no longer connected. Opposing means not on the local
 /// player's team (no team opposes everyone). Like native LAN/online, a
@@ -472,26 +472,35 @@ impl App {
                 .as_deref()
                 .unwrap_or_default()
         );
+        request.check_room_read()?;
         let mut request = request.admit_loaded_modes(state.maps.modes())?;
         request.check_country_limits(state.process_assets.reads_ares_way())?;
         if let SpawnGame::Network(network) = &mut request.game {
-            // VERA: a launcher's room has no host to share rules: each
+            // VERA: a room's rules are its host's, which `[Relay] Room`
+            // put in the session (docs/en/spawn.md "Online rooms"). A
+            // launcher's room without it has no host to share rules: each
             // player plays their own, which its ExpectedRulesDigest and the
             // start agreement (`lan_service::install_gameplay`) compare. The
             // Building Production Queue stays off: the launcher's probe
             // leaves it out (`spawn_probe::existing_personal_rules`), and a
             // direct launch whose players differ would only time out.
             // `HostRules` has no Original AI, so computers play VERA AI.
-            let mut rules =
-                crate::skirmish_launch::HostRules::from_own(state.process_assets.personal_rules());
-            rules.building_production_queue = false;
+            if !network.plays_room() {
+                let mut rules = crate::skirmish_launch::HostRules::from_own(
+                    state.process_assets.personal_rules(),
+                );
+                rules.building_production_queue = false;
+                network.session.options.host_rules = rules;
+            }
             // The expectations below hash the rules this match plays.
             state.process_assets.use_personal_rules(
-                rules
+                network
+                    .session
+                    .options
+                    .host_rules
                     .personal_rules()
-                    .map_err(|error| anyhow::anyhow!("the player's rules do not read: {error}"))?,
+                    .map_err(|error| anyhow::anyhow!("the room's rules do not read: {error}"))?,
             );
-            network.session.options.host_rules = rules;
         }
         if let SpawnGame::Network(network) = &request.game {
             match &network.transport {
@@ -528,6 +537,7 @@ impl App {
             anyhow::bail!("{reason}");
         }
         Self::check_spawn_expectations(&state.config, &state.process_assets, &request)?;
+        let expected = request.expected.clone();
         let mut progress = ExternalLaunchProgress::default();
         if let SpawnGame::Network(network) = &request.game {
             progress.source_index = Some(network.session.local_player_index);
@@ -536,7 +546,7 @@ impl App {
                     progress.mode = ExternalLaunchMode::Relay;
                     progress.match_id = Some(relay.match_id.clone());
                     // A watcher stands in source 0's seat but is not that
-                    // player (docs/spawn.md "Watching").
+                    // player (docs/en/spawn.md "Watching").
                     if relay.watch {
                         progress.watch = true;
                         progress.source_index = None;
@@ -626,13 +636,23 @@ impl App {
                     request.game_speed,
                     relay.watch
                 );
-                crate::app::shell_wol::begin_spawned_match(state, network.session, relay, seed)?;
+                let mode = network.session.mode.override_file.clone();
+                // A room's rules digest is compared once its official rules
+                // are in (`begin_spawned_match`).
+                crate::app::shell_wol::begin_spawned_match(
+                    state,
+                    network.session,
+                    relay,
+                    seed,
+                    &expected,
+                )
+                .map_err(|error| Self::name_rules_parts(error, &state.process_assets, &mode))?;
             }
         }
         Ok(())
     }
 
-    /// `[Settings] Expected*` (docs/spawn.md): reject the launch before it
+    /// `[Settings] Expected*` (docs/en/spawn.md): reject the launch before it
     /// starts when this build, its rules or the client map differ from what
     /// the launcher probed.
     fn check_spawn_expectations(
@@ -646,7 +666,12 @@ impl App {
             SpawnGame::Campaign(_) => None,
         };
         let map = session.and_then(|session| session.selected_map_file.as_deref());
-        let checked = request.expected.mismatch(
+        // A room's digest covers its official rules, which are not in yet.
+        let mut expected = request.expected.clone();
+        if matches!(&request.game, SpawnGame::Network(network) if network.plays_room()) {
+            expected.rules_digest = None;
+        }
+        let checked = expected.mismatch(
             &crate::app::shell_network_setup::agreement::version(),
             || {
                 let session = session.context("launch has no game mode")?;
@@ -671,27 +696,38 @@ impl App {
                 )
             },
         );
-        checked.map_err(|mut error| {
-            if let (Some(mismatch), Some(session)) = (
-                error.downcast_mut::<crate::app::frontend::cncnet_spawn::RulesMismatch>(),
-                session,
-            ) {
-                match process_assets.multiplayer_rules_parts(&[session.mode.override_file.as_str()])
-                {
-                    Ok(mut parts) => {
-                        mismatch.parts = parts.pop();
-                        if let Some(parts) = &mismatch.parts {
-                            log::info!("Rules parts: {}", parts.json());
-                        }
-                    }
-                    Err(parts_error) => log::warn!("No rules parts: {parts_error}"),
-                }
+        checked.map_err(|error| match session {
+            Some(session) => {
+                Self::name_rules_parts(error, process_assets, &session.mode.override_file)
             }
-            error
+            None => error,
         })
     }
 
-    /// Sample the running match for the launch report (docs/spawn.md):
+    /// A refusal for `ExpectedRulesDigest` names this game's rules parts for
+    /// `mode` (docs/en/spawn.md, "Rules parts"); any other error passes.
+    fn name_rules_parts(
+        mut error: anyhow::Error,
+        process_assets: &crate::app::process_assets::ProcessAssets,
+        mode: &str,
+    ) -> anyhow::Error {
+        if let Some(mismatch) =
+            error.downcast_mut::<crate::app::frontend::cncnet_spawn::RulesMismatch>()
+        {
+            match process_assets.multiplayer_rules_parts(&[mode]) {
+                Ok(mut parts) => {
+                    mismatch.parts = parts.pop();
+                    if let Some(parts) = &mismatch.parts {
+                        log::info!("Rules parts: {}", parts.json());
+                    }
+                }
+                Err(parts_error) => log::warn!("No rules parts: {parts_error}"),
+            }
+        }
+        error
+    }
+
+    /// Sample the running match for the launch report (docs/en/spawn.md):
     /// frames, time on screen and opponent departure. External launches only.
     pub(super) fn poll_external_launch_progress(
         external_launch: &mut ExternalLaunch,
@@ -788,7 +824,7 @@ impl App {
         state.exit.begin_browser_exit();
     }
 
-    /// docs/spawn.md "Scripted leave and resign": run the external
+    /// docs/en/spawn.md "Scripted leave and resign": run the external
     /// multiplayer launch's requested actions as the abort box presses a
     /// player makes. Requests come from the desktop test switches
     /// `VERA20K_SPAWN_LEAVE_AFTER_SECONDS` / `VERA20K_SPAWN_RESIGN_AFTER_SECONDS`
@@ -1156,7 +1192,7 @@ mod tests {
         );
         assert_eq!((failed.result, failed.exit_code), ("failed", 1));
         assert_eq!(failed.reason.as_deref(), Some("boom"));
-        // docs/spawn.md "Watching": a watcher's report names no source and
+        // docs/en/spawn.md "Watching": a watcher's report names no source and
         // says it watched.
         let watched = ExternalLaunchProgress {
             source_index: None,

@@ -539,7 +539,11 @@ fn forced_track_end_requests_its_own_cell_in_the_same_process() {
     let e = sim.substrate.entities.get_mut(id).unwrap();
     e.navigation
         .set_path_replay_for_test(FootPathQueue::default());
-    e.mover_facts.set_drive_accelerates_for_test(false);
+    sim.substrate
+        .entities
+        .mover_facts_mut_for_test(id)
+        .unwrap()
+        .set_drive_accelerates_for_test(false);
     let head = DriveCoord {
         x: 10 * 256,
         y: 11 * 256,

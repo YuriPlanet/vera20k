@@ -1,4 +1,4 @@
-//! The online map library (docs/lobby-protocol.md): in an online room,
+//! The online map library (docs/en/lobby-protocol.md): in an online room,
 //! Choose Map lists the lobby's curated maps under its Online Maps row, and
 //! Use Map on one asks to download it. The download is saved in VERA's own
 //! Maps folder (never the game folder) as a loose `.map`, where it is an
@@ -934,8 +934,9 @@ mod tests {
 
     #[test]
     fn a_client_catalog_only_adopts_an_unlisted_local_map_on_an_explicit_keep() {
+        use crate::assets::mod_definition::ResourceConfig;
         use crate::assets::{asset_manager::AssetManager, client_install::ClientInstall};
-        use crate::util::{mod_definition::ResourceConfig, mod_package::ModFolder};
+        use crate::util::mod_package::ModFolder;
 
         let dir = crate::map::source::test_support::TestDirectory::new("client-library");
         let map = "[Basic]\nName=Shore\nGameMode=navalwar\n[Map]\nTheater=TEMPERATE\n";

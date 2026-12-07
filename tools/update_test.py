@@ -69,7 +69,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PORT = 47311
 # Each installer's name in the manifest (src/app/updater/manifest.rs).
 SUFFIXES = {"windows": "-windows-x64-setup.exe", "macos": "-macos-arm64.dmg", "macos-x64": "-macos-x64.dmg",
-            "linux": "-linux-x64.AppImage"}
+            "linux": "-linux-x64.AppImage", "linux-arm64": "-linux-arm64.AppImage"}
 # The installer's stand-in game folder: tiny MIX and CSF files that pass its
 # game-data check and hold both master archives the first launch looks for.
 TEST_GAME = ROOT / ".github/release/windows/test-game"
@@ -101,8 +101,12 @@ def platform() -> str:
 
 
 def installer() -> str:
-    """This machine's installer in the manifest: Intel Macs have their own."""
-    return "macos-x64" if platform() == "macos" and os.uname().machine == "x86_64" else platform()
+    """This machine's installer in the manifest: Intel Macs and ARM64 Linux have their own."""
+    if platform() == "macos" and os.uname().machine == "x86_64":
+        return "macos-x64"
+    if platform() == "linux" and os.uname().machine == "aarch64":
+        return "linux-arm64"
+    return platform()
 
 
 def sha256(path: Path) -> str:

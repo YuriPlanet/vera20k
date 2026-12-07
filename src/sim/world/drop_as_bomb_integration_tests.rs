@@ -277,16 +277,19 @@ fn a_tank_killed_by_its_bridge_fall_still_scans_on_that_visit() {
         sim.sound_events.clear_for_test();
         sim.substrate
             .entities
-            .get_mut(tank)
+            .passive_scan_mut_for_test(tank)
             .unwrap()
-            .passive_scan
             .arm_timer(frame, 0);
         sim.advance_live_object_turn(tank, &rules, &mut super::techno_ai::ObjectAiCtx::default())
             .unwrap();
         let entity = sim.substrate.entities.get(tank).unwrap();
         if !entity.is_object_alive() {
             assert_eq!(
-                entity.passive_scan.last_scan_frame(),
+                sim.substrate
+                    .entities
+                    .passive_scan(tank)
+                    .unwrap()
+                    .last_scan_frame(),
                 frame,
                 "the dead faller's visit still runs the passive scan"
             );

@@ -156,6 +156,12 @@ impl InfantrySpot {
 #[serde(transparent)]
 pub(crate) struct OccupationEnable(bool);
 
+impl Default for OccupationEnable {
+    fn default() -> Self {
+        Self::constructed()
+    }
+}
+
 impl OccupationEnable {
     /// The Foot constructor's enable (`0x004D344A`).
     pub(crate) const fn constructed() -> Self {
@@ -723,13 +729,13 @@ pub(crate) fn unit_mark_up_raw_cleared(
     terrain: Option<&ResolvedTerrainGrid>,
     id: u64,
 ) -> Vec<((u16, u16), MovementLayer)> {
-    let Some(entity) = entities.get(id) else {
+    let Some((slot, entity)) = entities.get_in_hot_slot(id) else {
         return Vec::new();
     };
     if entity.category() != EntityCategory::Unit
         || entity.lifecycle.in_limbo()
         || !entity.lifecycle.cell_marked()
-        || !entity.foot_occupation_enabled()
+        || !entities.foot_occupation_enabled_at(slot)
         || foot_mark_cell(entities, terrain, id).is_none()
     {
         return Vec::new();
@@ -767,10 +773,12 @@ impl Simulation {
         put: bool,
         ares: bool,
     ) -> bool {
-        let Some(entity) = substrate.entities.get(id) else {
+        let Some((slot, entity)) = substrate.entities.get_in_hot_slot(id) else {
             return false;
         };
-        if !entity.foot_occupation_enabled() || entity.category() == EntityCategory::Infantry {
+        if !substrate.entities.foot_occupation_enabled_at(slot)
+            || entity.category() == EntityCategory::Infantry
+        {
             return false;
         }
         let coord = ground_pose::position_world_coord(&entity.position);

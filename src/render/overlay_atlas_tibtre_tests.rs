@@ -137,7 +137,7 @@ fn retail_tibtre_decode_and_atlas_pairs_match_original_shape_draw() {
             assert!(body.is_none() && shadow.is_none());
         }
     }
-    gpu.queue.submit(std::iter::empty());
+    let _ = gpu.queue.submit(std::iter::empty());
     gpu.device
         .poll(wgpu::PollType::wait_indefinitely())
         .unwrap();

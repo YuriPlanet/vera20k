@@ -16,14 +16,14 @@
 )]
 
 /// Expanded key: the P-array and S-boxes after the key schedule.
-pub(crate) struct Blowfish {
+pub struct Blowfish {
     p: [u32; 18],
     s: [[u32; 256]; 4],
 }
 
 impl Blowfish {
     /// Run the key schedule; Blowfish keys are 4 to 56 bytes.
-    pub(crate) fn new(key: &[u8]) -> Option<Self> {
+    pub fn new(key: &[u8]) -> Option<Self> {
         if !(4..=56).contains(&key.len()) {
             return None;
         }
@@ -51,7 +51,7 @@ impl Blowfish {
     }
 
     /// Decrypt one 8-byte block in place (two big-endian words).
-    pub(crate) fn decrypt_block(&self, block: &mut [u8; 8]) {
+    pub fn decrypt_block(&self, block: &mut [u8; 8]) {
         let words = u64::from_be_bytes(*block);
         let mut l = (words >> 32) as u32;
         let mut r = words as u32;

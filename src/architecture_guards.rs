@@ -232,6 +232,8 @@ fn raw_ini_walks_have_pinned_production_callers() {
                 ("rules/ruleset/general.rs", 1),
                 // Includes parse_registry copying already resolved stored IDs.
                 ("rules/ruleset/loading.rs", 2),
+                // Finds registered SuperWeaponType sections for NPatch Action=.
+                ("rules/npatch_switch.rs", 1),
                 ("rules/smudge_type.rs", 1),
             ],
         ),
@@ -475,6 +477,7 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 "map/rmg/saved_seeds.rs",
                 "map/source/cache.rs",
                 "net/live_commands/sequenced.rs",
+                "net/relay_probes.rs",
                 "net/udp.rs",
                 "net/web_socket.rs",
                 "util/logging.rs",
@@ -497,6 +500,8 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 "assets/xcc_database.rs",
                 "sim/parity_digest.rs",
                 "util/config.rs",
+                // One-shot startup launcher sign-in ticket for the online lobby.
+                "util/launch_ticket.rs",
                 "util/logging.rs",
                 // Switches that only remove debug assertions.
                 "util/debug_checks.rs",
@@ -1559,7 +1564,11 @@ const MAX_PASS_OWNERS: usize = 24;
 /// data what it wants done to what it does not own, and that owner applies it
 /// afterwards), callback given its owners or pin narrowed takes functions off
 /// this count, which only falls.
-const KNOT_COUNT: usize = 656;
+const KNOT_COUNT: usize = 492;
+/// Cold, low-frequency exclusive `&mut Simulation` world orchestrator functions
+/// reached in the object-pass knot under `COLD_WORLD_ORCHESTRATORS`. Ratcheted
+/// alongside [`KNOT_COUNT`] so neither hot nor cold knots can grow silently.
+const COLD_KNOT_COUNT: usize = 150;
 
 /// A function in the production sim sources that takes the world: `&self` or
 /// `&mut self` of `Simulation`, a `Simulation` parameter, or a method of a
@@ -2257,7 +2266,65 @@ impl OwnerSet {
 fn object_pass_functions_take_the_owners_they_use() {
     // Functions that hand the world whole to code the scan cannot follow,
     // each with why that code needs the world.
-    const WHOLE: &[(&str, &str)] = &[];
+    const WHOLE: &[(&str, &str)] = &[
+        (
+            "sim/anim_class/spawn.rs:Simulation::spawn_owned_anim",
+            "object placement hands the world to the shared spawn path, which reads map, \
+             substrate, scenario RNG, terrain objects and event queues together",
+        ),
+        (
+            "sim/anim_class/spawn.rs:Simulation::spawn_random_owned_anim",
+            "the random-spawn variant enters the same shared object-placement path",
+        ),
+        (
+            "sim/auto_death.rs:Simulation::auto_death_clock_expires",
+            "AutoDeath's expiry sweep reads the entity store, session clock and pending \
+             effects as one native AI pass",
+        ),
+        (
+            "sim/auto_death.rs:Simulation::auto_death_resolve_technos",
+            "resolution walks the interned type table and the entity store together; the \
+             native TechnoClass::AI hook is one pass",
+        ),
+        (
+            "sim/auto_death.rs:Simulation::auto_death_technos_exist",
+            "the existence check reads the interner, houses and alliances together before the \
+             native limbo decision",
+        ),
+        (
+            "sim/auto_death.rs:Simulation::check_auto_death_owner_change",
+            "the owner-change hook reads entities, interner, session and houses as one native \
+             capture hook",
+        ),
+        (
+            "sim/auto_death.rs:Simulation::register_auto_death",
+            "first-Unlimbo registration reads the entity, its type and the AutoDeath registry \
+             as one native hook",
+        ),
+        (
+            "sim/passenger_deletion.rs:deletion_duration",
+            "reads the deleted object's type and its owner's rules as one native deletion \
+             duration",
+        ),
+        (
+            "sim/passenger_deletion.rs:emit_soylent_text",
+            "the soylent report reads the object, house, map, fog and sound event sink together",
+        ),
+        (
+            "sim/passenger_deletion.rs:refund_amount",
+            "refund reads the deleted object, its owner, the session and houses as one native \
+             sell/refund path",
+        ),
+        (
+            "sim/passenger_deletion.rs:scaled_refund",
+            "refund scaling reads the session's rules and the house economy together",
+        ),
+        (
+            "sim/passenger_deletion.rs:stop_timer",
+            "stops the deleted object's timer through the entity store, as the native UnInit \
+             path does",
+        ),
+    ];
     // Functions that hand the world to code the scan cannot follow, where that
     // code and theirs read more than MAX_PASS_OWNERS owners between them: the
     // re-entrant core's reason, so they and their callers count in KNOT_COUNT.
@@ -2267,6 +2334,73 @@ fn object_pass_functions_take_the_owners_they_use() {
          `ScanBatch::answer`), each reading the world as the pass began, and between them they \
          read more than MAX_PASS_OWNERS owners",
     )];
+    // Cold, low-frequency world orchestrators intentionally kept as clean
+    // exclusive `&mut Simulation` systems instead of being sliced into
+    // multi-dozen-parameter `begin`/`finish` halves or duplicated across
+    // callers. Any object-pass knot entry under one of these prefixes is
+    // accounted for here rather than in the hot re-entrant `KNOT_COUNT`.
+    const COLD_WORLD_ORCHESTRATORS: &[(&str, &str)] = &[
+        (
+            "sim/superweapon/",
+            "superweapon firing, chronosphere, iron curtain, paradrop, and storm orchestration",
+        ),
+        (
+            "sim/crates/",
+            "rare crate pickup and regeneration world orchestration",
+        ),
+        (
+            "sim/world/bridge_",
+            "bridge collapse, damage, and tile/zone publication orchestration",
+        ),
+        (
+            "sim/world/world_spawn",
+            "entity spawning and wall autofill orchestration",
+        ),
+        (
+            "sim/world/lifecycle",
+            "entity reveal, limbo, uninit, detach, and pending-delete flushes",
+        ),
+        (
+            "sim/world/follow_ups.rs",
+            "deferred world follow-up flushes (anim, discovery, and call follow-ups)",
+        ),
+        (
+            "sim/world/damage_consequences.rs",
+            "deferred damage/destruction consequence commit flush",
+        ),
+        (
+            "sim/production/",
+            "building/wall placement, autofill, repair, sell, and factory orchestration",
+        ),
+        (
+            "sim/world/trigger_",
+            "scenario trigger world actions (camera, chrono, explosion, strikes)",
+        ),
+        (
+            "sim/trigger_runtime",
+            "trigger event evaluation and action dispatch orchestration",
+        ),
+        (
+            "sim/world/building_scatter.rs",
+            "building placement/destruction scatter orchestration",
+        ),
+        (
+            "sim/world/house_defeat.rs",
+            "house defeat and surrender orchestration",
+        ),
+        (
+            "sim/mcv_deploy.rs",
+            "MCV deploy/undeploy world conversion orchestration",
+        ),
+        (
+            "sim/deploy.rs",
+            "unit deploy/undeploy world conversion orchestration",
+        ),
+        (
+            "sim/unit_simple_deploy.rs",
+            "simple-deploy unit conversion orchestration",
+        ),
+    ];
     let src_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let files = source_files(&src_root);
     let fns = world_fns(files);
@@ -2522,18 +2656,57 @@ fn object_pass_functions_take_the_owners_they_use() {
     );
     knot.sort();
     knot.dedup();
+    let mut cold_used = BTreeSet::new();
+    let mut cold_count = 0usize;
+    let hot_knot: Vec<String> = knot
+        .into_iter()
+        .filter(|key| {
+            let file = key.split(':').next().unwrap_or("");
+            if let Some(&(prefix, _)) = COLD_WORLD_ORCHESTRATORS
+                .iter()
+                .find(|&&(prefix, _)| file.starts_with(prefix))
+            {
+                cold_used.insert(prefix);
+                cold_count += 1;
+                false
+            } else {
+                true
+            }
+        })
+        .collect();
+    let stale_cold: Vec<_> = COLD_WORLD_ORCHESTRATORS
+        .iter()
+        .map(|&(prefix, _)| prefix)
+        .filter(|prefix| !cold_used.contains(prefix))
+        .collect();
     assert!(
-        knot.len() <= KNOT_COUNT,
-        "{} object-pass function(s) and host(s) take the world for a callback, a pin or more \
-         than {MAX_PASS_OWNERS} owners, more than KNOT_COUNT ({KNOT_COUNT}): give new code the \
-         owners it uses, or say as data what it wants done to what it does not own",
-        knot.len()
+        stale_cold.is_empty(),
+        "stale COLD_WORLD_ORCHESTRATORS prefix(es) not reached in the object-pass knot: \
+         {stale_cold:?} (hot knot count = {}, cold knot count = {cold_count})",
+        hot_knot.len()
+    );
+    assert!(
+        cold_count <= COLD_KNOT_COUNT,
+        "{cold_count} cold orchestrator function(s) reached in the object-pass knot, more than \
+         COLD_KNOT_COUNT ({COLD_KNOT_COUNT}): avoid growing `&mut Simulation` orchestrator \
+         surface without tightening or justifying the ceiling"
     );
     assert_eq!(
-        knot.len(),
+        cold_count, COLD_KNOT_COUNT,
+        "the cold orchestrator knot shrank: lower COLD_KNOT_COUNT to {cold_count}"
+    );
+    assert!(
+        hot_knot.len() <= KNOT_COUNT,
+        "{} hot object-pass function(s) and host(s) take the world for a callback, a pin or more \
+         than {MAX_PASS_OWNERS} owners, more than KNOT_COUNT ({KNOT_COUNT}): give new code the \
+         owners it uses, or say as data what it wants done to what it does not own",
+        hot_knot.len()
+    );
+    assert_eq!(
+        hot_knot.len(),
         KNOT_COUNT,
-        "the re-entrant core shrank: lower KNOT_COUNT to {}",
-        knot.len()
+        "the hot re-entrant core shrank: lower KNOT_COUNT to {}",
+        hot_knot.len()
     );
 }
 
@@ -2713,6 +2886,12 @@ fn composition_root_slots_are_owner_types() {
              it as one owner",
         ),
         (
+            "Simulation",
+            "auto_death_objects",
+            "AutoDeath's registered object ids, `Forked` for save and rollback; \
+             `sim::auto_death` owns registration and expiry and is its only reader or writer",
+        ),
+        (
             "WorldMap",
             "ice_cracks",
             "Firestorm's cracked-ice list, private to `sim::world` as it was on the world: \
@@ -2739,7 +2918,7 @@ fn composition_root_slots_are_owner_types() {
             "GameEntity",
             "seldom",
             "the object record's seldom part is the same record stored apart \
-             (docs/sim-thread.md); its fields keep their visibility and owning modules, \
+             (docs/en/sim-thread.md); its fields keep their visibility and owning modules, \
              so the slot opens nothing that was closed",
         ),
         ("Simulation", "debug_tools", GATED),
@@ -3107,10 +3286,12 @@ fn mutable_handouts_and_setters_are_owner_operations() {
         "a command's payload bytes under construction, which the simulation decodes";
     const CELL_MAP: &str =
         "a generic cell-keyed container; every CellMap is a private field of its owner";
+    const DEFINITIONS: &str = "a generic container of the team AI's definitions by name; every \
+                               Definitions is a private field of TeamScriptVm";
     const TERRAIN: &str = "the resolved terrain grid's private cell storage (pub(super)); \
                              ResolvedTerrainGrid owns every write to its cells";
     const SHARED: &str = "generic change-tracking containers the presentation copy syncs from \
-                          (docs/sim-thread.md); every Synced, DerivedCache and ChunkedVec is a \
+                          (docs/en/sim-thread.md); every Synced, DerivedCache and ChunkedVec is a \
                           field of its owner";
     const SPARSE: &str = "a generic out-of-line holder for state most objects leave at its \
                           default; every Sparse is a field of its owner and holds an owner struct";
@@ -3205,7 +3386,13 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "sim/runtime.rs",
             "resources_mut",
             "SimRuntime's bound resources for a write; SimResources is the slot's own type, \
-             shared only with a presentation copy the host drops first (docs/sim-thread.md)",
+             shared only with a presentation copy the host drops first (docs/en/sim-thread.md)",
+        ),
+        ("sim/team_script_vm/definitions.rs", "get_mut", DEFINITIONS),
+        (
+            "sim/team_script_vm/definitions.rs",
+            "get_or_insert_with",
+            DEFINITIONS,
         ),
         (
             "sim/world/frame_channel.rs",
@@ -3228,6 +3415,18 @@ fn mutable_handouts_and_setters_are_owner_operations() {
     // parameter. Each stores one native member; the decision to store it
     // lives in the cited native caller, which the Rust caller ports.
     const PINNED_SETTERS: &[(&str, &str, &str)] = &[
+        (
+            "sim/game_entity.rs",
+            "set_should_be_dead",
+            "AutoDeath's one-bit entry/exit state; `sim::auto_death` is the only caller and \
+             stores the result of its native limbo check",
+        ),
+        (
+            "sim/game_entity.rs",
+            "set_phobos_revert_on_exit_latch",
+            "the Phobos AutoDeath.RevertOnExit latch; `sim::auto_death` is the only caller and \
+             stores it at the same limbo entry and exit",
+        ),
         (
             "map/resolved_terrain/deformation.rs",
             "set_terrain_deformation",
@@ -4097,3 +4296,6 @@ mod client_owners;
 
 // The client's layers, and a ratchet that keeps its code from naming a layer above its own.
 mod client_layers;
+
+// Deterministic ECS hot-column ownership and narrow-component parallel phase guards.
+mod ecs_ownership;

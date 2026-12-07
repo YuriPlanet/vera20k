@@ -47,21 +47,6 @@ pub struct SavedCellLandValues {
     cells: Vec<Option<u8>>,
 }
 
-impl SavedCellLandValues {
-    pub(crate) fn allocated_cells(&self) -> impl Iterator<Item = (u16, u16)> + '_ {
-        self.cells
-            .iter()
-            .enumerate()
-            .filter(|(_, cell)| cell.is_some())
-            .map(|(index, _)| {
-                (
-                    (index % usize::from(self.width)) as u16,
-                    (index / usize::from(self.width)) as u16,
-                )
-            })
-    }
-}
-
 #[derive(Debug, thiserror::Error)]
 pub enum SavedTerrainError {
     #[error("saved terrain has no captured live Cell Land values")]

@@ -63,11 +63,12 @@ use crate::util::native_x87::{
 /// The fire state of an occupied building attacker
 /// ([`super::combat_weapon::is_occupied`]), read in Phase 1. Its weapon is
 /// GetWeapon's, read live ([`super::combat_weapon::get_weapon`]).
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct GarrisonSnapshot {
     /// `+0x69C`, the firing occupant's index: the shot's muzzle port.
     pub fire_index: i32,
-    /// The occupant count (`+0x694`), GetROF's divisor.
+    /// GetROF's divisor: all occupants (+0x694), or just the anti-air crew
+    /// for a Battle Bunker's air shot.
     pub occupant_count: i32,
 }
 
@@ -277,6 +278,7 @@ pub(crate) fn retaliation_weapon_index(
 pub(crate) fn should_retaliate(
     occupancy: &crate::sim::occupancy::OccupancyGrid,
     entity_store: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     string_interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -357,6 +359,7 @@ pub(crate) fn should_retaliate(
     let mut subject = super::fire_error_world::FireSubject {
         occupancy,
         entities: entity_store,
+        bombs,
         voxel_anims,
         interner: string_interner,
         terrain_objects,
@@ -374,10 +377,13 @@ pub(crate) fn should_retaliate(
         target: Some(TargetKind::Entity(source_id)),
         weapon_index: 0,
     };
+    // The firer's half of the facts, read once for both questions below:
+    // only the weapon changes between them, which it does not read.
+    let firer_part = subject.firer_part();
     // `0x007088A7` GetWeaponDamageValue(-1) > 0 (a healer never retaliates);
     // `0x007088BC` Is_Armed (`BuildingClass::Is_Armed @ 0x00458DB0` answers
     // true for an occupied building).
-    if subject.weapon_damage_value() <= 0
+    if subject.weapon_damage_value_with(&firer_part) <= 0
         || !super::combat_weapon::is_armed(victim, victim_type, entity_store, rules, interner)
     {
         return false;
@@ -397,7 +403,7 @@ pub(crate) fn should_retaliate(
         source_type,
     );
     if matches!(
-        subject.fire_error(false),
+        subject.fire_error_with(&firer_part, false),
         super::fire_error::FireError::Illegal | super::fire_error::FireError::Cant
     ) {
         return false;
@@ -426,16 +432,20 @@ pub(crate) fn should_retaliate(
         {
             return false;
         }
-        // `0x007089E8..0x00708A26`: unless `PlayerReturnFire=`, a human's
-        // non-building object retaliates only on Guard, Area Guard or Patrol.
-        const GUARD: i32 = 5;
-        const AREA_GUARD: i32 = 0x0B;
-        const PATROL: i32 = 0x19;
-        if !rules.general.player_return_fire
-            && victim.category() != EntityCategory::Structure
-            && !matches!(victim.mission.current().raw(), GUARD | AREA_GUARD | PATROL)
-        {
-            return false;
+        // 0x007089E8..0x00708A26 admits Guard, Area Guard and Patrol.
+        // Attack-move travels on Move. Outside campaigns its scans skip passive houses.
+        // Let the hit itself identify a neutral attacker during that order.
+        if !rules.general.player_return_fire && victim.category() != EntityCategory::Structure {
+            use crate::sim::mission::MissionType;
+            match victim.mission.current().known() {
+                Some(MissionType::Guard | MissionType::AreaGuard | MissionType::Patrol) => {}
+                Some(MissionType::Move)
+                    if victim.seldom.mega_mission.is_attack_move()
+                        && houses
+                            .get(&source.owner())
+                            .is_some_and(|h| h.multiplay_passive()) => {}
+                _ => return false,
+            }
         }
     }
     // `0x00708A2C..0x00708A54`: a member of a `Suicide=` team.

@@ -89,6 +89,17 @@ pub struct BunkerLinks {
     link: BunkerLink,
 }
 
+const DEFAULT_BUNKER_LINKS: BunkerLinks = BunkerLinks {
+    occupant: None,
+    link: BunkerLink::None,
+};
+
+impl crate::util::sparse::SparseDefault for BunkerLinks {
+    fn sparse_default() -> &'static Self {
+        &DEFAULT_BUNKER_LINKS
+    }
+}
+
 impl BunkerLinks {
     /// The unit installed in this bunker.
     pub const fn occupant(self) -> Option<u64> {
@@ -695,6 +706,176 @@ fn break_first_contact(
             rules,
         );
     }
+}
+
+impl Simulation {
+    /// Abort an install whose partner left before state 5 wrote the reciprocal
+    /// link. Native `UpdateBunker` state 4 (`0x0045923F..0x00459300`) raises the
+    /// walls and state 5 (`0x00459301..0x00459337`) writes both links from the
+    /// partner resolved at entry, without repeating state 0/3's cell-and-stopped
+    /// test (`0x00458EAF..0x00458EE9`, `0x004591D6..0x00459210`). A unit that
+    /// leaves after state 3 therefore becomes a remote, invulnerable occupant.
+    /// VERA refuses that link: lower the wall art, break radio slot zero, return
+    /// the runtime to Idle and queue Guard so another unit can enter (#5636).
+    pub(crate) fn abort_pending_bunker_install(
+        &mut self,
+        building_id: u64,
+        rules: &RuleSet,
+        walls_up: bool,
+    ) {
+        abort_pending_bunker_install(
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.building_upgrade_art_names,
+            &mut self.terrain_objects,
+            &self.ore_growth_config,
+            &mut self.ore_growth_state,
+            &self.session,
+            &mut self.scenario_rng,
+            &mut self.native_unique_ids,
+            &mut self.fog,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            &mut self.bunker_wall_events,
+            &mut self.expiry_listeners,
+            &mut self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            &mut self.map.overlay_grid,
+            &mut self.map.smudge_grid,
+            &mut self.dirty_cells,
+            &self.power_states,
+            &mut self.alpha_shapes,
+            &self.house_alliances,
+            &self.houses,
+            &self.ares_tunnels,
+            self.session.binary_frame(),
+            building_id,
+            rules,
+            walls_up,
+        );
+    }
+}
+
+/// [`Simulation::abort_pending_bunker_install`] with the owners it uses.
+#[allow(clippy::too_many_arguments)]
+fn abort_pending_bunker_install(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    bunker_wall_events: &mut crate::sim::world::gated::BunkerWallEvents,
+    expiry_listeners: &mut ExpiryListeners,
+    resolved_terrain: &mut Option<crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    alpha_shapes: &mut AlphaShapes,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    ares_tunnels: &AresTunnels,
+    binary_frame: u32,
+    building_id: u64,
+    rules: &RuleSet,
+    walls_up: bool,
+) {
+    if walls_up {
+        emit_bunker_wall_anim(
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            building_upgrade_art_names,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            rng,
+            native_unique_ids_slot,
+            fog,
+            lifecycle_test_events,
+            sounds,
+            projectiles,
+            waves,
+            bunker_wall_events,
+            expiry_listeners,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlay_grid,
+            smudge_grid,
+            dirty_cells,
+            power_states,
+            alpha_shapes,
+            building_id,
+            false,
+            rules,
+        );
+    } else {
+        clear_building_anim_slot(
+            substrate,
+            terrain_objects,
+            fog,
+            sounds,
+            projectiles,
+            waves,
+            expiry_listeners,
+            smudge_grid.as_ref(),
+            alpha_shapes,
+            building_id,
+            10,
+        );
+        clear_building_anim_slot(
+            substrate,
+            terrain_objects,
+            fog,
+            sounds,
+            projectiles,
+            waves,
+            expiry_listeners,
+            smudge_grid.as_ref(),
+            alpha_shapes,
+            building_id,
+            11,
+        );
+    }
+    break_first_contact(
+        substrate,
+        interner,
+        &*terrain_objects,
+        alliances,
+        lifecycle_test_events,
+        houses,
+        resolved_terrain.as_ref(),
+        ares_tunnels,
+        binary_frame,
+        building_id,
+        rules,
+    );
+    reset_bunker_idle(substrate, building_id);
+    queue_guard(
+        &substrate.occupancy,
+        &mut substrate.entities,
+        interner,
+        houses,
+        resolved_terrain.as_ref(),
+        binary_frame,
+        building_id,
+        rules,
+    );
 }
 
 /// `Queue_Mission(Guard, 0)` (vt+0x1E8) on the bunker, which leaves its
@@ -1915,9 +2096,11 @@ mod tests {
         // again while the bunker is held stores the bunker again.
         for _ in 0..2 {
             let held = stored(&sim, 3, &rules);
-            let receiver = sim.substrate.entities.get_mut(3).unwrap();
+            let (receiver, passive_scan) =
+                sim.substrate.entities.get_mut_with_passive_scan(3).unwrap();
             crate::sim::mission::concrete_effects::represented_assign_target_admitted(
                 receiver,
+                passive_scan,
                 tank,
                 held,
                 rules.ares_form(),

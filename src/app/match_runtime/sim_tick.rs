@@ -32,13 +32,34 @@ use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::assets::asset_manager::AssetManager;
 use crate::map::terrain;
 use crate::sim::production;
-use crate::sim::replay::ReplayLog;
+use crate::sim::replay::{ReplayLog, ReplayStartup};
 use crate::sim::trigger_runtime::TriggerEffect;
 use crate::sim::world::{FrameEffects, LifecycleOutput, SimFrameOutput, TickLane};
 use crate::ui::game_screen::GameScreen;
 
 /// Directory for Rust-only deterministic diagnostic logs.
-const REPLAYS_DIR: &str = "replays";
+pub(crate) use crate::app::recent_replays::REPLAYS_DIR;
+
+/// A score page only needs an early flush when it can offer Watch Replay.
+/// Other diagnostic segments still flush when their match is retired.
+pub(crate) fn offers_result_replay(
+    external: bool,
+    diagnostics: &crate::app::match_diagnostics::MatchDiagnosticsState,
+) -> bool {
+    !external
+        && diagnostics
+            .replay_log
+            .as_ref()
+            .and_then(|log| log.startup.as_deref())
+            .and_then(recent_replay_map)
+            .is_some()
+}
+
+fn recent_replay_map(startup: &ReplayStartup) -> Option<&str> {
+    (!cfg!(all(target_arch = "wasm32", target_os = "unknown"))
+        && crate::app::recent_replays::records_mode(startup.recorded_game_mode()))
+    .then(|| startup.map_name())
+}
 
 /// Persist and consume the in-memory deterministic diagnostic log.
 ///
@@ -53,7 +74,7 @@ const REPLAYS_DIR: &str = "replays";
 /// `replays/replay_tick{tick}_{unix_secs}.json`, taking an incrementing
 /// `_n` suffix instead of replacing a segment already published under the
 /// same `(tick, unix second)`.
-pub(crate) fn flush_replay_log(state: &mut AppState) {
+pub(crate) fn flush_replay_log(state: &mut AppState) -> Option<std::path::PathBuf> {
     let can_finish_queue = state.match_state.live_network.is_some();
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     let can_finish_queue = can_finish_queue && !state.device_loss.is_lost();
@@ -77,7 +98,32 @@ pub(crate) fn flush_replay_log(state: &mut AppState) {
             )
         }
     };
-    write_replay_log(&mut state.match_state.match_diagnostics, session_tick);
+    let active = &mut state.match_state;
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    let replay_map = active
+        .match_diagnostics
+        .replay_log
+        .as_ref()
+        .and_then(|log| log.standalone_startup().ok())
+        .and_then(recent_replay_map)
+        .map(str::to_owned);
+    let path = write_replay_log(&mut active.match_diagnostics, session_tick)?;
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    if let Some(map_name) = replay_map {
+        return Some(
+            crate::app::recent_replays::archive(
+                &path,
+                &map_name,
+                active.loaded_map_source.as_ref(),
+            )
+            .unwrap_or_else(|error| {
+                log::warn!("Could not archive recent replay: {error:#}");
+                path
+            }),
+        );
+    }
+    let _ = path;
+    None
 }
 
 /// A panicked frame may have written only a prefix. Keep the recorded
@@ -87,21 +133,27 @@ pub(crate) fn preserve_replay_after_panic(match_state: &mut MatchState) {
         .sim_runtime
         .runtime()
         .map_or(0, |rt| rt.simulation.session().tick());
-    write_replay_log(&mut match_state.match_diagnostics, session_tick);
+    let _ = write_replay_log(&mut match_state.match_diagnostics, session_tick);
 }
 
 fn write_replay_log(
     match_diagnostics: &mut crate::app::match_diagnostics::MatchDiagnosticsState,
     session_tick: u64,
-) {
+) -> Option<std::path::PathBuf> {
     match match_diagnostics.flush_to(session_tick, Path::new(REPLAYS_DIR), replay_flush_time()) {
-        Ok(Some(flush)) => log::info!(
-            "Deterministic diagnostic log flushed: {} ticks -> {}",
-            flush.tick_count,
-            flush.path.display()
-        ),
-        Ok(None) => {}
-        Err(e) => log::error!("Diagnostic-log flush failed: {e}"),
+        Ok(Some(flush)) => {
+            log::info!(
+                "Deterministic diagnostic log flushed: {} ticks -> {}",
+                flush.tick_count,
+                flush.path.display()
+            );
+            Some(flush.path)
+        }
+        Ok(None) => None,
+        Err(e) => {
+            log::error!("Diagnostic-log flush failed: {e}");
+            None
+        }
     }
 }
 
@@ -143,6 +195,7 @@ pub(crate) fn prepare_replay_recording(
                     .unwrap_or_default(),
                 campaign_carry_over: match_state.session.network_campaign_carry_over(),
             },
+            &match_state.session,
         );
     }
 }
@@ -255,7 +308,7 @@ pub(crate) fn drive_local_player_outcome_exit(state: &mut AppState, wall_ms: u64
     let Some(outcome) = outcome.map(|outcome| outcome.kind) else {
         return;
     };
-    // docs/spawn.md "Watching": a launcher's watcher is none of the players,
+    // docs/en/spawn.md "Watching": a launcher's watcher is none of the players,
     // so the House it stands in deciding ends the watch with no verdict or
     // score page of that player's, and its launch with no result.
     if state.external_launch.is_external() && super::watching::active(&state.match_state) {
@@ -1050,6 +1103,29 @@ pub(crate) enum ExactStepError {
 /// `Play_Movie @ 0x005BED40` also suspends the sound events (`0x00406EA0`,
 /// resumed by `0x00406EC0`). The movie routes apply both through
 /// `AppAudioRuntime`; the SFX player combines their reasons with this pause.
+///
+/// `tick_ms` is the paced start of the Main_Tick whose pump this is, when the
+/// pacer admitted that tick (`LocalFramePacer::record_admitted_frame`). The
+/// `> 33 ms` gate measures it, not `now_ms`, because the pass that runs the
+/// pump follows the display, not the tick. `Main::ThrottleFrame @ 0x0055E160`
+/// starts each offline Main_Tick on a 16 ms bucket, so at Fast (two buckets,
+/// 32 ms) `AudioSystem::Pump` passes its gate on every other tick, and a cue
+/// requested on every draw restarts only there: `[AudioVisual]
+/// MessageCharTyped` (`TextBleep`, `Limit=1`, `Control=interrupt`), requested
+/// by `TextLabelClass::Draw_Me @ 0x0072A4A0`, beeps 15.6 times a second while
+/// a message types.
+///
+/// Residuals: gamemd reads its clock when the pump runs, after the tick's
+/// input, render and Logic, so its gate also sees their time and the
+/// throttle's wake-up, which the paced start leaves out. VERA's service, and
+/// a sound it restarts, still runs on the pass, so the beeps keep their rate
+/// but each lands up to a display refresh from its tick. When the pump
+/// changes hands between Main_Tick and a pump outside the match frame, the
+/// gate compares a tick's start with the wall clock, and the first pump after
+/// the change can pass up to that pass's lateness early or late (a start
+/// before the last pump wraps, as the unsigned native gate does, and passes
+/// once). `None` measures `now_ms`, as every pump outside the match frame and
+/// a frame step's do.
 pub(crate) fn pump_audio_service<R>(
     platform: &crate::app::PlatformState,
     renderer: &RendererState,
@@ -1062,6 +1138,7 @@ pub(crate) fn pump_audio_service<R>(
     settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
     random: &crate::app::process_random::ProcessRandom,
     now_ms: u64,
+    tick_ms: Option<u64>,
 ) {
     // `Play_Movie @ 0x005BED40`'s Bink loop (`0x00432C70`) never reaches
     // `Network_ServiceLoop`, so a full-screen movie runs no pump: Theme AI
@@ -1090,6 +1167,7 @@ pub(crate) fn pump_audio_service<R>(
     let mut main = crate::app::state::process_main_draws(random.main());
     audio.service_audio(
         now_ms,
+        tick_ms,
         paused,
         assets,
         process_assets.audio_catalog(),
@@ -1424,6 +1502,9 @@ fn advance_in_game_runtime_mode(
             .sync_multiplayer_pause_clock(crate::app::match_runtime::frame_pacer::wall_clock_ms());
         return completed;
     }
+    if let Some(committed) = resume_interrupted_frame(state, InterruptedFrame::TriggerMovie) {
+        return committed;
+    }
     crate::app::input::commands::reconcile_paid_super_weapon_cursor(&mut state.match_state);
     // VERA's canonical pause barrier is authoritative even for diagnostic
     // exact stepping. The derived predicate becomes true only after the
@@ -1577,6 +1658,7 @@ fn advance_in_game_runtime_mode(
                 &state.settings,
                 &state.random,
                 wall_ms,
+                Some(frame_start_ms),
             );
         }
         super::scenario_pause::apply_chrono_screen_step(state);
@@ -1683,7 +1765,7 @@ fn advance_in_game_runtime_mode(
                 .record_admitted_frame(frame_start_ms);
         }
         // Which frames go to the simulation thread: [`frame_ticks_inline`]
-        // (docs/sim-thread.md).
+        // (docs/en/sim-thread.md).
         let (game_speed, network_fps) = local_pacing_inputs(&state.match_state);
         let pacer = &state.platform.frame_pacer;
         let hashes_state = !replaying
@@ -1755,6 +1837,7 @@ fn advance_in_game_runtime_mode(
                 || state.match_state.scenario_exit.is_some()
                 || crate::app::App::local_outcome_exit_ready(&state.match_state)
                 || crate::app::App::house_outcome_wait_pending(&state.match_state.sim_runtime)
+                || pending_trigger_movie(&state.match_state.sim_runtime)
             {
                 break;
             }
@@ -1765,6 +1848,9 @@ fn advance_in_game_runtime_mode(
                 FrameResume::None,
                 inline || frame < debug_frames,
             );
+        }
+        if pending_trigger_movie(&state.match_state.sim_runtime) {
+            return false;
         }
         // One Main_Tick, one tactical composite (RenderFrame 0x0055D8F2),
         // however many frames debug speed runs in this pass. A frame on the
@@ -1828,6 +1914,9 @@ fn advance_in_game_runtime_mode(
         state.frontend.shell_route,
         &state.frontend.screen,
     );
+    // The start recorded above for a frame the pacer admitted.
+    let tick_start_ms =
+        (decision.run_sim && decision.admitted_by_pacer && !resume_wait).then_some(frame_start_ms);
     after_simulation_pass(
         &state.platform,
         &state.renderer,
@@ -1845,6 +1934,7 @@ fn advance_in_game_runtime_mode(
         &state.random,
         decision,
         main_tick_pumps_audio,
+        tick_start_ms,
         scroll_steps,
         replaying,
     )
@@ -1927,9 +2017,13 @@ pub(crate) fn finish_threaded_frame(state: &mut AppState) {
     let Some(frame_committed) = finish_threaded_tick(state, None) else {
         return;
     };
-    // As after an inline frame: an outcome wait or a failure holds the rest.
+    finish_frame_pass(state, frame_committed);
+}
+
+fn finish_frame_pass(state: &mut AppState, frame_committed: bool) {
     if crate::app::App::house_outcome_wait_pending(&state.match_state.sim_runtime)
         || super::network_failure::pending(&state.frontend.screen, &state.match_state)
+        || pending_trigger_movie(&state.match_state.sim_runtime)
     {
         return;
     }
@@ -1970,6 +2064,10 @@ pub(crate) fn finish_threaded_frame(state: &mut AppState) {
         &state.settings,
     );
     if main_tick_owns_audio_pump(&state.frontend.screen, &state.match_state, true) {
+        // No frame is admitted while a tick is out, so the pacer's last start
+        // is this tick's: the frame the pacer admitted, or the movie resume's
+        // reanchor.
+        let now_ms = super::frame_pacer::wall_clock_ms();
         pump_audio_service(
             &state.platform,
             &state.renderer,
@@ -1981,13 +2079,14 @@ pub(crate) fn finish_threaded_frame(state: &mut AppState) {
             &mut state.audio,
             &state.settings,
             &state.random,
-            super::frame_pacer::wall_clock_ms(),
+            now_ms,
+            state.platform.frame_pacer.last_frame_start(now_ms),
         );
     }
 }
 
 /// A pass that finds a tick still on the simulation thread
-/// (docs/sim-thread.md): it admits no frame, as a pass the pacer does not
+/// (docs/en/sim-thread.md): it admits no frame, as a pass the pacer does not
 /// admit, and takes nothing from the world, reading the frame published for
 /// the tick. The camera takes the steps its own clock owes, so scrolling
 /// keeps the picture rate however long the tick takes, and the per-pass
@@ -2080,24 +2179,28 @@ pub(crate) fn service_beside_tick<R>(
         random,
         decision,
         false,
+        None,
         keyboard_steps,
         replaying,
     );
 }
 
-/// Move the simulation's pending radar-terrain marks into the minimap's
+/// Move the simulation's pending radar marks into the minimap's
 /// backlog. Without a minimap they stay with the simulation.
-pub(crate) fn drain_radar_terrain_marks(match_state: &mut super::state::MatchState) {
+pub(crate) fn drain_radar_marks(match_state: &mut super::state::MatchState) {
     let Some(minimap) = match_state.match_presentation.minimap.as_mut() else {
         return;
     };
-    if let Some(cells) = match_state.sim_runtime.take_radar_terrain_marks() {
-        minimap.queue_radar_terrain_cells(cells);
+    if let Some((terrain, visibility)) = match_state.sim_runtime.take_radar_marks() {
+        minimap.queue_radar_terrain_cells(terrain);
+        minimap.queue_radar_visibility_marks(visibility);
     }
 }
 
 /// What every pass does after its simulation step, whether or not a frame
-/// ran.
+/// ran. `tick_start_ms` is the start the pass recorded for a frame the pacer
+/// admitted, from which that Main_Tick's audio pump measures its gate
+/// ([`pump_audio_service`]).
 fn after_simulation_pass<R>(
     platform: &PlatformState,
     renderer: &RendererState,
@@ -2115,6 +2218,7 @@ fn after_simulation_pass<R>(
     random: &crate::app::process_random::ProcessRandom,
     decision: RuntimePassDecision,
     main_tick_pumps_audio: bool,
+    tick_start_ms: Option<u64>,
     scroll_steps: crate::app::input::camera::ScrollSteps,
     replaying: bool,
 ) -> bool {
@@ -2239,6 +2343,7 @@ fn after_simulation_pass<R>(
             settings,
             random,
             music_now_ms,
+            tick_start_ms,
         );
     }
     crate::app::input::camera::queue_keyboard_scroll(match_state, scroll_steps);
@@ -2267,7 +2372,7 @@ fn after_simulation_pass<R>(
 }
 
 /// Whether an admitted frame ticks on this thread instead of going to the
-/// simulation thread (docs/sim-thread.md). A frame goes only when that saves
+/// simulation thread (docs/en/sim-thread.md). A frame goes only when that saves
 /// this thread time: one expected to cost less here than the last lent one
 /// did (`lend_cost`: its copy, drop and any wait) ticks inline. A frame that
 /// another pass of the service follows (`another_pass_follows`) ticks inline
@@ -2380,34 +2485,19 @@ fn record_replay_frame(log: Option<&mut ReplayLog>, output: &mut SimFrameOutput)
     }
 }
 
-/// Complete the exact frame suspended by ExecuteDoList's message box. Reuse
-/// every output consumer below; neither input admission nor Logic runs again.
-pub(crate) fn resume_after_network_failure(state: &mut AppState) -> bool {
-    advance_one_simulation_frame(
-        state,
-        TickLane::Ordinary,
-        None,
-        FrameResume::ChecksumModal,
-        false,
-    )
-}
-
-pub(crate) fn leave_network_wait(state: &mut AppState) -> bool {
-    advance_one_simulation_frame(
-        state,
-        TickLane::Ordinary,
-        None,
-        FrameResume::NetworkLeave,
-        false,
-    )
+/// Client boundaries that return to an interrupted simulation frame.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InterruptedFrame {
+    ChecksumModal,
+    NetworkLeave,
+    TriggerMovie,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FrameResume {
     None,
-    ChecksumModal,
+    Client(InterruptedFrame),
     NetworkWait,
-    NetworkLeave,
     OutcomeWait,
     /// Queue_AI of a network frame whose Logic ran on the simulation thread
     /// (`DeferredClientEffects::hands_off_queue`). It resumes as a network
@@ -2425,10 +2515,13 @@ impl FrameResume {
         effects: &mut FrameEffects<'_>,
     ) -> Result<SimFrameOutput, crate::sim::world::FrameAdvanceError> {
         match self {
-            Self::ChecksumModal => rt.resume_after_network_failure(effects),
+            Self::Client(InterruptedFrame::ChecksumModal) => {
+                rt.resume_after_network_failure(effects)
+            }
             Self::NetworkWait | Self::QueueHandoff => rt.resume_network_wait(effects),
-            Self::NetworkLeave => rt.leave_network_wait(effects),
+            Self::Client(InterruptedFrame::NetworkLeave) => rt.leave_network_wait(effects),
             Self::OutcomeWait => rt.resume_outcome_wait(effects),
+            Self::Client(InterruptedFrame::TriggerMovie) => rt.resume_after_trigger_movie(effects),
             Self::None => rt.advance_frame(due_commands, SIM_TICK_MS, tick_lane, effects),
         }
     }
@@ -2495,7 +2588,7 @@ fn advance_one_simulation_frame(
     // frame step never goes to the simulation thread.
     inline: bool,
 ) -> bool {
-    // docs/sim-thread.md phase 4: the tick the simulation thread ran since
+    // docs/en/sim-thread.md phase 4: the tick the simulation thread ran since
     // the last pass finishes first, so this frame starts from its results.
     // That tail takes this pass's camera scroll.
     let threaded_finished = finish_threaded_tick(state, mouse_scroll);
@@ -2508,6 +2601,7 @@ fn advance_one_simulation_frame(
         && (crate::app::App::house_outcome_wait_pending(&state.match_state.sim_runtime)
             || super::network_failure::pending(&state.frontend.screen, &state.match_state)
             || state.match_state.frame_stopped
+            || pending_trigger_movie(&state.match_state.sim_runtime)
             || pending_network_wait(&state.match_state.sim_runtime))
     {
         // The next pass resumes that frame inline.
@@ -2602,7 +2696,7 @@ fn advance_one_simulation_frame(
     let prefix_eva_text = Vec::new();
     let fps_panel_shown = state.renderer.performance_overlay.is_visible();
     let observing_commands = state.match_state.match_diagnostics.observes_commands();
-    // docs/sim-thread.md: a network frame lent to the simulation thread runs
+    // docs/en/sim-thread.md: a network frame lent to the simulation thread runs
     // there up to Queue_AI. A restore replays many frames per pass, each
     // waiting for the last, so it stays inline.
     let queue_handoff = state.match_state.sim_runtime.thread_enabled()
@@ -2617,7 +2711,7 @@ fn advance_one_simulation_frame(
             .live_network
             .as_ref()
             .is_some_and(|live| !live.restoring_match());
-    // docs/sim-thread.md: a frame that can run without the lent client
+    // docs/en/sim-thread.md: a frame that can run without the lent client
     // owners takes what it reads from them now and records its writes.
     let deferred = (queue_handoff
         || super::deferred_effects::DeferredClientEffects::applies(
@@ -2645,9 +2739,9 @@ fn advance_one_simulation_frame(
         && state.match_state.sim_runtime.thread_enabled();
     if threaded {
         // The frame published for this tick shows every cell ticked so far;
-        // their radar-terrain marks go to the minimap with it, since no draw
-        // takes them while the tick is out (`App::drain_radar_terrain_marks`).
-        drain_radar_terrain_marks(&mut state.match_state);
+        // their radar marks go to the minimap with it, since no draw
+        // takes them while the tick is out (`App::drain_radar_marks`).
+        drain_radar_marks(&mut state.match_state);
     }
     let hash_interval = play_hash_interval(state.match_state.live_network.is_some());
     let slow = crate::app::cncnet::SpawnSlowPc::of(&state.external_launch);
@@ -2885,6 +2979,7 @@ fn advance_one_simulation_frame(
         };
         let has_radar = &mut state.match_state.match_presentation.has_radar;
         let radar_anim = &mut state.match_state.match_presentation.radar_anim;
+        let replay_observer = rt.simulation.session().replay_observer();
         let mut set_tactical_radar =
             |available: bool,
              sfx: Option<&mut crate::audio::sfx::SfxPlayer>,
@@ -2894,7 +2989,7 @@ fn advance_one_simulation_frame(
                     radar_anim.as_mut(),
                     sfx,
                     rules,
-                    available,
+                    available || replay_observer,
                 )
             };
         // Only Ares bounty or ProduceCashDisplay sums emit text, so this runs in every game.
@@ -2939,6 +3034,7 @@ fn advance_one_simulation_frame(
         .with_eva_text(detailed_eva_text.then_some(&mut finish.prefix_eva_text))
         .with_quiet_sounds(&mut state.match_state.match_audio.quiet);
         let effects = FrameEffects::for_client(&mut boundary)
+            .with_trigger_movie_hold(!replaying)
             .with_production_strip(&production_visits)
             .with_bounty_text(&mut queue_bounty);
         let mut effects = if observing_commands {
@@ -2953,7 +3049,9 @@ fn advance_one_simulation_frame(
                 Err(error) => {
                     let message = format!("Replay failed: {error:#}");
                     log::error!("{message}");
-                    state.external_launch.replace_failure(message);
+                    if !state.frontend.replays.playing() {
+                        state.external_launch.replace_failure(message);
+                    }
                     return false;
                 }
             }
@@ -3095,9 +3193,9 @@ fn finish_threaded_output(
         lent: true,
     });
     let committed = finish_simulation_frame(state, finish, output, Some(tick_cost), mouse_scroll);
-    // The draw left this tick's radar-terrain marks with it
-    // (`App::drain_radar_terrain_marks`); they go to the minimap now.
-    drain_radar_terrain_marks(&mut state.match_state);
+    // The draw left this tick's radar marks with it
+    // (`App::drain_radar_marks`); they go to the minimap now.
+    drain_radar_marks(&mut state.match_state);
     // A network frame stopped at Queue_AI on the simulation thread; its
     // exchange, dispatch and commit continue here, with the live session.
     if !pending_network_wait(&state.match_state.sim_runtime) {
@@ -3118,6 +3216,44 @@ fn pending_network_wait(sim_runtime: &SimHost) -> bool {
         .is_some_and(|rt| rt.simulation.pending_network_wait())
 }
 
+/// Resume the interrupted frame through its ordinary output consumers. A movie
+/// finishes its presentation pass here, once the fullscreen player has returned.
+pub(crate) fn resume_interrupted_frame(
+    state: &mut AppState,
+    source: InterruptedFrame,
+) -> Option<bool> {
+    let movie = source == InterruptedFrame::TriggerMovie;
+    if movie {
+        if !pending_trigger_movie(&state.match_state.sim_runtime) {
+            return None;
+        }
+        if state.movie_player.is_playing() || state.frontend.screen != GameScreen::InGame {
+            return Some(false);
+        }
+        state
+            .platform
+            .frame_pacer
+            .reanchor(super::frame_pacer::wall_clock_ms());
+    }
+    let committed = advance_one_simulation_frame(
+        state,
+        TickLane::Ordinary,
+        None,
+        FrameResume::Client(source),
+        movie,
+    );
+    if movie {
+        finish_frame_pass(state, committed);
+    }
+    Some(committed)
+}
+
+fn pending_trigger_movie(sim_runtime: &SimHost) -> bool {
+    sim_runtime
+        .runtime()
+        .is_some_and(|rt| rt.simulation.trigger_movie_waiting())
+}
+
 /// A frame whose client writes are recorded ([`super::deferred_effects`]):
 /// it borrows no app state, so it can run on the simulation thread.
 fn run_deferred_tick(
@@ -3130,7 +3266,9 @@ fn run_deferred_tick(
 ) -> Result<SimFrameOutput, crate::sim::world::FrameAdvanceError> {
     // Sound plays from the frame tail; replay, the initial save and command
     // logs never reach this path, and a network frame stops at Queue_AI.
-    let mut effects = FrameEffects::for_client(deferred).with_production_strip(production_visits);
+    let mut effects = FrameEffects::for_client(deferred)
+        .with_trigger_movie_hold(true)
+        .with_production_strip(production_visits);
     resume.run(rt, due_commands, tick_lane, &mut effects)
 }
 
@@ -3205,15 +3343,14 @@ fn finish_simulation_frame(
                 &rt.resources.rules,
                 local_owner_name.as_deref(),
             );
-            if output.outcome_waiting {
+            if output.outcome_waiting || output.trigger_movie_waiting {
                 // House4F860B/4F8732 pauses after MPlayer_Defeated has
                 // already posted its text (4FC271/4FC34F). The sim handed
                 // off this sound batch, which the resumed House won't return.
                 hud_messages.extend(prefix_eva_text.drain(..));
-                if let Some(deferred) = deferred {
-                    // A deferred frame has no synchronous boundary: the
-                    // sound facts of this visit, which the simulation has
-                    // already handed over, are delivered here instead.
+                if deferred.is_some() || output.trigger_movie_waiting {
+                    // Deliver the sound prefix before starting the movie or
+                    // waiting for the House voice to finish.
                     let sim = &rt.simulation;
                     let rules = &rt.resources.rules;
                     let radar_frame = sim.session().tick();
@@ -3244,8 +3381,8 @@ fn finish_simulation_frame(
                         &mut state.match_state.match_audio.sound_events,
                         detailed_eva_text.then_some(&mut hud_messages),
                     );
-                    // Its client writes, the outcome wait it polled among
-                    // them, still reach their owners.
+                }
+                if let Some(deferred) = deferred {
                     deferred.apply(&mut state.match_state, &mut state.audio.sfx_player);
                 }
                 for message in hud_messages {
@@ -3280,6 +3417,10 @@ fn finish_simulation_frame(
                         &mut state.audio.sfx_player,
                         sounds,
                     );
+                }
+                if output.trigger_movie_waiting {
+                    apply_trigger_effects(state, &output.trigger_effects);
+                    state.platform.window.request_redraw();
                 }
                 return false;
             }

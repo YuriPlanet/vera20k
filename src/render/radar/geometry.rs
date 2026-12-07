@@ -21,7 +21,7 @@ const ONE_OVER_CELL_BITS: u32 = 0x3b80_0000;
 /// 0x00654490`, `GenerateTerrainSurface @ 0x006547C0`, and
 /// `RebuildRadarSurfaces @ 0x00654650`.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(in crate::render) struct NativeRadarSurfaceGeometry {
+pub struct NativeRadarSurfaceGeometry {
     raw_offset_x: i32,
     raw_offset_y: i32,
     raw_width: i32,
@@ -104,7 +104,7 @@ impl NativeRadarSurfaceGeometry {
         )
     }
 
-    pub(in crate::render) fn from_raw_rect(
+    pub fn from_raw_rect(
         raw_offset_x: i32,
         raw_offset_y: i32,
         raw_width: i32,
@@ -162,6 +162,31 @@ impl NativeRadarSurfaceGeometry {
             self.raw_offset_x.wrapping_sub(y).wrapping_add(x),
             y.wrapping_sub(self.raw_offset_y).wrapping_add(x),
         )
+    }
+
+    /// Radar_Cell (`0x006565A0`): clip the two raw columns, then mark
+    /// the scaled rectangle and its one-pixel fringe on the primary surface.
+    pub(super) fn dirty_cell_pixels(self, cell: (u16, u16)) -> Option<[i32; 4]> {
+        let [left, top, right, bottom] = self.terrain_patch_pixels(cell)?;
+        Some([(left - 1).max(0), (top - 1).max(0), right, bottom])
+    }
+
+    /// The scaled intersection returned by GenerateTerrainSurface (0x006547C0)
+    /// for the two raw columns processed by ProcessDirtyCells (0x00655250).
+    pub fn terrain_patch_pixels(self, cell: (u16, u16)) -> Option<[i32; 4]> {
+        let (x, y) = self.cell_to_raw_pixel(cell);
+        let left = x.max(0);
+        let right = (x + 2).min(self.raw_width);
+        if left >= right || y < 0 || y >= self.raw_height {
+            return None;
+        }
+        let scaled = |v| native_ftol(X87Chop53::mul(X87Chop53::load_i32(v), load_f32(self.zoom)));
+        Some([
+            scaled(left),
+            scaled(y),
+            (scaled(right) + 1).min(self.generated_width),
+            (scaled(y + 1) + 1).min(self.generated_height),
+        ])
     }
 
     /// `RenderCellPixel @ 0x00655CB8..0x00655D03` inverse used for the

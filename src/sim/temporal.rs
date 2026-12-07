@@ -210,6 +210,17 @@ pub struct TemporalState {
     head: Option<u64>,
 }
 
+const DEFAULT_TEMPORAL_STATE: TemporalState = TemporalState {
+    link: None,
+    head: None,
+};
+
+impl crate::util::sparse::SparseDefault for TemporalState {
+    fn sparse_default() -> &'static Self {
+        &DEFAULT_TEMPORAL_STATE
+    }
+}
+
 impl TemporalState {
     /// Whether an erase chain currently targets this object (`Techno+278`).
     pub fn is_warped(&self) -> bool {
@@ -268,7 +279,7 @@ impl GameEntity {
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_temporal_for_test(&mut self, state: TemporalState) {
         let _ = self.note_names();
-        self.temporal = state;
+        self.temporal = crate::util::sparse::Sparse::from_value(state);
         self.set_warped_out(self.temporal.is_warped());
         self.set_building_online_for_test(!self.temporal.is_warped());
     }
@@ -409,9 +420,11 @@ impl Simulation {
                             requested,
                             Some((rules, &self.interner)),
                         );
-                        if let Some(firer_entity) = self.substrate.entities.get_mut(firer)
+                        if let Some((firer_entity, passive_scan)) =
+                            self.substrate.entities.get_mut_with_passive_scan(firer)
                             && crate::sim::mission::concrete_effects::represented_assign_target_admitted(
                                 firer_entity,
+                                passive_scan,
                                 requested,
                                 stored,
                                 rules.ares_form(),
@@ -905,7 +918,6 @@ impl Simulation {
         }
         // Phobos TemporalClass_AI hooks 71A88D after the remaining write;
         // early releases above never visit this target's shield.
-        #[cfg(feature = "phobos")]
         if let Some(target) = link.target {
             crate::sim::shield::enter_temporal(
                 &mut self.substrate,
@@ -1536,18 +1548,42 @@ pub(crate) fn temporal_clear_linked_list(
     rules: &RuleSet,
     effects: &mut FrameEffects<'_>,
 ) {
-    // A link without a target faults natively (`0x0071ADE9` writes
-    // through it); VERA stops, which also ends any walk of a cycle.
-    let Some(target) =
-        Simulation::temporal_link(&*substrate, attacker).and_then(|link| link.target)
-    else {
+    clear_linked_list_walk(substrate, attacker, rules, effects, &mut Vec::new());
+}
+
+/// [`temporal_clear_linked_list`]'s walk. `entered` holds the links this
+/// release has already entered; entering one again returns at once, which
+/// ends any walk of a cycle. For a chain whose links all hold a target this
+/// is exactly gamemd's walk: a link it has entered is one whose target it
+/// has cleared.
+fn clear_linked_list_walk(
+    substrate: &mut ObjectSubstrate,
+    attacker: u64,
+    rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
+    entered: &mut Vec<u64>,
+) {
+    if entered.contains(&attacker) {
+        return;
+    }
+    entered.push(attacker);
+    let Some(link) = Simulation::temporal_link(&*substrate, attacker).copied() else {
         return;
     };
-    substrate.clear_temporal_target(target);
-    //71ADE9..71ADF2 clears Warp/Head, without ForceOnline or House
-    //dirty writes. This is not ClearWarp71ACD0 and can leave660 false.
-    if let Some(stored) = substrate.temporal_link_mut(attacker) {
-        stored.target = None;
+    // A link without a target faults natively (`0x0071ADE9` writes
+    // through it). Phobos P124 (`TemporalClass_Release_SlaveTargetFix`,
+    // `0x0071ADE4`) returns from the whole call for it (`0x0071AE47`), which
+    // leaves the links past it pointing at the released target. VERA skips
+    // only what concerns a target (the write and the idle below: its attacker
+    // is not warping anything), keeps walking, and clears the link like any
+    // other.
+    if let Some(target) = link.target {
+        substrate.clear_temporal_target(target);
+        //71ADE9..71ADF2 clears Warp/Head, without ForceOnline or House
+        //dirty writes. This is not ClearWarp71ACD0 and can leave660 false.
+        if let Some(stored) = substrate.temporal_link_mut(attacker) {
+            stored.target = None;
+        }
     }
     if let Some(next) = Simulation::temporal_link(&*substrate, attacker).and_then(|link| link.next)
     {
@@ -1556,7 +1592,7 @@ pub(crate) fn temporal_clear_linked_list(
         {
             next_link.prev = None;
         }
-        temporal_clear_linked_list(substrate, next, rules, effects);
+        clear_linked_list_walk(substrate, next, rules, effects, entered);
     }
     // Prev is read again after the Next walk (`0x0071AE12`).
     if let Some(prev) = Simulation::temporal_link(&*substrate, attacker).and_then(|link| link.prev)
@@ -1566,9 +1602,12 @@ pub(crate) fn temporal_clear_linked_list(
         {
             prev_link.next = None;
         }
-        temporal_clear_linked_list(substrate, prev, rules, effects);
+        clear_linked_list_walk(substrate, prev, rules, effects, entered);
     }
     substrate.temporal_clear_fields(attacker);
+    if link.target.is_none() {
+        return;
+    }
     // Sim-scale deviation (notes wait for the world caller): each attacker's
     // idle applies after the whole walk, in the order gamemd makes them as
     // the walk unwinds (0x0071ADE0).
@@ -1593,6 +1632,8 @@ pub(crate) fn temporal_release_chain_no_idle(
     else {
         return;
     };
+    // The head counts as entered: a walk that comes back to it stops there.
+    let mut entered = vec![attacker];
     if let Some(target) = target {
         //71AD40 clears only +270/+278 here. Unlike ClearWarp71ACD0,
         //it never calls ForceOnline452210 or dirties the target House.
@@ -1608,7 +1649,7 @@ pub(crate) fn temporal_release_chain_no_idle(
         {
             next_link.prev = None;
         }
-        temporal_clear_linked_list(substrate, next, rules, effects);
+        clear_linked_list_walk(substrate, next, rules, effects, &mut entered);
     }
     if let Some(prev) = Simulation::temporal_link(&*substrate, attacker).and_then(|link| link.prev)
     {
@@ -1617,7 +1658,7 @@ pub(crate) fn temporal_release_chain_no_idle(
         {
             prev_link.next = None;
         }
-        temporal_clear_linked_list(substrate, prev, rules, effects);
+        clear_linked_list_walk(substrate, prev, rules, effects, &mut entered);
     }
     substrate.temporal_clear_fields(attacker);
 }

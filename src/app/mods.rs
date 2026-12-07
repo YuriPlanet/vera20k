@@ -1,7 +1,7 @@
 //! Mods: a folder of a player's own files, read on top of the game folder.
 //!
 //! VERA-only. gamemd has one folder, and a mod is copied into it. Here each
-//! mod is a subfolder of `Mods` in the settings folder (docs/modding.md), and
+//! mod is a subfolder of `Mods` in the settings folder (docs/en/modding.md), and
 //! the one in use reads as if its files had been copied on top of the game
 //! folder ([`AssetManager::with_mod`], `map::source::set_mod_dir`). With no
 //! mod in use the asset manager skips an installed `ares.mix`, so the
@@ -43,12 +43,12 @@ use crate::app::renderer_state::RendererState;
 use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::strings::Strings;
 use crate::assets::asset_manager::MediaArchiveMode;
+use crate::assets::mod_definition::{ModDefinition, ResourceConfig};
 use crate::ui::shell::controller::DialogController;
 use crate::util::ares_launch::AresSetting;
 use crate::util::config::PathsConfig;
 use crate::util::file_system;
 use crate::util::ini_roots::IniRootConfig;
-use crate::util::mod_definition::{ModDefinition, ResourceConfig};
 use crate::util::mod_package::ModFolder;
 use crate::util::time::{Duration, Instant};
 
@@ -125,7 +125,7 @@ pub(crate) fn ensure_mod_id(dir: &Path) -> Option<String> {
 
 /// The entry a platform's launcher handed over: `mod:<folder>` picks that
 /// folder for this launch, anything else (including an empty string) picks
-/// nothing. Android shortcuts pass it as an intent extra (`docs/android.md`).
+/// nothing. Android shortcuts pass it as an intent extra (`docs/en/android.md`).
 pub fn launch_entry_switch(entry: &str) -> Option<ModSwitch> {
     let folder = entry.strip_prefix("mod:")?.trim();
     (!folder.is_empty()).then(|| ModSwitch::Use(folder.to_owned()))

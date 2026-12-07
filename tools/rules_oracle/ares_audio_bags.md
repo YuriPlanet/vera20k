@@ -1,7 +1,7 @@
 # Optional Ares audio bags
 
 In a game that ships `ares.mix` (`AssetManager::ships_ares`,
-[Ares](../../docs/ares.md)), every build extends the existing process audio owner
+[Ares](../../docs/en/ares.md)), every build extends the existing process audio owner
 to read `audio`, `ares`, then `audio01` through `audio99`, at the existing early
 audio-selection boundary. Any other game keeps only the original
 `audio.idx`/`audio.bag` pair and strict version1/version2 reader. No mod names, archive aliases,

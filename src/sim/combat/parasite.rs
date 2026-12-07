@@ -271,6 +271,15 @@ impl FootParasite {
         self.launch_lock
     }
 
+    /// ParasiteClass `SuppressionTimer` (`+0x2C`) for a holder outside this
+    /// module: Phobos `PassengerDeletion` suppresses it for 50 frames before
+    /// `ExitUnit`.
+    pub(crate) fn suppress_parasite(&mut self, frame: u32, duration: i32) {
+        if let Some(class) = self.class_mut() {
+            class.suppress(frame, duration);
+        }
+    }
+
     /// The ParalysisTimer.
     pub(crate) fn paralysis(&self) -> CdTimer {
         self.paralysis
@@ -587,12 +596,15 @@ impl Simulation {
         if !mega_mission(&self.substrate.entities, owner).is_attack_move() {
             let before =
                 module_target_before(&self.substrate.entities, &self.trigger_runtime, owner);
-            if let Some(entity) = self.substrate.entities.get_mut(owner) {
+            if let Some((entity, passive_scan)) =
+                self.substrate.entities.get_mut_with_passive_scan(owner)
+            {
                 if clear_archive {
                     entity.set_archive_target(None);
                 }
                 crate::sim::mission::concrete_effects::represented_assign_target(
                     entity,
+                    passive_scan,
                     None,
                     rules.ares_form(),
                     rules.npatch_fixes(),
@@ -1902,9 +1914,12 @@ impl Simulation {
             let before = source.and_then(|id| {
                 module_target_before(&self.substrate.entities, &self.trigger_runtime, id)
             });
-            if let Some(source) = source.and_then(|id| self.substrate.entities.get_mut(id)) {
+            if let Some((source, passive_scan)) =
+                source.and_then(|id| self.substrate.entities.get_mut_with_passive_scan(id))
+            {
                 crate::sim::mission::concrete_effects::represented_assign_target(
                     source,
+                    passive_scan,
                     None,
                     rules.ares_form(),
                     rules.npatch_fixes(),

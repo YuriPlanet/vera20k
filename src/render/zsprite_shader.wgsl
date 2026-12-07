@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
 // Per-pixel Z-tested SHP sprite shader (gamemd `0x2E00` / `0x6E00` draws).
 //
 // Same vertex mapping as batch_shader.wgsl. The fragment stage recomputes the
@@ -82,7 +86,7 @@ fn shp_vertex(idx: u32, instance: Instance) -> VertexOutput {
 
     let local: vec2f = quad_pos[idx];
     // Snap the corners to whole world pixels, then scale by the zoom: each
-    // world pixel is one zoom-sized block (docs/zoom-one-pass.md), the same
+    // world pixel is one zoom-sized block (docs/en/zoom-one-pass.md), the same
     // rounding as the other tactical blitters; at zoom 1 the plain rounding.
     let pixel_pos: vec2f = world_block_corner(instance.position + local * instance.size
         - camera.camera_pos);

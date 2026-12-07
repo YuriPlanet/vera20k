@@ -348,7 +348,6 @@ fn take_events(
 
 /// The pointer at `x`, `y` on the chooser. A second press of a double-click
 /// on a row only reports it, which `0x6B` ignores (`0x0061A904..0x0061A945`).
-#[allow(clippy::too_many_arguments)]
 pub fn pointer(
     controller: &mut DialogController,
     modal: &mut ChooseMapModalState,

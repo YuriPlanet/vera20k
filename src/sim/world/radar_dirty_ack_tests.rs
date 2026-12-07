@@ -52,17 +52,10 @@ fn radar_dirty_wall_partial_damage_marks_nothing() {
         .unwrap()
         .place_overlay(4, 5, 2, 0);
     let _ = sim.map.overlay_grid.as_mut().unwrap().take_dirty_cells();
-    apply_wall_damage(
-        sim.playfield_bounds(),
-        &mut sim.scenario_rng,
-        &mut sim.map.zone_grid,
-        &mut sim.map.path_grid,
-        &mut sim.map.resolved_terrain,
-        sim.map.bridge_state.as_ref(),
-        &mut sim.map.overlay_grid,
-        &mut sim.dirty_cells,
+    sim.apply_wall_damage(
         WallPointerTarget::Real(4, 5),
         1,
+        RuleSet::empty_for_test(),
         &registry,
     );
     assert_eq!(

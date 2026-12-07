@@ -17,7 +17,7 @@
 
 /// A 0-based array heap; native slot `i` (1-based) is index `i - 1` here.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct NativeHeap<T> {
+pub struct NativeHeap<T> {
     slots: Vec<T>,
     /// The size word (`+0x04`).
     size: usize,
@@ -25,7 +25,7 @@ pub(crate) struct NativeHeap<T> {
 
 impl<T> NativeHeap<T> {
     /// An empty heap with the size word `size`.
-    pub(crate) const fn new(size: usize) -> Self {
+    pub const fn new(size: usize) -> Self {
         Self {
             slots: Vec::new(),
             size,
@@ -34,40 +34,40 @@ impl<T> NativeHeap<T> {
 
     /// A heap holding `slots` as native left them, slot 1 first.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn from_native_slots(slots: Vec<T>, size: usize) -> Self {
+    pub fn from_native_slots(slots: Vec<T>, size: usize) -> Self {
         Self { slots, size }
     }
 
-    pub(crate) fn size(&self) -> usize {
+    pub fn size(&self) -> usize {
         self.size
     }
 
     /// The count (`+0x00`).
-    pub(crate) fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.slots.len()
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.slots.is_empty()
     }
 
     /// The slots in native order, slot 1 first.
-    pub(crate) fn as_slice(&self) -> &[T] {
+    pub fn as_slice(&self) -> &[T] {
         &self.slots
     }
 
     /// The root, which the next pop returns.
-    pub(crate) fn first(&self) -> Option<&T> {
+    pub fn first(&self) -> Option<&T> {
         self.slots.first()
     }
 
-    pub(crate) fn clear(&mut self) {
+    pub fn clear(&mut self) {
         self.slots.clear();
     }
 
     /// Empty the heap and give it the size word `size`, keeping the
     /// allocation.
-    pub(crate) fn reset(&mut self, size: usize) {
+    pub fn reset(&mut self, size: usize) {
         self.slots.clear();
         self.size = size;
     }
@@ -76,7 +76,7 @@ impl<T> NativeHeap<T> {
 impl<T: Copy> NativeHeap<T> {
     /// Insert `item`, climbing past each parent that `less` puts after it.
     /// Returns false, inserting nothing, when the heap is full.
-    pub(crate) fn push(&mut self, item: T, less: impl Fn(&T, &T) -> bool) -> bool {
+    pub fn push(&mut self, item: T, less: impl Fn(&T, &T) -> bool) -> bool {
         if self.slots.len() + 1 >= self.size {
             return false;
         }
@@ -96,7 +96,7 @@ impl<T: Copy> NativeHeap<T> {
 
     /// Remove the root, moving the last item to the root and sifting it down
     /// (`FloatMinHeap::PopMinimum @ 0x005AC960`).
-    pub(crate) fn pop(&mut self, less: impl Fn(&T, &T) -> bool) -> Option<T> {
+    pub fn pop(&mut self, less: impl Fn(&T, &T) -> bool) -> Option<T> {
         let first = *self.slots.first()?;
         let last = self.slots.pop().expect("nonempty heap");
         if !self.slots.is_empty() {
@@ -109,7 +109,7 @@ impl<T: Copy> NativeHeap<T> {
     /// Put `item` at the root and sift it down, returning the old root. The
     /// A* takes its next node this way when the held child costs no less
     /// than the root (`0x0042A1E8`).
-    pub(crate) fn replace_first(&mut self, item: T, less: impl Fn(&T, &T) -> bool) -> T {
+    pub fn replace_first(&mut self, item: T, less: impl Fn(&T, &T) -> bool) -> T {
         let first = std::mem::replace(&mut self.slots[0], item);
         self.sift_down(&less);
         first

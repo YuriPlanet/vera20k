@@ -79,11 +79,11 @@ def package_host(stage, destination, network, lan=False, label=None):
     destination.mkdir(exist_ok=True)
     maps = destination / 'Maps'
     maps.mkdir(exist_ok=True)
-    shutil.copy(ROOT / 'maps' / 'Arctic_Circle_16_Ice_Passages.map', maps)
+    shutil.copy(ROOT / 'data' / 'Maps' / 'Arctic_Circle_16_Ice_Passages.map', maps)
     terrain = destination / 'pkg/Terrain'
     terrain.mkdir(parents=True, exist_ok=True)
     for name in ('vera_ice.mix', 'vera_ice_tiles.ini'):
-        shutil.copyfile(ROOT / 'Terrain' / name, terrain / name)
+        shutil.copyfile(ROOT / 'data' / 'Terrain' / name, terrain / name)
     for name in ('index.html', 'host.js', *optional_files):
         if (stage / name).exists():
             shutil.copyfile(stage / name, destination / name)

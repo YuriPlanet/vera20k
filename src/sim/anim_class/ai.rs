@@ -952,9 +952,10 @@ impl Simulation {
     ///    then Unlimbo (vt+0xD8) at the Location facing `0x60` (`0x00424A42`).
     /// 5. A refused Unlimbo steps the stage (`+0xAC`) back one and keeps the
     ///    anim (`0x00424B23`): its next completed frame tries again with a
-    ///    new object. The refused one stays in limbo, as it does natively.
-    ///    With Ares the refused one is UnInit and the anim ends (below);
-    ///    with NPatch it is freed and the retry still happens (below).
+    ///    new object. Natively the refused one stays in limbo for good, one
+    ///    leaked object per completed frame; VERA frees it, as NPatch does
+    ///    (below), and the retry still happens. With Ares the refused one is
+    ///    UnInit and the anim ends (below).
     /// 6. Placed where the anim's cell (GetCoords, `0x005657A0`) carries the
     ///    bridge flag (`+0x140 & 0x100`) and the Location is above the cell's
     ///    GetCoords Z (`0x00486840`), it moves onto the deck: Mark(UP),
@@ -1066,15 +1067,17 @@ impl Simulation {
                 );
                 return true;
             }
-            // NPATCH (NPExt bug-fix changelog item 4, issue #2934): natively
-            // the refused creation stays in limbo while the anim retries with
-            // a fresh allocation on every completed frame, so a mutation over
-            // an occupied cell leaks one object per frame until the game
-            // stalls. Under NPatch the failed creation is freed; the anim
-            // still steps back and retries below.
-            if rules.npatch_fixes() {
-                self.discard_constructed_limbo(infantry, rules, frame_effects);
-            }
+            // VERA fix, as NPATCH (NPExt bug-fix changelog item 4, issue
+            // #2934): natively the refused creation stays in limbo while the
+            // anim retries with a fresh allocation on every completed frame,
+            // so a mutation over an occupied cell leaks one object per frame
+            // until the game stalls. Every game frees the failed creation:
+            // its stable ID and constructor draw stay spent, and its house's
+            // tracked counts (Remove_Tracking) no longer hold it. The world
+            // loses only the leaked object, its count and its planning
+            // token (docs/en/npatch-fixes-movement-control.md, #2934). The
+            // anim still steps back and retries below.
+            self.discard_constructed_limbo(infantry, rules, frame_effects);
             if let Some(anim) = self.substrate.anims.get_mut(id) {
                 anim.runtime.current_frame = anim.runtime.current_frame.wrapping_sub(1);
             }
@@ -1981,7 +1984,7 @@ pub(super) fn switch_anim_type(
 /// The damage step's gate (`AnimClass::AI 0x00424513..0x00424532`): the
 /// type's Damage is above zero (zero, negative and unordered are refused) and
 /// the anim does not bounce (`+0x194`).
-fn deals_frame_damage(config: &AnimTypeRuntimeConfig, anim: &AnimObject) -> bool {
+pub(super) fn deals_frame_damage(config: &AnimTypeRuntimeConfig, anim: &AnimObject) -> bool {
     f64::from_bits(config.damage.bits()) > 0.0 && anim.bounce.is_none()
 }
 
@@ -1989,7 +1992,7 @@ fn deals_frame_damage(config: &AnimTypeRuntimeConfig, anim: &AnimObject) -> bool
 /// frame (`+0x298`, zero meaning Start already ran Middle) calls Middle
 /// unless the anim is bouncing (`+0x194`, the constructor's byte, which a
 /// `Next=` switch keeps), before the boundary tail.
-fn reaches_middle(config: &AnimTypeRuntimeConfig, anim: &AnimObject) -> bool {
+pub(super) fn reaches_middle(config: &AnimTypeRuntimeConfig, anim: &AnimObject) -> bool {
     middle_frame(config)
         .is_some_and(|middle| config.start.wrapping_add(anim.runtime.current_frame) == middle)
         && anim.bounce.is_none()
@@ -1998,18 +2001,19 @@ fn reaches_middle(config: &AnimTypeRuntimeConfig, anim: &AnimObject) -> bool {
 /// `AnimClass::Middle @ 0x00424F00`'s height gate (`0x00425057`).
 pub(crate) const ANIM_MIDDLE_MAX_HEIGHT: i32 = 30;
 
-/// The type's middle frame, `AnimTypeClass+0x298`: the raw SHP frame count
-/// halved (`AnimTypeClass::Load_Image @ 0x00427B50`). None when it is zero,
-/// where Start runs Middle instead.
+/// The type's bound middle frame (`AnimTypeClass+0x298` in YR). Start runs
+/// Middle immediately when that frame is zero.
 pub(super) fn middle_frame(config: &AnimTypeRuntimeConfig) -> Option<i32> {
-    // AnimTypeLoad428855 calls generic LoadSHP, not bounds resolver427B50;
-    // an unread type's newly resident header must not replace ctor Middle0.
-    if !config.art_body_read {
-        return None;
-    }
+    // Only a reached YR ART reader can derive Middle from a bare count.
+    // An unread type uses the value its edition's constructor bound.
     config
         .middle_frame
-        .or_else(|| config.raw_shp_frame_count.map(|raw| raw / 2))
+        .or_else(|| {
+            config
+                .raw_shp_frame_count
+                .filter(|_| config.art_body_read)
+                .map(|raw| raw / 2)
+        })
         .filter(|&middle| middle != 0)
 }
 

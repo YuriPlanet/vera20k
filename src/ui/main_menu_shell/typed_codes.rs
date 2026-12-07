@@ -51,7 +51,7 @@ pub struct MainMenuTypedCodes {
 impl MainMenuTypedCodes {
     /// The retained `THETEAM` flag read by Full_Init's mode-5 TMCJ4F gate
     /// (`0x00A8ED91`, `0x00687B21`).
-    pub(crate) const fn the_team_enabled(&self) -> bool {
+    pub const fn the_team_enabled(&self) -> bool {
         self.the_team
     }
 

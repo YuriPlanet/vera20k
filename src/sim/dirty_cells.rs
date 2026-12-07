@@ -1,6 +1,46 @@
 //! Cells whose presentation must refresh after a runtime map change.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::sim::intern::InternedId;
+
+/// Native Radar_Cell and RefreshRadar requests, keyed by the represented
+/// PlayerPtr who raised them. The minimap projects them into its own pixels.
+#[derive(Debug, Default, Clone)]
+pub struct RadarVisibilityMarks {
+    cells: BTreeMap<InternedId, BTreeSet<(u16, u16)>>,
+    full: BTreeSet<InternedId>,
+}
+
+impl RadarVisibilityMarks {
+    pub fn is_empty(&self) -> bool {
+        self.cells.is_empty() && self.full.is_empty()
+    }
+
+    pub fn merge(&mut self, incoming: Self) {
+        for (viewer, cells) in incoming.cells {
+            self.cells.entry(viewer).or_default().extend(cells);
+        }
+        self.full.extend(incoming.full);
+    }
+
+    pub(crate) fn add_refreshes(&mut self, viewers: BTreeSet<InternedId>) {
+        self.full.extend(viewers);
+    }
+
+    /// Consume this view's requests. A later view change builds a new image
+    /// from that view's world, so no earlier viewer's requests carry over.
+    pub fn take_for(self, viewer: Option<InternedId>) -> (bool, BTreeSet<(u16, u16)>) {
+        let mut marks = self;
+        let Some(viewer) = viewer else {
+            return (false, BTreeSet::new());
+        };
+        (
+            marks.full.contains(&viewer),
+            marks.cells.remove(&viewer).unwrap_or_default(),
+        )
+    }
+}
 
 /// Radar and tactical redraw marks for runtime cell changes.
 ///
@@ -22,6 +62,7 @@ pub struct DirtyCells {
     radar_generation: u64,
     /// Membership of `radar`, so a whole-map reveal needs no list scan.
     radar_index: BTreeSet<(u16, u16)>,
+    radar_visibility: RadarVisibilityMarks,
     #[cfg(any(test, feature = "test-support"))]
     tactical: Vec<(u16, u16)>,
 }
@@ -57,6 +98,22 @@ impl DirtyCells {
     pub(crate) fn take_radar(&mut self) -> Vec<(u16, u16)> {
         self.radar_index.clear();
         std::mem::take(&mut self.radar)
+    }
+
+    pub(crate) fn mark_radar_visibility(&mut self, viewer: InternedId, cell: (u16, u16)) {
+        self.radar_visibility
+            .cells
+            .entry(viewer)
+            .or_default()
+            .insert(cell);
+    }
+
+    pub(crate) fn has_radar_visibility(&self) -> bool {
+        !self.radar_visibility.is_empty()
+    }
+
+    pub(crate) fn take_radar_visibility(&mut self) -> RadarVisibilityMarks {
+        std::mem::take(&mut self.radar_visibility)
     }
 
     /// Native's tactical redraw mark for `cell`. Every call is kept in order,

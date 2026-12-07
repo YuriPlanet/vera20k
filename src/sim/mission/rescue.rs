@@ -180,6 +180,7 @@ pub(crate) fn mission_rescue(
             sim.session.binary_frame(),
             owner,
             id,
+            rules.ra2(),
         )
         .map(|(rx, ry)| NavTargetRef::cell(rx, ry));
         let _ = sim.assign_destination_represented(id, destination, rules, effects);

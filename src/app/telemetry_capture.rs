@@ -199,7 +199,7 @@ pub(crate) fn synchronize_observer(
 ) {
     // The observer writes the live world. A tick still on the simulation
     // thread leaves it to the pass that finds the tick back, so the draw
-    // never waits for it (docs/sim-thread.md).
+    // never waits for it (docs/en/sim-thread.md).
     if match_state.sim_runtime.is_lent() {
         return;
     }

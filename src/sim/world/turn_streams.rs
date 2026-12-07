@@ -1,6 +1,6 @@
 //! Turn streams: in the live object pass each Logic slot's turn draws from a
 //! random stream of its own instead of the shared Scenario stream (VERA-only,
-//! sim-scale; docs/scale-benchmark.md).
+//! sim-scale; docs/en/scale-benchmark.md).
 //!
 //! gamemd keeps one Scenario stream (`*(0x00A8B230)+0x218`; `Random::Next @
 //! 0x0065C780`, `Random::RandomRanged @ 0x0065C7E0`), and `LogicClass::AI @
@@ -84,6 +84,14 @@ pub(super) fn end_turn_streams(rng: &mut SimRng, turn_streams: bool) {
 pub(super) fn enter_turn_stream(rng: &mut SimRng, turn_streams: bool, id: u64) {
     if turn_streams {
         rng.enter_turn(id);
+    }
+}
+
+/// `id`'s ECS phase `phase` begins: its draws come from an independent
+/// per-object, per-phase deterministic stream.
+pub(super) fn enter_turn_stream_phase(rng: &mut SimRng, turn_streams: bool, id: u64, phase: u64) {
+    if turn_streams {
+        rng.enter_turn_phase(id, phase);
     }
 }
 

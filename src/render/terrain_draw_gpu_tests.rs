@@ -20,14 +20,14 @@ fn terrain_command(index: u32, piece: TerrainPiece) -> DestinationEditCommand {
     }
 }
 
-pub(crate) struct Gpu {
-    pub(crate) device: wgpu::Device,
-    pub(crate) queue: wgpu::Queue,
+pub struct Gpu {
+    pub device: wgpu::Device,
+    pub queue: wgpu::Queue,
 }
 
 /// Shared production-draw timing interval. Query resources are reused; asset,
 /// upload and attachment setup stay outside the measured encoder callback.
-pub(crate) struct GpuFrameTimer {
+pub struct GpuFrameTimer {
     queries: [wgpu::QuerySet; 2],
     resolved: wgpu::Buffer,
     mapped: wgpu::Buffer,
@@ -36,7 +36,7 @@ pub(crate) struct GpuFrameTimer {
 }
 
 impl GpuFrameTimer {
-    pub(crate) fn new(gpu: &Gpu) -> Self {
+    pub fn new(gpu: &Gpu) -> Self {
         // Real dispatches make both pass-boundary samples observable on Metal.
         // The prior encoder-only interval failed its monotonicity check on M4.
         // Upstream27.0.4 documents empty-encoder sampling pitfalls:
@@ -113,7 +113,7 @@ impl GpuFrameTimer {
 
     /// CPU includes encoder construction/commands, excluding final submit/wait.
     /// GPU includes callback commands/intermediate submits and the final marker.
-    pub(crate) fn measure<T>(
+    pub fn measure<T>(
         &self,
         gpu: &Gpu,
         encode: impl FnOnce(&mut wgpu::CommandEncoder) -> T,
@@ -129,7 +129,7 @@ impl GpuFrameTimer {
         // the producer command buffer yielded a zero final sample on this M4.
         gpu.device
             .poll(wgpu::PollType::Wait {
-                submission_index: Some(submission),
+                submission_index: submission,
                 timeout: Some(Duration::from_secs(60)),
             })
             .unwrap();
@@ -152,7 +152,7 @@ impl GpuFrameTimer {
             .map_async(wgpu::MapMode::Read, move |r| tx.send(r).unwrap());
         gpu.device
             .poll(wgpu::PollType::Wait {
-                submission_index: Some(submission),
+                submission_index: submission,
                 timeout: Some(Duration::from_secs(60)),
             })
             .unwrap();
@@ -176,10 +176,10 @@ impl GpuFrameTimer {
 }
 
 impl Gpu {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self::with_features(wgpu::Features::empty())
     }
-    pub(crate) fn with_features(features: wgpu::Features) -> Self {
+    pub fn with_features(features: wgpu::Features) -> Self {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             // Use the production owner's standard WGPU_BACKEND override so
             // the same native readbacks can exercise Windows DX12 explicitly.
@@ -200,8 +200,9 @@ impl Gpu {
         .unwrap();
         Self { device, queue }
     }
-    pub(crate) fn target(&self, size: [u32; 2], format: wgpu::TextureFormat) -> wgpu::Texture {
+    pub fn target(&self, size: [u32; 2], format: wgpu::TextureFormat) -> wgpu::Texture {
         self.device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("Terrain production owner test attachment"),
             size: extent(size),
             mip_level_count: 1,
@@ -223,7 +224,7 @@ impl Gpu {
     }
     /// Read back one rectangle of an unsigned-integer texture (e.g. palette
     /// indices) through `textureLoad`; atlas textures have no COPY_SRC.
-    pub(crate) fn read_uint_texels(
+    pub fn read_uint_texels(
         &self,
         view: &wgpu::TextureView,
         origin: [u32; 2],
@@ -238,7 +239,7 @@ impl Gpu {
     }
     /// Read back one rectangle of a float texture as the values `textureLoad`
     /// returns (linear for sRGB formats).
-    pub(crate) fn read_float_texels(
+    pub fn read_float_texels(
         &self,
         view: &wgpu::TextureView,
         origin: [u32; 2],
@@ -314,7 +315,7 @@ impl Gpu {
             pass.dispatch_workgroups(width.div_ceil(8), height.div_ceil(8), 1);
         }
         encoder.copy_buffer_to_buffer(&out, 0, &read, 0, out.size());
-        self.queue.submit([encoder.finish()]);
+        let _ = self.queue.submit([encoder.finish()]);
         let (tx, rx) = std::sync::mpsc::channel();
         read.slice(..)
             .map_async(wgpu::MapMode::Read, move |r| tx.send(r).unwrap());
@@ -333,7 +334,7 @@ impl Gpu {
             .collect()
     }
 
-    pub(crate) fn read(
+    pub fn read(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         texture: &wgpu::Texture,
@@ -368,7 +369,7 @@ impl Gpu {
         );
         (buffer, pitch)
     }
-    pub(crate) fn finish(
+    pub fn finish(
         &self,
         encoder: wgpu::CommandEncoder,
         reads: &[(wgpu::Buffer, u32)],
@@ -389,7 +390,7 @@ impl Gpu {
             .collect::<Vec<_>>();
         self.device
             .poll(wgpu::PollType::Wait {
-                submission_index: Some(submission),
+                submission_index: submission,
                 timeout: Some(Duration::from_secs(60)),
             })
             .unwrap();
@@ -414,14 +415,14 @@ impl Gpu {
             .collect()
     }
 }
-pub(crate) fn extent(size: [u32; 2]) -> wgpu::Extent3d {
+pub fn extent(size: [u32; 2]) -> wgpu::Extent3d {
     wgpu::Extent3d {
         width: size[0],
         height: size[1],
         depth_or_array_layers: 1,
     }
 }
-pub(crate) fn camera(size: [u32; 2]) -> CameraUniform {
+pub fn camera(size: [u32; 2]) -> CameraUniform {
     CameraUniform {
         screen_size: size.map(|v| v as f32),
         camera_pos: [0.0; 2],
@@ -433,7 +434,7 @@ pub(crate) fn camera(size: [u32; 2]) -> CameraUniform {
         native_z_pan: 0.0,
     }
 }
-pub(crate) fn encoded(word: u16, format: wgpu::TextureFormat) -> [u8; 4] {
+pub fn encoded(word: u16, format: wgpu::TextureFormat) -> [u8; 4] {
     let p = super::native_surface_format::ACTIVE_RETAIL_RGB565_PRESENTATION;
     let mut rgba = [
         p.five_bit[(word >> 11) as usize],
@@ -449,7 +450,7 @@ pub(crate) fn encoded(word: u16, format: wgpu::TextureFormat) -> [u8; 4] {
     }
     rgba
 }
-pub(crate) fn clear(
+pub fn clear(
     encoder: &mut wgpu::CommandEncoder,
     color: &wgpu::TextureView,
     depth: &wgpu::TextureView,
@@ -482,7 +483,7 @@ pub(crate) fn clear(
 }
 /// Draw `strokes` through the production stroke draw over the loaded
 /// `color` and `depth`.
-pub(crate) fn draw_strokes(
+pub fn draw_strokes(
     gpu: &Gpu,
     batch: &crate::render::batch::BatchRenderer,
     encoder: &mut wgpu::CommandEncoder,
@@ -529,7 +530,7 @@ pub(crate) fn draw_strokes(
     batch.draw_surface_strokes(&mut pass, &buffer, pieces.len() as u32);
 }
 
-pub(crate) fn sprite(position: [f32; 2], size: [f32; 2], z_adjust: f32) -> SpriteInstance {
+pub fn sprite(position: [f32; 2], size: [f32; 2], z_adjust: f32) -> SpriteInstance {
     SpriteInstance {
         position,
         size,
@@ -1098,7 +1099,7 @@ fn production_tree_clipping_and_viewport_origin_match_original_rows() {
     }
 }
 
-pub(crate) fn seed_depth(
+pub fn seed_depth(
     gpu: &Gpu,
     encoder: &mut wgpu::CommandEncoder,
     depth: &wgpu::TextureView,
@@ -1109,7 +1110,7 @@ pub(crate) fn seed_depth(
 
 /// Prepare arbitrary native destination Z words, without passing through any
 /// renderer admission logic under test. This shader only writes fixture data.
-pub(crate) fn seed_depth_grid(
+pub fn seed_depth_grid(
     gpu: &Gpu,
     encoder: &mut wgpu::CommandEncoder,
     depth: &wgpu::TextureView,
@@ -1206,12 +1207,7 @@ fn retail_pips2_centered_strip_preserves_native_frames_palette_and_scissor() {
 
     let root = std::env::var("RA2_DIR")
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|_| {
-            crate::util::config::GameConfig::load()
-                .unwrap()
-                .paths
-                .ra2_dir
-        });
+        .unwrap_or_else(|_| crate::test_fixture::game_config().unwrap().paths.ra2_dir);
     let assets = AssetManager::new(&root, MediaArchiveMode::STOCK_DIGITAL).unwrap();
     let shp = ShpFile::from_bytes(&assets.get("pips2.shp").unwrap()).unwrap();
     let palette = Palette::from_bytes(&assets.get("palette.pal").unwrap()).unwrap();
@@ -1292,11 +1288,8 @@ fn retail_pips2_centered_strip_preserves_native_frames_palette_and_scissor() {
             {
                 // The production status path is named no_depth but uses its
                 // real LessEqual/write attachment. Keep its camera and shader.
-                let mut pass = crate::app::presentation::sidebar_render::begin_main_load_pass(
-                    &mut encoder,
-                    &cv,
-                    &dv,
-                );
+                let mut pass =
+                    crate::render::main_pass::begin_main_load_pass(&mut encoder, &cv, &dv);
                 pass.set_scissor_rect(clip[0], clip[1], clip[2], clip[3]);
                 batch.draw_with_buffer_no_depth(&mut pass, strip.texture(), buffer, count);
             }
@@ -1349,7 +1342,7 @@ fn retail_pips2_centered_strip_preserves_native_frames_palette_and_scissor() {
 
 /// Compare losslessly captured native RGB565/Z runs with both GPU attachments.
 /// Shared by terrain, bridge and ordinary Cell caller witnesses.
-pub(crate) fn assert_native_color_and_depth(
+pub fn assert_native_color_and_depth(
     output: &[Vec<u8>],
     row: &serde_json::Value,
     format: wgpu::TextureFormat,
@@ -1417,11 +1410,7 @@ fn recorded_uploads_reach_the_passes_after_them_frame_after_frame() {
             wgpu::LoadOp::Clear(wgpu::Color::BLACK),
         );
         {
-            let mut pass = crate::app::presentation::sidebar_render::begin_main_load_pass(
-                &mut encoder,
-                &cv,
-                &dv,
-            );
+            let mut pass = crate::render::main_pass::begin_main_load_pass(&mut encoder, &cv, &dv);
             let (buffer, drawn) = pool.get("recorded").unwrap();
             assert_eq!(drawn, count as u32);
             batch.draw_with_buffer_no_depth(&mut pass, &atlas, buffer, drawn);

@@ -34,6 +34,17 @@ round it, and `--ore-radius R` sets a field's radius in cells; both leave a
 field where the committed maps have it when left alone. A crowded map wants
 more: 169 starts on `--size 500` hold 94 ore cells each with one field and 458
 with `--ore-fields 3 --ore-radius 7`.
+
+`--airstrike` (with exactly two starts) writes the Phobos airstrike-colour
+scene: one human Boris and MCV, one neutral construction yard, and map-level
+`[AudioVisual]`/`[BORIS]` colour overrides. Its committed entry is
+`tests/maps/airstrike.map`; see `tests/maps/airstrike.md`.
+
+`--radiation` (with exactly two starts) writes the Phobos multi-radiation-type
+scene: a green Desolator variant on the stock weapon plus blue, violet and amber
+variants, each bound to a different `[RadiationTypes]` entry, with overlapping
+fields, a detonating site warhead and high-strength neutral targets. Its
+committed entry is `tests/maps/radiation.map`; see `tests/maps/radiation.md`.
 """
 
 import argparse
@@ -156,6 +167,53 @@ def match_layout(
     return ore, trees
 
 
+def radiation_deso_variant(name: str, secondary: str, label: str) -> str:
+    """A Desolator-shaped infantry whose deploy weapon binds one RadType."""
+    return f'''
+[{name}]
+UIName=Name:DESO
+Name={label}
+Image=DESO
+Category=Soldier
+Primary=RadBeamWeapon
+Secondary={secondary}
+Prerequisite=NAHAND,RADAR
+CrushSound=InfantrySquish
+Strength=150
+Armor=plate
+TechLevel=8
+Pip=red
+Sight=6
+Speed=4
+Owner=Americans
+Cost=600
+Soylent=300
+Points=30
+IsSelectableCombatant=yes
+VoiceSelect=DesolatorSelect
+VoiceMove=DesolatorMove
+VoiceAttack=DesolatorAttackCommand
+VoiceFeedback=
+VoiceSpecialAttack=DesolatorMove
+DieSound=DesolatorDie
+Locomotor={{4A582744-9839-11d1-B709-00A024DDAFD1}}
+PhysicalSize=1
+MovementZone=Infantry
+ThreatPosed=20
+Deployer=yes
+DeployFire=yes
+ImmuneToRadiation=yes
+Bombable=yes
+AllowedToStartInMultiplayer=yes
+VeteranAbilities=STRONGER,FIREPOWER,ROF,SIGHT,FASTER
+EliteAbilities=SELF_HEAL,STRONGER,FIREPOWER,ROF
+Size=1
+Fearless=yes
+SelfHealing=yes
+Crushable=no
+'''
+
+
 def build_map(
     size: int,
     starts: int | None = None,
@@ -164,6 +222,8 @@ def build_map(
     ore_fields: int = 1,
     ore_radius: float | None = None,
     battle: int | None = None,
+    airstrike: bool = False,
+    radiation: bool = False,
 ) -> str:
     if cell_array_width is None:
         cell_array_width = 512 if size <= 256 else 1024
@@ -175,6 +235,16 @@ def build_map(
         raise ValueError('a match needs at least two starts')
     if battle is not None and starts is None:
         raise ValueError('a battle needs the match map: give starts')
+    if airstrike and starts != 2:
+        raise ValueError('an airstrike map needs exactly two starts')
+    if airstrike and battle is not None:
+        raise ValueError('an airstrike map cannot also be a battle')
+    if radiation and starts != 2:
+        raise ValueError('a radiation map needs exactly two starts')
+    if radiation and battle is not None:
+        raise ValueError('a radiation map cannot also be a battle')
+    if radiation and airstrike:
+        raise ValueError('a radiation map cannot also be an airstrike map')
     cells = bytearray()
     for y in range(1, 2 * size):
         for x in range(1, 2 * size):
@@ -205,7 +275,238 @@ def build_map(
                 size, start_cells, set(ore) | set(trees), battle)
             battle_text = '\n' + battle_text
             name = f'Scale Battle {2 * size}x{2 * size} {starts} starts'
-    if cell_array_width > 512:
+    airstrike_text = ''
+    home_cell = ''
+    if airstrike:
+        sx, sy = start_cells[0]
+        if not all(in_diamond(size, x, sy) for x in (sx - 6, sx + 6)):
+            raise ValueError('airstrike scene needs six clear cells on both sides of start 0')
+        name = 'VERA Airstrike Flare Test'
+        home_cell = 'HomeCell=0\n'
+        airstrike_text = f'''
+[Header]
+Width={2 * size}
+Height={2 * size}
+StartX={sx}
+StartY={sy}
+NumberStartingPoints=2
+
+[General]
+Phobos=yes
+
+[AudioVisual]
+AirstrikeLineColor=0,200,0
+AirstrikeLineZAdjust=-8
+
+[BORIS]
+AirstrikeLineColor=0,96,255
+LaserTargetColor=1
+
+[Structures]
+0=Neutral,GACNST,256,{sx + 6},{sy},64,None,1,0,1,0,0,None,None,None,0,0
+
+[Units]
+0=<human player>,AMCV,256,{sx - 6},{sy},64,Guard,None,0,-1,0,-1,1,0
+
+[Infantry]
+0=<human player>,BORIS,256,{sx},{sy},0,Guard,None,0,-1,0,1,0
+'''
+    radiation_text = ''
+    if radiation:
+        sx, sy = start_cells[0]
+        if not all(in_diamond(size, x, sy) for x in (sx - 6, sx + 18)):
+            raise ValueError('radiation scene needs eighteen cells on the right of start 0')
+        name = 'VERA Radiation Types Test'
+        home_cell = 'HomeCell=0\n'
+        variants = ''.join(
+            radiation_deso_variant(name, weapon, label)
+            for name, weapon, label in (
+                ('RADGREEN_DESO', 'RadEruptionWeapon', 'Green Radiation Desolator'),
+                ('RADBLUE_DESO', 'RadEruptionWeaponBlue', 'Blue Radiation Desolator'),
+                ('RADVIOLET_DESO', 'RadEruptionWeaponViolet', 'Violet Radiation Desolator'),
+                ('RADAMBER_DESO', 'RadEruptionWeaponAmber', 'Amber Radiation Desolator'),
+            )
+        )
+        radiation_text = f'''
+[Header]
+Width={2 * size}
+Height={2 * size}
+StartX={sx}
+StartY={sy}
+NumberStartingPoints=2
+
+[General]
+Phobos=yes
+
+[Structures]
+0=Neutral,GAPOWR,256,{sx},{sy - 4},64,None,1,0,1,0,0,None,None,None,0,0
+1=Neutral,GAPOWR,256,{sx + 6},{sy - 4},64,None,1,0,1,0,0,None,None,None,0,0
+2=Neutral,GAPOWR,256,{sx + 12},{sy - 6},64,None,1,0,1,0,0,None,None,None,0,0
+3=Neutral,GAPOWR,256,{sx + 12},{sy + 2},64,None,1,0,1,0,0,None,None,None,0,0
+
+[Units]
+0=<human player>,AMCV,256,{sx - 6},{sy},64,Guard,None,0,-1,0,-1,1,0
+
+[Infantry]
+0=<human player>,RADGREEN_DESO,256,{sx},{sy},0,Guard,None,0,-1,0,1,0
+1=<human player>,RADBLUE_DESO,256,{sx + 6},{sy - 2},0,Guard,None,0,-1,0,1,0
+2=<human player>,RADBLUE_DESO,256,{sx + 6},{sy + 2},0,Guard,None,0,-1,0,1,0
+3=<human player>,RADVIOLET_DESO,256,{sx + 12},{sy - 4},0,Guard,None,0,-1,0,1,0
+4=<human player>,RADAMBER_DESO,256,{sx + 12},{sy + 4},0,Guard,None,0,-1,0,1,0
+5=<human player>,E1,256,{sx + 3},{sy},0,Guard,None,0,-1,0,1,0
+6=<human player>,E1,256,{sx + 6},{sy},0,Guard,None,0,-1,0,1,0
+7=<human player>,E1,256,{sx + 14},{sy},0,Guard,None,0,-1,0,1,0
+8=<human player>,E1,256,{sx + 10},{sy + 2},0,Guard,None,0,-1,0,1,0
+
+[Radiation]
+UseGlobalRadApplicationDelay=no
+RadApplicationDelay.Building=6
+
+[RadiationTypes]
+0=RADBLUE
+1=RADVIOLET
+2=RADAMBER
+
+[RADBLUE]
+RadDurationMultiple=3
+RadApplicationDelay=24
+RadApplicationDelay.Building=6
+RadLevelMax=400
+RadLevelDelay=75
+RadLightDelay=75
+RadLevelFactor=0.15
+RadLightFactor=0.1
+RadTintFactor=1.0
+RadColor=0,128,255
+RadSiteWarhead=RadSite
+RadHasOwner=no
+RadHasInvoker=no
+
+[RADVIOLET]
+RadDurationMultiple=8
+RadApplicationDelay=32
+RadApplicationDelay.Building=6
+RadLevelMax=900
+RadLevelDelay=60
+RadLightDelay=60
+RadLevelFactor=0.25
+RadLightFactor=0.1
+RadTintFactor=1.0
+RadColor=255,0,255
+RadSiteWarhead=RadDetonateWarhead
+RadSiteWarhead.Detonate=yes
+RadSiteWarhead.Detonate.Full=no
+RadHasOwner=no
+RadHasInvoker=no
+
+[RADAMBER]
+RadDurationMultiple=2
+RadApplicationDelay=8
+RadApplicationDelay.Building=6
+RadLevelMax=250
+RadLevelDelay=120
+RadLightDelay=120
+RadLevelFactor=0.35
+RadLightFactor=0.1
+RadTintFactor=1.0
+RadColor=255,128,0
+RadSiteWarhead=RadSite
+RadHasOwner=yes
+RadHasInvoker=yes
+
+[WeaponTypes]
+1000=RadEruptionWeaponBlue
+1001=RadEruptionWeaponViolet
+1002=RadEruptionWeaponAmber
+
+[RadEruptionWeaponBlue]
+Damage=1
+ROF=60
+Range=4
+Speed=1
+AreaFire=yes
+FireOnce=no
+Projectile=InvisibleLow
+Warhead=RadEruptionWarheadBlue
+RadLevel=300
+RadType=RADBLUE
+Report=DesolatorDeploy
+
+[RadEruptionWeaponViolet]
+Damage=1
+ROF=60
+Range=4
+Speed=1
+AreaFire=yes
+FireOnce=no
+Projectile=InvisibleLow
+Warhead=RadEruptionWarheadViolet
+RadLevel=700
+RadType=RADVIOLET
+Report=DesolatorDeploy
+
+[RadEruptionWeaponAmber]
+Damage=1
+ROF=60
+Range=4
+Speed=1
+AreaFire=yes
+FireOnce=no
+Projectile=InvisibleLow
+Warhead=RadEruptionWarheadAmber
+RadLevel=180
+RadType=RADAMBER
+Report=DesolatorDeploy
+
+[Warheads]
+1000=RadEruptionWarheadBlue
+1001=RadEruptionWarheadViolet
+1002=RadEruptionWarheadAmber
+1003=RadDetonateWarhead
+
+[RadEruptionWarhead]
+CellSpread=4
+
+[RadEruptionWarheadBlue]
+Verses=100%,100%,100%,20%,10%,10%,0%,0%,0%,100%,100%
+InfDeath=7
+Radiation=yes
+CellSpread=3
+
+[RadEruptionWarheadViolet]
+Verses=100%,100%,100%,20%,10%,10%,0%,0%,0%,100%,100%
+InfDeath=7
+Radiation=yes
+CellSpread=5
+
+[RadEruptionWarheadAmber]
+Verses=100%,100%,100%,20%,10%,10%,0%,0%,0%,100%,100%
+InfDeath=7
+Radiation=yes
+CellSpread=2
+
+[RadDetonateWarhead]
+Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
+InfDeath=7
+CellSpread=2
+PercentAtMax=.5
+
+[InfantryTypes]
+999=RADGREEN_DESO
+1000=RADBLUE_DESO
+1001=RADVIOLET_DESO
+1002=RADAMBER_DESO
+{variants}
+[E1]
+Primary=none
+Secondary=none
+Strength=1000
+Armor=none
+
+[GAPOWR]
+Strength=100000
+'''
+    if cell_array_width > 512 and not airstrike and not radiation:
         name = f'Large Size {size}x{size} - {len(start_cells)} Starts'
     waypoints = '\n'.join(
         f'{index}={ry * 1000 + rx}'
@@ -216,7 +517,7 @@ def build_map(
     margin = 4
     return f'''[Basic]
 Name={name}
-{max_players}NewINIFormat=4
+{home_cell}{max_players}NewINIFormat=4
 MultiplayerOnly=1
 Official=no
 
@@ -244,7 +545,7 @@ Level=0.032
 
 [IsoMapPack5]
 {pack_lzo(bytes(cells))}
-{battle_text}'''
+{battle_text}{airstrike_text}{radiation_text}'''
 
 
 def main() -> None:
@@ -256,6 +557,10 @@ def main() -> None:
     parser.add_argument('--starts', type=int, help='Grid starts with ore and trees, for the match scenario')
     parser.add_argument('--battle', type=int, nargs='?', const=UNITS_PER_HOUSE, metavar='UNITS',
                         help=f'with --starts: the scale battle, UNITS a house (default {UNITS_PER_HOUSE})')
+    parser.add_argument('--airstrike', action='store_true',
+                        help='with exactly two starts: the Phobos airstrike-colour scene')
+    parser.add_argument('--radiation', action='store_true',
+                        help='with exactly two starts: the Phobos multi-radiation-type scene')
     parser.add_argument('--cell-array-width', type=int, choices=(512, 1024), default=None,
                         help='overlay encoding width (default: select from map Size)')
     parser.add_argument('--ore-fields', type=int, default=1,
@@ -265,6 +570,16 @@ def main() -> None:
     args = parser.parse_args()
     if args.battle is not None and args.starts is None:
         parser.error('--battle needs --starts')
+    if args.airstrike and args.starts != 2:
+        parser.error('--airstrike needs exactly two starts')
+    if args.airstrike and args.battle is not None:
+        parser.error('--airstrike cannot be combined with --battle')
+    if args.radiation and args.starts != 2:
+        parser.error('--radiation needs exactly two starts')
+    if args.radiation and args.battle is not None:
+        parser.error('--radiation cannot be combined with --battle')
+    if args.radiation and args.airstrike:
+        parser.error('--radiation cannot be combined with --airstrike')
     args.output.parent.mkdir(parents=True, exist_ok=True)
     # Explicit LF: the map is committed and regenerated byte-identically, so
     # the writer must not follow the host platform's newline translation.
@@ -276,6 +591,8 @@ def main() -> None:
             ore_fields=args.ore_fields,
             ore_radius=args.ore_radius,
             battle=args.battle,
+            airstrike=args.airstrike,
+            radiation=args.radiation,
         ),
         encoding='ascii',
         newline='\n',

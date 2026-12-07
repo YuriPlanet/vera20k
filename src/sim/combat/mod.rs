@@ -56,6 +56,8 @@ pub(crate) mod inviso_scatter;
 pub mod laser;
 pub mod line_of_fire;
 mod object_health;
+pub(crate) mod parallel_bullets;
+pub(crate) mod parallel_fire;
 pub(crate) mod parasite;
 #[cfg(feature = "phobos")]
 mod phobos_airburst;
@@ -83,7 +85,7 @@ pub(crate) mod receiver_fixture;
 
 #[cfg(all(test, tests_sim_combat_a_c))]
 mod aegis_launch_tests;
-#[cfg(all(test, tests_sim_combat_a_c, feature = "phobos"))]
+#[cfg(all(test, tests_sim_combat_a_c))]
 mod airstrike_target_tests;
 #[cfg(all(test, tests_sim_combat_a_c))]
 mod ares_armor_tests;
@@ -157,7 +159,7 @@ mod walk_attack_tests;
 
 pub use attack_target::object_distance_to;
 pub use attack_target::{TarCom, TargetKind};
-pub(crate) use attack_target::{resolve_target_coords, target_present};
+pub(crate) use attack_target::{resolve_target_coords, resolved_target_coords, target_present};
 pub(crate) use combat_targeting::build_attacker_snapshot;
 pub(crate) use detonation_anim::projectile_impact_cell;
 pub(crate) use effects::DeathEffects;
@@ -227,6 +229,7 @@ use techno_death::fire_death_weapon_payload;
 use std::collections::BTreeSet;
 
 use self::combat_targeting::{AttackerSnapshot, GarrisonSnapshot};
+#[cfg(test)]
 use self::combat_weapon::WeaponSlot;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
@@ -431,7 +434,6 @@ pub(crate) fn health_in_threshold(health: i32, strength: i32, above: f64, below:
 /// matches, the owner takes its bucket, a neutral target its Neutral flag, an
 /// ally's, otherwise the enemy's. Presentation's DigitalDisplay visibility
 /// asks it with the viewer as the target.
-#[cfg(feature = "phobos")]
 pub fn can_target_house(
     flags: crate::rules::phobos_shields::AffectedHouse,
     source: InternedId,

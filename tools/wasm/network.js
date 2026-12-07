@@ -10,7 +10,7 @@
 
   // A dedicated Worker owns the WebSockets where the browser allows one, so a
   // datagram's arrival is timed while a long frame blocks this thread
-  // (docs/wasm-net.md). It moves bytes only; every rule below stays here.
+  // (docs/en/wasm-net.md). It moves bytes only; every rule below stays here.
   function workerMain() {
     const sockets = new Map();
     const report = (id, state) => {

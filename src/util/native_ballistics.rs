@@ -8,7 +8,7 @@ use super::native_x87::{NativeF64Bits, X87Chop53 as X, X87Ordering, X87Value};
 /// `Gravity=` integer, or the Phobos `[Projectile] Gravity=` double
 /// (`BulletTypeExt::GetAdjustedGravity`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum BallisticGravity {
+pub enum BallisticGravity {
     Rules(i32),
     Value(NativeF64Bits),
 }
@@ -36,11 +36,7 @@ fn ballistic_gravity(gravity: BallisticGravity, floater: bool) -> X87Value {
 /// stores, approximate square root and truncation can change flight/contact.
 /// Execution corpora: `tools/projectile_oracle/fireat_speed.json` and
 /// `tools/rules_oracle/weapon_speed_order.json`.
-pub(crate) fn ballistic_launch_speed(
-    distance: i32,
-    gravity: BallisticGravity,
-    floater: bool,
-) -> i32 {
+pub fn ballistic_launch_speed(distance: i32, gravity: BallisticGravity, floater: bool) -> i32 {
     let gravity = ballistic_gravity(gravity, floater);
     let product = X::mul(
         X::mul(X::load_i32(distance), gravity),
@@ -68,7 +64,7 @@ pub(crate) fn ballistic_launch_speed(
 /// Native execution: the arcing rows of `tools/spatial_oracle/walk_cell_range`
 /// run it inside InRange under Rules gravity 6, 6 with `Floater=`, -6 and 0,
 /// and at a zero distance.
-pub(crate) fn ballistic_can_reach(
+pub fn ballistic_can_reach(
     speed: i32,
     distance: i32,
     height: i32,

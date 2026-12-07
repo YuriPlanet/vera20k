@@ -139,7 +139,7 @@ fn stacking_motion_state(sim: &Simulation, id: u64) -> String {
         e.foot_speed,
         e.mission.current(),
         e.lifecycle.cell_marked(),
-        e.foot_occupation_enabled()
+        sim.entities().foot_occupation_enabled(id)
     )
 }
 

@@ -404,6 +404,7 @@ fn quick_match_start(frontend: &mut FrontendState, session: &MatchSession, name:
         .is_some_and(|human| human.name.eq_ignore_ascii_case(name));
     if !session.host()
         || !second
+        || crate::app::shell_wol::quick_match::awaiting_online_picks(frontend.wol.as_ref())
         || crate::app::shell_wol::lobby::member_count(frontend.wol.as_ref()) != 2
     {
         return;
@@ -507,7 +508,7 @@ fn guest_sink_tail(protocol: &mut Option<NetworkSetupProtocol>, session: &mut Ma
 /// RESIDUAL: the sink's `P%s` preview request to the first channel user and
 /// its 900-bucket repeat (`0x007A802B..0x007A80D7`) are not sent, and the
 /// host's `Z3` and `P` arms are not ported: the online lobby moves previews
-/// as map transfers (docs/lobby-protocol.md).
+/// as map transfers (docs/en/lobby-protocol.md).
 pub(super) fn options_preview(
     protocol: &mut Option<NetworkSetupProtocol>,
     session: &mut MatchSession,

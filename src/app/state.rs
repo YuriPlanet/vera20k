@@ -55,7 +55,7 @@ pub(crate) struct AppState {
     pub(crate) settings: crate::app::persistence::options_profile::RetailOptionsProfile,
     /// Single Player's Load Saved Game page and the saved-game loading box.
     pub(crate) saved_games: crate::app::saved_games_page::SavedGamesPage,
-    /// The external launch (docs/spawn.md) and the local result of its or
+    /// The external launch (docs/en/spawn.md) and the local result of its or
     /// an online lobby match's match.
     pub(crate) external_launch: crate::app::external_launch::ExternalLaunch,
     /// The loading screen: the loading attempt between the loader's steps.
@@ -93,6 +93,17 @@ pub(crate) struct AppState {
     pub(crate) shell_art: crate::app::frontend::shell_art::ShellArt,
 }
 
+/// VERA improvement (`[General] ResetScenarioScreenShake=`, default true) and
+/// NPatch (NPExt bug-fix changelog item 79, issue #2931): whether a scenario
+/// transition clears the residual screen shake offset. Defaults to `true` when
+/// no rules are loaded yet; setting `ResetScenarioScreenShake=no` runs gamemd's
+/// path unchanged (unless `NPatch=yes`).
+pub(crate) fn should_reset_scenario_screen_shake(
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+) -> bool {
+    rules.is_none_or(|rules| rules.npatch_fixes() || rules.general.reset_scenario_screen_shake)
+}
+
 /// Drop app-owned scenario-exit runtime and failure modal after a successful world replacement.
 /// Serialized HouseState owns SavourDelay and pending flags; ScenarioSession
 /// retains admitted requests. A saved frame cursor resumes its House wait
@@ -104,7 +115,7 @@ pub(crate) fn reset_scenario_exit_runtime(
     frontend: &mut crate::app::frontend::state::FrontendState,
     match_state: &mut crate::app::match_runtime::state::MatchState,
     audio: &mut crate::app::audio_runtime::AppAudioRuntime,
-    npatch: bool,
+    reset_screen_shake: bool,
 ) {
     match_state.scenario_outcome = None;
     match_state.scenario_exit = None;
@@ -117,12 +128,13 @@ pub(crate) fn reset_scenario_exit_runtime(
     crate::app::ui_modules::drop_modules(match_state);
     crate::app::lan_service::return_transport(frontend, match_state);
     audio.restore_sound_master();
-    // NPATCH (NPExt bug-fix changelog item 79, issue #2931): a mid-shake
+    // VERA improvement (`[General] ResetScenarioScreenShake=`, default true)
+    // and NPatch (NPExt bug-fix changelog item 79, issue #2931): a mid-shake
     // exit carries the offset into the next scenario, as native's Map
     // `+4`/`+8` only decays while battle input runs (`0x004F4BB0`). Clear it
     // at every transition. The caller reads the active rules before its
     // mutable borrows.
-    if npatch {
+    if reset_screen_shake {
         match_state
             .match_presentation
             .screen_shake
@@ -249,20 +261,26 @@ pub(crate) fn use_software_cursor(
     rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
 ) -> bool {
+    let in_game_shell = || {
+        crate::app::frontend::skirmish_shell_render::native_in_game_shell_active(
+            platform,
+            renderer,
+            shell_art,
+            frontend,
+            match_state,
+            rules,
+            settings,
+        )
+    };
     platform.owns_pointer()
         && !(frontend.screen == crate::ui::game_screen::GameScreen::MainMenu
             && frontend.main_menu_shell_error.is_some())
-        && match_state.match_presentation.software_cursor.is_some()
+        && (match_state.match_presentation.software_cursor.is_some()
+            || (match_state.match_presentation.ra2_shell_cursor.is_some()
+                && (frontend.screen != crate::ui::game_screen::GameScreen::InGame
+                    || in_game_shell())))
         && (!match_state.paused()
-            || crate::app::frontend::skirmish_shell_render::native_in_game_shell_active(
-                platform,
-                renderer,
-                shell_art,
-                frontend,
-                match_state,
-                rules,
-                settings,
-            )
+            || in_game_shell()
             || match_state
                 .match_presentation
                 .in_game_menu
@@ -365,7 +383,7 @@ pub(crate) fn sidebar_frame_for(
 /// draws. The app keeps its own process cell; a fresh install moves the
 /// bootstrap cursor into it and the scenario's simulation continues from
 /// there in a cell of its own (`Simulation::install_fresh_process_main`), so
-/// the two threads share no RNG (docs/sim-thread.md).
+/// the two threads share no RNG (docs/en/sim-thread.md).
 pub(crate) fn process_main_draws(
     frontend: &crate::sim::rng::MainRng,
 ) -> crate::sim::rng::MainRngDraws {
@@ -410,5 +428,26 @@ mod main_draw_tests {
         assert_eq!(retained.next_u32(), reference.next_u32());
         assert_eq!(installed.rng_state().main, world.logical_state());
         assert_eq!(installed.rng_state().scenario, scenario);
+    }
+
+    #[test]
+    fn reset_scenario_screen_shake_switch_honors_default_no_and_npatch() {
+        use super::should_reset_scenario_screen_shake;
+        use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+
+        assert!(
+            should_reset_scenario_screen_shake(None),
+            "no active rules defaults to clearing residual screen shake"
+        );
+        let default_rules = RuleSet::from_ini(&IniFile::from_str("[General]\n")).unwrap();
+        assert!(should_reset_scenario_screen_shake(Some(&default_rules)));
+
+        let mut stock_rules =
+            RuleSet::from_ini(&IniFile::from_str("[General]\nResetScenarioScreenShake=no\n"))
+                .unwrap();
+        assert!(!should_reset_scenario_screen_shake(Some(&stock_rules)));
+
+        stock_rules.set_npatch_fixes_for_test(true);
+        assert!(should_reset_scenario_screen_shake(Some(&stock_rules)));
     }
 }

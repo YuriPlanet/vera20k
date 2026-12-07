@@ -7,7 +7,7 @@
 //! `slave_manager_oracle_tests`; these pin how the steps compose over frames.
 
 use super::harvest_field_oracle_tests::registry;
-use super::slave_manager_oracle_tests::{SlaveScene, row_scene};
+use super::slave_manager_oracle_tests::{SlaveScene, row_scene, row_scene_edited};
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::components::NavTargetRef;
@@ -198,6 +198,7 @@ fn a_destroyed_refinery_frees_its_slaves_to_the_killer() {
         s.scene.sim.playfield_size_height(),
         &s.scene.sim.substrate.occupancy,
         &s.scene.sim.substrate.entities,
+        &s.scene.sim.bombs,
         &s.scene.sim.interner,
         &s.scene.sim.session,
         &s.scene.sim.houses,
@@ -213,6 +214,7 @@ fn a_destroyed_refinery_frees_its_slaves_to_the_killer() {
         s.scene.sim.playfield_size_height(),
         &s.scene.sim.substrate.occupancy,
         &s.scene.sim.substrate.entities,
+        &s.scene.sim.bombs,
         &s.scene.sim.interner,
         &s.scene.sim.session,
         &s.scene.sim.houses,
@@ -568,8 +570,13 @@ fn an_attacker_of_a_packing_refinery_takes_the_slave_miner() {
     attacker
         .attack_target
         .set_for_test(Some(TargetKind::Entity(refinery)));
-    attacker.passive_scan.timer_mut_for_test().arm(frame, 100);
-    let scan_timer = attacker.passive_scan.timer();
+    let scan = sim
+        .substrate
+        .entities
+        .passive_scan_mut_for_test(tank)
+        .unwrap();
+    scan.timer_mut_for_test().arm(frame, 100);
+    let scan_timer = scan.timer();
     sim.substrate
         .entities
         .get_mut(refinery)
@@ -624,7 +631,10 @@ fn an_attacker_of_a_packing_refinery_takes_the_slave_miner() {
     let delay = expected.next_range_u32_inclusive(4, 8);
     let mut rearmed = scan_timer;
     rearmed.arm(frame, delay);
-    assert_eq!(attacker.passive_scan.timer(), rearmed);
+    assert_eq!(
+        sim.substrate.entities.passive_scan(tank).unwrap().timer(),
+        rearmed
+    );
     assert_eq!(sim.scenario_rng.logical_state(), expected.logical_state());
 }
 
@@ -796,5 +806,154 @@ fn area_guard_starts_an_idle_slave_miners_hunt_at_once() {
         );
         let miner = s.scene.sim.substrate.entities.get(s.master).unwrap();
         assert!(miner.navigation.nav_com().is_some(), "human {human}");
+    }
+}
+
+/// Phobos P124 (`TemporalClass_Release_SlaveTargetFix`, `0x0071ADE4`):
+/// gamemd can crash when a Temporal weapon goes for a `Slaved=yes`
+/// infantryman, through a chain release whose link has no target left.
+/// VERA's ClearLinkedList skips that link's target and walks on. A Chrono
+/// Legionnaire warps a working slave out; in one game it erases it, in the
+/// other its master is destroyed mid-warp by the Legionnaire's own house, so
+/// the slave being warped passes to that house and is let go. Both play on
+/// without a dangling link or a half-warped slave. This shows the game;
+/// neither game reaches the target-less link itself, which
+/// `temporal::tests::a_chain_release_walks_past_links_whose_target_is_gone`
+/// drives.
+#[test]
+fn a_temporal_attack_on_a_slave_erases_it_or_lets_it_go_when_freed() {
+    for free_mid_warp in [false, true] {
+        let mut s = row_scene_edited(
+            &serde_json::json!({
+                "name": "temporal",
+                "manager_state": 0,
+                "nodes": [
+                    {"state": 0, "cell": [13, 13], "limbo": true},
+                    {"state": 0, "cell": [13, 13], "limbo": true},
+                ],
+                "ore": [
+                    [17, 13, 0, 0, 5], [18, 13, 0, 0, 5], [17, 14, 0, 0, 5],
+                    [18, 14, 0, 0, 5], [17, 12, 0, 0, 5], [18, 12, 0, 0, 5],
+                ],
+            }),
+            |text, _| {
+                *text = text.replacen(
+                    "[InfantryTypes]\n0=SLAV\n",
+                    "[InfantryTypes]\n0=SLAV\n1=CLEG\n",
+                    1,
+                );
+                *text = text.replacen(
+                    "[Warheads]\n0=KILLWH\n",
+                    "[Warheads]\n0=KILLWH\n1=ChronoBeam\n",
+                    1,
+                );
+                text.push_str(
+                    "[CLEG]\nStrength=125\nSpeed=4\nSight=6\n\
+                     Locomotor={4A582744-9839-11D1-B709-00A024DDAFD1}\nPrimary=NeutronRifle\n\
+                     [NeutronRifle]\nDamage=40\nROF=120\nRange=5\n\
+                     Projectile=InvisibleMedium\nWarhead=ChronoBeam\n\
+                     [InvisibleMedium]\nInviso=yes\n\
+                     [ChronoBeam]\nTemporal=yes\n\
+                     Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,0%\n",
+                );
+            },
+        );
+        *s.scene.sim.ore_growth_config = OreGrowthConfig::disabled();
+        s.scene.sim.session.game_options_mut_for_test().short_game = false;
+        let russians = s.scene.sim.interner.intern("Russians");
+        s.scene
+            .sim
+            .houses
+            .register(crate::sim::house_state::HouseState::new(
+                russians, 1, None, true, 0, 10,
+            ));
+        for _ in 0..21 {
+            frame(&mut s);
+        }
+        assert_eq!(node_states(&s), vec![SlaveState::Scanning; 2]);
+        let slave = s.slaves[&0];
+        let at = {
+            let entity = s.scene.sim.substrate.entities.get(slave).unwrap();
+            assert!(!entity.lifecycle.in_limbo(), "the slave is out working");
+            (entity.position.rx(), entity.position.ry())
+        };
+        let cleg = (2..6)
+            .find_map(|dy| {
+                s.scene
+                    .sim
+                    .spawn_object("CLEG", "Russians", at.0, at.1 + dy, 0, &s.scene.rules)
+            })
+            .expect("a Legionnaire near the slave");
+        let rules = s.scene.rules.clone();
+        assert!(s.scene.sim.apply_command(
+            "Russians",
+            &Command::Attack {
+                attacker_id: cleg,
+                target_id: slave,
+            },
+            Some(&rules),
+        ));
+        let warped = |s: &SlaveScene| {
+            s.scene
+                .sim
+                .substrate
+                .entities
+                .get(slave)
+                .is_some_and(|entity| entity.temporal.chain_head() == Some(cleg))
+        };
+        let mut warping = false;
+        for _ in 0..120 {
+            frame(&mut s);
+            if warped(&s) {
+                warping = true;
+                break;
+            }
+        }
+        assert!(warping, "the Legionnaire warps the slave");
+        if free_mid_warp {
+            let killer = s
+                .scene
+                .sim
+                .spawn_object("MTNK", "Russians", 10, 20, 0, &rules)
+                .expect("killer");
+            let master = s.master;
+            kill(&mut s, master, Some(killer));
+            let entity = s.scene.sim.substrate.entities.get(slave).unwrap();
+            assert_eq!(entity.owner(), russians, "the slave joins the killer");
+            assert_eq!(entity.seldom.slave.owner(), None);
+        }
+        for _ in 0..600 {
+            frame(&mut s);
+        }
+        let sim = &s.scene.sim;
+        let target = sim.substrate.entities.get(slave);
+        let erased = target.is_none_or(|entity| !entity.lifecycle.object_alive());
+        if free_mid_warp {
+            // Now the Legionnaire's own house's, the slave is let go, not
+            // erased, and holds no warp.
+            let entity = target.expect("the freed slave");
+            assert!(!erased, "the freed slave lives");
+            assert_eq!(entity.temporal.chain_head(), None);
+            assert!(!entity.is_warped_out());
+        } else {
+            assert!(erased, "the warp erases the slave");
+            // The manager no longer counts it as one of its slaves.
+            assert!(
+                !sim.substrate
+                    .entities
+                    .get(s.master)
+                    .unwrap()
+                    .slave_manager()
+                    .unwrap()
+                    .slaves()
+                    .any(|id| id == slave)
+            );
+        }
+        let attacker = sim.substrate.entities.get(cleg).unwrap();
+        assert!(attacker.lifecycle.object_alive());
+        assert!(
+            attacker.temporal.references().next().is_none(),
+            "free_mid_warp={free_mid_warp}: no link outlives the warp"
+        );
     }
 }

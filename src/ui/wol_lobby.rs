@@ -14,9 +14,9 @@ mod channels;
 mod player_card;
 mod popups;
 
-pub(crate) use channels::*;
-pub(crate) use player_card::*;
-pub(crate) use popups::*;
+pub use channels::*;
+pub use player_card::*;
+pub use popups::*;
 
 use vera20k_gui::{
     DialogId as GuiDialog, DialogKind, Gui, InputEvent, NodeId, NodeKind, NodeSpec, Prop, Value,
@@ -36,46 +36,46 @@ use crate::util::time::Instant;
 use vera20k_gui::shell::list::ListMetrics;
 use vera20k_gui::shell::new_edit::NewEdit;
 
-pub(crate) const DIALOG: DialogResourceId = DialogResourceId(0x0113);
+pub const DIALOG: DialogResourceId = DialogResourceId(0x0113);
 
-pub(crate) const CREATE: u16 = 0x62B;
-pub(crate) const JOIN: u16 = 0x62D;
-pub(crate) const BUDDY: u16 = 0x689;
-pub(crate) const CLAN: u16 = 0x688;
-pub(crate) const TOURNAMENT: u16 = 0x7A3;
-pub(crate) const NEWS: u16 = 0x7A6;
-pub(crate) const OPTIONS: u16 = 0x61F;
-pub(crate) const PAGE_BUTTON: u16 = 0x5C2;
+pub const CREATE: u16 = 0x62B;
+pub const JOIN: u16 = 0x62D;
+pub const BUDDY: u16 = 0x689;
+pub const CLAN: u16 = 0x688;
+pub const TOURNAMENT: u16 = 0x7A3;
+pub const NEWS: u16 = 0x7A6;
+pub const OPTIONS: u16 = 0x61F;
+pub const PAGE_BUTTON: u16 = 0x5C2;
 /// The online page's Quick Match: the welcome's control.
-pub(crate) const QUICK_MATCH: u16 = crate::ui::wol_shell::QUICK_MATCH;
-pub(crate) const BACK: u16 = 0x686;
+pub const QUICK_MATCH: u16 = crate::ui::wol_shell::QUICK_MATCH;
+pub const BACK: u16 = 0x686;
 /// VERA: Back to Room, while this player visits the lobby from a game room.
-pub(crate) const BACK_TO_ROOM: u16 = 0x7E30;
+pub const BACK_TO_ROOM: u16 = 0x7E30;
 /// VERA: the online page's button between its games and its chat with the
 /// player list ([`LobbyView`]).
-pub(crate) const VIEW: u16 = 0x7E3A;
+pub const VIEW: u16 = 0x7E3A;
 /// VERA: the games view's filter row under the list: the room search and
 /// the Hide Full and Hide Locked checkboxes ([`RoomFilter`]).
-pub(crate) const SEARCH: u16 = 0x7E3C;
-pub(crate) const HIDE_FULL: u16 = 0x7E3D;
-pub(crate) const HIDE_LOCKED: u16 = 0x7E3E;
-pub(crate) const REFRESH: u16 = 0x55D;
-pub(crate) const EMOTE: u16 = 0x3ED;
-pub(crate) const LOBBIES: u16 = 0x53D;
-pub(crate) const GAMES: u16 = 0x6EE;
-pub(crate) const PLAYERS: u16 = 0x53E;
-pub(crate) const CHAT_LOG: u16 = 0x53F;
-pub(crate) const CHAT: u16 = 0x540;
-pub(crate) const OBSERVER_IMAGE: u16 = 0x75F;
-pub(crate) const OBSERVER_TOGGLE: u16 = 0x760;
-pub(crate) const SORT_ALPHA: u16 = 0x765;
-pub(crate) const SORT_PING: u16 = 0x766;
-pub(crate) const SORT_RESLOCK: u16 = 0x767;
-pub(crate) const SORT_PASSWORD: u16 = 0x768;
-pub(crate) const SORT_GAMETYPE: u16 = 0x769;
-pub(crate) const PLAYER_SORT_ALPHA: u16 = 0x76A;
-pub(crate) const PLAYER_SORT_RANK: u16 = 0x76B;
-pub(crate) const PLAYER_SORT_CLAN: u16 = 0x76C;
+pub const SEARCH: u16 = 0x7E3C;
+pub const HIDE_FULL: u16 = 0x7E3D;
+pub const HIDE_LOCKED: u16 = 0x7E3E;
+pub const REFRESH: u16 = 0x55D;
+pub const EMOTE: u16 = 0x3ED;
+pub const LOBBIES: u16 = 0x53D;
+pub const GAMES: u16 = 0x6EE;
+pub const PLAYERS: u16 = 0x53E;
+pub const CHAT_LOG: u16 = 0x53F;
+pub const CHAT: u16 = 0x540;
+pub const OBSERVER_IMAGE: u16 = 0x75F;
+pub const OBSERVER_TOGGLE: u16 = 0x760;
+pub const SORT_ALPHA: u16 = 0x765;
+pub const SORT_PING: u16 = 0x766;
+pub const SORT_RESLOCK: u16 = 0x767;
+pub const SORT_PASSWORD: u16 = 0x768;
+pub const SORT_GAMETYPE: u16 = 0x769;
+pub const PLAYER_SORT_ALPHA: u16 = 0x76A;
+pub const PLAYER_SORT_RANK: u16 = 0x76B;
+pub const PLAYER_SORT_CLAN: u16 = 0x76C;
 
 /// The modern lobby lists names and ping, and with its one chat lobby it
 /// shows no lobby list; legacy service-only columns and the list stay
@@ -100,7 +100,7 @@ const fn button(
 
 /// The right column: eight top-list buttons (`0x0060B000`) and Back
 /// (`0x0060B350`). Join is created `WS_DISABLED`.
-pub(crate) const PAGE: MenuPageSpec = MenuPageSpec {
+pub const PAGE: MenuPageSpec = MenuPageSpec {
     dialog: DIALOG,
     title_key: "GUI:CustomMatch",
     stacked: &[
@@ -139,7 +139,7 @@ const ONLINE_PAGE: MenuPageSpec = MenuPageSpec {
 };
 
 /// The online page while this player visits the lobby from a game room
-/// (docs/lobby-protocol.md "Visiting the lobby"): Join Game, which leaves
+/// (docs/en/lobby-protocol.md "Visiting the lobby"): Join Game, which leaves
 /// that room, Options, Back to Room and the view button. Its Back goes back
 /// to the room too, so it says nothing of the online menu.
 const ONLINE_VISIT_PAGE: MenuPageSpec = MenuPageSpec {
@@ -156,12 +156,12 @@ const ONLINE_VISIT_PAGE: MenuPageSpec = MenuPageSpec {
 /// Record `+0xD5`: the retail page's top panel holds the lobby list. The
 /// online page shows no list, so it keeps the family's warning monitor
 /// there, as the other online pages do.
-pub(crate) fn keeps_top_panel(page: &MenuPageSpec) -> bool {
+pub fn keeps_top_panel(page: &MenuPageSpec) -> bool {
     *page != ONLINE_PAGE && *page != ONLINE_VISIT_PAGE
 }
 
 /// The game list's header buttons and the player list's, with captions.
-pub(crate) const SORT_BUTTONS: [(u16, &str); 8] = [
+pub const SORT_BUTTONS: [(u16, &str); 8] = [
     (SORT_GAMETYPE, "GUI:GamesortGametype"),
     (SORT_PASSWORD, "GUI:GamesortPassword"),
     (SORT_RESLOCK, "GUI:GamesortReslock"),
@@ -174,7 +174,7 @@ pub(crate) const SORT_BUTTONS: [(u16, &str); 8] = [
 
 /// The image buttons' PCX faces set at `0x497`: released (`0x49C`), then
 /// pressed (`0x4AA`).
-pub(crate) const IMAGE_BUTTONS: [(u16, &str, &str); 5] = [
+pub const IMAGE_BUTTONS: [(u16, &str, &str); 5] = [
     (EMOTE, "wodact.pcx", "wouact.pcx"),
     (REFRESH, "wouref.pcx", "wodref.pcx"),
     (SORT_GAMETYPE, "woluclan.pcx", "woldclan.pcx"),
@@ -198,7 +198,7 @@ const DIGITS: [&str; 10] = [
 
 /// Every PCX the lobby's children and list columns draw: the image buttons'
 /// faces, the list icons, the rank digits, co-op and the badges.
-pub(crate) fn pcx_files() -> Vec<&'static str> {
+pub fn pcx_files() -> Vec<&'static str> {
     let faces = IMAGE_BUTTONS.iter().flat_map(|(_, up, down)| [*up, *down]);
     let icons = [
         "gt18.pcx",
@@ -222,26 +222,26 @@ pub(crate) fn pcx_files() -> Vec<&'static str> {
 /// List column stops (`0x4A6` at `0x497`): the game list's name column
 /// x=0x35 (0x93 wide), type 2, password 0x13, ping 200 and limit 0x24; the
 /// player list's name x=0x4E (0xA2 wide), op/voice 2 and clan tag 0xAA.
-pub(crate) const GAME_NAME_X: i32 = 0x35;
-pub(crate) const GAME_NAME_W: i32 = 0x93;
-pub(crate) const GAME_TYPE_X: i32 = 2;
-pub(crate) const GAME_PASSWORD_X: i32 = 0x13;
-pub(crate) const GAME_LIMIT_X: i32 = 0x24;
-pub(crate) const GAME_PING_X: i32 = 200;
-pub(crate) const PLAYER_NAME_X: i32 = 0x4E;
-pub(crate) const PLAYER_NAME_W: i32 = 0xA2;
-pub(crate) const PLAYER_ICON_X: i32 = 2;
-pub(crate) const PLAYER_CLAN_X: i32 = 0xAA;
+pub const GAME_NAME_X: i32 = 0x35;
+pub const GAME_NAME_W: i32 = 0x93;
+pub const GAME_TYPE_X: i32 = 2;
+pub const GAME_PASSWORD_X: i32 = 0x13;
+pub const GAME_LIMIT_X: i32 = 0x24;
+pub const GAME_PING_X: i32 = 200;
+pub const PLAYER_NAME_X: i32 = 0x4E;
+pub const PLAYER_NAME_W: i32 = 0xA2;
+pub const PLAYER_ICON_X: i32 = 2;
+pub const PLAYER_CLAN_X: i32 = 0xAA;
 /// The player list's high-score cells: the rank's hundreds, tens and ones
 /// digits, the co-op image and the badge; and the ladder rank's text.
-pub(crate) const PLAYER_DIGIT_X: [i32; 3] = [0x12, 0x1A, 0x22];
-pub(crate) const PLAYER_COOP_X: i32 = 0x2C;
-pub(crate) const PLAYER_BADGE_X: i32 = 0x3D;
-pub(crate) const PLAYER_RANK_X: i32 = 0xF0;
+pub const PLAYER_DIGIT_X: [i32; 3] = [0x12, 0x1A, 0x22];
+pub const PLAYER_COOP_X: i32 = 0x2C;
+pub const PLAYER_BADGE_X: i32 = 0x3D;
+pub const PLAYER_RANK_X: i32 = 0xF0;
 
 /// Executed `0x6040B0` help of `0x113`. The lists answer through `0x4E9`
 /// instead (`0x00780E30`, `0x00781090`); the app adapter builds those.
-pub(crate) fn tooltip_key(control: u16, page: &MenuPageSpec) -> Option<&'static str> {
+pub fn tooltip_key(control: u16, page: &MenuPageSpec) -> Option<&'static str> {
     if let Some(spec) = page.button(control) {
         return Some(spec.tooltip_key);
     }
@@ -270,25 +270,25 @@ pub(crate) fn tooltip_key(control: u16, page: &MenuPageSpec) -> Option<&'static 
 /// The list headings `GUI:OpenGames` and `GUI:Players` (template statics
 /// `0xFFFF`), and the modern lobby's right-aligned `GUI:Observe` before the
 /// checkbox; the retail dialog has no caption there.
-pub(crate) const LABELS: [(u16, &str); 2] = [(0xFF00, "GUI:OpenGames"), (0xFF01, "GUI:Players")];
-pub(crate) const OBSERVER_CAPTION: u16 = 0xFF02;
+pub const LABELS: [(u16, &str); 2] = [(0xFF00, "GUI:OpenGames"), (0xFF01, "GUI:Players")];
+pub const OBSERVER_CAPTION: u16 = 0xFF02;
 
 /// `0x113`'s executed relayout (`0x60AAB0 -> 0x60C540 -> 0x60C4A0 ->
 /// 0x60C0C0`, `tools/storage_oracle/wol_shell.json`): the body keeps its
 /// template windows at every size; heading, lobby list and status line
 /// anchor.
 #[derive(Debug, Clone)]
-pub(crate) struct WolLobbyLayout {
-    pub(crate) page: MenuPageLayout,
-    pub(crate) rects: RectTable,
+pub struct WolLobbyLayout {
+    pub page: MenuPageLayout,
+    pub rects: RectTable,
     /// VERA: what the online page's games view hides of its chat, the log
     /// and the edit, on their chat-view places ([`show_view`]): they keep
     /// their scroll and text across the swap but take no pointer.
-    pub(crate) kept: RectTable,
+    pub kept: RectTable,
 }
 
 impl WolLobbyLayout {
-    pub(crate) fn new(width: i32, height: i32, scale: ShellScale, spec: &MenuPageSpec) -> Self {
+    pub fn new(width: i32, height: i32, scale: ShellScale, spec: &MenuPageSpec) -> Self {
         let (page, rects) = layout_data::menu_page(spec, "0x113", scale, width, height);
         Self {
             page,
@@ -300,7 +300,7 @@ impl WolLobbyLayout {
     /// VERA: this page, laid out on [`crate::ui::shell::menu_page::wide_scale`],
     /// as a wide one, its controls in the middle of the space left of the
     /// panel.
-    pub(crate) fn widened(self) -> Self {
+    pub fn widened(self) -> Self {
         let page = self.page.widened();
         let rects = self.rects.placed(|rect| page.wide_shifted(rect));
         let kept = self.kept.placed(|rect| page.wide_shifted(rect));
@@ -308,13 +308,13 @@ impl WolLobbyLayout {
     }
 
     /// The child's window; a child the page hides has none.
-    pub(crate) fn control_rect(&self, id: u16) -> Option<RectPx> {
+    pub fn control_rect(&self, id: u16) -> Option<RectPx> {
         self.page.button_rect(id).or_else(|| self.rects.get(id))
     }
 
     /// The header buttons the page shows, with their windows.
     #[cfg(test)]
-    pub(crate) fn sort_buttons(&self) -> impl Iterator<Item = (u16, RectPx)> + '_ {
+    pub fn sort_buttons(&self) -> impl Iterator<Item = (u16, RectPx)> + '_ {
         SORT_BUTTONS
             .iter()
             .filter_map(|(id, _)| Some((*id, self.rects.get(*id)?)))
@@ -368,26 +368,26 @@ fn show_view(layout: &mut WolLobbyLayout, view: LobbyView, width: i32, height: i
 
 /// One player-list row (`0x00783C80`, chat lobby).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct WolPlayerRow {
-    pub(crate) name: String,
+pub struct WolPlayerRow {
+    pub name: String,
     /// `woloper.pcx` with `TXT_OPER`, else `wolvoice.pcx` with `TXT_VOICE`.
-    pub(crate) icon: Option<(&'static str, &'static str)>,
+    pub icon: Option<(&'static str, &'static str)>,
     /// `"[%hs]"` of the tag, with the clan name as its tooltip.
-    pub(crate) clan: Option<(String, String)>,
+    pub clan: Option<(String, String)>,
     /// `"%d"` of the ladder rank, when the ladder table holds the user.
-    pub(crate) rank: Option<String>,
+    pub rank: Option<String>,
     /// The high-score record's images and their x, when the high-score
     /// table holds the user.
-    pub(crate) score_icons: Vec<(&'static str, i32)>,
+    pub score_icons: Vec<(&'static str, i32)>,
 }
 
 /// A high-score record's fields the player list reads (`+0x0C` points,
 /// `+0x10` rank, `+0x14` co-op campaigns), compared unsigned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct PlayerScore {
-    pub(crate) points: u32,
-    pub(crate) rank: u32,
-    pub(crate) coop: u32,
+pub struct PlayerScore {
+    pub points: u32,
+    pub rank: u32,
+    pub coop: u32,
 }
 
 /// `0x00783B80`'s badges, highest first: the high-score points each starts
@@ -406,7 +406,7 @@ const BADGES: [(u32, &str, &str); 10] = [
 ];
 
 /// `0x00783B80`: the badge of the high-score points.
-pub(crate) fn badge(points: u32) -> &'static str {
+pub fn badge(points: u32) -> &'static str {
     BADGES
         .iter()
         .find(|(from, ..)| points >= *from)
@@ -414,12 +414,12 @@ pub(crate) fn badge(points: u32) -> &'static str {
 }
 
 /// Every badge's PCX, highest first.
-pub(crate) fn badge_files() -> impl Iterator<Item = &'static str> {
+pub fn badge_files() -> impl Iterator<Item = &'static str> {
     BADGES.iter().map(|(_, file, _)| *file)
 }
 
 /// The text key of the badge drawn from `file`.
-pub(crate) fn badge_name_key(file: &str) -> Option<&'static str> {
+pub fn badge_name_key(file: &str) -> Option<&'static str> {
     BADGES
         .iter()
         .find(|(_, pcx, _)| *pcx == file)
@@ -430,7 +430,7 @@ pub(crate) fn badge_name_key(file: &str) -> Option<&'static str> {
 /// digits (`0x00783A90`, `number<d>.pcx`) for a rank below 1000, hundreds
 /// from 100 and tens from 10; `cooperat.pcx` once the co-op bits hold every
 /// one of the `campaigns` CoopCampMD campaigns (`0x0049E4F0`); the badge.
-pub(crate) fn score_icons(score: PlayerScore, campaigns: u32) -> Vec<(&'static str, i32)> {
+pub fn score_icons(score: PlayerScore, campaigns: u32) -> Vec<(&'static str, i32)> {
     let rank = score.rank;
     let mut icons = Vec::with_capacity(5);
     if rank < 1000 {
@@ -455,7 +455,7 @@ pub(crate) fn score_icons(score: PlayerScore, campaigns: u32) -> Vec<(&'static s
 impl WolPlayerRow {
     /// `rank` is the ladder record's rank; `score_icons` come from
     /// [`score_icons`].
-    pub(crate) fn from_member(
+    pub fn from_member(
         member: &WolMember,
         rank: Option<i32>,
         score_icons: Vec<(&'static str, i32)>,
@@ -479,7 +479,7 @@ impl WolPlayerRow {
 
 /// What one lobby interaction asks the app's lobby owner to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum WolLobbyAction {
+pub enum WolLobbyAction {
     Create,
     Join,
     Back,
@@ -522,7 +522,7 @@ pub(crate) enum WolLobbyAction {
 /// What one input asks of the app, in order: a control's cue comes before
 /// what it did.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum WolLobbyEffect {
+pub enum WolLobbyEffect {
     Cue(PageCue),
     Action(WolLobbyAction),
     /// VERA's player card opened on the player.
@@ -539,7 +539,7 @@ pub(crate) enum WolLobbyEffect {
 /// button ([`VIEW`]) swaps them for the chat with the player list. The
 /// retail page shows everything at once.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) enum LobbyView {
+pub enum LobbyView {
     #[default]
     Games,
     Chat,
@@ -549,13 +549,13 @@ pub(crate) enum LobbyView {
 /// them. The app's lobby owner keeps them for the run; the search is the
 /// page's own edit ([`WolLobbyState::search_text`]).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct RoomFilter {
-    pub(crate) hide_full: bool,
-    pub(crate) hide_locked: bool,
+pub struct RoomFilter {
+    pub hide_full: bool,
+    pub hide_locked: bool,
 }
 
 impl RoomFilter {
-    pub(crate) fn checked(&self, control: u16) -> bool {
+    pub fn checked(&self, control: u16) -> bool {
         match control {
             HIDE_FULL => self.hide_full,
             HIDE_LOCKED => self.hide_locked,
@@ -563,7 +563,7 @@ impl RoomFilter {
         }
     }
 
-    pub(crate) fn toggle(&mut self, control: u16) {
+    pub fn toggle(&mut self, control: u16) {
         match control {
             HIDE_FULL => self.hide_full = !self.hide_full,
             HIDE_LOCKED => self.hide_locked = !self.hide_locked,
@@ -574,7 +574,7 @@ impl RoomFilter {
     /// Whether the list shows `row`. A full room or match, or one the player
     /// may not watch, is the greyed row, a room with a password the keyed
     /// one. `search`, already lowercase, is part of the row's heading or tag.
-    pub(crate) fn shows(&self, row: &WolGameRow, search: &str) -> bool {
+    pub fn shows(&self, row: &WolGameRow, search: &str) -> bool {
         let found = |text: &str| text.to_lowercase().contains(search);
         !(self.hide_full && row.greyed)
             && !(self.hide_locked && row.keyed)
@@ -589,7 +589,7 @@ const SEARCH_LIMIT: usize = 32;
 /// lobby's widget tree. The tree is the lobby's own: the shell stack resets
 /// around the lobby's boxes, pages and Options, and the dialog keeps its
 /// lists' selection and scroll and its chat text across them.
-pub(crate) struct WolLobbyState {
+pub struct WolLobbyState {
     modern: bool,
     /// VERA: this player visits the lobby from a game room
     /// ([`Self::set_visiting`]).
@@ -601,17 +601,17 @@ pub(crate) struct WolLobbyState {
     unread: u32,
     /// The transcript `0x53F` shows; the widget tree owns the chat edit and
     /// VERA's room search.
-    pub(crate) chat: LanChatState,
-    pub(crate) lobby_rows: Vec<WolLobbyRow>,
-    pub(crate) game_rows: Vec<WolGameRow>,
-    pub(crate) player_rows: Vec<WolPlayerRow>,
+    pub chat: LanChatState,
+    pub lobby_rows: Vec<WolLobbyRow>,
+    pub game_rows: Vec<WolGameRow>,
+    pub player_rows: Vec<WolPlayerRow>,
     /// `[0xB77E78]`: the game name the last selection admitted.
-    pub(crate) admitted_name: Option<String>,
+    pub admitted_name: Option<String>,
     /// `[0x84A23C]`: the row index of the last Join (initially -1).
-    pub(crate) join_row: Option<usize>,
-    pub(crate) popup: Option<WolLobbyPopup>,
+    pub join_row: Option<usize>,
+    pub popup: Option<WolLobbyPopup>,
     /// VERA's player card over the modern lobby, and its modal dialog.
-    pub(crate) card: Option<WolPlayerCard>,
+    pub card: Option<WolPlayerCard>,
     card_dialog: Option<(GuiDialog, NodeId)>,
     gui: Gui,
     page: GuiDialog,
@@ -685,7 +685,7 @@ fn page_spec() -> NodeSpec {
 }
 
 impl WolLobbyState {
-    pub(crate) fn new(observer: bool, modern: bool) -> Self {
+    pub fn new(observer: bool, modern: bool) -> Self {
         let mut gui = Gui::new(160);
         let (time, width, height) = crate::ui::shell::controller::host_double_click_limits();
         gui.set_double_click(time.as_millis() as u64, width, height);
@@ -751,11 +751,11 @@ impl WolLobbyState {
     }
 
     /// The lobby's widget tree: the page, the card and the popup.
-    pub(crate) fn gui(&self) -> &Gui {
+    pub fn gui(&self) -> &Gui {
         &self.gui
     }
 
-    pub(crate) fn node(&self, id: u16) -> Option<NodeId> {
+    pub fn node(&self, id: u16) -> Option<NodeId> {
         self.find(id).map(|(_, node)| node)
     }
 
@@ -780,7 +780,7 @@ impl WolLobbyState {
     }
 
     /// Edit `id` as its NewEdit (caret in UTF-16 units).
-    pub(crate) fn edit(&self, id: u16) -> NewEdit {
+    pub fn edit(&self, id: u16) -> NewEdit {
         self.node(id).map_or_else(Default::default, |node| {
             self.gui.edit_state(node).unwrap_or_default()
         })
@@ -793,13 +793,13 @@ impl WolLobbyState {
         }
     }
 
-    pub(crate) fn enabled(&self, control: u16) -> bool {
+    pub fn enabled(&self, control: u16) -> bool {
         self.flag(control, Prop::Enabled) != Some(false)
             && (!self.modern || !LEGACY_CONTROLS.contains(&control))
             && (PAGE.button(control).is_none() || self.page_spec().button(control).is_some())
     }
 
-    pub(crate) fn page_spec(&self) -> &'static MenuPageSpec {
+    pub fn page_spec(&self) -> &'static MenuPageSpec {
         match (self.modern, self.visiting) {
             (true, true) => &ONLINE_VISIT_PAGE,
             (true, false) => &ONLINE_PAGE,
@@ -809,33 +809,33 @@ impl WolLobbyState {
 
     /// This player visits the lobby from a game room: the page offers Back
     /// to Room.
-    pub(crate) fn set_visiting(&mut self, visiting: bool) {
+    pub fn set_visiting(&mut self, visiting: bool) {
         self.visiting = visiting;
     }
 
-    pub(crate) fn is_modern(&self) -> bool {
+    pub fn is_modern(&self) -> bool {
         self.modern
     }
 
     /// VERA: the chat and its edit show: always on the retail page, on the
     /// online page in its chat view.
-    pub(crate) fn shows_chat(&self) -> bool {
+    pub fn shows_chat(&self) -> bool {
         !self.modern || self.view == LobbyView::Chat
     }
 
     /// The page edit that takes the keys: the chat edit, or VERA's room
     /// search while the online page's games show.
-    pub(crate) fn view_edit(&self) -> u16 {
+    pub fn view_edit(&self) -> u16 {
         if self.shows_chat() { CHAT } else { SEARCH }
     }
 
     /// VERA: the room search in lowercase, for [`RoomFilter::shows`].
-    pub(crate) fn search_text(&self) -> String {
+    pub fn search_text(&self) -> String {
         String::from_utf16_lossy(&self.edit(SEARCH).units).to_lowercase()
     }
 
     /// VERA: Hide Full and Hide Locked show the lobby owner's filter.
-    pub(crate) fn set_filter(&mut self, filter: RoomFilter) {
+    pub fn set_filter(&mut self, filter: RoomFilter) {
         for id in [HIDE_FULL, HIDE_LOCKED] {
             self.set(id, Prop::Checked, Value::Bool(filter.checked(id)));
         }
@@ -843,7 +843,7 @@ impl WolLobbyState {
 
     /// VERA: a chat message arrived; the view button counts it while the
     /// games show.
-    pub(crate) fn chat_arrived(&mut self) {
+    pub fn chat_arrived(&mut self) {
         if !self.shows_chat() {
             self.unread = self.unread.saturating_add(1);
         }
@@ -851,7 +851,7 @@ impl WolLobbyState {
 
     /// VERA: the view button's caption names the view it shows next, with
     /// the messages that arrived while the games showed.
-    pub(crate) fn view_caption(&self) -> String {
+    pub fn view_caption(&self) -> String {
         match self.view {
             LobbyView::Chat => crate::i18n::tr("VERA:LobbyGames"),
             LobbyView::Games if self.unread > 0 => {
@@ -862,7 +862,7 @@ impl WolLobbyState {
     }
 
     /// VERA: the view button's status help.
-    pub(crate) fn view_help_key(&self) -> &'static str {
+    pub fn view_help_key(&self) -> &'static str {
         match self.view {
             LobbyView::Games => "VERA:LobbyChatHelp",
             LobbyView::Chat => "VERA:LobbyGamesHelp",
@@ -887,13 +887,13 @@ impl WolLobbyState {
         }
     }
 
-    pub(crate) fn layout(&self, width: i32, height: i32, scale: ShellScale) -> WolLobbyLayout {
+    pub fn layout(&self, width: i32, height: i32, scale: ShellScale) -> WolLobbyLayout {
         self.layout_of(self.view, width, height, scale)
     }
 
     /// VERA: the page as its chat view lays it out, whichever view shows:
     /// the chat's messages wrap to that log's width.
-    pub(crate) fn chat_layout(&self, width: i32, height: i32, scale: ShellScale) -> WolLobbyLayout {
+    pub fn chat_layout(&self, width: i32, height: i32, scale: ShellScale) -> WolLobbyLayout {
         self.layout_of(LobbyView::Chat, width, height, scale)
     }
 
@@ -917,7 +917,7 @@ impl WolLobbyState {
     /// Puts the page's children on `layout` with their row counts; the
     /// lists keep their selection and top within range (`0x4C5`-style
     /// reconcile), and the transcript shows from its own top row.
-    pub(crate) fn sync(&mut self, layout: &WolLobbyLayout) {
+    pub fn sync(&mut self, layout: &WolLobbyLayout) {
         self.scale = layout.page.scale;
         self.gui.set_dialog_scale(self.page, self.scale);
         let root = self.page_root();
@@ -971,14 +971,14 @@ impl WolLobbyState {
     }
 
     /// The row of list `id` under `(x, y)`.
-    pub(crate) fn row_at(&self, id: u16, x: i32, y: i32) -> Option<usize> {
+    pub fn row_at(&self, id: u16, x: i32, y: i32) -> Option<usize> {
         self.gui
             .list_row_at(self.gui.find_id(self.page_root(), id.into())?, x, y)
     }
 
     /// NewEdit keeps each edit's caret in view (`measure`: text widths in
     /// the authored pixels).
-    pub(crate) fn scroll_edits(&mut self, measure: &dyn Fn(&str) -> u32) {
+    pub fn scroll_edits(&mut self, measure: &dyn Fn(&str) -> u32) {
         for id in [CHAT, SEARCH, POPUP_PASSWORD, CREATE_NAME] {
             if let Some(node) = self.node(id) {
                 let _ = self.gui.keep_caret_in_view(node, measure);
@@ -989,7 +989,7 @@ impl WolLobbyState {
     /// `SetFocus` on the chat edit `0x540` (VERA: the room search while the
     /// online page's games show): its caret blink restarts. VERA's two edits
     /// share one blink, so the view button's swap keeps its phase.
-    pub(crate) fn refocus_chat(&mut self) {
+    pub fn refocus_chat(&mut self) {
         let now = self.now();
         let root = self.page_root();
         let other = match self.view_edit() {
@@ -1006,7 +1006,7 @@ impl WolLobbyState {
         }
     }
 
-    pub(crate) fn set_enabled(&mut self, control: u16, enabled: bool) {
+    pub fn set_enabled(&mut self, control: u16, enabled: bool) {
         self.set(control, Prop::Enabled, Value::Bool(enabled));
     }
 
@@ -1014,7 +1014,7 @@ impl WolLobbyState {
     /// takes the lobby and game lists along. Create/Join turn the commands
     /// off; a chat lobby switch turns the lists off too, and `0x007A5E40`
     /// back on once the lobby joined.
-    pub(crate) fn set_commands(&mut self, on: bool, join: bool, lists: bool) {
+    pub fn set_commands(&mut self, on: bool, join: bool, lists: bool) {
         let lists = [LOBBIES, GAMES].into_iter().filter(|_| lists);
         for control in lists
             .chain(self.page_spec().buttons().map(|b| b.id))
@@ -1032,20 +1032,20 @@ impl WolLobbyState {
     }
 
     /// The chat caret shows: no popup, and the blink's shown half.
-    pub(crate) fn caret_visible(&self) -> bool {
+    pub fn caret_visible(&self) -> bool {
         self.popup.is_none() && self.chat_blink()
     }
 
     /// The popup edit `id`'s caret shows: it has the popup's focus, on the
     /// chat edit's blink phase (the popups never restart it).
-    pub(crate) fn popup_caret_visible(&self, id: u16) -> bool {
+    pub fn popup_caret_visible(&self, id: u16) -> bool {
         self.node(id)
             .is_some_and(|node| self.gui.focus() == Some(node))
             && self.chat_blink()
     }
 
     /// The control under the pointer in the top dialog.
-    pub(crate) fn hovered(&self) -> Option<u16> {
+    pub fn hovered(&self) -> Option<u16> {
         self.gui
             .id_of(self.gui.hovered()?)
             .and_then(|id| u16::try_from(id).ok())
@@ -1053,7 +1053,7 @@ impl WolLobbyState {
 
     /// The pointer left the window, a box took it or the page slides out:
     /// every capture and hover ends (a held scroll arrow lets go).
-    pub(crate) fn release_buttons(&mut self) {
+    pub fn release_buttons(&mut self) {
         let up = InputEvent::PointerUp {
             x: i32::MIN / 2,
             y: i32::MIN / 2,
@@ -1065,24 +1065,24 @@ impl WolLobbyState {
     }
 
     /// `[0xAC10C8]`'s view; the multiplayer preference owner keeps it.
-    pub(crate) fn observer(&self) -> bool {
+    pub fn observer(&self) -> bool {
         self.flag(OBSERVER_TOGGLE, Prop::Checked) == Some(true)
     }
 
-    pub(crate) fn set_observer(&mut self, observer: bool) {
+    pub fn set_observer(&mut self, observer: bool) {
         for id in [OBSERVER_TOGGLE, OBSERVER_IMAGE] {
             self.set(id, Prop::Checked, Value::Bool(observer));
         }
     }
 
     /// List `id`'s first shown row (the transcript's follows new lines).
-    pub(crate) fn list_top(&self, id: u16) -> usize {
+    pub fn list_top(&self, id: u16) -> usize {
         self.top(id)
     }
 
     /// Adds a line to the transcript `0x53F`, wrapped to `width`; its list
     /// keeps the view ([`vera20k_gui::Gui::log_rows`]).
-    pub(crate) fn append_chat(
+    pub fn append_chat(
         &mut self,
         line: crate::ui::lan_shell::LanChatLine,
         width: i32,
@@ -1094,7 +1094,7 @@ impl WolLobbyState {
     }
 
     /// List `id` in `rect` with `count` rows, as it shows.
-    pub(crate) fn shown_geometry(
+    pub fn shown_geometry(
         &self,
         id: u16,
         rect: RectPx,
@@ -1109,11 +1109,11 @@ impl WolLobbyState {
         )
     }
 
-    pub(crate) fn selected_row(&self, list: u16) -> Option<usize> {
+    pub fn selected_row(&self, list: u16) -> Option<usize> {
         usize::try_from(self.int(list, Prop::Selected)?).ok()
     }
 
-    pub(crate) fn select_row(&mut self, list: u16, row: Option<usize>) {
+    pub fn select_row(&mut self, list: u16, row: Option<usize>) {
         self.set(
             list,
             Prop::Selected,
@@ -1125,14 +1125,14 @@ impl WolLobbyState {
         self.int(list, Prop::Top).unwrap_or(0).max(0) as usize
     }
 
-    pub(crate) fn selected_game(&self) -> Option<&WolGameRow> {
+    pub fn selected_game(&self) -> Option<&WolGameRow> {
         self.selected_row(GAMES)
             .and_then(|row| self.game_rows.get(row))
     }
 
     /// `0x00781480`: the rows replaced, the selection and the top row found
     /// again by name (`0x4C5`), or cleared.
-    pub(crate) fn replace_games(&mut self, rows: Vec<WolGameRow>) {
+    pub fn replace_games(&mut self, rows: Vec<WolGameRow>) {
         let selected = self.selected_game().map(|row| row.name.clone());
         let top = self
             .game_rows
@@ -1155,7 +1155,7 @@ impl WolLobbyState {
     }
 
     /// `0x007806C0`: the current channel's row is selected.
-    pub(crate) fn replace_lobbies(&mut self, rows: Vec<WolLobbyRow>, current: Option<&str>) {
+    pub fn replace_lobbies(&mut self, rows: Vec<WolLobbyRow>, current: Option<&str>) {
         let top = self
             .lobby_rows
             .get(self.top(LOBBIES))
@@ -1178,7 +1178,7 @@ impl WolLobbyState {
 
     /// WOL `0x00783C80` saves selected names before `LB_RESETCONTENT` and
     /// restores every matching new row afterward (`0x005E5F10` / `0x005E6230`).
-    pub(crate) fn replace_players(&mut self, rows: Vec<WolPlayerRow>) {
+    pub fn replace_players(&mut self, rows: Vec<WolPlayerRow>) {
         let mut selected_rows = self.selected_players();
         selected_rows.sort_unstable();
         selected_rows.dedup();
@@ -1213,7 +1213,7 @@ impl WolLobbyState {
     }
 
     /// The selected players' names (`LB_GETSELITEMS`, at most 32).
-    pub(crate) fn private_targets(&self) -> Vec<String> {
+    pub fn private_targets(&self) -> Vec<String> {
         let mut rows = self.selected_players();
         rows.sort_unstable();
         rows.into_iter()
@@ -1225,7 +1225,7 @@ impl WolLobbyState {
 
     /// The classic user list's selected rows (`LBS_MULTIPLESEL`), in the
     /// order they were selected.
-    pub(crate) fn selected_players(&self) -> Vec<usize> {
+    pub fn selected_players(&self) -> Vec<usize> {
         self.node(PLAYERS)
             .map_or_else(Vec::new, |list| self.gui.selected_rows(list))
     }
@@ -1233,7 +1233,7 @@ impl WolLobbyState {
     /// A press on a player row: the classic page's list toggled its
     /// selection itself (`LBS_MULTIPLESEL`); VERA's lobby opens the player's
     /// card instead and returns the name.
-    pub(crate) fn press_player(&mut self, row: usize) -> Option<String> {
+    pub fn press_player(&mut self, row: usize) -> Option<String> {
         if !self.modern {
             return None;
         }
@@ -1253,7 +1253,7 @@ impl WolLobbyState {
         Some(name)
     }
 
-    pub(crate) fn close_card(&mut self) {
+    pub fn close_card(&mut self) {
         self.card = None;
         if let Some((dialog, _)) = self.card_dialog.take() {
             let _ = self.gui.pop_dialog(dialog);
@@ -1261,7 +1261,7 @@ impl WolLobbyState {
     }
 
     /// A released button or picture.
-    pub(crate) fn activate(&mut self, control: u16) -> Option<WolLobbyAction> {
+    pub fn activate(&mut self, control: u16) -> Option<WolLobbyAction> {
         if !self.enabled(control) {
             return None;
         }
@@ -1307,7 +1307,7 @@ impl WolLobbyState {
     /// The pointer at `(x, y)` in shell pixels: moved there, pressed or
     /// released. Down and up move the hover first, as the window system
     /// sends a move before them.
-    pub(crate) fn pointer(&mut self, x: i32, y: i32, press: Option<bool>) -> Vec<WolLobbyEffect> {
+    pub fn pointer(&mut self, x: i32, y: i32, press: Option<bool>) -> Vec<WolLobbyEffect> {
         use vera20k_gui::MouseButton::Left;
         let now = self.now();
         self.gui.input(InputEvent::PointerMove { x, y }, now);
@@ -1343,7 +1343,7 @@ impl WolLobbyState {
     /// IDCANCEL case) or typed text: the popup's focused edit takes it, else
     /// the chat NewEdit, which holds the focus while it shows; VERA's room
     /// search holds it while the online page's games show.
-    pub(crate) fn key(
+    pub fn key(
         &mut self,
         key: Option<vera20k_gui::Key>,
         text: Option<&str>,
@@ -1379,7 +1379,7 @@ impl WolLobbyState {
 
     /// The widgets' timers (a held scroll arrow's repeat) while `0x113` is
     /// the current window; the next deadline.
-    pub(crate) fn poll(&mut self) -> Option<Instant> {
+    pub fn poll(&mut self) -> Option<Instant> {
         let next = self.gui.poll(self.now());
         let mut out = Vec::new();
         self.drain(&mut out);

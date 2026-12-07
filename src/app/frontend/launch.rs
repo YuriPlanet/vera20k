@@ -122,10 +122,26 @@ where
     })())
 }
 
-/// `vera20k --version` (docs/spawn.md, "Version"): print the build's version
+/// `vera20k --version` (docs/en/spawn.md, "Version"): print the build's version
 /// as one JSON line and exit, without a game folder. Headless, like `--probe`.
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub fn try_version<I>(args: I) -> Option<Result<i32>>
+where
+    I: IntoIterator<Item = OsString>,
+{
+    version_json(args).map(print_line)
+}
+
+/// Print one headless command's JSON line, the desktop binary's whole output.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+fn print_line(line: Result<String>) -> Result<i32> {
+    println!("{}", line?);
+    Ok(0)
+}
+
+/// The JSON line of `--version`, or `None` when `args` is not that command.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+fn version_json<I>(args: I) -> Option<Result<String>>
 where
     I: IntoIterator<Item = OsString>,
 {
@@ -135,18 +151,30 @@ where
     }
     Some((|| {
         ensure!(args.next().is_none(), "usage: vera20k --version");
-        print_version()
+        version_line()
     })())
 }
 
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-fn print_version() -> Result<i32> {
+fn version_line() -> Result<String> {
     let report = crate::app::spawn_probe::version_report();
-    println!("{}", serde_json::to_string(&report)?);
-    Ok(0)
+    Ok(serde_json::to_string(&report)?)
 }
 
-/// `vera20k --probe [--ra2-dir <dir>] [--map <path>]` (docs/spawn.md): print
+/// The headless commands a launcher runs (`--version`, `--probe ...`,
+/// `--generate-map ...`) with the arguments after the program name: the JSON
+/// line the desktop binary prints on stdout, or the error it prints on stderr.
+/// `None` when `args` is none of those commands. It never prints or exits, so a
+/// host that cannot run a command line (the Android launcher shell, through
+/// JNI) calls the same code the desktop `main` does.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+pub fn headless_command(args: Vec<OsString>) -> Option<Result<String>> {
+    version_json(args.clone())
+        .or_else(|| probe_json(args.clone()))
+        .or_else(|| generate_map_json(args))
+}
+
+/// `vera20k --probe [--ra2-dir <dir>] [--map <path>]` (docs/en/spawn.md): print
 /// one JSON object describing what a spawn launch on this installation is
 /// checked against, then exit. Headless: no logger, window or audio. `--mod
 /// <folder>` and `--no-mod` choose the mod as they do for that launch, and
@@ -159,6 +187,14 @@ pub fn try_probe<I>(args: I) -> Option<Result<i32>>
 where
     I: IntoIterator<Item = OsString>,
 {
+    probe_json(args).map(print_line)
+}
+
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+fn probe_json<I>(args: I) -> Option<Result<String>>
+where
+    I: IntoIterator<Item = OsString>,
+{
     let mut args = args.into_iter();
     if args.next().as_deref() != Some(OsStr::new("--probe")) {
         return None;
@@ -167,7 +203,7 @@ where
     if args.iter().any(|arg| arg == OsStr::new("--version")) {
         return Some((|| {
             ensure!(args.len() == 1, "usage: vera20k --probe --version");
-            print_version()
+            version_line()
         })());
     }
     Some((|| {
@@ -184,30 +220,49 @@ where
             }
             None => None,
         };
-        let (ra2_dir, map) = parse_probe_args(args.into_iter())?;
+        let probe = parse_probe_args(args.into_iter())?;
+        let service_url = probe
+            .service_url
+            .as_deref()
+            .map(|url| url.to_str().context("\"--service-url\" is not UTF-8"))
+            .transpose()?;
         let report = crate::app::spawn_probe::run_desktop(
-            ra2_dir.as_deref(),
-            map.as_deref(),
+            probe.ra2_dir.as_deref(),
+            probe.map.as_deref(),
             mod_switch.as_ref(),
             ares,
+            probe.room.as_deref(),
+            service_url,
         )?;
-        println!("{}", serde_json::to_string(&report)?);
-        Ok(0)
+        Ok(serde_json::to_string(&report)?)
     })())
 }
 
+/// `--probe`'s paths: the game folder, the map, and an online room with the
+/// lobby to fetch its official rules from (docs/en/spawn.md "Online rooms").
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-fn parse_probe_args(
-    args: impl Iterator<Item = OsString>,
-) -> Result<(Option<PathBuf>, Option<PathBuf>)> {
-    const USAGE: &str = "usage: vera20k --probe [--ra2-dir <retail-directory>] [--map <map-file>]";
+#[derive(Debug, Default, PartialEq)]
+struct ProbeArgs {
+    ra2_dir: Option<PathBuf>,
+    map: Option<PathBuf>,
+    room: Option<PathBuf>,
+    service_url: Option<PathBuf>,
+}
+
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+fn parse_probe_args(args: impl Iterator<Item = OsString>) -> Result<ProbeArgs> {
+    const USAGE: &str = "usage: vera20k --probe [--ra2-dir <retail-directory>] [--map <map-file>] [--room <room-file> [--service-url <lobby>]]";
     let mut args = args;
-    let (mut ra2_dir, mut map) = (None, None);
+    let mut probe = ProbeArgs::default();
     while let Some(flag) = args.next() {
         let slot = if flag == OsStr::new("--ra2-dir") {
-            &mut ra2_dir
+            &mut probe.ra2_dir
         } else if flag == OsStr::new("--map") {
-            &mut map
+            &mut probe.map
+        } else if flag == OsStr::new("--room") {
+            &mut probe.room
+        } else if flag == OsStr::new("--service-url") {
+            &mut probe.service_url
         } else {
             bail!("unexpected probe argument {flag:?}; {USAGE}");
         };
@@ -217,15 +272,27 @@ fn parse_probe_args(
                 format!("{flag:?} needs a value; {USAGE}")
             })?));
     }
-    Ok((ra2_dir, map))
+    ensure!(
+        probe.service_url.is_none() || probe.room.is_some(),
+        "\"--service-url\" fetches a room's rules: give \"--room\" too; {USAGE}"
+    );
+    Ok(probe)
 }
 
 /// `vera20k --generate-map (--code <VR1-…> | --sed <file>) --output <path>`
-/// (docs/spawn.md, "Random maps"): write the random map a share code or
+/// (docs/en/spawn.md, "Random maps"): write the random map a share code or
 /// `.SED` file describes to `output` and print one JSON line reporting it.
 /// Headless, like `--probe`; `--mod <folder>` and `--no-mod` choose the mod.
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub fn try_generate_map<I>(args: I) -> Option<Result<i32>>
+where
+    I: IntoIterator<Item = OsString>,
+{
+    generate_map_json(args).map(print_line)
+}
+
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+fn generate_map_json<I>(args: I) -> Option<Result<String>>
 where
     I: IntoIterator<Item = OsString>,
 {
@@ -247,8 +314,7 @@ where
         };
         let report =
             crate::app::random_map_file::run_desktop(&input, &output, mod_switch.as_ref())?;
-        println!("{}", serde_json::to_string(&report)?);
-        Ok(0)
+        Ok(serde_json::to_string(&report)?)
     })())
 }
 
@@ -360,7 +426,11 @@ pub struct ReplayVideoRequest {
 /// The replay's own folder, then the one above it. A `-SPAWN` launch keeps
 /// its map beside `spawn.ini` in the folder it runs in (`resolve_client_map`),
 /// and the game writes its replays to `replays/` there.
-fn map_beside_replay(replay: &Path, map_name: &str, map_sha256: &str) -> Result<Option<String>> {
+pub(crate) fn map_beside_replay(
+    replay: &Path,
+    map_name: &str,
+    map_sha256: &str,
+) -> Result<Option<String>> {
     // A rooted path's scenario name is only its file name, so a logical
     // name with a directory must keep resolving through the game folder.
     if map_name.contains(['/', '\\']) {
@@ -948,6 +1018,22 @@ mod tests {
     }
 
     #[test]
+    fn headless_command_routes_only_the_launcher_commands() {
+        let args = |list: &[&str]| list.iter().map(OsString::from).collect::<Vec<_>>();
+        let version = headless_command(args(&["--version"])).unwrap().unwrap();
+        assert_eq!(
+            version,
+            headless_command(args(&["--probe", "--version"]))
+                .unwrap()
+                .unwrap()
+        );
+        assert!(headless_command(args(&["--version", "--extra"])).unwrap().is_err());
+        assert!(headless_command(args(&["--generate-map"])).unwrap().is_err());
+        assert!(headless_command(args(&["-SPAWN"])).is_none());
+        assert!(headless_command(Vec::new()).is_none());
+    }
+
+    #[test]
     fn generate_map_takes_one_input_and_an_output() {
         let args = |list: &[&str]| list.iter().map(OsString::from).collect::<Vec<_>>();
         assert!(try_generate_map(args(&["--probe"])).is_none());
@@ -971,6 +1057,48 @@ mod tests {
                 PathBuf::from("m.yrm")
             )
         );
+    }
+
+    /// docs/en/spawn.md "Online rooms": the probe reads a room file, and
+    /// fetches its official rules only from a lobby it is given.
+    #[test]
+    fn probe_takes_a_room_and_the_lobby_that_has_its_rules() {
+        let args = |list: &[&str]| list.iter().map(OsString::from).collect::<Vec<_>>();
+        assert_eq!(
+            parse_probe_args(
+                args(&[
+                    "--room",
+                    "room.json",
+                    "--map",
+                    "spawnmap.ini",
+                    "--service-url",
+                    "https://lobby.example"
+                ])
+                .into_iter()
+            )
+            .unwrap(),
+            ProbeArgs {
+                ra2_dir: None,
+                map: Some("spawnmap.ini".into()),
+                room: Some("room.json".into()),
+                service_url: Some("https://lobby.example".into()),
+            }
+        );
+        assert_eq!(
+            parse_probe_args(args(&["--room", "room.json"]).into_iter()).unwrap(),
+            ProbeArgs {
+                room: Some("room.json".into()),
+                ..ProbeArgs::default()
+            }
+        );
+        for bad in [
+            &["--service-url", "https://lobby.example"][..],
+            &["--room"],
+            &["--room", "a.json", "--room", "b.json"],
+            &["--rooms", "room.json"],
+        ] {
+            assert!(parse_probe_args(args(bad).into_iter()).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

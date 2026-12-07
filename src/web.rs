@@ -1,8 +1,9 @@
 //! Browser host boundary. App remains the owner of the frontend and match lifecycle.
-pub(crate) mod graphics_loss;
+pub(crate) use crate::render::graphics_loss;
 pub(crate) mod ime;
 pub(crate) mod loop_wake;
 pub(crate) mod mobile_hud;
+pub(crate) mod pointer_lock;
 pub(crate) mod retail_reader;
 #[cfg(feature = "wasm-threads")]
 pub(crate) mod sim_worker;
@@ -22,7 +23,6 @@ pub use wasm_bindgen_rayon::init_thread_pool;
 // browser's main thread, the only thread that runs these exports and `App`.
 // `App` and the audio code take them from here; nothing else holds them.
 thread_local! {
-    static CANVAS: RefCell<Option<web_sys::HtmlCanvasElement>> = const { RefCell::new(None) };
     static STATUS: RefCell<Option<js_sys::Function>> = const { RefCell::new(None) };
     static WRITE: RefCell<Option<js_sys::Function>> = const { RefCell::new(None) };
     static REMOVE: RefCell<Option<js_sys::Function>> = const { RefCell::new(None) };
@@ -39,16 +39,23 @@ thread_local! {
     /// A file arriving in parts (`import_begin`, `import_part`).
     static PENDING: RefCell<Option<PendingImport>> = const { RefCell::new(None) };
     static SFX: RefCell<Option<crate::audio::sfx::SfxPlayer>> = const { RefCell::new(None) };
+    /// The Lock Cursor option the page sets (`set_lock_cursor_override`).
+    static LOCK_CURSOR_OVERRIDE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
 }
 
-pub(crate) fn canvas() -> web_sys::HtmlCanvasElement {
-    CANVAS.with(|slot| {
-        slot.borrow()
-            .as_ref()
-            .expect("browser canvas installed before App")
-            .clone()
-    })
+/// Set the Lock Cursor option (`[VERA] LockCursorInMatch=`) on or off over
+/// what the player saved, and save it so (`None`: leave the saved choice): a
+/// launcher holding the pointer during a match for its players. Call before
+/// starting.
+#[wasm_bindgen]
+pub fn set_lock_cursor_override(on: Option<bool>) {
+    LOCK_CURSOR_OVERRIDE.with(|slot| slot.set(on));
 }
+
+pub(crate) fn lock_cursor_override() -> Option<bool> {
+    LOCK_CURSOR_OVERRIDE.with(std::cell::Cell::get)
+}
+pub(crate) use crate::render::web_host::canvas;
 
 #[wasm_bindgen(module = "/src/web/screenshot.js")]
 extern "C" {
@@ -136,7 +143,7 @@ pub(crate) fn engine_exited() {
     MUSIC.with(|slot| slot.borrow_mut().take());
     SFX.with(|slot| slot.borrow_mut().take());
     WAKE.with(|slot| slot.borrow_mut().take());
-    CANVAS.with(|slot| slot.borrow_mut().take());
+    crate::render::web_host::set_canvas(None);
     emit_lifecycle(LIFECYCLE.with(|slot| slot.borrow_mut().exited()));
 }
 
@@ -163,7 +170,7 @@ fn wake() {
     });
 }
 
-/// docs/spawn.md "Scripted leave and resign": leave the running multiplayer
+/// docs/en/spawn.md "Scripted leave and resign": leave the running multiplayer
 /// launch as the abort box's Leave does (on the score screen: Continue).
 /// The request waits while the match loads or an outcome is being shown.
 #[wasm_bindgen]
@@ -171,7 +178,7 @@ pub fn spawn_leave() -> Result<(), JsValue> {
     request_spawn_action(crate::app::SpawnAction::Leave)
 }
 
-/// docs/spawn.md "Scripted leave and resign": resign the running multiplayer
+/// docs/en/spawn.md "Scripted leave and resign": resign the running multiplayer
 /// launch as the abort box's Observe does (the local House is destroyed and
 /// the player keeps watching); ignored when the box offers no Observe.
 #[wasm_bindgen]
@@ -301,7 +308,7 @@ pub fn mount_retail(files: js_sys::Array) -> js_sys::Promise {
 }
 
 /// Directory standing in for the desktop launcher's cwd: spawn.ini and the
-/// client map beside it (docs/spawn.md).
+/// client map beside it (docs/en/spawn.md).
 const SPAWN_DIRECTORY: &str = "/spawn";
 
 /// Import a file an external launch references, such as its client map.
@@ -570,21 +577,6 @@ pub(crate) fn take_sfx_output() -> Option<crate::audio::sfx::SfxPlayer> {
     SFX.with(|slot| slot.borrow_mut().take())
 }
 
-// The snippet lives in pkg/snippets/<crate>-<hash>/. Resolve beside the
-// bindings even when a launcher serves its own page at another URL.
-#[wasm_bindgen(
-    inline_js = "export async function veraFetchPackageFile(path, revalidate) {
-    const url = new URL(`../../${path}`, import.meta.url);
-    const response = await fetch(url, revalidate ? {cache: 'no-cache'} : undefined);
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    return new Uint8Array(await response.arrayBuffer());
-}"
-)]
-extern "C" {
-    #[wasm_bindgen(js_name = veraFetchPackageFile)]
-    pub(crate) fn fetch_package_file(path: &str, revalidate: bool) -> js_sys::Promise;
-}
-
 /// Wait for launch resources, including the fonts used for the first draw
 /// and the packaged ice terrain. A missing font rejects the promise. A
 /// missing terrain file affects only a map that requests the ice tiles.
@@ -601,7 +593,8 @@ pub fn fonts_ready() -> js_sys::Promise {
                 let fonts = crate::render::text_engine::web_fonts::preload();
                 let terrain = FILE_NAMES.map(|name| {
                     let path = format!("{DIRECTORY}/{name}");
-                    let response = JsFuture::from(fetch_package_file(&path, true));
+                    let response =
+                        JsFuture::from(crate::render::web_host::fetch_package_file(&path, true));
                     (path, response)
                 });
                 wasm_bindgen_futures::future_to_promise(async move {
@@ -674,7 +667,7 @@ fn read_spawn(
         .map_err(|error| JsValue::from_str(&format!("{error:#}")))
 }
 
-/// docs/spawn.md "Version": the same JSON line as desktop `vera20k --version`
+/// docs/en/spawn.md "Version": the same JSON line as desktop `vera20k --version`
 /// (the build's `version` and `build_identity`). It needs no retail files and
 /// no running engine.
 #[wasm_bindgen]
@@ -683,7 +676,7 @@ pub fn version() -> String {
         .expect("a version report serializes")
 }
 
-/// docs/spawn.md "Probe": the same report as desktop `vera20k --probe`, as a
+/// docs/en/spawn.md "Probe": the same report as desktop `vera20k --probe`, as a
 /// JSON string, from the retail files mounted with `mount_retail` and, when
 /// `map_name` is given, the launch file imported with `import_spawn_file`.
 /// It needs no running engine: call it before `start_game`/`start_spawn` or
@@ -717,12 +710,13 @@ pub fn probe(map_name: Option<String>) -> Result<String, JsValue> {
         // The Ares setting the browser's VERA.INI holds, as its start reads it.
         profile.ares(),
         profile.kratos(),
+        None,
     )
     .map_err(error)?;
     serde_json::to_string(&report).map_err(|error| JsValue::from_str(&error.to_string()))
 }
 
-/// docs/spawn.md "Random maps": the random map a share code (`VR1-…`) or
+/// docs/en/spawn.md "Random maps": the random map a share code (`VR1-…`) or
 /// `.SED` text describes, made from the retail files mounted with
 /// `mount_retail` (never a mod), as `{ report, bytes }`: `report` is the JSON
 /// line desktop `vera20k --generate-map` prints, `bytes` the map file. It
@@ -792,12 +786,16 @@ fn run(
     }
     let event_loop =
         winit::event_loop::EventLoop::new().map_err(|e| JsValue::from_str(&e.to_string()))?;
+    // The Lock Cursor option moves the game's cursor from the mouse's motion while the
+    // page holds the pointer (`PlatformState::move_locked_cursor`), also while the chat
+    // box rather than the canvas has the focus.
+    event_loop.listen_device_events(winit::event_loop::DeviceEvents::Always);
     LIFECYCLE
         .with(|slot| slot.borrow_mut().start(external))
         .map_err(|error| JsValue::from_str(&error))?;
     install_config();
     WAKE.with(|slot| *slot.borrow_mut() = Some(event_loop.create_proxy()));
-    CANVAS.with(|slot| *slot.borrow_mut() = Some(canvas));
+    crate::render::web_host::set_canvas(Some(canvas));
     STATUS.with(|slot| *slot.borrow_mut() = Some(on_status));
     status(&crate::i18n::tr("VERA:StartingEngine"));
     event_loop.spawn_app(loop_wake::PacedApp::new(app));

@@ -25,8 +25,10 @@ pub(super) fn apply_response(
     service: &mut LiveService,
     response: http::Response,
 ) {
+    let mut lobby_event = None;
     match response {
         response @ (http::Response::MapChunk { .. }
+        | http::Response::OfficialRulesPack { .. }
         | http::Response::MapUploadPrepared { .. }
         | http::Response::MapUploaded { .. }
         | http::Response::CachedMap { .. }
@@ -94,6 +96,7 @@ pub(super) fn apply_response(
             sign_in_token,
             lobby_visits,
             campaign_rooms,
+            official_rulesets,
         } if attempt == service.auth_attempt
             && state.frontend.wol.as_ref().is_some_and(|visit| {
                 matches!(
@@ -104,8 +107,14 @@ pub(super) fn apply_response(
         {
             // The wait may have ended before its queued CancelWait reaches the worker.
             // Only a still-awaited session can set the current name or saved credentials.
+            service.signing_in_launcher = false;
+            let password = std::mem::take(&mut state.frontend.wol_account.password);
             if !generated_guest {
+                if !password.is_empty() {
+                    crate::util::android_credentials::save(&nickname, &password);
+                }
                 if let Some(token) = sign_in_token {
+                    state.frontend.launcher_sign_in.forget_for(&service.lobby);
                     remember_sign_in(
                         settings_dir(state.config.game_config()),
                         service,
@@ -117,7 +126,6 @@ pub(super) fn apply_response(
             }
             service.player_id = player_id;
             state.frontend.wol_account.nickname = nickname;
-            state.frontend.wol_account.password.clear();
             // The operator's welcome is the only one: the game has none of its own.
             let motd = motd
                 .filter(|motd| !motd.trim().is_empty())
@@ -128,18 +136,24 @@ pub(super) fn apply_response(
                     motd,
                     lobby_visits,
                     campaign_rooms,
+                    official_rulesets,
                 })),
             );
         }
         http::Response::LoginFailed { attempt, code } if attempt == service.auth_attempt => {
             state.frontend.wol_account.password.clear();
+            // No answer to the launcher's sign-in; the form offers it again.
+            let launcher = std::mem::take(&mut service.signing_in_launcher);
+            if launcher {
+                state.frontend.launcher_sign_in.signed_out();
+            }
             service_event(state, WolServiceEvent::Login(Err(code)));
             // Code 0 is no answer or an unexpected one: TXT_CANT_CONNECT.
             if code == 0 {
                 super::service::replace_open_box_body(
                     state.frontend.wol.as_mut(),
                     &state.platform.window,
-                    &tr(CANT_CONNECT_TEXT),
+                    &super::launcher_sign_in::note(launcher, &tr(CANT_CONNECT_TEXT)),
                 );
             }
         }
@@ -151,6 +165,12 @@ pub(super) fn apply_response(
             if bad_credential && service.signing_in_remembered {
                 forget_sign_in(settings_dir(state.config.game_config()), service);
             }
+            // The lobby refused the launcher's sign-in: gone for this run.
+            let launcher = std::mem::take(&mut service.signing_in_launcher);
+            if launcher {
+                state.frontend.launcher_sign_in.forget();
+            }
+            let message = super::launcher_sign_in::note(launcher, &message);
             state.frontend.wol_account.password.clear();
             service_event(state, WolServiceEvent::Login(Err(0)));
             if !super::service::replace_open_box_body(
@@ -182,6 +202,7 @@ pub(super) fn apply_response(
             }
         }
         http::Response::UpgradeRequired { attempt, message } if attempt == service.auth_attempt => {
+            service.signing_in_launcher = false;
             state.frontend.wol_account.password.clear();
             service_event(state, WolServiceEvent::Login(Err(0x8000_4005)));
             // The login has no lobby yet, so a chat line would be lost: the
@@ -405,38 +426,16 @@ pub(super) fn apply_response(
             }
         }
         http::Response::Event(event) => {
-            // The reason goes in the log: a guest who sees too little of the
-            // host's room can only tell from it which check refused it.
-            if let Err(error) = apply_event(state, service, &event.kind, event.payload) {
-                log::warn!(
-                    "Online lobby update rejected: kind={}: {error:#}",
-                    event.kind
-                );
-                let rules = crate::app::shell_rules::active_rules(
-                    crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
-                    ),
-                    &state.shell_rules,
-                    &state.match_state.sim_runtime,
-                );
-                notice(
-                    &mut state.frontend,
-                    &mut state.dialogs,
-                    &state.shell_layout,
-                    &state.maps,
-                    &state.platform.window,
-                    &state.match_state,
-                    rules,
-                    &state.process_assets,
-                    &state.strings,
-                    &state.renderer,
-                    &tr("VERA:InvalidLobbyUpdate"),
-                );
-            }
+            lobby_event = Some((event.kind, event.payload));
         }
         http::Response::CommandCompleted { id, operation } => match operation {
-            "options" if service.is_room_publication(id) => service.room.published_options = None,
+            "options" => {
+                if let Some(payload) =
+                    service.complete_room_publication(id, &state.match_state.session)
+                {
+                    lobby_event = Some(("options".to_owned(), payload));
+                }
+            }
             "finish" => service.finish_completed(id),
             "leave" => service.leave_completed(id),
             "logout" => service.logout_completed(id),
@@ -489,7 +488,7 @@ pub(super) fn apply_response(
                 }
             }
             // VERA: a refused visit leaves the player in their room
-            // (docs/lobby-protocol.md "Visiting the lobby").
+            // (docs/en/lobby-protocol.md "Visiting the lobby").
             "visit_lobby" => {
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
@@ -555,6 +554,7 @@ pub(super) fn apply_response(
                 service.start_preparation = None;
                 fail_start(state, &tr("VERA:SettingsNotPublished"));
             }
+            "options" if service.note_room_options_failure(id, failure, Instant::now()) => {}
             "options"
                 if failure == http::CommandFailure::InvalidOptions
                     && service.is_room_publication(id)
@@ -757,7 +757,7 @@ pub(super) fn apply_response(
             "ladder" => {}
             // The match ended for its players: the watcher plays on to the
             // end of the stream with the grant it holds, which outlasts the
-            // delay (docs/lobby-protocol.md "Watching").
+            // delay (docs/en/lobby-protocol.md "Watching").
             "renew_watch" if failure != http::CommandFailure::Retryable => {
                 service.relay_renewal_due = None;
             }
@@ -1041,6 +1041,34 @@ pub(super) fn apply_response(
         | http::Response::UpgradeRequired { .. }
         | http::Response::SignInRefused { .. } => {}
     }
+    if let Some((kind, payload)) = lobby_event {
+        // The reason goes in the log: a guest who sees too little of the
+        // host's room can only tell from it which check refused it.
+        if let Err(error) = apply_event(state, service, &kind, payload) {
+            log::warn!("Online lobby update rejected: kind={kind}: {error:#}");
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
+            notice(
+                &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &state.maps,
+                &state.platform.window,
+                &state.match_state,
+                rules,
+                &state.process_assets,
+                &state.strings,
+                &state.renderer,
+                &tr("VERA:InvalidLobbyUpdate"),
+            );
+        }
+    }
 }
 
 pub(super) fn decode<T: serde::de::DeserializeOwned>(value: Value) -> Result<T> {
@@ -1117,7 +1145,7 @@ impl Chat {
 
     /// VERA: the lobby's line that a player's game differs from the host's,
     /// which no match between them can start with: another version, build or
-    /// rules (docs/lobby-protocol.md). The room shows it red
+    /// rules (docs/en/lobby-protocol.md). The room shows it red
     /// (`wol_chat::WARNING_COLOR`).
     pub(super) fn warns_of_other_game(&self) -> bool {
         self.says_any(&[
@@ -1275,7 +1303,7 @@ pub(super) fn decode_watch_grant(
 }
 
 /// A spawn.ini `[Relay]` section carries the same `game_started` grant fields
-/// (docs/spawn.md); admit it through the lobby's own decoder.
+/// (docs/en/spawn.md); admit it through the lobby's own decoder.
 pub(crate) fn decode_external_relay_grant(
     address: SocketAddrV4,
     ticket: String,

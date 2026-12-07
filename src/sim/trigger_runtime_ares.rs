@@ -284,27 +284,13 @@ impl Simulation {
             context,
         )
     }
-
-    /// RaiseOwnerTagEvent (inlined in SWTypeExt::Activate 10032020 and
-    /// Deactivate 100325D0): `kind` with no object and the empty Cell on each
-    /// of `owner`'s House Tags, first to last, rereading the list. Each raise
-    /// ends its native caller's work on the Super: left for the world caller
-    /// ([`TagNote::AresSuper`], [`Self::raise_ares_owner_tags`]).
-    pub(crate) fn raise_ares_super_event(
-        &mut self,
-        owner: InternedId,
-        kind: i32,
-        source: AresEventSource,
-    ) {
-        raise_ares_super_event(&mut self.substrate.call_follow_ups, owner, kind, source)
-    }
 }
 
 /// RaiseOwnerTagEvent (inlined in SWTypeExt::Activate 10032020 and
 /// Deactivate 100325D0): `kind` with no object and the empty Cell on each
 /// of `owner`'s House Tags, first to last, rereading the list. Each raise
 /// ends its native caller's work on the Super: left for the world caller
-/// ([`TagNote::AresSuper`], [`Self::raise_ares_owner_tags`]).
+/// ([`TagNote::AresSuper`], [`Simulation::raise_ares_owner_tags`]).
 pub(crate) fn raise_ares_super_event(
     call_follow_ups: &mut CallFollowUps,
     owner: InternedId,
@@ -319,7 +305,7 @@ pub(crate) fn raise_ares_super_event(
 }
 
 impl Simulation {
-    /// The raise [`Self::raise_ares_super_event`] left, which the world
+    /// The raise [`raise_ares_super_event`] left, which the world
     /// caller makes.
     pub(super) fn raise_ares_owner_tags(
         &mut self,

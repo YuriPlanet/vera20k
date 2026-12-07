@@ -100,9 +100,8 @@ fn a_promoted_grizzly_leaving_the_playfield_uninitializes_and_expires_targets() 
     let now = sim.session.binary_frame();
     sim.substrate
         .entities
-        .get_mut(observer)
+        .passive_scan_mut_for_test(observer)
         .unwrap()
-        .passive_scan
         .arm_timer(now, 0);
     retreat(&mut sim, id);
     let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);

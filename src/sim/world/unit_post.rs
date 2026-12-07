@@ -58,34 +58,109 @@ pub(crate) fn apply_unit_facing(
 ) {
     for update in updates {
         let id = update.entity_id;
-        let Some(entity) = entities.get(id) else {
+        let Some((slot, entity)) = entities.get_in_hot_slot(id) else {
             continue;
         };
         let rot = interner
             .object_type(entity.type_ref(), rules)
             .map(|obj| obj.turret_rot)
             .unwrap_or(5);
-        let before = UnitFacing::of(entity);
+        let initial_latch = entities.turret_rotation_latch_at(slot);
+        let before = UnitFacing::of(entity, initial_latch);
         let mut after = before;
         after.apply(update, rot, binary_frame);
         // Most units hold their aim, so their `Set`s repeat the destination
         // and write nothing: hand a unit out only when a field changes.
         if after != before {
-            let entity = entities
-                .get_mut(id)
-                .expect("a facing update's unit was just read");
-            let initial_latch = entity.turret_rotation_latch.is_set();
-            let latch = apply_steps(
-                &mut entity.body_facing,
-                entity.barrel_facing.as_mut(),
-                update,
-                initial_latch,
-                rot,
-                binary_frame,
-            );
-            entity.turret_rotation_latch.rotating = latch;
+            let facing_changed = after.hull != before.hull || after.barrel != before.barrel;
+            let latch = if facing_changed {
+                let entity = entities
+                    .get_mut(id)
+                    .expect("a facing update's unit was just read");
+                apply_steps(
+                    &mut entity.body_facing,
+                    entity.barrel_facing.as_mut(),
+                    update,
+                    initial_latch.is_set(),
+                    rot,
+                    binary_frame,
+                )
+            } else {
+                after.latch
+            };
+            if latch != initial_latch.is_set() {
+                entities
+                    .turret_rotation_latch_mut(id)
+                    .expect("a facing update's unit was just read")
+                    .rotating = latch;
+            }
         }
     }
+}
+
+/// Computed facing delta for a pure Unit post-movement turn, applied in one
+/// direct-slot write without repeating facing math.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PureFacingWrite {
+    hull: crate::sim::movement::FacingClass,
+    barrel: Option<crate::sim::movement::FacingClass>,
+    facing_changed: bool,
+    latch: bool,
+    latch_changed: bool,
+}
+
+impl PureFacingWrite {
+    pub(crate) const fn hull(self) -> crate::sim::movement::FacingClass {
+        self.hull
+    }
+
+    pub(crate) const fn barrel(self) -> Option<crate::sim::movement::FacingClass> {
+        self.barrel
+    }
+
+    pub(crate) const fn facing_changed(self) -> bool {
+        self.facing_changed
+    }
+
+    pub(crate) const fn latch(self) -> bool {
+        self.latch
+    }
+
+    pub(crate) const fn latch_changed(self) -> bool {
+        self.latch_changed
+    }
+}
+
+/// Pure computation of [`apply_unit_facing`] for a single Unit, optionally
+/// preceded by `UnitClass::Fire_At_Target` case 2's direct turret `Set_Desired`
+/// (`0x00736FAC`, which retains the barrel's ROT and `+0x6AF` latch).
+/// Returns `None` when the facing slot writes nothing.
+pub(crate) fn compute_pure_unit_facing(
+    entity: &GameEntity,
+    initial_latch: TurretRotationLatch,
+    pre_barrel_destination: Option<u16>,
+    update: &crate::sim::combat::UnitFacingUpdate,
+    rot: i32,
+    binary_frame: u32,
+) -> Option<PureFacingWrite> {
+    let before = UnitFacing::of(entity, initial_latch);
+    let mut after = before;
+    if let Some(desired) = pre_barrel_destination
+        && let Some(barrel) = after.barrel.as_mut()
+    {
+        barrel.set(desired, binary_frame);
+    }
+    after.apply(update, rot, binary_frame);
+    if after == before {
+        return None;
+    }
+    Some(PureFacingWrite {
+        hull: after.hull,
+        barrel: after.barrel,
+        facing_changed: after.hull != before.hull || after.barrel != before.barrel,
+        latch: after.latch,
+        latch_changed: after.latch != before.latch,
+    })
 }
 
 /// Whether the Facing slot leaves a Unit with no target and no NavCom, whose
@@ -94,8 +169,13 @@ pub(crate) fn apply_unit_facing(
 /// latch is clear, and the turret already faces the hull at the type's
 /// `rot`, so arm B's idle return `Set`s nothing whether or not its dwell has
 /// run out, and the latch store writes the clear latch again.
-pub(crate) fn facing_rests(entity: &GameEntity, rot: i32, binary_frame: u32) -> bool {
-    let before = UnitFacing::of(entity);
+pub(crate) fn facing_rests(
+    entity: &GameEntity,
+    latch: TurretRotationLatch,
+    rot: i32,
+    binary_frame: u32,
+) -> bool {
+    let before = UnitFacing::of(entity, latch);
     if before.latch
         || before.hull.is_rotating(binary_frame)
         || before
@@ -145,6 +225,11 @@ impl TurretRotationLatch {
         self.rotating
     }
 
+    /// Record the post-aim `+0x6AF` arc latch (`0x00736B16`).
+    pub(crate) fn record_arc_latch(&mut self, rotating: bool) {
+        self.rotating = rotating;
+    }
+
     /// Install a fixture's latch.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn set_for_test(&mut self, rotating: bool) {
@@ -165,11 +250,11 @@ struct UnitFacing {
 
 impl UnitFacing {
     /// Reads the hull `+0x388`, the turret `+0x3A0` and the `+0x6AF` latch.
-    fn of(entity: &GameEntity) -> Self {
+    fn of(entity: &GameEntity, latch: TurretRotationLatch) -> Self {
         Self {
             hull: entity.body_facing,
             barrel: entity.barrel_facing,
-            latch: entity.turret_rotation_latch.is_set(),
+            latch: latch.is_set(),
         }
     }
 

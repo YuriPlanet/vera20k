@@ -1,4 +1,4 @@
-//! Optional Ares firestorm wall configuration (`docs/ares-firestorm.md`):
+//! Optional Ares firestorm wall configuration (`docs/en/ares-firestorm.md`):
 //! RulesExt's firestorm anims, warhead and damage coefficient, which
 //! `RulesExt::LoadAfterTypeData` (installed Ares `1002AAF0`, then
 //! `RulesExt::ExtData::LoadAfterTypeData @ 1002A800`) reads. The

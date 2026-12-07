@@ -343,6 +343,7 @@ fn cell_fog_sensor_and_cloak_state_roundtrips_with_hash() {
     cloak.establish_unlimbo_fully_cloaked();
     entity.install_cloak(Some(Box::new(cloak)));
     sim.substrate.entities.insert(entity);
+    super::super::adopt_manager_caches_for_test(&mut sim);
     // Native in-scenario load restarts Scenario RNG from Seed0; isolate
     // fog/sensor/cloak persistence on that same post-load cursor.
     *sim.scenario_rng = crate::sim::rng::SimRng::new(0);

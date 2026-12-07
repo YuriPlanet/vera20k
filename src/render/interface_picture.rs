@@ -1,4 +1,4 @@
-//! VERA-only, experimental (`docs/picture-model-art.md`, "Interface art"):
+//! VERA-only, experimental (`docs/en/picture-model-art.md`, "Interface art"):
 //! the picture beside an interface SHP or PCX, found by file name.
 //!
 //! No art section declares the interface art (the cursors, pips, health
@@ -15,7 +15,7 @@
 //! PCX's own pixels are drawn, or nothing without one. The interface only
 //! draws, so nothing here reaches the simulation or its hash.
 
-use crate::assets::picture_file::PictureFrames;
+use crate::assets::picture_file::{PictureFrames, PictureHeader};
 use crate::assets::shp_file::ShpFile;
 use crate::render::picture_atlas::{GamePictureFrames, PICTURE_SCALE_MAX, PictureBytes};
 use crate::rules::art_data::ArtRegistry;
@@ -24,13 +24,29 @@ use crate::rules::ini_parser::IniFile;
 /// What the file beside the picture gives it: the canvas in game pixels and
 /// the frame count (an SHP header's words; a PCX is one frame its size).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ArtShape {
+pub struct ArtShape {
     pub canvas: [u32; 2],
     pub frames: usize,
 }
 
 impl ArtShape {
-    pub(crate) fn of_shp(shp: &ShpFile) -> Self {
+    /// Whether a picture can use this file's canvas, including its art INI size.
+    pub fn fits_picture(
+        self,
+        header: PictureHeader,
+        section: &str,
+        sizes: PictureSizes<'_>,
+    ) -> bool {
+        fit_geometry(
+            [header.width, header.height],
+            header.frames as usize,
+            Some(self),
+            sizes.get(section),
+        )
+        .is_ok()
+    }
+
+    pub fn of_shp(shp: &ShpFile) -> Self {
         Self {
             canvas: [u32::from(shp.width), u32::from(shp.height)],
             frames: shp.frames.len(),
@@ -71,7 +87,7 @@ impl PictureSizes<'_> {
 }
 
 /// A fitting picture for an interface file.
-pub(crate) struct InterfacePicture {
+pub struct InterfacePicture {
     pub picture: PictureFrames,
     /// Picture pixels per game pixel.
     pub scale: u32,
@@ -89,13 +105,13 @@ impl InterfacePicture {
     /// on the canvas, at game pixels for what the CPU reads and draws (the
     /// radar beacon, the cameos); the strip's picture page streams its own
     /// resolution from it (`GamePictureFrames::hd_page_sprites`).
-    pub(crate) fn game_frames(&self) -> Option<GamePictureFrames> {
+    pub fn game_frames(&self) -> Option<GamePictureFrames> {
         GamePictureFrames::stream(self.bytes.clone(), Some(self.canvas)).ok()
     }
 }
 
 /// `NAME.png` for the file `file_name` (any extension).
-pub(crate) fn picture_name(file_name: &str) -> String {
+pub fn picture_name(file_name: &str) -> String {
     format!("{}.png", stem(file_name))
 }
 
@@ -113,7 +129,7 @@ fn stem(file_name: &str) -> &str {
 /// which has neither, two name lookups once a load. None without the
 /// picture; None, reported in the game, for one that cannot be read or does
 /// not fit.
-pub(crate) fn find<'a>(
+pub fn find<'a>(
     file_name: &str,
     original: Option<ArtShape>,
     sizes: PictureSizes<'_>,
@@ -191,30 +207,43 @@ fn fit(
     original: Option<ArtShape>,
     declared: Option<[u32; 2]>,
 ) -> Result<([u32; 2], u32), String> {
+    fit_geometry(
+        [picture.width, picture.height],
+        picture.frames.len(),
+        original,
+        declared,
+    )
+}
+
+fn fit_geometry(
+    [picture_width, picture_height]: [u32; 2],
+    frames: usize,
+    original: Option<ArtShape>,
+    declared: Option<[u32; 2]>,
+) -> Result<([u32; 2], u32), String> {
     if let Some(original) = original
-        && picture.frames.len() != original.frames
+        && frames != original.frames
     {
         return Err(format!(
             "it has {} frames and the file beside it {}",
-            picture.frames.len(),
-            original.frames
+            frames, original.frames
         ));
     }
     let (canvas, source) = match (declared, original) {
         (Some(size), _) => (size, "PictureSize="),
         (None, Some(original)) => (original.canvas, "the file beside it"),
-        (None, None) => return Ok(([picture.width, picture.height], 1)),
+        (None, None) => return Ok(([picture_width, picture_height], 1)),
     };
     let [width, height] = canvas;
-    let scale = picture.width / width.max(1);
+    let scale = picture_width / width.max(1);
     if scale == 0
         || scale > PICTURE_SCALE_MAX
-        || picture.width != width * scale
-        || picture.height != height * scale
+        || picture_width != width * scale
+        || picture_height != height * scale
     {
         return Err(format!(
             "it is {}x{}, not {source} {width}x{height} times 1 to {PICTURE_SCALE_MAX}",
-            picture.width, picture.height
+            picture_width, picture_height
         ));
     }
     Ok((canvas, scale))

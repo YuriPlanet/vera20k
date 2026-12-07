@@ -1,4 +1,4 @@
-//! Firestorm ice on a synthetic snow grid (docs/ts-ice.md).
+//! Firestorm ice on a synthetic snow grid (docs/en/ts-ice.md).
 
 use super::*;
 use crate::rules::ini_parser::IniFile;
@@ -131,7 +131,7 @@ fn heavy_units_crack_then_break_the_ice_and_what_stood_there_sinks() {
     );
 }
 
-/// VERA deviation (docs/ts-ice.md): a heavy hull on open water breaks
+/// VERA deviation (docs/en/ts-ice.md): a heavy hull on open water breaks
 /// nothing, though the water and the ice beside it make a breakable
 /// footprint.
 #[test]

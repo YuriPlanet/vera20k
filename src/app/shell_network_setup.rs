@@ -464,6 +464,17 @@ impl NetworkSetupProtocol {
         )
     }
 
+    pub(crate) fn finish_campaign_rules(&mut self, map_verified: bool, watching: bool) {
+        self.transfer_progress = None;
+        self.accept_eligible = map_verified;
+        if !watching { self.report_map_status(u8::from(map_verified)); }
+    }
+
+    pub(crate) fn report_map_status(&mut self, status: u8) {
+        self.requests.retain(|request| !matches!(request, NetworkSetupRequest::MapStatus(_)));
+        self.requests.push(NetworkSetupRequest::MapStatus(status));
+    }
+
     pub(crate) fn take_service_requests(&mut self) -> Vec<NetworkSetupRequest> {
         std::mem::take(&mut self.requests)
     }
@@ -488,7 +499,7 @@ impl NetworkSetupProtocol {
         ]);
     }
 
-    /// The room's Watching as its options carry it (docs/lobby-protocol.md
+    /// The room's Watching as its options carry it (docs/en/lobby-protocol.md
     /// "Watching"): `delayed` or `live`, and nothing while it is off, which
     /// the lobby reads as off. `lobby_watches` is what the online lobby's
     /// list of matches to watch answered: a lobby from before watching
@@ -567,6 +578,13 @@ impl NetworkSetupProtocol {
     }
 }
 
+impl NetworkSetupProtocol {
+    /// A player can retry a map transfer from a visible setup dialog.
+    pub(crate) fn offers_map_retry(&self) -> bool {
+        !self.quick_match && !self.external
+    }
+}
+
 /// The admitted setup is a WOL Quick Match game channel's, with no dialog.
 pub(crate) fn quick_match(protocol: Option<&NetworkSetupProtocol>) -> bool {
     protocol.is_some_and(|protocol| protocol.quick_match)
@@ -604,7 +622,7 @@ pub(crate) fn accept_external_session(
 
 /// Install an external launch's setup without a dialog
 /// (`NetworkSetupProtocol::dialogless`): the launcher already agreed the
-/// room.
+/// room. `room_map` is the map's name in an online room (`[Relay] Room`).
 pub(crate) fn install_external_setup(
     game_config: Option<&GameConfig>,
     frontend: &mut FrontendState,
@@ -613,21 +631,27 @@ pub(crate) fn install_external_setup(
     process_assets: &ProcessAssets,
     launch: SkirmishLaunchSession,
     context: crate::app::match_runtime::session::NetworkReturnContext,
+    room_map: Option<&str>,
 ) -> anyhow::Result<()> {
     // The parser resolved the launcher's map beside spawn.ini to a local
     // path. Participants keep it in different directories, and the world
     // hashes the map name, so load that file as this client's physical
-    // source under its shared logical name, as a LAN guest's download.
+    // source under its shared logical name, as a LAN guest's download: the
+    // room's name, which its in-game players' worlds hash too, else the
+    // file's.
     let mut launch = launch;
     let path = launch
         .selected_map_file
         .clone()
         .ok_or_else(|| anyhow::anyhow!("external launch has no map"))?;
-    let logical = std::path::Path::new(&path)
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or_else(|| anyhow::anyhow!("external map has no file name"))?
-        .to_owned();
+    let logical = match room_map {
+        Some(name) => name.to_owned(),
+        None => std::path::Path::new(&path)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(|| anyhow::anyhow!("external map has no file name"))?
+            .to_owned(),
+    };
     crate::map::source::validate_network_map_name(&logical)?;
     let loaded = {
         let root = &game_config
@@ -653,7 +677,7 @@ pub(crate) fn install_external_setup(
     Ok(())
 }
 
-/// A watcher's setup (docs/lobby-protocol.md "Watching"): the options every
+/// A watcher's setup (docs/en/lobby-protocol.md "Watching"): the options every
 /// player's game accepted, as a guest accepts them, standing in the seat of
 /// the player `options.launch.local_player_index` names. It has no dialog,
 /// changes none of this player's own preferences, and its map arrives as a
@@ -726,7 +750,7 @@ fn chat_notice(
     );
 }
 
-fn room_notice(
+pub(super) fn room_notice(
     renderer: &RendererState,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
@@ -1314,8 +1338,27 @@ pub(crate) fn return_after_match(state: &mut AppState) {
     }
 }
 
+/// Finish the old network visit before loading an offline replay from its
+/// result page. The lobby still receives the match result and relay departure.
+pub(crate) fn leave_match_for_replay(
+    shell_art: &mut crate::app::frontend::shell_art::ShellArt,
+    frontend: &mut crate::app::frontend::state::FrontendState,
+    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
+    maps: &crate::app::maps::Maps,
+    match_state: &mut crate::app::match_runtime::state::MatchState,
+) -> bool {
+    if match_state.session.network_return_context().is_none() {
+        return false;
+    }
+    let dialog = leave_setup(shell_art, frontend, shell_layout, maps, match_state);
+    if !dialog.wol() {
+        crate::app::lan_service::close(frontend, match_state);
+    }
+    dialog.wol()
+}
+
 /// VERA: the room goes on unshown while its player looks round the public
-/// lobby (docs/lobby-protocol.md "Visiting the lobby"); [`show_room`] shows
+/// lobby (docs/en/lobby-protocol.md "Visiting the lobby"); [`show_room`] shows
 /// it again and [`abandon_for_wol_runner`] ends it.
 pub(crate) fn hide_room(
     frontend: &mut FrontendState,

@@ -12,7 +12,7 @@ use super::helpers::{MINIMAP_WIDTH, OverlayPixel, TerrainPixels, set_pixel};
 use super::projection::aperture_pixel;
 use super::terrain::{NativeRadarCellColors, NativeRadarCellUpdate, NativeRadarTerrainSurface};
 
-pub(crate) struct RadarTerrainUpdateLayers<'a> {
+pub struct RadarTerrainUpdateLayers<'a> {
     /// The mapless fallback's terrain; a generated surface keeps its own.
     pub base_rgba: &'a mut Vec<u8>,
     pub terrain_pixels: &'a TerrainPixels,
@@ -29,7 +29,8 @@ pub(crate) struct RadarTerrainUpdateLayers<'a> {
 /// generation is deliberately committed only by [`Self::finish_with_upload`],
 /// so the next presentation visit re-runs the idempotent CellClass projection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct StagedRadarTerrainUpdate {
+pub struct StagedRadarTerrainUpdate {
+    pub(super) repaint_rect: Option<[i32; 4]>,
     observed_generation: u64,
     acknowledge_generation: Option<u64>,
 }
@@ -37,7 +38,7 @@ pub(crate) struct StagedRadarTerrainUpdate {
 impl StagedRadarTerrainUpdate {
     /// Run the presentation-owned upload and commit its retained generation
     /// only after that boundary reports success.
-    pub(crate) fn finish_with_upload<E>(
+    pub fn finish_with_upload<E>(
         self,
         last_generation: &mut u64,
         upload: impl FnOnce() -> Result<(), E>,
@@ -47,7 +48,7 @@ impl StagedRadarTerrainUpdate {
         Ok(self.acknowledge_generation)
     }
 
-    pub(crate) fn finish_infallible(
+    pub fn finish_infallible(
         self,
         last_generation: &mut u64,
         upload: impl FnOnce(),
@@ -127,7 +128,7 @@ impl AsMut<RadarTerrainBacklog> for RadarTerrainBacklog {
 /// Stage one newly published simulation batch through the retained radar
 /// terrain layers. Final upload and acknowledgement are separate ordered
 /// commits; see [`StagedRadarTerrainUpdate::finish_with_upload`].
-pub(crate) fn stage_radar_terrain_dirty_generation(
+pub fn stage_radar_terrain_dirty_generation(
     layers: RadarTerrainUpdateLayers<'_>,
     authority: CurrentRadarCellAuthority<'_>,
     structural_bridge_color: [u8; 3],
@@ -138,11 +139,12 @@ pub(crate) fn stage_radar_terrain_dirty_generation(
 ) -> StagedRadarTerrainUpdate {
     if generation == last_generation {
         return StagedRadarTerrainUpdate {
+            repaint_rect: None,
             observed_generation: generation,
             acknowledge_generation: None,
         };
     }
-    apply_radar_terrain_dirty_cells(
+    let repaint_rect = apply_radar_terrain_dirty_cells(
         layers,
         authority,
         structural_bridge_color,
@@ -150,6 +152,7 @@ pub(crate) fn stage_radar_terrain_dirty_generation(
         cells,
     );
     StagedRadarTerrainUpdate {
+        repaint_rect,
         observed_generation: generation,
         acknowledge_generation: (!cells.is_empty()).then_some(generation),
     }
@@ -167,7 +170,7 @@ pub(super) fn apply_radar_terrain_dirty_cells(
     structural_bridge_color: [u8; 3],
     overlay_radar_colors: &HashMap<(u8, u8), [u8; 3]>,
     cells: &[(u16, u16)],
-) {
+) -> Option<[i32; 4]> {
     let Some(surface) = layers.native_terrain.as_mut() else {
         apply_mapless_dirty_cells(
             layers,
@@ -176,7 +179,7 @@ pub(super) fn apply_radar_terrain_dirty_cells(
             overlay_radar_colors,
             cells,
         );
-        return;
+        return None;
     };
     // The generated surface bakes overlay precedence into its raw RGB and a
     // changed batch regenerates it for the GPU to compose. The mapless
@@ -198,6 +201,10 @@ pub(super) fn apply_radar_terrain_dirty_cells(
             )
         })
     };
+    let repaint_rect = terrain_repaint_rect(
+        surface.geometry(),
+        cells.iter().rev().filter(in_playfield).copied(),
+    );
     let changes = cells.iter().filter(in_playfield).filter_map(|&(rx, ry)| {
         let (left, right) = authority.tile_radar_colors(rx, ry, terrain_brightness)?;
         Some(NativeRadarCellUpdate {
@@ -212,6 +219,25 @@ pub(super) fn apply_radar_terrain_dirty_cells(
         })
     });
     surface.set_cell_states(changes);
+    repaint_rect
+}
+
+/// 0x00655475..0x00655521 accumulates patches newest first. Moving an
+/// exclusive upper bound grows it by one more pixel, even between patches.
+fn terrain_repaint_rect(
+    geometry: NativeRadarSurfaceGeometry,
+    newest_first: impl Iterator<Item = (u16, u16)>,
+) -> Option<[i32; 4]> {
+    newest_first
+        .filter_map(|cell| geometry.terrain_patch_pixels(cell))
+        .reduce(|[l, t, r, b], [left, top, right, bottom]| {
+            [
+                l.min(left),
+                t.min(top),
+                if right > r { right + 1 } else { r },
+                if bottom > b { bottom + 1 } else { b },
+            ]
+        })
 }
 
 /// Mapless fallback (no generated surface): restamp each dirty cell's terrain
@@ -270,4 +296,24 @@ fn apply_mapless_dirty_cells(
             .zip(placed)
             .filter_map(|(update, placed)| update.filter(|_| !placed)),
     );
+}
+
+#[cfg(all(test, tests_render_a_r))]
+#[test]
+fn separated_terrain_changes_repaint_the_native_ordered_union() {
+    let geometry = NativeRadarSurfaceGeometry::from_raw_rect(0, 100, 140, 108).unwrap();
+    // Executed ProcessDirtyCells 655250 through GenerateTerrainSurface 6547C0.
+    let a = (55, 49);
+    let b = (85, 49);
+    for (queue, expected) in [
+        (vec![a], [6, 4, 9, 6]),
+        (vec![b], [36, 34, 39, 36]),
+        (vec![a, b], [6, 4, 39, 36]),
+        (vec![b, a], [6, 4, 40, 37]),
+    ] {
+        assert_eq!(
+            terrain_repaint_rect(geometry, queue.into_iter().rev()),
+            Some(expected)
+        );
+    }
 }

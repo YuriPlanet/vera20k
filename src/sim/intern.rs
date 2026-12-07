@@ -18,7 +18,7 @@ use self::type_handle_table::TypeHandleTable;
 use crate::rules::art_data::{AnimConfigHandle, AnimTypeRuntimeConfig};
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::{RuleSet, TypeHandle};
-use crate::util::forked::Forked;
+use crate::util::forked::InternTable;
 use crate::util::lookup_hash::LookupMap;
 use crate::util::native_string::with_ascii_uppercase;
 use crate::util::synced::Synced;
@@ -89,7 +89,7 @@ impl<'a, T: AsRef<str> + ?Sized> From<&'a T> for InternKey<'a> {
 pub struct StringInterner {
     /// Uppercase-normalized key → ID. Only looked up, never walked, so it
     /// takes the lookup hasher.
-    /// Synced into the presentation copy (docs/sim-thread.md);
+    /// Synced into the presentation copy (docs/en/sim-thread.md);
     /// [`Self::intern`] writes only for a new string.
     to_id: Synced<LookupMap<String, InternedId>>,
     /// ID (index) → display string (first-seen casing).
@@ -397,24 +397,28 @@ impl Default for StringInterner {
     }
 }
 
-/// The world's interner, a copy-on-write field (`util::forked`): a name it
-/// already holds is looked up through a read, so only a name it adds writes
-/// it, and a fork of the world copies the table only then.
-impl Forked<StringInterner> {
-    /// [`StringInterner::intern`], writing only for a new name.
-    pub fn intern(&mut self, s: &str) -> InternedId {
-        match self.get(s) {
-            Some(id) => id,
-            None => StringInterner::intern(self, s),
-        }
+/// The world's interner is a copy-on-write field (`util::forked`): its
+/// `Forked::intern` and `Forked::intern_key` look a name it already holds up
+/// through a read, so only a name it adds writes it, and a fork of the world
+/// copies the table only then.
+impl InternTable for StringInterner {
+    type Id = InternedId;
+    type Key<'a> = InternKey<'a>;
+
+    fn find(&self, name: &str) -> Option<InternedId> {
+        StringInterner::get(self, name)
     }
 
-    /// [`StringInterner::intern_key`], writing only for a new name.
-    pub fn intern_key(&mut self, key: InternKey<'_>) -> InternedId {
-        match self.key_id(key) {
-            Some(id) => id,
-            None => StringInterner::intern_key(self, key),
-        }
+    fn find_key(&self, key: InternKey<'_>) -> Option<InternedId> {
+        StringInterner::key_id(self, key)
+    }
+
+    fn insert(&mut self, name: &str) -> InternedId {
+        StringInterner::intern(self, name)
+    }
+
+    fn insert_key(&mut self, key: InternKey<'_>) -> InternedId {
+        StringInterner::intern_key(self, key)
     }
 }
 
@@ -488,7 +492,7 @@ pub fn test_interner() -> StringInterner {
 
 impl StringInterner {
     /// Bring `mirror`, the presentation copy of the world's interner, up to
-    /// this one (docs/sim-thread.md).
+    /// this one (docs/en/sim-thread.md).
     pub(crate) fn sync_into(&mut self, mirror: &mut Self) {
         let Self {
             to_id,

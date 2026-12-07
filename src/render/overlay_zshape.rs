@@ -14,7 +14,7 @@ use crate::render::native_z::{ZGradient, pack_overlay_z_gradient};
 use crate::util::rect::{clip_blit_rects, clip_rect};
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct OverlayShapeRequest {
+pub struct OverlayShapeRequest {
     pub slope: u8,
     pub offset: [i32; 2],
 }
@@ -25,7 +25,7 @@ struct ShapeFrame {
     data_offset: i32,
 }
 
-pub(crate) struct OverlayZShapes {
+pub struct OverlayZShapes {
     pub bind_group: wgpu::BindGroup,
     frames: [Option<ShapeFrame>; 4],
 }

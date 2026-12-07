@@ -40,7 +40,7 @@ pub(crate) enum LivingSinkTrigger {
 pub struct SinkingState {
     active: bool,
     sound_edge_seen: bool,
-    /// Sinking through broken ice (Firestorm 2.0 Unit+0x1F4, docs/ts-ice.md):
+    /// Sinking through broken ice (Firestorm 2.0 Unit+0x1F4, docs/en/ts-ice.md):
     /// Unit AI drifts the hull down instead of the ship sink's fall.
     ice: bool,
 }
@@ -59,6 +59,12 @@ impl std::hash::Hash for SinkingState {
 impl SinkingState {
     pub fn is_active(self) -> bool {
         self.active
+    }
+
+    /// Whether [`Simulation::sinking_edge_sounds`] has an unobserved transition
+    /// to emit or latch this frame.
+    pub(crate) const fn sound_edge_pending(self) -> bool {
+        self.active != self.sound_edge_seen
     }
 
     pub(crate) fn is_default(self) -> bool {
@@ -154,7 +160,7 @@ pub(crate) fn begin_living_ship_sinking(
     call_follow_ups.push(CallFollowUp::Stun { id });
 }
 
-/// A unit sinking through broken ice (docs/ts-ice.md): Firestorm 2.0
+/// A unit sinking through broken ice (docs/en/ts-ice.md): Firestorm 2.0
 /// sets Unit+0x1F4 and calls Stun (vt+0x2E4) from Break_Ice
 /// (0x520c06..0x520c0c) and from Per_Cell_Process (0x651963..0x65196a).
 pub(crate) fn begin_ice_sinking(
@@ -220,7 +226,11 @@ impl Simulation {
                     },
                 });
             }
-        } else if !entity.move_sound.is_active() {
+        } else if !substrate
+            .entities
+            .move_sound(id)
+            .is_some_and(super::MoveSoundState::is_active)
+        {
             sound_events.emit(SimSoundEvent::ObjectSoundReleased { owner: id });
         }
         if let Some(entity) = substrate.entities.get_mut(id) {

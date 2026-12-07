@@ -164,6 +164,10 @@ pub(crate) struct NativeRulesRegistryState {
     /// (`ares_switch::ares_way`): fixed when the registry starts, from
     /// whether the game ships `ares.mix`, and opened by every Process call.
     pub(super) reads_ares_way: bool,
+    /// Whether NPatch's extra-Side reader allocated `SideExt` state for sides
+    /// 3 and later while Ares itself stayed off. Kept with the registry so a
+    /// saved Side extension can be validated without re-reading the rules.
+    pub(super) npatch_side_extensions: bool,
     /// Ares Clear/AddDefaults rebuilds these at a destructive scenario reset;
     /// ordinary Process passes and saves retain the reached list reads.
     pub(super) ares_prerequisites: Option<GenericPrerequisites>,
@@ -309,14 +313,13 @@ impl NativeRulesRegistryState {
             rules_threat_coefficient_defaults: general.threat_coefficient_defaults(),
             compatibility: RulesCompatibility::default(),
             reads_ares_way: ares_way,
+            npatch_side_extensions: false,
             ares_prerequisites: ares_way.then(GenericPrerequisites::default),
             ares_armors: ares_way.then(ArmorCatalog::default),
-            phobos_radiation_types: crate::rules::PHOBOS_ENABLED
-                .then(RadiationTypeCatalog::with_default),
-            phobos_shield_types: crate::rules::PHOBOS_ENABLED.then(ShieldTypeCatalog::default),
+            phobos_radiation_types: Some(RadiationTypeCatalog::with_default()),
+            phobos_shield_types: None,
             phobos_insignia_types: crate::rules::PHOBOS_ENABLED.then(InsigniaTypeCatalog::default),
-            phobos_digital_display_types: crate::rules::PHOBOS_ENABLED
-                .then(DigitalDisplayTypeCatalog::default),
+            phobos_digital_display_types: None,
             phobos_attach_effect_types: crate::rules::PHOBOS_ENABLED
                 .then(AttachEffectTypeCatalog::default),
             ares_global_controls: AresGlobalControls::default(),
@@ -408,6 +411,11 @@ impl NativeRulesRegistryState {
     /// (`ares_switch::ares_way`).
     pub(crate) fn reads_ares_way(&self) -> bool {
         self.reads_ares_way
+    }
+
+    /// Whether NPatch's extra-Side reader supplied `SideExt` for sides 3+.
+    pub(crate) fn npatch_side_extensions(&self) -> bool {
+        self.npatch_side_extensions
     }
 
     /// Input to the existing read-only RMG source projection. Other domains
@@ -506,20 +514,19 @@ impl NativeRulesRegistryState {
     }
 
     pub(super) fn validate_radiation_types(&self) -> Result<(), RulesError> {
-        if self.phobos_radiation_types.is_some() != crate::rules::PHOBOS_ENABLED {
-            return Err(RulesError::InvalidSavedState(
-                "saved radiation type catalog does not match the compiled capability",
-            ));
-        }
+        // Older saves wrote no catalog (the capability was compiled out) and
+        // load with only the default `Radiation` entry. With the Phobos switch
+        // off they keep stock play; with it on, every radiation type resolves
+        // to the `[Radiation]` globals they retained. A save written by a
+        // Phobos game carries the reachable entries and is used as saved.
         Ok(())
     }
 
     pub(super) fn validate_shield_types(&self) -> Result<(), RulesError> {
-        if self.phobos_shield_types.is_some() != crate::rules::PHOBOS_ENABLED {
-            return Err(RulesError::InvalidSavedState(
-                "saved shield type catalog does not match the compiled capability",
-            ));
-        }
+        // Older saves wrote no catalog (the capability was compiled out) and
+        // load with none. With the Phobos switch off they keep stock play;
+        // with it on, every bound `ShieldType=` resolves against the catalog
+        // the save retained. A save written by a Phobos game is used as saved.
         Ok(())
     }
 
@@ -528,16 +535,6 @@ impl NativeRulesRegistryState {
         if self.phobos_attach_effect_types.is_some() != crate::rules::PHOBOS_ENABLED {
             return Err(RulesError::InvalidSavedState(
                 "saved attach effect type catalog does not match the compiled capability",
-            ));
-        }
-        Ok(())
-    }
-
-    #[cfg(feature = "phobos")]
-    pub(super) fn validate_digital_display_types(&self) -> Result<(), RulesError> {
-        if self.phobos_digital_display_types.is_some() != crate::rules::PHOBOS_ENABLED {
-            return Err(RulesError::InvalidSavedState(
-                "saved digital display type catalog does not match the compiled capability",
             ));
         }
         Ok(())

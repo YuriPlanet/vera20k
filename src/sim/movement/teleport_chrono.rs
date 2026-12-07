@@ -194,10 +194,10 @@ impl Simulation {
                 false,
                 rules.ares_form(),
             );
-            let Some(actor) = self.substrate.entities.get_mut(id) else {
+            if !self.substrate.entities.contains(id) {
                 return Ok(false);
-            };
-            actor.foot_occupation_enabled.resume();
+            }
+            self.substrate.entities.resume_foot_occupation(id);
             self.assign_destination_represented(
                 id,
                 Some(crate::sim::components::NavTargetRef::cell(
@@ -287,10 +287,10 @@ impl Simulation {
                 false,
                 rules.ares_form(),
             );
-            let Some(actor) = self.substrate.entities.get_mut(id) else {
+            if !self.substrate.entities.contains(id) {
                 return Ok(false);
-            };
-            actor.foot_occupation_enabled.resume();
+            }
+            self.substrate.entities.resume_foot_occupation(id);
             self.assign_destination_represented(
                 id,
                 Some(crate::sim::components::NavTargetRef::cell(

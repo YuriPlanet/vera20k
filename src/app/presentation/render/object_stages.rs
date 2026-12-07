@@ -36,6 +36,9 @@ pub(super) enum StageKind {
     Packed,
     /// A packed composite with displaced reads, replayed alone.
     PackedAlone,
+    /// Non-warping, non-Z-writing translucent SHP draws; overlapping ones
+    /// compose in parent order inside shared windowed replay waves.
+    TranslucentShp,
     /// One read-only interval; overlapping edits keep their order inside it.
     EditReadOnly,
     /// One read-write interval; overlapping edits keep their order inside it
@@ -63,7 +66,8 @@ impl StageKind {
             ) | (
                 Self::OpaqueBody | Self::DepthTested,
                 Self::OpaqueBody | Self::DepthTested
-            ) | (Self::EditReadOnly, Self::EditReadOnly)
+            ) | (Self::TranslucentShp, Self::TranslucentShp)
+                | (Self::EditReadOnly, Self::EditReadOnly)
                 | (Self::EditReadWrite, Self::EditReadWrite)
                 | (Self::Light, Self::Light)
         )
@@ -295,6 +299,29 @@ mod tests {
                 (light, vec![0, 1]),
                 (StageKind::Ordinary, vec![2]),
                 (light, vec![3]),
+            ]
+        );
+    }
+
+    #[test]
+    fn overlapping_translucent_shps_share_a_stage_until_another_draw_meets_them() {
+        let smoke = StageKind::TranslucentShp;
+        let mut plan = ObjectStages::new([64, 64]);
+        plan.push(smoke, [0, 0, 20, 20], 0);
+        plan.push(smoke, [8, 8, 20, 20], 1);
+        plan.push(StageKind::Ordinary, [10, 10, 4, 4], 2);
+        plan.push(smoke, [12, 12, 16, 16], 3);
+        plan.push(smoke, [40, 40, 16, 16], 4);
+        plan.push(StageKind::Packed, [14, 14, 16, 16], 5);
+        plan.push(smoke, [16, 16, 16, 16], 6);
+        assert_eq!(
+            stage_items(&mut plan),
+            [
+                (smoke, vec![0, 1, 4]),
+                (StageKind::Ordinary, vec![2]),
+                (smoke, vec![3]),
+                (StageKind::Packed, vec![5]),
+                (smoke, vec![6]),
             ]
         );
     }

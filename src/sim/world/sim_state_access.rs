@@ -7,7 +7,6 @@ use std::collections::BTreeMap;
 use crate::map::houses::HouseAllianceMap;
 use crate::map::resolved_terrain::RealCellBridgeFlags0x1180;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
-use crate::map::resolved_terrain::SavedCellLandValues;
 use crate::map::resolved_terrain::SharedCellDummy;
 #[cfg(any(test, feature = "test-support"))]
 use crate::rules::ruleset::RuleSet;
@@ -495,34 +494,6 @@ pub(crate) fn crate_slot_updates<'w>(
 }
 
 impl Simulation {
-    pub(in crate::sim) fn reset_crates_after_user_load(
-        &mut self,
-        saved_land: &SavedCellLandValues,
-    ) -> Result<(), crate::sim::snapshot::SnapshotRestoreError> {
-        reset_crates_after_user_load(
-            &mut self.map.overlay_grid,
-            &mut self.map.crate_authority,
-            saved_land,
-        )
-    }
-}
-
-pub(in crate::sim) fn reset_crates_after_user_load(
-    overlay_grid: &mut Option<crate::sim::overlay_grid::OverlayGrid>,
-    crate_authority: &mut crate::sim::crates::CrateAuthority,
-    saved_land: &SavedCellLandValues,
-) -> Result<(), crate::sim::snapshot::SnapshotRestoreError> {
-    let overlays = overlay_grid.as_mut().ok_or(
-        crate::sim::snapshot::SnapshotRestoreError::MissingMapAuthorityComponent {
-            component: "OverlayGrid",
-        },
-    )?;
-    crate_authority.reset_coordinates_after_user_load();
-    overlays.reset_crate_fields_after_user_load(saved_land.allocated_cells());
-    Ok(())
-}
-
-impl Simulation {
     pub fn smudge_grid(&self) -> Option<&crate::sim::smudge_grid::SmudgeGrid> {
         self.map.smudge_grid.as_ref()
     }
@@ -601,6 +572,12 @@ impl Simulation {
         &self,
     ) -> &crate::sim::superweapon::psychic_dominator::PsychicDominatorState {
         &self.psychic_dominator
+    }
+
+    /// `PsyDom::Active @ 0x0053B400`: any status but idle, the fade back
+    /// included. Presentation reads this for the Phobos aircraft level light.
+    pub fn psychic_dominator_active(&self) -> bool {
+        crate::sim::superweapon::psychic_dominator::active(&self.psychic_dominator)
     }
 
     pub fn terrain_speed_config(&self) -> &terrain_speed::TerrainSpeedConfig {
@@ -955,6 +932,28 @@ impl Simulation {
     /// ([`HouseState::make_multiplay_passive`]); false when it is unknown.
     pub fn make_house_multiplay_passive(&mut self, house: InternedId) -> bool {
         make_house_multiplay_passive(&mut self.houses, house)
+    }
+}
+
+impl Simulation {
+    /// Test only: puts sim-bench's `handicap` on `house` for VERA AI's
+    /// head-to-head runs ([`crate::sim::house_state::BenchHandicap`]);
+    /// false when it is unknown.
+    pub fn handicap_house_for_bench(
+        &mut self,
+        house: InternedId,
+        handicap: crate::sim::house_state::BenchHandicap,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) -> bool {
+        let Some(array_index) = self.houses.index_of(house) else {
+            return false;
+        };
+        let frame = self.session.binary_frame() as i32;
+        let Some(state) = self.houses.get_mut(&house) else {
+            return false;
+        };
+        state.set_bench_handicap(handicap, rules, array_index as i32, frame);
+        true
     }
 }
 
@@ -1907,7 +1906,7 @@ impl Simulation {
     /// simulation continues from that same cursor in its own generator.
     /// App orchestration must first cancel the outgoing playback callbacks.
     ///
-    /// Residual (sim-scale deviation, docs/sim-thread.md): gamemd's one Main
+    /// Residual (sim-scale deviation, docs/en/sim-thread.md): gamemd's one Main
     /// RNG serves the logic's sounds and the interface alike; here the
     /// simulation thread and the app each draw their own copy from the
     /// install on. Main is outside saves and the state hash, so only which
@@ -1922,7 +1921,7 @@ impl Simulation {
 /// simulation continues from that same cursor in its own generator.
 /// App orchestration must first cancel the outgoing playback callbacks.
 ///
-/// Residual (sim-scale deviation, docs/sim-thread.md): gamemd's one Main
+/// Residual (sim-scale deviation, docs/en/sim-thread.md): gamemd's one Main
 /// RNG serves the logic's sounds and the interface alike; here the
 /// simulation thread and the app each draw their own copy from the
 /// install on. Main is outside saves and the state hash, so only which

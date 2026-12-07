@@ -136,13 +136,15 @@ fn a_tanks_turn_and_a_load_store_no_building_state() {
 #[test]
 fn the_object_record_stays_under_its_ceiling() {
     use crate::sim::game_entity::{GameEntity, Seldom};
-    let (main, seldom) = (
+    use crate::sim::movement::locomotor::LocomotorState;
+    let (main, seldom, loco) = (
         std::mem::size_of::<GameEntity>(),
         std::mem::size_of::<Seldom>(),
+        std::mem::size_of::<LocomotorState>(),
     );
     assert!(
-        main <= 1176 && seldom <= 680,
-        "GameEntity is {main} bytes and Seldom {seldom}"
+        main <= 848 && seldom <= 680 && loco <= 96,
+        "GameEntity is {main} bytes, Seldom {seldom}, LocomotorState {loco}"
     );
 }
 

@@ -2,7 +2,7 @@
 //! classifiers Firestorm 2.0's ice code compares cell tiles with, and the
 //! tile writes and attribute recalc it performs. The world owner
 //! (`sim::world::ice`) runs the chain and its navigation, radar and
-//! persistence follow-ups. See docs/ts-ice.md.
+//! persistence follow-ups. See docs/en/ts-ice.md.
 //!
 //! Firestorm 2.0 keeps a cell's tile at Cell+0x28 and its sub-tile at
 //! Cell+0x92; VERA's are `final_tile_index` and `final_sub_tile`.

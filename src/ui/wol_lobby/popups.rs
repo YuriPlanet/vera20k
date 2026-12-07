@@ -14,39 +14,39 @@ use crate::ui::shell::geom::RectPx;
 use crate::ui::shell::modal::WolCreateGameLayout;
 use crate::ui::shell::page;
 
-pub(crate) const CREATE_DIALOG: DialogResourceId = DialogResourceId(0x00C3);
-pub(crate) const PASSWORD_DIALOG: DialogResourceId = DialogResourceId(0x00E1);
+pub const CREATE_DIALOG: DialogResourceId = DialogResourceId(0x00C3);
+pub const PASSWORD_DIALOG: DialogResourceId = DialogResourceId(0x00E1);
 
-pub(crate) const POPUP_OK: u16 = 1;
-pub(crate) const POPUP_CANCEL: u16 = 2;
-pub(crate) const POPUP_PASSWORD: u16 = 0x72C;
-pub(crate) const CREATE_CLAN: u16 = 0x66C;
-pub(crate) const CREATE_LIMIT: u16 = 0x71E;
-pub(crate) const CREATE_OBSERVE: u16 = 0x71F;
+pub const POPUP_OK: u16 = 1;
+pub const POPUP_CANCEL: u16 = 2;
+pub const POPUP_PASSWORD: u16 = 0x72C;
+pub const CREATE_CLAN: u16 = 0x66C;
+pub const CREATE_LIMIT: u16 = 0x71E;
+pub const CREATE_OBSERVE: u16 = 0x71F;
 /// VERA's online popup's Room name edit (no gamemd control).
-pub(crate) const CREATE_NAME: u16 = 0x7FF0;
+pub const CREATE_NAME: u16 = 0x7FF0;
 /// VERA's online popup's Ranked game box (no gamemd control).
-pub(crate) const CREATE_RANKED: u16 = 0x7FF1;
+pub const CREATE_RANKED: u16 = 0x7FF1;
 /// VERA's online popup's Watching box (no gamemd control).
-pub(crate) const CREATE_WATCHING: u16 = 0x7FF2;
+pub const CREATE_WATCHING: u16 = 0x7FF2;
 /// VERA's online popup's Max players trackbar and Allow spectators box.
-pub(crate) const CREATE_PLAYERS: u16 = 0x7FE0;
-pub(crate) const CREATE_SPECTATORS: u16 = 0x7FE1;
+pub const CREATE_PLAYERS: u16 = 0x7FE0;
+pub const CREATE_SPECTATORS: u16 = 0x7FE1;
 /// VERA's online popup: an online setting's title, which shows its
 /// control's help and whose press gives an edit the keys, is the control's
 /// id with this bit.
-pub(crate) const LABEL: u16 = 0x8000;
+pub const LABEL: u16 = 0x8000;
 
 /// The popups' statics: the password's caption (`0xE1`'s centred title),
 /// VERA's Max players and Room name captions, and `0xC3`'s status line.
-pub(crate) const PASSWORD_CAPTION: u16 = 0x7FD0;
-pub(crate) const PLAYERS_CAPTION: u16 = 0x7FD1;
-pub(crate) const NAME_CAPTION: u16 = 0x7FD2;
-pub(crate) const STATUS: u16 = 0x695;
+pub const PASSWORD_CAPTION: u16 = 0x7FD0;
+pub const PLAYERS_CAPTION: u16 = 0x7FD1;
+pub const NAME_CAPTION: u16 = 0x7FD2;
+pub const STATUS: u16 = 0x695;
 /// `0xC3`'s boxes and their captions; VERA's online popup shows each
 /// caption as a title left of its box ([`TITLE`] + the box's index) and
 /// the box's value beside it.
-pub(crate) const BOXES: [(u16, &str); 6] = [
+pub const BOXES: [(u16, &str); 6] = [
     (CREATE_CLAN, "GUI:BattleClanTournament"),
     (CREATE_LIMIT, "WOL:LimitScreenResolution"),
     (CREATE_OBSERVE, "GUI:Observe"),
@@ -54,7 +54,7 @@ pub(crate) const BOXES: [(u16, &str); 6] = [
     (CREATE_RANKED, "VERA:RankedGame"),
     (CREATE_WATCHING, "VERA:Watching"),
 ];
-pub(crate) const TITLE: u16 = 0x7FD8;
+pub const TITLE: u16 = 0x7FD8;
 
 /// The Room name edit's limit: a nickname's 24, in units below `0x100`.
 const ROOM_NAME_LIMIT: i32 = 24;
@@ -65,7 +65,7 @@ const PASSWORD_LIMIT: usize = 8;
 /// Executed `0x6040B0` help of `0xC3`; `0xE1` has none. VERA's Ranked game
 /// box says when the lobby ranks a room's games, and its Watching box when
 /// others may watch them.
-pub(crate) fn create_tooltip_key(control: u16) -> Option<&'static str> {
+pub fn create_tooltip_key(control: u16) -> Option<&'static str> {
     Some(match control & !LABEL {
         POPUP_OK => "STT:WOLNewGameOK",
         POPUP_CANCEL => "STT:WOLNewGameCancel",
@@ -81,9 +81,9 @@ pub(crate) fn create_tooltip_key(control: u16) -> Option<&'static str> {
 /// VERA's online popup's Watching: whether players in the online lobby may
 /// watch the room's games, and how far behind its players. The lobby still
 /// lets everyone watch Quick Match and ranked games 2 minutes behind, and
-/// nobody a room with a password (docs/lobby-protocol.md "Watching").
+/// nobody a room with a password (docs/en/lobby-protocol.md "Watching").
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RoomWatching {
+pub enum RoomWatching {
     /// Everyone, 2 minutes behind the players.
     Delayed,
     Off,
@@ -102,7 +102,7 @@ impl RoomWatching {
         }
     }
 
-    pub(crate) fn label_key(self) -> &'static str {
+    pub fn label_key(self) -> &'static str {
         match self {
             Self::Delayed => "VERA:WatchingDelayed",
             Self::Off => "VERA:WatchingOff",
@@ -112,7 +112,7 @@ impl RoomWatching {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum WolPopupAction {
+pub enum WolPopupAction {
     /// `0xC3` OK: `0xB77DC4 = 7` and the dialog object's bytes.
     CreateConfirmed {
         password: String,
@@ -139,15 +139,15 @@ pub(crate) enum WolPopupAction {
 /// +0x13 observe; +0x10 belongs to control `0x629`, absent from the
 /// template, and stays 0.
 #[derive(Debug)]
-pub(crate) struct WolLobbyPopup {
-    pub(crate) dialog: vera20k_gui::DialogId,
-    pub(crate) root: NodeId,
+pub struct WolLobbyPopup {
+    pub dialog: vera20k_gui::DialogId,
+    pub root: NodeId,
     /// `0xC3` (else `0xE1`); VERA's online popup keeps its Watching here.
-    pub(crate) create: Option<Option<RoomWatching>>,
+    pub create: Option<Option<RoomWatching>>,
 }
 
 impl WolLobbyPopup {
-    pub(crate) fn dialog(&self) -> DialogResourceId {
+    pub fn dialog(&self) -> DialogResourceId {
         if self.create.is_some() {
             CREATE_DIALOG
         } else {
@@ -155,7 +155,7 @@ impl WolLobbyPopup {
         }
     }
 
-    pub(crate) fn watching(&self) -> Option<RoomWatching> {
+    pub fn watching(&self) -> Option<RoomWatching> {
         self.create.flatten()
     }
 }
@@ -262,7 +262,7 @@ fn popup_spec(create: bool, room: Option<RoomLimits>) -> NodeSpec {
 /// Where popup control `id` sits on `0xC3`. An online setting's title spans
 /// from its caption to the end of its control (the controls come first in
 /// the tree, so they keep their own presses).
-pub(crate) fn create_rect(layout: &WolCreateGameLayout, id: u16) -> Option<RectPx> {
+pub fn create_rect(layout: &WolCreateGameLayout, id: u16) -> Option<RectPx> {
     if let Some((control, _)) = id
         .checked_sub(TITLE)
         .and_then(|index| BOXES.get(usize::from(index)))
@@ -322,7 +322,7 @@ impl WolLobbyState {
     /// by `0x00789B60` at 1024 or wider; `clan_id` `[0xB77DE4]`; `room` the
     /// host's last limits, room name, Ranked game and Watching in VERA's
     /// online lobby. Room name takes the keys first.
-    pub(crate) fn open_create(
+    pub fn open_create(
         &mut self,
         screen_width: i32,
         limit: bool,
@@ -360,27 +360,27 @@ impl WolLobbyState {
         self.gate_popup_ok();
     }
 
-    pub(crate) fn open_password(&mut self) {
+    pub fn open_password(&mut self) {
         self.push_popup(None, None);
         self.focus_popup_edit(POPUP_PASSWORD);
         self.gate_popup_ok();
     }
 
-    pub(crate) fn close_popup(&mut self) {
+    pub fn close_popup(&mut self) {
         if let Some(popup) = self.popup.take() {
             let _ = self.gui.pop_dialog(popup.dialog);
         }
     }
 
     /// Puts the popup's controls on its layout.
-    pub(crate) fn sync_popup(&mut self, rect_of: impl Fn(u16) -> Option<RectPx>) {
+    pub fn sync_popup(&mut self, rect_of: impl Fn(u16) -> Option<RectPx>) {
         if let Some(popup) = &self.popup {
             let root = popup.root;
             page::sync_rects(&mut self.gui, root, rect_of);
         }
     }
 
-    pub(crate) fn focus_popup_edit(&mut self, id: u16) {
+    pub fn focus_popup_edit(&mut self, id: u16) {
         let Some(node) = self
             .popup
             .as_ref()
@@ -393,12 +393,12 @@ impl WolLobbyState {
     }
 
     /// Box `id` is checked in the popup.
-    pub(crate) fn popup_checked(&self, id: u16) -> bool {
+    pub fn popup_checked(&self, id: u16) -> bool {
         self.popup.is_some() && self.flag(id, Prop::Checked) == Some(true)
     }
 
     /// VERA's Max players and Allow spectators as the popup shows them.
-    pub(crate) fn room_limits(&self) -> Option<RoomLimits> {
+    pub fn room_limits(&self) -> Option<RoomLimits> {
         let players = self
             .popup
             .as_ref()
@@ -417,12 +417,12 @@ impl WolLobbyState {
     }
 
     /// The EN_CHANGE gate of OK; VERA's Room name must not be blank.
-    pub(crate) fn ok_enabled(&self) -> bool {
+    pub fn ok_enabled(&self) -> bool {
         (self.node(CREATE_NAME).is_none() || self.room_name().is_some())
             && password_accepted(&self.edit(POPUP_PASSWORD).units)
     }
 
-    pub(crate) fn popup_enabled(&self, control: u16) -> bool {
+    pub fn popup_enabled(&self, control: u16) -> bool {
         self.popup.is_some()
             && self.node(control).is_some()
             && self.flag(control, Prop::Enabled) != Some(false)
@@ -447,7 +447,7 @@ impl WolLobbyState {
     }
 
     /// OK or Cancel released (or Enter's click on OK).
-    pub(crate) fn popup_activate(&mut self, control: u16) -> Option<WolPopupAction> {
+    pub fn popup_activate(&mut self, control: u16) -> Option<WolPopupAction> {
         let popup = self.popup.as_ref()?;
         if !self.popup_enabled(control) || (control == POPUP_OK && !self.ok_enabled()) {
             return None;

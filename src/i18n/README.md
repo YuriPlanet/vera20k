@@ -142,5 +142,5 @@ is explained at the top of [`mod.rs`](mod.rs).
   game files. A language file can replace it using the game's own labels, such as
   `NAME:MTNK=` or `GUI:Ok=`, as the Vietnamese file does. Ask on Discord for the list of
   labels, and keep any `%s` or `%d` in that text.
-- **The README and project page** are `README.<code>.md` and `docs/<code>/index.md`.
+- **The README and project page** are `docs/readme/README.<code>.md` and `docs/<code>/index.md`.
 - **The website** (vera20k.org) isn't in this repository. Ask on Discord.

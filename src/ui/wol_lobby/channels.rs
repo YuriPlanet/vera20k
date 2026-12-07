@@ -16,93 +16,93 @@ use std::cmp::Ordering;
 
 /// Channel type of a Yuri's Revenge game channel (`+0x00`); chat lobbies
 /// are type 0.
-pub(crate) const GAME_CHANNEL: u32 = 0x29;
+pub const GAME_CHANNEL: u32 = 0x29;
 /// `0x0084A214`: every chat lobby's name starts with this.
-pub(crate) const LOBBY_PREFIX: &str = "Lob_41_";
+pub const LOBBY_PREFIX: &str = "Lob_41_";
 /// `0x00788A30` joins a chat lobby with this key.
-pub(crate) const LOBBY_KEY: &str = "zotclot9";
+pub const LOBBY_KEY: &str = "zotclot9";
 /// `0x00777B50`: the exInfo version (`[0x822D1C]`).
-pub(crate) const EX_INFO_VERSION: i32 = 25;
+pub const EX_INFO_VERSION: i32 = 25;
 /// The byte every exInfo caller terminates its 80-byte buffer at.
 const EX_INFO_BYTES: usize = 40;
 /// `0x00788180` skips lobbies with at least this many users (`cmp 0x19`).
 const LOBBY_CROWDED: i32 = 0x1A;
 
 /// `+0x1C` bit: the channel has a key.
-pub(crate) const CHANNEL_KEYED: u32 = 0x100;
+pub const CHANNEL_KEYED: u32 = 0x100;
 /// `+0x20` bits written by the create path `0x00789B60`.
-pub(crate) const GAME_CLAN: u32 = 0x100;
-pub(crate) const GAME_LIMIT_640: u32 = 0x200;
-pub(crate) const GAME_LIMIT_800: u32 = 0x400;
+pub const GAME_CLAN: u32 = 0x100;
+pub const GAME_LIMIT_640: u32 = 0x200;
+pub const GAME_LIMIT_800: u32 = 0x400;
 /// Quick Match / World Domination games (`>> 0xB & 1`, `>> 0xC & 1`).
 const GAME_RANKED: u32 = 0x1800;
 /// `0x00789EC4..0x00789EEE`: the bit a Quick Match or Quick Co-op create
 /// sets.
-pub(crate) const GAME_QUICK_MATCH: u32 = 0x800;
+pub const GAME_QUICK_MATCH: u32 = 0x800;
 
 /// One channel record (`0x10C` bytes): a chat lobby in `0xB73E18` or a game
 /// in `0xB76AE8`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct WolChannel {
+pub struct WolChannel {
     /// `+0x00`: 0 chat lobby, [`GAME_CHANNEL`].
-    pub(crate) kind: u32,
+    pub kind: u32,
     /// `+0x08`.
-    pub(crate) max_users: i32,
+    pub max_users: i32,
     /// `+0x0C`.
-    pub(crate) users: i32,
+    pub users: i32,
     /// `+0x14`.
-    pub(crate) tournament: i32,
+    pub tournament: i32,
     /// `+0x1C`: [`CHANNEL_KEYED`].
-    pub(crate) flags: u32,
+    pub flags: u32,
     /// `+0x20`: [`GAME_CLAN`], the resolution limits, the ranked bits and
     /// the host's chat-lobby number added in.
-    pub(crate) game_flags: u32,
+    pub game_flags: u32,
     /// `+0x28`: -1 unknown.
-    pub(crate) ping: i32,
+    pub ping: i32,
     /// `+0x34`.
-    pub(crate) name: String,
+    pub name: String,
     /// `+0xE0`: `"%d,%d,%d,%d,%d,%s"` (`0x0077E7A0`).
-    pub(crate) ex_info: String,
+    pub ex_info: String,
     /// Descriptive fields returned by VERA's public game list.
-    pub(crate) summary: Option<WolRoomSummary>,
+    pub summary: Option<WolRoomSummary>,
     /// VERA: the lobby's id of a room, by which a running match names the
-    /// room it is played in (docs/lobby-protocol.md "Watching"); empty from
+    /// room it is played in (docs/en/lobby-protocol.md "Watching"); empty from
     /// WOL and from a lobby that does not say.
-    pub(crate) id: String,
+    pub id: String,
 }
 
 /// A read-only view of a host's published setup, or of a running match's start.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Deserialize)]
-pub(crate) struct WolRoomSummary {
-    pub(crate) map: Option<String>,
+pub struct WolRoomSummary {
+    pub map: Option<String>,
     /// Occupied seats per team number (index + 1). An empty list means FFA.
-    pub(crate) teams: Option<Vec<u8>>,
+    pub teams: Option<Vec<u8>>,
     #[serde(default)]
-    pub(crate) forming: bool,
-    pub(crate) observers: Option<u8>,
-    pub(crate) computers: Option<u8>,
+    pub forming: bool,
+    pub observers: Option<u8>,
+    pub computers: Option<u8>,
 }
 
 /// `0x0077E820`: the exInfo fields, each a CRT `strtok(",")` token through
 /// `atol` (0 when missing), the last the scenario token.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct ExInfo {
-    pub(crate) version: i32,
+pub struct ExInfo {
+    pub version: i32,
     /// Rules ^ AI ^ Art INI hashes of the host.
-    pub(crate) hash: i32,
+    pub hash: i32,
     /// `0x005E94D0`: AI players.
-    pub(crate) ai_players: i32,
+    pub ai_players: i32,
     /// `0x005E9580`: a human occupies the observer slot; in a VERA room
     /// with several observers, how many observers there are.
-    pub(crate) observer_taken: i32,
+    pub observer_taken: i32,
     /// `!0x005E9560`: an open observer slot exists; in a VERA room with
     /// several observers, how many there are.
-    pub(crate) observer_open: i32,
-    pub(crate) scenario: String,
+    pub observer_open: i32,
+    pub scenario: String,
 }
 
 impl ExInfo {
-    pub(crate) fn parse(text: &str) -> Self {
+    pub fn parse(text: &str) -> Self {
         let mut tokens = strtok(text, &[',']);
         let mut number = || tokens.next().map_or(0, crt_atoi);
         let version = number();
@@ -123,7 +123,7 @@ impl ExInfo {
     /// `0x0077E7A0`'s `"%d,%d,%d,%d,%d,%s"`, terminated at byte 40 as
     /// every caller does before use (`0x00789D15`, `0x007A5827`,
     /// `0x0078F1C5`, `0x0077FF83`), which can cut the scenario name.
-    pub(crate) fn write(&self) -> String {
+    pub fn write(&self) -> String {
         let mut text = format!(
             "{},{},{},{},{},{}",
             self.version,
@@ -158,28 +158,28 @@ impl ExInfo {
 }
 
 impl WolChannel {
-    pub(crate) fn keyed(&self) -> bool {
+    pub fn keyed(&self) -> bool {
         self.flags & CHANNEL_KEYED != 0
     }
 
-    pub(crate) fn ex_info(&self) -> ExInfo {
+    pub fn ex_info(&self) -> ExInfo {
         ExInfo::parse(&self.ex_info)
     }
 
     /// `atol(name + 7)` of a `Lob_41_` channel.
-    pub(crate) fn lobby_number(&self) -> Option<i32> {
+    pub fn lobby_number(&self) -> Option<i32> {
         self.name.strip_prefix(LOBBY_PREFIX).map(crt_atoi)
     }
 
     /// `[0xB77DD4]` from the join sink (`0x007A5ED5..0x007A5EFD`):
     /// `atoi(name + strlen("Lob_41_"))` of any chat lobby, whatever its
     /// prefix (`Lob_40_3` gives 3).
-    pub(crate) fn joined_lobby_number(&self) -> i32 {
+    pub fn joined_lobby_number(&self) -> i32 {
         self.name.get(LOBBY_PREFIX.len()..).map_or(0, crt_atoi)
     }
 
     /// The shown player count and capacity (`cur - f4 + f3`, `max - (f4||f5)`).
-    pub(crate) fn shown_capacity(&self) -> (i32, i32) {
+    pub fn shown_capacity(&self) -> (i32, i32) {
         let info = self.ex_info();
         (
             self.users - info.observer_taken + info.ai_players,
@@ -204,7 +204,7 @@ impl WolChannel {
     /// observer preference off the shown count equals the capacity, with it
     /// on the observer slot is not free. A room in VERA's lobby is full
     /// only at its host's limit, whatever the preference.
-    pub(crate) fn full(&self, observer: bool, vera_rooms: bool) -> bool {
+    pub fn full(&self, observer: bool, vera_rooms: bool) -> bool {
         if vera_rooms {
             let (people, limit) = self.listed_capacity(true);
             people >= limit
@@ -220,7 +220,7 @@ impl WolChannel {
     /// row (`0x0079AF10`): a resolution-limited game shows `wolrslkob` with
     /// a free observer slot and `wolreslk` without, any other `wolob` with
     /// a free observer slot.
-    pub(crate) fn limit_icon(&self) -> Option<&'static str> {
+    pub fn limit_icon(&self) -> Option<&'static str> {
         let free = self.ex_info().observer_free();
         if self.game_flags & (GAME_LIMIT_640 | GAME_LIMIT_800) != 0 {
             Some(if free {
@@ -234,7 +234,7 @@ impl WolChannel {
     }
 
     /// `0x00789960`: the widest screen this game admits.
-    pub(crate) fn screen_limit(&self) -> i32 {
+    pub fn screen_limit(&self) -> i32 {
         if self.game_flags & GAME_LIMIT_800 != 0 {
             800
         } else if self.game_flags & GAME_LIMIT_640 != 0 {
@@ -247,30 +247,30 @@ impl WolChannel {
 
 /// One channel user (`0x6C` bytes in `0xB77908`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct WolMember {
+pub struct WolMember {
     /// `+0x00`: [`MEMBER_OPERATOR`], [`MEMBER_VOICE`]; `0x8000` marks the local user.
-    pub(crate) flags: u32,
+    pub flags: u32,
     /// `+0x14`: the user's squad id, 0 for none.
-    pub(crate) squad: i32,
+    pub squad: i32,
     /// `+0x24`.
-    pub(crate) name: String,
+    pub name: String,
     /// `+0x2E`: the clan column's tooltip.
-    pub(crate) clan_name: String,
+    pub clan_name: String,
     /// `+0x57`.
-    pub(crate) clan_tag: String,
+    pub clan_tag: String,
 }
 
 /// A squad record as the squad sink reads it: `+0x168` the name, `+0x191`
 /// the tag.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct WolSquad {
-    pub(crate) name: String,
-    pub(crate) tag: String,
+pub struct WolSquad {
+    pub name: String,
+    pub tag: String,
 }
 
-pub(crate) const MEMBER_OPERATOR: u32 = 1;
-pub(crate) const MEMBER_VOICE: u32 = 2;
-pub(crate) const MEMBER_LOCAL: u32 = 0x8000;
+pub const MEMBER_OPERATOR: u32 = 1;
+pub const MEMBER_VOICE: u32 = 2;
+pub const MEMBER_LOCAL: u32 = 0x8000;
 
 impl WolMember {
     fn operator(&self) -> bool {
@@ -279,12 +279,12 @@ impl WolMember {
 }
 
 /// The game list's sort mode `[0xB77E44]` (BSS 0), process-wide.
-pub(crate) type GameSort = i32;
+pub type GameSort = i32;
 /// The player list's sort mode `[0xB77E48]` (BSS 0), process-wide.
-pub(crate) type PlayerSort = i32;
+pub type PlayerSort = i32;
 
 /// The sort header buttons' toggles (`0x0078AC10`).
-pub(crate) fn toggle_game_sort(control: u16, sort: GameSort) -> Option<GameSort> {
+pub fn toggle_game_sort(control: u16, sort: GameSort) -> Option<GameSort> {
     Some(match control {
         super::SORT_ALPHA => i32::from(sort == 0),
         super::SORT_PING => {
@@ -316,7 +316,7 @@ pub(crate) fn toggle_game_sort(control: u16, sort: GameSort) -> Option<GameSort>
     })
 }
 
-pub(crate) fn toggle_player_sort(control: u16, sort: PlayerSort) -> Option<PlayerSort> {
+pub fn toggle_player_sort(control: u16, sort: PlayerSort) -> Option<PlayerSort> {
     Some(match control {
         super::PLAYER_SORT_ALPHA => i32::from(sort == 0),
         super::PLAYER_SORT_RANK => {
@@ -339,7 +339,7 @@ pub(crate) fn toggle_player_sort(control: u16, sort: PlayerSort) -> Option<Playe
 
 /// The type column's image (`0x00781480`, x=2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum GameTypeIcon {
+pub enum GameTypeIcon {
     /// `gt18.pcx`, no tooltip.
     Plain,
     /// `wolclan.pcx`, `TXT_BATTLECLAN_GAME`.
@@ -349,7 +349,7 @@ pub(crate) enum GameTypeIcon {
 }
 
 impl GameTypeIcon {
-    pub(crate) fn file(self) -> &'static str {
+    pub fn file(self) -> &'static str {
         match self {
             Self::Plain => "gt18.pcx",
             Self::Clan => "wolclan.pcx",
@@ -360,30 +360,30 @@ impl GameTypeIcon {
 
 /// One projected game row.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct WolGameRow {
+pub struct WolGameRow {
     /// The record's index in the service's game list (item data).
-    pub(crate) record: usize,
+    pub record: usize,
     /// The item key `0x4C7` stores and `0x4C5` finds.
-    pub(crate) name: String,
+    pub name: String,
     /// `"%hs %d/%d"` (`0x0084A724`).
-    pub(crate) text: String,
+    pub text: String,
     /// `0x808080` instead of -1.
-    pub(crate) greyed: bool,
-    pub(crate) kind: GameTypeIcon,
+    pub greyed: bool,
+    pub kind: GameTypeIcon,
     /// `wolpriv.pcx` with `TXT_GAME_PASSWORD`.
-    pub(crate) keyed: bool,
+    pub keyed: bool,
     /// The resolution/observer column (x=0x24) image.
-    pub(crate) limit_icon: Option<&'static str>,
+    pub limit_icon: Option<&'static str>,
     /// -1 shows `"???"`; the column tooltip is `WOL:GamePing` either way.
-    pub(crate) ping: i32,
+    pub ping: i32,
     /// VERA: the modern list's text at the end of the name cell, the
     /// Cooperative mode's name for a co-op room. The app sets it; the
     /// native list has no such column.
-    pub(crate) tag: Option<String>,
+    pub tag: Option<String>,
     /// VERA: a running match, which the player can watch or only see
     /// running, listed after the rooms by the modern list; `record` is then
     /// its index in the lobby's match list, and it has no ping.
-    pub(crate) watch: bool,
+    pub watch: bool,
 }
 
 /// `0x00781130`: whether the filter pass skips this record.
@@ -425,7 +425,7 @@ fn compare_ping(a: i32, b: i32, descending: bool) -> Ordering {
 /// a residual). Non-full rows come first, then full ones; filter modes run
 /// each half twice through `0x00781130`. Ranked games are hidden. VERA's
 /// lobby (`vera_rooms`) counts people ([`WolChannel::listed_capacity`]).
-pub(crate) fn game_rows(
+pub fn game_rows(
     channels: &[WolChannel],
     sort: GameSort,
     observer: bool,
@@ -481,22 +481,22 @@ pub(crate) fn game_rows(
 
 /// One chat-lobby row (`0x007806C0`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct WolLobbyRow {
-    pub(crate) record: usize,
-    pub(crate) name: String,
-    pub(crate) number: i32,
+pub struct WolLobbyRow {
+    pub record: usize,
+    pub name: String,
+    pub number: i32,
     /// The base-name index `n % 8` (C remainder) into `TXT_LOB_1..8`, and
     /// the `_%d` suffix `n / 8 + 1` when the quotient is not 0.
-    pub(crate) base: i32,
-    pub(crate) suffix: Option<i32>,
-    pub(crate) users: i32,
+    pub base: i32,
+    pub suffix: Option<i32>,
+    pub users: i32,
 }
 
 impl WolLobbyRow {
     /// `L"%s  (%d)"` / `L"%s_%d  (%d)"` over `TXT_LOB_<base+1>`. A negative
     /// number would index before the table (`[0xB73E1C]`); that read is not
     /// reproduced and shows the label key.
-    pub(crate) fn text(&self, base_names: &[String; 8]) -> String {
+    pub fn text(&self, base_names: &[String; 8]) -> String {
         let base = usize::try_from(self.base)
             .ok()
             .and_then(|index| base_names.get(index))
@@ -508,7 +508,7 @@ impl WolLobbyRow {
     }
 
     /// `0x007A5E40`'s `TXT_JOINED_S` argument: `L"%s"` or `L"%s %d"`.
-    pub(crate) fn joined_name(number: i32, base_names: &[String; 8]) -> String {
+    pub fn joined_name(number: i32, base_names: &[String; 8]) -> String {
         let row = lobby_row(0, "", number, 0);
         let base = usize::try_from(row.base)
             .ok()
@@ -535,7 +535,7 @@ fn lobby_row(record: usize, name: &str, number: i32, users: i32) -> WolLobbyRow 
 
 /// `0x007806C0`: only `Lob_41_` channels, each inserted before the first
 /// row whose number is larger.
-pub(crate) fn lobby_rows(lobbies: &[WolChannel]) -> Vec<WolLobbyRow> {
+pub fn lobby_rows(lobbies: &[WolChannel]) -> Vec<WolLobbyRow> {
     let mut rows: Vec<WolLobbyRow> = Vec::new();
     for (record, channel) in lobbies.iter().enumerate() {
         let Some(number) = channel.lobby_number() else {
@@ -554,11 +554,7 @@ pub(crate) fn lobby_rows(lobbies: &[WolChannel]) -> Vec<WolLobbyRow> {
 /// before this visit's runner and it is not the post-match entry) passes
 /// over lobbies of 26 or more users, falling back to the least crowded.
 /// Returns the record and the lobby number `[0xB77DD4]` becomes.
-pub(crate) fn pick_lobby(
-    lobbies: &[WolChannel],
-    number: i32,
-    skip_full: bool,
-) -> Option<(usize, i32)> {
+pub fn pick_lobby(lobbies: &[WolChannel], number: i32, skip_full: bool) -> Option<(usize, i32)> {
     let admits = |channel: &WolChannel| !skip_full || channel.users < LOBBY_CROWDED;
     let target = format!("{LOBBY_PREFIX}{number}");
     if let Some(record) = lobbies
@@ -586,28 +582,28 @@ pub(crate) fn pick_lobby(
 
 /// The lobby's own WOL context for [`admit`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct AdmissionContext {
+pub struct AdmissionContext {
     /// `[0xA8B244]` is Quick Match 1, 2 or 3.
-    pub(crate) quick_match: bool,
+    pub quick_match: bool,
     /// `[0xB77DE4]`: the user's squad id.
-    pub(crate) clan_id: i32,
+    pub clan_id: i32,
     /// Rules ^ AI ^ Art (`crate::rules::native_ini_hash`); `None` only
     /// without the process sources, which skips the comparison.
-    pub(crate) local_hash: Option<i32>,
+    pub local_hash: Option<i32>,
     /// VERA's lobby, whose rooms take people until their host's limit
     /// ([`WolChannel::listed_capacity`]).
-    pub(crate) vera_rooms: bool,
+    pub vera_rooms: bool,
 }
 
 /// [`admit`]'s refusal of a VERA room whose rules hash differs: the caller
 /// says what this game changes (`agreement::rules_differ_text`).
-pub(crate) const RULES_DIFFER: &str = "VERA:RulesDiffer";
+pub const RULES_DIFFER: &str = "VERA:RulesDiffer";
 
 /// `0x0079BA60`: may this game be joined (as an observer)? `Err(None)`
 /// rejects silently; `Err(Some(key))` names the chat line shown when the
 /// caller asks for messages. A room in VERA's lobby places a joiner itself,
 /// so only its host's limit counts there.
-pub(crate) fn admit(
+pub fn admit(
     channel: &WolChannel,
     observer: bool,
     context: AdmissionContext,
@@ -649,13 +645,13 @@ pub(crate) fn admit(
 
 /// `0x00789960` after the Yes of `WOL:ResolutionLimited800/640`: the
 /// options' screen size becomes 800x600 or 640x480.
-pub(crate) fn limited_screen(limit: i32) -> (i32, i32) {
+pub fn limited_screen(limit: i32) -> (i32, i32) {
     if limit == 800 { (800, 600) } else { (640, 480) }
 }
 
 /// `0x78DB70`/`0x78E030` enable OK only while the password contains none of
 /// `" ,;"` (`0x0084BA18`).
-pub(crate) fn password_accepted(units: &[u16]) -> bool {
+pub fn password_accepted(units: &[u16]) -> bool {
     !units.iter().any(|unit| matches!(*unit, 0x20 | 0x2C | 0x3B))
 }
 
@@ -666,7 +662,7 @@ pub(crate) fn password_accepted(units: &[u16]) -> bool {
 /// unranked users last, then names ascending within a rank; clan (4
 /// ascending, 5 descending) orders by tag, empty tags last, then names
 /// ascending within a tag.
-pub(crate) fn insert_member(
+pub fn insert_member(
     members: &mut Vec<WolMember>,
     member: WolMember,
     sort: PlayerSort,
@@ -740,11 +736,7 @@ pub(crate) fn insert_member(
 }
 
 /// A sort button re-inserts every member in the current order.
-pub(crate) fn resort_members(
-    members: &mut Vec<WolMember>,
-    sort: PlayerSort,
-    rank: &dyn Fn(&str) -> i32,
-) {
+pub fn resort_members(members: &mut Vec<WolMember>, sort: PlayerSort, rank: &dyn Fn(&str) -> i32) {
     for member in std::mem::take(members) {
         insert_member(members, member, sort, rank);
     }
@@ -754,7 +746,7 @@ pub(crate) fn resort_members(
 /// `0x007A5890`), whatever the sort mode: a user weighs 4 as an operator
 /// plus 2 with voice; the joiner goes before the first user who weighs
 /// less, or as much with a `_strcmpi` name after its own, otherwise last.
-pub(crate) fn insert_game_member(members: &mut Vec<WolMember>, member: WolMember) {
+pub fn insert_game_member(members: &mut Vec<WolMember>, member: WolMember) {
     let weight = |m: &WolMember| {
         4 * u32::from(m.flags & MEMBER_OPERATOR != 0) + 2 * u32::from(m.flags & MEMBER_VOICE != 0)
     };

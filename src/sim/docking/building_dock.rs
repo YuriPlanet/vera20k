@@ -2755,9 +2755,8 @@ mod tests {
         let owner = sim.substrate.entities.get(1).unwrap().owner();
         sim.substrate
             .entities
-            .get_mut(1)
+            .estimated_health_mut_for_test(1)
             .unwrap()
-            .estimated_health
             .reset(100);
         let rng = sim.scenario_rng.state();
 

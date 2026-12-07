@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
 // Original leaves: 004950C0/00495250/00494F20 and warp 004953F0/00495590/00495730.
 // Goldens: tools/procedural_drawing_oracle/translucent_blitter_a.json.
 struct Params {
@@ -8,7 +12,7 @@ struct Params {
     // left (bit 0): see `warp_words`.
     warp: u32,
     reads_depth: u32,
-    // The camera's zoom. At zoom != 1 (`docs/zoom-one-pass.md`) a word is a
+    // The camera's zoom. At zoom != 1 (`docs/en/zoom-one-pass.md`) a word is a
     // world pixel, a `zoom`-sized block of target pixels: the warp's rows and
     // offsets are world pixels (see `snapshot_word`).
     zoom: f32,

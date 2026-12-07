@@ -16,14 +16,14 @@ struct ShiftUniform {
     pad: i32,
 }
 
-pub(crate) struct DepthShift {
+pub struct DepthShift {
     layout: wgpu::BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
     uniform: wgpu::Buffer,
 }
 
 impl DepthShift {
-    pub(crate) fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
+    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Depth shift"),
             source: wgpu::ShaderSource::Wgsl(
@@ -109,7 +109,7 @@ impl DepthShift {
     }
 
     /// The binding [`Self::encode`] reads the kept depth texture through.
-    pub(crate) fn bind(&self, device: &wgpu::Device, kept: &wgpu::Texture) -> wgpu::BindGroup {
+    pub fn bind(&self, device: &wgpu::Device, kept: &wgpu::Texture) -> wgpu::BindGroup {
         let view = kept.create_view(&Default::default());
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Depth shift"),
@@ -130,7 +130,7 @@ impl DepthShift {
     /// Write the kept depth over `area` of `target`: the pixel at `p` from the
     /// kept pixel at `p + offset`, its Z plus `rows`. Once per submission,
     /// since the offset goes through a queue write.
-    pub(crate) fn encode(
+    pub fn encode(
         &self,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,

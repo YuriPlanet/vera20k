@@ -488,7 +488,7 @@ fn in_scenario_load_retains_main_callback_draws_after_prepare_and_commit() {
 
     // Commit moves them into the process cell, then drops the old Simulation
     // while a playback capability remains. The scenario continues from that
-    // cursor in a generator of its own (docs/sim-thread.md).
+    // cursor in a generator of its own (docs/en/sim-thread.md).
     install_fresh_process_main(&prepared.main_rng, &process);
     assert_eq!(process.logical_state(), reference.logical_state());
     assert_eq!(prepared.main_rng.logical_state(), reference.logical_state());

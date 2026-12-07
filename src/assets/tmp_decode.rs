@@ -44,10 +44,10 @@ const FLAG_HAS_Z_DATA: u32 = 0x02;
 const FLAG_HAS_DAMAGED_DATA: u32 = 0x04;
 
 /// Initial diamond row width in pixels. All TS/RA2 tiles start with 4 pixels.
-pub(crate) const DIAMOND_INITIAL_WIDTH: u32 = 4;
+pub const DIAMOND_INITIAL_WIDTH: u32 = 4;
 
 /// Diamond row width increment/decrement per row.
-pub(crate) const DIAMOND_WIDTH_STEP: u32 = 4;
+pub const DIAMOND_WIDTH_STEP: u32 = 4;
 
 /// A tile cell's 52-byte header.
 struct TileHeader {
@@ -108,7 +108,7 @@ impl TileHeader {
 ///
 /// Reads the 52-byte header, unpacks diamond pixel and depth data,
 /// and handles optional extra data (cliff faces, shadows).
-pub(crate) fn parse_tile_cell(
+pub fn parse_tile_cell(
     data: &[u8],
     offset: usize,
     tile_width: u32,

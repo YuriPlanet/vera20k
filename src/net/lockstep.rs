@@ -155,7 +155,7 @@ pub fn frame_rate_for_game_speed(game_speed: i32) -> u16 {
 /// The launch speed whose PreCalcFrameRate row is `frames_per_second`: the
 /// inverse of [`speed_frame_budget`] over selectable speeds. The VERA
 /// lobby signs this rate into relay ordering certificates
-/// (docs/lobby-protocol.md, retail rows plus VERA's 90-tick preset), and the
+/// (docs/en/lobby-protocol.md, retail rows plus VERA's 90-tick preset), and the
 /// relay admits only `vera20k_relay_protocol::FRAME_RATES`.
 pub fn game_speed_for_frame_rate(frames_per_second: u16) -> Option<i32> {
     (0..=u8::MAX)

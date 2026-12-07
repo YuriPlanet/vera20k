@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
 //! Authenticated datagram routing and fixed-clock opaque command ordering for
 //! VERA clients. This transport owns no simulation state.
 //!
@@ -69,7 +73,7 @@ const KEY_DOMAIN: &[u8] = b"VERA20k relay packet key v2\0";
 const COOKIE_DOMAIN: &[u8] = b"VERA20k relay source v2\0";
 const INGRESS_PER_SECOND: u64 = 16_384;
 // Room for the lobby's 320 sessions and an hour's 640 new guests
-// (docs/lobby-protocol.md), whose tickets live 300 seconds, each at their own
+// (docs/en/lobby-protocol.md), whose tickets live 300 seconds, each at their own
 // rate. A handshake costs a few HMACs.
 const HANDSHAKES_PER_SECOND: u64 = 8192;
 const PLAYER_HANDSHAKES_PER_SECOND: u64 = 8;

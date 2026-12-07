@@ -156,6 +156,18 @@ const ACTION_NAMES: [&str; 73] = [
     "PsychicReveal",
 ];
 
+/// NPatch Extended's own `Action=` names, which its `ReadAction474EE0`
+/// replacement accepts beside gamemd's 73: the patch keys them by its
+/// `[MouseCursors]` entries, so `NewIronCurtain` and friends name an animated
+/// cursor, not a stock action.
+///
+/// Kept verbatim rather than folded onto the stock name: the armed type's
+/// `Action=` is also the string the release lookup matches, so both sides must
+/// spell the action the same way (see `special_place_type` in
+/// `app/input/commands.rs`). Retail rules contain none of these names.
+pub(crate) const NPATCH_ACTION_NAMES: [&str; 3] =
+    ["NewIronCurtain", "NewChronoSphere", "NewChronoWarp"];
+
 /// AbstractType_From_Name40DCE0's compiled table at816EE0, read from Steam
 /// gamemd. Values are explicit: Temporal precedes RadSite in
 /// the name table but their RTTI values are70 and69, respectively.
@@ -308,16 +320,16 @@ impl IniSection {
     /// This projection keeps an absent constructor value as Option::None and
     /// returns canonical names for actual reads, including action0's "None".
     pub(crate) fn read_action_name(&self, key: &str) -> Option<&'static str> {
-        self.read_action_name_with(key, None)
+        self.read_action_name_with(key, &[])
     }
 
-    /// [`Self::read_action_name`] that also knows `extra`, an action past
+    /// [`Self::read_action_name`] that also knows `extra`, actions past
     /// gamemd's table (a VERA type's own action, such as Tiberian Sun's
-    /// IonCannon).
+    /// IonCannon, or a patch's [`NPATCH_ACTION_NAMES`]).
     pub(crate) fn read_action_name_with(
         &self,
         key: &str,
-        extra: Option<&'static str>,
+        extra: &[&'static str],
     ) -> Option<&'static str> {
         self.fold_rules_values(key, None, |_, raw| {
             let name = strtrim_ascii(truncate_native_bytes(raw, 0x1f));
@@ -325,7 +337,7 @@ impl IniSection {
                 ACTION_NAMES
                     .iter()
                     .copied()
-                    .chain(extra)
+                    .chain(extra.iter().copied())
                     .find(|candidate| candidate.eq_ignore_ascii_case(name))
                     .unwrap_or(ACTION_NAMES[0]),
             )
@@ -901,16 +913,35 @@ impl IniSection {
     /// `Parser<BYTE,3>` at `src/Utilities/TemplateDef.h`): a comma-separated
     /// `R,G,B` needs all three channels inside `0..=255`. Absent, empty and
     /// rejected text keep the current color.
-    #[cfg(feature = "phobos")]
     pub(crate) fn read_phobos_color(&self, key: &str, current: [u8; 3]) -> [u8; 3] {
         self.read_string_with(key, 2048, current, |current, raw| {
             parse_phobos_color(raw).unwrap_or(current)
         })
     }
 
+    /// Phobos `Valueable<CoordStruct>`: `Parser<int, 3>` with the Ares field
+    /// scan; absent, empty and rejected text keep the current coordinate.
+    pub fn read_phobos_coord3(&self, key: &str, current: [i32; 3]) -> [i32; 3] {
+        self.read_string_with(key, 2048, current, |current, raw| {
+            let mut value = current;
+            scan_ares_fields(raw, &mut value);
+            value
+        })
+    }
+
+    /// Phobos `Nullable<CoordStruct>`: the clearing tokens of
+    /// [`Self::read_phobos_nullable_with`], then the shared
+    /// `Parser<int, 3>` coordinate scan.
+    pub(crate) fn read_phobos_nullable_coord3(
+        &self,
+        key: &str,
+        current: Option<[i32; 3]>,
+    ) -> Option<[i32; 3]> {
+        self.read_phobos_nullable_with(key, current, parse_ares_coord3)
+    }
+
     /// Phobos `Nullable<ColorStruct>`: the clearing tokens of
     /// [`Self::read_phobos_nullable_with`], then [`parse_phobos_color`].
-    #[cfg(feature = "phobos")]
     pub(crate) fn read_phobos_nullable_color(
         &self,
         key: &str,
@@ -2053,7 +2084,6 @@ pub(crate) fn parse_ares_int(value: &str) -> Option<i32> {
 /// Phobos `Parser<BYTE,3>::Parse`: three comma-separated channels, each
 /// converted with the `BYTE` scan that rejects values above 255. All three
 /// must convert; otherwise no color is produced.
-#[cfg(feature = "phobos")]
 fn parse_phobos_color(value: &str) -> Option<[u8; 3]> {
     let mut channels = [0i32; 3];
     (scan_int_fields(value, &mut channels) == 3
@@ -2180,6 +2210,34 @@ fn leading_float_token(s: &str) -> Option<&str> {
 mod tests {
     use super::{crt_atoi, parse_leading_f32};
     use crate::rules::ini_parser::{IniFile, IniSection};
+
+    /// S0 GATE (design Correction 1): pin the ReadDouble->SimFixed quantization.
+    /// gamemd computes `(double)(float)sscanf("%f")`, times the binary64 0.01
+    /// under its chop control word if the value holds a '%', and keeps the raw
+    /// double ([`super::parse_read_double`], the production reader).
+    /// SimFixed (I16F16) is coarser (16 frac bits), so there is no
+    /// "bit-identical to gamemd" target — the gate is the quantization rounding mode.
+    /// `crate::util::fixed_math::SimFixed::from_num` rounds NEAREST-TIES-EVEN (NOT truncate), so the f32-path
+    /// and f64-path must land on the SAME 16.16 value over the stock boundary domain.
+    #[test]
+    fn test_read_double_precision_matches_gamemd() {
+        let rows = [
+            "0", "1", "7", "0.5", ".9", "0.016", "100%", "50%", "12.5%",
+            "-50%", // NEGATIVE + percent (design §10 requires it)
+            "10%0", // "%f" reads 10 (stops at '%'), strchr('%') matches
+                    // ANYWHERE -> ×0.01 -> 0.1 (plan-review C-R1). NOT 0.0.
+        ];
+        for s in rows {
+            let reference = super::parse_read_double(s);
+            let from_f64 = crate::util::fixed_math::SimFixed::from_num(reference);
+            let from_f32 = crate::util::fixed_math::SimFixed::from_num(reference as f32);
+            // The f32 and f64 paths agree after 16.16 quantization.
+            assert_eq!(
+                from_f64, from_f32,
+                "path divergence for {s:?}: f64={from_f64} f32={from_f32}"
+            );
+        }
+    }
 
     fn sec(body: &str) -> IniFile {
         IniFile::from_str(body)

@@ -357,7 +357,7 @@ fn assert_retail_wall_fire_profile(
     );
     let initial_hash = scene.sim().state_hash();
     let owner = scene.sim().session.current_house().unwrap();
-    let orders: Vec<_> = profile["commands"]
+    let mut orders: Vec<_> = profile["commands"]
         .as_array()
         .unwrap()
         .iter()
@@ -370,6 +370,19 @@ fn assert_retail_wall_fire_profile(
             )
         })
         .collect();
+    if wall_name == "GAWALL" {
+        // Aim the ordinary attack order at (33,89), the wall cell beside the
+        // profile's own (33,88). Other Houses' play draws the Scenario stream
+        // before the wall's damage rolls, and since refused steps re-path in
+        // the same frame (`path_batch`) the profile's own cell falls to its
+        // neighbour's PostDestructionWallCleanup (0x00480630), which keeps
+        // the tank's Cell target (see the loop below).
+        for order in &mut orders {
+            if let Command::ForceAttackCell { target_ry, .. } = &mut order.payload {
+                *target_ry = 89;
+            }
+        }
+    }
     let (attacker_id, source) = orders
         .iter()
         .find_map(|order| match order.payload {
@@ -975,6 +988,14 @@ fn assert_retail_wall_history(native_path: &'static str, wall_name: &str, direct
             launch,
         )
         .unwrap();
+        // VERA improvement: this native oracle pins gamemd.exe's 0x00480CB0 /
+        // 0x00480630 byte history, so run it with CollapseIsolatedFences off.
+        scene
+            .runtime
+            .resources_mut()
+            .rules
+            .general
+            .collapse_isolated_fences = false;
         let rules = &scene.runtime.resources.rules;
         let registry = scene.runtime.resources.rules.overlay_registry();
         if let Some(gdi) = case["input"].get("gdi_type_inputs") {
@@ -1154,6 +1175,7 @@ fn assert_retail_wall_history(native_path: &'static str, wall_name: &str, direct
                     sim.apply_wall_damage(
                         crate::sim::overlay_grid::WallPointerTarget::Real(at.0, at.1),
                         -1,
+                        rules,
                         registry,
                     );
                 } else {
@@ -1421,6 +1443,18 @@ fn retail_mtnk_move_crushes_fences_through_per_cell_with_body_rocking() {
         "native Drive pre-entry negative rocking rate is visible in ordinary movement"
     );
     assert!(clears.iter().all(Option::is_some));
+    assert_eq!(
+        scene
+            .sim()
+            .map
+            .overlay_grid
+            .as_ref()
+            .unwrap()
+            .cell(45, 82)
+            .overlay_id,
+        None,
+        "VERA improvement: newly isolated end post (45, 82) collapses by default"
+    );
     assert_eq!(
         sounds, 2,
         "one sound at each actual admitted overlay callback"

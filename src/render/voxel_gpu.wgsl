@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
+
 // The encoded-span voxel raster (7DF9C0/7DFAE0) and the shadow stencil
 // (756860), each store placed where the native cursor puts it in the
 // 256-square visibility buffer, then moved to the image's place on a pose

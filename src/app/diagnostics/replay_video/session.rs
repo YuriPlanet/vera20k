@@ -181,9 +181,6 @@ impl ReplayVideoSession {
         self.capture_due = false;
         if self.request.full_map && !self.full_map_framed {
             // The playfield authority exists only once the map is installed.
-            // Asset loading also queues the HD-art zoom ease, which would
-            // otherwise pull the whole-map zoom back to 2.0 on this frame.
-            state.renderer.hd_art_zoom.keep_match_zoom();
             crate::app::input::camera::frame_whole_tactical_view(
                 &state.platform,
                 &state.renderer,
