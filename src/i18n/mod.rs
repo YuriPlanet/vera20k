@@ -928,11 +928,7 @@ const MOD_STRINGS_FILE: &str = "strings.ini";
 /// text files: `strings.ini` or `strings.<tag>.ini`. They change only what
 /// one player sees, so players need not share them (`app::mod_files`).
 pub(crate) fn is_mod_strings_file(name: &str) -> bool {
-    let name = name.to_ascii_lowercase();
-    name == MOD_STRINGS_FILE
-        || (name.starts_with("strings.")
-            && name.ends_with(".ini")
-            && name.len() > "strings..ini".len())
+    crate::util::mod_package::is_mod_strings_file(name)
 }
 
 /// Read the mods' text, `strings.ini` and `strings.<tag>.ini` for each
@@ -1079,12 +1075,25 @@ where
     if show_string_keys() {
         return key.to_ascii_uppercase();
     }
-    let text = catalog()
-        .plural(key, count.into())
-        .map_or_else(|| missing(key), str::to_owned);
+    let text = catalog_plural(&catalog(), key, count.into()).unwrap_or_else(|| missing(key));
     let mut all: Vec<(&str, &dyn Display)> = vec![("count", &count)];
     all.extend_from_slice(values);
     fill(&text, &all)
+}
+
+fn catalog_plural(catalog: &Catalog, key: &str, count: PluralOperands) -> Option<String> {
+    let selected = &catalog.selected;
+    if let Some(text) = catalog
+        .mod_strings
+        .text(&selected.tag, &key.to_ascii_uppercase())
+    {
+        return Some(if selected.is_pseudo() {
+            pseudo(text)
+        } else {
+            text.to_owned()
+        });
+    }
+    catalog.plural(key, count).map(str::to_owned)
 }
 
 /// [`tr`]'s text before any value is filled in, or `None` when no language
@@ -1097,7 +1106,7 @@ pub fn find(key: &str) -> Option<String> {
 /// [`tr_count`]'s form for `count` before any value is filled in, or `None`
 /// as for [`find`].
 pub fn find_count(key: &str, count: PluralOperands) -> Option<String> {
-    catalog().plural(key, count).map(str::to_owned)
+    catalog_plural(&catalog(), key, count)
 }
 
 fn missing(key: &str) -> String {
@@ -1714,14 +1723,20 @@ mod tests {
         assert_eq!(csf.text("GUI:Ok"), "GUI:OK");
     }
 
-    /// A mod can rename VERA's own labels too, which [`tr`] reads.
+    /// A mod can rename VERA's own labels too, including counted labels.
     #[test]
     fn mod_strings_rename_veras_own_labels() {
-        let catalog =
-            thai_with_mod_strings(&[("strings.th.ini", "[Strings]\nVERA:ChooseMap=เลือกแผนที่\n")]);
+        let catalog = thai_with_mod_strings(&[(
+            "strings.th.ini",
+            "[Strings]\nVERA:ChooseMap=เลือกแผนที่\nVERA:LobbySpectators={count} กำลังดู\n",
+        )]);
         assert_eq!(
             catalog_text(&catalog, "VERA:ChooseMap").as_deref(),
             Some("เลือกแผนที่")
+        );
+        assert_eq!(
+            catalog_plural(&catalog, "VERA:LobbySpectators", 2u32.into()).as_deref(),
+            Some("{count} กำลังดู")
         );
         let catalog = thai_with_mod_strings(&[]);
         assert_eq!(
@@ -1766,6 +1781,8 @@ GUI:C=ผู้เล่น
             "STRINGS.INI",
             "strings.th.ini",
             "Strings.pt-BR.ini",
+            "strings.zh-Hans-CN.ini",
+            "strings.es-419.ini",
         ] {
             assert!(is_mod_strings_file(name), "{name}");
         }
@@ -1774,6 +1791,12 @@ GUI:C=ผู้เล่น
             "strings.txt",
             "mystrings.ini",
             "strings.th.ini.bak",
+            "strings.foo/bar.ini",
+            "strings.v2.ini",
+            "strings.en.bak.ini",
+            "strings.my ai.ini",
+            "strings.qps-ploc.ini",
+            "strings.rulesmd.ini",
         ] {
             assert!(!is_mod_strings_file(name), "{name}");
         }
