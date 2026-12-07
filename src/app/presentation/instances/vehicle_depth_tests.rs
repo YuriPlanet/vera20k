@@ -1,7 +1,8 @@
-//! A smoothed vehicle's Foot depth (`FootClass::GetZAdjustment @ 0x004DAFC0`)
-//! follows the body it draws. Render (`0x005F4B10`) draws a unit at vt+0xAC,
-//! its Location, and the cliff score (`0x00704240`) reads that Location's
-//! cell through vt+0x1B8, so in gamemd the two never part.
+//! A smoothed vehicle's Foot depth (`FootClass::GetZAdjustment @ 0x004DAFC0`),
+//! ramp tilt and shadow follow the body it draws. Render (`0x005F4B10`) draws
+//! a unit at vt+0xAC, its Location; the cliff score (`0x00704240`) reads that
+//! Location's cell through vt+0x1B8, and base Shadow_Matrix (`0x0055A7D0`)
+//! that cell's slope, so in gamemd none of them part from the body.
 use super::*;
 use crate::app::presentation::frame::ObjectRecord;
 use crate::app::presentation::instances::foot_depth::{DepthWorld, unit_z_adjust_in};
@@ -105,13 +106,91 @@ fn a_smoothed_tank_takes_its_cliff_depth_from_the_cell_it_is_drawn_in() {
         }
         assert_eq!(
             geometry.xyz,
-            [384, 640, 0],
-            "terrain queries keep the tick at {fraction}"
+            [drawn_x, 640, 0],
+            "terrain queries read the drawn point at {fraction}"
         );
         assert_eq!(
             z_adjust(&runtime, &clear, geometry.depth_xyz),
             expected,
             "depth at {fraction}"
         );
+    }
+}
+
+/// A tank drives east from flat cell (1, 2) onto ramp cell (2, 2). Its
+/// shadow takes the ramp's slope once the drawn body is on it, not a tick
+/// before. Drive's three-frame ramp blend (`0x004AF9B0`) shows gamemd's
+/// phase in each tick's picture and eases between them with the body.
+#[test]
+fn a_smoothed_tank_tilts_and_lays_its_shadow_where_it_is_drawn() {
+    use crate::sim::movement::slope_transition::SlopeRenderPhase::{Stable, Transition};
+    let mut terrain = crate::map::resolved_terrain::test_flat_ground_grid(8);
+    terrain.cell_mut_for_test(2, 2).unwrap().slope_type = 2;
+    let cells = crate::map::resolved_terrain::NativeCellQuery::isolated(&terrain);
+    let rules = RuleSet::empty_for_test();
+    let band = EntityDrawBand::Ground;
+    let mut tank = GameEntity::test_default(1, "MTNK", "Americans", 1, 2);
+    tank.lifecycle.set_object_alive_for_test(true);
+    tank.lifecycle.set_in_limbo_for_test(false);
+    tank.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
+    let id = tank.stable_id();
+    let blend = |phase_num, phase_den| Transition {
+        from_slope: 0,
+        to_slope: 2,
+        phase_num,
+        phase_den,
+    };
+    // Each tick's Location and the phase its picture draws. Drive's Process
+    // samples the new cell at its next entry, so the blend starts a tick
+    // after the body arrives.
+    let ticks = [
+        (384, Stable(0)),
+        (640, Stable(0)),
+        (672, blend(1, 3)),
+        (704, blend(2, 3)),
+        (736, Stable(2)),
+    ]
+    .map(|(x, slope)| {
+        tank.position.put_location(DriveCoord { x, y: 640, z: 0 });
+        let mut record = ObjectRecord::of_test_in(&tank, Some(&terrain), rules);
+        record.pose.slope = Some(slope);
+        record
+    });
+    let read = |motion: &UnitMotion, record: &ObjectRecord| {
+        VehicleGeometry::read(record, band, 0, None, None, Some(motion), || true)
+    };
+    let mut motion = UnitMotion::default();
+    motion.begin_draw(10, Some(1.0), 2.0);
+    motion.drawn(id, read(&motion, &ticks[0]).sample.unwrap());
+    motion.commit_presented();
+
+    // Per tick: the drawn fraction, the shadow's slope and the hull's phase.
+    // In-between weights ride a 255 denominator: 85 steps a frame.
+    let expected = [
+        vec![(0.25, 0, Stable(0)), (0.75, 2, Stable(0))],
+        vec![(0.5, 2, blend(43, 255)), (1.0, 2, blend(1, 3))],
+        vec![(0.0, 2, blend(1, 3)), (0.25, 2, blend(106, 255))],
+        vec![(0.5, 2, blend(213, 255)), (1.0, 2, Stable(2))],
+    ];
+    for (tick, (record, draws)) in ticks[1..].iter().zip(expected).enumerate() {
+        let frame = 11 + tick as u32;
+        for (fraction, shadow, tilt) in draws {
+            motion.begin_draw(frame, Some(fraction), 2.0);
+            let geometry = read(&motion, record);
+            assert!(geometry.sample.is_some(), "smoothed {tick}/{fraction}");
+            assert_eq!(
+                unit_shadow_slope(Some(&cells), false, geometry.xyz),
+                shadow,
+                "shadow slope at tick {tick}, fraction {fraction}"
+            );
+            assert_eq!(
+                geometry.pose.slope,
+                Some(tilt),
+                "hull phase at tick {tick}, fraction {fraction}"
+            );
+        }
+        motion.begin_draw(frame, Some(1.0), 2.0);
+        motion.drawn(id, read(&motion, record).sample.unwrap());
+        motion.commit_presented();
     }
 }
