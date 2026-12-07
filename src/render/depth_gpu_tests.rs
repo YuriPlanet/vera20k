@@ -10,7 +10,7 @@
 //! routing still needs its own tests/comparison.
 //!
 //! Run explicitly on a machine with a wgpu adapter:
-//! `cargo test -p vera20k --lib render::depth_gpu_tests:: -- --ignored`
+//! `cargo test -p vera20k-render --lib render::depth_gpu_tests:: -- --ignored`
 
 use std::mem::size_of;
 use std::time::Duration;
