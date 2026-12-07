@@ -148,3 +148,71 @@ fn a_step_beyond_the_limit_is_refused() {
         other => panic!("a step of no ticks must not be taken: {other:?}"),
     }
 }
+
+#[test]
+fn place_mobile_rejects_building_and_defense_categories() {
+    use crate::sim::production::ProductionCategory;
+
+    let mut session = session();
+    for category in [ProductionCategory::Building, ProductionCategory::Defense] {
+        let event = session.handle(Request::Order {
+            order: Order::PlaceMobile { category },
+        });
+        match event {
+            Event::Error { message, fatal } => {
+                assert!(!fatal);
+                assert!(
+                    message.contains("place_mobile"),
+                    "the refusal explains place_mobile category limits: {message}"
+                );
+            }
+            other => panic!("place_mobile must reject {category:?}: {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn attack_rejects_limbo_and_shrouded_targets() {
+    use crate::sim::game_entity::GameEntity;
+
+    let mut sim = Simulation::new();
+    let player = sim.interner_mut_for_test().intern("Player");
+    let enemy = sim.interner_mut_for_test().intern("Enemy");
+    let tank_type = sim.interner_mut_for_test().intern("MTNK");
+
+    let mut actor = GameEntity::test_default(1, "MTNK", "Player", 4, 4);
+    actor.set_owner_for_test(player);
+    actor.set_type_ref_for_test(tank_type);
+    actor.lifecycle.set_object_alive_for_test(true);
+    actor.lifecycle.set_in_limbo_for_test(false);
+    sim.entities_mut_for_test().insert(actor);
+
+    let mut limbo_target = GameEntity::test_default(2, "MTNK", "Enemy", 5, 5);
+    limbo_target.set_owner_for_test(enemy);
+    limbo_target.set_type_ref_for_test(tank_type);
+    limbo_target.lifecycle.set_in_limbo_for_test(true);
+    sim.entities_mut_for_test().insert(limbo_target);
+
+    let mut shrouded_target = GameEntity::test_default(3, "MTNK", "Enemy", 6, 6);
+    shrouded_target.set_owner_for_test(enemy);
+    shrouded_target.set_type_ref_for_test(tank_type);
+    shrouded_target.lifecycle.set_in_limbo_for_test(false);
+    sim.entities_mut_for_test().insert(shrouded_target);
+
+    let mut session = Session::from_runtime(SimRuntime::from_simulation(sim), player, None);
+    for target in [2, 3] {
+        let event = session.handle(Request::Order {
+            order: Order::Attack { unit: 1, target },
+        });
+        match event {
+            Event::Error { message, fatal } => {
+                assert!(!fatal);
+                assert!(
+                    message.contains(&target.to_string()),
+                    "refusal names non-visible/limbo target {target}: {message}"
+                );
+            }
+            other => panic!("attack must refuse target {target}: {other:?}"),
+        }
+    }
+}

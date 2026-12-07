@@ -128,12 +128,17 @@ impl Session {
             }
         }
         for &id in order.referenced() {
-            if !sim
-                .entities()
-                .get(id)
-                .is_some_and(|target| target.is_alive())
-            {
-                return Err(format!("object {id} is not a living object"));
+            if !sim.entities().get(id).is_some_and(|target| {
+                target.is_alive()
+                    && !target.in_limbo()
+                    && (target.owner() == self.house
+                        || sim.fog().is_cell_visible(
+                            self.house,
+                            target.position.rx(),
+                            target.position.ry(),
+                        ))
+            }) {
+                return Err(format!("object {id} is not a visible living object"));
             }
         }
         if let Some((x, y)) = order.cell() {

@@ -40,7 +40,7 @@ struct Args {
 
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    if matches!(args.as_slice(), [arg] if arg == "--help" || arg == "-h") {
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
         print!("{USAGE}");
         return ExitCode::SUCCESS;
     }
@@ -66,22 +66,23 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
     };
     let mut args = args.iter();
     while let Some(flag) = args.next() {
-        let value = args
-            .next()
-            .ok_or_else(|| format!("{flag} needs a value. Use --help for options."))?;
+        let mut next_value = || {
+            args.next()
+                .ok_or_else(|| format!("{flag} needs a value. Use --help for options."))
+        };
         match flag.as_str() {
-            "--ra2-dir" => options.retail_dir = Some(value.into()),
-            "--map" => options.map = value.clone(),
-            "--script" => options.script = Some(value.into()),
+            "--ra2-dir" => options.retail_dir = Some(next_value()?.into()),
+            "--map" => options.map = next_value()?.clone(),
+            "--script" => options.script = Some(next_value()?.into()),
             "--opponents" => {
-                options.opponents = value
+                options.opponents = next_value()?
                     .parse()
                     .ok()
                     .filter(|count| *count <= COUNTRIES.len())
                     .ok_or("--opponents must be between 0 and 7")?;
             }
             "--difficulty" => {
-                options.difficulty = match value.as_str() {
+                options.difficulty = match next_value()?.as_str() {
                     "easy" => AiDifficulty::Easy,
                     "normal" => AiDifficulty::Normal,
                     "hard" => AiDifficulty::Hard,
@@ -89,6 +90,7 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
                 }
             }
             "--seed" => {
+                let value = next_value()?;
                 options.seed = match value
                     .strip_prefix("0x")
                     .or_else(|| value.strip_prefix("0X"))
@@ -100,7 +102,7 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
             }
             "--max-ticks" => {
                 options.max_ticks = Some(
-                    value
+                    next_value()?
                         .parse()
                         .ok()
                         .filter(|limit| *limit > 0)

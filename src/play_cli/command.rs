@@ -101,6 +101,9 @@ impl Order {
             Self::Rally { producers, .. } if producers.is_empty() => {
                 Some("a rally order needs at least one producer")
             }
+            Self::PlaceMobile {
+                category: ProductionCategory::Building | ProductionCategory::Defense,
+            } => Some("place_mobile takes Infantry, Vehicle, Ship or Aircraft; use place for buildings"),
             _ => None,
         }
     }
