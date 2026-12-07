@@ -45,7 +45,8 @@ REQUIREMENTS
     signed with Developer ID and notarized by Apple.
   Linux: needs ALSA (libasound2), a Vulkan driver, and libxkbcommon-x11-0
     for X11 keyboard support. The linux-x64 AppImage is for most PCs, the
-    linux-arm64 one for 64-bit ARM computers such as a Raspberry Pi 5.
+    linux-arm64 one for 64-bit ARM systems, such as a Raspberry Pi 5 with
+    64-bit Raspberry Pi OS (the 32-bit one cannot run it).
     The AppImage mounts itself with FUSE (fusermount, from the fuse3 or fuse package), which most
     desktops have; without it, start it with --appimage-extract-and-run.
 
