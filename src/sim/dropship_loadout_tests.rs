@@ -459,6 +459,46 @@ fn fixed_units_stay_and_initial_units_are_free_until_sold() {
 }
 
 #[test]
+fn a_carriers_size_limit_keeps_large_units_out_of_its_dropship() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
+        "{}[AircraftTypes]
+0=ORCA
+[ORCA]
+Cost=1
+SizeLimit=2
+         [General]
+DropshipCarriers=ORCA
+DropshipCarrierSizeLimit=0
+",
+        RULES.replace("[MTNK]
+", "[MTNK]
+Size=6
+")
+    )))
+    .unwrap();
+    let mut sim = Simulation::with_seed(7);
+    let house = sim.interner.intern("Americans");
+    sim.houses
+        .register(HouseState::new(house, 0, Some(house), true, 5000, 10));
+    let basic = parse_basic_section(&IniFile::from_str("[Basic]
+StartingDropships=2
+"));
+    let keys = DropshipLoadouts::from_basic(&basic, &rules, &[(house, "Americans")]);
+    assert_eq!(keys.carrier(house, 0), Some("ORCA"));
+    assert_eq!(keys.carrier(house, 1), None);
+    sim.session.dropship_loadouts_mut().clone_from(&keys);
+    let keys = sim.session().dropship_loadouts();
+    let mut draft = sim.dropship_draft(house);
+    // ORCA's SizeLimit=2 (limit 0 takes the carrier's) keeps the tank out of
+    // dropship 1; it goes to dropship 2, which has no limit.
+    assert!(draft.add(keys, &rules, &mtnk()));
+    assert!(draft.slots()[..5].iter().all(Option::is_none));
+    assert_eq!(draft.slots()[5].as_ref(), Some(&mtnk()));
+    assert!(!draft.drop_from_list(keys, &rules, 0, &mtnk()));
+    assert!(draft.drop_from_list(keys, &rules, 0, &e1()));
+}
+
+#[test]
 fn a_fourth_dropship_is_an_ordinary_team_and_off_maps_never_deliver() {
     let (mut sim, rules, house) = world("StartingDropships=3\nDropshipLoadout.Money=99999\n", 0);
     assert_eq!(

@@ -137,6 +137,14 @@ pub struct DropshipLoadouts {
     /// `DropshipNInitialUnits`), resolved per dropship.
     #[serde(default)]
     presets: Vec<(InternedId, Preset)>,
+    /// Houses with their own carriers: per dropship the aircraft ID that
+    /// brings it, and the largest `Size=` it carries (-1 no limit).
+    #[serde(default)]
+    carriers: Vec<(
+        InternedId,
+        [Option<String>; MAX_DROPSHIPS],
+        [i32; MAX_DROPSHIPS],
+    )>,
     /// The online loadout phase while it runs.
     #[serde(default)]
     phase: Option<LoadoutPhase>,
@@ -321,6 +329,31 @@ impl DropshipLoadouts {
                 Some((house, preset))
             })
             .collect();
+        let carriers = house_types
+            .iter()
+            .filter_map(|&(house, country)| {
+                let names = keys.carriers(country)?;
+                let carrier: [Option<String>; MAX_DROPSHIPS] = std::array::from_fn(|ship| {
+                    names
+                        .carriers
+                        .get(ship)
+                        .and_then(|name| rules.object(name))
+                        .filter(|object| object.category == ObjectCategory::Aircraft)
+                        .map(|object| object.id.clone())
+                });
+                // PR 2270 GetCarrierSizeLimit: 0 takes the carrier's own
+                // SizeLimit=, a missing entry is no limit.
+                let limits = std::array::from_fn(|ship| match names.limits.get(ship) {
+                    Some(0) => carrier[ship]
+                        .as_deref()
+                        .and_then(|id| rules.object(id))
+                        .map_or(-1, |object| object.size_limit as i32),
+                    Some(&limit) => limit,
+                    None => -1,
+                });
+                Some((house, carrier, limits))
+            })
+            .collect();
         let house_lists = house_types
             .iter()
             .filter_map(|&(house, country)| {
@@ -332,6 +365,7 @@ impl DropshipLoadouts {
         Self {
             house_lists,
             presets,
+            carriers,
             allowable,
             maximums,
             scenario,
@@ -468,7 +502,13 @@ impl DropshipLoadouts {
     pub fn draft(&self, houses: &Houses, house: InternedId) -> LoadoutDraft {
         let settings = self.settings(house);
         let slots = usize::from(settings.starting_dropships) * SLOTS_PER_DROPSHIP;
+        let limits = self
+            .carriers
+            .iter()
+            .find(|(owner, _, _)| *owner == house)
+            .map_or([-1; MAX_DROPSHIPS], |(_, _, limits)| *limits);
         let mut draft = LoadoutDraft {
+            limits,
             slots: vec![None; slots],
             origins: vec![SlotOrigin::Bought; slots],
             settings,
@@ -600,6 +640,21 @@ impl DropshipLoadouts {
     /// battle's first frame is this tick.
     pub const fn phase_length(&self) -> u32 {
         self.phase_length
+    }
+
+    /// The aircraft that brings `house`'s dropship `ship`, when its rules
+    /// name one (`DropshipCarriers`).
+    pub fn carrier(&self, house: InternedId, ship: usize) -> Option<&str> {
+        self.carriers
+            .iter()
+            .find(|(owner, _, _)| *owner == house)
+            .and_then(|(_, carriers, _)| carriers.get(ship)?.as_deref())
+    }
+
+    /// The index of the dropship `take_next` handed out last for `house`.
+    pub fn last_taken(&self, house: InternedId) -> Option<usize> {
+        let entry = self.houses.iter().find(|entry| entry.house == house)?;
+        usize::from(entry.current).checked_sub(1)
     }
 
     /// Whether `house` already accepted a loadout, so the screen does not
@@ -847,6 +902,8 @@ pub struct LoadoutDraft {
     /// The House the draft is for: its unit list counts the maximums.
     house: InternedId,
     settings: LoadoutSettings,
+    /// Per dropship, the largest `Size=` its carrier takes (-1 any).
+    limits: [i32; MAX_DROPSHIPS],
     slots: Vec<Option<LoadoutType>>,
     /// Each slot's [`SlotOrigin`].
     origins: Vec<SlotOrigin>,
@@ -877,6 +934,20 @@ impl LoadoutDraft {
                 (Some(ty), SlotOrigin::Bought) => SlotPick::Bought(ty.clone()),
             })
             .collect()
+    }
+
+    /// Whether `slot`'s dropship can carry `ty` (PR 2270
+    /// `CanCarrierHoldUnit`: the unit's `Size=` within the carrier's limit).
+    pub fn can_hold(&self, slot: usize, ty: &LoadoutType, rules: &RuleSet) -> bool {
+        let limit = self
+            .limits
+            .get(slot / SLOTS_PER_DROPSHIP)
+            .copied()
+            .unwrap_or(-1);
+        limit == -1
+            || ty
+                .object(rules)
+                .is_none_or(|object| object.size as i32 <= limit)
     }
 
     /// Where `slot`'s unit came from.
@@ -963,7 +1034,9 @@ impl LoadoutDraft {
 
     /// Buy `ty` into the first free slot (a click on its picture).
     pub fn add(&mut self, keys: &DropshipLoadouts, rules: &RuleSet, ty: &LoadoutType) -> bool {
-        match self.slots.iter().position(Option::is_none) {
+        let free = (0..self.slots.len())
+            .find(|&slot| self.slots[slot].is_none() && self.can_hold(slot, ty, rules));
+        match free {
             Some(slot) if self.affordable(keys, rules, ty) => {
                 self.fill(keys, rules, slot, ty);
                 true
@@ -980,7 +1053,10 @@ impl LoadoutDraft {
         slot: usize,
         ty: &LoadoutType,
     ) -> bool {
-        if self.slots.get(slot).is_none_or(Option::is_some) || !self.affordable(keys, rules, ty) {
+        if self.slots.get(slot).is_none_or(Option::is_some)
+            || !self.can_hold(slot, ty, rules)
+            || !self.affordable(keys, rules, ty)
+        {
             return false;
         }
         self.fill(keys, rules, slot, ty);
@@ -1075,7 +1151,7 @@ impl LoadoutDraft {
         let Some(target) = target else {
             return self.place(keys, rules, slot, ty);
         };
-        if self.origin(slot) == SlotOrigin::Fixed {
+        if self.origin(slot) == SlotOrigin::Fixed || !self.can_hold(slot, ty, rules) {
             return false;
         }
         let ship = slot / SLOTS_PER_DROPSHIP;
@@ -1127,6 +1203,8 @@ impl LoadoutDraft {
             Some(Some(target))
                 if &target != ty
                     && self.origin(slot) != SlotOrigin::Fixed
+                    && self.can_hold(slot, ty, rules)
+                    && self.can_hold(from, &target, rules)
                     && self.slots.get(from).is_some_and(Option::is_none) =>
             {
                 // Swap: the target moves to the source slot, still paid.

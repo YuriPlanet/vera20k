@@ -756,6 +756,7 @@ const GREEN: [f32; 3] = [0.0, 1.0, 0.0];
 const BLUE: [f32; 3] = [0.0, 0.0, 1.0];
 const RED: [f32; 3] = [1.0, 0.0, 0.0];
 const YELLOW: [f32; 3] = [1.0, 239.0 / 255.0, 99.0 / 255.0];
+const VIOLET: [f32; 3] = [170.0 / 255.0, 0.0, 1.0];
 
 /// The frame behind a unit picture in the list (PR 2270 `Render`): green
 /// when a click buys it, blue when it can only replace a unit, red when
@@ -805,6 +806,10 @@ fn slot_highlight(
                 .filter(|_| draft.origin(k) != crate::sim::dropship_loadout::SlotOrigin::Fixed)
                 .map(|_| RED);
         };
+        // Violet: this dropship's carrier cannot take the unit (PR 2270).
+        if !draft.can_hold(k, &drag.ty, rules) {
+            return Some(VIOLET);
+        }
         let Some(target) = target else {
             return (draft.money() >= draft.price(&drag.ty, rules)).then_some(BLUE);
         };
@@ -829,6 +834,12 @@ fn slot_highlight(
                 }
             }
         };
+    }
+    // A hovered picture marks the dropships too small for it in violet.
+    if let (Some(ty), None) = (list_hover, drag.filter(|d| d.active))
+        && !draft.can_hold(k, ty, rules)
+    {
+        return Some(VIOLET);
     }
     let (Some(target), Some(ty), None) = (target, list_hover, drag.filter(|d| d.active)) else {
         return None;

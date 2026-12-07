@@ -242,7 +242,10 @@ unlimited. Each player sees only the units their country owns.
 > `Dropship3FixedUnits` and `Dropship1InitialUnits` to `Dropship3InitialUnits`
 > (fixed units fill each dropship's first slots, drawn darkened, never sold or
 > moved; initial units follow them, free, and their price comes back when
-> sold), and the online wait keys. The rest
+> sold), `DropshipCarriers` and `DropshipCarrierSizeLimit` (the aircraft that
+> brings each dropship, and the largest `Size=` it takes: 0 uses the carrier's
+> `SizeLimit=`, none or -1 is no limit; slots that cannot take a unit show a
+> violet frame), and the online wait keys. The rest
 > of this list is still a plan.
 >
 > Every Phobos pull request 2270 key (FS-21,

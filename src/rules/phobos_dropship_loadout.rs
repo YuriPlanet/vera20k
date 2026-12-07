@@ -188,6 +188,29 @@ impl DropshipPresetNames {
     }
 }
 
+/// VERA's `DropshipCarriers` (aircraft per dropship) and
+/// `DropshipCarrierSizeLimit` (the largest `Size=` each carries; 0 takes the
+/// carrier's own `SizeLimit=`, -1 or none is no limit), after PR 2270's
+/// `DropshipLoadout.Carriers` and `.Carriers.SizeLimit`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct DropshipCarrierNames {
+    pub carriers: Vec<String>,
+    pub limits: Vec<i32>,
+}
+
+impl DropshipCarrierNames {
+    fn read(section: &IniSection) -> Option<Self> {
+        let carriers: Vec<String> = section
+            .read_list("DropshipCarriers", 0x200)
+            .map(|tokens| tokens.into_iter().map(str::to_string).collect())
+            .unwrap_or_default();
+        let limits = section
+            .read_int_list("DropshipCarrierSizeLimit")
+            .unwrap_or_default();
+        (!carriers.is_empty() || !limits.is_empty()).then_some(Self { carriers, limits })
+    }
+}
+
 /// `[Basic]` and every country section that sets one of the keys, under
 /// their Phobos names, and `[General]` and the countries under VERA's.
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -213,6 +236,12 @@ pub struct DropshipLoadoutRules {
     /// A country's own pre-placed units.
     #[serde(default)]
     country_presets: BTreeMap<String, DropshipPresetNames>,
+    /// `[General]`'s carriers and size limits.
+    #[serde(default)]
+    general_carriers: Option<DropshipCarrierNames>,
+    /// A country's own carriers and size limits.
+    #[serde(default)]
+    country_carriers: BTreeMap<String, DropshipCarrierNames>,
 }
 
 impl DropshipLoadoutRules {
@@ -258,6 +287,16 @@ impl DropshipLoadoutRules {
                     ))
                 })
                 .collect(),
+            general_carriers: ini.section("General").and_then(DropshipCarrierNames::read),
+            country_carriers: country_names
+                .iter()
+                .filter_map(|name| {
+                    Some((
+                        name.to_ascii_uppercase(),
+                        DropshipCarrierNames::read(ini.section(name)?)?,
+                    ))
+                })
+                .collect(),
             general_preset: ini.section("General").and_then(DropshipPresetNames::read),
             country_presets: country_names
                 .iter()
@@ -269,6 +308,14 @@ impl DropshipLoadoutRules {
                 })
                 .collect(),
         }
+    }
+
+    /// The carriers a player of `country` uses: the country's own, else
+    /// `[General]`'s.
+    pub fn carriers(&self, country: &str) -> Option<&DropshipCarrierNames> {
+        self.country_carriers
+            .get(&country.to_ascii_uppercase())
+            .or(self.general_carriers.as_ref())
     }
 
     /// The pre-placed units a player of `country` gets: the country's own,
@@ -349,6 +396,11 @@ impl DropshipLoadoutRules {
             b"vera-dropship-units-v1".hash(hasher);
             self.general_units.hash(hasher);
             self.country_units.hash(hasher);
+        }
+        if self.general_carriers.is_some() || !self.country_carriers.is_empty() {
+            b"vera-dropship-carriers-v1".hash(hasher);
+            self.general_carriers.hash(hasher);
+            self.country_carriers.hash(hasher);
         }
         if self.general_preset.is_some() || !self.country_presets.is_empty() {
             b"vera-dropship-presets-v1".hash(hasher);
