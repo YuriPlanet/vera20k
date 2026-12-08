@@ -1092,6 +1092,16 @@ impl SequencedSession {
         if self.last_progress.is_none_or(|(_, last)| last != position) {
             self.last_progress = Some((now, position));
         }
+        // Hand over the current pass's stream position before `service_delivery`
+        // so `poll_repair_pull` acts on up-to-date `next_sequence` and `gap`.
+        if self.watch.is_none() {
+            let gap = self.ordering_gap();
+            transport.report_ordering_position(
+                self.next_sequence,
+                gap,
+                vera20k_relay_protocol::turn_ms(self.pace_fps),
+            );
+        }
         self.service_delivery(transport, now);
         if self.watch.is_some() {
             // A watcher only reads the stream (relay README "Watchers").
@@ -1101,14 +1111,6 @@ impl SequencedSession {
         self.service_speed(transport, now);
         self.service_pace(transport, now);
         self.seal_submissions(transport);
-        // The relay session decides every UPLINK (spec §6.3); this layer only
-        // hands over its stream position.
-        let gap = self.ordering_gap();
-        transport.report_ordering_position(
-            self.next_sequence,
-            gap,
-            vera20k_relay_protocol::turn_ms(self.pace_fps),
-        );
         if self.started {
             let _ = transport.poll_uplink();
         }

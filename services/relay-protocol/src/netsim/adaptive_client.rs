@@ -60,6 +60,7 @@ fn due(last: Option<u64>, now: u64, interval: u64) -> bool {
 pub struct AdaptiveClient {
     session: ClientSession,
     candidate: Option<ClientSession>,
+    candidate_probe: Option<(u64, u32)>,
     hop: usize,
     source: u8,
     certificate: Vec<u8>,
@@ -108,6 +109,7 @@ impl AdaptiveClient {
             source: session.source(),
             session,
             candidate: None,
+            candidate_probe: None,
             hop: 0,
             certificate,
             payload_key,
@@ -320,7 +322,7 @@ impl AdaptiveClient {
         {
             self.session.forget_readiness();
         }
-        let established = self.session.is_ready() && self.candidate.is_none();
+        let established = self.session.is_ready();
         let interval = if established {
             HOP_PING_INTERVAL_MS
         } else {
@@ -335,9 +337,23 @@ impl AdaptiveClient {
                 let result = self.session.probe_at(now, &mut out);
                 self.sent(result, out);
             }
-            if let Some(candidate) = self.candidate.as_mut() {
+        }
+        let retry_interval = self.candidate_probe.map(|(_, attempts)| {
+            self.session.renewal_retry_interval_ms(attempts)
+        });
+        if let Some(candidate) = self.candidate.as_mut() {
+            let ready_to_send = match (self.candidate_probe, retry_interval) {
+                (None, _) => true,
+                (Some((last, _)), Some(interval)) => now.saturating_sub(last) >= interval,
+                _ => false,
+            };
+            if ready_to_send {
+                let next_attempts = self
+                    .candidate_probe
+                    .map_or(0, |(_, attempts)| attempts.saturating_add(1));
+                self.candidate_probe = Some((now, next_attempts));
                 let mut out = Vec::new();
-                if candidate.probe_at(now, &mut out).is_ok() {
+                if candidate.retry_handshake_at(now, &mut out).is_ok() {
                     self.push(out, self.hop + 1);
                 }
             }
@@ -423,10 +439,12 @@ impl AdaptiveClient {
                     let cookie = cookie.to_vec();
                     let mut out = Vec::new();
                     if candidate.confirm_at(&cookie, now, &mut out).is_ok() {
+                        self.candidate_probe = Some((now, 0));
                         self.push(out, self.hop + 1);
                     }
                 }
                 ServerEvent::Ready => {
+                    self.candidate_probe = None;
                     let mut next = self.candidate.take().expect("candidate");
                     match next.adopt_ordering_from(&mut self.session) {
                         Ok(()) => {
@@ -522,6 +540,14 @@ impl AdaptiveClient {
         }
         wakeups.extend(self.session.next_uplink_deadline());
         wakeups.extend(self.last_pace.map(|last| last + PACE_INTERVAL_MS));
+        if self.candidate.is_some() {
+            match self.candidate_probe {
+                None => wakeups.push(0),
+                Some((last, attempts)) => {
+                    wakeups.push(last + self.session.renewal_retry_interval_ms(attempts));
+                }
+            }
+        }
         wakeups
     }
 
@@ -530,11 +556,12 @@ impl AdaptiveClient {
     pub fn leave(&mut self) {
         self.leaving = true;
         self.candidate = None;
+        self.candidate_probe = None;
     }
 
     /// Moves to a new hop of this ticket (spec §4.7), from the newest
     /// candidate if one is pending (`UdpIo::renew_relay`); the next service
-    /// probes both hops.
+    /// probes the candidate on its own fast retry timer.
     pub fn renew(&mut self, ticket: &[u8], packet_key: [u8; 32]) {
         if self.leaving {
             return;
@@ -543,7 +570,7 @@ impl AdaptiveClient {
         match current.renewal(ticket, packet_key, self.payload_key) {
             Ok(candidate) => {
                 self.candidate = Some(candidate);
-                self.last_probe = None;
+                self.candidate_probe = None;
             }
             Err(error) => {
                 *self
