@@ -232,7 +232,7 @@ impl LightProfileCache {
         self.profiles.len()
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn is_empty(&self) -> bool {
         self.profiles.is_empty()
     }
@@ -970,7 +970,7 @@ impl PointLight {
     /// Green and the retained blue do not participate in this native gate.
     /// Return whether the native write branch ran; the caller owns area
     /// publication. That branch can run even for identical parameters.
-    pub(crate) fn update_parameters(&mut self, intensity: i32, tint: [i32; 3]) -> bool {
+    pub fn update_parameters(&mut self, intensity: i32, tint: [i32; 3]) -> bool {
         if self.intensity == intensity && self.tint[0] == tint[0] && self.tint[0] == tint[2] {
             return false;
         }

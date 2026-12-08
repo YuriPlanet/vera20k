@@ -714,7 +714,7 @@ pub struct TheaterData {
     /// First tiles of `[General] Ice1Set`/`Ice2Set`/`Ice3Set`, the Firestorm
     /// ice chain's three families (docs/en/ts-ice.md). `None` keeps ice off.
     pub ice_sets: Option<[u16; 3]>,
-    pub(crate) terrain_files: TerrainFiles,
+    pub terrain_files: TerrainFiles,
 }
 
 impl TheaterData {
@@ -1372,7 +1372,7 @@ fn resolve_contiguous_variant_chains(lookup: &mut TilesetLookup, asset_manager: 
 }
 
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn resolve_contiguous_variant_chains_for_test(
+pub fn resolve_contiguous_variant_chains_for_test(
     lookup: &mut TilesetLookup,
     asset_manager: &AssetManager,
 ) {
@@ -1389,7 +1389,7 @@ fn resolve_tileset_start(lookup: &TilesetLookup, ordinal: i32) -> Option<u16> {
         .map(|bounds| bounds.start)
 }
 
-pub(crate) fn resolve_rmg_tile_keys(
+pub fn resolve_rmg_tile_keys(
     lookup: &TilesetLookup,
     general: Option<&IniSection>,
     slope_set_pieces: Option<u16>,

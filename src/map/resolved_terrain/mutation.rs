@@ -22,7 +22,7 @@ impl ResolvedTerrainGrid {
     /// Recalc's own neighbour reads are [`Self::read_cliff_back_neighbours`].
     /// A replay tests the neighbours' current levels, which differ from the
     /// Recalc's only if one changed since.
-    pub(crate) fn apply_overlay_attributes(
+    pub fn apply_overlay_attributes(
         &mut self,
         rx: u16,
         ry: u16,
@@ -125,7 +125,7 @@ impl ResolvedTerrainGrid {
     /// unchanged, with the object list's building arm answered by the caller
     /// ([`super::recalc_zone_type_with_buildings`]). Answers whether the
     /// class changed.
-    pub(crate) fn recalc_zone_type_with_buildings_at(
+    pub fn recalc_zone_type_with_buildings_at(
         &mut self,
         (rx, ry): (u16, u16),
         building_impassable: bool,
@@ -149,11 +149,7 @@ impl ResolvedTerrainGrid {
     /// Commit occupation and its derived blocking/Zone fields at the same seam.
     /// Preserve the occupation writer's pristine-ground predicate: it differs
     /// from the overlay writer's effective-Land predicate.
-    pub(crate) fn set_terrain_object_occupation(
-        &mut self,
-        cell: (u16, u16),
-        occupation: Option<i32>,
-    ) {
+    pub fn set_terrain_object_occupation(&mut self, cell: (u16, u16), occupation: Option<i32>) {
         // Terrain's packed Location may name a fixed512 alias. PlaceDown/
         // PickUp568471/5688A1 admit only allocated CellClass identities.
         let Some(index) = self.native_fixed_cell_index(cell.0 as i16, cell.1 as i16) else {

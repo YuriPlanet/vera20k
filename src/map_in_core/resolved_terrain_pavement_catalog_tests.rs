@@ -1,4 +1,5 @@
-use super::*;
+use crate::assets::tmp_file::TmpFile;
+use crate::map::resolved_terrain::*;
 
 fn native_corpus() -> &'static serde_json::Value {
     crate::test_fixture::json("tools/spatial_oracle/bridge_pavement.json")
@@ -22,7 +23,7 @@ fn pavement_resident_pristine_gate_matches_all_native_unsigned_subtiles() {
         bytes[offset + 36..offset + 40].copy_from_slice(&(u32::from(damaged) << 2).to_le_bytes());
     }
     let mut grid = ResolvedTerrainGrid::from_cells(0, 0, Vec::new());
-    grid.native_tmp_draw_heights.insert(
+    grid.insert_native_tmp_draw_height_for_test(
         100,
         PristineTmpHeader {
             subtiles: TmpFile::pristine_header_fields_from_bytes(&bytes).unwrap(),

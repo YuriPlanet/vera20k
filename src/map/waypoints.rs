@@ -43,7 +43,7 @@ pub fn skirmish_player_capacity(ini: &IniFile) -> i32 {
     // Explicit VERA extension. MaxPlayers alone never turns unrelated mission
     // waypoints into starts: every declared starting slot must be authored.
     let declared = ini.section_or_empty("Basic").read_int("MaxPlayers", 0);
-    if (9..=crate::skirmish_launch::SKIRMISH_MAX_SLOT_COUNT as i32).contains(&declared)
+    if (9..=crate::rules::native_processing::SKIRMISH_MAX_SLOT_COUNT as i32).contains(&declared)
         && ini.section("Waypoints").is_some_and(|section| {
             (0..declared).all(|index| !matches!(section.read_int(&index.to_string(), 0), 0 | -1))
         })
@@ -73,7 +73,7 @@ const WAYPOINT_RADIX: u32 = 26;
 const STOCK_WAYPOINT_SLOT_COUNT: u32 = WAYPOINT_RADIX + WAYPOINT_RADIX.pow(2);
 
 /// VERA extends map-authored waypoints through ZZZ.
-pub(crate) const WAYPOINT_SLOT_COUNT: u32 = STOCK_WAYPOINT_SLOT_COUNT + WAYPOINT_RADIX.pow(3);
+pub const WAYPOINT_SLOT_COUNT: u32 = STOCK_WAYPOINT_SLOT_COUNT + WAYPOINT_RADIX.pow(3);
 
 /// Decode an alphabetic waypoint shared by trigger actions and TeamTypes.
 /// `FUN_00763690` reads up to two ASCII letters from the start of the token.
@@ -103,7 +103,7 @@ fn waypoint_letter(byte: u8) -> Option<u32> {
 }
 
 /// Portable bound for Scenario's waypoint allocation.
-pub(crate) fn waypoint_slot(index: i32) -> Option<u32> {
+pub fn waypoint_slot(index: i32) -> Option<u32> {
     u32::try_from(index)
         .ok()
         .filter(|&index| index < WAYPOINT_SLOT_COUNT)
@@ -112,10 +112,7 @@ pub(crate) fn waypoint_slot(index: i32) -> Option<u32> {
 /// IsDefinedWaypoint68BD80: a valid slot differs from empty B05458=(0,0).
 /// Both the live Scenario table and authored-map initialization use this
 /// decision; their different containers only supply the coordinate lookup.
-pub(crate) fn waypoint_is_defined(
-    index: i32,
-    cell: impl FnOnce(u32) -> Option<(i16, i16)>,
-) -> bool {
+pub fn waypoint_is_defined(index: i32, cell: impl FnOnce(u32) -> Option<(i16, i16)>) -> bool {
     waypoint_slot(index)
         .and_then(cell)
         .is_some_and(|cell| cell != (0, 0))
@@ -192,7 +189,7 @@ pub fn multiplayer_start_waypoints(waypoints: &HashMap<u32, Waypoint>) -> Vec<Wa
 
 /// Project only the starts admitted by the map metadata owner. Extended maps
 /// explicitly declare 9 to
-/// [`crate::skirmish_launch::SKIRMISH_MAX_SLOT_COUNT`] players; ordinary maps
+/// [`crate::rules::native_processing::SKIRMISH_MAX_SLOT_COUNT`] players; ordinary maps
 /// keep their eight-slot range.
 pub fn multiplayer_start_waypoints_for_capacity(
     waypoints: &HashMap<u32, Waypoint>,
@@ -210,9 +207,12 @@ pub fn multiplayer_start_waypoints_for_capacity(
 
 /// Authored start slots considered by both Gather and the retained Scenario
 /// table. Ordinary maps retain the native eight-slot range; VERA's offline
-/// Skirmish admits up to [`crate::skirmish_launch::SKIRMISH_MAX_SLOT_COUNT`].
+/// Skirmish admits up to [`crate::rules::native_processing::SKIRMISH_MAX_SLOT_COUNT`].
 pub fn multiplayer_start_slot_limit(capacity: i32) -> u32 {
-    capacity.clamp(8, crate::skirmish_launch::SKIRMISH_MAX_SLOT_COUNT as i32) as u32
+    capacity.clamp(
+        8,
+        crate::rules::native_processing::SKIRMISH_MAX_SLOT_COUNT as i32,
+    ) as u32
 }
 
 /// Return the first multiplayer/skirmish start waypoint if present.

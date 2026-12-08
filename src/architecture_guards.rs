@@ -356,8 +356,8 @@ fn command_input_and_radar_do_not_read_raw_house_permissions() {
     );
 }
 
-/// vera20k-core's modules: the engine, whose results every peer and
-/// platform must share.
+/// The engine's modules (vera20k-core and the crates split from it: util,
+/// assets, rules and map), whose results every peer and platform must share.
 const ENGINE: &[&str] = &[
     "assets/",
     "map/",

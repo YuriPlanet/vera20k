@@ -46,7 +46,7 @@ pub enum EntityCategory {
 
 impl EntityCategory {
     /// AbstractFlags bit 2 (`+0x14 & 4`): the object is a FootClass.
-    pub(crate) const fn is_foot(self) -> bool {
+    pub const fn is_foot(self) -> bool {
         matches!(self, Self::Unit | Self::Infantry | Self::Aircraft)
     }
 }

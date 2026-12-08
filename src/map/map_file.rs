@@ -180,7 +180,7 @@ impl MapHeader {
 
     /// Bounded cell-grid capacity shared by admission and materialization.
     /// Keep signed-bit-pattern and oversized INI values out of allocation loops.
-    pub(crate) fn fits_cell_grid(&self) -> bool {
+    pub fn fits_cell_grid(&self) -> bool {
         self.width != 0
             && self.height != 0
             && self
@@ -235,9 +235,9 @@ pub struct MapCell {
 /// to MapClass's shared dummy instead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IsoMapPackLookup {
-    pub(crate) raw_x: i16,
-    pub(crate) raw_y: i16,
-    pub(crate) canonical: Option<(u16, u16)>,
+    pub raw_x: i16,
+    pub raw_y: i16,
+    pub canonical: Option<(u16, u16)>,
 }
 
 #[derive(Debug)]
@@ -249,21 +249,18 @@ struct ParsedIsoMapPack {
 /// The only capability accepted by the authored pack finalizer. Production
 /// code can obtain it only by moving the one slot out of `MapFile`.
 #[derive(Debug)]
-pub(crate) struct AuthoredOverlayPackReceipt {
+pub struct AuthoredOverlayPackReceipt {
     identity: OverlayIdentityPack,
     data: OverlayDataPack,
 }
 
 impl AuthoredOverlayPackReceipt {
-    pub(crate) fn into_parts(self) -> (OverlayIdentityPack, OverlayDataPack) {
+    pub fn into_parts(self) -> (OverlayIdentityPack, OverlayDataPack) {
         (self.identity, self.data)
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn from_parts_for_test(
-        identity: OverlayIdentityPack,
-        data: OverlayDataPack,
-    ) -> Self {
+    pub fn from_parts_for_test(identity: OverlayIdentityPack, data: OverlayDataPack) -> Self {
         Self { identity, data }
     }
 }
@@ -358,7 +355,7 @@ impl MapFile {
     /// fallback before the four view bookmarks and object-section consumers.
     /// Run at authored materialization, after early start-slot admission;
     /// metadata parsing and live random-map generation do not run this pass.
-    pub(crate) fn initialize_authored_home_waypoint(&mut self) {
+    pub fn initialize_authored_home_waypoint(&mut self) {
         let home = self.basic.home_cell.unwrap_or(699);
         let Some(index) = waypoints::waypoint_slot(home) else {
             // Native SetWaypoint68BF50 would write outside the Scenario.
@@ -489,7 +486,7 @@ impl MapFile {
         Ok(())
     }
 
-    pub(crate) fn take_authored_overlay_packs(
+    pub fn take_authored_overlay_packs(
         &mut self,
     ) -> Result<AuthoredOverlayPackReceipt, OverlayPacksAlreadyConsumed> {
         self.authored_overlay_packs.take()

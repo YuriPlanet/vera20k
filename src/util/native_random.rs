@@ -190,6 +190,52 @@ pub fn draw(words: &mut [u32], lead: &mut usize, lagged: &mut usize) -> u32 {
     value
 }
 
+/// A generator's state in the original Random2Class form: the disabled byte
+/// as a word, both cursors, then the words, little-endian, as hex.
+#[cfg(any(test, feature = "test-support"))]
+pub fn native_state_hex(disabled: u8, index_a: i32, index_b: i32, words: &[u32]) -> String {
+    let mut bytes = Vec::with_capacity(12 + 4 * words.len());
+    bytes.extend_from_slice(&u32::from(disabled).to_le_bytes());
+    bytes.extend_from_slice(&index_a.to_le_bytes());
+    bytes.extend_from_slice(&index_b.to_le_bytes());
+    for word in words {
+        bytes.extend_from_slice(&word.to_le_bytes());
+    }
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// A plain native stream for tests below the simulation: seeded, drawn and
+/// encoded as the simulation's `SimRng` is between turns, so the map's tests
+/// replay the main stream without the simulation.
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Clone, Debug)]
+pub struct TestStream {
+    words: [u32; STATE_WORDS],
+    lead: usize,
+    lagged: usize,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl TestStream {
+    /// `SimRng::new(seed)`'s stream.
+    pub fn new(seed: u64) -> Self {
+        Self {
+            words: seeded_words(seed as u32),
+            lead: 0,
+            lagged: LAG,
+        }
+    }
+
+    pub fn next_u32(&mut self) -> u32 {
+        draw(&mut self.words, &mut self.lead, &mut self.lagged)
+    }
+
+    /// [`native_state_hex`] of this stream, which is never disabled.
+    pub fn native_state_hex(&self) -> String {
+        native_state_hex(0, self.lead as i32, self.lagged as i32, &self.words)
+    }
+}
+
 #[cfg(all(test, tests_util))]
 mod tests {
     use super::*;

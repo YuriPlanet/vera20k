@@ -557,9 +557,9 @@ impl RmgOptions {
 pub struct ShareVersion(pub [u8; 3]);
 
 impl ShareVersion {
-    /// This build's package version, each part held to a byte.
+    /// This build's game version, each part held to a byte.
     pub fn this_build() -> Self {
-        let mut parts = env!("CARGO_PKG_VERSION")
+        let mut parts = crate::util::version::GAME_VERSION
             .split(['.', '-', '+'])
             .map(|part| part.parse::<u32>().map_or(0, |part| part.min(255) as u8));
         Self(std::array::from_fn(|_| parts.next().unwrap_or(0)))

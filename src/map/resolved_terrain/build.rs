@@ -26,7 +26,7 @@ pub enum OverlayLoadSource {
 /// Terrain occupation, tile Anim construction, CliffBack, and Tube creation at
 /// their native later seams, so none of those effects belong in Fill itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum TerrainBuildProjection {
+pub enum TerrainBuildProjection {
     EagerCompatibility,
     PendingAuthored,
 }
@@ -43,7 +43,7 @@ impl TerrainBuildProjection {
 pub struct AuthoredTerrainFill(ResolvedTerrainGrid);
 
 impl AuthoredTerrainFill {
-    pub(crate) fn into_pending_grid(self) -> ResolvedTerrainGrid {
+    pub fn into_pending_grid(self) -> ResolvedTerrainGrid {
         self.0
     }
 
@@ -204,7 +204,7 @@ impl ResolvedTerrainGrid {
         ))
     }
 
-    pub(super) fn build_inner(
+    pub fn build_inner(
         map: &MapFile,
         theater_data: Option<&TheaterData>,
         asset_manager: Option<&crate::assets::asset_manager::AssetManager>,
@@ -1199,7 +1199,7 @@ pub(super) fn presentation_tile_parts(
 /// reclasses unconditionally and the valid-tile sparse/OOB-subtile fallback
 /// filters `Clear` only. An already-invalid/sentinel tile id reaches this
 /// final-normal filter, not the sparse-entry copy.
-pub(crate) fn cliff_back_normal_reclass_applies(land_type: u8) -> bool {
+pub fn cliff_back_normal_reclass_applies(land_type: u8) -> bool {
     use crate::rules::terrain_rules::LandType;
     land_type == LandType::Clear.as_index()
         || land_type == LandType::Water.as_index()
@@ -1722,7 +1722,7 @@ pub fn map_tiles_exist(
         .all(|tile| !seen.insert(tile) || lookup.filename(tile).is_some_and(&mut exists))
 }
 
-pub(super) fn materialize_map_load_cells(
+pub fn materialize_map_load_cells(
     map: &MapFile,
     lookup: Option<&TilesetLookup>,
     selector: &mut TileVariantSelectionContext<'_, '_>,

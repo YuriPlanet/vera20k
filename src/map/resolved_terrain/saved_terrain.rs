@@ -170,7 +170,7 @@ impl SavedTerrainTemplate {
         (self.width, self.height)
     }
 
-    pub(crate) fn tube(&self, id: TubeId) -> Option<&TubeFact> {
+    pub fn tube(&self, id: TubeId) -> Option<&TubeFact> {
         self.tube_facts.get(id.as_usize())
     }
 
@@ -275,7 +275,7 @@ impl SavedTerrainTemplate {
     /// Restore values before the simulation reapplies dynamic Cell bodies.
     /// The caller supplies its detached Resize dummy. No IDs, RNG, native
     /// constructors, or resident selector decisions occur at this boundary.
-    pub(crate) fn restore_values(
+    pub fn restore_values(
         self,
         shared_cell_dummy: SharedCellDummy,
     ) -> Result<ResolvedTerrainGrid, SavedTerrainError> {
@@ -355,7 +355,7 @@ impl ResolvedTerrainGrid {
     /// Final Cell value publication for user file loads, after ordinary cache
     /// reconstruction. CellLoad483A12 clears+4C, and483BE0 erases crate fields
     /// without Recalc. Map+68's saved classes/IDs/rows remain a separate owner.
-    pub(crate) fn restore_user_loaded_land(
+    pub fn restore_user_loaded_land(
         &mut self,
         saved: &SavedCellLandValues,
     ) -> Result<(), SavedTerrainError> {
@@ -398,13 +398,13 @@ impl ResolvedTerrainGrid {
     /// (`zone_type`) to `zone_class::GROUND`, leaving `ZoneGrid`'s retained
     /// `Map+0x68` movement classes as the authoritative owner for untouched
     /// cells.
-    pub(crate) fn zone_types_cleared_by_user_load(&self) -> bool {
+    pub fn zone_types_cleared_by_user_load(&self) -> bool {
         self.zone_types_cleared_by_user_load
     }
 
     /// Derived asset/catalog binding shared by fresh construction and saved
     /// loading. It never materializes cells or enters the variant selector.
-    pub(super) fn bind_asset_catalogs(
+    pub fn bind_asset_catalogs(
         &mut self,
         theater: Option<&TheaterData>,
         assets: Option<&AssetManager>,

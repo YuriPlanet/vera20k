@@ -97,13 +97,13 @@ impl ResolvedTerrainGrid {
 
     /// Whether cells may deform: switched on, and the theater has every tile
     /// a deformation stamps. Only then can ground sink below Level 0.
-    pub(crate) fn terrain_deformation(&self) -> bool {
+    pub fn terrain_deformation(&self) -> bool {
         self.deformation_enabled && self.deformation_catalog.is_some()
     }
 
     /// The clear and ramp tile ids the corner engine's finalize picks
     /// between, when [`Self::terrain_deformation`] is on.
-    pub(crate) fn deformation_tiles(&self) -> Option<FinalTiles> {
+    pub fn deformation_tiles(&self) -> Option<FinalTiles> {
         let catalog = self
             .deformation_catalog
             .as_ref()
@@ -122,11 +122,7 @@ impl ResolvedTerrainGrid {
     /// pavement, crops, sand, rough grass) unless it borders water, beach,
     /// cliff, ice, tunnel or rail: shore pieces share their templates with
     /// such cells, and a ramp stamped on one would cut the piece's art.
-    pub(crate) fn deformation_tile_diggable(
-        &self,
-        cell: &ResolvedTerrainCell,
-        flat_land: bool,
-    ) -> bool {
+    pub fn deformation_tile_diggable(&self, cell: &ResolvedTerrainCell, flat_land: bool) -> bool {
         let tile = cell.final_tile_index;
         let morphable = tile < 0
             || tile == 0xFFFF
@@ -172,7 +168,7 @@ impl ResolvedTerrainGrid {
     /// Firestorm's finalize writes only the tile, slope and Level; the fixup
     /// is VERA's. Returns every stamped cell, then each other cell whose tile
     /// the fixup changed.
-    pub(crate) fn stamp_deformation(&mut self, finals: &[FinalCell]) -> Vec<(u16, u16)> {
+    pub fn stamp_deformation(&mut self, finals: &[FinalCell]) -> Vec<(u16, u16)> {
         // Held out of the grid while the stamps write it, and put back at
         // the end; nothing the stamps call reads it.
         let Some(catalog) = self.deformation_catalog.take() else {
@@ -225,7 +221,7 @@ impl ResolvedTerrainGrid {
     /// `clear`, ramps from `ramp_base` (each with its own slope) and smoothed
     /// ramps from `ramp_base + 20`.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn test_install_deformation_catalog(&mut self, clear: u16, ramp_base: u16) {
+    pub fn test_install_deformation_catalog(&mut self, clear: u16, ramp_base: u16) {
         let prototype = |slope: u8| DynamicTilePrototype {
             metadata: super::build::TileMetadata {
                 tileset_index: Some(1),

@@ -68,15 +68,24 @@ pub mod retail_battle_fixture;
 mod rules_in_core;
 
 // Opaque process-RNG cursor receipt shared by map generation and simulation.
-// Neither owner depends on the other's implementation through this DTO.
-pub mod rng_continuation;
+// Neither owner depends on the other's implementation through this DTO. The
+// map crate's, re-exported.
+pub use vera20k_map::rng_continuation;
 
 // Game simulation — EntityStore, fixed-point math, deterministic logic.
 // NEVER depends on render/, ui/, audio/, net/.
 pub mod sim;
 
 // Map loading, terrain tiles, theater system.
-pub mod map;
+// Its own crate, `vera20k-map`, with the skirmish modes and the map
+// generator's RNG receipt; re-exported so `crate::map::...` paths stay as they
+// were.
+pub use vera20k_map::map;
+
+// The maps' tests that run against the engine above them (the simulation, the
+// headless scenario), so they live in this crate.
+#[cfg(all(test, tests_map_in_core))]
+mod map_in_core;
 
 // Multiplayer — deterministic lockstep command transport.
 pub mod net;
@@ -90,7 +99,7 @@ pub mod headless_scenario;
 
 // App-level skirmish startup contract shared by the menu shell and map loader.
 pub mod skirmish_launch;
-pub mod skirmish_modes;
+pub use vera20k_map::skirmish_modes;
 
 // JSON Lines control of one GPU-free skirmish (src/play_cli/README.md). A tool
 // module beside the engine: it reads the simulation's own owners and issues

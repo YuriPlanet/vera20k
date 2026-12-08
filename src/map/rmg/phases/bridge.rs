@@ -178,7 +178,7 @@ fn fill_water(ctx: &mut BlobCtx<'_>, rect: [i32; 4], region: i32) {
 /// crossing, and any water the first fill painted simply belongs to the river's
 /// region from then on. That mirrors the original, which does not roll a
 /// failed placement back either.
-pub(crate) fn build(ctx: &mut BlobCtx<'_>, args: &BridgeArgs) -> bool {
+pub fn build(ctx: &mut BlobCtx<'_>, args: &BridgeArgs) -> bool {
     let layout = layout(args, ctx.grid.whole_extent());
 
     // Clearance: any in-bounds cell ahead that is owned or not bare ground
@@ -421,7 +421,7 @@ fn stamp_waterfall_pieces(ctx: &mut BlobCtx<'_>, args: &BridgeArgs, _layout: &La
 }
 
 /// The success jump, per heading: `(dx, dy)` in cells.
-pub(crate) fn jump(heading_dir: usize) -> (i32, i32) {
+pub fn jump(heading_dir: usize) -> (i32, i32) {
     match heading_dir {
         0 => (0, -JUMP_CELLS),
         2 => (JUMP_CELLS, 0),

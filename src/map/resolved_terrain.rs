@@ -52,13 +52,13 @@ use std::sync::{
 
 mod allocated_order;
 mod bridge_flags;
-mod build;
+pub mod build;
 mod cell_recalc;
 mod cliffs;
 mod deformation;
 mod ice;
 mod mutation;
-mod native_cell;
+pub mod native_cell;
 mod pavement;
 mod recalc_catalog;
 mod saved_terrain;
@@ -67,31 +67,27 @@ mod tubes;
 
 #[cfg(all(test, tests_map))]
 mod damaged_radar_tests;
-#[cfg(all(test, tests_map))]
-mod pavement_catalog_tests;
 #[cfg(any(test, feature = "test-support"))]
-mod tests;
+pub mod tests;
 
-pub(crate) use allocated_order::{AllocatedCellOrder, ROW_NEIGHBORS};
-pub(crate) use bridge_flags::RealCellBridgeFlags0x1180;
+pub use allocated_order::{AllocatedCellOrder, ROW_NEIGHBORS};
+pub use bridge_flags::RealCellBridgeFlags0x1180;
 pub use build::OverlayLoadSource;
 pub use build::map_tiles_exist;
 pub use build::{AuthoredTerrainFill, RadarColorMetadata, current_tile_permissions};
 use build::{presentation_tile_parts, wheel_speed_at_or_below_one_percent};
-pub(crate) use cell_recalc::{
+pub use cell_recalc::{
     AutomaticTubeAllocation, AutomaticTubeRequest, LoadCellRecalcEffects, LoadCellRecalcError,
     LoadCellRecalcOutcome, LoadCellRecalcState, is_behind_cliff, recalc_land_decision,
 };
 use cliffs::DestroyableCliffCatalog;
-pub(crate) use ice::IceTiles;
-pub(crate) use native_cell::DetachedRun;
-pub(crate) use native_cell::SavedSharedCellDummy;
-pub(crate) use native_cell::{
-    CellClassProjectionView, NativeAllocatedCellCursor, NativeLocalCellCursor,
-};
+pub use ice::IceTiles;
+pub use native_cell::DetachedRun;
+pub use native_cell::SavedSharedCellDummy;
+pub use native_cell::{CellClassProjectionView, NativeAllocatedCellCursor, NativeLocalCellCursor};
 pub use native_cell::{NativeCellQuery, SharedCellDummy, SharedCellDummySnapshot};
 use recalc_catalog::BridgeRecalcCatalog;
-pub(crate) use recalc_catalog::BridgeRecalcCatalogError;
+pub use recalc_catalog::BridgeRecalcCatalogError;
 pub use saved_terrain::{SavedCellLandValues, SavedTerrainError, SavedTerrainTemplate};
 #[cfg(any(test, feature = "test-support"))]
 pub use tests::{
@@ -101,11 +97,11 @@ pub use tests::{
     install_tunnel_repair_test_catalog, install_water_repair_test_catalog,
     install_water_repair_test_catalog_with_rules,
 };
-pub(crate) use tubes::NativeTubeRegistryBindError;
+pub use tubes::NativeTubeRegistryBindError;
 
 /// Exact overlay portion of RecalcZoneType. `Some(GROUND)` is the terminal
 /// IsRubble result and is intentionally distinct from no overlay result.
-pub(crate) fn overlay_reduced_zone_type(flags: Option<&OverlayTypeFlags>) -> Option<u8> {
+pub fn overlay_reduced_zone_type(flags: Option<&OverlayTypeFlags>) -> Option<u8> {
     let flags = flags?;
     if flags.crushable {
         Some(zone_class::CRUSHABLE)
@@ -123,7 +119,7 @@ pub(crate) fn overlay_reduced_zone_type(flags: Option<&OverlayTypeFlags>) -> Opt
 /// Shared RecalcZoneType priority writer for load and runtime attribute changes.
 /// CellClass::RecalcZoneType483C80, original instructions483DFB/483E12:
 /// compare the full theater-selected type dword with7, not its low-bit mask.
-pub(crate) fn recalc_zone_type(
+pub fn recalc_zone_type(
     outside: bool,
     overlay_zone_type: Option<u8>,
     land_type: u8,
@@ -403,7 +399,7 @@ impl ResolvedTerrainCell {
         };
     }
 
-    pub(crate) fn retained_high_bridge_base_level(&self) -> Option<u8> {
+    pub fn retained_high_bridge_base_level(&self) -> Option<u8> {
         let lift = crate::util::lepton::BRIDGE_DECK_HEIGHT_LEVELS as i16;
         let base = self.bridge_facts.fixed_deck_level?.checked_sub(lift)?;
         i8::try_from(base).ok().map(|base| base as u8)
@@ -677,13 +673,13 @@ impl DynamicTerrainCells {
     }
 
     /// Forget every record: a newly constructed map has replaced no tile.
-    pub(crate) fn clear(&mut self) {
+    pub fn clear(&mut self) {
         self.0.clear();
     }
 
     /// Reapply every record onto `grid`; the error names the first recorded
     /// cell the grid does not allocate.
-    pub(crate) fn apply_to(&self, grid: &mut ResolvedTerrainGrid) -> Result<(), (u16, u16)> {
+    pub fn apply_to(&self, grid: &mut ResolvedTerrainGrid) -> Result<(), (u16, u16)> {
         for (&(rx, ry), state) in &self.0 {
             if !grid.apply_dynamic_cell_state(rx, ry, state) {
                 return Err((rx, ry));
@@ -702,7 +698,7 @@ impl DynamicTerrainCells {
     /// ([`crate::map::tile_variant_selector`]), which each process builds
     /// from its own first map's presentation draws, and no simulation code
     /// reads it.
-    pub(crate) fn hash_simulation(&self, hasher: &mut impl std::hash::Hasher) {
+    pub fn hash_simulation(&self, hasher: &mut impl std::hash::Hasher) {
         use std::hash::Hash;
         self.0.len().hash(hasher);
         for (cell, state) in &self.0 {
@@ -733,9 +729,9 @@ impl DynamicTerrainCells {
 }
 
 #[derive(Debug, Clone)]
-struct PristineTmpHeader {
-    subtiles: Vec<(i32, bool)>,
-    total_file_count: usize,
+pub struct PristineTmpHeader {
+    pub subtiles: Vec<(i32, bool)>,
+    pub total_file_count: usize,
 }
 
 impl PristineTmpHeader {
@@ -797,9 +793,9 @@ impl LevelSpan {
 /// structure/path/zone freshness are validated directly per cell so mining ore
 /// or building a structure on one cell never invalidates the rest of the map.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct TrackRecalcStamp {
-    pub(crate) playfield_bounds: Option<PlayfieldBounds>,
-    pub(crate) terrain_writes: u64,
+pub struct TrackRecalcStamp {
+    pub playfield_bounds: Option<PlayfieldBounds>,
+    pub terrain_writes: u64,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -1006,6 +1002,16 @@ pub struct ResolvedTerrainGrid {
     allocation_caches: allocated_order::AllocationCaches,
 }
 
+/// A test hook for the engine's tests of the terrain owner, which build this
+/// crate with `test-support`.
+#[cfg(any(test, feature = "test-support"))]
+impl ResolvedTerrainGrid {
+    /// Install one pristine TMP header, as the theater load records it.
+    pub fn insert_native_tmp_draw_height_for_test(&mut self, tile: u16, header: PristineTmpHeader) {
+        self.native_tmp_draw_heights.insert(tile, header);
+    }
+}
+
 /// A `size` x `size` flat level-0 grid whose land rows admit Foot, Track and
 /// Wheel at 100%: the inputs the native Foot `Can_Enter_Cell` reads.
 #[cfg(any(test, feature = "test-support"))]
@@ -1027,12 +1033,12 @@ pub fn test_flat_ground_grid(size: u16) -> ResolvedTerrainGrid {
 /// Retail `rulesmd.ini` `[Clear]` speed keys; a resolved-terrain test pins
 /// them to the retail file through the production land reader.
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) const TEST_RETAIL_CLEAR_INI: &str = "[Clear]\nFoot=100%\nTrack=100%\nWheel=100%\nFloat=0%\n\
+pub const TEST_RETAIL_CLEAR_INI: &str = "[Clear]\nFoot=100%\nTrack=100%\nWheel=100%\nFloat=0%\n\
     Hover=50%\nAmphibious=80%\nFloatBeach=0%\n";
 
 /// The row the production land reader makes of retail `[Clear]`.
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn test_retail_clear_speed_costs() -> SpeedCostProfile {
+pub fn test_retail_clear_speed_costs() -> SpeedCostProfile {
     static ROW: std::sync::OnceLock<SpeedCostProfile> = std::sync::OnceLock::new();
     *ROW.get_or_init(|| {
         TerrainRules::from_ini(&crate::rules::ini_parser::IniFile::from_str(
@@ -1054,7 +1060,7 @@ pub fn test_retail_clear_rules() -> TerrainRules {
 
 /// [`test_clear_cell`] carrying the retail Clear row.
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn test_retail_clear_cell(rx: u16, ry: u16) -> ResolvedTerrainCell {
+pub fn test_retail_clear_cell(rx: u16, ry: u16) -> ResolvedTerrainCell {
     ResolvedTerrainCell {
         speed_costs: test_retail_clear_speed_costs(),
         base_speed_costs: test_retail_clear_speed_costs(),
@@ -1066,7 +1072,7 @@ pub(crate) fn test_retail_clear_cell(rx: u16, ry: u16) -> ResolvedTerrainCell {
 /// bound as its land rows: the Clear row reaches the shared Dummy and a wall
 /// a mover passes, as on a loaded map.
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn test_retail_clear_grid(width: u16, height: u16) -> ResolvedTerrainGrid {
+pub fn test_retail_clear_grid(width: u16, height: u16) -> ResolvedTerrainGrid {
     let mut grid = test_grid(width, height, test_retail_clear_cell);
     grid.set_land_speed_rules_for_test(&test_retail_clear_rules());
     grid
@@ -1103,7 +1109,7 @@ pub const TEST_OPEN_SPEED_COSTS: SpeedCostProfile = SpeedCostProfile {
 
 /// [`test_flat_cell`], named for the Clear land it carries.
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn test_clear_cell(rx: u16, ry: u16) -> ResolvedTerrainCell {
+pub fn test_clear_cell(rx: u16, ry: u16) -> ResolvedTerrainCell {
     test_flat_cell(rx, ry)
 }
 
@@ -1118,7 +1124,7 @@ pub fn test_smudge_cell(rx: u16, ry: u16) -> ResolvedTerrainCell {
 
 /// [`test_smudge_cell`] that also allows tiberium.
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn test_tiberium_cell(rx: u16, ry: u16) -> ResolvedTerrainCell {
+pub fn test_tiberium_cell(rx: u16, ry: u16) -> ResolvedTerrainCell {
     ResolvedTerrainCell {
         allows_tiberium: true,
         ..test_smudge_cell(rx, ry)
@@ -1127,7 +1133,7 @@ pub(crate) fn test_tiberium_cell(rx: u16, ry: u16) -> ResolvedTerrainCell {
 
 /// [`test_flat_cell`] that is `filled_clear` and accepts smudges.
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn test_filled_smudge_cell(rx: u16, ry: u16) -> ResolvedTerrainCell {
+pub fn test_filled_smudge_cell(rx: u16, ry: u16) -> ResolvedTerrainCell {
     ResolvedTerrainCell {
         filled_clear: true,
         accepts_smudge: true,
@@ -1282,7 +1288,7 @@ impl ResolvedTerrainGrid {
     /// one (docs/en/sim-thread.md): the cell chunks and per-cell tables written
     /// since the last sync, and the rest whole. The copy keeps a Dummy of
     /// its own, a copy of this grid's, which the simulation stamps.
-    pub(crate) fn sync_into(&mut self, mirror: &mut Self) {
+    pub fn sync_into(&mut self, mirror: &mut Self) {
         let mut theirs = mirror.take_synced();
         let mut mine = self.take_synced();
         // The copy builds its own allocation caches and keeps its own copy
@@ -1398,7 +1404,7 @@ impl ResolvedTerrainGrid {
 
     /// VERA's future-affecting terrain identity includes the retained flags.
     /// Native Tile ComputeCRC549B70 omits +0x305; this is not that diagnostic.
-    pub(crate) fn hash_burrowing_permissions(&self, hasher: &mut impl std::hash::Hasher) {
+    pub fn hash_burrowing_permissions(&self, hasher: &mut impl std::hash::Hasher) {
         use std::hash::Hash;
         if let Some(permissions) = &self.tile_burrowing_permissions {
             b"tile-burrowing-permissions-v1".hash(hasher);
@@ -1411,7 +1417,7 @@ impl ResolvedTerrainGrid {
     /// an unauthored section); this grid does not parse or independently
     /// mutate rules. A value outside the twelve land types is the unbound
     /// profile, every cost absent.
-    pub(crate) fn land_speed_costs(&self, land: i32) -> SpeedCostProfile {
+    pub fn land_speed_costs(&self, land: i32) -> SpeedCostProfile {
         usize::try_from(land)
             .ok()
             .and_then(|index| self.land_speed_costs.get(index))
@@ -1427,7 +1433,7 @@ impl ResolvedTerrainGrid {
     /// `Wall=`/`Crushable=` of the overlay type a `CellClass+0x44` identity
     /// names; `None` for `-1` (`0x00483589`) or a type the bound registry
     /// does not hold.
-    pub(crate) fn overlay_passability(&self, overlay: i32) -> Option<OverlayPassability> {
+    pub fn overlay_passability(&self, overlay: i32) -> Option<OverlayPassability> {
         usize::try_from(overlay)
             .ok()
             .and_then(|index| self.overlay_passability.get(index))
@@ -1435,7 +1441,7 @@ impl ResolvedTerrainGrid {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_overlay_types_for_test(&mut self, registry: &OverlayTypeRegistry) {
+    pub fn set_overlay_types_for_test(&mut self, registry: &OverlayTypeRegistry) {
         self.overlay_passability = overlay_passability_flags(Some(registry)).into();
     }
 
@@ -1449,12 +1455,12 @@ impl ResolvedTerrainGrid {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn projectile_water_set_base(&self) -> i32 {
+    pub fn projectile_water_set_base(&self) -> i32 {
         self.water_tiles.water_base
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_projectile_water_set_base(&mut self, base: i32) {
+    pub fn set_projectile_water_set_base(&mut self, base: i32) {
         self.water_tiles.water_base = base;
     }
 
@@ -1469,7 +1475,7 @@ impl ResolvedTerrainGrid {
     ///
     /// [`TileIds::is_water_shore_or_waterfall`]:
     /// crate::map::rmg::tiles::TileIds::is_water_shore_or_waterfall
-    pub(crate) fn native_cell_is_water_tile(&self, cell: NativeCellIdentity) -> bool {
+    pub fn native_cell_is_water_tile(&self, cell: NativeCellIdentity) -> bool {
         self.water_tiles
             .is_water_shore_or_waterfall(self.native_cell_tile_index(cell))
     }
@@ -1480,13 +1486,13 @@ impl ResolvedTerrainGrid {
     /// not disable: there tiles -1..12 answer true. CellClass vt+0x50
     /// (`0x004867E0`) answers its negation, and Is_Clear_To_Build inlines it
     /// for a Naval building (`0x0047CA0F..0x0047CA25`).
-    pub(crate) fn native_cell_is_water_set_tile(&self, cell: NativeCellIdentity) -> bool {
+    pub fn native_cell_is_water_set_tile(&self, cell: NativeCellIdentity) -> bool {
         self.tile_is_water_set(self.native_cell_tile_index(cell))
     }
 
     /// [`Self::native_cell_is_water_set_tile`] on a tile already read from a
     /// cell's `+0x38`.
-    pub(crate) fn tile_is_water_set(&self, tile: i32) -> bool {
+    pub fn tile_is_water_set(&self, tile: i32) -> bool {
         let base = self.water_tiles.water_base;
         tile >= base && tile < base.wrapping_add(14)
     }
@@ -1551,7 +1557,7 @@ impl ResolvedTerrainGrid {
     /// modulo its complete template size. No sentinel/ClearTile substitution:
     /// the56E990 caller owns its two explicit sentinel checks. None diagnoses
     /// missing resident input; it is not native's sparse-entry false result.
-    pub(crate) fn native_tmp_has_damaged_data(&self, tile: i32, sub: u8) -> Option<bool> {
+    pub fn native_tmp_has_damaged_data(&self, tile: i32, sub: u8) -> Option<bool> {
         let tile = u16::try_from(tile).ok()?;
         self.native_tmp_draw_heights
             .get(&tile)
@@ -1574,19 +1580,17 @@ impl ResolvedTerrainGrid {
     /// Cell486750 selects the concrete bridge's first sixteen tile IDs.
     /// It reads neither the bridge occupancy flags nor the wooden tile set.
     /// Mirage746997 uses this predicate for its neighbour Infantry list.
-    pub(crate) fn native_cell_is_concrete_bridge(&self, cell: NativeCellIdentity) -> bool {
+    pub fn native_cell_is_concrete_bridge(&self, cell: NativeCellIdentity) -> bool {
         let base = self.concrete_bridge_set_base();
         let tile = self.native_cell_tile_index(cell);
         base != -1 && tile >= base && tile < base.wrapping_add(16)
     }
 
-    pub(crate) fn wood_bridge_set_base(&self) -> i32 {
+    pub fn wood_bridge_set_base(&self) -> i32 {
         self.wood_bridge_set_start.map_or(-1, i32::from)
     }
 
-    pub(crate) fn high_bridge_rim_tiles(
-        &self,
-    ) -> Option<super::bridge_rim_tiles::HighBridgeRimTiles> {
+    pub fn high_bridge_rim_tiles(&self) -> Option<super::bridge_rim_tiles::HighBridgeRimTiles> {
         self.high_bridge_rim_tiles
     }
 
@@ -1722,20 +1726,20 @@ impl ResolvedTerrainGrid {
     }
 
     /// Monotonic counter bumped whenever any terrain cell chunk is written.
-    pub(crate) fn cells_writes(&self) -> u64 {
+    pub fn cells_writes(&self) -> u64 {
         self.cells.writes()
     }
 
     /// Whether this terrain grid has a resident bridge recalc catalog loaded.
     #[inline]
-    pub(crate) fn has_bridge_recalc_catalog(&self) -> bool {
+    pub fn has_bridge_recalc_catalog(&self) -> bool {
         self.bridge_recalc_catalog.is_some()
     }
 
     /// Whether `recalculate_track_cell` has already reconciled `index` as a
     /// fixed point for `stamp` and `overlay`.
     #[inline]
-    pub(crate) fn is_track_recalc_clean(
+    pub fn is_track_recalc_clean(
         &self,
         stamp: TrackRecalcStamp,
         index: usize,
@@ -1746,7 +1750,7 @@ impl ResolvedTerrainGrid {
 
     /// Record `index` as clean for `stamp` and `overlay` after a fixed-point
     /// `recalculate_track_cell`.
-    pub(crate) fn mark_track_recalc_clean(
+    pub fn mark_track_recalc_clean(
         &mut self,
         stamp: TrackRecalcStamp,
         index: usize,
@@ -1757,7 +1761,7 @@ impl ResolvedTerrainGrid {
             .mark_clean(stamp, index, len, overlay);
     }
 
-    pub(crate) fn apply_dynamic_cell_state(
+    pub fn apply_dynamic_cell_state(
         &mut self,
         rx: u16,
         ry: u16,
@@ -1805,7 +1809,7 @@ impl ResolvedTerrainGrid {
 
     /// Whether the cell at storage `index` is allocated, one [`Self::iter`]
     /// yields.
-    pub(crate) fn is_allocated(&self, index: usize) -> bool {
+    pub fn is_allocated(&self, index: usize) -> bool {
         self.native_allocated
             .as_ref()
             .is_none_or(|mask| mask.get(index).copied().unwrap_or(false))
@@ -1814,7 +1818,7 @@ impl ResolvedTerrainGrid {
     /// Return the cell's zero-based slot in the first sixteen tiles of either
     /// active high-bridge set. Concrete wins if malformed theater data makes
     /// the two ranges overlap, matching the engine's predicate order.
-    pub(crate) fn high_bridge_tile_offset(&self, cell: &ResolvedTerrainCell) -> Option<usize> {
+    pub fn high_bridge_tile_offset(&self, cell: &ResolvedTerrainCell) -> Option<usize> {
         let tile_id = u16::try_from(cell.final_tile_index).ok()?;
         [self.bridge_set_start, self.wood_bridge_set_start]
             .into_iter()
