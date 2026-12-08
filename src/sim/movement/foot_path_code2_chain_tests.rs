@@ -7,6 +7,7 @@ use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::components::FootPathQueue;
 use crate::sim::movement::FacingClass;
+use crate::sim::occupancy::CellObjectMember;
 use crate::sim::pathfinding::code2_multiplier;
 use crate::sim::world::cell_objects;
 use crate::util::fixed_math::SIM_ONE;
@@ -111,6 +112,49 @@ fn a_building_jams_and_an_empty_cell_clears() {
 
     assert!(jams(&sim, (11, 10)));
     assert!(!jams(&sim, (12, 10)));
+}
+
+/// On the Ground layer, a terrain object precedes trailing building entities
+/// (`non-building -> terrain -> building`), so it jams the chain without
+/// recording or loading the trailing building.
+#[test]
+fn a_ground_terrain_object_jams_before_a_trailing_building() {
+    let rules = rules();
+    let mut sim = arena(&rules);
+    let hut = spawn(&mut sim, &rules, "HUT", (11, 10));
+    let tree = sim.interner.intern("TREE01");
+    sim.terrain_objects.insert_constructed(
+        crate::sim::terrain_object::TerrainObjectState::for_test(99_999, tree, 11, 10),
+        false,
+    );
+    sim.terrain_objects.add_to_cell(99_999, (11, 10));
+    assert_eq!(
+        cell_objects(
+            &sim.substrate.occupancy,
+            &sim.terrain_objects,
+            (11, 10),
+            MovementLayer::Ground
+        )
+        .next(),
+        Some(CellObjectMember::Terrain(99_999))
+    );
+
+    let chain = astar_code2_chain(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.terrain_objects,
+        sim.map.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        (11, 10),
+        MovementLayer::Ground,
+        None,
+    )
+    .expect("terrain object jams before building");
+    assert!(chain.jams);
+    assert_eq!(
+        chain.named, 0,
+        "trailing building {hut} must not pollute chain.named"
+    );
 }
 
 /// A Foot heading off the map steps onto the shared Dummy, which lists

@@ -217,13 +217,64 @@ impl HouseAlliances {
     /// `HouseClass::IsAlliedWith @ 0x004F9A50`: whether `asker`'s own ally
     /// mask holds `other`, one-way; a house is its own ally. It answers as
     /// [`is_allied_with`] does for the two names.
+    #[inline]
     pub fn is_allied(
         &self,
         interner: &StringInterner,
         asker: InternedId,
         other: InternedId,
     ) -> bool {
-        self.allied_to(interner, other)(asker)
+        if asker == other {
+            return true;
+        }
+        let Some(matrix) = self.matrix(interner) else {
+            return self.by_name(interner, asker, other);
+        };
+        let Some(row) = matrix.row(asker) else {
+            return self.by_name(interner, asker, other);
+        };
+        if row == NO_ROW {
+            debug_assert!(
+                !live_read_check_enabled() || !self.by_name(interner, asker, other),
+                "ally matrix differs from the graph: {} -> {}",
+                interner.resolve(asker),
+                interner.resolve(other),
+            );
+            return false;
+        }
+        let Some(other_row) = matrix.row(other) else {
+            return self.by_name(interner, asker, other);
+        };
+        let (word, mask) = row_bit(other_row);
+        let allied = matrix.allies[usize::from(row) * matrix.words + word] & mask != 0;
+        debug_assert!(
+            !live_read_check_enabled() || allied == self.by_name(interner, asker, other),
+            "ally matrix differs from the graph: {} -> {}",
+            interner.resolve(asker),
+            interner.resolve(other),
+        );
+        allied
+    }
+
+    /// Pre-resolved row of `asker` in the cached [`AllyMatrix`] for repeated
+    /// one-way alliance queries from the same house (e.g. per-mover A* entry).
+    #[inline]
+    pub(crate) fn asker_allies<'a>(
+        &'a self,
+        interner: &'a StringInterner,
+        asker: InternedId,
+    ) -> AskerAllies<'a> {
+        let (matrix, asker_row) = match self.matrix(interner) {
+            Some(matrix) => (Some(matrix), matrix.row(asker)),
+            None => (None, None),
+        };
+        AskerAllies {
+            alliances: self,
+            interner,
+            asker,
+            matrix,
+            asker_row,
+        }
     }
 
     /// [`Self::is_allied`] of many askers about one `other`, which looks up
@@ -303,6 +354,56 @@ impl HouseAlliances {
         self.writes = self.writes.wrapping_add(1);
         self.matrix = OnceLock::new();
         Arc::make_mut(&mut self.graph)
+    }
+}
+
+/// Pre-resolved one-way alliance lookup for a fixed asking house.
+///
+/// On FFA maps where `asker` has no allies (`asker_row == Some(NO_ROW)`),
+/// `is_allied(other)` answers in two integer comparisons without touching the
+/// matrix or `OnceLock`.
+#[derive(Clone, Copy)]
+pub(crate) struct AskerAllies<'a> {
+    alliances: &'a HouseAlliances,
+    interner: &'a StringInterner,
+    asker: InternedId,
+    matrix: Option<&'a AllyMatrix>,
+    asker_row: Option<u16>,
+}
+
+impl AskerAllies<'_> {
+    #[inline]
+    pub(crate) fn is_allied(&self, other: InternedId) -> bool {
+        if other == self.asker {
+            return true;
+        }
+        let Some(row) = self.asker_row else {
+            return self.alliances.by_name(self.interner, self.asker, other);
+        };
+        if row == NO_ROW {
+            debug_assert!(
+                !live_read_check_enabled()
+                    || !self.alliances.by_name(self.interner, self.asker, other),
+                "ally matrix differs from the graph: {} -> {}",
+                self.interner.resolve(self.asker),
+                self.interner.resolve(other),
+            );
+            return false;
+        }
+        let matrix = self.matrix.expect("asker_row implies matrix");
+        let Some(other_row) = matrix.row(other) else {
+            return self.alliances.by_name(self.interner, self.asker, other);
+        };
+        let (word, mask) = row_bit(other_row);
+        let allied = matrix.allies[usize::from(row) * matrix.words + word] & mask != 0;
+        debug_assert!(
+            !live_read_check_enabled()
+                || allied == self.alliances.by_name(self.interner, self.asker, other),
+            "ally matrix differs from the graph: {} -> {}",
+            self.interner.resolve(self.asker),
+            self.interner.resolve(other),
+        );
+        allied
     }
 }
 

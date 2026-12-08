@@ -954,3 +954,68 @@ fn wol_squad_alliances_in_production_finalize_see_scenario_init() {
     assert_eq!(allies(&sim, "A"), set(&["B"]));
     assert_eq!(allies(&sim, "B"), set(&["A"]));
 }
+
+#[test]
+fn asker_allies_matches_house_alliances_across_ffa_asymmetric_and_unindexed_houses() {
+    let mut interner = crate::sim::intern::StringInterner::new();
+    let a = interner.intern("HouseA");
+    let b = interner.intern("HouseB");
+    let c = interner.intern("HouseC");
+    let unindexed = interner.intern("HouseLate");
+
+    // Empty / FFA: every house allies only itself (`NO_ROW` fast path).
+    let alliances =
+        crate::sim::house_diplomacy::HouseAlliances::new(std::collections::BTreeMap::new());
+    for asker in [a, b, c, unindexed] {
+        let view = alliances.asker_allies(&interner, asker);
+        for other in [a, b, c, unindexed] {
+            assert_eq!(
+                view.is_allied(other),
+                alliances.is_allied(&interner, asker, other),
+                "FFA asker={asker:?} other={other:?}"
+            );
+        }
+    }
+
+    // One-way / asymmetric alliance: A allies B, B does not ally A, C has no row.
+    let mut graph: std::collections::BTreeMap<String, BTreeSet<String>> =
+        std::collections::BTreeMap::new();
+    graph.insert(
+        crate::map::houses::normalize_house_name("HouseA"),
+        BTreeSet::from([crate::map::houses::normalize_house_name("HouseB")]),
+    );
+    let alliances = crate::sim::house_diplomacy::HouseAlliances::new(graph);
+    // Warm the lazy matrix before interning an extra house to also exercise
+    // unindexed `other` lookups against a built matrix.
+    assert!(alliances.is_allied(&interner, a, b));
+    let late_after_rebuild = interner.intern("HousePostRebuild");
+    for asker in [a, b, c, unindexed, late_after_rebuild] {
+        let view = alliances.asker_allies(&interner, asker);
+        for other in [a, b, c, unindexed, late_after_rebuild] {
+            assert_eq!(
+                view.is_allied(other),
+                alliances.is_allied(&interner, asker, other),
+                "asymmetric asker={asker:?} other={other:?}"
+            );
+        }
+    }
+    assert!(alliances.asker_allies(&interner, a).is_allied(b));
+    assert!(!alliances.asker_allies(&interner, b).is_allied(a));
+    assert!(!alliances.asker_allies(&interner, c).is_allied(a));
+
+    // Mismatched-interner fallback to `by_name`.
+    let mut other_interner = crate::sim::intern::StringInterner::new();
+    let oa = other_interner.intern("HouseA");
+    let ob = other_interner.intern("HouseB");
+    let oc = other_interner.intern("HouseC");
+    for asker in [oa, ob, oc] {
+        let view = alliances.asker_allies(&other_interner, asker);
+        for other in [oa, ob, oc] {
+            assert_eq!(
+                view.is_allied(other),
+                alliances.is_allied(&other_interner, asker, other),
+                "fallback asker={asker:?} other={other:?}"
+            );
+        }
+    }
+}

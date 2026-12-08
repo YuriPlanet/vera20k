@@ -387,10 +387,14 @@ pub(crate) fn compute_movement_batch(
     view: &ParallelMoveView<'_>,
     candidates: &[MoveCandidate],
 ) -> Vec<MovePlan> {
-    crate::sim::parallel::map(candidates, |candidate| {
+    crate::sim::parallel::map_indices(candidates.len(), |idx| {
+        if let Some(ahead) = candidates.get(idx + 4) {
+            view.entities.warm_at_slot(ahead.slot);
+        }
+        let candidate = candidates[idx];
         let (plan, stamped) = view
             .dummy
-            .detached_stamps(|| compute_one_mover(view, *candidate));
+            .detached_stamps(|| compute_one_mover(view, candidate));
         if stamped { MovePlan::Deferred } else { plan }
     })
 }

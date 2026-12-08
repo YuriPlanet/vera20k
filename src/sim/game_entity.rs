@@ -1324,6 +1324,7 @@ impl GameEntity {
     }
 
     /// TechnoClass::IsWarpedOut at 0x0070C5B0 reads the shared +270 byte.
+    #[inline]
     pub fn is_warped_out(&self) -> bool {
         self.being_warped_out.unwrap_or(false)
     }

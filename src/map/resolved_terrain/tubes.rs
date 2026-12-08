@@ -123,6 +123,11 @@ impl ResolvedTerrainGrid {
             .flatten()
     }
 
+    #[inline]
+    pub fn has_tubes(&self) -> bool {
+        !self.tube_facts.is_empty()
+    }
+
     pub fn tube(&self, tube_id: TubeId) -> Option<&TubeFact> {
         self.tube_facts.get(tube_id.as_usize())
     }

@@ -293,6 +293,7 @@ impl GameEntity {
     /// parts of that AI in their own frame phases; each consults this. The
     /// Unit (7362FB) and Aircraft (414CCC) also hold while warping in under
     /// an erase head. Infantry (51BBD1) tests only the shared +270 byte.
+    #[inline]
     pub fn ai_frozen(&self) -> bool {
         self.is_warped_out()
             || (matches!(
@@ -304,12 +305,14 @@ impl GameEntity {
 
     /// The native class visits the erase head even after +270 clears. A quiet
     /// turn may skip this prologue only when it has no warp work at all.
+    #[inline]
     pub(crate) fn needs_warp_ai(&self) -> bool {
         self.temporal.chain_head().is_some() || self.is_warped_out() || self.is_warping_in()
     }
 
     /// `TechnoClass+0x271` (vtable `+0x1D8`, `0x0070C5C0`): the teleport's
     /// warp-in.
+    #[inline]
     pub fn is_warping_in(&self) -> bool {
         self.teleport_state()
             .is_some_and(|teleport| teleport.warp_in_active())

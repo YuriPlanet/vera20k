@@ -73,7 +73,7 @@ mod damaged_radar_tests;
 #[cfg(any(test, feature = "test-support"))]
 pub mod tests;
 
-pub use allocated_order::{AllocatedCellOrder, ROW_NEIGHBORS};
+pub use allocated_order::{AllocatedCellOrder, InteriorCells, ROW_NEIGHBORS};
 pub use bridge_flags::RealCellBridgeFlags0x1180;
 pub use build::OverlayLoadSource;
 pub use build::map_tiles_exist;
