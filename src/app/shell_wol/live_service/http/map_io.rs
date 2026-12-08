@@ -2,7 +2,7 @@
 //! worker applies event batches and handles authentication and cursor failures.
 
 use super::*;
-use crate::map::source::TransferResource;
+use crate::map::source::{OfficialRulesetCache, TransferResource};
 use std::sync::{Weak, mpsc};
 
 pub(super) struct Job {

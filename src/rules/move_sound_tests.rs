@@ -72,7 +72,7 @@ fn project(layers: &RulesLayerStack, sounds: &SoundRegistry) -> RuleSet {
     rules
 }
 
-pub(crate) fn fixture_rules(corpus: &Value, input: &Value) -> RuleSet {
+pub fn fixture_rules(corpus: &Value, input: &Value) -> RuleSet {
     let mut layers = layers(corpus);
     let mut overrides = String::from("[SQD]\n");
     for (field, key) in [
@@ -92,7 +92,7 @@ pub(crate) fn fixture_rules(corpus: &Value, input: &Value) -> RuleSet {
     project(&layers, &catalog(corpus))
 }
 
-pub(crate) fn assert_binding(rules: &RuleSet, expected: &Value, context: &str) {
+pub fn assert_binding(rules: &RuleSet, expected: &Value, context: &str) {
     let object = rules.object("SQD").unwrap();
     assert_eq!(
         json!(object.move_sound),
@@ -173,49 +173,6 @@ fn move_sound_selected_physical_layers_and_reader_history_match_original() {
         12,
         "every executed reader control is consumed"
     );
-}
-
-#[test]
-#[ignore = "slow; run when changing what it covers"]
-fn move_sound_retained_cadence_and_names_match_the_full_retail_battle_reader() {
-    let Some(retail) = super::retail_ini_fixture::retail_battle_rules() else {
-        return;
-    };
-    let corpus = native();
-    let last = corpus["retail"]["type_layers"]
-        .as_array()
-        .unwrap()
-        .last()
-        .unwrap();
-    assert_binding(
-        &retail.rules,
-        &last["after"],
-        "physical Hills/Battle production owner",
-    );
-    let Some((_, assets)) = super::retail_ini_fixture::retail_assets() else {
-        return;
-    };
-    for (name, hash) in [
-        ("RULESMD.INI", &corpus["retail"]["type_layers"][0]["sha256"]),
-        ("SOUNDMD.INI", &corpus["retail"]["sound_registry"]["sha256"]),
-    ] {
-        let loaded = assets.load_file_from_mix(name).unwrap();
-        assert_eq!(
-            crate::util::sha256::sha256_hex(&loaded.bytes),
-            hash.as_str().unwrap(),
-            "{name}"
-        );
-    }
-    let audio = super::audio_sources::AudioDefinitions::select(&assets);
-    for original in corpus["retail"]["sound_fields"].as_array().unwrap() {
-        let sound = audio
-            .sounds()
-            .get(original["name"].as_str().unwrap())
-            .unwrap();
-        assert_eq!(json!(sound.sounds), original["samples"]);
-        assert_eq!(json!(sound.control), original["control"]);
-        assert_eq!(json!(sound.loop_count), original["loop_count"]);
-    }
 }
 
 fn authored_rules(root: &IniFile, sounds: SoundRegistry) -> RuleSet {

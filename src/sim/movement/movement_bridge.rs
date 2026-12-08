@@ -67,7 +67,7 @@ pub(super) enum BridgeTransition {
 /// Bridge state update produced by `resolve_cell_transition_bridge_state`.
 /// Drives `on_bridge` independently from `loco.layer`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum BridgeStateUpdate {
+pub(crate) enum BridgeStateUpdate {
     /// on_bridge = true
     Set,
     /// on_bridge = false

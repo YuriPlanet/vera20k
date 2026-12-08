@@ -291,6 +291,7 @@ impl SavedTerrainTemplate {
             native_tmp_draw_heights: Default::default(),
             shared_cell_dummy,
             mutation_epoch: 0,
+            track_recalc_clean: super::TrackRecalcClean::default(),
             zone_types_cleared_by_user_load: false,
             native_allocated: self.native_allocated.map(Into::into),
             radar_color_valid: self.radar_color_valid.into(),
@@ -458,6 +459,7 @@ impl ResolvedTerrainGrid {
             self.deformation_catalog = None;
             self.ice_catalog = None;
             self.bridge_recalc_catalog = None;
+            self.track_recalc_clean.clear();
             return;
         }
         self.native_tmp_draw_heights = load_native_tmp_draw_heights(theater, assets).into();
@@ -478,6 +480,7 @@ impl ResolvedTerrainGrid {
             }
             _ => None,
         };
+        self.track_recalc_clean.clear();
     }
 
     /// Rebind a successfully adopted candidate to the retained process table.

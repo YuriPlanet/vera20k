@@ -285,7 +285,7 @@ pub struct ShpVehicleDeathFrames {
 }
 
 impl ShpVehicleDeathFrames {
-    pub(crate) const fn new(start: i32, frames: i32, rate: i32) -> Self {
+    pub const fn new(start: i32, frames: i32, rate: i32) -> Self {
         Self {
             start,
             frames,
@@ -318,7 +318,7 @@ pub struct ShpVehicleFireFrames {
 }
 
 impl ShpVehicleFireFrames {
-    pub(crate) const fn new(start: i32, frames: i32) -> Self {
+    pub const fn new(start: i32, frames: i32) -> Self {
         Self { start, frames }
     }
 
@@ -467,7 +467,7 @@ impl SequenceSet {
     }
 
     /// Whether no sequences are defined.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn is_empty(&self) -> bool {
         self.sequences.is_empty()
     }

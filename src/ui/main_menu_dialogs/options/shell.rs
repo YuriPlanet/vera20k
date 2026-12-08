@@ -310,6 +310,9 @@ pub struct LauncherOptionsLayout {
     /// A battle's frame in this window at the chosen zoom and shape: the
     /// sidebar list depends on it.
     battle_frame: (u32, u32),
+    /// The window's scale factor in percent (`Zoom::screen_density_percent`),
+    /// which Android's `Zoom::Auto` row reads.
+    density_percent: u32,
     surface: OptionsSurface,
 }
 
@@ -432,6 +435,7 @@ impl LauncherOptionsLayout {
             scale,
             screen: size,
             battle_frame: size,
+            density_percent: 100,
             surface: OptionsSurface::Launcher,
         })
     }
@@ -487,6 +491,7 @@ impl LauncherOptionsLayout {
                 scale,
                 screen: size,
                 battle_frame: size,
+                density_percent: 100,
                 surface: OptionsSurface::Launcher,
             };
         }
@@ -533,6 +538,7 @@ impl LauncherOptionsLayout {
             scale,
             screen: size,
             battle_frame: size,
+            density_percent: 100,
             surface: OptionsSurface::Launcher,
         }
     }
@@ -634,6 +640,7 @@ impl LauncherOptionsLayout {
             scale: crate::ui::shell::geom::RETAIL_SCALE,
             screen: window,
             battle_frame: window,
+            density_percent: 100,
             surface: OptionsSurface::InGame,
         }
     }
@@ -714,6 +721,7 @@ impl LauncherOptionsLayout {
             scale,
             screen: size,
             battle_frame: size,
+            density_percent: 100,
             surface: OptionsSurface::EscMenu(scale.scale_rect(body)),
         }
     }
@@ -722,6 +730,13 @@ impl LauncherOptionsLayout {
     /// 4:3 match (`App::match_zoom_geometry`).
     pub fn with_battle_frame(mut self, battle_frame: (u32, u32)) -> Self {
         self.battle_frame = battle_frame;
+        self
+    }
+
+    /// The same page with the window's scale factor (`Window::scale_factor`),
+    /// for Android's `Zoom::Auto` label.
+    pub fn with_screen_density(mut self, scale_factor: f64) -> Self {
+        self.density_percent = Zoom::screen_density_percent(scale_factor);
         self
     }
 
@@ -1008,7 +1023,14 @@ impl OptionsDialogState {
             LauncherComboId::Zoom => {
                 let (screen, original_shape) =
                     (layout.screen, v[LauncherCheckboxId::OriginalShape]);
-                let label = |zoom: &Zoom| super::zoom_label(*zoom, screen, original_shape);
+                let label = |zoom: &Zoom| {
+                    super::zoom_label_at_density(
+                        *zoom,
+                        screen,
+                        original_shape,
+                        layout.density_percent,
+                    )
+                };
                 let choices = Zoom::choices(screen.0, screen.1);
                 LauncherList::new(
                     choices,

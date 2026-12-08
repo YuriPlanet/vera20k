@@ -12,14 +12,14 @@ use crate::{
 /// TypeExt+4F4/+4F8/+4FC, +500 and nullable+501/+502. Constructor1003CB80
 /// clears EAX;1003CDFC..1003CE0E zeroes the values and all flag bytes.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct BountyTypeRules {
+pub struct BountyTypeRules {
     values: [i32; 3],
     enabled: bool,
     display: Option<bool>,
 }
 
 impl BountyTypeRules {
-    pub(crate) fn read_pass(&mut self, section: &IniSection) {
+    pub fn read_pass(&mut self, section: &IniSection) {
         let _ares = crate::rules::ares_switch::ares_reads();
         // Rank reader1003F750..1003F833: common value first copies to all
         // ranks; then Rookie, Veteran and Elite override independently.
@@ -41,12 +41,12 @@ impl BountyTypeRules {
         self.display = section.read_ares_nullable_bool("Bounty.Display", self.display);
     }
 
-    pub(crate) fn values(&self) -> &[i32; 3] {
+    pub fn values(&self) -> &[i32; 3] {
         &self.values
     }
 
     /// The incoming attacker's flag gates payout; victim values are separate.
-    pub(crate) fn enabled(&self) -> bool {
+    pub fn enabled(&self) -> bool {
         self.enabled
     }
 
@@ -54,7 +54,7 @@ impl BountyTypeRules {
         self.enabled || self.values != [0; 3]
     }
 
-    pub(crate) fn display(&self) -> Option<bool> {
+    pub fn display(&self) -> Option<bool> {
         self.display
     }
 }
@@ -70,7 +70,7 @@ impl Hash for BountyTypeRules {
 /// RulesExt retains these across ordinary Process passes. Destructive Rules
 /// reconstruction resets them through the existing global-controls owner.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct BountyGlobalRules {
+pub struct BountyGlobalRules {
     enablers: Vec<String>,
     display: bool,
     display_delay: NativeF64Bits,
@@ -89,7 +89,7 @@ impl Default for BountyGlobalRules {
 }
 
 impl BountyGlobalRules {
-    pub(crate) fn read_before_type_data(&mut self, pass: &IniFile) {
+    pub fn read_before_type_data(&mut self, pass: &IniFile) {
         let _ares = crate::rules::ares_switch::ares_reads();
         //1002ADB1..1002ADC6, Valueable<double>1000EB00, AudioVisual.
         if let Some(section) = pass.section("AudioVisual") {
@@ -112,15 +112,15 @@ impl BountyGlobalRules {
         }
     }
 
-    pub(crate) fn enablers(&self) -> &[String] {
+    pub fn enablers(&self) -> &[String] {
         &self.enablers
     }
 
-    pub(crate) fn display(&self) -> bool {
+    pub fn display(&self) -> bool {
         self.display
     }
 
-    pub(crate) fn display_delay(&self) -> NativeF64Bits {
+    pub fn display_delay(&self) -> NativeF64Bits {
         self.display_delay
     }
 }

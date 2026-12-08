@@ -128,7 +128,7 @@ impl DirectiveOptions {
     }
 
     /// Whether these options expand any include list `ini` carries.
-    pub(crate) fn expands_includes(self, ini: &IniFile) -> bool {
+    pub fn expands_includes(self, ini: &IniFile) -> bool {
         select_include_dialect(ini, self).is_some()
     }
 }

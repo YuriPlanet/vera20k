@@ -7,7 +7,7 @@ use crate::util::native_x87::NativeF64Bits;
 /// Type+2C8..2E8, or Rules+1040..1060 for the corresponding defaults.
 /// Bits preserve exceptional values and signed zero through saves and hashes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct ThreatCoefficients([NativeF64Bits; 5]);
+pub struct ThreatCoefficients([NativeF64Bits; 5]);
 
 impl Default for ThreatCoefficients {
     fn default() -> Self {
@@ -49,23 +49,23 @@ impl ThreatCoefficients {
         }
     }
 
-    pub(crate) fn my_effectiveness(self) -> f64 {
+    pub fn my_effectiveness(self) -> f64 {
         f64::from_bits(self.0[0].bits())
     }
 
-    pub(crate) fn target_effectiveness(self) -> f64 {
+    pub fn target_effectiveness(self) -> f64 {
         f64::from_bits(self.0[1].bits())
     }
 
-    pub(crate) fn target_special_threat(self) -> f64 {
+    pub fn target_special_threat(self) -> f64 {
         f64::from_bits(self.0[2].bits())
     }
 
-    pub(crate) fn target_strength(self) -> f64 {
+    pub fn target_strength(self) -> f64 {
         f64::from_bits(self.0[3].bits())
     }
 
-    pub(crate) fn target_distance(self) -> f64 {
+    pub fn target_distance(self) -> f64 {
         f64::from_bits(self.0[4].bits())
     }
 }

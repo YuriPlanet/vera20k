@@ -78,9 +78,9 @@ const CLIENT: &[&str] = &[
 ];
 
 /// Sources under `src/` outside the client and [`ENGINE`]: vera20k-core's
-/// other files (its tool binaries, the headless scenario's parts and test
-/// fixtures), the build scripts (of core and of the crates split from it) and
-/// these guards.
+/// other files (its tool binaries, the headless scenario's parts, test
+/// fixtures and the rules' tests that need the engine), the build scripts (of
+/// core and of the crates split from it) and these guards.
 const OTHER_SOURCES: &[&str] = &[
     "architecture_guards",
     "assets_build.rs",
@@ -97,6 +97,8 @@ const OTHER_SOURCES: &[&str] = &[
     "ice_build.rs",
     "play_cli/",
     "render_build.rs",
+    "retail_battle_fixture.rs",
+    "rules_in_core/",
     "test_fixture.rs",
     "test_group_cfgs.rs",
     "test_groups_build.rs",

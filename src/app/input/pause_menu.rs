@@ -243,7 +243,8 @@ pub(crate) fn options_page_layout(
             menu.button(PauseMenuButton::Keyboard).is_none(),
             (renderer.gpu.config().width, renderer.gpu.config().height),
         )
-        .with_battle_frame((battle.src_width, battle.src_height)),
+        .with_battle_frame((battle.src_width, battle.src_height))
+        .with_screen_density(platform.window.scale_factor()),
     )
 }
 

@@ -26,7 +26,7 @@ use crate::rules::ruleset::{AnimRef, RuleSet};
 /// Types of the other RulesClass keys and drops the pointers, as VERA ports
 /// no reader of them.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct RulesTypeReferences {
+pub struct RulesTypeReferences {
     /// Non-null pointers; a key without an entry holds null.
     pointers: BTreeMap<String, String>,
     /// Lists; a key without an entry holds the constructor's empty vector.
@@ -54,7 +54,7 @@ impl RulesTypeReferences {
     }
 
     /// One list read. `None` is an empty read, which keeps the vector.
-    pub(crate) fn read_list(&mut self, key: &str, resolved: Option<Vec<String>>) {
+    pub fn read_list(&mut self, key: &str, resolved: Option<Vec<String>>) {
         if let Some(list) = resolved
             && LISTS.iter().any(|&(kept, _)| kept == key)
         {
@@ -63,16 +63,16 @@ impl RulesTypeReferences {
     }
 
     /// A kept pointer's current stored ID, `None` while it is null.
-    pub(crate) fn pointer(&self, key: &str) -> Option<&str> {
+    pub fn pointer(&self, key: &str) -> Option<&str> {
         self.pointers.get(key).map(String::as_str)
     }
 
-    pub(crate) fn list(&self, key: &str) -> &[String] {
+    pub fn list(&self, key: &str) -> &[String] {
         self.lists.get(key).map_or(&[], Vec::as_slice)
     }
 
     /// Publish each kept pointer and list; a null pointer is the empty name.
-    pub(crate) fn apply_to(&self, rules: &mut RuleSet) {
+    pub fn apply_to(&self, rules: &mut RuleSet) {
         for &(key, publish) in POINTERS
             .iter()
             .chain(&DEFAULT_PARTICLE_SYSTEMS)
@@ -325,7 +325,7 @@ const NPATCH_POINTERS: &[(&str, PublishPointer)] = &[
 /// ReadCombatDamage's nine `Default*System=` ParticleSystemTypes
 /// (+1018..+1038, constructor from `0x00666C09`, read
 /// `0x0066CACD..0x0066CCE0`), in read order.
-pub(crate) const DEFAULT_PARTICLE_SYSTEMS: [(&str, PublishPointer); 9] = [
+pub const DEFAULT_PARTICLE_SYSTEMS: [(&str, PublishPointer); 9] = [
     ("DefaultLargeGreySmokeSystem", |rules, id| {
         rules.combat_damage.default_large_grey_smoke_system = named(id);
     }),

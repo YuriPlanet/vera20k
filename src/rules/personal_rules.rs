@@ -260,9 +260,9 @@ fn superweapon_limit(root: &IniFile, limit: u8) -> String {
 mod tests {
     use super::*;
     use crate::assets::asset_manager::AssetManager;
-    use crate::map::source::test_support::TestDirectory;
     use crate::rules::process_owner::{NativeRulesProcessOwner, NativeScenarioRulesPrefix};
     use crate::rules::retail_sources::RetailRulesSources;
+    use crate::test_fixture::TestDirectory;
 
     fn sources(root: &[u8]) -> RetailRulesSources {
         let directory = TestDirectory::new("personal-rules");

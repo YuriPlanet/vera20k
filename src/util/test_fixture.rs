@@ -1,5 +1,6 @@
-//! Fixture files for library tests, read from the checkout at run time. The
-//! engine crate's `test_fixture` adds the helpers that need the rules.
+//! Fixture files for library tests, read from the checkout at run time, and a
+//! temporary directory for tests that write files. The rules crate's
+//! `test_fixture` adds the helpers that need the rules.
 //!
 //! Tests name native goldens and other fixtures by their path from the
 //! checkout root (`tools/...`, `tests/fixtures/...`) instead of embedding them with
@@ -176,6 +177,38 @@ pub fn on_game_stack(body: impl FnOnce() + Send + 'static) {
         .expect("start the test's thread");
     if let Err(panic) = thread.join() {
         std::panic::resume_unwind(panic);
+    }
+}
+
+/// A fresh directory under the system temporary folder, unique to this
+/// process and call, removed with what it holds when dropped.
+pub struct TestDirectory(std::path::PathBuf);
+
+impl TestDirectory {
+    pub fn new(label: &str) -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static TEST_SEQUENCE: AtomicU64 = AtomicU64::new(1);
+        let sequence = TEST_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "vera20k-map-source-{label}-{}-{sequence}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&path).expect("create test directory");
+        Self(path)
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+
+    pub fn write(&self, name: &str, bytes: &[u8]) {
+        std::fs::write(self.0.join(name), bytes).expect("write test file");
+    }
+}
+
+impl Drop for TestDirectory {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

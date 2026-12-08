@@ -124,7 +124,7 @@ impl RuleSet {
 
     /// Test-only: play this game in RA2 Mode, or not, as a load would decide.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_ra2_for_test(&mut self, ra2: bool) {
+    pub fn set_ra2_for_test(&mut self, ra2: bool) {
         self.apply_ra2(ra2);
     }
 
@@ -938,7 +938,7 @@ impl RuleSet {
     }
 
     /// Set the ordered list and its per-building membership together.
-    pub(in crate::rules) fn set_build_const_types(&mut self, ids: &[String]) {
+    pub fn set_build_const_types(&mut self, ids: &[String]) {
         self.build_const_types = self.ids_with_objects(ids, ObjectCategory::Building);
         for object in &mut self.object_list {
             object.build_const_eligible = false;
@@ -2259,7 +2259,7 @@ fn parse_registry(ini: &IniFile, section_name: &str) -> Vec<String> {
 }
 
 struct ProjectedCountrySideRegistry {
-    rules: HashMap<String, CountryRules>,
+    pub rules: HashMap<String, CountryRules>,
     country_ids: Vec<String>,
     country_indices: LookupMap<String, CountryIdx>,
     country_name_indices: LookupMap<String, CountryIdx>,

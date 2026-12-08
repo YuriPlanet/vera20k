@@ -90,7 +90,7 @@ pub struct ParticleSystemType {
     pub image: String,
     /// Inherited `ObjectTypeClass::ReadINI @ 0x005F92D0` AlphaImage buffer
     /// (`+0x213`, `char[25]`), separate from the particle system's Image.
-    pub(crate) alpha_image: String,
+    pub alpha_image: String,
     /// System-level behavior dispatch — selects the per-tick spawn / AI branch.
     pub behaves_like: ParticleSystemBehavesLike,
 
@@ -164,7 +164,7 @@ impl ParticleSystemType {
     ///
     /// `holds_what` keeps the constructor's unbound value (-1, `0x006440B3`):
     /// `RuleSet` resolves the ordered Rules processor's binding.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn from_ini_section(name: &str, section: &IniSection) -> Self {
         Self::from_read_state(name, section, Self::read_behavior(section), None)
     }

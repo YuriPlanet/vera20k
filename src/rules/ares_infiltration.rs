@@ -18,51 +18,51 @@ use crate::{
 /// Super pointer, the amounts and the delay, and leaves the
 /// `ImmuneToSaboteurs` Nullable unset.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct InfiltrationTypeRules {
+pub struct InfiltrationTypeRules {
     /// `SpyEffect.Custom` (`+0xAA`): infiltration runs the Ares effects
     /// below instead of the type's original arm.
-    pub(crate) custom: bool,
+    pub custom: bool,
     /// `SpyEffect.RevealProduction` (`+0xAB`).
-    pub(crate) reveal_production: bool,
+    pub reveal_production: bool,
     /// `SpyEffect.ResetSuperweapons` (`+0xAC`).
-    pub(crate) reset_super_weapons: bool,
+    pub reset_super_weapons: bool,
     /// `SpyEffect.ResetRadar` (`+0xAD`).
-    pub(crate) reset_radar: bool,
+    pub reset_radar: bool,
     /// `SpyEffect.RevealRadar` (`+0xAE`).
-    pub(crate) reveal_radar: bool,
+    pub reveal_radar: bool,
     /// `SpyEffect.KeepRadar` (`+0xAF`, Ares `RevealRadarPersist`).
     pub(crate) keep_radar: bool,
     /// `SpyEffect.UnitVeterancy` (`+0xB0`, Ares `GainVeterancy`): the
     /// factory-type veterancy of the original arm.
-    pub(crate) unit_veterancy: bool,
+    pub unit_veterancy: bool,
     /// `SpyEffect.InfantryVeterancy` (`+0xB1`).
-    pub(crate) infantry_veterancy: bool,
+    pub infantry_veterancy: bool,
     /// `SpyEffect.VehicleVeterancy` (`+0xB2`).
-    pub(crate) vehicle_veterancy: bool,
+    pub vehicle_veterancy: bool,
     /// `SpyEffect.NavalVeterancy` (`+0xB3`).
-    pub(crate) naval_veterancy: bool,
+    pub naval_veterancy: bool,
     /// `SpyEffect.AircraftVeterancy` (`+0xB4`).
-    pub(crate) aircraft_veterancy: bool,
+    pub aircraft_veterancy: bool,
     /// `SpyEffect.BuildingVeterancy` (`+0xB5`).
-    pub(crate) building_veterancy: bool,
+    pub building_veterancy: bool,
     /// `SpyEffect.UndoReverseEngineer` (`+0xB6`).
-    pub(crate) undo_reverse_engineer: bool,
+    pub undo_reverse_engineer: bool,
     /// `SpyEffect.SuperWeaponPermanent` (`+0xB7`).
-    pub(crate) super_weapon_permanent: bool,
+    pub super_weapon_permanent: bool,
     /// `SpyEffect.SuperWeapon` (`+0xB8`), a `[SuperWeaponTypes]` entry.
-    pub(crate) super_weapon: Option<String>,
+    pub super_weapon: Option<String>,
     /// `SpyEffect.StolenTechIndex` (`+0xBC`, a 32-bit set, constructor 0):
     /// the StolenTech bits the spy's house gains.
-    pub(crate) stolen_tech: u32,
+    pub stolen_tech: u32,
     /// `SpyEffect.StolenMoneyAmount` (`+0xC0`).
-    pub(crate) stolen_money_amount: i32,
+    pub stolen_money_amount: i32,
     /// `SpyEffect.StolenMoneyPercentage` (`+0xC4`), a float in 3.0.
-    pub(crate) stolen_money_percentage: NativeF32Bits,
+    pub stolen_money_percentage: NativeF32Bits,
     /// `SpyEffect.PowerOutageDuration` (`+0xC8`), frames.
-    pub(crate) power_outage_duration: i32,
+    pub power_outage_duration: i32,
     /// `SpyEffect.SabotageDelay` (`+0xCC`), frames; negative uses
     /// `[General] C4Delay=`.
-    pub(crate) sabotage_delay: i32,
+    pub sabotage_delay: i32,
     /// `ImmuneToSaboteurs` (`+0x1E8`, Nullable).
     pub(crate) immune_to_saboteurs: Option<bool>,
 }
@@ -103,7 +103,7 @@ impl InfiltrationTypeRules {
     /// `super_weapon` is the registry's Find-only `SpyEffect.SuperWeapon`
     /// lookup (`detail::read<SuperWeaponTypeClass*> @ 1000CA80`): `None`
     /// keeps the field, `Some(None)` clears it for a blank value.
-    pub(crate) fn read_pass(&mut self, section: &IniSection, super_weapon: Option<Option<String>>) {
+    pub fn read_pass(&mut self, section: &IniSection, super_weapon: Option<Option<String>>) {
         let _ares = crate::rules::ares_switch::ares_reads();
         self.custom = section.read_ares_bool("SpyEffect.Custom", self.custom);
         self.reveal_production =
@@ -165,7 +165,7 @@ impl InfiltrationTypeRules {
     /// may blow `building` up. Unset `ImmuneToSaboteurs` makes a civilian
     /// occupiable building (`CanBeOccupied=` with `TechLevel=-1`, `+0x157B`
     /// and `+0x634`) and one that is not `CanC4=` (`+0x1577`) immune.
-    pub(crate) fn sabotagable(&self, building: &ObjectType) -> bool {
+    pub fn sabotagable(&self, building: &ObjectType) -> bool {
         let civilian_occupiable = building.can_be_occupied && building.tech_level == -1;
         let default_immune = civilian_occupiable || !building.can_c4;
         !self.immune_to_saboteurs.unwrap_or(default_immune)

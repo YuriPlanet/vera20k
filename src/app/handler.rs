@@ -277,8 +277,9 @@ impl App {
         gpu: &GpuContext,
         profile: &RetailOptionsProfile,
     ) -> crate::ui::main_menu_dialogs::options::ZoomGeometry {
-        use crate::ui::main_menu_dialogs::options::{FrameShape, ZoomGeometry};
+        use crate::ui::main_menu_dialogs::options::{FrameShape, Zoom, ZoomGeometry};
         let (width, height) = (gpu.config().width, gpu.config().height);
+        let density = Zoom::screen_density_percent(platform.window.scale_factor());
         // The touch HUD lays its overlay over the whole window, so
         // its battlefield fills the window too: never the 4:3 frame's bars.
         #[cfg(any(
@@ -295,9 +296,15 @@ impl App {
             let zoom = capture.zoom;
             (zoom.percent(width, height), FrameShape::Window)
         } else if original_shape {
-            (profile.zoom().percent(width, height), FrameShape::Original)
+            (
+                profile.zoom().percent_at_density(width, height, density),
+                FrameShape::Original,
+            )
         } else {
-            (profile.zoom().percent(width, height), FrameShape::Window)
+            (
+                profile.zoom().percent_at_density(width, height, density),
+                FrameShape::Window,
+            )
         };
         ZoomGeometry::new(width, height, percent, shape)
     }
@@ -3579,6 +3586,26 @@ impl ApplicationHandler for App {
                 // A monitor DPI change starts a new physical coordinate frame.
                 // The first subsequent cursor event must establish its anchor.
                 state.match_state.input.reset_window_cursor_motion();
+                if !state.platform.capture.running() && !state.platform.focus.window_hidden() {
+                    let rules_source = crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    );
+                    Self::sync_zoom_pass(&state.platform, &mut state.renderer, &state.settings);
+                    crate::app::presentation::sidebar_render::refresh_sidebar_projection(
+                        &state.platform,
+                        &mut state.renderer,
+                        &state.diag,
+                        &mut state.frontend,
+                        &mut state.match_state,
+                        rules_source,
+                        &state.shell_rules,
+                        &state.process_assets,
+                        &state.strings,
+                        &mut state.audio,
+                        &state.settings,
+                    );
+                }
             }
             WindowEvent::Focused(active) => {
                 #[cfg(target_os = "linux")]

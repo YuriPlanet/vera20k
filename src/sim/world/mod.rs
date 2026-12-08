@@ -884,7 +884,9 @@ pub(crate) use techno_ai::target_check;
 pub(crate) use techno_ai::{object_seen_by, object_visible_on_known_cell};
 pub(crate) use terrain_deformation::dig_meteor_craters;
 pub(crate) use terrain_deformation::roll_terrain_deformation;
-pub(crate) use track_cell_recalc::recalculate_track_cell;
+pub(crate) use track_cell_recalc::{
+    recalculate_track_cell, track_cell_recalc_is_clean, track_recalc_stamp,
+};
 pub(crate) use trigger_camera::trigger_cell_coord;
 pub(crate) use trigger_camera::trigger_waypoint_coord;
 pub(crate) use trigger_camera::trigger_waypoint_location;

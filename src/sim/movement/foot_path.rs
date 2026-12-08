@@ -564,10 +564,10 @@ pub(crate) fn foot_path_request_runs(
 ) -> Result<bool, String> {
     // A batched request waits for the next frame's batch as if the +640
     // timer still ran (`path_batch`, a sim-scale deviation): 75AF4B..75AF66
-    // calls the owner's vt+0x548 and returns. The admission retry's
-    // recursion, whose +640 the retry just expired, never waits, nor does a
-    // request for the Foot's own cell: they search here, in native order. A
-    // retry that waited in a save's batch resumes with the retry spent when
+    // calls the owner's vt+0x548 and returns. A request for the Foot's own
+    // cell never waits and searches here in native order; admission retry
+    // recursions wait in the batch and resume with the retry spent when
+    // answered.
     // its request takes the answer, as the recursion runs.
     let resumes_recursion = answered_recursion(path_batch_slot.as_ref(), request.entity_id)
         == Some(super::path_batch::WaitingRequest::RetryRecursion);

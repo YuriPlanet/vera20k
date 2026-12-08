@@ -93,7 +93,7 @@ inputs. Nonprojectile late ART consumers retain their existing owner.
 
 The Rust checks are in:
 
-- [projectile_art_tests.rs](../../src/rules/projectile_art_tests.rs): all52 control
+- [projectile_art_tests.rs](../../src/rules_in_core/projectile_art_tests.rs): all52 control
   rows through cumulative source layers and process-registry handoff, constructor
   state, actual registered retail types, configuration-hash/restore mismatch.
 - [sprite_atlas_projectile_tests.rs](../../src/render/sprite_atlas_projectile_tests.rs):

@@ -39,7 +39,7 @@ fn project(layers: &RulesLayerStack, sounds: &SoundRegistry) -> RuleSet {
     rules
 }
 
-fn assert_binding(rules: &RuleSet, expected: &Value, context: &str) {
+pub fn assert_binding(rules: &RuleSet, expected: &Value, context: &str) {
     let object = rules.object("YAREFN").unwrap();
     for (key, value) in [
         ("voice_deploy_name", json!(object.voice_deploy())),
@@ -137,23 +137,4 @@ fn scalar_voice_defaults_and_retained_reached_passes_match_original_readers() {
         );
         assert_binding(&project(&layers, &sounds), &row["after"], context);
     }
-}
-
-#[test]
-#[ignore = "slow; run when changing what it covers"]
-fn stock_pack_voice_slots_match_physical_anytown_battle_production_rules() {
-    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
-    else {
-        return;
-    };
-    let corpus = native();
-    assert_binding(
-        &retail.rules,
-        &corpus["retail_layers"][3]["after"],
-        "physical production rules",
-    );
-    let object = retail.rules.object("YAREFN").unwrap();
-    assert_eq!(object.deploy_sound.as_deref(), Some("SlaveMinerUndeploy"));
-    let gi = retail.rules.object("E1").unwrap();
-    assert_eq!((gi.voice_deploy(), gi.voice_undeploy()), (None, None));
 }
