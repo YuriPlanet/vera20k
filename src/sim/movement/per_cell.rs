@@ -172,19 +172,21 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> Result<bool, FrameAdvanceError> {
-        match self
+        let category = self
             .substrate
             .entities
             .get(id)
-            .map(|entity| entity.category())
-        {
+            .map(|entity| entity.category());
+        #[cfg(feature = "unit-ai-split")]
+        if category.is_some() && reason == PerCellReason::Arrival {
+            crate::sim::world::per_cell_profile::count_arrival();
+        }
+        match category {
             Some(EntityCategory::Unit) => {
                 #[cfg(feature = "unit-ai-split")]
                 let _unit_guard = crate::sim::world::per_cell_profile::Guard::new(
                     crate::sim::world::per_cell_profile::UNIT,
                 );
-                #[cfg(feature = "unit-ai-split")]
-                crate::sim::world::per_cell_profile::count_arrival();
                 self.unit_per_cell_process(id, reason, rules, registry, effects);
                 Ok(false)
             }
@@ -865,10 +867,6 @@ impl Simulation {
         }
         // 0x0073B08F tests only IsAlive (`+0x90`) before the Foot body.
         if per_cell_owner_alive(&self.substrate.entities, id) {
-            #[cfg(feature = "unit-ai-split")]
-            let _foot_body_guard = crate::sim::world::per_cell_profile::Guard::new(
-                crate::sim::world::per_cell_profile::FOOT_BODY,
-            );
             self.foot_per_cell_process(id, reason, rules, registry, effects);
         }
     }
@@ -2427,6 +2425,10 @@ impl Simulation {
         if reason != PerCellReason::Arrival {
             return;
         }
+        #[cfg(feature = "unit-ai-split")]
+        let _foot_body_guard = crate::sim::world::per_cell_profile::Guard::new(
+            crate::sim::world::per_cell_profile::FOOT_BODY,
+        );
         // Ares 3.0 10049280 (hook 0x4D85E4): tiberium damage first; a Foot it
         // kills leaves the whole call (0x4D8F29), Techno tail included.
         let ares = rules.ares_form();

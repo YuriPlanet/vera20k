@@ -918,8 +918,9 @@ impl Simulation {
         ctx: &mut ObjectAiCtx<'_>,
     ) -> ObjectAiOutcome {
         #[cfg(feature = "unit-ai-split")]
-        let _visit_guard =
-            crate::sim::world::unit_ai_profile::Guard::new(crate::sim::world::unit_ai_profile::VISIT);
+        let _visit_guard = crate::sim::world::unit_ai_profile::Guard::new(
+            crate::sim::world::unit_ai_profile::VISIT,
+        );
         let mut outcome = ObjectAiOutcome::visited();
         let kind = {
             #[cfg(feature = "unit-ai-split")]

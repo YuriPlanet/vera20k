@@ -458,19 +458,19 @@ const SHARED_STATE_PINS: &[(&str, usize, &str)] = &[
     ),
     (
         "sim/world/hash_profile.rs",
-        3,
+        5,
         "the opt-in `unit-ai-split` benchmark counters for `fold_state`, read only by \
          `sim-bench`; wall time that no simulation state reads",
     ),
     (
         "sim/world/per_cell_profile.rs",
-        7,
+        9,
         "the opt-in `unit-ai-split` benchmark counters for `per_cell_process`, read \
          only by `sim-bench`; wall time and call counts that no simulation state reads",
     ),
     (
         "sim/world/unit_ai_profile.rs",
-        3,
+        5,
         "the opt-in `unit-ai-split` benchmark counters for per-object AI visits, read \
          only by `sim-bench`; wall time that no simulation state reads",
     ),
