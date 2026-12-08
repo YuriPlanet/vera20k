@@ -188,6 +188,7 @@ const COUNTRY_TO_FLAG: Record<string, FlagCode> = {
 
   yuri: 'yuri',
   yuricountry: 'yuri',
+  "yuri's army": 'yuri',
   juri: 'yuri',
   尤里: 'yuri',
   ยูริ: 'yuri',

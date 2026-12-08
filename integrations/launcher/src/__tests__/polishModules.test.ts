@@ -350,6 +350,23 @@ describe('campaignMeta', () => {
     ]);
     expect(cjkGroups.find((g) => g.id === 'group:special-ops')?.faction).toBe('neutral');
     expect(cjkGroups.find((g) => g.id === 'group:allied')?.faction).toBe('allied');
+
+    // German, Thai, Vietnamese, and CJK split-mission (`01A`) prefixes normalize cleanly to canonical English-slug IDs
+    const multiLangFlatMod: ProbeCampaign[] = [
+      { id: 'DE_A1', scenario: 'A1.MAP', name: 'Alliierte: Prolog', missions: [{ scenario: 'A1.MAP', name: 'Alliierte: Prolog', briefing: '' }] },
+      { id: 'DE_SP1', scenario: 'SP1.MAP', name: 'Spezialeinsätze: Schatten', missions: [{ scenario: 'SP1.MAP', name: 'Spezialeinsätze: Schatten', briefing: '' }] },
+      { id: 'TH_A1', scenario: 'TH1.MAP', name: 'สัมพันธมิตร 01: เริ่มต้น', missions: [{ scenario: 'TH1.MAP', name: 'สัมพันธมิตร 01: เริ่มต้น', briefing: '' }] },
+      { id: 'VI_SP1', scenario: 'VI1.MAP', name: 'Đặc nhiệm: Đột kích', missions: [{ scenario: 'VI1.MAP', name: 'Đặc nhiệm: Đột kích', briefing: '' }] },
+      { id: 'ZH_A1A', scenario: 'ZH1A.MAP', name: '盟军 01A：前哨战', missions: [{ scenario: 'ZH1A.MAP', name: '盟军 01A：前哨战', briefing: '' }] },
+    ];
+    const multiLangGroups = buildCampaignUiGroups(multiLangFlatMod, {
+      alliedTag: 'ALLIED FORCES',
+      sovietTag: 'SOVIET UNION',
+      lang: 'en',
+    });
+    expect(multiLangGroups.map((g) => g.id)).toEqual(['group:allied', 'group:special-ops']);
+    expect(multiLangGroups[0].missions.length).toBe(3);
+    expect(multiLangGroups[1].missions.length).toBe(2);
   });
 
   it('localizes retail YR mission titles and briefings while preserving live CJK probe text and custom mods', () => {
@@ -456,10 +473,35 @@ describe('campaignMeta', () => {
     expect(sov04Alias.nameZh).toBe('行动：逃亡的洛马诺夫');
     expect(sov04Alias.theater).toBe('Desert');
 
-    // Missing retail country INI IDs map to flags
+    // Switching back to English or German from Chinese/Vietnamese retail probe text translates cleanly instead of leaking CJK
+    const zhRetailProbeMission = {
+      scenario: 'ALL01UMD.MAP',
+      name: '行动：时间流逝',
+      briefing: '尤里让恶魔岛上的心灵控制器重新启动只是时间问题。\n\n目标 1：占领发电厂，为时间机器供电',
+    };
+    expect(resolveLocalizedMissionName(zhRetailProbeMission, all01, 'en')).toBe('Operation: Time Lapse');
+    expect(resolveLocalizedMissionBriefing(zhRetailProbeMission, all01, 'en', 'hint')).toBe(all01.briefingEn);
+    expect(resolveLocalizedMissionName(zhRetailProbeMission, all01, 'de')).toBe(all01.nameDe);
+    expect(resolveLocalizedMissionBriefing(zhRetailProbeMission, all01, 'de', 'hint')).toBe(all01.briefingDe);
+
+    // German accented `Déjà-vu` does not false-positive as Vietnamese diacritics under `lang === 'vi'`
+    const sov02DeAccented = {
+      scenario: 'SOV02SMD.MAP',
+      name: 'Operation: Déjà-vu',
+      briefing: 'Die Zeitmaschine hat uns zurückgebracht.\n\nZiel 1: Zerstören Sie Einsteins Labor.',
+    };
+    expect(resolveLocalizedMissionName(sov02DeAccented, getMissionFlavor('SOV02SMD.MAP'), 'vi')).toBe(
+      getMissionFlavor('SOV02SMD.MAP').nameVi
+    );
+    expect(resolveLocalizedMissionBriefing(sov02DeAccented, getMissionFlavor('SOV02SMD.MAP'), 'vi', 'hint')).toBe(
+      getMissionFlavor('SOV02SMD.MAP').briefingVi
+    );
+
+    // Missing retail country INI IDs and Yuri's Army alias map to flags
     expect(resolveCountryFlagCode('Africans')).toBe('ly');
     expect(resolveCountryFlagCode('Arabs')).toBe('iq');
     expect(resolveCountryFlagCode('Confederation')).toBe('cu');
+    expect(resolveCountryFlagCode("Yuri's Army")).toBe('yuri');
   });
 
   it('tracks highest cleared difficulty medal without downgrading and handles malformed storage safely', () => {

@@ -2321,6 +2321,31 @@ mod tests {
     }
 
     #[test]
+    fn validate_probe_lang_and_unsupported_error_detection() {
+        assert_eq!(validate_probe_lang(None), Ok(None));
+        assert_eq!(validate_probe_lang(Some("")), Ok(None));
+        assert_eq!(validate_probe_lang(Some("   ")), Ok(None));
+        assert_eq!(validate_probe_lang(Some(" zh-CN ")), Ok(Some("zh-CN")));
+        assert_eq!(validate_probe_lang(Some("pt_BR")), Ok(Some("pt_BR")));
+        let len_32 = "a".repeat(32);
+        let len_33 = "a".repeat(33);
+        assert_eq!(validate_probe_lang(Some(&len_32)), Ok(Some(len_32.as_str())));
+        assert!(validate_probe_lang(Some(&len_33)).is_err());
+        for bad in ["--version", "-ra2", "--mod", "--ares", "1en", "zh CN", "en;id"] {
+            assert!(validate_probe_lang(Some(bad)).is_err(), "{bad}");
+        }
+        assert!(is_unsupported_probe_lang_error(
+            "Error: unexpected probe argument \"--lang\"; usage: vera20k --probe"
+        ));
+        assert!(!is_unsupported_probe_lang_error(
+            "Error: RA2 directory not found"
+        ));
+        assert!(!is_unsupported_probe_lang_error(
+            "Error: unexpected probe argument \"--room\""
+        ));
+    }
+
+    #[test]
     fn patch_config_toml_handles_inline_section_comments_and_control_chars() {
         let existing = "\
 [paths] # user paths

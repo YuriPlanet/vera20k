@@ -666,8 +666,10 @@ export function getMissionFlavor(scenario: string, fallbackArt = '/assets/maps/u
 
 const HAS_CJK_RE = /[\u4e00-\u9fff]/;
 const HAS_THAI_RE = /[\u0e00-\u0e7f]/;
+// Vietnamese-distinctive letters (`ă đ ơ ư`) and stacked/hook/dot-below tone vowels,
+// deliberately excluding pan-European accents (`é`, `à`, `ô`, etc.) such as German `Déjà-vu`.
 const HAS_VI_DIACRITICS_RE =
-  /[ăâđêôơưĂÂĐÊÔƠƯàáảãạằắẳẵặầấẩẫậèéẻẽẹềếểễệìíỉĩịòóỏõọồốổỗộờớởỡợùúủũụừứửữựỳýỷỹỵ]/;
+  /[ăĂđĐơƠưƯảẢãÃạẠằẰắẮẳẲẵẴặẶầẦấẤẩẨẫẪậẬẻẺẽẼẹẸềỀếẾểỂễỄệỆỉỈĩĨịỊỏỎõÕọỌồỒốỐổỔỗỖộỘờỜớỚởỞỡỠợỢủỦũŨụỤừỪứỨửỬữỮựỰỳỲỷỶỹỸỵỴ]/;
 
 function normalizeMissionTitleForMatch(text: string): string {
   return text
@@ -728,7 +730,13 @@ export function resolveLocalizedMissionName(
   lang: UiLang
 ): string {
   const rawName = (mission.name || '').trim();
-  if (lang === 'en' || !flavor.isKnownRetail) {
+  if (!flavor.isKnownRetail) {
+    return rawName || flavor.nameEn || mission.scenario;
+  }
+  if (lang === 'en') {
+    if (isRetailMissionTitleMatch(rawName, mission.scenario, flavor, true)) {
+      return flavor.nameEn || rawName || mission.scenario;
+    }
     return rawName || flavor.nameEn || mission.scenario;
   }
   if (textAlreadyMatchesTargetScript(rawName, lang)) {
@@ -752,7 +760,8 @@ export function resolveLocalizedMissionName(
  * Resolves a campaign mission's briefing text:
  * - Preserves live localized briefings from `vera20k --probe --lang <tag>` or localized CSFs.
  * - Falls back to the full localized retail briefing + objectives when an older engine or
- *   offline preview supplies an English retail briefing for a known retail YR mission.
+ *   offline preview supplies an English or mismatched-language retail briefing for a known
+ *   retail YR mission.
  * - Never overwrites custom mod missions or non-retail scenarios.
  */
 export function resolveLocalizedMissionBriefing(
@@ -770,7 +779,7 @@ export function resolveLocalizedMissionBriefing(
     flavor.briefingTh,
     flavor.briefingVi
   );
-  if (lang === 'en' || !flavor.isKnownRetail) {
+  if (!flavor.isKnownRetail) {
     return rawBriefing || localizedBriefing || fallbackHint;
   }
   if (!rawBriefing) {
@@ -778,6 +787,21 @@ export function resolveLocalizedMissionBriefing(
       return localizedBriefing;
     }
     return fallbackHint;
+  }
+  if (lang === 'en') {
+    const isNonEnglishRetail =
+      HAS_CJK_RE.test(rawBriefing) ||
+      HAS_THAI_RE.test(rawBriefing) ||
+      HAS_VI_DIACRITICS_RE.test(rawBriefing) ||
+      /\b(?:Ziel|Mục\s+tiêu)\s+1\s*:/i.test(rawBriefing);
+    if (
+      isNonEnglishRetail &&
+      localizedBriefing &&
+      isRetailMissionTitleMatch(mission.name || '', mission.scenario, flavor, false)
+    ) {
+      return localizedBriefing;
+    }
+    return rawBriefing;
   }
   if (textAlreadyMatchesTargetScript(rawBriefing, lang)) {
     return rawBriefing;
@@ -787,9 +811,14 @@ export function resolveLocalizedMissionBriefing(
     isRetailMissionTitleMatch(mission.name || '', mission.scenario, flavor, false)
   ) {
     // For German (Latin script), preserve genuine German retail CSF briefings (`Ziel 1: ...`)
-    // and only replace non-empty briefings that are clearly English retail text.
+    // and replace non-empty briefings that are English or another non-German retail language.
     if (lang === 'de') {
-      if (/\bObjective\s+1\s*:/i.test(rawBriefing) && !/\bZiel\s+1\s*:/i.test(rawBriefing)) {
+      const isEnglishOrForeignRetail =
+        (/\bObjective\s+1\s*:/i.test(rawBriefing) && !/\bZiel\s+1\s*:/i.test(rawBriefing)) ||
+        HAS_CJK_RE.test(rawBriefing) ||
+        HAS_THAI_RE.test(rawBriefing) ||
+        HAS_VI_DIACRITICS_RE.test(rawBriefing);
+      if (isEnglishOrForeignRetail) {
         return localizedBriefing;
       }
       return rawBriefing;
@@ -936,23 +965,30 @@ function normalizeFlatGroupLabel(rawPrefix: string): string {
     .join(' ');
 }
 
+const KNOWN_GROUP_ALIAS_KEYS_DESC = Object.keys(KNOWN_GROUP_ALIASES).sort(
+  (a, b) => b.length - a.length
+);
+
 function extractFlatCampaignGroupLabel(c: ProbeCampaign): string {
   const title = (c.name || c.description || '').trim();
   if (title) {
-    // Pattern 1: "<Track> <Number>:" or "<Track> <Number> -" (e.g. "Allied 08: WRONG SIDE", "Foehn Origins 01: ...")
-    const numbered = title.match(/^([A-Za-z][A-Za-z\s&-]{1,22}?)\s+\d{1,3}[A-Za-z]?\s*(?:[:\-–]|$)/);
+    // Pattern 1: "<Track> <Number>:" or "<Track> <Number> -" (Unicode letters, e.g. "Allied 08: ...", "Spezialeinsätze 02: ...", "สัมพันธมิตร 01: ...", "盟军 01A：...")
+    const numbered = title.match(/^([\p{L}][\p{L}\s&-]{1,28}?)\s+\d{1,3}[A-Za-z]?\s*(?:[:：\-–]|$)/u);
     if (numbered) {
       return normalizeFlatGroupLabel(numbered[1]);
     }
-    // Pattern 2: Known track prefix followed by colon/dash (e.g. "Special Ops: Operation X", "Allied: Prologue")
-    const prefixed = title.match(
-      /^(Allied|Allies|Soviet|Soviets|Yuri|Epsilon|Foehn Origins|Foehn|Origins|Special Ops|SpecOps|Covert Ops|Challenges?|Co-?op|Tutorial|Prologue|Epilogue|Bonus)\s*[:\-–]/i
-    );
-    if (prefixed) {
-      return normalizeFlatGroupLabel(prefixed[1]);
+    // Pattern 2: Any known localized track alias followed by optional number and colon/dash (e.g. "Special Ops: ...", "Alliierte: ...", "Đặc nhiệm: ...", "特别行动：...")
+    const titleLow = title.toLowerCase();
+    for (const aliasKey of KNOWN_GROUP_ALIAS_KEYS_DESC) {
+      if (titleLow.startsWith(aliasKey)) {
+        const rest = title.slice(aliasKey.length);
+        if (/^(?:\s*\d{1,3}[A-Za-z]?)?\s*[:：\-–]/.test(rest)) {
+          return KNOWN_GROUP_ALIASES[aliasKey];
+        }
+      }
     }
-    // Pattern 3: Non-ASCII / Chinese prefix before number or colon (e.g. "盟军 01：...", "焚风 02: ...")
-    const cjk = title.match(/^([\u4e00-\u9fff]{2,8})\s*(?:\d{1,3}\s*)?[:：\-–]/);
+    // Pattern 3: Non-ASCII / Chinese prefix before optional number/suffix or colon (e.g. "盟军 01A：...", "焚风 02: ...")
+    const cjk = title.match(/^([\u4e00-\u9fff]{2,8})\s*(?:\d{1,3}[A-Za-z]?\s*)?[:：\-–]/);
     if (cjk) {
       return normalizeFlatGroupLabel(cjk[1]);
     }

@@ -8209,11 +8209,17 @@ async function refreshLocalCatalogs(): Promise<void> {
 }
 
 let activeEngineProbeSeq = 0;
+let lastVersionProbedBin: string | null = null;
 
 async function refreshEngineProbe(silent = false): Promise<void> {
   if (!state.engine.veraBin || !isTauriRuntime()) {
     activeEngineProbeSeq += 1;
+    const wasProbing = state.engine.probing;
     state.engine.probing = false;
+    lastVersionProbedBin = null;
+    if (wasProbing) {
+      renderAll();
+    }
     if (!silent) {
       showToast(
         L(
@@ -8230,19 +8236,27 @@ async function refreshEngineProbe(silent = false): Promise<void> {
     return;
   }
   const seq = ++activeEngineProbeSeq;
+  const probeBin = state.engine.veraBin;
   const probeLang = state.lang;
+  const binChanged = lastVersionProbedBin !== null && lastVersionProbedBin !== probeBin;
+  if (binChanged) {
+    state.engine.versionStr = null;
+  }
   state.engine.probing = true;
   renderAll();
   try {
-    if (!silent || !state.engine.versionStr) {
-      const ver = await queryVeraVersion(state.engine.veraBin).catch(() => null);
+    if (!silent || !state.engine.versionStr || binChanged) {
+      const ver = await queryVeraVersion(probeBin).catch(() => null);
       if (seq !== activeEngineProbeSeq) return;
       if (ver && typeof ver.version === 'string') {
         state.engine.versionStr = ver.version;
+        lastVersionProbedBin = probeBin;
       }
+    } else if (lastVersionProbedBin === null) {
+      lastVersionProbedBin = probeBin;
     }
     const probe = await runVeraProbe(
-      state.engine.veraBin,
+      probeBin,
       state.engine.ra2Dir,
       state.user.activeMod,
       null,
@@ -8252,6 +8266,7 @@ async function refreshEngineProbe(silent = false): Promise<void> {
     state.engine.liveProbeJson = probe;
     if (typeof probe.version === 'string') {
       state.engine.versionStr = probe.version;
+      lastVersionProbedBin = probeBin;
     }
     // Sync campaign selection to real probed campaign groups while preserving valid grouped selections
     const camps = getProbeCampaigns();
