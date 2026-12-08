@@ -717,7 +717,7 @@ fn stock_naval_unload_leaves_match_original_mission_door_slots_and_rng() {
                 entity.mission.queued().raw(),
                 entity.mission.handler_state(),
                 entity.mission.mission_start_frame(),
-                entity.mission.ai_counter(),
+                sim.substrate.entities.mission_ai_counter(yard).unwrap(),
             ]),
             json!([
                 producer["current"],

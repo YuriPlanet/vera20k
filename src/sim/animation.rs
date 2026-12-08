@@ -468,7 +468,7 @@ pub(crate) fn foot_body_frame_due(
 }
 
 /// [`foot_body_frame_due`] also returning `is_moving_now` when evaluated so
-/// the immediately following `plan_move_sound` never re-evaluates it.
+/// the immediately following `plan_move_sound_with_facts` never re-evaluates it.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn foot_body_frame_due_cached(
     entity: &crate::sim::game_entity::GameEntity,

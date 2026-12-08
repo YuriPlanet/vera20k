@@ -606,7 +606,7 @@ mod tests {
             "{context}: dispatch timer"
         );
         assert_eq!(
-            entity.mission.ai_counter(),
+            entities.mission_ai_counter(GATE).unwrap(),
             native["counter"].as_u64().unwrap() as u32,
             "{context}: mission counter"
         );

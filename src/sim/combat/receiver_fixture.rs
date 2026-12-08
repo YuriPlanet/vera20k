@@ -155,10 +155,17 @@ pub(crate) fn trace_fire_visits<T>(run: impl FnOnce() -> T) -> (T, Vec<serde_jso
 pub(crate) fn observe_fire_visit(world: &Simulation, id: u64, phase: &str) {
     FIRE_VISIT_TRACE.with_borrow_mut(|trace| {
         if let Some(observations) = trace {
+            let actor = world.substrate.entities.get(id).cloned().map(|mut entity| {
+                let owed = world.substrate.entities.owed_visits(id);
+                if owed != 0 {
+                    entity.settle_sleep(owed);
+                }
+                entity
+            });
             observations.push(serde_json::json!({
                 "phase": phase,
                 "id": id,
-                "actor": world.substrate.entities.get(id),
+                "actor": actor,
                 "passive_scan": world.substrate.entities.passive_scan(id),
                 "stage": world.substrate.entities.stage(id),
                 "rng_streams": {

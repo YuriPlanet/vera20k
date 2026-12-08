@@ -235,7 +235,12 @@ fn assert_source(fixture: &SuppliedFootFixture, expected: &Value, name: &str) {
         "{name}: status"
     );
     assert_eq!(
-        actor.mission.ai_counter(),
+        fixture
+            .sim
+            .substrate
+            .entities
+            .mission_ai_counter(fixture.actor)
+            .unwrap(),
         signed(&expected["mission_visit"]) as u32,
         "{name}: visits"
     );

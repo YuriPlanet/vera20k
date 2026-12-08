@@ -727,7 +727,11 @@ impl Fixture {
                 attacker.mission.current().raw(),
                 attacker.mission.queued().raw(),
                 attacker.mission.handler_state() as i32,
-                attacker.mission.ai_counter() as i32
+                self.sim
+                    .substrate
+                    .entities
+                    .mission_ai_counter(self.unit)
+                    .unwrap() as i32
             ],
             [
                 int(&expected["current_mission"]),

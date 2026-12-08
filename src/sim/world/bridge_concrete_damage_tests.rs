@@ -394,13 +394,7 @@ fn retail_force_fire_emits_native_muzzle_from_real_command() {
     );
     assert_eq!(scene.sim().session.binary_frame(), 2);
     assert_eq!(
-        scene
-            .sim()
-            .entities()
-            .get(tank)
-            .unwrap()
-            .mission
-            .ai_counter(),
+        scene.sim().entities().mission_ai_counter(tank).unwrap(),
         1
     );
     export(&scene, "attack_first_tick");

@@ -1101,7 +1101,12 @@ pub(in crate::sim::world::techno_ai) fn assert_foot_projection(
         "{name}: status"
     );
     assert_eq!(
-        actor.mission.ai_counter(),
+        fixture
+            .sim
+            .substrate
+            .entities
+            .mission_ai_counter(fixture.actor)
+            .unwrap(),
         signed(&expected["visit"]) as u32,
         "{name}: visit"
     );

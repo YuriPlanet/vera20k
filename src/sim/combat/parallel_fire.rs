@@ -338,8 +338,9 @@ pub(crate) fn serial_default_arm_for_test(serial: bool) {
 }
 
 /// Whether Gattling units go to the serial walk (tests only). The planner
-/// runs on worker threads, so [`compute_post_turn_batch`] reads the switch
-/// on the thread that starts the pass.
+/// runs on worker threads, so [`compute_post_move_and_turn_batch`] (and the
+/// test-only [`compute_post_turn_batch`]) read the switch on the thread that
+/// starts the pass.
 #[cfg(test)]
 fn serial_gattling_tail() -> bool {
     SERIAL_GATTLING_TAIL.get()
@@ -2607,5 +2608,104 @@ mod tests {
         );
         assert!(deferred2.is_empty());
         assert!(sim.substrate.entities.sleeps_until_at(slot).is_some());
+    }
+
+    #[test]
+    fn fused_post_move_and_turn_batch_propagates_quiet_and_move_sound_handoff() {
+        let rules = combat_rules();
+        let mut sim = rival_arena(&rules, 0x51);
+        sim.session_mut_for_test()
+            .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
+        sim.spawn_object("GAPOWR", "Americans", 4, 4, 0, &rules)
+            .expect("spawn allied power plant");
+        sim.spawn_object("GAPOWR", "Russians", 20, 20, 0, &rules)
+            .expect("spawn rival power plant");
+        let inf = sim
+            .spawn_object("E1", "Americans", 8, 8, 0, &rules)
+            .expect("spawn infantry");
+        let ended_inf = sim
+            .spawn_object("E1", "Americans", 9, 8, 0, &rules)
+            .expect("spawn ended infantry");
+        for _ in 0..4 {
+            sim.advance_app_frame(
+                &[],
+                &rules,
+                33,
+                crate::sim::world::TickLane::Ordinary,
+                &mut crate::sim::world::FrameEffects::default(),
+            )
+            .expect("advance frame");
+        }
+        sim.sleep_idle_objects(true);
+        let frame = sim.session.binary_frame();
+        if let Some((entity, stage)) = sim.substrate.entities.get_mut_with_stage(inf) {
+            entity.mission_leaf.set_infantry_doing_verified(0).unwrap();
+            stage.set_value(-1);
+            entity.mission.write_dispatch_epilogue(frame as i32, 20);
+        }
+        if let Some(scan) = sim.substrate.entities.passive_scan_mut(inf) {
+            scan.arm_timer(frame, 20);
+        }
+        // Seed active MoveSound with countdown=2 on the idle infantryman:
+        // post-move plans `UpdateCountdown(1)` with `active_after = true`, which
+        // keeps `infantry_sleep_at_slot` from putting the infantryman to sleep.
+        *sim.substrate.entities.move_sound_mut_for_test(inf).unwrap() =
+            crate::sim::world::MoveSoundState::from_raw_for_test(true, 2);
+        let slot_inf = sim.substrate.entities.get_in_hot_slot(inf).unwrap().0;
+        let slot_ended = sim.substrate.entities.get_in_hot_slot(ended_inf).unwrap().0;
+        let candidates = [
+            MoveCandidate {
+                id: inf,
+                slot: slot_inf,
+                entered_quiet: false,
+                body_frame_before_process: Some(0),
+            },
+            MoveCandidate {
+                id: ended_inf,
+                slot: slot_ended,
+                entered_quiet: false,
+                body_frame_before_process: Some(0),
+            },
+        ];
+        let dummy = crate::sim::world::effective_shared_cell_dummy(
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+        );
+        let custom_sounds = BTreeMap::new();
+        let planning = PlanningState::default();
+        let fused_active = {
+            let view = make_view(&sim, &rules, &dummy, &custom_sounds, &planning, true);
+            compute_post_move_and_turn_batch(&view, &candidates, &[true, true], &[false, true])
+        };
+        assert_eq!(fused_active.len(), 2);
+        assert_eq!(
+            fused_active[0].0.move_sound,
+            crate::sim::world::MoveSoundPlan::UpdateCountdown(1)
+        );
+        assert!(matches!(
+            fused_active[0].1,
+            PostTurnPlan::PureInfantry { sleep: None, .. }
+        ));
+        // Ended candidate is skipped in both post-move and post-turn.
+        assert!(fused_active[1].0.slot.is_none());
+        assert_eq!(fused_active[1].1, PostTurnPlan::Deferred);
+
+        // Now with countdown=0 while stationary: post-move plans `RunFull`
+        // (release -> active_after = false) and hands `false` to Phase 3 so
+        // `sleep` is planned.
+        *sim.substrate.entities.move_sound_mut_for_test(inf).unwrap() =
+            crate::sim::world::MoveSoundState::from_raw_for_test(true, 0);
+        let fused_release = {
+            let view = make_view(&sim, &rules, &dummy, &custom_sounds, &planning, true);
+            compute_post_move_and_turn_batch(&view, &candidates, &[true, true], &[false, true])
+        };
+        assert_eq!(
+            fused_release[0].0.move_sound,
+            crate::sim::world::MoveSoundPlan::RunFull
+        );
+        assert!(matches!(
+            fused_release[0].1,
+            PostTurnPlan::PureInfantry { sleep: Some(_), .. }
+        ));
     }
 }

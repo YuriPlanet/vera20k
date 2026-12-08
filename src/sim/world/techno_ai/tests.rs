@@ -917,7 +917,7 @@ fn host_promotes_before_the_shared_native_mission_counter() {
         // destination exists; promotion and the counter are already final.
         assert_eq!(e.mission.mission_start_frame(), 7);
         assert_eq!(
-            i64::from(e.mission.ai_counter()),
+            i64::from(sim.substrate.entities.mission_ai_counter(1).unwrap()),
             native["seed0"]["first_tick"]["mission_visit_count"]
                 .as_i64()
                 .unwrap(),

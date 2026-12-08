@@ -1803,6 +1803,44 @@ mod nav_overflow_tests {
         let restored: NavigationState = crate::util::save_codec::deserialize(&bytes).unwrap();
         assert!(restored.overflow.is_stored());
         assert_eq!(restored, nav);
+
+        // `rotate_nav_list` loops cleanly when stored, and is a no-op without
+        // allocating when unallocated; `suspend_nav_com` with no nav_com never allocates.
+        let mut looping = nav.clone();
+        looping.set_nav_list_for_test(
+            vec![NavTargetRef::cell(1, 2), NavTargetRef::cell(3, 4)],
+            true,
+        );
+        looping.rotate_nav_list(NavTargetRef::cell(1, 2), NameNote::fixture());
+        assert_eq!(
+            looping.nav_list(),
+            &[NavTargetRef::cell(3, 4), NavTargetRef::cell(1, 2)]
+        );
+        let mut empty = NavigationState::default();
+        empty.rotate_nav_list(NavTargetRef::cell(1, 2), NameNote::fixture());
+        empty.suspend_nav_com();
+        assert!(!empty.overflow.is_stored());
+
+        // Clearing all overflow fields back to default compares and hashes equal
+        // to an unallocated NavigationState and deserializes unallocated.
+        let mut cleared = nav;
+        cleared.set_nav_com_aux_for_test(None);
+        cleared.clear_suspended_nav_com();
+        cleared.clear_nav_queue();
+        cleared.set_nav_list_for_test(Vec::new(), false);
+        assert_eq!(cleared, NavigationState::default());
+        let hash_of = |value: &NavigationState| {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            value.hash(&mut h);
+            h.finish()
+        };
+        assert_eq!(hash_of(&cleared), hash_of(&NavigationState::default()));
+        let cleared_bytes = crate::util::save_codec::serialize(&cleared).unwrap();
+        let cleared_restored: NavigationState =
+            crate::util::save_codec::deserialize(&cleared_bytes).unwrap();
+        assert!(!cleared_restored.overflow.is_stored());
+        assert_eq!(cleared_restored, NavigationState::default());
     }
 }
 

@@ -272,7 +272,10 @@ impl Columns {
 struct SleepCell {
     /// The first frame whose turn must run; 0 while awake.
     wake_at: u32,
-    /// Visits the pass counted instead of running.
+    /// Unsettled AI visit increments accumulated in the dense sleep column
+    /// (both for sleeping objects and for awake visits counted without loading
+    /// the cold `GameEntity`), folded into `MissionCom::ai_counter` on wake,
+    /// hash, and save.
     owed: u32,
     /// What the sleeper's owner looked like when it fell asleep, for the
     /// pass to compare (`world::idle_sleep`).
@@ -587,8 +590,8 @@ impl EntityStore {
         )
     }
 
-    /// The visits sleeping `stable_id` is owed, which its mission counter
-    /// does not hold yet ([`GameEntity::settle_sleep`]).
+    /// The unsettled AI visits `stable_id` is owed in the dense sleep column,
+    /// which `MissionCom::ai_counter` does not hold yet ([`GameEntity::settle_sleep`]).
     pub(crate) fn owed_visits(&self, stable_id: u64) -> u32 {
         self.cell(stable_id).map_or(0, |cell| cell.owed)
     }

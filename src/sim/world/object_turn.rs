@@ -2327,33 +2327,33 @@ impl Simulation {
                             &ended,
                         )
                     };
-                    let full_sounds = {
+                    {
                         let _area = crate::sim::frame_profile::area(
                             crate::sim::frame_profile::phase::MOVEMENT,
                         );
-                        movement::parallel_pass::apply_post_move_batch(
+                        let full_sounds = movement::parallel_pass::apply_post_move_batch(
                             &mut self.substrate.entities,
                             &candidates,
                             fused_plans.iter().map(|(post_move, _)| *post_move),
-                        )
-                    };
-                    for (idx, before_counter) in full_sounds {
-                        let candidate = candidates[idx];
-                        let stable_id = candidate.id;
-                        self.substrate
-                            .entities
-                            .focus_slot(candidate.slot, stable_id);
-                        Self::tick_move_sound_after_process(
-                            &self.interner,
-                            &self.session,
-                            &mut self.main_rng,
-                            &mut self.substrate,
-                            &mut self.sound_events,
-                            &self.houses,
-                            stable_id,
-                            before_counter,
-                            rules,
                         );
+                        for (idx, before_counter) in full_sounds {
+                            let candidate = candidates[idx];
+                            let stable_id = candidate.id;
+                            self.substrate
+                                .entities
+                                .focus_slot(candidate.slot, stable_id);
+                            Self::tick_move_sound_after_process(
+                                &self.interner,
+                                &self.session,
+                                &mut self.main_rng,
+                                &mut self.substrate,
+                                &mut self.sound_events,
+                                &self.houses,
+                                stable_id,
+                                before_counter,
+                                rules,
+                            );
+                        }
                     }
                     let (deferred_post, sound_updates, gattling_tails) = {
                         let _area = crate::sim::frame_profile::area(
