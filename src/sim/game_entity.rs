@@ -1289,6 +1289,7 @@ pub(crate) fn take_legacy_bombs() -> std::collections::BTreeMap<u64, crate::sim:
 /// Clear any old-layout bomb records before a new snapshot decode.
 pub(crate) fn clear_legacy_bomb_decode() {
     legacy_bomb_wire::clear_decoded();
+    legacy_bomb_wire::clear_seeded();
 }
 
 /// Old layout slave managers decoded off the entity records, keyed by master.
