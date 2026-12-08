@@ -94,7 +94,7 @@ impl SidebarTab {
     /// Map a production category to its sidebar tab, honoring 6-tab mode when
     /// enabled (Aircraft -> Aircraft, Ship -> Naval; Kirov stays in Vehicle
     /// because its `ProductionCategory` is `Vehicle`).
-    pub(crate) fn for_category_in_mode(category: ProductionCategory, six_tabs: bool) -> Self {
+    pub fn for_category_in_mode(category: ProductionCategory, six_tabs: bool) -> Self {
         if !six_tabs {
             return Self::for_category(category);
         }

@@ -180,6 +180,12 @@ pub(crate) fn dispatch_launcher_preview_event(
                 &tag,
             ) {
                 settings.choose_language(tag);
+                // Android can kill a backgrounded app without delivering a
+                // window close event, so keep the chosen language on disk at
+                // once instead of waiting for Options to close back to the
+                // main menu.
+                #[cfg(target_os = "android")]
+                super::persist_options_profile(config, settings);
             }
         }
         E::SetWindowSizeRequested => platform.restore_launch_window(),

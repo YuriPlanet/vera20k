@@ -143,8 +143,16 @@ impl App {
             }
         }
         // Otherwise the launcher Options `0xD5` is up (A3 takes its own keys):
-        // it has no Cancel button, as its proc ignores IDCANCEL=2, so Escape
-        // keeps the same dialog instance and emits no Apply, write or event.
+        // close an open dropdown first, while keeping `0xD5` itself open since
+        // its proc ignores IDCANCEL=2 and emits no Apply, write or event.
+        if is_escape && let Some(mut dialog) = state.frontend.options_dialog.take() {
+            if dialog.shell_list_open() {
+                dialog.shell_close_list();
+                Self::dispatch_launcher_options_output(state, dialog);
+                return true;
+            }
+            state.frontend.options_dialog = Some(dialog);
+        }
         true
     }
 
@@ -2198,6 +2206,23 @@ impl App {
                 &mut state.dialogs,
                 lines,
             ),
+            ScreenPage::LauncherOptions => {
+                if let Some(mut dialog) = state.frontend.options_dialog.take() {
+                    let (x, y) = (
+                        state.match_state.input.cursor_x as i32,
+                        state.match_state.input.cursor_y as i32,
+                    );
+                    let layout = crate::app::frontend::shell_layout::launcher_options_layout(
+                        &state.platform,
+                        &state.renderer,
+                        &state.frontend.screen,
+                        &state.settings,
+                        dialog.category(),
+                    );
+                    dialog.shell_mouse_wheel(lines, x, y, &layout);
+                    Self::dispatch_launcher_options_output(state, dialog);
+                }
+            }
             ScreenPage::Skirmish => {
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
@@ -2216,6 +2241,43 @@ impl App {
                     &state.strings,
                     lines,
                 );
+            }
+            ScreenPage::InGameShell(_)
+                if state
+                    .match_state
+                    .match_presentation
+                    .options_page
+                    .as_ref()
+                    .is_some_and(|page| page.dialog.shell_list_open()) =>
+            {
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
+                let rules = crate::app::shell_rules::active_rules(
+                    rules_source,
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
+                if let Some(layout) = crate::app::input::pause_menu::options_page_layout(
+                    &state.platform,
+                    &state.renderer,
+                    &state.frontend,
+                    &state.match_state,
+                    rules,
+                    &state.settings,
+                ) {
+                    let (x, y) = crate::app::frontend::skirmish_shell_render::in_game_shell_cursor(
+                        &state.platform,
+                        &state.renderer,
+                        &state.frontend.screen,
+                        &state.match_state,
+                        &state.settings,
+                    );
+                    if let Some(page) = state.match_state.match_presentation.options_page.as_mut() {
+                        page.dialog.shell_mouse_wheel(lines, x, y, &layout);
+                    }
+                }
             }
             ScreenPage::InGameShell(_) | ScreenPage::Battlefield
                 if !state.match_state.paused()
