@@ -122,6 +122,11 @@ class BuildDocsAtlasTest(unittest.TestCase):
             self.assertIn("function hashFor", html)
             self.assertIn("'sort.updated'", html)
             self.assertIn('id="d-link"', html)
+            # A malformed link must not leave the page unable to follow the address bar.
+            self.assertIn("HASH_APPLYING = false;", html)
+            self.assertIn("if (window.console) console.warn('atlas: link could not be applied'", html)
+            self.assertIn("const oneOf = (value, allowed, fallback)", html)
+            self.assertIn("openDrawer(d.id, lang)", html)
             self.assertEqual(data["drift"]["items"], [])
 
     def test_drift_reports_only_unresolved_references(self):
@@ -140,6 +145,9 @@ class BuildDocsAtlasTest(unittest.TestCase):
                 "`std::fmt::Debug`, and `src/Ext/Techno/Hooks.cpp`.\n",
                 encoding="utf-8",
             )
+            (docs / "en" / "quiet.md").write_text("# Quiet\n", encoding="utf-8")
+            (docs / "de").mkdir()
+            (docs / "de" / "quiet.md").write_text("# Ruhig\n", encoding="utf-8")
             (docs / "index.md").write_text("# Docs\n", encoding="utf-8")
             atlas = docs / "atlas"
             env = os.environ.copy()
@@ -161,6 +169,36 @@ class BuildDocsAtlasTest(unittest.TestCase):
             self.assertEqual(stats["paths"], 1)
             self.assertEqual(stats["symbols"], 1)
             self.assertEqual(stats["docs"], 1)
+            # A review row for a translation opens that translation.
+            de = next(f for f in data["files"] if f["path"] == "de/quiet.md")
+            self.assertEqual(de["docLang"], "de")
+            en = next(f for f in data["files"] if f["path"] == "en/quiet.md")
+            self.assertIsNone(en["docLang"])
+
+    def test_drift_is_quiet_without_a_src_tree(self):
+        """A docs-only checkout cannot resolve code, so it must report nothing."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            docs = tmp / "docs"
+            (docs / "en").mkdir(parents=True)
+            (docs / "en" / "drift.md").write_text(
+                "# Drift\n\nSee `src/sim/gone.rs` and `sim::combat::missing_step`.\n",
+                encoding="utf-8",
+            )
+            (docs / "index.md").write_text("# Docs\n", encoding="utf-8")
+            atlas = docs / "atlas"
+            env = os.environ.copy()
+            env["VERA_DOCS_ROOT"] = str(docs)
+            subprocess.run(
+                [sys.executable, "-m", "tools.build_docs_atlas"],
+                cwd=ROOT, env=env, check=True, capture_output=True, text=True,
+            )
+            data = json.loads((atlas / "atlas-data.json").read_text(encoding="utf-8"))
+            self.assertEqual(data["drift"]["items"], [])
+            self.assertEqual(
+                {k: v for k, v in data["drift"]["stats"].items() if k != "srcIdentifiers"},
+                {"paths": 0, "symbols": 0, "docs": 0},
+            )
 
     def test_legacy_untested_states_split_into_state_and_tested(self):
         from tools.build_docs_atlas import parse_support

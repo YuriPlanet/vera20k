@@ -470,6 +470,10 @@ def drift_of_doc(rel: str, title: str, text: str, repo: Path, ids: set[str]):
     """
     bad = []
     seen = set()
+    if not (repo / "src").is_dir():
+        # A docs-only checkout cannot judge code references, so it reports none
+        # rather than every `src/...` mention as missing.
+        return bad
     for ref in DRIFT_PATH.findall(text):
         if not drift_path_ok(ref) or ref.startswith("docs/atlas"):
             continue
@@ -831,7 +835,9 @@ def main():
             "fileHash": file_sha(p),
             "role": "canonical" if lang == "en" else "translation",
             "docId": doc_id,
-            "docLang": None,
+            # A row for a translation opens that translation; the English
+            # canonical page keeps following the UI language as before.
+            "docLang": lang if lang != "en" else None,
             "support": support,
             "health": {
                 "fm": meta["fm"],
