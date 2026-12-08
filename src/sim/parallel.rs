@@ -29,7 +29,7 @@ use rayon::prelude::*;
 /// A worker's panic resumes on the caller.
 pub fn map<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
     if caller_takes() {
-        return pulled(Takes::chunked(items.len()), (), |(), index| {
+        return pulled(Takes::chunked(items.len()), (), true, |(), index| {
             Some(work(&items[index]))
         });
     }
@@ -50,26 +50,73 @@ pub(crate) fn map_in_order_then_filter_map_indices<T: Sync, A: Send, B: Send>(
     len: usize,
     pick: impl Fn(usize) -> Option<B> + Sync,
 ) -> (Vec<A>, Vec<B>) {
-    enum Answer<A, B> {
-        Item(A),
-        Index(B),
-    }
-    let takes = Takes::one_by_one(items.len()).then_chunked(len);
-    let answers = pulled(takes, (), |(), index| {
-        match index.checked_sub(items.len()) {
-            None => Some(Answer::Item(work(index, &items[index]))),
-            Some(index) => pick(index).map(Answer::Index),
+    let item_count = items.len();
+    let takes = Takes::one_by_one(item_count).then_chunked(len);
+    let next = AtomicUsize::new(0);
+    let worker_est = (rayon::current_num_threads() + 1).max(1);
+    let item_cap = item_count.div_ceil(worker_est);
+    let index_cap = (len / (worker_est * 4)).min(512);
+    let pull = |(): &mut ()| {
+        let mut taken_a = Taken {
+            answers: Vec::with_capacity(item_cap),
+            takes: Vec::new(),
+        };
+        let mut taken_b = Taken {
+            answers: Vec::with_capacity(index_cap),
+            takes: Vec::new(),
+        };
+        while let Some(range) = takes.range(next.fetch_add(1, Ordering::Relaxed)) {
+            if range.start < item_count {
+                let start = range.start;
+                let before = taken_a.answers.len();
+                for index in range {
+                    taken_a.answers.push(work(index, &items[index]));
+                }
+                let count = taken_a.answers.len() - before;
+                if count > 0 {
+                    taken_a.takes.push((start, count));
+                }
+            } else {
+                let start = range.start - item_count;
+                let before = taken_b.answers.len();
+                for index in range {
+                    if let Some(val) = pick(index - item_count) {
+                        taken_b.answers.push(val);
+                    }
+                }
+                let count = taken_b.answers.len() - before;
+                if count > 0 {
+                    taken_b.takes.push((start, count));
+                }
+            }
         }
-    });
-    let mut of_items = Vec::with_capacity(items.len());
-    let mut of_indices = Vec::with_capacity(answers.len() - items.len());
-    for answer in answers {
-        match answer {
-            Answer::Item(answer) => of_items.push(answer),
-            Answer::Index(answer) => of_indices.push(answer),
+        (taken_a, taken_b)
+    };
+    let pairs: Vec<(Taken<A>, Taken<B>)> = if caller_takes() {
+        side_by_side(
+            takes.count(),
+            (),
+            || takes.left_from(next.load(Ordering::Relaxed)),
+            pull,
+        )
+    } else {
+        (0..rayon::current_num_threads().min(takes.count()))
+            .into_par_iter()
+            .with_max_len(1)
+            .map_with((), |scratch, _| pull(scratch))
+            .collect()
+    };
+    let mut all_a = Vec::with_capacity(pairs.len());
+    let mut all_b = Vec::with_capacity(pairs.len());
+    for (a, b) in pairs {
+        if !a.answers.is_empty() {
+            all_a.push(a);
+        }
+        if !b.answers.is_empty() {
+            all_b.push(b);
         }
     }
-    (of_items, of_indices)
+    (in_index_order(all_a), in_index_order(all_b))
 }
 
 /// [`map`] with scratch: each thread takes its own clone of `init` and keeps
@@ -81,7 +128,7 @@ pub fn map_with<T: Sync, S: Clone + Send, R: Send>(
     work: impl Fn(&mut S, &T) -> R + Sync,
 ) -> Vec<R> {
     if caller_takes() {
-        return pulled(Takes::chunked(items.len()), init, |scratch, index| {
+        return pulled(Takes::chunked(items.len()), init, true, |scratch, index| {
             Some(work(scratch, &items[index]))
         });
     }
@@ -103,7 +150,7 @@ pub(crate) fn filter_map_indices<R: Send>(
     pick: impl Fn(usize) -> Option<R> + Sync,
 ) -> Vec<R> {
     if caller_takes() {
-        return pulled(Takes::chunked(len), (), |(), index| pick(index));
+        return pulled(Takes::chunked(len), (), false, |(), index| pick(index));
     }
     // A shared reference to a `Sync` closure is `Send`.
     (0..len).into_par_iter().filter_map(&pick).collect()
@@ -308,12 +355,19 @@ struct Taken<R> {
 fn pulled<S: Clone + Send, R: Send>(
     takes: Takes,
     init: S,
+    dense_output: bool,
     work: impl Fn(&mut S, usize) -> Option<R> + Sync,
 ) -> Vec<R> {
     let next = AtomicUsize::new(0);
+    let worker_est = (rayon::current_num_threads() + 1).max(1);
+    let init_cap = if dense_output {
+        takes.len.div_ceil(worker_est)
+    } else {
+        (takes.len / (worker_est * 4)).min(512)
+    };
     let pull = |scratch: &mut S| {
         let mut taken = Taken {
-            answers: Vec::new(),
+            answers: Vec::with_capacity(init_cap),
             takes: Vec::new(),
         };
         while let Some(range) = takes.range(next.fetch_add(1, Ordering::Relaxed)) {

@@ -4556,7 +4556,7 @@ mod fire_once_tests;
 mod latched_choice_tests;
 
 #[path = "latched_choice.rs"]
-mod latched_choice;
+pub(super) mod latched_choice;
 #[cfg(test)]
 use latched_choice::{LatchedChoices, count_latched_skips};
 use latched_choice::{selection_is_quiet, skips_latched_choice};

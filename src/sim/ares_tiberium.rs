@@ -415,7 +415,10 @@ pub(crate) fn ares_foot_tiberium_heal(
 impl Simulation {
     /// `TiberiumHeal=` or the TIBERIUM_HEAL ability by rank
     /// (`TechnoTypeClass::HasAbility @ 100453B0`).
-    fn tiberium_heals(entity: &crate::sim::game_entity::GameEntity, object: &ObjectType) -> bool {
+    pub(crate) fn tiberium_heals(
+        entity: &crate::sim::game_entity::GameEntity,
+        object: &ObjectType,
+    ) -> bool {
         object.tiberium_heal
             || crate::sim::combat::veterancy::has_weapon_ability(
                 entity.veterancy.rank_kind(),

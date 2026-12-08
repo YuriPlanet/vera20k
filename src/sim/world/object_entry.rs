@@ -135,6 +135,7 @@ impl<'a> EntryReadContext<'a> {
                         self.terrain()
                             .tube_for_native_cell(Cell::Real(index))
                             .is_some(),
+                        self.rules,
                     )
                 },
             )
@@ -285,35 +286,96 @@ impl EntryCell<'_> {
     }
 
     /// `layer`'s object list at `p`, the coordinate already read for this
-    /// cell ([`crate::sim::occupancy::OccupancyGrid::cell_objects_with_slots`]).
-    /// Kept facts skip a list that yields nothing, and the terrain object
-    /// search of a cell that has none: a search walks most cells' lists empty.
+    /// cell. Concrete slice-backed iterator avoiding nested combinators on the
+    /// 99.9% no-terrain-object hot path; kept facts also skip empty lists and
+    /// terrain-object lookups on cells with none.
     #[inline]
     fn objects<'a>(
         &self,
         live: &EntryReadContext<'a>,
         p: (i16, i16),
         layer: MovementLayer,
-    ) -> impl Iterator<Item = CellObjectMemberSlot> + 'a {
-        let (listed, terrain_object) = match self {
+    ) -> CellEntryObjects<'a> {
+        let (listed, terrain_object, canonical) = match self {
             Self::Kept(facts) => {
                 let facts = facts.get();
-                (facts.listed(layer), facts.terrain_object)
+                (facts.listed(layer), facts.terrain_object, true)
             }
-            Self::Live(_) => (true, true),
+            Self::Live(_) => (true, true, false),
         };
+        if !listed {
+            return CellEntryObjects {
+                occupants: &[],
+                index: 0,
+                layer,
+                terrain_next: None,
+                terrain_objects: live.terrain_objects,
+            };
+        }
         let at = (p.0 as u16, p.1 as u16);
-        listed
-            .then(|| {
-                let terrain_objects = terrain_object
-                    .then(|| live.terrain_objects.members_at(at))
-                    .into_iter()
-                    .flatten();
-                live.occupancy
-                    .cell_objects_with_slots(at.0, at.1, layer, terrain_objects)
-            })
-            .into_iter()
-            .flatten()
+        let occupants = live
+            .occupancy
+            .get(at.0, at.1)
+            .map_or(&[][..], |cell| cell.as_slice());
+        let terrain_next = if layer == MovementLayer::Ground && terrain_object {
+            if canonical {
+                live.terrain_objects.id_at_canonical(at.0, at.1)
+            } else {
+                live.terrain_objects.id_at(at)
+            }
+        } else {
+            None
+        };
+        CellEntryObjects {
+            occupants,
+            index: 0,
+            layer,
+            terrain_next,
+            terrain_objects: live.terrain_objects,
+        }
+    }
+}
+
+/// Lean concrete iterator yielding the same order as
+/// [`OccupancyGrid::cell_objects_with_slots`] (non-building entities, then
+/// ground terrain objects, then building entities) without nested iterator
+/// combinators or `Peekable` state machines.
+struct CellEntryObjects<'a> {
+    occupants: &'a [crate::sim::occupancy::CellOccupant],
+    index: usize,
+    layer: MovementLayer,
+    terrain_next: Option<u64>,
+    terrain_objects: &'a TerrainObjectStore,
+}
+
+impl Iterator for CellEntryObjects<'_> {
+    type Item = CellObjectMemberSlot;
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        while self.index < self.occupants.len() {
+            let member = &self.occupants[self.index];
+            if member.layer != self.layer {
+                self.index += 1;
+                continue;
+            }
+            if let Some(tid) = self.terrain_next
+                && member.is_building
+            {
+                self.terrain_next = self.terrain_objects.next_in_cell(tid);
+                return Some(CellObjectMemberSlot::Terrain(tid));
+            }
+            self.index += 1;
+            return Some(CellObjectMemberSlot::Entity {
+                id: member.entity_id,
+                slot: member.slot,
+            });
+        }
+        if let Some(tid) = self.terrain_next {
+            self.terrain_next = self.terrain_objects.next_in_cell(tid);
+            return Some(CellObjectMemberSlot::Terrain(tid));
+        }
+        None
     }
 }
 
@@ -372,6 +434,14 @@ impl PreludeCells for PreludeReads<'_> {
     fn flags(&self, cell: Cell) -> u32 {
         self.kept(cell, |facts| facts.flags)
             .unwrap_or_else(|| self.query.flags(cell))
+    }
+
+    #[inline]
+    fn level_slope_flags(&self, cell: Cell) -> (i32, u8, u32) {
+        self.kept(cell, |facts| {
+            (i32::from(facts.level), facts.slope, facts.flags)
+        })
+        .unwrap_or_else(|| self.query.level_slope_flags(cell))
     }
 
     fn corrected_deck(&self, cell: Cell) -> Option<i32> {
@@ -1411,26 +1481,8 @@ fn plain_entry(
     {
         return None;
     }
-    if to.overlay() {
-        let overlay = facts.cell(
-            target,
-            || {
-                CellFacts::of(
-                    live.playfield_bounds,
-                    live.occupancy,
-                    live.raw_occupation,
-                    live.terrain_objects,
-                    live.terrain,
-                    live.overlays,
-                    target,
-                )
-            },
-            |kept| kept.overlay.overlay_id,
-        )?;
-        let flags = live.rules.overlay_registry().flags(overlay)?;
-        if flags.crate_type || flags.wall {
-            return None;
-        }
+    if to.wall_or_crate() {
+        return None;
     }
     if mover.infantry && mover.tethered {
         return Some(0);
@@ -1600,14 +1652,23 @@ fn full_foot_entry<'a>(
         {
             return Ok(0);
         }
-        if !adjust_height_and_list(
-            &cells,
-            cell,
-            args.direction,
-            args.previous_cell,
-            &mut height,
-            &mut list_bridge,
-        ) {
+        let flat_level_step = !has_bridge_flag
+            && args.direction != -1
+            && height == i32::from(initial_level)
+            && matches!(
+                (args.previous_cell, live.facts),
+                (Some(Cell::Real(src_idx)), Some(facts)) if live.plain_cell(facts, src_idx).flat()
+            );
+        if !flat_level_step
+            && !adjust_height_and_list(
+                &cells,
+                cell,
+                args.direction,
+                args.previous_cell,
+                &mut height,
+                &mut list_bridge,
+            )
+        {
             return Ok(7);
         }
         //51C0FB..136 /73F303..348: raw occupation selection is independent

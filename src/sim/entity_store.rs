@@ -164,6 +164,13 @@ struct Columns {
     /// [`EntityStore::insert`], which copies it). Kept and rebuilt as
     /// `owners` is.
     categories: Vec<EntityCategory>,
+    /// VERA-only: `1` if the stored entity holds `Some(Animation)`, `0` if
+    /// `None`, so frame-end [`crate::sim::animation::tick_animations`] skips
+    /// non-animated voxel vehicles without touching cold `GameEntity` records.
+    has_animation: Vec<u8>,
+    /// Number of live slots with `has_animation[slot] != 0`, enabling an O(1)
+    /// skip when no live entity carries a sprite `Animation`.
+    animated_count: usize,
     /// VERA-only: each slot's sleep mark and turn marks ([`SleepCell`]),
     /// beside the boxed entities so the live object pass passes a sleeping
     /// object without loading it, and a quiet or steady one's turn skips
@@ -242,6 +249,8 @@ impl Default for Columns {
             slot_of: LookupMap::default(),
             owners: Vec::new(),
             categories: Vec::new(),
+            has_animation: Vec::new(),
+            animated_count: 0,
             sleep: Vec::new(),
             hot: HotComponents::default(),
             owned: LookupMap::default(),
@@ -343,6 +352,16 @@ const QUIET: u8 = 1;
 const STEADY: u8 = 2;
 /// A [`SleepCell`] mark: the ground locomotor's next Process only samples slope.
 const LOCOMOTOR_RESTS: u8 = 4;
+/// A [`SleepCell`] mark: a steady Unit holds a condition (type flag, active
+/// NavCom/target, or non-full health) that prevents going quiet until a
+/// mutable write clears the marks, so `mark_resting_after_pass` skips loading
+/// its cold `GameEntity`.
+const QUIET_IMPOSSIBLE: u8 = 8;
+/// A [`SleepCell`] mark: a Unit or Infantryman holds an entity-local or type
+/// condition that prevents going steady until a mutable write clears the marks,
+/// so `mark_resting_after_pass` and Phase 1 `parallel_ai` skip loading its
+/// cold `GameEntity` and re-evaluating `steady_candidate`.
+const STEADY_IMPOSSIBLE: u8 = 16;
 
 /// A product derived from the entities that re-derives from the touch log.
 /// Each reads its own log, so one reader's take leaves the others' intact.
@@ -748,6 +767,7 @@ impl EntityStore {
     }
 
     /// Direct-slot resting mark publication for [`crate::sim::world::steady_ai::mark_resting_after_pass`].
+    /// Only updates cache mark bits — does not mutate game state or stamp `written`.
     #[inline]
     pub(crate) fn publish_resting_marks_at_slot(
         &mut self,
@@ -755,6 +775,8 @@ impl EntityStore {
         stable_id: u64,
         quiet: Option<bool>,
         steady: bool,
+        quiet_impossible: bool,
+        steady_impossible: bool,
     ) {
         let mut bits = 0u8;
         if let Some(locomotor_rests) = quiet {
@@ -762,9 +784,13 @@ impl EntityStore {
             if locomotor_rests {
                 bits |= LOCOMOTOR_RESTS;
             }
+        } else if quiet_impossible {
+            bits |= QUIET_IMPOSSIBLE;
         }
         if steady {
             bits |= STEADY;
+        } else if steady_impossible {
+            bits |= STEADY_IMPOSSIBLE;
         }
         if bits == 0 {
             return;
@@ -772,14 +798,26 @@ impl EntityStore {
         if self.slot_matches(slot) {
             let idx = slot.index();
             debug_assert_eq!(self.cols.ids[idx], stable_id);
-            let cell = &mut self.cols.sleep[idx];
-            cell.written = self.pass;
-            cell.marks |= bits;
+            self.cols.sleep[idx].marks |= bits;
             return;
         }
-        if let Some(cell) = self.cell_mut(stable_id) {
-            cell.marks |= bits;
+        if let Some(idx) = self.slot(stable_id) {
+            self.cols.sleep[idx as usize].marks |= bits;
         }
+    }
+
+    /// Direct-slot check for `QUIET_IMPOSSIBLE` without hashing `stable_id`.
+    #[inline]
+    pub(crate) fn is_quiet_impossible_at(&self, slot: EntitySlot) -> bool {
+        debug_assert!(self.slot_matches(slot), "stale EntitySlot {slot:?}");
+        self.cols.sleep[slot.index()].marks & QUIET_IMPOSSIBLE != 0
+    }
+
+    /// Direct-slot check for `STEADY_IMPOSSIBLE` without hashing `stable_id`.
+    #[inline]
+    pub(crate) fn is_steady_impossible_at(&self, slot: EntitySlot) -> bool {
+        debug_assert!(self.slot_matches(slot), "stale EntitySlot {slot:?}");
+        self.cols.sleep[slot.index()].marks & STEADY_IMPOSSIBLE != 0
     }
 
     /// Whether `stable_id`'s ground Process may take the resting fast path.
@@ -995,6 +1033,7 @@ impl EntityStore {
         self.cols
             .anim_holders
             .extend(entity.held_anims().map(|anim| (anim, id)));
+        let has_anim = u8::from(entity.animation.is_some());
         let entity = Some(Box::new(entity));
         let cell = self.fresh_cell();
         let cols = &mut self.cols;
@@ -1010,6 +1049,11 @@ impl EntityStore {
             cols.entities[idx] = entity;
             cols.owners[idx] = owner;
             cols.categories[idx] = category;
+            if cols.has_animation[idx] != 0 {
+                cols.animated_count -= 1;
+            }
+            cols.has_animation[idx] = has_anim;
+            cols.animated_count += usize::from(has_anim);
             cols.sleep[idx] = cell;
             cols.hot.write_row(idx, hot);
         } else if cols.ids.last().is_none_or(|&last| last < id) {
@@ -1020,6 +1064,8 @@ impl EntityStore {
             cols.entities.push(entity);
             cols.owners.push(owner);
             cols.categories.push(category);
+            cols.has_animation.push(has_anim);
+            cols.animated_count += usize::from(has_anim);
             cols.sleep.push(cell);
             cols.hot.push(hot);
         } else {
@@ -1030,6 +1076,11 @@ impl EntityStore {
                 cols.entities[slot] = entity;
                 cols.owners[slot] = owner;
                 cols.categories[slot] = category;
+                if cols.has_animation[slot] != 0 {
+                    cols.animated_count -= 1;
+                }
+                cols.has_animation[slot] = has_anim;
+                cols.animated_count += usize::from(has_anim);
                 cols.sleep[slot] = cell;
                 cols.hot.write_row(slot, hot);
                 cols.slot_of
@@ -1040,6 +1091,8 @@ impl EntityStore {
                 cols.entities.insert(slot, entity);
                 cols.owners.insert(slot, owner);
                 cols.categories.insert(slot, category);
+                cols.has_animation.insert(slot, has_anim);
+                cols.animated_count += usize::from(has_anim);
                 cols.sleep.insert(slot, cell);
                 cols.hot.insert(slot, hot);
                 self.reindex_from(slot);
@@ -1085,6 +1138,10 @@ impl EntityStore {
         self.wake_slot(slot);
         self.cols.slot_of.remove(&stable_id);
         self.cols.generations[slot] = None;
+        if self.cols.has_animation[slot] != 0 {
+            self.cols.has_animation[slot] = 0;
+            self.cols.animated_count -= 1;
+        }
         self.refocus();
         let removed = self.cols.entities[slot].take().map(|entity| *entity);
         if let Some(entity) = &removed {
@@ -1129,6 +1186,7 @@ impl EntityStore {
                 cols.entities.swap(kept, slot);
                 cols.owners.swap(kept, slot);
                 cols.categories.swap(kept, slot);
+                cols.has_animation.swap(kept, slot);
                 cols.sleep.swap(kept, slot);
                 cols.hot.swap(kept, slot);
                 kept += 1;
@@ -1139,6 +1197,7 @@ impl EntityStore {
         cols.entities.truncate(kept);
         cols.owners.truncate(kept);
         cols.categories.truncate(kept);
+        cols.has_animation.truncate(kept);
         cols.sleep.truncate(kept);
         cols.hot.truncate(kept);
         self.reindex_from(0);
@@ -1241,6 +1300,16 @@ impl EntityStore {
             return Some((slot, entity));
         }
         self.get_in_hot_slot(stable_id)
+    }
+
+    /// Direct dense slot access by table index, returning `(slot, stable_id)`
+    /// if the slot currently holds a live entity. Avoids `slot_of(id)` hash
+    /// lookups during full-store scans such as `mark_resting_after_pass`.
+    #[inline]
+    pub(crate) fn live_slot_at(&self, index: usize) -> Option<(EntitySlot, u64)> {
+        let generation = (*self.cols.generations.get(index)?)?;
+        let id = self.cols.ids[index];
+        Some((EntitySlot::new(index as u32, generation), id))
     }
 
     /// Whether `slot` still refers to the same live entity.
@@ -2106,24 +2175,59 @@ impl EntityStore {
         }
     }
 
-    /// Decay an infantryman's `fear_level` by one directly at its storage slot
-    /// during parallel Phase 3 commit (`InfantryClass::Update_Panic @ 0x005200CF`).
-    pub(crate) fn decrement_infantry_fear_at_slot(&mut self, slot: EntitySlot, stable_id: u64) {
-        if self.slot_matches(slot) {
-            let idx = slot.index();
-            debug_assert_eq!(self.cols.ids[idx], stable_id);
-            self.note_hand_out(stable_id, idx);
-            self.wake_slot(idx);
-            if let Some(infantry) = self.cols.entities[idx]
-                .as_deref_mut()
-                .and_then(|e| e.infantry.as_mut())
-            {
-                infantry.decrement_fear_level();
-            }
+    /// Apply pure Phase 3 infantry deltas (fear decay, firing-latch clear,
+    /// optional sequencer completion facing snap, and pure `Do_Action` doing +
+    /// stage restart) directly at `slot` in one cold-record touch.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn apply_pure_infantry_turn_at_slot(
+        &mut self,
+        slot: EntitySlot,
+        stable_id: u64,
+        binary_frame: u32,
+        decrement_fear: bool,
+        clear_firing_latch: bool,
+        snap_facing: Option<u8>,
+        action: Option<(i32, i32)>,
+    ) {
+        if !decrement_fear && !clear_firing_latch && snap_facing.is_none() && action.is_none() {
             return;
         }
-        if let Some(infantry) = self.get_mut(stable_id).and_then(|e| e.infantry.as_mut()) {
-            infantry.decrement_fear_level();
+        let idx = if self.slot_matches(slot) {
+            debug_assert_eq!(self.cols.ids[slot.index()], stable_id);
+            slot.index()
+        } else {
+            let Some(found) = self.slot(stable_id) else {
+                return;
+            };
+            found as usize
+        };
+        self.note_hand_out(stable_id, idx);
+        self.wake_slot(idx);
+        if let Some(entity) = self.cols.entities[idx].as_deref_mut() {
+            if decrement_fear && let Some(infantry) = entity.infantry.as_mut() {
+                infantry.decrement_fear_level();
+            }
+            if clear_firing_latch {
+                entity.mission_leaf.set_foot_firing_sequence(0);
+            }
+            if let Some(facing) = snap_facing {
+                crate::sim::animation::snap_completion_facing(
+                    &mut entity.body_facing,
+                    facing,
+                    binary_frame,
+                );
+            }
+            if let Some((new_doing, rate)) = action {
+                let ok = entity
+                    .mission_leaf
+                    .set_infantry_doing_verified(new_doing)
+                    .is_ok();
+                debug_assert!(ok, "pure infantry Do_Action wrote invalid Doing {new_doing}");
+                self.cols
+                    .hot
+                    .stage_mut(idx)
+                    .restart(0, binary_frame as i32, rate);
+            }
         }
     }
 
@@ -2525,6 +2629,68 @@ impl EntityStore {
         }
     }
 
+    /// Walk only live entries with `has_animation` set matching `keep`, skipping
+    /// non-animated voxel vehicles without loading their cold `GameEntity`.
+    pub(super) fn for_each_animated_entry_mut(
+        &mut self,
+        keep: impl Fn(EntityCategory) -> bool,
+        mut visit: impl FnMut(EntryMut<'_>),
+    ) {
+        self.check_attached();
+        if self.cols.animated_count == 0 {
+            return;
+        }
+        for slot in 0..self.cols.entities.len() {
+            if self.cols.has_animation[slot] != 0
+                && self.cols.entities[slot].is_some()
+                && keep(self.cols.categories[slot])
+            {
+                visit(EntryMut { store: self, slot });
+            }
+        }
+    }
+
+    /// Update an already-stored entity's `animation` field in tests while keeping
+    /// the dense `has_animation` column in sync.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn set_animation_for_test(
+        &mut self,
+        stable_id: u64,
+        animation: Option<crate::sim::animation::Animation>,
+    ) {
+        let has_anim = u8::from(animation.is_some());
+        if let Some(slot) = self.slot(stable_id) {
+            let idx = slot as usize;
+            if self.cols.has_animation[idx] != has_anim {
+                if has_anim != 0 {
+                    self.cols.animated_count += 1;
+                } else {
+                    self.cols.animated_count -= 1;
+                }
+                self.cols.has_animation[idx] = has_anim;
+            }
+        }
+        if let Some(entity) = self.get_mut(stable_id) {
+            entity.animation = animation;
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    pub(super) fn debug_assert_animation_column_matches(&self, keep: impl Fn(EntityCategory) -> bool) {
+        for slot in 0..self.cols.entities.len() {
+            if let Some(entity) = self.cols.entities[slot].as_deref()
+                && keep(self.cols.categories[slot])
+            {
+                debug_assert_eq!(
+                    self.cols.has_animation[slot] != 0,
+                    entity.animation.is_some(),
+                    "entity {} animation column disagreed with GameEntity::animation",
+                    self.cols.ids[slot]
+                );
+            }
+        }
+    }
+
     /// Step `stable_id`'s mission AI counter (`+0xC4`) for one AI visit
     /// (`0x006FA646..0x006FA64F`) in the dense sleep cell without touching the
     /// cold `GameEntity` record or noting the touch logs: every techno steps it
@@ -2863,12 +3029,21 @@ impl EntityStore {
         &self,
         category: EntityCategory,
     ) -> impl Iterator<Item = &GameEntity> {
+        self.values_filtered(move |stored| stored == category)
+    }
+
+    /// The entities whose category matches `keep`, in stable_id order, chosen
+    /// from the dense category column without loading other records.
+    pub(crate) fn values_filtered(
+        &self,
+        mut keep: impl FnMut(EntityCategory) -> bool,
+    ) -> impl Iterator<Item = &GameEntity> {
         self.check_attached();
         self.cols
             .categories
             .iter()
             .zip(&self.cols.entities)
-            .filter(move |&(&stored, _)| stored == category)
+            .filter(move |&(&stored, _)| keep(stored))
             .filter_map(|(_, entity)| entity.as_deref())
     }
 
@@ -3378,11 +3553,13 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
         cols.entities.reserve(entities.len());
         cols.owners.reserve(entities.len());
         cols.categories.reserve(entities.len());
+        cols.has_animation.reserve(entities.len());
         cols.sleep.reserve(entities.len());
         cols.hot.reserve(entities.len());
         for (id, wire) in entities {
             let (mut entity, hot) = wire.into_parts();
             entity.restore_legacy_warp_out();
+            let has_anim = u8::from(entity.animation.is_some());
             let generation = cols.alloc_generation();
             let raw = cols.ids.len() as u32;
             cols.slot_of.insert(id, EntitySlot::new(raw, generation));
@@ -3390,6 +3567,8 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
             cols.generations.push(Some(generation));
             cols.owners.push(entity.owner());
             cols.categories.push(entity.category());
+            cols.has_animation.push(has_anim);
+            cols.animated_count += usize::from(has_anim);
             cols.sleep.push(SleepCell::default());
             cols.hot.push(hot);
             cols.entities.push(Some(Box::new(entity)));

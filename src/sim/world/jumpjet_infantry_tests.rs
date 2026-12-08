@@ -742,8 +742,11 @@ fn rocketeer_crash_fixture(
     rocketeer.lifecycle.set_in_limbo_for_test(true);
     sim.substrate.entities.insert(rocketeer);
     {
+        sim.substrate.entities.set_animation_for_test(
+            1,
+            Some(crate::sim::animation::Animation::new(SequenceKind::Stand)),
+        );
         let entity = sim.substrate.entities.get_mut(1).unwrap();
-        entity.animation = Some(crate::sim::animation::Animation::new(SequenceKind::Stand));
         entity.infantry = Some(crate::sim::infantry::InfantryRuntime::new());
         entity.mission_leaf = crate::sim::mission::leaf::MissionLeafState::for_entity_category(
             EntityCategory::Infantry,

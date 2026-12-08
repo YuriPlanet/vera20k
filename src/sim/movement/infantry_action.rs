@@ -599,6 +599,7 @@ fn hover_starts_past_zero(
 /// an AmphibiousDestroyer's water state is written before any refusal
 /// (`0x0051D8B8`), and a slave's Walk becomes Carry when his owner is full
 /// (`0x0051D739`).
+#[cfg(test)]
 pub(crate) fn forced_do_action_refused(
     actor: &GameEntity,
     sequences: Option<&crate::rules::animation_sequence::SequenceSet>,
@@ -638,6 +639,70 @@ pub(crate) fn forced_do_action_refused(
         requested = DO_PANIC;
     }
     Some(!do_action_admits(current, requested, true))
+}
+
+/// Read-only planner for `InfantryClass::Do_Action @ 0x0051D6F0` with
+/// `random_start = false` starting from `current` doing and `fear` level.
+///
+/// Returns:
+/// - `Some(None)` if `Do_Action` refuses with zero side effects;
+/// - `Some(Some((resolved_doing, rate)))` if `Do_Action` admits purely (only
+///   writing `Doing` and restarting the stage clock at 0 with `rate`, with no
+///   water-state write, deploy/undeploy sound, `health == 0` Stop_Driver, or
+///   prone-byte change);
+/// - `None` if the request must defer to the serial `apply_infantry_do_action`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn plan_pure_infantry_do_action(
+    actor: &GameEntity,
+    current: i32,
+    sequences: Option<&crate::rules::animation_sequence::SequenceSet>,
+    movement_zone: MovementZone,
+    crawls: bool,
+    fear: u16,
+    game_options: &crate::sim::game_options::GameOptions,
+    high_flying: impl FnOnce() -> bool,
+    requested: i32,
+    force: bool,
+) -> Option<Option<(i32, i32)>> {
+    if requested == -1 {
+        return Some(None);
+    }
+    action_record(requested)?;
+    if !sequence_has_frames(sequences, requested) {
+        return Some(None);
+    }
+    if (current == DO_PARADROP && actor.is_falling_down()) || (requested == DO_DOWN && !crawls) {
+        return Some(None);
+    }
+    if (requested == DO_WALK && actor.seldom.slave.owner().is_some())
+        || movement_zone == MovementZone::AmphibiousDestroyer
+    {
+        return None;
+    }
+    let mut resolved = requested;
+    if resolved == DO_READY
+        && high_flying()
+        && !actor.on_bridge()
+        && hover_starts_past_zero(sequences)
+    {
+        resolved = DO_HOVER;
+    }
+    if resolved == DO_WALK && fear >= PANIC_FEAR_THRESHOLD {
+        resolved = DO_PANIC;
+    }
+    if !do_action_admits(current, resolved, force) {
+        return Some(None);
+    }
+    if actor.health.current() == 0
+        || matches!(resolved, DO_DOWN | DO_UP | DO_DEPLOY | DO_UNDEPLOY)
+    {
+        return None;
+    }
+    let mut rate = i32::from(action_record(resolved)?.frame_delay);
+    if matches!(resolved, 9 | 10 | 18 | 19 | 23 | 32) {
+        rate = game_options.speed_normalize(rate);
+    }
+    Some(Some((resolved, rate)))
 }
 
 /// `InfantryClass::Do_Action` 0x0051D6F0.
