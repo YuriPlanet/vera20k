@@ -29,9 +29,9 @@ use std::process::Command;
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State, WindowEvent};
 use updater::{DownloadState, InstallerDownloadResult, UpdateCheckResult};
 use vera_cli::{
-    build_campaign_spawn_ini, build_skirmish_spawn_ini, query_version, run_generate_map, run_probe,
-    spawn_engine_managed, stop_running_process, CampaignLaunchRequest, EngineRunningState,
-    GenerateMapRequest, LaunchResponse, RawSpawnLaunchRequest, RunningEngine,
+    build_campaign_spawn_ini, build_skirmish_spawn_ini, query_version, run_generate_map,
+    run_probe_with_lang, spawn_engine_managed, stop_running_process, CampaignLaunchRequest,
+    EngineRunningState, GenerateMapRequest, LaunchResponse, RawSpawnLaunchRequest, RunningEngine,
     SkirmishLaunchRequest,
 };
 
@@ -70,13 +70,15 @@ async fn vera_probe(
     ra2_dir: Option<String>,
     mod_folder: Option<String>,
     map_file: Option<String>,
+    lang: Option<String>,
 ) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        run_probe(
+        run_probe_with_lang(
             &vera_bin,
             ra2_dir.as_deref(),
             mod_folder.as_deref(),
             map_file.as_deref(),
+            lang.as_deref(),
         )
     })
     .await

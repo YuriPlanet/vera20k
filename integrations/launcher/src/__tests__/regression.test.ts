@@ -497,7 +497,8 @@ describe('Frontend regression suite', () => {
       '/Applications/VERA20k.app/Contents/MacOS/VERA20K',
       null,
       'mo336',
-      null
+      null,
+      'en'
     );
     expect(app.state.engine.liveProbeJson).toBeNull();
 
@@ -5168,12 +5169,236 @@ describe('Frontend regression suite', () => {
     expect(document.getElementById('main-stage')!.textContent).toContain('Black Forest');
     expect(document.getElementById('main-stage')!.textContent).toContain('Snow');
 
-    // zh-CN localized medal label consistency (冷酷通关)
+    // zh-CN localized medal label, mission titles, and full briefing consistency
     app.state.lang = 'zh-CN';
     app.state.campaign.selectedCampaignId = 'ALL1';
     app.state.campaign.selectedScenario = 'ALL01UMD.MAP';
     app.renderAll();
-    expect(document.getElementById('main-stage')!.textContent).toContain('冷酷通关');
+    const zhCampText = document.getElementById('main-stage')!.textContent || '';
+    expect(zhCampText).toContain('冷酷通关');
+    expect(zhCampText).toContain('行动：时间流逝');
+    expect(zhCampText).toContain('行动：好莱坞美梦');
+    expect(zhCampText).toContain('目标 1：占领发电厂，为时间机器供电');
+    expect(zhCampText).not.toContain('Operation: Time Lapse');
+    expect(zhCampText).not.toContain('Objective 1:');
+
+    // Switching language in Tauri mode re-probes with `--lang` and ignores stale earlier probe responses
+    app.state.engine.veraBin = '/Applications/VERA20k.app/Contents/MacOS/VERA20K';
+    app.state.engine.ra2Dir = '/Games/RA2';
+    app.state.engine.versionStr = '0.4.7';
+    mocks.runVeraProbe.mockReset();
+    mocks.runVeraProbe.mockResolvedValue(sampleProbe());
+    let resolveFirst: (val: ProbeResult) => void = () => {};
+    let resolveSecond: (val: ProbeResult) => void = () => {};
+    mocks.runVeraProbe
+      .mockReturnValueOnce(new Promise<ProbeResult>((r) => { resolveFirst = r; }))
+      .mockReturnValueOnce(new Promise<ProbeResult>((r) => { resolveSecond = r; }));
+    try {
+      app.setUiLang('en');
+      app.setUiLang('zh-CN');
+      await flushAsync();
+      expect(mocks.runVeraProbe).toHaveBeenNthCalledWith(
+        1,
+        '/Applications/VERA20k.app/Contents/MacOS/VERA20K',
+        '/Games/RA2',
+        null,
+        null,
+        'en'
+      );
+      expect(mocks.runVeraProbe).toHaveBeenNthCalledWith(
+        2,
+        '/Applications/VERA20k.app/Contents/MacOS/VERA20K',
+        '/Games/RA2',
+        null,
+        null,
+        'zh-CN'
+      );
+      resolveSecond({
+        ...sampleProbe(),
+        campaigns: [
+          {
+            id: 'ALL1',
+            scenario: 'ALL01UMD.MAP',
+            name: '行动：时间流逝',
+            missions: [
+              {
+                scenario: 'ALL01UMD.MAP',
+                name: '行动：时间流逝',
+                briefing: '来自引擎探针的中文任务简报',
+              },
+            ],
+          },
+        ],
+      });
+      await flushAsync();
+      // Stale first probe resolving later must not overwrite the newer zh-CN probe
+      resolveFirst({
+        ...sampleProbe(),
+        campaigns: [
+          {
+            id: 'ALL1',
+            scenario: 'ALL01UMD.MAP',
+            name: 'Operation: Time Lapse',
+            missions: [
+              {
+                scenario: 'ALL01UMD.MAP',
+                name: 'Operation: Time Lapse',
+                briefing: 'Stale English probe',
+              },
+            ],
+          },
+        ],
+      });
+      await flushAsync();
+      expect(document.getElementById('main-stage')!.textContent).toContain('来自引擎探针的中文任务简报');
+    } finally {
+      resolveFirst(sampleProbe());
+      resolveSecond(sampleProbe());
+      mocks.runVeraProbe.mockReset();
+      mocks.runVeraProbe.mockResolvedValue(sampleProbe());
+    }
+
+    // Skirmish speed option renders localized Chinese label (`60 FPS（快速）`)
+    app.setTopSection('skirmish', 'skirmish');
+    expect(document.getElementById('sk-speed')?.textContent).toContain('60 FPS（快速）');
+
+    // Localized `--probe --lang zh-CN` country labels preserve canonical Online Room sync, dropdown match, and bans
+    app.state.engine.liveProbeJson = {
+      ...sampleProbe(),
+      countries: [
+        { index: 0, name: 'Americans', label: '美国', side: 0, selectable: true },
+        { index: 1, name: 'Alliance', label: '韩国', side: 0, selectable: true },
+        { index: 2, name: 'French', label: '法国', side: 0, selectable: true },
+        { index: 8, name: 'Russians', label: '俄罗斯', side: 1, selectable: true },
+        { index: 9, name: 'YuriCountry', label: '尤里', side: 2, selectable: true },
+      ],
+    };
+    // Switching back to English updates stock country labels immediately without stale Chinese `'美国'`
+    app.state.lang = 'en';
+    app.renderAll();
+    const enSkSelect = document.querySelector<HTMLSelectElement>('[data-sk-country]')!;
+    expect(enSkSelect.textContent).toContain('America');
+    expect(enSkSelect.textContent).toContain('Russia');
+    expect(enSkSelect.textContent).not.toContain('美国');
+
+    // Online Room snapshot & choices with localized `--probe --lang zh-CN` countries resolve canonical `'Russia'`, preserve dropdown value, enforce Yuri ban, and round-trip country index
+    app.state.lang = 'zh-CN';
+    const prevOnline = {
+      connected: app.state.online.connected,
+      nickname: app.state.online.nickname,
+      inRoom: app.state.online.room.inRoom,
+      isHost: app.state.online.room.isHost,
+      hostName: app.state.online.room.hostName,
+      joined: app.state.activeRoom.joined,
+      seats: app.state.activeRoom.seats.map((s) => ({ ...s })),
+      bans: { ...app.state.activeRoom.options.bans },
+    };
+    try {
+      app.state.online.connected = true;
+      app.state.online.nickname = 'Halvor';
+      app.state.online.room.inRoom = true;
+      app.state.online.room.isHost = false;
+      app.state.online.room.hostName = 'HostCmdr';
+      app.state.activeRoom.joined = true;
+      app.state.activeRoom.options.bans = { yuri: true, france: false, spy: false, stolenTech: false };
+      app.applyLobbyEvents({
+        cursor: 91001,
+        events: [
+          {
+            sequence: 91001,
+            kind: 'options',
+            payload: {
+              revision: 1,
+              options: {
+                launch: {
+                  selected_map_file: 'heck.map',
+                  options: { bans: { yuri: true, france: false } },
+                  humans: [
+                    { name: 'HostCmdr', role: 'Player', slot: { country: 2, color_index: 0, country_random: false } },
+                    { name: 'Halvor', role: 'Player', slot: { country: 8, color_index: 1, country_random: false } },
+                  ],
+                  opponents: [],
+                },
+              },
+            },
+          },
+        ],
+      });
+      expect(app.state.activeRoom.seats[0].country).toBe('France');
+      expect(app.state.activeRoom.seats[1].country).toBe('Russia');
+      app.setTopSection('multiplayer', 'room');
+      const countrySelects = document.querySelectorAll<HTMLSelectElement>('[data-seat-country]');
+      expect(
+        Array.from(countrySelects).map((el) => [
+          el.dataset.seatCountry,
+          el.querySelector<HTMLOptionElement>('option[selected]')?.value,
+        ])
+      ).toEqual([
+        ['human-HostCmdr', 'France'],
+        ['human-Halvor', 'Russia'],
+      ]);
+
+      // As host, incoming guest `choices` enforces bans against localized `'尤里'` (index 9) and publishes Russia (index 8) without collapsing to 0
+      app.state.online.room.isHost = true;
+      app.state.online.room.hostName = 'Halvor';
+      app.state.activeRoom.options.bans = { yuri: true, france: false, spy: false, stolenTech: false };
+      mocks.sendLobbyCommand.mockClear();
+      app.applyLobbyEvents({
+        cursor: 91002,
+        events: [
+          {
+            sequence: 91002,
+            kind: 'choices',
+            payload: {
+              from: 'Tanya',
+              slot: { country: 9, color_index: 2, country_random: false },
+            },
+          },
+        ],
+      });
+      const tanyaSeat = app.state.activeRoom.seats.find((s) => s.name === 'Tanya');
+      expect(tanyaSeat?.country).toBe('Random');
+      await flushAsync();
+      const sendCalls = mocks.sendLobbyCommand.mock.calls as unknown[][];
+      const publishedCall = sendCalls.find((c) => c[0] === 'options');
+      expect(publishedCall).toBeTruthy();
+      const publishedOpts = (publishedCall?.[1] as { options?: { launch?: { humans?: Array<{ name: string; slot?: { country?: number } }> } } })?.options;
+      const publishedHumans = publishedOpts?.launch?.humans;
+      expect(publishedHumans?.find((h) => h.name === 'Halvor')?.slot?.country).toBe(8);
+    } finally {
+      app.state.online.connected = prevOnline.connected;
+      app.state.online.nickname = prevOnline.nickname;
+      app.state.online.room.inRoom = prevOnline.inRoom;
+      app.state.online.room.isHost = prevOnline.isHost;
+      app.state.online.room.hostName = prevOnline.hostName;
+      app.state.activeRoom.joined = prevOnline.joined;
+      app.state.activeRoom.seats = prevOnline.seats;
+      app.state.activeRoom.options.bans = prevOnline.bans;
+    }
+
+    // Custom mod countries reusing stock INI IDs (`French` -> `Pacific Front`, `Arabs` -> `China`) keep mod names & no fake stock flags
+    app.state.user.activeMod = 'MentalOmega';
+    app.state.engine.liveProbeJson = {
+      ...sampleProbe(),
+      countries: [
+        { index: 2, name: 'French', label: 'Pacific Front', side: 0, selectable: true },
+        { index: 6, name: 'Arabs', label: 'China', side: 1, selectable: true },
+      ],
+    };
+    app.setTopSection('skirmish', 'skirmish');
+    for (const lang of ['en', 'zh-CN'] as const) {
+      app.state.lang = lang;
+      app.renderAll();
+      const modCountrySel = document.querySelector<HTMLSelectElement>('[data-sk-country]')!;
+      const pfOpt = Array.from(modCountrySel.options).find((o) => o.value === '2')!;
+      const cnOpt = Array.from(modCountrySel.options).find((o) => o.value === '6')!;
+      expect(pfOpt.textContent).toBe('Pacific Front');
+      expect(pfOpt.getAttribute('data-flag')).toBeNull();
+      expect(cnOpt.textContent).toBe('China');
+      expect(cnOpt.getAttribute('data-flag')).toBeNull();
+    }
+    app.state.user.activeMod = null;
+    app.setTopSection('campaign', 'campaign');
 
     // Flat single-mission mod catalog (Mental Omega style) groups cleanly into faction tabs with search and no fake "Urban Theater"
     app.state.lang = 'en';

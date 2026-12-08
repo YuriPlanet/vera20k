@@ -13,6 +13,8 @@ import {
   getMissionFlavor,
   loadCampaignMedals,
   renderCampaignMedalBadgeHtml,
+  resolveLocalizedMissionBriefing,
+  resolveLocalizedMissionName,
   saveCampaignMedal,
 } from '../features/campaignMeta';
 import { COMMANDER_AVATARS, avatarLabel } from '../features/avatars';
@@ -299,6 +301,165 @@ describe('campaignMeta', () => {
       lang: 'en',
     });
     expect(colGroups.map((g) => g.id)).toEqual(['group:red-blue', 'group:red-blue-2']);
+
+    // Flat group labels localize cleanly in zh-CN while preserving canonical English-slug IDs
+    const groupedZh = buildCampaignUiGroups(flatModCampaigns, {
+      alliedTag: '盟军阵营',
+      sovietTag: '苏军阵营',
+      lang: 'zh-CN',
+    });
+    expect(groupedZh.map((g) => g.id)).toEqual([
+      'group:allied',
+      'group:soviet',
+      'group:epsilon',
+      'group:foehn',
+      'group:special-ops',
+      'group:challenges',
+    ]);
+    expect(groupedZh.map((g) => g.label)).toEqual([
+      '盟军',
+      '苏军',
+      '厄普西隆',
+      '焚风',
+      '特别行动',
+      '挑战任务',
+    ]);
+
+    // CJK-prefixed flat mod campaigns normalize to canonical English-slug IDs and preserve core/neutral factions
+    const cjkFlatMod: ProbeCampaign[] = [
+      { id: 'ZH_A1', scenario: 'A1.MAP', name: '盟军 01：破晓行动', missions: [{ scenario: 'A1.MAP', name: '盟军 01：破晓行动', briefing: '' }] },
+      { id: 'ZH_S1', scenario: 'S1.MAP', name: '苏军 01：红色风暴', missions: [{ scenario: 'S1.MAP', name: '苏军 01：红色风暴', briefing: '' }] },
+      { id: 'ZH_E1', scenario: 'E1.MAP', name: '厄普西隆 01：精神控制', missions: [{ scenario: 'E1.MAP', name: '厄普西隆 01：精神控制', briefing: '' }] },
+      { id: 'ZH_F1', scenario: 'F1.MAP', name: '焚风 01：起风之日', missions: [{ scenario: 'F1.MAP', name: '焚风 01：起风之日', briefing: '' }] },
+      { id: 'ZH_SP1', scenario: 'SP1.MAP', name: '特别行动：隐蔽突袭', missions: [{ scenario: 'SP1.MAP', name: '特别行动：隐蔽突袭', briefing: '' }] },
+      { id: 'ZH_SP2', scenario: 'SP2.MAP', name: '特别行动：午夜救援', missions: [{ scenario: 'SP2.MAP', name: '特别行动：午夜救援', briefing: '' }] },
+      { id: 'ZH_CH1', scenario: 'CH1.MAP', name: '挑战任务：铁幕试炼', missions: [{ scenario: 'CH1.MAP', name: '挑战任务：铁幕试炼', briefing: '' }] },
+    ];
+    const cjkGroups = buildCampaignUiGroups(cjkFlatMod, {
+      alliedTag: '盟军阵营',
+      sovietTag: '苏军阵营',
+      lang: 'zh-CN',
+    });
+    expect(cjkGroups.map((g) => g.id)).toEqual([
+      'group:allied',
+      'group:soviet',
+      'group:epsilon',
+      'group:foehn',
+      'group:special-ops',
+      'group:challenges',
+    ]);
+    expect(cjkGroups.find((g) => g.id === 'group:special-ops')?.faction).toBe('neutral');
+    expect(cjkGroups.find((g) => g.id === 'group:allied')?.faction).toBe('allied');
+  });
+
+  it('localizes retail YR mission titles and briefings while preserving live CJK probe text and custom mods', () => {
+    const all01 = getMissionFlavor('ALL01UMD.MAP');
+    expect(all01.nameZh).toBe('行动：时间流逝');
+    expect(all01.briefingZh).toContain('目标 1：占领发电厂，为时间机器供电');
+
+    // Older engine returning English retail strings gets full Chinese fallback
+    const englishProbeMission = {
+      scenario: 'ALL01UMD.MAP',
+      name: 'Operation: Time Lapse',
+      briefing: "It's only a matter of time...\n\nObjective 1: Capture Power Plants",
+    };
+    expect(resolveLocalizedMissionName(englishProbeMission, all01, 'en')).toBe('Operation: Time Lapse');
+    expect(resolveLocalizedMissionName(englishProbeMission, all01, 'zh-CN')).toBe('行动：时间流逝');
+    expect(resolveLocalizedMissionName(englishProbeMission, all01, 'th')).toBe('ปฏิบัติการ: เวลาที่หายไป');
+    expect(resolveLocalizedMissionName(englishProbeMission, all01, 'vi')).toContain('Dấu Mốc Thời Gian');
+    expect(resolveLocalizedMissionBriefing(englishProbeMission, all01, 'zh-CN', 'hint')).toContain(
+      '目标 3：摧毁恶魔岛上的心灵控制器'
+    );
+    expect(resolveLocalizedMissionBriefing(englishProbeMission, all01, 'en', 'hint')).toContain(
+      'Objective 1: Capture Power Plants'
+    );
+
+    // Live `--probe --lang zh-CN` or Chinese CSF strings pass through verbatim
+    const cjkProbeMission = {
+      scenario: 'ALL01UMD.MAP',
+      name: '自定义中文任务标题',
+      briefing: '自定义中文任务简报内容',
+    };
+    expect(resolveLocalizedMissionName(cjkProbeMission, all01, 'zh-CN')).toBe('自定义中文任务标题');
+    expect(resolveLocalizedMissionBriefing(cjkProbeMission, all01, 'zh-CN', 'hint')).toBe(
+      '自定义中文任务简报内容'
+    );
+
+    // Custom mod reusing ALL01UMD.MAP with a different English mission title (even with `Objective 1:`) stays untouched
+    const hijackedModMission = {
+      scenario: 'ALL01UMD.MAP',
+      name: 'Operation: Mod Overhaul',
+      briefing: 'Defend the custom mod fortress.\n\nObjective 1: Destroy the base.',
+    };
+    expect(resolveLocalizedMissionName(hijackedModMission, all01, 'zh-CN')).toBe(
+      'Operation: Mod Overhaul'
+    );
+    expect(resolveLocalizedMissionBriefing(hijackedModMission, all01, 'zh-CN', 'hint')).toBe(
+      'Defend the custom mod fortress.\n\nObjective 1: Destroy the base.'
+    );
+    expect(resolveLocalizedMissionBriefing(hijackedModMission, all01, 'de', 'hint')).toBe(
+      'Defend the custom mod fortress.\n\nObjective 1: Destroy the base.'
+    );
+    // Custom mod reusing ALL01UMD.MAP with empty name and non-empty briefing is also preserved
+    expect(
+      resolveLocalizedMissionBriefing(
+        { scenario: 'ALL01UMD.MAP', name: '', briefing: 'Custom untitled mod briefing.' },
+        all01,
+        'zh-CN',
+        'hint'
+      )
+    ).toBe('Custom untitled mod briefing.');
+
+    // Partial engine i18n (e.g. Thai retail title + English retail briefing) still falls back cleanly to Thai briefing
+    expect(
+      resolveLocalizedMissionBriefing(
+        {
+          scenario: 'ALL01UMD.MAP',
+          name: 'ปฏิบัติการ: เวลาที่หายไป',
+          briefing: "It's only a matter of time...\n\nObjective 1: Capture Power Plants",
+        },
+        all01,
+        'th',
+        'hint'
+      )
+    ).toBe(all01.briefingTh);
+
+    // Genuine German retail CSF briefing on SOV02SMD (`Operation: Deja Vu`) must not be overwritten by 1-line summary
+    const sov02 = getMissionFlavor('SOV02SMD.MAP');
+    const germanCsfBriefing =
+      'Die Zeitmaschine hat uns zurückgebracht.\n\nZiel 1: Zerstören Sie Einsteins Labor.';
+    expect(
+      resolveLocalizedMissionBriefing(
+        { scenario: 'SOV02SMD.MAP', name: 'Operation: Deja Vu', briefing: germanCsfBriefing },
+        sov02,
+        'de',
+        'hint'
+      )
+    ).toBe(germanCsfBriefing);
+    // Whereas an English retail briefing on SOV02SMD in German still upgrades to German fallback
+    expect(
+      resolveLocalizedMissionBriefing(
+        {
+          scenario: 'SOV02SMD.MAP',
+          name: 'Operation: Deja Vu',
+          briefing: 'Destroy Einstein laboratory.\n\nObjective 1: Destroy the Chronosphere.',
+        },
+        sov02,
+        'de',
+        'hint'
+      )
+    ).toBe(sov02.briefingDe);
+
+    // SOV04UMD.MAP aliases cleanly to SOV04DMD (Casablanca, Morocco)
+    const sov04Alias = getMissionFlavor('SOV04UMD.MAP');
+    expect(sov04Alias.isKnownRetail).toBe(true);
+    expect(sov04Alias.nameZh).toBe('行动：逃亡的洛马诺夫');
+    expect(sov04Alias.theater).toBe('Desert');
+
+    // Missing retail country INI IDs map to flags
+    expect(resolveCountryFlagCode('Africans')).toBe('ly');
+    expect(resolveCountryFlagCode('Arabs')).toBe('iq');
+    expect(resolveCountryFlagCode('Confederation')).toBe('cu');
   });
 
   it('tracks highest cleared difficulty medal without downgrading and handles malformed storage safely', () => {

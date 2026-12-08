@@ -560,13 +560,15 @@ export async function runVeraProbe(
   veraBin: string,
   ra2Dir: string | null,
   modFolder: string | null,
-  mapFile: string | null = null
+  mapFile: string | null = null,
+  lang: string | null = null
 ): Promise<ProbeResult> {
   return invoke<ProbeResult>('vera_probe', {
     veraBin,
     ra2Dir,
     modFolder,
     mapFile,
+    lang,
   });
 }
 
