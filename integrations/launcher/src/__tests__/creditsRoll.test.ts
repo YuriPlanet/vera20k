@@ -16,7 +16,6 @@ import {
   clampCreditsOffset,
   computeCreditsProgress,
   createCreditsRollController,
-  formatPrBadge,
   getCreditsCopy,
   nextCreditsSpeed,
   renderWatchLiveCreditsShowcaseHtml,
@@ -30,6 +29,7 @@ describe('VERA20K orbital credits data integrity', () => {
     expect(ALL_VERA_CONTRIBUTORS.length).toBe(CREDITS_METADATA.contributorCount);
     expect(ALL_VERA_CONTRIBUTORS.length).toBe(1 + CORE_CONTRIBUTORS.length + COMMUNITY_CONTRIBUTORS.length);
     expect(PROJECT_LEAD.handle).toBe('hrusten');
+    expect(ALL_VERA_CONTRIBUTORS[ALL_VERA_CONTRIBUTORS.length - 1]).toBe(PROJECT_LEAD);
 
     const seen = new Set<string>();
     for (const c of ALL_VERA_CONTRIBUTORS) {
@@ -39,13 +39,9 @@ describe('VERA20K orbital credits data integrity', () => {
       expect(c.workedOn.trim().length, `Empty workedOn for ${c.handle}`).toBeGreaterThan(8);
       expect(c.handle).not.toContain('@');
       expect(c.workedOn).not.toMatch(/\S+@\S+\.\S+/);
-      if (c.workingOn) {
-        expect(c.workingOn.trim().length).toBeGreaterThan(5);
-        expect(c.workingOn).not.toMatch(/\S+@\S+\.\S+/);
-      }
     }
 
-    // Spot-check key contributors from git/PR audit (including zzzzzzh123 from git history & active WIP authors)
+    // Spot-check key contributors from git/PR audit (including zzzzzzh123 from git history)
     for (const handle of [
       'hrusten',
       '1372704087',
@@ -62,9 +58,6 @@ describe('VERA20K orbital credits data integrity', () => {
     ]) {
       expect(seen.has(handle.toLowerCase()), `Expected contributor ${handle}`).toBe(true);
     }
-
-    const withWorkingOn = ALL_VERA_CONTRIBUTORS.filter((c) => Boolean(c.workingOn));
-    expect(withWorkingOn.length).toBeGreaterThanOrEqual(10);
   });
 
   it('includes required upstream notices for Ares, Phobos, Kratos PP, NPatch, and launcher media', () => {
@@ -129,15 +122,11 @@ describe('Orbital credits scroll math & 5-language localization', () => {
     expect(computeCreditsProgress(100, 0)).toBe(0);
   });
 
-  it('renders localized credits track and Watch Live showcase across all 5 languages', () => {
+  it('renders localized credits track with lead at bottom, no per-contributor PR badges or working-on sections, and Watch Live showcase across all 5 languages', () => {
     for (const opt of UI_LANG_OPTIONS) {
       const lang: UiLang = opt.code;
       const copy = getCreditsCopy(lang);
       expect(copy.kicker.length).toBeGreaterThan(2);
-      expect(copy.workingOnLabel.length).toBeGreaterThan(1);
-      expect(formatPrBadge(1, lang).length).toBeGreaterThan(2);
-      expect(formatPrBadge(47, lang)).toContain('47');
-      expect(formatPrBadge(undefined, lang).length).toBeGreaterThan(1);
 
       const trackHtml = buildCreditsTrackHtml(lang);
       expect(trackHtml).toContain('hrusten');
@@ -145,10 +134,54 @@ describe('Orbital credits scroll math & 5-language localization', () => {
       expect(trackHtml).toContain('This product includes software developed by the Ares Contributors.');
       expect(trackHtml).toContain('Electronic Arts');
 
+      // Project lead appears at the bottom — after contributors, upstream, media, and thanks, right before closing card
+      const coreIdx = trackHtml.indexOf('1372704087');
+      const communityIdx = trackHtml.indexOf('zhonglijiezhao');
+      const upstreamIdx = trackHtml.indexOf('This product includes software developed by the Ares Contributors.');
+      const mediaIdx = trackHtml.indexOf('vitalezzz');
+      const thanksIdx = trackHtml.indexOf('OpenRA');
+      const leadIdx = trackHtml.indexOf('Halvor Nikolai Rusten');
+      const closingIdx = trackHtml.indexOf('Electronic Arts');
+      expect(coreIdx).toBeGreaterThan(-1);
+      expect(communityIdx).toBeGreaterThan(coreIdx);
+      expect(upstreamIdx).toBeGreaterThan(communityIdx);
+      expect(mediaIdx).toBeGreaterThan(upstreamIdx);
+      expect(thanksIdx).toBeGreaterThan(mediaIdx);
+      expect(leadIdx).toBeGreaterThan(thanksIdx);
+      expect(closingIdx).toBeGreaterThan(leadIdx);
+
+      // No per-contributor PR count badges or currently-working-on blocks across all 5 languages
+      const trackHost = document.createElement('div');
+      trackHost.innerHTML = trackHtml;
+      const cards = Array.from(trackHost.querySelectorAll('.credits-person-card'));
+      expect(cards.length).toBe(ALL_VERA_CONTRIBUTORS.length);
+      for (const card of cards) {
+        const header = card.firstElementChild?.textContent || '';
+        expect(header).not.toMatch(/\b\d[\d,]*\s*(?:PRs?|个\s*PR)\b/);
+        expect(header).not.toMatch(/\bWIP\b|开发中|กำลังพัฒนา|กำลังทำ|Đang làm/);
+      }
+      expect(trackHtml).not.toContain('credits-working-on');
+      for (const forbidden of [
+        'Working on:',
+        '正在推进',
+        'Arbeitet an:',
+        'กำลังพัฒนา',
+        'กำลังทำ',
+        'Đang phát triển',
+      ]) {
+        expect(trackHtml).not.toContain(forbidden);
+      }
+
       const showcaseHtml = renderWatchLiveCreditsShowcaseHtml(lang);
       expect(showcaseHtml).toContain('id="watch-open-credits-btn"');
       expect(showcaseHtml).toContain('id="watch-open-replays-btn"');
-      expect(showcaseHtml).toContain('hrusten');
+      expect(showcaseHtml).toContain('1372704087');
+      expect(showcaseHtml).toContain('Phobos extensions');
+      expect(showcaseHtml).not.toContain('hrusten');
+      expect(showcaseHtml).not.toMatch(/\b187\s*(?:PRs|个\s*PR|PR)\b/);
+      for (const forbidden of ['Now:', '进行中：', 'Aktiv:', 'กำลังทำ:', 'Đang làm:']) {
+        expect(showcaseHtml).not.toContain(forbidden);
+      }
     }
   });
 });

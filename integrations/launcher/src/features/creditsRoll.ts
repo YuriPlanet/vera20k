@@ -1,6 +1,5 @@
 import { pickLang, type UiLang } from '../i18n/translations';
 import {
-  ALL_VERA_CONTRIBUTORS,
   COMMUNITY_CONTRIBUTORS,
   COMMUNITY_THANKS,
   CORE_CONTRIBUTORS,
@@ -112,23 +111,6 @@ export function nextCreditsSpeed(current: CreditsSpeed, dir: 1 | -1 = 1): Credit
   return CREDITS_SPEED_OPTIONS[nextIdx];
 }
 
-export function formatPrBadge(prs: number | undefined, lang: UiLang): string {
-  if (!prs || prs <= 0) {
-    return pickLang(lang, 'WIP', '开发中', 'WIP', 'กำลังพัฒนา', 'Đang làm');
-  }
-  if (prs === 1) {
-    return pickLang(lang, '1 PR', '1 个 PR', '1 PR', '1 PR', '1 PR');
-  }
-  return pickLang(
-    lang,
-    `${prs.toLocaleString('en-US')} PRs`,
-    `${prs.toLocaleString('en-US')} 个 PR`,
-    `${prs.toLocaleString('en-US')} PRs`,
-    `${prs.toLocaleString('en-US')} PR`,
-    `${prs.toLocaleString('en-US')} PR`
-  );
-}
-
 interface CreditsCopy {
   kicker: string;
   subtitle: string;
@@ -145,7 +127,6 @@ interface CreditsCopy {
   secMedia: string;
   secMediaSub: string;
   secThanks: string;
-  workingOnLabel: string;
   activeBadge: string;
   closingTitle: string;
   closingSub: string;
@@ -231,11 +212,11 @@ export function getCreditsCopy(lang: UiLang): CreditsCopy {
       'Đóng Góp Engine, Lối Chơi & Nền Tảng'
     ),
     secCommunitySub: L(
-      'Every merged fix, localization, port, and active pull request that shaped VERA20K',
-      '每一项合并修复、本地化、平台移植与正在推进中的社区 PR',
-      'Jeder Fix, jede Übersetzung, jeder Port und jeder aktive Pull Request, der VERA20K formt',
-      'ทุกการแก้ไข การแปลภาษา การพอร์ต และ PR ที่กำลังพัฒนาซึ่งช่วยสร้าง VERA20K',
-      'Mọi bản sửa lỗi, bản địa hóa, cổng nền tảng và PR đang triển khai góp phần xây dựng VERA20K'
+      'Every merged fix, localization, port, and contribution that shaped VERA20K',
+      '每一项合并修复、本地化、平台移植与塑造 VERA20K 的社区贡献',
+      'Jeder Fix, jede Übersetzung, jeder Port und jeder Beitrag, der VERA20K formt',
+      'ทุกการแก้ไข การแปลภาษา การพอร์ต และทุกผลงานที่ร่วมสร้าง VERA20K',
+      'Mọi bản sửa lỗi, bản địa hóa, cổng nền tảng và đóng góp đã xây dựng nên VERA20K'
     ),
     secUpstream: L(
       'Upstream Extensions & Original Modding Authors',
@@ -272,14 +253,7 @@ export function getCreditsCopy(lang: UiLang): CreditsCopy {
       'ขอขอบคุณเป็นพิเศษและชุมชน C&C',
       'Lời Cảm Ơn Đặc Biệt & Hệ Sinh Thái Cộng Đồng C&C'
     ),
-    workingOnLabel: L(
-      'Working on',
-      '正在推进',
-      'Arbeitet an',
-      'กำลังพัฒนา',
-      'Đang phát triển'
-    ),
-    activeBadge: L('ACTIVE', '活跃', 'AKTIV', 'กำลังทำ', 'HOẠT ĐỘNG'),
+    activeBadge: L('ACTIVE', '活跃', 'AKTIV', 'แอ็กทีฟ', 'HOẠT ĐỘNG'),
     closingTitle: L(
       'Thank you for playing VERA20K',
       '感谢游玩 VERA20K',
@@ -333,35 +307,20 @@ export function getCreditsCopy(lang: UiLang): CreditsCopy {
   };
 }
 
-function renderContributorCardHtml(c: ContributorCredit, copy: CreditsCopy, lang: UiLang, compact: boolean): string {
-  const prText = formatPrBadge(c.prs, lang);
-  const prBadgeClass = c.prs
-    ? 'border-[#56a8ff]/35 bg-[#091c38]/75 text-[#a8d8ff]'
-    : 'border-[#fbbf24]/45 bg-[#362208]/75 text-[#fde68a]';
+function renderContributorCardHtml(c: ContributorCredit, copy: CreditsCopy, compact: boolean): string {
   return `
     <article class="credits-person-card ${compact ? 'credits-person-card--compact' : ''}">
-      <div class="flex items-baseline justify-between gap-2 flex-wrap">
-        <div class="flex items-baseline gap-2 min-w-0 flex-wrap">
-          <span class="credits-person-handle">${escHtml(c.handle)}</span>
-          ${c.displayName ? `<span class="text-xs text-[#9bc6f2] font-medium">${escHtml(c.displayName)}</span>` : ''}
-          ${
-            c.active
-              ? `<span class="credits-active-pill">${escHtml(copy.activeBadge)}</span>`
-              : ''
-          }
-        </div>
-        <span class="px-1.5 py-0.5 rounded-[2px] border text-[10px] font-mono shrink-0 ${prBadgeClass}">${escHtml(prText)}</span>
+      <div class="flex items-baseline gap-2 min-w-0 flex-wrap">
+        <span class="credits-person-handle">${escHtml(c.handle)}</span>
+        ${c.displayName ? `<span class="text-xs text-[#9bc6f2] font-medium">${escHtml(c.displayName)}</span>` : ''}
+        ${
+          c.active
+            ? `<span class="credits-active-pill">${escHtml(copy.activeBadge)}</span>`
+            : ''
+        }
       </div>
       ${c.role ? `<div class="text-[11px] uppercase tracking-[0.16em] text-[#7cc4ff] font-semibold mt-0.5">${escHtml(c.role)}</div>` : ''}
       <p class="credits-person-work">${escHtml(c.workedOn)}</p>
-      ${
-        c.workingOn
-          ? `<div class="credits-working-on">
-              <span class="credits-working-on-label">${escHtml(copy.workingOnLabel)}:</span>
-              <span>${escHtml(c.workingOn)}</span>
-            </div>`
-          : ''
-      }
     </article>
   `;
 }
@@ -383,20 +342,12 @@ export function buildCreditsTrackHtml(lang: UiLang): string {
       </div>
     </section>
 
-    <!-- Project Creator & Lead -->
-    <section class="credits-section">
-      <h2 class="credits-section-title">${escHtml(copy.secLead)}</h2>
-      <div class="credits-lead-wrap">
-        ${renderContributorCardHtml(PROJECT_LEAD, copy, lang, false)}
-      </div>
-    </section>
-
     <!-- Core & Subsystem Contributors -->
     <section class="credits-section">
       <h2 class="credits-section-title">${escHtml(copy.secCore)}</h2>
       <p class="credits-section-sub">${escHtml(copy.secCoreSub)}</p>
       <div class="credits-core-list">
-        ${CORE_CONTRIBUTORS.map((c) => renderContributorCardHtml(c, copy, lang, false)).join('')}
+        ${CORE_CONTRIBUTORS.map((c) => renderContributorCardHtml(c, copy, false)).join('')}
       </div>
     </section>
 
@@ -405,7 +356,7 @@ export function buildCreditsTrackHtml(lang: UiLang): string {
       <h2 class="credits-section-title">${escHtml(copy.secCommunity)}</h2>
       <p class="credits-section-sub">${escHtml(copy.secCommunitySub)}</p>
       <div class="credits-community-grid">
-        ${COMMUNITY_CONTRIBUTORS.map((c) => renderContributorCardHtml(c, copy, lang, true)).join('')}
+        ${COMMUNITY_CONTRIBUTORS.map((c) => renderContributorCardHtml(c, copy, true)).join('')}
       </div>
     </section>
 
@@ -476,6 +427,14 @@ export function buildCreditsTrackHtml(lang: UiLang): string {
       </div>
     </section>
 
+    <!-- Project Creator & Lead -->
+    <section class="credits-section">
+      <h2 class="credits-section-title">${escHtml(copy.secLead)}</h2>
+      <div class="credits-lead-wrap">
+        ${renderContributorCardHtml(PROJECT_LEAD, copy, false)}
+      </div>
+    </section>
+
     <!-- Closing Card -->
     <section class="credits-closing-card">
       <img src="/assets/vera_icon.png" alt="VERA20K" class="w-12 h-12 rounded-[6px] mx-auto mb-3 shadow-[0_0_24px_rgba(92,188,255,0.45)]" />
@@ -495,7 +454,7 @@ export function buildCreditsTrackHtml(lang: UiLang): string {
 export function renderWatchLiveCreditsShowcaseHtml(lang: UiLang): string {
   const L = (en: string, zh: string, de: string, th: string, vi: string) =>
     pickLang(lang, en, zh, de, th, vi);
-  const spotlight = ALL_VERA_CONTRIBUTORS.filter((c) => Boolean(c.workingOn)).slice(0, 6);
+  const spotlight = CORE_CONTRIBUTORS.slice(0, 6);
 
   return `
     <section id="watch-credits-showcase" class="floating-glass rounded-[4px] p-4 sm:p-5 border border-[#52a0f2]/35 text-left space-y-3.5">
@@ -526,11 +485,11 @@ export function renderWatchLiveCreditsShowcaseHtml(lang: UiLang): string {
           )}</h2>
           <p class="text-xs text-[#9ec4ea] leading-relaxed max-w-2xl">${escHtml(
             L(
-              'Watch the live scored credits roll over spinning Planet Earth — featuring every VERA20K contributor, what they built and are working on, plus Ares, Phobos, Kratos PP, and NPatch authors.',
-              '在旋转的 8K 地球与配乐之上实时滚动观看 VERA20K 全部贡献者、已完成与正在推进的功能，以及 Ares、Phobos、Kratos PP 与 NPatch 原作者鸣谢。',
-              'Sieh dir den Live-Abspann mit Soundtrack über der rotierenden Erde an — mit allen VERA20K-Mitwirkenden, ihren Projekten sowie den Autoren von Ares, Phobos, Kratos PP und NPatch.',
-              'รับชมเครดิตพร้อมเพลงประกอบเหนือโลก 8K — รวมผู้ร่วมพัฒนา VERA20K ทุกคน ผลงานที่ทำและกำลังพัฒนา พร้อมทีม Ares, Phobos, Kratos PP และ NPatch',
-              'Xem danh sách đóng góp kèm nhạc nền chạy trực tiếp trên nền Trái Đất 8K — gồm mọi thành viên VERA20K, phần việc đã và đang làm cùng tác giả Ares, Phobos, Kratos PP và NPatch.'
+              'Watch the live scored credits roll over spinning Planet Earth — featuring every VERA20K contributor and what they built, plus Ares, Phobos, Kratos PP, and NPatch authors.',
+              '在旋转的 8K 地球与配乐之上实时滚动观看 VERA20K 全部贡献者与作品，以及 Ares、Phobos、Kratos PP 与 NPatch 原作者鸣谢。',
+              'Sieh dir den Live-Abspann mit Soundtrack über der rotierenden Erde an — mit allen VERA20K-Mitwirkenden und ihren Beiträgen sowie den Autoren von Ares, Phobos, Kratos PP und NPatch.',
+              'รับชมเครดิตพร้อมเพลงประกอบเหนือโลก 8K — รวมผู้ร่วมพัฒนา VERA20K ทุกคนและผลงานที่สร้าง พร้อมทีม Ares, Phobos, Kratos PP และ NPatch',
+              'Xem danh sách đóng góp kèm nhạc nền chạy trực tiếp trên nền Trái Đất 8K — gồm mọi thành viên VERA20K và những gì họ đã xây dựng cùng tác giả Ares, Phobos, Kratos PP và NPatch.'
             )
           )}</p>
         </div>
@@ -553,15 +512,8 @@ export function renderWatchLiveCreditsShowcaseHtml(lang: UiLang): string {
           .map(
             (c) => `
           <div class="px-3 py-2 rounded-[3px] bg-[#051022]/75 border border-[#52a0f2]/20 min-w-0">
-            <div class="flex items-center justify-between gap-2">
-              <span class="text-xs font-bold text-white truncate">${escHtml(c.handle)}</span>
-              <span class="text-[10px] font-mono text-[#78c6ff] shrink-0">${escHtml(formatPrBadge(c.prs, lang))}</span>
-            </div>
-            <div class="text-[11px] text-[#9ec4ea] mt-0.5 line-clamp-2 leading-snug">
-              <span class="text-[#fcd34d]/90 font-medium">${escHtml(
-                L('Now:', '进行中：', 'Aktiv:', 'กำลังทำ:', 'Đang làm:')
-              )}</span> ${escHtml(c.workingOn)}
-            </div>
+            <div class="text-xs font-bold text-white truncate">${escHtml(c.handle)}</div>
+            <div class="text-[11px] text-[#9ec4ea] mt-0.5 line-clamp-2 leading-snug">${escHtml(c.workedOn)}</div>
           </div>
         `
           )
