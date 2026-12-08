@@ -1004,14 +1004,16 @@ mod tests {
 
         // Missing uiLang field in partial JSON falls back to zh-CN, while explicit en is preserved
         assert_eq!(cfg.ui_lang, "en");
-        let no_lang_raw = r#"{"veraBin":null,"ra2Dir":null,"playerName":"Halvor","translateLang":"EN","activeMod":null}"#;
+        let no_lang_raw = r#"{"veraBin":null,"ra2Dir":null,"playerName":"Commander","translateLang":"EN","activeMod":null}"#;
         let no_lang_cfg: LauncherConfig = serde_json::from_str(no_lang_raw).unwrap();
         assert_eq!(no_lang_cfg.ui_lang, "zh-CN");
         assert_eq!(normalize_ui_lang(""), "zh-CN");
+        assert_eq!(normalize_ui_lang("   "), "zh-CN");
         assert_eq!(normalize_ui_lang("fr"), "zh-CN");
         assert_eq!(normalize_ui_lang("zh"), "zh-CN");
         assert_eq!(normalize_ui_lang("ZH_CN"), "zh-CN");
-        assert_eq!(normalize_ui_lang("en-US"), "en");
+        assert_eq!(normalize_ui_lang("  zh-TW  "), "zh-CN");
+        assert_eq!(normalize_ui_lang("  en-US  "), "en");
         assert_eq!(normalize_ui_lang("DE_AT"), "de");
         assert_eq!(normalize_ui_lang("th-TH"), "th");
         assert_eq!(normalize_ui_lang("vi_VN"), "vi");

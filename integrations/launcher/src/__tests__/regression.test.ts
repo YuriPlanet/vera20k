@@ -5677,53 +5677,10 @@ describe('Frontend regression suite', () => {
     expect(viIdx).toBeGreaterThan(thIdx);
     app.closeModal();
 
-    // Unrecognized language falls back to DEFAULT_UI_LANG ('zh-CN'), and cold boot without valid saved language stays in Simplified Chinese
+    // Unrecognized language falls back to DEFAULT_UI_LANG ('zh-CN')
     app.setUiLang('xx-INVALID' as never);
     expect(app.state.lang).toBe('zh-CN');
     expect(document.documentElement.lang).toBe('zh-CN');
-    mocks.loadConfig.mockResolvedValueOnce(null);
-    await app.boot();
-    await flushAsync();
-    expect(app.state.lang).toBe('zh-CN');
-    expect(document.documentElement.lang).toBe('zh-CN');
-    expect(document.querySelector('#lang-toggle-btn [data-flag-icon="cn"]')).not.toBeNull();
-    expect(document.getElementById('primary-nav')!.textContent).toContain('战役');
-    expect(document.getElementById('primary-nav')!.textContent).toContain('遭遇战');
-
-    // Empty or unsupported uiLang in persisted config also keeps zh-CN default
-    mocks.loadConfig.mockResolvedValueOnce({
-      veraBin: '/usr/local/bin/vera20k',
-      ra2Dir: '/Games/RA2',
-      customMapsDir: null,
-      playerName: 'Halvor',
-      activeMod: null,
-      uiLang: 'fr',
-      translateLang: 'Off',
-      lobbyUrl: 'https://lobby.vera20k.org',
-      avatarId: 'vanguard',
-    });
-    await app.boot();
-    await flushAsync();
-    expect(app.state.lang).toBe('zh-CN');
-    expect(document.documentElement.lang).toBe('zh-CN');
-
-    // Existing saved English preference overrides the zh-CN default on boot
-    mocks.loadConfig.mockResolvedValueOnce({
-      veraBin: '/usr/local/bin/vera20k',
-      ra2Dir: '/Games/RA2',
-      customMapsDir: null,
-      playerName: 'Halvor',
-      activeMod: null,
-      uiLang: 'en',
-      translateLang: 'Off',
-      lobbyUrl: 'https://lobby.vera20k.org',
-      avatarId: 'vanguard',
-    });
-    await app.boot();
-    await flushAsync();
-    expect(app.state.lang).toBe('en');
-    expect(document.documentElement.lang).toBe('en');
-    expect(document.querySelector('#lang-toggle-btn [data-flag-icon="us"]')).not.toBeNull();
     app.setUiLang('de');
 
     // Updates Center renders German headings
@@ -5909,6 +5866,75 @@ describe('Frontend regression suite', () => {
     // Restore clean English default state
     app.setUiLang('en');
     app.closeLangMenu();
+    mocks.isTauriRuntime.mockReturnValue(false);
+  });
+
+  it('defaults to Simplified Chinese on cold boot and preserves saved uiLang preferences', async () => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+
+    const coldBoot = async (cfg: Parameters<typeof mocks.loadConfig.mockResolvedValueOnce>[0]) => {
+      mountFreshDom();
+      app.state.lang = 'zh-CN';
+      document.documentElement.lang = 'zh-CN';
+      mocks.loadConfig.mockResolvedValueOnce(cfg);
+      await app.boot();
+      await flushAsync();
+    };
+
+    // Cold boot without persisted config stays in Simplified Chinese
+    await coldBoot(null);
+    expect(app.state.lang).toBe('zh-CN');
+    expect(document.documentElement.lang).toBe('zh-CN');
+    expect(document.querySelector('#lang-toggle-btn [data-flag-icon="cn"]')).not.toBeNull();
+    expect(document.getElementById('primary-nav')!.textContent).toContain('战役');
+    expect(document.getElementById('primary-nav')!.textContent).toContain('遭遇战');
+
+    // Empty uiLang in persisted config keeps zh-CN default
+    await coldBoot({
+      veraBin: '/usr/local/bin/vera20k',
+      ra2Dir: '/Games/RA2',
+      customMapsDir: null,
+      playerName: 'Commander',
+      activeMod: null,
+      uiLang: '',
+      translateLang: 'Off',
+      lobbyUrl: 'https://lobby.vera20k.org',
+      avatarId: 'vanguard',
+    });
+    expect(app.state.lang).toBe('zh-CN');
+    expect(document.documentElement.lang).toBe('zh-CN');
+
+    // Unsupported uiLang in persisted config also keeps zh-CN default
+    await coldBoot({
+      veraBin: '/usr/local/bin/vera20k',
+      ra2Dir: '/Games/RA2',
+      customMapsDir: null,
+      playerName: 'Commander',
+      activeMod: null,
+      uiLang: 'fr',
+      translateLang: 'Off',
+      lobbyUrl: 'https://lobby.vera20k.org',
+      avatarId: 'vanguard',
+    });
+    expect(app.state.lang).toBe('zh-CN');
+    expect(document.documentElement.lang).toBe('zh-CN');
+
+    // Existing saved English preference overrides the zh-CN default on boot
+    await coldBoot({
+      veraBin: '/usr/local/bin/vera20k',
+      ra2Dir: '/Games/RA2',
+      customMapsDir: null,
+      playerName: 'Commander',
+      activeMod: null,
+      uiLang: 'en',
+      translateLang: 'Off',
+      lobbyUrl: 'https://lobby.vera20k.org',
+      avatarId: 'vanguard',
+    });
+    expect(app.state.lang).toBe('en');
+    expect(document.documentElement.lang).toBe('en');
+    expect(document.querySelector('#lang-toggle-btn [data-flag-icon="us"]')).not.toBeNull();
+
     mocks.isTauriRuntime.mockReturnValue(false);
   });
 
