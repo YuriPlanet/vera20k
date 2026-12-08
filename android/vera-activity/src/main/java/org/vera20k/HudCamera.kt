@@ -39,9 +39,8 @@ internal class HudCamera(context: Context, private val pan: (Float, Float) -> Un
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        // A FrameLayout child without explicit LayoutParams measures as
-        // MATCH_PARENT; keep the stick's intended 76 dp even before TouchHud's
-        // first placement pass.
+        // View.onMeasure's getDefaultSize expands AT_MOST (WRAP_CONTENT) to the
+        // parent's full bounds; report the stick's 76 dp intrinsic size instead.
         val size = (76 * resources.displayMetrics.density).roundToInt()
         setMeasuredDimension(
             resolveSize(size, widthMeasureSpec),

@@ -178,6 +178,12 @@ internal class TouchHud(
     private val camera = HudCamera(context, ::panCamera)
     private val controls get() = listOf(top, mapTools, dock, drawer, aim, info, camera)
 
+    private val relayout = Runnable {
+        if (!isAttachedToWindow) return@Runnable
+        placeControls()
+        requestLayout()
+    }
+
     private val poll = object : Runnable {
         override fun run() {
             if (!foreground) return
@@ -313,6 +319,7 @@ internal class TouchHud(
             lastSafeWire = ""
             main.post(poll)
         } else {
+            main.removeCallbacks(relayout)
             cancelDockDrag()
             visibility = GONE
             camera.release()
@@ -364,10 +371,13 @@ internal class TouchHud(
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
+        // Update gravities, margins and safe insets immediately for this layout
+        // pass, then schedule a second measure/layout pass on the main looper:
         // requestLayout() inside layout() stops at this parent and never reaches
-        // ViewRootImpl; post the placement so the camera gets a second measure
-        // pass instead of staying at its first full-frame bounds.
-        post { placeControls() }
+        // ViewRootImpl.
+        placeControls()
+        main.removeCallbacks(relayout)
+        main.post(relayout)
     }
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
