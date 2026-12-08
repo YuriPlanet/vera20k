@@ -1,23 +1,31 @@
+---
+layout: default
+title: "No Harvester Auto-Attack"
+lang: en
+---
+
 # No Harvester Auto-Attack
 
-With No Harvester Auto-Attack on, units, defences and Hunter Seekers never choose a
-harvester as a target by themselves. Unlike Harvester Truce, harvesters still take
-damage: a player can order an attack on one, a shot at something next to it hurts it,
-and a unit a harvester shoots fires back as it always does. Harvester Truce stays as the
-original game plays it, where harvesters take no damage from explosions at all.
+With No Harvester Auto-Attack on, units, defences, Hunter Seekers and hijackers
+never choose a harvester as a target by themselves. Unlike Harvester Truce,
+harvesters still take damage: a player can order an attack on one, a shot at
+something next to it hurts it, and a unit a harvester shoots fires back as it
+always does. Harvester Truce stays as the original game plays it, where
+harvesters take no damage from explosions at all.
 
-It is off by default. On the skirmish screen, press **Game Options** and tick **No
-Harvester Auto-Attack**; `[Skirmish] NoHarvesterAutoAttack=` in VERA.INI and each saved
-setup keep it. A LAN or online room plays its host's box, on the first page of the
-room's Game Options; rooms don't save it. Campaign missions and Quick Match play without
-it, and a launcher's network match (`tools/spawn`) has no key for it. A save and a replay
-keep the setting their match started with.
+It is off by default. On the skirmish screen, press **Game Options** and tick
+**No Harvester Auto-Attack**; `[Skirmish] NoHarvesterAutoAttack=` in VERA.INI
+and each saved setup keep it. A LAN or online room plays its host's box, on the
+first page of the room's Game Options; rooms don't save it. Campaign missions
+and Quick Match play without it, and a launcher's network match (`tools/spawn`)
+has no key for it. A save and a replay keep the setting their match started
+with.
 
-The option spares the War Miner and Chrono Miner (`Harvester=yes`), Yuri's Slave Miner
-until it deploys (`Enslaves=`) and its slaves (`Slaved=yes`), freed or not. That is more
-than Harvester Truce spares: the truce's target scan reads only the `[General]
-HarvesterUnit=` list (the War Miner and Chrono Miner), and its Hunter Seeker only
-`Harvester=yes`.
+The option spares the War Miner and Chrono Miner (`Harvester=yes`), Yuri's
+Slave Miner until it deploys (`Enslaves=`) and its slaves (`Slaved=yes`), freed
+or not. That is more than Harvester Truce spares: the truce's target scan reads
+only the `[General] HarvesterUnit=` list (the War Miner and Chrono Miner), and
+its Hunter Seeker only `Harvester=yes`.
 
 ## How it works
 
