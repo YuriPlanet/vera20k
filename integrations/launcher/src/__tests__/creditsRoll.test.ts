@@ -150,21 +150,38 @@ describe('Orbital credits scroll math & 5-language localization', () => {
       expect(leadIdx).toBeGreaterThan(thanksIdx);
       expect(closingIdx).toBeGreaterThan(leadIdx);
 
-      // No per-contributor PR count badges or currently-working-on blocks
+      // No per-contributor PR count badges or currently-working-on blocks across all 5 languages
+      const trackHost = document.createElement('div');
+      trackHost.innerHTML = trackHtml;
+      const cards = Array.from(trackHost.querySelectorAll('.credits-person-card'));
+      expect(cards.length).toBe(ALL_VERA_CONTRIBUTORS.length);
+      for (const card of cards) {
+        const header = card.firstElementChild?.textContent || '';
+        expect(header).not.toMatch(/\b\d[\d,]*\s*(?:PRs?|个\s*PR)\b/);
+        expect(header).not.toMatch(/\bWIP\b|开发中|กำลังพัฒนา|กำลังทำ|Đang làm/);
+      }
       expect(trackHtml).not.toContain('credits-working-on');
-      expect(trackHtml).not.toMatch(/\b187\s*(?:PRs|个\s*PR|PR)\b/);
-      expect(trackHtml).not.toMatch(/\b3,647\s*(?:PRs|个\s*PR|PR)\b/);
-      expect(trackHtml).not.toContain('Working on:');
-      expect(trackHtml).not.toContain('正在推进');
+      for (const forbidden of [
+        'Working on:',
+        '正在推进',
+        'Arbeitet an:',
+        'กำลังพัฒนา',
+        'กำลังทำ',
+        'Đang phát triển',
+      ]) {
+        expect(trackHtml).not.toContain(forbidden);
+      }
 
       const showcaseHtml = renderWatchLiveCreditsShowcaseHtml(lang);
       expect(showcaseHtml).toContain('id="watch-open-credits-btn"');
       expect(showcaseHtml).toContain('id="watch-open-replays-btn"');
       expect(showcaseHtml).toContain('1372704087');
+      expect(showcaseHtml).toContain('Phobos extensions');
       expect(showcaseHtml).not.toContain('hrusten');
       expect(showcaseHtml).not.toMatch(/\b187\s*(?:PRs|个\s*PR|PR)\b/);
-      expect(showcaseHtml).not.toContain('Now:');
-      expect(showcaseHtml).not.toContain('进行中：');
+      for (const forbidden of ['Now:', '进行中：', 'Aktiv:', 'กำลังทำ:', 'Đang làm:']) {
+        expect(showcaseHtml).not.toContain(forbidden);
+      }
     }
   });
 });

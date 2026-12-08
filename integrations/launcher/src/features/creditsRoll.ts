@@ -253,7 +253,7 @@ export function getCreditsCopy(lang: UiLang): CreditsCopy {
       'ขอขอบคุณเป็นพิเศษและชุมชน C&C',
       'Lời Cảm Ơn Đặc Biệt & Hệ Sinh Thái Cộng Đồng C&C'
     ),
-    activeBadge: L('ACTIVE', '活跃', 'AKTIV', 'กำลังทำ', 'HOẠT ĐỘNG'),
+    activeBadge: L('ACTIVE', '活跃', 'AKTIV', 'แอ็กทีฟ', 'HOẠT ĐỘNG'),
     closingTitle: L(
       'Thank you for playing VERA20K',
       '感谢游玩 VERA20K',
