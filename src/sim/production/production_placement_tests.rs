@@ -465,6 +465,59 @@ fn a_completed_building_waits_in_its_factory_for_placement() {
     assert_eq!(sim.scenario_rng.logical_state(), rng);
 }
 
+/// A second PLACE of one ready building in the same frame (a same-team player
+/// placed that product first) has nothing left to hold or retry. It must
+/// resolve the pending foundation, or its red cells stay marked on the terrain.
+#[test]
+fn a_second_place_of_one_ready_building_resolves_the_pending_foundation() {
+    let mut sim = placement_sim();
+    sim.session
+        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
+    let rules = stock_power_contract_rules();
+    let grid = PathGrid::new(64, 64);
+    spawn_structure(&mut sim, &rules, 1, "Americans", "GACNST", 10, 10);
+    let americans = sim.interner.intern("Americans");
+
+    ready_building(&mut sim, &rules, "Americans", "GAPOWR");
+    let before = sim.lifecycle_outputs.as_slice().len();
+
+    assert!(place_building(
+        &mut sim,
+        &rules,
+        "Americans",
+        "GAPOWR",
+        (12, 10),
+        None
+    ));
+    assert!(!place_building(
+        &mut sim,
+        &rules,
+        "Americans",
+        "GAPOWR",
+        (12, 10),
+        None
+    ));
+
+    let placement: Vec<_> = sim.lifecycle_outputs.as_slice()[before..]
+        .iter()
+        .copied()
+        .filter(|fact| {
+            matches!(
+                fact,
+                crate::sim::world::LifecycleOutput::BuildingPlacementSucceeded { .. }
+                    | crate::sim::world::LifecycleOutput::BuildingPlacementRefused { .. }
+            )
+        })
+        .collect();
+    assert_eq!(
+        placement,
+        vec![
+            crate::sim::world::LifecycleOutput::BuildingPlacementSucceeded { owner: americans },
+            crate::sim::world::LifecycleOutput::BuildingPlacementRefused { owner: americans },
+        ]
+    );
+}
+
 #[test]
 fn stock_gapowr_placement_restores_power_and_radar_during_buildup() {
     let mut sim = placement_sim();

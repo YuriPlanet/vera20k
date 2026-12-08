@@ -2891,3 +2891,36 @@ fn sentinel_placement_keeps_human_factories_and_current_without_retry_or_eva() {
         assert_saved_matches_native(&fixture, native);
     }
 }
+
+/// A same-frame second PLACE whose ready building a teammate already placed
+/// must drop the pending foundation. No Unlimbo tail runs for it, so its red
+/// cells otherwise stay marked on the terrain.
+#[test]
+fn a_refused_place_drops_the_saved_pending_foundation() {
+    let owner = InternedId::from_index(7);
+    let other = InternedId::from_index(8);
+    let mut input = MatchInputState::new(HotkeyBindings::default());
+    input.saved_building_placement = Some(super::SavedBuildingPlacement {
+        target: super::BuildingPlacementTarget {
+            type_id: "GAPOWR".to_owned(),
+            product_id: Some(42),
+            owner,
+        },
+        retry_preview: None,
+        pending_preview: None,
+    });
+
+    assert!(!input.apply_lifecycle_output(
+        &LifecycleOutput::BuildingPlacementRefused { owner: other },
+        Some(owner),
+    ));
+    assert!(input.saved_building_placement.is_some());
+
+    assert!(!input.apply_lifecycle_output(
+        &LifecycleOutput::BuildingPlacementRefused { owner },
+        Some(owner),
+    ));
+    assert!(input.targeting_mode.is_none());
+    assert!(input.building_placement_preview.is_none());
+    assert!(input.saved_building_placement.is_none());
+}

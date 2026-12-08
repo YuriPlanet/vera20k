@@ -942,6 +942,14 @@ pub enum LifecycleOutput {
     BuildingPlacementSucceeded {
         owner: InternedId,
     },
+    /// A PLACE resolved with neither Unlimbo nor retry because its completed
+    /// product was already gone (a teammate placed that same ready building
+    /// in the same frame). The local input owner drops the pending
+    /// foundation instead of restoring it; its red cells otherwise stay
+    /// marked on the terrain.
+    BuildingPlacementRefused {
+        owner: InternedId,
+    },
     /// HouseAbandon4FAB83/4FAB9F clears the local current cursor. The app's
     /// strip owner derives this effect from the admitted House begin/end
     /// facts, preserving its link-dependent order around product expiry.

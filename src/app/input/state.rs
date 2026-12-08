@@ -951,6 +951,12 @@ impl MatchInputState {
             LifecycleOutput::BuildingPlacementSucceeded { owner } if local_house == Some(owner) => {
                 self.finish_building_placement();
             }
+            // A PLACE whose ready product was already gone resolves nothing
+            // to retry: drop the pending foundation so its red cells leave
+            // the terrain instead of staying marked.
+            LifecycleOutput::BuildingPlacementRefused { owner } if local_house == Some(owner) => {
+                self.finish_building_placement();
+            }
             LifecycleOutput::BuildingProductionAbandoned { owner }
             | LifecycleOutput::ConstructionYardCaptured { owner }
                 if local_house == Some(owner) =>

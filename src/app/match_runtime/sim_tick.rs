@@ -3898,7 +3898,9 @@ fn finish_simulation_frame(
                 LifecycleOutput::DetachAttachedAnims { .. } => {}
                 LifecycleOutput::DirtyTacticalRect { .. }
                 | LifecycleOutput::ClearDrawnState { .. }
-                | LifecycleOutput::ClearRedraw { .. } => {}
+                | LifecycleOutput::ClearRedraw { .. }
+                // Resolved by the input owner above (pending foundation drop).
+                | LifecycleOutput::BuildingPlacementRefused { .. } => {}
             }
         }
         // The sidebar's next membership pass reads the House pass's AddCameo
