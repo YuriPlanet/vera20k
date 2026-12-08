@@ -5943,7 +5943,7 @@ describe('Frontend regression suite', () => {
     expect(authCoverDe).not.toBeNull();
     expect(authCoverDe?.getAttribute('src')).toBe('/assets/vera-online-cover.webp');
     expect(authCoverDe?.getAttribute('draggable')).toBe('false');
-    expect(authCoverDe?.getAttribute('alt')).toBe('Spezialagentin Tanya — VERA 20 000 Online Cover');
+    expect(authCoverDe?.getAttribute('alt')).toBe('Spezialagentin Tanya — Titelbild für VERA 20 000 Online');
     expect(document.getElementById('auth-cover-caption')?.textContent?.trim()).toBe(
       'Rangliste · Globale Lobbys · Live-Relay'
     );
@@ -8076,17 +8076,23 @@ describe('Frontend regression suite', () => {
       expect(document.getElementById('main-stage')?.textContent).toContain('Scheduled maintenance window');
       app.state.online.maintenanceMessage = null;
 
-      // Stale snapshot channels while disconnected must still render the signed-out login screen
+      // Stale snapshot channels and active liveMatches while disconnected must still render clean signed-out login screen
       app.state.online.liveChannels = [{ name: '#stale-room', users: 2, locked: false, topic: '' } as any];
+      app.state.online.liveMatches = [{ match_id: 'live-1', name: 'Live Match' } as any];
       app.renderAll();
       expect(document.getElementById('vera-online-login-screen')).not.toBeNull();
       expect(document.getElementById('online-login-cover-art')).not.toBeNull();
+      expect(document.getElementById('empty-lobby-watch')).toBeNull();
+      expect(document.getElementById('empty-lobby-chat')).toBeNull();
+      expect(document.getElementById('empty-lobby-skirmish')).toBeNull();
+      expect(document.getElementById('empty-lobby-direct')).toBeNull();
       app.state.online.liveChannels = [];
+      app.state.online.liveMatches = [];
 
       // Localizes cover alt cleanly across de, zh-CN, th, vi while keeping "VERA 20 000 Online" heading without "Join"
       app.setUiLang('de');
       expect(document.getElementById('online-login-cover-art')?.getAttribute('alt')).toBe(
-        'Spezialagentin Tanya — VERA 20 000 Online Cover'
+        'Spezialagentin Tanya — Titelbild für VERA 20 000 Online'
       );
       expect(document.querySelector('#vera-online-login-screen h2')?.textContent?.trim()).toBe('VERA 20 000 Online');
       app.setUiLang('zh-CN');
@@ -8112,6 +8118,7 @@ describe('Frontend regression suite', () => {
       expect(document.getElementById('vera-online-login-screen')).toBeNull();
       expect(document.getElementById('online-login-cover-art')).toBeNull();
       expect(document.getElementById('empty-lobby-refresh')).not.toBeNull();
+      expect(document.getElementById('empty-lobby-chat')).not.toBeNull();
       expect(document.getElementById('empty-lobby-create')).not.toBeNull();
       expect(document.getElementById('empty-lobby-qm')).not.toBeNull();
       expect(document.getElementById('empty-lobby-skirmish')).not.toBeNull();
@@ -8124,6 +8131,7 @@ describe('Frontend regression suite', () => {
       app.state.online.stats = null;
       app.state.online.maintenanceMessage = null;
       app.state.online.liveChannels = [];
+      app.state.online.liveMatches = [];
       mocks.isTauriRuntime.mockReturnValue(prevTauri);
     }
   });

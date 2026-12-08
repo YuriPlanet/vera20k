@@ -1375,7 +1375,7 @@ export const I18N: Record<UiLang, Translations> = {
       connectedWs: 'LIVE WS',
       connectedPoll: 'LIVE POLL',
       offlineLabel: 'OFFLINE',
-      serverUrlLabel: 'VERA 20 000 Online-Lobby-URL (Cloudflare)',
+      serverUrlLabel: 'Lobby-URL für VERA 20 000 Online (Cloudflare)',
       authTitle: 'VERA 20 000 Online — Cloudflare-Lobby v4',
       tabSignIn: 'Anmelden',
       tabRegister: 'Konto erstellen',
