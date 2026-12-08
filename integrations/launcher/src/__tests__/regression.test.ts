@@ -7661,4 +7661,71 @@ describe('Frontend regression suite', () => {
       mocks.isTauriRuntime.mockReturnValue(prevTauri);
     }
   });
+
+  it('wires the Orbital Credits Roll into empty Watch Live, Orbit View, Settings, and Command Palette', async () => {
+    const prevTauri = mocks.isTauriRuntime();
+    const prevMatches = app.state.online.liveMatches;
+    try {
+      mocks.isTauriRuntime.mockReturnValue(true);
+      app.state.online.connected = true;
+      app.state.online.liveMatches = [];
+      app.setUiLang('en');
+      app.setTopSection('multiplayer', 'watch');
+
+      // 1. Empty Watch Live state renders the Orbital Credits Broadcast showcase & Replays shortcut
+      expect(document.getElementById('watch-credits-showcase')).not.toBeNull();
+      expect(document.getElementById('watch-open-credits-btn')).not.toBeNull();
+      expect(document.getElementById('watch-open-replays-btn')).not.toBeNull();
+      expect(document.getElementById('watch-header-credits-btn')).not.toBeNull();
+
+      document.getElementById('watch-open-credits-btn')!.click();
+      expect(app.creditsRollController.isOpen()).toBe(true);
+      expect(document.body.classList.contains('credits-roll-active')).toBe(true);
+      expect(document.getElementById('credits-roll-overlay')?.textContent).toContain('hrusten');
+      expect(document.getElementById('credits-roll-overlay')?.textContent).toContain('Ares Contributors');
+      app.closeCreditsRoll();
+      expect(app.creditsRollController.isOpen()).toBe(false);
+
+      // Replays shortcut jumps cleanly to Replays
+      document.getElementById('watch-open-replays-btn')!.click();
+      expect(app.state.topSection).toBe('replays');
+      expect(app.state.subTab).toBe('replays');
+
+      // 2. Orbit View exposes #orbit-credits-btn and launches the credits roll cleanly
+      app.togglePlanetView();
+      expect(app.state.planetView).toBe(true);
+      const orbitCreditsBtn = document.getElementById('orbit-credits-btn') as HTMLButtonElement | null;
+      expect(orbitCreditsBtn).not.toBeNull();
+      orbitCreditsBtn!.click();
+      expect(app.creditsRollController.isOpen()).toBe(true);
+      app.closeCreditsRoll();
+      app.togglePlanetView();
+      expect(app.state.planetView).toBe(false);
+
+      // 3. Settings -> Launcher tab exposes #ln-open-credits-btn
+      app.openAccountModal('launcher');
+      const settingsCreditsBtn = document.getElementById('ln-open-credits-btn') as HTMLButtonElement | null;
+      expect(settingsCreditsBtn).not.toBeNull();
+      settingsCreditsBtn!.click();
+      expect(document.getElementById('modal-root')?.classList.contains('hidden')).toBe(true);
+      expect(app.creditsRollController.isOpen()).toBe(true);
+      app.closeCreditsRoll();
+
+      // 4. Command Palette includes the Orbital Credits Roll action
+      app.openCommandPalette();
+      const cmdBtns = [...document.querySelectorAll<HTMLButtonElement>('#cmd-list [data-cmd-pos]')];
+      const creditsCmd = cmdBtns.find((b) => b.textContent?.includes('Orbital Credits Roll'));
+      expect(creditsCmd).toBeTruthy();
+      creditsCmd!.click();
+      expect(app.creditsRollController.isOpen()).toBe(true);
+      app.closeCreditsRoll();
+    } finally {
+      app.closeCreditsRoll();
+      app.closeModal();
+      if (app.state.planetView) app.togglePlanetView();
+      app.state.online.liveMatches = prevMatches;
+      app.state.online.connected = false;
+      mocks.isTauriRuntime.mockReturnValue(prevTauri);
+    }
+  });
 });

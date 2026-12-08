@@ -109,6 +109,7 @@ export interface SettingsModalContext {
   onToggleMenuMusicExtraTracks?: (enabled: boolean) => void;
   onTestUiClickSound: () => void;
   onOpenExternalUrl: (url: string) => Promise<void>;
+  onOpenCredits?: () => void;
   onAfterSave?: () => void;
 }
 
@@ -866,6 +867,39 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
           }).join('')}
         </div>
       </div>
+
+      ${
+        ctx.onOpenCredits
+          ? `<div class="recessed-panel rounded-[2px] p-2.5 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div class="font-semibold text-white">${esc(
+                  L(
+                    'VERA20K Credits & Contributors',
+                    'VERA20K 制作人员与贡献者名单',
+                    'VERA20K-Abspann & Mitwirkende',
+                    'เครดิตและผู้ร่วมพัฒนา VERA20K',
+                    'Danh Sách Đóng Góp & Tác Giả VERA20K'
+                  )
+                )}</div>
+                <div class="text-[11px] text-[#8ab2dc]">${esc(
+                  L(
+                    'Watch the live orbital credits roll — every VERA20K contributor, active projects, Ares, Phobos, Kratos PP, NPatch, and soundtrack credits.',
+                    '观看轨道地球滚动制作人员名单 — 收录全部 VERA20K 贡献者、进行中项目以及 Ares、Phobos、Kratos PP、NPatch 与配乐署名。',
+                    'Sieh dir den orbitalen Abspann an — alle VERA20K-Mitwirkenden, aktive Arbeiten sowie Ares-, Phobos-, Kratos-PP-, NPatch- und Musik-Credits.',
+                    'รับชมเครดิตเหนือวงโคจร — รวมผู้ร่วมพัฒนา VERA20K ทุกคน งานที่กำลังทำ พร้อมเครดิต Ares, Phobos, Kratos PP, NPatch และเพลงประกอบ',
+                    'Xem danh sách đóng góp quỹ đạo — mọi thành viên VERA20K, phần việc đang làm cùng ghi công Ares, Phobos, Kratos PP, NPatch và nhạc nền.'
+                  )
+                )}</div>
+              </div>
+              <button id="ln-open-credits-btn" type="button" class="btn-amber h-8 px-3.5 rounded-[2px] text-xs font-bold uppercase cursor-pointer shrink-0 inline-flex items-center gap-1.5">
+                <span aria-hidden="true">▶</span>
+                <span>${esc(
+                  L('Watch Credits Roll', '观看制作人员名单', 'Abspann ansehen', 'ชมเครดิต', 'Xem Danh Sách')
+                )}</span>
+              </button>
+            </div>`
+          : ''
+      }
     `;
 
     const root = ctx.openModal(`
@@ -1347,6 +1381,11 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
         else ctx.toggleUiLang();
         render();
       });
+    });
+    root.querySelector('#ln-open-credits-btn')?.addEventListener('click', () => {
+      closed = true;
+      ctx.closeModal();
+      ctx.onOpenCredits?.();
     });
 
     // Footer actions
