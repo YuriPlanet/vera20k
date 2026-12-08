@@ -640,7 +640,8 @@ pub(super) fn steady_candidate(
 /// (`wake_slot`) to this entity's record, so `mark_resting_after_pass` and
 /// Phase 1 `parallel_ai` can skip re-evaluating `steady_candidate` until then.
 /// Never reads time-dependent clocks, hot columns, or external maps (`bombs`,
-/// `object_custom_sounds`, `hidden_occupation`, other entities).
+/// `object_custom_sounds`, `hidden_occupation`, other entities); the slave
+/// manager record it reads wakes the entity whenever it appears or leaves.
 fn steady_impossible(
     entity: &GameEntity,
     object: &ObjectType,

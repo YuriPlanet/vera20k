@@ -92,9 +92,9 @@ pub(super) fn quiet_candidate(
 /// `wake_slot`), so [`super::steady_ai::mark_resting_after_pass`] can skip
 /// loading its cold record on subsequent ticks while it remains steady.
 ///
-/// Only checks immutable type flags and state fields that cannot clear without
-/// a mutable hand-out to `entity` (never time-dependent fields or external
-/// stores such as `bombs`).
+/// Only checks immutable type flags, entity fields a hand-out clears, and the
+/// slave manager record, whose appearance or removal wakes the entity; never
+/// time-dependent fields or other external stores such as `bombs`.
 pub(super) fn quiet_impossible(
     entity: &GameEntity,
     object: &ObjectType,
