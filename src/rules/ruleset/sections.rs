@@ -453,6 +453,10 @@ pub struct GarrisonRules {
     /// InRange adds it, shifted to leptons, for an open-topped passenger
     /// (`0x006F72C8`).
     pub open_topped_range_bonus: i32,
+    /// Phobos `RulesExt::Global()->OpenTransport_DamageMultiplier`
+    /// (`[CombatDamage] OpenTransport.DamageMultiplier=`), default 1.0. The
+    /// passenger type's `OpenTransport.DamageMultiplier=` overrides it.
+    pub open_transport_damage_multiplier: f32,
 }
 
 impl Default for GarrisonRules {
@@ -466,6 +470,7 @@ impl Default for GarrisonRules {
             bunker_weapon_range_bonus: 2,
             open_topped_damage_multiplier: 1.0,
             open_topped_range_bonus: 2,
+            open_transport_damage_multiplier: 1.0,
         }
     }
 }
@@ -543,6 +548,12 @@ impl GarrisonRules {
             ),
             open_topped_range_bonus: section
                 .read_int("OpenToppedRangeBonus", d.open_topped_range_bonus),
+            open_transport_damage_multiplier: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_float(
+                    "OpenTransport.DamageMultiplier",
+                    d.open_transport_damage_multiplier,
+                )
+            }),
         }
     }
 }

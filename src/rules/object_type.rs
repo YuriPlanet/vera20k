@@ -710,20 +710,15 @@ pub struct ObjectType {
     health_bar_permanent_pip_scale: bool,
     /// Phobos `AttachEffect.AttachTypes`: authored `[AttachEffectTypes]`
     /// names, in list order.
-    #[cfg(feature = "phobos")]
     attach_effect_attach_types: Vec<String>,
     /// `AttachEffect.DurationOverrides`, paired with `attach_types` by index.
-    #[cfg(feature = "phobos")]
     attach_effect_duration_overrides: Vec<i32>,
     /// `AttachEffect.Delays`: re-creation delay after a natural end.
-    #[cfg(feature = "phobos")]
     attach_effect_delays: Vec<i32>,
     /// `AttachEffect.InitialDelays`: first attachment delay.
-    #[cfg(feature = "phobos")]
     attach_effect_initial_delays: Vec<i32>,
     /// `AttachEffect.RecreationDelays`: delay after a full removal; negative
     /// forbids re-creation.
-    #[cfg(feature = "phobos")]
     attach_effect_recreation_delays: Vec<i32>,
     /// Phobos `TechnoTypeExt::DigitalDisplay_Disable`.
     digital_display_disable: bool,
@@ -734,8 +729,28 @@ pub struct ObjectType {
     /// (`OpenTopped.UseTransportRangeModifiers=`); `None` inherits
     /// `[General]`. A passenger inside an `OpenTopped` transport with this
     /// set folds the transport's range modifiers instead of its own.
-    #[cfg(feature = "phobos")]
     open_topped_use_transport_range_modifiers: Option<bool>,
+    /// Phobos `TechnoTypeExt::OpenTopped_CheckTransportDisableWeapons`
+    /// (`OpenTopped.CheckTransportDisableWeapons=`); `None` inherits `[General]`.
+    /// A passenger in this open-topped transport cannot fire while the
+    /// transport's weapons are disabled.
+    open_topped_check_transport_disable_weapons: Option<bool>,
+    /// Phobos `BuildingTypeExt::BuildingOccupyDamageMult`
+    /// (`OccupyDamageMultiplier=`); `None` inherits
+    /// `[CombatDamage] OccupyDamageMultiplier=`.
+    occupy_damage_multiplier: Option<f32>,
+    /// Phobos `BuildingTypeExt::BuildingBunkerDamageMult`
+    /// (`BunkerDamageMultiplier=`); `None` inherits
+    /// `[CombatDamage] BunkerDamageMultiplier=`.
+    bunker_damage_multiplier: Option<f32>,
+    /// Phobos `TechnoTypeExt::OpenTopped_DamageMultiplier`
+    /// (`OpenTopped.DamageMultiplier=` on the transport); `None` inherits
+    /// `[CombatDamage] OpenToppedDamageMultiplier=`.
+    open_topped_damage_multiplier: Option<f32>,
+    /// Phobos `TechnoTypeExt::OpenTransport_DamageMultiplier`
+    /// (`OpenTransport.DamageMultiplier=` on the passenger); `None` inherits
+    /// `[CombatDamage] OpenTransport.DamageMultiplier=`.
+    open_transport_damage_multiplier: Option<f32>,
     /// Phobos `BuildingTypeExt::PlacementPreview` (`PlacementPreview=`),
     /// default true. The preview also needs the rules global and the client
     /// switch.
@@ -1416,16 +1431,13 @@ pub struct ObjectType {
     /// The full native `EliteAbilities=` byte array (`TechnoTypeClass+0x2AE`).
     pub elite_abilities: AbilityFlags,
     /// Phobos `TechnoTypeExt::ImmuneToCrit` (`ImmuneToCrit=`), default false.
-    #[cfg(feature = "phobos")]
     pub immune_to_crit: bool,
     /// Phobos `TechnoTypeExt::VeteranCritChance`; `None` inherits
     /// `[General] VeteranCritChance`. Read only when the firer's
     /// `CRITCHANCE` rank ability holds.
-    #[cfg(feature = "phobos")]
     pub veteran_crit_chance: Option<f64>,
     /// The five Phobos rank abilities read from the same
     /// `VeteranAbilities=`/`EliteAbilities=` lists as the stock array.
-    #[cfg(feature = "phobos")]
     pub phobos_abilities: crate::rules::phobos_crit::PhobosAbilityFlags,
     /// `SelfHealing=` (`TechnoTypeClass+0xD14`, `ReadBool` at `0x00714AE8`).
     /// A type with this set heals at every rank; otherwise the `SELF_HEAL`

@@ -296,18 +296,10 @@ impl Stat {
     }
 
     /// Whether an owner reads this property in this build: crits and
-    /// Phobos' Unkillable arm exist only where Phobos is compiled.
-    #[cfg(feature = "phobos")]
+    /// Phobos' Unkillable arm run in every build and decide at run time
+    /// (`RuleSet::phobos`), so every property has a reader.
     const fn wired(self) -> bool {
         true
-    }
-
-    #[cfg(not(feature = "phobos"))]
-    const fn wired(self) -> bool {
-        !matches!(
-            self,
-            Self::CritMultiplier | Self::CritExtraChance | Self::Unkillable
-        )
     }
 
     const fn unit(self) -> Unit {
@@ -370,10 +362,7 @@ impl Stat {
     fn phobos(self, entity: &GameEntity) -> f64 {
         let flag = |on: bool| if on { 1.0 } else { 0.0 };
         match self {
-            #[cfg(feature = "phobos")]
             Self::Firepower => entity.phobos_stat_multipliers().firepower,
-            #[cfg(not(feature = "phobos"))]
-            Self::Firepower => 1.0,
             Self::Armor => entity.phobos_armor_multiplier(),
             Self::Speed => entity.phobos_speed_multiplier(),
             Self::Rof => entity.phobos_rof_multiplier(),
@@ -581,7 +570,6 @@ impl GameEntity {
     }
 
     /// `Unkillable` from the active AttachEffects and the module modifiers.
-    #[cfg(feature = "phobos")]
     pub(crate) fn effect_unkillable(&self) -> bool {
         self.with_module_flag(Stat::Unkillable, self.phobos_unkillable())
     }
@@ -677,7 +665,6 @@ impl GameEntity {
 
     /// The module crit terms: the chance multiplier and the extra chance,
     /// or `None` when no modifier touches either.
-    #[cfg(feature = "phobos")]
     pub(crate) fn module_crit_terms(&self) -> Option<(f64, f64)> {
         let terms = self.module_terms()?;
         let multiplier = terms.applied(Stat::CritMultiplier, 1.0);

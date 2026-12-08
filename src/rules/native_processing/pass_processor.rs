@@ -391,7 +391,6 @@ impl RulesPassProcessor {
         // Phobos `AttachEffectTypeClass::LoadFromINI`'s `Read<true>` type
         // factories run before this pass's type bodies, so a WeaponType or
         // WarheadType only an AttachEffect key names is read in this pass.
-        #[cfg(feature = "phobos")]
         self.allocate_attach_effect_references(pass);
         // Phobos `RulesExt::LoadBeforeTypeData` runs
         // `InsigniaTypeClass::LoadFromINIList` before this pass's type bodies,
@@ -535,7 +534,6 @@ impl RulesPassProcessor {
         self.allocate_radiation_types(pass);
         self.allocate_shield_types(pass);
         self.allocate_digital_display_types(pass);
-        #[cfg(feature = "phobos")]
         self.allocate_attach_effect_types(pass);
         // Elevation and Wall contain no Type factories.
         self.allocate_audio_visual_references(pass, fixed_sounds);

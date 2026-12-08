@@ -34,9 +34,8 @@ pub(crate) mod cell_spread;
 pub(crate) mod combat_aoe;
 pub(crate) mod combat_targeting;
 pub mod combat_weapon;
-#[cfg(feature = "phobos")]
 pub(crate) mod crit;
-#[cfg(all(test, tests_sim_combat_a_c, feature = "phobos"))]
+#[cfg(all(test, tests_sim_combat_a_c))]
 mod crit_tests;
 pub(crate) mod damage;
 mod damage_incoming;
@@ -419,7 +418,6 @@ pub(crate) struct LogicProjectileCommit {
 /// zero-health, zero-strength object matches unconditionally. A positive
 /// health over a zero strength is the native `inf` and misses every finite
 /// bound.
-#[cfg(feature = "phobos")]
 pub(crate) fn health_in_threshold(health: i32, strength: i32, above: f64, below: f64) -> bool {
     if health == 0 && strength == 0 {
         return true;

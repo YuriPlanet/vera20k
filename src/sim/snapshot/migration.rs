@@ -212,6 +212,17 @@ const UPGRADE_CRATE_LIMIT: u32 = 0xECEB_F24E;
 // Older worlds had neither: they convert with the option off and no counts.
 const EXTRA_UPGRADE_CRATES: u32 = 0xCC5E_136F;
 
+// AttachEffect instances and their derived stat cache joined `Seldom`; saves
+// written before this writer have neither field and convert with an empty list
+// and identity multipliers.
+const PHOBOS_ATTACH_EFFECT: u32 = 0xE3A9_F9AE;
+
+// The combined writer stores AttachEffect instances beside Extra Upgrade Crates.
+const PHOBOS_ATTACH_EFFECT_AND_EXTRA_CRATES: u32 = 0xB868_EF26;
+
+/// An empty `AttachEffectList` as the codec writes it: one zero length.
+const EMPTY_ATTACH_EFFECT_LIST: &[u8] = &[0; 8];
+
 /// An unstarted `CdTimer` (StartTime -1, TimeLeft 0) as the codec writes it.
 /// The AutoDeath and PassengerDeletion clocks are bare timers, whose zero
 /// bytes would read as a countdown started at frame 0 and already over, so an
@@ -256,7 +267,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == EXTRA_UPGRADE_CRATES
+        && snapshot_layout() == PHOBOS_ATTACH_EFFECT_AND_EXTRA_CRATES
 }
 
 pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -429,6 +440,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
     // Added after the Upgrade Crate Limit: VERA's Extra Upgrade Crates.
     const EXTRA_CRATES_OPTION: (&str, &[&str]) = ("GameOptions", &["extra_upgrade_crates"]);
     const EXTRA_LEVELS: (&str, &[&str]) = ("CrateMultipliers", &["extra_levels"]);
+    // AttachEffect instances joined `Seldom` after the upgrade crate writer.
+    const PHOBOS_ATTACH_EFFECT_FIELDS: (&str, &[&str]) = ("Seldom", &["phobos_attach_effects"]);
     let absent_fields: &'static [_] = match source {
         V0_3_8_AND_0_3_9 | V0_4_0 => &[
             STORM_MORE,
@@ -489,6 +502,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PHOBOS_ATTACH_EFFECT_FIELDS,
         ],
         ALPHA_SHAPE_LISTENER => &[
             STORM_MORE,
@@ -548,6 +562,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PHOBOS_ATTACH_EFFECT_FIELDS,
         ],
         ALTERNATE_THEATER_ART => &[
             STORM_MORE,
@@ -606,6 +621,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PHOBOS_ATTACH_EFFECT_FIELDS,
         ],
         BRIDGE_DECK_AND_FLY_SPIN => &[
             STORM_MORE,
@@ -661,6 +677,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PHOBOS_ATTACH_EFFECT_FIELDS,
         ],
         HOUSE_DEGRADES => &[
             STORM_MORE,
@@ -715,6 +732,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PHOBOS_ATTACH_EFFECT_FIELDS,
         ],
         TS_ICE => &[
             STORM_MORE,
@@ -766,6 +784,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PHOBOS_ATTACH_EFFECT_FIELDS,
         ],
         TERRAIN_DENT => &[
             STORM_MORE,
@@ -816,6 +835,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PHOBOS_ATTACH_EFFECT_FIELDS,
         ],
         TS_LIMPETS => &[
             STORM_MORE,
@@ -864,6 +884,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PHOBOS_ATTACH_EFFECT_FIELDS,
         ],
         TS_ANIM_SOUNDS => &[
             STORM_MORE,
@@ -911,6 +932,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PHOBOS_ATTACH_EFFECT_FIELDS,
         ],
         KRATOS_FLH => &[
             STORM_MORE,
@@ -956,6 +978,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PHOBOS_ATTACH_EFFECT_FIELDS,
         ],
         TS_WEBS => &[
             STORM_MORE,
@@ -997,6 +1020,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PHOBOS_ATTACH_EFFECT_FIELDS,
         ],
         WASM_MODULES => &[
             STORM_MORE,
@@ -1039,6 +1063,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PHOBOS_ATTACH_EFFECT_FIELDS,
         ],
         ART_IMAGE_SWAP => &[
             STORM_MORE,
@@ -1079,6 +1104,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PHOBOS_ATTACH_EFFECT_FIELDS,
         ],
         MODULES_AND_IMAGE_SWAP => &[
             STORM_MORE,
@@ -1120,6 +1146,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PHOBOS_ATTACH_EFFECT_FIELDS,
         ],
         CONTROL_POINTS => &[
             STORM_MORE,
@@ -1160,6 +1187,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PHOBOS_ATTACH_EFFECT_FIELDS,
         ],
         NPATCH_INPUTS => &[
             STORM_MORE,
@@ -1201,6 +1229,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PHOBOS_ATTACH_EFFECT_FIELDS,
         ],
         MODULES_SWAP_AND_NPATCH => &[
             STORM_MORE,
@@ -1242,6 +1271,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PHOBOS_ATTACH_EFFECT_FIELDS,
         ],
         CONTROL_POINTS_SWAP_AND_NPATCH => &[
             STORM_MORE,
@@ -1281,6 +1311,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PHOBOS_ATTACH_EFFECT_FIELDS,
         ],
         CLIENT_MESSAGES => &[
             STORM_MORE,
@@ -1319,6 +1350,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PHOBOS_ATTACH_EFFECT_FIELDS,
         ],
         HELD_ANIMS => &[
             STORM_MORE,
@@ -1357,6 +1389,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PHOBOS_ATTACH_EFFECT_FIELDS,
         ],
         HELD_DOORS => &[
             STORM_MORE,
@@ -1395,6 +1428,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PHOBOS_ATTACH_EFFECT_FIELDS,
         ],
         HELD_IMAGES => &[
             STORM_MORE,
@@ -1432,6 +1466,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PHOBOS_ATTACH_EFFECT_FIELDS,
         ],
         DRIVER_POLICY => &[
             STORM_MORE,
@@ -1468,6 +1503,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PHOBOS_ATTACH_EFFECT_FIELDS,
         ],
         SHARED_WARP_OUT => &[
             STORM_MORE,
@@ -1503,6 +1539,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PHOBOS_ATTACH_EFFECT_FIELDS,
         ],
         NPATCH_SETTING => &[
             STORM_MORE,
@@ -1542,6 +1579,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PHOBOS_ATTACH_EFFECT_FIELDS,
         ],
         NPATCH_SETTING_AND_SHARED_WARP_OUT => &[
             STORM_MORE,
@@ -1575,6 +1613,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PHOBOS_ATTACH_EFFECT_FIELDS,
         ],
         HOUSE_PRODUCTION_AND_SENSOR_CENTERS => &[
             STORM_MORE,
@@ -1604,6 +1643,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PHOBOS_ATTACH_EFFECT_FIELDS,
         ],
         NO_HARVESTER_AUTO_ATTACK | SPARSE_BUILDING_FACTS | WORLD_MAP => &[
             STORM_MORE,
@@ -1632,6 +1672,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PHOBOS_ATTACH_EFFECT_FIELDS,
         ],
         STORM_INSTANCES => &[
             NPATCH_DEPOSIT,
@@ -1659,6 +1700,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PHOBOS_ATTACH_EFFECT_FIELDS,
         ],
         NPATCH_SENSOR_DEPOSIT => &[
             HOUSE_AI,
@@ -1685,6 +1727,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PHOBOS_ATTACH_EFFECT_FIELDS,
         ],
         VERA_AI_PROFILE | BUNKER_AIR => &[
             HOUSE_COMMANDER,
@@ -1710,6 +1753,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PHOBOS_ATTACH_EFFECT_FIELDS,
         ],
         VERA_AI_COMMANDER => &[
             PHOBOS_KEYS,
@@ -1734,6 +1778,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PHOBOS_ATTACH_EFFECT_FIELDS,
         ],
         RA2_BUILDING_DROP => &[
             HOUSE_COMMANDER,
@@ -1758,6 +1803,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PHOBOS_ATTACH_EFFECT_FIELDS,
         ],
         COMMANDER_AND_BUILDING_DROP => &[
             PHOBOS_KEYS,
@@ -1781,6 +1827,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PHOBOS_ATTACH_EFFECT_FIELDS,
         ],
         PHOBOS_INPUTS | COMMANDER_FACTORY_ORDERS => &[
             NPATCH_SIDE_FIELDS,
@@ -1803,6 +1850,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PHOBOS_ATTACH_EFFECT_FIELDS,
         ],
         NPATCH_SIDE_FEATURES
         | COMMANDER_ORDERS_AND_NPATCH_SIDES
@@ -1827,6 +1875,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PHOBOS_ATTACH_EFFECT_FIELDS,
         ],
         RA2_BASE_DEFENSE_AND_MANAGER_STORES => &[
             AIRSTRIKE_MARKER,
@@ -1846,6 +1895,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PHOBOS_ATTACH_EFFECT_FIELDS,
         ],
         RA2_BASE_DEFENSE => &[
             AIRSTRIKE_MARKER,
@@ -1865,6 +1915,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PHOBOS_ATTACH_EFFECT_FIELDS,
         ],
         PHOBOS_AIRSTRIKE_MARKER => &[
             PHOBOS_ALTERNATE_FLH_OFFSETS,
@@ -1883,6 +1934,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PHOBOS_ATTACH_EFFECT_FIELDS,
         ],
         RADIATION_SITE_IDS => &[
             AUTO_DEATH_FIELDS,
@@ -1896,6 +1948,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PHOBOS_ATTACH_EFFECT_FIELDS,
         ],
         PHOBOS_ALTERNATE_FLH => &[
             RADIATION_WIRE_FIELDS,
@@ -1913,6 +1966,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PHOBOS_ATTACH_EFFECT_FIELDS,
         ],
         AUTO_DEATH_AND_PASSENGER_DELETION => &[
             PHOBOS_FORCE_FIELDS,
@@ -1921,14 +1975,22 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PHOBOS_ATTACH_EFFECT_FIELDS,
         ],
         PHOBOS_MOVE_TEAM_STATE => &[
             UPGRADE_LIMIT_OPTION,
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PHOBOS_ATTACH_EFFECT_FIELDS,
         ],
-        UPGRADE_CRATE_LIMIT => &[EXTRA_CRATES_OPTION, EXTRA_LEVELS],
+        UPGRADE_CRATE_LIMIT => &[
+            EXTRA_CRATES_OPTION,
+            EXTRA_LEVELS,
+            PHOBOS_ATTACH_EFFECT_FIELDS,
+        ],
+        EXTRA_UPGRADE_CRATES => &[PHOBOS_ATTACH_EFFECT_FIELDS],
+        PHOBOS_ATTACH_EFFECT => &[EXTRA_CRATES_OPTION, EXTRA_LEVELS],
         _ => return None,
     };
     Some(save_codec::PreviousLayout {
@@ -1936,6 +1998,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         absent_fills: &[
             ("Seldom", "auto_death_timer", UNSTARTED_TIMER),
             ("Seldom", "passenger_deletion_timer", UNSTARTED_TIMER),
+            ("Seldom", "phobos_attach_effects", EMPTY_ATTACH_EFFECT_LIST),
         ],
         // Six manager caches lived on GameEntity until the manager-store
         // writer moved them into the envelope block.
@@ -1948,7 +2011,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_ALTERNATE_FLH
             | AUTO_DEATH_AND_PASSENGER_DELETION
             | PHOBOS_MOVE_TEAM_STATE
-            | UPGRADE_CRATE_LIMIT => &[],
+            | UPGRADE_CRATE_LIMIT
+            | EXTRA_UPGRADE_CRATES
+            | PHOBOS_ATTACH_EFFECT => &[],
             _ => &[(
                 "GameEntity",
                 &[
@@ -1982,7 +2047,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | AUTO_DEATH_AND_PASSENGER_DELETION
             | NPATCH_SIDE_FEATURES
             | PHOBOS_MOVE_TEAM_STATE
-            | UPGRADE_CRATE_LIMIT => &[],
+            | UPGRADE_CRATE_LIMIT
+            | EXTRA_UPGRADE_CRATES
+            | PHOBOS_ATTACH_EFFECT => &[],
             _ => &[("WeaponSlot", "BunkerAir")],
         },
     })
@@ -2011,7 +2078,9 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     // from its own bytes, so drop that state before this decode can add to it.
     crate::sim::game_entity::clear_legacy_bomb_decode();
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != EXTRA_UPGRADE_CRATES {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
+        || target != PHOBOS_ATTACH_EFFECT_AND_EXTRA_CRATES
+    {
         return Err(MigrationError::UnsupportedTarget(target));
     }
 
@@ -2223,7 +2292,7 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), EXTRA_UPGRADE_CRATES);
+        assert_eq!(snapshot_layout(), PHOBOS_ATTACH_EFFECT_AND_EXTRA_CRATES);
     }
 
     #[test]
@@ -2285,16 +2354,16 @@ mod tests {
                 ("CrateMultipliers", &["levels"][..]),
                 ("GameOptions", &["extra_upgrade_crates"][..]),
                 ("CrateMultipliers", &["extra_levels"][..]),
+                ("Seldom", &["phobos_attach_effects"][..]),
             ]
         );
         assert!(previous.removed_fields.is_empty());
     }
 
-    /// The Phobos team-target and move writer lacks only the upgrade crate
-    /// options: the option and the objects' counts, which convert off and
-    /// empty.
+    /// The Phobos team-target and move writer lacks the upgrade crate options
+    /// and the AttachEffect list: they convert off/empty.
     #[test]
-    fn the_previous_phobos_move_writer_lacks_only_the_upgrade_crate_options() {
+    fn the_previous_phobos_move_writer_lacks_the_upgrade_and_attach_effect_fields() {
         let previous = previous_layout(PHOBOS_MOVE_TEAM_STATE).unwrap();
         assert_eq!(
             previous.absent_fields,
@@ -2303,24 +2372,37 @@ mod tests {
                 ("CrateMultipliers", &["levels"][..]),
                 ("GameOptions", &["extra_upgrade_crates"][..]),
                 ("CrateMultipliers", &["extra_levels"][..]),
+                ("Seldom", &["phobos_attach_effects"][..]),
             ]
         );
         assert!(previous.removed_fields.is_empty());
         assert!(previous.absent_variants.is_empty());
     }
 
-    /// The Upgrade Crate Limit writer lacks only the later upgrade options:
-    /// the option and the objects' extra counts, which convert off and
-    /// empty.
+    /// The Upgrade Crate Limit writer lacks the later upgrade options and the
+    /// AttachEffect list: they convert off/empty.
     #[test]
-    fn the_previous_upgrade_crate_limit_writer_lacks_only_the_later_upgrade_options() {
+    fn the_previous_upgrade_crate_limit_writer_lacks_later_fields() {
         let previous = previous_layout(UPGRADE_CRATE_LIMIT).unwrap();
         assert_eq!(
             previous.absent_fields,
             &[
                 ("GameOptions", &["extra_upgrade_crates"][..]),
                 ("CrateMultipliers", &["extra_levels"][..]),
+                ("Seldom", &["phobos_attach_effects"][..]),
             ]
+        );
+        assert!(previous.removed_fields.is_empty());
+        assert!(previous.absent_variants.is_empty());
+    }
+
+    /// The Extra Upgrade Crates writer lacks only the AttachEffect list.
+    #[test]
+    fn the_previous_extra_upgrade_crates_writer_lacks_only_the_attach_effect_list() {
+        let previous = previous_layout(EXTRA_UPGRADE_CRATES).unwrap();
+        assert_eq!(
+            previous.absent_fields,
+            &[("Seldom", &["phobos_attach_effects"][..])]
         );
         assert!(previous.removed_fields.is_empty());
         assert!(previous.absent_variants.is_empty());
@@ -2377,6 +2459,7 @@ mod tests {
                 ("CrateMultipliers", &["levels"][..]),
                 ("GameOptions", &["extra_upgrade_crates"][..]),
                 ("CrateMultipliers", &["extra_levels"][..]),
+                ("Seldom", &["phobos_attach_effects"][..]),
             ]
         );
         assert!(previous.removed_fields.is_empty());
@@ -2604,6 +2687,7 @@ mod tests {
                     ("CrateMultipliers", &["levels"][..]),
                     ("GameOptions", &["extra_upgrade_crates"][..]),
                     ("CrateMultipliers", &["extra_levels"][..]),
+                    ("Seldom", &["phobos_attach_effects"][..]),
                 ]
             );
             assert!(previous.removed_fields.is_empty());
@@ -2692,6 +2776,7 @@ mod tests {
                 ("CrateMultipliers", &["levels"][..]),
                 ("GameOptions", &["extra_upgrade_crates"][..]),
                 ("CrateMultipliers", &["extra_levels"][..]),
+                ("Seldom", &["phobos_attach_effects"][..]),
             ]
         );
         assert!(previous.removed_fields.is_empty());
@@ -2731,7 +2816,7 @@ mod tests {
             let mut updated = original.to_vec();
             migrate(&mut updated).unwrap();
             let migrated = GameSnapshot::read_preamble(&updated).unwrap();
-            assert_eq!(migrated.layout, EXTRA_UPGRADE_CRATES);
+            assert_eq!(migrated.layout, PHOBOS_ATTACH_EFFECT_AND_EXTRA_CRATES);
             GameSnapshot::load_with_resources(&updated).unwrap();
         });
     }
@@ -2783,7 +2868,8 @@ mod tests {
                 "GameOptions",
                 "CrateMultipliers",
                 "GameOptions",
-                "CrateMultipliers"
+                "CrateMultipliers",
+                "Seldom"
             ]
         );
         // A Building stamps all six facts; nesting them one struct deeper
@@ -2816,7 +2902,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != EXTRA_UPGRADE_CRATES
+            || snapshot_layout() != PHOBOS_ATTACH_EFFECT_AND_EXTRA_CRATES
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;

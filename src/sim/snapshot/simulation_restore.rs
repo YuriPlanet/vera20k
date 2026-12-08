@@ -620,6 +620,9 @@ impl Simulation {
             validate_factory_country_references(&self.substrate.entities, &self.houses, rules)
                 .map_err(|reason| SnapshotRestoreError::InvalidFactoryCountry { reason })?;
         }
+        if rules.phobos() {
+            self.rebuild_phobos_stat_multipliers(rules);
+        }
         self.validate_disk_lasers_after_restore(rules)
             .map_err(
                 |(object_id, reason)| SnapshotRestoreError::InvalidDiskLaserState {

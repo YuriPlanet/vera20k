@@ -103,29 +103,21 @@ pub struct CountryRules {
     pub wall_owner: bool,
     /// Phobos `AttachEffect.AttachTypes` on a country.
     ///
-    /// RESIDUAL: read but not attached. Phobos `TechnoExt::InitializeAttachEffects`
-    /// (`Body.Internal.cpp:157`) attaches the owner country's list to every
-    /// created techno as an outside effect whose source is the techno itself,
-    /// and `HouseClass` owner change (`House/Hooks.cpp:353`) attaches the new
-    /// country's list under `AttachEffect.AttachOnOwnerChange`. VERA's
-    /// `AttachSource` holds only a warhead source, so a country that sets
-    /// the list gives its objects none of those effects.
-    #[cfg(feature = "phobos")]
+    /// Phobos `TechnoExt::InitializeAttachEffects` (`Body.Internal.cpp:157`)
+    /// attaches the owner country's list to every created techno as the type's
+    /// own list is (a self-owned effect), and `HouseClass` owner change
+    /// (`House/Hooks.cpp:353`) attaches the new country's list under
+    /// `AttachEffect.AttachOnOwnerChange`.
     pub attach_effect_attach_types: Vec<String>,
     /// `AttachEffect.DurationOverrides`, paired by index.
-    #[cfg(feature = "phobos")]
     pub attach_effect_duration_overrides: Vec<i32>,
     /// `AttachEffect.Delays`, paired by index.
-    #[cfg(feature = "phobos")]
     pub attach_effect_delays: Vec<i32>,
     /// `AttachEffect.InitialDelays`, paired by index.
-    #[cfg(feature = "phobos")]
     pub attach_effect_initial_delays: Vec<i32>,
     /// `AttachEffect.RecreationDelays`, paired by index.
-    #[cfg(feature = "phobos")]
     pub attach_effect_recreation_delays: Vec<i32>,
     /// `AttachEffect.AttachOnOwnerChange`; `None` inherits `[General]`.
-    #[cfg(feature = "phobos")]
     pub attach_effect_attach_on_owner_change: Option<bool>,
     /// HouseType+148: ReadDouble511D0B -> FSTP float511D10, default1.0.
     /// Both base and purifier deposits read these exact retained float bits.
@@ -274,17 +266,11 @@ impl Default for CountryRules {
             multiplay: false,
             multiplay_passive: false,
             wall_owner: true,
-            #[cfg(feature = "phobos")]
             attach_effect_attach_types: Vec::new(),
-            #[cfg(feature = "phobos")]
             attach_effect_duration_overrides: Vec::new(),
-            #[cfg(feature = "phobos")]
             attach_effect_delays: Vec::new(),
-            #[cfg(feature = "phobos")]
             attach_effect_initial_delays: Vec::new(),
-            #[cfg(feature = "phobos")]
             attach_effect_recreation_delays: Vec::new(),
-            #[cfg(feature = "phobos")]
             attach_effect_attach_on_owner_change: None,
             income_mult: NativeF32Bits::ONE,
             armor_infantry_mult: 1.0,
@@ -323,37 +309,43 @@ impl CountryRules {
             multiplay: section.read_bool("Multiplay", Self::default().multiplay),
             multiplay_passive: section.read_bool("MultiplayPassive", false),
             wall_owner: section.read_bool("WallOwner", true),
-            #[cfg(feature = "phobos")]
-            attach_effect_attach_types: section
-                .read_list("AttachEffect.AttachTypes", 0x800)
-                .map(|tokens| {
-                    tokens
-                        .into_iter()
-                        .map(|token| token.trim().to_owned())
-                        .collect()
-                })
-                .unwrap_or_default(),
-            #[cfg(feature = "phobos")]
-            attach_effect_duration_overrides: section
-                .read_int_list("AttachEffect.DurationOverrides")
-                .unwrap_or_default(),
-            #[cfg(feature = "phobos")]
-            attach_effect_delays: section
-                .read_int_list("AttachEffect.Delays")
-                .unwrap_or_default(),
-            #[cfg(feature = "phobos")]
-            attach_effect_initial_delays: section
-                .read_int_list("AttachEffect.InitialDelays")
-                .unwrap_or_default(),
-            #[cfg(feature = "phobos")]
-            attach_effect_recreation_delays: section
-                .read_int_list("AttachEffect.RecreationDelays")
-                .unwrap_or_default(),
-            #[cfg(feature = "phobos")]
-            attach_effect_attach_on_owner_change: section.read_phobos_nullable_bool(
-                "AttachEffect.AttachOnOwnerChange",
-                Self::default().attach_effect_attach_on_owner_change,
-            ),
+            attach_effect_attach_types: crate::rules::phobos_switch::phobos_read(|| {
+                section
+                    .read_list("AttachEffect.AttachTypes", 0x800)
+                    .map(|tokens| {
+                        tokens
+                            .into_iter()
+                            .map(|token| token.trim().to_owned())
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            }),
+            attach_effect_duration_overrides: crate::rules::phobos_switch::phobos_read(|| {
+                section
+                    .read_int_list("AttachEffect.DurationOverrides")
+                    .unwrap_or_default()
+            }),
+            attach_effect_delays: crate::rules::phobos_switch::phobos_read(|| {
+                section
+                    .read_int_list("AttachEffect.Delays")
+                    .unwrap_or_default()
+            }),
+            attach_effect_initial_delays: crate::rules::phobos_switch::phobos_read(|| {
+                section
+                    .read_int_list("AttachEffect.InitialDelays")
+                    .unwrap_or_default()
+            }),
+            attach_effect_recreation_delays: crate::rules::phobos_switch::phobos_read(|| {
+                section
+                    .read_int_list("AttachEffect.RecreationDelays")
+                    .unwrap_or_default()
+            }),
+            attach_effect_attach_on_owner_change: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool(
+                    "AttachEffect.AttachOnOwnerChange",
+                    Self::default().attach_effect_attach_on_owner_change,
+                )
+            }),
             // IncomeMult is a raw multiplier (NOT a percent). Round in f64 to avoid f32
             // drift; absent -> the neutral 1.0 (stock).
             // HouseTypeClass::ReadINI stores these as floats (`FSTP dword` at
@@ -1111,7 +1103,6 @@ pub struct RuleSet {
     pub shield_globals: crate::rules::phobos_shields::ShieldGlobals,
     /// Phobos crit defaults: `[CombatDamage] Crit.*` and `[General]
     /// VeteranCritChance`.
-    #[cfg(feature = "phobos")]
     pub crit_globals: crate::rules::phobos_crit::CritGlobals,
     /// Phobos Iron Curtain / Force Shield organics, tint and deploy settings.
     #[cfg(feature = "phobos")]
@@ -1126,10 +1117,8 @@ pub struct RuleSet {
     /// default lists and `DigitalDisplay.Health.FakeAtDisguise`.
     pub digital_display_globals: crate::rules::digital_display::DigitalDisplayGlobals,
     /// Phobos `[AttachEffectTypes]` catalog, retained across Rules passes.
-    #[cfg(feature = "phobos")]
     pub attach_effect_types: crate::rules::attach_effect::AttachEffectTypeCatalog,
     /// Phobos AttachEffect globals (`[General]`).
-    #[cfg(feature = "phobos")]
     pub attach_effect_globals: crate::rules::attach_effect::AttachEffectGlobals,
     /// Phobos placement preview globals (`[AudioVisual] PlacementPreview*`).
     #[cfg(feature = "phobos")]

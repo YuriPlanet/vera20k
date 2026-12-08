@@ -800,7 +800,6 @@ impl Simulation {
         // therefore precedes the hooks inside that body; the Ares extension's
         // relative position is unobserved and kept as the AttachEffect branch
         // had it.
-        #[cfg(feature = "phobos")]
         self.limbo_phobos_attach_effects(
             stable_id,
             context.rules(),

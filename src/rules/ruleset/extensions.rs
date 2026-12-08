@@ -249,7 +249,6 @@ impl RuleSet {
     }
 
     /// Phobos crit defaults (`[CombatDamage]`/`[General]`).
-    #[cfg(feature = "phobos")]
     pub fn crit_globals(&self) -> &crate::rules::phobos_crit::CritGlobals {
         &self.crit_globals
     }
@@ -262,22 +261,52 @@ impl RuleSet {
     }
 
     /// Phobos `[AttachEffectTypes]` catalog.
-    #[cfg(feature = "phobos")]
     pub fn attach_effect_types(&self) -> &crate::rules::attach_effect::AttachEffectTypeCatalog {
         &self.attach_effect_types
     }
 
     /// Phobos AttachEffect `[General]` switches.
-    #[cfg(feature = "phobos")]
     pub fn attach_effect_globals(&self) -> &crate::rules::attach_effect::AttachEffectGlobals {
         &self.attach_effect_globals
     }
 
     /// Phobos `AttachEffect.AttachTypes` authored on a country/house type.
-    #[cfg(feature = "phobos")]
     pub fn country_attach_effect_types(&self, id: &str) -> &[String] {
         self.country_rules(id)
             .map_or(&[], |country| country.attach_effect_attach_types.as_slice())
+    }
+
+    /// Phobos `AttachEffect.DurationOverrides` authored on a country.
+    pub fn country_attach_effect_duration_overrides(&self, id: &str) -> &[i32] {
+        self.country_rules(id).map_or(&[], |country| {
+            country.attach_effect_duration_overrides.as_slice()
+        })
+    }
+
+    /// Phobos `AttachEffect.Delays` authored on a country.
+    pub fn country_attach_effect_delays(&self, id: &str) -> &[i32] {
+        self.country_rules(id)
+            .map_or(&[], |country| country.attach_effect_delays.as_slice())
+    }
+
+    /// Phobos `AttachEffect.InitialDelays` authored on a country.
+    pub fn country_attach_effect_initial_delays(&self, id: &str) -> &[i32] {
+        self.country_rules(id).map_or(&[], |country| {
+            country.attach_effect_initial_delays.as_slice()
+        })
+    }
+
+    /// Phobos `AttachEffect.RecreationDelays` authored on a country.
+    pub fn country_attach_effect_recreation_delays(&self, id: &str) -> &[i32] {
+        self.country_rules(id).map_or(&[], |country| {
+            country.attach_effect_recreation_delays.as_slice()
+        })
+    }
+
+    /// Phobos `AttachEffect.AttachOnOwnerChange` authored on a country.
+    pub fn country_attach_effect_attach_on_owner_change(&self, id: &str) -> Option<bool> {
+        self.country_rules(id)
+            .and_then(|country| country.attach_effect_attach_on_owner_change)
     }
 
     /// Phobos DigitalDisplay globals (`[AudioVisual]`).

@@ -2211,7 +2211,7 @@ pub(crate) fn spawn_named_anim<'k>(
 
 /// The type's effective End and LoopEnd, or `None` when its ART body was read
 /// but no SHP frame count was bound.
-pub(super) fn effective_bounds(config: &AnimTypeRuntimeConfig) -> Option<(i32, i32)> {
+pub(crate) fn effective_bounds(config: &AnimTypeRuntimeConfig) -> Option<(i32, i32)> {
     if !config.art_body_read {
         return Some((config.end, config.loop_end));
     }
