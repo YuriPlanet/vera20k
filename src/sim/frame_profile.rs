@@ -39,6 +39,12 @@ pub(crate) struct FrameClock {
 
 impl FrameClock {
     pub(crate) fn start() -> Self {
+        #[cfg(feature = "unit-ai-split")]
+        {
+            crate::sim::world::hash_profile::set_active(true);
+            crate::sim::world::per_cell_profile::set_active(true);
+            crate::sim::world::unit_ai_profile::set_active(true);
+        }
         let now = Instant::now();
         Self {
             started: now,
@@ -100,8 +106,22 @@ impl FrameClock {
         self.particles
     }
 
-    pub(crate) fn finish(self) -> (FramePhases, Duration) {
-        (self.phases, self.previous.duration_since(self.started))
+    pub(crate) fn finish(mut self) -> (FramePhases, Duration) {
+        (
+            std::mem::take(&mut self.phases),
+            self.previous.duration_since(self.started),
+        )
+    }
+}
+
+impl Drop for FrameClock {
+    fn drop(&mut self) {
+        #[cfg(feature = "unit-ai-split")]
+        {
+            crate::sim::world::hash_profile::set_active(false);
+            crate::sim::world::per_cell_profile::set_active(false);
+            crate::sim::world::unit_ai_profile::set_active(false);
+        }
     }
 }
 
@@ -407,6 +427,12 @@ impl FrameProfile {
     /// Start a fresh match's accounting.
     pub fn reset(&mut self) {
         *self = Self::default();
+        #[cfg(feature = "unit-ai-split")]
+        {
+            crate::sim::world::hash_profile::reset();
+            crate::sim::world::per_cell_profile::reset();
+            crate::sim::world::unit_ai_profile::reset();
+        }
     }
 
     /// Completed frame calls measured so far, including a terminal frame.

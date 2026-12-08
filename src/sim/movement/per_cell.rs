@@ -172,20 +172,36 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> Result<bool, FrameAdvanceError> {
-        match self
+        let category = self
             .substrate
             .entities
             .get(id)
-            .map(|entity| entity.category())
-        {
+            .map(|entity| entity.category());
+        #[cfg(feature = "unit-ai-split")]
+        if category.is_some() && reason == PerCellReason::Arrival {
+            crate::sim::world::per_cell_profile::count_arrival();
+        }
+        match category {
             Some(EntityCategory::Unit) => {
+                #[cfg(feature = "unit-ai-split")]
+                let _unit_guard = crate::sim::world::per_cell_profile::Guard::new(
+                    crate::sim::world::per_cell_profile::UNIT,
+                );
                 self.unit_per_cell_process(id, reason, rules, registry, effects);
                 Ok(false)
             }
             Some(EntityCategory::Infantry) => {
+                #[cfg(feature = "unit-ai-split")]
+                let _infantry_guard = crate::sim::world::per_cell_profile::Guard::new(
+                    crate::sim::world::per_cell_profile::INFANTRY,
+                );
                 self.infantry_per_cell_process(id, reason, rules, registry, effects)
             }
             Some(_) => {
+                #[cfg(feature = "unit-ai-split")]
+                let _foot_guard = crate::sim::world::per_cell_profile::Guard::new(
+                    crate::sim::world::per_cell_profile::FOOT,
+                );
                 self.foot_per_cell_process(id, reason, rules, registry, effects);
                 Ok(false)
             }
@@ -773,6 +789,8 @@ impl Simulation {
                 crusher_mover_facts.regular_crusher(),
                 crusher_mover_facts.omni_crusher(),
             );
+            #[cfg(feature = "unit-ai-split")]
+            crate::sim::world::per_cell_profile::count_crush_test();
             if !super::bump_crush::crushes(
                 victim,
                 &self.substrate.entities,
@@ -2407,6 +2425,10 @@ impl Simulation {
         if reason != PerCellReason::Arrival {
             return;
         }
+        #[cfg(feature = "unit-ai-split")]
+        let _foot_body_guard = crate::sim::world::per_cell_profile::Guard::new(
+            crate::sim::world::per_cell_profile::FOOT_BODY,
+        );
         // Ares 3.0 10049280 (hook 0x4D85E4): tiberium damage first; a Foot it
         // kills leaves the whole call (0x4D8F29), Techno tail included.
         let ares = rules.ares_form();
