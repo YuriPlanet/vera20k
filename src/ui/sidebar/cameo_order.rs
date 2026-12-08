@@ -395,7 +395,7 @@ impl CameoStrips {
     /// pass later. The record is keyed by cameo identity and every consumer
     /// reads it through a retained entry, so it stays inert until that entry
     /// arrives — and then it is the clock the press would have drawn.
-    pub(crate) fn start_request_before_retention(
+    pub fn start_request_before_retention(
         &mut self,
         id: CameoId,
         now: i32,

@@ -256,7 +256,7 @@ impl FireEstimate {
 /// Native NavalTargeting selector for a techno on water. A prospective
 /// answer is not the full SelectWeapon/GetFireError sequence: native live
 /// admission still decides the actual legal attack. -1 means no water slot.
-pub(crate) fn naval_targeting_slot(obj:&ObjectType,target:&ObjectType,submerged:bool)->i32 {
+pub fn naval_targeting_slot(obj:&ObjectType,target:&ObjectType,submerged:bool)->i32 {
     match obj.naval_targeting {
         // Default: anything surfaced is fair game; a submerged sub is not.
         0 => {
