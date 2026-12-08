@@ -49,4 +49,10 @@
     <string name="hud_send">Skicka</string>
     <string name="hud_camera">Panorera kamera</string>
     <string name="hud_money">$%1$,d</string>
+    <string name="hud_menu_build_1">Bygg 1</string>
+    <string name="hud_menu_build_5">Bygg 5</string>
+    <string name="hud_menu_build_10">Bygg 10</string>
+    <string name="hud_menu_endless">Bygg oändligt</string>
+    <string name="hud_menu_hold">Pausa</string>
+    <string name="hud_menu_cancel">Avbryt alla</string>
 </resources>

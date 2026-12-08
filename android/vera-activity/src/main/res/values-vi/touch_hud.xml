@@ -49,4 +49,10 @@
     <string name="hud_send">Gửi</string>
     <string name="hud_camera">Di chuyển camera</string>
     <string name="hud_money">$%1$,d</string>
+    <string name="hud_menu_build_1">Xây 1</string>
+    <string name="hud_menu_build_5">Xây 5</string>
+    <string name="hud_menu_build_10">Xây 10</string>
+    <string name="hud_menu_endless">Xây liên tục</string>
+    <string name="hud_menu_hold">Tạm dừng</string>
+    <string name="hud_menu_cancel">Hủy tất cả</string>
 </resources>

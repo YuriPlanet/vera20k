@@ -49,4 +49,10 @@
     <string name="hud_send">Gönder</string>
     <string name="hud_camera">Kamerayı kaydır</string>
     <string name="hud_money">$%1$,d</string>
+    <string name="hud_menu_build_1">1 üret</string>
+    <string name="hud_menu_build_5">5 üret</string>
+    <string name="hud_menu_build_10">10 üret</string>
+    <string name="hud_menu_endless">Sürekli üret</string>
+    <string name="hud_menu_hold">Beklet</string>
+    <string name="hud_menu_cancel">Tümünü iptal et</string>
 </resources>

@@ -11,6 +11,7 @@ pub mod android_stylus;
 pub(crate) mod autoload;
 pub(crate) mod smart_command;
 pub(crate) mod build_repeat;
+pub(crate) mod cameo_menu;
 pub(crate) mod camera;
 pub(crate) mod chat;
 pub(crate) mod commands;

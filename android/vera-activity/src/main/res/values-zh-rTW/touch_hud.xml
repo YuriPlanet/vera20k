@@ -49,4 +49,10 @@
     <string name="hud_send">傳送</string>
     <string name="hud_camera">移動視野</string>
     <string name="hud_money">$%1$,d</string>
+    <string name="hud_menu_build_1">建造 1 個</string>
+    <string name="hud_menu_build_5">建造 5 個</string>
+    <string name="hud_menu_build_10">建造 10 個</string>
+    <string name="hud_menu_endless">無限建造</string>
+    <string name="hud_menu_hold">暫停</string>
+    <string name="hud_menu_cancel">全部取消</string>
 </resources>

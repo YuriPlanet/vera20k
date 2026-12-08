@@ -49,4 +49,10 @@
     <string name="hud_send">보내기</string>
     <string name="hud_camera">카메라 이동</string>
     <string name="hud_money">$%1$,d</string>
+    <string name="hud_menu_build_1">1개 생산</string>
+    <string name="hud_menu_build_5">5개 생산</string>
+    <string name="hud_menu_build_10">10개 생산</string>
+    <string name="hud_menu_endless">무한 생산</string>
+    <string name="hud_menu_hold">보류</string>
+    <string name="hud_menu_cancel">모두 취소</string>
 </resources>

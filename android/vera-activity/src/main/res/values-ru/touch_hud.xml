@@ -49,4 +49,10 @@
     <string name="hud_send">Отправить</string>
     <string name="hud_camera">Переместить камеру</string>
     <string name="hud_money">$%1$,d</string>
+    <string name="hud_menu_build_1">Построить 1</string>
+    <string name="hud_menu_build_5">Построить 5</string>
+    <string name="hud_menu_build_10">Построить 10</string>
+    <string name="hud_menu_endless">Строить бесконечно</string>
+    <string name="hud_menu_hold">Пауза</string>
+    <string name="hud_menu_cancel">Отменить все</string>
 </resources>

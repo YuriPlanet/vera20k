@@ -869,7 +869,11 @@ shows and what its buttons do is the browser's touch HUD (`app::mobile_hud`,
 
 With it on, the battlefield fills the window and the radar floats in the
 corner. Tap **Build** to open or close the production drawer. Tap a card to
-queue it, or hold it to pause or cancel as you would with a right click. When a
+queue it, or hold it to pause or cancel as you would with a right click.
+Swipe a card to the left for its menu: build 1, 5 or 10, build endlessly
+(the card shows ∞), hold, or cancel all of that type. 5, 10 and endless
+need the Shift-Click Batch Queue option (`[VERA] ShiftQueue=`), and a
+structure offers only 1, hold and cancel (`app::input::cameo_menu`). When a
 building or superweapon is ready, tap the desired spot and then **Confirm**.
 While a building is placed or a superweapon aimed, the Confirm/Cancel row
 follows the target instead of staying at the bottom: it sits above the
