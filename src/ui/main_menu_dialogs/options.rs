@@ -143,13 +143,28 @@ pub fn phobos_label(setting: crate::util::phobos_launch::PhobosSetting) -> Strin
 
 /// A Zoom row: the zoom and the battle's size in game pixels in this window,
 /// what `App::sync_zoom_pass` will give the match.
-pub fn zoom_label(zoom: Zoom, (width, height): (u32, u32), original_shape: bool) -> String {
+pub fn zoom_label(zoom: Zoom, screen: (u32, u32), original_shape: bool) -> String {
+    zoom_label_at_density(zoom, screen, original_shape, 100)
+}
+
+/// [`zoom_label`] at `density_percent` ([`Zoom::screen_density_percent`]).
+pub fn zoom_label_at_density(
+    zoom: Zoom,
+    (width, height): (u32, u32),
+    original_shape: bool,
+    density_percent: u32,
+) -> String {
     let shape = if original_shape {
         FrameShape::Original
     } else {
         FrameShape::Window
     };
-    let geometry = ZoomGeometry::new(width, height, zoom.percent(width, height), shape);
+    let geometry = ZoomGeometry::new(
+        width,
+        height,
+        zoom.percent_at_density(width, height, density_percent),
+        shape,
+    );
     let (width, height) = (&geometry.src_width, &geometry.src_height);
     match zoom {
         Zoom::Auto => {
@@ -312,6 +327,9 @@ impl LauncherButton {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Zoom {
     /// The largest sharp zoom that still shows the original 800x600 view.
+    /// On Android, one game pixel per density-independent pixel instead
+    /// ([`Zoom::percent_at_density`]): a phone's pixels are far smaller than a
+    /// monitor's, so the size of the screen decides, not its pixel count.
     #[default]
     Auto,
     /// A fixed zoom in percent: a multiple of [`Zoom::STEP`], at least 100.
@@ -336,17 +354,44 @@ impl Zoom {
 
     /// The largest step that still shows gamemd's smallest mode, 640x480.
     fn largest_percent(width: u32, height: u32) -> u32 {
-        let fits = (width * 100 / 640).min(height * 100 / 480);
+        let fits = (width.saturating_mul(100) / 640).min(height.saturating_mul(100) / 480);
         (fits / Self::STEP * Self::STEP).max(100)
     }
 
-    /// The zoom in effect for a window of `width` x `height`, in percent. A
+    /// The window's scale factor (Android: dpi / 160), in percent.
+    pub fn screen_density_percent(scale_factor: f64) -> u32 {
+        if scale_factor.is_finite() && scale_factor > 0.0 {
+            (scale_factor * 100.0).round().min(f64::from(u32::MAX)) as u32
+        } else {
+            100
+        }
+    }
+
+    /// Auto on Android: a game pixel per dp, so menus, sidebar and command
+    /// bar keep the size a finger needs on any screen, down to gamemd's
+    /// smallest mode (640x480). Not a whole factor, so it blends; at phone
+    /// densities the blend is far below what an eye resolves.
+    fn auto_by_density(width: u32, height: u32, density_percent: u32) -> u32 {
+        let fits = (width.saturating_mul(100) / 640).min(height.saturating_mul(100) / 480);
+        density_percent.min(fits).max(100)
+    }
+
+    /// The zoom in effect for a window of `width` x `height` at
+    /// `density_percent` ([`Self::screen_density_percent`]), in percent. A
     /// fixed choice gives way only where it would cut the view below 640x480.
-    pub fn percent(self, width: u32, height: u32) -> u32 {
+    pub fn percent_at_density(self, width: u32, height: u32, density_percent: u32) -> u32 {
         match self {
+            Self::Auto if cfg!(target_os = "android") => {
+                Self::auto_by_density(width, height, density_percent)
+            }
             Self::Auto => (width / 800).min(height / 600).max(1) * 100,
             Self::Percent(percent) => percent.clamp(100, Self::largest_percent(width, height)),
         }
+    }
+
+    /// [`Self::percent_at_density`] at 100% screen density.
+    pub fn percent(self, width: u32, height: u32) -> u32 {
+        self.percent_at_density(width, height, 100)
     }
 
     /// The `[VERA] Zoom` value: 0 for Auto, otherwise the percent.
@@ -2264,6 +2309,23 @@ mod tests {
         // Applied at once, so the accepted pack never carries it.
         click_display_box(&mut state, LauncherCheckboxId::OriginalShape);
         assert_eq!(state.pack(), self::state(true).pack());
+    }
+
+    #[test]
+    fn android_auto_zoom_gives_a_dp_per_game_pixel_down_to_640x480() {
+        // A 420 dpi phone's 2400x1080 gets 225% (1066x480), not 100%; a 320
+        // dpi 2560x1600 tablet keeps 200%; an mdpi screen stays unzoomed.
+        assert_eq!(Zoom::auto_by_density(2400, 1080, 263), 225);
+        assert_eq!(Zoom::auto_by_density(1080, 2400, 263), 168);
+        assert_eq!(Zoom::auto_by_density(2560, 1600, 200), 200);
+        assert_eq!(Zoom::auto_by_density(1280, 800, 100), 100);
+        assert_eq!(Zoom::auto_by_density(400, 300, 263), 100);
+        assert_eq!(Zoom::auto_by_density(0, 0, 263), 100);
+        assert_eq!(Zoom::screen_density_percent(2.625), 263);
+        assert_eq!(Zoom::screen_density_percent(0.0), 100);
+        assert_eq!(Zoom::screen_density_percent(-1.0), 100);
+        assert_eq!(Zoom::screen_density_percent(f64::NAN), 100);
+        assert_eq!(Zoom::screen_density_percent(f64::INFINITY), 100);
     }
 
     #[test]
