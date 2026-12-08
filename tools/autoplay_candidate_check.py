@@ -17,7 +17,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-PLAN = ROOT / "autoplay/docs/ap010-tests.json"
+PLAN = ROOT / "tools/autoplay_test_plan.json"
 FOCUSED = ["cargo", "test", "--locked", "-p", "vera20k-core", "--lib",
            "--features", "test-focus,tests-rules-a-n,tests-sim-a-b,tests-sim-c-g,tests-sim-p-s", "ap0"]
 ARCHITECTURE = ["cargo", "test", "--locked", "-p", "vera20k", "--lib",

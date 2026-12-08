@@ -1,31 +1,45 @@
-# 游戏功能覆盖表
+# Game capability coverage
 
-本表补充 [spec.md](spec.md) 的功能级要求。迁入清理前历史 `spec.md` 的 B/P/S/U/A/K/N/C/H 编号，避免用宏观架构替代玩家实际需要的能力。
+This table complements the functional requirements in [spec.md](spec.md). It
+carries the B/P/S/U/A/K/N/C/H IDs from the pre-cleanup spec so that macro
+architecture does not replace the capabilities players actually need.
 
-**所有条目是需求与验收点，不是已通过清单。** 已有原生机制、Bot 是否主动使用以及实际结果是否验证是三个不同问题。旧编号仅作为历史追溯，不与新 S/C/E/H 编号混用。
+**Every entry is a requirement and an observation point, not a passed list.**
+Whether a native mechanism exists, whether the bot actively uses it, and
+whether the real result is verified are three separate questions. Old IDs are
+for historical traceability only and are not mixed with the new S/C/E/H IDs.
 
-| 功能族 / 新需求 | 迁入旧编号 | 应观察的真实游戏结果 |
+| Capability family / new requirement | Migrated old IDs | Real in-game result to observe |
 |---|---|---|
-| 建造和经济 S02/S03 | B2–B7、B9、P2 | 合法建造场、矿厂、电力、科技、基地布局与真实通道；矿区扩张、产能增加能带来实际收益；关键科技不被无意义重复建设长期挤占 |
-| 生产恢复与利用 S02/S03/C04 | B6、B8、B10、B11、H7、H10、H18 | 修复、重建、合理出售确实无法保住的设施；生产主工厂选择、维修/回收/克隆等合法服务；不阻塞生产队列或越权维修 |
-| 规则配兵 S04/C02 | P1、S1–S2、H16 | 根据敌方能力、真实收入、实际地形形成主力、屏卫、火力及防空；实际交付和组织进攻，不只提交采购 |
-| 跨阵营发展 S02/C03/E05 | B1、A6 | 合法占领敌方生产/科技设施，原生归属变化；若规则允许，解锁对应生产；不硬性要求一定产生其他阵营单位 |
-| 选敌与火力 E01/E02 | U5–U7、H5、H8、H9、H11、H13 | 武器与实际目标适配、攻击连续性、合力与过量伤害；避免无意义打坦克/建筑/飞机、无敌或盟友；受控原己方单位按原生关系和救援机会判断 |
-| 机动与危险 E03/E06 | U1–U4、U12、H1–H4、H14 | 真实原生路线、可躲避威胁、合法脱离、感染/寄生隔离等能力；死锁、重复进入危险和无效命令应减少 |
-| 重要目标和军团 E04/S03/C02 | U8–U10、U13、H12 | 保护、屏卫、火力位置及有价值的支援；高价值单位合理参战，不能因为保护它们就完全闲置 |
-| 牺牲与复合能力 E01/E05/C03 | U11、K1–K2、A7 | 合法自爆/复合载荷/工程师 IFV/特殊武器等；记录真实交换收益或服务效果，允许有价值牺牲而不鼓励无效送死 |
-| 侦察和区域战略 S01/S05 | A1–A2、N2、N4 | 可用情报下探索、按价值决定拾取物/科技设施；不将未知敌情当作已知，不仅按固定基地距离决定放弃 |
-| 专项运输、间谍与占领 C03/E05 | A3–A6、N1/N3 | 有安全、有效的步行/水运/空运/IFV 方案；卸载后占领，真实渗透效果；有价值驻军、清障和设施保护 |
-| 经济/建筑特殊服务 S02/E05 | A8–A9、H17 | 矿车、奴隶矿车、特殊发电及辅助服务按真实机制发挥作用，保护关键经济能力 |
-| 支援与超武 S05/C03/E05 | C1–C2 | 真实可用的原版及引擎已支持扩展能力；合法目标、实际受益成员、实际原生效果及交接 |
-| 任务连续性 C01/C05/E06 | H15 | 结束、受阻、死亡、接管和归属变化时有明确释放/恢复；正常警戒不误报空闲故障 |
-| 人机协同 H01–H07 | 历史 §5.5、§7 | 域开关、编队范围、手动命令、生产冲突、离线边界、玩家接管与明确恢复；原生命令入口不绕过 |
+| Build and economy S02/S03 | B2-B7, B9, P2 | legal build site, ore refinery, power, tech, base layout and real lanes; expansion and capacity increases yield real gains; key tech is not crowded out by meaningless rebuilding |
+| Production recovery and use S02/S03/C04 | B6, B8, B10, B11, H7, H10, H18 | repair, rebuild and sell facilities that truly cannot be held; main factory selection, legal repair/recycle/clone services; no blocked production queue or unauthorized repair |
+| Rules-based composition S04/C02 | P1, S1-S2, H16 | main force, screens, fire and AA formed from enemy capability, real income and actual terrain; actually delivered and organized into attacks, not just ordered |
+| Cross-faction development S02/C03/E05 | B1, A6 | legal capture of enemy production/tech facilities with native ownership change; unlock matching production if rules allow; no hard requirement to produce other-faction units |
+| Target selection and fire E01/E02 | U5-U7, H5, H8, H9, H11, H13 | weapon/target matching, firing continuity, combined force and overkill; avoid meaningless shots at tanks/buildings/aircraft, immune or allied targets; mind-controlled ex-allied units judged by native relations and rescue opportunity |
+| Mobility and danger E03/E06 | U1-U4, U12, H1-H4, H14 | real native routes, avoidable threats, legal disengagement, infection/parasite isolation; fewer deadlocks, repeated danger entries and ineffective commands |
+| Key objectives and army E04/S03/C02 | U8-U10, U13, H12 | protection, screens, firing positions and valuable support; high-value units join reasonably, not idle entirely for protection |
+| Sacrifice and composite abilities E01/E05/C03 | U11, K1-K2, A7 | legal self-destruct/composite payload/engineer IFV/special weapons; record real exchange or service value; allow worthwhile sacrifice, discourage pointless deaths |
+| Recon and regional strategy S01/S05 | A1-A2, N2, N4 | explore with available intelligence, pick up items/tech facilities by value; do not treat unknown enemy data as known; do not abandon solely by fixed base distance |
+| Special transport, spy and capture C03/E05 | A3-A6, N1/N3 | safe, effective walk/water/air/IFV options; capture after unload, real infiltration effects; worthwhile garrison, clearing and facility protection |
+| Economy/building special services S02/E05 | A8-A9, H17 | ore miners, slave miners, special power and support services act by real mechanics; protect key economic capability |
+| Support and superweapons S05/C03/E05 | C1-C2 | genuinely available retail and engine-supported extension abilities; legal targets, real beneficiary members, actual native effects and handoff |
+| Task continuity C01/C05/E06 | H15 | clear release/resume on end, block, death, takeover and ownership change; normal alerting is not a false idle fault |
+| Human-machine cooperation H01-H07 | historical sections 5.5 and 7 | domain switches, group scope, manual commands, production conflicts, offline boundary, player takeover and explicit resume; native command entry is never bypassed |
 
-## 旧目标如何处理
+## How older goals are handled
 
-- 历史 G1–G4 的 Death 1v1/3/5/7 冷酷挑战仍有参考意义，但不是整个项目唯一验收条件。原始数值保存在迁移前备份。
-- 历史固定距离、建筑时间、零死亡、队列占用及使用次数阈值只是早期假设。诸如“可用技能至少使用一次”“英雄零死亡”“所有战役必须远离基地 15 格集结”不作为无条件通过标准。
-- 需要特定能力时，必须建立合法、可观测且有合理使用机会的测试情境。不可用、无需使用、未支持、未测和失败要分别记录。
-- 占领、建设、渗透、维修与攻击以原生归属、交付、效果或进展为准，日志中出现一个提案不算通过。
+- The historical G1-G4 Death 1v1/3/5/7 brutal challenges remain informative but
+  are not the project's only acceptance condition. Original numbers live in the
+  pre-migration backup.
+- Historical fixed distances, build times, zero-death, queue-occupancy and
+  usage-count thresholds were early hypotheses. "Use each ability at least
+  once", "hero never dies" and "all campaigns mass at 15 cells from base" are
+  not unconditional pass criteria.
+- When a specific capability is required, build a legal, observable test
+  situation with a reasonable chance to use it. Record unavailable, unneeded,
+  unsupported, untested and failed cases separately.
+- Capture, build, infiltration, repair and attack are judged by native
+  ownership, delivery, effect or progress; a proposal in the log is not a pass.
 
-能力是否真正可用以当前源码、原生回执和可观测结果为准；功能边界见 [spec.md](spec.md)。
+Whether a capability is truly available is judged from current source, native
+receipts and observable results; functional boundaries are in [spec.md](spec.md).

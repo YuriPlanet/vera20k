@@ -1,13 +1,10 @@
 # AutoPlay configuration reference
 
-## Frozen defaults
+## Default policy
 
-The merge baseline is the Integration build (`integration_v1`, recovery
-`preflight_v1`, economy `finite_lease_v2`). The recorded original-Hard 120-case
-run used unset values for the policy variables listed in its `performance_env`.
-It recorded 90 wins, 25 losses and 5 unfinished games. The two latest P3
-experiments were **unset**, not enabled. Keep the environment clean for normal
-play; do not turn on every switch to obtain the frozen behavior.
+The default build runs the established AssistBrain policy with the experimental
+switches below left **unset**. Keep the environment clean for normal play; do
+not turn on every switch expecting the default behavior.
 
 Most process policy readers are cached with `OnceLock`. Set variables before
 starting a fresh process; changing an environment variable while the match is

@@ -16,9 +16,10 @@ artifacts or external archives, not source documentation.
 - [autoplay-configuration.md](autoplay-configuration.md): environment switch
   semantics, defaults and experimental boundaries.
 - [README.md](README.md): the entry point and maintenance rules.
-- [ap010-tests.json](ap010-tests.json): machine-readable native test plan read
-  by `tools/autoplay_candidate_check.py`. It is tool data, not prose
-  documentation; do not replace it with a checklist or delete it.
+
+The native test plan consumed by `tools/autoplay_candidate_check.py` lives at
+`tools/autoplay_test_plan.json`. It is tool data, not prose documentation; do
+not move it back into this directory, replace it with a checklist or delete it.
 
 ## Conventions
 

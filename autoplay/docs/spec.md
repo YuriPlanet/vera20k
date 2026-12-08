@@ -1,227 +1,338 @@
-# AutoPlay 功能设计需求书 V2.1
-## 自主 Bot + 玩家托管系统
+# AutoPlay functional design specification V2.1
 
-**日期：** 2026 年 12 月 2 日  
-**状态：** 现行开发基准。V2.0 的产品方向获确认；V2.1 补充权限、通用能力覆盖与验收约束，不代表源码已经实现。  
-**适用范围：** 以 VERA20K 为基础的 RA2/YR、引擎支持的 MOD、遭遇战及具有公开可理解目标的战役  
-**替代关系：** 修订前一版三层设计需求，保留玩家优先、规则驱动、原生执行与可验证原则；替代旧版 `spec.md`；旧需求的有效功能已迁入 [覆盖表](coverage.md)，原文另存于清理前备份。
+## Autonomous bot + player-delegation system
 
-## 1. 产品定义
+**Status:** Current development baseline. V2.0's product direction was confirmed;
+V2.1 adds authorization, general capability coverage and behavior constraints.
+This document does not claim that the source already implements everything.
+**Scope:** RA2/YR and engine-supported mods on VERA20K, skirmish, and campaigns
+with publicly understandable objectives.
+**Supersedes:** the previous three-layer design specification. The player-first,
+rules-driven, native-execution and verifiability principles are retained. Valid
+features from the older spec were migrated to [coverage](coverage.md).
 
-AutoPlay 是一个**面向游戏无障碍的玩家侧托管系统，内部运行一套能够独立完成游戏的 Bot**。
+## 1. Product definition
 
-Bot 应当具有与常规游戏 AI 相当的自主发展、作战及任务完成能力。AutoPlay 的价值在于：把这种能力提供给玩家，使玩家能够选择自己希望做的操作，把不便或不愿进行的操作交给 Bot。
+AutoPlay is a **player-side delegation system for game accessibility that runs,
+internally, a bot capable of playing the game on its own.**
 
-最终目的不是让玩家必须退出游戏，而是让玩家以适合自己的方式参与游戏。
+The bot should have autonomy comparable to a conventional game AI in
+development, combat and objective completion. AutoPlay's value is offering that
+capability to the player: the player chooses which operations to keep and
+delegates the inconvenient or unwanted ones to the bot.
 
-**优先关系：** 原生合法性与玩家明确授权是硬约束；其内才允许战略价值、调度优先级与局部战斗收益竞争。禁止把玩家优先理解为绕过规则，也禁止把 AI 的安全或效率目标解释为擅自抢夺玩家控制。缺少合法情报时应侦察或降级，不能假装全知。
+The goal is not to force the player to leave the game, but to let the player
+participate in a way that suits them.
 
-- **手动：** 玩家操作，Bot 不执行未授权动作。
-- **部分托管：** 玩家选择经济、生产、部队、能力或特定单位范围，由 Bot 分担操作。
-- **完整托管：** Bot 处理已授权的全部游戏功能，玩家仍然拥有随时介入的权利。
+**Priority:** native legality and explicit player authorization are hard
+constraints; only within them do strategic value, scheduling priority and local
+combat gain compete. Player-first must not be read as a way to bypass rules, nor
+may an AI safety or efficiency goal be read as license to seize control the
+player reserved. When information is not legitimately available, scout or
+degrade gracefully rather than pretending to know everything.
 
-不以联网竞技中的隐藏自动化为目标。默认服务本地/许可的单机使用；涉及多人联机时必须满足引擎及游戏环境的明确授权和公平性要求。
+- **Manual:** the player operates; the bot performs no unauthorized action.
+- **Partial delegation:** the player authorizes economy, production, forces,
+  abilities or specific unit groups, and the bot shares the workload.
+- **Full delegation:** the bot handles all authorized game functions; the player
+  may still intervene at any time.
 
-## 2. 核心架构：一个外层，三个内层
+Hidden automation in competitive online play is not a goal. The default is
+local or licensed single-player use; multiplayer requires the game environment's
+explicit authorization and fairness guarantees.
+
+## 2. Core architecture: one outer layer, three inner layers
 
 ```text
-Human Player / 玩家
-           │ 授权、目标、接管
-           ▼
-AutoPlay Host / 托管系统
-           │ 授权范围和目标
-           ▼
-┌──────────────────────────────┐
-│ Autonomous Bot               │
-│ L3 Strategy      战略：做什么 │
-│ L2 Coordination  调度：谁来做 │
-│ L1 Execution     执行：怎么做 │
-└──────────────────────────────┘
-           │ 原生命令
-           ▼
-Native Runtime / 游戏引擎
-           │ 原生观察及结果反馈
-           └──────────────────→ 托管与 Bot
+Human player
+       |  authorization, objectives, takeover
+       v
+AutoPlay Host (delegation system)
+       |  authorized scope and objectives
+       v
++------------------------------+
+| Autonomous bot               |
+| L3 Strategy       what to do  |
+| L2 Coordination   who does it |
+| L1 Execution      how to do it|
++------------------------------+
+       |  native commands
+       v
+Native runtime (game engine)
+       |  native observations and actual outcomes
+       +-------------------------> host and bot
 
-Shared Knowledge / 共享游戏知识
-  实际规则 + 能力模型 + MOD 知识 + 空间世界模型
-  供三个层级查询；不直接指挥游戏。
+Shared game knowledge
+  actual rules + capability model + mod knowledge + spatial world model
+  queried by all three layers; never issues commands itself.
 ```
 
-托管外层不是第四层战略大脑。原生引擎也不计入 Bot 三层架构。现有代码依赖和迁移边界详见 [架构](architecture.md)。
+The delegation host is not a fourth strategic brain. The native engine is not
+part of the bot's three layers. Current code dependencies and migration
+boundaries are in [architecture](architecture.md).
 
-| 组成 | 主责 | 禁止越界 |
+| Component | Owns | Must not |
 |---|---|---|
-| AutoPlay Host | 管理授权、启停、控制权、状态提示、玩家目标与接管 | 不能替 Bot 包办所有战术；不能擅自夺回玩家保留的控制权 |
-| L3 战略 | 理解全局，选择目标、作战方式、兵力需求和投入取舍 | 不直接控制具体单位动作 |
-| L2 调度 | 按能力分配执行者，组织团队、资源和任务生命周期 | 不成为每次开火的独立策略所有者 |
-| L1 执行 | 自主交战、移动、避险、专项操作及真实进度 | 不脱离任务范围追求局部最优 |
-| 共享知识 | 提供真实规则能力、地形、情报与风险数据 | 不拥有命令权，不改变实际规则 |
-| 原生引擎 | 游戏机制、命令准入、结果和权威状态 | 不为增强 AI 而修改原版玩法或绕过限制 |
+| AutoPlay Host | authorization, start/stop, control authority, status, player objectives and takeover | command every tactic on the bot's behalf; silently retake control the player kept |
+| L3 Strategy | global picture, objective selection, approach, force demand, trade-offs | directly control individual unit actions |
+| L2 Coordination | assign executors by capability, organize teams, resources and task lifecycle | own every individual shot as an independent strategy |
+| L1 Execution | autonomous engagement, movement, risk avoidance, special operations and real progress | pursue local optima outside the task scope |
+| Shared knowledge | provide real rule capabilities, terrain, intelligence and risk data | own command authority or change actual rules |
+| Native engine | game mechanics, command admission, outcomes and authoritative state | alter retail gameplay or bypass limits to strengthen the AI |
 
-现有 `AutoPlayHost`、`Brain`、`Observation`、`ControlBoard`、`Funnel`、`TaskLedger` 和原生回执可复用。新架构迁移期间保持可回退，避免长期保留两个可以同时指挥同一单位的实现。
+The existing `AutoPlayHost`, `Brain`, `Observation`, `ControlBoard`, `Funnel`,
+`TaskLedger` and native receipts are reusable. Keep migrations revertable and
+avoid leaving two implementations that can command the same unit at once.
 
-## 3. 设计原则：代码驱动与弱化技术依赖
+## 3. Design principles: code-driven, weak technical dependencies
 
-本项目属于规则驱动、代码实现的游戏 AI。弱化依赖表示这些技术不构成核心功能的必要运行条件，并不否定其研究价值。
+This is a rules-driven, code-implemented game AI. "Weak dependencies" means
+these technologies are not required for core function; it does not deny their
+research value.
 
-| 应弱化的依赖 | 设计选择 |
+| Dependency to weaken | Design choice |
 |---|---|
-| 神经网络、深度学习和强化学习 | 以可审查的规则推导、效用评分、状态机、任务调度为核心；学习模型可作可选增强 |
-| 大规模训练数据及反复训练 | 可支持的机制通过实际规则与观察获得；实战数据主要用于验证和校准 |
-| 运行时大语言模型、远程 API、在线云推理 | 核心 Bot 由本地原生代码独立运行；可选自然语言接口只提交结构化玩家意图 |
-| 大型 GPU 或专用计算设备 | 采用共享缓存、空间索引和确定性预算；性能以实际测量为准 |
-| 固定国家、单位、地图和战役剧本 | 使用合法生产条件、真实武器、地图关系及公开任务；必要的特殊知识显式管理 |
-| 高精度全图热力重算与无界搜索 | 优先区域级评估和粗网格；危险接触用精确原生查询 |
-| 修改原生规则以“增强”AI | 始终使用实际规则与玩家可用机制，遵守合法观察、命令入口与游戏约束 |
+| Neural networks, deep and reinforcement learning | auditable rule inference, utility scoring, state machines and task scheduling are core; learned models may be optional additions |
+| Large training sets and repeated training | supported mechanisms come from actual rules and observation; gameplay data is mainly for validation and calibration |
+| Runtime LLMs, remote APIs, online inference | the core bot runs locally in native code; an optional language interface only submits structured player intent |
+| Large GPUs or dedicated hardware | shared caches, spatial indexes and deterministic budgets; performance is measured, not assumed |
+| Fixed nations, units, maps and campaign scripts | use legal production conditions, real weapons, map relations and public objectives; special knowledge is managed explicitly |
+| High-frequency full-map heatmaps and unbounded search | prefer regional evaluation and coarse grids; precise native queries for dangerous contact |
+| Changing native rules to "enhance" the AI | always use actual rules and player-available mechanisms, respecting legal observation, command entry and game constraints |
 
-开发过程中可以使用生成式 AI 协助理解代码、编写测试和整理报告，但正式运行不因失去这类工具而失去核心能力。
+Generative AI may assist in understanding code, writing tests and organizing
+reports during development, but runtime core capability must not depend on it.
 
-## 4. 游戏知识库：让 Bot 读懂游戏
+## 4. Game knowledge: helping the bot understand the game
 
-### 4.1 自动知识（默认）
+### 4.1 Automatic knowledge (default)
 
-每局根据实际生效的 `RuleSet` 与场景覆盖初始化共享能力模型。不得另造与原生行为矛盾的武器公式或生产规则。
+Each match initializes a shared capability model from the effective `RuleSet`
+and scenario. Do not invent weapon formulas or production rules that contradict
+native behavior.
 
-| 能力知识 | 典型内容 |
+| Knowledge | Typical content |
 |---|---|
-| 战斗 | 武器模式、有效目标、装甲适配、输出、射程、控制、免疫与特殊效果 |
-| 机动 | 移速、水陆空、通行条件、实际寻路、运输、部署 |
-| 生产与科技 | 生产者、前置、合法性、价格、建造限制、供电 |
-| 经济 | 采集、卸矿、运输效率、收入增益、基地投资 |
-| 专项 | 占领、渗透、驻军、维修、超武、特殊组合能力 |
+| Combat | weapon modes, valid targets, armor matching, damage, range, control, immunity and special effects |
+| Mobility | speed, land/sea/air, passability, real pathfinding, transport and deployment |
+| Production and tech | producers, prerequisites, legality, cost, build limits and power |
+| Economy | collection, unloading, transport efficiency, income bonuses and base investment |
+| Special | capture, infiltration, garrison, repair, superweapons and combined abilities |
 
-静态档案共享缓存；当前武器、部署、乘员、弹药、生命值、敌我关系等实时属性必须由实际原生观察更新。
+Static profiles may share caches; live attributes (current weapon, deployment,
+crew, ammo, health, allegiance) must come from actual native observation.
 
-### 4.2 可选 MOD 知识（显式补充）
+### 4.2 Optional mod knowledge (explicit additions)
 
-复杂 MOD 的规则可能无法完整表达特殊能力的战术含义，因此允许维护一个本地、版本化、可审查的知识库。它的目的是帮助 Bot 理解复杂单位，不是改变游戏或为每一关预写作弊剧本。
+Complex mods may encode special abilities whose tactical meaning rules alone
+cannot express. A local, versioned, reviewable knowledge base is allowed for
+this purpose: it helps the bot understand complex units, not change the game or
+pre-write cheat scripts per mission.
 
-| 条目字段（设计要求，非现有文件格式） | 作用 |
+| Entry field (design target, not an existing file format) | Purpose |
 |---|---|
-| schema_version / knowledge_id | 知识条目的格式和身份 |
-| mod_id / rule_identity / type_key | 适用的 MOD、实际规则身份与对象类型；避免同名异义 |
-| capability_tags | 可补充复合角色、特殊效果、配套能力需求 |
-| conditions / constraints | 该能力何时适用、何时不能使用 |
-| evidence / author / confidence | 依据来自规则、原生文档、实测或维护者解释；可追溯 |
-| validation_cases | 原生可验证的前置、效果与限制案例 |
+| schema_version / knowledge_id | format and identity of the entry |
+| mod_id / rule_identity / type_key | applicable mod, actual rule identity and object type; avoid same-name ambiguity |
+| capability_tags | composite roles, special effects and required supporting abilities |
+| conditions / constraints | when the ability applies and when it cannot be used |
+| evidence / author / confidence | traceable basis: rules, native docs, measurement or maintainer explanation |
+| validation_cases | natively verifiable prerequisites, effects and limits |
 
-例如 MOD 中某种载具只有带特定乘员并部署后才具备远程攻击能力，知识条目可以补充这一复合能力的任务资格和使用限制，但最终攻击许可仍由当前真实乘员、部署与原生武器决定。
+For example, if a mod vehicle has long-range attack only when carrying a
+specific crew and deployed, an entry can describe that composite ability's task
+eligibility and constraints, but the final attack permission still depends on
+the actual crew, deployment and native weapon.
 
-知识库要求：
+Knowledge requirements:
 
-- 核心默认支持无额外知识配置的原版规则；特殊机制允许显式补充，不强制所有 MOD 零配置。
-- 原生合法性、实际状态及游戏机制具有最终权威。知识条目不能绕过 `CanBuild`、原生武器选择、视野、玩家授权或其他准入。
-- 人工知识优先补充缺失语义，而非无记录地覆盖可靠的原生事实；冲突记录、条目拒绝或降级可查询。规则身份改变时重新校验。
-- 第一版仅允许结构化、可验证的数据，不执行不可信任的脚本、不在线自动下载未知策略、不暴露未侦察的实时敌情。
-- 明确报告自动推导、知识补充、未知和当前不支持的机制。知识库缺失时 Bot 仍应以现有可用能力运行。核心知识应尽量以原生能力表达式描述；按类型键补充的特殊知识必须有适用范围，不得覆盖所有同名 MOD。
+- Core defaults work on retail rules with no extra configuration; special
+  mechanics may be added explicitly, without requiring every mod to be
+  zero-config.
+- Native legality, actual state and game mechanics have final authority. An
+  entry cannot bypass `CanBuild`, native weapon selection, vision, player
+  authorization or any admission gate.
+- Human knowledge adds missing semantics rather than silently overriding
+  reliable native facts; conflicts, rejected entries and degradation are
+  inspectable. Revalidate when rule identity changes.
+- The first version allows only structured, verifiable data: no untrusted
+  scripts, no automatic online download of unknown strategies, no exposure of
+  unscouted live enemy information.
+- Report clearly when behavior comes from inference, knowledge additions,
+  unknowns or unsupported mechanics. Without knowledge the bot still runs with
+  available capabilities. Prefer native capability expressions; type-key
+  additions must be scoped and must not cover every same-named mod.
 
-## 5. 空间世界模型：理解棋盘，而非全图高频扩散
+## 5. Spatial world model: understand the board, not high-frequency global diffusion
 
-棋盘式战略评价服务于三个层级，不作为独立指挥系统。它结合：
+Board-level strategic evaluation serves all three layers; it is not an
+independent command system. It combines:
 
-1. **区域图：** 基地、矿区、陆地连接、岛屿、桥梁、海陆交通、可用作战通道。
-2. **粗粒度影响力场：** 区分地面、航空、水域、控制等威胁以及己方支援、资源价值和情报新鲜度。
-3. **精确局部查询：** 真实武器、目标属性、原生可达性和正在执行的实际路径。
+1. **Region graph:** bases, ore fields, land connections, islands, bridges,
+   sea/land routes and usable combat lanes.
+2. **Coarse influence field:** ground, air and naval threats, control threats,
+   friendly support, resource value and intelligence freshness.
+3. **Precise local queries:** real weapons, target attributes, native
+   reachability and the paths actually in progress.
 
-推荐先采用低频粗网格、共享空间索引和有界候选查询，默认从 4×4 或 8×8 原生格尺度试验。若实测需要，再增量刷新或局部细化。粗网格只用于候选和战略评分，不能证明某一具体单位安全。心控等高风险机制必须保留精确的适配与路径检查。
+Start with low-frequency coarse grids, shared spatial indexes and bounded
+candidate queries, experimenting at 4x4 or 8x8 native-cell scale. Add incremental
+refresh or local refinement only if measurement justifies it. The coarse grid
+only screens candidates and scores regions; it cannot prove a specific unit is
+safe. High-risk mechanics such as mind control must keep precise matching and
+path checks.
 
-区域方针统一使用：保护 HOLD、夺取 TAKE、争夺 CONTEST、限制 CONTAIN、绕过 BYPASS、偷袭 RAID、侦察 SCOUT。依据价值、可行性、预期成本和真实进度动态调整，不对地图名字写固定策略。对多敌方势力应保留必要的阵营身份和局部关系，不为每个单位或每个敌方阵营无条件复制全图高精度场。
+Use one region policy vocabulary: HOLD, TAKE, CONTEST, CONTAIN, BYPASS, RAID,
+SCOUT. Adjust dynamically by value, feasibility, expected cost and real
+progress; never hard-code strategies to map names. Keep necessary faction
+identity and local relations for multiple enemies, without copying a full
+high-precision field for every unit or every enemy unconditionally.
 
-## 6. 功能需求与验收行为
+## 6. Functional requirements and observable behavior
 
-### 6.1 战略：做什么
+### 6.1 Strategy: what to do
 
-| ID | 功能 | 必须具备的游戏行为 |
+| ID | Function | Required in-game behavior |
 |---|---|---|
-| S01 | 全局战略 | 根据真实目标、经济、军队、科技、已知地形和敌情确定保护、争夺及进攻方向 |
-| S02 | 经济与科技 | 形成合法收入与生产体系；关键建筑不能长期因无意义重复扩产而被忽略 |
-| S03 | 生产核心保护 | 在最后的关键生产能力被摧毁前识别危机；有条件时防御、恢复或转移 |
-| S04 | 优势兵力 | 识别能形成规模优势的强力主战能力及配套防空、屏卫；在合法经济条件下集中建设 |
-| S05 | 通解与收尾 | 当前作战方式长时间受阻时检查真实替代能力，调整目标或补充能力，避免大军无限闲置 |
-| S06 | 场景适应 | 有限科技、有限兵力和有限资金时正常作战；适应 1v1 及可运行的多人对局规模和实际战役目标 |
+| S01 | Global strategy | choose protection, contest and attack directions from real objectives, economy, army, tech, known terrain and intelligence |
+| S02 | Economy and tech | build a legal income and production system; critical buildings are not neglected because of meaningless repeated expansion |
+| S03 | Protect production core | detect crisis before the last critical production capability is lost; defend, restore or relocate when possible |
+| S04 | Mass advantage | identify strong main-line capabilities with supporting AA and screens; concentrate them under legal economy |
+| S05 | General solution and finish | when an approach is blocked for a long time, check real alternatives, adjust objectives or add capabilities instead of idling a large army forever |
+| S06 | Scenario adaptation | fight normally under limited tech, force and funds; adapt to 1v1, playable larger skirmishes and real campaign objectives |
 
-### 6.2 调度：谁来做
+### 6.2 Coordination: who does it
 
-| ID | 功能 | 必须具备的游戏行为 |
+| ID | Function | Required in-game behavior |
 |---|---|---|
-| C01 | 统一任务 | 每个可控对象拥有唯一主要任务所有者；有明确失败、完成和释放规则 |
-| C02 | 军队组织 | 分配共同主攻目标、屏卫、防空、远程火力和后续补充；局部行动不应破坏整体合力 |
-| C03 | 联合专项 | 工程师占领、IFV/船/航空运输、间谍、驻军、维修、超武与作战火力可协同 |
-| C04 | 资源协调 | 按真实可用生产线、资金、电力、单位及其他承诺分配资源，不因未来非法目标锁死全部预算 |
-| C05 | 受阻反馈 | 对缺乏路线、火力或支援的任务组织替代方案或报告战略层；禁止无限无变化重试 |
+| C01 | Unified tasks | every controllable object has one primary task owner with clear failure, completion and release rules |
+| C02 | Army organization | assign common main objectives, screens, AA, long-range fire and follow-up replacements; local actions do not break overall mass |
+| C03 | Joint special ops | engineer capture, IFV/boat/air transport, spy, garrison, repair, superweapon and combat fire can cooperate |
+| C04 | Resource coordination | allocate by real production lines, funds, power, units and other commitments; do not lock the whole budget to a future illegal goal |
+| C05 | Blocked feedback | organize alternatives or escalate when a task lacks routes, fire or support; no endless no-change retries |
 
-### 6.3 执行：怎么做
+### 6.3 Execution: how to do it
 
-| ID | 功能 | 必须具备的游戏行为 |
+| ID | Function | Required in-game behavior |
 |---|---|---|
-| E01 | 自主交战 | 区分原生可攻击与值得攻击，按实际武器和目标克制发挥优势；低效狙击不是常态 |
-| E02 | 连续执行 | 目标仍有效时保持攻势和有效火力，不因微小评分差频繁改变任务 |
-| E03 | 持续避险 | 正在行军或接敌时仍检查真实路线和新出现危险；避免向同一已知心控危险重复送单位 |
-| E04 | 合作 | 在任务范围内支援、屏卫、保持防空覆盖；不因追击脱离军团 |
-| E05 | 专项完成 | 工程师卸载后继续合法占领；间谍、维修、驻军和超武根据真实效果判定完成 |
-| E06 | 自主恢复 | 合理撤退、补给、维修、重新接敌；失败后记录原因并释放失效任务 |
+| E01 | Autonomous engagement | distinguish natively attackable from worth attacking; exploit real weapon and target matchups; inefficient sniping is not the norm |
+| E02 | Continuous execution | keep pressure and effective fire while the target is valid; do not switch tasks on tiny score differences |
+| E03 | Continuous risk avoidance | keep checking real routes and new threats while marching or engaging; avoid repeatedly feeding units into the same known mind-control danger |
+| E04 | Cooperation | support, screen and maintain AA within the task scope; do not leave the army to chase |
+| E05 | Special operation completion | keep capturing after engineer unload; judge spy, repair, garrison and superweapon completion by real effect |
+| E06 | Autonomous recovery | retreat, resupply, repair and re-engage reasonably; record causes and release invalid tasks after failure |
 
-完整游戏功能覆盖见 [覆盖表](coverage.md)。上述要求是期望行为，而不是声称 AI 永远不损失单位或每个任务都必须成功。游戏允许合理承担风险和战术牺牲；禁止的是在相同已知条件下重复投入不能创造实际收益的兵力。
+Full game capability coverage is in [coverage](coverage.md). These are desired
+behaviors, not claims that the AI never loses units or that every task must
+succeed. Reasonable risk and tactical sacrifice are allowed; what is forbidden
+is repeatedly committing force that creates no real gain under the same known
+conditions.
 
-## 7. 托管功能与无障碍要求
+## 7. Delegation and accessibility requirements
 
-| ID | 功能 | 验收行为 |
+| ID | Function | Observable behavior |
 |---|---|---|
-| H01 | 易于启停 | 可用明确、可配置的低负担输入或菜单启停辅助，无需复杂连按 |
-| H02 | 分域授权 | 玩家可单独授权经济/生产、部队、能力与支持的对象范围，并知道当前范围 |
-| H03 | 玩家接管 | 下一次原生命令准入边界开始不再提交该范围的冲突 AI 命令；已排队原生动作尽可能合法撤销或替换，并明确告知不能撤销的部分 |
-| H04 | 恢复托管 | 只有玩家明确授权或选择了事先可理解的恢复规则后才能重新托管；避免静默夺权 |
-| H05 | 状态说明 | 玩家能够获取当前目标、重要行为、失败原因、暂停与接管状态；关键信息不能只靠颜色 |
-| H06 | 安全与公平 | 不修改原生状态、不读取非法实时敌情；不把辅助接口用于未经允许的网络游戏 |
-| H07 | 体验 | 降低玩家需要承担的操作负担，同时允许玩家保留希望亲自完成的游戏活动 |
+| H01 | Easy start/stop | a clear, configurable, low-effort input or menu toggles assistance without complex key sequences |
+| H02 | Scoped authorization | the player can independently authorize economy/production, forces, abilities and object scope, and knows the current scope |
+| H03 | Player takeover | from the next native admission boundary no conflicting AI commands are submitted for that scope; already queued native actions are cancelled or replaced as far as legally possible, with any non-cancellable parts stated |
+| H04 | Resume delegation | delegation resumes only after explicit authorization or a previously understandable recovery rule; no silent retaking |
+| H05 | Status | the player can read current objectives, important actions, failure causes, pause and takeover state; key information is not color-only |
+| H06 | Safety and fairness | no native state modification, no illegal live enemy reads, no use of the assist interface in unauthorized online play |
+| H07 | Experience | reduce the player's operation load while letting them keep the activities they want to play themselves |
 
-当前编队范围开关、热键与 Host 仅是实现基础，仍需验证所有接管、授权和回执行为。
+Group-scope switches, hotkeys and the host are only the current foundation;
+all takeover, authorization and receipt behaviors still need verification.
 
-**接管的范围与时序：** 当前版本具有全局/三个工作域及玩家编队范围开关，尚不能据此宣称任意单个点击都具有完整的永久接管语义。目标实现必须区分持续授权、短期手动操作、明确接管和重新授权；在最终命令准入前核对最新授权。暂停时禁止新增未授权 AI 命令，不保证已经生效的原生任务立即终止；取消、停止和恢复也须尊重原生限制与玩家意图。禁止静默改变编队范围。H07 需要实际适当的用户研究，不能以自主 Bot 胜率替代。
+**Takeover scope and timing:** the current build has global/three-domain and
+player-group-scope switches; it does not yet justify claiming full permanent
+takeover semantics for any single click. The target design must distinguish
+continuous authorization, short manual action, explicit takeover and
+re-authorization, and check the latest authorization before final admission.
+Pausing forbids new unauthorized AI commands but does not guarantee already
+effective native tasks stop immediately; cancel, stop and resume must also
+respect native limits and player intent. Group scope must not change silently.
+H07 needs real user research; bot win rate cannot substitute for it.
 
-## 8. 通解：面向游戏而非针对单个兵种
+## 8. General solutions: target the game, not a single unit type
 
-所谓通解，是能够跨地图、阵营及已支持规则变化复用的解题方式，不是保证每局都赢的公式。
+A general solution is reusable across maps, factions and supported rule
+variations, not a formula that wins every match.
 
-统一过程为：观察当前条件 → 保持生存与经济 → 解锁实际有价值的能力 → 集中形成局部优势 → 完成可验证目标 → 根据结果调整战略。
+The common process: observe current conditions -> keep survival and economy ->
+unlock genuinely valuable capabilities -> concentrate local advantage ->
+complete a verifiable objective -> adapt strategy to the result.
 
-| 实际场景 | 合理的通用响应 |
+| Situation | Reasonable general response |
 |---|---|
-| 有钱、有科技 | 选择适配当前敌军和目标的强力主战能力形成规模，补足防空和屏卫 |
-| 缺少科技或建造能力 | 不等待永远不存在的科技；使用已有兵力、公开任务和合法专项能力 |
-| 心控或强防御挡路 | 评估安全远程火力、断电、航空、海军、其他通道；没有可行解法则避免重复送兵并反馈 |
-| 工程师需要占领关键设施 | 选择安全、有效的步行或运输，不强制 IFV；成功依据真实归属 |
-| 基地遭遇突袭 | 保护关键生产，按真实威胁安排反制；不能为保持固定编组而丢失基地 |
-| 敌军残存而己方大军停滞 | 检查视野、可达性、有效武器和作战方式，改变受阻计划 |
+| Funds and tech available | pick a strong main-line capability suited to the enemy and objective, build mass, add AA and screens |
+| Tech or build capability missing | do not wait for tech that never comes; use existing forces, public objectives and legal special abilities |
+| Mind control or strong defense blocks the way | evaluate safe long-range fire, power denial, air, naval or alternate lanes; if none works, stop feeding units and report |
+| Engineer needed for capture | choose safe, effective walking or transport, not always IFV; judge success by actual ownership |
+| Base raided | protect critical production and counter by real threat; do not lose the base to keep a fixed formation |
+| Enemy remains but the army stalls | check vision, reachability, effective weapons and approach, then change the blocked plan |
 
-原版光棱、天启及航母的组合是通解的示例，不是硬编码要求。新规则中可由其他类型实现等价能力。10～20 辆主战单位属于可测试的优势采购目标，不能变成战役进攻的硬性前置条件。
+Prism/Tesla/carrier combinations are examples of general solutions, not
+hard-coded requirements; new rules may implement equivalent capabilities with
+other types. 10-20 main-line units is a testable mass-purchase target, not a
+hard prerequisite for a campaign attack.
 
-## 9. 任务契约与结果反馈
+## 9. Task contract and result feedback
 
-每个长期任务至少记录：任务 ID、目标、区域或对象、优先级、执行者及角色、授权/约束、实际完成条件、期限、受阻原因及观测到的进度。
+Every long-lived task records at least: task ID, objective, region or object,
+priority, executor and role, authorization and constraints, actual completion
+condition, deadline, blocked reason and observed progress.
 
-任务生命周期采用有限状态：待分配 → 执行 → 完成，或受阻/撤退 → 重新调度 → 释放。允许执行层在合法任务范围内自主开火、避险和提出支援请求，但不得长期占用失效任务。
+Task lifecycle is finite: pending -> executing -> done, or blocked/withdrawn ->
+rescheduled -> released. Execution may fire, avoid and request support
+autonomously within a legal task, but must not hold an invalid task indefinitely.
 
-每次重要动作应能追溯：提案 → 原生准入 → 实际执行 → 实际结果。必须区分 `Queued`、原生等待、拒绝、玩家接管、死亡/失控、完成。回执只证明相应阶段；占领必须看实际归属，攻击必须看实际有效进度，生产必须看真实交付。
+Every important action should be traceable: proposal -> native admission ->
+actual execution -> actual result. Distinguish `Queued`, native waiting,
+rejection, player takeover, death/loss of control and completion. A receipt
+proves only its own stage: capture requires actual ownership, attack requires
+real progress, production requires real delivery.
 
-## 10. 性能、可靠性与可解释性
+## 10. Performance, reliability and explainability
 
-- 使用原生 Rust、本地运行、每局独立状态；共享规则档案和空间数据，避免每个单位独立全局扫描。
-- 低频评估全局战略与粗空间数据；局部危险和权限变化高优先处理。初始周期和预算由测试确定，不按墙钟随机中断模拟决策。
-- 对大量单位分批、公平轮转；确保新观察到的危险和玩家接管不会被普通计算积压长期阻塞。
-- 提供按阶段的耗时统计、任务/命令来源、受阻原因及版本身份。解释应面向游戏：“缺少可打到该塔的火力”，而不是只显示内部编号。
-- 同样的输入、规则及授权序列应产生可复现的原生命令流（除非明确启用非确定性实验功能）。
-- 影子评估不得改变原有实际命令；新旧策略切换必须能够独立回退。性能退化需定位实际计算，不以全局降频掩盖问题。
+- Use native Rust, local execution, per-match independent state; share rule
+  profiles and spatial data instead of scanning the whole map per unit.
+- Evaluate global strategy and coarse spatial data at low frequency; prioritize
+  local danger and permission changes. Set initial periods and budgets by
+  measurement, not by wall-clock interruption of simulation decisions.
+- Batch and rotate fairly across large armies; make newly observed danger and
+  player takeover never wait behind ordinary backlog for long.
+- Provide per-stage timing, task/command origin, blocked reasons and version
+  identity. Explain in game terms ("no fire that can reach that tower"), not
+  only internal IDs.
+- The same inputs, rules and authorization sequence should yield a reproducible
+  native command stream, unless a non-deterministic experiment is explicitly on.
+- Shadow evaluation must not change actual commands; switchovers must be
+  independently revertable. Diagnose real computation for regressions rather
+  than masking them by global throttling.
 
-## 11. 范围、变更和发布
+## 11. Scope, change and release
 
-**必须保持的原则：** 玩家最终控制权、原生合法性、三层职责、共享知识无指挥权、规则驱动且可选知识补充、证据可复核。
+**Principles that must hold:** final player control, native legality, the
+three-layer split, shared knowledge without command authority, rules-driven
+operation with optional knowledge additions, and reviewable evidence.
 
-**允许通过评审调整的内容：** 网格大小、评分权重、更新周期、兵力目标、任务期限、缓存和具体数据结构。功能设计需求冻结行为和边界，而不是提前冻结未经验证的算法常数。
+**Adjustable through review:** grid size, scoring weights, update periods,
+force targets, task deadlines, caches and concrete data structures. This
+specification freezes behavior and boundaries, not unverified algorithm
+constants.
 
-任何新增设计先说明对应需求 ID、已知问题、实际可观测成功条件、性能预算与回退方案。没有证据支持的功能仍标注候选，不依靠叠加专项补丁替代体系改进。
+Any new design first states its requirement ID, known problem, observable
+success condition, performance budget and rollback plan. Features without
+evidence stay marked as candidates; stacked special-purpose patches do not
+replace systemic improvement.
 
-本项目不承诺世界首创、全 MOD 无配置通用、所有战役通关或所有玩家都能受益。发布时保持独立品牌、开源许可及对应源码，明确当前支持的机制和已知限制。用户研究及公开论文另行遵守隐私、伦理与投稿规范。
+This project does not promise world-first results, zero-config support for
+every mod, completion of every campaign or benefit for every player. Releases
+keep an independent brand, open-source license and corresponding source, and
+state the supported mechanics and known limits. User research and publications
+follow their own privacy, ethics and submission rules.
 
-**最终定义：** AutoPlay 以原生规则和代码驱动的 Bot 提供游戏能力，以独立托管外层向玩家提供可授权、可理解、可接管的辅助。让计算机承担玩家希望委托的操作，让玩家保留自己希望参与的游戏。
+**Final definition:** AutoPlay uses native rules and a code-driven bot to
+provide game capability, and an independent delegation layer to give the player
+authorizable, understandable, take-overable assistance. The computer performs
+the operations the player wants to delegate; the player keeps the game they
+want to play.
