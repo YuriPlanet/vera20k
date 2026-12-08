@@ -1300,6 +1300,7 @@ pub(crate) fn take_legacy_slave_managers()
 /// Clear any old-layout slave-manager records before a new snapshot decode.
 pub(crate) fn clear_legacy_slave_manager_decode() {
     legacy_slave_wire::clear_decoded();
+    legacy_slave_wire::clear_seeded();
 }
 
 impl GameEntity {

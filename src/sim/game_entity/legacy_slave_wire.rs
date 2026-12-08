@@ -41,7 +41,9 @@ pub(super) fn absent(_slot: &Slot) -> bool {
 
 pub(super) fn serialize<S: Serializer>(_slot: &Slot, serializer: S) -> Result<S::Ok, S::Error> {
     let carrier = super::legacy_bomb_wire::carrier();
-    let manager = WRITE.with(|write| write.borrow().get(&carrier).cloned());
+    // One old writer emits the fixture's record; the seed must not outlive
+    // that write and reach a later entity with the same stable id.
+    let manager = WRITE.with(|write| write.borrow_mut().remove(&carrier));
     Option::<Box<SlaveManager>>::serialize(&manager.map(Box::new), serializer)
 }
 
@@ -73,4 +75,79 @@ pub(super) fn take_decoded() -> BTreeMap<u64, SlaveManager> {
 /// Drop records a failed or partial old-layout decode left behind.
 pub(super) fn clear_decoded() {
     DECODED.with(|decoded| decoded.borrow_mut().clear());
+}
+
+/// Drop seeds a fixture never wrote, so they cannot reach another fixture.
+pub(super) fn clear_seeded() {
+    WRITE.with(|write| write.borrow_mut().clear());
+}
+
+#[cfg(test)]
+mod tests {
+    use serde::{Deserialize, Serialize};
+
+    use super::*;
+    use crate::util::save_codec;
+
+    #[derive(Serialize)]
+    struct Wire {
+        #[serde(serialize_with = "super::super::legacy_bomb_wire::serialize_stable_id")]
+        stable_id: u64,
+        #[serde(
+            rename = "slave_manager",
+            skip_serializing_if = "super::absent",
+            serialize_with = "super::serialize"
+        )]
+        slot: Slot,
+    }
+
+    #[derive(Deserialize)]
+    struct Decoded {
+        #[serde(deserialize_with = "super::super::legacy_bomb_wire::deserialize_stable_id")]
+        stable_id: u64,
+        #[serde(
+            rename = "slave_manager",
+            default,
+            deserialize_with = "super::deserialize"
+        )]
+        slot: Slot,
+    }
+
+    /// A fixture seed belongs to one old-layout write; a second entity with
+    /// the same stable id must not inherit it.
+    #[test]
+    fn an_old_writer_emits_a_seeded_manager_once() {
+        let previous =
+            crate::sim::snapshot::migration::previous_layout(0xE033_4F41).expect("old layout");
+        let slave_type = crate::sim::intern::test_intern("SLAV");
+        seed(7, SlaveManager::new(slave_type, [None; 1], 0, 0, 0));
+
+        let first = save_codec::serialize_previous(
+            &Wire {
+                stable_id: 7,
+                slot: Slot,
+            },
+            &previous,
+        )
+        .unwrap();
+        let (decoded, _) =
+            save_codec::deserialize_previous::<Decoded>(&first, previous, &mut Vec::new()).unwrap();
+        assert_eq!(decoded.stable_id, 7);
+        assert!(take_decoded().contains_key(&7));
+
+        let second = save_codec::serialize_previous(
+            &Wire {
+                stable_id: 7,
+                slot: Slot,
+            },
+            &previous,
+        )
+        .unwrap();
+        let _: (Decoded, &[u8]) =
+            save_codec::deserialize_previous(&second, previous, &mut Vec::new()).unwrap();
+        assert!(
+            take_decoded().is_empty(),
+            "the seed is consumed by the write that named its carrier"
+        );
+    }
 }
