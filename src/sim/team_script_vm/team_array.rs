@@ -215,6 +215,12 @@ impl TeamArray {
         Some(team)
     }
 
+    /// Monotonic write counter bumped on every team mutation, insert, or remove.
+    #[inline]
+    pub(super) fn writes(&self) -> u64 {
+        self.writes
+    }
+
     /// Team `id`'s write stamp, which changes with every way to it for
     /// writing: while it stays the same, the team does.
     pub(super) fn write_stamp(&self, id: &u64) -> Option<u64> {

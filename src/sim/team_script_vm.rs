@@ -912,6 +912,16 @@ impl<'de> Deserialize<'de> for MemberTeams {
 /// TaskForce reader (`rules::team_ai_ini`) reads keys 0 to 5 only.
 pub(crate) const TASK_FORCE_SLOTS: usize = 6;
 
+/// Derived cache of live formed teams currently positioned on script action 3
+/// (`MoveToWaypoint`), stamped by `(teams.writes(), scripts.writes())` so hot
+/// reachability checks avoid `member_team` / `teams` / `scripts` lookups when
+/// no team is on action 3. Never serialized or hashed.
+#[derive(Debug, Clone, Default)]
+struct Action3Cache {
+    stamp: Option<(u64, u64)>,
+    teams: Vec<(u64, i32)>,
+}
+
 /// Owns resolved TeamType/TaskForce/ScriptType definitions and live TeamClass
 /// state.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -959,9 +969,68 @@ pub struct TeamScriptVm {
     /// saves and the state hash leave it out.
     #[serde(skip)]
     member_ids: Vec<u64>,
+    #[serde(skip)]
+    action3_cache: Action3Cache,
 }
 
 impl TeamScriptVm {
+    /// Refresh the derived cache of live formed teams currently on script
+    /// action 3 (`MoveToWaypoint`). O(1) no-op when neither `teams` nor
+    /// `scripts` has been mutated since the last sync.
+    pub(crate) fn sync_action3_cache(&mut self) {
+        let stamp = (self.teams.writes(), self.scripts.writes());
+        if self.action3_cache.stamp == Some(stamp) {
+            return;
+        }
+        self.action3_cache.teams.clear();
+        for (&team_id, team) in self.teams.iter() {
+            if team.formed
+                && let Some(action) =
+                    script_action_at(self.scripts.get(&team.script_id), team.cursor)
+                && action.action_id == 3
+            {
+                self.action3_cache.teams.push((team_id, action.argument));
+            }
+        }
+        debug_assert!(
+            self.action3_cache
+                .teams
+                .windows(2)
+                .all(|pair| pair[0].0 < pair[1].0)
+        );
+        self.action3_cache.stamp = Some(stamp);
+    }
+
+    /// Cached [`Self::team_step_waypoint`] for `member`'s team, avoiding map
+    /// lookups when no live team is on action 3.
+    #[inline]
+    pub(super) fn member_action3_waypoint(&self, member: u64) -> Option<i32> {
+        let stamp = (self.teams.writes(), self.scripts.writes());
+        let out = if self.action3_cache.stamp == Some(stamp) {
+            if self.action3_cache.teams.is_empty() {
+                None
+            } else {
+                let &team_id = self.member_team.get(&member)?;
+                self.action3_cache
+                    .teams
+                    .binary_search_by_key(&team_id, |&(id, _)| id)
+                    .ok()
+                    .map(|idx| self.action3_cache.teams[idx].1)
+            }
+        } else {
+            self.member_team
+                .get(&member)
+                .and_then(|&team_id| self.team_step_waypoint(team_id))
+        };
+        debug_assert_eq!(
+            out,
+            self.member_team
+                .get(&member)
+                .and_then(|&team_id| self.team_step_waypoint(team_id)),
+            "Action3Cache disagreed with live team_step_waypoint for member {member}"
+        );
+        out
+    }
     /// Team `team_id`'s member ids in list order (none for a missing team),
     /// copied for a walk whose callbacks can change the list: a member's
     /// join, move or death. The copy is the VM's scratch buffer, taken out
@@ -2325,5 +2394,46 @@ mod tests {
             Some(expected),
             "category-distinct AITrigger identity survives registry serialization"
         );
+    }
+
+    #[test]
+    fn action3_cache_matches_live_team_step_waypoint_across_mutations() {
+        let owner = InternedId::from_index(1);
+        let script = InternedId::from_index(2);
+        let mut vm = TeamScriptVm::default();
+        vm.register_script(TeamScriptDefinition {
+            id: script,
+            source: TeamAiDefinitionSource::FixedAimd,
+            actions: vec![
+                TeamScriptAction {
+                    action_id: 3,
+                    argument: 42,
+                },
+                TeamScriptAction {
+                    action_id: 0,
+                    argument: 0,
+                },
+            ],
+        });
+        let team_id = vm.create_team(owner, script, vec![10, 20], 0);
+        assert_eq!(vm.member_action3_waypoint(10), Some(42));
+        vm.sync_action3_cache();
+        assert_eq!(vm.member_action3_waypoint(10), Some(42));
+        assert_eq!(vm.member_action3_waypoint(20), Some(42));
+        assert_eq!(vm.member_action3_waypoint(99), None);
+
+        // Mutating cursor away from action 3 invalidates the cached waypoint immediately.
+        vm.teams.get_mut(&team_id).unwrap().cursor = 1;
+        assert_eq!(vm.member_action3_waypoint(10), None);
+        vm.sync_action3_cache();
+        assert_eq!(vm.member_action3_waypoint(10), None);
+
+        // Returning cursor to action 3 restores the cached waypoint; unforming hides it.
+        vm.teams.get_mut(&team_id).unwrap().cursor = 0;
+        vm.sync_action3_cache();
+        assert_eq!(vm.member_action3_waypoint(20), Some(42));
+        vm.teams.get_mut(&team_id).unwrap().formed = false;
+        vm.sync_action3_cache();
+        assert_eq!(vm.member_action3_waypoint(20), None);
     }
 }

@@ -1035,21 +1035,29 @@ fn admit_attacker_fire<'r>(
 /// (`0x007362FB..0x0073635A`), which a Temporal chain and the teleport's
 /// warp-out both set, and gates the update on IsAlive (`+0x90`,
 /// `0x007365BB`), so a crashing Unit's wreck still reaches it at Health 0.
+#[inline]
+pub(crate) fn unit_reaches_fire_update_entity(entity: &GameEntity) -> bool {
+    entity.category() == EntityCategory::Unit && entity.is_ai_alive() && !entity.is_warped_out()
+}
+
 pub(crate) fn unit_reaches_fire_update(entities: &EntityStore, id: u64) -> bool {
-    entities.get(id).is_some_and(|entity| {
-        entity.category() == EntityCategory::Unit && entity.is_ai_alive() && !entity.is_warped_out()
-    })
+    entities.get(id).is_some_and(unit_reaches_fire_update_entity)
+}
+
+#[inline]
+pub(crate) fn unit_fire_visit_admitted_entity(entity: &GameEntity) -> bool {
+    unit_reaches_fire_update_entity(entity)
+        && !(entity.passenger_role().is_inside_transport()
+            && !entity.passenger_role().in_open_transport())
 }
 
 /// Whether a Unit's fire visit runs at all: it reaches the firing update
 /// ([`unit_reaches_fire_update`]) and is not shut inside a transport; an
 /// open-topped transport's rider fires.
 pub(crate) fn unit_fire_visit_admitted(entities: &EntityStore, id: u64) -> bool {
-    unit_reaches_fire_update(entities, id)
-        && entities.get(id).is_some_and(|actor| {
-            !(actor.passenger_role().is_inside_transport()
-                && !actor.passenger_role().in_open_transport())
-        })
+    entities
+        .get(id)
+        .is_some_and(unit_fire_visit_admitted_entity)
 }
 
 /// The rest of an admitted Unit's fire visit after `Fire_At_Target`: the

@@ -165,10 +165,21 @@ use crate::util::fixed_math::SimFixed;
 /// same bytes the retired empty struct wrote.
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ScanBatch {
-    /// The pass's or step's answers in ascending object id, each until a scan
-    /// takes it. Empty between them, so a save carries only the setting.
+    /// Sorted `(object_id, payload_index)` index (`u32::MAX` once taken).
+    /// Keeping payloads in a flat reusable slab eliminates per-scan `Box`
+    /// heap allocations and `madvise` drops in `take_batched_scan`.
     #[serde(skip)]
-    answers: Vec<ScanAnswer>,
+    index: Vec<(u64, u32)>,
+    #[serde(skip)]
+    payloads: Vec<BatchedScan>,
+    /// `EntityStore::current_pass()` and `Houses::writes()` captured when this
+    /// batch was installed, enabling O(1) unwritten-scanner fast validation.
+    #[serde(skip)]
+    entity_pass: u16,
+    #[serde(skip)]
+    houses_writes: u64,
+    #[serde(skip)]
+    binary_frame: u32,
     /// The picks a release reached during the pass or step.
     #[serde(skip)]
     released: BTreeSet<u64>,
@@ -182,10 +193,11 @@ pub(crate) struct ScanBatch {
     used: usize,
 }
 
-/// An object's id and the answer to its scan, until a scan takes it.
-/// Boxing `BatchedScan` keeps the `(u64, Option<Box<BatchedScan>>)` tuple
-/// 16 bytes so `in_index_order` and `sort_unstable_by_key` move compact words.
-pub(in crate::sim::world) type ScanAnswer = (u64, Option<Box<BatchedScan>>);
+const TAKEN_PAYLOAD: u32 = u32::MAX;
+
+/// An object's id and the answer to its scan returned from a worker before
+/// installation into [`ScanBatch`]'s flat slab.
+pub(in crate::sim::world) type ScanAnswer = (u64, BatchedScan);
 
 /// The call an answer is made for; no other scan takes it
 /// ([`Simulation::take_batched_scan`]).
@@ -214,6 +226,11 @@ pub(in crate::sim::world) struct BatchedScan {
     /// unmoved `GuardRange=` pick beyond weapon range is not falsely rejected
     /// by `FireError::Range`.
     pick_coord: Option<[i32; 3]>,
+    /// True when the scanner's [`ScannerKey`] depends on no external entity
+    /// (transport, tether contact, open-topped passengers, garrison occupants,
+    /// active wave link, or Ares prism/temporal turret weapon), so an
+    /// unwritten scanner in the same pass skips rebuilding `ScannerKey::of`.
+    fast_key_ok: bool,
 }
 
 /// What Greatest_Threat reads of its own object that can change between the
@@ -256,6 +273,11 @@ struct ScannerKey {
     /// scan's candidate probes read: NavCom, speed, sequence, links and the
     /// rest.
     fire: FirerPart,
+    /// Lazy `FireQuery` facts guarded here so `ScannerKey` retains full
+    /// invalidation parity even though `FirerPart` skips computing them eagerly.
+    wave_live: bool,
+    prism_breaks_support: bool,
+    temporal_gunner_weapon: bool,
 }
 
 impl ScannerKey {
@@ -324,6 +346,38 @@ impl ScannerKey {
                 weapon_index: 0,
             }
             .firer_part(),
+            wave_live: !active_wave_links.is_empty()
+                && active_wave_links.wave_of(entity.stable_id()).is_some(),
+            prism_breaks_support: rules.ares()
+                && entity.building.pending_building_fire.remaining_ticks() > 0
+                && crate::sim::world::ares_prism_breaks_support(
+                    entities,
+                    interner,
+                    entity.stable_id(),
+                    rules,
+                ),
+            temporal_gunner_weapon: rules.ares()
+                && entity.navigation.nav_com().is_some()
+                && obj.turret_count > 0
+                && !obj.is_gattling
+                && {
+                    let slot = crate::sim::combat::combat_weapon::what_weapon_should_i_use(
+                        rules,
+                        obj,
+                        &attacker_facts(entity, obj),
+                        None,
+                        |slot| {
+                            crate::sim::combat::combat_weapon::get_weapon(
+                                entity, obj, slot, entities, rules, interner,
+                            )
+                        },
+                    );
+                    crate::sim::combat::combat_weapon::get_weapon(
+                        entity, obj, slot, entities, rules, interner,
+                    )
+                    .and_then(|weapon| rules.weapon_warhead(weapon))
+                    .is_some_and(|warhead| warhead.temporal)
+                },
         }
     }
 }
@@ -563,6 +617,16 @@ impl PassScans<'_> {
                     )
                 })
                 .unwrap_or((None, None));
+            let fast_key_ok = entity.passenger_role().transporter().is_none()
+                && entity.passenger_role().inside_transport().is_none()
+                && entity.passenger_role().passenger_count() == 0
+                && entity.passenger_role().occupants().count() == 0
+                && entity.spawn_manager().is_none()
+                && entity.seldom.tether.partner().is_none()
+                && active_wave_links.is_empty()
+                && (!rules.ares()
+                    || (entity.building.pending_building_fire.remaining_ticks() == 0
+                        && !(obj.turret_count > 0 && !obj.is_gattling)));
             Some(BatchedScan {
                 call,
                 mask,
@@ -589,6 +653,7 @@ impl PassScans<'_> {
                 outcome,
                 pick_house,
                 pick_coord,
+                fast_key_ok,
             })
         });
         // A wall Cell pick (the ring walk's fallback, `0x006F8C10`) is
@@ -599,7 +664,7 @@ impl PassScans<'_> {
                     && !answer.outcome.drew_scenario_rng()
                     && !matches!(answer.outcome.target(), Some(TargetKind::Cell(..)))
             })
-            .map(|answer| (id, Some(Box::new(answer))))
+            .map(|answer| (id, answer))
     }
 }
 
@@ -657,14 +722,29 @@ pub(in crate::sim::world) fn batched_scan_objects(logic: &LogicVector) -> usize 
 }
 
 /// Keep the pass's or step's `answers` ([`PassScans::answer`]) for its
-/// scans.
+/// scans inside the batch's reusable flat slab.
 pub(in crate::sim::world) fn install_scan_answers(
     scan_batch_slot: &mut Option<crate::sim::world::techno_ai::ScanBatch>,
-    mut answers: Vec<ScanAnswer>,
+    answers: Vec<ScanAnswer>,
+    entity_pass: u16,
+    houses_writes: u64,
+    binary_frame: u32,
 ) {
-    answers.sort_unstable_by_key(|&(id, _)| id);
     if let Some(batch) = scan_batch_slot.as_mut() {
-        batch.answers = answers;
+        batch.index.clear();
+        batch.payloads.clear();
+        batch.index.reserve(answers.len());
+        batch.payloads.reserve(answers.len());
+        for (id, payload) in answers {
+            let slot = batch.payloads.len() as u32;
+            debug_assert!(slot != TAKEN_PAYLOAD);
+            batch.payloads.push(payload);
+            batch.index.push((id, slot));
+        }
+        batch.index.sort_unstable_by_key(|&(id, _)| id);
+        batch.entity_pass = entity_pass;
+        batch.houses_writes = houses_writes;
+        batch.binary_frame = binary_frame;
     }
 }
 
@@ -745,7 +825,13 @@ pub(crate) fn answer_batched_direct_scans(
             || Some((mask, Some(direct_scan_coord(terrain, entity)))),
         )
     });
-    install_scan_answers(&mut *scan_batch_slot, answers);
+    install_scan_answers(
+        &mut *scan_batch_slot,
+        answers,
+        entities.current_pass(),
+        houses.writes(),
+        session.binary_frame(),
+    );
 }
 
 /// The pass or step is over: drop the answers no scan took.
@@ -753,7 +839,9 @@ pub(crate) fn finish_batched_scans(
     scan_batch_slot: &mut Option<crate::sim::world::techno_ai::ScanBatch>,
 ) {
     if let Some(batch) = scan_batch_slot.as_mut() {
-        batch.answers.clear();
+        batch.index.clear();
+        batch.payloads.clear();
+        batch.entity_pass = 0;
         batch.released.clear();
         batch.blink_started = false;
     }
@@ -767,7 +855,7 @@ pub(crate) fn note_disguise_blink_started(
     scan_batch_slot: &mut Option<crate::sim::world::techno_ai::ScanBatch>,
 ) {
     if let Some(batch) = scan_batch_slot.as_mut()
-        && !batch.answers.is_empty()
+        && !batch.index.is_empty()
     {
         batch.blink_started = true;
     }
@@ -780,7 +868,7 @@ pub(in crate::sim::world) fn release_batched_scan_pick(
     pick: u64,
 ) {
     if let Some(batch) = scan_batch_slot.as_mut()
-        && !batch.answers.is_empty()
+        && !batch.index.is_empty()
     {
         batch.released.insert(pick);
     }
@@ -938,14 +1026,18 @@ pub(super) fn take_batched_scan(
 ) -> Option<ThreatScanOutcome> {
     let batch = scan_batch_slot.as_mut()?;
     let index = batch
-        .answers
+        .index
         .binary_search_by_key(&id, |&(scanner, _)| scanner)
         .ok()?;
-    let slot = &mut batch.answers[index].1;
+    let payload_idx = batch.index[index].1;
+    if payload_idx == TAKEN_PAYLOAD {
+        return None;
+    }
+    let answer = &mut batch.payloads[payload_idx as usize];
     // Another scan of the object leaves the answer for its own.
-    let answer = slot.as_mut().filter(|answer| {
-        (answer.call, answer.mask, answer.scan_coord) == (call, mask, scan_coord)
-    })?;
+    if (answer.call, answer.mask, answer.scan_coord) != (call, mask, scan_coord) {
+        return None;
+    }
     // The answer is checked where it lies and only a kept answer's outcome
     // moves out; the scan takes it either way.
     let holds = 'holds: {
@@ -954,14 +1046,62 @@ pub(super) fn take_batched_scan(
             .object()
             .is_some_and(|pick| batch.released.contains(&pick))
             || (batch.blink_started && answer.outcome.met_idle_disguise());
-        let Some(scanner) = entities.get(id) else {
+        if released {
+            break 'holds false;
+        }
+        let Some(scanner_slot) = entities.slot_of(id) else {
             break 'holds false;
         };
-        let Some(obj) = entity_object_type(interner, scanner, rules) else {
+        let Some(scanner) = entities.get_slot(scanner_slot) else {
             break 'holds false;
         };
-        if released
-            || ScannerKey::of(
+        let fast_unchanged = batch.entity_pass != 0
+            && batch.binary_frame == session.binary_frame()
+            && entities.current_pass() == batch.entity_pass
+            && !entities.written_this_pass_at(scanner_slot)
+            && answer.fast_key_ok
+            && active_wave_links.is_empty()
+            && teams.team_for_member(id) == answer.key.team
+            && (houses.writes() == batch.houses_writes || {
+                let house = houses.get(&scanner.owner());
+                house.and_then(|h| h.lost_building()) == answer.key.lost_building
+                    && house.map_or((None, false), |h| {
+                        (h.enemy_house(), h.strategy_emergency().all_to_hunt_bias())
+                    }) == answer.key.enemy
+            });
+        let obj = if fast_unchanged {
+            #[cfg(debug_assertions)]
+            if let Some(obj) = entity_object_type(interner, scanner, rules) {
+                debug_assert_eq!(
+                    ScannerKey::of(
+                        occupancy,
+                        entities,
+                        bombs,
+                        voxel_anims,
+                        interner,
+                        terrain_objects,
+                        session,
+                        alliances,
+                        active_wave_links,
+                        teams,
+                        houses,
+                        terrain,
+                        overlays,
+                        power_states,
+                        scanner,
+                        obj,
+                        rules,
+                    ),
+                    answer.key,
+                    "fast_unchanged ScannerKey check disagreed for scanner {id}"
+                );
+            }
+            None
+        } else {
+            let Some(obj) = entity_object_type(interner, scanner, rules) else {
+                break 'holds false;
+            };
+            if ScannerKey::of(
                 occupancy,
                 entities,
                 bombs,
@@ -980,10 +1120,15 @@ pub(super) fn take_batched_scan(
                 obj,
                 rules,
             ) != answer.key
-        {
-            break 'holds false;
-        }
+            {
+                break 'holds false;
+            }
+            Some(obj)
+        };
         if let Some(pick) = answer.outcome.object() {
+            let Some(obj) = obj.or_else(|| entity_object_type(interner, scanner, rules)) else {
+                break 'holds false;
+            };
             let pick_state = entities.get(pick).map(|pick| {
                 let c = crate::sim::movement::ground_pose::position_world_coord(&pick.position);
                 (
@@ -1039,7 +1184,7 @@ pub(super) fn take_batched_scan(
         true
     };
     let outcome = holds.then(|| std::mem::take(&mut answer.outcome));
-    *slot = None;
+    batch.index[index].1 = TAKEN_PAYLOAD;
     #[cfg(test)]
     {
         if outcome.is_some() {
@@ -1063,10 +1208,13 @@ pub(super) fn turn_scan_finds_nothing(
         return false;
     };
     batch
-        .answers
+        .index
         .binary_search_by_key(&id, |&(scanner, _)| scanner)
         .ok()
-        .and_then(|index| batch.answers[index].1.as_ref())
+        .and_then(|index| {
+            let slot = batch.index[index].1;
+            (slot != TAKEN_PAYLOAD).then(|| &batch.payloads[slot as usize])
+        })
         .is_some_and(|answer| {
             (answer.call, answer.mask, answer.scan_coord) == (ScanCall::Turn, mask, scan_coord)
                 && answer.outcome.target().is_none()
@@ -1079,6 +1227,19 @@ pub(crate) fn batched_scans_used(
     scan_batch: Option<&crate::sim::world::techno_ai::ScanBatch>,
 ) -> usize {
     scan_batch.map_or(0, |batch| batch.used)
+}
+
+#[cfg(test)]
+impl ScanBatch {
+    pub(super) fn has_answers(&self) -> bool {
+        !self.index.is_empty()
+    }
+
+    pub(super) fn answer_for(&self, id: u64) -> Option<&BatchedScan> {
+        let pos = self.index.binary_search_by_key(&id, |&(s, _)| s).ok()?;
+        let slot = self.index[pos].1;
+        (slot != TAKEN_PAYLOAD).then(|| &self.payloads[slot as usize])
+    }
 }
 
 /// Whether `entity`'s turn can reach Greatest_Threat at `now` at all, from its

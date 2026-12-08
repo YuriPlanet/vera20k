@@ -1316,25 +1316,41 @@ pub fn pending_path_search_actor_ids(
         .flat_map(|batch| batch.pending.iter().map(|&(id, _)| id))
 }
 
-/// Empty the batch's entry-fact tables ([`EntryFacts`]) before a batch of
-/// core searches, or one a Foot runs at its own turn, reads the world:
-/// until the world changes, the searches keep the facts they read there
-/// ([`Self::entry_facts`]). `chains` also empties the code-2 chains,
-/// which only a batch's searches share ([`EntryFacts::code2_chain`]).
-/// Nothing while batching is off.
-pub(crate) fn empty_entry_facts(
-    entities: &EntityStore,
+/// Reconcile the batch's entry-fact tables ([`EntryFacts`]) incrementally
+/// against mutations since the last batch or search, invalidating only
+/// modified cells, touched entities, and (on frame advance) frame-sensitive
+/// blockers. `chains` resets the code-2 chains, which only a batch's searches
+/// share ([`EntryFacts::code2_chain`]). Nothing while batching is off.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn sync_entry_facts(
+    entities: &mut EntityStore,
+    occupancy: &mut crate::sim::occupancy::OccupancyGrid,
+    raw_occupation: &mut crate::sim::occupancy::RawCellOccupationGrid,
+    terrain_objects: &crate::sim::terrain_object::TerrainObjectStore,
     path_batch_slot: &mut Option<crate::sim::movement::path_batch::PathBatch>,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    binary_frame: u32,
+    rules: &RuleSet,
     chains: bool,
 ) {
     let (Some(terrain), Some(batch)) = (resolved_terrain, path_batch_slot.as_mut()) else {
         return;
     };
-    let cells = terrain.cells().len();
-    batch.entry_facts.reset(cells, entities.slot_count());
+    batch.entry_facts.sync_for_pass(
+        entities,
+        occupancy,
+        raw_occupation,
+        terrain_objects,
+        terrain,
+        overlays,
+        playfield_bounds,
+        binary_frame,
+        rules,
+    );
     if chains {
-        batch.entry_facts.reset_chains(cells);
+        batch.entry_facts.reset_chains(terrain.cells().len());
     }
 }
 
@@ -1383,12 +1399,21 @@ impl Simulation {
             &self.interner,
             rules,
         );
-        // Every search reads the same world, so a cell's or blocker's entry
-        // facts and a cell's code-2 chain are read once a batch and shared.
-        empty_entry_facts(
-            &self.substrate.entities,
+        // Every search reads the same world, so unchanged cell/blocker entry
+        // facts persist incrementally across batches and ticks; code-2 chains
+        // reset per batch.
+        let playfield_bounds = self.playfield_bounds();
+        sync_entry_facts(
+            &mut self.substrate.entities,
+            &mut self.substrate.occupancy,
+            &mut self.substrate.raw_cell_occupation,
+            &self.terrain_objects,
             &mut self.path_batch,
             self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
+            playfield_bounds,
+            self.session.binary_frame(),
+            rules,
             true,
         );
         // Pre-insert pass-scoped threat-weighted zone precheck memos for active

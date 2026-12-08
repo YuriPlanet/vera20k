@@ -1196,6 +1196,7 @@ impl TerrainObjectStore {
     #[cfg(any(test, feature = "test-support"))]
     pub fn cell_index_mut_for_test(&mut self) -> &mut BTreeMap<(u16, u16), u64> {
         self.cell_fast_ready = false;
+        self.membership_epoch = self.membership_epoch.wrapping_add(1);
         &mut self.cells
     }
 

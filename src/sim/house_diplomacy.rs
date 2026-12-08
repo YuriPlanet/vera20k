@@ -264,9 +264,33 @@ impl HouseAlliances {
         interner: &'a StringInterner,
         asker: InternedId,
     ) -> AskerAllies<'a> {
-        let (matrix, asker_row) = match self.matrix(interner) {
-            Some(matrix) => (Some(matrix), matrix.row(asker)),
-            None => (None, None),
+        let (matrix, asker_row, inline_mask) = match self.matrix(interner) {
+            Some(matrix) => {
+                let row = matrix.row(asker);
+                let inline_mask = match row {
+                    Some(NO_ROW) => Some(0),
+                    Some(r) if matrix.words == 1 => {
+                        let mask = matrix.allies[usize::from(r)];
+                        // If the only bit set in `mask` is `r` itself (e.g. a
+                        // self-ally entry in the launch graph) and no other
+                        // interner id shares `r`, every distinct other id is
+                        // non-allied; `is_allied` handles `other == asker`
+                        // first, so we still keep the real mask for exact
+                        // parity with mixed-case aliases.
+                        Some(mask)
+                    }
+                    Some(r) => {
+                        let base = usize::from(r) * matrix.words;
+                        matrix.allies[base..base + matrix.words]
+                            .iter()
+                            .all(|&w| w == 0)
+                            .then_some(0)
+                    }
+                    None => None,
+                };
+                (Some(matrix), row, inline_mask)
+            }
+            None => (None, None, None),
         };
         AskerAllies {
             alliances: self,
@@ -274,6 +298,7 @@ impl HouseAlliances {
             asker,
             matrix,
             asker_row,
+            inline_mask,
         }
     }
 
@@ -308,6 +333,8 @@ impl HouseAlliances {
     }
 
     /// The graph's answer by name ([`is_allied_with`]).
+    #[cold]
+    #[inline(never)]
     fn by_name(&self, interner: &StringInterner, asker: InternedId, other: InternedId) -> bool {
         is_allied_with(
             &self.graph,
@@ -369,25 +396,52 @@ pub(crate) struct AskerAllies<'a> {
     asker: InternedId,
     matrix: Option<&'a AllyMatrix>,
     asker_row: Option<u16>,
+    /// Pre-fetched 64-bit ally mask when `asker` has no allies (`Some(0)`) or
+    /// the matrix fits in one 64-bit word (`words == 1`, <= 64 houses).
+    inline_mask: Option<u64>,
 }
 
 impl AskerAllies<'_> {
-    #[inline]
+    #[inline(always)]
     pub(crate) fn is_allied(&self, other: InternedId) -> bool {
         if other == self.asker {
             return true;
         }
-        let Some(row) = self.asker_row else {
-            return self.alliances.by_name(self.interner, self.asker, other);
-        };
-        if row == NO_ROW {
+        if let Some(mask) = self.inline_mask {
+            if mask == 0 {
+                debug_assert!(
+                    !live_read_check_enabled()
+                        || !self.alliances.by_name(self.interner, self.asker, other),
+                    "ally matrix differs from the graph: {} -> {}",
+                    self.interner.resolve(self.asker),
+                    self.interner.resolve(other),
+                );
+                return false;
+            }
+            let matrix = self.matrix.expect("inline_mask implies matrix");
+            let Some(other_row) = matrix.row(other) else {
+                return self.alliances.by_name(self.interner, self.asker, other);
+            };
+            let allied = other_row != NO_ROW && (mask & (1u64 << other_row)) != 0;
             debug_assert!(
                 !live_read_check_enabled()
-                    || !self.alliances.by_name(self.interner, self.asker, other),
+                    || allied == self.alliances.by_name(self.interner, self.asker, other),
                 "ally matrix differs from the graph: {} -> {}",
                 self.interner.resolve(self.asker),
                 self.interner.resolve(other),
             );
+            return allied;
+        }
+        self.is_allied_multiword(other)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn is_allied_multiword(&self, other: InternedId) -> bool {
+        let Some(row) = self.asker_row else {
+            return self.alliances.by_name(self.interner, self.asker, other);
+        };
+        if row == NO_ROW {
             return false;
         }
         let matrix = self.matrix.expect("asker_row implies matrix");

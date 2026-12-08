@@ -653,10 +653,12 @@ pub(crate) enum TouchReader {
     /// The pointer-expiry broadcast's listener index, which re-reads only
     /// the noted entities among those logged ([`EntityStore::take_unread_names`]).
     ExpiryListeners = 1,
+    /// `EntryFacts::blockers` incremental invalidation across phases and ticks.
+    EntryBlockers = 2,
 }
 
 impl TouchReader {
-    const COUNT: usize = 2;
+    const COUNT: usize = 3;
 }
 
 impl Clone for EntityStore {
@@ -714,8 +716,30 @@ impl EntityStore {
     #[inline]
     fn note_hand_out_without_expiry(&mut self, stable_id: u64, slot: usize) {
         let broad = self.cols.categories[slot] != EntityCategory::Structure;
+        let stored = self.cols.slot_of.len();
         self.touched.note_reader_kind_at(
             TouchReader::BlockerPlane as usize,
+            stable_id,
+            slot,
+            broad,
+            stored,
+        );
+        self.touched.note_reader_kind_at(
+            TouchReader::EntryBlockers as usize,
+            stable_id,
+            slot,
+            broad,
+            stored,
+        );
+    }
+
+    /// Note a mutable write to `stable_id` at `slot` for `TouchReader::EntryBlockers`
+    /// only (for SoA hot-column writers that affect `BlockerFacts`).
+    #[inline]
+    fn note_entry_blocker_at(&mut self, stable_id: u64, slot: usize) {
+        let broad = self.cols.categories[slot] != EntityCategory::Structure;
+        self.touched.note_reader_kind_at(
+            TouchReader::EntryBlockers as usize,
             stable_id,
             slot,
             broad,
@@ -2414,6 +2438,7 @@ impl EntityStore {
     #[inline]
     pub(super) fn mover_facts_mut(&mut self, stable_id: u64) -> Option<&mut MoverFacts> {
         let slot = self.slot(stable_id)? as usize;
+        self.note_entry_blocker_at(stable_id, slot);
         self.wake_slot(slot);
         Some(self.cols.hot.mover_facts_mut(slot))
     }
@@ -2466,6 +2491,7 @@ impl EntityStore {
             return;
         };
         let idx = slot as usize;
+        self.note_entry_blocker_at(stable_id, idx);
         self.wake_slot(idx);
         self.cols.hot.foot_occupation_enabled_mut(idx).suspend();
     }
@@ -2476,6 +2502,7 @@ impl EntityStore {
         if self.slot_matches(slot) {
             let idx = slot.index();
             debug_assert_eq!(self.cols.ids[idx], stable_id);
+            self.note_entry_blocker_at(stable_id, idx);
             self.cols.sleep[idx].wake_quiet_only(self.pass);
             self.cols.hot.foot_occupation_enabled_mut(idx).suspend();
             return;
@@ -2490,6 +2517,7 @@ impl EntityStore {
             return;
         };
         let idx = slot as usize;
+        self.note_entry_blocker_at(stable_id, idx);
         self.wake_slot(idx);
         self.cols.hot.foot_occupation_enabled_mut(idx).resume();
     }
@@ -3099,7 +3127,14 @@ impl EntityStore {
             };
             found as usize
         };
-        self.note_hand_out_without_expiry(stable_id, idx);
+        let broad = self.cols.categories[idx] != EntityCategory::Structure;
+        self.touched.note_reader_kind_at(
+            TouchReader::BlockerPlane as usize,
+            stable_id,
+            idx,
+            broad,
+            self.cols.slot_of.len(),
+        );
         self.wake_slot_preserving_steady(idx);
         if let Some(entity) = self.cols.entities[idx].as_deref_mut() {
             entity.mission.write_dispatch_epilogue(now, delay);
@@ -3986,7 +4021,21 @@ impl EntityStore {
             .is_some_and(|slot| self.stamped(slot as usize))
     }
 
+    /// Current pass number from [`Self::begin_pass`] (`0` before the first pass).
+    #[inline]
+    pub(crate) fn current_pass(&self) -> u16 {
+        self.pass
+    }
+
+    /// Direct-slot [`Self::written_this_pass`] without id hashing.
+    #[inline]
+    pub(crate) fn written_this_pass_at(&self, slot: EntitySlot) -> bool {
+        debug_assert!(self.slot_matches(slot), "stale EntitySlot {slot:?}");
+        self.stamped(slot.index())
+    }
+
     /// Whether `slot` was written since [`Self::begin_pass`].
+    #[inline]
     fn stamped(&self, slot: usize) -> bool {
         self.pass != 0 && self.cols.sleep[slot].written == self.pass
     }

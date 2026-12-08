@@ -1341,6 +1341,54 @@ pub(crate) fn select_weapon_against<'a>(
     )
 }
 
+/// [`select_weapon_against`] when the caller already resolved an entity
+/// target reference and its type, avoiding repeat id/type lookups.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn select_weapon_against_resolved<'a>(
+    rules: &'a RuleSet,
+    attacker_entity: &GameEntity,
+    attacker_obj: &'a ObjectType,
+    attacker: &AttackerFacts,
+    target: Option<&TargetKind>,
+    resolved_target: Option<(&GameEntity, Option<&ObjectType>)>,
+    entities: &EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
+    interner: &StringInterner,
+    terrain: Option<&ResolvedTerrainGrid>,
+    alliances: Option<&HouseAlliances>,
+) -> Option<(i32, Option<SelectedWeapon<'a>>)> {
+    let cells = terrain.map(NativeCellQuery::canonical);
+    let index = select_weapon_index_against_in_query_resolved(
+        rules,
+        attacker_entity,
+        attacker_obj,
+        attacker,
+        target,
+        resolved_target,
+        entities,
+        terrain_objects,
+        overlays,
+        binary_frame,
+        interner,
+        cells.as_ref(),
+        alliances,
+    )?;
+    Some((
+        index,
+        resolve_weapon_index_against(
+            rules,
+            attacker_entity,
+            attacker_obj,
+            index,
+            entities,
+            interner,
+            target.copied(),
+        ),
+    ))
+}
+
 /// The SelectWeapon owner with a caller-owned native query identity. Input
 /// probes pass an isolated identity; simulation retains the canonical Dummy.
 pub fn select_weapon_against_in_query<'a>(
@@ -1403,6 +1451,39 @@ pub(crate) fn select_weapon_index_against_in_query(
     cells: Option<&NativeCellQuery<'_>>,
     alliances: Option<&HouseAlliances>,
 ) -> Option<i32> {
+    select_weapon_index_against_in_query_resolved(
+        rules,
+        attacker_entity,
+        attacker_obj,
+        attacker,
+        target,
+        None,
+        entities,
+        terrain_objects,
+        overlays,
+        binary_frame,
+        interner,
+        cells,
+        alliances,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn select_weapon_index_against_in_query_resolved(
+    rules: &RuleSet,
+    attacker_entity: &GameEntity,
+    attacker_obj: &ObjectType,
+    attacker: &AttackerFacts,
+    target: Option<&TargetKind>,
+    resolved_target: Option<(&GameEntity, Option<&ObjectType>)>,
+    entities: &EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
+    interner: &StringInterner,
+    cells: Option<&NativeCellQuery<'_>>,
+    alliances: Option<&HouseAlliances>,
+) -> Option<i32> {
     if !(attacker.is_occupied_building && attacker_obj.is_battle_bunker())
         && let Some(index) = target_independent_weapon_index(attacker_obj, attacker)
     {
@@ -1414,8 +1495,18 @@ pub(crate) fn select_weapon_index_against_in_query(
             // SelectWeapon6F3330 distinguishes Techno bit0 from Terrain
             // WhatAmI24 before its shared ladder. The Object-ID arm retains
             // the actual Terrain identity rather than treating it as NULL.
-            if let Some(target_entity) = entities.get(target_id) {
-                let target_obj = interner.object_type(target_entity.type_ref(), rules)?;
+            let target_entity = match resolved_target {
+                Some((entity, _)) => {
+                    debug_assert_eq!(entity.stable_id(), target_id);
+                    Some(entity)
+                }
+                None => entities.get(target_id),
+            };
+            if let Some(target_entity) = target_entity {
+                let target_obj = match resolved_target {
+                    Some((_, obj)) => obj?,
+                    None => interner.object_type(target_entity.type_ref(), rules)?,
+                };
                 let is_ally = is_ally_by_object(
                     alliances,
                     interner,

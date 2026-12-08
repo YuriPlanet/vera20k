@@ -64,11 +64,24 @@ pub(crate) fn destination(entity: &GameEntity) -> Option<crate::sim::components:
 /// jumpjet_infantry_actions --default-motion native corpora; Teleport's
 /// ordinary move/stop controls (infantry_teleport_destination) establish the
 /// Cell setter/Stop boundaries; full Process/Chronosphere lifetime stays bounded.
+#[inline]
 pub fn is_moving(entity: &GameEntity) -> Option<bool> {
     let locomotor = entity.locomotor.as_ref()?;
+    is_moving_with_loco(entity, locomotor)
+}
+
+#[inline]
+fn is_moving_with_loco(
+    entity: &GameEntity,
+    locomotor: &super::locomotor::LocomotorState,
+) -> Option<bool> {
     match locomotor.active_kind() {
-        LocomotorKind::Drive => Some(super::track_head::motion_state(entity, TrackFamily::Drive).0),
-        LocomotorKind::Ship => Some(super::track_head::motion_state(entity, TrackFamily::Ship).0),
+        LocomotorKind::Drive => Some(
+            super::track_head::motion_state_with_loco(entity, Some(locomotor), TrackFamily::Drive).0,
+        ),
+        LocomotorKind::Ship => Some(
+            super::track_head::motion_state_with_loco(entity, Some(locomotor), TrackFamily::Ship).0,
+        ),
         LocomotorKind::Walk | LocomotorKind::Mech => locomotor.walk_is_moving(),
         LocomotorKind::Fly => locomotor
             .fly_runtime()
@@ -87,6 +100,45 @@ pub fn is_moving(entity: &GameEntity) -> Option<bool> {
             .tunnel_runtime()
             .map(super::tunnel_movement::TunnelRuntime::is_moving),
     }
+}
+
+/// Fused `(is_moving, occupant_slot_a4_answers_true)` for [`BlockerFacts::of`],
+/// dereferencing `entity.locomotor` once instead of three times.
+#[inline]
+pub(crate) fn blocker_motion_and_slot_a4(
+    entity: &GameEntity,
+    category: crate::map::entities::EntityCategory,
+) -> (Option<bool>, bool) {
+    let Some(locomotor) = entity.locomotor.as_ref() else {
+        return (None, false);
+    };
+    let kind = locomotor.active_kind();
+    let moving = match kind {
+        LocomotorKind::Drive => Some(
+            super::track_head::motion_state_with_loco(entity, Some(locomotor), TrackFamily::Drive).0,
+        ),
+        LocomotorKind::Ship => Some(
+            super::track_head::motion_state_with_loco(entity, Some(locomotor), TrackFamily::Ship).0,
+        ),
+        LocomotorKind::Walk | LocomotorKind::Mech => locomotor.walk_is_moving(),
+        _ => is_moving_with_loco(entity, locomotor),
+    };
+    let slot_a4 = if category != crate::map::entities::EntityCategory::Structure {
+        TrackFamily::from_kind(kind)
+            .and_then(|family| locomotor.track_progress(family))
+            .is_some_and(|track| {
+                let path_head = entity
+                    .navigation
+                    .path_replay()
+                    .remaining_directions()
+                    .first()
+                    .copied();
+                super::drive_track::occupant_can_use_track(&track, path_head)
+            })
+    } else {
+        false
+    };
+    (moving, slot_a4)
 }
 
 /// Whether a quiet ground unit's next native Process has no movement writes.

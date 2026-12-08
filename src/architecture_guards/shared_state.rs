@@ -469,9 +469,11 @@ const SHARED_STATE_PINS: &[(&str, usize, &str)] = &[
     ),
     (
         "sim/world/entry_facts.rs",
-        6,
-        "a path batch's generation-stamped lock-free facts table, each entry kept once \
-         and read by every worker; reset in O(1) each batch, never saved or hashed",
+        14,
+        "a generation-stamped lock-free cell/blocker entry facts table with an atomic \
+         frame-sensitive blocker bitset (`frame_sensitive_slots` / `frame_sensitive_any`) \
+         for incremental cross-pass invalidation; each entry is derived from immutable \
+         world state, reconciled through `&mut`, and never saved or hashed",
     ),
     (
         "sim/world/hash_profile.rs",

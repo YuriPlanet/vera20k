@@ -290,6 +290,7 @@ impl Simulation {
         );
         // `ftol([AI] PatrolScan= * 900)`, found once for the pass.
         let patrol_period = rules.general.patrol_scan_frames();
+        self.team_script_vm.sync_action3_cache();
         if self.target_scans_batched() {
             let leaders = due_patrol_leaders(
                 self.object_placement_scope_depth(),
@@ -301,6 +302,7 @@ impl Simulation {
                 patrol_period,
                 rules,
             );
+            self.substrate.entities.begin_pass();
             answer_batched_direct_scans(
                 self.playfield_bounds(),
                 self.playfield_size_height(),
@@ -372,6 +374,7 @@ impl Simulation {
             }
         }
         finish_batched_scans(&mut self.scan_batch);
+        self.team_script_vm.sync_action3_cache();
     }
 
     /// What the team pass's precompute reads ([`super::parallel_team`]).

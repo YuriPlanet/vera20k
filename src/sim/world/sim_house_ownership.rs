@@ -79,10 +79,13 @@ impl Simulation {
 
 /// `HouseClass::IsControlledByHuman @ 0x0050B730` for `owner`'s house;
 /// false for an owner without one.
+#[inline]
 pub fn owner_is_human(session: &ScenarioSession, houses: &Houses, owner: InternedId) -> bool {
-    houses
-        .get(&owner)
-        .is_some_and(|house| house.is_controlled_by_human(session.rule_policy()))
+    let policy = session.rule_policy();
+    houses.any_human_controlled(policy)
+        && houses
+            .get(&owner)
+            .is_some_and(|house| house.is_controlled_by_human(policy))
 }
 
 /// `BuildingClass::OnConstructionComplete`'s self-heal grant

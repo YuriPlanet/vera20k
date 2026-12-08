@@ -1260,6 +1260,11 @@ pub struct Simulation {
     /// searches; cleared at pass end, never serialized or hashed.
     #[serde(skip)]
     pub(crate) approach_batch: crate::sim::movement::ApproachBatch,
+    /// Reusable per-pass scratch buffers for `advance_live_object_pass`,
+    /// avoiding per-tick allocation and `madvise` churn on large `Vec`s.
+    /// Never serialized or hashed.
+    #[serde(skip)]
+    pub(crate) pass_scratch: object_turn::PassScratch,
     /// The deaths the object pass leaves for its end, for the VERA
     /// commanders that saw them (`vera_commander::KillWitnesses`); never
     /// serialized or hashed.
