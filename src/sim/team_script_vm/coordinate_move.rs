@@ -2,6 +2,7 @@
 //! leader's quarry threat the script actions ask for.
 
 use super::*;
+use crate::sim::components::DriveCoord;
 use crate::sim::team_script_vm::team_ai::team_member_join_up;
 
 impl Simulation {
@@ -53,8 +54,21 @@ impl Simulation {
         let next_action =
             script_action_at(vm.scripts.get(&team.script_id), team.cursor.wrapping_add(1))
                 .map_or(-1, |action| action.action_id);
+        let mut base_stray = team_stray(vm, team_id, rules);
         // The walk reads a copy: a member's join or move can change the list.
         let members = vm.copy_members(team_id);
+        // Hoist `focus`'s endpoint coordinate/foundation across members when
+        // resolving it cannot stamp the shared cell Dummy (any Entity or an
+        // allocated real Cell), invalidating if a mutating action runs.
+        let focus_is_cacheable = match focus {
+            TeamTarget::Object(_) => true,
+            TeamTarget::Cell { x, y } => self
+                .map
+                .resolved_terrain
+                .as_ref()
+                .is_some_and(|terrain| terrain.native_fixed_cell_index(x, y).is_some()),
+        };
+        let mut cached_focus: Option<Option<(DriveCoord, Option<(i32, i32)>)>> = None;
         'walk: {
             let mut finished = true;
             let mut found = false;
@@ -69,7 +83,7 @@ impl Simulation {
                     continue;
                 };
                 let mut initiated = team.member_initiated(position, member);
-                let mut stray = team.stray(vm, rules);
+                let mut stray = base_stray;
                 if member_awaits_join_up(entity, initiated, self.object_placement_scope_active()) {
                     let sent = team_member_join_up(
                         &self.substrate.occupancy,
@@ -90,6 +104,7 @@ impl Simulation {
                         rules,
                     );
                     self.apply_call_follow_ups(rules, frame_effects);
+                    cached_focus = None;
                     if sent {
                         finished = false;
                     }
@@ -99,7 +114,8 @@ impl Simulation {
                     entity = joining;
                     initiated =
                         team_member_initiated(&self.team_script_vm, team_id, position, member);
-                    stray = team_stray(&self.team_script_vm, team_id, rules);
+                    base_stray = team_stray(&self.team_script_vm, team_id, rules);
+                    stray = base_stray;
                 }
                 let unload = MissionType::Unload as i32;
                 let unloading = entity.mission.effective().raw() == unload
@@ -126,14 +142,37 @@ impl Simulation {
                 }
                 found = true;
                 let aircraft = entity.category() == EntityCategory::Aircraft;
-                let distance = team_member_distance(
-                    &self.substrate.entities,
-                    &self.substrate.voxel_anims,
-                    &self.terrain_objects,
-                    self.map.resolved_terrain.as_ref(),
-                    entity,
-                    Some(focus),
-                );
+                let distance = if focus_is_cacheable {
+                    let endpoint = *cached_focus.get_or_insert_with(|| {
+                        crate::sim::movement::ground_pose::resolve_target_distance_endpoint(
+                            &self.substrate.entities,
+                            &self.substrate.voxel_anims,
+                            &self.terrain_objects,
+                            terrain,
+                            focus.target_kind(),
+                        )
+                    });
+                    match endpoint {
+                        Some((to, foundation)) => {
+                            let from = object_get_coords(entity, terrain);
+                            crate::util::native_x87::object_distance(
+                                [from.x, from.y, from.z],
+                                [to.x, to.y, to.z],
+                                foundation,
+                            )
+                        }
+                        None => 0,
+                    }
+                } else {
+                    team_member_distance(
+                        &self.substrate.entities,
+                        &self.substrate.voxel_anims,
+                        &self.terrain_objects,
+                        terrain,
+                        entity,
+                        Some(focus),
+                    )
+                };
                 let mut near = distance <= stray;
                 if near
                     && crate::sim::movement::air_movement::current_fly_height(entity, terrain) < 0
@@ -197,6 +236,7 @@ impl Simulation {
                                 registry,
                                 frame_effects,
                             );
+                            cached_focus = None;
                             let Some(idle) = self.substrate.entities.get(member) else {
                                 continue;
                             };
@@ -225,6 +265,7 @@ impl Simulation {
                             rules,
                         );
                         self.apply_call_follow_ups(rules, frame_effects);
+                        cached_focus = None;
                         let Some(recalled) = self.substrate.entities.get(member) else {
                             continue;
                         };
@@ -251,6 +292,7 @@ impl Simulation {
                             member,
                             rules,
                         );
+                        cached_focus = None;
                         let Some(moving) = self.substrate.entities.get(member) else {
                             continue;
                         };
@@ -273,6 +315,7 @@ impl Simulation {
                             rules,
                         );
                         self.apply_call_follow_ups(rules, frame_effects);
+                        cached_focus = None;
                         let Some(sent) = self.substrate.entities.get(member) else {
                             continue;
                         };
@@ -329,6 +372,7 @@ impl Simulation {
                             rules,
                         );
                         self.apply_call_follow_ups(rules, frame_effects);
+                        cached_focus = None;
                         let Some(resent) = self.substrate.entities.get(member) else {
                             continue;
                         };

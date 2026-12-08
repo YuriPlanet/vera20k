@@ -523,9 +523,9 @@ impl PlainCell {
         index: usize,
         rules: &RuleSet,
     ) -> Self {
-        let c = &terrain.cells()[index];
-        let level = c.level as i8;
-        let flat = c.bridge_facts.raw_flags & 0x100 == 0
+        let hot = terrain.hot_cell(index);
+        let level = hot.level as i8;
+        let flat = hot.raw_flags & 0x100 == 0
             && (!has_tubes
                 || terrain
                     .tube_for_native_cell(crate::map::cell_index::NativeCellIdentity::Real(index))
@@ -533,10 +533,16 @@ impl PlainCell {
         if !flat {
             return Self(Self::KNOWN | u32::from(level as u8));
         }
-        let (rx, ry) = (c.rx, c.ry);
+        let (rx, ry) = if terrain.is_regular() {
+            let width = usize::from(terrain.width());
+            ((index % width) as u16, (index / width) as u16)
+        } else {
+            let c = &terrain.cells()[index];
+            (c.rx, c.ry)
+        };
         // Short-circuit immediately for occupied cells without touching
         // occupancy lists, terrain objects, playfield bounds, overlays, or
-        // speed rows.
+        // speed rows (or the cold ~256-byte ResolvedTerrainCell).
         let ((ground_bits, ground_owner), _) = raw_occupation.occupants_both_at_xy(rx, ry);
         if ground_bits != 0 || ground_owner.is_some() {
             return Self(Self::KNOWN | Self::FLAT | u32::from(level as u8));
@@ -546,7 +552,7 @@ impl PlainCell {
             return Self(Self::KNOWN | Self::FLAT | u32::from(level as u8));
         }
         let in_playfield = playfield_bounds.is_some_and(|bounds| {
-            bounds.contains_height_aware_packed(i32::from(rx), i32::from(ry), level, c.slope_type)
+            bounds.contains_height_aware_packed(i32::from(rx), i32::from(ry), level, hot.slope_type)
         });
         if !in_playfield {
             return Self(Self::KNOWN | Self::FLAT | u32::from(level as u8));
@@ -560,6 +566,7 @@ impl PlainCell {
                     .is_none_or(|flags| flags.crate_type || flags.wall)
             });
         let rows = if !wall_or_crate {
+            let c = &terrain.cells()[index];
             Self::SPEEDS
                 .iter()
                 .enumerate()

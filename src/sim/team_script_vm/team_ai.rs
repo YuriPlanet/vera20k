@@ -40,7 +40,6 @@ use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::house_threat::house_threat_at_cell;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
-use crate::sim::movement::ground_pose::object_distance_to;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
@@ -1927,12 +1926,12 @@ pub(super) fn team_member_distance(
 ) -> i32 {
     target
         .and_then(|target| {
-            object_distance_to(
+            crate::sim::movement::ground_pose::entity_distance_to(
                 entities,
                 voxel_anims,
                 terrain_objects,
                 terrain,
-                member.stable_id(),
+                member,
                 target.target_kind(),
             )
         })

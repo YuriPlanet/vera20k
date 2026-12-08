@@ -42,12 +42,14 @@ fn load_f64(bits: NativeF64Bits) -> X87Value {
     X87Chop53::load_f64(bits).expect("active-retail angle constants are finite normal f64")
 }
 
+#[cfg(any(debug_assertions, all(test, tests_util)))]
 fn stored_i32(value: i32) -> X87Value {
     let bits = X87Chop53::store_f32(X87Chop53::load_i32(value))
         .expect("every i32 is representable in the verified normal f32 domain");
     load_f32(bits)
 }
 
+#[cfg(any(debug_assertions, all(test, tests_util)))]
 fn native_atan2(y: i32, x: i32) -> X87Value {
     native_atan2_f32(
         X87Chop53::store_f32(stored_i32(y)).unwrap(),
@@ -55,9 +57,42 @@ fn native_atan2(y: i32, x: i32) -> X87Value {
     )
 }
 
-/// Original 4CB3D0 finite f32-input kernel. The 4CAE30 double wrapper first
-/// stores each argument as f32, then executes the same table and quadrants.
-pub fn native_atan2_f32(y: NativeF32Bits, x: NativeF32Bits) -> X87Value {
+/// Hardware `f64` fast path for the arctangent table index of finite nonzero `x`.
+///
+/// The x87 path performs two 53-bit chopped divisions (`(y / x) / ATAN_STEP`),
+/// converts with `ftol_i64` narrowed to `i32`, and takes `unsigned_abs`. Relative
+/// to IEEE nearest-even `f64`, the two divisions differ by at most a few ULPs
+/// (`< 1e-14 * |pos|`). We return `Some(index)` only when `abs_pos < 2e9` (so
+/// `i64 as i32` cannot wrap) AND either `abs_pos >= 4097.5` (guaranteed saturated
+/// `>= ATAN_TABLE_LEN`) or `abs_pos.fract()` stays more than `1e-8` away from any
+/// integer boundary (more than 10^6x wider than worst-case ULP error).
+#[inline]
+fn fast_atan_table_index(yf: f32, xf: f32) -> Option<usize> {
+    if !xf.is_finite() || !yf.is_finite() || xf == 0.0 {
+        return None;
+    }
+    if yf == 0.0 {
+        return Some(0);
+    }
+    let step = f64::from(f32::from_bits(ATAN_STEP.bits()));
+    let abs_pos = ((f64::from(yf) / f64::from(xf)) / step).abs();
+    if !(abs_pos < 2_000_000_000.0) {
+        return None;
+    }
+    if abs_pos >= (ATAN_TABLE_LEN as f64) + 0.5 {
+        return Some(ATAN_TABLE_LEN);
+    }
+    let frac = abs_pos.fract();
+    if frac > 1e-8 && frac < 1.0 - 1e-8 {
+        Some(abs_pos as usize)
+    } else {
+        None
+    }
+}
+
+/// Reference x87 implementation of [`native_atan2_f32`], used on boundary inputs
+/// and checked against the fast path in debug builds.
+fn native_atan2_f32_x87(y: NativeF32Bits, x: NativeF32Bits) -> X87Value {
     let zero = load_f32(NativeF32Bits::POSITIVE_ZERO);
     let y = load_f32(y);
     let x = load_f32(x);
@@ -92,6 +127,41 @@ pub fn native_atan2_f32(y: NativeF32Bits, x: NativeF32Bits) -> X87Value {
     angle
 }
 
+/// Original 4CB3D0 finite f32-input kernel. The 4CAE30 double wrapper first
+/// stores each argument as f32, then executes the same table and quadrants.
+#[inline]
+pub fn native_atan2_f32(y: NativeF32Bits, x: NativeF32Bits) -> X87Value {
+    let yf = f32::from_bits(y.bits());
+    let xf = f32::from_bits(x.bits());
+    if xf == 0.0 && yf.is_finite() {
+        let result = if yf == 0.0 {
+            load_f32(NativeF32Bits::POSITIVE_ZERO)
+        } else if yf > 0.0 {
+            load_f32(PI_OVER_TWO_F32)
+        } else {
+            load_f32(NativeF32Bits::from_bits(0xbfc9_0fdb))
+        };
+        debug_assert_eq!(result, native_atan2_f32_x87(y, x));
+        return result;
+    }
+    if let Some(index) = fast_atan_table_index(yf, xf) {
+        let mut angle = if index < ATAN_TABLE_LEN {
+            load_f32(NativeF32Bits::from_bits(atan_bits()[index]))
+        } else {
+            load_f32(PI_OVER_TWO_F32)
+        };
+        if xf < 0.0 {
+            angle = X87Chop53::sub(load_f64(PI_F64), angle);
+        }
+        if yf < 0.0 {
+            angle = X87Chop53::neg(angle);
+        }
+        debug_assert_eq!(angle, native_atan2_f32_x87(y, x));
+        return angle;
+    }
+    native_atan2_f32_x87(y, x)
+}
+
 /// `Math::AtanFromTable @ 0x004CADE0`: the arctangent of one double.
 ///
 /// gamemd-derived (disassembly read 2026-10-07): the argument is stored as
@@ -119,16 +189,108 @@ pub fn native_atan_from_table(value: X87Value) -> X87Value {
     }
 }
 
+/// Exact hardware `f64` fast path for `facing16_from_angle(native_atan2_f32(y, x))`.
+/// Falls back to [`X87Chop53`] near integer truncation boundaries or extreme ratios.
+#[inline]
+fn facing16_from_f32_pair(y: NativeF32Bits, x: NativeF32Bits) -> u16 {
+    let yf = f32::from_bits(y.bits());
+    let xf = f32::from_bits(x.bits());
+    if xf == 0.0 && yf.is_finite() {
+        let word = if yf == 0.0 {
+            0x3fff
+        } else if yf > 0.0 {
+            0x0000
+        } else {
+            0x7fff
+        };
+        debug_assert_eq!(word, facing16_from_angle(native_atan2_f32_x87(y, x)));
+        return word;
+    }
+    if yf == 0.0 && xf.is_finite() {
+        let word = if xf < 0.0 { 0xc001 } else { 0x3fff };
+        debug_assert_eq!(word, facing16_from_angle(native_atan2_f32_x87(y, x)));
+        return word;
+    }
+    if let Some(index) = fast_atan_table_index(yf, xf) {
+        let entry_bits = if index < ATAN_TABLE_LEN {
+            atan_bits()[index]
+        } else {
+            PI_OVER_TWO_F32.bits()
+        };
+        let mut angle = f64::from(f32::from_bits(entry_bits));
+        if xf < 0.0 {
+            angle = f64::from_bits(PI_F64.bits()) - angle;
+        }
+        if yf < 0.0 {
+            angle = -angle;
+        }
+        let scaled =
+            (angle - f64::from_bits(PI_OVER_TWO_F64.bits())) * f64::from_bits(FACING_SCALE_F64.bits());
+        let frac = scaled.abs().fract();
+        if frac > 1e-8 && frac < 1.0 - 1e-8 {
+            let word = (scaled as i64) as u16;
+            debug_assert_eq!(word, facing16_from_angle(native_atan2_f32_x87(y, x)));
+            return word;
+        }
+    }
+    facing16_from_angle(native_atan2_f32_x87(y, x))
+}
+
 /// Returns the full native facing word for a screen-relative coordinate delta.
+#[inline]
 pub fn facing16_from_delta(dx: i32, dy: i32) -> u16 {
-    let angle = native_atan2(dy.wrapping_neg(), dx);
-    facing16_from_angle(angle)
+    let neg_dy = dy.wrapping_neg();
+    let (y_bits, x_bits) = if dx.unsigned_abs() < (1u32 << 24) && neg_dy.unsigned_abs() < (1u32 << 24)
+    {
+        (
+            NativeF32Bits::from_bits((neg_dy as f32).to_bits()),
+            NativeF32Bits::from_bits((dx as f32).to_bits()),
+        )
+    } else {
+        (
+            X87Chop53::store_f32(X87Chop53::load_i32(neg_dy))
+                .expect("every i32 fits finite f32"),
+            X87Chop53::store_f32(X87Chop53::load_i32(dx))
+                .expect("every i32 fits finite f32"),
+        )
+    };
+    let word = facing16_from_f32_pair(y_bits, x_bits);
+    #[cfg(debug_assertions)]
+    debug_assert_eq!(word, facing16_from_angle(native_atan2(neg_dy, dx)));
+    word
 }
 
 /// Building447BFB..447C36 subtracts the two retained coordinates in x87,
 /// before the atan2 wrapper narrows them to f32. An i32 delta would wrap at
 /// opposite signed coordinate boundaries. Reuse the existing table/conversion.
+#[inline]
 pub fn facing16_between(from: [i32; 2], to: [i32; 2]) -> u16 {
+    let dy = i64::from(from[1]) - i64::from(to[1]);
+    let dx = i64::from(to[0]) - i64::from(from[0]);
+    if dy.unsigned_abs() < (1u64 << 24) && dx.unsigned_abs() < (1u64 << 24) {
+        let word = facing16_from_f32_pair(
+            NativeF32Bits::from_bits((dy as f32).to_bits()),
+            NativeF32Bits::from_bits((dx as f32).to_bits()),
+        );
+        #[cfg(debug_assertions)]
+        {
+            let difference = |a, b| {
+                X87Chop53::store_f32(X87Chop53::sub(
+                    X87Chop53::load_i32(a),
+                    X87Chop53::load_i32(b),
+                ))
+                .expect("differences of i32 coordinates fit finite f32")
+            };
+            debug_assert_eq!(
+                word,
+                facing16_from_angle(native_atan2_f32_x87(
+                    difference(from[1], to[1]),
+                    difference(to[0], from[0]),
+                ))
+            );
+        }
+        return word;
+    }
     let difference = |a, b| {
         X87Chop53::store_f32(X87Chop53::sub(
             X87Chop53::load_i32(a),
@@ -136,10 +298,7 @@ pub fn facing16_between(from: [i32; 2], to: [i32; 2]) -> u16 {
         ))
         .expect("differences of i32 coordinates fit finite f32")
     };
-    facing16_from_angle(native_atan2_f32(
-        difference(from[1], to[1]),
-        difference(to[0], from[0]),
-    ))
+    facing16_from_f32_pair(difference(from[1], to[1]), difference(to[0], from[0]))
 }
 
 /// Convert the original atan return to a direction word (shared by Bullet
@@ -301,6 +460,138 @@ mod tests {
         assert_eq!(
             facing16_from_delta(3, 4),
             facing16_from_delta(3 * 256, 4 * 256)
+        );
+    }
+
+    #[test]
+    fn fast_facing_and_atan2_match_x87_reference_across_edges_and_samples() {
+        let f32_edges: [f32; 13] = [
+            0.0,
+            -0.0,
+            1.0,
+            -1.0,
+            f32::from_bits(ATAN_STEP.bits()),
+            -f32::from_bits(ATAN_STEP.bits()),
+            100.0,
+            -100.0,
+            101.0,
+            1e9,
+            -1e9,
+            1e-6,
+            -1e-6,
+        ];
+        for &y in &f32_edges {
+            for &x in &f32_edges {
+                let yb = NativeF32Bits::from_bits(y.to_bits());
+                let xb = NativeF32Bits::from_bits(x.to_bits());
+                assert_eq!(
+                    native_atan2_f32(yb, xb),
+                    native_atan2_f32_x87(yb, xb),
+                    "atan2({y}, {x})"
+                );
+                assert_eq!(
+                    facing16_from_f32_pair(yb, xb),
+                    facing16_from_angle(native_atan2_f32_x87(yb, xb)),
+                    "facing16({y}, {x})"
+                );
+            }
+        }
+        let coord_edges = [
+            0,
+            1,
+            -1,
+            256,
+            -256,
+            (1 << 24) - 1,
+            1 << 24,
+            -(1 << 24),
+            i32::MAX,
+            i32::MIN,
+        ];
+        for &dx in &coord_edges {
+            for &dy in &coord_edges {
+                assert_eq!(
+                    facing16_from_delta(dx, dy),
+                    facing16_from_angle(native_atan2(dy.wrapping_neg(), dx)),
+                    "delta=({dx},{dy})"
+                );
+                assert_eq!(
+                    facing16_between([0, dy], [dx, 0]),
+                    facing16_from_angle(native_atan2_f32_x87(
+                        X87Chop53::store_f32(X87Chop53::sub(
+                            X87Chop53::load_i32(dy),
+                            X87Chop53::load_i32(0),
+                        ))
+                        .unwrap(),
+                        X87Chop53::store_f32(X87Chop53::sub(
+                            X87Chop53::load_i32(dx),
+                            X87Chop53::load_i32(0),
+                        ))
+                        .unwrap(),
+                    )),
+                    "between=({dx},{dy})"
+                );
+            }
+        }
+        let mut state = 0x2545_f491_4f6c_dd1d_u64;
+        for _ in 0..4_000 {
+            let mut next = || {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                (state as i32) >> 12
+            };
+            let (dx, dy) = (next(), next());
+            assert_eq!(
+                facing16_from_delta(dx, dy),
+                facing16_from_angle(native_atan2(dy.wrapping_neg(), dx)),
+                "rand delta=({dx},{dy})"
+            );
+        }
+        // Subnormals and ratios right on the table saturation / 2e9 boundaries.
+        let step = f32::from_bits(ATAN_STEP.bits());
+        let extreme_pairs: [(f32, f32); 9] = [
+            (f32::from_bits(1), 1.0),
+            (-f32::from_bits(1), 1.0),
+            (f32::from_bits(3), f32::from_bits(1)),
+            (f32::MIN_POSITIVE, f32::MIN_POSITIVE),
+            (4096.9995 * step, 1.0),
+            (4097.0005 * step, 1.0),
+            (4096.0 * step, 1.0),
+            (2_000_000_000.0 * step, 1.0),
+            (3_000_000_000.0 * step, 1.0),
+        ];
+        for (y, x) in extreme_pairs {
+            let yb = NativeF32Bits::from_bits(y.to_bits());
+            let xb = NativeF32Bits::from_bits(x.to_bits());
+            assert_eq!(
+                native_atan2_f32(yb, xb),
+                native_atan2_f32_x87(yb, xb),
+                "extreme atan2({y:e}, {x:e})"
+            );
+            assert_eq!(
+                facing16_from_f32_pair(yb, xb),
+                facing16_from_angle(native_atan2_f32_x87(yb, xb)),
+                "extreme facing16({y:e}, {x:e})"
+            );
+        }
+    }
+
+    #[test]
+    #[should_panic]
+    fn atan2_f32_rejects_non_finite_y_when_x_is_zero() {
+        let _ = native_atan2_f32(
+            NativeF32Bits::from_bits(f32::NAN.to_bits()),
+            NativeF32Bits::POSITIVE_ZERO,
+        );
+    }
+
+    #[test]
+    #[should_panic]
+    fn atan2_f32_rejects_infinite_y_when_x_is_zero() {
+        let _ = native_atan2_f32(
+            NativeF32Bits::from_bits(f32::INFINITY.to_bits()),
+            NativeF32Bits::POSITIVE_ZERO,
         );
     }
 }

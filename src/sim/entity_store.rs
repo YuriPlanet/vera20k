@@ -427,6 +427,21 @@ impl EntityStore {
             .note_kind_at(stable_id, slot, broad, self.cols.slot_of.len());
     }
 
+    /// Note a mutable write to `stable_id` at `slot` for every touch reader
+    /// except `TouchReader::ExpiryListeners`. Callers MUST guarantee no
+    /// pointer-expiry id (`GameEntity::note_names` / `names_unread`) is written.
+    #[inline]
+    fn note_hand_out_without_expiry(&mut self, stable_id: u64, slot: usize) {
+        let broad = self.cols.categories[slot] != EntityCategory::Structure;
+        self.touched.note_reader_kind_at(
+            TouchReader::BlockerPlane as usize,
+            stable_id,
+            slot,
+            broad,
+            self.cols.slot_of.len(),
+        );
+    }
+
     /// The entities the pointer-expiry index must re-read (sim-scale;
     /// results unchanged): of those handed out since it last asked, the
     /// removed ones and the stored ones noted since
@@ -451,17 +466,31 @@ impl EntityStore {
             Touched::Ids(mut ids) => {
                 // Most logged entities were noted at no earlier hand-out
                 // either, or are logged again: check before dirtying the line.
-                ids.retain(|id| match cols.slot_of.get(id) {
-                    Some(&slot) => {
-                        cols.entities[slot.index()]
+                let mut write = 0usize;
+                for read in 0..ids.len() {
+                    if crate::util::prefetch::ENABLED
+                        && let Some(&ahead) = ids.get(read + 4)
+                        && let Some(&slot) = cols.slot_of.get(&ahead)
+                        && let Some(entity) = cols.entities[slot.index()].as_deref()
+                    {
+                        crate::util::prefetch::prefetch(entity);
+                    }
+                    let id = ids[read];
+                    let keep = match cols.slot_of.get(&id) {
+                        Some(&slot) => cols.entities[slot.index()]
                             .as_deref_mut()
                             .is_some_and(|entity| {
                                 entity.names_unread()
                                     && entity.take_names_unread(UnreadNamesAuthority(()))
-                            })
+                            }),
+                        None => true,
+                    };
+                    if keep {
+                        ids[write] = id;
+                        write += 1;
                     }
-                    None => true,
-                });
+                }
+                ids.truncate(write);
                 Touched::Ids(ids)
             }
         }
@@ -1320,6 +1349,7 @@ impl EntityStore {
     }
 
     /// Reuse-checked mutable lookup by generational [`EntitySlot`] alone.
+    #[cfg(test)]
     #[inline]
     pub(super) fn get_slot_mut(&mut self, slot: EntitySlot) -> Option<&mut GameEntity> {
         if !self.slot_matches(slot) {
@@ -2131,7 +2161,7 @@ impl EntityStore {
             let idx = slot.index();
             debug_assert_eq!(self.cols.ids[idx], stable_id);
             if write.facing_changed() {
-                self.note_hand_out(stable_id, idx);
+                self.note_hand_out_without_expiry(stable_id, idx);
                 self.wake_slot(idx);
                 if let Some(entity) = self.cols.entities[idx].as_deref_mut() {
                     entity.body_facing = write.hull();
@@ -2186,7 +2216,7 @@ impl EntityStore {
             };
             found as usize
         };
-        self.note_hand_out(stable_id, idx);
+        self.note_hand_out_without_expiry(stable_id, idx);
         self.wake_slot(idx);
         if let Some(entity) = self.cols.entities[idx].as_deref_mut() {
             if decrement_fear && let Some(infantry) = entity.infantry.as_mut() {
@@ -2580,19 +2610,36 @@ impl EntityStore {
         self.cols.entities[slot].as_deref_mut()
     }
 
-    /// Direct-slot mutable hand-out avoiding the id index when `slot` still
-    /// matches its live generation.
+    /// Run a pure movement/facing/timer mutation on the entity at `slot`
+    /// (falling back to `stable_id` lookup if the slot moved) without polluting
+    /// the `ExpiryListeners` touch log. Debug builds assert that `f` never
+    /// notes any unread pointer-expiry names.
     #[inline]
-    pub(super) fn get_mut_at_slot(
+    pub(crate) fn with_non_expiry_mut_at_slot<R>(
         &mut self,
         slot: EntitySlot,
         stable_id: u64,
-    ) -> Option<&mut GameEntity> {
-        if self.slot_matches(slot) {
+        f: impl FnOnce(&mut GameEntity) -> R,
+    ) -> Option<R> {
+        let idx = if self.slot_matches(slot) {
             debug_assert_eq!(self.cols.ids[slot.index()], stable_id);
-            return self.get_slot_mut(slot);
-        }
-        self.get_mut(stable_id)
+            slot.index()
+        } else {
+            self.slot(stable_id)? as usize
+        };
+        self.note_hand_out_without_expiry(stable_id, idx);
+        self.wake_slot(idx);
+        let entity = self.cols.entities[idx].as_deref_mut()?;
+        #[cfg(debug_assertions)]
+        let was_unread = entity.names_unread();
+        let out = f(entity);
+        #[cfg(debug_assertions)]
+        debug_assert_eq!(
+            entity.names_unread(),
+            was_unread,
+            "with_non_expiry_mut_at_slot mutated pointer-expiry names on entity {stable_id}"
+        );
+        Some(out)
     }
 
     /// Visit the stored entities whose category `keep` selects, in ascending

@@ -312,9 +312,21 @@ impl<T: Clone> ChunkedVec<T> {
     /// chunks written since the last sync into it, or all of it when it is
     /// another copy or the layout changed.
     pub fn sync_into(&mut self, mirror: &mut Self) {
+        self.sync_into_ranges(mirror, |_| {});
+    }
+
+    /// Like [`Self::sync_into`], invoking `on_range` for each element range
+    /// copied into `mirror` (`0..len` on full sync, each dirty chunk's range on
+    /// incremental sync, and never when nothing changed).
+    pub fn sync_into_ranges(
+        &mut self,
+        mirror: &mut Self,
+        mut on_range: impl FnMut(std::ops::Range<usize>),
+    ) {
         if self.reshaped || !self.mark.knows(&mirror.mark) {
             mirror.chunks.clone_from(&self.chunks);
             mirror.len = self.len;
+            on_range(0..self.len);
         } else {
             for (word, bits) in self.changed.iter().enumerate() {
                 let mut bits = *bits;
@@ -322,6 +334,9 @@ impl<T: Clone> ChunkedVec<T> {
                     let chunk = word * 64 + bits.trailing_zeros() as usize;
                     bits &= bits - 1;
                     mirror.chunks[chunk].clone_from(&self.chunks[chunk]);
+                    let start = chunk * CHUNK;
+                    let end = (start + mirror.chunks[chunk].len()).min(self.len);
+                    on_range(start..end);
                 }
             }
         }

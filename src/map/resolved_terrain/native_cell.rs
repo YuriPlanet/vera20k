@@ -351,6 +351,7 @@ impl<'a> NativeCellQuery<'a> {
         self.dummy.as_ref().clone()
     }
 
+    #[inline]
     pub fn lookup(&self, coord: (i16, i16)) -> NativeCellIdentity {
         self.terrain
             .native_fixed_cell_index(coord.0, coord.1)
@@ -364,6 +365,7 @@ impl<'a> NativeCellQuery<'a> {
             )
     }
 
+    #[inline]
     pub fn lookup_world(&self, x: i32, y: i32) -> NativeCellIdentity {
         if let Some(real) = self.find_world(x, y) {
             return NativeCellIdentity::Real(real);
@@ -376,7 +378,39 @@ impl<'a> NativeCellQuery<'a> {
     /// The real cell [`Self::lookup_world`] answers at `(x, y)`, without the
     /// stamp its miss leaves: `None` where it would answer the Dummy. A
     /// caller learns here whether a lookup it repeats would stamp anything.
+    #[inline]
     pub fn find_world(&self, x: i32, y: i32) -> Option<usize> {
+        let width = self.terrain.width;
+        let height = self.terrain.height;
+        if x >= 0
+            && y >= 0
+            && width <= crate::map::cell_index::MAX_CELL_SIDE
+            && height <= crate::map::cell_index::MAX_CELL_SIDE
+        {
+            let cx = (x >> 8) as u32;
+            let cy = (y >> 8) as u32;
+            if cx < u32::from(width) && cy < u32::from(height) {
+                let index = (cy as usize) * usize::from(width) + (cx as usize);
+                let fast = (index < self.terrain.cells.len()
+                    && self
+                        .terrain
+                        .native_allocated
+                        .as_deref()
+                        .is_none_or(|mask| mask.get(index).copied().unwrap_or(false)))
+                .then_some(index);
+                #[cfg(debug_assertions)]
+                {
+                    let (dx, dy) = (x / 256, y / 256);
+                    let grid = self.terrain.cell_grid();
+                    let lin = dy.wrapping_shl(grid.shift()).wrapping_add(dx);
+                    let slow = grid
+                        .coord_from_index(i64::from(lin))
+                        .and_then(|(rx, ry)| self.terrain.canonical_cell_index(rx, ry));
+                    debug_assert_eq!(fast, slow, "find_world fast path mismatch at ({x}, {y})");
+                }
+                return fast;
+            }
+        }
         let (x, y) = (x / 256, y / 256);
         let grid = self.terrain.cell_grid();
         let index = y.wrapping_shl(grid.shift()).wrapping_add(x);
@@ -405,6 +439,7 @@ impl<'a> NativeCellQuery<'a> {
         self.lookup((x.wrapping_add(dx as i16), y.wrapping_add(dy as i16)))
     }
 
+    #[inline]
     pub fn ground_fields(&self, cell: NativeCellIdentity) -> (u8, u8) {
         match cell {
             NativeCellIdentity::Real(_) => self.terrain.native_cell_ground_fields(cell),
@@ -415,6 +450,7 @@ impl<'a> NativeCellQuery<'a> {
         }
     }
 
+    #[inline]
     pub fn flags(&self, cell: NativeCellIdentity) -> u32 {
         match cell {
             NativeCellIdentity::Real(_) => self.terrain.native_cell_flags(cell),
@@ -431,9 +467,10 @@ impl<'a> NativeCellQuery<'a> {
 
     /// CellClass+EC through an already retained allocation identity. Reading
     /// Land must not perform another lookup or replace the shared Dummy.
+    #[inline]
     pub fn land_type(&self, cell: NativeCellIdentity) -> i32 {
         match cell {
-            NativeCellIdentity::Real(index) => i32::from(self.terrain.cells[index].land_type),
+            NativeCellIdentity::Real(index) => i32::from(self.terrain.cells.hot_cell(index).land_type),
             NativeCellIdentity::Dummy => self.dummy.land_type(),
         }
     }
@@ -976,6 +1013,7 @@ impl SharedCellDummy {
     }
 }
 
+#[inline]
 pub(super) fn native_resolved_cell_index(
     width: u16,
     height: u16,
@@ -984,6 +1022,30 @@ pub(super) fn native_resolved_cell_index(
     x: i32,
     y: i32,
 ) -> Option<usize> {
+    if x >= 0
+        && y >= 0
+        && (x as u32) < u32::from(width)
+        && (y as u32) < u32::from(height)
+        && width <= crate::map::cell_index::MAX_CELL_SIDE
+        && height <= crate::map::cell_index::MAX_CELL_SIDE
+    {
+        let index = (y as usize) * usize::from(width) + (x as usize);
+        let fast = (index < cell_count
+            && native_allocated.is_none_or(|mask| mask.get(index).copied().unwrap_or(false)))
+        .then_some(index);
+        #[cfg(debug_assertions)]
+        {
+            let grid = crate::map::cell_index::CellGrid::for_extent(width, height);
+            let slow = grid.canonical_coord(x, y).and_then(|(rx, ry)| {
+                canonical_resolved_cell_index(width, height, native_allocated, cell_count, rx, ry)
+            });
+            debug_assert_eq!(
+                fast, slow,
+                "native_resolved_cell_index fast path mismatch at ({x}, {y})"
+            );
+        }
+        return fast;
+    }
     let grid = crate::map::cell_index::CellGrid::for_extent(width, height);
     let (rx, ry) = grid.canonical_coord(x, y)?;
     canonical_resolved_cell_index(width, height, native_allocated, cell_count, rx, ry)
@@ -993,6 +1055,7 @@ pub(super) fn native_resolved_cell_index(
 /// a fixed-grid index already gave (`CellGrid::coord_from_index`): each
 /// part is below the grid's side, so the canonical step would return it
 /// unchanged.
+#[inline]
 fn canonical_resolved_cell_index(
     width: u16,
     height: u16,
@@ -1037,6 +1100,7 @@ impl ResolvedTerrainGrid {
     /// Resolve one already-narrowed native fixed-grid coordinate to an
     /// allocated real CellClass slot. The caller owns dummy coordinate stamping
     /// on `None`, because some native probes test admission without GetCell.
+    #[inline]
     pub fn native_fixed_cell_index(&self, x: i16, y: i16) -> Option<usize> {
         native_resolved_cell_index(
             self.width,
@@ -1122,9 +1186,10 @@ impl ResolvedTerrainGrid {
         }
     }
 
+    #[inline]
     pub fn native_cell_flags(&self, cell: NativeCellIdentity) -> u32 {
         match cell {
-            NativeCellIdentity::Real(index) => self.cells[index].bridge_facts.raw_flags,
+            NativeCellIdentity::Real(index) => self.cells.hot_cell(index).raw_flags,
             NativeCellIdentity::Dummy => self.shared_cell_dummy.raw_flags(),
         }
     }
@@ -1152,9 +1217,10 @@ impl ResolvedTerrainGrid {
     /// Read retained CellClass+4C, the `RecalcZoneType` class. Constructor
     /// 47BBF0 gives the shared fallback 0 (`0x0047BC27`); a RecalcZoneType
     /// reaching the Dummy is not modeled.
+    #[inline]
     pub fn native_cell_zone_type(&self, cell: NativeCellIdentity) -> u8 {
         match cell {
-            NativeCellIdentity::Real(index) => self.cells[index].zone_type,
+            NativeCellIdentity::Real(index) => self.cells.hot_cell(index).zone_type,
             NativeCellIdentity::Dummy => 0,
         }
     }
@@ -1176,11 +1242,12 @@ impl ResolvedTerrainGrid {
 
     /// Cell47B3A0 samples the receiver's own signed level and slope; unlike
     /// Map578080 it neither resolves a new cell nor restamps the shared Dummy.
+    #[inline]
     pub fn native_cell_ground_fields(&self, cell: NativeCellIdentity) -> (u8, u8) {
         match cell {
             NativeCellIdentity::Real(index) => {
-                let cell = &self.cells[index];
-                (cell.level, cell.slope_type)
+                let hot = self.cells.hot_cell(index);
+                (hot.level, hot.slope_type)
             }
             NativeCellIdentity::Dummy => {
                 let state = self.shared_cell_dummy.snapshot();
@@ -1227,6 +1294,7 @@ impl ResolvedTerrainGrid {
                     self.cells[index].bridge_transition =
                         self.cells[index].bridge_facts.has_transition_flag();
                 }
+                self.cells.refresh_hot();
             }
             NativeCellIdentity::Dummy => self.shared_cell_dummy.write_raw_flags(flags),
         }
@@ -1240,6 +1308,7 @@ impl ResolvedTerrainGrid {
             NativeCellIdentity::Real(index) => {
                 self.set_cell_level(index, level);
                 self.cells[index].refresh_current_height_projection();
+                self.cells.refresh_hot();
             }
             NativeCellIdentity::Dummy => self.shared_cell_dummy.set_level(level as i8),
         }
@@ -1285,10 +1354,10 @@ impl ResolvedTerrainGrid {
             x,
             y,
         ) {
-            let cell = &self.cells[index];
+            let hot = self.cells.hot_cell(index);
             return CellClassProjectionView {
-                signed_level: i32::from(cell.level as i8),
-                raw_flags_0x1180: cell.bridge_facts.raw_flags & MODELED_CELLCLASS_BRIDGE_FLAG_MASK,
+                signed_level: i32::from(hot.level as i8),
+                raw_flags_0x1180: hot.raw_flags & MODELED_CELLCLASS_BRIDGE_FLAG_MASK,
             };
         }
         self.shared_cell_dummy.stamp_coord(x, y);
@@ -1477,5 +1546,16 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn ground_fields_at_returns_none_beyond_short_sparse_cells_len() {
+        let mut cell = crate::map::resolved_terrain::test_flat_cell(0, 0);
+        cell.level = 3;
+        cell.slope_type = 2;
+        let sparse = ResolvedTerrainGrid::from_cells(4, 4, vec![cell]);
+        assert_eq!(sparse.ground_fields_at(0, 0), Some((3, 2)));
+        assert_eq!(sparse.ground_fields_at(1, 0), None);
+        assert_eq!(sparse.ground_fields_at(3, 3), None);
     }
 }
