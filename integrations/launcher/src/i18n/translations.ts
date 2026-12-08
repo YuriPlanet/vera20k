@@ -1,13 +1,15 @@
-export type UiLang = 'en' | 'de' | 'zh-CN' | 'th' | 'vi';
+export type UiLang = 'zh-CN' | 'en' | 'de' | 'th' | 'vi';
+
+export const DEFAULT_UI_LANG: UiLang = 'zh-CN';
 
 export const UI_LANG_OPTIONS: ReadonlyArray<{
   code: UiLang;
   shortLabel: string;
   nativeLabel: string;
 }> = [
+  { code: 'zh-CN', shortLabel: '中文', nativeLabel: '简体中文' },
   { code: 'en', shortLabel: 'EN', nativeLabel: 'English' },
   { code: 'de', shortLabel: 'DE', nativeLabel: 'Deutsch' },
-  { code: 'zh-CN', shortLabel: '中文', nativeLabel: '简体中文' },
   { code: 'th', shortLabel: 'ไทย', nativeLabel: 'ไทย' },
   { code: 'vi', shortLabel: 'VI', nativeLabel: 'Tiếng Việt' },
 ];

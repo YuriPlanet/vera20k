@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { I18N, UI_LANG_OPTIONS, normalizeUiLang, pickLang } from '../i18n/translations';
+import { DEFAULT_UI_LANG, I18N, UI_LANG_OPTIONS, normalizeUiLang, pickLang } from '../i18n/translations';
 import { UI_CLICK_SOUND_URL } from '../features/uiClickSound';
 import { MENU_MUSIC_PLAYLIST } from '../features/menuMusic';
 import {
@@ -159,7 +159,8 @@ describe('Earth shader, HD assets, and i18n regression guards', () => {
       walkStrings(I18N.en, I18N[lang], lang);
     }
 
-    expect(UI_LANG_OPTIONS.map((o) => o.code)).toEqual(['en', 'de', 'zh-CN', 'th', 'vi']);
+    expect(DEFAULT_UI_LANG).toBe('zh-CN');
+    expect(UI_LANG_OPTIONS.map((o) => o.code)).toEqual(['zh-CN', 'en', 'de', 'th', 'vi']);
     expect(normalizeUiLang('de')).toBe('de');
     expect(normalizeUiLang('de-DE')).toBe('de');
     expect(normalizeUiLang('DE_AT')).toBe('de');

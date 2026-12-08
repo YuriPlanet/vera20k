@@ -99,7 +99,7 @@ import {
   updateLiveDownloadProgressDom,
   type UpdatesUiState,
 } from './features/updateModal';
-import { I18N, UI_LANG_OPTIONS, normalizeUiLang, pickLang, type UiLang } from './i18n/translations';
+import { DEFAULT_UI_LANG, I18N, UI_LANG_OPTIONS, normalizeUiLang, pickLang, type UiLang } from './i18n/translations';
 import {
   renderFlagSvg,
   resolveChatLangFlagCode,
@@ -847,7 +847,7 @@ interface HostMapDraft {
 }
 
 const state = {
-  lang: 'en' as UiLang,
+  lang: DEFAULT_UI_LANG as UiLang,
   topSection: 'multiplayer',
   subTab: 'lobbies',
   inspectorTab: 'map' as 'map' | 'mod',
@@ -9540,7 +9540,7 @@ function closeLangMenu(): void {
 }
 
 function setUiLang(lang: UiLang): void {
-  const next = normalizeUiLang(lang) ?? 'en';
+  const next = normalizeUiLang(lang) ?? DEFAULT_UI_LANG;
   closeLangMenu();
   if (state.lang === next) return;
   state.lang = next;
@@ -9909,11 +9909,11 @@ function renderChrome(): void {
   const langBtn = document.getElementById('lang-toggle-btn');
   if (langBtn) {
     const langTitle = L(
-      'Language (EN / DE / 中文 / ไทย / VI)',
-      '切换界面语言 (EN / DE / 中文 / ไทย / VI)',
-      'Sprache wählen (EN / DE / 中文 / ไทย / VI)',
-      'เลือกภาษา (EN / DE / 中文 / ไทย / VI)',
-      'Chọn ngôn ngữ (EN / DE / 中文 / ไทย / VI)'
+      'Language (中文 / EN / DE / ไทย / VI)',
+      '切换界面语言 (中文 / EN / DE / ไทย / VI)',
+      'Sprache wählen (中文 / EN / DE / ไทย / VI)',
+      'เลือกภาษา (中文 / EN / DE / ไทย / VI)',
+      'Chọn ngôn ngữ (中文 / EN / DE / ไทย / VI)'
     );
     langBtn.innerHTML = `${renderFlagSvg(uiLangFlagCode(state.lang), {
       cover: true,
@@ -20210,14 +20210,19 @@ function openCommandPalette(): void {
     },
     {
       label: L(
-        'Cycle Language (EN / DE / 中文 / ไทย / VI)',
-        '循环切换语言 (EN / DE / 中文 / ไทย / VI)',
-        'Sprache durchschalten (EN / DE / 中文 / ไทย / VI)',
-        'สลับภาษา (EN / DE / 中文 / ไทย / VI)',
-        'Chuyển đổi ngôn ngữ (EN / DE / 中文 / ไทย / VI)'
+        'Cycle Language (中文 / EN / DE / ไทย / VI)',
+        '循环切换语言 (中文 / EN / DE / ไทย / VI)',
+        'Sprache durchschalten (中文 / EN / DE / ไทย / VI)',
+        'สลับภาษา (中文 / EN / DE / ไทย / VI)',
+        'Chuyển đổi ngôn ngữ (中文 / EN / DE / ไทย / VI)'
       ),
       hint: 'i18n',
       fn: () => { closeModal(); toggleUiLang(); },
+    },
+    {
+      label: '语言：简体中文 (Chinese)',
+      hint: state.lang === 'zh-CN' ? '✓ 中文' : '中文',
+      fn: () => { closeModal(); setUiLang('zh-CN'); },
     },
     {
       label: 'Language: English (EN)',
@@ -20228,11 +20233,6 @@ function openCommandPalette(): void {
       label: 'Sprache: Deutsch (DE / German)',
       hint: state.lang === 'de' ? '✓ DE' : 'DE',
       fn: () => { closeModal(); setUiLang('de'); },
-    },
-    {
-      label: '语言：简体中文 (Chinese)',
-      hint: state.lang === 'zh-CN' ? '✓ 中文' : '中文',
-      fn: () => { closeModal(); setUiLang('zh-CN'); },
     },
     {
       label: 'ภาษา: ไทย (TH / Thai)',

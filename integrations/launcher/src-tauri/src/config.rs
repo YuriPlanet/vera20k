@@ -261,6 +261,7 @@ pub struct LauncherConfig {
     pub player_name: String,
     #[serde(default = "default_avatar_id")]
     pub avatar_id: String,
+    #[serde(default = "default_ui_lang")]
     pub ui_lang: String,
     pub translate_lang: String,
     pub active_mod: Option<String>,
@@ -322,6 +323,10 @@ pub struct LauncherConfig {
     pub menu_music_extra_tracks: bool,
 }
 
+pub fn default_ui_lang() -> String {
+    "zh-CN".to_string()
+}
+
 pub fn default_lobby_url() -> String {
     "https://lobby.vera20k.org".to_string()
 }
@@ -333,7 +338,7 @@ impl Default for LauncherConfig {
             ra2_dir: None,
             player_name: "Commander".to_string(),
             avatar_id: default_avatar_id(),
-            ui_lang: "en".to_string(),
+            ui_lang: default_ui_lang(),
             translate_lang: "EN".to_string(),
             active_mod: None,
             custom_maps_dir: None,
@@ -970,11 +975,19 @@ mod tests {
         assert!(cfg.favorite_replays.is_empty());
 
         let mut with_recents = LauncherConfig::default();
+        assert_eq!(with_recents.ui_lang, "zh-CN");
         with_recents.recent_maps = vec!["/maps/heck.map".to_string(), "/maps/bay.yrm".to_string()];
         let serialized = serde_json::to_string(&with_recents).unwrap();
         assert!(serialized.contains("\"recentMaps\""));
         let round_trip: LauncherConfig = serde_json::from_str(&serialized).unwrap();
         assert_eq!(round_trip.recent_maps, with_recents.recent_maps);
+        assert_eq!(round_trip.ui_lang, "zh-CN");
+
+        // Missing uiLang field in partial JSON falls back to zh-CN, while explicit en is preserved
+        assert_eq!(cfg.ui_lang, "en");
+        let no_lang_raw = r#"{"veraBin":null,"ra2Dir":null,"playerName":"Halvor","translateLang":"EN","activeMod":null}"#;
+        let no_lang_cfg: LauncherConfig = serde_json::from_str(no_lang_raw).unwrap();
+        assert_eq!(no_lang_cfg.ui_lang, "zh-CN");
         assert!(cfg.saved_map_seeds.is_empty());
         assert!(cfg.auto_check_updates);
         assert!(cfg.skipped_engine_version.is_none());

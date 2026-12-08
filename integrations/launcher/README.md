@@ -8,7 +8,7 @@ Native desktop multiplayer launcher for **VERA20k** (*Command & Conquer: Red Ale
 
 - **Native Windows, macOS & Linux desktop shell** (Tauri v2 using native WebView2 on Windows, WKWebView on macOS, and WebKitGTK on Linux)
 - **Live 8K WebGL2 Spinning Planet Earth** non-interactive orbital backdrop with Solar System Scope / NASA Blue Marble daylight imagery, 4K drifting clouds, 8× anisotropic mipmapping, atmospheric orbital effects, and **Orbit View**
-- **5 UI languages** (English, Deutsch, 简体中文, ไทย, Tiếng Việt) with instant top-bar switching and script-aware typography
+- **5 UI languages** (简体中文, English, Deutsch, ไทย, Tiếng Việt) with instant top-bar switching and script-aware typography
 - **Orbital Glass workspace:** Open Lobbies, Room Studio (OS team balancing, clickable spawn pins), Quick Match, Watch Live, Leaderboard, Collection & Achievement Badges, Map Library, Mods & live `--probe` Inspector, Replays, Campaign, and Offline Skirmish
 - **Live VERA20k Online Protocol v4 integration:** HTTPS + WebSocket lobby client, auth/guest sessions, UDP relay ping probes, live Watch streams, and SHA-256 verified online map downloads
 - **Real VERA20k CLI & Updater integration (Rust backend):**
