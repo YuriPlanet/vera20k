@@ -370,6 +370,7 @@ pub struct GameEntity {
     /// slot exists only to read an old save's value into the store.
     #[serde(
         rename = "slave_manager",
+        default,
         skip_serializing_if = "legacy_slave_wire::absent",
         serialize_with = "legacy_slave_wire::serialize",
         deserialize_with = "legacy_slave_wire::deserialize"
@@ -1238,7 +1239,10 @@ impl AresPart {
     /// Whether this entity has neither active Ares attachments nor a pending
     /// self-attachment whose type declares one.
     #[inline]
-    pub(crate) fn attach_effects_idle(&self, object: &crate::rules::object_type::ObjectType) -> bool {
+    pub(crate) fn attach_effects_idle(
+        &self,
+        object: &crate::rules::object_type::ObjectType,
+    ) -> bool {
         self.attach_effects.is_idle(object)
     }
 }
@@ -3705,9 +3709,12 @@ impl GameEntity {
 mod legacy_bomb_wire;
 mod legacy_slave_wire;
 
-/// The six manager records are read/save caches of world-owned stores now.
+/// The five manager records that still have an entity read/save cache
+/// (miner, capture, spawn, cloak and bomb) belong to world-owned stores now.
 /// A current save omits them and restores them from `manager_stores`; an old
 /// save still carries them, so the historical codec reads and writes them.
+/// The slave manager dropped its cache in #5486 and uses
+/// [`legacy_slave_wire`].
 mod legacy_manager_cache {
     use std::marker::PhantomData;
 

@@ -90,15 +90,14 @@ fn a_previous_layout_moves_every_cache_into_the_store_block() {
         spawn_type,
         Vec::new(),
     )));
-    entity.seed_legacy_slave_for_test(SlaveManager::new(
-        slave_type,
-        [None, None],
-        500,
-        25,
-        7,
-    ));
+    let manager = SlaveManager::new(slave_type, [None, None], 500, 25, 7);
+    entity.seed_legacy_slave_for_test(manager.clone());
     entity.install_cloak(Some(Box::new(CloakRuntime::new(0))));
     snapshot.sim.substrate.entities.insert(entity);
+    snapshot
+        .sim
+        .substrate
+        .install_slave_manager_record(id, manager);
     snapshot.layout = OLD_LAYOUT;
 
     let mut old = save_codec::serialize_previous(&snapshot, &previous).expect("old layout");

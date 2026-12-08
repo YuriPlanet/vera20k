@@ -487,8 +487,9 @@ pub struct ObjectSubstrate {
     /// are derived read/save caches; a load rebuilds this table.
     #[serde(skip)]
     pub(crate) spawn_managers: crate::sim::spawn_manager::SpawnManagerStore,
-    /// Authoritative master→SlaveManagerClass records. Entity manager boxes
-    /// are derived read/save caches; a load rebuilds this table.
+    /// Authoritative master→SlaveManagerClass records. No entity slot
+    /// mirrors them: a current save carries the table, and an old layout's
+    /// entity cache is moved here by the layout converter.
     #[serde(skip)]
     pub(crate) slave_managers: crate::sim::slave_manager::SlaveManagerStore,
     /// Authoritative entity→CloakRuntime records. Entity cloak boxes are
@@ -595,9 +596,10 @@ impl ObjectSubstrate {
 }
 
 impl ObjectSubstrate {
-    /// Install the authoritative tables into every entity's read cache.
-    /// A load calls this once after the tables are in place; runtime writers
-    /// keep the two in step themselves.
+    /// Install the authoritative tables that still have an entity read cache
+    /// (capture, spawn, cloak, miner) into every entity. A load calls this
+    /// once after the tables are in place; runtime writers keep the two in
+    /// step themselves. The slave manager has no entity cache.
     pub(crate) fn mirror_manager_caches(&mut self) {
         for id in self.entities.keys_sorted() {
             let capture_manager = self.capture_managers.records().get(&id).cloned();

@@ -369,8 +369,10 @@ impl SlaveManager {
     }
 }
 
-/// World-owned master→SlaveManagerClass records. The entity's manager box is
-/// a derived read/save cache; this table is the only gameplay writer.
+/// World-owned master→SlaveManagerClass records, the only owner of the
+/// class: no entity slot mirrors it. A current save carries them in the
+/// snapshot's store block; an old layout's entity cache moves here on
+/// conversion.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct SlaveManagerStore {
     records: BTreeMap<u64, SlaveManager>,
@@ -712,7 +714,8 @@ impl Simulation {
                     self.playfield_size_height(),
                     &self.substrate.occupancy,
                     &self.substrate.raw_cell_occupation,
-                    &self.substrate.entities, &self.substrate.slave_managers,
+                    &self.substrate.entities,
+                    &self.substrate.slave_managers,
                     &self.interner,
                     &self.terrain_objects,
                     &self.session,
@@ -1114,7 +1117,8 @@ impl Simulation {
                     self.playfield_size_height(),
                     &self.substrate.occupancy,
                     &self.substrate.raw_cell_occupation,
-                    &self.substrate.entities, &self.substrate.slave_managers,
+                    &self.substrate.entities,
+                    &self.substrate.slave_managers,
                     &self.interner,
                     &self.terrain_objects,
                     &self.session,
@@ -1253,7 +1257,8 @@ impl Simulation {
                     self.playfield_size_height(),
                     &self.substrate.occupancy,
                     &self.substrate.raw_cell_occupation,
-                    &self.substrate.entities, &self.substrate.slave_managers,
+                    &self.substrate.entities,
+                    &self.substrate.slave_managers,
                     &self.interner,
                     &self.terrain_objects,
                     &self.session,
@@ -1297,7 +1302,8 @@ impl Simulation {
                         self.playfield_size_height(),
                         &self.substrate.occupancy,
                         &self.substrate.raw_cell_occupation,
-                        &self.substrate.entities, &self.substrate.slave_managers,
+                        &self.substrate.entities,
+                        &self.substrate.slave_managers,
                         &self.interner,
                         &self.terrain_objects,
                         &self.session,
@@ -1630,7 +1636,8 @@ pub(crate) fn should_recall_slaves(
                 playfield_size_height,
                 &substrate.occupancy,
                 &substrate.raw_cell_occupation,
-                &substrate.entities, &substrate.slave_managers,
+                &substrate.entities,
+                &substrate.slave_managers,
                 interner,
                 terrain_objects,
                 session,
@@ -2103,7 +2110,8 @@ impl Simulation {
                 self.playfield_bounds(),
                 &self.substrate.occupancy,
                 &self.substrate.raw_cell_occupation,
-                &mut self.substrate.entities, &mut self.substrate.slave_managers,
+                &mut self.substrate.entities,
+                &mut self.substrate.slave_managers,
                 &self.interner,
                 &self.terrain_objects,
                 &self.session,
@@ -2210,7 +2218,8 @@ fn unlimbo_slave_request(
         object_placement_scope.depth(),
         occupancy,
         raw_occupation,
-        entities, slave_managers,
+        entities,
+        slave_managers,
         interner,
         terrain_objects,
         session,
@@ -2257,7 +2266,8 @@ impl Simulation {
             self.playfield_bounds(),
             &self.substrate.occupancy,
             &self.substrate.raw_cell_occupation,
-            &mut self.substrate.entities, &mut self.substrate.slave_managers,
+            &mut self.substrate.entities,
+            &mut self.substrate.slave_managers,
             &self.interner,
             &self.terrain_objects,
             &self.session,
