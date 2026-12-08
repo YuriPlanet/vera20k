@@ -43,7 +43,6 @@ fn current_layout_roundtrips_every_manager_store_and_its_entity_cache() {
     assert_eq!(target.miner(), source.miner());
     assert_eq!(target.capture_manager(), source.capture_manager());
     assert_eq!(target.spawn_manager(), source.spawn_manager());
-    assert_eq!(target.slave_manager(), source.slave_manager());
     assert_eq!(target.cloak(), source.cloak());
 }
 
@@ -91,15 +90,14 @@ fn a_previous_layout_moves_every_cache_into_the_store_block() {
         spawn_type,
         Vec::new(),
     )));
-    entity.install_slave_manager(Box::new(SlaveManager::new(
-        slave_type,
-        [None, None],
-        500,
-        25,
-        7,
-    )));
+    let manager = SlaveManager::new(slave_type, [None, None], 500, 25, 7);
+    entity.seed_legacy_slave_for_test(manager.clone());
     entity.install_cloak(Some(Box::new(CloakRuntime::new(0))));
     snapshot.sim.substrate.entities.insert(entity);
+    snapshot
+        .sim
+        .substrate
+        .install_slave_manager_record(id, manager);
     snapshot.layout = OLD_LAYOUT;
 
     let mut old = save_codec::serialize_previous(&snapshot, &previous).expect("old layout");
@@ -133,7 +131,7 @@ fn a_previous_layout_moves_every_cache_into_the_store_block() {
     );
     assert_eq!(
         restored.substrate.slave_managers.records().get(&id),
-        source.slave_manager()
+        snapshot.sim.substrate.slave_managers.records().get(&id)
     );
     assert_eq!(restored.substrate.cloaks.records().get(&id), source.cloak());
     assert_eq!(
@@ -143,7 +141,6 @@ fn a_previous_layout_moves_every_cache_into_the_store_block() {
     assert_eq!(target.miner(), source.miner());
     assert_eq!(target.capture_manager(), source.capture_manager());
     assert_eq!(target.spawn_manager(), source.spawn_manager());
-    assert_eq!(target.slave_manager(), source.slave_manager());
     assert_eq!(target.cloak(), source.cloak());
 }
 

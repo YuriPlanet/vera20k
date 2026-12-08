@@ -244,7 +244,7 @@ fn campaign_recruitment_fallback_checks_autocreate_flags_and_team_identity() {
         sim.playfield_bounds(),
         &sim.substrate.occupancy,
         &sim.substrate.raw_cell_occupation,
-        &mut sim.substrate.entities,
+        &mut sim.substrate.entities, &mut sim.substrate.slave_managers,
         &mut sim.substrate.call_follow_ups,
         &sim.substrate.voxel_anims,
         &sim.interner,

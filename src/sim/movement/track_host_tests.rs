@@ -466,7 +466,8 @@ fn per_cell_factory_clearance_starts_a_slave_miners_hunt() {
     let slave_type = sim.intern("SLAV");
     let unit = sim.substrate.entities.get_mut(1).unwrap();
     unit.set_archive_target(Some(TargetKind::Cell(12, 10)));
-    unit.install_slave_manager(Box::new(SlaveManager::new(slave_type, [None; 0], 0, 0, 0)));
+    sim.substrate
+        .install_slave_manager_record(1, SlaveManager::new(slave_type, [None; 0], 0, 0, 0));
     sim.per_cell_process(
         1,
         super::super::PerCellReason::Arrival,
@@ -483,7 +484,7 @@ fn per_cell_factory_clearance_starts_a_slave_miners_hunt() {
     );
     let unit = sim.substrate.entities.get(1).unwrap();
     assert_eq!(
-        unit.slave_manager().unwrap().state(),
+        sim.substrate.slave_managers.get(1).unwrap().state(),
         ManagerState::Scanning
     );
     assert_eq!(unit.navigation.nav_com(), None, "no archive destination");

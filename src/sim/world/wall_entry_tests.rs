@@ -132,7 +132,7 @@ fn entry(sim: &Simulation, rules: &RuleSet, id: u64) -> Result<u8, String> {
         sim.object_placement_scope_depth(),
         &sim.substrate.occupancy,
         &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities,
+        &sim.substrate.entities, &sim.substrate.slave_managers,
         &sim.interner,
         &sim.terrain_objects,
         &sim.session,

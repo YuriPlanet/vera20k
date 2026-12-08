@@ -342,7 +342,7 @@ fn gsi_04_05_house_and_techno_base_defense_state_roundtrip_with_hash() {
     );
     let resources = crate::sim::runtime::SimResources::empty();
     suspend_teams_for_base_defense(
-        &mut sim.substrate.entities,
+        &mut sim.substrate.entities, &mut sim.substrate.slave_managers,
         &mut sim.substrate.call_follow_ups,
         &sim.session,
         &sim.object_placement_scope,

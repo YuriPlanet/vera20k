@@ -487,8 +487,9 @@ pub struct ObjectSubstrate {
     /// are derived read/save caches; a load rebuilds this table.
     #[serde(skip)]
     pub(crate) spawn_managers: crate::sim::spawn_manager::SpawnManagerStore,
-    /// Authoritative master→SlaveManagerClass records. Entity manager boxes
-    /// are derived read/save caches; a load rebuilds this table.
+    /// Authoritative master→SlaveManagerClass records. No entity slot
+    /// mirrors them: a current save carries the table, and an old layout's
+    /// entity cache is moved here by the layout converter.
     #[serde(skip)]
     pub(crate) slave_managers: crate::sim::slave_manager::SlaveManagerStore,
     /// Authoritative entity→CloakRuntime records. Entity cloak boxes are
@@ -595,14 +596,14 @@ impl ObjectSubstrate {
 }
 
 impl ObjectSubstrate {
-    /// Install the authoritative tables into every entity's read cache.
-    /// A load calls this once after the tables are in place; runtime writers
-    /// keep the two in step themselves.
+    /// Install the authoritative tables that still have an entity read cache
+    /// (capture, spawn, cloak, miner) into every entity. A load calls this
+    /// once after the tables are in place; runtime writers keep the two in
+    /// step themselves. The slave manager has no entity cache.
     pub(crate) fn mirror_manager_caches(&mut self) {
         for id in self.entities.keys_sorted() {
             let capture_manager = self.capture_managers.records().get(&id).cloned();
             let spawn_manager = self.spawn_managers.records().get(&id).cloned();
-            let slave_manager = self.slave_managers.records().get(&id).cloned();
             let cloak = self.cloaks.records().get(&id).copied();
             let miner = self.miners.records().get(&id).cloned();
             let Some(entity) = self.entities.get_mut(id) else {
@@ -615,10 +616,6 @@ impl ObjectSubstrate {
             match spawn_manager {
                 Some(record) => entity.install_spawn_manager(Box::new(record)),
                 None => entity.clear_spawn_manager(),
-            }
-            match slave_manager {
-                Some(record) => entity.install_slave_manager(Box::new(record)),
-                None => entity.clear_slave_manager(),
             }
             entity.install_cloak(cloak.map(Box::new));
             match miner {

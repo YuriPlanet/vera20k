@@ -153,10 +153,7 @@ fn scene(recruitable: bool, tagged: bool) -> Option<Scene> {
         .spawn_object("YAREFN", "YuriCountry", 12, 12, 0, &rules)
         .expect("retail refinery Unlimbos on the declared flat foundation");
     let slaves: [u64; 5] = sim
-        .entities()
-        .get(master)
-        .unwrap()
-        .slave_manager()
+        .substrate.slave_managers.get(master)
         .unwrap()
         .nodes()
         .iter()
@@ -329,10 +326,13 @@ impl Scene {
 
     fn assert_released(&self) {
         assert!(
-            self.sim
-                .entities()
-                .get(self.master)
-                .is_none_or(|master| master.slave_manager().is_none())
+            self.sim.entities().get(self.master).is_none()
+                || self
+                    .sim
+                    .substrate
+                    .slave_managers
+                    .get(self.master)
+                    .is_none()
         );
         for id in self.slaves {
             assert_eq!(

@@ -73,6 +73,7 @@ struct EntryReadContext<'a> {
     occupancy: &'a OccupancyGrid,
     raw_occupation: &'a RawCellOccupationGrid,
     entities: &'a EntityStore,
+    slave_managers: &'a crate::sim::slave_manager::SlaveManagerStore,
     interner: &'a StringInterner,
     terrain_objects: &'a TerrainObjectStore,
     session: &'a ScenarioSession,
@@ -603,6 +604,7 @@ pub(crate) fn infantry_can_enter(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
@@ -630,7 +632,7 @@ pub(crate) fn infantry_can_enter(
         object_placement_scope_depth,
         occupancy,
         raw_occupation,
-        entities,
+        entities, slave_managers,
         interner,
         terrain_objects,
         session,
@@ -663,6 +665,7 @@ pub(crate) fn foot_can_enter(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
@@ -684,7 +687,7 @@ pub(crate) fn foot_can_enter(
         object_placement_scope_depth,
         occupancy,
         raw_occupation,
-        entities,
+        entities, slave_managers,
         interner,
         terrain_objects,
         session,
@@ -712,6 +715,7 @@ pub(crate) fn foot_can_enter_with_facts(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
@@ -757,7 +761,7 @@ pub(crate) fn foot_can_enter_with_facts(
         object_placement_scope_depth,
         occupancy,
         raw_occupation,
-        entities,
+        entities, slave_managers,
         interner,
         terrain_objects,
         session,
@@ -883,6 +887,7 @@ pub(crate) fn building_can_enter(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
@@ -914,6 +919,7 @@ pub(crate) fn building_can_enter(
         occupancy,
         raw_occupation,
         entities,
+        slave_managers,
         interner,
         terrain_objects,
         session,
@@ -970,6 +976,7 @@ impl Simulation {
             &self.substrate.occupancy,
             &self.substrate.raw_cell_occupation,
             &self.substrate.entities,
+            &self.substrate.slave_managers,
             &self.interner,
             &self.terrain_objects,
             &self.session,
@@ -1019,6 +1026,7 @@ pub(crate) fn mover_can_enter(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
@@ -1075,7 +1083,7 @@ pub(crate) fn mover_can_enter(
         object_placement_scope_depth,
         occupancy,
         raw_occupation,
-        entities,
+        entities, slave_managers,
         interner,
         terrain_objects,
         session,
@@ -1102,6 +1110,7 @@ pub(super) fn classify_object(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
@@ -1125,6 +1134,7 @@ pub(super) fn classify_object(
             occupancy,
             raw_occupation,
             entities,
+            slave_managers,
             interner,
             terrain_objects,
             session,
@@ -1383,6 +1393,7 @@ pub(crate) fn foot_entry_receiver<'a>(
     occupancy: &'a OccupancyGrid,
     raw_occupation: &'a RawCellOccupationGrid,
     entities: &'a EntityStore,
+    slave_managers: &'a crate::sim::slave_manager::SlaveManagerStore,
     interner: &'a StringInterner,
     terrain_objects: &'a TerrainObjectStore,
     session: &'a ScenarioSession,
@@ -1407,6 +1418,7 @@ pub(crate) fn foot_entry_receiver<'a>(
         occupancy,
         raw_occupation,
         entities,
+        slave_managers,
         interner,
         terrain_objects,
         session,
@@ -1883,6 +1895,7 @@ fn full_foot_entry<'a>(
         if slave_owner == Some(blocker_id) {
             let query = crate::sim::slave_deposit::SlaveDepositQuery {
                 entities: live.entities,
+                slave_managers: live.slave_managers,
                 occupancy: live.occupancy,
                 terrain: live.terrain(),
                 rules: live.rules,
@@ -2628,6 +2641,7 @@ mod tests {
                         occupancy: &sim.substrate.occupancy,
                         raw_occupation: &sim.substrate.raw_cell_occupation,
                         entities: &sim.substrate.entities,
+                        slave_managers: &sim.substrate.slave_managers,
                         interner: &sim.interner,
                         terrain_objects: &sim.terrain_objects,
                         session: &sim.session,
@@ -2790,7 +2804,7 @@ mod tests {
                 sim.object_placement_scope_depth(),
                 &sim.substrate.occupancy,
                 &sim.substrate.raw_cell_occupation,
-                &sim.substrate.entities,
+                &sim.substrate.entities, &sim.substrate.slave_managers,
                 &sim.interner,
                 &sim.terrain_objects,
                 &sim.session,
@@ -2853,7 +2867,7 @@ mod tests {
                 sim.object_placement_scope_depth(),
                 &sim.substrate.occupancy,
                 &sim.substrate.raw_cell_occupation,
-                &sim.substrate.entities,
+                &sim.substrate.entities, &sim.substrate.slave_managers,
                 &sim.interner,
                 &sim.terrain_objects,
                 &sim.session,
@@ -2943,6 +2957,7 @@ mod tests {
                 occupancy: &sim.substrate.occupancy,
                 raw_occupation: &sim.substrate.raw_cell_occupation,
                 entities: &sim.substrate.entities,
+                slave_managers: &sim.substrate.slave_managers,
                 interner: &sim.interner,
                 terrain_objects: &sim.terrain_objects,
                 session: &sim.session,
@@ -3086,10 +3101,7 @@ mod tests {
             ))
         };
         sim.substrate
-            .entities
-            .get_mut(hut)
-            .unwrap()
-            .install_slave_manager(manager(&[slave]));
+            .install_slave_manager_record(hut, *manager(&[slave]));
         sim.substrate.raw_cell_occupation.mark_ground(16, 15, 0x20);
         let cell = sim
             .map
@@ -3104,6 +3116,7 @@ mod tests {
                 occupancy: &sim.substrate.occupancy,
                 raw_occupation: &sim.substrate.raw_cell_occupation,
                 entities: &sim.substrate.entities,
+                slave_managers: &sim.substrate.slave_managers,
                 interner: &sim.interner,
                 terrain_objects: &sim.terrain_objects,
                 session: &sim.session,
@@ -3130,16 +3143,10 @@ mod tests {
             "receiver clears only a local latch"
         );
         sim.substrate
-            .entities
-            .get_mut(hut)
-            .unwrap()
-            .install_slave_manager(manager(&[]));
+            .install_slave_manager_record(hut, *manager(&[]));
         assert!(probe(&mut sim), "empty manager cannot skip the blocker");
         sim.substrate
-            .entities
-            .get_mut(hut)
-            .unwrap()
-            .install_slave_manager(manager(&[slave]));
+            .install_slave_manager_record(hut, *manager(&[slave]));
         // Supplied overlapping Building list tests native continuation, not
         // ordinary construction legality or a retail repair footprint scene.
         let mut later = GameEntity::test_default_of_category(
@@ -3207,7 +3214,7 @@ mod tests {
                 sim.object_placement_scope_depth(),
                 &sim.substrate.occupancy,
                 &sim.substrate.raw_cell_occupation,
-                &sim.substrate.entities,
+                &sim.substrate.entities, &sim.substrate.slave_managers,
                 &sim.interner,
                 &sim.terrain_objects,
                 &sim.session,

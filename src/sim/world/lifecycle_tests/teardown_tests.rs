@@ -139,7 +139,7 @@ fn constructor_complete_foot_destructors_match_native_team_gate_and_rng() {
                 sim.playfield_bounds(),
                 &sim.substrate.occupancy,
                 &sim.substrate.raw_cell_occupation,
-                &mut sim.substrate.entities,
+                &mut sim.substrate.entities, &mut sim.substrate.slave_managers,
                 &mut sim.substrate.call_follow_ups,
                 &sim.substrate.voxel_anims,
                 &sim.interner,

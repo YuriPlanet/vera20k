@@ -11,7 +11,7 @@ pub(super) fn impassable(
         live.sim.object_placement_scope_depth(),
         &live.sim.substrate.occupancy,
         &live.sim.substrate.raw_cell_occupation,
-        &live.sim.substrate.entities,
+        &live.sim.substrate.entities, &live.sim.substrate.slave_managers,
         &live.sim.interner,
         &live.sim.terrain_objects,
         &live.sim.session,

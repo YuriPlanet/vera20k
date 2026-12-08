@@ -265,6 +265,7 @@ fn frozen_for_movement(
 fn scatter_idle_infantry_from_building(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     call_follow_ups: &mut CallFollowUps,
     interner: &StringInterner,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
@@ -332,6 +333,7 @@ fn scatter_idle_infantry_from_building(
     }
     let slaves = crate::sim::slave_deposit::SlaveDepositQuery {
         entities,
+        slave_managers,
         occupancy,
         terrain,
         rules,
@@ -1806,6 +1808,7 @@ impl Simulation {
                     occupancy: &self.substrate.occupancy,
                     hidden_occupation: &self.substrate.hidden_occupation,
                     entities: &self.substrate.entities,
+                    slave_managers: &self.substrate.slave_managers,
                     bombs: &self.bombs,
                     voxel_anims: &self.substrate.voxel_anims,
                     interner: &self.interner,
@@ -2254,6 +2257,7 @@ impl Simulation {
                     let plans = {
                         let view = movement::parallel_pass::ParallelMoveView {
                             entities: &self.substrate.entities,
+                            slave_managers: &self.substrate.slave_managers,
                             occupancy: &self.substrate.occupancy,
                             raw_cell_occupation: &self.substrate.raw_cell_occupation,
                             terrain_objects: &self.terrain_objects,
@@ -2394,6 +2398,7 @@ impl Simulation {
                             hidden_occupation: &self.substrate.hidden_occupation,
                             raw_occupation: &self.substrate.raw_cell_occupation,
                             entities: &self.substrate.entities,
+                            slave_managers: &self.substrate.slave_managers,
                             bombs: &self.bombs,
                             voxel_anims: &self.substrate.voxel_anims,
                             interner: &self.interner,
@@ -2831,6 +2836,7 @@ impl Simulation {
             &self.substrate.logic,
             &self.substrate.hidden_occupation,
             &mut self.substrate.entities,
+            &self.substrate.slave_managers,
             &self.bombs,
             &self.interner,
             &self.terrain_objects,
@@ -2954,6 +2960,7 @@ fn visit_live_object(
         &sim.substrate.occupancy,
         &sim.substrate.hidden_occupation,
         &mut sim.substrate.entities,
+        &sim.substrate.slave_managers,
         &sim.bombs,
         &sim.substrate.voxel_anims,
         &sim.interner,
@@ -3049,6 +3056,7 @@ impl Simulation {
                 if entered_quiet {
                     check_quiet(
                         &sim.substrate.entities,
+                        &sim.substrate.slave_managers,
                         &sim.bombs,
                         &sim.interner,
                         &sim.houses,
@@ -3605,6 +3613,7 @@ impl Simulation {
                 scatter_idle_infantry_from_building(
                     &sim.substrate.occupancy,
                     &sim.substrate.entities,
+                    &sim.substrate.slave_managers,
                     &mut sim.substrate.call_follow_ups,
                     &sim.interner,
                     sim.map.resolved_terrain.as_ref(),
@@ -3692,7 +3701,7 @@ impl Simulation {
                     sim.playfield_bounds(),
                     &sim.substrate.occupancy,
                     &sim.substrate.raw_cell_occupation,
-                    &mut sim.substrate.entities,
+                    &mut sim.substrate.entities, &mut sim.substrate.slave_managers,
                     &mut sim.substrate.call_follow_ups,
                     &sim.substrate.voxel_anims,
                     &sim.interner,

@@ -386,7 +386,7 @@ impl Simulation {
             self.object_placement_scope_depth(),
             &self.substrate.occupancy,
             &self.substrate.raw_cell_occupation,
-            &self.substrate.entities,
+            &self.substrate.entities, &self.substrate.slave_managers,
             &self.interner,
             &self.terrain_objects,
             &self.session,
@@ -1207,7 +1207,7 @@ impl Simulation {
                 self.session.binary_frame(),
                 &LiveReadyInputProvider { rules },
             );
-        } else if unit.slave_manager().is_some() {
+        } else if self.substrate.slave_managers.get(id).is_some() {
             //73A9CA..73A9D9: a Slave Miner's manager (+2D8) starts its hunt
             // (6B0CC0) in place of the rally or post.
             begin_slave_hunt(&mut self.substrate, id);

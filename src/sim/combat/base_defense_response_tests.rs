@@ -59,7 +59,7 @@ fn respond(sim: &mut Simulation, rules: &RuleSet) {
         sim.playfield_bounds(),
         sim.playfield_size_height(),
         &sim.substrate.occupancy,
-        &mut sim.substrate.entities,
+        &mut sim.substrate.entities, &mut sim.substrate.slave_managers,
         &sim.bombs,
         &mut sim.substrate.call_follow_ups,
         &sim.substrate.voxel_anims,

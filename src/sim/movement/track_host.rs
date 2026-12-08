@@ -1365,7 +1365,7 @@ impl Simulation {
             self.object_placement_scope_depth(),
             &self.substrate.occupancy,
             &self.substrate.raw_cell_occupation,
-            &self.substrate.entities,
+            &self.substrate.entities, &self.substrate.slave_managers,
             &self.interner,
             &self.terrain_objects,
             &self.session,
@@ -1900,6 +1900,7 @@ impl Simulation {
                 effective,
                 unit_idle_guard_pick(
                     &self.substrate.entities,
+                    &self.substrate.slave_managers,
                     &self.interner,
                     &self.team_script_vm,
                     &self.houses,
@@ -2067,6 +2068,7 @@ mod force_tests;
 /// takes the IQ test too.
 fn unit_idle_guard_pick(
     entities: &EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     interner: &StringInterner,
     teams: &TeamScriptVm,
     houses: &Houses,
@@ -2089,7 +2091,7 @@ fn unit_idle_guard_pick(
     if wide
         && teams.team_for_member(id).is_none()
         && entity.seldom.slave.owner().is_none()
-        && entity.slave_manager().is_none()
+        && slave_managers.get(id).is_none()
         && entity.bunker.link().installed_in().is_none()
     {
         MissionType::AreaGuard

@@ -140,10 +140,7 @@ impl SlaveScene {
     fn holder(&self) -> u64 {
         let sim = &self.scene.sim;
         if sim
-            .substrate
-            .entities
-            .get(self.master)
-            .is_some_and(|entity| entity.slave_manager().is_some())
+            .substrate.slave_managers.get(self.master).is_some()
         {
             return self.master;
         }
@@ -151,7 +148,10 @@ impl SlaveScene {
             .entities
             .values()
             .find(|entity| {
-                entity.slave_manager().is_some()
+                sim.substrate
+                    .slave_managers
+                    .get(entity.stable_id())
+                    .is_some()
                     && entity.stable_id() != self.refinery
                     && entity.stable_id() != self.master
             })
@@ -470,11 +470,7 @@ fn compare_state(s: &SlaveScene, row: &Value, context: &str) {
     let sim = &s.scene.sim;
     let holder = s.holder();
     let manager = sim
-        .substrate
-        .entities
-        .get(holder)
-        .unwrap()
-        .slave_manager()
+        .substrate.slave_managers.get(holder)
         .unwrap();
     let frame = sim.session.binary_frame() as i64;
     let nodes: Vec<Value> = manager

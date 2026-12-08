@@ -721,7 +721,7 @@ fn infantry_tube_exit_admission(
         object_placement_scope_depth,
         &substrate.occupancy,
         &substrate.raw_cell_occupation,
-        &substrate.entities,
+        &substrate.entities, &substrate.slave_managers,
         interner,
         terrain_objects,
         session,

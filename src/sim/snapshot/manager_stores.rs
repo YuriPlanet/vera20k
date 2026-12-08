@@ -80,11 +80,16 @@ impl ManagerStores {
             // A live store already owns current bombs; an old layout decoded
             // them off the entity wire slot into the compatibility map.
             bombs: sim.bombs.records().clone(),
+            // Live records stay; an old layout's decoded slots add to them.
+            slave_managers: sim.substrate.slave_managers.records().clone(),
             ..Self::default()
         };
         stores
             .bombs
             .extend(crate::sim::game_entity::take_legacy_bombs());
+        stores.slave_managers.extend(
+            crate::sim::game_entity::take_legacy_slave_managers(),
+        );
         for (id, entity) in sim.substrate.entities.iter_sorted() {
             if let Some(record) = entity.miner() {
                 stores.miners.insert(id, record.clone());
@@ -94,9 +99,6 @@ impl ManagerStores {
             }
             if let Some(record) = entity.spawn_manager() {
                 stores.spawn_managers.insert(id, record.clone());
-            }
-            if let Some(record) = entity.slave_manager() {
-                stores.slave_managers.insert(id, record.clone());
             }
             if let Some(record) = entity.cloak() {
                 stores.cloaks.insert(id, *record);

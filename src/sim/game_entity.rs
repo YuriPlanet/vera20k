@@ -365,15 +365,17 @@ pub struct GameEntity {
         deserialize_with = "legacy_manager_cache::deserialize"
     )]
     miner: Option<Box<Miner>>,
-    /// `SlaveManagerClass` of an `Enslaves=` master (`TechnoClass+0x2D8`),
-    /// a read/save cache of the record `ObjectSubstrate::slave_managers`
-    /// owns. A current save omits it; conversion reads an old save's value.
+    /// `SlaveManagerClass` of an `Enslaves=` master (`TechnoClass+0x2D8`).
+    /// `ObjectSubstrate::slave_managers` owns every record; this zero-sized
+    /// slot exists only to read an old save's value into the store.
     #[serde(
+        rename = "slave_manager",
         default,
-        skip_serializing_if = "legacy_manager_cache::absent",
-        deserialize_with = "legacy_manager_cache::deserialize"
+        skip_serializing_if = "legacy_slave_wire::absent",
+        serialize_with = "legacy_slave_wire::serialize",
+        deserialize_with = "legacy_slave_wire::deserialize"
     )]
-    slave_manager: Option<Box<crate::sim::slave_manager::SlaveManager>>,
+    legacy_slave_wire: legacy_slave_wire::Slot,
     /// The cloak state, progress and timers, a [`CloakRuntime`] that
     /// `sim::cloak_disguise` owns; the cloak AI installs it for a cloakable
     /// object. A current save omits the entity cache; conversion reads an
@@ -1237,7 +1239,10 @@ impl AresPart {
     /// Whether this entity has neither active Ares attachments nor a pending
     /// self-attachment whose type declares one.
     #[inline]
-    pub(crate) fn attach_effects_idle(&self, object: &crate::rules::object_type::ObjectType) -> bool {
+    pub(crate) fn attach_effects_idle(
+        &self,
+        object: &crate::rules::object_type::ObjectType,
+    ) -> bool {
         self.attach_effects.is_idle(object)
     }
 }
@@ -1283,6 +1288,19 @@ pub(crate) fn take_legacy_bombs() -> std::collections::BTreeMap<u64, crate::sim:
 /// Clear any old-layout bomb records before a new snapshot decode.
 pub(crate) fn clear_legacy_bomb_decode() {
     legacy_bomb_wire::clear_decoded();
+    legacy_bomb_wire::clear_seeded();
+}
+
+/// Old layout slave managers decoded off the entity records, keyed by master.
+pub(crate) fn take_legacy_slave_managers()
+-> std::collections::BTreeMap<u64, crate::sim::slave_manager::SlaveManager> {
+    legacy_slave_wire::take_decoded()
+}
+
+/// Clear any old-layout slave-manager records before a new snapshot decode.
+pub(crate) fn clear_legacy_slave_manager_decode() {
+    legacy_slave_wire::clear_decoded();
+    legacy_slave_wire::clear_seeded();
 }
 
 impl GameEntity {
@@ -2157,39 +2175,14 @@ impl GameEntity {
         legacy_bomb_wire::seed(self.stable_id, bomb);
     }
 
-    /// The slave manager owned by this master, if any.
-    pub fn slave_manager(&self) -> Option<&crate::sim::slave_manager::SlaveManager> {
-        self.slave_manager.as_deref()
-    }
-
+    /// Fixtures install an old-layout slave manager into the same compatibility
+    /// map; the historical writer and the converter read it back.
     #[cfg(any(test, feature = "test-support"))]
-    pub fn slave_manager_mut_for_test(
-        &mut self,
-    ) -> Option<&mut crate::sim::slave_manager::SlaveManager> {
-        let _ = self.note_names();
-        self.slave_manager.as_deref_mut()
-    }
-
-    /// The save/read cache a player load re-anchors before the world table
-    /// rebuilds from it.
-    pub(crate) fn slave_manager_mut(
-        &mut self,
-    ) -> Option<&mut crate::sim::slave_manager::SlaveManager> {
-        let _ = self.note_names();
-        self.slave_manager.as_deref_mut()
-    }
-
-    pub(crate) fn install_slave_manager(
-        &mut self,
-        manager: Box<crate::sim::slave_manager::SlaveManager>,
+    pub(crate) fn seed_legacy_slave_for_test(
+        &self,
+        manager: crate::sim::slave_manager::SlaveManager,
     ) {
-        let _ = self.note_names();
-        self.slave_manager = Some(manager);
-    }
-
-    pub(crate) fn clear_slave_manager(&mut self) {
-        let _ = self.note_names();
-        self.slave_manager = None;
+        legacy_slave_wire::seed(self.stable_id, manager);
     }
 
     /// The reversible mind-control manager owned by this controller, if any.
@@ -2713,7 +2706,7 @@ impl GameEntity {
             on_bridge: Default::default(),
             animation: None,
             miner: None,
-            slave_manager: None,
+            legacy_slave_wire: legacy_slave_wire::Slot,
             cloak: None,
             stealth_ability: StealthAbility::default(),
             low_bridge_tube_state: None,
@@ -3679,10 +3672,14 @@ impl GameEntity {
 /// Decoding sets the entity id from the preceding `stable_id`, so the
 /// zero-sized wire slot can hand the record to the snapshot's store owner.
 mod legacy_bomb_wire;
+mod legacy_slave_wire;
 
-/// The six manager records are read/save caches of world-owned stores now.
+/// The five manager records that still have an entity read/save cache
+/// (miner, capture, spawn, cloak and bomb) belong to world-owned stores now.
 /// A current save omits them and restores them from `manager_stores`; an old
 /// save still carries them, so the historical codec reads and writes them.
+/// The slave manager dropped its cache in #5486 and uses
+/// [`legacy_slave_wire`].
 mod legacy_manager_cache {
     use std::marker::PhantomData;
 

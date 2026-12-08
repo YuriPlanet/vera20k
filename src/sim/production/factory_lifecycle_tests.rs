@@ -804,6 +804,7 @@ fn restore_accepts_a_queued_tail_left_by_a_refused_start_next() {
     assert_eq!(factory.queue.len(), 1);
     super::validate_restored_factory_state(
         &sim.substrate.entities,
+        &sim.substrate.slave_managers,
         &sim.interner,
         &sim.production,
         rules,
@@ -1441,11 +1442,7 @@ pub(super) fn children(sim: &Simulation, parent: u64) -> Vec<u64> {
                 .map(|slot| slot.spawn().unwrap())
                 .collect()
         } else {
-            sim.substrate
-                .entities
-                .get(parent)
-                .unwrap()
-                .slave_manager()
+            sim.substrate.slave_managers.get(parent)
                 .map(|manager| manager.slaves().collect())
                 .unwrap_or_default()
         };

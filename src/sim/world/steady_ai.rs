@@ -581,6 +581,7 @@ fn steady_check(
 pub(super) fn steady_candidate(
     hidden_occupation: &HiddenOccupationGrid,
     entities: &EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     slot: crate::sim::entity_store::EntitySlot,
     entity: &GameEntity,
     object: &ObjectType,
@@ -611,6 +612,7 @@ pub(super) fn steady_candidate(
     ai_rests(
         entity,
         entities,
+        slave_managers,
         slot,
         object,
         frame,
@@ -639,8 +641,14 @@ pub(super) fn steady_candidate(
 /// (`wake_slot`) to this entity's record, so `mark_resting_after_pass` and
 /// Phase 1 `parallel_ai` can skip re-evaluating `steady_candidate` until then.
 /// Never reads time-dependent clocks, hot columns, or external maps (`bombs`,
-/// `object_custom_sounds`, `hidden_occupation`, other entities).
-fn steady_impossible(entity: &GameEntity, object: &ObjectType, rules: &RuleSet) -> bool {
+/// `object_custom_sounds`, `hidden_occupation`, other entities); the slave
+/// manager record it reads wakes the entity whenever it appears or leaves.
+fn steady_impossible(
+    entity: &GameEntity,
+    object: &ObjectType,
+    rules: &RuleSet,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
+) -> bool {
     if object.deploys_into.is_some()
         || object.ambient_sound.is_some()
         || extension_ai_acts(entity, object, rules)
@@ -671,7 +679,7 @@ fn steady_impossible(entity: &GameEntity, object: &ObjectType, rules: &RuleSet) 
         || entity.veterancy.rank_changed()
         || entity.behind_anim().is_some()
         || entity.is_falling_down()
-        || entity.slave_manager().is_some()
+        || slave_managers.get(entity.stable_id()).is_some()
         || entity.capture_manager().is_some()
         || entity.spawn_manager().is_some()
         || entity.cloak().is_some()
@@ -685,6 +693,7 @@ fn steady_impossible(entity: &GameEntity, object: &ObjectType, rules: &RuleSet) 
 fn resting_candidate_at(
     hidden_occupation: &HiddenOccupationGrid,
     entities: &EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     bombs: &crate::sim::bomb::BombList,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -699,8 +708,8 @@ fn resting_candidate_at(
     if let Some((ahead_slot, _)) = entities.live_slot_at(index + 4) {
         let ahead_cat = entities.category_at(ahead_slot);
         if matches!(ahead_cat, EntityCategory::Unit | EntityCategory::Infantry) {
-            let ahead_steady_done = entities.is_steady_at(ahead_slot)
-                || entities.is_steady_impossible_at(ahead_slot);
+            let ahead_steady_done =
+                entities.is_steady_at(ahead_slot) || entities.is_steady_impossible_at(ahead_slot);
             let ahead_quiet_done = ahead_cat != EntityCategory::Unit
                 || entities.is_quiet_at(ahead_slot)
                 || entities.is_quiet_impossible_at(ahead_slot);
@@ -725,10 +734,11 @@ fn resting_candidate_at(
     let object = interner.object_type(entity.type_ref(), rules)?;
     let (quiet, quiet_imp) = if quiet_done {
         (None, false)
-    } else if quiet_impossible(entity, object, rules) {
+    } else if quiet_impossible(entity, object, rules, slave_managers) {
         debug_assert!(
             quiet_candidate(
                 entities,
+                slave_managers,
                 slot,
                 entity,
                 object,
@@ -745,6 +755,7 @@ fn resting_candidate_at(
     } else {
         let q = quiet_candidate(
             entities,
+            slave_managers,
             slot,
             entity,
             object,
@@ -759,10 +770,11 @@ fn resting_candidate_at(
     };
     let (steady, steady_imp) = if steady_done {
         (false, false)
-    } else if steady_impossible(entity, object, rules) {
+    } else if steady_impossible(entity, object, rules, slave_managers) {
         debug_assert!(!steady_candidate(
             hidden_occupation,
             entities,
+            slave_managers,
             slot,
             entity,
             object,
@@ -781,6 +793,7 @@ fn resting_candidate_at(
         let s = steady_candidate(
             hidden_occupation,
             entities,
+            slave_managers,
             slot,
             entity,
             object,
@@ -823,6 +836,7 @@ pub(super) fn mark_resting_after_pass(
     _logic: &LogicVector,
     hidden_occupation: &HiddenOccupationGrid,
     entities: &mut EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     bombs: &crate::sim::bomb::BombList,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -842,6 +856,7 @@ pub(super) fn mark_resting_after_pass(
             resting_candidate_at(
                 hidden_occupation,
                 &*entities,
+                slave_managers,
                 bombs,
                 interner,
                 terrain_objects,
@@ -873,6 +888,7 @@ pub(super) fn mark_resting_after_pass(
 fn ai_rests(
     entity: &GameEntity,
     entities: &EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     slot: crate::sim::entity_store::EntitySlot,
     object: &ObjectType,
     frame: u32,
@@ -934,7 +950,7 @@ fn ai_rests(
         && !entity.is_falling_down()
         // The bomb, the managers and the cloak steps.
         && !bombed
-        && entity.slave_manager().is_none()
+        && slave_managers.get(entity.stable_id()).is_none()
         && entity.capture_manager().is_none()
         && entity.spawn_manager().is_none()
         && entity.cloak().is_none()
