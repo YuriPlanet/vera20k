@@ -566,6 +566,7 @@ impl WarheadType {
 
     /// A warhead read the Ares way holds the retained Ares verses; a stock
     /// read leaves them `None` and uses the original WH+A0 array.
+    #[inline]
     pub fn interaction(&self, armor: ArmorId) -> ArmorInteraction {
         match &self.ares_verses {
             Some(verses) => verses.interaction(armor),
@@ -579,6 +580,7 @@ impl WarheadType {
     /// installed Ares75DDCC hook skips its native derivation and clears it;
     /// effective extension entries must never reintroduce that shortcut, so
     /// a warhead read the Ares way (it holds Ares verses) never uses it.
+    #[inline]
     pub fn uses_medium_wood_target_mask(&self) -> bool {
         self.ares_verses.is_none() && self.verses_f64[4] == 0.0 && self.verses_f64[6] == 0.0
     }

@@ -68,6 +68,7 @@ fn original_binary32_node_costs() {
                 f32_hex(&input["edge_bits"]),
                 (x, y),
                 (goal_x, goal_y),
+                sqrt_approx_table_ref(),
             ),
             // The start node: g 0 and the heuristic alone.
             None => (0.0, heuristic((x, y), (goal_x, goal_y))),

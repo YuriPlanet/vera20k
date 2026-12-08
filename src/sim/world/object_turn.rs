@@ -1589,6 +1589,9 @@ impl Simulation {
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     ) {
+        self.substrate
+            .logic
+            .sync_entity_slots(&self.substrate.entities);
         let scans = batched_scans(
             self.scan_batch.as_ref(),
             self.map.resolved_terrain.as_ref(),

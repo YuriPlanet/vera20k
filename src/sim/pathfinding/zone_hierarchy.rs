@@ -333,10 +333,12 @@ impl ZoneLevelGraph {
         }
     }
 
+    #[inline]
     pub(crate) fn record(&self, zone: ZoneId) -> Option<ZoneRecord> {
         self.records.get(zone as usize).copied().flatten()
     }
 
+    #[inline]
     pub(crate) fn edges(&self, zone: ZoneId) -> &[ZoneEdgeRecord] {
         self.edges
             .get(zone as usize)
@@ -344,10 +346,12 @@ impl ZoneLevelGraph {
             .unwrap_or(&[])
     }
 
+    #[inline]
     pub(crate) fn zone_count(&self) -> ZoneId {
         self.records.len().saturating_sub(1) as ZoneId
     }
 
+    #[inline]
     pub fn zone_at(&self, x: u16, y: u16) -> ZoneId {
         if x >= self.width || y >= self.height {
             return ZONE_INVALID;
@@ -749,22 +753,41 @@ fn precheck_cost_less(a: NativeF32Bits, b: NativeF32Bits) -> bool {
 #[inline]
 fn precheck_edge_cost(cost: NativeF32Bits, base: i32, threat: i32, flag: u8) -> NativeF32Bits {
     let cost_f32 = f32::from_bits(cost.bits());
+    // When `flag == 0` and all addends are non-negative with `cost_f32 < 2^24`
+    // and `base + threat < 2^24`:
+    // - If `threat == 0`, `chop_sum_f32(cost_f32, base as f32)` matches the
+    //   single x87 add + chopped binary32 spill for every non-negative finite
+    //   `cost_f32 < 2^24`.
+    // - If `threat > 0` and `cost_f32 == 0.0 || cost_f32 >= 1.0`, `cost_f32`'s
+    //   lowest set bit is at `>= 2^-23` while the total is `< 2^25`, so the
+    //   entire span is `<= 48` bits (`<= 53` bits): both `base + cost` and
+    //   `(base + cost) + threat` are exact in x87 PC53 and IEEE `f64`, and
+    //   chopping that exact `f64` sum to `f32` matches `X87Chop53::store_f32`.
     if flag == 0
-        && threat == 0
         && base >= 0
-        && base < (1 << 24)
+        && threat >= 0
+        && let Some(int_add) = base.checked_add(threat)
+        && int_add < (1 << 24)
         && cost_f32 >= 0.0
         && cost_f32 < 16_777_216.0
+        && (threat == 0 || cost_f32 == 0.0 || cost_f32 >= 1.0)
     {
-        let fast = NativeF32Bits::from_bits(chop_sum_f32(cost_f32, base as f32).to_bits());
-        debug_assert_eq!(
-            fast,
-            X87Chop53::store_f32(X87Chop53::add(
+        let fast = NativeF32Bits::from_bits(chop_sum_f32(cost_f32, int_add as f32).to_bits());
+        #[cfg(debug_assertions)]
+        {
+            let mut expected = X87Chop53::add(
                 X87Chop53::load_i32(base),
                 X87Chop53::load_f32(cost).expect("finite precheck node cost"),
-            ))
-            .expect("bounded hierarchy cost")
-        );
+            );
+            if threat != 0 {
+                expected = X87Chop53::add(expected, X87Chop53::load_i32(threat));
+            }
+            debug_assert_eq!(
+                fast,
+                X87Chop53::store_f32(expected).expect("bounded hierarchy cost"),
+                "fast precheck_edge_cost mismatch for cost={cost_f32:e} base={base} threat={threat}"
+            );
+        }
         return fast;
     }
     let mut total = X87Chop53::add(
@@ -944,6 +967,28 @@ pub fn zone_precheck_flat(
         exclusions,
         threat,
         None,
+    )
+}
+
+/// [`zone_precheck_flat`] optionally reusing a pass-scoped
+/// [`ThreatPrecheckMemo`] when `exclusions` is empty.
+pub(crate) fn zone_precheck_flat_with_memo(
+    hierarchy: &ZoneHierarchy,
+    start_level0: ZoneId,
+    goal_level0: ZoneId,
+    movement_zone: MovementZone,
+    exclusions: &ZonePrecheckExclusions,
+    threat: Option<ZonePrecheckThreat<'_>>,
+    threat_memo: Option<&ThreatPrecheckMemo>,
+) -> Result<ZonePrecheckOutcome, String> {
+    zone_precheck(
+        hierarchy,
+        start_level0,
+        goal_level0,
+        movement_zone,
+        exclusions,
+        threat,
+        threat_memo,
     )
 }
 
@@ -1194,10 +1239,14 @@ fn search_precheck_level_in(
             //impassable, and excluded edges before edge cost / best checks.
             let threat_cost = if let Some((coefficient, lookup)) = threat {
                 let estimate = estimate_zone_threat(graph, level, zone, neighbor, lookup)?;
-                X87Chop53::ftol_i32_low_masked(X87Chop53::mul(
-                    X87Chop53::load_i32(estimate),
-                    coefficient,
-                ))
+                if estimate == 0 {
+                    0
+                } else {
+                    X87Chop53::ftol_i32_low_masked(X87Chop53::mul(
+                        X87Chop53::load_i32(estimate),
+                        coefficient,
+                    ))
+                }
             } else {
                 if let Some(marked) = parent_marked
                     && record.zone_type != 1
@@ -1503,9 +1552,19 @@ mod tests {
             ((-0.0f32).to_bits(), 0, 0, 0),
             // Exact boundary inside 2^24.
             (16_777_214.0f32.to_bits(), 1, 0, 0),
-            // Fallback cases: flag != 0, threat != 0, negative cost.
+            // Fallback & threat-fast-path cases: flag != 0, threat != 0,
+            // fractional costs, near-2^24 threat sums, negative cost/threat.
             (10.0f32.to_bits(), 2, 0, 1),
             (10.0f32.to_bits(), 2, 7, 0),
+            (0.0f32.to_bits(), 1, 7, 0),
+            ((-0.0f32).to_bits(), 0, 5, 0),
+            (0.001f32.to_bits(), 1, 17, 0),
+            (1.001f32.to_bits(), 1, 17, 0),
+            (1.001f32.to_bits(), 1, (1 << 24) - 2, 0),
+            (16_777_215.0f32.to_bits(), 1, (1 << 24) - 2, 0),
+            (16_777_215.0f32.to_bits(), 1, (1 << 24) - 1, 0),
+            (16_777_215.0f32.to_bits(), 1, 1 << 24, 0),
+            (10.0f32.to_bits(), 1, -3, 0),
             ((-1.5f32).to_bits(), 3, 0, 0),
         ];
         for (cost_bits, base, threat, flag) in cases {

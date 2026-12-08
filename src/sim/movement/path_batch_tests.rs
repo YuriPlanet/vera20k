@@ -384,6 +384,7 @@ fn a_redirected_repath_counts_only_its_expansions_before_the_redirect() {
                 &grid,
                 counts,
                 None,
+                &sim.approach_threat_memos,
                 None,
                 &mut redirected_at,
             )
@@ -985,6 +986,7 @@ fn answers_repaths_within_the_budget(repath: WaitingRequest, other: WaitingReque
                             &grid,
                             counts,
                             None,
+                            &sim.approach_threat_memos,
                             None,
                             &mut None,
                         )

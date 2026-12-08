@@ -32,6 +32,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::rules::terrain_rules::SpeedCostProfile;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::DriveCoord;
+use crate::sim::entity_store::EntitySlot;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::InternedId;
 use crate::sim::movement::Code2Chain;
@@ -374,29 +375,139 @@ impl BlockerFactsRef<'_> {
     }
 }
 
-/// What Can_Enter_Cell reads of one real cell. Its object lists' members, its
-/// tube, the first-Building lookups and MovementRestrictedTo's land, tile and
-/// overlay reads stay live; a [`PlainCell`] keeps only whether it has a tube.
+/// Occupant summary cached inside [`CellFacts`] so single-occupant cells
+/// avoid probing `OccupancyGrid` during `full_foot_entry`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct CellFacts {
-    pub(super) coord: (i16, i16),
-    pub(super) level: i8,
-    pub(super) slope: u8,
-    pub(super) flags: u32,
-    /// The raw ground and deck occupation bytes, each with its infantry owner.
-    pub(super) ground: (u8, Option<InternedId>),
-    pub(super) deck: (u8, Option<InternedId>),
-    pub(super) in_playfield: bool,
-    pub(super) overlay: OverlayCell,
-    pub(super) terrain_object: bool,
-    /// Whether the ground and deck object lists yield anything, a terrain
-    /// object included.
-    pub(super) ground_listed: bool,
-    pub(super) deck_listed: bool,
-    pub(super) speed_costs: SpeedCostProfile,
+pub(super) enum CellOccupantsHint {
+    Empty,
+    One {
+        id: u64,
+        slot: Option<EntitySlot>,
+        is_building: bool,
+    },
+    Multi,
 }
 
+/// What Can_Enter_Cell reads of one real cell, packed to fit [`GenSlot<CellFacts>`]
+/// into a single 64-byte cache line (56 bytes). Its multi-occupant object lists,
+/// tube, first-Building lookups and MovementRestrictedTo's land/tile/overlay
+/// reads stay live; single-occupant ground/bridge cells carry their occupant
+/// inline; a [`PlainCell`] keeps only whether it has a tube.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct CellFacts {
+    single_occ_id: u64,
+    single_occ_slot: Option<EntitySlot>,
+    pub(super) flags: u32,
+    ground_owner: u32,
+    deck_owner: u32,
+    wall_owner: u32,
+    pub(super) coord: (i16, i16),
+    /// Bits `0..8`: land row present for `PlainCell::SPEEDS[n]`;
+    /// bits `8..16`: land row nonzero for `PlainCell::SPEEDS[n]`.
+    speed_mask: u16,
+    packed_flags: u16,
+    ground_bits: u8,
+    deck_bits: u8,
+    pub(super) level: i8,
+    pub(super) slope: u8,
+    overlay_id: u8,
+    overlay_data: u8,
+}
+
+const _: () = assert!(std::mem::size_of::<GenSlot<CellFacts>>() <= 64);
+
 impl CellFacts {
+    const FLAG_IN_PLAYFIELD: u16 = 1 << 0;
+    const FLAG_TERRAIN_OBJECT: u16 = 1 << 1;
+    const FLAG_GROUND_LISTED: u16 = 1 << 2;
+    const FLAG_DECK_LISTED: u16 = 1 << 3;
+    const FLAG_GROUND_OWNER_SOME: u16 = 1 << 4;
+    const FLAG_DECK_OWNER_SOME: u16 = 1 << 5;
+    const FLAG_WALL_OWNER_SOME: u16 = 1 << 6;
+    const FLAG_OVERLAY_ID_SOME: u16 = 1 << 7;
+    const OCC_KIND_SHIFT: u32 = 8;
+    const OCC_KIND_MASK: u16 = 0b11 << Self::OCC_KIND_SHIFT;
+    const OCC_NONE: u16 = 0;
+    const OCC_SINGLE_GROUND: u16 = 1;
+    const OCC_SINGLE_BRIDGE: u16 = 2;
+    const OCC_MULTI: u16 = 3;
+    const FLAG_SINGLE_OCC_BUILDING: u16 = 1 << 10;
+
+    #[inline]
+    pub(super) fn speed_mask_of(profile: &SpeedCostProfile) -> u16 {
+        let mut mask = 0u16;
+        for (n, &speed) in PlainCell::SPEEDS.iter().enumerate() {
+            if let Some(cost) = profile.cost_for_speed_type(speed) {
+                mask |= (1u16 << n) | (u16::from(!cost.is_zero()) << (8 + n));
+            }
+        }
+        mask
+    }
+
+    #[inline]
+    pub(super) fn row_nonzero(&self, speed: SpeedType) -> Option<bool> {
+        let n = PlainCell::speed_row(speed)?;
+        ((self.speed_mask >> n) & 1 != 0).then_some((self.speed_mask >> (8 + n)) & 1 != 0)
+    }
+
+    #[inline]
+    pub(super) fn ground(&self) -> (u8, Option<InternedId>) {
+        (
+            self.ground_bits,
+            (self.packed_flags & Self::FLAG_GROUND_OWNER_SOME != 0)
+                .then_some(InternedId::from_index(self.ground_owner)),
+        )
+    }
+
+    #[inline]
+    pub(super) fn deck(&self) -> (u8, Option<InternedId>) {
+        (
+            self.deck_bits,
+            (self.packed_flags & Self::FLAG_DECK_OWNER_SOME != 0)
+                .then_some(InternedId::from_index(self.deck_owner)),
+        )
+    }
+
+    #[inline]
+    pub(super) fn in_playfield(&self) -> bool {
+        self.packed_flags & Self::FLAG_IN_PLAYFIELD != 0
+    }
+
+    #[inline]
+    pub(super) fn terrain_object(&self) -> bool {
+        self.packed_flags & Self::FLAG_TERRAIN_OBJECT != 0
+    }
+
+    #[inline]
+    pub(super) fn overlay(&self) -> OverlayCell {
+        OverlayCell {
+            overlay_id: (self.packed_flags & Self::FLAG_OVERLAY_ID_SOME != 0)
+                .then_some(self.overlay_id),
+            overlay_data: self.overlay_data,
+            wall_owner: (self.packed_flags & Self::FLAG_WALL_OWNER_SOME != 0)
+                .then_some(InternedId::from_index(self.wall_owner)),
+            rubble_building_type: None,
+        }
+    }
+
+    /// Cached entity occupant hint for `layer` (independent of any terrain
+    /// object in the cell).
+    #[inline]
+    pub(super) fn occupants_hint(&self, layer: MovementLayer) -> CellOccupantsHint {
+        let kind = (self.packed_flags & Self::OCC_KIND_MASK) >> Self::OCC_KIND_SHIFT;
+        match (kind, layer) {
+            (Self::OCC_NONE, _) => CellOccupantsHint::Empty,
+            (Self::OCC_SINGLE_GROUND, MovementLayer::Ground)
+            | (Self::OCC_SINGLE_BRIDGE, MovementLayer::Bridge) => CellOccupantsHint::One {
+                id: self.single_occ_id,
+                slot: self.single_occ_slot,
+                is_building: self.packed_flags & Self::FLAG_SINGLE_OCC_BUILDING != 0,
+            },
+            (Self::OCC_SINGLE_GROUND | Self::OCC_SINGLE_BRIDGE, _) => CellOccupantsHint::Empty,
+            _ => CellOccupantsHint::Multi,
+        }
+    }
+
     /// Real cell `index` as the world holds it now. Reads no lookup, so it
     /// never stamps the shared Dummy.
     pub(super) fn of(
@@ -414,34 +525,107 @@ impl CellFacts {
         let level = c.level as i8;
         let slope = c.slope_type;
         let has_terrain_object = terrain_objects.id_at_canonical(rx, ry).is_some();
-        let (ground, deck) = raw_occupation.occupants_both_at_xy(rx, ry);
-        let (ground_ent, deck_ent) = occupancy.has_ground_and_deck_objects(rx, ry);
+        let ((ground_bits, ground_owner), (deck_bits, deck_owner)) =
+            raw_occupation.occupants_both_at_xy(rx, ry);
+        let (ground_ent, deck_ent, occ_kind, single_occ_id, single_occ_slot, single_occ_building) =
+            match occupancy.get(rx, ry).map(|cell| cell.as_slice()) {
+                None | Some([]) => (false, false, Self::OCC_NONE, 0, None, false),
+                Some([only]) if only.layer == MovementLayer::Ground => (
+                    true,
+                    false,
+                    Self::OCC_SINGLE_GROUND,
+                    only.entity_id,
+                    only.slot,
+                    only.is_building,
+                ),
+                Some([only]) if only.layer == MovementLayer::Bridge => (
+                    false,
+                    true,
+                    Self::OCC_SINGLE_BRIDGE,
+                    only.entity_id,
+                    only.slot,
+                    only.is_building,
+                ),
+                Some(slice) => {
+                    let mut g = false;
+                    let mut d = false;
+                    for occ in slice {
+                        match occ.layer {
+                            MovementLayer::Ground => g = true,
+                            MovementLayer::Bridge => d = true,
+                            _ => {}
+                        }
+                        if g && d {
+                            break;
+                        }
+                    }
+                    (g, d, Self::OCC_MULTI, 0, None, false)
+                }
+            };
         let overlay = overlays.map_or_else(OverlayCell::default, |grid| *grid.cell(rx, ry));
         let in_playfield = playfield_bounds.is_some_and(|bounds| {
             bounds.contains_height_aware_packed(i32::from(rx), i32::from(ry), level, slope)
         });
+        let mut packed_flags = (occ_kind << Self::OCC_KIND_SHIFT)
+            | if in_playfield {
+                Self::FLAG_IN_PLAYFIELD
+            } else {
+                0
+            }
+            | if has_terrain_object {
+                Self::FLAG_TERRAIN_OBJECT
+            } else {
+                0
+            }
+            | if ground_ent || has_terrain_object {
+                Self::FLAG_GROUND_LISTED
+            } else {
+                0
+            }
+            | if deck_ent { Self::FLAG_DECK_LISTED } else { 0 }
+            | if single_occ_building {
+                Self::FLAG_SINGLE_OCC_BUILDING
+            } else {
+                0
+            };
+        if ground_owner.is_some() {
+            packed_flags |= Self::FLAG_GROUND_OWNER_SOME;
+        }
+        if deck_owner.is_some() {
+            packed_flags |= Self::FLAG_DECK_OWNER_SOME;
+        }
+        if overlay.wall_owner.is_some() {
+            packed_flags |= Self::FLAG_WALL_OWNER_SOME;
+        }
+        if overlay.overlay_id.is_some() {
+            packed_flags |= Self::FLAG_OVERLAY_ID_SOME;
+        }
         Self {
+            single_occ_id,
+            single_occ_slot,
+            flags: c.bridge_facts.raw_flags,
+            ground_owner: ground_owner.map_or(0, InternedId::index),
+            deck_owner: deck_owner.map_or(0, InternedId::index),
+            wall_owner: overlay.wall_owner.map_or(0, InternedId::index),
             coord: (rx as i16, ry as i16),
+            speed_mask: Self::speed_mask_of(&c.speed_costs),
+            packed_flags,
+            ground_bits,
+            deck_bits,
             level,
             slope,
-            flags: c.bridge_facts.raw_flags,
-            ground,
-            deck,
-            in_playfield,
-            overlay,
-            terrain_object: has_terrain_object,
-            ground_listed: ground_ent || has_terrain_object,
-            deck_listed: deck_ent,
-            speed_costs: c.speed_costs,
+            overlay_id: overlay.overlay_id.unwrap_or(0),
+            overlay_data: overlay.overlay_data,
         }
     }
 
     /// Whether `layer`'s object list yields anything. Other layers' lists are
     /// walked live.
+    #[inline]
     pub(super) fn listed(&self, layer: MovementLayer) -> bool {
         match layer {
-            MovementLayer::Ground => self.ground_listed,
-            MovementLayer::Bridge => self.deck_listed,
+            MovementLayer::Ground => self.packed_flags & Self::FLAG_GROUND_LISTED != 0,
+            MovementLayer::Bridge => self.packed_flags & Self::FLAG_DECK_LISTED != 0,
             MovementLayer::Air | MovementLayer::Underground => true,
         }
     }
@@ -572,9 +756,12 @@ impl PlainCell {
     #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn new(facts: &CellFacts, tube: bool, rules: &RuleSet) -> Self {
         let flat = facts.flags & 0x100 == 0 && !tube;
-        let empty = flat && facts.ground == (0, None) && !facts.ground_listed && facts.in_playfield;
+        let empty = flat
+            && facts.ground() == (0, None)
+            && !facts.listed(MovementLayer::Ground)
+            && facts.in_playfield();
         let wall_or_crate = empty
-            && facts.overlay.overlay_id.is_some_and(|overlay| {
+            && facts.overlay().overlay_id.is_some_and(|overlay| {
                 rules
                     .overlay_registry()
                     .flags(overlay)
@@ -584,18 +771,7 @@ impl PlainCell {
         // Only empty cells without wall/crate overlays are asked for
         // `row_nonzero` in `plain_entry`.
         let rows = if empty && !wall_or_crate {
-            Self::SPEEDS
-                .iter()
-                .enumerate()
-                .map(|(n, &speed)| {
-                    facts
-                        .speed_costs
-                        .cost_for_speed_type(speed)
-                        .map_or(0, |cost| {
-                            (1 << (8 + n)) | (u32::from(!cost.is_zero()) << (16 + n))
-                        })
-                })
-                .fold(0, |rows, row| rows | row)
+            u32::from(facts.speed_mask) << 8
         } else {
             0
         };
@@ -631,11 +807,19 @@ impl PlainCell {
 
     /// The row the word keeps for SpeedType `speed`, for
     /// [`Self::row_nonzero`]; `None` for one it keeps none for.
+    #[inline]
     pub(super) fn speed_row(speed: SpeedType) -> Option<u32> {
-        Self::SPEEDS
-            .iter()
-            .position(|&known| known == speed)
-            .map(|n| n as u32)
+        Some(match speed {
+            SpeedType::Foot => 0,
+            SpeedType::Track => 1,
+            SpeedType::Wheel => 2,
+            SpeedType::Hover => 3,
+            SpeedType::Winged => 4,
+            SpeedType::Float => 5,
+            SpeedType::Amphibious => 6,
+            SpeedType::FloatBeach => 7,
+            SpeedType::Invalid => return None,
+        })
     }
 
     /// Whether the land row `n` ([`Self::speed_row`]) is nonzero, when the
@@ -657,11 +841,144 @@ pub(super) enum Blocker<'a> {
     Live(&'a GameEntity, crate::sim::world::MoverFacts, bool, u32),
 }
 
+/// What Can_Enter_Cell reads of one blocker in a cell's object list, at one
+/// frame, packed into 28 bytes so [`GenSlot<BlockerFacts>`] is 32 bytes (two
+/// blockers per 64-byte cache line).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct BlockerFacts {
+    pub(super) position: DriveCoord,
+    pub(super) owner: InternedId,
+    pub(super) type_ref: InternedId,
+    pub(super) rx: u16,
+    pub(super) facing: u16,
+    flags: u16,
+    category: EntityCategory,
+}
+
+const _: () = assert!(std::mem::size_of::<GenSlot<BlockerFacts>>() <= 32);
+
+impl BlockerFacts {
+    const FLAG_CRUSHABLE: u16 = 1 << 0;
+    const FLAG_DEPLOY_CRUSH_IMMUNE: u16 = 1 << 1;
+    const FLAG_OMNI_CRUSH_RESISTANT: u16 = 1 << 2;
+    const FLAG_IRON_CURTAINED: u16 = 1 << 3;
+    const MOVING_SHIFT: u32 = 4;
+    const MOVING_MASK: u16 = 0b11 << Self::MOVING_SHIFT;
+    const MOVING_NONE: u16 = 0;
+    const MOVING_FALSE: u16 = 1;
+    const MOVING_TRUE: u16 = 2;
+    const FLAG_NAV_COM: u16 = 1 << 6;
+    const FLAG_ROTATING: u16 = 1 << 7;
+    const FLAG_WARPED_OUT: u16 = 1 << 8;
+    const FLAG_FULLY_CLOAKED: u16 = 1 << 9;
+    const FLAG_DISGUISED: u16 = 1 << 10;
+    const FLAG_OPEN_GATE: u16 = 1 << 11;
+    const FLAG_BUNKER_OCCUPIED: u16 = 1 << 12;
+    const FLAG_FOOT_OCCUPATION: u16 = 1 << 13;
+    const FLAG_OCCUPANT_SLOT_A4: u16 = 1 << 14;
+
+    /// VERA-only: a per-batch read-only copy of each blocker's category,
+    /// owner, type, cloak, crush target, motion, facing and position, with
+    /// its warp, disguise, gate, bunker, occupation and track-slot bits, for
+    /// `classify_foot_entry` (Infantry `0x0051BF90` / Unit `0x0073F0A0`); the
+    /// entity records are the source of truth, rebuilt every batch. An ask
+    /// outside a batch reads them fresh ([`Blocker::Live`]).
+    pub(super) fn of(
+        b: &GameEntity,
+        mover_facts: crate::sim::world::MoverFacts,
+        foot_occupation_enabled: bool,
+        frame: u32,
+    ) -> Self {
+        let crush = CrushTarget::from_entity(b, mover_facts, frame);
+        let moving_bits = match crate::sim::movement::motion_query::is_moving(b) {
+            None => Self::MOVING_NONE,
+            Some(false) => Self::MOVING_FALSE,
+            Some(true) => Self::MOVING_TRUE,
+        };
+        let mut flags = moving_bits << Self::MOVING_SHIFT;
+        if crush.crushable {
+            flags |= Self::FLAG_CRUSHABLE;
+        }
+        if crush.deploy_crush_immune {
+            flags |= Self::FLAG_DEPLOY_CRUSH_IMMUNE;
+        }
+        if crush.omni_crush_resistant {
+            flags |= Self::FLAG_OMNI_CRUSH_RESISTANT;
+        }
+        if crush.iron_curtained {
+            flags |= Self::FLAG_IRON_CURTAINED;
+        }
+        if b.navigation.nav_com().is_some() {
+            flags |= Self::FLAG_NAV_COM;
+        }
+        if b.body_facing.is_rotating(frame) {
+            flags |= Self::FLAG_ROTATING;
+        }
+        if b.is_warped_out() {
+            flags |= Self::FLAG_WARPED_OUT;
+        }
+        if b.cloak().is_some_and(|s| s.is_fully_cloaked()) {
+            flags |= Self::FLAG_FULLY_CLOAKED;
+        }
+        if b.seldom.disguise.as_ref().is_some_and(|s| s.is_disguised()) {
+            flags |= Self::FLAG_DISGUISED;
+        }
+        if b.is_open_gate() {
+            flags |= Self::FLAG_OPEN_GATE;
+        }
+        if b.bunker.occupant().is_some() {
+            flags |= Self::FLAG_BUNKER_OCCUPIED;
+        }
+        if foot_occupation_enabled {
+            flags |= Self::FLAG_FOOT_OCCUPATION;
+        }
+        if crate::sim::movement::drive_track::occupant_slot_a4_answers_true(b) {
+            flags |= Self::FLAG_OCCUPANT_SLOT_A4;
+        }
+        debug_assert_eq!(crush.owner, b.owner());
+        Self {
+            position: crate::sim::movement::ground_pose::position_world_coord(&b.position),
+            owner: b.owner(),
+            type_ref: b.type_ref(),
+            rx: b.position.rx(),
+            facing: b.body_facing_current(frame),
+            flags,
+            category: crush.category,
+        }
+    }
+
+    #[inline]
+    pub(super) fn crush(&self) -> CrushTarget {
+        CrushTarget {
+            category: self.category,
+            crushable: self.flags & Self::FLAG_CRUSHABLE != 0,
+            deploy_crush_immune: self.flags & Self::FLAG_DEPLOY_CRUSH_IMMUNE != 0,
+            omni_crush_resistant: self.flags & Self::FLAG_OMNI_CRUSH_RESISTANT != 0,
+            iron_curtained: self.flags & Self::FLAG_IRON_CURTAINED != 0,
+            owner: self.owner,
+        }
+    }
+
+    #[inline]
+    pub(super) fn moving(&self) -> Option<bool> {
+        match (self.flags & Self::MOVING_MASK) >> Self::MOVING_SHIFT {
+            Self::MOVING_FALSE => Some(false),
+            Self::MOVING_TRUE => Some(true),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    fn flag(&self, bit: u16) -> bool {
+        self.flags & bit != 0
+    }
+}
+
 impl Blocker<'_> {
     #[inline]
     pub(super) fn category(&self) -> EntityCategory {
         match self {
-            Self::Kept(facts) => facts.get().crush.category,
+            Self::Kept(facts) => facts.get().category,
             Self::Live(b, _, _, _) => b.category(),
         }
     }
@@ -669,75 +986,150 @@ impl Blocker<'_> {
     /// Iron Curtain or Force Shield at that frame.
     #[inline]
     pub(super) fn invulnerable(&self) -> bool {
-        self.crush().iron_curtained
-    }
-}
-
-/// [`BlockerFacts`] and the [`Blocker`] read of each of its facts, from one
-/// list of each fact's read of the blocker `$b` at frame `$frame`.
-macro_rules! blocker_facts {
-    (|$b:ident, $mover_facts:ident, $foot_occupation:ident, $frame:ident| $($(#[$doc:meta])* $fact:ident: $ty:ty = $read:expr,)*) => {
-        /// What Can_Enter_Cell reads of one blocker in a cell's object list,
-        /// at one frame.
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub(super) struct BlockerFacts {
-            $($(#[$doc])* pub(super) $fact: $ty,)*
-        }
-
-        impl BlockerFacts {
-            /// VERA-only: a per-batch read-only copy of each blocker's
-            /// category, owner, type, cloak, crush target, motion, facing and
-            /// position, with its warp, disguise, gate, bunker, occupation and
-            /// track-slot bits, for classify_foot_entry (Infantry
-            /// `0x0051BF90` / Unit `0x0073F0A0`); the entity records are the
-            /// source of truth, rebuilt every batch. An ask outside a batch
-            /// reads them fresh ([`Blocker::Live`]).
-            pub(super) fn of(
-                $b: &GameEntity,
-                $mover_facts: crate::sim::world::MoverFacts,
-                $foot_occupation: bool,
-                $frame: u32,
-            ) -> Self {
-                Self { $($fact: $read,)* }
+        match self {
+            Self::Kept(facts) => facts.get().flag(BlockerFacts::FLAG_IRON_CURTAINED),
+            Self::Live(b, _, _, frame) => {
+                crate::sim::superweapon::invulnerability::is_invulnerable(
+                    b.invulnerability.as_ref(),
+                    *frame,
+                )
             }
         }
+    }
 
-        impl Blocker<'_> {
-            $(
-                #[inline]
-                #[allow(dead_code, unused_variables)]
-                pub(super) fn $fact(&self) -> $ty {
-                    match *self {
-                        Self::Kept(ref facts) => facts.get().$fact,
-                        Self::Live($b, $mover_facts, $foot_occupation, $frame) => $read,
-                    }
-                }
-            )*
+    #[inline]
+    pub(super) fn owner(&self) -> InternedId {
+        match self {
+            Self::Kept(facts) => facts.get().owner,
+            Self::Live(b, _, _, _) => b.owner(),
         }
-    };
-}
+    }
 
-blocker_facts! { |b, mover_facts, foot_occupation_enabled, frame|
-    owner: InternedId = b.owner(),
-    type_ref: InternedId = b.type_ref(),
-    /// Its crush inputs, with its category and Iron Curtain.
-    crush: CrushTarget = CrushTarget::from_entity(b, mover_facts, frame),
-    /// Its world coordinate, its cell's x and its body facing.
-    position: DriveCoord = crate::sim::movement::ground_pose::position_world_coord(&b.position),
-    rx: u16 = b.position.rx(),
-    facing: u16 = b.body_facing_current(frame),
-    /// `motion_query::is_moving`, and whether it has a NavCom or turns.
-    moving: Option<bool> = crate::sim::movement::motion_query::is_moving(b),
-    nav_com: bool = b.navigation.nav_com().is_some(),
-    rotating: bool = b.body_facing.is_rotating(frame),
-    warped_out: bool = b.is_warped_out(),
-    fully_cloaked: bool = b.cloak().is_some_and(|s| s.is_fully_cloaked()),
-    disguised: bool = b.seldom.disguise.as_ref().is_some_and(|s| s.is_disguised()),
-    open_gate: bool = b.is_open_gate(),
-    bunker_occupied: bool = b.bunker.occupant().is_some(),
-    foot_occupation: bool = foot_occupation_enabled,
-    occupant_slot_a4: bool =
-        crate::sim::movement::drive_track::occupant_slot_a4_answers_true(b),
+    #[inline]
+    pub(super) fn type_ref(&self) -> InternedId {
+        match self {
+            Self::Kept(facts) => facts.get().type_ref,
+            Self::Live(b, _, _, _) => b.type_ref(),
+        }
+    }
+
+    #[inline]
+    pub(super) fn crush(&self) -> CrushTarget {
+        match self {
+            Self::Kept(facts) => facts.get().crush(),
+            Self::Live(b, mover_facts, _, frame) => {
+                CrushTarget::from_entity(b, *mover_facts, *frame)
+            }
+        }
+    }
+
+    #[inline]
+    pub(super) fn position(&self) -> DriveCoord {
+        match self {
+            Self::Kept(facts) => facts.get().position,
+            Self::Live(b, _, _, _) => {
+                crate::sim::movement::ground_pose::position_world_coord(&b.position)
+            }
+        }
+    }
+
+    #[inline]
+    pub(super) fn rx(&self) -> u16 {
+        match self {
+            Self::Kept(facts) => facts.get().rx,
+            Self::Live(b, _, _, _) => b.position.rx(),
+        }
+    }
+
+    #[inline]
+    pub(super) fn facing(&self) -> u16 {
+        match self {
+            Self::Kept(facts) => facts.get().facing,
+            Self::Live(b, _, _, frame) => b.body_facing_current(*frame),
+        }
+    }
+
+    #[inline]
+    pub(super) fn moving(&self) -> Option<bool> {
+        match self {
+            Self::Kept(facts) => facts.get().moving(),
+            Self::Live(b, _, _, _) => crate::sim::movement::motion_query::is_moving(b),
+        }
+    }
+
+    #[inline]
+    pub(super) fn nav_com(&self) -> bool {
+        match self {
+            Self::Kept(facts) => facts.get().flag(BlockerFacts::FLAG_NAV_COM),
+            Self::Live(b, _, _, _) => b.navigation.nav_com().is_some(),
+        }
+    }
+
+    #[inline]
+    pub(super) fn rotating(&self) -> bool {
+        match self {
+            Self::Kept(facts) => facts.get().flag(BlockerFacts::FLAG_ROTATING),
+            Self::Live(b, _, _, frame) => b.body_facing.is_rotating(*frame),
+        }
+    }
+
+    #[inline]
+    pub(super) fn warped_out(&self) -> bool {
+        match self {
+            Self::Kept(facts) => facts.get().flag(BlockerFacts::FLAG_WARPED_OUT),
+            Self::Live(b, _, _, _) => b.is_warped_out(),
+        }
+    }
+
+    #[inline]
+    pub(super) fn fully_cloaked(&self) -> bool {
+        match self {
+            Self::Kept(facts) => facts.get().flag(BlockerFacts::FLAG_FULLY_CLOAKED),
+            Self::Live(b, _, _, _) => b.cloak().is_some_and(|s| s.is_fully_cloaked()),
+        }
+    }
+
+    #[inline]
+    pub(super) fn disguised(&self) -> bool {
+        match self {
+            Self::Kept(facts) => facts.get().flag(BlockerFacts::FLAG_DISGUISED),
+            Self::Live(b, _, _, _) => b.seldom.disguise.as_ref().is_some_and(|s| s.is_disguised()),
+        }
+    }
+
+    #[inline]
+    pub(super) fn open_gate(&self) -> bool {
+        match self {
+            Self::Kept(facts) => facts.get().flag(BlockerFacts::FLAG_OPEN_GATE),
+            Self::Live(b, _, _, _) => b.is_open_gate(),
+        }
+    }
+
+    #[inline]
+    pub(super) fn bunker_occupied(&self) -> bool {
+        match self {
+            Self::Kept(facts) => facts.get().flag(BlockerFacts::FLAG_BUNKER_OCCUPIED),
+            Self::Live(b, _, _, _) => b.bunker.occupant().is_some(),
+        }
+    }
+
+    #[inline]
+    pub(super) fn foot_occupation(&self) -> bool {
+        match self {
+            Self::Kept(facts) => facts.get().flag(BlockerFacts::FLAG_FOOT_OCCUPATION),
+            Self::Live(_, _, foot_occupation_enabled, _) => *foot_occupation_enabled,
+        }
+    }
+
+    #[inline]
+    pub(super) fn occupant_slot_a4(&self) -> bool {
+        match self {
+            Self::Kept(facts) => facts.get().flag(BlockerFacts::FLAG_OCCUPANT_SLOT_A4),
+            Self::Live(b, _, _, _) => {
+                crate::sim::movement::drive_track::occupant_slot_a4_answers_true(b)
+            }
+        }
+    }
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -761,19 +1153,57 @@ mod tests {
 
     fn cell_facts(level: i8) -> CellFacts {
         CellFacts {
+            single_occ_id: 0,
+            single_occ_slot: None,
+            flags: 0,
+            ground_owner: 0,
+            deck_owner: 0,
+            wall_owner: 0,
             coord: (1, 2),
+            speed_mask: 0,
+            packed_flags: CellFacts::FLAG_IN_PLAYFIELD,
+            ground_bits: 0,
+            deck_bits: 0,
             level,
             slope: 0,
-            flags: 0,
-            ground: (0, None),
-            deck: (0, None),
-            in_playfield: true,
-            overlay: OverlayCell::default(),
-            terrain_object: false,
-            ground_listed: false,
-            deck_listed: false,
-            speed_costs: SpeedCostProfile::default(),
+            overlay_id: 0,
+            overlay_data: 0,
         }
+    }
+
+    #[test]
+    fn compact_cell_and_blocker_facts_preserve_speed_mask_and_packed_fields() {
+        use crate::util::native_x87::NativeF32Bits;
+        let profile = SpeedCostProfile {
+            foot: Some(NativeF32Bits::ONE),
+            track: Some(NativeF32Bits::POSITIVE_ZERO),
+            wheel: None,
+            float: Some(NativeF32Bits::from_bits(0x3f00_0000)),
+            amphibious: Some(NativeF32Bits::from_bits(0x8000_0000)), // -0.0 is zero
+            float_beach: None,
+            hover: Some(NativeF32Bits::ONE),
+            winged: Some(NativeF32Bits::POSITIVE_ZERO),
+        };
+        let mut facts = cell_facts(3);
+        facts.speed_mask = CellFacts::speed_mask_of(&profile);
+        for speed in [
+            SpeedType::Foot,
+            SpeedType::Track,
+            SpeedType::Wheel,
+            SpeedType::Hover,
+            SpeedType::Winged,
+            SpeedType::Float,
+            SpeedType::Amphibious,
+            SpeedType::FloatBeach,
+            SpeedType::Invalid,
+        ] {
+            let expected = profile
+                .cost_for_speed_type(speed)
+                .map(|bits| !bits.is_zero());
+            assert_eq!(facts.row_nonzero(speed), expected, "speed={speed:?}");
+        }
+        assert!(std::mem::size_of::<GenSlot<CellFacts>>() <= 64);
+        assert!(std::mem::size_of::<GenSlot<BlockerFacts>>() <= 32);
     }
 
     fn blocker(id: u64, rx: u16) -> BlockerFacts {
