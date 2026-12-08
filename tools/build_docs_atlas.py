@@ -424,6 +424,74 @@ def plain_summary(md: str) -> str:
     return out
 
 
+DRIFT_PATH = re.compile(r"`((?:src|tools|docs|ini|assets|\.agents)/[A-Za-z0-9_.\-/]+)`")
+DRIFT_SYMBOL = re.compile(r"`([A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)+)`")
+# Files a page may cite from this repository. Phobos and the TypeScript SDK are
+# other trees: their `src/Ext/...` and `src/index.ts` are not ours to keep.
+DRIFT_SUFFIX = (".rs", ".py", ".md", ".toml", ".json", ".ini")
+# Crate paths a doc may quote without the code being ours to keep.
+DRIFT_EXTERNAL = (
+    "std::", "core::", "alloc::", "serde", "cargo::", "rustc::", "wasm",
+    "wgpu", "winit", "glam", "bytemuck", "anyhow", "thiserror", "log::",
+    "tracing", "http::", "url::",
+)
+
+
+def drift_path_ok(ref: str) -> bool:
+    """Only this repository's own files: .rs under src/, and known suffixes."""
+    if ref.endswith("/"):
+        return not ref.startswith("src/")
+    if not ref.endswith(DRIFT_SUFFIX):
+        return False
+    if ref.startswith("src/") and not ref.endswith(".rs") and ref != "src/Cargo.toml":
+        return False
+    return True
+
+
+def src_identifiers(repo: Path) -> set[str]:
+    """Every identifier in src/, so a cited Rust path can be looked up."""
+    ids = set()
+    src = repo / "src"
+    if not src.is_dir():
+        return ids
+    for p in src.rglob("*.rs"):
+        ids.update(re.findall(
+            r"[A-Za-z_][A-Za-z0-9_]*",
+            p.read_text(encoding="utf-8", errors="replace"),
+        ))
+    return ids
+
+
+def drift_of_doc(rel: str, title: str, text: str, repo: Path, ids: set[str]):
+    """References this page makes to code in the repository, and whether they resolve.
+
+    Native addresses are evidence about gamemd, not about this repository, so
+    they are not drift candidates; a repository path or a Rust path is.
+    """
+    bad = []
+    seen = set()
+    for ref in DRIFT_PATH.findall(text):
+        if not drift_path_ok(ref) or ref.startswith("docs/atlas"):
+            continue
+        if (repo / ref).exists() or (ROOT / ref).exists():
+            continue
+        if ref not in seen:
+            seen.add(ref)
+            bad.append({"path": rel, "title": title, "kind": "path", "ref": ref})
+    for ref in DRIFT_SYMBOL.findall(text):
+        if ref.startswith(DRIFT_EXTERNAL) or ref.startswith("docs/"):
+            continue
+        if not ids:
+            break
+        last = ref.split("::")[-1]
+        if not last.isidentifier() or last in ids:
+            continue
+        if ref not in seen:
+            seen.add(ref)
+            bad.append({"path": rel, "title": title, "kind": "symbol", "ref": ref})
+    return bad
+
+
 def is_lang_line(line: str) -> bool:
     s = line.strip()
     if not s or len(s) > 300:
@@ -538,6 +606,8 @@ def main():
         key=lambda p: p.relative_to(ROOT).as_posix(),
     )
     git_dates = git_updated(ROOT)
+    drift_ids = src_identifiers(ROOT.parent)
+    drift_items = []
 
     # A content digest keeps unchanged rebuilds byte-identical, while a docs or
     # generator change gets a new cache key for every served asset.
@@ -573,7 +643,9 @@ def main():
     for rel, p in canon:
         meta = analyse(p)
         target, pillar = target_of(rel)
-        broken, bad_anchor = check_links(p, p.read_text(encoding="utf-8", errors="replace"), ROOT)
+        text = p.read_text(encoding="utf-8", errors="replace")
+        broken, bad_anchor = check_links(p, text, ROOT)
+        drift_items.extend(drift_of_doc(rel, meta["title"], text, ROOT.parent, drift_ids))
         base = rel[3:] if rel.startswith("en/") else rel
         src_lang = "zh-CN" if is_chinese_source(p) else "en"
         langs = {}
@@ -928,6 +1000,16 @@ def main():
             "baseline": TODAY,
             "baselineEntries": len(baseline),
         },
+        "drift": {
+            "generated": TODAY,
+            "items": drift_items,
+            "stats": {
+                "paths": sum(1 for i in drift_items if i["kind"] == "path"),
+                "symbols": sum(1 for i in drift_items if i["kind"] == "symbol"),
+                "docs": len({i["path"] for i in drift_items}),
+                "srcIdentifiers": len(drift_ids),
+            },
+        },
     }
 
     DATA.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
@@ -1036,6 +1118,8 @@ def main():
 
     print(f"docs {len(docs)} canonical {len(canonical)} translations {len(docs)-len(canonical)}")
     print(f"files {len(records)} stale {payload['reviewMeta']['stale']} baseline {len(baseline)}")
+    print(f"drift {len(drift_items)} "
+          f"({payload['drift']['stats']['paths']} paths, {payload['drift']['stats']['symbols']} symbols)")
     print(f"index {DATA.stat().st_size/1048576:.2f} MB, html {HTML.stat().st_size/1048576:.2f} MB, "
           f"search {SEARCH.stat().st_size/1024/1024:.2f} MB, "
           f"bodies {sum(p.stat().st_size for p in CONTENT_DIR.glob('*.json'))/1024/1024:.2f} MB")
