@@ -1304,7 +1304,7 @@ impl LobbyManager {
             let guard = self.session.lock().await;
             let sess = guard
                 .as_ref()
-                .ok_or_else(|| "Not signed in to VERA Online.".to_string())?;
+                .ok_or_else(|| "Not signed in to VERA 20 000 Online.".to_string())?;
             (sess.lobby_url.clone(), sess.token.clone(), sess.cursor)
         };
 
@@ -1370,7 +1370,7 @@ impl LobbyManager {
             let guard = self.session.lock().await;
             let sess = guard
                 .as_ref()
-                .ok_or_else(|| "Sign in to VERA Online to use translation.".to_string())?;
+                .ok_or_else(|| "Sign in to VERA 20 000 Online to use translation.".to_string())?;
             (sess.lobby_url.clone(), sess.token.clone())
         };
 
@@ -1395,7 +1395,7 @@ impl LobbyManager {
             let guard = self.session.lock().await;
             let sess = guard
                 .as_ref()
-                .ok_or_else(|| "Not signed in to VERA Online.".to_string())?;
+                .ok_or_else(|| "Not signed in to VERA 20 000 Online.".to_string())?;
             (sess.lobby_url.clone(), sess.token.clone())
         };
 
@@ -1465,7 +1465,7 @@ impl LobbyManager {
             let guard = self.session.lock().await;
             let sess = guard
                 .as_ref()
-                .ok_or_else(|| "Sign in to VERA Online to watch live matches.".to_string())?;
+                .ok_or_else(|| "Sign in to VERA 20 000 Online to watch live matches.".to_string())?;
             (
                 sess.lobby_url.clone(),
                 sess.player_id.clone(),
@@ -1798,7 +1798,7 @@ impl LobbyManager {
         let (base, token) = {
             let guard = self.session.lock().await;
             let Some(sess) = guard.as_ref() else {
-                return Err("Not signed in to VERA Online.".to_string());
+                return Err("Not signed in to VERA 20 000 Online.".to_string());
             };
             (sess.lobby_url.clone(), sess.token.clone())
         };
@@ -1855,7 +1855,7 @@ impl LobbyManager {
                     .await
                     .as_ref()
                     .map(|sess| sess.lobby_url.clone())
-                    .ok_or("Sign in to VERA Online to probe a room.")?;
+                    .ok_or("Sign in to VERA 20 000 Online to probe a room.")?;
                 Some((room_file_json(room)?, lobby_url))
             }
             None => None,
@@ -2055,7 +2055,7 @@ impl LobbyManager {
         let (base, token) = {
             let guard = self.session.lock().await;
             let Some(sess) = guard.as_ref() else {
-                return Err("Not signed in to VERA Online.".to_string());
+                return Err("Not signed in to VERA 20 000 Online.".to_string());
             };
             (sess.lobby_url.clone(), sess.token.clone())
         };
@@ -2172,7 +2172,7 @@ impl LobbyManager {
         let (base, player_id, nickname, token) = {
             let guard = self.session.lock().await;
             let Some(sess) = guard.as_ref() else {
-                return Err("Sign in to VERA Online before launching a multiplayer match.".to_string());
+                return Err("Sign in to VERA 20 000 Online before launching a multiplayer match.".to_string());
             };
             (
                 sess.lobby_url.clone(),
@@ -2290,7 +2290,7 @@ impl LobbyManager {
         let (base, player_id, nickname, token) = {
             let guard = self.session.lock().await;
             let Some(sess) = guard.as_ref() else {
-                return Err("Sign in to VERA Online before resuming a match.".to_string());
+                return Err("Sign in to VERA 20 000 Online before resuming a match.".to_string());
             };
             (
                 sess.lobby_url.clone(),
@@ -2967,7 +2967,7 @@ impl LobbyManager {
         let (base, token, cursor) = {
             let guard = self.session.lock().await;
             let Some(sess) = guard.as_ref() else {
-                return Err("Sign in to VERA Online before resuming a match.".to_string());
+                return Err("Sign in to VERA 20 000 Online before resuming a match.".to_string());
             };
             (sess.lobby_url.clone(), sess.token.clone(), sess.cursor)
         };
@@ -3314,7 +3314,7 @@ fn launch_room_json(event: &Value, host_options: &Value) -> Option<String> {
 /// Why a room probe failed when the player's game is too old for rooms: it refuses the probe's
 /// room arguments, or reports no `room`.
 const GAME_WITHOUT_ROOMS: &str =
-    "This VERA20k build cannot play VERA Online rooms: update the game.";
+    "This VERA20k build cannot play VERA 20 000 Online rooms: update the game.";
 
 /// `vera20k --probe` with the room file the game reads ([room_file_json]), written to a scratch
 /// file. Besides reporting what the game will tell the room, the probe fetches the room's
