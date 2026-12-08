@@ -371,6 +371,29 @@ pub(crate) fn touch_sidebar_playing(
         && !match_state.match_diagnostics.is_replay_playback()
 }
 
+/// Android: the battlefield in window pixels, `x, y, w, h`, for the
+/// original sidebar's touch controls.
+#[cfg(target_os = "android")]
+pub(crate) fn touch_battlefield_rect(
+    platform: &PlatformState,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    renderer: &crate::app::renderer_state::RendererState,
+    screen: &crate::ui::game_screen::GameScreen,
+    spec: &crate::ui::sidebar::SidebarChromeLayoutSpec,
+) -> [f32; 4] {
+    let (frame_w, frame_h) = renderer.render_size(screen);
+    let (x, y, w, h) =
+        sidebar_frame_for(platform, settings, spec, frame_w, frame_h).tactical_rect();
+    let to_window = |x: f32, y: f32| {
+        renderer
+            .tactical_zoom(screen)
+            .map_or((x, y), |zoom| zoom.source_to_window(x, y))
+    };
+    let (x0, y0) = to_window(x as f32, y as f32);
+    let (x1, y1) = to_window((x + w) as f32, (y + h) as f32);
+    [x0, y0, x1 - x0, y1 - y0]
+}
+
 /// [`sidebar_frame`] for a frame of `width` x `height`. Captures take their
 /// own size (`CapturePresentation`), Normal unless the profile says.
 pub(crate) fn sidebar_frame_for(

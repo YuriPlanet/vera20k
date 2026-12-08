@@ -1,6 +1,8 @@
 //! A touch screen's quantity menu on a build card: build one, five or ten,
 //! build endlessly, hold or cancel. A finger swiped left from a card of the
-//! touch HUD's Build drawer opens it (`TouchHud.kt`, command `cameoMenu`).
+//! touch HUD's Build drawer opens it (`TouchHud.kt`, command `cameoMenu`),
+//! as does one swiped left from a cameo of the original sidebar
+//! (`input::touch_sidebar`).
 //!
 //! Not native: gamemd's sidebar takes one left or right click at a time
 //! (`SelectClass::Action @ 0x006AAD00`). Every choice is made of the same
@@ -13,8 +15,8 @@
 //! MaximumQueuedObjects=` and build-limit checks still decide every copy.
 //! `dispatch::apply_cameo_menu` carries a choice out.
 
-// Its caller is Android's touch HUD; the menu's rules stay testable
-// everywhere.
+// Its callers are the touch HUD and the original sidebar's touch controls,
+// both Android's; the menu's rules stay testable everywhere.
 #![cfg_attr(not(target_os = "android"), allow(dead_code))]
 
 use crate::app::input::build_repeat;
@@ -34,7 +36,6 @@ pub(crate) enum CameoMenuAction {
 }
 
 /// The menu's rows, top to bottom.
-#[cfg(test)]
 pub(crate) const ACTIONS: [CameoMenuAction; 6] = [
     CameoMenuAction::Build(1),
     CameoMenuAction::Build(5),

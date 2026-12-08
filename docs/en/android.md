@@ -994,6 +994,15 @@ the view there and drags it along, whatever is selected
 units, which a finger, unable to hover, would give by accident. A second finger
 hands it to the two-finger pan.
 
+Drag a finger up or down the original sidebar's build strip to scroll it a
+row per cameo height. Swipe a cameo to the left for the same 1, 5, 10,
+endless, hold and cancel menu as the touch HUD's cards; tap a row to choose
+it or anywhere else to close it (`app::presentation::touch_sidebar_panels`
+draws it). Swipe a finished building to the left, or put a finger on the
+battlefield while one waits to be placed, and its outline follows the
+finger: lifting the finger places it, and lifting it over the sidebar puts it
+back, as does a long, still press. A tap or long press on a cameo stays the left or right click.
+
 Residuals:
 
 - The command bar's beacon, planning mode and cheer buttons have no touch

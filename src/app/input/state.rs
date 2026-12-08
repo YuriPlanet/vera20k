@@ -37,6 +37,16 @@ pub(crate) struct BuildingPlacementTarget {
 }
 
 impl BuildingPlacementTarget {
+    /// A placement of `type_id` for a test of the input around it.
+    #[cfg(test)]
+    pub(crate) fn for_test(type_id: &str) -> Self {
+        Self {
+            type_id: type_id.to_owned(),
+            product_id: None,
+            owner: crate::sim::intern::StringInterner::new().intern("TestHouse"),
+        }
+    }
+
     pub(crate) fn type_id(&self) -> &str {
         &self.type_id
     }
@@ -301,8 +311,8 @@ pub(crate) struct MatchInputState {
     /// sticky gesture lives here, beside the other pointer bytes, so the match
     /// teardown ladder resets it with them.
     pub(crate) touch_mapper: crate::app::input::touch::TouchMouseMapper,
-    /// Android: the original sidebar's touch controls and their fingers
-    /// (`input::touch_sidebar`).
+    /// Android: the original sidebar's touch controls, their fingers and
+    /// the menu they drew (`input::touch_sidebar`).
     #[cfg(any(target_os = "android", test))]
     pub(crate) touch_sidebar: crate::app::input::touch_sidebar::TouchSidebar,
     /// The browser touch HUD's force-fire button: the next order is given as
@@ -1008,6 +1018,11 @@ impl MatchInputState {
         self.ferry = Default::default();
         self.guard_zone = Default::default();
         self.build_repeat = Default::default();
+        // Its menu and fingers belong to the outgoing sidebar.
+        #[cfg(any(target_os = "android", test))]
+        {
+            self.touch_sidebar = Default::default();
+        }
         self.skirmish_spawn = None;
         // The double-click chain belongs to the outgoing tactical view.
         self.last_selection_click = None;

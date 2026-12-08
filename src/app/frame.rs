@@ -2863,6 +2863,23 @@ impl App {
                 offset_px,
             );
         }
+        // Android: the original sidebar's quantity menu, after the screen
+        // shake: it stays where its touches land.
+        #[cfg(target_os = "android")]
+        if state.frontend.screen == GameScreen::InGame {
+            let match_state = &mut state.match_state;
+            let panels = crate::app::presentation::touch_sidebar_panels::Panels {
+                playing: crate::app::state::touch_sidebar_playing(&state.frontend, match_state),
+                shift_queue: state.settings.shift_queue(),
+            };
+            crate::app::presentation::touch_sidebar_panels::draw(
+                &panels,
+                &mut state.renderer,
+                &mut match_state.input,
+                &mut encoder,
+                &output.texture,
+            );
+        }
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
                 state.frontend.shell_route,

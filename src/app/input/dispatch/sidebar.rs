@@ -1152,7 +1152,8 @@ pub(in crate::app::input) fn local_has_manageable_building(
 /// Carry out a touch screen's quantity-menu choice (`input::cameo_menu`) on
 /// `type_id`'s cameo, which must be on the shown strip (its left press reads
 /// it).
-// Its caller is Android's touch HUD.
+// Its callers are the touch HUD and the original sidebar's touch controls,
+// both Android's.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) fn apply_cameo_menu(
     platform: &mut PlatformState,

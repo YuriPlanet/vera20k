@@ -2643,16 +2643,11 @@ fn touch_sidebar_scene(
     let rules_source = crate::app::shell_rules::RulesSource::of(frontend.shell_route, screen);
     let playing = crate::app::state::touch_sidebar_playing(frontend, match_state);
     let landing = (playing && touch.phase == winit::event::TouchPhase::Started).then(|| {
+        let at = touch.location;
         // The radar's hit test reads the cursor: it moves there for the test
         // and goes back; a radar finger moves it there again.
         let saved = match_state.input.saved_cursor();
-        touch_cursor_to(
-            platform,
-            renderer,
-            screen,
-            &mut match_state.input,
-            touch.location,
-        );
+        touch_cursor_to(platform, renderer, screen, &mut match_state.input, at);
         let radar = crate::app::presentation::sidebar_render::is_cursor_over_minimap(
             platform,
             renderer,
@@ -2666,12 +2661,39 @@ fn touch_sidebar_scene(
             settings,
         );
         match_state.input.restore_cursor(saved);
-        Landing { radar }
+        let cameo = touch_cameo_at(
+            platform,
+            renderer,
+            screen,
+            match_state,
+            settings,
+            [at.x as f32, at.y as f32],
+        )
+        .map(|(item, rect)| {
+            let category = crate::app::input::cameo_menu::category(
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
+                &item.type_id,
+            );
+            (item, rect, category)
+        });
+        Landing { radar, cameo }
     });
     Scene {
         playing,
         in_game: *screen == GameScreen::InGame,
         scale: platform.window.scale_factor(),
+        battlefield: crate::app::state::touch_battlefield_rect(
+            platform,
+            settings,
+            renderer,
+            screen,
+            &match_state.match_presentation.sidebar_layout_spec,
+        ),
+        shift_queue: settings.shift_queue(),
         landing,
     }
 }
@@ -2693,6 +2715,41 @@ fn touch_cursor_to(
         at.x as f32,
         at.y as f32,
     );
+}
+
+/// The build cameo under window point `point`, with its rect in window
+/// pixels.
+#[cfg(target_os = "android")]
+fn touch_cameo_at(
+    platform: &crate::app::PlatformState,
+    renderer: &crate::app::renderer_state::RendererState,
+    screen: &GameScreen,
+    match_state: &crate::app::match_runtime::state::MatchState,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    point: [f32; 2],
+) -> Option<(crate::ui::sidebar::SidebarItem, [f32; 4])> {
+    let zoom = renderer.tactical_zoom(screen);
+    let (x, y) = zoom.map_or((point[0], point[1]), |zoom| {
+        zoom.window_to_source(point[0], point[1])
+    });
+    let frame = crate::app::state::sidebar_frame(
+        platform,
+        settings,
+        renderer,
+        screen,
+        &match_state.match_presentation.sidebar_layout_spec,
+    );
+    let (lx, ly) = frame.point_to_layout(x, y);
+    let view = match_state.match_presentation.sidebar_projection.view()?;
+    if view.observer.is_some() {
+        return None;
+    }
+    let item = view.items.iter().find(|item| item.rect.contains(lx, ly))?;
+    let rect = frame.rect_to_frame(item.rect);
+    let to_window = |x: f32, y: f32| zoom.map_or((x, y), |zoom| zoom.source_to_window(x, y));
+    let (x0, y0) = to_window(rect.x, rect.y);
+    let (x1, y1) = to_window(rect.x + rect.w, rect.y + rect.h);
+    Some((item.clone(), [x0, y0, x1 - x0, y1 - y0]))
 }
 
 /// Camera displacement in screen pixels. The normal camera clamp runs per frame.
@@ -3044,8 +3101,10 @@ impl ApplicationHandler for App {
                         state.frontend.shell_route,
                         &state.frontend.screen,
                     );
+                    let mut events = Vec::new();
                     for step in steps {
                         match step {
+                            Step::Event(event) => events.push(event),
                             Step::CentreOnRadar(at) => {
                                 touch_cursor_to(
                                     &state.platform,
@@ -3064,9 +3123,57 @@ impl ApplicationHandler for App {
                                     &state.settings,
                                 );
                             }
+                            Step::ScrollStrip(at, down) => {
+                                touch_cursor_to(
+                                    &state.platform,
+                                    &state.renderer,
+                                    &state.frontend.screen,
+                                    &mut state.match_state.input,
+                                    at,
+                                );
+                                crate::app::input::dispatch::sidebar_scroll_command(
+                                    &state.platform,
+                                    &state.renderer,
+                                    &state.frontend.screen,
+                                    &mut state.match_state,
+                                    &state.settings,
+                                    if down {
+                                        crate::app::input::dispatch::WheelAction::SidebarDown
+                                    } else {
+                                        crate::app::input::dispatch::WheelAction::SidebarUp
+                                    },
+                                );
+                            }
+                            Step::CameoMenu(type_id, action) => {
+                                crate::app::input::dispatch::sidebar::apply_cameo_menu(
+                                    &mut state.platform,
+                                    &state.config,
+                                    &state.renderer,
+                                    &state.diag,
+                                    &mut state.shell_art,
+                                    &mut state.frontend,
+                                    &mut state.dialogs,
+                                    &state.shell_layout,
+                                    &mut state.match_state,
+                                    rules_source,
+                                    &state.shell_rules,
+                                    &state.process_assets,
+                                    &state.strings,
+                                    &mut state.audio,
+                                    &state.persistence,
+                                    &mut state.settings,
+                                    &type_id,
+                                    action,
+                                );
+                            }
                         }
                     }
                     state.platform.window.request_redraw();
+                    self.dispatching_touch = true;
+                    for event in events {
+                        self.window_event(event_loop, _id, event);
+                    }
+                    self.dispatching_touch = false;
                     return;
                 }
                 let in_game = state.frontend.screen == GameScreen::InGame;
