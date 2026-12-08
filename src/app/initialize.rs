@@ -1394,6 +1394,7 @@ impl App {
                                 },
                                 #[cfg(feature = "phobos")]
                                 sw_sidebar_art: None,
+                                left_sw_bar: Default::default(),
                                 beacon_art: None,
                                 shroud_buffer: None,
                                 theater_name: "TEMPERATE".to_string(),

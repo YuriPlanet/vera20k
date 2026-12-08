@@ -528,3 +528,37 @@ fn an_enemy_draws_only_the_lines_its_timer_list_draws() {
     sim.recheck_house_tech_tree(friend, &rules, &mut Default::default());
     assert_eq!(lines(&sim, friend_silo).len(), 1);
 }
+
+#[test]
+fn superweapon_views_expose_independent_building_shots_per_silo() {
+    let rules = rules();
+    let mut sim = world(&rules);
+    let owner = sim.interner.get(OWNER).unwrap();
+    let s1 = build(&mut sim, &rules, "NUKES", 10);
+    let s2 = build(&mut sim, &rules, "NUKES", 14);
+    let s3 = build(&mut sim, &rules, "NUKES", 18);
+
+    // Give each silo a distinct charge state so the Left Support Powers bar
+    // can display #1, #2, #3 independently without merging.
+    let inst = super_of_mut(&mut sim, "NukeSpecial");
+    inst.is_ready = true;
+    inst.building_charges[0].left = 0;
+    inst.building_charges[1].left = 450;
+
+    let views = superweapon_views_for_owner(&sim, &rules, &owner);
+    let nuke = views
+        .iter()
+        .find(|v| v.display_name == "NukeSpecial")
+        .expect("NukeSpecial view");
+    assert_eq!(nuke.building_shots.len(), 3);
+    let ids: Vec<u64> = nuke.building_shots.iter().map(|s| s.building_id).collect();
+    assert_eq!(
+        ids,
+        vec![s1, s2, s3],
+        "building_shots must be stably sorted by building_id"
+    );
+    assert!(nuke.building_shots[0].is_ready);
+    assert!(nuke.building_shots[1].is_ready);
+    assert!(!nuke.building_shots[2].is_ready);
+    assert_eq!(nuke.building_shots[2].frames_left, 450);
+}

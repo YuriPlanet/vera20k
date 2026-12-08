@@ -249,6 +249,9 @@ pub(crate) struct MatchPresentationState {
     /// Loaded `[SIDE] SuperWeaponSidebar.*PCX` atlas for the current match.
     #[cfg(feature = "phobos")]
     pub(crate) sw_sidebar_art: Option<crate::render::sw_sidebar_art::SwSidebarArt>,
+    /// Experimental C&C 3-style Left Support Powers & Superweapons sidebar
+    /// (`[VERA] LeftSupportPowerBar=yes`). Always compiled, runtime-gated.
+    pub(crate) left_sw_bar: super::left_sw_bar::LeftSwBarState,
     /// PBEACON/RDRBEACN in each beacon row's House Convert, loaded with the
     /// world (`Init_BeaconArt 0x004309D0`).
     pub(crate) beacon_art: Option<crate::render::beacon_art::BeaconArt>,

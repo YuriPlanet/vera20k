@@ -1838,6 +1838,19 @@ pub enum AresCameoRefusal {
     Unstoppable,
 }
 
+/// One building's individual charge state for a superweapon tracking
+/// per-building charges (`SuperWeaponPerBuilding=yes`), exposed so the
+/// experimental Left Support Powers sidebar can render 1-building-1-slot
+/// (`#1..#N`) without merging silos.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SuperWeaponBuildingShot {
+    pub building_id: u64,
+    pub progress: f32,
+    pub display: SuperWeaponDisplay,
+    pub is_ready: bool,
+    pub frames_left: i32,
+}
+
 /// View struct for sidebar display — no sim internals exposed.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SuperWeaponView {
@@ -1866,6 +1879,10 @@ pub struct SuperWeaponView {
     /// The shots charged and waiting ([`SuperWeaponInstance::ready_shots`]):
     /// more than one only with Superweapon Limit, when the cameo counts them.
     pub ready_shots: usize,
+    /// Independent per-building charge shots sorted stably by `building_id`.
+    /// Empty unless the superweapon tracks per-building charges (`charge_owner`
+    /// or `building_charges` present).
+    pub building_shots: Vec<SuperWeaponBuildingShot>,
     /// Whether the right-sidebar strip shows this super's cameo. Ares
     /// replaces `HouseClass::UpdateSuperWeaponsUnavailable` (hook
     /// `0x0050B1D0`, `10039580`): when it grants the player's House a super
@@ -1969,6 +1986,57 @@ pub fn superweapon_views_for_owner(
                 None
             },
             ready_shots: inst.ready_shots(),
+            building_shots: {
+                let mut shots = Vec::new();
+                if inst.charge_owner.is_some() || !inst.building_charges.is_empty() {
+                    let recharge = inst.recharge_time(sw_type).max(1);
+                    if let Some(primary_bid) = inst.charge_owner {
+                        let frames_left = if inst.is_ready {
+                            0
+                        } else {
+                            inst.charge_remaining(current_frame).max(0)
+                        };
+                        shots.push(SuperWeaponBuildingShot {
+                            building_id: primary_bid,
+                            progress: display.stage as f32 / 54.0,
+                            display,
+                            is_ready: inst.is_ready,
+                            frames_left,
+                        });
+                    }
+                    for bc in &inst.building_charges {
+                        let frames_left = bc.left.max(0);
+                        let is_ready = frames_left == 0;
+                        let stage = if is_ready {
+                            54
+                        } else {
+                            ((i64::from(recharge - frames_left).clamp(0, i64::from(recharge)) * 54)
+                                / i64::from(recharge))
+                            .min(53) as i32
+                        };
+                        let shot_display = SuperWeaponDisplay {
+                            stage,
+                            draw_progress: !is_ready || inst.is_suspended,
+                            status: if inst.is_suspended {
+                                Some(SuperWeaponStatus::Hold)
+                            } else if is_ready {
+                                Some(SuperWeaponStatus::Ready)
+                            } else {
+                                None
+                            },
+                        };
+                        shots.push(SuperWeaponBuildingShot {
+                            building_id: bc.building,
+                            progress: stage as f32 / 54.0,
+                            display: shot_display,
+                            is_ready,
+                            frames_left,
+                        });
+                    }
+                    shots.sort_by_key(|shot| shot.building_id);
+                }
+                shots
+            },
             ares_show_cameo: !ares
                 || sw_type.sw_show_cameo
                 || !rules

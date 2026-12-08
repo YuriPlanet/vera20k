@@ -493,6 +493,7 @@ fn refresh_projection(
     let visible_rows = sidebar::compute_layout_with_spec(spec, sidebar_frame).side2_tile_count;
     let Some(owner_name) = preferred_local_owner_name(match_state) else {
         match_state.match_presentation.sidebar_projection.clear();
+        match_state.match_presentation.left_sw_bar.clear_plan();
         return;
     };
     let Some(owner) = match_state.sim_runtime.presentation().map(|runtime| {
@@ -503,6 +504,7 @@ fn refresh_projection(
             .unwrap_or_default()
     }) else {
         match_state.match_presentation.sidebar_projection.clear();
+        match_state.match_presentation.left_sw_bar.clear_plan();
         return;
     };
     // A scenario's first projection seeds its strips from every building's
@@ -556,8 +558,39 @@ fn refresh_projection(
         .presentation()
         .expect("sidebar runtime");
     let (sim, rules) = (&runtime.simulation, &runtime.resources.rules);
+    // Experimental Left Support Powers & Superweapons bar claims superweapons
+    // into its unlimited multi-column left sidebar and hides them from right
+    // Tab 1 (Defense) — restoring them immediately when toggled off.
+    let left_sw_active = !platform.capture.map_picture()
+        && !platform.capture.running()
+        && settings.effective_left_sw_bar();
+    let left_sw_plan = crate::app::presentation::left_sw_bar::plan(
+        crate::app::presentation::left_sw_bar::LeftSwPlanParams {
+            active: left_sw_active,
+            expanded: match_state.match_presentation.left_sw_bar.is_expanded(),
+            rules,
+            interner: sim.interner(),
+            csf: strings.table(),
+            font: &renderer.bit_font,
+            views: &inputs.sw_views,
+            frame: sidebar_frame,
+            screen_size: (
+                renderer.render_width(&frontend.screen) as f32,
+                renderer.render_height(&frontend.screen) as f32,
+            ),
+            message_rows: match_state
+                .match_presentation
+                .message_list
+                .messages()
+                .len(),
+            layout_pref: settings.left_support_power_layout(),
+            scale_pref: settings.left_support_power_scale(),
+        },
+    );
     // Phobos adds a superweapon to the left sidebar first and skips its right
     // sidebar cameo (`SidebarClass_AddCameo` returns false once accepted).
+    // When VERA's experimental left bar is active, it owns the left edge so
+    // the two left bars never overlap.
     #[cfg(feature = "phobos")]
     let sw_plan = crate::app::presentation::sw_sidebar::plan(
         platform,
@@ -568,24 +601,30 @@ fn refresh_projection(
         strings,
         settings,
         owner,
-        &inputs.sw_views,
+        if left_sw_active { &[] } else { &inputs.sw_views },
     );
-    #[cfg(feature = "phobos")]
     let right_sw_views: Vec<crate::sim::superweapon::SuperWeaponView> = {
-        let left: std::collections::HashSet<&str> = sw_plan
-            .1
+        #[cfg(feature = "phobos")]
+        let left: std::collections::HashSet<&str> = left_sw_plan
+            .2
             .iter()
-            .map(|entry| entry.type_id.as_str())
+            .map(String::as_str)
+            .chain(sw_plan.1.iter().map(|entry| entry.type_id.as_str()))
             .collect();
-        inputs
-            .sw_views
-            .iter()
-            .filter(|view| !left.contains(sim.interner().resolve(view.type_id)))
-            .cloned()
-            .collect()
+        #[cfg(not(feature = "phobos"))]
+        let left: std::collections::HashSet<&str> =
+            left_sw_plan.2.iter().map(String::as_str).collect();
+        if left.is_empty() {
+            inputs.sw_views.clone()
+        } else {
+            inputs
+                .sw_views
+                .iter()
+                .filter(|view| !left.contains(sim.interner().resolve(view.type_id)))
+                .cloned()
+                .collect()
+        }
     };
-    #[cfg(not(feature = "phobos"))]
-    let right_sw_views = inputs.sw_views.clone();
     let cameos = match_state
         .match_presentation
         .sidebar_projection
@@ -811,6 +850,10 @@ fn refresh_projection(
         sw.layout = sw_plan.0;
         sw.entries = sw_plan.1;
     }
+    match_state
+        .match_presentation
+        .left_sw_bar
+        .set_plan(left_sw_plan.0, left_sw_plan.1);
 }
 
 /// The view a refresh retains, built from `inputs` and the projection's
@@ -1017,6 +1060,14 @@ pub(crate) fn refresh_sidebar_cameo_draw_state(match_state: &mut MatchState) {
         .match_presentation
         .sidebar_projection
         .refresh_cameo_draw_state(sim, frame, &runtime.resources.rules, owner, armed_building);
+    if !match_state.match_presentation.left_sw_bar.is_empty() {
+        crate::app::presentation::left_sw_bar::refresh_draw_state(
+            &mut match_state.match_presentation.left_sw_bar,
+            sim,
+            &runtime.resources.rules,
+            owner,
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------
