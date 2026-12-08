@@ -4968,12 +4968,12 @@ describe('Frontend regression suite', () => {
     expect(app.state.topSection).toBe('multiplayer');
     expect(app.state.subTab).toBe('profile');
 
-    // 2. Commander Profile renders all 10 canonical YR rank badges and interactive badge inspector + portrait picker
+    // 2. Commander Profile renders the 6 streamlined launcher rank badges and interactive badge inspector + portrait picker
     const badgeCards = document.querySelectorAll<HTMLButtonElement>('[data-profile-badge-idx]');
-    expect(badgeCards.length).toBe(10);
-    badgeCards[9].click(); // Commander in Chief
-    expect(document.getElementById('prof-badge-inspector')!.textContent).toContain('Commander in Chief');
-    expect(document.getElementById('prof-badge-inspector')!.textContent).toContain('2001+ pts');
+    expect(badgeCards.length).toBe(6);
+    badgeCards[5].click(); // Five-Star General
+    expect(document.getElementById('prof-badge-inspector')!.textContent).toContain('Five-Star General');
+    expect(document.getElementById('prof-badge-inspector')!.textContent).toContain('OS 46+');
 
     document.getElementById('prof-avatar-toggle')!.click();
     const prismBtn = document.querySelector<HTMLButtonElement>('[data-profile-avatar="prism-tank"]')!;
@@ -5163,7 +5163,7 @@ describe('Frontend regression suite', () => {
     expect(document.getElementById('prof-signin-btn')).not.toBeNull();
     expect(document.getElementById('prof-empty-signin')).toBeNull();
     expect(document.getElementById('prof-settings-btn')).toBeNull();
-    expect(document.querySelectorAll('[data-profile-badge-idx]').length).toBe(10);
+    expect(document.querySelectorAll('[data-profile-badge-idx]').length).toBe(6);
     expect(document.getElementById('prof-badge-inspector')!.textContent).toContain('UNRANKED');
     document.getElementById('prof-signin-btn')!.click();
     expect(document.querySelector('#modal-root #auth-cover-art')).not.toBeNull();
@@ -7899,15 +7899,19 @@ describe('Frontend regression suite', () => {
     const manageBtnBeforeEdit = document.getElementById('prof-account-btn') as HTMLButtonElement | null;
     expect(nameInput).not.toBeNull();
     expect(manageBtnBeforeEdit).not.toBeNull();
-    // Preserves active draft across background renderAll() while focused
+    // Preserves active draft across background renderAll() while focused, and commits on blur without further edits
     nameInput!.focus();
     nameInput!.value = 'YuriDraft';
     nameInput!.dispatchEvent(new Event('input'));
     app.renderAll();
     const nameInputAfterBg = document.getElementById('prof-player-name') as HTMLInputElement;
     expect(nameInputAfterBg.value).toBe('YuriDraft');
-    // Committing via change updates chrome without detaching sibling Profile buttons (no first-click swallow)
     const manageBtnAfterBg = document.getElementById('prof-account-btn') as HTMLButtonElement;
+    nameInputAfterBg.dispatchEvent(new Event('blur'));
+    expect(app.state.user.name).toBe('YuriDraft');
+    expect(document.getElementById('top-player-name')!.textContent).toBe('YuriDraft');
+    expect(document.getElementById('prof-account-btn')).toBe(manageBtnAfterBg);
+    // Committing via change updates chrome without detaching sibling Profile buttons (no first-click swallow)
     nameInputAfterBg.value = 'YuriPrime';
     nameInputAfterBg.dispatchEvent(new Event('change'));
     expect(app.state.user.name).toBe('YuriPrime');
@@ -7935,12 +7939,31 @@ describe('Frontend regression suite', () => {
     expect(document.getElementById('auth-delete-form')).not.toBeNull();
     app.closeModal();
 
-    // Signed-in Commander Profile exposes Sign Out button with in-flight guard
+    // Signed-in Commander Profile exposes Sign Out button with in-flight guard and OS-aligned 6-tier past season badges
     app.state.online.connected = true;
     app.state.online.nickname = 'Halvor';
     app.state.user.isGuest = false;
+    app.state.online.myProfile = {
+      name: 'Halvor',
+      os: 39.5,
+      badge: 6,
+      season: 2,
+      rank: 4,
+      ranked: 50,
+      wins: 10,
+      losses: 2,
+      disconnects: 0,
+      games: [],
+      trend: [],
+      seasons: [{ season: 1, rank: 5, total: 80, os: 39.5, badge: 6, wins: 12, losses: 4, disconnects: 0 }],
+    };
     app.setTopSection('multiplayer', 'profile');
     expect(document.getElementById('prof-player-name')).toBeNull();
+    const pastSeasonChip = Array.from(document.querySelectorAll<HTMLElement>('#main-stage .recessed-panel')).find((el) =>
+      el.textContent?.includes('S1')
+    );
+    expect(pastSeasonChip).toBeDefined();
+    expect(pastSeasonChip!.querySelector('[data-rank-badge="7"]')).not.toBeNull();
     mocks.saveConfig.mockClear();
     let resolveSignOutSave!: () => void;
     mocks.saveConfig.mockReturnValueOnce(new Promise<void>((r) => { resolveSignOutSave = r; }));

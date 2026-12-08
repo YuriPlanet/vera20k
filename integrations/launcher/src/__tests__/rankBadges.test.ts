@@ -1,11 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
+  LAUNCHER_RANK_TIERS,
   RANK_BADGES,
   badgeFromIndex,
   badgeFromOs,
   badgeFromWolPoints,
   badgeIndexFromOs,
+  computeLauncherRankProgress,
   computeRankProgress,
+  launcherTierFromBadge,
+  launcherTierFromOs,
+  launcherTierThresholdLabel,
   rankBadgeLabel,
   rankBadgeThresholdLabel,
   renderRankBadgeSvg,
@@ -216,5 +221,53 @@ describe('canonical VERA20k / Yuri\'s Revenge rank badges', () => {
     const escaped = renderRankBadgeSvg(5, 20, { title: 'Colonel <script>"&' });
     expect(escaped).not.toContain('<script>');
     expect(escaped).toContain('Colonel &lt;script&gt;&quot;&amp;');
+  });
+
+  it('defines the streamlined 6-tier launcher profile ladder evenly spaced across 18–46 OS while keeping 0..9 protocol indices compatible', () => {
+    expect(LAUNCHER_RANK_TIERS).toHaveLength(6);
+    expect(LAUNCHER_RANK_TIERS.map((t) => t.badge.nameEn)).toEqual([
+      'Private',
+      'Sergeant',
+      'Lieutenant',
+      'Colonel',
+      'General',
+      'Five-Star General',
+    ]);
+    expect(LAUNCHER_RANK_TIERS.map((t) => t.badgeId)).toEqual([0, 2, 3, 5, 7, 8]);
+    expect(LAUNCHER_RANK_TIERS.map((t) => t.minOs)).toEqual([null, 18, 25, 32, 39, 46]);
+    expect(LAUNCHER_RANK_TIERS.map((t) => launcherTierThresholdLabel(t))).toEqual([
+      'OS < 18',
+      'OS 18+',
+      'OS 25+',
+      'OS 32+',
+      'OS 39+',
+      'OS 46+',
+    ]);
+
+    expect(launcherTierFromOs(17.99).tier).toBe(0);
+    expect(launcherTierFromOs(18.0).tier).toBe(1);
+    expect(launcherTierFromOs(24.99).tier).toBe(1);
+    expect(launcherTierFromOs(25.0).tier).toBe(2);
+    expect(launcherTierFromOs(32.0).tier).toBe(3);
+    expect(launcherTierFromOs(39.0).tier).toBe(4);
+    expect(launcherTierFromOs(46.0).tier).toBe(5);
+
+    // Protocol 0..9 badges fold cleanly onto the 6 profile tiers
+    expect([0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => launcherTierFromBadge(i).tier)).toEqual([
+      0, 1, 1, 2, 2, 3, 3, 4, 5, 5,
+    ]);
+
+    const mid = computeLauncherRankProgress(35.5);
+    expect(mid.current.badge.nameEn).toBe('Colonel');
+    expect(mid.next?.badge.nameEn).toBe('General');
+    expect(mid.progressPct).toBe(50);
+    expect(mid.osNeeded).toBeCloseTo(3.5, 5);
+    expect(mid.isTopRank).toBe(false);
+
+    const peak = computeLauncherRankProgress(48.2);
+    expect(peak.current.badge.nameEn).toBe('Five-Star General');
+    expect(peak.next).toBeNull();
+    expect(peak.progressPct).toBe(100);
+    expect(peak.isTopRank).toBe(true);
   });
 });

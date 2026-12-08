@@ -278,13 +278,17 @@ import {
   saveLocalPreviewAvatarId,
 } from './features/avatars';
 import {
+  LAUNCHER_RANK_TIERS,
   RANK_BADGES,
   badgeFromIndex,
   badgeFromOs,
   badgeFromWolPoints,
+  computeLauncherRankProgress,
   computeRankProgress,
+  launcherTierFromBadge,
+  launcherTierFromOs,
+  launcherTierThresholdLabel,
   rankBadgeLabel,
-  rankBadgeThresholdLabel,
   renderRankBadgeSvg,
   resolveRankBadge,
 } from './features/rankBadges';
@@ -13349,22 +13353,28 @@ function renderProfile(stage: HTMLElement): void {
   const totalGames = effectiveWins + effectiveLosses;
   const winRate = totalGames > 0 ? Math.round((effectiveWins / totalGames) * 100) : null;
 
-  const currentBadge = !live
-    ? resolveRankBadge(state.user.badge)
+  const currentTier = !live
+    ? effectiveOs != null
+      ? launcherTierFromOs(effectiveOs)
+      : launcherTierFromBadge(state.user.badge)
     : hasLiveBadge
-      ? prof?.badge != null
-        ? badgeFromIndex(prof.badge)
-        : effectiveOs != null
-          ? badgeFromOs(effectiveOs, effectiveRank)
-          : resolveRankBadge(selfLadder?.badge || state.user.badge)
-      : RANK_BADGES[0];
+      ? effectiveOs != null
+        ? launcherTierFromOs(effectiveOs)
+        : prof?.badge != null
+          ? launcherTierFromBadge(prof.badge)
+          : launcherTierFromBadge(selfLadder?.badge || state.user.badge)
+      : LAUNCHER_RANK_TIERS[0];
+  const currentBadge = currentTier.badge;
 
-  const progress = computeRankProgress(effectiveOs, hasCurrentRank ? currentBadge : RANK_BADGES[0], effectiveRank);
-  const inspectedIdx =
+  const progress = computeLauncherRankProgress(
+    effectiveOs,
+    hasCurrentRank ? currentTier : LAUNCHER_RANK_TIERS[0]
+  );
+  const inspectedTier =
     state.online.profileSelectedBadgeIdx != null
-      ? state.online.profileSelectedBadgeIdx
-      : currentBadge.index;
-  const inspectedBadge = badgeFromIndex(inspectedIdx);
+      ? launcherTierFromBadge(state.online.profileSelectedBadgeIdx)
+      : currentTier;
+  const inspectedBadge = inspectedTier.badge;
   const activeAvatar = resolveAvatar(state.user.avatarId);
 
   const recentGames =
@@ -13454,7 +13464,7 @@ function renderProfile(stage: HTMLElement): void {
       : '';
 
   const identityRankPrefix = hasCurrentRank
-    ? `<span class="font-semibold text-[#9ad4ff]">${esc(rankBadgeLabel(currentBadge, state.lang))}</span><span class="text-[#4a6f98]">·</span><span class="font-mono text-[#7fa8d4]">${esc(rankBadgeThresholdLabel(currentBadge, state.lang))}</span><span class="text-[#4a6f98]">·</span>`
+    ? `<span class="font-semibold text-[#9ad4ff]">${esc(rankBadgeLabel(currentBadge, state.lang))}</span><span class="text-[#4a6f98]">·</span><span class="font-mono text-[#7fa8d4]">${esc(launcherTierThresholdLabel(currentTier))}</span><span class="text-[#4a6f98]">·</span>`
     : live && connected
       ? `<span class="text-[#7fa8d4]">${esc(L('Unranked', '未定级', 'Ungewertet', 'ยังไม่มีอันดับ', 'Chưa xếp hạng'))}</span><span class="text-[#4a6f98]">·</span>`
       : '';
@@ -13581,8 +13591,8 @@ function renderProfile(stage: HTMLElement): void {
                     progress.next
                       ? `<span class="flex items-center gap-1.5 font-mono text-[11px] text-[#88b8e6]">
                           <span>${esc(L('Next:', '下一军衔：', 'Nächster:', 'ยศถัดไป:', 'Tiếp theo:'))}</span>
-                          ${renderRankBadgeSvg(progress.next, 14, { lang: state.lang })}
-                          <span class="text-white font-sans font-semibold">${esc(rankBadgeLabel(progress.next, state.lang))}</span>
+                          ${renderRankBadgeSvg(progress.next.badge, 14, { lang: state.lang })}
+                          <span class="text-white font-sans font-semibold">${esc(rankBadgeLabel(progress.next.badge, state.lang))}</span>
                         </span>`
                       : `<span class="font-mono text-[11px] text-[#fcd34d]">★ ${esc(L('MAX RANK', '最高军衔', 'HÖCHSTER RANG', 'ยศสูงสุด', 'CẤP CAO NHẤT'))}</span>`
                   }
@@ -13624,57 +13634,52 @@ function renderProfile(stage: HTMLElement): void {
         </div>
       </section>
 
-      <!-- Compact 10-Tier Rank Insignia Ribbon -->
-      <section class="floating-glass rounded-[4px] p-3.5 space-y-2.5 shrink-0">
+      <!-- Compact 6-Tier Rank Insignia Ribbon -->
+      <section class="floating-glass rounded-[4px] p-3 space-y-2 shrink-0">
         <div class="flex items-center justify-between gap-2">
           <h2 class="text-xs font-bold uppercase tracking-widest text-white">${esc(L('Rank Insignia', '军衔体系', 'Rangabzeichen', 'ลำดับเหรียญยศ', 'Cấp Hiệu Quân Sự'))}</h2>
-          <span class="font-mono text-[11px] text-[#7cc2ff] shrink-0">${hasCurrentRank ? `${currentBadge.index + 1} / 10` : '0 / 10'}</span>
+          <span class="font-mono text-[11px] text-[#7cc2ff] shrink-0">${hasCurrentRank ? `${currentTier.tier + 1} / ${LAUNCHER_RANK_TIERS.length}` : `0 / ${LAUNCHER_RANK_TIERS.length}`}</span>
         </div>
 
-        <div class="grid grid-cols-5 lg:grid-cols-10 gap-1.5">
-          ${RANK_BADGES.map((b) => {
-            const isCurrent = hasCurrentRank && b.index === currentBadge.index;
-            const isEarned = hasCurrentRank && b.index <= currentBadge.index;
-            const isInspected = b.index === inspectedBadge.index;
+        <div class="grid grid-cols-3 sm:grid-cols-6 gap-2">
+          ${LAUNCHER_RANK_TIERS.map((t) => {
+            const b = t.badge;
+            const isCurrent = hasCurrentRank && t.tier === currentTier.tier;
+            const isEarned = hasCurrentRank && t.tier <= currentTier.tier;
+            const isInspected = t.tier === inspectedTier.tier;
             const tierCls = isCurrent ? 'current' : isEarned ? 'earned' : 'locked';
-            const fullTitle = `${rankBadgeLabel(b, state.lang)} · ${rankBadgeThresholdLabel(b, state.lang)}`;
+            const threshLbl = launcherTierThresholdLabel(t);
+            const fullTitle = `${rankBadgeLabel(b, state.lang)} · ${threshLbl}`;
             return `
-              <button type="button" data-profile-badge-idx="${b.index}" title="${esc(fullTitle)}" class="rank-tier-card ${tierCls} ${isInspected ? 'selected' : ''} rounded-[4px] px-1 py-2 flex flex-col items-center text-center gap-1 cursor-pointer relative min-w-0">
-                ${isCurrent ? `<span class="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-[#60c8ff] shadow-[0_0_6px_#60c8ff]" aria-label="${esc(L('Current rank', '当前军衔', 'Aktueller Rang', 'ยศปัจจุบัน', 'Cấp hiện tại'))}"></span>` : ''}
-                ${renderRankBadgeSvg(b, 32, { lang: state.lang })}
-                <span class="text-[11px] font-medium text-[#e4f2ff] leading-tight truncate w-full">${esc(L(b.shortEn, b.nameZh, b.shortDe, b.shortTh, b.shortVi))}</span>
+              <button type="button" data-profile-badge-idx="${t.badgeId}" title="${esc(fullTitle)}" class="rank-tier-card ${tierCls} ${isInspected ? 'selected' : ''} rounded-[4px] px-2 py-1.5 flex flex-col items-center text-center gap-0.5 cursor-pointer relative min-w-0">
+                ${isCurrent ? `<span class="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-[#60c8ff] shadow-[0_0_6px_#60c8ff]" aria-label="${esc(L('Current rank', '当前军衔', 'Aktueller Rang', 'ยศปัจจุบัน', 'Cấp hiện tại'))}"></span>` : ''}
+                ${renderRankBadgeSvg(b, 30, { lang: state.lang })}
+                <span class="text-xs font-medium text-[#e4f2ff] leading-tight truncate w-full">${esc(L(b.shortEn, b.nameZh, b.shortDe, b.shortTh, b.shortVi))}</span>
+                <span class="text-[10px] font-mono text-[#7ca8d6] leading-tight">${esc(threshLbl)}</span>
               </button>
             `;
           }).join('')}
         </div>
 
         <!-- Attached Selected Rank Readout -->
-        <div id="prof-badge-inspector" class="pt-2 border-t border-[#52a0f2]/18 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div id="prof-badge-inspector" class="pt-1.5 border-t border-[#52a0f2]/18 flex flex-wrap items-center justify-between gap-2 text-xs">
           <div class="flex flex-wrap items-center gap-2 min-w-0">
             ${renderRankBadgeSvg(inspectedBadge, 22, { lang: state.lang })}
             <span class="font-semibold text-white">${esc(rankBadgeLabel(inspectedBadge, state.lang))}</span>
-            <span class="text-[11px] font-mono text-[#7ca6d2]">#${inspectedBadge.index + 1}</span>
+            <span class="text-[11px] font-mono text-[#7ca6d2]">#${inspectedTier.tier + 1}</span>
             <span class="text-[#4a6f98]">·</span>
-            <span class="text-[#92bae4]">${esc(
-              L(
-                `${rankBadgeThresholdLabel(inspectedBadge, state.lang)} · Classic WOL: ${inspectedBadge.wolPoints}+ pts`,
-                `${rankBadgeThresholdLabel(inspectedBadge, state.lang)} · 经典 WOL ${inspectedBadge.wolPoints}+`,
-                `${rankBadgeThresholdLabel(inspectedBadge, state.lang)} · Klassisches WOL: ${inspectedBadge.wolPoints}+ Pkt.`,
-                `${rankBadgeThresholdLabel(inspectedBadge, state.lang)} · WOL ดั้งเดิม ${inspectedBadge.wolPoints}+ แต้ม`,
-                `${rankBadgeThresholdLabel(inspectedBadge, state.lang)} · WOL cổ điển ${inspectedBadge.wolPoints}+ điểm`
-              )
-            )}</span>
+            <span class="font-mono text-[#92bae4]">${esc(launcherTierThresholdLabel(inspectedTier))}</span>
           </div>
           <span class="text-[11px] font-mono px-2 py-0.5 rounded-[2px] shrink-0 ${
-            hasCurrentRank && inspectedBadge.index <= currentBadge.index
+            hasCurrentRank && inspectedTier.tier <= currentTier.tier
               ? 'bg-[#0b2a1c]/80 border border-[#36e388]/40 text-[#5ef0a2]'
               : 'bg-[#091830]/80 border border-[#52a0f2]/25 text-[#84aed8]'
           }">${esc(
             !hasCurrentRank
               ? L('UNRANKED', '未定级', 'UNGEWERTET', 'ยังไม่มีอันดับ', 'CHƯA XẾP HẠNG')
-              : inspectedBadge.index === currentBadge.index
+              : inspectedTier.tier === currentTier.tier
                 ? L('CURRENT RANK', '当前军衔', 'AKTUELLER RANG', 'ยศปัจจุบัน', 'CẤP HIỆN TẠI')
-                : inspectedBadge.index < currentBadge.index
+                : inspectedTier.tier < currentTier.tier
                   ? L('UNLOCKED ✓', '已解锁 ✓', 'FREIGESCHALTET ✓', 'ปลดล็อกแล้ว ✓', 'ĐÃ MỞ KHÓA ✓')
                   : L('LOCKED', '未解锁', 'GESPERRT', 'ยังไม่ปลดล็อก', 'ĐANG KHÓA')
           )}</span>
@@ -13739,7 +13744,7 @@ function renderProfile(stage: HTMLElement): void {
                 <span class="text-[11px] font-semibold uppercase tracking-wider text-[#84aed8] shrink-0">${esc(L('Past Seasons', '历史赛季', 'Frühere Saisons', 'ซีซันที่ผ่านมา', 'Các mùa trước'))}</span>
                 ${pastSeasons
                   .map((s) => {
-                    const sb = badgeFromIndex(s.badge);
+                    const sb = (Number.isFinite(s.os) ? launcherTierFromOs(s.os) : launcherTierFromBadge(s.badge)).badge;
                     return `
                       <div class="recessed-panel rounded-[3px] px-2.5 py-1 inline-flex items-center gap-1.5 text-xs">
                         ${renderRankBadgeSvg(sb, 16, { lang: state.lang })}
@@ -13788,19 +13793,7 @@ function renderProfile(stage: HTMLElement): void {
   });
   const profNameInput = document.getElementById('prof-player-name') as HTMLInputElement | null;
   if (profNameInput) {
-    profNameInput.addEventListener('input', () => {
-      profNameInput.style.width = `${nameDisplayWidthCh(profNameInput.value)}ch`;
-    });
-    profNameInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        profNameInput.blur();
-      } else if (e.key === 'Escape') {
-        profNameInput.value = state.user.name;
-        profNameInput.style.width = `${nameDisplayWidthCh(state.user.name)}ch`;
-        profNameInput.blur();
-      }
-    });
-    profNameInput.addEventListener('change', () => {
+    const commitName = () => {
       if (live && connected) return;
       const nm = profNameInput.value.trim().slice(0, 32);
       if (nm && nm !== state.user.name) {
@@ -13814,7 +13807,21 @@ function renderProfile(stage: HTMLElement): void {
       }
       profNameInput.value = state.user.name;
       profNameInput.style.width = `${nameDisplayWidthCh(state.user.name)}ch`;
+    };
+    profNameInput.addEventListener('input', () => {
+      profNameInput.style.width = `${nameDisplayWidthCh(profNameInput.value)}ch`;
     });
+    profNameInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        profNameInput.blur();
+      } else if (e.key === 'Escape') {
+        profNameInput.value = state.user.name;
+        profNameInput.style.width = `${nameDisplayWidthCh(state.user.name)}ch`;
+        profNameInput.blur();
+      }
+    });
+    profNameInput.addEventListener('change', commitName);
+    profNameInput.addEventListener('blur', commitName);
   }
   document.getElementById('prof-open-lb-btn')?.addEventListener('click', () => setSubTab('leaderboard'));
   document.getElementById('prof-empty-qm')?.addEventListener('click', () => setSubTab('quickmatch'));
