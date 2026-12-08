@@ -19,12 +19,6 @@ VERA20K 由玩家打造、为玩家而做，项目的方向由玩家说了算。
 
 <img src="../images/vera20k-screenshots.png" alt="VERA20K 遭遇战设置界面和游戏画面" width="100%">
 
-## Nintendo Switch 移植版
-
-这个非官方自制软件移植版可从 [Gitee 发布页](https://gitee.com/chumenzuoguai/vera20k-switch/releases)下载。[Switch 玩家指南](platform/switch/README.md)说明安装、SD 卡目录、升级和 HOME 菜单版本。
-
-[Switch 实机演示（B 站）](https://www.bilibili.com/video/BV1NA1RzfEdJ/)
-
 ## 下载与游玩
 
 1. 从 Steam 或 EA app 安装《红色警戒2：尤里的复仇》。
@@ -101,8 +95,6 @@ VERA20K 的开发者都是你们的朋友。我们希望把庞大的中国红警
 我们非常希望中国的开发者和玩家加入进来，和我们一起开发、一起游玩！
 欢迎在 GitHub 上[提交 issue](https://github.com/YuriPlanet/vera20k/issues)，或者来 [Discord](https://discord.gg/kmjRUn5m5F) 或 QQ 群（群号 1097193563）找我们。
 用中文写 issue 也完全没问题。
-
-[点击链接加入群聊【VERA20K-switch】](https://qm.qq.com/q/o0czdiF3TG)（群号 **1132025619**，讨论 Switch 版安装、更新和真机问题）。
 
 ## 自定义
 

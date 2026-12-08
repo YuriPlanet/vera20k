@@ -15,19 +15,6 @@
 
 # VERA20K
 
-## Nintendo Switch port
-
-This unofficial homebrew port is available from [Gitee Releases](https://gitee.com/chumenzuoguai/vera20k-switch/releases). The [Switch player guide](platform/switch/README.en.md) covers installation, the SD card layout, updates, and the HOME menu version.
-
-[Switch gameplay demonstration on Bilibili](https://www.bilibili.com/video/BV1NA1RzfEdJ/)
-
-[Installation](platform/switch/README.en.md#download-and-install) · [HOME menu version](platform/switch/README.en.md#update-and-check-the-home-menu-version) · [Clock speed screenshot](platform/switch/README.en.md#performance-and-clock-speeds)
-
-[Join the VERA20K-switch QQ group](https://qm.qq.com/q/o0czdiF3TG) (group **1132025619**, Chinese language).
-
-![Match opening on Nintendo Switch](docs/images/switch/base-start.jpg)
-![Base construction on Nintendo Switch](docs/images/switch/base-buildings.jpg)
-
 VERA20K is a community-led open-source reimplementation of the Red Alert 2: Yuri's Revenge engine
 in Rust. Bring your own copy of the game to start developing or gaming.
 
@@ -42,6 +29,8 @@ VERA20K is made by gamers, for gamers, and gamers have the final say in where it
 3. Open the file you downloaded. It finds your game and sets up VERA20K in its own folder.
 
 Stuck? See the [help page](https://vera20k.org/help).
+
+On a Nintendo Switch? Try the unofficial [homebrew port](https://gitee.com/chumenzuoguai/vera20k-switch/releases) by chumenzuoguai.
 
 ## Status
 

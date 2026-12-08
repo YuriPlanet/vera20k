@@ -4,12 +4,6 @@
 
 This unofficial port runs on Nintendo Switch consoles that can launch homebrew. It supports campaigns, skirmishes, audio, controller and touch input, and saves tied to the selected Switch user.
 
-Download the latest package from [Gitee Releases](https://gitee.com/chumenzuoguai/vera20k-switch/releases). [GitHub Releases](https://github.com/Fisheatingcats/vera20k-switch/releases) lists versions uploaded there. Use the matching `.sha256` file to verify your download.
-
-[Switch gameplay demonstration on Bilibili](https://www.bilibili.com/video/BV1NA1RzfEdJ/)
-
-[Join the VERA20K-switch QQ group](https://qm.qq.com/q/o0czdiF3TG) (group **1132025619**, Chinese language).
-
 ## Download and install
 
 | Method | File | How to launch |
@@ -48,15 +42,13 @@ Keep the `game/` folder, configuration, and user saves when updating.
 
 ## Performance and clock speeds
 
-This screenshot is from a test on a Switch console. The table lists the target clock speeds shown in the overlay.
+The table lists target clock speeds from a test on a Switch console.
 
 | Component | Target clock speed |
 | --- | ---: |
 | CPU | 1683 MHz |
 | GPU | 768 MHz |
 | Memory | 1600 MHz |
-
-![Switch performance overlay showing target clocks of 1683 MHz CPU, 768 MHz GPU, and 1600 MHz memory](../../docs/images/switch/clock-profile.jpg)
 
 These settings describe the test hardware. Clock speeds and frame rate vary by console model, power mode, temperature, and match workload. The game runs at the console's default clocks.
 

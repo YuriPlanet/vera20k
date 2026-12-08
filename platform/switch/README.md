@@ -4,12 +4,6 @@
 
 这是面向支持自制软件的 Nintendo Switch 的非官方移植版，支持战役、遭遇战、音频、手柄、触摸和账号存档。
 
-从 [Gitee 发布页](https://gitee.com/chumenzuoguai/vera20k-switch/releases)下载最新安装包。[GitHub 发布页](https://github.com/Fisheatingcats/vera20k-switch/releases)提供已同步的版本。可用同名 `.sha256` 校验下载文件。
-
-[Switch 实机演示（B 站）](https://www.bilibili.com/video/BV1NA1RzfEdJ/)
-
-[点击链接加入群聊【VERA20K-switch】](https://qm.qq.com/q/o0czdiF3TG)（群号 **1132025619**）
-
 ## 下载与安装
 
 | 安装方式 | 使用哪个文件 | 如何启动 |
@@ -48,15 +42,13 @@ NRO 内置转发器的版本与该发布包一致。安装器会核对已安装�
 
 ## 性能与频率
 
-下图是 Switch 真机上的一次高频测试。表格取截图中的「目标频率」。
+下表是 Switch 真机上的一次高频测试结果。
 
 | 项目 | 目标频率 |
 | --- | ---: |
 | CPU | 1683 MHz |
 | GPU | 768 MHz |
 | 内存 | 1600 MHz |
-
-![Switch 真机性能监控截图，目标频率为 CPU 1683 MHz、GPU 768 MHz、内存 1600 MHz](../../docs/images/switch/clock-profile.jpg)
 
 这些是截图所用机器的测试设置。实际频率和帧率随机型、供电模式、温度及对局负载变化。游戏可以使用主机默认频率。
 

@@ -1,7 +1,7 @@
 //! Switch-only update channel (Horizon).
 //!
 //! The desktop updater installs a new release over the running game. A Switch
-//! title cannot restart itself, so this path checks the newest Gitee release
+//! title cannot restart itself, so this path checks the newest release
 //! of a repository, offers it in a popup before the main menu is used, and on
 //! Update downloads its `.nro` asset into the SD card's `switch/vera20k`
 //! folder, verifies its size and SHA-256, replaces the NRO this title runs
@@ -89,12 +89,18 @@ fn reason_text(error: &anyhow::Error) -> String {
         .map_or_else(|| tr("VERA:UpdateTryLater"), |reason| tr(reason.key))
 }
 
-/// The `owner/repo` whose Gitee releases carry the Switch `.nro`. Override it
+/// The `owner/repo` whose releases carry the Switch `.nro`. Override it
 /// at build time with `VERA20K_SWITCH_UPDATE_REPO`. The asset is chosen by its
 /// `.nro` name, preferring one that also names `client` or `switch`.
 const REPO: &str = match option_env!("VERA20K_SWITCH_UPDATE_REPO") {
     Some(repo) => repo,
-    None => "chumenzuoguai/vera20k-switch",
+    None => "",
+};
+/// The release host base URL, supplied at build time only for builds that ship
+/// the Switch in-app updater. Empty means the update check reports unavailable.
+const BASE: &str = match option_env!("VERA20K_SWITCH_UPDATE_BASE") {
+    Some(base) => base,
+    None => "",
 };
 
 /// The NRO this title runs from, and what an update replaces. `deploy_ftp.py`
@@ -104,7 +110,7 @@ const NRO_PATH: &str = "sdmc:/switch/vera20k/vera20k-client.nro";
 const MAX_BYTES: u64 = 256 * 1024 * 1024;
 const USER_AGENT: &str = "VERA20K-Switch";
 
-/// One release named by Gitee's release list.
+/// One release named by the release list.
 #[derive(Clone, Debug)]
 pub(crate) struct Release {
     pub version: String,
@@ -172,7 +178,7 @@ fn agent(timeout: Duration) -> ureq::Agent {
 /// Start the check on a worker; the caller opens the checking box. `asked`
 /// tells a clean answer from Options (a notice) from the silent startup check.
 pub(super) fn start(asked: bool) -> Result<Phase, &'static str> {
-    if cfg!(feature = "horizon-frame-profile") {
+    if cfg!(feature = "horizon-frame-profile") || BASE.is_empty() || REPO.is_empty() {
         return Err("VERA:SwitchUpdateFailed");
     }
     let (sender, result) = std::sync::mpsc::channel();
@@ -206,7 +212,7 @@ fn get_text(agent: &ureq::Agent, url: &str) -> Result<String> {
 /// and size, and the change list. Read from the repository's raw file, so the
 /// check costs no API call.
 fn manifest_url() -> String {
-    format!("https://gitee.com/{REPO}/raw/main/switch/latest.json")
+    format!("{BASE}/{REPO}/raw/main/switch/latest.json")
 }
 
 /// The manifest's release, if the file is there and says a usable one.
@@ -252,14 +258,14 @@ fn manifest_release(agent: &ureq::Agent) -> Option<Release> {
     })
 }
 
-/// The newest Gitee release that carries an `.nro`, from the release list.
+/// The newest release that carries an `.nro`, from the release list.
 ///
 /// `releases/latest` answers with a release the site has already published,
 /// and that pointer can still name the previous one after a release is
 /// created through the API, so the list is read first: its first entry is the
 /// newest release. `releases/latest` stays as the fallback.
 fn newest_release(agent: &ureq::Agent) -> Result<serde_json::Value> {
-    let list = format!("https://gitee.com/api/v5/repos/{REPO}/releases?per_page=5&direction=desc");
+    let list = format!("{BASE}/api/v5/repos/{REPO}/releases?per_page=5&direction=desc");
     if let Ok(text) = get_text(agent, &list)
         && let Ok(serde_json::Value::Array(entries)) =
             serde_json::from_str::<serde_json::Value>(&text)
@@ -280,7 +286,7 @@ fn newest_release(agent: &ureq::Agent) -> Result<serde_json::Value> {
     {
         return Ok(entry);
     }
-    let api = format!("https://gitee.com/api/v5/repos/{REPO}/releases/latest");
+    let api = format!("{BASE}/api/v5/repos/{REPO}/releases/latest");
     let text = get_text(agent, &api)?;
     serde_json::from_str(&text).map_err(|error| Reason::caused_by(REASON_RELEASE, error).into())
 }
@@ -345,11 +351,11 @@ fn strip_markdown(line: &str) -> String {
     text.trim().to_owned()
 }
 
-/// Read the newest Gitee release and, when it is newer than this build, the
+/// Read the newest release and, when it is newer than this build, the
 /// `.nro` to install and the SHA-256 that verifies it.
 fn check() -> Result<Option<Release>> {
     let agent = agent(Duration::from_secs(60));
-    // The repository's manifest names the release without Gitee's API, whose
+    // The repository's manifest names the release without the release host's API, whose
     // anonymous quota is small and shared by every player behind one address.
     if let Some(release) = manifest_release(&agent) {
         if parse_version(&release.version) <= parse_version(&current_version()) {
@@ -400,7 +406,7 @@ fn check() -> Result<Option<Release>> {
         .and_then(|v| v.as_str())
         .ok_or_else(|| Reason::new(REASON_RELEASE))?
         .to_owned();
-    // Gitee has no per-asset digest, so the SHA-256 comes from a `<name>.sha256`
+    // the release host has no per-asset digest, so the SHA-256 comes from a `<name>.sha256`
     // companion the publisher uploads beside the `.nro`.
     // A release without its companion digest cannot be verified, so it is
     // refused here rather than downloaded unverified.
@@ -496,7 +502,7 @@ fn download(release: &Release, progress: Arc<Progress>) -> Result<PathBuf> {
         .header("User-Agent", USER_AGENT)
         .call()
         .map_err(|error| Reason::caused_by(REASON_NETWORK, error))?;
-    // Gitee may omit the asset size from its release API. The final GET
+    // the release host may omit the asset size from its release API. The final GET
     // response can still supply it after the download redirects.
     let expected_size = if release.size == 0 {
         response.body().content_length().unwrap_or(0)

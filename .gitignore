@@ -127,3 +127,6 @@ tools/vendor-eval/
 *.xci
 *.nca
 *.kip
+
+# Maintainer-only project instructions; never published.
+platform/switch/AGENTS.md
