@@ -1064,9 +1064,34 @@ impl Simulation {
                 crate::sim::pathfinding::zone_search::PathSearchFailure::CellSearchExhausted,
             ))
                 } else {
+                    let playfield_bounds = self.playfield_bounds();
+                    let placement_depth = self.object_placement_scope_depth();
+                    let threat_memo = self.map.zone_grid.as_ref().and_then(|zones| {
+                        let coeff = foot_path_threat_coefficient(
+                            &self.substrate.entities,
+                            &self.team_script_vm,
+                            id,
+                        );
+                        if !crate::sim::pathfinding::zone_hierarchy::is_active_threat_coefficient(
+                            coeff,
+                        ) {
+                            return None;
+                        }
+                        let actor = self.substrate.entities.get(id)?;
+                        let owner = actor.owner();
+                        let threat_gen = self
+                            .houses
+                            .get(&owner)
+                            .map_or(0, |h| h.spatial_threat_generation());
+                        let key = (owner, threat_gen, request.snapshot().movement_zone, coeff.bits());
+                        Some(
+                            self.approach_threat_memos
+                                .memo_for(zones.hierarchy_generation(), key),
+                        )
+                    });
                     foot_core_search(
-                        self.playfield_bounds(),
-                        self.object_placement_scope_depth(),
+                        playfield_bounds,
+                        placement_depth,
                         &self.substrate.occupancy,
                         &self.substrate.raw_cell_occupation,
                         &self.substrate.entities, &self.substrate.slave_managers,
@@ -1089,6 +1114,7 @@ impl Simulation {
                         counts,
                         MoverLift::Marked,
                         entry_facts(&self.path_batch),
+                        threat_memo,
                         None,
                     )
                     .0
@@ -1415,6 +1441,7 @@ pub(super) fn foot_core_search(
     counts: &crate::sim::pathfinding::BlockerNeighborCounts,
     lift: MoverLift,
     facts: Option<&crate::sim::world::EntryFacts>,
+    threat_memo: Option<&ThreatPrecheckMemo>,
     keep_searching: Option<&dyn Fn(u32) -> bool>,
 ) -> (
     Result<Vec<i32>, super::movement_path::MovePathFailure>,
@@ -1500,7 +1527,7 @@ pub(super) fn foot_core_search(
             && object.is_some_and(|object| object.passive),
         keep_searching,
     };
-    let searched = request.search(
+    let searched = request.search_with(
         goal,
         entities,
         super::PathfindingContext {
@@ -1520,6 +1547,7 @@ pub(super) fn foot_core_search(
             request,
             is_train,
         ),
+        threat_memo,
     );
     (searched, entry.read_own_cell.get())
 }

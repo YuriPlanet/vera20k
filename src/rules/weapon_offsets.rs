@@ -252,6 +252,7 @@ impl WeaponOffsets {
 
     /// GetFLH6F3B28's already-qualified base/elite WeaponStruct coordinate.
     /// Count governs reads, not the lifetime or runtime lookup of a slot.
+    #[inline]
     pub fn weapon(&self, index: i32, elite: bool) -> Flh {
         let Some(slot) = usize::try_from(index).ok() else {
             return Flh::default();

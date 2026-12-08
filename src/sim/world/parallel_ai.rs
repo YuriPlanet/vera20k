@@ -699,9 +699,7 @@ pub(super) fn counted_infantry_candidate(
     stable_id: u64,
     slot: EntitySlot,
 ) -> Option<MoveCandidate> {
-    entities.wake(stable_id);
-    entities.fit_to_sleep(stable_id, binary_frame.wrapping_sub(1));
-    let slot = entities.resolve_slot(Some(slot), stable_id)?;
+    let slot = entities.wake_for_counted_infantry_at_slot(slot, stable_id, binary_frame)?;
     Some(MoveCandidate {
         id: stable_id,
         slot,
@@ -2458,6 +2456,147 @@ mod tests {
         assert!(
             saw_deferred_full_ai,
             "expected a steady AreaGuard tank with a due handler to plan DeferredFullAi"
+        );
+    }
+
+    #[test]
+    fn steady_foot_targeting_lower_id_steady_foot_commits_purely() {
+        let rules = RuleSet::from_ini(&clear_ground_ini(
+            "[VehicleTypes]\n0=MTNK\n\
+             [MTNK]\nStrength=300\nArmor=heavy\nSpeed=6\nROT=5\nSpeedType=Track\n\
+             MovementZone=Normal\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\nPrimary=Vulcan\nSight=6\n\
+             [Vulcan]\nDamage=10\nROF=30\nRange=5\nProjectile=Invisible\nWarhead=SA\n\
+             [Invisible]\nInviso=yes\n\
+             [SA]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+        ))
+        .expect("rules");
+        let mut sim = rival_arena(&rules, 0x77);
+        let target_id = sim
+            .spawn_object("MTNK", "Russians", 6, 6, 0, &rules)
+            .expect("spawn target");
+        let watcher_id = sim
+            .spawn_object("MTNK", "Americans", 8, 6, 0, &rules)
+            .expect("spawn watcher");
+        assert!(target_id < watcher_id, "target runs before watcher in Logic order");
+        sim.substrate
+            .entities
+            .get_mut(watcher_id)
+            .expect("watcher")
+            .attack_target
+            .set_for_test(Some(crate::sim::combat::TargetKind::Entity(target_id)));
+        let target_slot = sim.substrate.entities.slot_of(target_id).unwrap();
+        let watcher_slot = sim.substrate.entities.slot_of(watcher_id).unwrap();
+        // Debit estimated health before marking steady so the target's pure
+        // commit exercises `apply_estimated_health_recover_at_slot` as well as
+        // `count_visit_and_tick_stage_at_slot`.
+        sim.substrate
+            .entities
+            .debit_estimated_health(target_id, 10);
+        sim.substrate
+            .entities
+            .publish_resting_marks_at_slot(target_slot, target_id, None, true, false, false);
+        sim.substrate
+            .entities
+            .publish_resting_marks_at_slot(watcher_slot, watcher_id, None, true, false, false);
+        sim.substrate.entities.begin_pass();
+
+        // Lower-ID target commits purely (counting visit, ticking stage, and
+        // recovering estimated health): none of these should mark `target_id`
+        // written for other entities' Phase 1 target validity checks.
+        assert!(!sim.substrate.entities.written_this_pass(target_id));
+        let target_commit = try_commit_pure_steady_foot(
+            &mut sim.substrate.entities,
+            &sim.bombs,
+            &sim.unit_voice_visit_interest,
+            &mut sim.idle_sleep,
+            10,
+            Phase1WorldInvalidation::default(),
+            None,
+            target_id,
+            target_slot,
+            false,
+            true,
+            Some(300),
+            false,
+            0,
+            None,
+            Some(0),
+            None,
+        );
+        assert!(target_commit.is_some(), "target commits purely");
+        assert!(
+            !sim.substrate.entities.written_this_pass(target_id),
+            "pure steady commit must not falsely mark target written"
+        );
+
+        let watcher_commit = try_commit_pure_steady_foot(
+            &mut sim.substrate.entities,
+            &sim.bombs,
+            &sim.unit_voice_visit_interest,
+            &mut sim.idle_sleep,
+            10,
+            Phase1WorldInvalidation::default(),
+            None,
+            watcher_id,
+            watcher_slot,
+            false,
+            false,
+            None,
+            false,
+            DEP_HAS_TARGET,
+            Some(target_id),
+            Some(0),
+            None,
+        );
+        assert!(
+            watcher_commit.is_some(),
+            "watcher targeting lower-ID pure steady Foot must commit purely instead of falling back"
+        );
+
+        // Counting a sleeping target via `owe_visit_at_slot`, waking a counted
+        // infantryman via `wake_for_counted_infantry_at_slot`, stale-slot
+        // `count_visit_and_tick_stage_at_slot`, and serial
+        // `tick_non_building_stage_if_due` must all leave `written_this_pass`
+        // false so lower-ID pure counters/wakes never cause false fallbacks.
+        sim.substrate.entities.sleep_until(target_id, 50, 0);
+        sim.substrate.entities.begin_pass();
+        sim.substrate
+            .entities
+            .owe_visit_at_slot(target_slot, target_id);
+        assert!(
+            !sim.substrate.entities.written_this_pass(target_id),
+            "owe_visit_at_slot must not mark sleeping target written"
+        );
+        assert!(
+            sim.substrate
+                .entities
+                .wake_for_counted_infantry_at_slot(target_slot, target_id, 10)
+                .is_some()
+        );
+        assert!(
+            !sim.substrate.entities.written_this_pass(target_id),
+            "wake_for_counted_infantry_at_slot must not mark target written"
+        );
+        // Stale slot hint (retired entity's slot) falls back by ID without stamping `written`.
+        let tmp_id = sim
+            .spawn_object("MTNK", "Russians", 10, 10, 0, &rules)
+            .expect("spawn temp");
+        let stale_slot = sim.substrate.entities.slot_of(tmp_id).unwrap();
+        let _ = sim.substrate.entities.remove(tmp_id);
+        sim.substrate.entities.begin_pass();
+        sim.substrate
+            .entities
+            .count_visit_and_tick_stage_at_slot(stale_slot, target_id, Some(20));
+        assert!(
+            !sim.substrate.entities.written_this_pass(target_id),
+            "stale-slot count_visit_and_tick_stage_at_slot must not mark target written"
+        );
+        sim.substrate
+            .entities
+            .tick_non_building_stage_if_due(target_id, 30);
+        assert!(
+            !sim.substrate.entities.written_this_pass(target_id),
+            "tick_non_building_stage_if_due must not mark target written"
         );
     }
 }

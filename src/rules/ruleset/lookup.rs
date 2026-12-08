@@ -537,6 +537,7 @@ impl RuleSet {
     }
 
     /// The weapon at [`Self::weapon_index`] `index`.
+    #[inline]
     pub fn weapon_at(&self, index: u32) -> Option<&WeaponType> {
         self.weapon_types.get(index as usize)
     }
@@ -548,6 +549,7 @@ impl RuleSet {
     }
 
     /// The warhead at [`Self::warhead_index`] `index`.
+    #[inline]
     pub fn warhead_at(&self, index: u32) -> Option<&WarheadType> {
         self.warhead_types.get(index as usize)
     }
@@ -560,6 +562,7 @@ impl RuleSet {
     }
 
     /// The projectile at [`Self::projectile_index`] `index`.
+    #[inline]
     pub fn projectile_at(&self, index: u32) -> Option<&ProjectileType> {
         self.projectile_types.get(index as usize)
     }
@@ -748,6 +751,7 @@ impl RuleSet {
     }
 
     /// The warhead `handle` names in this set, which made it.
+    #[inline]
     pub fn warhead_by_handle(&self, handle: WarheadHandle) -> &WarheadType {
         &self.warhead_types[handle.0 as usize]
     }
@@ -796,6 +800,7 @@ impl RuleSet {
     }
 
     /// The projectile `handle` names in this set, which made it.
+    #[inline]
     pub fn projectile_by_handle(&self, handle: ProjectileHandle) -> &ProjectileType {
         &self.projectile_types[handle.0 as usize]
     }

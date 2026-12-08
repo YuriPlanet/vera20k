@@ -304,9 +304,14 @@ struct SleepCell {
     /// them, asleep or awake.
     marks: u8,
     /// The last pass ([`EntityStore::begin_pass`]) that wrote the slot's
-    /// entity or this cell, but for a shot's debit of the estimated health
-    /// ([`EntityStore::debit_estimated_health`]). Not part of the mark:
-    /// waking keeps it.
+    /// entity or this cell, except for pure counter/estimate/stage/wake writes
+    /// ([`EntityStore::debit_estimated_health`],
+    /// [`EntityStore::apply_estimated_health_recover_at_slot`],
+    /// [`EntityStore::owe_visit`], [`EntityStore::count_mission_ai_visit`],
+    /// [`EntityStore::count_visit_and_tick_stage_at_slot`],
+    /// [`EntityStore::tick_non_building_stage_if_due`],
+    /// [`EntityStore::wake_for_counted_infantry_at_slot`]). Not part of the
+    /// mark: waking keeps it.
     written: u16,
 }
 
@@ -339,6 +344,15 @@ impl SleepCell {
     #[inline]
     fn wake_marks_only(&mut self, pass: u16) {
         self.written = pass;
+        self.wake_marks_keep_written();
+    }
+
+    /// Clear sleep and turn marks without taking `owed` or stamping `written`.
+    /// Used for hot-column writes (`estimated_health`, `stage`, `owed`) that
+    /// no other entity's Phase 1 target/nav check or Phase 3 `FireAnswers`
+    /// ever reads, matching [`EntityStore::debit_estimated_health`].
+    #[inline]
+    fn wake_marks_keep_written(&mut self) {
         if self.wake_at == 0 {
             self.marks = 0;
         } else {
@@ -561,26 +575,48 @@ impl EntityStore {
     }
 
     /// Count the visit the pass makes to sleeping `stable_id` instead of
-    /// running its turn.
+    /// running its turn. Leaves `written` untouched: no other entity's
+    /// Phase 1 target/nav check or Phase 3 fire decision reads `owed`.
     pub(crate) fn owe_visit(&mut self, stable_id: u64) {
-        if let Some(cell) = self.cell_mut(stable_id) {
+        if let Some(slot) = self.slot(stable_id) {
+            let cell = &mut self.cols.sleep[slot as usize];
             cell.owed = cell.owed.wrapping_add(1);
         }
     }
 
     /// Direct-slot [`Self::owe_visit`] avoiding id-index hashing when `slot`
-    /// still matches its live generation.
+    /// still matches its live generation. Leaves `written` untouched.
     #[inline]
     pub(crate) fn owe_visit_at_slot(&mut self, slot: EntitySlot, stable_id: u64) {
         if self.slot_matches(slot) {
             let idx = slot.index();
             debug_assert_eq!(self.cols.ids[idx], stable_id);
             let cell = &mut self.cols.sleep[idx];
-            cell.written = self.pass;
             cell.owed = cell.owed.wrapping_add(1);
             return;
         }
         self.owe_visit(stable_id);
+    }
+
+    /// Wake a counted sleeping infantryman for Phases 2 and 3 (settling any
+    /// owed visits onto `mission.ai_counter` and recording `fit_until = frame`)
+    /// without stamping `written`, since none of those fields are read by
+    /// another entity's Phase 1 target/nav checks.
+    #[inline]
+    pub(crate) fn wake_for_counted_infantry_at_slot(
+        &mut self,
+        slot: EntitySlot,
+        stable_id: u64,
+        frame: u32,
+    ) -> Option<EntitySlot> {
+        let actual = self.resolve_slot(Some(slot), stable_id)?;
+        let idx = actual.index();
+        let written = self.cols.sleep[idx].written;
+        self.wake_slot(idx);
+        let cell = &mut self.cols.sleep[idx];
+        cell.written = written;
+        cell.fit_until = frame;
+        Some(actual)
     }
 
     /// Direct-slot sleep record after a pure post-movement turn, preserving the
@@ -1975,7 +2011,10 @@ impl EntityStore {
             {
                 return false;
             }
-            self.cols.sleep[idx].wake_marks_only(self.pass);
+            // Only `Greatest_Threat` scoring reads `estimated_health`, never
+            // Phase 1 target/nav validity checks or Phase 3 `FireAnswers`
+            // (same invariant as `debit_estimated_health`), so keep `written`.
+            self.cols.sleep[idx].wake_marks_keep_written();
             self.cols
                 .hot
                 .estimated_health_mut(idx)
@@ -2445,7 +2484,7 @@ impl EntityStore {
 
     /// Advance `stable_id`'s `StageClass` clock only when `advances(now)` holds
     /// and it is not a Structure, preserving `stage_step` wake semantics
-    /// without touching the cold `GameEntity`.
+    /// without touching the cold `GameEntity` or stamping `written`.
     #[inline]
     pub(crate) fn tick_non_building_stage_if_due(&mut self, stable_id: u64, now: i32) {
         let Some(slot) = self.slot(stable_id) else {
@@ -2457,7 +2496,7 @@ impl EntityStore {
         {
             return;
         }
-        self.cols.sleep[idx].wake_marks_only(self.pass);
+        self.cols.sleep[idx].wake_marks_keep_written();
         self.cols.hot.stage_mut(idx).advance(now);
     }
 
@@ -2863,16 +2902,16 @@ impl EntityStore {
     pub(crate) fn count_mission_ai_visit(&mut self, stable_id: u64) {
         // Not a hand-out: stepping the counter neither wakes the object nor
         // notes it in the logs, and stays in the dense SleepCell column.
+        // Leaves `written` untouched: no other entity reads `owed`.
         if let Some(slot) = self.slot(stable_id) {
             let slot = slot as usize;
             let cell = &mut self.cols.sleep[slot];
-            cell.written = self.pass;
             cell.owed = cell.owed.wrapping_add(1);
         }
     }
 
     /// Direct-slot [`Self::count_mission_ai_visit`] avoiding id-index hashing
-    /// and cold entity loads.
+    /// and cold entity loads. Leaves `written` untouched.
     #[cfg(test)]
     #[inline]
     pub(crate) fn count_mission_ai_visit_at_slot(&mut self, slot: EntitySlot, stable_id: u64) {
@@ -2880,7 +2919,6 @@ impl EntityStore {
             let idx = slot.index();
             debug_assert_eq!(self.cols.ids[idx], stable_id);
             let cell = &mut self.cols.sleep[idx];
-            cell.written = self.pass;
             cell.owed = cell.owed.wrapping_add(1);
             return;
         }
@@ -2889,23 +2927,26 @@ impl EntityStore {
 
     /// Direct-slot [`crate::sim::world::techno_ai::stage_step`] for a non-quiet,
     /// non-building entity whose stage advances at `now`, mutating the dense
-    /// `StageClass` column without touching the cold `GameEntity`.
+    /// `StageClass` column without touching the cold `GameEntity` or stamping
+    /// `written` (no other entity's Phase 1 target/nav check or Phase 3
+    /// `FireAnswers` reads another entity's stage clock).
     #[cfg(test)]
     #[inline]
     pub(crate) fn tick_native_stage_at_slot(&mut self, slot: EntitySlot, stable_id: u64, now: i32) {
-        if self.slot_matches(slot) {
-            let idx = slot.index();
-            debug_assert_eq!(self.cols.ids[idx], stable_id);
-            self.cols.sleep[idx].wake_marks_only(self.pass);
-            self.cols.hot.stage_mut(idx).advance(now);
+        let Some(actual) = self.resolve_slot(Some(slot), stable_id) else {
             return;
-        }
-        let _ = self.tick_native_stage(stable_id, now);
+        };
+        let idx = actual.index();
+        self.cols.sleep[idx].wake_marks_keep_written();
+        self.cols.hot.stage_mut(idx).advance(now);
     }
 
     /// Counts one AI visit in `SleepCell::owed`, then, at `stage_now`,
     /// advances the dense `StageClass` column, touching only dense SoA columns
-    /// (zero cold `GameEntity` loads or writes).
+    /// (zero cold `GameEntity` loads or writes). Leaves `written` untouched so
+    /// a steady Foot targeting another steady Foot does not fall back to a
+    /// serial Phase 1 visit solely because its target counted a visit or
+    /// ticked its own stage clock.
     #[inline]
     pub(crate) fn count_visit_and_tick_stage_at_slot(
         &mut self,
@@ -2913,22 +2954,15 @@ impl EntityStore {
         stable_id: u64,
         stage_now: Option<i32>,
     ) {
-        if self.slot_matches(slot) {
-            let idx = slot.index();
-            debug_assert_eq!(self.cols.ids[idx], stable_id);
-            let pass = self.pass;
-            let cell = &mut self.cols.sleep[idx];
-            cell.written = pass;
-            cell.owed = cell.owed.wrapping_add(1);
-            if let Some(now) = stage_now {
-                cell.wake_marks_only(pass);
-                self.cols.hot.stage_mut(idx).advance(now);
-            }
+        let Some(actual) = self.resolve_slot(Some(slot), stable_id) else {
             return;
-        }
-        self.count_mission_ai_visit(stable_id);
+        };
+        let idx = actual.index();
+        let cell = &mut self.cols.sleep[idx];
+        cell.owed = cell.owed.wrapping_add(1);
         if let Some(now) = stage_now {
-            let _ = self.tick_native_stage(stable_id, now);
+            cell.wake_marks_keep_written();
+            self.cols.hot.stage_mut(idx).advance(now);
         }
     }
 
@@ -3548,9 +3582,13 @@ impl EntityStore {
 
     /// Whether `stable_id`'s entity or sleep cell was written since
     /// [`Self::begin_pass`]: handed out for writing (or stepped, woken,
-    /// marked), a shot's debit of its estimated health aside
-    /// ([`Self::debit_estimated_health`]). False before the first pass and for
-    /// an id the store does not hold.
+    /// marked), aside from hot-column writes no other entity's Phase 1
+    /// target/nav check or Phase 3 `FireAnswers` reads
+    /// ([`Self::debit_estimated_health`], [`Self::owe_visit_at_slot`],
+    /// [`Self::count_visit_and_tick_stage_at_slot`],
+    /// [`Self::apply_estimated_health_recover_at_slot`], and
+    /// [`Self::wake_for_counted_infantry_at_slot`]). False before the first
+    /// pass and for an id the store does not hold.
     pub(crate) fn written_this_pass(&self, stable_id: u64) -> bool {
         self.slot(stable_id)
             .is_some_and(|slot| self.stamped(slot as usize))

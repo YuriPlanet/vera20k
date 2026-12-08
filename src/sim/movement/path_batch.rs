@@ -1391,9 +1391,45 @@ impl Simulation {
             self.map.resolved_terrain.as_ref(),
             true,
         );
+        // Pre-insert pass-scoped threat-weighted zone precheck memos for active
+        // threat `(owner, threat_gen, movement_zone, threat_coeff)` tuples
+        // present in this batch so parallel path searches share coarse corridor
+        // results (and subsequent `ApproachBatch` calls reuse the same warmed
+        // memos). Zero/below-threshold movers use `ZoneHierarchy::memo` directly.
+        if let Some(zones) = self.map.zone_grid.as_ref() {
+            let hierarchy_gen = zones.hierarchy_generation();
+            let mut memo_keys = Vec::new();
+            for &(id, _) in turn {
+                let Some(actor) = self.substrate.entities.get(id) else {
+                    continue;
+                };
+                let coeff = actor
+                    .navigation
+                    .path_threat_coefficient_for_team(self.team_script_vm.member_avoids_threats(id));
+                if !crate::sim::pathfinding::zone_hierarchy::is_active_threat_coefficient(coeff) {
+                    continue;
+                }
+                let owner = actor.owner();
+                let threat_gen = self
+                    .houses
+                    .get(&owner)
+                    .map_or(0, |h| h.spatial_threat_generation());
+                let mz = actor
+                    .locomotor
+                    .as_ref()
+                    .map_or(MovementZone::Normal, |l| l.movement_zone());
+                let key = (owner, threat_gen, mz, coeff.bits());
+                if !memo_keys.contains(&key) {
+                    memo_keys.push(key);
+                }
+            }
+            self.approach_threat_memos
+                .prepare_keys(hierarchy_gen, memo_keys);
+        }
         let sim = &*self;
         let counts = sim.movement_pass_cache.current_blocker_plane();
         let facts = entry_facts(&sim.path_batch).expect("batching is on");
+        let threat_memos = &sim.approach_threat_memos;
         let dummy = sim
             .map
             .resolved_terrain
@@ -1458,6 +1494,7 @@ impl Simulation {
                         grid,
                         counts,
                         Some(facts),
+                        threat_memos,
                         keep_searching,
                         &mut redirected_at,
                     )
@@ -1590,6 +1627,7 @@ fn batched_search(
     grid: &PathGrid,
     counts: &BlockerNeighborCounts,
     facts: Option<&EntryFacts>,
+    threat_memos: &super::ApproachThreatMemoCache,
     keep_searching: Option<&dyn Fn(u32) -> bool>,
     redirected_at: &mut Option<u64>,
 ) -> Option<BatchedSearch> {
@@ -1660,6 +1698,19 @@ fn batched_search(
         }
     };
     let keep_searching = keep_searching.filter(|_| redirected_at.is_none());
+    let threat_memo = zone_grid.and_then(|zones| {
+        let coeff = foot_path_threat_coefficient(entities, teams, id);
+        if !crate::sim::pathfinding::zone_hierarchy::is_active_threat_coefficient(coeff) {
+            return None;
+        }
+        let actor = entities.get(id)?;
+        let owner = actor.owner();
+        let threat_gen = houses
+            .get(&owner)
+            .map_or(0, |h| h.spatial_threat_generation());
+        let key = (owner, threat_gen, request.snapshot().movement_zone, coeff.bits());
+        threat_memos.get_prepared(zones.hierarchy_generation(), &key)
+    });
     let (found, read_own_cell) = foot_core_search(
         playfield_bounds,
         object_placement_scope_depth,
@@ -1685,6 +1736,7 @@ fn batched_search(
         counts,
         MoverLift::Emulated,
         facts,
+        threat_memo,
         keep_searching,
     );
     if read_own_cell

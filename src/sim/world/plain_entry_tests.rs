@@ -410,3 +410,155 @@ fn verified_backstep_matches_unverified_full_body_without_filling_cell_facts() {
         full_foot_entry(&ctx.live, &ctx.mover, border_cell, border_args, false),
     );
 }
+
+/// Kept [`CellFacts`] inline single-occupant fast path and multi-occupant
+/// fallback must yield the exact same `(id, kind)` sequence as live
+/// [`OccupancyGrid`] walks across empty, single non-building + terrain, single
+/// building + multiple terrain, bridge, Air/Underground, and multi-occupant
+/// cells.
+#[test]
+fn entry_cell_kept_objects_order_matches_live_across_inline_and_multi_cases() {
+    use crate::sim::occupancy::CellListInsertion;
+    use crate::sim::terrain_object::TerrainObjectState;
+
+    let (mut sim, rules) = fixture();
+    let tree_type = sim.intern("TREE01");
+    let slot_eng = sim.substrate.entities.slot_of(ENGINEER);
+    let slot_truck = sim.substrate.entities.slot_of(TRUCK);
+
+    // Case A: empty cell (10, 10)
+    // Case B: single ground non-building + 1 terrain object at (11, 10)
+    //         -> non-building BEFORE terrain
+    sim.substrate.occupancy.add_with_slot(
+        11,
+        10,
+        ENGINEER,
+        slot_eng,
+        MovementLayer::Ground,
+        None,
+        CellListInsertion::PrependNonBuilding,
+    );
+    let tree_b = TerrainObjectState::for_test(501, tree_type, 11, 10);
+    sim.terrain_objects.insert_constructed(tree_b, false);
+    sim.terrain_objects.add_to_cell(501, (11, 10));
+
+    // Case C: single ground building + 2 chained terrain objects at (12, 10)
+    //         -> both terrain objects BEFORE building
+    sim.substrate.occupancy.add_with_slot(
+        12,
+        10,
+        700,
+        None,
+        MovementLayer::Ground,
+        None,
+        CellListInsertion::AppendBuilding,
+    );
+    let tree_c1 = TerrainObjectState::for_test(502, tree_type, 12, 10);
+    let tree_c2 = TerrainObjectState::for_test(503, tree_type, 12, 10);
+    sim.terrain_objects.insert_constructed(tree_c1, false);
+    sim.terrain_objects.insert_constructed(tree_c2, false);
+    sim.terrain_objects.add_to_cell(502, (12, 10));
+    sim.terrain_objects.add_to_cell(503, (12, 10));
+
+    // Case D: single bridge occupant at (13, 10)
+    sim.substrate.occupancy.add_with_slot(
+        13,
+        10,
+        TRUCK,
+        slot_truck,
+        MovementLayer::Bridge,
+        None,
+        CellListInsertion::PrependNonBuilding,
+    );
+
+    // Case E: single Air occupant at (14, 10) -> Ground & Bridge both empty
+    sim.substrate.occupancy.add_with_slot(
+        14,
+        10,
+        800,
+        None,
+        MovementLayer::Air,
+        None,
+        CellListInsertion::PrependNonBuilding,
+    );
+
+    // Case F: multi-occupant (non-building + building + terrain) at (15, 10)
+    sim.substrate.occupancy.add_with_slot(
+        15,
+        10,
+        ENGINEER,
+        slot_eng,
+        MovementLayer::Ground,
+        None,
+        CellListInsertion::PrependNonBuilding,
+    );
+    sim.substrate.occupancy.add_with_slot(
+        15,
+        10,
+        701,
+        None,
+        MovementLayer::Ground,
+        None,
+        CellListInsertion::AppendBuilding,
+    );
+    let tree_f = TerrainObjectState::for_test(504, tree_type, 15, 10);
+    sim.terrain_objects.insert_constructed(tree_f, false);
+    sim.terrain_objects.add_to_cell(504, (15, 10));
+
+    let kept = EntryFacts::fitted(&sim.substrate.entities, sim.map.resolved_terrain.as_ref());
+    let ctx = foot_entry_receiver(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.substrate.slave_managers,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        &sim.ares_firestorm,
+        ENGINEER,
+        &rules,
+        Some(&kept),
+    )
+    .unwrap();
+
+    for coord in [(10, 10), (11, 10), (12, 10), (13, 10), (14, 10), (15, 10)] {
+        let cell_id = cell(&sim, coord);
+        let kept_cell = ctx.live.entry_cell(cell_id);
+        assert!(matches!(kept_cell, EntryCell::Kept(_)));
+        let live_cell = EntryCell::Live(cell_id);
+        for layer in [MovementLayer::Ground, MovementLayer::Bridge] {
+            let kept_items: Vec<_> = kept_cell.objects(&ctx.live, coord, layer).collect();
+            let live_items: Vec<_> = live_cell.objects(&ctx.live, coord, layer).collect();
+            assert_eq!(
+                kept_items, live_items,
+                "mismatch at coord={coord:?} layer={layer:?}"
+            );
+        }
+    }
+    // Sanity-check exact ordering on the tricky single-building + 2-terrain cell.
+    let c_items: Vec<_> = ctx
+        .live
+        .entry_cell(cell(&sim, (12, 10)))
+        .objects(&ctx.live, (12, 10), MovementLayer::Ground)
+        .collect();
+    assert_eq!(
+        c_items,
+        vec![
+            CellObjectMemberSlot::Terrain(503),
+            CellObjectMemberSlot::Terrain(502),
+            CellObjectMemberSlot::Entity {
+                id: 700,
+                slot: None,
+            },
+        ]
+    );
+}

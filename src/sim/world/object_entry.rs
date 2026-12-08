@@ -46,7 +46,7 @@ use crate::sim::world::gated::DebugTools;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::sim_house_ownership::owner_is_human;
 pub(crate) use entry_facts::EntryFacts;
-use entry_facts::{Blocker, BlockerFacts, CellFacts, CellFactsRef, PlainCell};
+use entry_facts::{Blocker, BlockerFacts, CellFacts, CellFactsRef, CellOccupantsHint, PlainCell};
 
 #[cfg(all(test, tests_sim_world_c_o))]
 #[path = "unit_entry_tests.rs"]
@@ -229,7 +229,7 @@ impl EntryCell<'_> {
     #[inline]
     fn ground_raw(&self, live: &EntryReadContext<'_>) -> (u8, Option<InternedId>) {
         match self {
-            Self::Kept(facts) => facts.get().ground,
+            Self::Kept(facts) => facts.get().ground(),
             Self::Live(cell) => raw(live, *cell, MovementLayer::Ground),
         }
     }
@@ -237,7 +237,7 @@ impl EntryCell<'_> {
     #[inline]
     fn deck_raw(&self, live: &EntryReadContext<'_>) -> (u8, Option<InternedId>) {
         match self {
-            Self::Kept(facts) => facts.get().deck,
+            Self::Kept(facts) => facts.get().deck(),
             Self::Live(cell) => raw(live, *cell, MovementLayer::Bridge),
         }
     }
@@ -245,7 +245,7 @@ impl EntryCell<'_> {
     #[inline]
     fn in_playfield(&self, live: &EntryReadContext<'_>) -> bool {
         match self {
-            Self::Kept(facts) => facts.get().in_playfield,
+            Self::Kept(facts) => facts.get().in_playfield(),
             Self::Live(cell) => crate::sim::cell_rect::retained_cell_is_in_playfield(
                 *cell,
                 live.playfield_bounds,
@@ -257,7 +257,7 @@ impl EntryCell<'_> {
     #[inline]
     fn overlay(&self, live: &EntryReadContext<'_>) -> crate::sim::overlay_grid::OverlayCell {
         match self {
-            Self::Kept(facts) => facts.get().overlay,
+            Self::Kept(facts) => facts.get().overlay(),
             Self::Live(cell) => cell_overlay(live.terrain, live.overlays, *cell),
         }
     }
@@ -265,21 +265,22 @@ impl EntryCell<'_> {
     /// Whether the cell's land row for `speed` is nonzero; the Dummy has none.
     #[inline]
     fn row_nonzero(&self, live: &EntryReadContext<'_>, speed: SpeedType) -> Result<bool, String> {
-        let costs = match self {
-            Self::Kept(facts) => facts.get().speed_costs,
-            Self::Live(Cell::Real(index)) => live.terrain().cells()[*index].speed_costs,
+        let nonzero = match self {
+            Self::Kept(facts) => facts.get().row_nonzero(speed),
+            Self::Live(Cell::Real(index)) => live.terrain().cells()[*index]
+                .speed_costs
+                .cost_for_speed_type(speed)
+                .map(|bits| !bits.is_zero()),
             Self::Live(Cell::Dummy) => return Ok(false),
         };
-        costs
-            .cost_for_speed_type(speed)
-            .map(|speed| !speed.is_zero())
-            .ok_or_else(|| "repair admission has no resolved speed row".into())
+        nonzero.ok_or_else(|| "repair admission has no resolved speed row".into())
     }
 
     /// `layer`'s object list at `p`, the coordinate already read for this
     /// cell. Concrete slice-backed iterator avoiding nested combinators on the
-    /// 99.9% no-terrain-object hot path; kept facts also skip empty lists and
-    /// terrain-object lookups on cells with none.
+    /// 99.9% no-terrain-object hot path; kept facts also skip empty lists,
+    /// terrain-object lookups on cells with none, and `OccupancyGrid` lookups
+    /// on single-occupant cells via the inline occupant cached in `CellFacts`.
     #[inline]
     fn objects<'a>(
         &self,
@@ -287,15 +288,21 @@ impl EntryCell<'_> {
         p: (i16, i16),
         layer: MovementLayer,
     ) -> CellEntryObjects<'a> {
-        let (listed, terrain_object, canonical) = match self {
+        let (listed, terrain_object, canonical, hint) = match self {
             Self::Kept(facts) => {
                 let facts = facts.get();
-                (facts.listed(layer), facts.terrain_object, true)
+                (
+                    facts.listed(layer),
+                    facts.terrain_object(),
+                    true,
+                    facts.occupants_hint(layer),
+                )
             }
-            Self::Live(_) => (true, true, false),
+            Self::Live(_) => (true, true, false, CellOccupantsHint::Multi),
         };
         if !listed {
             return CellEntryObjects {
+                inline: None,
                 occupants: &[],
                 index: 0,
                 layer,
@@ -304,10 +311,20 @@ impl EntryCell<'_> {
             };
         }
         let at = (p.0 as u16, p.1 as u16);
-        let occupants = live
-            .occupancy
-            .get(at.0, at.1)
-            .map_or(&[][..], |cell| cell.as_slice());
+        let (inline, occupants) = match hint {
+            CellOccupantsHint::Empty => (None, &[][..]),
+            CellOccupantsHint::One {
+                id,
+                slot,
+                is_building,
+            } => (Some((id, slot, is_building)), &[][..]),
+            CellOccupantsHint::Multi => (
+                None,
+                live.occupancy
+                    .get(at.0, at.1)
+                    .map_or(&[][..], |cell| cell.as_slice()),
+            ),
+        };
         let terrain_next = if layer == MovementLayer::Ground && terrain_object {
             if canonical {
                 live.terrain_objects.id_at_canonical(at.0, at.1)
@@ -318,6 +335,7 @@ impl EntryCell<'_> {
             None
         };
         CellEntryObjects {
+            inline,
             occupants,
             index: 0,
             layer,
@@ -332,6 +350,7 @@ impl EntryCell<'_> {
 /// ground terrain objects, then building entities) without nested iterator
 /// combinators or `Peekable` state machines.
 struct CellEntryObjects<'a> {
+    inline: Option<(u64, Option<EntitySlot>, bool)>,
     occupants: &'a [crate::sim::occupancy::CellOccupant],
     index: usize,
     layer: MovementLayer,
@@ -344,6 +363,16 @@ impl Iterator for CellEntryObjects<'_> {
 
     #[inline]
     fn next(&mut self) -> Option<Self::Item> {
+        if let Some((id, slot, is_building)) = self.inline {
+            if let Some(tid) = self.terrain_next
+                && is_building
+            {
+                self.terrain_next = self.terrain_objects.next_in_cell(tid);
+                return Some(CellObjectMemberSlot::Terrain(tid));
+            }
+            self.inline = None;
+            return Some(CellObjectMemberSlot::Entity { id, slot });
+        }
         while self.index < self.occupants.len() {
             let member = &self.occupants[self.index];
             if member.layer != self.layer {

@@ -373,7 +373,7 @@ impl PassScans<'_> {
     ) -> Option<ScanAnswer> {
         // Only the Logic list's objects take a turn.
         let id = *logic.as_slice().get(index)?;
-        let slot = entities.slot_of(id)?;
+        let slot = entities.resolve_slot(logic.entity_slots().get(index).copied().flatten(), id)?;
         if entities
             .sleeps_until_at(slot)
             .is_some_and(|(wake_at, _)| self.now < wake_at)
