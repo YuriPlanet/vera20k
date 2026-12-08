@@ -897,7 +897,19 @@ pub fn run_probe(
     mod_folder: Option<&str>,
     map_file: Option<&str>,
 ) -> Result<Value, String> {
-    run_probe_with_room(vera_bin, ra2_dir, mod_folder, map_file, None)
+    run_probe_with_options(vera_bin, ra2_dir, mod_folder, map_file, None, None)
+}
+
+/// Runs `vera20k --probe` with an optional interface language tag (`--lang <tag>`).
+/// Older `vera20k` binaries that do not understand `--lang` are retried once without it.
+pub fn run_probe_with_lang(
+    vera_bin: &str,
+    ra2_dir: Option<&str>,
+    mod_folder: Option<&str>,
+    map_file: Option<&str>,
+    lang: Option<&str>,
+) -> Result<Value, String> {
+    run_probe_with_options(vera_bin, ra2_dir, mod_folder, map_file, None, lang)
 }
 
 /// An online room for the probe to report on (VERA20k `docs/en/spawn.md`, "Online rooms"): its
@@ -917,41 +929,88 @@ pub fn run_probe_with_room(
     map_file: Option<&str>,
     room: Option<&ProbeRoom<'_>>,
 ) -> Result<Value, String> {
+    run_probe_with_options(vera_bin, ra2_dir, mod_folder, map_file, room, None)
+}
+
+fn is_unsupported_probe_lang_error(stderr: &str) -> bool {
+    let low = stderr.to_ascii_lowercase();
+    low.contains("unexpected probe argument") && low.contains("--lang")
+}
+
+fn validate_probe_lang(lang: Option<&str>) -> Result<Option<&str>, String> {
+    let Some(tag) = lang.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    let bytes = tag.as_bytes();
+    let valid = bytes.len() <= 32
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1..]
+            .iter()
+            .all(|&b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    if !valid {
+        return Err(format!("Invalid language tag for vera20k --probe: {tag:?}"));
+    }
+    Ok(Some(tag))
+}
+
+fn run_probe_with_options(
+    vera_bin: &str,
+    ra2_dir: Option<&str>,
+    mod_folder: Option<&str>,
+    map_file: Option<&str>,
+    room: Option<&ProbeRoom<'_>>,
+    lang: Option<&str>,
+) -> Result<Value, String> {
     if !Path::new(vera_bin).is_file() {
         return Err(format!("VERA20k binary not found: {vera_bin}"));
     }
 
-    let mut cmd = new_headless_command(vera_bin);
-    cmd.arg("--probe");
-    if let Some(dir) = ra2_dir.filter(|s| !s.trim().is_empty()) {
-        cmd.args(["--ra2-dir", dir]);
-    }
-    match mod_folder.filter(|s| !s.trim().is_empty()) {
-        Some(m) => {
-            cmd.args(["--mod", m]);
+    let clean_lang = validate_probe_lang(lang)?;
+    let run_once = |with_lang: Option<&str>| -> Result<(bool, String, String), String> {
+        let mut cmd = new_headless_command(vera_bin);
+        cmd.arg("--probe");
+        if let Some(dir) = ra2_dir.filter(|s| !s.trim().is_empty()) {
+            cmd.args(["--ra2-dir", dir]);
         }
-        None => {
-            cmd.arg("--no-mod");
+        match mod_folder.filter(|s| !s.trim().is_empty()) {
+            Some(m) => {
+                cmd.args(["--mod", m]);
+            }
+            None => {
+                cmd.arg("--no-mod");
+            }
         }
-    }
-    if let Some(map) = map_file.filter(|s| !s.trim().is_empty()) {
-        cmd.args(["--map", map]);
-    }
-    if let Some(room) = room {
-        cmd.arg("--room").arg(room.file);
-        cmd.args(["--service-url", room.service_url]);
-    }
+        if let Some(map) = map_file.filter(|s| !s.trim().is_empty()) {
+            cmd.args(["--map", map]);
+        }
+        if let Some(tag) = with_lang {
+            cmd.args(["--lang", tag]);
+        }
+        if let Some(room) = room {
+            cmd.arg("--room").arg(room.file);
+            cmd.args(["--service-url", room.service_url]);
+        }
 
-    let out = cmd
-        .output()
-        .map_err(|e| format!("Failed to run vera20k --probe: {e}"))?;
+        let out = cmd
+            .output()
+            .map_err(|e| format!("Failed to run vera20k --probe: {e}"))?;
+        let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        Ok((out.status.success(), stdout, stderr))
+    };
 
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
+    let (ok, stdout, stderr) = run_once(clean_lang)?;
+    if !ok {
+        if clean_lang.is_some() && is_unsupported_probe_lang_error(&stderr) {
+            let (retry_ok, retry_stdout, retry_stderr) = run_once(None)?;
+            if !retry_ok {
+                return Err(format!("vera20k --probe failed: {}", retry_stderr.trim()));
+            }
+            return parse_json_line(&retry_stdout);
+        }
         return Err(format!("vera20k --probe failed: {}", stderr.trim()));
     }
 
-    let stdout = String::from_utf8_lossy(&out.stdout);
     parse_json_line(&stdout)
 }
 
@@ -2180,7 +2239,110 @@ mod tests {
         assert!(args2.contains("--mod mo336"));
         assert!(!args2.contains("--no-mod"));
 
+        let v3 = run_probe_with_lang(
+            script.to_str().unwrap(),
+            Some("/fake/ra2"),
+            None,
+            None,
+            Some("zh-CN"),
+        )
+        .unwrap();
+        let args3 = v3["args"].as_str().unwrap();
+        assert!(args3.contains("--lang zh-CN"));
+
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_probe_with_lang_retries_without_lang_on_older_engine() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = make_temp_dir("run_probe_lang_fallback");
+        let script = dir.join("old_probe.sh");
+        fs::write(
+            &script,
+            "#!/bin/sh\nfor a in \"$@\"; do\n  if [ \"$a\" = \"--lang\" ]; then\n    echo 'Error: unexpected probe argument \"--lang\"; usage: vera20k --probe' >&2\n    exit 1\n  fi\ndone\nprintf '{\"ok\":true,\"args\":\"%s\"}\\n' \"$*\"\n",
+        )
+        .unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let v = run_probe_with_lang(
+            script.to_str().unwrap(),
+            Some("/fake/ra2"),
+            None,
+            None,
+            Some("zh-CN"),
+        )
+        .unwrap();
+        assert_eq!(v["ok"], true);
+        let args = v["args"].as_str().unwrap();
+        assert!(args.contains("--probe"));
+        assert!(!args.contains("--lang"));
+
+        // Non-`--lang` failures must fail directly without running a second subprocess.
+        let count_file = dir.join("fail_count.txt");
+        let fail_script = dir.join("fail_probe.sh");
+        fs::write(
+            &fail_script,
+            format!(
+                "#!/bin/sh\necho x >> \"{}\"\necho 'Error: RA2 directory not found' >&2\nexit 1\n",
+                count_file.display()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&fail_script, fs::Permissions::from_mode(0o755)).unwrap();
+        let err = run_probe_with_lang(
+            fail_script.to_str().unwrap(),
+            Some("/missing/ra2"),
+            None,
+            None,
+            Some("zh-CN"),
+        )
+        .unwrap_err();
+        assert!(err.contains("RA2 directory not found"), "{err}");
+        let lines = fs::read_to_string(&count_file).unwrap();
+        assert_eq!(lines.lines().count(), 1);
+
+        // Flag-like or malformed language tags are rejected before spawning.
+        for bad in ["--version", "-ra2", "--mod", "--ares", "zh CN", "en;id"] {
+            let err = run_probe_with_lang(
+                script.to_str().unwrap(),
+                Some("/fake/ra2"),
+                None,
+                None,
+                Some(bad),
+            )
+            .unwrap_err();
+            assert!(err.contains("Invalid language tag"), "{bad}: {err}");
+        }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn validate_probe_lang_and_unsupported_error_detection() {
+        assert_eq!(validate_probe_lang(None), Ok(None));
+        assert_eq!(validate_probe_lang(Some("")), Ok(None));
+        assert_eq!(validate_probe_lang(Some("   ")), Ok(None));
+        assert_eq!(validate_probe_lang(Some(" zh-CN ")), Ok(Some("zh-CN")));
+        assert_eq!(validate_probe_lang(Some("pt_BR")), Ok(Some("pt_BR")));
+        let len_32 = "a".repeat(32);
+        let len_33 = "a".repeat(33);
+        assert_eq!(validate_probe_lang(Some(&len_32)), Ok(Some(len_32.as_str())));
+        assert!(validate_probe_lang(Some(&len_33)).is_err());
+        for bad in ["--version", "-ra2", "--mod", "--ares", "1en", "zh CN", "en;id"] {
+            assert!(validate_probe_lang(Some(bad)).is_err(), "{bad}");
+        }
+        assert!(is_unsupported_probe_lang_error(
+            "Error: unexpected probe argument \"--lang\"; usage: vera20k --probe"
+        ));
+        assert!(!is_unsupported_probe_lang_error(
+            "Error: RA2 directory not found"
+        ));
+        assert!(!is_unsupported_probe_lang_error(
+            "Error: unexpected probe argument \"--room\""
+        ));
     }
 
     #[test]

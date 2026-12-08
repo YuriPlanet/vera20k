@@ -157,17 +157,20 @@ const COUNTRY_TO_FLAG: Record<string, FlagCode> = {
   anh: 'gb',
 
   libya: 'ly',
+  africans: 'ly',
   libyen: 'ly',
   利比亚: 'ly',
   ลิเบีย: 'ly',
 
   iraq: 'iq',
+  arabs: 'iq',
   irak: 'iq',
   伊拉克: 'iq',
   อิรัก: 'iq',
   irắc: 'iq',
 
   cuba: 'cu',
+  confederation: 'cu',
   kuba: 'cu',
   古巴: 'cu',
   คิวบา: 'cu',
@@ -185,6 +188,7 @@ const COUNTRY_TO_FLAG: Record<string, FlagCode> = {
 
   yuri: 'yuri',
   yuricountry: 'yuri',
+  "yuri's army": 'yuri',
   juri: 'yuri',
   尤里: 'yuri',
   ยูริ: 'yuri',

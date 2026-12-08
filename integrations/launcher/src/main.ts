@@ -284,6 +284,8 @@ import {
   loadCampaignMedals,
   normalizeCampaignScenarioKey,
   renderCampaignMedalBadgeHtml,
+  resolveLocalizedMissionBriefing,
+  resolveLocalizedMissionName,
   saveCampaignMedal,
   type CampaignMedalsMap,
 } from './features/campaignMeta';
@@ -3496,12 +3498,12 @@ function mapLiveMatchToRoom(m: LobbyMatchSummary, status: 'watch' | 'running'): 
     ],
     rulesZh: [
       rawMap ? `地图：${rawMap}` : '直播中继对局',
-      `模式：${m.mode || '对战'}`,
+      `模式：${localizeGameModeLabel(m.mode || 'Battle', 'zh-CN')}`,
       m.delay_seconds ? `延迟：${m.delay_seconds}秒` : '实时零延迟',
     ],
     rulesDe: [
       rawMap ? `Karte: ${rawMap}` : 'Live-Relay-Match',
-      `Modus: ${m.mode || 'Gefecht'}`,
+      `Modus: ${localizeGameModeLabel(m.mode || 'Battle', 'de')}`,
       m.delay_seconds ? `Verzögerung: ${m.delay_seconds} s` : 'Echtzeit (0 s Verzögerung)',
     ],
     previewTeams: [
@@ -3599,18 +3601,44 @@ function requestLadderForNames(names: string[]): void {
 }
 
 function countryLabelToIndex(label: string): number {
-  const idx = COUNTRIES.indexOf(label as (typeof COUNTRIES)[number]);
-  if (idx <= 0) return -2; // Random
+  const clean = (label || '').trim();
+  const canon = canonicalStockCountryKey(clean) || clean;
+  if (!canon || canon === 'Random') return -2; // Random
   const probeCountries = getSelectableCountries();
-  const found = probeCountries.find((c) => c.label.toLowerCase() === label.toLowerCase());
-  return found ? found.index : idx - 1;
+  const lowClean = clean.toLowerCase();
+  const found = probeCountries.find(
+    (c) =>
+      c.label.trim().toLowerCase() === lowClean ||
+      canonicalStockCountryKey(c.label) === canon ||
+      (!state.user.activeMod && c.name && canonicalStockCountryKey(c.name) === canon)
+  );
+  if (found) return found.index;
+  const idx = COUNTRIES.indexOf(canon as (typeof COUNTRIES)[number]);
+  return idx > 0 ? idx - 1 : -2;
 }
 
 function countryIndexToLabel(index: number, isRandom?: boolean): string {
   if (isRandom || index < 0) return 'Random';
   const probeCountries = getSelectableCountries();
   const found = probeCountries.find((c) => c.index === index);
-  if (found) return found.label;
+  if (found) {
+    const canonFromLabel = canonicalStockCountryKey(found.label);
+    if (canonFromLabel && COUNTRIES.includes(canonFromLabel as (typeof COUNTRIES)[number])) {
+      return canonFromLabel;
+    }
+    if (
+      found.name &&
+      (!state.user.activeMod ||
+        !found.label.trim() ||
+        found.label.trim().toLowerCase() === found.name.trim().toLowerCase())
+    ) {
+      const canonFromName = canonicalStockCountryKey(found.name);
+      if (canonFromName && COUNTRIES.includes(canonFromName as (typeof COUNTRIES)[number])) {
+        return canonFromName;
+      }
+    }
+    return found.label;
+  }
   return COUNTRIES[index + 1] || 'America';
 }
 
@@ -3642,9 +3670,10 @@ function getActiveRoomMode(): StockRoomMode {
 }
 
 function isCountryBannedInRoom(country: string): boolean {
+  const canon = canonicalStockCountryKey(country) || country;
   const bans = state.activeRoom.options.bans;
-  if (bans.yuri && country === 'Yuri') return true;
-  if (bans.france && country === 'France') return true;
+  if (bans.yuri && canon === 'Yuri') return true;
+  if (bans.france && canon === 'France') return true;
   return false;
 }
 
@@ -6318,22 +6347,260 @@ function computeRoomOdds(): {
 // Native Engine Integration Actions & Catalog Helpers
 // =========================================================================
 
-function getSelectableCountries(): { index: number; label: string }[] {
+const STOCK_COUNTRY_ALIAS_TO_CANONICAL: Record<string, string> = {
+  random: 'Random',
+  zufällig: 'Random',
+  随机: 'Random',
+  สุ่ม: 'Random',
+  'ngẫu nhiên': 'Random',
+
+  america: 'America',
+  americans: 'America',
+  usa: 'America',
+  'united states': 'America',
+  amerika: 'America',
+  美国: 'America',
+  อเมริกา: 'America',
+  สหรัฐอเมริกา: 'America',
+  mỹ: 'America',
+  'hoa kỳ': 'America',
+
+  korea: 'Korea',
+  alliance: 'Korea',
+  'south korea': 'Korea',
+  韩国: 'Korea',
+  เกาหลี: 'Korea',
+  เกาหลีใต้: 'Korea',
+  'hàn quốc': 'Korea',
+
+  france: 'France',
+  french: 'France',
+  frankreich: 'France',
+  法国: 'France',
+  ฝรั่งเศส: 'France',
+  pháp: 'France',
+
+  germany: 'Germany',
+  germans: 'Germany',
+  deutschland: 'Germany',
+  德国: 'Germany',
+  เยอรมนี: 'Germany',
+  đức: 'Germany',
+
+  'great britain': 'Great Britain',
+  britain: 'Great Britain',
+  british: 'Great Britain',
+  uk: 'Great Britain',
+  großbritannien: 'Great Britain',
+  grossbritannien: 'Great Britain',
+  英国: 'Great Britain',
+  อังกฤษ: 'Great Britain',
+  สหราชอาณาจักร: 'Great Britain',
+  'anh quốc': 'Great Britain',
+  'vương quốc anh': 'Great Britain',
+  anh: 'Great Britain',
+
+  libya: 'Libya',
+  africans: 'Libya',
+  libyen: 'Libya',
+  利比亚: 'Libya',
+  ลิเบีย: 'Libya',
+
+  iraq: 'Iraq',
+  arabs: 'Iraq',
+  irak: 'Iraq',
+  伊拉克: 'Iraq',
+  อิรัก: 'Iraq',
+  irắc: 'Iraq',
+
+  cuba: 'Cuba',
+  confederation: 'Cuba',
+  kuba: 'Cuba',
+  古巴: 'Cuba',
+  คิวบา: 'Cuba',
+
+  russia: 'Russia',
+  russians: 'Russia',
+  soviet: 'Russia',
+  russland: 'Russia',
+  苏俄: 'Russia',
+  俄罗斯: 'Russia',
+  รัสเซีย: 'Russia',
+  โซเวียต: 'Russia',
+  nga: 'Russia',
+  'liên xô': 'Russia',
+
+  yuri: 'Yuri',
+  yuricountry: 'Yuri',
+  "yuri's army": 'Yuri',
+  juri: 'Yuri',
+  尤里: 'Yuri',
+  ยูริ: 'Yuri',
+};
+
+function canonicalStockCountryKey(raw: string | null | undefined): string | null {
+  const key = (raw || '').trim().toLowerCase();
+  if (!key) return null;
+  if (Object.prototype.hasOwnProperty.call(STOCK_COUNTRY_ALIAS_TO_CANONICAL, key)) {
+    return STOCK_COUNTRY_ALIAS_TO_CANONICAL[key];
+  }
+  return null;
+}
+
+function resolveSkirmishCountryFlag(
+  c: { name?: string; label: string } | null | undefined
+): ReturnType<typeof resolveCountryFlagCode> {
+  if (!c) return resolveCountryFlagCode('Random');
+  const fromLabel = resolveCountryFlagCode(c.label);
+  if (fromLabel) return fromLabel;
+  const cleanLabel = (c.label || '').trim();
+  const cleanName = (c.name || '').trim();
+  if (
+    cleanName &&
+    (!cleanLabel ||
+      cleanLabel.toLowerCase() === cleanName.toLowerCase() ||
+      (!state.user.activeMod && /[^\x00-\x7f]/.test(cleanLabel)))
+  ) {
+    return resolveCountryFlagCode(cleanName);
+  }
+  return null;
+}
+
+function localizeCountryLabel(label: string, rawName?: string): string {
+  const cleanLabel = (label || '').trim();
+  const dict = tr().countries;
+  const fromLabel = canonicalStockCountryKey(cleanLabel);
+  if (fromLabel && Object.prototype.hasOwnProperty.call(dict, fromLabel)) {
+    return dict[fromLabel];
+  }
+  const cleanName = (rawName || '').trim();
+  if (cleanName && (!cleanLabel || cleanLabel.toLowerCase() === cleanName.toLowerCase())) {
+    const fromName = canonicalStockCountryKey(cleanName);
+    if (fromName && Object.prototype.hasOwnProperty.call(dict, fromName)) {
+      return dict[fromName];
+    }
+  }
+  return cleanLabel || cleanName;
+}
+
+function localizeGameModeLabel(rawMode: string | null | undefined, lang: UiLang = state.lang): string {
+  const clean = (rawMode || '').trim();
+  const bundle = I18N[lang] || I18N.en;
+  const gm = bundle.gameModes;
+  if (!clean) return gm[1];
+  const low = clean.toLowerCase();
+  if (low === 'battle' || low === 'gui:battle') return gm[1] || clean;
+  if (low === 'free for all' || low === 'freeforall' || low === 'ffa' || low === 'gui:freeforall') return gm[2] || clean;
+  if (low === 'cooperative' || low === 'co-op' || low === 'coop' || low === 'gui:cooperative') return gm[3] || clean;
+  if (low === 'unholy alliance' || low === 'unholy' || low === 'gui:unholyalliance') return gm[4] || clean;
+  if (low === 'megawealth' || low === 'gui:megawealth') return gm[5] || clean;
+  if (low === 'duel' || low === 'gui:duel') return gm[6] || clean;
+  if (low === 'meat grinder' || low === 'meatgrind' || low === 'gui:meatgrind') return gm[7] || clean;
+  if (low === 'naval war' || low === 'navalwar' || low === 'gui:navalwar') return gm[8] || clean;
+  if (low === 'team game' || low === 'teamgame' || low === 'gui:teamgame') return gm[9] || clean;
+  if (low === 'quick match' || low === 'quickmatch') return bundle.subNav.quickmatch;
+  const teamFmt = /^(\d+v\d+)\s+team$/i.exec(clean);
+  if (teamFmt) {
+    return pickLang(
+      lang,
+      `${teamFmt[1]} Team`,
+      `${teamFmt[1]} 组队`,
+      `${teamFmt[1]} Team`,
+      `${teamFmt[1]} ทีม`,
+      `${teamFmt[1]} Đội`
+    );
+  }
+  const skirmFmt = /^(\d+v\d+)\s+skirmish$/i.exec(clean);
+  if (skirmFmt) {
+    return pickLang(
+      lang,
+      `${skirmFmt[1]} Skirmish`,
+      `${skirmFmt[1]} 对战`,
+      `${skirmFmt[1]} Gefecht`,
+      `${skirmFmt[1]} ศึกประลอง`,
+      `${skirmFmt[1]} Giao tranh`
+    );
+  }
+  const qmFmt = /^(\d+v\d+)\s+quick match$/i.exec(clean);
+  if (qmFmt) {
+    return `${qmFmt[1]} ${bundle.subNav.quickmatch}`;
+  }
+  return clean;
+}
+
+function localizeDemoReplayPlayers(raw: string): string {
+  const clean = raw.trim();
+  const vsMatch = /^vs\s+(.+)$/i.exec(clean);
+  if (vsMatch) {
+    return L(`vs ${vsMatch[1]}`, `对战 ${vsMatch[1]}`, `vs ${vsMatch[1]}`, `พบ ${vsMatch[1]}`, `đấu ${vsMatch[1]}`);
+  }
+  const mixedMatch = /^(\d+)\s+humans\s*·\s*(\d+)\s+AI$/i.exec(clean);
+  if (mixedMatch) {
+    return L(
+      `${mixedMatch[1]} humans · ${mixedMatch[2]} AI`,
+      `${mixedMatch[1]} 名玩家 · ${mixedMatch[2]} 名电脑`,
+      `${mixedMatch[1]} Spieler · ${mixedMatch[2]} KI`,
+      `ผู้เล่น ${mixedMatch[1]} คน · AI ${mixedMatch[2]}`,
+      `${mixedMatch[1]} người · ${mixedMatch[2]} AI`
+    );
+  }
+  const humansMatch = /^(\d+)\s+humans$/i.exec(clean);
+  if (humansMatch) {
+    return L(
+      `${humansMatch[1]} humans`,
+      `${humansMatch[1]} 名玩家`,
+      `${humansMatch[1]} Spieler`,
+      `ผู้เล่น ${humansMatch[1]} คน`,
+      `${humansMatch[1]} người chơi`
+    );
+  }
+  return clean;
+}
+
+function localizeDemoReplayDate(raw: string): string {
+  const clean = raw.trim();
+  const todayMatch = /^Today,\s*(.+)$/i.exec(clean);
+  if (todayMatch) {
+    return L(
+      `Today, ${todayMatch[1]}`,
+      `今天 ${todayMatch[1]}`,
+      `Heute, ${todayMatch[1]}`,
+      `วันนี้ ${todayMatch[1]}`,
+      `Hôm nay, ${todayMatch[1]}`
+    );
+  }
+  if (/^Yesterday$/i.test(clean)) {
+    return L('Yesterday', '昨天', 'Gestern', 'เมื่อวาน', 'Hôm qua');
+  }
+  const decMatch = /^Dec\s+(\d+)$/i.exec(clean);
+  if (decMatch) {
+    return L(
+      `Dec ${decMatch[1]}`,
+      `12 月 ${decMatch[1]} 日`,
+      `${decMatch[1]}. Dez.`,
+      `${decMatch[1]} ธ.ค.`,
+      `${decMatch[1]} Th12`
+    );
+  }
+  return clean;
+}
+
+function getSelectableCountries(): { index: number; name?: string; label: string }[] {
   const probed = state.engine.liveProbeJson?.countries?.filter((c) => c.selectable);
   if (probed && probed.length > 0) {
-    return probed.map((c) => ({ index: c.index, label: c.label || c.name }));
+    return probed.map((c) => ({ index: c.index, name: c.name, label: c.label || c.name }));
   }
   return [
-    { index: 0, label: 'America' },
-    { index: 1, label: 'Korea' },
-    { index: 2, label: 'France' },
-    { index: 3, label: 'Germany' },
-    { index: 4, label: 'Great Britain' },
-    { index: 5, label: 'Libya' },
-    { index: 6, label: 'Iraq' },
-    { index: 7, label: 'Cuba' },
-    { index: 8, label: 'Russia' },
-    { index: 9, label: 'Yuri' },
+    { index: 0, name: 'Americans', label: 'America' },
+    { index: 1, name: 'Alliance', label: 'Korea' },
+    { index: 2, name: 'French', label: 'France' },
+    { index: 3, name: 'Germans', label: 'Germany' },
+    { index: 4, name: 'British', label: 'Great Britain' },
+    { index: 5, name: 'Africans', label: 'Libya' },
+    { index: 6, name: 'Arabs', label: 'Iraq' },
+    { index: 7, name: 'Confederation', label: 'Cuba' },
+    { index: 8, name: 'Russians', label: 'Russia' },
+    { index: 9, name: 'YuriCountry', label: 'Yuri' },
   ];
 }
 
@@ -7084,14 +7351,14 @@ function getProbeCampaigns(): ProbeCampaign[] {
       scenario: 'ALL01UMD.MAP',
       name: L(
         'Allied Campaign · Operation: Time Lapse',
-        '盟军战役 · 行动：时间倒流',
+        '盟军战役 · 行动：时间流逝',
         'Alliierte Kampagne · Operation: Zeitraffer'
       ,
-        'แคมเปญสัมพันธมิตร · ปฏิบัติการย้อนเวลา',
-        'Chiến dịch Đồng Minh · Chiến dịch Dòng Thời Gian'
+        'แคมเปญสัมพันธมิตร · ปฏิบัติการ: เวลาที่หายไป',
+        'Chiến dịch Đồng Minh · Chiến dịch: Time Lapse (Dấu Mốc Thời Gian)'
       ),
       missions: [
-        { scenario: 'ALL01UMD.MAP', name: 'Operation: Time Lapse', briefing: tr().campaign.alliedDesc },
+        { scenario: 'ALL01UMD.MAP', name: 'Operation: Time Lapse', briefing: '' },
         { scenario: 'ALL02UMD.MAP', name: 'Operation: Hollywood and Vain', briefing: '' },
         { scenario: 'ALL03UMD.MAP', name: 'Operation: Power Play', briefing: '' },
         { scenario: 'ALL04DMD.MAP', name: 'Operation: Tomb Raided', briefing: '' },
@@ -7105,17 +7372,17 @@ function getProbeCampaigns(): ProbeCampaign[] {
       scenario: 'SOV01UMD.MAP',
       name: L(
         'Soviet Campaign · Operation: Time Shift',
-        '苏军战役 · 行动：时间转换',
+        '苏军战役 · 行动：时空转移',
         'Sowjetische Kampagne · Operation: Zeitverschiebung'
       ,
-        'แคมเปญโซเวียต · ปฏิบัติการพลิกเวลา',
-        'Chiến dịch Liên Xô · Chiến dịch Xoay Chuyển Thời Gian'
+        'แคมเปญโซเวียต · ปฏิบัติการ: การเลื่อนเวลา',
+        'Chiến dịch Liên Xô · Chiến dịch: Time Shift (Thay Đổi Thời Gian)'
       ),
       missions: [
-        { scenario: 'SOV01UMD.MAP', name: 'Operation: Time Shift', briefing: tr().campaign.sovietDesc },
+        { scenario: 'SOV01UMD.MAP', name: 'Operation: Time Shift', briefing: '' },
         { scenario: 'SOV02SMD.MAP', name: 'Operation: Deja Vu', briefing: '' },
         { scenario: 'SOV03UMD.MAP', name: 'Operation: Brain Wash', briefing: '' },
-        { scenario: 'SOV04UMD.MAP', name: 'Operation: Romanov on the Run', briefing: '' },
+        { scenario: 'SOV04DMD.MAP', name: 'Operation: Romanov on the Run', briefing: '' },
         { scenario: 'SOV05UMD.MAP', name: 'Operation: Escape Velocity', briefing: '' },
         { scenario: 'SOV06LMD.MAP', name: 'Operation: To The Moon', briefing: '' },
         { scenario: 'SOV07TMD.MAP', name: 'Operation: Head Games', briefing: '' },
@@ -7941,8 +8208,18 @@ async function refreshLocalCatalogs(): Promise<void> {
   renderAll();
 }
 
+let activeEngineProbeSeq = 0;
+let lastVersionProbedBin: string | null = null;
+
 async function refreshEngineProbe(silent = false): Promise<void> {
   if (!state.engine.veraBin || !isTauriRuntime()) {
+    activeEngineProbeSeq += 1;
+    const wasProbing = state.engine.probing;
+    state.engine.probing = false;
+    lastVersionProbedBin = null;
+    if (wasProbing) {
+      renderAll();
+    }
     if (!silent) {
       showToast(
         L(
@@ -7958,22 +8235,38 @@ async function refreshEngineProbe(silent = false): Promise<void> {
     }
     return;
   }
+  const seq = ++activeEngineProbeSeq;
+  const probeBin = state.engine.veraBin;
+  const probeLang = state.lang;
+  const binChanged = lastVersionProbedBin !== null && lastVersionProbedBin !== probeBin;
+  if (binChanged) {
+    state.engine.versionStr = null;
+  }
   state.engine.probing = true;
   renderAll();
   try {
-    const ver = await queryVeraVersion(state.engine.veraBin).catch(() => null);
-    if (ver && typeof ver.version === 'string') {
-      state.engine.versionStr = ver.version;
+    if (!silent || !state.engine.versionStr || binChanged) {
+      const ver = await queryVeraVersion(probeBin).catch(() => null);
+      if (seq !== activeEngineProbeSeq) return;
+      if (ver && typeof ver.version === 'string') {
+        state.engine.versionStr = ver.version;
+        lastVersionProbedBin = probeBin;
+      }
+    } else if (lastVersionProbedBin === null) {
+      lastVersionProbedBin = probeBin;
     }
     const probe = await runVeraProbe(
-      state.engine.veraBin,
+      probeBin,
       state.engine.ra2Dir,
       state.user.activeMod,
-      null
+      null,
+      probeLang
     );
+    if (seq !== activeEngineProbeSeq) return;
     state.engine.liveProbeJson = probe;
     if (typeof probe.version === 'string') {
       state.engine.versionStr = probe.version;
+      lastVersionProbedBin = probeBin;
     }
     // Sync campaign selection to real probed campaign groups while preserving valid grouped selections
     const camps = getProbeCampaigns();
@@ -8017,10 +8310,12 @@ async function refreshEngineProbe(silent = false): Promise<void> {
       );
     }
   } catch (err) {
-    if (!silent) showToast(String(err), 'warning');
+    if (seq === activeEngineProbeSeq && !silent) showToast(String(err), 'warning');
   } finally {
-    state.engine.probing = false;
-    renderAll();
+    if (seq === activeEngineProbeSeq) {
+      state.engine.probing = false;
+      renderAll();
+    }
   }
 }
 
@@ -8128,7 +8423,11 @@ function getPostMatchContext(): PostMatchContext {
     },
     onRematch: (meta: LastLaunchMeta) => {
       if (meta.mode === 'campaign' && meta.campaignScenario) {
-        void triggerRealCampaignLaunch(meta.campaignScenario, meta.campaignDifficulty ?? state.campaign.difficulty);
+        void triggerRealCampaignLaunch(
+          meta.campaignScenario,
+          meta.campaignDifficulty ?? state.campaign.difficulty,
+          meta.mapName
+        );
       } else {
         void triggerRealSkirmishLaunch();
       }
@@ -8819,7 +9118,17 @@ function openRandomMapModal(
   renderModal();
 }
 
-async function triggerRealCampaignLaunch(scenario: string, difficulty: number): Promise<void> {
+async function triggerRealCampaignLaunch(
+  scenario: string,
+  difficulty: number,
+  missionTitle?: string
+): Promise<void> {
+  const flavor = getMissionFlavor(scenario);
+  const displayName = resolveLocalizedMissionName(
+    { scenario, name: missionTitle || '' },
+    flavor,
+    state.lang
+  );
   if (isTauriRuntime() && state.engine.veraBin && state.engine.ra2Dir) {
     try {
       const res = await launchCampaign({
@@ -8831,6 +9140,7 @@ async function triggerRealCampaignLaunch(scenario: string, difficulty: number): 
       });
       state.engine.lastLaunchMeta = {
         mode: 'campaign',
+        mapName: displayName,
         campaignScenario: scenario,
         campaignDifficulty: difficulty,
         modFolder: state.user.activeMod,
@@ -8838,12 +9148,12 @@ async function triggerRealCampaignLaunch(scenario: string, difficulty: number): 
       };
       showToast(
         L(
-          `Launched VERA20k Campaign ${scenario} (PID ${res.pid})`,
-          `已启动 VERA20k 战役 ${scenario} (PID ${res.pid})`,
-          `VERA20k-Kampagne ${scenario} gestartet (PID ${res.pid})`
+          `Launched VERA20k Campaign ${displayName} (PID ${res.pid})`,
+          `已启动 VERA20k 战役 ${displayName} (PID ${res.pid})`,
+          `VERA20k-Kampagne ${displayName} gestartet (PID ${res.pid})`
         ,
-          `เริ่มแคมเปญ VERA20k ${scenario} แล้ว (PID ${res.pid})`,
-          `Đã khởi chạy Chiến dịch VERA20k ${scenario} (PID ${res.pid})`
+          `เริ่มแคมเปญ VERA20k ${displayName} แล้ว (PID ${res.pid})`,
+          `Đã khởi chạy Chiến dịch VERA20k ${displayName} (PID ${res.pid})`
         ),
         'success'
       );
@@ -8855,12 +9165,12 @@ async function triggerRealCampaignLaunch(scenario: string, difficulty: number): 
   }
   showToast(
     L(
-      `Configure vera20k & ra2_dir in Settings to launch ${scenario}`,
-      `请先在设置中配置 vera20k 与 ra2_dir（当前目标：${scenario}）`,
-      `vera20k & ra2_dir in den Einstellungen konfigurieren, um ${scenario} zu starten`
+      `Configure vera20k & ra2_dir in Settings to launch ${displayName}`,
+      `请先在设置中配置 vera20k 与 ra2_dir（当前目标：${displayName}）`,
+      `vera20k & ra2_dir in den Einstellungen konfigurieren, um ${displayName} zu starten`
     ,
-      `กรุณาตั้งค่า vera20k และ ra2_dir ในตั้งค่าเพื่อเริ่ม ${scenario}`,
-      `Hãy cấu hình vera20k & ra2_dir trong Cài đặt để chạy ${scenario}`
+      `กรุณาตั้งค่า vera20k และ ra2_dir ในตั้งค่าเพื่อเริ่ม ${displayName}`,
+      `Hãy cấu hình vera20k & ra2_dir trong Cài đặt để chạy ${displayName}`
     ),
     'info'
   );
@@ -9130,6 +9440,13 @@ function setUiLang(lang: UiLang): void {
   document.documentElement.lang = state.lang;
   void persistConfig();
   renderAll();
+  if (
+    isTauriRuntime() &&
+    state.engine.veraBin &&
+    (state.engine.ra2Dir || state.engine.liveProbeJson || state.engine.probing)
+  ) {
+    void refreshEngineProbe(true);
+  }
 }
 
 function toggleUiLang(): void {
@@ -10979,7 +11296,7 @@ function renderRoomStudio(stage: HTMLElement): void {
                   .map(
                     (v) =>
                       `<option value="${v}" ${r.options.speed === v ? 'selected' : ''}>${esc(
-                        v === '60 FPS (Fast)' ? L('60 FPS (Fast)', '60 FPS (Fast)', '60 FPS (Schnell)', '60 FPS (เร็ว)', '60 FPS (Nhanh)') : v
+                        v === '60 FPS (Fast)' ? L('60 FPS (Fast)', '60 FPS（快速）', '60 FPS (Schnell)', '60 FPS (เร็ว)', '60 FPS (Nhanh)') : v
                       )}</option>`
                   )
                   .join('')}
@@ -12479,10 +12796,10 @@ function renderProfile(stage: HTMLElement): void {
     prof?.games?.slice(0, 8) ||
     (!live
       ? [
-          { map: 'Heck Freezes Over', mode: '4v4 Team', won: true, os: 34.8, change: 1.4, ended: 0, season: 4, sides: 2, size: 8, teams: [] },
-          { map: 'Tour of Egypt', mode: '2v2 Skirmish', won: true, os: 33.4, change: 1.1, ended: 0, season: 4, sides: 2, size: 4, teams: [] },
-          { map: 'Tournament Map B', mode: '1v1 Quick Match', won: false, os: 32.3, change: -0.9, ended: 0, season: 4, sides: 2, size: 2, teams: [] },
-          { map: 'Bay of Pigs', mode: '3v3 Team', won: true, os: 33.2, change: 1.6, ended: 0, season: 4, sides: 2, size: 6, teams: [] },
+          { map: mapText('heck').name, mode: '4v4 Team', won: true, os: 34.8, change: 1.4, ended: 0, season: 4, sides: 2, size: 8, teams: [] },
+          { map: mapText('tourofegypt').name, mode: '2v2 Skirmish', won: true, os: 33.4, change: 1.1, ended: 0, season: 4, sides: 2, size: 4, teams: [] },
+          { map: mapText('tourneyb').name, mode: '1v1 Quick Match', won: false, os: 32.3, change: -0.9, ended: 0, season: 4, sides: 2, size: 2, teams: [] },
+          { map: mapText('bayofpigs').name, mode: '3v3 Team', won: true, os: 33.2, change: 1.6, ended: 0, season: 4, sides: 2, size: 6, teams: [] },
         ]
       : []);
 
@@ -12818,8 +13135,8 @@ function renderProfile(stage: HTMLElement): void {
                           (g) => `
                         <div class="recessed-panel rounded-[3px] px-3 py-2 flex items-center justify-between gap-2 text-xs">
                           <div class="min-w-0">
-                            <div class="font-medium text-[#e4f2ff] truncate">${esc(g.map || g.mode)}</div>
-                            <div class="text-[11px] text-[#7ca4ce]">${esc(g.mode)}${g.season ? ` · S${g.season}` : ''}</div>
+                            <div class="font-medium text-[#e4f2ff] truncate">${esc(g.map || localizeGameModeLabel(g.mode))}</div>
+                            <div class="text-[11px] text-[#7ca4ce]">${esc(localizeGameModeLabel(g.mode))}${g.season ? ` · S${g.season}` : ''}</div>
                           </div>
                           <div class="text-right font-mono shrink-0">
                             <div class="font-bold ${g.won ? 'text-[#5ef0a2]' : 'text-[#f87171]'}">${esc(g.won ? L('WIN', '胜', 'SIEG', 'ชนะ', 'THẮNG') : L('LOSS', '负', 'NIED.', 'แพ้', 'THUA'))} ${g.change >= 0 ? `+${g.change.toFixed(1)}` : g.change.toFixed(1)}</div>
@@ -14880,7 +15197,7 @@ function renderReplays(stage: HTMLElement): void {
                         <span class="font-mono text-xs text-[#84c0f8]">${esc(rp.format)}</span>
                         <span class="text-xs font-semibold ${rp.victory ? 'text-[#5ef0a2]' : 'text-[#ff7878]'}">${esc(rp.victory ? t.victory : t.defeat)}</span>
                       </div>
-                      <div class="text-xs text-[#92b8e2] mt-0.5">${esc(rp.mode)} · ${esc(rp.players)} · ${esc(rp.duration)} · ${esc(rp.date)}</div>
+                      <div class="text-xs text-[#92b8e2] mt-0.5">${esc(localizeGameModeLabel(rp.mode))} · ${esc(localizeDemoReplayPlayers(rp.players))} · ${esc(rp.duration)} · ${esc(localizeDemoReplayDate(rp.date))}</div>
                     </div>
                   </div>
                   <button data-demo-replay class="btn-cobalt h-8 px-4 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(t.watchBtn)}</button>
@@ -15060,32 +15377,44 @@ function renderCampaignPreview(stage: HTMLElement): void {
   if (activeMission && state.campaign.selectedScenario !== activeMission.scenario) {
     state.campaign.selectedScenario = activeMission.scenario;
   }
+  const busy = Boolean(state.engine.running);
+  const faction = activeGroup?.faction || 'allied';
+  const fStyle = getCampaignFactionStyle(faction, activeGroup?.label);
   const showSearch = missions.length > 8;
   const searchQuery = showSearch ? state.campaign.search.trim().toLowerCase() : '';
   const visibleMissions = searchQuery
     ? missions
         .map((m, idx) => ({ m, idx }))
-        .filter(
-          ({ m }) =>
+        .filter(({ m }) => {
+          const flav = getMissionFlavor(m.scenario, fStyle.fallbackArt);
+          const localizedName = resolveLocalizedMissionName(m, flav, state.lang).toLowerCase();
+          return (
+            localizedName.includes(searchQuery) ||
             m.name.toLowerCase().includes(searchQuery) ||
             m.scenario.toLowerCase().includes(searchQuery)
-        )
+          );
+        })
     : missions.map((m, idx) => ({ m, idx }));
 
-  const busy = Boolean(state.engine.running);
-  const faction = activeGroup?.faction || 'allied';
-  const fStyle = getCampaignFactionStyle(faction, activeGroup?.label);
   const activeFlavor = getMissionFlavor(activeMission?.scenario || 'ALL01UMD.MAP', fStyle.fallbackArt);
+  const activeMissionTitle = activeMission
+    ? resolveLocalizedMissionName(activeMission, activeFlavor, state.lang)
+    : '';
   const activeMedal = activeMission
     ? state.campaign.medals[normalizeCampaignScenarioKey(activeMission.scenario)]
     : undefined;
   const clearedCount = missions.filter(
     (m) => state.campaign.medals[normalizeCampaignScenarioKey(m.scenario)] !== undefined
   ).length;
-  const briefingText =
-    activeMission?.briefing?.trim() ||
-    L(activeFlavor.briefingEn, activeFlavor.briefingZh, activeFlavor.briefingDe, activeFlavor.briefingTh, activeFlavor.briefingVi) ||
-    eu.noProbeCampaignHint;
+  const briefingText = activeMission
+    ? resolveLocalizedMissionBriefing(activeMission, activeFlavor, state.lang, eu.noProbeCampaignHint)
+    : L(
+        activeFlavor.briefingEn,
+        activeFlavor.briefingZh,
+        activeFlavor.briefingDe,
+        activeFlavor.briefingTh,
+        activeFlavor.briefingVi
+      ) || eu.noProbeCampaignHint;
 
   const heroEyebrow = activeFlavor.locationEn
     ? L(
@@ -15164,6 +15493,7 @@ function renderCampaignPreview(stage: HTMLElement): void {
                     const medal = state.campaign.medals[normalizeCampaignScenarioKey(m.scenario)];
                     const numStr = String(idx + 1).padStart(2, '0');
                     const hasLocation = Boolean(flav.locationEn);
+                    const displayMissionName = resolveLocalizedMissionName(m, flav, state.lang);
                     return `
             <button data-camp-scenario="${esc(m.scenario)}" class="w-full text-left lobby-row recessed-panel rounded-[3px] px-3.5 ${hasLocation ? 'py-2.5' : 'py-2'} flex items-center justify-between gap-3 cursor-pointer ${sel ? 'selected' : ''}" title="${esc(m.scenario)}">
               ${
@@ -15174,11 +15504,11 @@ function renderCampaignPreview(stage: HTMLElement): void {
                         <span class="text-[#4a6f98]">·</span>
                         <span class="truncate text-[#92bae4]">${esc(L(flav.locationEn, flav.locationZh, flav.locationDe, flav.locationTh, flav.locationVi))}</span>
                       </div>
-                      <div class="font-bold text-sm text-white truncate mt-0.5">${esc(m.name)}</div>
+                      <div class="font-bold text-sm text-white truncate mt-0.5">${esc(displayMissionName)}</div>
                     </div>`
                   : `<div class="min-w-0 flex items-center gap-2.5">
                       <span class="font-mono text-[11px] font-semibold px-1.5 py-0.5 rounded-[2px] bg-[#071428]/85 border border-[#52a0f2]/25 text-[#8cc6ff] shrink-0">${numStr}</span>
-                      <span class="font-semibold text-[13px] text-white truncate">${esc(m.name)}</span>
+                      <span class="font-semibold text-[13px] text-white truncate">${esc(displayMissionName)}</span>
                     </div>`
               }
               <div class="flex items-center gap-2 shrink-0">
@@ -15218,7 +15548,7 @@ function renderCampaignPreview(stage: HTMLElement): void {
               </div>
               <div>
                 ${heroEyebrow ? `<div class="text-xs font-mono uppercase tracking-wider text-[#b6d8f8]">${esc(heroEyebrow)}</div>` : ''}
-                <h2 class="text-xl sm:text-2xl font-bold text-white title-glow mt-0.5 leading-tight">${esc(activeMission?.name || '')}</h2>
+                <h2 class="text-xl sm:text-2xl font-bold text-white title-glow mt-0.5 leading-tight">${esc(activeMissionTitle)}</h2>
               </div>
             </div>
           </div>
@@ -15289,7 +15619,7 @@ function renderCampaignPreview(stage: HTMLElement): void {
   wirePreflightBanner(stage, getPreflightBannerHandlers());
   document.getElementById('launch-camp-mission-btn')!.onclick = () => {
     if (activeMission) {
-      void triggerRealCampaignLaunch(activeMission.scenario, state.campaign.difficulty);
+      void triggerRealCampaignLaunch(activeMission.scenario, state.campaign.difficulty, activeMissionTitle);
     }
   };
 }
@@ -15482,8 +15812,8 @@ function renderSkirmishPreview(stage: HTMLElement): void {
                               seat.sideIndex < 0
                                 ? null
                                 : countries.find((c) => c.index === seat.sideIndex) || null;
-                            const selectedCountryLabel = matchedCountry ? matchedCountry.label : 'Random';
-                            const seatFlagHtml = renderFlagSvg(resolveCountryFlagCode(selectedCountryLabel), {
+                            const seatFlagCode = resolveSkirmishCountryFlag(matchedCountry);
+                            const seatFlagHtml = renderFlagSvg(seatFlagCode, {
                               width: 18,
                               height: 12,
                             });
@@ -15493,8 +15823,8 @@ function renderSkirmishPreview(stage: HTMLElement): void {
                                 <option value="-1" data-flag="random" ${!matchedCountry ? 'selected' : ''}>${esc(tr().countries.Random || 'Random')}</option>
                                 ${countries
                                   .map((c) => {
-                                    const fl = resolveCountryFlagCode(c.label);
-                                    return `<option value="${c.index}"${fl ? ` data-flag="${fl}"` : ''} ${seat.sideIndex === c.index ? 'selected' : ''}>${esc(tr().countries[c.label] || c.label)}</option>`;
+                                    const fl = resolveSkirmishCountryFlag(c);
+                                    return `<option value="${c.index}"${fl ? ` data-flag="${fl}"` : ''} ${seat.sideIndex === c.index ? 'selected' : ''}>${esc(localizeCountryLabel(c.label, c.name))}</option>`;
                                   })
                                   .join('')}
                               </select>
@@ -15621,7 +15951,7 @@ function renderSkirmishPreview(stage: HTMLElement): void {
               <select id="sk-speed" class="inline-select h-6 pl-1.5 text-xs text-white cursor-pointer shrink-0">
                 ${[
                   [8, '90 FPS (VERA)'],
-                  [0, L('60 FPS (Fast)', '60 FPS (Fast)', '60 FPS (Schnell)', '60 FPS (เร็ว)', '60 FPS (Nhanh)')],
+                  [0, L('60 FPS (Fast)', '60 FPS（快速）', '60 FPS (Schnell)', '60 FPS (เร็ว)', '60 FPS (Nhanh)')],
                   [1, '45 FPS'],
                   [2, '30 FPS'],
                   [3, '20 FPS'],
@@ -15788,9 +16118,10 @@ function renderSkirmishPreview(stage: HTMLElement): void {
         s.sideIndex = Number(el.value);
         const flagWrap = el.parentElement?.querySelector<HTMLElement>('[data-sk-country-flag]');
         if (flagWrap) {
-          const nextLabel =
-            s.sideIndex < 0 ? 'Random' : countries.find((c) => c.index === s.sideIndex)?.label || '';
-          flagWrap.innerHTML = renderFlagSvg(resolveCountryFlagCode(nextLabel), { width: 18, height: 12 });
+          const nextCountry =
+            s.sideIndex < 0 ? null : countries.find((c) => c.index === s.sideIndex) || null;
+          const nextFlagCode = resolveSkirmishCountryFlag(nextCountry);
+          flagWrap.innerHTML = renderFlagSvg(nextFlagCode, { width: 18, height: 12 });
         }
         scheduleSkirmishPersist();
       }
@@ -16229,7 +16560,7 @@ function renderSocialList(q: string): void {
             ${m.clan_tag ? `<span class="text-[10.5px] font-mono text-[#7cb8ff]">[${esc(m.clan_tag)}]</span>` : ''}
             ${isBuddy ? `<span class="text-[#fbbf24] text-[11px]">★</span>` : ''}
           </div>
-          <span class="font-mono text-[11px] shrink-0 ${lad && lad.rank > 0 ? 'text-[#7ec2ff]' : 'text-[#6c92ba]'}">${lad && lad.rank > 0 ? `OS ${lad.os.toFixed(1)}` : 'Online'}</span>
+          <span class="font-mono text-[11px] shrink-0 ${lad && lad.rank > 0 ? 'text-[#7ec2ff]' : 'text-[#6c92ba]'}">${esc(lad && lad.rank > 0 ? `OS ${lad.os.toFixed(1)}` : tr().online)}</span>
         </div>
       `;
       })
@@ -18265,7 +18596,7 @@ function openPlayerCard(name: string): void {
                           .map(
                             (g) => `
                           <div class="recessed-panel rounded-[2px] px-2.5 py-1.5 flex items-center justify-between">
-                            <span class="truncate text-[#dbeeff] max-w-[200px]">${esc(g.map || g.mode)}</span>
+                            <span class="truncate text-[#dbeeff] max-w-[200px]">${esc(g.map || localizeGameModeLabel(g.mode))}</span>
                             <span class="font-mono ${g.won ? 'text-[#5ef0a2]' : 'text-[#f87171]'}">${esc(g.won ? L('WIN', '胜', 'SIEG', 'ชนะ', 'THẮNG') : L('LOSS', '负', 'NIED.', 'แพ้', 'THUA'))} ${g.change >= 0 ? `+${g.change.toFixed(1)}` : g.change.toFixed(1)}</span>
                           </div>
                         `

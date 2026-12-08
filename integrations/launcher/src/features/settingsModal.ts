@@ -399,7 +399,7 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
         <div class="recessed-panel rounded-[2px] p-2.5 space-y-1.5">
           <div class="flex items-center justify-between">
             <span class="font-semibold text-white">input_delay_ticks — ${esc(L('Input Delay Ticks', '指令输入缓冲帧', 'Eingabeverzögerung (Ticks)', 'เฟรมหน่วงคำสั่งควบคุม', 'Độ trễ khung lệnh (Ticks)'))}</span>
-            <span id="es-delay-val" class="font-mono text-[#78c6ff]">${es.inputDelayTicks} ${esc(L('ticks', 'ticks', 'Ticks', 'ติก', 'tick'))}</span>
+            <span id="es-delay-val" class="font-mono text-[#78c6ff]">${es.inputDelayTicks} ${esc(L('ticks', '帧', 'Ticks', 'ติก', 'tick'))}</span>
           </div>
           <input id="es-input-delay" type="range" min="0" max="30" step="1" value="${es.inputDelayTicks}" class="w-full accent-[#3698ff] cursor-pointer" />
           <div class="flex items-center justify-between text-[11px] text-[#8ab2dc]">
@@ -966,7 +966,7 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
       const val = Math.max(0, Math.min(30, Number((e.target as HTMLInputElement).value) || 0));
       ctx.engine.engineSettings.inputDelayTicks = val;
       const lbl = root.querySelector('#es-delay-val');
-      if (lbl) lbl.textContent = `${val} ${L('ticks', 'ticks', 'Ticks', 'ติก', 'tick')}`;
+      if (lbl) lbl.textContent = `${val} ${L('ticks', '帧', 'Ticks', 'ติก', 'tick')}`;
     });
     root.querySelector('#es-input-delay')?.addEventListener('change', (e) => {
       const val = Math.max(0, Math.min(30, Number((e.target as HTMLInputElement).value) || 0));
