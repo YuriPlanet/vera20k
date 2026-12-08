@@ -2012,6 +2012,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             UPGRADE_LEVELS,
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
+            PROMOTION_OPTION,
+            PROMOTION_PROGRESS,
         ],
         PHOBOS_MOVE_TEAM_STATE => &[
             UPGRADE_LIMIT_OPTION,
