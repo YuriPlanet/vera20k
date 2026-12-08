@@ -18,7 +18,7 @@ use super::zone_map::{ZONE_INVALID, ZoneId};
 use crate::rules::locomotor_type::MovementZone;
 use crate::util::lookup_hash::LookupMap;
 use crate::util::native_heap::NativeHeap;
-use crate::util::native_x87::{NativeF32Bits, NativeF64Bits, X87Chop53};
+use crate::util::native_x87::{NativeF32Bits, NativeF64Bits, X87Chop53, chop_sum_f32};
 
 /// Retained House+57E4 reader. No Map/GetCell lookup belongs to585F40.
 pub struct ZonePrecheckThreat<'a> {
@@ -648,6 +648,7 @@ pub struct MarkedZones {
 }
 
 impl MarkedZones {
+    #[inline(always)]
     pub(crate) fn contains(&self, zone: &ZoneId) -> bool {
         let zone = *zone as usize;
         self.bits
@@ -715,6 +716,7 @@ struct PrecheckNode {
 /// The queue orders nodes by their cost through the shared native heap.
 /// Signed binary32 costs compare through the existing deterministic FP owner;
 /// original ftol's consumed low dword may be negative in raw overflow controls.
+#[inline(always)]
 fn by_cost(nodes: &[PrecheckNode]) -> impl Fn(&usize, &usize) -> bool + '_ {
     move |a, b| precheck_cost_less(nodes[*a].cost, nodes[*b].cost)
 }
@@ -727,19 +729,47 @@ fn by_cost(nodes: &[PrecheckNode]) -> impl Fn(&usize, &usize) -> bool + '_ {
 /// different spill histories choose different paths than integer1000 scaling.
 /// The selected hierarchy corridor therefore requires these deterministic
 /// binary32 stores; reusing the existing arithmetic owner avoids host FP modes.
+#[inline(always)]
 fn precheck_cost_less(a: NativeF32Bits, b: NativeF32Bits) -> bool {
-    X87Chop53::compare(
-        X87Chop53::load_f32(a).expect("finite hierarchy cost"),
-        X87Chop53::load_f32(b).expect("finite hierarchy cost"),
-    ) == crate::util::native_x87::X87Ordering::Less
+    let less = f32::from_bits(a.bits()) < f32::from_bits(b.bits());
+    debug_assert_eq!(
+        less,
+        X87Chop53::compare(
+            X87Chop53::load_f32(a).expect("finite hierarchy cost"),
+            X87Chop53::load_f32(b).expect("finite hierarchy cost"),
+        ) == crate::util::native_x87::X87Ordering::Less
+    );
+    less
 }
 
+#[inline]
 fn precheck_edge_cost(cost: NativeF32Bits, base: i32, threat: i32, flag: u8) -> NativeF32Bits {
+    let cost_f32 = f32::from_bits(cost.bits());
+    if flag == 0
+        && threat == 0
+        && base >= 0
+        && base < (1 << 24)
+        && cost_f32 >= 0.0
+        && cost_f32 < 16_777_216.0
+    {
+        let fast = NativeF32Bits::from_bits(chop_sum_f32(cost_f32, base as f32).to_bits());
+        debug_assert_eq!(
+            fast,
+            X87Chop53::store_f32(X87Chop53::add(
+                X87Chop53::load_i32(base),
+                X87Chop53::load_f32(cost).expect("finite precheck node cost"),
+            ))
+            .expect("bounded hierarchy cost")
+        );
+        return fast;
+    }
     let mut total = X87Chop53::add(
         X87Chop53::load_i32(base),
         X87Chop53::load_f32(cost).expect("finite precheck node cost"),
     );
-    total = X87Chop53::add(total, X87Chop53::load_i32(threat));
+    if threat != 0 {
+        total = X87Chop53::add(total, X87Chop53::load_i32(threat));
+    }
     if flag != 0 {
         total = X87Chop53::add(
             total,
@@ -1155,7 +1185,9 @@ fn search_precheck_level_in(
                 continue;
             };
             //42C580 precedes all route-admission gates, including a known
-            //best cost and explicit edge exclusion. Preserve read order.
+            //best cost and explicit edge exclusion. Preserve read order when
+            //threat lookup is active; otherwise reject outside-corridor,
+            //impassable, and excluded edges before edge cost / best checks.
             let threat_cost = if let Some((coefficient, lookup)) = threat {
                 let estimate = estimate_zone_threat(graph, level, zone, neighbor, lookup)?;
                 X87Chop53::ftol_i32_low_masked(X87Chop53::mul(
@@ -1163,6 +1195,18 @@ fn search_precheck_level_in(
                     coefficient,
                 ))
             } else {
+                if let Some(marked) = parent_marked
+                    && record.zone_type != 1
+                    && !marked.contains(&record.parent)
+                {
+                    continue;
+                }
+                if !passability::is_passable_for_zone(record.zone_type, movement_zone) {
+                    continue;
+                }
+                if exclusions.contains(level, zone, neighbor) {
+                    continue;
+                }
                 0
             };
             let Some(base_cost) = ZONE_BASE_COSTS.get(record.zone_type as usize).copied() else {
@@ -1175,17 +1219,19 @@ fn search_precheck_level_in(
             {
                 continue;
             }
-            if let Some(marked) = parent_marked {
-                let parent_allowed = record.zone_type == 1 || marked.contains(&record.parent);
-                if !parent_allowed {
+            if threat.is_some() {
+                if let Some(marked) = parent_marked {
+                    let parent_allowed = record.zone_type == 1 || marked.contains(&record.parent);
+                    if !parent_allowed {
+                        continue;
+                    }
+                }
+                if !passability::is_passable_for_zone(record.zone_type, movement_zone) {
                     continue;
                 }
-            }
-            if !passability::is_passable_for_zone(record.zone_type, movement_zone) {
-                continue;
-            }
-            if exclusions.contains(level, zone, neighbor) {
-                continue;
+                if exclusions.contains(level, zone, neighbor) {
+                    continue;
+                }
             }
             {
                 best.set(neighbor as usize, new_cost);

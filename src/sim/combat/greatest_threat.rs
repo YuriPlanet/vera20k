@@ -1991,6 +1991,7 @@ pub(crate) fn greatest_threat(
         && ctx.los.overlay_registry.is_some()
         && ctx.fire_world.is_some()
         && ctx.terrain.is_some();
+    let interior_cells = ctx.terrain.and_then(ResolvedTerrainGrid::interior_cells);
     for ring in 0..rings {
         for (x, y) in square_ring_cells((cx, cy), ring) {
             // Native ring coordinates cross the packed CellStruct seam before
@@ -2003,7 +2004,7 @@ pub(crate) fn greatest_threat(
                 continue;
             }
             if let Some((slot_hint, candidate_id)) =
-                scan_cell_for_target(&ctx, &mut state, coord, scanner_zone)
+                scan_cell_for_target(&ctx, &mut state, coord, scanner_zone, interior_cells)
                 && let Some((_, candidate)) = entities.get_with_slot_hint(slot_hint, candidate_id)
                 // `0x006F9459..0x006F9497`, after `Scan_Cell_For_Target`.
                 && let Some(score) = evaluate_candidate(&ctx, &mut state, walk, candidate)
@@ -3100,11 +3101,25 @@ fn scan_cell_for_target(
     state: &mut ScanState,
     coord: (i16, i16),
     zone: Option<u32>,
+    interior_cells: Option<&crate::map::resolved_terrain::InteriorCells>,
 ) -> Option<(Option<crate::sim::entity_store::EntitySlot>, u64)> {
     // ScanCell6F8984 calls Map5657A0 even for an empty list. Its retained
     // Cell pointer selects E8 then E4; do not index occupancy by the requested
     // coordinate when fixed-stride lookup resolves an alias instead.
-    let (rx, ry) = if let Some(terrain) = ctx.terrain {
+    // On an interior cell of a regular terrain, the coordinate is guaranteed
+    // allocated and row-major with zero Dummy stamp, so skip `native_cell_identity`.
+    let (rx, ry) = if let Some(interior) = interior_cells
+        && coord.0 >= 0
+        && coord.1 >= 0
+        && interior.contains((coord.0 as u16, coord.1 as u16))
+    {
+        let (rx, ry) = (coord.0 as u16, coord.1 as u16);
+        debug_assert!(matches!(
+            ctx.terrain.unwrap().native_cell_identity(coord),
+            NativeCellIdentity::Real(_)
+        ));
+        (rx, ry)
+    } else if let Some(terrain) = ctx.terrain {
         let cell = terrain.native_cell_identity(coord);
         let NativeCellIdentity::Real(index) = cell else {
             // Ordinary loaded-map admission has no object on the constructor-
@@ -4381,7 +4396,9 @@ fn probe_is_illegal(
     let firer_part = state
         .probe_firer
         .get_or_insert_with(|| subject.firer_part());
-    subject.fire_error_with(firer_part, false) == super::fire_error::FireError::Illegal
+    let target_obj = interner.object_type(candidate.type_ref(), ctx.rules);
+    subject.fire_error_with_entity_target(firer_part, candidate, target_obj, false)
+        == super::fire_error::FireError::Illegal
 }
 
 #[cfg(all(test, tests_sim_combat_d_z))]

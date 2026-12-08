@@ -465,7 +465,10 @@ pub(crate) fn compute_post_move_and_turn_batch(
     let speed_rules = SpeedRules::new(view.rules, view.interner, view.houses);
     let air_enabled = view.rules.ares();
     let binary_frame = view.session.binary_frame();
-    crate::sim::parallel::filter_map_indices(candidates.len(), |idx| {
+    crate::sim::parallel::map_indices(candidates.len(), |idx| {
+        if let Some(ahead) = candidates.get(idx + 4) {
+            view.entities.warm_at_slot(ahead.slot);
+        }
         let candidate = candidates[idx];
         let dead_post_move = PostMovePlan {
             slot: None,
@@ -473,13 +476,13 @@ pub(crate) fn compute_post_move_and_turn_batch(
             move_sound: MoveSoundPlan::NoOp,
         };
         if ended[idx] {
-            return Some((dead_post_move, PostTurnPlan::Deferred));
+            return (dead_post_move, PostTurnPlan::Deferred);
         }
         let Some((slot, entity)) = view.entities.get_at_slot(candidate.slot, candidate.id) else {
-            return Some((dead_post_move, PostTurnPlan::Deferred));
+            return (dead_post_move, PostTurnPlan::Deferred);
         };
         if entity.death.is_dying() || !entity.lifecycle.object_alive() {
-            return Some((dead_post_move, PostTurnPlan::Deferred));
+            return (dead_post_move, PostTurnPlan::Deferred);
         }
         let (post_move, quiet_after_post_move, move_sound_active_after) =
             evaluate_post_move_resolved(
@@ -522,7 +525,7 @@ pub(crate) fn compute_post_move_and_turn_batch(
                 plan => plan,
             }
         };
-        Some((post_move, post_turn))
+        (post_move, post_turn)
     })
 }
 
@@ -990,7 +993,11 @@ fn compute_pure_unit(
                 target: Some(target),
                 weapon_index,
             };
-            let code = subject.fire_error(true);
+            let code = subject.fire_error_with_hint(
+                Some(slot),
+                selected.as_ref().map(|s| (s.index, s.weapon)),
+                true,
+            );
             if let Some(web) = selected
                 .as_ref()
                 .and_then(|selected| selected.warhead.webby())
@@ -1300,7 +1307,7 @@ fn compute_pure_infantry(
                     // Neither weapon fires on this stage and selection is quiet:
                     // fire visit is a no-op; continue straight to sequencer.
                 } else {
-                    let Some((weapon_index, _)) = combat_weapon::select_weapon_against(
+                    let Some((weapon_index, selected)) = combat_weapon::select_weapon_against(
                         view.rules,
                         entity,
                         obj,
@@ -1338,7 +1345,11 @@ fn compute_pure_infantry(
                             target: Some(target),
                             weapon_index,
                         }
-                        .fire_error(true);
+                        .fire_error_with_hint(
+                            Some(slot),
+                            selected.as_ref().map(|s| (s.index, s.weapon)),
+                            true,
+                        );
                         return PostTurnPlan::DeferredFire(FireAnswer {
                             target,
                             weapon_index,
@@ -1390,7 +1401,11 @@ fn compute_pure_infantry(
             target: Some(target),
             weapon_index,
         };
-        match subject.fire_error(true) {
+        match subject.fire_error_with_hint(
+            Some(slot),
+            selected.as_ref().map(|s| (s.index, s.weapon)),
+            true,
+        ) {
             // The fire visit's first ask (`0x005206F3`); the second, after
             // the firing action, reads the state the action leaves.
             FireError::Ok => {

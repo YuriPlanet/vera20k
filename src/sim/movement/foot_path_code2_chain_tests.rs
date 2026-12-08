@@ -7,6 +7,7 @@ use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::components::FootPathQueue;
 use crate::sim::movement::FacingClass;
+use crate::sim::occupancy::CellObjectMember;
 use crate::sim::pathfinding::code2_multiplier;
 use crate::sim::world::cell_objects;
 use crate::util::fixed_math::SIM_ONE;

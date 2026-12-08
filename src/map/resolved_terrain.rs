@@ -72,7 +72,7 @@ mod pavement_catalog_tests;
 #[cfg(any(test, feature = "test-support"))]
 mod tests;
 
-pub(crate) use allocated_order::{AllocatedCellOrder, ROW_NEIGHBORS};
+pub(crate) use allocated_order::{AllocatedCellOrder, InteriorCells, ROW_NEIGHBORS};
 pub(crate) use bridge_flags::RealCellBridgeFlags0x1180;
 pub use build::OverlayLoadSource;
 pub use build::map_tiles_exist;

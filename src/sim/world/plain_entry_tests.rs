@@ -157,8 +157,8 @@ fn step_to(
     .unwrap();
     let target = cell(sim, target);
     (
-        plain_entry(&batched.live, &batched.mover, target, args),
-        full_foot_entry(&world.live, &world.mover, target, args),
+        plain_entry(&batched.live, &batched.mover, target, args, false),
+        full_foot_entry(&world.live, &world.mover, target, args, false),
     )
 }
 

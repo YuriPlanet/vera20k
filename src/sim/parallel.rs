@@ -143,6 +143,15 @@ pub(crate) fn select_indices(len: usize, keep: impl Fn(usize) -> bool + Sync) ->
     filter_map_indices(len, |index| keep(index).then_some(index))
 }
 
+/// `work`'s answers for every index `0..len`, in ascending index order,
+/// pre-allocating dense per-worker output buffers.
+pub(crate) fn map_indices<R: Send>(len: usize, work: impl Fn(usize) -> R + Sync) -> Vec<R> {
+    if caller_takes() {
+        return pulled(Takes::chunked(len), (), true, |(), index| Some(work(index)));
+    }
+    (0..len).into_par_iter().map(&work).collect()
+}
+
 /// `pick`'s answers for the indices below `len` it answers, in ascending
 /// index order.
 pub(crate) fn filter_map_indices<R: Send>(

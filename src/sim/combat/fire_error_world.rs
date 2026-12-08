@@ -147,6 +147,44 @@ impl<'a> FireSubject<'a> {
         self.fire_error_with(&self.firer_part(), check_range)
     }
 
+    /// GetFireError when the caller already holds the firer's [`EntitySlot`]
+    /// and/or preselected weapon `(index, weapon)` from `select_weapon_against`.
+    pub(crate) fn fire_error_with_hint(
+        &self,
+        firer_slot: Option<crate::sim::entity_store::EntitySlot>,
+        preselected: Option<(i32, &'a WeaponType)>,
+        check_range: bool,
+    ) -> FireError {
+        let firer = self.firer_part_with_slot(firer_slot);
+        let mut query = WorldQuery::new_with_hints(self, None, preselected);
+        let facts = self.facts(&firer, query.target);
+        super::fire_error::get_fire_error(&facts, &mut query, check_range)
+    }
+
+    /// [`Self::fire_error_with`] when the caller already resolved the entity
+    /// target reference (avoiding a hash lookup in `entities.get`).
+    pub(crate) fn fire_error_with_entity_target(
+        &self,
+        firer: &FirerPart,
+        target_entity: &'a GameEntity,
+        target_obj: Option<&'a ObjectType>,
+        check_range: bool,
+    ) -> FireError {
+        debug_assert!(
+            !live_read_check_enabled() || *firer == self.firer_part(),
+            "the firer part of {} went stale",
+            self.firer.stable_id()
+        );
+        let resolved = ResolvedTarget {
+            entity: Some(target_entity),
+            terrain: None,
+            obj: target_obj,
+        };
+        let mut query = WorldQuery::new_with_hints(self, Some(resolved), None);
+        let facts = self.facts(firer, query.target);
+        super::fire_error::get_fire_error(&facts, &mut query, check_range)
+    }
+
     /// [`Self::fire_error`] with the firer's half of the facts already read
     /// ([`Self::firer_part`]): a target scan reads it once for all its
     /// candidates, since nothing a scan does changes the firer.
@@ -290,6 +328,13 @@ impl<'a> FireSubject<'a> {
     /// The firer's half of the facts, which reads nothing of the target: the
     /// links GetFireError compares with the target keep their ids.
     pub(crate) fn firer_part(&self) -> FirerPart {
+        self.firer_part_with_slot(None)
+    }
+
+    fn firer_part_with_slot(
+        &self,
+        firer_slot_hint: Option<crate::sim::entity_store::EntitySlot>,
+    ) -> FirerPart {
         let firer = self.firer;
         let obj = self.obj;
         let frame = self.frame();
@@ -314,9 +359,9 @@ impl<'a> FireSubject<'a> {
             .radio_contacts
             .slot(0)
             .and_then(|id| self.entities.get(id));
-        let (firer_slot, _) = self
+        let firer_slot = self
             .entities
-            .get_in_hot_slot(firer.stable_id())
+            .resolve_slot(firer_slot_hint, firer.stable_id())
             .expect("firer is stored");
         let firer_facts = FirerFacts {
             enslaved: firer.seldom.slave.owner().is_some(),
@@ -380,7 +425,7 @@ impl<'a> FireSubject<'a> {
             ammo: firer.ammo().map_or(-1, |ammo| ammo.current()),
             firing_frame: self.entities.unit_firing_counter_at(firer_slot).get(),
             cloak_state: firer.cloak().map_or(0, |cloak| cloak.state()),
-            current_weapon: combat_weapon::attacker_facts(firer, obj).current_weapon_number,
+            current_weapon: firer.current_weapon_number(),
             draining_me: firer.drain.draining_me().is_some(),
             // [`FirerPart::facts`] links these to the target.
             drain_target: Link::None,
@@ -668,13 +713,34 @@ struct WorldQuery<'s, 'a> {
 
 impl<'s, 'a> WorldQuery<'s, 'a> {
     fn new(subject: &'s FireSubject<'a>) -> Self {
+        Self::new_with_hints(subject, None, None)
+    }
+
+    fn new_with_hints(
+        subject: &'s FireSubject<'a>,
+        resolved_target: Option<ResolvedTarget<'a>>,
+        preselected: Option<(i32, &'a WeaponType)>,
+    ) -> Self {
+        let target = resolved_target.unwrap_or_else(|| subject.resolve_target());
+        let mut weapons = [None; 4];
+        if let Some((index, weapon)) = preselected {
+            debug_assert!(
+                !live_read_check_enabled()
+                    || subject
+                        .weapon_at(index)
+                        .is_some_and(|w| std::ptr::eq(w, weapon)),
+                "preselected weapon disagrees with FireSubject::weapon_at({index})"
+            );
+            let facts = subject.weapon_facts(weapon, target.obj);
+            weapons[0] = Some((index, Some(weapon), Some(facts)));
+        }
         Self {
             subject,
             cells: subject.terrain().map(NativeCellQuery::canonical),
             target_center_cell: None,
-            target: subject.resolve_target(),
+            target,
             range: in_range::RangeMemo::default(),
-            weapons: [None; 4],
+            weapons,
             target_cell: None,
             firer_cell: None,
         }
