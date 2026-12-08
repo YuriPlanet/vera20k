@@ -300,9 +300,30 @@ fn query_flight_predicate(
     )>,
     high: bool,
 ) -> bool {
-    flight_predicate_with(entity, rules_context, high, || {
-        queried_flight_height(entity, cells)
-    })
+    if let Some(moving) = missile_flight_override(entity, rules_context) {
+        return moving == high;
+    }
+    if !entity.lifecycle.cell_marked() {
+        return false;
+    }
+    // Fast path: when exact Z is in `[0, HIGH_FLIGHT_THRESHOLD_LEPTONS)`, off a
+    // bridge, on a grid whose signed cell levels are all non-negative (so any
+    // real cell's ground height is >= 0), and `find_world` confirms a real cell
+    // (so `lookup_world` would not stamp `SharedCellDummy`), `z - surface <= z
+    // < HIGH_FLIGHT_THRESHOLD_LEPTONS` holds without loading the cell array.
+    if let Some(z) = entity.position.exact_z_leptons()
+        && (0..crate::util::lepton::HIGH_FLIGHT_THRESHOLD_LEPTONS as i32).contains(&z)
+        && !entity.on_bridge()
+        && let Some(cells) = cells
+        && cells.terrain().level_span_min() >= 0
+    {
+        let xy = super::ground_pose::position_world_xy(&entity.position);
+        if cells.find_world(xy[0], xy[1]).is_some() {
+            return !high;
+        }
+    }
+    let height = queried_flight_height(entity, cells);
+    (height >= crate::util::lepton::HIGH_FLIGHT_THRESHOLD_LEPTONS as i32) == high
 }
 
 /// [`is_high_flying_in_query`] (`high`) or [`is_low_flying_in_query`] with

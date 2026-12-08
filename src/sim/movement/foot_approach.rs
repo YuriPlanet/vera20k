@@ -77,6 +77,55 @@ const OFFSETS: [i16; 25] = [
     0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6, 8, -8, 16, -16, 24, -24, 32, -32, 48, -48, 64, -64,
 ]; // original signed table8224DC
 
+/// Key identifying one exact `(owner, spatial_threat_generation, movement_zone,
+/// threat_coefficient_bits)` threat-weighted zone precheck table.
+type ApproachThreatMemoKey = (
+    crate::sim::intern::InternedId,
+    u64,
+    crate::rules::locomotor_type::MovementZone,
+    u64,
+);
+
+/// Pass-level cache of [`ThreatPrecheckMemo`] tables reused across
+/// `approach_foot_target` calls within one object pass (VERA-only, answers
+/// unchanged). Invalidated automatically whenever `ZoneHierarchy::generation()`
+/// or `HouseState::spatial_threat_generation()` changes, and cleared at pass end.
+#[derive(Debug, Default)]
+pub(crate) struct ApproachThreatMemoCache {
+    hierarchy_generation: (u64, u64),
+    entries: std::collections::HashMap<ApproachThreatMemoKey, ThreatPrecheckMemo>,
+}
+
+impl Clone for ApproachThreatMemoCache {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl ApproachThreatMemoCache {
+    const MAX_ENTRIES: usize = 64;
+
+    pub(crate) fn clear(&mut self) {
+        self.entries.clear();
+        self.hierarchy_generation = (0, 0);
+    }
+
+    pub(crate) fn memo_for(
+        &mut self,
+        hierarchy_generation: (u64, u64),
+        key: ApproachThreatMemoKey,
+    ) -> &ThreatPrecheckMemo {
+        if self.hierarchy_generation != hierarchy_generation {
+            self.entries.clear();
+            self.hierarchy_generation = hierarchy_generation;
+        }
+        if !self.entries.contains_key(&key) && self.entries.len() >= Self::MAX_ENTRIES {
+            self.entries.clear();
+        }
+        self.entries.entry(key).or_default()
+    }
+}
+
 #[cfg(all(test, tests_sim_movement))]
 #[path = "foot_approach_tests.rs"]
 mod tests;
@@ -847,6 +896,203 @@ pub(crate) fn owns_foot_approach(
         && interner.object_type(actor.type_ref(), rules).is_some()
 }
 
+/// Read-only check whether [`Simulation::approach_target`] for `id` will return
+/// without mutating simulation state or drawing RNG (either because the head
+/// and deploy arms do not apply and `owns_foot_approach` is false, or because
+/// `approach_foot_target` takes one of its pure early returns: holding the
+/// target in Magnetron lift, unresolved weapon selection, or already in range
+/// / already moving toward the target without clearing NavCom).
+///
+/// Must be called inside `SharedCellDummy::detached_stamps` when used on a
+/// worker thread so any off-map cell query that would stamp the shared Dummy
+/// falls back to the serial walk.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn approach_target_is_noop(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlay_grid: Option<&OverlayGrid>,
+    id: u64,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+    approach_oracle_active: bool,
+) -> bool {
+    if approach_oracle_active {
+        return false;
+    }
+    if unit_approach_head(
+        entities,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        resolved_terrain,
+        overlay_grid,
+        id,
+        rules,
+    )
+    .is_some()
+    {
+        return false;
+    }
+    let Some(actor) = entities.get(id) else {
+        return true;
+    };
+    let Some(target) = actor.attack_target.target() else {
+        return true;
+    };
+    if actor.infantry_deploy_doing() {
+        return false;
+    }
+    let Some(object) = interner.object_type(actor.type_ref(), rules) else {
+        return true;
+    };
+    #[cfg(feature = "phobos")]
+    if actor.category() == EntityCategory::Infantry && rules.infantry_auto_deploy_for(object) {
+        return false;
+    }
+    let owns = matches!(
+        actor.category(),
+        EntityCategory::Unit | EntityCategory::Infantry
+    ) && actor.locomotor.is_some()
+        && match target {
+            TargetKind::Cell(..) => true,
+            TargetKind::Entity(target_id) => {
+                entities.contains(target_id) || terrain_objects.objects().contains_key(&target_id)
+            }
+        }
+        && resolved_terrain.is_some()
+        && zone_grid.is_some();
+    if !owns {
+        return true;
+    }
+    if matches!(target, TargetKind::Entity(target_id) if actor.lift.target() == Some(target_id)) {
+        return true;
+    }
+    let Some((index, selected)) = foot_target_weapon(
+        entities,
+        interner,
+        terrain_objects,
+        alliances,
+        resolved_terrain,
+        overlay_grid,
+        session.binary_frame(),
+        actor,
+        object,
+        target,
+        rules,
+    ) else {
+        return true;
+    };
+    let Some(terrain) = resolved_terrain else {
+        return false;
+    };
+    let weapon = selected.map(|selected| selected.weapon);
+    let identity = target.cell_identity(terrain);
+    let target_reference = NavTargetRef::from(target);
+    let cells = NativeCellQuery::canonical(terrain);
+    let mut range =
+        combat::combat_weapon::weapon_range(actor, object, index, entities, rules, interner);
+    if range >= 512 {
+        range -= 128;
+    }
+    let los = combat::line_of_fire::LineOfFireInputs {
+        overlay_grid,
+        overlay_registry: registry,
+        alliances: Some(alliances),
+        buildings: Some(combat::line_of_fire::CellBuildings::of(occupancy, entities)),
+    };
+    let can_fire = match (weapon, identity) {
+        (None, _) => false,
+        (Some(weapon), Some(identity)) => {
+            let Some(ok) = in_range::cell_target_in_range(
+                actor,
+                identity,
+                weapon,
+                rules,
+                interner,
+                terrain,
+                &los,
+                Some(entities),
+            ) else {
+                return false;
+            };
+            ok
+        }
+        (Some(_), None) => combat::can_fire_at_target_in_query(
+            entities,
+            terrain_objects,
+            overlay_grid,
+            session.binary_frame(),
+            rules,
+            interner,
+            id,
+            &target,
+            &cells,
+            Some(alliances),
+            &los,
+            Some(&target),
+        ),
+    };
+    let mission = actor.mission.current().known();
+    let human = houses
+        .get(&actor.owner())
+        .is_none_or(|h| h.is_controlled_by_human(session.rule_policy()));
+    let passive_target = rules.ares_form()
+        && entities
+            .passive_scan(id)
+            .is_some_and(|scan| scan.acquired());
+    let may_approach = object.can_approach_target
+        && actor.drain.target().is_none()
+        && actor.bunker.link().installed_in().is_none()
+        && !(actor.passenger_role().in_open_transport() || passive_target);
+    if !can_fire
+        && (mission == Some(MissionType::Sticky)
+            || !may_approach
+                && !(mission == Some(MissionType::Attack)
+                    || human && mission == Some(MissionType::AreaGuard)
+                    || !human && mission == Some(MissionType::Hunt)))
+    {
+        return false;
+    }
+    if let Some(nav) = actor.navigation.nav_com()
+        && object.can_recalc_approach_target
+        && !can_fire
+    {
+        let Ok(own) = approach_nav_center(
+            entities,
+            voxel_anims,
+            terrain_objects,
+            target_reference,
+            &cells,
+        ) else {
+            return false;
+        };
+        let Ok(nav_coord) =
+            approach_nav_center(entities, voxel_anims, terrain_objects, nav, &cells)
+        else {
+            return false;
+        };
+        if distance_3d_leptons([own.x, own.y, own.z], [nav_coord.x, nav_coord.y, nav_coord.z])
+            > range.wrapping_mul(rules.general.approach_target_reset_multiplier)
+        {
+            return false;
+        }
+    }
+    (actor.navigation.nav_com().is_some()
+        && !super::air_movement::is_high_flying_in_query(actor, &cells, Some((rules, interner))))
+        || (can_fire && actor.in_playfield())
+}
+
 impl Simulation {
     /// Common Foot4D5690 body (Unit741689 and Infantry52236C pass false).
     /// Its only RNG is PlaceInfantryInCell's centre-row draw: on a CloseRange
@@ -1255,12 +1501,13 @@ impl Simulation {
         // PlaceInfantryInCell picks in the radial cell for the Target's
         // coordinate; anyone else's is the cell centre (4D60FB..613A).
         let spots = category == EntityCategory::Infantry && close_range;
-        // Every candidate's EstimateZoneCost asks under this Foot's threat;
-        // nothing the search does here changes the House threat or zones.
-        let zone_costs = ThreatPrecheckMemo::default();
         // Every candidate's In_Range measures the same attacker, target and
-        // weapon ([`approach_accepts`]).
+        // weapon ([`approach_accepts`]). Threat-weighted zone precheck memos
+        // are shared across Approach calls via `self.approach_threat_memos`,
+        // keyed by hierarchy generation, house threat generation, movement
+        // zone, and threat coefficient.
         let mut range_memo = in_range::RangeMemo::default();
+        let approach_movement_zone = object.movement_zone;
         'rings: while chosen.is_none() && radius > 204 {
             for offset in OFFSETS {
                 let direction = (i16::from(facing_byte).wrapping_add(offset) as u16) << 8;
@@ -1405,10 +1652,29 @@ impl Simulation {
                     .entities
                     .get(id)
                     .ok_or("Approach actor retired")?;
+                let playfield_bounds = self.playfield_bounds();
+                let hierarchy_gen = self
+                    .map
+                    .zone_grid
+                    .as_ref()
+                    .map_or((0, 0), |zones| zones.hierarchy_generation());
+                let owner = actor.owner();
+                let threat_gen = self
+                    .houses
+                    .get(&owner)
+                    .map_or(0, |house| house.spatial_threat_generation());
+                let coeff_bits = actor
+                    .navigation
+                    .path_threat_coefficient_for_team(self.team_script_vm.member_avoids_threats(id))
+                    .bits();
+                let zone_costs = self.approach_threat_memos.memo_for(
+                    hierarchy_gen,
+                    (owner, threat_gen, approach_movement_zone, coeff_bits),
+                );
                 let cells = NativeCellQuery::canonical(self.map.resolved_terrain.as_ref().unwrap());
                 let candidate_bridge = cells.flags(cells.lookup(candidate)) & 0x100 != 0;
                 if estimate_zone_cost(
-                    self.playfield_bounds(),
+                    playfield_bounds,
                     &self.substrate.entities,
                     &self.interner,
                     &self.team_script_vm,
@@ -1421,7 +1687,7 @@ impl Simulation {
                     candidate_bridge,
                     target_bridge,
                     rules,
-                    Some(&zone_costs),
+                    Some(zone_costs),
                 )? <= chebyshev(candidate, target_cell) + 8
                 {
                     chosen = Some(candidate);
@@ -1441,7 +1707,7 @@ impl Simulation {
                     actor.active_tube().is_some(),
                 )?;
                 if estimate_zone_cost(
-                    self.playfield_bounds(),
+                    playfield_bounds,
                     &self.substrate.entities,
                     &self.interner,
                     &self.team_script_vm,
@@ -1454,7 +1720,7 @@ impl Simulation {
                     source_bridge,
                     candidate_bridge,
                     rules,
-                    Some(&zone_costs),
+                    Some(zone_costs),
                 )? <= chebyshev(start, candidate) + 8
                 {
                     chosen = Some(candidate);

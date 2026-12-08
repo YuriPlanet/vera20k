@@ -589,7 +589,7 @@ fn generational_slots_reject_removal_replacement_compaction_and_reuse() {
     store.advance_turret_anim_frame_at_slot(slot30_before, 30);
     assert_eq!(store.turret_anim_frame_at(slot30_after).frame(), 1);
     assert_eq!(store.turret_anim_frame_at(slot40).frame(), 0);
-    store.publish_resting_marks_at_slot(slot30_before, 30, Some(true), true);
+    store.publish_resting_marks_at_slot(slot30_before, 30, Some(true), true, false);
     assert!(store.is_quiet_at(slot30_after));
     assert!(store.is_steady_at(slot30_after));
     assert!(store.is_locomotor_resting_at(slot30_after));

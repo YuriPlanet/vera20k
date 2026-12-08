@@ -126,7 +126,6 @@ impl AresPrismForwarding {
     }
 
     /// The tower this one feeds.
-    #[cfg(test)]
     pub(crate) fn support_target(&self) -> Option<u64> {
         self.support_target
     }

@@ -75,7 +75,7 @@ pub(crate) fn compute_bullet_batch(
     view: &ParallelBulletView<'_>,
     bullet_ids: &[u64],
 ) -> Vec<BulletPlan> {
-    if view.rules.ares() || view.module_flight_active {
+    if view.module_flight_active {
         return (0..bullet_ids.len())
             .map(|_| BulletPlan::Deferred)
             .collect();
@@ -94,8 +94,26 @@ fn compute_bullet_one(view: &ParallelBulletView<'_>, id: u64) -> BulletPlan {
     if projectile.target() == ProjectileTarget::DummyCell {
         return BulletPlan::Deferred;
     }
+    let projectile_type = projectile
+        .payload()
+        .projectile_type()
+        .and_then(|type_id| view.interner.projectile_type(type_id, view.rules));
+    let ares = view.rules.ares();
+    // Ares `ObjectClass_Update_AlphaLight` (`10047730`) runs at the head of
+    // BulletClass::AI only for bullets whose ProjectileType names an
+    // `AlphaImage=`; other bullets stay in the parallel flight phase.
+    if ares && projectile_type.is_some_and(|kind| !kind.alpha_image.is_empty()) {
+        return BulletPlan::Deferred;
+    }
     if projectile.awaiting_anim() {
-        return if projectile.awaited_anim().is_some() {
+        return if projectile.awaited_anim().is_some()
+            && !(ares
+                && view
+                    .interner
+                    .warhead_type(projectile.payload().warhead, view.rules)
+                    .and_then(|warhead| warhead.ares_rules())
+                    .is_some_and(|ares| ares.combat().pre_impact_anim_moves()))
+        {
             BulletPlan::Waiting
         } else {
             BulletPlan::Deferred
@@ -104,10 +122,6 @@ fn compute_bullet_one(view: &ParallelBulletView<'_>, id: u64) -> BulletPlan {
 
     let mut local = projectile.clone();
     let head = local.begin_ai_visit_local();
-    let projectile_type = local
-        .payload()
-        .projectile_type()
-        .and_then(|type_id| view.interner.projectile_type(type_id, view.rules));
     if projectile_type
         .and_then(|kind| view.projectiles.trailer(&head, kind, view.binary_frame))
         .is_some()
@@ -453,5 +467,62 @@ mod tests {
         assert!(matches!(plans[1], BulletPlan::Deferred));
         let deferred = apply_pure_bullet_batch(&mut sim.projectiles, &[601, 602], plans);
         assert_eq!(deferred, vec![602]);
+    }
+
+    #[test]
+    fn ares_bullets_run_plain_flight_in_parallel_and_defer_only_alpha_image() {
+        let rules = RuleSet::from_ini(&clear_ground_ini(
+            "[General]\nAres=yes\n\
+             [Warheads]\n0=AP\n\
+             [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+             [Projectiles]\n0=Cannon\n1=GlowShell\n\
+             [Cannon]\nSpeed=40\n\
+             [GlowShell]\nSpeed=40\nAlphaImage=ALPHALGT\n\
+             [Weapons]\n0=TestGun\n1=GlowGun\n\
+             [TestGun]\nDamage=50\nROF=60\nRange=10\nProjectile=Cannon\nWarhead=AP\nSpeed=40\n\
+             [GlowGun]\nDamage=50\nROF=60\nRange=10\nProjectile=GlowShell\nWarhead=AP\nSpeed=40\n\
+             [VehicleTypes]\n0=MTNK\n\
+             [MTNK]\nStrength=300\nArmor=heavy\nSpeed=6\nROT=5\nPrimary=TestGun\nSecondary=GlowGun\n\
+             SpeedType=Track\nMovementZone=Normal\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n",
+        ))
+        .expect("parse ares bullet rules");
+        assert!(rules.ares());
+        let mut sim = rival_arena(&rules, 0x74);
+        sim.interner.cover_types(&rules);
+        let wh = sim.interner.intern("AP");
+        let cannon = sim.interner.intern("Cannon");
+        let glow = sim.interner.intern("GlowShell");
+        sim.projectiles.spawn(
+            701,
+            test_spawn(
+                ProjectileCoord::new(16 * 256 + 128, 16 * 256 + 128, 128),
+                ProjectileTarget::Cell { rx: 22, ry: 16 },
+                ProjectileCoord::new(22 * 256 + 128, 16 * 256 + 128, 128),
+                wh,
+                cannon,
+                Some(20),
+            ),
+        );
+        sim.projectiles.spawn(
+            702,
+            test_spawn(
+                ProjectileCoord::new(16 * 256 + 128, 16 * 256 + 128, 128),
+                ProjectileTarget::Cell { rx: 22, ry: 16 },
+                ProjectileCoord::new(22 * 256 + 128, 16 * 256 + 128, 128),
+                wh,
+                glow,
+                Some(20),
+            ),
+        );
+        let dummy = effective_shared_cell_dummy(
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+        );
+        let plans = {
+            let view = make_view(&sim, &rules, &dummy);
+            compute_bullet_batch(&view, &[701, 702])
+        };
+        assert!(matches!(plans[0], BulletPlan::PureFlight(_)));
+        assert!(matches!(plans[1], BulletPlan::Deferred));
     }
 }

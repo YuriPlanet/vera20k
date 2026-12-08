@@ -65,8 +65,9 @@
 //!
 //! The object pass's first phase (`world::parallel_ai`) plans a steady
 //! object's visit side by side. When its mission handler is due and is
-//! Move's cadence alone ([`steady_move_handler`]), the plan carries the
-//! handler: its commit draws the cadence from the object's own turn stream
+//! handled purely (`mission_handlers::steady_due_handler`: Move cadence,
+//! steady Guard/Sticky cadence, or a no-op Attack cadence), the plan carries
+//! the handler: its commit draws the cadence from the object's own turn stream
 //! and arms the dispatch timer. When its passive block is due and the pass's
 //! batched scan for it picked nothing
 //! ([`super::techno_ai::passive_scan_finds_nothing`]), the plan carries the
@@ -101,18 +102,20 @@ use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::wave::ActiveWaveLinks;
 use crate::sim::world::LogicVector;
 use crate::sim::world::TypeTechLevels;
-use crate::sim::world::idle_sleep::IdleSleep;
-use crate::sim::world::idle_sleep::extension_steps_unsorted;
+use crate::sim::world::idle_sleep::{IdleSleep, extension_ai_acts};
 use crate::sim::world::planning::PlanningState;
-use crate::sim::world::quiet_units::quiet_candidate;
+use crate::sim::world::quiet_units::{quiet_candidate, quiet_impossible};
 
 /// One object's resting marks to publish: its slot, id, whether it goes quiet
 /// and then whether its ground Process rests too
-/// ([`Simulation::quiet_candidate`]), and whether it goes steady.
+/// ([`Simulation::quiet_candidate`]), whether it goes steady, and whether a
+/// Unit is disqualified from becoming quiet until its next mutation
+/// ([`quiet_impossible`]).
 type RestMark = (
     crate::sim::entity_store::EntitySlot,
     u64,
     Option<bool>,
+    bool,
     bool,
 );
 
@@ -471,36 +474,6 @@ pub(super) fn passive_block_due(
         )
 }
 
-/// Whether steady `entity`'s due mission handler would only draw its cadence
-/// and arm its dispatch timer: `FootClass::Mission_Move @ 0x004D4200` keeping
-/// its cadence while the NavCom is set (`0x004D4203`) or the locomotor's
-/// `Is_Moving` holds (`0x004D422A`), and returning `Rate` plus
-/// `RandomRanged(0, 2)` to `MissionClass::AI`'s epilogue. A Unit closes its
-/// door first (`UnitClass::Mission_Move @ 0x00740A90`, `0x00740AB8`), which
-/// changes nothing on a door closed at rest, and goes to Guard while deployed
-/// (`0x00740AEF`); an Infantryman in a deploy action takes its own arms
-/// (`InfantryClass::Mission_Move @ 0x0051F660`). It asks for no queued
-/// mission, so the handler's queued test and `UnitClass::AI`'s Commence
-/// find nothing; a steady mover with one goes to the serial walk when its
-/// handler comes due.
-pub(super) fn steady_move_handler(entity: &GameEntity) -> bool {
-    if entity.mission.current().known() != Some(crate::sim::mission::MissionType::Move)
-        || entity.mission.queued() != MissionId::NONE
-        || !(entity.navigation.nav_com().is_some()
-            || crate::sim::movement::motion_query::is_moving(entity) == Some(true))
-    {
-        return false;
-    }
-    match entity.category() {
-        EntityCategory::Unit => {
-            !entity.is_deployed()
-                && entity.door_phase() == crate::sim::door::DoorPhase::ClosedStable
-        }
-        EntityCategory::Infantry => !entity.infantry_deploy_doing(),
-        _ => false,
-    }
-}
-
 #[cfg(test)]
 thread_local! {
     static SERIAL_RECOVER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -625,7 +598,7 @@ pub(super) fn steady_candidate(
         )
         || entities.is_steady_at(slot)
         || object_custom_sounds.contains_key(&id)
-        || extension_steps_unsorted(rules)
+        || extension_ai_acts(entity, object, rules)
         || session.uses_local_player_shroud()
         || !session.rule_policy().allows_idle_object_sleep()
     {
@@ -682,7 +655,9 @@ fn resting_candidate_at(
         return None;
     }
     if entities.is_steady_at(slot)
-        && (category != EntityCategory::Unit || entities.is_quiet_at(slot))
+        && (category != EntityCategory::Unit
+            || entities.is_quiet_at(slot)
+            || entities.is_quiet_impossible_at(slot))
     {
         return None;
     }
@@ -700,6 +675,11 @@ fn resting_candidate_at(
         rules,
         speed,
     );
+    let quiet_imp = category == EntityCategory::Unit
+        && quiet.is_none()
+        && !entities.is_quiet_at(slot)
+        && !entities.is_quiet_impossible_at(slot)
+        && quiet_impossible(entity, object, rules);
     let steady = steady_candidate(
         hidden_occupation,
         entities,
@@ -716,7 +696,7 @@ fn resting_candidate_at(
         id,
         rules,
     );
-    (quiet.is_some() || steady).then_some((slot, id, quiet, steady))
+    (quiet.is_some() || steady || quiet_imp).then_some((slot, id, quiet, steady, quiet_imp))
 }
 
 /// Ask every live object, after the object pass, whether it goes quiet
@@ -773,8 +753,8 @@ pub(super) fn mark_resting_after_pass(
             )
         })
     };
-    for (slot, id, quiet, steady) in marks {
-        entities.publish_resting_marks_at_slot(slot, id, quiet, steady);
+    for (slot, id, quiet, steady, quiet_imp) in marks {
+        entities.publish_resting_marks_at_slot(slot, id, quiet, steady, quiet_imp);
     }
 }
 

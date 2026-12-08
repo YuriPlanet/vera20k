@@ -7,7 +7,6 @@
 //! - Part of sim/ - depends on sim/zone_map, pathfinding passability, and rules movement zones.
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
-use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, PoisonError};
 
@@ -439,6 +438,7 @@ impl ZoneLevelGraph {
 pub struct ZoneHierarchy {
     levels: [ZoneLevelGraph; ZONE_PRECHECK_LEVELS],
     memo: PrecheckMemo,
+    generation: u64,
 }
 
 impl ZoneHierarchy {
@@ -494,6 +494,7 @@ impl ZoneHierarchy {
         Ok(Self {
             levels,
             memo: PrecheckMemo::default(),
+            generation: 1,
         })
     }
 
@@ -547,6 +548,7 @@ impl ZoneHierarchy {
         Self {
             levels: [level0, level1, level2],
             memo: PrecheckMemo::default(),
+            generation: 1,
         }
     }
 
@@ -554,10 +556,18 @@ impl ZoneHierarchy {
         self.levels.get(level)
     }
 
+    /// Monotonic generation bumped on every construction and [`Self::levels_mut`]
+    /// so external pass-level caches stay exact without hashing the graph.
+    #[inline]
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
+    }
+
     /// Every change to the levels comes through here, so it drops the
     /// precheck answers given for the old levels.
     pub(crate) fn levels_mut(&mut self) -> &mut [ZoneLevelGraph; ZONE_PRECHECK_LEVELS] {
         self.memo.clear();
+        self.generation = self.generation.wrapping_add(1);
         &mut self.levels
     }
 
@@ -868,9 +878,9 @@ impl std::fmt::Debug for PrecheckMemo {
 /// target used to search the coarse levels afresh for each candidate. The
 /// first precheck fixes the coefficient; one under another searches without
 /// the memo. The answers are exact, as in [`PrecheckMemo`].
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(crate) struct ThreatPrecheckMemo {
-    coefficient: OnceCell<NativeF64Bits>,
+    coefficient: std::sync::OnceLock<NativeF64Bits>,
     answers: PrecheckMemo,
 }
 
