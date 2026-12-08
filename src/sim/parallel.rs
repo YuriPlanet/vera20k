@@ -499,20 +499,13 @@ fn pulled_dense<S: Clone + Send, R: Send>(
         }
         written
     };
-    let written: Vec<WorkerWritten<R>> = if caller_takes() {
-        side_by_side(
-            takes.count(),
-            init,
-            || takes.left_from(next.load(Ordering::Relaxed)),
-            pull,
-        )
-    } else {
-        (0..rayon::current_num_threads().min(takes.count()))
-            .into_par_iter()
-            .with_max_len(1)
-            .map_with(init, |scratch, _| pull(scratch))
-            .collect()
-    };
+    debug_assert!(caller_takes(), "pulled_dense is called only off-pool");
+    let written: Vec<WorkerWritten<R>> = side_by_side(
+        takes.count(),
+        init,
+        || takes.left_from(next.load(Ordering::Relaxed)),
+        pull,
+    );
     finalize_dense_out(out, written)
 }
 
@@ -916,5 +909,80 @@ mod tests {
             dropped.load(Ordering::SeqCst),
             "every initialized element must be dropped exactly once on panic"
         );
+    }
+
+    #[test]
+    fn dense_joined_map_and_zst_drop_cleanly_across_modes() {
+        use std::sync::Arc;
+        use std::sync::atomic::AtomicUsize;
+
+        struct ZstDrop(Arc<AtomicUsize>);
+        impl Drop for ZstDrop {
+            fn drop(&mut self) {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+
+        // 1. Asymmetric empties and map_indices ordering.
+        let (a_empty, b_full) =
+            super::map_in_order_then_filter_map_indices::<u8, u8, usize>(&[], |_, &x| x, 32, |i| {
+                (i % 3 == 0).then_some(i)
+            });
+        assert!(a_empty.is_empty());
+        assert!(b_full.into_iter().eq((0..32).step_by(3)));
+
+        let items: Vec<usize> = (0..24).collect();
+        let (a_full, b_empty) =
+            super::map_in_order_then_filter_map_indices(&items, |i, &v| i + v, 0, |_| None::<u8>);
+        assert!(a_full.into_iter().eq((0..24).map(|i| i * 2)));
+        assert!(b_empty.is_empty());
+
+        let idx_out = super::map_indices(64, |i| i * 5);
+        assert!(idx_out.into_iter().eq((0..64).map(|i| i * 5)));
+
+        // 2. ZST with Drop via map_indices (normal completion + panic).
+        let zst_drops = Arc::new(AtomicUsize::new(0));
+        let zst_c = Arc::clone(&zst_drops);
+        let zsts = super::map_indices(40, |_| ZstDrop(Arc::clone(&zst_c)));
+        drop(zsts);
+        assert_eq!(zst_drops.load(Ordering::SeqCst), 40);
+
+        // 3. Panic in `pick` after `work` populated `out_a`, both off-pool and on-pool.
+        for on_pool in [false, true] {
+            let created = Arc::new(AtomicUsize::new(0));
+            let dropped = Arc::new(AtomicUsize::new(0));
+            let created_c = Arc::clone(&created);
+            let dropped_c = Arc::clone(&dropped);
+            let run = move || {
+                let items: Vec<usize> = (0..16).collect();
+                let _ = super::map_in_order_then_filter_map_indices(
+                    &items,
+                    |_, _| {
+                        created_c.fetch_add(1, Ordering::SeqCst);
+                        ZstDrop(Arc::clone(&dropped_c))
+                    },
+                    64,
+                    |i| {
+                        assert_ne!(i, 37, "pick boom");
+                        Some(i)
+                    },
+                );
+            };
+            let res = if on_pool {
+                let pool = rayon::ThreadPoolBuilder::new()
+                    .num_threads(2)
+                    .build()
+                    .expect("pool");
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| pool.install(run)))
+            } else {
+                std::panic::catch_unwind(run)
+            };
+            assert!(res.is_err());
+            assert_eq!(
+                created.load(Ordering::SeqCst),
+                dropped.load(Ordering::SeqCst),
+                "on_pool={on_pool}: all out_a items must drop on pick panic"
+            );
+        }
     }
 }

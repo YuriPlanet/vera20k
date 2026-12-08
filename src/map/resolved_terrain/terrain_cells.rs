@@ -559,5 +559,23 @@ mod tests {
         assert_eq!(mirror.hot_cell(1).level, 0);
         assert_eq!(mirror.hot_cell(500).level, 0);
         assert_eq!(mirror.hot_cell(500), HotTerrainCell::of(&mirror[500]));
+
+        // Shadow edge cases: out-of-bounds begin_shadow, direct edit to another
+        // cell while shadowed, and refresh_hot called mid-shadow.
+        live.begin_shadow(9999);
+        live[20].level = 6;
+        assert_eq!(live.hot_cell(20).level, 6);
+        live.end_shadow();
+        assert_eq!(live.hot_cell(20).level, 6);
+
+        live.begin_shadow(25);
+        live[25].level = 8;
+        live[26].level = 5;
+        live.refresh_hot();
+        assert_eq!(live.hot_cell(25).level, 8);
+        assert_eq!(live.hot_cell(26).level, 5);
+        live.end_shadow();
+        assert_eq!(live.hot_cell(25).level, 8);
+        assert_eq!(live.hot_cell(26).level, 5);
     }
 }

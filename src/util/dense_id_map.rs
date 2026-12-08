@@ -281,7 +281,9 @@ impl<'de, V: Deserialize<'de>> Deserialize<'de> for DenseIdMap<V> {
             }
 
             fn visit_map<M: MapAccess<'de>>(self, mut access: M) -> Result<Self::Value, M::Error> {
-                let mut map = DenseIdMap::with_capacity(access.size_hint().unwrap_or(0));
+                let elem_size = std::mem::size_of::<(u64, Option<V>)>().max(1);
+                let cap = access.size_hint().unwrap_or(0).min(4096 / elem_size);
+                let mut map = DenseIdMap::with_capacity(cap);
                 while let Some((k, v)) = access.next_entry::<u64, V>()? {
                     map.insert(k, v);
                 }
@@ -350,5 +352,49 @@ mod tests {
         assert_eq!(bin_dense, bin_btree);
         let bin_decoded: DenseIdMap<u64> = crate::util::save_codec::deserialize(&bin_btree).unwrap();
         assert_eq!(bin_decoded, map);
+    }
+
+    #[test]
+    fn dense_id_map_deserialize_handles_malformed_length_and_duplicate_keys() {
+        // Huge declared map length in a truncated save must return Err, never panic/OOM.
+        let truncated = u64::MAX.to_le_bytes();
+        let err = crate::util::save_codec::deserialize::<DenseIdMap<u64>>(&truncated);
+        assert!(err.is_err(), "truncated huge-length map must fail gracefully");
+
+        // Duplicate keys on the wire keep the last value, matching BTreeMap.
+        let json = r#"{"5":10,"2":20,"5":99}"#;
+        let decoded: DenseIdMap<u64> = serde_json::from_str(json).unwrap();
+        let ref_decoded: BTreeMap<u64, u64> = serde_json::from_str(json).unwrap();
+        assert!(decoded.iter().eq(ref_decoded.iter()));
+    }
+
+    #[test]
+    fn dense_id_map_tombstone_and_range_edge_cases() {
+        let mut map = DenseIdMap::new();
+        for k in [10u64, 20, 30, 40, 50] {
+            map.insert(k, k * 2);
+        }
+        // Create tombstones without compacting (only 2 of 5 removed).
+        assert_eq!(map.remove(&20), Some(40));
+        assert_eq!(map.remove(&40), Some(80));
+        assert_eq!(map.nth_key(0), Some(10));
+        assert_eq!(map.nth_key(1), Some(30));
+        assert_eq!(map.nth_key(2), Some(50));
+        assert_eq!(map.nth_key(3), None);
+
+        // Re-insert into a tombstone slot and insert out-of-order between tombstones.
+        assert_eq!(map.insert(20, 200), None);
+        assert_eq!(map.insert(25, 250), None);
+        assert_eq!(
+            map.iter().map(|(&k, &v)| (k, v)).collect::<Vec<_>>(),
+            vec![(10, 20), (20, 200), (25, 250), (30, 60), (50, 100)]
+        );
+
+        // range_keys_after edge cases: None, end == 0, after >= end, Some(u64::MAX).
+        assert_eq!(map.range_keys_after(None, 30).collect::<Vec<_>>(), vec![10, 20, 25]);
+        assert!(map.range_keys_after(None, 0).next().is_none());
+        assert!(map.range_keys_after(Some(30), 30).next().is_none());
+        assert!(map.range_keys_after(Some(50), 10).next().is_none());
+        assert!(map.range_keys_after(Some(u64::MAX), u64::MAX).next().is_none());
     }
 }

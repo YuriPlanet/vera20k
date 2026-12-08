@@ -703,4 +703,35 @@ mod tests {
             SimFixed::from_num(0),
         );
     }
+
+    #[test]
+    fn native_speed_multiplier_fast_path_matches_masked_x87_edge_bits() {
+        let cases: &[u32] = &[
+            0x0000_0000, // +0.0
+            0x8000_0000, // -0.0
+            0x0000_0001, // smallest positive subnormal
+            0x8000_0001, // smallest negative subnormal
+            0x007f_ffff, // largest subnormal
+            0x3f80_0000, // 1.0
+            0x3f80_0001, // 1.0 + ulp (clamped to 1.0)
+            0xbf80_0000, // -1.0
+            0x7f80_0000, // +Inf (clamped to 1.0)
+            0xff80_0000, // -Inf
+            0x7fc0_0000, // qNaN
+            0x7f80_0001, // sNaN
+        ];
+        for &raw in cases {
+            let bits = NativeF32Bits::from_bits(raw);
+            let mut profile = SpeedCostProfile::ZERO;
+            profile.set_cost(SpeedType::Track, bits);
+            let actual = profile.native_speed_multiplier_for(SpeedType::Track);
+            let value = X::load_f32(bits);
+            let expected = if X::compare(value, X::load_i32(1)) == MaskedX87Ordering::Greater {
+                NativeF64Bits::ONE
+            } else {
+                X::store_f64_masked_chop(value)
+            };
+            assert_eq!(actual, expected, "raw f32 bits 0x{raw:08x}");
+        }
+    }
 }

@@ -1927,13 +1927,9 @@ impl Simulation {
                             // the record of the deferred turn a few on, as
                             // `next_live_object` does.
                             if let Some(&ahead) = deferred_phase1.get(deferred_turn + WARM_AHEAD) {
-                                if let Some(slot) = self
-                                    .substrate
+                                self.substrate
                                     .entities
-                                    .resolve_slot(initial_slots[ahead], initial_logic[ahead])
-                                {
-                                    self.substrate.entities.warm_at_slot(slot);
-                                }
+                                    .warm_with_slot_hint(initial_slots[ahead], initial_logic[ahead]);
                             }
                             deferred_turn += 1;
                             if self.substrate.logic.removals() != logic_removals_before

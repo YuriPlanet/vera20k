@@ -17,10 +17,10 @@
 //! it walks its chains itself, since no other search shares its world.
 //! The world stays the source of truth: the tables are emptied before each
 //! batch and each such search (the chains before each batch only), never
-//! saved or hashed, and debug builds compare
-//! every reuse with a fresh read. Other asks read the world directly. A batch
-//! asks about a few thousand of the map's cells, so the tables mark what they
-//! keep and the reset empties only those.
+//! saved or hashed, and debug builds compare every reuse with a fresh read.
+//! Other asks read the world directly. Each table slot carries an atomic
+//! generation stamp, so `reset()` / `reset_chains()` invalidate a batch in
+//! O(1) without scanning or clearing individual entries.
 
 use std::cell::UnsafeCell;
 use std::mem::MaybeUninit;
@@ -481,9 +481,9 @@ impl PlainCell {
     ];
 
     /// Compute real cell `index`'s [`PlainCell`] directly from the live map
-    /// without populating `EntryFacts::cells` (`OnceLock<CellFacts>`). Empty
-    /// cells are answered completely by [`PlainCell`] and never need full
-    /// [`CellFacts`], avoiding ~70% of `OnceLock` fills and reset churn.
+    /// without populating `EntryFacts::cells`. Empty cells are answered
+    /// completely by [`PlainCell`] and never need full [`CellFacts`], avoiding
+    /// ~70% of full-cell fills.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn of(
         playfield_bounds: Option<PlayfieldBounds>,

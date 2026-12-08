@@ -265,6 +265,12 @@ impl LogicVector {
     pub(crate) fn note_kind(&mut self, id: u64, kind: ObjectKind) {
         if let Some(first) = self.slots.first.get_mut(&id) {
             first.kind = Some(kind);
+            if let Ok(index) = self.slots.appended.binary_search(&first.number) {
+                self.slots.kinds[index] = Some(kind);
+                if kind != ObjectKind::Entity {
+                    self.slots.entity_slots[index] = None;
+                }
+            }
         }
     }
 

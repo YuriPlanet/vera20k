@@ -114,7 +114,7 @@ impl<'a> EntryReadContext<'a> {
     }
 
     /// Real cell `index`'s [`PlainCell`], read through the kept `facts`
-    /// without populating `EntryFacts::cells` (`OnceLock<CellFacts>`).
+    /// without populating `EntryFacts::cells`.
     #[inline]
     fn plain_cell(&self, facts: &EntryFacts, index: usize, has_tubes: bool) -> PlainCell {
         facts.plain(index, || {

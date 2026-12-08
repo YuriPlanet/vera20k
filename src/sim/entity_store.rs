@@ -735,6 +735,28 @@ impl EntityStore {
         }
     }
 
+    /// [`Self::warm`] using an optional cached generational `EntitySlot` hint,
+    /// falling back to `slot_of` without incrementing lookup counters or
+    /// modifying focus.
+    #[inline]
+    pub(crate) fn warm_with_slot_hint(&self, hint: Option<EntitySlot>, stable_id: u64) {
+        if !crate::util::prefetch::ENABLED {
+            return;
+        }
+        if let Some(slot) = hint
+            && self.slot_matches(slot)
+        {
+            let idx = slot.index();
+            if self.cols.sleep[idx].wake_at == 0
+                && let Some(entity) = self.cols.entities[idx].as_deref()
+            {
+                crate::util::prefetch::prefetch(entity);
+            }
+            return;
+        }
+        self.warm(stable_id);
+    }
+
     /// Ask the processor to start loading the dense sleep cell and, with
     /// `stage`, the dense stage column for a planned steady count
     /// ([`Self::count_visit_and_tick_stage_at_slot`]). Sim-scale, results
