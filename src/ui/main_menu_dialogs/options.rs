@@ -2316,8 +2316,16 @@ mod tests {
         // A 420 dpi phone's 2400x1080 gets 225% (1066x480), not 100%; a 320
         // dpi 2560x1600 tablet keeps 200%; an mdpi screen stays unzoomed.
         assert_eq!(Zoom::auto_by_density(2400, 1080, 263), 225);
+        assert_eq!(Zoom::auto_by_density(1080, 2400, 263), 168);
         assert_eq!(Zoom::auto_by_density(2560, 1600, 200), 200);
         assert_eq!(Zoom::auto_by_density(1280, 800, 100), 100);
+        assert_eq!(Zoom::auto_by_density(400, 300, 263), 100);
+        assert_eq!(Zoom::auto_by_density(0, 0, 263), 100);
+        assert_eq!(Zoom::screen_density_percent(2.625), 263);
+        assert_eq!(Zoom::screen_density_percent(0.0), 100);
+        assert_eq!(Zoom::screen_density_percent(-1.0), 100);
+        assert_eq!(Zoom::screen_density_percent(f64::NAN), 100);
+        assert_eq!(Zoom::screen_density_percent(f64::INFINITY), 100);
     }
 
     #[test]
