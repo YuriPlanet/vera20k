@@ -420,6 +420,11 @@ const SHARED_STATE_PINS: &[(&str, usize, &str)] = &[
         "old save migration scratch shared by serde field callbacks on the decoding thread; the snapshot takes the decoded bombs before play",
     ),
     (
+        "sim/game_entity/legacy_miner_wire.rs",
+        6,
+        "old save migration scratch shared by serde field callbacks on the decoding thread; the snapshot takes the decoded miners before play",
+    ),
+    (
         "sim/game_entity/legacy_slave_wire.rs",
         6,
         "old save migration scratch shared by serde field callbacks on the decoding thread; the snapshot takes the decoded managers before play",

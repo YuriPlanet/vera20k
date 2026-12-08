@@ -179,6 +179,7 @@ fn retail_atlas_refresh_costs() {
         &queue,
         &batch,
         sim.entities(),
+        false,
         &assets,
         &theater.unit_palette,
         theater_ext,
@@ -266,6 +267,7 @@ fn retail_atlas_refresh_costs() {
         let sprites_covered = sprite_atlas::atlas_covers_world(
             Some(sprites),
             sim.entities(),
+            false,
             &house_colors,
             &extra,
             &remaps,
@@ -477,6 +479,7 @@ fn retail_atlas_refresh_costs() {
         &queue,
         &batch,
         sim.entities(),
+        false,
         &assets,
         &theater.unit_palette,
         theater_ext,

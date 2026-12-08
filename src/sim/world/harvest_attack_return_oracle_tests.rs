@@ -347,7 +347,7 @@ impl Replay {
             assert_eq!(contact, native[field], "{context}: {field}");
         }
         compare_state(s, &json!({"input": input, "state": native}), context);
-        if let Some(miner) = e.miner() {
+        if let Some(miner) = s.sim.miner_of(e) {
             assert_eq!(
                 u8::from(miner.unload_active()),
                 int(&native["unloading"]) as u8,

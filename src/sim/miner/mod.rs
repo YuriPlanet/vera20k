@@ -219,14 +219,37 @@ impl Default for MinerConfig {
     }
 }
 
-/// A harvester's hold and latches. [`MinerStore`] owns the records; the
-/// entity's box is its derived read/save cache.
+/// Unit `+0x6D1`, the unload latch `miner::refinery_dock` sets while the
+/// harvester unloads. [`Miner`] owns the record and the snapshot/hash bit;
+/// this is the Unit byte the no-store readers consult. Only
+/// [`MinerStore`](store::MinerStore) writes it, together with the record.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct UnloadLatch(bool);
+
+impl UnloadLatch {
+    pub(crate) const fn is_active(self) -> bool {
+        self.0
+    }
+
+    /// Raise Unit `+0x6D1` while the unload runs.
+    pub(crate) fn raise(&mut self) {
+        self.0 = true;
+    }
+
+    /// Drop Unit `+0x6D1` when the unload ends or RUN_AWAY cancels it.
+    pub(crate) fn lower(&mut self) {
+        self.0 = false;
+    }
+}
+
+/// A harvester's hold and latches. [`MinerStore`] owns every record; the
+/// entity carries no copy.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Miner {
     kind: MinerKind,
     // NOTE: the FSM cursor (`state`) retired from this struct at the
     // substate-authority flip — `MissionCom::handler_state` is the cursor of
-    // record. Read it via `GameEntity::miner_state()`.
+    // record. Read it via `GameEntity::miner_state(Some(record))`.
     /// Retired: the refinery VERA's old player return order pinned. The
     /// order is now gamemd's MEGAMISSION Enter on the refinery
     /// (`Command::MegaMission`), and nothing writes this; a save from before

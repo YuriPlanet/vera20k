@@ -593,6 +593,7 @@ pub(crate) fn prepare_presentation_manifest(
         sprite_atlas::prepare_sprite_atlas(
             gpu.device().limits().max_texture_dimension_2d,
             sim.entities(),
+            sim.has_any_miner(),
             asset_manager,
             pal,
             theater_ext,

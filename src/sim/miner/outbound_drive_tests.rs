@@ -284,7 +284,10 @@ fn spawn_stock_miner(
     assert!(entity.lifecycle.cell_marked());
     assert!(entity.seldom.in_logic_vector.is_member());
     assert!(sim.live_object_order_snapshot().contains(&id));
-    assert_eq!(entity.miner().expect("miner component").kind, expected_kind,);
+    assert_eq!(
+        sim.miner_of(entity).expect("miner component").kind,
+        expected_kind,
+    );
     assert_eq!(
         entity
             .locomotor
@@ -640,7 +643,10 @@ fn production_stock_harv_far_return_drive_uses_rule_profile() {
         .and_then(|l| l.selected_drive_runtime())
         .and_then(|r| r.retained())
         .expect("Drive runtime");
-    assert_eq!(entity.miner_state().unwrap(), MinerState::ReturnToRefinery);
+    assert_eq!(
+        entity.miner_state(sim.miner_of(entity)).unwrap(),
+        MinerState::ReturnToRefinery
+    );
     assert!(
         !entity.seldom.radio_contacts.contains(refinery_id),
         "beyond HarvesterTooFarDistance the return sends no HELLO"
@@ -764,7 +770,7 @@ fn production_stock_harv_far_return_preserves_existing_navcom_owner() {
         dock_entered_before,
     ) = {
         let entity = sim.substrate.entities.get(entity_id).expect("HARV");
-        let miner = entity.miner().expect("miner");
+        let miner = sim.miner_of(entity).expect("miner");
         (
             entity.navigation.nav_com(),
             entity
@@ -804,9 +810,12 @@ fn production_stock_harv_far_return_preserves_existing_navcom_owner() {
     advance(&mut sim, &oracle, &grid);
 
     let entity = sim.substrate.entities.get(entity_id).expect("HARV");
-    let miner = entity.miner().expect("miner");
+    let miner = sim.miner_of(entity).expect("miner");
     let timers_after = sim.substrate.entities.stage(entity_id).unwrap();
-    assert_eq!(entity.miner_state().unwrap(), MinerState::ReturnToRefinery);
+    assert_eq!(
+        entity.miner_state(sim.miner_of(entity)).unwrap(),
+        MinerState::ReturnToRefinery
+    );
     assert_eq!(entity.navigation.nav_com(), nav_before);
     assert_eq!(
         entity
@@ -945,7 +954,10 @@ fn production_harv_navcom_defers_removed_target_revalidation() {
 
     advance(&mut sim, &oracle, &grid);
     let entity = sim.substrate.entities.get(entity_id).expect("HARV");
-    assert_eq!(entity.miner_state().unwrap(), MinerState::SearchOre);
+    assert_eq!(
+        entity.miner_state(sim.miner_of(entity)).unwrap(),
+        MinerState::SearchOre
+    );
     assert_eq!(
         entity.navigation.nav_com(),
         Some(NavTargetRef::cell(original.0, original.1)),
@@ -1016,7 +1028,7 @@ fn cmin_full_close_return_warps_onto_the_pad_and_deposits() {
             assert_eq!(e.navigation.nav_com(), None);
             assert_eq!(e.seldom.radio_contacts.slot(0), Some(refinery_id));
         }
-        if e.miner().expect("miner comp").cargo.is_empty() {
+        if sim.miner_of(e).expect("miner comp").cargo.is_empty() {
             deposited_at = Some(tick);
             break;
         }
@@ -1042,7 +1054,7 @@ fn cmin_full_close_return_warps_onto_the_pad_and_deposits() {
         advance(&mut sim, &oracle, &grid);
     }
     let e = sim.substrate.entities.get(entity_id).expect("miner");
-    let m = e.miner().expect("miner comp");
+    let m = sim.miner_of(e).expect("miner comp");
     assert!(m.cargo.is_empty());
     assert!(!m.unload_active);
     assert!(
@@ -1051,11 +1063,11 @@ fn cmin_full_close_return_warps_onto_the_pad_and_deposits() {
     );
     assert!(
         matches!(
-            e.miner_state().expect("cursor"),
+            e.miner_state(sim.miner_of(e)).expect("cursor"),
             MinerState::SearchOre | MinerState::WaitNoOre
         ),
         "post-deposit cursor resumes harvest scheduling, got {:?}",
-        e.miner_state(),
+        e.miner_state(sim.miner_of(e)),
     );
 }
 
@@ -1063,7 +1075,7 @@ fn get_capacity(sim: &Simulation, entity_id: u64) -> u16 {
     sim.substrate
         .entities
         .get(entity_id)
-        .and_then(|entity| entity.miner())
+        .and_then(|entity| sim.miner_of(entity))
         .expect("miner")
         .capacity_bales
 }

@@ -1279,14 +1279,15 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                         count as u32,
                     );
                 }
+                let mut status_miner = None;
                 if actor.get("ore_bales").is_some() || actor.get("gem_bales").is_some() {
-                    crate::sim::arena_fixture::install_status_miner_cargo(
-                        &mut entity,
+                    status_miner = Some(crate::sim::arena_fixture::install_status_miner_cargo(
+                        &entity,
                         object,
                         rules,
                         actor["ore_bales"].as_u64().unwrap_or(0) as usize,
                         actor["gem_bales"].as_u64().unwrap_or(0) as usize,
-                    );
+                    ));
                 }
                 if let Some(stage) = actor["ammo_initialization"].as_str() {
                     let (initialized, current, pending) =
@@ -1300,7 +1301,12 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                         );
                     let result = &row["actor_results"][index];
                     assert_eq!(
-                        i64::from(entity.techno_pip_fill_level(object, rules, None)),
+                        i64::from(entity.techno_pip_fill_level(
+                            status_miner.as_ref(),
+                            object,
+                            rules,
+                            None
+                        )),
                         result["fill_count"].as_i64().unwrap(),
                     );
                     assert_eq!(

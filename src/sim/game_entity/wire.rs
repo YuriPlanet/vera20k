@@ -11,7 +11,6 @@ use crate::sim::combat::{Health, TarCom};
 use crate::sim::components::{NavigationState, Position};
 use crate::sim::entity_store::HotRow;
 use crate::sim::intern::InternedId;
-use crate::sim::miner::Miner;
 use crate::sim::mission::{MissionCom, MissionLeafState};
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::movement::tube_movement::LowBridgeTubeMovementState;
@@ -23,7 +22,7 @@ use crate::util::sparse::Sparse;
 
 use super::{
     BuildingPart, GameEntity, NamesUnread, RareEntityLinks, Seldom, emp, foot_air,
-    legacy_bomb_wire, legacy_manager_cache, legacy_slave_wire, voxel_recoil,
+    legacy_bomb_wire, legacy_manager_cache, legacy_miner_wire, legacy_slave_wire, voxel_recoil,
 };
 
 /// Borrowed wire view of a stored entity + its SoA [`HotRow`], preserving the
@@ -74,8 +73,12 @@ pub(in crate::sim) struct GameEntityWireRef<'a> {
     damage_fires: &'a Sparse<crate::sim::anim_class::DamageFires>,
     on_bridge: &'a crate::sim::movement::movement_bridge::OnBridge,
     animation: &'a Option<Animation>,
-    #[serde(skip_serializing_if = "legacy_manager_cache::absent")]
-    miner: &'a Option<Box<Miner>>,
+    #[serde(
+        rename = "miner",
+        skip_serializing_if = "legacy_miner_wire::absent",
+        serialize_with = "legacy_miner_wire::serialize"
+    )]
+    legacy_miner_wire: legacy_miner_wire::Slot,
     #[serde(
         rename = "slave_manager",
         skip_serializing_if = "legacy_slave_wire::absent",
@@ -182,7 +185,7 @@ impl<'a> GameEntityWireRef<'a> {
             damage_fires: &entity.damage_fires,
             on_bridge: &entity.on_bridge,
             animation: &entity.animation,
-            miner: &entity.miner,
+            legacy_miner_wire: legacy_miner_wire::Slot,
             legacy_slave_wire: legacy_slave_wire::Slot,
             cloak: &entity.cloak,
             stealth_ability: &entity.stealth_ability,
@@ -295,8 +298,12 @@ pub(in crate::sim) struct GameEntityWire {
     #[serde(default)]
     on_bridge: crate::sim::movement::movement_bridge::OnBridge,
     animation: Option<Animation>,
-    #[serde(default, deserialize_with = "legacy_manager_cache::deserialize")]
-    miner: Option<Box<Miner>>,
+    #[serde(
+        rename = "miner",
+        default,
+        deserialize_with = "legacy_miner_wire::deserialize"
+    )]
+    legacy_miner_wire: legacy_miner_wire::Slot,
     #[serde(
         rename = "slave_manager",
         default,
@@ -433,7 +440,7 @@ impl GameEntityWire {
             damage_fires: self.damage_fires,
             on_bridge: self.on_bridge,
             animation: self.animation,
-            miner: self.miner,
+            legacy_miner_wire: legacy_miner_wire::Slot,
             legacy_slave_wire: self.legacy_slave_wire,
             cloak: self.cloak,
             stealth_ability: self.stealth_ability,
