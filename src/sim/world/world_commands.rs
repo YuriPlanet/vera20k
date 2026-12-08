@@ -727,6 +727,16 @@ impl Simulation {
                 }
                 if let Some(event) = crate::sim::house_control::HouseControlRecord::decode(record) {
                     use crate::sim::house_control::HandOver;
+                    if !crate::sim::house_control::network_issuer_may(
+                        &self.session,
+                        &self.houses,
+                        sender,
+                        self.interner.key_id(command_owner),
+                        Some(usize::from(event.house)),
+                        event.sender,
+                    ) {
+                        return Err(CommandRefusal::Other);
+                    }
                     let handed = crate::sim::house_control::apply_house_control(
                         &mut self.session,
                         &mut self.houses,
@@ -761,6 +771,16 @@ impl Simulation {
                     return CommandRefusal::Other.unless(handed != HandOver::Refused);
                 }
                 if let Some(event) = crate::sim::house_control::AddHouseRecord::decode(record) {
+                    if !crate::sim::house_control::network_issuer_may(
+                        &self.session,
+                        &self.houses,
+                        sender,
+                        self.interner.key_id(command_owner),
+                        None,
+                        event.sender,
+                    ) {
+                        return Err(CommandRefusal::Other);
+                    }
                     return CommandRefusal::Other.unless(self.add_house(
                         event.country,
                         event.ally,

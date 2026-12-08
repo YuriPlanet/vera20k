@@ -210,14 +210,15 @@ pub(crate) fn press(
             } else {
                 -1
             };
-            // A country picked here; the record carries it to every peer.
+            // A playable stock country of the active edition, picked here;
+            // the record carries it to every peer.
             let nanos = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| d.subsec_nanos());
-            let all = crate::skirmish_launch::LaunchCountry::ALL;
+            let mut pick = crate::sim::rng::SimRng::new(u64::from(nanos));
             sim.encode_add_house_record(
                 owner,
-                all[nanos as usize % all.len()].raw_index(),
+                crate::skirmish_launch::LaunchCountry::draw_stock(&mut pick).raw_index(),
                 ally,
                 HouseControl::StockAi(HouseDifficulty::Normal),
                 -1,
@@ -230,11 +231,9 @@ pub(crate) fn press(
     log::info!("House control: {cell:?}");
     if let Some(runtime) = sim_runtime.write_sim(SimWrite::Command) {
         let tick = runtime.simulation.session().tick();
-        let _ = runtime
-            .simulation
-            .issue_local_command(crate::sim::command::CommandEnvelope::synchronized(
-                record, tick,
-            ));
+        let _ = runtime.simulation.issue_local_command(
+            crate::sim::command::CommandEnvelope::synchronized(record, tick),
+        );
     }
     true
 }

@@ -23,12 +23,15 @@ A House handed to the computer plays exactly as a computer House with that base 
 includes the original game's rule that every Construction Yard and factory of a computer House
 starts the House's current choice, so a House with several yards builds several of it at once.
 Whatever the old controller had in production is cancelled and refunded when the House changes
-between a player (or nobody) and the computer, so neither side builds the other's queue.
+between a player (or nobody) and the computer, so neither side builds the other's queue. A new
+AI level only changes the difficulty: the computer keeps its queue.
 
 ## In a network match
 
 Each change is an ordered command that every player's game runs at the same frame, like any
-order, so replays and saves keep it. Any player may change any House. A player whose House went
+order, so replays and saves keep it. A player may change only a House no other player
+commands (their own, the computer's or nobody's) and take only it for themselves; observers
+change nothing, and tournament games refuse both commands. A player whose House went
 to the AI or to nobody stays in the match: their game keeps time with the others, but their orders
 are dropped until they take a House again, and their leaving or resigning no longer touches the
 House they handed away. A player who leaves (or is lost) loses the House they play then, as in the

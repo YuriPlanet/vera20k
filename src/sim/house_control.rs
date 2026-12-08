@@ -35,7 +35,7 @@ use crate::sim::world::{FrameEffects, Simulation};
 
 /// VERA record for a control change: House index, control kind, control
 /// argument, sender. (0x33 and 0x34 are the TargetHouse and module-message
-/// records.)
+/// records; 0x35 and 0x36 stay free.)
 pub const VERA_HOUSE_CONTROL_OPCODE: u8 = 0x37;
 pub const VERA_HOUSE_CONTROL_PAYLOAD_LEN: u8 = 4;
 
@@ -44,9 +44,9 @@ pub const VERA_HOUSE_CONTROL_PAYLOAD_LEN: u8 = 4;
 pub const VERA_ADD_HOUSE_OPCODE: u8 = 0x38;
 pub const VERA_ADD_HOUSE_PAYLOAD_LEN: u8 = 6;
 
-/// The most Houses a match may hold after [`AddHouseRecord`]s; House indices
-/// stay below the sender map's mute bit.
-const MAX_HOUSES: usize = 120;
+/// The most Houses a match may hold after [`AddHouseRecord`]s: the per-House
+/// bit sets (cloak, firestorm, limpet and seen-by masks) hold 32.
+const MAX_HOUSES: usize = 32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HouseControl {
@@ -218,6 +218,39 @@ pub(crate) enum HandOver {
     FromComputer(InternedId),
 }
 
+/// Whether network sender `source`, whose record names `issuer`, may change
+/// what House index `target` (none: a new House) plays and hand it to
+/// `new_sender`. Offline (no lockstep) everything is the local player's.
+/// Online a record never runs in a tournament game or from an observer, may
+/// name only its own sender as the new player, and may change only a House
+/// no other player commands: its own, the computer's or nobody's.
+pub(crate) fn network_issuer_may(
+    session: &ScenarioSession,
+    houses: &Houses,
+    source: Option<i8>,
+    issuer: Option<InternedId>,
+    target: Option<usize>,
+    new_sender: i8,
+) -> bool {
+    let Some(source) = source.filter(|_| session.execution_topology().is_lockstep()) else {
+        return true;
+    };
+    if session.wol_tournament_game() || issuer.is_none_or(|house| session.is_observer_house(house))
+    {
+        return false;
+    }
+    if new_sender >= 0 && new_sender != source {
+        return false;
+    }
+    target.is_none_or(|target| {
+        !session
+            .network_sources(houses.order().len())
+            .any(|(other, house)| {
+                house == target && other != source && !session.sender_muted(other)
+            })
+    })
+}
+
 /// Execute a [`HouseControlRecord`] on the session's sender map and the
 /// House, as [`HandOver`] says.
 pub(crate) fn apply_house_control(
@@ -267,6 +300,12 @@ pub(crate) fn apply_house_control(
             } else {
                 HandOver::Done
             }
+        }
+        // The computer already plays it: only its difficulty changes, and
+        // its production and AI profile stay.
+        HouseControl::StockAi(difficulty) if was_computer => {
+            set_computer_difficulty(session, houses, interner, rules, owner, difficulty);
+            HandOver::Done
         }
         HouseControl::StockAi(difficulty) => {
             session.mute_senders_of(index, house_count, local_index);
@@ -349,13 +388,49 @@ fn make_house_computer(
     // PlayerControl is the local node's flag; a computer House has none,
     // so EventClass admission stays the same on every peer.
     house.assign_player_control(false);
-    house.set_difficulty(difficulty, &rules.general, biases, policy, array_index, frame);
+    house.set_difficulty(
+        difficulty,
+        &rules.general,
+        biases,
+        policy,
+        array_index,
+        frame,
+    );
     house.play_ai_profile(profile, rules, array_index, frame);
     if house.commander_uses_player_rules(policy) {
         house.set_difficulty_multipliers(HouseDifficulty::Normal, &rules.general, biases, policy);
     }
     house.stamp_computer_iq(rules.general.max_iq_levels);
     house.enable_ai_deploy_latches();
+}
+
+/// A computer House's new `difficulty`, as SetDifficulty writes it for its
+/// slot (`0x006882B9`).
+fn set_computer_difficulty(
+    session: &ScenarioSession,
+    houses: &mut Houses,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    owner: InternedId,
+    difficulty: HouseDifficulty,
+) {
+    let country = house_country_name(houses, interner, owner);
+    let array_index = houses.index_of(owner).unwrap_or(0) as i32;
+    let frame = session.binary_frame() as i32;
+    let policy = session.rule_policy();
+    let biases = rules.country_difficulty_biases(country.as_deref().unwrap_or(""));
+    let house = houses.get_mut(&owner).expect("checked House");
+    house.set_difficulty(
+        difficulty,
+        &rules.general,
+        biases,
+        policy,
+        array_index,
+        frame,
+    );
+    if house.commander_uses_player_rules(policy) {
+        house.set_difficulty_multipliers(HouseDifficulty::Normal, &rules.general, biases, policy);
+    }
 }
 
 fn house_country_name(
@@ -422,7 +497,10 @@ impl Simulation {
         else {
             return false;
         };
-        if self.houses.order().len() >= MAX_HOUSES {
+        // A country that sits matches out (MultiplayPassive) never joins.
+        if self.houses.order().len() >= MAX_HOUSES
+            || crate::sim::house_state::resolve_multiplay_passive(rules, Some(&country_name))
+        {
             return false;
         }
         let mut n = self.houses.order().len();

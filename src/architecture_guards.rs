@@ -692,9 +692,9 @@ fn engine_per_client_reads_have_pinned_callers() {
                 // A client module's message from an observer is dropped;
                 // each peer holds the same observer list from the room.
                 ("sim/ext_modules/messages.rs", 1),
-                // House control leaves an observer's House alone; each peer
-                // holds the same observer list.
-                ("sim/house_control.rs", 1),
+                // House control leaves an observer's House alone and refuses
+                // an observer's record; each peer holds the same observer list.
+                ("sim/house_control.rs", 2),
                 ("sim/scenario_session.rs", 1),
                 ("sim/score.rs", 1),
                 // The same offline command refuses a local observer.

@@ -277,12 +277,7 @@ fn a_house_handed_to_the_ai_builds_as_a_stock_computer_house() {
     let (mut stock, rules, stock_path, stock_owner, stock_yards) = three_yard_world(true);
     let (mut handed, _, handed_path, owner, yards) = three_yard_world(false);
     let record = handed
-        .encode_house_control_record(
-            owner,
-            0,
-            HouseControl::StockAi(HouseDifficulty::Normal),
-            -1,
-        )
+        .encode_house_control_record(owner, 0, HouseControl::StockAi(HouseDifficulty::Normal), -1)
         .unwrap();
     execute(&mut handed, &rules, record);
     assert_eq!(
@@ -407,4 +402,82 @@ fn a_hand_over_leaves_no_queue_of_the_old_controller() {
             "frame {frame}"
         );
     }
+}
+
+/// Online a record changes only what its sender may: a House no other
+/// player commands, with its own sender (or none) as the new player.
+/// Offline everything is the local player's.
+#[test]
+fn online_a_player_changes_only_houses_no_other_player_commands() {
+    let rules = arena_rules("");
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
+    let russians = sim.interner.get("Russians").unwrap();
+    let americans = sim.interner.get("Americans").unwrap();
+    sim.houses.get_mut(&russians).unwrap().make_human();
+    sim.session
+        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Wol);
+    sim.session.install_network_timing(10);
+    sim.session
+        .install_network_command_timing(0, std::num::NonZeroU8::new(1).unwrap(), [0, 1]);
+    let (r, a) = (
+        sim.houses.index_of(russians).unwrap(),
+        sim.houses.index_of(americans).unwrap(),
+    );
+    let (r_sender, a_sender) = (i8::try_from(r).unwrap(), i8::try_from(a).unwrap());
+    let may = |sim: &Simulation, source, issuer, target, new_sender| {
+        network_issuer_may(&sim.session, &sim.houses, source, issuer, target, new_sender)
+    };
+    // Offline: anything.
+    assert!(may(&sim, None, Some(americans), Some(r), 5));
+    // Its own House, with no new player or itself.
+    assert!(may(&sim, Some(a_sender), Some(americans), Some(a), -1));
+    assert!(may(&sim, Some(a_sender), Some(americans), Some(a), a_sender));
+    // Not the other player's House, and never another sender as the player.
+    assert!(!may(&sim, Some(a_sender), Some(americans), Some(r), -1));
+    assert!(!may(&sim, Some(a_sender), Some(americans), Some(a), r_sender));
+    // Once the other player's House is the computer's, it may take it.
+    assert!(
+        apply_house_control(
+            &mut sim.session,
+            &mut sim.houses,
+            &sim.interner,
+            &rules,
+            r as u8,
+            HouseControl::StockAi(HouseDifficulty::Easy),
+            -1,
+        ) != HandOver::Refused
+    );
+    assert!(may(&sim, Some(a_sender), Some(americans), Some(r), a_sender));
+    // A new House is anyone's to add.
+    assert!(may(&sim, Some(a_sender), Some(americans), None, -1));
+}
+
+/// A House the computer already plays only changes its difficulty: its
+/// queue stays, and nothing is refunded.
+#[test]
+fn a_new_ai_level_keeps_the_computers_queue() {
+    let (mut sim, rules, path, owner, yards) = three_yard_world(true);
+    for _ in 0..20 {
+        sim.advance_tick(&[], Some(&rules), Some(&path), None, 67);
+    }
+    let before = production_state(&sim, owner, &yards);
+    assert!(before.1 > 0, "the computer builds");
+    // `Done`: its caller abandons no factory and hands over no base.
+    assert_eq!(
+        apply_house_control(
+            &mut sim.session,
+            &mut sim.houses,
+            &sim.interner,
+            &rules,
+            0,
+            HouseControl::StockAi(HouseDifficulty::Hard),
+            -1,
+        ),
+        HandOver::Done
+    );
+    assert_eq!(
+        sim.house_control(owner),
+        Some(HouseControl::StockAi(HouseDifficulty::Hard))
+    );
+    assert_eq!(production_state(&sim, owner, &yards), before);
 }

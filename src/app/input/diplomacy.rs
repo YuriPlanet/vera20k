@@ -198,7 +198,6 @@ pub(crate) struct ResolvedRows {
     pub chat_header: bool,
 }
 
-
 /// The rows, named and coloured as the score rows are.
 pub(crate) fn resolve_rows(
     sim: &Simulation,
@@ -545,12 +544,12 @@ pub(super) fn pointer(
         );
         if let vera20k_gui::InputEvent::PointerDown { x, y, .. } = event
             && super::house_control::press(
-            &mut match_state.sim_runtime,
-            &mut match_state.match_presentation.house_control_requests,
-            &layout,
-            &view,
-            (x, y),
-        )
+                &mut match_state.sim_runtime,
+                &mut match_state.match_presentation.house_control_requests,
+                &layout,
+                &view,
+                (x, y),
+            )
         {
             play_ui_sounds(
                 crate::app::shell_rules::active_rules(
