@@ -871,6 +871,7 @@ fn refresh_projection(
         left_sw_plan.0,
         left_sw_plan.1,
         left_sw_plan.2,
+        settings.left_support_power_numbers(),
     );
 }
 

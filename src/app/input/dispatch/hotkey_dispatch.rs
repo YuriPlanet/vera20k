@@ -1668,6 +1668,10 @@ pub(super) fn press_super_weapon_slot(
             }
         }
         super::superweapon_cameo::SuperWeaponClick::Target => {
+            match_state
+                .input
+                .armed_super_weapon_building
+                .arm(section, building_id);
             queue_selection_snapshot_command(
                 platform,
                 renderer,
@@ -1701,16 +1705,22 @@ pub(super) fn press_super_weapon_slot(
             }
         }
         super::superweapon_cameo::SuperWeaponClick::Launch(sw_type_id) => {
+            match_state.input.armed_super_weapon_building.clear();
             if let Some(owner) = preferred_command_owner(&match_state.sim_runtime) {
-                crate::app::input::commands::queue_super_weapon_click(
+                crate::app::input::commands::queue_super_weapon_click_from_building(
                     match_state,
                     &owner,
                     sw_type_id,
+                    building_id,
                     (0, 0),
                 );
             }
         }
-        _ => {}
+        _ => {
+            if right {
+                match_state.input.armed_super_weapon_building.clear();
+            }
+        }
     }
     if ares
         && click == super::superweapon_cameo::SuperWeaponClick::Refused

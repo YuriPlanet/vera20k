@@ -1263,10 +1263,14 @@ pub enum LauncherCheckboxId {
     /// unlimited multi-column left sidebar (`[VERA] LeftSupportPowerBar=`),
     /// under `ExperimentalMaster`.
     LeftSupportPowerBar,
+    /// Experimental: shows `#1..#N` silo index badges on multi-building
+    /// superweapon slots in the Left Support Powers bar
+    /// (`[VERA] LeftSupportPowerNumbers=`), default off.
+    LeftSupportPowerNumbers,
 }
 
 impl LauncherCheckboxId {
-    pub const COUNT: usize = Self::LeftSupportPowerBar as usize + 1;
+    pub const COUNT: usize = Self::LeftSupportPowerNumbers as usize + 1;
 
     /// Whether the box is an experimental feature under `ExperimentalMaster`.
     pub const fn is_experimental(self) -> bool {
@@ -1274,7 +1278,10 @@ impl LauncherCheckboxId {
         if matches!(self, Self::TouchHudCompactDrawers) {
             return true;
         }
-        matches!(self, Self::SidebarSixTabs | Self::LeftSupportPowerBar)
+        matches!(
+            self,
+            Self::SidebarSixTabs | Self::LeftSupportPowerBar | Self::LeftSupportPowerNumbers
+        )
     }
 
     /// Whether a toggle publishes: retail's three apply with the accepted
@@ -1523,6 +1530,11 @@ pub const ROWS: &[Row] = {
             Experimental,
             List(LeftSupportPowerScale),
             "LeftSupportPowerScale"
+        ),
+        row!(
+            Experimental,
+            Checkbox(LeftSupportPowerNumbers),
+            "LeftSupportPowerNumbers"
         ),
         // The caption is the in-game menu's own; the help retail's for the Game
         // Options speed slider.
@@ -2193,7 +2205,13 @@ impl OptionsDialogState {
             return self.values[LauncherCheckboxId::ExperimentalMaster]
                 && self.values[LauncherCheckboxId::SidebarSixTabs];
         }
-        !id.is_experimental() || self.values[LauncherCheckboxId::ExperimentalMaster]
+        match id {
+            LauncherCheckboxId::LeftSupportPowerNumbers => {
+                self.values[LauncherCheckboxId::ExperimentalMaster]
+                    && self.values[LauncherCheckboxId::LeftSupportPowerBar]
+            }
+            _ => !id.is_experimental() || self.values[LauncherCheckboxId::ExperimentalMaster],
+        }
     }
 
     /// Whether a list takes clicks: the Left Support Powers sidebar's sub-lists
@@ -2570,19 +2588,25 @@ mod tests {
             state.checkbox_enabled(C::SmoothSidebar),
             "other boxes stay live"
         );
-        // Left Support Powers bar follows the master switch, and its two
-        // sub-lists require both the master switch and the left bar box.
+        // Left Support Powers bar follows the master switch, and its sub-controls
+        // require both the master switch and the left bar box.
         assert!(!state.checkbox_enabled(C::LeftSupportPowerBar));
+        assert!(!state.checkbox_enabled(C::LeftSupportPowerNumbers));
         assert!(!state.combo_enabled(LauncherComboId::LeftSupportPowerLayout));
         assert!(!state.combo_enabled(LauncherComboId::LeftSupportPowerScale));
         state.set_checkbox(C::ExperimentalMaster, true);
         assert!(state.checkbox_enabled(C::LeftSupportPowerBar));
+        assert!(!state.checkbox_enabled(C::LeftSupportPowerNumbers));
         assert!(!state.combo_enabled(LauncherComboId::LeftSupportPowerLayout));
         state.set_checkbox(C::LeftSupportPowerBar, true);
+        assert!(state.checkbox_enabled(C::LeftSupportPowerNumbers));
         assert!(state.combo_enabled(LauncherComboId::LeftSupportPowerLayout));
         assert!(state.combo_enabled(LauncherComboId::LeftSupportPowerScale));
+        state.set_checkbox(C::LeftSupportPowerNumbers, true);
         state.set_checkbox(C::ExperimentalMaster, false);
         assert!(state.shell_checkbox_checked(C::LeftSupportPowerBar));
+        assert!(state.shell_checkbox_checked(C::LeftSupportPowerNumbers));
+        assert!(!state.checkbox_enabled(C::LeftSupportPowerNumbers));
         assert!(!state.combo_enabled(LauncherComboId::LeftSupportPowerLayout));
     }
 

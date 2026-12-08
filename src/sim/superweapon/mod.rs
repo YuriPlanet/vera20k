@@ -869,6 +869,64 @@ impl SuperWeaponInstance {
         self.charge_owner
     }
 
+    /// Whether `building` currently holds a ready shot on this Super.
+    /// When the Super does not track per-building charges, falls back to
+    /// `self.is_ready`.
+    pub(super) fn is_building_ready(&self, building: u64) -> bool {
+        if self.charge_owner.is_none() && self.building_charges.is_empty() {
+            return self.is_ready;
+        }
+        if self.charge_owner == Some(building) {
+            return self.is_ready;
+        }
+        self.building_charges
+            .iter()
+            .find(|charge| charge.building == building)
+            .is_some_and(|charge| charge.left <= 0)
+    }
+
+    /// Promote a specific ready provider `building` into `charge_owner` right
+    /// before launching so `launch_from_silo`, `release_super_anim`, and
+    /// `next_recharge` fire and reset THAT building rather than whichever silo
+    /// happened to hold the primary timer. Returns `false` if `building` is
+    /// missing or still recharging.
+    pub(super) fn focus_ready_building_for_fire(
+        &mut self,
+        building: u64,
+        current_frame: i32,
+    ) -> bool {
+        if self.charge_owner.is_none() && self.building_charges.is_empty() {
+            return true;
+        }
+        if self.charge_owner == Some(building) {
+            return self.is_ready;
+        }
+        let Some(index) = self
+            .building_charges
+            .iter()
+            .position(|charge| charge.building == building && charge.left <= 0)
+        else {
+            return false;
+        };
+        let old_owner = self.charge_owner;
+        let old_left = if self.is_ready {
+            0
+        } else {
+            self.charge_remaining(current_frame).max(0)
+        };
+        let chosen = self.building_charges.remove(index);
+        if let Some(prev) = old_owner {
+            self.building_charges.push(BuildingCharge {
+                building: prev,
+                left: old_left,
+            });
+        }
+        self.charge_owner = Some(chosen.building);
+        self.is_ready = true;
+        self.store_charge_frames(0, current_frame);
+        true
+    }
+
     /// Store `left` frames in the native timer, keeping a stopped timer
     /// stopped (a hold keeps all of it).
     fn store_charge_frames(&mut self, left: i32, current_frame: i32) {
@@ -3267,12 +3325,7 @@ pub(crate) fn step_owned_supers_walk(
     if let Some(selection) = walk.paid_before
         && super_weapons.paid_selection(walk.owner) != Some(selection)
     {
-        Simulation::release_super_anim(
-            substrate,
-            super_weapons,
-            walk.owner,
-            selection.source,
-        );
+        Simulation::release_super_anim(substrate, super_weapons, walk.owner, selection.source);
         sounds.emit(SimSoundEvent::SuperWeaponStatusChanged {
             owner: walk.owner,
             sw_type: selection.destination,

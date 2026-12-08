@@ -884,7 +884,11 @@ fn in_game_regions(
                             .map_or(0, |super_type| super_type.money_amount);
                         let money_format =
                             strings.table().map(|csf| csf.text(CAMEO_TIP_MONEY_FORMAT));
-                        let label = left_sw_bar_tip_label(&entry.display_name, entry.silo_index);
+                        let silo = left_bar
+                            .show_silo_numbers()
+                            .then_some(entry.silo_index)
+                            .flatten();
+                        let label = left_sw_bar_tip_label(&entry.display_name, silo);
                         superweapon_money_tip(money_format.as_deref(), &label, amount)
                     })
                 };

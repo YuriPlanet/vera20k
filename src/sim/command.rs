@@ -557,6 +557,11 @@ pub const VERA_MODULE_MESSAGE_OPCODE: u8 = 0x34;
 pub const VERA_MODULE_MESSAGE_PAYLOAD_LEN: u8 = 2 + MODULE_MESSAGE_BYTES as u8;
 /// The largest message (RFC 0001 15.4).
 pub const MODULE_MESSAGE_BYTES: usize = vera20k_wasm_ext::MAX_MESSAGE_BYTES;
+/// VERA-only: `SPECIAL_PLACE` scoped to a specific provider building id for
+/// `SuperWeaponPerBuilding=yes` silos (`[`SuperBuildingPlaceRecord`]`).
+pub const VERA_SILO_SUPER_OPCODE: u8 = 0x35;
+/// Layout: `type_index:i32, building_id:i32, cell:i16x2` (12 bytes).
+pub const VERA_SILO_SUPER_PAYLOAD_LEN: u8 = 12;
 
 /// Original byte table8208EC, indexed by the 47 Event opcodes (0..2E).
 /// RESPONSE_TIME1B starts at Event+0D; ADDPLAYER1F carries external storage.
@@ -577,6 +582,7 @@ pub(crate) fn event_body_len(opcode: u8) -> Option<u8> {
         VERA_CYCLE_PRODUCER_OPCODE => Some(VERA_CYCLE_PRODUCER_PAYLOAD_LEN),
         TARGET_HOUSE_OPCODE => Some(TARGET_HOUSE_PAYLOAD_LEN),
         VERA_MODULE_MESSAGE_OPCODE => Some(VERA_MODULE_MESSAGE_PAYLOAD_LEN),
+        VERA_SILO_SUPER_OPCODE => Some(VERA_SILO_SUPER_PAYLOAD_LEN),
         // Ares 3.0 1006A130: TrenchRedirectClick (0x60) carries 10 bytes. Only
         // a game Ares plays in raises one (`context_order`'s trench Enter).
         ARES_TRENCH_REDIRECT_OPCODE => Some(ARES_TRENCH_REDIRECT_PAYLOAD_LEN),
@@ -605,6 +611,7 @@ impl TargetHouseRecord {
                 | PLACE_OPCODE
                 | SpecialPlaceRecord::OPCODE
                 | VERA_PAID_SUPER_OPCODE
+                | VERA_SILO_SUPER_OPCODE
                 | VERA_CYCLE_PRODUCER_OPCODE
         )
         .then(|| event_body_len(opcode))
@@ -725,6 +732,42 @@ impl SpecialPlaceRecord {
             cell: (
                 i16::from_le_bytes(record.payload_field::<4, 2>()),
                 i16::from_le_bytes(record.payload_field::<6, 2>()),
+            ),
+        })
+    }
+}
+
+/// VERA per-building `SPECIAL_PLACE` transport (`VERA_SILO_SUPER_OPCODE` 0x35).
+/// Names a specific provider building so multi-silo `SuperWeaponPerBuilding=yes`
+/// clicks fire and recharge the exact silo the player selected.
+/// Layout: `type_index:i32, building_id:i32, cell:i16x2`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SuperBuildingPlaceRecord {
+    pub house_id: i8,
+    pub frame: i32,
+    pub type_index: i32,
+    pub building_id: i32,
+    pub cell: (i16, i16),
+}
+impl SuperBuildingPlaceRecord {
+    pub const OPCODE: u8 = VERA_SILO_SUPER_OPCODE;
+    pub fn encode(self) -> Result<CommandRecord, CommandRecordError> {
+        let mut payload = [0; VERA_SILO_SUPER_PAYLOAD_LEN as usize];
+        payload[0..4].copy_from_slice(&self.type_index.to_le_bytes());
+        payload[4..8].copy_from_slice(&self.building_id.to_le_bytes());
+        payload[8..10].copy_from_slice(&self.cell.0.to_le_bytes());
+        payload[10..12].copy_from_slice(&self.cell.1.to_le_bytes());
+        CommandRecord::encode(Self::OPCODE, i32::from(self.house_id), self.frame, &payload)
+    }
+    pub fn decode(record: &CommandRecord) -> Option<Self> {
+        (record.opcode() == Self::OPCODE).then(|| Self {
+            house_id: record.house_id(),
+            frame: record.frame_stamp(),
+            type_index: i32::from_le_bytes(record.payload_field::<0, 4>()),
+            building_id: i32::from_le_bytes(record.payload_field::<4, 4>()),
+            cell: (
+                i16::from_le_bytes(record.payload_field::<8, 2>()),
+                i16::from_le_bytes(record.payload_field::<10, 2>()),
             ),
         })
     }
@@ -1781,6 +1824,15 @@ pub enum Command {
         target_rx: u16,
         target_ry: u16,
     },
+    /// Fire a `SuperWeaponPerBuilding=yes` superweapon from a specific ready
+    /// provider building (`building_id`), launching and recharging that silo
+    /// rather than whichever silo currently holds `charge_owner`.
+    LaunchSuperWeaponFromBuilding {
+        sw_type_id: InternedId,
+        building_id: u64,
+        target_rx: u16,
+        target_ry: u16,
+    },
     /// Toggle an infantry unit's deploy-fire state.
     ///
     /// Three transitions:
@@ -1942,7 +1994,8 @@ impl Command {
             Self::QueueProduction { type_id }
             | Self::PlaceReadyBuilding { type_id, .. }
             | Self::CancelProductionByType { type_id, .. } => [Some(*type_id), None],
-            Self::LaunchSuperWeapon { sw_type_id, .. } => [Some(*sw_type_id), None],
+            Self::LaunchSuperWeapon { sw_type_id, .. }
+            | Self::LaunchSuperWeaponFromBuilding { sw_type_id, .. } => [Some(*sw_type_id), None],
             Self::CompletePaidSuperWeapon { selection, .. }
             | Self::CancelPaidSuperWeapon { selection }
             | Self::BeginPaidSuperWeapon { selection, .. } => {
@@ -2025,6 +2078,7 @@ impl Command {
             | Self::CaptureBuilding { .. }
             | Self::PlantC4 { .. }
             | Self::LaunchSuperWeapon { .. }
+            | Self::LaunchSuperWeaponFromBuilding { .. }
             | Self::ToggleInfantryDeploy { .. }
             | Self::ForceAttackCell { .. }
             | Self::SellWallAtCell { .. }

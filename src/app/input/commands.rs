@@ -880,23 +880,38 @@ pub(crate) fn launch_super_weapon_at_cell(
     let Some(owner) = preferred_command_owner(&match_state.sim_runtime) else {
         return;
     };
+    let source_building_id = match_state
+        .input
+        .armed_super_weapon_building
+        .take_for(section);
     let sw_type_id = intern_in_sim(&mut match_state.sim_runtime, section);
-    queue_super_weapon_click(match_state, &owner, sw_type_id, (rx, ry));
+    queue_super_weapon_click_from_building(
+        match_state,
+        &owner,
+        sw_type_id,
+        source_building_id,
+        (rx, ry),
+    );
     log::info!(
-        "SuperWeapon launch queued: owner={} section={} cell=({}, {}) issue_frame=current",
+        "SuperWeapon launch queued: owner={} section={} building={:?} cell=({}, {}) issue_frame=current",
         owner,
         section,
+        source_building_id,
         rx,
         ry
     );
 }
 
-/// Paid source/final clicks use explicit extension commands. Stock commands
-/// and native capture payloads are unchanged.
-pub(crate) fn queue_super_weapon_click(
+/// Queue a superweapon click optionally scoped to a specific provider building
+/// (`SuperWeaponPerBuilding=yes`), falling back to native `LaunchSuperWeapon`
+/// whenever no building was selected or the superweapon uses a single shared
+/// house timer. Paid source/final clicks use explicit extension commands; stock
+/// commands and native capture payloads are unchanged.
+pub(crate) fn queue_super_weapon_click_from_building(
     match_state: &mut MatchState,
     owner: &str,
     sw_type_id: InternedId,
+    source_building_id: Option<u64>,
     cell: (u16, u16),
 ) {
     let Some(runtime) = match_state.sim_runtime.runtime() else {
@@ -906,9 +921,14 @@ pub(crate) fn queue_super_weapon_click(
     let Some(owner_id) = sim.interner().get(owner) else {
         return;
     };
-    let Some(command) =
-        super_weapon_click_command(sim, &runtime.resources.rules, owner_id, sw_type_id, cell)
-    else {
+    let Some(command) = super_weapon_click_command(
+        sim,
+        &runtime.resources.rules,
+        owner_id,
+        sw_type_id,
+        source_building_id,
+        cell,
+    ) else {
         return;
     };
     try_schedule_command(match_state, owner, command);
@@ -919,6 +939,7 @@ fn super_weapon_click_command(
     rules: &crate::rules::ruleset::RuleSet,
     owner_id: InternedId,
     sw_type_id: InternedId,
+    source_building_id: Option<u64>,
     cell: (u16, u16),
 ) -> Option<Command> {
     let ticket = sim
@@ -939,6 +960,18 @@ fn super_weapon_click_command(
         }
         Command::BeginPaidSuperWeapon {
             selection,
+            target_rx: cell.0,
+            target_ry: cell.1,
+        }
+    } else if let Some(building_id) = source_building_id.filter(|_| {
+        sim.super_weapons()
+            .get(&owner_id)
+            .and_then(|supers| supers.get(&sw_type_id))
+            .is_some_and(|inst| inst.charge_owner().is_some())
+    }) {
+        Command::LaunchSuperWeaponFromBuilding {
+            sw_type_id,
+            building_id,
             target_rx: cell.0,
             target_ry: cell.1,
         }
@@ -1410,6 +1443,7 @@ pub(super) fn schedule_rules_command_in_sim(
             rules,
         )?),
         Command::LaunchSuperWeapon { .. }
+        | Command::LaunchSuperWeaponFromBuilding { .. }
         | Command::BeginPaidSuperWeapon { .. }
         | Command::CompletePaidSuperWeapon { .. }
         | Command::CancelPaidSuperWeapon { .. } => {

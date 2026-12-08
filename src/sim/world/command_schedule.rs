@@ -1566,6 +1566,7 @@ impl Simulation {
                 && matches!(
                     cmd.payload,
                     Command::LaunchSuperWeapon { .. }
+                        | Command::LaunchSuperWeaponFromBuilding { .. }
                         | Command::CompletePaidSuperWeapon { .. }
                         | Command::BeginPaidSuperWeapon { .. }
                 )

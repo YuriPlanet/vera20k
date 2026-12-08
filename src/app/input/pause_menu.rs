@@ -302,7 +302,8 @@ fn run_options_page(
                         | LauncherCheckboxId::SmoothSidebar
                         | LauncherCheckboxId::ExperimentalMaster
                         | LauncherCheckboxId::SidebarSixTabs
-                        | LauncherCheckboxId::LeftSupportPowerBar,
+                        | LauncherCheckboxId::LeftSupportPowerBar
+                        | LauncherCheckboxId::LeftSupportPowerNumbers,
                     _
                 )
         )

@@ -62,6 +62,7 @@ pub(crate) struct LeftSwRuntimeEntry {
 /// interact through explicit transitions and queries.
 pub(crate) struct LeftSwBarState {
     expanded: bool,
+    show_silo_numbers: bool,
     layout: LeftSwBarLayout,
     entries: Vec<LeftSwRuntimeEntry>,
     claimed: HashSet<String>,
@@ -72,6 +73,7 @@ impl Default for LeftSwBarState {
     fn default() -> Self {
         Self {
             expanded: true,
+            show_silo_numbers: false,
             layout: LeftSwBarLayout::default(),
             entries: Vec::new(),
             claimed: HashSet::new(),
@@ -84,6 +86,7 @@ impl LeftSwBarState {
     /// Reset state for a newly loaded match.
     pub(crate) fn reset(&mut self) {
         self.expanded = true;
+        self.show_silo_numbers = false;
         self.layout = LeftSwBarLayout::default();
         self.entries.clear();
         self.claimed.clear();
@@ -91,22 +94,29 @@ impl LeftSwBarState {
 
     /// Clear active geometry when disabled or when no local house is active.
     pub(crate) fn clear_plan(&mut self) {
+        self.show_silo_numbers = false;
         self.layout = LeftSwBarLayout::default();
         self.entries.clear();
         self.claimed.clear();
     }
 
-    /// Install the newly computed layout, slot entries, and claimed superweapon
-    /// section ids.
+    /// Install the newly computed layout, slot entries, claimed superweapon
+    /// section ids, and whether `#1..#N` silo index badges are shown.
     pub(crate) fn set_plan(
         &mut self,
         layout: LeftSwBarLayout,
         entries: Vec<LeftSwRuntimeEntry>,
         claimed: HashSet<String>,
+        show_silo_numbers: bool,
     ) {
+        self.show_silo_numbers = show_silo_numbers;
         self.layout = layout;
         self.entries = entries;
         self.claimed = claimed;
+    }
+
+    pub(crate) fn show_silo_numbers(&self) -> bool {
+        self.show_silo_numbers
     }
 
     pub(crate) fn claims_type(&self, type_id: &str) -> bool {
@@ -661,7 +671,7 @@ pub(crate) struct LeftSwBuildParams<'a> {
     pub(crate) active: bool,
     pub(crate) theme: SidebarTheme,
     /// Optional Ares `[Side] ToolTipColor=` RGB tint for 4th+ custom mod sides
-    /// (`side_index >= 3`, e.g. Mental Omega Foehn), keeping hand-tuned
+    /// (`side_index >= 3`, Ares extension-platform factions), keeping hand-tuned
     /// palettes for Allied / Soviet / Yuri (`0..=2`).
     pub(crate) custom_side_tint: Option<[f32; 3]>,
     pub(crate) cursor: (f32, f32),
@@ -908,8 +918,10 @@ pub(crate) fn build_instances(
                     );
                 }
 
-                // Multi-silo `#1..#N` badge in bottom-right corner (1-building-1-slot).
-                if let Some(silo_idx) = entry.silo_index {
+                // Multi-silo `#1..#N` badge in bottom-right corner (opt-in, default off).
+                if bar.show_silo_numbers
+                    && let Some(silo_idx) = entry.silo_index
+                {
                     let tag = format!("#{silo_idx}");
                     let badge_h = (font.cell_height() + 2.0).min(slot.h * 0.45);
                     let badge_w = ((font.text_width(&tag) as f32) + 6.0).clamp(18.0, slot.w * 0.65);

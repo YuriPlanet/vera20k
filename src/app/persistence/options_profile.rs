@@ -489,6 +489,10 @@ pub(crate) struct RetailOptionsProfile {
     /// `[VERA] LeftSupportPowerScale=`: `75` (default) or `100` percent cameo
     /// scale for the experimental left support powers sidebar.
     left_support_power_scale: LeftSupportPowerScale,
+    /// `[VERA] LeftSupportPowerNumbers=`: show `#1..#N` silo index badges on
+    /// multi-silo slots in the experimental left support powers sidebar.
+    /// Default off.
+    left_support_power_numbers: bool,
 }
 
 /// The two process-start products obtained from one physical `VERA.INI`
@@ -609,6 +613,7 @@ impl Default for RetailOptionsProfile {
             left_support_power_bar: false,
             left_support_power_layout: LeftSupportPowerLayout::default(),
             left_support_power_scale: LeftSupportPowerScale::default(),
+            left_support_power_numbers: false,
         }
     }
 }
@@ -625,7 +630,7 @@ pub(crate) struct FormattedProfileSections {
     pub(crate) audio: [(&'static str, String); 7],
     pub(crate) network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
-    pub(crate) vera: [(&'static str, String); 67],
+    pub(crate) vera: [(&'static str, String); 68],
 }
 
 impl RetailOptionsLoad {
@@ -959,6 +964,8 @@ impl RetailOptionsProfile {
                 "LeftSupportPowerScale",
                 self.left_support_power_scale.ini_value(),
             ));
+            self.left_support_power_numbers =
+                vera.read_bool("LeftSupportPowerNumbers", self.left_support_power_numbers);
             // Absent keeps the current value; a value this build does not know
             // reads as the native rule instead of hiding the original strip.
             self.health_bars = crate::ui::main_menu_dialogs::options::HealthBarMode::from_ini_value(
@@ -1248,6 +1255,10 @@ impl RetailOptionsProfile {
                 (
                     "LeftSupportPowerScale",
                     self.left_support_power_scale.ini_value().to_string(),
+                ),
+                (
+                    "LeftSupportPowerNumbers",
+                    format_bool(self.left_support_power_numbers).to_string(),
                 ),
                 (
                     "TerrainDeformation",
@@ -1725,6 +1736,10 @@ impl RetailOptionsProfile {
         self.left_support_power_scale
     }
 
+    pub(crate) fn left_support_power_numbers(&self) -> bool {
+        self.left_support_power_numbers
+    }
+
     /// Whether an Options page box shows ticked from the profile: false for
     /// Full Screen and the FPS readout, which it does not store.
     pub(crate) fn box_ticked(&self, id: LauncherCheckboxId) -> bool {
@@ -1833,6 +1848,7 @@ macro_rules! stored_box {
             C::ExperimentalMaster => $($borrow)+ $profile.experimental_master,
             C::SidebarSixTabs => $($borrow)+ $profile.sidebar_six_tabs,
             C::LeftSupportPowerBar => $($borrow)+ $profile.left_support_power_bar,
+            C::LeftSupportPowerNumbers => $($borrow)+ $profile.left_support_power_numbers,
         })
     }};
 }
@@ -3427,11 +3443,14 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
             defaults.left_support_power_scale(),
             LeftSupportPowerScale::Compact75
         );
+        assert!(!defaults.left_support_power_numbers());
         let mut profile = read(
             b"[VERA]\nExperimentalMaster=no\nLeftSupportPowerBar=yes\n\
-              LeftSupportPowerLayout=flow\nLeftSupportPowerScale=100\n",
+              LeftSupportPowerLayout=flow\nLeftSupportPowerScale=100\n\
+              LeftSupportPowerNumbers=yes\n",
         );
         assert!(profile.left_support_power_bar, "the box keeps its tick");
+        assert!(profile.left_support_power_numbers());
         assert!(!profile.effective_left_sw_bar(), "the master switch is off");
         assert_eq!(
             profile.left_support_power_layout(),
@@ -3444,6 +3463,7 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         profile.experimental_master = true;
         let reloaded = read(&profile.transform_settings(b""));
         assert!(reloaded.effective_left_sw_bar());
+        assert!(reloaded.left_support_power_numbers());
         assert_eq!(
             reloaded.left_support_power_layout(),
             LeftSupportPowerLayout::Flow

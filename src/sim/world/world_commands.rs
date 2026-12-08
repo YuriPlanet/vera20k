@@ -2255,6 +2255,7 @@ impl Simulation {
                 .result()
             }
             Command::LaunchSuperWeapon { .. }
+            | Command::LaunchSuperWeaponFromBuilding { .. }
             | Command::CompletePaidSuperWeapon { .. }
             | Command::CancelPaidSuperWeapon { .. }
             | Command::BeginPaidSuperWeapon { .. } => {
@@ -2319,7 +2320,8 @@ impl Simulation {
         frame_effects: &mut FrameEffects<'_>,
     ) -> Result<(), CommandRefusal> {
         let sw_type = match command {
-            Command::LaunchSuperWeapon { sw_type_id, .. } => Some(*sw_type_id),
+            Command::LaunchSuperWeapon { sw_type_id, .. }
+            | Command::LaunchSuperWeaponFromBuilding { sw_type_id, .. } => Some(*sw_type_id),
             Command::CompletePaidSuperWeapon { selection, .. } => Some(selection.destination),
             Command::BeginPaidSuperWeapon { selection, .. } => Some(selection.source),
             _ => None,
@@ -2335,11 +2337,26 @@ impl Simulation {
                     rules,
                     owner,
                     *sw_type_id,
+                    None,
                     (*target_rx, *target_ry),
                     overlay_registry,
                     frame_effects,
                 )
             }
+            Command::LaunchSuperWeaponFromBuilding {
+                sw_type_id,
+                building_id,
+                target_rx,
+                target_ry,
+            } => self.place_super_weapon(
+                rules,
+                owner,
+                *sw_type_id,
+                Some(*building_id),
+                (*target_rx, *target_ry),
+                overlay_registry,
+                frame_effects,
+            ),
             Command::CompletePaidSuperWeapon {
                 selection,
                 target_rx,
@@ -2348,6 +2365,7 @@ impl Simulation {
                 rules,
                 owner,
                 selection.destination,
+                None,
                 (*target_rx, *target_ry),
                 overlay_registry,
                 frame_effects,
@@ -2372,6 +2390,7 @@ impl Simulation {
                 rules,
                 owner,
                 selection.source,
+                None,
                 (*target_rx, *target_ry),
                 overlay_registry,
                 frame_effects,

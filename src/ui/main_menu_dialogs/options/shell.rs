@@ -2163,9 +2163,15 @@ mod tests {
             let scale_combo = layout
                 .combo_rect(LauncherComboId::LeftSupportPowerScale)
                 .unwrap();
+            let numbers = layout
+                .checkbox_rect(LauncherCheckboxId::LeftSupportPowerNumbers)
+                .unwrap();
             assert!(disjoint(bar, layout_combo));
             assert!(disjoint(bar, scale_combo));
             assert!(disjoint(layout_combo, scale_combo));
+            assert!(disjoint(layout_combo, numbers));
+            assert!(disjoint(scale_combo, numbers));
+            assert!(numbers.y + numbers.h <= layout.status_help.y);
 
             // Disabled until both ExperimentalMaster and LeftSupportPowerBar are ticked.
             let mut dialog = state();

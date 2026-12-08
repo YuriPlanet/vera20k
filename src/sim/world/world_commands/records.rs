@@ -14,7 +14,7 @@ use crate::sim::command::{
     ExitRecord, GameSpeedRecord, MegaMissionOrder, MegaMissionRecord, MegaMissionTarget,
     ObjectAction, ObjectActionRecord, PaidSuperAction, PaidSuperRecord, PlaceRecord,
     ProductionEvent, ProductionRecord, RepairRecord, ScatterRecord, SellWallAtCellRecord,
-    SpecialPlaceRecord, StopRecord,
+    SpecialPlaceRecord, StopRecord, SuperBuildingPlaceRecord,
 };
 use crate::sim::control_authority::CommandCapability;
 use crate::sim::entity_store::EntityStore;
@@ -262,12 +262,7 @@ impl Simulation {
     /// house byte is its bomb's house (`bomb+0x28`, its ArrayIndex). `None`
     /// without a bomb. Delegated control carries the issuing source.
     pub fn encode_detonate_record(&self, carrier: u64) -> Option<CommandRecord> {
-        encode_detonate_record(
-            &self.bombs,
-            &self.session,
-            &self.houses,
-            carrier,
-        )
+        encode_detonate_record(&self.bombs, &self.session, &self.houses, carrier)
     }
 }
 
@@ -576,6 +571,30 @@ pub fn encode_superweapon_record(
             .encode()
             .ok();
         }
+        Command::LaunchSuperWeaponFromBuilding {
+            sw_type_id,
+            building_id,
+            target_rx,
+            target_ry,
+        } => {
+            if target_rx >= cell_grid(playfield_bounds, playfield_size_height, terrain).side()
+                || target_ry >= cell_grid(playfield_bounds, playfield_size_height, terrain).side()
+            {
+                return None;
+            }
+            return SuperBuildingPlaceRecord {
+                house_id: header.house_id(),
+                frame: header.frame_stamp(),
+                type_index: index(sw_type_id)?,
+                building_id: i32::try_from(building_id).ok()?,
+                cell: (
+                    i16::try_from(target_rx).ok()?,
+                    i16::try_from(target_ry).ok()?,
+                ),
+            }
+            .encode()
+            .ok();
+        }
         Command::BeginPaidSuperWeapon {
             selection,
             target_rx,
@@ -708,6 +727,24 @@ pub(in crate::sim::world) fn superweapon_command_from_record(
             owner,
             Command::LaunchSuperWeapon {
                 sw_type_id: type_id(event.type_index)?,
+                target_rx: u16::try_from(event.cell.0).ok()?,
+                target_ry: u16::try_from(event.cell.1).ok()?,
+            },
+        ));
+    }
+    if let Some(event) = SuperBuildingPlaceRecord::decode(record) {
+        if !(0..cell_grid(playfield_bounds, playfield_size_height, terrain).side() as i16)
+            .contains(&event.cell.0)
+            || !(0..cell_grid(playfield_bounds, playfield_size_height, terrain).side() as i16)
+                .contains(&event.cell.1)
+        {
+            return None;
+        }
+        return Some((
+            owner,
+            Command::LaunchSuperWeaponFromBuilding {
+                sw_type_id: type_id(event.type_index)?,
+                building_id: u64::try_from(event.building_id).ok()?,
                 target_rx: u16::try_from(event.cell.0).ok()?,
                 target_ry: u16::try_from(event.cell.1).ok()?,
             },
@@ -1776,6 +1813,7 @@ pub fn decode_native_command_record(
     if ProductionRecord::decode(record).is_some()
         || PlaceRecord::decode(record).is_some()
         || SpecialPlaceRecord::decode(record).is_some()
+        || SuperBuildingPlaceRecord::decode(record).is_some()
         || PaidSuperRecord::decode(record).is_some()
         || record.opcode() == crate::sim::command::TARGET_HOUSE_OPCODE
     {
