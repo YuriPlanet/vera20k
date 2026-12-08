@@ -1241,4 +1241,136 @@ mod tests {
             None
         );
     }
+
+    #[test]
+    fn tauri_config_enforces_csp_and_bundles_legal_notices() {
+        use std::collections::HashMap;
+        use tauri::utils::config::{BundleResources, Csp, CspDirectiveSources};
+
+        fn parse_csp_map(csp: &Csp) -> HashMap<String, Vec<String>> {
+            let raw_map: HashMap<String, CspDirectiveSources> = csp.clone().into();
+            assert!(!raw_map.is_empty(), "CSP directive map must not be empty");
+            let mut parsed = HashMap::new();
+            for (directive, sources) in raw_map {
+                assert!(
+                    !directive.trim().is_empty(),
+                    "CSP must not contain an empty directive"
+                );
+                let list: Vec<String> = match sources {
+                    CspDirectiveSources::Inline(s) => s.split(' ').map(str::to_string).collect(),
+                    CspDirectiveSources::List(v) => v,
+                };
+                assert!(
+                    list.iter().all(|tok| !tok.is_empty()),
+                    "CSP directive {directive} contains empty tokens (double spaces?): {list:?}"
+                );
+                parsed.insert(directive, list);
+            }
+            parsed
+        }
+
+        let cfg: tauri::Config = serde_json::from_str(include_str!("../tauri.conf.json"))
+            .expect("tauri.conf.json must deserialize as tauri::Config");
+
+        let prod_csp = parse_csp_map(
+            cfg.app
+                .security
+                .csp
+                .as_ref()
+                .expect("production CSP must be configured"),
+        );
+        let default_src = prod_csp.get("default-src").expect("default-src missing");
+        for required in ["'self'", "tauri:", "http://tauri.localhost"] {
+            assert!(default_src.iter().any(|s| s == required), "default-src missing {required}: {default_src:?}");
+        }
+        let script_src = prod_csp.get("script-src").expect("script-src missing");
+        for required in ["'self'", "tauri:", "http://tauri.localhost"] {
+            assert!(script_src.iter().any(|s| s == required), "script-src missing {required}: {script_src:?}");
+        }
+        assert!(
+            !script_src.iter().any(|s| s == "'unsafe-inline'" || s == "'unsafe-eval'"),
+            "production script-src must forbid unsafe-inline/unsafe-eval: {script_src:?}"
+        );
+        let connect_src = prod_csp.get("connect-src").expect("connect-src missing");
+        for required in ["'self'", "tauri:", "http://tauri.localhost", "ipc:", "http://ipc.localhost"] {
+            assert!(connect_src.iter().any(|s| s == required), "connect-src missing {required}: {connect_src:?}");
+        }
+        let media_src = prod_csp.get("media-src").expect("media-src missing");
+        for required in ["'self'", "tauri:", "http://tauri.localhost", "blob:"] {
+            assert!(media_src.iter().any(|s| s == required), "media-src missing {required}: {media_src:?}");
+        }
+        let img_src = prod_csp.get("img-src").expect("img-src missing");
+        for required in [
+            "'self'",
+            "tauri:",
+            "http://tauri.localhost",
+            "data:",
+            "blob:",
+            "https:",
+            "http://127.0.0.1:*",
+            "http://localhost:*",
+            "http://[::1]:*",
+        ] {
+            assert!(img_src.iter().any(|s| s == required), "img-src missing {required}: {img_src:?}");
+        }
+        assert_eq!(prod_csp.get("object-src").map(Vec::as_slice), Some(&["'none'".to_string()][..]));
+        assert_eq!(prod_csp.get("frame-src").map(Vec::as_slice), Some(&["'none'".to_string()][..]));
+        assert_eq!(prod_csp.get("base-uri").map(Vec::as_slice), Some(&["'self'".to_string()][..]));
+        assert_eq!(prod_csp.get("form-action").map(Vec::as_slice), Some(&["'self'".to_string()][..]));
+
+        let dev_csp = parse_csp_map(
+            cfg.app
+                .security
+                .dev_csp
+                .as_ref()
+                .expect("devCsp must be configured"),
+        );
+        let dev_connect = dev_csp.get("connect-src").expect("dev connect-src missing");
+        for required in [
+            "ipc:",
+            "http://ipc.localhost",
+            "ws://localhost:1420",
+            "ws://localhost:1421",
+            "http://localhost:1420",
+        ] {
+            assert!(dev_connect.iter().any(|s| s == required), "dev connect-src missing {required}: {dev_connect:?}");
+        }
+
+        assert_eq!(cfg.bundle.license.as_deref(), Some("GPL-3.0-only"));
+        let resources = cfg
+            .bundle
+            .resources
+            .as_ref()
+            .expect("bundle.resources must include legal/third-party notices");
+        let map = match resources {
+            BundleResources::Map(m) => m,
+            other => panic!("expected map-form bundle.resources, got {other:?}"),
+        };
+        let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        for required_dest in ["THIRD_PARTY_NOTICES.md", "LEGAL.md", "LICENSE-GPL"] {
+            assert!(
+                map.values().any(|dest| dest == required_dest),
+                "missing bundled resource destination {required_dest}"
+            );
+        }
+        for (src_rel, dest_rel) in map {
+            let abs = manifest_dir.join(src_rel);
+            assert!(
+                abs.is_file(),
+                "bundled resource {src_rel} -> {dest_rel} missing on disk: {}",
+                abs.display()
+            );
+            assert!(
+                std::fs::metadata(&abs).unwrap().len() > 100,
+                "bundled resource {src_rel} unexpectedly empty: {}",
+                abs.display()
+            );
+        }
+
+        assert!(!cfg.bundle.icon.is_empty(), "bundle.icon must not be empty");
+        for icon_rel in &cfg.bundle.icon {
+            let abs = manifest_dir.join(icon_rel);
+            assert!(abs.is_file(), "bundled icon missing on disk: {}", abs.display());
+        }
+    }
 }
