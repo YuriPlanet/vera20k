@@ -1442,11 +1442,7 @@ pub(super) fn children(sim: &Simulation, parent: u64) -> Vec<u64> {
                 .map(|slot| slot.spawn().unwrap())
                 .collect()
         } else {
-            sim.substrate
-                .entities
-                .get(parent)
-                .unwrap()
-                .slave_manager()
+            sim.substrate.slave_managers.get(parent)
                 .map(|manager| manager.slaves().collect())
                 .unwrap_or_default()
         };

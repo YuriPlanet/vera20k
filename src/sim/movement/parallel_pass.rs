@@ -3451,7 +3451,6 @@ mod tests {
             object_placement_scope_depth: sim.object_placement_scope_depth(),
             occupancy: &sim.substrate.occupancy,
             raw_cell_occupation: &sim.substrate.raw_cell_occupation,
-            entities: &sim.substrate.entities,
             interner: &sim.interner,
             terrain_objects: &sim.terrain_objects,
             session: &sim.session,

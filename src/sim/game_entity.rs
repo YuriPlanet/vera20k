@@ -2168,6 +2168,16 @@ impl GameEntity {
         legacy_bomb_wire::seed(self.stable_id, bomb);
     }
 
+    /// Fixtures install an old-layout slave manager into the same compatibility
+    /// map; the historical writer and the converter read it back.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn seed_legacy_slave_for_test(
+        &self,
+        manager: crate::sim::slave_manager::SlaveManager,
+    ) {
+        legacy_slave_wire::seed(self.stable_id, manager);
+    }
+
     /// The reversible mind-control manager owned by this controller, if any.
     pub fn capture_manager(&self) -> Option<&crate::sim::capture_manager::CaptureManagerState> {
         self.capture_manager.as_deref()

@@ -377,6 +377,12 @@ pub(crate) struct SlaveManagerStore {
 }
 
 impl SlaveManagerStore {
+    /// Test-only writer: a fixture that holds the table without a world.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn install_record_for_test(&mut self, master: u64, manager: SlaveManager) {
+        self.records.insert(master, manager);
+    }
+
     pub(crate) fn records(&self) -> &BTreeMap<u64, SlaveManager> {
         &self.records
     }
@@ -384,6 +390,11 @@ impl SlaveManagerStore {
     /// The record of `master`, if this world holds one.
     pub(crate) fn get(&self, master: u64) -> Option<&SlaveManager> {
         self.records.get(&master)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn get_mut(&mut self, master: u64) -> Option<&mut SlaveManager> {
+        self.records.get_mut(&master)
     }
 
     pub(crate) fn replace_records(&mut self, records: BTreeMap<u64, SlaveManager>) {
@@ -3142,24 +3153,15 @@ mod tests {
                 CdTimer::started(40, 10),
             );
         });
-        let cached = sim
+        let record = sim
             .substrate
-            .entities
+            .slave_managers
             .get(master)
-            .and_then(|entity| entity.slave_manager())
-            .expect("derived cache");
-        assert_eq!(cached.state(), ManagerState::Working);
-        assert_eq!(sim.substrate.slave_manager(master), Some(cached));
+            .expect("store record");
+        assert_eq!(record.state(), ManagerState::Working);
 
         assert!(sim.substrate.take_slave_manager_record(master).is_some());
         assert!(sim.substrate.slave_manager(master).is_none());
-        assert!(
-            sim.substrate
-                .entities
-                .get(master)
-                .and_then(|entity| entity.slave_manager())
-                .is_none()
-        );
     }
 
     /// An AI pass restarts the AI timer and steps every node, and the entity
@@ -3187,10 +3189,9 @@ mod tests {
         );
         let cached_nodes = |sim: &crate::sim::world::Simulation| {
             sim.substrate
-                .entities
+                .slave_managers
                 .get(master)
-                .and_then(|entity| entity.slave_manager())
-                .expect("derived cache")
+                .expect("store record")
                 .nodes
                 .as_ptr()
         };
@@ -3199,16 +3200,11 @@ mod tests {
         sim.substrate
             .update_slave_manager(master, |manager| manager.ai_timer.start(40, 10));
 
-        let cached = sim
-            .substrate
-            .entities
-            .get(master)
-            .and_then(|entity| entity.slave_manager());
+        let record = sim.substrate.slave_managers.get(master);
         assert_eq!(
-            cached.map(|manager| manager.ai_timer),
+            record.map(|manager| manager.ai_timer),
             Some(CdTimer::started(40, 10))
         );
-        assert_eq!(sim.substrate.slave_manager(master), cached);
         assert_eq!(
             cached_nodes(&sim),
             before,

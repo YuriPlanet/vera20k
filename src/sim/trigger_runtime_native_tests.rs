@@ -3216,7 +3216,7 @@ fn team_member_tag_admission_and_removal_match_original_controls() {
                     sim.playfield_bounds(),
                     &sim.substrate.occupancy,
                     &sim.substrate.raw_cell_occupation,
-                    &mut sim.substrate.entities,
+                    &mut sim.substrate.entities, &mut sim.substrate.slave_managers,
                     &mut sim.substrate.call_follow_ups,
                     &sim.substrate.voxel_anims,
                     &sim.interner,
@@ -3915,7 +3915,7 @@ fn history_state(
                 .filter(|&&id| {
                     classify_object(
                         &sim.substrate.logic,
-                        &sim.substrate.entities, &sim.substrate.slave_managers,
+                        &sim.substrate.entities,
                         &sim.substrate.anims,
                         &sim.substrate.voxel_anims,
                         &sim.substrate.spotlights,

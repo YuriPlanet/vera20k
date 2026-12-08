@@ -225,7 +225,7 @@ fn retail_war_miner_area_guard_returns_to_harvesting() {
             s.sim.playfield_bounds(),
             s.sim.playfield_size_height(),
             &s.sim.substrate.occupancy,
-            &s.sim.substrate.entities,
+            &s.sim.substrate.entities, &s.sim.substrate.slave_managers,
             &s.sim.bombs,
             &s.sim.substrate.voxel_anims,
             &s.sim.interner,

@@ -86,7 +86,7 @@ fn a_short_entry_weighs_only_objects_of_a_task_force_type() {
             sim.playfield_bounds(),
             &sim.substrate.occupancy,
             &sim.substrate.raw_cell_occupation,
-            &mut sim.substrate.entities,
+            &mut sim.substrate.entities, &mut sim.substrate.slave_managers,
             &mut sim.substrate.call_follow_ups,
             &sim.substrate.voxel_anims,
             &sim.interner,

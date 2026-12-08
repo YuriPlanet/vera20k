@@ -150,7 +150,7 @@ fn live_avoid_threats_membership_reads_admitted_house_grid_through_search_and_sn
         sim.playfield_bounds(),
         &sim.substrate.occupancy,
         &sim.substrate.raw_cell_occupation,
-        &mut sim.substrate.entities,
+        &mut sim.substrate.entities, &mut sim.substrate.slave_managers,
         &mut sim.substrate.call_follow_ups,
         &sim.substrate.voxel_anims,
         &sim.interner,
