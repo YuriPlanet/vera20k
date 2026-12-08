@@ -13228,7 +13228,10 @@ function renderLeaderboard(stage: HTMLElement): void {
     });
     document.getElementById('lb-signin-btn')?.addEventListener('click', () => openOnlineAuthModal());
     document.getElementById('lb-open-profile-btn')?.addEventListener('click', () => setSubTab('profile'));
-    document.getElementById('lb-self-avatar-btn')?.addEventListener('click', () => openAccountModal('install'));
+    document.getElementById('lb-self-avatar-btn')?.addEventListener('click', () => {
+      state.online.profileAvatarPickerOpen = true;
+      setSubTab('profile');
+    });
     stage.querySelectorAll<HTMLElement>('[data-player-card]').forEach((el) => {
       el.onclick = () => openPlayerCard(el.dataset.playerCard!);
     });
@@ -13296,7 +13299,10 @@ function renderLeaderboard(stage: HTMLElement): void {
     renderAll();
   };
   document.getElementById('lb-open-profile-btn')?.addEventListener('click', () => setSubTab('profile'));
-  document.getElementById('lb-self-avatar-btn')?.addEventListener('click', () => openAccountModal('install'));
+  document.getElementById('lb-self-avatar-btn')?.addEventListener('click', () => {
+    state.online.profileAvatarPickerOpen = true;
+    setSubTab('profile');
+  });
   stage.querySelectorAll<HTMLElement>('[data-player-card]').forEach((el) => {
     el.onclick = () => openPlayerCard(el.dataset.playerCard!);
   });
@@ -13433,8 +13439,18 @@ function renderProfile(stage: HTMLElement): void {
                 })()
               : ''
           }
-          <button id="prof-account-btn" type="button" class="btn-steel h-8 px-3 rounded-[2px] text-xs font-semibold uppercase cursor-pointer">${esc(L('Account', '账号管理', 'Konto', 'บัญชี', 'Tài khoản'))}</button>
+          <button id="prof-account-btn" type="button" class="btn-steel h-8 px-3 rounded-[2px] text-xs font-semibold uppercase cursor-pointer">${esc(
+            L('Manage / Delete', '管理 / 删除账号', 'Konto / Löschen', 'จัดการ / ลบบัญชี', 'Quản lý / Xóa')
+          )}</button>
+          <button id="prof-signout-btn" type="button" class="btn-steel h-8 px-3 rounded-[2px] text-xs font-semibold uppercase cursor-pointer">${esc(ou.signOutBtn)}</button>
         </div>`
+      : '';
+
+  const onlineConnLabel =
+    live && connected
+      ? `<span class="text-[#4a6f98]">·</span><span class="font-mono text-[#7ca4ce]">${esc(
+          `${state.online.streamMode === 'ws' ? ou.connectedWs : ou.connectedPoll} · ${lobbyHostLabel()}`
+        )}</span>`
       : '';
 
   const identityRankPrefix = hasCurrentRank
@@ -13442,6 +13458,24 @@ function renderProfile(stage: HTMLElement): void {
     : live && connected
       ? `<span class="text-[#7fa8d4]">${esc(L('Unranked', '未定级', 'Ungewertet', 'ยังไม่มีอันดับ', 'Chưa xếp hạng'))}</span><span class="text-[#4a6f98]">·</span>`
       : '';
+
+  const nameSyncTooltip = L(
+    'Click to rename — synced to config.toml [profile] name and offline skirmish seat',
+    '点击修改昵称 — 同步到 config.toml [profile] name 与单机遭遇战席位',
+    'Zum Umbenennen klicken — wird mit config.toml [profile] name und dem Offline-Gefechtssitz synchronisiert',
+    'คลิกเพื่อเปลี่ยนชื่อ — ซิงก์กับ config.toml [profile] name และที่นั่งศึกประลองออฟไลน์',
+    'Nhấp để đổi tên — đồng bộ với config.toml [profile] name và vị trí Giao tranh ngoại tuyến'
+  );
+
+  const nameDisplayWidthCh = (val: string) =>
+    Math.max(7, Math.min(24, [...val].reduce((n, ch) => n + (ch.charCodeAt(0) > 255 ? 2 : 1), 0) + 2));
+
+  const activeEl = document.activeElement;
+  const liveNameDraft =
+    !(live && connected) && activeEl instanceof HTMLInputElement && activeEl.id === 'prof-player-name'
+      ? activeEl.value
+      : null;
+  const shownNameInputValue = liveNameDraft ?? displayName;
 
   stage.innerHTML = `
     <div class="shrink-0 mb-3 flex flex-wrap items-center justify-between gap-3 w-full max-w-[1040px] mx-auto">
@@ -13461,7 +13495,11 @@ function renderProfile(stage: HTMLElement): void {
             ${hasCurrentRank ? `<div class="shrink-0">${renderRankBadgeSvg(currentBadge, 44, { lang: state.lang, className: 'rank-badge-hero' })}</div>` : ''}
             <div class="min-w-0">
               <div class="flex flex-wrap items-center gap-2">
-                <span class="text-lg sm:text-xl font-bold text-white tracking-wide truncate">${esc(displayName)}</span>
+                ${
+                  live && connected
+                    ? `<span class="text-lg sm:text-xl font-bold text-white tracking-wide truncate">${esc(displayName)}</span>`
+                    : `<input id="prof-player-name" type="text" value="${esc(shownNameInputValue)}" maxlength="32" style="width:${nameDisplayWidthCh(shownNameInputValue)}ch" aria-label="${esc(L('Commander Name', '指挥官昵称', 'Kommandantenname', 'ชื่อผู้บัญชาการ', 'Tên chỉ huy'))}" title="${esc(nameSyncTooltip)}" placeholder="${esc(L('Commander Name', '指挥官昵称', 'Kommandantenname', 'ชื่อผู้บัญชาการ', 'Tên chỉ huy'))}" class="bg-transparent border border-transparent hover:border-[#52a0f2]/35 focus:bg-[#061326]/90 focus:border-[#5cb6ff]/70 rounded-[3px] px-1.5 -ml-1.5 py-0.5 text-lg sm:text-xl font-bold text-white tracking-wide outline-none transition max-w-full" />`
+                }
                 ${statusPillHtml}
               </div>
               <div class="flex flex-wrap items-center gap-2 mt-0.5 text-xs">
@@ -13475,13 +13513,19 @@ function renderProfile(stage: HTMLElement): void {
                     `Ảnh đại diện: ${avatarLabel(activeAvatar, state.lang)}`
                   )
                 )}</button>
+                ${onlineConnLabel}
               </div>
             </div>
           </div>
 
           ${
             live && !connected
-              ? `<button id="prof-signin-btn" type="button" class="btn-amber h-8 px-4 rounded-[2px] text-xs font-bold uppercase cursor-pointer shrink-0">${esc(ou.signInBtn)}</button>`
+              ? `<div class="flex items-center gap-2 shrink-0">
+                  <button id="prof-account-btn" type="button" class="btn-steel h-8 px-3 rounded-[2px] text-xs font-semibold uppercase cursor-pointer">${esc(
+                    L('Manage / Delete', '管理 / 删除账号', 'Konto / Löschen', 'จัดการ / ลบบัญชี', 'Quản lý / Xóa')
+                  )}</button>
+                  <button id="prof-signin-btn" type="button" class="btn-amber h-8 px-4 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(ou.signInBtn)}</button>
+                </div>`
               : isGuestLive
                 ? ''
                 : `<div class="flex items-stretch divide-x divide-[#52a0f2]/25 shrink-0">
@@ -13509,16 +13553,19 @@ function renderProfile(stage: HTMLElement): void {
         <!-- Inline Portrait Picker Drawer (collapsible) -->
         ${
           state.online.profileAvatarPickerOpen
-            ? `<div class="recessed-panel rounded-[3px] p-3 space-y-2 border border-[#5cb6ff]/35">
+            ? `<div id="prof-avatar-picker" class="recessed-panel rounded-[3px] p-3 space-y-2 border border-[#5cb6ff]/35">
                 <div class="flex items-center justify-between gap-2 text-xs">
-                  <span class="font-semibold text-[#cbe6ff]">${esc(L('Choose Commander Portrait (14)', '选择指挥官头像（共 14 款）', 'Kommandantenporträt wählen (14)', 'เลือกภาพประจำตัวผู้บัญชาการ (14 แบบ)', 'Chọn ảnh đại diện chỉ huy (14 mẫu)'))}</span>
-                  <button id="prof-avatar-close" type="button" class="text-[#82a8d4] hover:text-white cursor-pointer text-xs">${esc(L('Done', '收起', 'Fertig', 'เสร็จสิ้น', 'Xong'))}</button>
+                  <div class="flex items-center gap-2 min-w-0">
+                    <span class="font-semibold text-[#8cb6e4] uppercase tracking-wider text-[11px]">${esc(L('Commander Portrait', '指挥官头像', 'Kommandantenporträt', 'ภาพประจำตัวผู้บัญชาการ', 'Ảnh đại diện chỉ huy'))}</span>
+                    <span id="prof-avatar-name" class="text-[#d6ebff] font-medium truncate">${esc(avatarLabel(activeAvatar, state.lang))}</span>
+                  </div>
+                  <button id="prof-avatar-close" type="button" class="text-[#82a8d4] hover:text-white cursor-pointer text-xs shrink-0">${esc(L('Done', '收起', 'Fertig', 'เสร็จสิ้น', 'Xong'))}</button>
                 </div>
-                <div class="grid grid-cols-7 sm:grid-cols-14 gap-1.5">
+                <div class="grid grid-cols-7 sm:grid-cols-14 gap-1.5" role="radiogroup" aria-label="${esc(L('Choose Commander Portrait', '选择指挥官头像', 'Kommandantenporträt wählen', 'เลือกภาพประจำตัวผู้บัญชาการ', 'Chọn ảnh đại diện chỉ huy'))}">
                   ${COMMANDER_AVATARS.map((av) => {
                     const isSel = av.id === activeAvatar.id;
                     const lbl = avatarLabel(av, state.lang);
-                    return `<button type="button" data-profile-avatar="${esc(av.id)}" title="${esc(lbl)}" aria-label="${esc(lbl)}" class="avatar-tile cursor-pointer ${isSel ? 'active' : ''}"><img src="${esc(av.src)}" alt="${esc(lbl)}" loading="lazy" /></button>`;
+                    return `<button type="button" data-profile-avatar="${esc(av.id)}" role="radio" aria-checked="${isSel ? 'true' : 'false'}" title="${esc(lbl)}" aria-label="${esc(lbl)}" class="avatar-tile cursor-pointer ${isSel ? 'active' : ''}"><img src="${esc(av.src)}" alt="${esc(lbl)}" loading="lazy" /></button>`;
                   }).join('')}
                 </div>
               </div>`
@@ -13713,7 +13760,62 @@ function renderProfile(stage: HTMLElement): void {
     void ensureMyProfileLoaded(true);
   });
   document.getElementById('prof-signin-btn')?.addEventListener('click', () => openOnlineAuthModal());
-  document.getElementById('prof-account-btn')?.addEventListener('click', () => openOnlineAuthModal('manage'));
+  const profAccountBtn = document.getElementById('prof-account-btn') as HTMLButtonElement | null;
+  profAccountBtn?.addEventListener('click', async () => {
+    if (profAccountBtn.disabled) return;
+    profAccountBtn.disabled = true;
+    try {
+      if (isTauriRuntime()) {
+        await persistConfig();
+      }
+      openOnlineAuthModal('manage');
+    } finally {
+      profAccountBtn.disabled = false;
+    }
+  });
+  const profSignOutBtn = document.getElementById('prof-signout-btn') as HTMLButtonElement | null;
+  profSignOutBtn?.addEventListener('click', async () => {
+    if (profSignOutBtn.disabled) return;
+    profSignOutBtn.disabled = true;
+    try {
+      if (isTauriRuntime()) {
+        await persistConfig();
+      }
+      await performSignOut();
+    } finally {
+      profSignOutBtn.disabled = false;
+    }
+  });
+  const profNameInput = document.getElementById('prof-player-name') as HTMLInputElement | null;
+  if (profNameInput) {
+    profNameInput.addEventListener('input', () => {
+      profNameInput.style.width = `${nameDisplayWidthCh(profNameInput.value)}ch`;
+    });
+    profNameInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        profNameInput.blur();
+      } else if (e.key === 'Escape') {
+        profNameInput.value = state.user.name;
+        profNameInput.style.width = `${nameDisplayWidthCh(state.user.name)}ch`;
+        profNameInput.blur();
+      }
+    });
+    profNameInput.addEventListener('change', () => {
+      if (live && connected) return;
+      const nm = profNameInput.value.trim().slice(0, 32);
+      if (nm && nm !== state.user.name) {
+        state.user.name = nm;
+        const humanSeat = state.skirmish.seats.find((seat) => !seat.isAi);
+        if (humanSeat) humanSeat.name = nm;
+        const avatarImg = document.querySelector<HTMLImageElement>('#prof-avatar-toggle img');
+        if (avatarImg) avatarImg.alt = nm;
+        void persistConfig();
+        renderChrome();
+      }
+      profNameInput.value = state.user.name;
+      profNameInput.style.width = `${nameDisplayWidthCh(state.user.name)}ch`;
+    });
+  }
   document.getElementById('prof-open-lb-btn')?.addEventListener('click', () => setSubTab('leaderboard'));
   document.getElementById('prof-empty-qm')?.addEventListener('click', () => setSubTab('quickmatch'));
   document.getElementById('prof-open-badges-btn')?.addEventListener('click', () => {
@@ -13739,13 +13841,18 @@ function renderProfile(stage: HTMLElement): void {
     renderAll();
   });
 
+  const profAvatarNameEl = document.getElementById('prof-avatar-name');
   stage.querySelectorAll<HTMLButtonElement>('[data-profile-avatar]').forEach((btn) => {
+    const id = btn.dataset.profileAvatar!;
+    const av = resolveAvatar(id);
+    btn.addEventListener('mouseenter', () => {
+      if (profAvatarNameEl) profAvatarNameEl.textContent = avatarLabel(av, state.lang);
+    });
+    btn.addEventListener('mouseleave', () => {
+      if (profAvatarNameEl) profAvatarNameEl.textContent = avatarLabel(resolveAvatar(state.user.avatarId), state.lang);
+    });
     btn.onclick = () => {
-      const nextId = normalizeAvatarId(btn.dataset.profileAvatar);
-      state.user.avatarId = nextId;
-      saveLocalPreviewAvatarId(nextId);
-      void persistConfig();
-      renderAll();
+      selectUserAvatar(id);
     };
   });
 
@@ -19945,47 +20052,13 @@ function renderLaunchOverlay(): void {
 }
 
 function openAccountModal(initialTab: SettingsTab = 'install'): void {
-  const buildOnlineInfo = () => {
-    const s = tr().settings;
-    const ou = tr().onlineUi;
-    const onlineSubline = isTauriRuntime()
-      ? state.online.connected
-        ? `${state.online.streamMode === 'ws' ? ou.connectedWs : ou.connectedPoll} · ${lobbyHostLabel()}`
-        : `${ou.offlineLabel} · ${lobbyHostLabel()}`
-      : state.user.isGuest
-        ? s.guestSession
-        : `S4 #${state.user.rank} · OS ${state.user.os}`;
-    const accountBtnLabel = isTauriRuntime()
-      ? state.online.connected
-        ? ou.signOutBtn
-        : ou.signInBtn
-      : state.user.isGuest
-        ? s.signIn
-        : s.guestMode;
-    return {
-      connected: state.online.connected,
-      nickname: state.online.nickname,
-      lobbyUrl: state.online.lobbyUrl,
-      onlineSubline,
-      accountBtnLabel,
-    };
-  };
-
   openSettingsModal(
     {
       get lang() {
         return state.lang;
       },
-      get avatarId() {
-        return state.user.avatarId;
-      },
-      get avatarUrl() {
-        return currentAvatarUrl();
-      },
-      onSelectAvatar: (nextId: string) => selectUserAvatar(nextId),
-      user: state.user,
       get online() {
-        return buildOnlineInfo();
+        return { lobbyUrl: state.online.lobbyUrl };
       },
       engine: state.engine,
       get updateSummary() {
@@ -20015,31 +20088,6 @@ function openAccountModal(initialTab: SettingsTab = 'install'): void {
       refreshEngineProbe,
       refreshLocalCatalogs,
       triggerRealDirectLaunch,
-      onManageAccount: async () => {
-        if (isTauriRuntime()) {
-          await persistConfig();
-        }
-        openOnlineAuthModal('manage');
-      },
-      onAccountAction: async () => {
-        if (isTauriRuntime()) {
-          await persistConfig();
-          if (state.online.connected) {
-            await performSignOut();
-            openAccountModal('install');
-          } else {
-            openOnlineAuthModal('signin');
-          }
-          return;
-        }
-        state.user.isGuest = !state.user.isGuest;
-        state.user.name = state.user.isGuest ? 'Guest04219' : 'Commander';
-        const humanSeat = state.skirmish.seats.find((seat) => !seat.isAi);
-        if (humanSeat) humanSeat.name = state.user.name;
-        void persistConfig();
-        renderAll();
-        openAccountModal('install');
-      },
       onLobbyUrlChange: (nextUrl: string) => {
         if (nextUrl !== state.online.lobbyUrl) {
           state.online.lobbyUrl = nextUrl;
@@ -20050,11 +20098,6 @@ function openAccountModal(initialTab: SettingsTab = 'install'): void {
           state.onlinePreviewFailed.clear();
           state.onlineMapVisibleLimit = 60;
         }
-      },
-      onPlayerNameChange: (name: string) => {
-        state.user.name = name.slice(0, 32);
-        const humanSeat = state.skirmish.seats.find((seat) => !seat.isAi);
-        if (humanSeat) humanSeat.name = state.user.name;
       },
       onPickBin: async () => {
         const picked = await pickVeraBinaryDialog();
