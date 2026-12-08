@@ -64,7 +64,9 @@ internal class TouchHud(
     private var rowViews = emptyList<HudRow>()
     private var renderedPanel: Panel? = null
     private var renderedTab = -1
-    private var drawerRequiredWidth = 0
+    private var buildDrawerRequiredWidth = 0
+    private var otherDrawerRequiredWidth = 0
+    private var compactOtherDrawers = false
     private var flashing = false
     private var lastFlashLit = false
     private var tabDesiredWidth = 0
@@ -178,6 +180,12 @@ internal class TouchHud(
     private val camera = HudCamera(context, ::panCamera)
     private val controls get() = listOf(top, mapTools, dock, drawer, aim, info, camera)
 
+    private val relayout = Runnable {
+        if (!isAttachedToWindow) return@Runnable
+        placeControls()
+        requestLayout()
+    }
+
     private val poll = object : Runnable {
         override fun run() {
             if (!foreground) return
@@ -213,7 +221,14 @@ internal class TouchHud(
         installDockDrag()
         visibility = GONE
         isMotionEventSplittingEnabled = false
-        controls.forEach { addView(it) }
+        controls.forEach { control ->
+            val params = if (control === camera) {
+                LayoutParams(dp(76), dp(76), Gravity.BOTTOM or Gravity.LEFT)
+            } else {
+                LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
+            }
+            addView(control, params)
+        }
         listOf(
             R.drawable.ic_hud_structures,
             R.drawable.ic_hud_defences,
@@ -306,6 +321,7 @@ internal class TouchHud(
             lastSafeWire = ""
             main.post(poll)
         } else {
+            main.removeCallbacks(relayout)
             cancelDockDrag()
             visibility = GONE
             camera.release()
@@ -343,7 +359,8 @@ internal class TouchHud(
         titlePaint.textSize = sp(13f)
         detailPaint.textSize = sp(11f)
         layoutTabs()
-        drawerRequiredWidth = 0
+        buildDrawerRequiredWidth = 0
+        otherDrawerRequiredWidth = 0
         cancelDockDrag()
         dockGrip.show(
             wideScreen && !state.optBoolean("observer") && !state.optBoolean("replay") &&
@@ -357,7 +374,13 @@ internal class TouchHud(
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
+        // Update gravities, margins and safe insets immediately for this layout
+        // pass, then schedule a second measure/layout pass on the main looper:
+        // requestLayout() inside layout() stops at this parent and never reaches
+        // ViewRootImpl.
         placeControls()
+        main.removeCallbacks(relayout)
+        main.post(relayout)
     }
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
@@ -382,12 +405,18 @@ internal class TouchHud(
             dp(108)
         }
         val mapTop = (radarBottom + margin).coerceIn(upper, maxOf(upper, height - lower - dp(128)))
+        val activeTabCount = drawerTabCount(panel == Panel.Build, tabCount, compactOtherDrawers)
+        val requiredWidth = when {
+            !compactOtherDrawers -> maxOf(buildDrawerRequiredWidth, otherDrawerRequiredWidth)
+            panel == Panel.Build -> buildDrawerRequiredWidth
+            else -> otherDrawerRequiredWidth
+        }
         val drawerWidth = drawerWidthPx(
-            drawerRequiredWidth,
+            requiredWidth,
             width - start - end,
             resources.configuration.fontScale,
             resources.displayMetrics.density,
-            tabCount,
+            activeTabCount,
         )
         place(top, Gravity.TOP or Gravity.RIGHT, right = end, top = upper)
         top.measure(
@@ -635,15 +664,21 @@ internal class TouchHud(
         powers.show(state.optJSONArray("supers").objects().isNotEmpty() && !observer)
         val displayed = panel?.takeIf { !observer && !aiming }
         val nextTabs = if (state.optJSONArray("tabs")?.length() == 6) 6 else 4
-        if (nextTabs != tabCount) {
+        val nextCompact = state.optBoolean("compactOtherDrawers", false)
+        if (nextTabs != tabCount || nextCompact != compactOtherDrawers) {
+            val tabsChanged = nextTabs != tabCount
             tabCount = nextTabs
-            if (activeTab >= tabCount) activeTab = 3
-            for (index in 0 until tabs.childCount) {
-                tabs.getChildAt(index).show(index < tabCount)
+            compactOtherDrawers = nextCompact
+            if (tabsChanged) {
+                if (activeTab >= tabCount) activeTab = 3
+                for (index in 0 until tabs.childCount) {
+                    tabs.getChildAt(index).show(index < tabCount)
+                }
+                layoutTabs()
+                tabs.requestLayout()
             }
-            drawerRequiredWidth = 0
-            layoutTabs()
-            tabs.requestLayout()
+            buildDrawerRequiredWidth = 0
+            otherDrawerRequiredWidth = 0
         }
         drawer.show(displayed != null)
         val lit = flashLit()
@@ -781,7 +816,8 @@ internal class TouchHud(
         }
         updateMenuLabel()
         camera.updateLabels(hudContext)
-        drawerRequiredWidth = 0
+        buildDrawerRequiredWidth = 0
+        otherDrawerRequiredWidth = 0
         layoutTabs()
         tabs.requestLayout()
         requestLayout()
@@ -876,7 +912,7 @@ internal class TouchHud(
             view.bind(row, row.picture?.let(::picture))
             view.setReadyBlink(row.ready, lit)
         }
-        rememberDrawerWidth(data)
+        rememberDrawerWidth(panel, data)
     }
 
     private fun readyBuildTabs(): BooleanArray {
@@ -899,8 +935,12 @@ internal class TouchHud(
      * drawer grow to it, up to the soft cap. Monotonic so paging or unlocking a
      * building never makes the drawer jump narrower.
      */
-    private fun rememberDrawerWidth(rows: List<Row>) {
-        var required = minOf(tabDesiredWidth, dp(DRAWER_SOFT_MAX_DP))
+    private fun rememberDrawerWidth(panel: Panel, rows: List<Row>) {
+        var required = if (panel == Panel.Build) {
+            minOf(tabDesiredWidth, dp(DRAWER_SOFT_MAX_DP))
+        } else {
+            dp(drawerMinDp(4))
+        }
         for (row in rows) {
             val text = maxOf(
                 titlePaint.measureText(row.title),
@@ -909,10 +949,12 @@ internal class TouchHud(
             val chrome = if (row.picture != null) dp(74) else dp(25)
             required = maxOf(required, chrome + text.roundToInt() + dp(8))
         }
-        if (required > drawerRequiredWidth) {
-            drawerRequiredWidth = required
-            placeControls()
+        val grew = if (panel == Panel.Build) {
+            (required > buildDrawerRequiredWidth).also { if (it) buildDrawerRequiredWidth = required }
+        } else {
+            (required > otherDrawerRequiredWidth).also { if (it) otherDrawerRequiredWidth = required }
         }
+        if (grew) placeControls()
     }
 
     /** Equal 44 dp icon tabs plus the drawer's 8 dp horizontal padding (184 dp for 4, 272 dp for 6). */
@@ -1104,7 +1146,9 @@ internal class TouchHud(
 
     private fun resetMatch() {
         cancelDockDrag()
-        drawerRequiredWidth = 0
+        buildDrawerRequiredWidth = 0
+        otherDrawerRequiredWidth = 0
+        compactOtherDrawers = false
         flashing = false
         camera.release()
         panel = null

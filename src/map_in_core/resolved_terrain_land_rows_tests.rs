@@ -2,7 +2,15 @@
 //! flags, the retail Clear row, and how the TMP subtile (never the tileset
 //! name) decides a cell's land and its rules-row attributes.
 
-use super::*;
+use crate::map::map_file::MapCell;
+use crate::map::resolved_terrain::native_cell::NativeCellQuery;
+use crate::map::resolved_terrain::tests::*;
+use crate::map::resolved_terrain::*;
+use crate::rules::ini_parser::IniFile;
+use crate::rules::overlay_types::OverlayTypeRegistry;
+use crate::rules::terrain_rules::LandType;
+use crate::rules::terrain_rules::SpeedCostProfile;
+use crate::rules::terrain_rules::TerrainRules;
 
 #[test]
 fn scenario_land_speed_rows_survive_nonempty_and_empty_grid_construction() {
@@ -32,8 +40,8 @@ fn scenario_land_speed_rows_survive_nonempty_and_empty_grid_construction() {
             false,
             0,
         );
-        assert_eq!(grid.cells.is_empty(), map.cells.is_empty());
-        assert!(grid.bridge_recalc_catalog.is_none());
+        assert_eq!(grid.cells().is_empty(), map.cells.is_empty());
+        assert!(!grid.has_bridge_recalc_catalog());
         for land in LandType::ALL {
             let row = retail
                 .rules

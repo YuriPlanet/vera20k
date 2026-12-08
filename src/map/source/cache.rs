@@ -413,7 +413,7 @@ impl OfficialRulesetCache for crate::rules::room_inis::OfficialRuleset {
 }
 
 /// Read a bounded buffer for a consumer that verifies and keeps its own copy.
-pub(crate) fn read_bytes(
+pub fn read_bytes(
     directory: &Path,
     digest: &str,
     length: usize,

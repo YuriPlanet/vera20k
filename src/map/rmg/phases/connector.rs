@@ -68,14 +68,14 @@ const JITTER_SCALE_BITS: u64 = 0x3E00_0000_0010_0000;
 /// edge mask uses.
 const RING_SLOT_BITS: [u8; 9] = [0x40, 0x80, 0x01, 0x20, 0x00, 0x02, 0x10, 0x08, 0x04];
 
-pub(crate) const NE: u8 = 0x01;
-pub(crate) const E: u8 = 0x02;
-pub(crate) const SE: u8 = 0x04;
-pub(crate) const S: u8 = 0x08;
-pub(crate) const SW: u8 = 0x10;
-pub(crate) const W: u8 = 0x20;
-pub(crate) const NW: u8 = 0x40;
-pub(crate) const N: u8 = 0x80;
+pub const NE: u8 = 0x01;
+pub const E: u8 = 0x02;
+pub const SE: u8 = 0x04;
+pub const S: u8 = 0x08;
+pub const SW: u8 = 0x10;
+pub const W: u8 = 0x20;
+pub const NW: u8 = 0x40;
+pub const N: u8 = 0x80;
 
 /// A straight ramp shape: a run along a face whose named side carries no high
 /// ground. Each indexes its row of the executable's ramp tables
@@ -186,7 +186,7 @@ pub(crate) fn ring_orientation_mask(
 /// The redraw guard cannot fire under the generator's truncating rounding — the
 /// largest draw lands exactly on 1 — but it is what the original does and costs
 /// nothing.
-pub(crate) fn jitter(rng: &mut RmgRng) -> i32 {
+pub fn jitter(rng: &mut RmgRng) -> i32 {
     let scale = TruncF64::from_f64(f64::from_bits(JITTER_SCALE_BITS));
     loop {
         let value = X87Chop53::ftol_f64_low_masked(

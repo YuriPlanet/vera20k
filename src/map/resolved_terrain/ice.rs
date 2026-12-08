@@ -22,19 +22,19 @@ pub(crate) const ICE_SET_TILES: i32 = 0x40;
 /// (-1 when the theater key is absent, as Read_Theater 0x4f4393..0x4f43ab
 /// resets them).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct IceTiles {
+pub struct IceTiles {
     /// Ice1Set, Ice2Set, Ice3Set (Firestorm 2.0 0x7f6018, 0x7f5fdc, 0x7f6084).
-    pub(crate) ice: [i32; 3],
+    pub ice: [i32; 3],
     /// WaterSet (Firestorm 2.0 0x7f5960).
-    pub(crate) water: i32,
+    pub water: i32,
     /// ShorePieces (Firestorm 2.0 0x803440).
-    pub(crate) shore: i32,
+    pub shore: i32,
 }
 
 impl IceTiles {
     /// The tile a lookup off the map reads: the shared Dummy's constructor
     /// tile, in no ice window.
-    pub(crate) const DUMMY_TILE: i32 = 0xFFFF;
+    pub const DUMMY_TILE: i32 = 0xFFFF;
 
     fn any_window(self, tile: i32, from: i32, to: i32) -> bool {
         self.ice
@@ -43,46 +43,46 @@ impl IceTiles {
     }
 
     /// A set's first tile: solid ice with no open neighbour.
-    pub(crate) fn is_base(self, tile: i32) -> bool {
+    pub fn is_base(self, tile: i32) -> bool {
         self.ice.contains(&tile)
     }
 
     /// Offset 0x10, cracked ice.
-    pub(crate) fn is_cracked(self, tile: i32) -> bool {
+    pub fn is_cracked(self, tile: i32) -> bool {
         self.ice.iter().any(|&base| tile == base.wrapping_add(0x10))
     }
 
     /// Offsets 0..0x10: ice a unit or explosion can crack
     /// (Crack 0x520670's range test).
-    pub(crate) fn is_crackable(self, tile: i32) -> bool {
+    pub fn is_crackable(self, tile: i32) -> bool {
         self.any_window(tile, 0, 0x10)
     }
 
     /// Offsets 0..=0x10, the ice Update_Ice 0x51eb40 smooths itself.
-    pub(crate) fn is_smoothed_family(self, tile: i32) -> bool {
+    pub fn is_smoothed_family(self, tile: i32) -> bool {
         self.any_window(tile, 0, 0x11)
     }
 
     /// Offsets 0x11..0x40: ice/water edge pieces and open water
     /// (Update_Ice's and Edge 0x51fb30's range).
-    pub(crate) fn is_edge_piece(self, tile: i32) -> bool {
+    pub fn is_edge_piece(self, tile: i32) -> bool {
         self.any_window(tile, 0x11, ICE_SET_TILES)
     }
 
     /// `[WaterSet, WaterSet+14)`.
-    pub(crate) fn is_water(self, tile: i32) -> bool {
+    pub fn is_water(self, tile: i32) -> bool {
         self.water <= tile && tile < self.water.wrapping_add(14)
     }
 
     /// Is_Tile_Shore 0x45c190: `[ShorePieces, ShorePieces+42)`.
-    pub(crate) fn is_shore(self, tile: i32) -> bool {
+    pub fn is_shore(self, tile: i32) -> bool {
         self.shore <= tile && tile < self.shore.wrapping_add(0x2a)
     }
 
     /// Smooth 0x51ef90's own-tile test, as it compares (includeCracked is
     /// zero at every call site): Ice1 through Ice3 offsets 0..0x10 when the
     /// sets ascend.
-    pub(crate) fn smooth_eligible(self, tile: i32) -> bool {
+    pub fn smooth_eligible(self, tile: i32) -> bool {
         let [i1, i2, i3] = self.ice;
         i1 <= tile
             && tile != i1.wrapping_add(0x10)
@@ -95,7 +95,7 @@ impl IceTiles {
 
     /// Smooth's neighbour test: anything outside the three 0..0x10 windows
     /// is open, cracked ice (0x10) included.
-    pub(crate) fn smooth_open(self, tile: i32) -> bool {
+    pub fn smooth_open(self, tile: i32) -> bool {
         let [i1, i2, i3] = self.ice;
         tile < i1
             || (i1.wrapping_add(0x10) <= tile && tile < i2)
@@ -104,7 +104,7 @@ impl IceTiles {
     }
 
     /// Smooth's no-change test for `mask`, the open-neighbour bits.
-    pub(crate) fn smooth_settled(self, tile: i32, mask: i32) -> bool {
+    pub fn smooth_settled(self, tile: i32, mask: i32) -> bool {
         self.ice.iter().any(|&base| {
             if mask != 0 {
                 base.wrapping_add(1).wrapping_add(mask) == tile
@@ -115,25 +115,25 @@ impl IceTiles {
     }
 
     /// Edge 0x51fb30's own-tile test: water or an edge piece.
-    pub(crate) fn edge_eligible(self, tile: i32) -> bool {
+    pub fn edge_eligible(self, tile: i32) -> bool {
         self.is_water(tile) || self.is_edge_piece(tile)
     }
 
     /// Edge's neighbour test: neither water, an edge piece nor shore.
-    pub(crate) fn edge_solid(self, tile: i32) -> bool {
+    pub fn edge_solid(self, tile: i32) -> bool {
         !self.is_water(tile) && !self.is_edge_piece(tile) && !self.is_shore(tile)
     }
 
     /// Break 0x520870's footprint test: water or anything from Ice1Set's
     /// first tile to Ice3Set's last.
-    pub(crate) fn breakable(self, tile: i32) -> bool {
+    pub fn breakable(self, tile: i32) -> bool {
         self.is_water(tile)
             || (self.ice[0] <= tile && tile < self.ice[2].wrapping_add(ICE_SET_TILES))
     }
 
     /// Grow 0x520d20's first pass: Ice1 or Ice2 offsets 1..0x3f other than
     /// cracked.
-    pub(crate) fn grow_candidate(self, tile: i32) -> bool {
+    pub fn grow_candidate(self, tile: i32) -> bool {
         let [i1, i2, _] = self.ice;
         tile != i1.wrapping_add(0x10)
             && tile != i2.wrapping_add(0x10)
@@ -143,13 +143,13 @@ impl IceTiles {
 
     /// Grow's second pass on the live tile: past Ice1's cracked tile up to
     /// Ice2's first smoothed tile, or past Ice2's cracked tile.
-    pub(crate) fn grow_refreezes(self, tile: i32) -> bool {
+    pub fn grow_refreezes(self, tile: i32) -> bool {
         let [i1, i2, _] = self.ice;
         (i1.wrapping_add(0x10) < tile && tile < i2.wrapping_add(1)) || i2.wrapping_add(0x10) < tile
     }
 
     /// Solidify 0x520eb0's test: offsets 1..=0x10 of any set.
-    pub(crate) fn solidifies(self, tile: i32) -> bool {
+    pub fn solidifies(self, tile: i32) -> bool {
         self.any_window(tile, 1, 0x11)
     }
 }
@@ -240,7 +240,7 @@ impl ResolvedTerrainGrid {
 
     /// The ice tile bases when this map runs the Firestorm ice chain: a Snow
     /// theater with all three ice families. None keeps every ice path off.
-    pub(crate) fn ice_tiles(&self) -> Option<IceTiles> {
+    pub fn ice_tiles(&self) -> Option<IceTiles> {
         self.ice_catalog.as_ref().map(|catalog| catalog.tiles)
     }
 
@@ -260,13 +260,13 @@ impl ResolvedTerrainGrid {
 
     /// The real cell at a Firestorm map lookup's coordinate (`x + y*0x200`,
     /// a null slot giving the Dummy).
-    pub(crate) fn ice_cell_index(&self, (x, y): (i16, i16)) -> Option<usize> {
+    pub fn ice_cell_index(&self, (x, y): (i16, i16)) -> Option<usize> {
         self.native_fixed_cell_index(x, y)
     }
 
     /// Cell+0x28 at `coord`: a real cell's tile, the Dummy's constructor
     /// tile off the map.
-    pub(crate) fn ice_tile_at(&self, coord: (i16, i16)) -> i32 {
+    pub fn ice_tile_at(&self, coord: (i16, i16)) -> i32 {
         self.ice_cell_index(coord)
             .map_or(IceTiles::DUMMY_TILE, |index| {
                 self.cells[index].final_tile_index
@@ -276,7 +276,7 @@ impl ResolvedTerrainGrid {
     /// Write Cell+0x28 alone, and Cell+0x92 = 0 when `reset_sub_tile`. A
     /// write to the Dummy changes nothing anyone reads. Returns the real
     /// cell written.
-    pub(crate) fn set_ice_tile(
+    pub fn set_ice_tile(
         &mut self,
         coord: (i16, i16),
         tile: i32,
@@ -295,7 +295,7 @@ impl ResolvedTerrainGrid {
     /// land, speeds, slope and radar colour from the catalog. Bridge state
     /// is the bridge owner's and stays. Overlay land is re-applied by the
     /// caller. Returns the real cell recalculated.
-    pub(crate) fn recalc_ice_cell(&mut self, coord: (i16, i16)) -> Option<(u16, u16)> {
+    pub fn recalc_ice_cell(&mut self, coord: (i16, i16)) -> Option<(u16, u16)> {
         let index = self.ice_cell_index(coord)?;
         let catalog = self.ice_catalog.as_ref()?;
         let cell = &self.cells[index];
@@ -330,7 +330,7 @@ impl ResolvedTerrainGrid {
     /// Run ice over `tiles`: each set's offsets 0..=0x10 Ice land and
     /// 0x11..=0x3f Water, as the theater patch leaves them.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn test_install_ice_catalog(&mut self, tiles: IceTiles) {
+    pub fn test_install_ice_catalog(&mut self, tiles: IceTiles) {
         let land_speed_costs = self.land_speed_costs;
         let prototype = |offset: i32| {
             let land = if offset > 0x10 {

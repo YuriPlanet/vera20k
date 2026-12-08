@@ -198,6 +198,7 @@ const GROUND_SLOPE_RECORDS: [(i32, i32, i32, i32, i32); 21] =
 ///
 /// Residual kept outside this pure evaluator: the conditional placed-TMP
 /// lifecycle that applies per-subtile `+0x28` to CellClass Level.
+#[inline]
 pub fn ground_height_leptons(
     level_byte: u8,
     slope: u8,

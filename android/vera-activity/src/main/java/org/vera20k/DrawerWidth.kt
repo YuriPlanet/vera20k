@@ -19,6 +19,17 @@ internal fun drawerMinDp(tabCount: Int): Int =
     tabCount.coerceAtLeast(4) * TAB_TARGET_DP + DRAWER_CHROME_PAD_DP
 
 /**
+ * Effective tab count that sets a drawer's minimum width: when
+ * `compactOtherDrawers` is on, non-production drawers keep the 4-tab minimum
+ * (`184 dp`) even while 6-tab mode widens the Build drawer to `272 dp`.
+ */
+internal fun drawerTabCount(
+    isBuildPanel: Boolean,
+    tabCount: Int,
+    compactOtherDrawers: Boolean,
+): Int = if (isBuildPanel || !compactOtherDrawers) tabCount else 4
+
+/**
  * The drawer width for the measured content: `drawerMinDp(tabCount)` minimum,
  * 240 dp soft cap (scaled with the user's font size, at least `min`), never
  * wider than the screen leaves.

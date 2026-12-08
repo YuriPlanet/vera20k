@@ -52,7 +52,7 @@ impl TileVariantSelector {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn from_initialized(table: [u8; TABLE_LEN]) -> Self {
+    pub fn from_initialized(table: [u8; TABLE_LEN]) -> Self {
         Self::from_table(Some(table))
     }
 
@@ -63,7 +63,7 @@ impl TileVariantSelector {
     /// Read the process-owned selection without initializing its table or
     /// consuming Main RNG. Presentation uses this only after scenario loading;
     /// a cold process identity stays explicit instead of drawing from render.
-    pub(crate) fn select_initialized_variant(
+    pub fn select_initialized_variant(
         &self,
         cell: (i32, i32),
         sub_tile: u8,
@@ -83,7 +83,7 @@ impl TileVariantSelector {
         })
     }
 
-    pub(crate) fn select_variant(
+    pub fn select_variant(
         &self,
         cell: (i32, i32),
         sub_tile: u8,
@@ -236,11 +236,11 @@ impl TileVariantSelectionContext<'_, '_> {
 
     /// Copy the existing process table without initializing it or drawing RNG.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn initialized_table(&self) -> Option<[u8; TABLE_LEN]> {
+    pub fn initialized_table(&self) -> Option<[u8; TABLE_LEN]> {
         self.cache.selector.initialized_table()
     }
 
-    pub(crate) fn selector(&self) -> TileVariantSelector {
+    pub fn selector(&self) -> TileVariantSelector {
         self.cache.selector()
     }
 
@@ -336,7 +336,7 @@ pub(crate) fn select_from_initialized_table(
 #[cfg(all(test, tests_map))]
 mod tests {
     use super::*;
-    use crate::sim::rng::SimRng;
+    use crate::util::native_random::TestStream;
 
     fn patterned_cache() -> TileVariantSelectorCache {
         let mut table = [0u8; TABLE_LEN];
@@ -396,7 +396,7 @@ mod tests {
         let live = TileVariantSelectorCache::default();
         let retained = live.selector();
         let mut candidate = live.detached();
-        let mut main = SimRng::new(0);
+        let mut main = TestStream::new(0);
         {
             let mut draw = || main.next_u32();
             candidate
@@ -415,7 +415,7 @@ mod tests {
         let mut live = TileVariantSelectorCache::default();
         let retained = live.selector();
         let mut candidate = live.detached();
-        let mut main = SimRng::new(0);
+        let mut main = TestStream::new(0);
         {
             let mut draw = || main.next_u32();
             candidate
@@ -435,7 +435,7 @@ mod tests {
     fn saved_candidate_cannot_overwrite_a_diverged_process_selector() {
         let mut live = TileVariantSelectorCache::default();
         let candidate = live.detached();
-        let mut main = SimRng::new(7);
+        let mut main = TestStream::new(7);
         {
             let mut draw = || main.next_u32();
             live.begin_load(&mut draw).select_variant(1, 2, 0, 1, 1, 8);
@@ -481,8 +481,8 @@ mod tests {
         ))
         .unwrap();
         let native = &packet["inputs"]["selector_generation"];
-        let mut main = SimRng::new(native["seed"].as_u64().unwrap());
-        let state_hash = |rng: &SimRng| {
+        let mut main = TestStream::new(native["seed"].as_u64().unwrap());
+        let state_hash = |rng: &TestStream| {
             let bytes: Vec<u8> = rng
                 .native_state_hex()
                 .as_bytes()

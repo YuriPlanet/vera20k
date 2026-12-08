@@ -42,6 +42,32 @@ artifact is `libvera20k_android.so`. GameActivity carries no
 `android.app.lib_name` metadata, so `VeraActivity`'s companion loads that library
 itself, and `MapPictureService` loads `libvera20k_mappic.so` the same way.
 
+## Official release APKs
+
+From v0.4.8, [download the Android ARM64 APK](https://vera20k.org/download/android)
+for 64-bit ARM phones and tablets. The GitHub release carries the same
+`vera20k-<version>-android-arm64.apk`. Open it to install VERA20K, then
+choose **Import Game Files** and select your retail game folder. To update an
+official installation, open the newer APK on the same device. Android checks
+the signing certificate and keeps the app's files and settings.
+
+The Release workflow uses the shipping native libraries and Gradle's release
+build. The maintainer approves signing in the `android-signing` environment
+on `main`. To build a signed APK for device testing without publishing a release,
+run `gh workflow run android-release.yml --ref main` and download the
+`android-arm64` artifact after signing.
+Dev builds and stable releases use the same signing key and package ID
+(`org.vera20k`). Promotion publishes the exact APK tested in the dev build.
+
+Before promoting a candidate, use an ARM64 device to check a fresh install,
+a game-file import and a match. Then install the candidate over an older
+official build containing imported files and a saved game. For v0.4.8, use
+two successively built, release-signed dev APKs. With the older one installed,
+run `adb install -r <candidate.apk>`, check the version in App info, and
+launch VERA20K. Confirm the game finds the imported files and loads the save.
+Use a spare device if your existing debug installation contains data you
+want to keep.
+
 ## Building
 
 For a test build, run **Android ARM64 APK** in GitHub Actions and download
@@ -87,8 +113,8 @@ cargo ndk -t arm64-v8a --platform 26 -o android\vera-activity\src\main\jniLibs b
 android\gradlew.bat -p android :app:assembleDebug
 ```
 
-`For iteration build `--profile fast` and `:app:assembleDebug`; the recipe above
-(shipping plus a symbol strip) is for releases. Remove
+For faster local iteration, use `--profile fast` with `:app:assembleDebug`.
+The recipe above gives the debug APK shipping-optimized native libraries. Remove
 `android/app/build/outputs/apk` and `android/app/build/intermediates/merged_native_libs`
 when a rebuild must repackage the native library: Gradle otherwise keeps the
 previous `.so`. A `cargo check` that prints `Finished` in under a second means
@@ -550,10 +576,9 @@ page index, shared with the SHP pages) are not exhausted.
 
 ## What is still open
 
-1. **Release validation.** The recipe uses `--profile shipping` and strips
-   symbols, but the contributor's earlier device results were from a debug APK.
-   Rebuild the current code, inspect ELF/APK alignment and signing, and repeat
-   device testing before treating it as a release.
+1. **Release validation.** The earlier device results below used a debug APK.
+   Test each signed release candidate on a device as described under
+   [Official release APKs](#official-release-apks).
 2. **Live import progress.** The dialog shows the copy's step and the folder it
    landed in, and the copy refuses a folder without `ra2md.mix`/`ra2.mix` before
    touching anything (a ZIP once it is unpacked, before publishing), but the
@@ -966,11 +991,16 @@ or detail seen so far in the match, bounded by a minimum of 184 dp in 4-tab
 mode (four 44 dp icon tabs plus padding) or 272 dp in experimental 6-tab mode
 (`[VERA] ExperimentalMaster=` + `[VERA] SidebarSixTabs=`, which switches the
 Build drawer live between 4 and 6 tabs) and a 240 dp soft cap scaled by
-`fontScale` and clamped to the safe width. The width grows monotonically so
-paging or unlocking items never makes the drawer jump narrower, and resets on
-match start, configuration change, tab-count change or language change; long
-row titles wrap up to two lines with balanced breaks and normal hyphenation
-instead of widening past the soft cap. All 49 touch HUD strings (`touch_hud.xml`)
+`fontScale` and clamped to the safe width. Under the same Experimental page,
+**Compact non-build drawers (6-tab)** (`[VERA] TouchHudCompactDrawers=`, on by
+default) keeps the Orders, Teams, Units and Powers drawers on the 4-tab width
+rules (`184 dp` min / `240 dp` soft cap with separate monotonic measurement) so
+non-production panels do not reserve extra width for 6 tabs; unticking it keeps
+every drawer at the 6-tab width. The width grows monotonically so paging or
+unlocking items never makes the drawer jump narrower, and resets on match start,
+configuration change, tab-count/compact change or language change; long row
+titles wrap up to two lines with balanced breaks and normal hyphenation instead
+of widening past the soft cap. All 49 touch HUD strings (`touch_hud.xml`)
 ship in 13 locales (`en`, `zh-CN`, `zh-TW`,
 `de`, `es`, `pt-BR`, `ru`, `ko`, `sv`, `tr`, `ar`, `th`, `vi`). Because the
 engine's language can differ from the system locale and change at runtime,
@@ -1017,5 +1047,5 @@ built-in HUD is installed as before; nothing of it changed.
 ## TODO
 
 Save/Map files import/export, the rest of the touch UI (the shell pages are still
-pointer-sized for a mouse), audio focus, LAN locks, CI, and the soft-keyboard
+pointer-sized for a mouse), audio focus, LAN locks, and the soft-keyboard
 insets that would lift a page above the keyboard.

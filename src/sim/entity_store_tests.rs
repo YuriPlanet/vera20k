@@ -589,7 +589,7 @@ fn generational_slots_reject_removal_replacement_compaction_and_reuse() {
     store.advance_turret_anim_frame_at_slot(slot30_before, 30);
     assert_eq!(store.turret_anim_frame_at(slot30_after).frame(), 1);
     assert_eq!(store.turret_anim_frame_at(slot40).frame(), 0);
-    store.publish_resting_marks_at_slot(slot30_before, 30, Some(true), true, false);
+    store.publish_resting_marks_at_slot(slot30_before, 30, Some(true), true, false, false);
     assert!(store.is_quiet_at(slot30_after));
     assert!(store.is_steady_at(slot30_after));
     assert!(store.is_locomotor_resting_at(slot30_after));
@@ -949,4 +949,36 @@ fn dense_stage_and_owed_visit_columns_preserve_wire_and_settle_on_wake() {
     let entity30 = store.get_mut(30).unwrap();
     assert_eq!(entity30.mission.ai_counter(), 3);
     assert_eq!(store.cell(30).unwrap().fit_until, 121);
+}
+
+#[test]
+fn non_expiry_slot_mutations_notify_blocker_plane_without_flooding_expiry_listeners() {
+    let mut store = EntityStore::new();
+    store.insert(GameEntity::test_default(10, "MTNK", "Americans", 2, 2));
+    store.insert(GameEntity::test_default(20, "E1", "Americans", 3, 3));
+    let _ = store.take_touched(TouchReader::BlockerPlane);
+    let _ = store.take_touched(TouchReader::ExpiryListeners);
+
+    let s10 = store.slot_of(10).unwrap();
+    let s20 = store.slot_of(20).unwrap();
+    store.with_non_expiry_mut_at_slot(s10, 10, |e| {
+        e.position.set_rx_for_test(5);
+    });
+    store.apply_pure_infantry_turn_at_slot(s20, 20, 10, false, true, None, None);
+
+    assert_eq!(
+        store.take_touched(TouchReader::BlockerPlane),
+        Touched::Ids(vec![10, 20])
+    );
+    assert_eq!(
+        store.take_touched(TouchReader::ExpiryListeners),
+        Touched::Ids(Vec::new())
+    );
+
+    // Ordinary get_mut still notifies ExpiryListeners.
+    let _ = store.get_mut(10).unwrap();
+    assert_eq!(
+        store.take_touched(TouchReader::ExpiryListeners),
+        Touched::Ids(vec![10])
+    );
 }

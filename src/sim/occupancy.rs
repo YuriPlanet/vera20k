@@ -323,6 +323,23 @@ impl RawCellOccupationGrid {
         self.occupant_at(key, layer).0
     }
 
+    /// Read both raw ground and bridge-deck occupation bytes + infantry owners
+    /// for a real cell `(x, y)` in a single flat `CellMap` lookup.
+    #[inline]
+    pub(crate) fn occupants_both_at_xy(
+        &self,
+        x: u16,
+        y: u16,
+    ) -> ((u8, Option<InternedId>), (u8, Option<InternedId>)) {
+        match self.cells.get(&(x, y)) {
+            Some(cell) => (
+                (cell.ground, cell.ground_infantry_owner),
+                (cell.deck, cell.deck_infantry_owner),
+            ),
+            None => ((0, None), (0, None)),
+        }
+    }
+
     /// The receiver's raw byte on `layer` and the infantry owner retained
     /// beside it, from one lookup.
     pub(crate) fn occupant_at(
@@ -1095,6 +1112,11 @@ pub struct OccupancyGrid {
     /// serialized or hashed.
     #[serde(skip)]
     building_entries: u64,
+    /// Monotonic counter bumped whenever a building enters OR leaves cell
+    /// occupancy, allowing line-of-fire / approach caches to detect any
+    /// building layout change in O(1). Never serialized or hashed.
+    #[serde(skip)]
+    building_changes: u64,
     /// Monotonic counter bumped on every cell-membership mutation, so callers
     /// can tell whether membership changed between two points. Never serialized,
     /// never part of the state hash.
@@ -1119,6 +1141,28 @@ impl Default for OccupancyGrid {
 }
 
 impl OccupancyGrid {
+    /// Return `(has_ground_entity, has_bridge_entity)` for `(rx, ry)` from one
+    /// flat `CellMap` lookup without constructing flattening iterators.
+    #[inline]
+    pub(crate) fn has_ground_and_deck_objects(&self, rx: u16, ry: u16) -> (bool, bool) {
+        let Some(cell) = self.cells.get(&(rx, ry)) else {
+            return (false, false);
+        };
+        let mut ground = false;
+        let mut deck = false;
+        for occupant in cell.as_slice() {
+            match occupant.layer {
+                MovementLayer::Ground => ground = true,
+                MovementLayer::Bridge => deck = true,
+                _ => {}
+            }
+            if ground && deck {
+                break;
+            }
+        }
+        (ground, deck)
+    }
+
     /// Check identity/list invariants without reinterpreting saved membership
     /// through current terrain, alive state, phase, or a new admission query.
     /// Buildings may occur in several cells; neither that nor pending Uninit is
@@ -1295,6 +1339,7 @@ impl OccupancyGrid {
             cells: CellMap::new(),
             spare_list: Vec::new(),
             building_entries: 0,
+            building_changes: 0,
             generation: 0,
         }
     }
@@ -1303,6 +1348,12 @@ impl OccupancyGrid {
     #[inline]
     pub(crate) const fn building_entries(&self) -> u64 {
         self.building_entries
+    }
+
+    /// Monotonic counter bumped whenever a building enters or leaves cell occupancy.
+    #[inline]
+    pub(crate) const fn building_changes(&self) -> u64 {
+        self.building_changes
     }
 
     /// Current mutation generation. Bumped on every `add`/`remove`/`remove_on_layer`
@@ -1350,6 +1401,7 @@ impl OccupancyGrid {
         let is_building = insertion == CellListInsertion::AppendBuilding;
         if is_building {
             self.building_entries = self.building_entries.wrapping_add(1);
+            self.building_changes = self.building_changes.wrapping_add(1);
         }
         let new_occupant = CellOccupant {
             entity_id,
@@ -1371,11 +1423,24 @@ impl OccupancyGrid {
     pub fn remove(&mut self, rx: u16, ry: u16, entity_id: u64) {
         self.bump_generation();
         let spare = &mut self.spare_list;
+        let mut removed_building = false;
         if let Some(occ) = self.cells.get_mut(&(rx, ry)) {
-            occ.retain_occupants(|o| o.entity_id != entity_id, spare);
+            occ.retain_occupants(
+                |o| {
+                    let keep = o.entity_id != entity_id;
+                    if !keep && o.is_building {
+                        removed_building = true;
+                    }
+                    keep
+                },
+                spare,
+            );
             if occ.is_empty() {
                 self.cells.remove(&(rx, ry));
             }
+        }
+        if removed_building {
+            self.building_changes = self.building_changes.wrapping_add(1);
         }
     }
 
@@ -1394,11 +1459,24 @@ impl OccupancyGrid {
     pub fn remove_on_layer(&mut self, rx: u16, ry: u16, entity_id: u64, layer: MovementLayer) {
         self.bump_generation();
         let spare = &mut self.spare_list;
+        let mut removed_building = false;
         if let Some(occ) = self.cells.get_mut(&(rx, ry)) {
-            occ.retain_occupants(|o| !(o.entity_id == entity_id && o.layer == layer), spare);
+            occ.retain_occupants(
+                |o| {
+                    let keep = !(o.entity_id == entity_id && o.layer == layer);
+                    if !keep && o.is_building {
+                        removed_building = true;
+                    }
+                    keep
+                },
+                spare,
+            );
             if occ.is_empty() {
                 self.cells.remove(&(rx, ry));
             }
+        }
+        if removed_building {
+            self.building_changes = self.building_changes.wrapping_add(1);
         }
     }
 
@@ -1583,6 +1661,7 @@ impl OccupancyGrid {
             cells,
             spare_list: _,
             building_entries: _,
+            building_changes: _,
             generation,
         } = self;
         cells.sync_into(&mut mirror.cells);

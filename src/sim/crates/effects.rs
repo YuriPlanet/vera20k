@@ -190,6 +190,18 @@ impl Default for CrateMultipliers {
     }
 }
 
+impl crate::util::sparse::SparseDefault for CrateMultipliers {
+    fn sparse_default() -> &'static Self {
+        const DEFAULT: CrateMultipliers = CrateMultipliers {
+            armor: NativeF64Bits::ONE,
+            firepower: NativeF64Bits::ONE,
+            levels: [0; STOCK_UPGRADE_KINDS],
+            extra_levels: [0; UPGRADE_KINDS - STOCK_UPGRADE_KINDS],
+        };
+        &DEFAULT
+    }
+}
+
 impl CrateMultipliers {
     /// How many `kind` crates the object took under the Upgrade Crate Limit
     /// or Extra Upgrade Crates.
@@ -373,21 +385,20 @@ pub(crate) fn apply_multiplier_crate(
         let Some(entity) = substrate.entities.get_mut(id) else {
             continue;
         };
-        let multipliers = &mut entity.seldom.crate_multipliers;
-        let level = multipliers.level(kind);
-        let slot = match which {
-            Multiplier::Armor => &mut multipliers.armor,
-            Multiplier::Firepower => &mut multipliers.firepower,
+        let level = entity.seldom.crate_multipliers.level(kind);
+        let current = match which {
+            Multiplier::Armor => entity.seldom.crate_multipliers.armor,
+            Multiplier::Firepower => entity.seldom.crate_multipliers.firepower,
         };
-        match limit {
+        let next = match limit {
             None => {
-                if *slot != NativeF64Bits::ONE {
+                if current != NativeF64Bits::ONE {
                     continue;
                 }
-                *slot = X87::store_f64_masked_chop(X87::mul(
+                X87::store_f64_masked_chop(X87::mul(
                     X87::load_f64(magnitude),
-                    X87::load_f64(*slot),
-                ));
+                    X87::load_f64(current),
+                ))
             }
             Some(limit) => {
                 if level >= limit {
@@ -395,10 +406,17 @@ pub(crate) fn apply_multiplier_crate(
                 }
                 let m = f64::from_bits(magnitude.bits());
                 let ratio = stacked_factor(m, level.saturating_add(1)) / stacked_factor(m, level);
-                let value = (f64::from_bits(slot.bits()) * ratio).min(f64::MAX);
-                *slot = NativeF64Bits::from_bits(value.to_bits());
-                multipliers.bump(kind);
+                let value = (f64::from_bits(current.bits()) * ratio).min(f64::MAX);
+                NativeF64Bits::from_bits(value.to_bits())
             }
+        };
+        let multipliers = &mut *entity.seldom.crate_multipliers;
+        match which {
+            Multiplier::Armor => multipliers.armor = next,
+            Multiplier::Firepower => multipliers.firepower = next,
+        }
+        if limit.is_some() {
+            multipliers.bump(kind);
         }
         // Ares Armor2@1005F870 writes Ext+88 then calls RecalculateStats
         // @1005F89D; Firepower2 (1005F970, hook 0x483226) does the same for
@@ -448,11 +466,11 @@ pub(crate) fn apply_extra_crate(
         let Some(entity) = substrate.entities.get_mut(id) else {
             continue;
         };
-        let multipliers = &mut entity.seldom.crate_multipliers;
-        let level = multipliers.level(kind);
+        let level = entity.seldom.crate_multipliers.level(kind);
         if level >= limit {
             continue;
         }
+        let multipliers = &mut *entity.seldom.crate_multipliers;
         if kind == UpgradeKind::Hp {
             let step = |n: u16| 1.0 + HP_STEP * f64::from(n);
             let value = (f64::from_bits(multipliers.armor.bits())
@@ -1420,5 +1438,31 @@ mod extra_upgrade_tests {
         assert_eq!(with_crate_heal(1, 0, 99, 100), 1);
         assert_eq!(with_crate_heal(1, 7, 100, 100), 1);
         assert_eq!(with_crate_heal(0, 7, 0, 100), 0);
+    }
+
+    #[test]
+    fn sparse_crate_multipliers_preserves_wire_layout_and_skips_default_allocation() {
+        use crate::util::{save_codec, sparse::Sparse};
+
+        let sparse = Sparse::<CrateMultipliers>::default();
+        assert!(!sparse.is_stored());
+        let bare = CrateMultipliers::default();
+        assert_eq!(*sparse, bare);
+
+        let sparse_bytes = save_codec::serialize(&sparse).expect("serialize sparse");
+        let bare_bytes = save_codec::serialize(&bare).expect("serialize bare");
+        assert_eq!(sparse_bytes, bare_bytes);
+
+        let loaded: Sparse<CrateMultipliers> =
+            save_codec::deserialize(&bare_bytes).expect("deserialize default");
+        assert!(!loaded.is_stored());
+
+        let mut upgraded = Sparse::<CrateMultipliers>::default();
+        upgraded.bump(UpgradeKind::Range);
+        assert!(upgraded.is_stored());
+        assert_eq!(
+            save_codec::serialize(&upgraded).expect("serialize upgraded sparse"),
+            save_codec::serialize(&*upgraded).expect("serialize upgraded bare")
+        );
     }
 }

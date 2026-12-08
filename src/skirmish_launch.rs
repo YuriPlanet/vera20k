@@ -14,9 +14,9 @@ use crate::sim::game_options::{GameOptions, RoomBans};
 use crate::sim::rng::SimRng;
 use crate::skirmish_modes::SkirmishGameMode;
 
-/// `MPModesMD.ini` `[Battle] 1=`, the mode every fixed developer and capture
-/// launch selects.
-pub const BATTLE_MODE_ID: i32 = 1;
+// The mode every fixed developer and capture launch selects, the skirmish
+// modes' own.
+pub use crate::skirmish_modes::BATTLE_MODE_ID;
 pub const SKIRMISH_PLAYER_SLOT_COUNT: usize = 8;
 pub const SKIRMISH_AI_SLOT_COUNT: usize = SKIRMISH_PLAYER_SLOT_COUNT - 1;
 /// VERA seats up to thirty players in a network room: its rooms page their

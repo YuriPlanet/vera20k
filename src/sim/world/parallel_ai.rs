@@ -189,6 +189,11 @@ pub(super) enum PreMovePlan {
     },
     /// Needs serial Phase 1 execution (`visit_live_object(PreMovement)`).
     Deferred,
+    /// Needs serial Phase 1 execution after parallel planning already proved
+    /// this steady object's AI visit must run in full (`mission_handler_due`,
+    /// `steady_visit_acts`, or `passive_block_due`), so the serial walk skips
+    /// re-running `steady_visit_acts`.
+    DeferredFullAi,
 }
 
 /// Evaluate all Phase 1 `LogicVector` slots in parallel without mutating any
@@ -298,11 +303,15 @@ fn compute_pre_move_one(
     if !matches!(category, EntityCategory::Unit | EntityCategory::Infantry) {
         return PreMovePlan::Deferred;
     }
+    let already_steady = view.entities.is_steady_at(slot);
+    if !already_steady && view.entities.is_steady_impossible_at(slot) {
+        return PreMovePlan::Deferred;
+    }
     let Some(entity) = view.entities.get_slot(slot) else {
         return PreMovePlan::NonEntity;
     };
     let mut cached_object = None;
-    let newly_steady = if view.entities.is_steady_at(slot) {
+    let newly_steady = if already_steady {
         false
     } else {
         let Some(object) = view.interner.object_type(entity.type_ref(), view.rules) else {
@@ -355,12 +364,12 @@ fn compute_pre_move_one(
     // object to the serial walk.
     let due_handler = if entity.mission_handler_due(frame) {
         if serial_handler {
-            return PreMovePlan::Deferred;
+            return PreMovePlan::DeferredFullAi;
         }
         let Some(object) =
             cached_object.or_else(|| view.interner.object_type(entity.type_ref(), view.rules))
         else {
-            return PreMovePlan::Deferred;
+            return PreMovePlan::DeferredFullAi;
         };
         cached_object = Some(object);
         let Some(handler) = steady_due_handler(
@@ -388,7 +397,7 @@ fn compute_pre_move_one(
             observe_fire_visit,
             approach_oracle_active,
         ) else {
-            return PreMovePlan::Deferred;
+            return PreMovePlan::DeferredFullAi;
         };
         handler
     } else {
@@ -427,7 +436,7 @@ fn compute_pre_move_one(
         stable_id,
         view.rules,
     ) {
-        return PreMovePlan::Deferred;
+        return PreMovePlan::DeferredFullAi;
     }
     // A due passive block whose scan finds nothing is planned with the
     // visit; any other due block sends the object to the serial walk.
@@ -455,7 +464,7 @@ fn compute_pre_move_one(
     if passive_scan
         && (serial_scan || !passive_scan_finds_nothing(entity, view.scan_batch, view.rules))
     {
-        return PreMovePlan::Deferred;
+        return PreMovePlan::DeferredFullAi;
     }
     if view.rules.ares()
         && ares_foot_firestorm_could_apply(
@@ -896,11 +905,11 @@ pub(super) fn try_commit_pure_steady_foot(
     match due_handler {
         SteadyHandler::None => {}
         SteadyHandler::FixedDelay { delay, .. } => {
-            if let Some(entity) = entities.get_mut_at_slot(actual_slot, stable_id) {
+            entities.with_non_expiry_mut_at_slot(actual_slot, stable_id, |entity| {
                 entity
                     .mission
                     .write_dispatch_epilogue(binary_frame as i32, delay);
-            }
+            });
             idle_sleep.steady_move_handlers += 1;
         }
         SteadyHandler::Cadence {
@@ -911,11 +920,11 @@ pub(super) fn try_commit_pure_steady_foot(
             let cadence = rate_epilogue(rules, mission, scenario_rng);
             let delay = if half_cadence { cadence / 2 } else { cadence };
             // The slot was just read: the hand-out finds the object.
-            if let Some(entity) = entities.get_mut_at_slot(actual_slot, stable_id) {
+            entities.with_non_expiry_mut_at_slot(actual_slot, stable_id, |entity| {
                 entity
                     .mission
                     .write_dispatch_epilogue(binary_frame as i32, delay);
-            }
+            });
             idle_sleep.steady_move_handlers += 1;
         }
     }
@@ -1974,6 +1983,98 @@ mod tests {
             gen_after.0,
             gen_before.0 + 1,
             "rebuild_zones_full must advance ZoneGrid::hierarchy_replaces so ApproachThreatMemoCache never serves stale memos"
+        );
+    }
+
+    #[test]
+    fn deferred_full_ai_for_due_steady_handler_matches_sleep_check_twin() {
+        let rules = RuleSet::from_ini(&clear_ground_ini(
+            "[Area Guard]\nRate=0.01\n\
+             [VehicleTypes]\n0=MTNK\n\
+             [MTNK]\nStrength=300\nArmor=heavy\nSpeed=6\nROT=5\nSpeedType=Track\n\
+             MovementZone=Normal\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n",
+        ))
+        .expect("parse rules");
+        let mut sim = rival_arena(&rules, 0x55);
+        sim.session_mut_for_test()
+            .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
+        sim.session.game_options_mut_for_test().short_game = false;
+        sim.sleep_idle_objects(true);
+        sim.separate_turn_streams(true);
+        let unit = sim
+            .spawn_object("MTNK", "Americans", 10, 10, 0, &rules)
+            .expect("spawn tank");
+        let _enemy = sim
+            .spawn_object("MTNK", "Russians", 18, 10, 0, &rules)
+            .expect("spawn enemy");
+        {
+            let entity = sim.substrate.entities.get_mut(unit).unwrap();
+            // A slightly damaged tank stays awake (never sleeps) while still
+            // becoming STEADY, so its upcoming AreaGuard dispatch runs through
+            // `compute_pre_move_one`'s steady due-handler arm -> DeferredFullAi.
+            let hp = entity.health.current();
+            entity.health.set_for_test(hp - 1);
+        }
+        let now = sim.session.binary_frame();
+        let _ = sim.mission_queue_exact(
+            unit,
+            MissionId::from_known(crate::sim::mission::MissionType::AreaGuard),
+            1,
+            now,
+            &crate::sim::mission::authority::LiveReadyInputProvider { rules: &rules },
+        );
+        let step = |s: &mut crate::sim::world::Simulation| {
+            s.advance_app_frame(
+                &[],
+                &rules,
+                33,
+                crate::sim::world::TickLane::Ordinary,
+                &mut crate::sim::world::FrameEffects::default(),
+            )
+            .expect("frame advances");
+        };
+        // Frame 0 commences and runs AreaGuard, arming its 9-frame dispatch timer;
+        // Frame 1 marks the tank STEADY so the upcoming dispatch plans DeferredFullAi.
+        step(&mut sim);
+        step(&mut sim);
+        assert_eq!(
+            sim.substrate
+                .entities
+                .get(unit)
+                .expect("unit alive")
+                .mission
+                .current()
+                .known(),
+            Some(crate::sim::mission::MissionType::AreaGuard),
+            "tank should remain on AreaGuard"
+        );
+        let mut twin = sim.clone();
+        twin.idle_sleep.check = true;
+
+        let dummy = crate::sim::world::sim_state_access::effective_shared_cell_dummy(
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+        );
+        let mut saw_deferred_full_ai = false;
+        for _ in 0..30 {
+            if sim.substrate.entities.is_steady(unit) {
+                let view = make_view(&sim, &rules, &dummy);
+                let plans = compute_pre_move_batch(&view, &[unit]);
+                if matches!(plans[0], PreMovePlan::DeferredFullAi) {
+                    saw_deferred_full_ai = true;
+                }
+            }
+            step(&mut sim);
+            step(&mut twin);
+            assert_eq!(
+                sim.state_hash(),
+                twin.state_hash(),
+                "DeferredFullAi path must stay bit-identical to idle_sleep.check twin"
+            );
+        }
+        assert!(
+            saw_deferred_full_ai,
+            "expected a steady AreaGuard tank with a due handler to plan DeferredFullAi"
         );
     }
 }

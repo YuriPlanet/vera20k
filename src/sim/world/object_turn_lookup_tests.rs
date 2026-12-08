@@ -112,6 +112,7 @@ fn a_tanks_turn_and_a_load_store_no_building_state() {
         assert!(!tank.building.is_stored());
         assert!(!tank.building_art.is_stored());
         assert!(!tank.damage_fires.is_stored());
+        assert!(!tank.seldom.crate_multipliers.is_stored());
     }
     let (plant, loaded_plant) = reloaded(plant);
     assert!(plant.building.is_stored());
@@ -148,7 +149,7 @@ fn the_object_record_stays_under_its_ceiling() {
         std::mem::size_of::<LocomotorState>(),
     );
     assert!(
-        main <= 744 && seldom <= 712 && loco <= 96,
+        main <= 744 && seldom <= 704 && loco <= 96,
         "GameEntity is {main} bytes, Seldom {seldom}, LocomotorState {loco}"
     );
 }

@@ -795,11 +795,12 @@ pub struct Seldom {
     /// [`TypeFacts`]: crate::sim::world::TypeFacts
     pub type_facts: crate::sim::world::TypeFacts,
     /// The armor and firepower crate multipliers (`Techno+0x158`, `+0x160`),
-    /// a [`CrateMultipliers`] that the crate arms own.
+    /// a [`CrateMultipliers`] that the crate arms own, kept out of line until
+    /// an object first takes a crate.
     ///
     /// [`CrateMultipliers`]: crate::sim::crates::CrateMultipliers
     #[serde(default)]
-    pub(crate) crate_multipliers: crate::sim::crates::CrateMultipliers,
+    pub(crate) crate_multipliers: Sparse<crate::sim::crates::CrateMultipliers>,
     /// The type facts the house counts and the score test (`DontScore=` and
     /// the rest), a [`TrackingFacts`](crate::sim::house_tracking::TrackingFacts)
     /// that construction stamps.
@@ -1340,6 +1341,7 @@ impl GameEntity {
     }
 
     /// TechnoClass::IsWarpedOut at 0x0070C5B0 reads the shared +270 byte.
+    #[inline]
     pub fn is_warped_out(&self) -> bool {
         self.being_warped_out.unwrap_or(false)
     }
@@ -2760,7 +2762,7 @@ impl GameEntity {
                 is_unit_follower: false,
                 initial_owner: owner,
                 type_facts: crate::sim::world::TypeFacts::new(category),
-                crate_multipliers: Default::default(),
+                crate_multipliers: Sparse::default(),
                 sight: crate::sim::vision::SightFacts::new(vision_range),
                 sight_refresh_timers: crate::sim::vision::SightRefreshTimers::at_construction(
                     construction_frame,

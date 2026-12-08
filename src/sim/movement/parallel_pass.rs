@@ -388,10 +388,14 @@ pub(crate) fn compute_movement_batch(
     view: &ParallelMoveView<'_>,
     candidates: &[MoveCandidate],
 ) -> Vec<MovePlan> {
-    crate::sim::parallel::map(candidates, |candidate| {
+    crate::sim::parallel::map_indices(candidates.len(), |idx| {
+        if let Some(ahead) = candidates.get(idx + 4) {
+            view.entities.warm_at_slot(ahead.slot);
+        }
+        let candidate = candidates[idx];
         let (plan, stamped) = view
             .dummy
-            .detached_stamps(|| compute_one_mover(view, *candidate));
+            .detached_stamps(|| compute_one_mover(view, candidate));
         if stamped { MovePlan::Deferred } else { plan }
     })
 }
@@ -2578,8 +2582,10 @@ fn raw_mark_track_at(
         super::foot_mark::raw_occupation_plane(coord, put, resolved_terrain, path_grid);
     let on_deck = layer == MovementLayer::Bridge;
     if put {
-        if ares_form && let Some(entity) = entities.get_mut_at_slot(slot, id) {
-            entity.mark_ares_alt_occupation(on_deck);
+        if ares_form {
+            entities.with_non_expiry_mut_at_slot(slot, id, |entity| {
+                entity.mark_ares_alt_occupation(on_deck);
+            });
         }
         if on_deck {
             raw_cell_occupation.mark_deck(at.0, at.1, VEHICLE_OCCUPATION_BIT);
@@ -2591,8 +2597,8 @@ fn raw_mark_track_at(
     let (mut deck, mut ground) = (on_deck, !on_deck);
     if ares_form
         && let Some(last) = entities
-            .get_mut_at_slot(slot, id)
-            .and_then(|entity| entity.take_ares_alt_occupation())
+            .with_non_expiry_mut_at_slot(slot, id, |entity| entity.take_ares_alt_occupation())
+            .flatten()
     {
         deck |= last;
         ground |= !last;
@@ -2704,21 +2710,25 @@ fn apply_pure_one(
         PureMove::NoOp => {}
         &PureMove::RestingSlope { slope } => {
             *locomotor_rests += 1;
-            if let Some(sampled) = slope
-                && let Some(entity) = entities.get_mut_at_slot(slot, id)
-            {
-                super::slope_transition::sample_process_entry(entity, sampled, binary_frame);
+            if let Some(sampled) = slope {
+                entities.with_non_expiry_mut_at_slot(slot, id, |entity| {
+                    super::slope_transition::sample_process_entry(entity, sampled, binary_frame);
+                });
             }
         }
         &PureMove::WalkIdle { write } => {
-            if write && let Some(entity) = entities.get_mut_at_slot(slot, id) {
-                super::walk_step::finish_idle(entity);
+            if write {
+                entities.with_non_expiry_mut_at_slot(slot, id, |entity| {
+                    super::walk_step::finish_idle(entity);
+                });
             }
         }
         &PureMove::WalkClearDoing { write } => {
             stats.movers_total = stats.movers_total.saturating_add(1);
-            if write && let Some(entity) = entities.get_mut_at_slot(slot, id) {
-                super::walk_admission::clear_walk_doing(entity);
+            if write {
+                entities.with_non_expiry_mut_at_slot(slot, id, |entity| {
+                    super::walk_admission::clear_walk_doing(entity);
+                });
             }
         }
         &PureMove::WalkNoQueueDeferPath {
@@ -2735,18 +2745,20 @@ fn apply_pure_one(
                 WaitingRequest::NoQueue,
                 request,
             );
-            if write_clear_doing && let Some(entity) = entities.get_mut_at_slot(slot, id) {
-                super::walk_admission::clear_walk_doing(entity);
+            if write_clear_doing {
+                entities.with_non_expiry_mut_at_slot(slot, id, |entity| {
+                    super::walk_admission::clear_walk_doing(entity);
+                });
             }
         }
         PureMove::WalkWebbed => {
             stats.movers_total = stats.movers_total.saturating_add(1);
-            if let Some(entity) = entities.get_mut_at_slot(slot, id) {
+            entities.with_non_expiry_mut_at_slot(slot, id, |entity| {
                 if let Some(loco) = entity.locomotor.as_mut() {
                     loco.stop_movement_animation();
                 }
                 entity.navigation.path_runtime_mut().clear_scold_latch();
-            }
+            });
         }
         &PureMove::WalkSameCell {
             new_pos,
@@ -2754,7 +2766,7 @@ fn apply_pure_one(
             moved_xy,
         } => {
             stats.movers_total = stats.movers_total.saturating_add(1);
-            if let Some(entity) = entities.get_mut_at_slot(slot, id) {
+            entities.with_non_expiry_mut_at_slot(slot, id, |entity| {
                 if let Some(loco) = entity.locomotor.as_mut() {
                     loco.begin_walk_motion();
                 }
@@ -2767,7 +2779,7 @@ fn apply_pure_one(
                 if moved_xy {
                     runtime.clear_blockage();
                 }
-            }
+            });
         }
         &PureMove::WalkCrossCell {
             old_cell,
@@ -2781,7 +2793,7 @@ fn apply_pure_one(
         } => {
             stats.movers_total = stats.movers_total.saturating_add(1);
             occupancy.remove_on_layer(old_cell.0, old_cell.1, id, old_layer);
-            if let Some(entity) = entities.get_mut_at_slot(slot, id) {
+            entities.with_non_expiry_mut_at_slot(slot, id, |entity| {
                 if let Some(loco) = entity.locomotor.as_mut() {
                     loco.begin_walk_motion();
                 }
@@ -2797,7 +2809,7 @@ fn apply_pure_one(
                 let runtime = entity.navigation.path_runtime_mut();
                 runtime.clear_blockage();
                 runtime.clear_scold_latch();
-            }
+            });
             occupancy.add_with_slot(
                 new_cell.0,
                 new_cell.1,
@@ -2815,7 +2827,7 @@ fn apply_pure_one(
             install_batched_path,
         } => {
             stats.movers_total = stats.movers_total.saturating_add(1);
-            if let Some(entity) = entities.get_mut_at_slot(slot, id) {
+            entities.with_non_expiry_mut_at_slot(slot, id, |entity| {
                 if let Some(mode) = install_batched_path {
                     install_batched_route(path_batch, occupancy, entity, slot, id, binary_frame, mode);
                 }
@@ -2827,7 +2839,7 @@ fn apply_pure_one(
                 }
                 super::walk_admission::clear_walk_doing(entity);
                 *entity.navigation.path_runtime_mut() = new_runtime;
-            }
+            });
             if let Some(request) = defer_path {
                 register_deferred(
                     path_batch,
@@ -2881,7 +2893,7 @@ fn apply_pure_one(
                 resolved_terrain,
                 path_grid,
             );
-            if let Some(entity) = entities.get_mut_at_slot(slot, id) {
+            entities.with_non_expiry_mut_at_slot(slot, id, |entity| {
                 if install_batched_path {
                     install_batched_route(
                         path_batch,
@@ -2900,7 +2912,7 @@ fn apply_pure_one(
                     loco.set_step_head(Some(head));
                 }
                 super::walk_head::finish_fresh_head(entity, binary_frame);
-            }
+            });
         }
         &PureMove::TrackNotAdmitted {
             family,
@@ -2908,7 +2920,7 @@ fn apply_pure_one(
             rest_speed_zero,
         } => {
             stats.movers_total = stats.movers_total.saturating_add(1);
-            if let Some(entity) = entities.get_mut_at_slot(slot, id) {
+            entities.with_non_expiry_mut_at_slot(slot, id, |entity| {
                 if let Some(sampled) = slope {
                     super::slope_transition::sample_process_entry(entity, sampled, binary_frame);
                 }
@@ -2921,7 +2933,7 @@ fn apply_pure_one(
                 if rest_speed_zero {
                     entity.foot_speed.set_speed_fraction(SIM_ZERO);
                 }
-            }
+            });
         }
         PureMove::TrackActiveSameCell(plan) => {
             let TrackActiveSameCellPlan {
@@ -2958,34 +2970,41 @@ fn apply_pure_one(
             if let Some(c) = crossing {
                 occupancy.remove_on_layer(c.old_cell.0, c.old_cell.1, id, c.old_layer);
             }
-            let mut crossing_sub_cell = None;
-            if let Some(entity) = entities.get_mut_at_slot(slot, id) {
-                if let Some(sampled) = slope {
-                    super::slope_transition::sample_process_entry(entity, sampled, binary_frame);
-                }
-                if unmark_start.is_some() {
-                    entity.navigation.path_runtime_mut().clear_blockage();
-                }
-                if let Some(loco) = entity.locomotor.as_mut() {
-                    if let Some(target) = new_target {
-                        loco.store_track_target_fraction_native(family, target);
+            let crossing_sub_cell = entities
+                .with_non_expiry_mut_at_slot(slot, id, |entity| {
+                    if let Some(sampled) = slope {
+                        super::slope_transition::sample_process_entry(
+                            entity,
+                            sampled,
+                            binary_frame,
+                        );
                     }
-                    loco.store_track_progress(family, new_progress);
-                }
-                if let Some(bits) = new_applied_bits {
-                    entity.foot_speed.set_speed_fraction_native_bits(bits);
-                }
-                entity.position = new_pos;
-                entity.body_facing = new_facing;
-                if let Some(c) = crossing {
-                    super::movement_bridge::apply_bridge_layer_state(
-                        &mut entity.locomotor,
-                        &mut entity.on_bridge,
-                        c.bridge_update,
-                    );
-                    crossing_sub_cell = entity.sub_cell();
-                }
-            }
+                    if unmark_start.is_some() {
+                        entity.navigation.path_runtime_mut().clear_blockage();
+                    }
+                    if let Some(loco) = entity.locomotor.as_mut() {
+                        if let Some(target) = new_target {
+                            loco.store_track_target_fraction_native(family, target);
+                        }
+                        loco.store_track_progress(family, new_progress);
+                    }
+                    if let Some(bits) = new_applied_bits {
+                        entity.foot_speed.set_speed_fraction_native_bits(bits);
+                    }
+                    entity.position = new_pos;
+                    entity.body_facing = new_facing;
+                    if let Some(c) = crossing {
+                        super::movement_bridge::apply_bridge_layer_state(
+                            &mut entity.locomotor,
+                            &mut entity.on_bridge,
+                            c.bridge_update,
+                        );
+                        entity.sub_cell()
+                    } else {
+                        None
+                    }
+                })
+                .flatten();
             if let Some(c) = crossing {
                 occupancy.add_with_slot(
                     c.new_cell.0,
@@ -3027,34 +3046,39 @@ fn apply_pure_one(
             if count_mover {
                 stats.movers_total = stats.movers_total.saturating_add(1);
             }
-            if (slope.is_some()
+            if slope.is_some()
                 || latch.is_some()
                 || clear_head
                 || clear_residual
-                || rest_speed_zero)
-                && let Some(entity) = entities.get_mut_at_slot(slot, id)
+                || rest_speed_zero
             {
-                if let Some(sampled) = slope {
-                    super::slope_transition::sample_process_entry(entity, sampled, binary_frame);
-                }
-                if let Some(new_latched) = latch
-                    && let Some(loco) = entity.locomotor.as_mut()
-                {
-                    loco.store_track_turn_latched(family, new_latched);
-                }
-                if clear_head {
-                    super::track_path::clear_track_head(entity);
-                }
-                if clear_residual
-                    && let Some(loco) = entity.locomotor.as_mut()
-                    && let Some(mut progress) = loco.track_progress(family)
-                {
-                    progress.clear_residual();
-                    loco.store_track_progress(family, progress);
-                }
-                if rest_speed_zero {
-                    entity.foot_speed.set_speed_fraction(SIM_ZERO);
-                }
+                entities.with_non_expiry_mut_at_slot(slot, id, |entity| {
+                    if let Some(sampled) = slope {
+                        super::slope_transition::sample_process_entry(
+                            entity,
+                            sampled,
+                            binary_frame,
+                        );
+                    }
+                    if let Some(new_latched) = latch
+                        && let Some(loco) = entity.locomotor.as_mut()
+                    {
+                        loco.store_track_turn_latched(family, new_latched);
+                    }
+                    if clear_head {
+                        super::track_path::clear_track_head(entity);
+                    }
+                    if clear_residual
+                        && let Some(loco) = entity.locomotor.as_mut()
+                        && let Some(mut progress) = loco.track_progress(family)
+                    {
+                        progress.clear_residual();
+                        loco.store_track_progress(family, progress);
+                    }
+                    if rest_speed_zero {
+                        entity.foot_speed.set_speed_fraction(SIM_ZERO);
+                    }
+                });
             }
             if let Some(request) = defer_path {
                 register_deferred(
@@ -3081,46 +3105,51 @@ fn apply_pure_one(
                 return false;
             }
             stats.movers_total = stats.movers_total.saturating_add(1);
-            if (slope.is_some()
+            if slope.is_some()
                 || latch.is_some()
                 || bridge_mismatch
                 || clear_residual
                 || rest_speed_zero
-                || install_batched_path)
-                && let Some(entity) = entities.get_mut_at_slot(slot, id)
+                || install_batched_path
             {
-                if let Some(sampled) = slope {
-                    super::slope_transition::sample_process_entry(entity, sampled, binary_frame);
-                }
-                if let Some(new_latched) = latch
-                    && let Some(loco) = entity.locomotor.as_mut()
-                {
-                    loco.store_track_turn_latched(family, new_latched);
-                }
-                if install_batched_path {
-                    install_batched_route(
-                        path_batch,
-                        occupancy,
-                        entity,
-                        slot,
-                        id,
-                        binary_frame,
-                        BatchedPathInstall::FreshRoute,
-                    );
-                }
-                if bridge_mismatch {
-                    entity.seldom.runtime_bridge_transition.latch();
-                }
-                if clear_residual
-                    && let Some(loco) = entity.locomotor.as_mut()
-                    && let Some(mut progress) = loco.track_progress(family)
-                {
-                    progress.clear_residual();
-                    loco.store_track_progress(family, progress);
-                }
-                if rest_speed_zero {
-                    entity.foot_speed.set_speed_fraction(SIM_ZERO);
-                }
+                entities.with_non_expiry_mut_at_slot(slot, id, |entity| {
+                    if let Some(sampled) = slope {
+                        super::slope_transition::sample_process_entry(
+                            entity,
+                            sampled,
+                            binary_frame,
+                        );
+                    }
+                    if let Some(new_latched) = latch
+                        && let Some(loco) = entity.locomotor.as_mut()
+                    {
+                        loco.store_track_turn_latched(family, new_latched);
+                    }
+                    if install_batched_path {
+                        install_batched_route(
+                            path_batch,
+                            occupancy,
+                            entity,
+                            slot,
+                            id,
+                            binary_frame,
+                            BatchedPathInstall::FreshRoute,
+                        );
+                    }
+                    if bridge_mismatch {
+                        entity.seldom.runtime_bridge_transition.latch();
+                    }
+                    if clear_residual
+                        && let Some(loco) = entity.locomotor.as_mut()
+                        && let Some(mut progress) = loco.track_progress(family)
+                    {
+                        progress.clear_residual();
+                        loco.store_track_progress(family, progress);
+                    }
+                    if rest_speed_zero {
+                        entity.foot_speed.set_speed_fraction(SIM_ZERO);
+                    }
+                });
             }
         }
         &PureMove::TrackFreshDoTurn {
@@ -3136,7 +3165,7 @@ fn apply_pure_one(
                 return false;
             }
             stats.movers_total = stats.movers_total.saturating_add(1);
-            if let Some(entity) = entities.get_mut_at_slot(slot, id) {
+            entities.with_non_expiry_mut_at_slot(slot, id, |entity| {
                 if let Some(sampled) = slope {
                     super::slope_transition::sample_process_entry(entity, sampled, binary_frame);
                 }
@@ -3170,7 +3199,7 @@ fn apply_pure_one(
                 if rest_speed_zero {
                     entity.foot_speed.set_speed_fraction(SIM_ZERO);
                 }
-            }
+            });
         }
         &PureMove::TrackBlockedCode2 {
             family,
@@ -3187,7 +3216,7 @@ fn apply_pure_one(
                 return false;
             }
             stats.movers_total = stats.movers_total.saturating_add(1);
-            if let Some(entity) = entities.get_mut_at_slot(slot, id) {
+            entities.with_non_expiry_mut_at_slot(slot, id, |entity| {
                 if let Some(sampled) = slope {
                     super::slope_transition::sample_process_entry(entity, sampled, binary_frame);
                 }
@@ -3219,7 +3248,7 @@ fn apply_pure_one(
                 if rest_speed_zero {
                     entity.foot_speed.set_speed_fraction(SIM_ZERO);
                 }
-            }
+            });
             if let Some(request) = defer_path {
                 register_deferred(
                     path_batch,
@@ -3297,7 +3326,7 @@ fn apply_pure_one(
             }
             stats.movers_total = stats.movers_total.saturating_add(1);
             stats.moved_steps = stats.moved_steps.saturating_add(moved_steps);
-            if let Some(entity) = entities.get_mut_at_slot(slot, id) {
+            entities.with_non_expiry_mut_at_slot(slot, id, |entity| {
                 if let Some(sampled) = slope {
                     super::slope_transition::sample_process_entry(entity, sampled, binary_frame);
                 }
@@ -3334,7 +3363,7 @@ fn apply_pure_one(
                     loco.store_track_target_fraction_native(family, final_target);
                     loco.store_track_progress(family, new_progress);
                 }
-            }
+            });
             // Fresh finalize marks RawTrack handoff FIRST (for 2-node turning
             // tracks), then accepted_head, matching `track_apply_occupation_at`
             // (including Ares `alt_occupation` ordering), BEFORE cursor-0 unmarks start.
@@ -3381,25 +3410,28 @@ fn apply_pure_one(
             if let Some(c) = crossing {
                 occupancy.remove_on_layer(c.old_cell.0, c.old_cell.1, id, c.old_layer);
             }
-            let mut crossing_sub_cell = None;
-            if let Some(entity) = entities.get_mut_at_slot(slot, id) {
-                if unmark_start.is_some() {
-                    entity.navigation.path_runtime_mut().clear_blockage();
-                }
-                if let Some(bits) = new_applied_bits {
-                    entity.foot_speed.set_speed_fraction_native_bits(bits);
-                }
-                entity.position = new_pos;
-                entity.body_facing = new_facing;
-                if let Some(c) = crossing {
-                    super::movement_bridge::apply_bridge_layer_state(
-                        &mut entity.locomotor,
-                        &mut entity.on_bridge,
-                        c.bridge_update,
-                    );
-                    crossing_sub_cell = entity.sub_cell();
-                }
-            }
+            let crossing_sub_cell = entities
+                .with_non_expiry_mut_at_slot(slot, id, |entity| {
+                    if unmark_start.is_some() {
+                        entity.navigation.path_runtime_mut().clear_blockage();
+                    }
+                    if let Some(bits) = new_applied_bits {
+                        entity.foot_speed.set_speed_fraction_native_bits(bits);
+                    }
+                    entity.position = new_pos;
+                    entity.body_facing = new_facing;
+                    if let Some(c) = crossing {
+                        super::movement_bridge::apply_bridge_layer_state(
+                            &mut entity.locomotor,
+                            &mut entity.on_bridge,
+                            c.bridge_update,
+                        );
+                        entity.sub_cell()
+                    } else {
+                        None
+                    }
+                })
+                .flatten();
             if let Some(c) = crossing {
                 occupancy.add_with_slot(
                     c.new_cell.0,

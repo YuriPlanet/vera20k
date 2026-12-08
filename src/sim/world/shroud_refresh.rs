@@ -198,6 +198,7 @@ pub(crate) use house_sight::reveal_sight_to_current_house;
 pub(crate) use house_sight::sight_height_grid;
 pub(super) use house_sight::update_initial_house_sight;
 use house_sight::walk_map_sight;
+pub(crate) use object_sight::read_sight_reveal_config;
 pub(crate) use object_sight::refresh_object_sight;
 pub(crate) use object_sight::refresh_object_sight_border;
 use object_sight::refresh_object_sight_border_on;

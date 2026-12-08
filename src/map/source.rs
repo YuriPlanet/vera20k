@@ -21,7 +21,7 @@ use crate::util::sha256::sha256_hex;
 const MAP_EXTENSIONS: [&str; 5] = ["mmx", "yro", "map", "mpr", "yrm"];
 pub(super) const CUSTOM_MAP_EXTENSIONS: &[&str] = &["map", "yrm", "mpr"];
 pub const MAX_TRANSFER_MAP_BYTES: usize = 8 * 1024 * 1024;
-pub(crate) mod cache;
+pub mod cache;
 pub use cache::OfficialRulesetCache;
 mod saved_path;
 pub use cache::CacheLease;

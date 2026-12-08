@@ -713,8 +713,8 @@ pub(crate) fn object_ground_z_leptons(
         return deck;
     }
     terrain
-        .and_then(|terrain| terrain.cell(entity.position.rx(), entity.position.ry()))
-        .and_then(|cell| ground_height_leptons(cell.level, cell.slope_type, x, y).ok())
+        .and_then(|terrain| terrain.ground_fields_at(entity.position.rx(), entity.position.ry()))
+        .and_then(|(level, slope_type)| ground_height_leptons(level, slope_type, x, y).ok())
         .map(|ground| {
             ground.wrapping_add(if entity.on_bridge() {
                 BRIDGE_DECK_HEIGHT_LEPTONS
@@ -955,6 +955,57 @@ pub(crate) fn current_destination_coords(
     )
 }
 
+/// Resolve the `to` endpoint of `ObjectClass::Distance @ 0x005F6360`
+/// (its virtual `+0x48` coordinate plus its building foundation, if any).
+pub(crate) fn resolve_target_distance_endpoint(
+    entities: &crate::sim::entity_store::EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    target: crate::sim::combat::TargetKind,
+) -> Option<(DriveCoord, Option<(i32, i32)>)> {
+    let cells = terrain.map(NativeCellQuery::canonical);
+    let to = target_get_coords(
+        target,
+        entities,
+        voxel_anims,
+        terrain_objects,
+        cells.as_ref(),
+    )?;
+    let foundation = match target {
+        crate::sim::combat::TargetKind::Entity(target) => entities
+            .get(target)
+            .filter(|entity| entity.category() == crate::map::entities::EntityCategory::Structure)
+            .map(|building| {
+                let (width, height) = building.seldom.type_facts.foundation().dimensions();
+                (i32::from(width), i32::from(height))
+            }),
+        crate::sim::combat::TargetKind::Cell(..) => None,
+    };
+    Some((to, foundation))
+}
+
+/// [`object_distance_to`] for a caller that already holds `&GameEntity`,
+/// avoiding a second id-index lookup on the source object.
+#[inline]
+pub(crate) fn entity_distance_to(
+    entities: &crate::sim::entity_store::EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    entity: &crate::sim::game_entity::GameEntity,
+    target: crate::sim::combat::TargetKind,
+) -> Option<i32> {
+    let from = object_get_coords(entity, terrain);
+    let (to, foundation) =
+        resolve_target_distance_endpoint(entities, voxel_anims, terrain_objects, terrain, target)?;
+    Some(crate::util::native_x87::object_distance(
+        [from.x, from.y, from.z],
+        [to.x, to.y, to.z],
+        foundation,
+    ))
+}
+
 /// `ObjectClass::Distance @ 0x005F6360` from object `id` to `target`: both
 /// ends' GetCoords (virtual +0x48 at `0x005F6383` and `0x005F6391`,
 /// [`target_get_coords`]) through
@@ -969,27 +1020,15 @@ pub(crate) fn object_distance_to(
     target: crate::sim::combat::TargetKind,
 ) -> Option<i32> {
     let cells = terrain.map(NativeCellQuery::canonical);
-    let coords = |target| {
-        target_get_coords(
-            target,
-            entities,
-            voxel_anims,
-            terrain_objects,
-            cells.as_ref(),
-        )
-    };
-    let from = coords(crate::sim::combat::TargetKind::Entity(id))?;
-    let to = coords(target)?;
-    let foundation = match target {
-        crate::sim::combat::TargetKind::Entity(target) => entities
-            .get(target)
-            .filter(|entity| entity.category() == crate::map::entities::EntityCategory::Structure)
-            .map(|building| {
-                let (width, height) = building.seldom.type_facts.foundation().dimensions();
-                (i32::from(width), i32::from(height))
-            }),
-        crate::sim::combat::TargetKind::Cell(..) => None,
-    };
+    let from = target_get_coords(
+        crate::sim::combat::TargetKind::Entity(id),
+        entities,
+        voxel_anims,
+        terrain_objects,
+        cells.as_ref(),
+    )?;
+    let (to, foundation) =
+        resolve_target_distance_endpoint(entities, voxel_anims, terrain_objects, terrain, target)?;
     Some(crate::util::native_x87::object_distance(
         [from.x, from.y, from.z],
         [to.x, to.y, to.z],
