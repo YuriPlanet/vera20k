@@ -44,7 +44,7 @@ pub(super) fn absent(_slot: &Slot) -> bool {
 
 /// The entity the historical codec is reading or writing right now.
 pub(super) fn carrier() -> u64 {
-    CURRENT.with(Cell::get)
+    CURRENT.with(|current| current.get())
 }
 
 pub(super) fn serialize_stable_id<S: Serializer>(
