@@ -640,7 +640,10 @@ interface RoomSummary {
   rulesZh: string[];
   rulesDe?: string[];
   previewTeams: { title: string; titleZh: string; titleDe?: string; slots: (PreviewSlot | null)[] }[];
+  isBotTakeover?: boolean;
 }
+
+const STANDING_BOT_LOBBY_ID = '__verabot-open-lobby__';
 
 interface StockRoomMode {
   id: number;
@@ -996,6 +999,7 @@ const state = {
     seenSeqs: new Set<number>(),
     chatLines: [] as ChatMessage[],
     signInBusy: false,
+    botTakeoverPending: false,
     lastPageSender: null as string | null,
     maintenanceMessage: null as string | null,
     upgradeRequiredMessage: null as string | null,
@@ -3176,7 +3180,7 @@ function resetOnlineLadderAndProfileState(): void {
 function isGenericRosterPlaceholder(name: string | null | undefined): boolean {
   const n = (name || '').trim();
   if (!n) return true;
-  if (/^(host|forming|open|ranked|unranked|vera online|vera 20 000 online|vera relay|vera20k|system|matchbot|ai)$/i.test(n)) return true;
+  if (/^(host|forming|open|ranked|unranked|vera online|vera 20 000 online|vera relay|vera20k|verabot|system|matchbot|ai)$/i.test(n)) return true;
   if (/^player\s+\d+$/i.test(n)) return true;
   if (/^vera\s+ai\b/i.test(n)) return true;
   if (/^\+\d+\b/.test(n)) return true;
@@ -3677,6 +3681,111 @@ function clearLiveRoomState(): void {
   if (state.subTab === 'room') state.subTab = 'lobbies';
 }
 
+function resolveStandingBotLobbyMap(): LocalMapEntry | null {
+  const heck = findMatchingLocalMapForFeatured('heck');
+  if (heck) return heck;
+  if (state.skirmish.mapPath) {
+    const sk = state.localMaps.find((m) => m.path === state.skirmish.mapPath);
+    if (sk) return sk;
+  }
+  return state.localMaps[0] || null;
+}
+
+function buildStandingBotLobby(): RoomSummary {
+  const localMap = resolveStandingBotLobbyMap();
+  const maxPlayers = localMap ? Math.max(2, localMap.maxPlayers || 8) : 8;
+  const format =
+    maxPlayers === 2
+      ? '1v1'
+      : maxPlayers <= 8 && maxPlayers % 2 === 0
+        ? `${maxPlayers / 2}v${maxPlayers / 2}`
+        : `${maxPlayers}P`;
+  const title = L(
+    'VERA 20 000 Open Lobby',
+    'VERA 20 000 开放房间',
+    'VERA 20 000 Offene Lobby',
+    'ห้องเปิด VERA 20 000',
+    'Phòng mở VERA 20 000'
+  );
+  const odds = L(
+    'Bot Host · Join to take over as Host',
+    '机器人房主 · 加入即可接管房主',
+    'Bot-Host · Beitreten & Host übernehmen',
+    'โฮสต์บอท · เข้าร่วมเพื่อรับช่วงโฮสต์',
+    'Chủ phòng Bot · Vào để làm chủ phòng'
+  );
+  const rules = [
+    L(
+      'VeraBOT holds this lobby open — join to take over as Host',
+      'VeraBOT 托管此开放房间 — 加入即可立即接管成为房主',
+      'VeraBOT hält diese Lobby offen — beitreten, um als Host zu übernehmen',
+      'VeraBOT เปิดห้องนี้รอไว้ — เข้าร่วมเพื่อรับช่วงเป็นโฮสต์ได้ทันที',
+      'VeraBOT giữ phòng này mở — vào phòng để nhận quyền chủ phòng ngay'
+    ),
+    L(
+      'Official Ruleset · Ranked',
+      '官方规则 · 排位赛',
+      'Offizielles Regelwerk · Rangliste',
+      'กติกาทางการ · จัดอันดับ',
+      'Luật chính thức · Xếp hạng'
+    ),
+    L(
+      'Live Watching Enabled',
+      '已开启实时观战',
+      'Live-Zuschauen aktiviert',
+      'เปิดการรับชมสดแล้ว',
+      'Đã bật xem trực tiếp'
+    ),
+  ];
+  return {
+    id: STANDING_BOT_LOBBY_ID,
+    status: 'open',
+    mapId: localMap ? guessFeaturedMapId(localMap.name) : 'heck',
+    rawMapName: localMap ? localMap.name : undefined,
+    name: title,
+    nameZh: title,
+    nameDe: title,
+    host: 'VeraBOT',
+    format,
+    mode: 'Battle',
+    users: 1,
+    maxUsers: maxPlayers,
+    ping: state.online.stats?.rttMs ?? 20,
+    region: 'VERA',
+    locked: false,
+    ranked: true,
+    watching: 'Live',
+    mod: null,
+    odds,
+    oddsZh: odds,
+    oddsDe: odds,
+    rules,
+    rulesZh: rules,
+    rulesDe: rules,
+    previewTeams: [
+      {
+        title: 'Team 1',
+        titleZh: '队伍 1',
+        titleDe: 'Team 1',
+        slots: [{ name: 'VeraBOT', os: null, color: '#38BDF8' }, null],
+      },
+      {
+        title: 'Team 2',
+        titleZh: '队伍 2',
+        titleDe: 'Team 2',
+        slots: [null, null],
+      },
+      {
+        title: 'Spectators',
+        titleZh: '观战位',
+        titleDe: 'Zuschauer',
+        slots: [null],
+      },
+    ],
+    isBotTakeover: true,
+  };
+}
+
 function getDisplayLobbies(): RoomSummary[] {
   if (!isLiveOnline()) return state.rooms;
   const openRooms = state.online.liveChannels.map(mapLiveChannelToRoom);
@@ -3685,7 +3794,11 @@ function getDisplayLobbies(): RoomSummary[] {
   const runningRooms = state.online.liveRunning
     .filter((m) => !watchIds.has(m.match_id))
     .map((m) => mapLiveMatchToRoom(m, 'running'));
-  return [...openRooms, ...watchRooms, ...runningRooms];
+  const liveLobbies = [...openRooms, ...watchRooms, ...runningRooms];
+  if (state.online.connected && !state.online.room.inRoom && liveLobbies.length === 0) {
+    return [buildStandingBotLobby()];
+  }
+  return liveLobbies;
 }
 
 function requestLadderForNames(names: string[]): void {
@@ -6505,6 +6618,7 @@ function clearLocalOnlineSessionState(): void {
   state.online.liveRunning = [];
   state.online.resumableMatch = null;
   state.online.lastPageSender = null;
+  state.online.botTakeoverPending = false;
   state.online.qm.inQueue = false;
   stopQuickMatchSearchTimer();
   state.pendingHostMap = null;
@@ -10858,16 +10972,21 @@ function renderOpenLobbies(stage: HTMLElement): void {
   const isQueued = state.queuedRunningIds.has(selQueueKey) || state.queuedRunningIds.has(sel.id);
   const primaryCtaLabel =
     sel.status === 'open'
-      ? isCurrent
-        ? t.returnToLobby
-        : sel.mod
-          ? t.requiresMod
-          : t.joinLobby
+      ? sel.isBotTakeover
+        ? state.online.botTakeoverPending
+          ? L('Taking Over…', '正在接管房主…', 'Übernehme Host…', 'กำลังรับช่วงโฮสต์…', 'Đang nhận quyền chủ…')
+          : L('Join & Take Over', '加入并接管房主', 'Beitreten & Host übernehmen', 'เข้าร่วมและรับช่วงโฮสต์', 'Vào phòng & Làm chủ')
+        : isCurrent
+          ? t.returnToLobby
+          : sel.mod
+            ? t.requiresMod
+            : t.joinLobby
       : sel.status === 'watch'
         ? t.watchStream
         : isQueued
           ? t.leaveQueue
           : t.queueForMatch;
+  const primaryCtaDisabled = Boolean(sel.isBotTakeover && state.online.botTakeoverPending);
 
   setHtmlPreservingImages(
     stage,
@@ -10942,6 +11061,7 @@ function renderOpenLobbies(stage: HTMLElement): void {
                           </div>
                           <div class="flex items-center gap-1.5 text-xs leading-tight">
                             <span class="font-mono text-[#84c4ff]">${esc(r.format)}</span>
+                            ${r.isBotTakeover ? `<span class="px-1 py-px rounded-[2px] font-mono text-[10px] font-bold uppercase bg-[#0d284d]/90 border border-[#5cb6ff]/50 text-[#8fd4ff]">BOT</span>` : ''}
                             ${r.ranked ? `<span class="text-[#fbbf24]">★</span>` : ''}
                             ${r.status === 'watch' ? `<span class="text-[#ff6b6b] font-mono font-semibold">${esc(t.badgeLive)}</span>` : ''}
                             ${qd ? `<span class="text-[#5ee89c] font-semibold">${esc(t.badgeQueued)}</span>` : ''}
@@ -11092,9 +11212,9 @@ function renderOpenLobbies(stage: HTMLElement): void {
     </div>
 
     <div class="shrink-0 mt-4 flex flex-wrap items-center gap-3">
-      <button id="cta-primary-lobby" class="btn-amber h-11 px-9 rounded-[3px] text-sm font-bold uppercase cursor-pointer">${esc(primaryCtaLabel)}</button>
+      <button id="cta-primary-lobby" ${primaryCtaDisabled ? 'disabled' : ''} class="btn-amber h-11 px-9 rounded-[3px] text-sm font-bold uppercase ${primaryCtaDisabled ? 'opacity-65 cursor-wait' : 'cursor-pointer'}">${esc(primaryCtaLabel)}</button>
       <button id="cta-create-lobby" class="btn-cobalt h-11 px-7 rounded-[3px] text-sm font-bold uppercase cursor-pointer">${esc(t.createLobby)}</button>
-      ${sel.status === 'open' ? `<button id="cta-spectate-lobby" class="btn-steel h-11 px-5 rounded-[3px] text-xs font-semibold uppercase tracking-wider cursor-pointer">${esc(t.spectate)}</button>` : ''}
+      ${sel.status === 'open' && !sel.isBotTakeover ? `<button id="cta-spectate-lobby" class="btn-steel h-11 px-5 rounded-[3px] text-xs font-semibold uppercase tracking-wider cursor-pointer">${esc(t.spectate)}</button>` : ''}
     </div>
   `
   );
@@ -17201,9 +17321,140 @@ function openJoinPasswordModal(roomName: string): void {
   });
 }
 
+async function takeOverBotLobby(): Promise<void> {
+  if (!isLiveOnline()) return;
+  if (!state.online.connected) {
+    openOnlineAuthModal('signin');
+    return;
+  }
+  if (state.online.room.inRoom) {
+    openActiveRoom();
+    return;
+  }
+  if (state.online.botTakeoverPending) return;
+
+  const nick = (state.online.nickname || state.user.name || 'Commander').trim() || 'Commander';
+  const roomName = `${nick}'s_game`;
+  const pickedMode = getStockRoomModeById(1);
+  const boundMap = resolveStandingBotLobbyMap();
+  const prevChannelId = state.online.room.channelId;
+  const prevOnlineRoom = {
+    localMapPath: state.online.room.localMapPath,
+    officialMapFileName: state.online.room.officialMapFileName,
+    localMapProbe: state.online.room.localMapProbe,
+    localMapProbeModeId: state.online.room.localMapProbeModeId,
+    randomMapMeta: state.online.room.randomMapMeta,
+    stagingDigest: state.online.room.stagingDigest,
+    seed: state.online.room.seed,
+    isQuickMatch: state.online.room.isQuickMatch,
+  };
+  const prevActiveRoom = {
+    gameModeId: state.activeRoom.gameModeId,
+    modeId: state.activeRoom.modeId,
+    mode: state.activeRoom.mode,
+    teamsCount: state.activeRoom.teamsCount,
+    watching: state.activeRoom.watching,
+    allowSpectators: state.activeRoom.allowSpectators,
+    ranked: state.activeRoom.ranked,
+    queue: [...state.activeRoom.queue],
+    spectatorQueue: [...state.activeRoom.spectatorQueue],
+    mapId: state.activeRoom.mapId,
+  };
+
+  state.online.botTakeoverPending = true;
+  state.activeRoom.gameModeId = pickedMode.id;
+  state.activeRoom.modeId = pickedMode.id;
+  state.activeRoom.mode = pickedMode.name;
+  state.activeRoom.teamsCount = 2;
+  state.activeRoom.watching = 'live';
+  state.activeRoom.allowSpectators = pickedMode.observers_allowed;
+  state.activeRoom.ranked = true;
+  state.activeRoom.queue = [];
+  state.activeRoom.spectatorQueue = [];
+  state.online.room.isQuickMatch = false;
+  state.online.room.localMapProbe = null;
+  state.online.room.localMapProbeModeId = null;
+  state.online.room.seed = Math.floor(Math.random() * 0x7fffffff);
+  if (boundMap) {
+    state.online.room.localMapPath = boundMap.path;
+    state.online.room.officialMapFileName = null;
+    state.online.room.randomMapMeta = null;
+    state.online.room.stagingDigest = '';
+    state.activeRoom.mapId = guessFeaturedMapId(boundMap.name);
+    ensureHdPreview(boundMap.path, true);
+  } else {
+    state.online.room.localMapPath = null;
+    state.online.room.officialMapFileName = null;
+    state.online.room.randomMapMeta = null;
+    state.online.room.stagingDigest = '';
+    state.activeRoom.mapId = 'heck';
+  }
+  renderAll();
+
+  try {
+    const ev = await createLobbyRoom(roomName, 30, '', true, 0);
+    if (!state.online.connected) return;
+    leaveQuickMatchQueueIfActive(false);
+    applyLobbyEvents(ev);
+    if (state.online.room.inRoom && state.online.room.isHost) {
+      state.online.room.roomChatLines.push({
+        time: formatTimeFromEpoch(),
+        from: 'System',
+        system: true,
+        text: L(
+          "You took over VeraBOT's lobby — you are now Host.",
+          '你已接管 VeraBOT 的开放房间，现在你是房主。',
+          'Du hast die Lobby von VeraBOT übernommen — du bist jetzt Host.',
+          'คุณรับช่วงห้องจาก VeraBOT แล้ว — ตอนนี้คุณเป็นโฮสต์',
+          'Bạn đã tiếp quản phòng của VeraBOT — hiện bạn là chủ phòng.'
+        ),
+      });
+      showToast(
+        L(
+          "Took over VeraBOT's lobby — you are now Host",
+          '已接管 VeraBOT 房间，你现在是房主',
+          'Lobby von VeraBOT übernommen — du bist jetzt Host',
+          'รับช่วงห้องจาก VeraBOT แล้ว — คุณเป็นโฮสต์แล้ว',
+          'Đã tiếp quản phòng VeraBOT — bạn là chủ phòng'
+        ),
+        'success'
+      );
+    }
+  } catch (err) {
+    if (state.online.room.channelId === prevChannelId) {
+      state.online.room.localMapPath = prevOnlineRoom.localMapPath;
+      state.online.room.officialMapFileName = prevOnlineRoom.officialMapFileName;
+      state.online.room.localMapProbe = prevOnlineRoom.localMapProbe;
+      state.online.room.localMapProbeModeId = prevOnlineRoom.localMapProbeModeId;
+      state.online.room.randomMapMeta = prevOnlineRoom.randomMapMeta;
+      state.online.room.stagingDigest = prevOnlineRoom.stagingDigest;
+      state.online.room.seed = prevOnlineRoom.seed;
+      state.online.room.isQuickMatch = prevOnlineRoom.isQuickMatch;
+      state.activeRoom.gameModeId = prevActiveRoom.gameModeId;
+      state.activeRoom.modeId = prevActiveRoom.modeId;
+      state.activeRoom.mode = prevActiveRoom.mode;
+      state.activeRoom.teamsCount = prevActiveRoom.teamsCount;
+      state.activeRoom.watching = prevActiveRoom.watching;
+      state.activeRoom.allowSpectators = prevActiveRoom.allowSpectators;
+      state.activeRoom.ranked = prevActiveRoom.ranked;
+      state.activeRoom.queue = prevActiveRoom.queue;
+      state.activeRoom.spectatorQueue = prevActiveRoom.spectatorQueue;
+      state.activeRoom.mapId = prevActiveRoom.mapId;
+    }
+    showToast(String(err), 'warning');
+  } finally {
+    state.online.botTakeoverPending = false;
+    renderAll();
+  }
+}
+
 function triggerLobbyPrimary(id: string): void {
   const r = getDisplayLobbies().find((x) => x.id === id);
   if (!r) return;
+  if (r.isBotTakeover) {
+    void takeOverBotLobby();
+    return;
+  }
   if (r.status === 'watch') {
     openWatchLaunchModal(id);
     return;
@@ -17259,7 +17510,7 @@ function triggerLobbyPrimary(id: string): void {
 
 function joinAsSpectator(id: string): void {
   const r = getDisplayLobbies().find((x) => x.id === id);
-  if (!r || r.status !== 'open') return;
+  if (!r || r.status !== 'open' || r.isBotTakeover) return;
   if (isLiveOnline()) {
     if (!state.online.connected) {
       openOnlineAuthModal('signin');
