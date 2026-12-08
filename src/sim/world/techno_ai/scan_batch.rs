@@ -208,6 +208,10 @@ pub(in crate::sim::world) struct BatchedScan {
     /// The pick's owner, and whether the scanner's house allied it, when the
     /// scan ran.
     pick_house: Option<(InternedId, bool)>,
+    /// The pick's world coordinate `[x, y, z]` when the scan ran, so an
+    /// unmoved `GuardRange=` pick beyond weapon range is not falsely rejected
+    /// by `FireError::Range`.
+    pick_coord: Option<[i32; 3]>,
 }
 
 /// What Greatest_Threat reads of its own object that can change between the
@@ -508,15 +512,21 @@ impl PassScans<'_> {
                 mask,
                 scan_coord,
             );
-            let pick_house = outcome
+            let (pick_house, pick_coord) = outcome
                 .object()
                 .and_then(|pick| entities.get(pick))
                 .map(|pick| {
+                    let c =
+                        crate::sim::movement::ground_pose::position_world_coord(&pick.position);
                     (
-                        pick.owner(),
-                        scanner_allies(interner, alliances, entity, pick.owner()),
+                        Some((
+                            pick.owner(),
+                            scanner_allies(interner, alliances, entity, pick.owner()),
+                        )),
+                        Some([c.x, c.y, c.z]),
                     )
-                });
+                })
+                .unwrap_or((None, None));
             Some(BatchedScan {
                 call,
                 mask,
@@ -542,6 +552,7 @@ impl PassScans<'_> {
                 ),
                 outcome,
                 pick_house,
+                pick_coord,
             })
         });
         // A wall Cell pick (the ring walk's fallback, `0x006F8C10`) is
@@ -936,16 +947,30 @@ pub(super) fn take_batched_scan(
             break 'holds false;
         }
         if let Some(pick) = answer.outcome.object() {
-            let pick_house = entities.get(pick).map(|pick| {
+            let pick_state = entities.get(pick).map(|pick| {
+                let c = crate::sim::movement::ground_pose::position_world_coord(&pick.position);
                 (
-                    pick.owner(),
-                    scanner_allies(interner, alliances, scanner, pick.owner()),
+                    (
+                        pick.owner(),
+                        scanner_allies(interner, alliances, scanner, pick.owner()),
+                    ),
+                    [c.x, c.y, c.z],
                 )
             });
-            if pick_house != answer.pick_house {
+            let Some((pick_house, pick_coord)) = pick_state else {
+                break 'holds false;
+            };
+            if Some(pick_house) != answer.pick_house {
                 break 'holds false;
             }
-            let check_range = mask == ScanMission::Guard;
+            // A `GuardRange=` type's mask-1 scan admits targets by guard range
+            // (which often exceeds weapon range). When neither the scanner
+            // (`ScannerKey` matches) nor the pick moved, the distance is
+            // identical to when the batched scan ran, so skip `FireError::Range`
+            // rejection while still verifying `Illegal`/`Cant`.
+            let has_guard_range = obj.guard_range.is_some_and(|range| range.to_bits() > 0);
+            let pick_moved = Some(pick_coord) != answer.pick_coord;
+            let check_range = mask == ScanMission::Guard && (!has_guard_range || pick_moved);
             let refused = match selected_weapon_fire_error(
                 occupancy,
                 entities,

@@ -496,7 +496,7 @@ pub(crate) enum TerrainAreaReceiveResult {
 /// the cells whose first Terrain has `SpawnsTiberium=yes`. Construction,
 /// Limbo and disposal keep the indexes in step with the objects; nothing
 /// outside this owner writes them.
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct TerrainObjectStore {
     /// Derived from the loaded map; restored before membership validation.
     #[serde(skip)]
@@ -505,6 +505,13 @@ pub struct TerrainObjectStore {
     /// Synced into the presentation copy (docs/en/sim-thread.md).
     objects: crate::util::synced::Synced<BTreeMap<u64, TerrainObjectState>>,
     cells: BTreeMap<(u16, u16), u64>,
+    /// Transient flat O(1) mirror of `cells` for hot A* / occupancy cell lookups.
+    /// Never serialized or hashed; rebuilt from `cells` in `configure_cell_grid`
+    /// and kept in sync by `add_to_cell` / `unlink`.
+    #[serde(skip)]
+    cell_fast: crate::sim::cell_map::CellMap<u64>,
+    #[serde(skip)]
+    cell_fast_ready: bool,
     tiberium_spawning_cells: BTreeSet<(u16, u16)>,
     #[serde(skip)]
     touched: crate::sim::touch_log::TouchLogs<1>,
@@ -514,9 +521,30 @@ pub struct TerrainObjectStore {
     membership_epoch: u64,
 }
 
+impl Default for TerrainObjectStore {
+    fn default() -> Self {
+        Self {
+            cell_grid: CellGrid::default(),
+            animations: BTreeMap::new(),
+            objects: crate::util::synced::Synced::default(),
+            cells: BTreeMap::new(),
+            cell_fast: crate::sim::cell_map::CellMap::default(),
+            cell_fast_ready: true,
+            tiberium_spawning_cells: BTreeSet::new(),
+            touched: crate::sim::touch_log::TouchLogs::default(),
+            membership_epoch: 0,
+        }
+    }
+}
+
 impl TerrainObjectStore {
     pub(crate) fn configure_cell_grid(&mut self, grid: CellGrid) {
         self.cell_grid = grid;
+        self.cell_fast = crate::sim::cell_map::CellMap::new();
+        for (&cell, &id) in &self.cells {
+            self.cell_fast.insert(cell, id);
+        }
+        self.cell_fast_ready = true;
     }
     /// Every represented object by stable id.
     pub fn objects(&self) -> &BTreeMap<u64, TerrainObjectState> {
@@ -532,11 +560,33 @@ impl TerrainObjectStore {
         &self.cells
     }
 
+    #[inline]
     pub fn id_at(&self, cell: (u16, u16)) -> Option<u64> {
+        if self.cells.is_empty() {
+            return None;
+        }
         let key = self
             .cell_grid
             .canonical_coord(i32::from(cell.0), i32::from(cell.1))?;
-        self.cells.get(&key).copied()
+        if self.cell_fast_ready {
+            self.cell_fast.get(&key).copied()
+        } else {
+            self.cells.get(&key).copied()
+        }
+    }
+
+    /// O(1) lookup of the first Terrain on an already-canonical real map cell
+    /// `(rx, ry)` (skips `canonical_coord` and avoids `BTreeMap` traversal).
+    #[inline]
+    pub(crate) fn id_at_canonical(&self, rx: u16, ry: u16) -> Option<u64> {
+        if self.cells.is_empty() {
+            return None;
+        }
+        if self.cell_fast_ready {
+            self.cell_fast.get(&(rx, ry)).copied()
+        } else {
+            self.cells.get(&(rx, ry)).copied()
+        }
     }
 
     /// CellAddContent47E8A0 / RemoveContent47EA90 retain every Terrain in
@@ -729,6 +779,9 @@ impl TerrainObjectStore {
                 .expect("constructed Terrain Cell member")
                 .next_in_cell = head;
             self.cells.insert(cell, stable_id);
+            if self.cell_fast_ready {
+                self.cell_fast.insert(cell, stable_id);
+            }
             self.touched.note(stable_id, self.objects.len());
             self.membership_epoch = self.membership_epoch.wrapping_add(1);
         }
@@ -796,8 +849,14 @@ impl TerrainObjectStore {
         let found = if self.id_at(cell) == Some(stable_id) {
             if let Some(successor) = successor {
                 self.cells.insert(cell, successor);
+                if self.cell_fast_ready {
+                    self.cell_fast.insert(cell, successor);
+                }
             } else {
                 self.cells.remove(&cell);
+                if self.cell_fast_ready {
+                    self.cell_fast.remove(&cell);
+                }
             }
             true
         } else if let Some(predecessor) = predecessor {
@@ -1364,6 +1423,8 @@ impl TerrainObjectStore {
             animations,
             objects,
             cells,
+            cell_fast,
+            cell_fast_ready,
             tiberium_spawning_cells,
             touched,
             membership_epoch,
@@ -1372,6 +1433,8 @@ impl TerrainObjectStore {
         mirror.animations.clone_from(animations);
         objects.sync_into(&mut mirror.objects);
         mirror.cells.clone_from(cells);
+        cell_fast.sync_into(&mut mirror.cell_fast);
+        mirror.cell_fast_ready = *cell_fast_ready;
         mirror
             .tiberium_spawning_cells
             .clone_from(tiberium_spawning_cells);

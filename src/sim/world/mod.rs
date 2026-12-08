@@ -1256,6 +1256,10 @@ pub struct Simulation {
     /// never serialized or hashed.
     #[serde(skip)]
     pub(crate) approach_threat_memos: crate::sim::movement::ApproachThreatMemoCache,
+    /// Pass-level parallel precompute cache for `approach_foot_target` ring
+    /// searches; cleared at pass end, never serialized or hashed.
+    #[serde(skip)]
+    pub(crate) approach_batch: crate::sim::movement::ApproachBatch,
     /// The deaths the object pass leaves for its end, for the VERA
     /// commanders that saw them (`vera_commander::KillWitnesses`); never
     /// serialized or hashed.

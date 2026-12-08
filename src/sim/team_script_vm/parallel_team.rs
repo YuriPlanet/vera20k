@@ -92,7 +92,7 @@ type RecruitBucket = LookupMap<TeamMemberTypeIdentity, Vec<RecruitCandidate>>;
 /// Precomputed per-pass team centers and per-`(owner, class)` recruit index.
 #[derive(Default)]
 pub(super) struct TeamPassPrep {
-    precomputed_centers: LookupMap<u64, (Option<TeamTarget>, Option<u64>)>,
+    precomputed_centers: LookupMap<u64, (u64, Option<TeamTarget>, Option<u64>)>,
     recruit_buckets: LookupMap<(InternedId, EntityCategory), RecruitBucket>,
     group_overrides: LookupMap<u64, i32>,
     entity_len: usize,
@@ -145,11 +145,13 @@ impl TeamPassPrep {
     }
 
     /// Consume a precomputed `(zone, closest_member)` for `team_id` if no
-    /// world/cell/ownership/membership mutation has invalidated it.
+    /// world/cell/ownership/membership mutation has invalidated it and the
+    /// team's own write stamp still matches the pass start.
     pub(super) fn take_precomputed_center(
         &mut self,
         team_id: u64,
         is_action_10: bool,
+        teams: &TeamScriptVm,
         entities: &EntityStore,
         occupancy: &OccupancyGrid,
         raw_occupation: &RawCellOccupationGrid,
@@ -161,7 +163,8 @@ impl TeamPassPrep {
         if is_action_10 && self.any_recruited {
             return None;
         }
-        self.precomputed_centers.remove(&team_id)
+        let (saved_stamp, zone, closest) = self.precomputed_centers.remove(&team_id)?;
+        (teams.teams.write_stamp(&team_id) == Some(saved_stamp)).then_some((zone, closest))
     }
 
     /// Record that `team_recruit` added a member and assigned its object group.
@@ -238,7 +241,7 @@ impl TeamPassPrep {
 pub(super) fn prepare_team_pass(view: &TeamPrepView<'_>, team_ids: &[u64]) -> TeamPassPrep {
     let binary_frame = view.session.binary_frame();
     let current_frame = binary_frame as i32;
-    let mut center_jobs: Vec<u64> = Vec::new();
+    let mut center_jobs: Vec<(u64, u64)> = Vec::new();
     let mut recruit_key_list: Vec<(InternedId, EntityCategory)> = Vec::new();
     let mut answers = Vec::with_capacity(team_ids.len());
 
@@ -247,14 +250,10 @@ pub(super) fn prepare_team_pass(view: &TeamPrepView<'_>, team_ids: &[u64]) -> Te
             answers.push(None);
             continue;
         };
+        let stamp = view.teams.teams.write_stamp(&team_id);
         let runs = team_own_turn(view.scan_batch, binary_frame, team_id)
             || !team_update_can_wait(view.session, view.teams, view.houses, team);
-        answers.push(
-            view.teams
-                .teams
-                .write_stamp(&team_id)
-                .map(|stamp| (stamp, runs)),
-        );
+        answers.push(stamp.map(|stamp| (stamp, runs)));
         if !runs {
             continue;
         }
@@ -268,14 +267,16 @@ pub(super) fn prepare_team_pass(view: &TeamPrepView<'_>, team_ids: &[u64]) -> Te
             continue;
         }
         if !team.altered
+            && !team.suspended
             && !(team.formed && team.under_strength)
             && !(!team.formed && (team.full_strength || team.forced_active))
             && (team.reforming
                 || team.formed
                 || team.zone.is_none()
                 || team.closest_member.is_none())
+            && let Some(stamp) = stamp
         {
-            center_jobs.push(team_id);
+            center_jobs.push((team_id, stamp));
         }
         if team_recruits(view.session, view.teams, view.houses, team) {
             let entries = view.teams.task_force_entries(team);
@@ -296,7 +297,7 @@ pub(super) fn prepare_team_pass(view: &TeamPrepView<'_>, team_ids: &[u64]) -> Te
         Vec::new()
     } else {
         crate::sim::parallel::filter_map_indices(center_jobs.len(), |idx| {
-            let team_id = center_jobs[idx];
+            let (team_id, stamp) = center_jobs[idx];
             let (result, stamped) = view.dummy.detached_stamps(|| {
                 compute_team_center_readonly(
                     view.playfield_bounds,
@@ -321,7 +322,7 @@ pub(super) fn prepare_team_pass(view: &TeamPrepView<'_>, team_ids: &[u64]) -> Te
                     view.rules,
                 )
             });
-            (!stamped).then_some((team_id, result))
+            (!stamped).then_some((team_id, (stamp, result.0, result.1)))
         })
     };
 
@@ -601,6 +602,7 @@ mod tests {
             prep.take_precomputed_center(
                 1,
                 false,
+                &sim.team_script_vm,
                 &sim.substrate.entities,
                 &sim.substrate.occupancy,
                 &sim.substrate.raw_cell_occupation,
@@ -754,6 +756,7 @@ mod tests {
             prep.take_precomputed_center(
                 team_id,
                 true,
+                &sim.team_script_vm,
                 &sim.substrate.entities,
                 &sim.substrate.occupancy,
                 &sim.substrate.raw_cell_occupation,
@@ -764,6 +767,7 @@ mod tests {
             .take_precomputed_center(
                 team_id,
                 false,
+                &sim.team_script_vm,
                 &sim.substrate.entities,
                 &sim.substrate.occupancy,
                 &sim.substrate.raw_cell_occupation,
@@ -1109,6 +1113,52 @@ mod tests {
             prep.turn(0, &sim.team_script_vm),
             None,
             "a TeamType taken for writing"
+        );
+    }
+
+    #[test]
+    fn empty_team_recalc_preserves_other_teams_precomputed_center() {
+        use crate::sim::team_script_vm::TeamScriptAction;
+        use crate::sim::world::FrameEffects;
+
+        let rules = team_rules();
+        let wait = TeamScriptAction {
+            action_id: 11,
+            argument: 0,
+        };
+        let (mut sim, teams, _script, _team_type) = formed_teams(&rules, 0x96, 2, vec![wait]);
+        let (empty_team, live_team) = (teams[0], teams[1]);
+        // Empty the first team (already `has_been_full`) and mark it altered so
+        // `team_recalc` destroys it cleanly without side effects.
+        let t0 = sim.team_script_vm.teams.get_mut(&empty_team).unwrap();
+        t0.members.clear();
+        t0.has_been_full = true;
+        t0.altered = true;
+        t0.leaving_map = false;
+
+        let dummy = sim.effective_shared_cell_dummy();
+        let mut prep = prepare_team_pass(&sim.team_prep_view(&rules, &dummy), &teams);
+        assert!(prep.precomputed_centers.contains_key(&live_team));
+
+        // Running `team_recalc` on the empty team destroys it cleanly and leaves
+        // `live_team`'s precomputed center valid and consumable.
+        let outcome = sim.team_recalc(empty_team, &rules, None, &mut FrameEffects::default());
+        assert_eq!(
+            outcome,
+            crate::sim::team_script_vm::team_ai::TeamRecalcOutcome::DestroyedCleanEmpty
+        );
+        assert!(sim.team_script_vm.teams.get(&empty_team).is_none());
+        let taken = prep.take_precomputed_center(
+            live_team,
+            false,
+            &sim.team_script_vm,
+            &sim.substrate.entities,
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+        );
+        assert!(
+            taken.is_some(),
+            "clean empty-team destruction must not invalidate other teams' precomputed centers"
         );
     }
 }
