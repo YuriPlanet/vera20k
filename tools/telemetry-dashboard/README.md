@@ -222,6 +222,14 @@ A scale run on a base-less map needs one `[General] BaseUnit=` type in the spawn
 list (stock YR: `AMCV`, `SMCV`, `PCV`), or the defeat gate ends the match about
 half a minute in.
 
+`RA2_QUICKPLAY_AI_COUNT=N` turns the quickplay shortcut into an AI-only match:
+the local slot is a non-playing observer with no base and no starting forces.
+That observer owns no vision — its fog grid reveals nothing — and only a
+dashboard draws the map without shroud, so an observer match is watchable
+through a dashboard and nowhere else: without `VERA_TELEMETRY_ADDR` in a
+`telemetry-dashboard` build the picture stays black (the launch says so in
+`logs/ra2.log`).
+
 ### Examples
 
 20,000 units marching on the flat 500x500 scale map:
