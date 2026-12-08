@@ -1007,6 +1007,7 @@ const state = {
       pingsConfirmed: boolean;
       mapPath: string | null;
       mapName: string;
+      backToRoom?: boolean;
     } | null,
     room: {
       inRoom: false,
@@ -1015,6 +1016,7 @@ const state = {
       isHost: false,
       hostName: '',
       visitingLobby: false,
+      visitLobbyPending: false,
       revision: 0,
       members: [] as { player_id: string; name: string; flags: number }[],
       readyMap: {} as Record<string, boolean>,
@@ -3661,6 +3663,7 @@ function clearLiveRoomState(): void {
   rm.roomEdition = 'yr';
   rm.roomProbe = null;
   rm.visitingLobby = false;
+  rm.visitLobbyPending = false;
   rm.startPending = false;
   rm.isQuickMatch = false;
   rm.qmAutoStarted = false;
@@ -4255,10 +4258,18 @@ async function sendGuestChoice(observer = false): Promise<void> {
   const r = state.activeRoom;
   const me = r.seats.find((s) => s.isMe);
   const row = me ? Math.max(0, r.seats.indexOf(me)) : 0;
-  // Unseated spectators requesting a seat or queue omit color/country so the host assigns a free color & default faction.
+  // Protocol v4 `choices` always requires all 6 fields of `SkirmishLocalSlot` (`validSlot`);
+  // unseated spectators requesting a seat or queue send random country/color so the host assigns a free color.
   const slot: Record<string, unknown> =
     !observer && !me
-      ? {}
+      ? {
+          color_index: 0,
+          color_random: true,
+          country: 0,
+          country_random: true,
+          start_position: 'Auto',
+          team: 'None',
+        }
       : {
           color_index: observer ? OBSERVER_COLOR_INDEX : me?.colorIdx ?? 2,
           color_random: observer ? false : Boolean(me?.colorRandom),
@@ -4790,6 +4801,8 @@ async function startOnlineRoomMatch(): Promise<void> {
 async function handleGameStartedEvent(payload: Record<string, unknown>): Promise<void> {
   const rm = state.online.room;
   rm.startPending = false;
+  rm.visitingLobby = false;
+  rm.visitLobbyPending = false;
   const matchId = String(payload.match_id || '');
   rm.activeMatchId = matchId;
   triggerLobbyCue(
@@ -4832,6 +4845,7 @@ async function handleGameStartedEvent(payload: Record<string, unknown>): Promise
   const mapMeta = (hostOpts.map_metadata || {}) as Record<string, unknown>;
   const mapName = String(mapMeta.display_name || mapText(state.activeRoom.mapId).name);
   if (rm.localMapPath) recordRecentMap(rm.localMapPath);
+  const backToRoom = !rm.isQuickMatch;
   if (matchId) {
     const usersArr = Array.isArray(payload.users) ? payload.users : [];
     state.online.resumableMatch = {
@@ -4842,6 +4856,7 @@ async function handleGameStartedEvent(payload: Record<string, unknown>): Promise
       pingsConfirmed: false,
       mapPath: rm.localMapPath,
       mapName,
+      backToRoom,
     };
   }
   showToast(
@@ -4863,7 +4878,8 @@ async function handleGameStartedEvent(payload: Record<string, unknown>): Promise
       state.user.activeMod,
       payload,
       hostOpts,
-      rm.localMapPath
+      rm.localMapPath,
+      backToRoom
     );
     showToast(
       L(
@@ -4934,7 +4950,8 @@ async function triggerResumeOnlineMatch(): Promise<void> {
       rmMatch.gameStarted,
       rmMatch.hostOptions,
       rmMatch.pings,
-      rmMatch.mapPath
+      rmMatch.mapPath,
+      rmMatch.backToRoom ?? !state.online.room.isQuickMatch
     );
     state.online.room.activeMatchId = rmMatch.matchId;
     showToast(
@@ -4954,6 +4971,14 @@ async function triggerResumeOnlineMatch(): Promise<void> {
     showToast(msg, 'warning');
     if (msg.toLowerCase().includes('unknown_match') || msg.toLowerCase().includes('404') || msg.toLowerCase().includes('409')) {
       state.online.resumableMatch = null;
+      if (state.online.room.inRoom && state.online.room.isQuickMatch) {
+        clearLiveRoomState();
+        if (state.online.connected) {
+          void sendLobbyCommand('join', { channel: 'Lob_41_2', key: '' })
+            .then((r) => applyLobbyEvents(r))
+            .catch(() => {});
+        }
+      }
       renderAll();
     }
   }
@@ -5152,7 +5177,21 @@ function applyLobbyEvents(payload: LobbyEventsPayload): void {
       if (chName === 'Lob_41_2') {
         state.online.members = parsedMembers;
         if (p.visit === true) {
-          state.online.room.visitingLobby = true;
+          state.online.room.visitLobbyPending = false;
+          if (
+            state.online.room.inRoom &&
+            state.subTab === 'room' &&
+            state.chatChannel === 'room'
+          ) {
+            state.online.room.visitingLobby = false;
+            if (isTauriRuntime() && state.online.connected && state.online.features.includes('visit_lobby')) {
+              void sendLobbyCommand('end_visit', {})
+                .then((r) => applyLobbyEvents(r))
+                .catch(() => {});
+            }
+          } else {
+            state.online.room.visitingLobby = true;
+          }
         } else {
           leaveQuickMatchQueueIfActive(false);
         }
@@ -5177,6 +5216,8 @@ function applyLobbyEvents(payload: LobbyEventsPayload): void {
         rm.mapStatusMap = {};
         rm.activeMatchId = null;
         rm.startPending = false;
+        rm.visitingLobby = false;
+        rm.visitLobbyPending = false;
         if (ev.kind === 'room_reopened') {
           rm.roomChatLines.push({
             time: formatTimeFromEpoch(),
@@ -5559,6 +5600,7 @@ function applyLobbyEvents(payload: LobbyEventsPayload): void {
             if (wasSeated) promoteRoomQueue();
           } else {
             let seat = state.activeRoom.seats.find((s) => s.name === from);
+            const newlySeated = !seat;
             if (!seat) {
               const openSlots = Math.max(
                 0,
@@ -5618,11 +5660,20 @@ function applyLobbyEvents(payload: LobbyEventsPayload): void {
               const nextCountry = countryIndexToLabel(Number(slot.country ?? 0), Boolean(slot.country_random));
               seat.country = isCountryBannedInRoom(nextCountry) ? 'Random' : nextCountry;
             }
-            if (typeof slot.color_index === 'number') {
-              seat.colorIdx = getLobbyColor(slot.color_index).index;
-            }
-            if (slot.color_random !== undefined) {
-              seat.colorRandom = Boolean(slot.color_random);
+            if (
+              newlySeated &&
+              (Boolean(slot.color_random) || slot.color_index === OBSERVER_COLOR_INDEX)
+            ) {
+              // Keep the free non-colliding color picked above when an unseated spectator claims a seat
+              // (launcher spectators send color_random: true; native engine spectators send color_index: 8).
+              seat.colorRandom = false;
+            } else {
+              if (typeof slot.color_index === 'number') {
+                seat.colorIdx = getLobbyColor(slot.color_index).index;
+              }
+              if (slot.color_random !== undefined) {
+                seat.colorRandom = Boolean(slot.color_random);
+              }
             }
             if (slot.start_position !== undefined) {
               const startObj = slot.start_position as Record<string, unknown> | string | undefined;
@@ -6473,6 +6524,8 @@ async function performSignOut(): Promise<void> {
   void refreshOnlinePublicData();
 }
 
+let watchLaunchPending = false;
+
 async function triggerRealWatchMatch(matchId: string): Promise<void> {
   if (!isTauriRuntime()) {
     showToast(
@@ -6485,6 +6538,19 @@ async function triggerRealWatchMatch(matchId: string): Promise<void> {
         'Xem trực tiếp qua relay yêu cầu ứng dụng máy tính'
       ),
       'info'
+    );
+    return;
+  }
+  if (watchLaunchPending || state.engine.running) {
+    showToast(
+      L(
+        'VERA20k is already running — close the active game before watching another match',
+        'VERA20k 正在运行 — 请先关闭当前对局再观战其他比赛',
+        'VERA20k läuft bereits — schließe das aktive Spiel, bevor du ein anderes Match ansiehst',
+        'VERA20k กำลังทำงานอยู่ — ปิดเกมที่เปิดอยู่ก่อนรับชมแมตช์อื่น',
+        'VERA20k đang chạy — hãy đóng trận hiện tại trước khi xem trận khác'
+      ),
+      'warning'
     );
     return;
   }
@@ -6507,6 +6573,7 @@ async function triggerRealWatchMatch(matchId: string): Promise<void> {
     openAccountModal();
     return;
   }
+  watchLaunchPending = true;
   try {
     showToast(
       L(
@@ -6538,6 +6605,8 @@ async function triggerRealWatchMatch(matchId: string): Promise<void> {
     );
   } catch (err) {
     showToast(String(err), 'warning');
+  } finally {
+    watchLaunchPending = false;
   }
 }
 
@@ -8824,27 +8893,71 @@ function handleEngineExit(ev: EngineExitEvent): void {
     openEnhancedExitDiagModal(ev, getPostMatchContext());
   }
   renderAll();
-  if (state.online.room.activeMatchId) {
+  const isOnlinePlayerExit = ev.mode === 'online' && !ev.watch;
+  if (isOnlinePlayerExit) {
+    const hadActiveMatch = Boolean(state.online.room.activeMatchId);
     state.online.room.activeMatchId = null;
-    const cleanlyFinished =
-      ev.result === 'won' ||
-      ev.result === 'lost' ||
-      ev.result === 'draw' ||
-      (ev.result === 'quit' && ev.exitCode === 0);
-    if (cleanlyFinished) {
-      state.online.resumableMatch = null;
-    } else if (state.online.resumableMatch) {
-      showToast(
-        L(
-          'Match exited abnormally — click "Reconnect to Match" to resume',
-          '对局意外中断 — 可点击「重连对局」恢复比赛',
-          'Match unerwartet beendet — klicke „Wiederverbinden“, um fortzusetzen'
-        ,
-          'แมตช์หลุดผิดปกติ — คลิก "เชื่อมต่อกลับเข้าแมตช์" เพื่อเล่นต่อ',
-          'Trận đấu thoát bất thường — nhấn "Kết nối lại trận" để tiếp tục'
-        ),
-        'warning'
-      );
+    if (hadActiveMatch) {
+      const cleanlyFinished =
+        ev.result === 'won' ||
+        ev.result === 'lost' ||
+        ev.result === 'draw' ||
+        (ev.result === 'quit' && ev.exitCode === 0);
+      const qmFinishedOrDisconnected =
+        state.online.room.inRoom &&
+        state.online.room.isQuickMatch &&
+        (cleanlyFinished || ev.result === 'disconnected');
+      const prevResumable = state.online.resumableMatch;
+      if (cleanlyFinished) {
+        state.online.resumableMatch = null;
+      } else if (state.online.resumableMatch) {
+        showToast(
+          L(
+            'Match exited abnormally — click "Reconnect to Match" to resume',
+            '对局意外中断 — 可点击「重连对局」恢复比赛',
+            'Match unerwartet beendet — klicke „Wiederverbinden“, um fortzusetzen'
+          ,
+            'แมตช์หลุดผิดปกติ — คลิก "เชื่อมต่อกลับเข้าแมตช์" เพื่อเล่นต่อ',
+            'Trận đấu thoát bất thường — nhấn "Kết nối lại trận" để tiếp tục'
+          ),
+          'warning'
+        );
+      }
+      // Quick Match rooms never reopen after a match; exit cleanly back to the public lobby.
+      // A successful `join Lob_41_2` proves the lobby already cleared `session.match_id` (so
+      // clear any stale Reconnect banner); a `409 match_active` proves the match is still live
+      // on the server, so restore the Reconnect banner cleanly.
+      if (qmFinishedOrDisconnected) {
+        clearLiveRoomState();
+        renderAll();
+        if (state.online.connected) {
+          void sendLobbyCommand('join', { channel: 'Lob_41_2', key: '' })
+            .then((r) => {
+              state.online.resumableMatch = null;
+              applyLobbyEvents(r);
+              renderAll();
+            })
+            .catch((err) => {
+              const msg = String(err || '');
+              if (msg.toLowerCase().includes('match_active')) {
+                if (prevResumable) {
+                  state.online.resumableMatch = prevResumable;
+                  renderAll();
+                }
+                showToast(
+                  L(
+                    'Match is still active on the lobby — click "Reconnect to Match" to rejoin',
+                    '大厅中对局仍在进行 — 请点击「重连对局」返回比赛',
+                    'Match ist in der Lobby noch aktiv — klicke „Wiederverbinden“',
+                    'แมตช์ยังดำเนินอยู่บนล็อบบี้ — คลิก "เชื่อมต่อกลับเข้าแมตช์" เพื่อกลับเข้าสู่เกม',
+                    'Trận đấu vẫn đang diễn ra trên sảnh — nhấn "Kết nối lại trận" để vào lại'
+                  ),
+                  'warning'
+                );
+              }
+            });
+        }
+      }
     }
     if (state.online.connected) {
       if (!state.user.isGuest) {
@@ -9872,18 +9985,50 @@ function toggleLangMenu(): void {
   };
 }
 
-function maybeVisitLobbyIfSeated(targetSub: string): void {
+function maybeStartLobbyVisit(): void {
   if (
-    targetSub === 'lobbies' &&
     isTauriRuntime() &&
     state.online.connected &&
     state.online.room.inRoom &&
     !state.online.room.visitingLobby &&
+    !state.online.room.visitLobbyPending &&
     state.online.features.includes('visit_lobby')
   ) {
+    state.online.room.visitLobbyPending = true;
     void sendLobbyCommand('visit_lobby', {})
       .then((ev) => applyLobbyEvents(ev))
+      .catch(() => {})
+      .finally(() => {
+        state.online.room.visitLobbyPending = false;
+      });
+  }
+}
+
+function maybeEndLobbyVisit(): void {
+  state.online.room.visitLobbyPending = false;
+  if (
+    isTauriRuntime() &&
+    state.online.connected &&
+    state.online.room.inRoom &&
+    state.online.room.visitingLobby &&
+    state.online.features.includes('visit_lobby')
+  ) {
+    state.online.room.visitingLobby = false;
+    void sendLobbyCommand('end_visit', {})
+      .then((ev) => applyLobbyEvents(ev))
       .catch(() => {});
+  }
+}
+
+function maybeVisitLobbyIfSeated(targetSub: string): void {
+  if (targetSub === 'room') {
+    if (state.chatChannel === 'room') {
+      maybeEndLobbyVisit();
+    }
+    return;
+  }
+  if (targetSub === 'lobbies') {
+    maybeStartLobbyVisit();
   }
 }
 
@@ -9894,17 +10039,18 @@ function setTopSection(section: string, preferredSub?: string): void {
   const subs = getSubTabsFor(norm);
   const nextSub =
     preferredSub && subs.some((s) => s.id === preferredSub) ? preferredSub : subs[0].id;
-  maybeVisitLobbyIfSeated(nextSub);
   state.subTab = nextSub;
+  if (nextSub === 'room') state.chatChannel = 'room';
+  maybeVisitLobbyIfSeated(nextSub);
   if (nextSub === 'profile' || nextSub === 'badges') void ensureMyProfileLoaded(false);
   renderAll();
 }
 
 function setSubTab(id: string): void {
   if (state.planetView) togglePlanetView();
-  maybeVisitLobbyIfSeated(id);
   state.subTab = id;
   if (id === 'room') state.chatChannel = 'room';
+  maybeVisitLobbyIfSeated(id);
   if (id === 'profile' || id === 'badges') void ensureMyProfileLoaded(false);
   renderAll();
 }
@@ -9918,6 +10064,7 @@ function openActiveRoom(): void {
   state.topSection = 'multiplayer';
   state.subTab = 'room';
   state.chatChannel = 'room';
+  maybeEndLobbyVisit();
   renderAll();
 }
 
@@ -16773,17 +16920,10 @@ function togglePlayersDrawer(force?: boolean): void {
 function setChatChannel(ch: 'lobby' | 'room'): void {
   state.chatChannel = ch;
   if (state.chatOpen) state.chatUnread[ch] = false;
-  if (
-    isTauriRuntime() &&
-    ch === 'lobby' &&
-    state.online.connected &&
-    state.online.room.inRoom &&
-    !state.online.room.visitingLobby &&
-    state.online.features.includes('visit_lobby')
-  ) {
-    void sendLobbyCommand('visit_lobby', {})
-      .then((ev) => applyLobbyEvents(ev))
-      .catch(() => {});
+  if (ch === 'lobby') {
+    maybeStartLobbyVisit();
+  } else if (state.subTab === 'room') {
+    maybeEndLobbyVisit();
   }
   renderChatHeaderIndicators();
   renderChatDrawer();

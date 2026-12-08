@@ -769,7 +769,13 @@ pub(crate) fn relay_pass_lapsed(wol: Option<&WolVisit>, now_ms: u32) -> bool {
 /// HTTP logout may complete while the same socket still retries its explicit
 /// relay departure; this observation owns no retry or membership state.
 pub(crate) fn online_cleanup_pending(frontend: &FrontendState, match_state: &MatchState) -> bool {
-    frontend.online_cleanup.pending()
+    let spawned_exiting = frontend
+        .wol
+        .as_ref()
+        .and_then(|visit| visit.spawned.as_ref())
+        .is_some_and(|spawned| spawned.exit_deadline.is_some() && !spawned.quit);
+    spawned_exiting
+        || frontend.online_cleanup.pending()
         || crate::app::lan_service::online_retirement_pending(match_state)
 }
 
@@ -1040,30 +1046,55 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
             service.start_preparation = None;
             fail_start(state, &tr("VERA:SettingsNotAgreed"));
         }
-        let admission = match service.expired_admission(Instant::now()) {
-            Some(line) => Err((line, anyhow!("the start's admission barrier timed out"))),
-            None => poll_relay(state, &mut service)
-                .map_err(|error| ("VERA:RelayConnectionFailed", error)),
-        };
-        if let Err((line, error)) = admission {
-            if service.watching.is_some() {
-                log::warn!("Could not watch the match: {error:#}");
-                fail_watch(
-                    &mut state.shell_art,
-                    &mut state.frontend,
-                    &mut state.dialogs,
-                    &state.shell_layout,
-                    &state.maps,
-                    &state.platform.window,
-                    &mut state.match_state,
-                    &state.strings,
-                    &mut service,
-                    "VERA:RelayConnectionFailed",
-                );
-            } else {
-                log::warn!("Online relay admission failed ({line}): {error:#}");
-                cancel_pending(&mut state.frontend, &mut state.match_state, &mut service);
-                fail_start(state, &tr(line));
+        let spawned_exiting = state
+            .frontend
+            .wol
+            .as_ref()
+            .and_then(|visit| visit.spawned.as_ref())
+            .is_some_and(|spawned| spawned.exit_deadline.is_some());
+        if !spawned_exiting {
+            let admission = match service.expired_admission(Instant::now()) {
+                Some(line) => Err((line, anyhow!("the start's admission barrier timed out"))),
+                None => poll_relay(state, &mut service)
+                    .map_err(|error| ("VERA:RelayConnectionFailed", error)),
+            };
+            if let Err((line, error)) = admission {
+                if service.watching.is_some() {
+                    log::warn!("Could not watch the match: {error:#}");
+                    fail_watch(
+                        &mut state.shell_art,
+                        &mut state.frontend,
+                        &mut state.dialogs,
+                        &state.shell_layout,
+                        &state.maps,
+                        &state.platform.window,
+                        &mut state.match_state,
+                        &state.strings,
+                        &mut service,
+                        "VERA:RelayConnectionFailed",
+                    );
+                } else {
+                    log::warn!("Online relay admission failed ({line}): {error:#}");
+                    // A fresh custom-room start (`back_to_room` without `resume_pings`) that
+                    // fails admission locally cancels the lobby's pending match via `finish`
+                    // (`abortPending`) without leaving the room. Resumed matches are already
+                    // playing on the lobby and must not be forfeited by a failed reconnect.
+                    let abort_match_id = service
+                        .pending
+                        .as_ref()
+                        .filter(|pending| {
+                            service.spawned
+                                && service.back_to_room
+                                && pending.resume_pings.is_none()
+                        })
+                        .map(|pending| pending.match_id.clone());
+                    cancel_pending(&mut state.frontend, &mut state.match_state, &mut service);
+                    if let Some(match_id) = abort_match_id {
+                        service.hold_match(Some(match_id));
+                        service.begin_finish(Instant::now());
+                    }
+                    fail_start(state, &tr(line));
+                }
             }
         }
         let rules_source = crate::app::shell_rules::RulesSource::of(
@@ -1428,7 +1459,9 @@ impl super::WolVisit {
             return;
         }
         if let Some(service) = self.live_service.as_mut() {
-            service.back_to_room = back_to_room;
+            if !service.spawned {
+                service.back_to_room = back_to_room;
+            }
             service.match_returned(report, now);
         } else if !self.requests.contains(&WolServiceRequest::MatchReturned) {
             //poll holds the SAME service across HTTP callbacks. Loading abort

@@ -28,8 +28,35 @@ impl App {
             return true;
         }
         // External launches report and leave through docs/en/spawn.md's path.
+        // For a live spawned online match, closing the window finishes the match
+        // (and returns relay transport) before exit so the lobby never leaves
+        // `session.match_id` dangling; GPU device loss exits immediately so the
+        // player can still reconnect.
         if state.external_launch.is_external() {
-            return false;
+            if state.device_loss.is_lost()
+                || !crate::app::shell_wol::spawned_visit(state.frontend.wol.as_ref())
+            {
+                return false;
+            }
+            if state.match_state.live_network.is_some() {
+                crate::app::match_runtime::sim_tick::finish_threaded_frame(state);
+                crate::app::lan_service::return_transport(
+                    &mut state.frontend,
+                    &mut state.match_state,
+                );
+            }
+            Self::record_match_result(
+                &mut state.external_launch,
+                &state.match_state,
+                crate::app::external_launch::ExternalMatchResult::Quit,
+            );
+            crate::app::shell_wol::end_spawned_match(state.frontend.wol.as_mut());
+            if !crate::app::shell_wol::online_cleanup_pending(&state.frontend, &state.match_state) {
+                return false;
+            }
+            Self::leave_screen(&mut state.platform, &mut state.audio);
+            state.exit.begin_goodbye(Instant::now() + GOODBYE_WAIT);
+            return true;
         }
         say_goodbye(state);
         if !crate::app::shell_wol::online_cleanup_pending(&state.frontend, &state.match_state) {

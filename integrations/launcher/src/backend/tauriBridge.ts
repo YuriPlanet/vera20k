@@ -1243,7 +1243,8 @@ export async function launchOnlineMatch(
   modFolder: string | null,
   gameStarted: Record<string, unknown>,
   hostOptions: Record<string, unknown>,
-  mapPath: string | null
+  mapPath: string | null,
+  backToRoom = true
 ): Promise<LaunchResponse> {
   return invoke<LaunchResponse>('lobby_launch_online_match', {
     veraBin,
@@ -1252,6 +1253,7 @@ export async function launchOnlineMatch(
     gameStarted,
     hostOptions,
     mapPath,
+    backToRoom,
   });
 }
 
@@ -1263,7 +1265,8 @@ export async function resumeOnlineMatch(
   gameStarted: Record<string, unknown>,
   hostOptions: Record<string, unknown>,
   pings: number[],
-  mapPath: string | null
+  mapPath: string | null,
+  backToRoom = true
 ): Promise<LaunchResponse> {
   return invoke<LaunchResponse>('lobby_resume_online_match', {
     veraBin,
@@ -1274,6 +1277,7 @@ export async function resumeOnlineMatch(
     hostOptions,
     pings,
     mapPath,
+    backToRoom,
   });
 }
 
