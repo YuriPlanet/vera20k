@@ -113,6 +113,12 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
     ),
     ("sim/mod.rs", 1, "declares the `parallel` module"),
     (
+        "sim/movement/foot_approach.rs",
+        1,
+        "detached: parallel `ApproachBatch` ring-search precompute wraps every task \
+         in `detached_stamps` and drops any task that stamped",
+    ),
+    (
         "sim/movement/parallel_pass.rs",
         1,
         "detached: movement compute wraps every task in `detached_stamps` and defers \
@@ -127,7 +133,7 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
     ),
     (
         "sim/parallel.rs",
-        13,
+        16,
         "the pool builder configures worker stacks and names; tasks run at their pinned callers",
     ),
     (
@@ -169,6 +175,13 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
         "never looks a cell up: a VERA commander's witness walk and the sight \
          index a pass's deaths share read each object's owner, life, limbo, \
          its type's Sight and its position",
+    ),
+    (
+        "sim/vera_commander/view.rs",
+        1,
+        "never looks a cell up: the parallel non-owner visibility scan reads \
+         each entity's owner, position, profile, fog, and alliances without \
+         calling `NativeCellQuery`",
     ),
     (
         "sim/vision/planes.rs",
@@ -455,6 +468,24 @@ const SHARED_STATE_PINS: &[(&str, usize, &str)] = &[
         "a path batch's facts table, each entry kept once and read by every worker, \
          with its kept-entry marks and their words' marks; emptied each batch, never \
          saved or hashed",
+    ),
+    (
+        "sim/world/hash_profile.rs",
+        6,
+        "the opt-in `unit-ai-split` benchmark counters for `fold_state`, read only by \
+         `sim-bench`; wall time that no simulation state reads",
+    ),
+    (
+        "sim/world/per_cell_profile.rs",
+        10,
+        "the opt-in `unit-ai-split` benchmark counters for `per_cell_process`, read \
+         only by `sim-bench`; wall time and call counts that no simulation state reads",
+    ),
+    (
+        "sim/world/unit_ai_profile.rs",
+        6,
+        "the opt-in `unit-ai-split` benchmark counters for per-object AI visits, read \
+         only by `sim-bench`; wall time that no simulation state reads",
     ),
 ];
 

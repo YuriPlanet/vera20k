@@ -65,8 +65,9 @@
 //!
 //! The object pass's first phase (`world::parallel_ai`) plans a steady
 //! object's visit side by side. When its mission handler is due and is
-//! Move's cadence alone ([`steady_move_handler`]), the plan carries the
-//! handler: its commit draws the cadence from the object's own turn stream
+//! handled purely (`mission_handlers::steady_due_handler`: Move cadence,
+//! steady Guard/Sticky cadence, or a no-op Attack cadence), the plan carries
+//! the handler: its commit draws the cadence from the object's own turn stream
 //! and arms the dispatch timer. When its passive block is due and the pass's
 //! batched scan for it picked nothing
 //! ([`super::techno_ai::passive_scan_finds_nothing`]), the plan carries the
@@ -101,18 +102,22 @@ use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::wave::ActiveWaveLinks;
 use crate::sim::world::LogicVector;
 use crate::sim::world::TypeTechLevels;
-use crate::sim::world::idle_sleep::IdleSleep;
-use crate::sim::world::idle_sleep::extension_steps_unsorted;
+use crate::sim::world::idle_sleep::{IdleSleep, extension_ai_acts};
 use crate::sim::world::planning::PlanningState;
-use crate::sim::world::quiet_units::quiet_candidate;
+use crate::sim::world::quiet_units::{quiet_candidate, quiet_impossible};
 
 /// One object's resting marks to publish: its slot, id, whether it goes quiet
 /// and then whether its ground Process rests too
-/// ([`Simulation::quiet_candidate`]), and whether it goes steady.
+/// ([`Simulation::quiet_candidate`]), whether it goes steady, whether a Unit is
+/// disqualified from becoming quiet until its next mutation
+/// ([`quiet_impossible`]), and whether a Unit or Infantryman is disqualified
+/// from becoming steady until its next mutation ([`steady_impossible`]).
 type RestMark = (
     crate::sim::entity_store::EntitySlot,
     u64,
     Option<bool>,
+    bool,
+    bool,
     bool,
 );
 
@@ -471,36 +476,6 @@ pub(super) fn passive_block_due(
         )
 }
 
-/// Whether steady `entity`'s due mission handler would only draw its cadence
-/// and arm its dispatch timer: `FootClass::Mission_Move @ 0x004D4200` keeping
-/// its cadence while the NavCom is set (`0x004D4203`) or the locomotor's
-/// `Is_Moving` holds (`0x004D422A`), and returning `Rate` plus
-/// `RandomRanged(0, 2)` to `MissionClass::AI`'s epilogue. A Unit closes its
-/// door first (`UnitClass::Mission_Move @ 0x00740A90`, `0x00740AB8`), which
-/// changes nothing on a door closed at rest, and goes to Guard while deployed
-/// (`0x00740AEF`); an Infantryman in a deploy action takes its own arms
-/// (`InfantryClass::Mission_Move @ 0x0051F660`). It asks for no queued
-/// mission, so the handler's queued test and `UnitClass::AI`'s Commence
-/// find nothing; a steady mover with one goes to the serial walk when its
-/// handler comes due.
-pub(super) fn steady_move_handler(entity: &GameEntity) -> bool {
-    if entity.mission.current().known() != Some(crate::sim::mission::MissionType::Move)
-        || entity.mission.queued() != MissionId::NONE
-        || !(entity.navigation.nav_com().is_some()
-            || crate::sim::movement::motion_query::is_moving(entity) == Some(true))
-    {
-        return false;
-    }
-    match entity.category() {
-        EntityCategory::Unit => {
-            !entity.is_deployed()
-                && entity.door_phase() == crate::sim::door::DoorPhase::ClosedStable
-        }
-        EntityCategory::Infantry => !entity.infantry_deploy_doing(),
-        _ => false,
-    }
-}
-
 #[cfg(test)]
 thread_local! {
     static SERIAL_RECOVER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -624,8 +599,8 @@ pub(super) fn steady_candidate(
             EntityCategory::Unit | EntityCategory::Infantry
         )
         || entities.is_steady_at(slot)
-        || object_custom_sounds.contains_key(&id)
-        || extension_steps_unsorted(rules)
+        || (!object_custom_sounds.is_empty() && object_custom_sounds.contains_key(&id))
+        || extension_ai_acts(entity, object, rules)
         || session.uses_local_player_shroud()
         || !session.rule_policy().allows_idle_object_sleep()
     {
@@ -658,10 +633,55 @@ pub(super) fn steady_candidate(
         .is_none_or(|(rx, ry)| hidden_occupation.count(rx, ry) == 0)
 }
 
-/// The resting marks of the object at `index` in the live Logic order,
-/// or `None` when it has none to publish. Read-only.
+/// Whether `entity` (`object`) holds a type-level or entity-local condition
+/// that prevents it from going steady and CANNOT clear without a mutable write
+/// (`wake_slot`) to this entity's record, so `mark_resting_after_pass` and
+/// Phase 1 `parallel_ai` can skip re-evaluating `steady_candidate` until then.
+/// Never reads time-dependent clocks, hot columns, or external maps (`bombs`,
+/// `object_custom_sounds`, `hidden_occupation`, other entities).
+fn steady_impossible(entity: &GameEntity, object: &ObjectType, rules: &RuleSet) -> bool {
+    if object.deploys_into.is_some()
+        || object.ambient_sound.is_some()
+        || extension_ai_acts(entity, object, rules)
+    {
+        return true;
+    }
+    let health = entity.health.current();
+    if health <= 0
+        || health > object.strength
+        || (health < object.strength
+            && (crate::sim::combat::veterancy::holds_self_heal(entity, object)
+                || entity
+                    .seldom
+                    .crate_multipliers
+                    .level(crate::sim::crates::UpgradeKind::Healing)
+                    != 0))
+    {
+        return true;
+    }
+    !entity.lifecycle.object_alive()
+        || entity.lifecycle.in_limbo()
+        || entity.death.is_dying()
+        || entity.active_tube().is_some()
+        || entity.deactivated.is_offline()
+        || !entity.drain.is_idle()
+        || entity.needs_warp_ai()
+        || entity.berserk.is_active()
+        || entity.veterancy.rank_changed()
+        || entity.behind_anim().is_some()
+        || entity.is_falling_down()
+        || entity.slave_manager().is_some()
+        || entity.capture_manager().is_some()
+        || entity.spawn_manager().is_some()
+        || entity.cloak().is_some()
+        || super::techno_ai_cloak::cloak_producer_ticks(entity, object, rules.ares())
+        || crate::sim::particles::spawn::damage_sparks_admit(entity, object, rules)
+}
+
+/// The resting marks of the entity in dense slot `index` of `entities`,
+/// or `None` when it has none to publish. Read-only, zero hash lookups.
+#[allow(clippy::too_many_arguments)]
 fn resting_candidate_at(
-    logic: &LogicVector,
     hidden_occupation: &HiddenOccupationGrid,
     entities: &EntityStore,
     bombs: &crate::sim::bomb::BombList,
@@ -675,54 +695,115 @@ fn resting_candidate_at(
     rules: &RuleSet,
     speed: crate::sim::movement::SpeedRules<'_>,
 ) -> Option<RestMark> {
-    let id = *logic.as_slice().get(index)?;
-    let slot = entities.slot_of(id)?;
+    if let Some((ahead_slot, _)) = entities.live_slot_at(index + 4) {
+        let ahead_cat = entities.category_at(ahead_slot);
+        if matches!(ahead_cat, EntityCategory::Unit | EntityCategory::Infantry) {
+            let ahead_steady_done = entities.is_steady_at(ahead_slot)
+                || entities.is_steady_impossible_at(ahead_slot);
+            let ahead_quiet_done = ahead_cat != EntityCategory::Unit
+                || entities.is_quiet_at(ahead_slot)
+                || entities.is_quiet_impossible_at(ahead_slot);
+            if !ahead_steady_done || !ahead_quiet_done {
+                entities.warm_at_slot(ahead_slot);
+            }
+        }
+    }
+    let (slot, id) = entities.live_slot_at(index)?;
     let category = entities.category_at(slot);
     if !matches!(category, EntityCategory::Unit | EntityCategory::Infantry) {
         return None;
     }
-    if entities.is_steady_at(slot)
-        && (category != EntityCategory::Unit || entities.is_quiet_at(slot))
-    {
+    let steady_done = entities.is_steady_at(slot) || entities.is_steady_impossible_at(slot);
+    let quiet_done = category != EntityCategory::Unit
+        || entities.is_quiet_at(slot)
+        || entities.is_quiet_impossible_at(slot);
+    if steady_done && quiet_done {
         return None;
     }
     let entity = entities.get_slot(slot)?;
     let object = interner.object_type(entity.type_ref(), rules)?;
-    let quiet = quiet_candidate(
-        entities,
-        slot,
-        entity,
-        object,
-        bombs,
-        idle_sleep,
-        session.binary_frame(),
-        id,
-        rules,
-        speed,
-    );
-    let steady = steady_candidate(
-        hidden_occupation,
-        entities,
-        slot,
-        entity,
-        object,
-        bombs,
-        interner,
-        terrain_objects,
-        session,
-        object_custom_sounds,
-        idle_sleep,
-        terrain,
-        id,
-        rules,
-    );
-    (quiet.is_some() || steady).then_some((slot, id, quiet, steady))
+    let (quiet, quiet_imp) = if quiet_done {
+        (None, false)
+    } else if quiet_impossible(entity, object, rules) {
+        debug_assert!(
+            quiet_candidate(
+                entities,
+                slot,
+                entity,
+                object,
+                bombs,
+                idle_sleep,
+                session.binary_frame(),
+                id,
+                rules,
+                speed,
+            )
+            .is_none()
+        );
+        (None, true)
+    } else {
+        let q = quiet_candidate(
+            entities,
+            slot,
+            entity,
+            object,
+            bombs,
+            idle_sleep,
+            session.binary_frame(),
+            id,
+            rules,
+            speed,
+        );
+        (q, false)
+    };
+    let (steady, steady_imp) = if steady_done {
+        (false, false)
+    } else if steady_impossible(entity, object, rules) {
+        debug_assert!(!steady_candidate(
+            hidden_occupation,
+            entities,
+            slot,
+            entity,
+            object,
+            bombs,
+            interner,
+            terrain_objects,
+            session,
+            object_custom_sounds,
+            idle_sleep,
+            terrain,
+            id,
+            rules,
+        ));
+        (false, true)
+    } else {
+        let s = steady_candidate(
+            hidden_occupation,
+            entities,
+            slot,
+            entity,
+            object,
+            bombs,
+            interner,
+            terrain_objects,
+            session,
+            object_custom_sounds,
+            idle_sleep,
+            terrain,
+            id,
+            rules,
+        );
+        (s, false)
+    };
+    (quiet.is_some() || steady || quiet_imp || steady_imp)
+        .then_some((slot, id, quiet, steady, quiet_imp, steady_imp))
 }
 
 /// Ask every live object, after the object pass, whether it goes quiet
-/// or steady, and publish the marks in Logic order (VERA-only,
+/// or steady, and publish the marks in slot order (VERA-only,
 /// sim-scale; results unchanged). The questions only read, so they are
-/// asked side by side on every core.
+/// asked side by side on every core over dense `EntityStore` slots (no
+/// `slot_of` hash lookups).
 ///
 /// They were asked at the end of each object's own turn. [`rests`] and
 /// [`ai_rests`] hold for an object's state at whatever moment they are
@@ -736,8 +817,9 @@ fn resting_candidate_at(
 /// its owner note has to be the power the object's own turn ran under.
 ///
 /// [`rests`]: super::quiet_units::rests
+#[allow(clippy::too_many_arguments)]
 pub(super) fn mark_resting_after_pass(
-    logic: &LogicVector,
+    _logic: &LogicVector,
     hidden_occupation: &HiddenOccupationGrid,
     entities: &mut EntityStore,
     bombs: &crate::sim::bomb::BombList,
@@ -755,9 +837,8 @@ pub(super) fn mark_resting_after_pass(
     }
     let marks = {
         let speed = crate::sim::movement::SpeedRules::new(rules, interner, houses);
-        crate::sim::parallel::filter_map_indices(logic.len(), |index| {
+        crate::sim::parallel::filter_map_indices(entities.slot_count(), |index| {
             resting_candidate_at(
-                logic,
                 hidden_occupation,
                 &*entities,
                 bombs,
@@ -773,8 +854,8 @@ pub(super) fn mark_resting_after_pass(
             )
         })
     };
-    for (slot, id, quiet, steady) in marks {
-        entities.publish_resting_marks_at_slot(slot, id, quiet, steady);
+    for (slot, id, quiet, steady, quiet_imp, steady_imp) in marks {
+        entities.publish_resting_marks_at_slot(slot, id, quiet, steady, quiet_imp, steady_imp);
     }
 }
 
@@ -804,7 +885,12 @@ fn ai_rests(
     health > 0
         && health <= object.strength
         && (health == object.strength
-            || !crate::sim::combat::veterancy::holds_self_heal(entity, object))
+            || (!crate::sim::combat::veterancy::holds_self_heal(entity, object)
+                && entity
+                    .seldom
+                    .crate_multipliers
+                    .level(crate::sim::crates::UpgradeKind::Healing)
+                    == 0))
         // A target's off-mission clear (`0x006FA5E8`); its drops and reach
         // block the head asks, the healer drops the mark.
         && !super::techno_ai::off_mission_clear_drops(entity, entities.passive_scan_at(slot))
@@ -855,4 +941,17 @@ fn ai_rests(
         // The flash countdown (Techno6FAC31) and the damage sparks.
         && !entities.flashing_at(slot).counting()
         && !crate::sim::particles::spawn::damage_sparks_admit(entity, object, rules)
+        // VERA's Extra Upgrade Crates: the self-heal step heals passengers
+        // that took a Healing crate.
+        && entity.passenger_role().cargo().is_none_or(|cargo| {
+            cargo.passengers().iter().all(|id| {
+                entities.get(*id).is_none_or(|rider| {
+                    rider
+                        .seldom
+                        .crate_multipliers
+                        .level(crate::sim::crates::UpgradeKind::Healing)
+                        == 0
+                })
+            })
+        })
 }

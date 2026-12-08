@@ -334,6 +334,7 @@ fn retail_goldst_initial_scenario() -> crate::headless_scenario::HeadlessScenari
         harvester_truce: false,
         no_harvester_auto_attack: false,
         upgrade_crate_limit: 0,
+        extra_upgrade_crates: false,
         ally_change_allowed: true,
         bans: Default::default(),
         teams: None,

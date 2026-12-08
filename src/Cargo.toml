@@ -3,7 +3,7 @@ name = "vera20k-core"
 version = "0.4.8"
 edition = "2024"
 license.workspace = true
-description = "VERA20k's GPU-free engine: assets, rules, map, simulation, lockstep and the headless scenario"
+description = "VERA20k's GPU-free engine: the simulation, lockstep and the headless scenario, re-exporting its lower crates"
 publish = false
 # This manifest sits in `src/` so rustc names every file `src/...`, as it did
 # before the workspace split (backtraces, saved RNG traces and panic locations
@@ -46,11 +46,11 @@ required-features = ["test-support"]
 # Test groups: the module path prefixes each one owns; the longest prefix
 # decides. `python -m tools.group_tests check` holds the test modules to it.
 [package.metadata.test-groups]
-map = ["map"]
+map-in-core = ["map_in_core"]
 net = ["net"]
 play-cli = ["play_cli"]
 rules-in-core = ["rules_in_core", "retail_battle_fixture"]
-scenario = ["headless_scenario", "skirmish_", "rng_continuation"]
+scenario = ["headless_scenario", "skirmish_launch"]
 sim-a-b = ["sim::a", "sim::b"]
 sim-c-g = ["sim::c", "sim::d", "sim::e", "sim::f", "sim::g"]
 sim-combat-a-c = ["sim::combat::a", "sim::combat::b", "sim::combat::c"]
@@ -76,15 +76,17 @@ sim-world-t-z = ["sim::world"]
 sim-world-techno = ["sim::world::techno"]
 
 
-# The rules' tests that need the engine live here (`rules_in_core`), so the
-# fast PR gate runs them whenever it runs a group of the rules crate.
+# The rules' and the maps' tests that need the engine live here
+# (`rules_in_core`, `map_in_core`), so the fast PR gate runs them whenever it
+# runs a group of that crate.
 [package.metadata.test-groups-follow]
+map-in-core = ["vera20k-map"]
 rules-in-core = ["vera20k-rules"]
 
 [features]
 # Forwarded by the client only for an explicitly requested browser build.
-wasm = ["vera20k-util/wasm", "vera20k-assets/wasm", "vera20k-rules/wasm", "dep:web-time", "dep:getrandom", "dep:js-sys"]
-wasm-net = ["wasm", "vera20k-util/wasm-net", "dep:wasm-bindgen"]
+wasm = ["vera20k-util/wasm", "vera20k-assets/wasm", "vera20k-rules/wasm", "vera20k-map/wasm", "dep:web-time", "dep:getrandom", "dep:js-sys"]
+wasm-net = ["wasm", "vera20k-util/wasm-net", "vera20k-map/wasm-net", "dep:wasm-bindgen"]
 wasm-lan = ["wasm-net"]
 wasm-threads = ["wasm", "vera20k-util/wasm-threads", "dep:rayon", "dep:wasm_sync"]
 # Ares and NPatch need no feature: they switch on from a game's data in every
@@ -96,16 +98,18 @@ wasm-threads = ["wasm", "vera20k-util/wasm-threads", "dep:rayon", "dep:wasm_sync
 dev-overlays = []
 # Read-only snapshots and opt-in frame timing for the browser dashboard.
 telemetry = ["vera20k-util/telemetry"]
+# Per-phase splits of the AI visit, state hash and per-cell arrival, read by sim-bench.
+unit-ai-split = ["telemetry"]
 # Offline trainer state and diagnostic event hooks, absent from normal builds.
 debug-tools = ["telemetry"]
 # Test fixtures and helpers that client tests share; the client enables it
 # through its dev-dependency.
-test-support = ["vera20k-util/test-support", "vera20k-assets/test-support", "vera20k-rules/test-support"]
+test-support = ["vera20k-util/test-support", "vera20k-assets/test-support", "vera20k-rules/test-support", "vera20k-map/test-support"]
 # A focused test build (tools/README.md, "Test groups"): with `test-focus` only
 # the test groups whose `tests-*` feature is on compile. Without it every test
 # compiles, so a plain `cargo test` is always the full suite.
 test-focus = []
-tests-map = []
+tests-map-in-core = []
 tests-net = []
 tests-play-cli = []
 tests-rules-in-core = []
@@ -129,11 +133,12 @@ tests-sim-world-t-z = []
 tests-sim-world-techno = []
 
 [dependencies]
-# Shared utilities, the asset readers and the rules, split from this crate;
-# re-exported as `util`, `assets` and `rules`.
+# Shared utilities, the asset readers, the rules and the maps, split from this
+# crate; re-exported as `util`, `assets`, `rules` and `map`.
 vera20k-util = { path = "util" }
 vera20k-assets = { path = "assets" }
 vera20k-rules = { path = "rules" }
+vera20k-map = { path = "map" }
 # Shared authenticated datagram codec used by the standalone relay.
 vera20k-relay-protocol = { path = "../services/relay-protocol" }
 # Wasm extension modules (docs/en/rfcs/0001-wasm-extension-modules.md).
@@ -143,9 +148,9 @@ glam = { workspace = true }
 # Native floating-point mechanisms document their numeric contract at their owner.
 fixed = { version = "1", features = ["serde"] }
 # musl's libm in plain Rust: the same transcendental results on every target, for
-# the few native atan/ln calls whose results reach shared state (the random map
-# generator). Host C libraries differ in the last bit between platforms, and
-# glibc picks its variant by CPU.
+# the few native transcendental calls whose results reach shared state (the
+# simulation's particles and anims). Host C libraries differ in the last bit
+# between platforms, and glibc picks its variant by CPU.
 libm = "0.2.16"
 
 # --- Serialization ---
@@ -204,6 +209,7 @@ libc = "0.2"
 vera20k-util = { path = "util", features = ["test-support"] }
 vera20k-assets = { path = "assets", features = ["test-support"] }
 vera20k-rules = { path = "rules", features = ["test-support"] }
+vera20k-map = { path = "map", features = ["test-support"] }
 # Native binary64 test values must survive their JSON decimal transport exactly.
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 bytemuck = { version = "1", default-features = false, features = ["derive", "extern_crate_alloc", "min_const_generics"] }

@@ -356,8 +356,8 @@ fn command_input_and_radar_do_not_read_raw_house_permissions() {
     );
 }
 
-/// vera20k-core's modules: the engine, whose results every peer and
-/// platform must share.
+/// The engine's modules (vera20k-core and the crates split from it: util,
+/// assets, rules and map), whose results every peer and platform must share.
 const ENGINE: &[&str] = &[
     "assets/",
     "map/",
@@ -495,6 +495,9 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 // search steps, not time.
                 "sim/frame_profile.rs",
                 "sim/movement/path_batch.rs",
+                "sim/world/hash_profile.rs",
+                "sim/world/per_cell_profile.rs",
+                "sim/world/unit_ai_profile.rs",
             ],
         ),
         (

@@ -209,6 +209,7 @@ fn attached_speed_native_histories_include_crates_refresh_expiry_and_discard() {
                         crate::rules::terrain_rules::LandType::Clear.as_index(),
                         crate::rules::powerups::POWERUP_SPEED,
                         None,
+                        false,
                     );
                     assert_eq!(
                         slot == crate::rules::powerups::POWERUP_SPEED,

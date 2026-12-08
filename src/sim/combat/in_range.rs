@@ -101,6 +101,7 @@ fn reach_leptons(
     weapon_range: i64,
     rules: &RuleSet,
     interner: &StringInterner,
+    entities: Option<&crate::sim::entity_store::EntityStore>,
 ) -> i64 {
     let mut range_lep = weapon_range;
     if target_flies_high
@@ -109,7 +110,8 @@ fn reach_leptons(
     {
         range_lep += cells_fixed_to_leptons(air_bonus);
     }
-    let mut range_lep = occupied_range_leptons(attacker, rules, interner).unwrap_or(range_lep);
+    let mut range_lep =
+        occupied_range_leptons(attacker, rules, interner, entities).unwrap_or(range_lep);
     // Active-YR InRange6F72A2..6F72C8: +2E4 on a non-Building adds
     // Rules+F54 cells before open-topped, MinimumRange and the arcing split.
     // Both SHL and ADD operate on signed dword bits, including overflow.
@@ -419,11 +421,14 @@ fn direct_reach_is_planar(attacker: &GameEntity, ares: bool) -> bool {
 /// ([`combat_weapon::is_occupied`]) measures with its reach
 /// ([`combat_weapon::occupied_reach_cells`]) shifted to leptons (`SHL EDI,0x8`)
 /// in place of the range so far, AirRangeBonus included. The bunker and
-/// open-topped arms then add to it, and both arms measure from it.
+/// open-topped arms then add to it, and both arms measure from it. VERA's
+/// Extra Upgrade Crates widen it by the occupants' Range crates
+/// ([`combat_weapon::occupied_reach_leptons_upgraded`]).
 fn occupied_range_leptons(
     attacker: &GameEntity,
     rules: &RuleSet,
     interner: &StringInterner,
+    entities: Option<&crate::sim::entity_store::EntityStore>,
 ) -> Option<i64> {
     // Only a building overrides vt+0x400; every other class answers false
     // (`0x0041BFB0`) without a type lookup.
@@ -431,8 +436,11 @@ fn occupied_range_leptons(
         return None;
     }
     let obj = interner.object_type(attacker.type_ref(), rules)?;
-    combat_weapon::is_occupied(attacker, obj)
-        .then(|| i64::from(combat_weapon::occupied_reach_cells(obj, rules).wrapping_shl(8)))
+    combat_weapon::is_occupied(attacker, obj).then(|| {
+        i64::from(combat_weapon::occupied_reach_leptons_upgraded(
+            attacker, obj, rules, entities,
+        ))
+    })
 }
 
 /// `0x006F72C8..0x006F72E1`: a passenger of an open-topped transport
@@ -791,6 +799,7 @@ pub(crate) fn compute_range_target(
                 weapon_range_lep,
                 rules,
                 interner,
+                entities,
             );
             memo.reach = Some((target_flies_high, reach));
             reach
@@ -1495,6 +1504,7 @@ pub fn mapless_in_range(
         modified_weapon_range(attacker, weapon, rules, interner, entities),
         rules,
         interner,
+        entities,
     );
     let source = object_get_coords(attacker, None);
     let src = (

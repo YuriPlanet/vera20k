@@ -61,9 +61,6 @@ pub(crate) fn compute_anim_batch(
     view: &ParallelAnimView<'_>,
     anim_ids: &[AnimId],
 ) -> Vec<AnimPlan> {
-    if view.rules.ares() {
-        return vec![AnimPlan::Deferred; anim_ids.len()];
-    }
     crate::sim::parallel::filter_map_indices(anim_ids.len(), |idx| {
         Some(compute_anim_one(view, anim_ids[idx]))
     })
@@ -80,8 +77,10 @@ fn compute_anim_one(view: &ParallelAnimView<'_>, id: AnimId) -> AnimPlan {
         return AnimPlan::Deferred;
     };
     let config = view.rules.art().anim_config(config_handle);
+    let ares = view.rules.ares();
 
     if config.is_flaming_guy
+        || (ares && !config.alpha_image.is_empty())
         || (config.hide_if_no_ore && view.has_overlay_registry)
         || config.make_infantry != -1
         || anim.bounce.is_some()
@@ -93,7 +92,7 @@ fn compute_anim_one(view: &ParallelAnimView<'_>, id: AnimId) -> AnimPlan {
         && trailer_cadence_matches(
             u64::from(view.binary_frame),
             config.trailer_seperation,
-            false,
+            ares,
         )
     {
         return AnimPlan::Deferred;
@@ -440,5 +439,42 @@ mod tests {
         ));
         assert_eq!(plans[1], AnimPlan::Deferred);
         assert_eq!(plans[2], AnimPlan::Deferred);
+    }
+
+    #[test]
+    fn ares_anim_runs_plain_anims_in_parallel_and_defers_only_alpha_image() {
+        let rules_ini = clear_ground_ini(
+            "[General]\nAres=yes\n\
+             [Animations]\n0=PLAIN\n1=GLOW\n\
+             [GLOW]\nAlphaImage=ALPHALGT\n",
+        );
+        let art_ini = IniFile::from_str(
+            "[PLAIN]\nRate=450\nStart=0\nEnd=10\nLoopCount=1\n\
+             [GLOW]\nRate=450\nStart=0\nEnd=10\nLoopCount=1\nAlphaImage=ALPHALGT\n",
+        );
+        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&rules_ini, &art_ini)
+            .expect("parse ares anim rules");
+        assert!(rules.ares());
+        let mut art = ArtRegistry::from_ini(&art_ini);
+        art.bind_anim_frame_count_for_test("PLAIN", 11);
+        art.bind_anim_frame_count_for_test("GLOW", 11);
+        rules.install_art_fixture(art);
+
+        let mut sim = rival_arena(&rules, 0x83);
+        let plain = spawn_anim(&mut sim, &rules, "PLAIN", 0);
+        let glow = spawn_anim(&mut sim, &rules, "GLOW", 0);
+        let plans = {
+            let view = ParallelAnimView {
+                anims: &sim.substrate.anims,
+                pending_delete: &sim.substrate.pending_delete,
+                interner: &sim.interner,
+                rules: &rules,
+                binary_frame: sim.session.binary_frame(),
+                has_overlay_registry: false,
+            };
+            compute_anim_batch(&view, &[plain, glow])
+        };
+        assert_eq!(plans[0], AnimPlan::ClearFirstAiGuard);
+        assert_eq!(plans[1], AnimPlan::Deferred);
     }
 }

@@ -55,6 +55,8 @@ mod target_scan;
 pub(crate) use mission_handlers::dispatch_foot_mission;
 pub(crate) use mission_handlers::enter_idle_mode;
 pub(crate) use mission_handlers::foot_enter_idle_mode_selection;
+pub(in crate::sim::world) use mission_handlers::SteadyHandler;
+pub(in crate::sim::world) use mission_handlers::steady_due_handler;
 pub(crate) use mission_handlers::techno_unlimbo_idle_mode;
 #[cfg(any(test, feature = "test-support"))]
 use mission_handlers::*;
@@ -917,20 +919,30 @@ impl Simulation {
         rules: &RuleSet,
         ctx: &mut ObjectAiCtx<'_>,
     ) -> ObjectAiOutcome {
-        let mut outcome = ObjectAiOutcome::visited();
-        let kind = classify_object(
-            &self.substrate.logic,
-            &self.substrate.entities,
-            &self.substrate.anims,
-            &self.substrate.voxel_anims,
-            &self.substrate.spotlights,
-            &self.substrate.particle_systems,
-            &self.terrain_objects,
-            &self.projectiles,
-            &self.waves,
-            self.map.smudge_grid.as_ref(),
-            id,
+        #[cfg(feature = "unit-ai-split")]
+        let _visit_guard = crate::sim::world::unit_ai_profile::Guard::new(
+            crate::sim::world::unit_ai_profile::VISIT,
         );
+        let mut outcome = ObjectAiOutcome::visited();
+        let kind = {
+            #[cfg(feature = "unit-ai-split")]
+            let _classify_guard = crate::sim::world::unit_ai_profile::Guard::new(
+                crate::sim::world::unit_ai_profile::CLASSIFY,
+            );
+            classify_object(
+                &self.substrate.logic,
+                &self.substrate.entities,
+                &self.substrate.anims,
+                &self.substrate.voxel_anims,
+                &self.substrate.spotlights,
+                &self.substrate.particle_systems,
+                &self.terrain_objects,
+                &self.projectiles,
+                &self.waves,
+                self.map.smudge_grid.as_ref(),
+                id,
+            )
+        };
         // These kinds' whole turn is this dispatch.
         let _area = {
             use crate::sim::frame_profile::{area, phase};

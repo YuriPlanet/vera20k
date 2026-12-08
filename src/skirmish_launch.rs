@@ -14,9 +14,9 @@ use crate::sim::game_options::{GameOptions, RoomBans};
 use crate::sim::rng::SimRng;
 use crate::skirmish_modes::SkirmishGameMode;
 
-/// `MPModesMD.ini` `[Battle] 1=`, the mode every fixed developer and capture
-/// launch selects.
-pub const BATTLE_MODE_ID: i32 = 1;
+// The mode every fixed developer and capture launch selects, the skirmish
+// modes' own.
+pub use crate::skirmish_modes::BATTLE_MODE_ID;
 pub const SKIRMISH_PLAYER_SLOT_COUNT: usize = 8;
 pub const SKIRMISH_AI_SLOT_COUNT: usize = SKIRMISH_PLAYER_SLOT_COUNT - 1;
 /// VERA seats up to thirty players in a network room: its rooms page their
@@ -561,6 +561,10 @@ pub struct SkirmishLaunchOptions {
     /// options it sent before the option.
     #[serde(default, skip_serializing_if = "is_zero_u16")]
     pub upgrade_crate_limit: u16,
+    /// VERA's Extra Upgrade Crates ([`GameOptions::extra_upgrade_crates`]).
+    /// Left out while off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub extra_upgrade_crates: bool,
     pub ally_change_allowed: bool,
     /// VERA's room bans. Left out when empty, so a room without bans sends
     /// the same options as before them.
@@ -714,6 +718,7 @@ impl Default for SkirmishLaunchOptions {
             harvester_truce: defaults.harvester_truce,
             no_harvester_auto_attack: defaults.no_harvester_auto_attack,
             upgrade_crate_limit: defaults.upgrade_crate_limit,
+            extra_upgrade_crates: defaults.extra_upgrade_crates,
             ally_change_allowed: defaults.ally_change_allowed,
             bans: RoomBans::default(),
             teams: None,
@@ -753,6 +758,7 @@ impl SkirmishLaunchOptions {
             harvester_truce: options.harvester_truce,
             no_harvester_auto_attack: options.no_harvester_auto_attack,
             upgrade_crate_limit: options.upgrade_crate_limit,
+            extra_upgrade_crates: options.extra_upgrade_crates,
             ally_change_allowed: options.ally_change_allowed,
             bans: options.bans,
             teams: None,
@@ -778,6 +784,7 @@ impl SkirmishLaunchOptions {
             harvester_truce: self.harvester_truce,
             no_harvester_auto_attack: self.no_harvester_auto_attack,
             upgrade_crate_limit: self.upgrade_crate_limit,
+            extra_upgrade_crates: self.extra_upgrade_crates,
             ally_change_allowed: self.ally_change_allowed,
             bans: self.bans,
             starting_credits: self.starting_credits,
@@ -818,6 +825,8 @@ pub struct SessionOptions {
     pub no_harvester_auto_attack: bool,
     /// VERA's Upgrade Crate Limit ([`GameOptions::upgrade_crate_limit`]).
     pub upgrade_crate_limit: u16,
+    /// VERA's Extra Upgrade Crates ([`GameOptions::extra_upgrade_crates`]).
+    pub extra_upgrade_crates: bool,
 }
 
 /// C2's Short Game click (`Dialog0xC2__DlgProc`, `0x0078FB8D..0x0078FBB0`):
@@ -871,6 +880,7 @@ impl SkirmishLaunchOptions {
             harvester_truce: self.harvester_truce,
             no_harvester_auto_attack: self.no_harvester_auto_attack,
             upgrade_crate_limit: self.upgrade_crate_limit,
+            extra_upgrade_crates: self.extra_upgrade_crates,
         }
     }
 
@@ -882,6 +892,7 @@ impl SkirmishLaunchOptions {
         self.harvester_truce = session.harvester_truce;
         self.no_harvester_auto_attack = session.no_harvester_auto_attack;
         self.upgrade_crate_limit = session.upgrade_crate_limit;
+        self.extra_upgrade_crates = session.extra_upgrade_crates;
     }
 }
 

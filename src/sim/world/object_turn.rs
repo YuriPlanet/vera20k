@@ -1786,6 +1786,7 @@ impl Simulation {
             let rad_gen_before = self.radiation.generation();
             let owner_changes_before = self.substrate.entities.owner_changes();
             let building_entries_before = self.substrate.occupancy.building_entries();
+            let zone_gen_before = self.map.zone_grid.as_ref().map(|z| z.hierarchy_generation());
             let pre_plans = {
                 let pre_view = super::parallel_ai::PreMoveView {
                     playfield_bounds: self.playfield_bounds(),
@@ -1812,6 +1813,12 @@ impl Simulation {
                     planning: &self.planning,
                     receiver_fixture: &self.receiver_fixture,
                     radiation: &self.radiation,
+                    ares_firestorm: &self.ares_firestorm,
+                    ext_modules: &self.ext_modules,
+                    module_mission_step_active: self
+                        .trigger_runtime
+                        .module_decides(vera20k_wasm_ext::decide::EVENT_MISSION_STEP),
+                    overlay_registry,
                     idle_sleep: &self.idle_sleep,
                     scan_batch: self.scan_batch.as_ref(),
                     check_gattling_sound: object_ctx.effects.has_sound_boundary(),
@@ -1834,7 +1841,7 @@ impl Simulation {
                     } => {
                         self.substrate
                             .entities
-                            .publish_resting_marks_at_slot(slot, stable_id, None, true);
+                            .publish_resting_marks_at_slot(slot, stable_id, None, true, false, false);
                     }
                     super::parallel_ai::PreMovePlan::SleepCounted { .. }
                     | super::parallel_ai::PreMovePlan::SteadyFoot {
@@ -1843,6 +1850,29 @@ impl Simulation {
                     } => {}
                 }
             }
+            movement::answer_batched_approaches(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &self.substrate.occupancy,
+                &self.substrate.raw_cell_occupation,
+                &self.substrate.entities,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.house_alliances,
+                &self.team_script_vm,
+                &self.houses,
+                &self.map,
+                &self.trigger_runtime,
+                self.path_batch.is_some(),
+                &mut self.approach_threat_memos,
+                &mut self.approach_batch,
+                rules,
+                overlay_registry,
+                &initial_logic,
+                &deferred_phase1,
+            );
             let mut candidates: Vec<movement::parallel_pass::MoveCandidate> = Vec::new();
             #[cfg(feature = "debug-tools")]
             let mut debug_before_list: Vec<
@@ -1858,6 +1888,8 @@ impl Simulation {
                 // walk.
                 let binary_frame = self.session.binary_frame();
                 let house_heal_due = super::techno_ai::house_heal_frame(binary_frame, rules);
+                let phobos_rules = rules.phobos();
+                self.substrate.entities.begin_pass();
                 let mut deferred_turn = 0usize;
                 for (&stable_id, &plan) in initial_logic.iter().zip(pre_plans.iter()) {
                     match plan {
@@ -1929,6 +1961,7 @@ impl Simulation {
                                 &mut self.idle_sleep,
                                 binary_frame,
                                 radiation_changed,
+                                phobos_rules,
                                 building_placed,
                                 stable_id,
                                 slot,
@@ -2010,7 +2043,9 @@ impl Simulation {
                             target_check_counted,
                             body_frame_before_process,
                             gattling,
-                            move_handler,
+                            due_handler,
+                            plan_deps,
+                            watch_target_id,
                             passive_scan,
                         } => {
                             if self.substrate.logic.removals() != logic_removals_before
@@ -2022,24 +2057,54 @@ impl Simulation {
                             {
                                 continue;
                             }
-                            let world_invalidated = self.radiation.generation() != rad_gen_before
-                                || outcome.ownership_changed
-                                || self.substrate.entities.owner_changes() != owner_changes_before
-                                || outcome.bridge_state_changed
-                                || (house_heal_due
-                                    && (self.substrate.occupancy.building_entries()
-                                        != building_entries_before
-                                        || outcome.destroyed_structure));
-                            // A planned Move handler or passive scan draws for
+                            let invalidation = super::parallel_ai::Phase1WorldInvalidation {
+                                radiation_changed: self.radiation.generation() != rad_gen_before,
+                                ownership_changed: outcome.ownership_changed
+                                    || self.substrate.entities.owner_changes()
+                                        != owner_changes_before,
+                                bridge_state_changed: outcome.bridge_state_changed,
+                                building_entries_changed: self
+                                    .substrate
+                                    .occupancy
+                                    .building_entries()
+                                    != building_entries_before,
+                                destroyed_structure: outcome.destroyed_structure,
+                                zone_grid_changed: self
+                                    .map
+                                    .zone_grid
+                                    .as_ref()
+                                    .map(|z| z.hierarchy_generation())
+                                    != zone_gen_before,
+                                house_heal_due,
+                                firestorm_active: rules.ares() && self.ares_firestorm.any_active(),
+                            };
+                            // A planned due handler or passive scan draws for
                             // this object's turn.
                             #[cfg(any(test, feature = "test-support"))]
                             let _draw_context = crate::sim::rng::observe_logic_object(stable_id);
-                            let turn = (move_handler || passive_scan).then(|| {
+                            let env_check = (invalidation.radiation_changed
+                                || invalidation.firestorm_active)
+                                .then_some(super::parallel_ai::Phase1EnvCheck {
+                                    occupancy: &self.substrate.occupancy,
+                                    voxel_anims: &self.substrate.voxel_anims,
+                                    interner: &self.interner,
+                                    terrain_objects: &self.terrain_objects,
+                                    receiver_fixture: &self.receiver_fixture,
+                                    resolved_terrain: self.map.resolved_terrain.as_ref(),
+                                    radiation: &self.radiation,
+                                    ares_firestorm: &self.ares_firestorm,
+                                    rules,
+                                });
+                            let has_turn_work = !matches!(
+                                due_handler,
+                                super::techno_ai::SteadyHandler::None
+                            ) || passive_scan;
+                            let turn = has_turn_work.then(|| {
                                 super::parallel_ai::SteadyTurnCommit {
                                     scenario_rng: &mut self.scenario_rng,
                                     turn_streams: self.turn_streams,
                                     rules,
-                                    move_handler,
+                                    due_handler,
                                     passive_scan: passive_scan.then(|| {
                                         super::techno_ai::PassiveScanWorld {
                                             occupancy: &self.substrate.occupancy,
@@ -2067,13 +2132,16 @@ impl Simulation {
                                 &self.unit_voice_visit_interest,
                                 &mut self.idle_sleep,
                                 binary_frame,
-                                world_invalidated,
+                                invalidation,
+                                env_check.as_ref(),
                                 stable_id,
                                 slot,
                                 entered_quiet,
                                 advance_stage,
                                 recover_health,
                                 target_check_counted,
+                                plan_deps,
+                                watch_target_id,
                                 body_frame_before_process,
                                 turn,
                             ) {
@@ -2143,6 +2211,7 @@ impl Simulation {
                     }
                 }
             }
+            self.approach_batch.clear();
 
             // Phase 2: parallel movement compute + direct-slot pure commit +
             // deterministic deferred world commit; then fused Phase 2 post-move
@@ -2711,6 +2780,8 @@ impl Simulation {
         // its sight (`ext_modules::claims`).
         self.settle_module_seats(rules);
         self.civilian_house_memo.end();
+        self.approach_threat_memos.clear();
+        self.approach_batch.clear();
         {
             let _area = crate::sim::frame_profile::area(crate::sim::frame_profile::phase::COMBAT);
             let (kills, fallen) = self.kill_witnesses.take();

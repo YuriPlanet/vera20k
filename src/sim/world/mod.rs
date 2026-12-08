@@ -47,6 +47,12 @@ mod disk_laser_tests;
 pub(crate) mod entry_test_fixture;
 mod frame_channel;
 mod frame_effects;
+#[cfg(feature = "unit-ai-split")]
+pub mod hash_profile;
+#[cfg(feature = "unit-ai-split")]
+pub mod per_cell_profile;
+#[cfg(feature = "unit-ai-split")]
+pub mod unit_ai_profile;
 pub(crate) mod gated;
 mod ice;
 mod idle_sleep;
@@ -1244,6 +1250,16 @@ pub struct Simulation {
     /// (`house_defeat::CivilianSideHouse`); never serialized or hashed.
     #[serde(skip)]
     civilian_house_memo: house_defeat::CivilianSideHouse,
+    /// Pass-level threat-weighted zone precheck memos reused across
+    /// `approach_foot_target` calls (`movement::foot_approach::ApproachThreatMemoCache`);
+    /// invalidated by hierarchy and per-house spatial-threat generations;
+    /// never serialized or hashed.
+    #[serde(skip)]
+    pub(crate) approach_threat_memos: crate::sim::movement::ApproachThreatMemoCache,
+    /// Pass-level parallel precompute cache for `approach_foot_target` ring
+    /// searches; cleared at pass end, never serialized or hashed.
+    #[serde(skip)]
+    pub(crate) approach_batch: crate::sim::movement::ApproachBatch,
     /// The deaths the object pass leaves for its end, for the VERA
     /// commanders that saw them (`vera_commander::KillWitnesses`); never
     /// serialized or hashed.
@@ -1699,7 +1715,16 @@ pub(crate) fn repair_zone_after_recalc(
             );
             return;
         }
-        *zone_grid = None;
+        let mut rebuilt = ZoneGrid::build_with_native_map_context(
+            path_grid,
+            terrain,
+            bridge_records,
+            bridge_geometry,
+            playfield_bounds,
+        );
+        rebuilt.advance_hierarchy_replaces_from(zone_grid.as_ref());
+        *zone_grid = Some(rebuilt);
+        return;
     }
     if let Some(zone_grid) = zone_grid.as_mut() {
         let _ = zone_grid.refresh_base_cell_attributes_at(terrain, cell.0, cell.1);

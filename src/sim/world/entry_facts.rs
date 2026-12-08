@@ -25,9 +25,9 @@
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
-use crate::map::cell_index::NativeCellIdentity as Cell;
 use crate::map::entities::EntityCategory;
 use crate::rules::locomotor_type::SpeedType;
+use crate::rules::ruleset::RuleSet;
 use crate::rules::terrain_rules::SpeedCostProfile;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::DriveCoord;
@@ -37,12 +37,10 @@ use crate::sim::movement::Code2Chain;
 use crate::sim::movement::bump_crush::CrushTarget;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::OccupancyGrid;
-use crate::sim::occupancy::RawCellKey;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayCell;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::world::cell_content::cell_overlay;
 
 /// Set in every kept [`EntryFacts::code2_chain`] word, so 0 is "not walked
 /// yet". Below the two flags the word holds the walk's
@@ -275,26 +273,30 @@ impl EntryFacts {
         )
     }
 
-    /// Like [`Self::blocker`], returning `Option` so the caller avoids even
-    /// loading the cold `GameEntity` record on a cached hit.
+    /// Like [`Self::blocker`], returning a borrowed [`BlockerFactsRef`] so
+    /// cached hits never load the cold `GameEntity` record or copy the
+    /// 64-byte [`BlockerFacts`] struct.
     #[inline]
-    pub(super) fn blocker_or_init(
-        &self,
+    pub(super) fn blocker_ref<'a>(
+        &'a self,
         slot: usize,
         read: impl Fn() -> Option<BlockerFacts>,
-    ) -> Option<BlockerFacts> {
-        if let Some(&facts) = self.blockers[slot].get() {
+    ) -> Option<BlockerFactsRef<'a>> {
+        if let Some(facts) = self.blockers[slot].get() {
             debug_assert!(
-                !crate::sim::touch_log::live_read_check_enabled() || read() == Some(facts),
+                !crate::sim::touch_log::live_read_check_enabled() || read() == Some(*facts),
                 "the entity in slot {slot} changed during a path search"
             );
-            return Some(facts);
+            return Some(BlockerFactsRef::Ref(facts));
         }
         let facts = read()?;
         if self.blockers_claimed.claim(slot) {
             let _ = self.blockers[slot].set(facts);
+            if let Some(stored) = self.blockers[slot].get() {
+                return Some(BlockerFactsRef::Ref(stored));
+            }
         }
-        Some(facts)
+        Some(BlockerFactsRef::Owned(facts))
     }
 
     /// Whether the code-2 chain from real cell `index`'s `layer` list jams
@@ -382,6 +384,23 @@ impl CellFactsRef<'_> {
     }
 }
 
+/// Borrowed or owned [`BlockerFacts`] returned by [`EntryFacts::blocker_ref`].
+#[derive(Clone, Copy)]
+pub(super) enum BlockerFactsRef<'a> {
+    Ref(&'a BlockerFacts),
+    Owned(BlockerFacts),
+}
+
+impl BlockerFactsRef<'_> {
+    #[inline]
+    pub(super) fn get(&self) -> &BlockerFacts {
+        match self {
+            Self::Ref(facts) => facts,
+            Self::Owned(facts) => facts,
+        }
+    }
+}
+
 /// What Can_Enter_Cell reads of one real cell. Its object lists' members, its
 /// tube, the first-Building lookups and MovementRestrictedTo's land, tile and
 /// overlay reads stay live; a [`PlainCell`] keeps only whether it has a tube.
@@ -417,33 +436,29 @@ impl CellFacts {
         index: usize,
     ) -> Self {
         let terrain = resolved_terrain.expect("live cell-entry terrain");
-        let cell = Cell::Real(index);
         let c = &terrain.cells()[index];
-        let key = RawCellKey::from_native(terrain, cell);
-        let raw = raw_occupation;
-        let terrain_object = terrain_objects.cell_index().get(&(c.rx, c.ry)).copied();
-        let listed = |layer| {
-            occupancy
-                .cell_objects(c.rx, c.ry, layer, terrain_object)
-                .next()
-                .is_some()
-        };
+        let (rx, ry) = (c.rx, c.ry);
+        let level = c.level as i8;
+        let slope = c.slope_type;
+        let has_terrain_object = terrain_objects.id_at_canonical(rx, ry).is_some();
+        let (ground, deck) = raw_occupation.occupants_both_at_xy(rx, ry);
+        let (ground_ent, deck_ent) = occupancy.has_ground_and_deck_objects(rx, ry);
+        let overlay = overlays.map_or_else(OverlayCell::default, |grid| *grid.cell(rx, ry));
+        let in_playfield = playfield_bounds.is_some_and(|bounds| {
+            bounds.contains_height_aware_packed(i32::from(rx), i32::from(ry), level, slope)
+        });
         Self {
-            coord: terrain.native_cell_coord(cell),
-            level: c.level as i8,
-            slope: c.slope_type,
-            flags: terrain.native_cell_flags(cell),
-            ground: raw.occupant_at(key, MovementLayer::Ground),
-            deck: raw.occupant_at(key, MovementLayer::Bridge),
-            in_playfield: crate::sim::cell_rect::retained_cell_is_in_playfield(
-                cell,
-                playfield_bounds,
-                &crate::map::resolved_terrain::NativeCellQuery::canonical(terrain),
-            ),
-            overlay: cell_overlay(resolved_terrain, overlays, cell),
-            terrain_object: terrain_object.is_some(),
-            ground_listed: listed(MovementLayer::Ground),
-            deck_listed: listed(MovementLayer::Bridge),
+            coord: (rx as i16, ry as i16),
+            level,
+            slope,
+            flags: c.bridge_facts.raw_flags,
+            ground,
+            deck,
+            in_playfield,
+            overlay,
+            terrain_object: has_terrain_object,
+            ground_listed: ground_ent || has_terrain_object,
+            deck_listed: deck_ent,
             speed_costs: c.speed_costs,
         }
     }
@@ -475,8 +490,11 @@ impl PlainCell {
     /// Also no raw ground occupation, nothing in the ground object list (a
     /// terrain object included), and inside the playfield.
     const EMPTY: u32 = 1 << 29;
-    /// An overlay, whose type's flags the asker reads.
-    const OVERLAY: u32 = 1 << 28;
+    /// An overlay whose type is a wall, a crate, or unregistered (so
+    /// `plain_entry` must defer to `full_foot_entry`). Ore, gems, and other
+    /// non-wall/non-crate overlays leave this bit clear so `plain_entry` never
+    /// reloads `CellFacts` or `overlay_registry` for them.
+    const WALL_OR_CRATE: u32 = 1 << 28;
     /// The SpeedTypes this word answers for, in discriminant order.
     const SPEEDS: [SpeedType; 8] = [
         SpeedType::Foot,
@@ -489,29 +507,124 @@ impl PlainCell {
         SpeedType::FloatBeach,
     ];
 
+    /// Compute real cell `index`'s [`PlainCell`] directly from the live map
+    /// without populating `EntryFacts::cells` (`OnceLock<CellFacts>`). Empty
+    /// cells are answered completely by [`PlainCell`] and never need full
+    /// [`CellFacts`], avoiding ~70% of `OnceLock` fills and reset churn.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn of(
+        playfield_bounds: Option<PlayfieldBounds>,
+        occupancy: &OccupancyGrid,
+        raw_occupation: &RawCellOccupationGrid,
+        terrain_objects: &TerrainObjectStore,
+        terrain: &crate::map::resolved_terrain::ResolvedTerrainGrid,
+        overlays: Option<&OverlayGrid>,
+        has_tubes: bool,
+        index: usize,
+        rules: &RuleSet,
+    ) -> Self {
+        let c = &terrain.cells()[index];
+        let level = c.level as i8;
+        let flat = c.bridge_facts.raw_flags & 0x100 == 0
+            && (!has_tubes
+                || terrain
+                    .tube_for_native_cell(crate::map::cell_index::NativeCellIdentity::Real(index))
+                    .is_none());
+        if !flat {
+            return Self(Self::KNOWN | u32::from(level as u8));
+        }
+        let (rx, ry) = (c.rx, c.ry);
+        // Short-circuit immediately for occupied cells without touching
+        // occupancy lists, terrain objects, playfield bounds, overlays, or
+        // speed rows.
+        let ((ground_bits, ground_owner), _) = raw_occupation.occupants_both_at_xy(rx, ry);
+        if ground_bits != 0 || ground_owner.is_some() {
+            return Self(Self::KNOWN | Self::FLAT | u32::from(level as u8));
+        }
+        let (ground_ent, _) = occupancy.has_ground_and_deck_objects(rx, ry);
+        if ground_ent || terrain_objects.id_at_canonical(rx, ry).is_some() {
+            return Self(Self::KNOWN | Self::FLAT | u32::from(level as u8));
+        }
+        let in_playfield = playfield_bounds.is_some_and(|bounds| {
+            bounds.contains_height_aware_packed(i32::from(rx), i32::from(ry), level, c.slope_type)
+        });
+        if !in_playfield {
+            return Self(Self::KNOWN | Self::FLAT | u32::from(level as u8));
+        }
+        let wall_or_crate = overlays
+            .and_then(|grid| grid.cell(rx, ry).overlay_id)
+            .is_some_and(|overlay| {
+                rules
+                    .overlay_registry()
+                    .flags(overlay)
+                    .is_none_or(|flags| flags.crate_type || flags.wall)
+            });
+        let rows = if !wall_or_crate {
+            Self::SPEEDS
+                .iter()
+                .enumerate()
+                .map(|(n, &speed)| {
+                    c.speed_costs
+                        .cost_for_speed_type(speed)
+                        .map_or(0, |cost| {
+                            (1 << (8 + n)) | (u32::from(!cost.is_zero()) << (16 + n))
+                        })
+                })
+                .fold(0, |rows, row| rows | row)
+        } else {
+            0
+        };
+        Self(
+            Self::KNOWN
+                | Self::FLAT
+                | Self::EMPTY
+                | if wall_or_crate {
+                    Self::WALL_OR_CRATE
+                } else {
+                    0
+                }
+                | rows
+                | u32::from(level as u8),
+        )
+    }
+
     /// The bits of the cell with `facts`, holding a tube when `tube`.
-    pub(super) fn new(facts: &CellFacts, tube: bool) -> Self {
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(super) fn new(facts: &CellFacts, tube: bool, rules: &RuleSet) -> Self {
         let flat = facts.flags & 0x100 == 0 && !tube;
         let empty = flat && facts.ground == (0, None) && !facts.ground_listed && facts.in_playfield;
+        let wall_or_crate = empty
+            && facts.overlay.overlay_id.is_some_and(|overlay| {
+                rules
+                    .overlay_registry()
+                    .flags(overlay)
+                    .is_none_or(|flags| flags.crate_type || flags.wall)
+            });
         // Bits 8..16: the land row resolved for SpeedType n; 16..24: nonzero.
-        let rows = Self::SPEEDS
-            .iter()
-            .enumerate()
-            .map(|(n, &speed)| {
-                facts
-                    .speed_costs
-                    .cost_for_speed_type(speed)
-                    .map_or(0, |cost| {
-                        (1 << (8 + n)) | (u32::from(!cost.is_zero()) << (16 + n))
-                    })
-            })
-            .fold(0, |rows, row| rows | row);
+        // Only empty cells without wall/crate overlays are asked for
+        // `row_nonzero` in `plain_entry`.
+        let rows = if empty && !wall_or_crate {
+            Self::SPEEDS
+                .iter()
+                .enumerate()
+                .map(|(n, &speed)| {
+                    facts
+                        .speed_costs
+                        .cost_for_speed_type(speed)
+                        .map_or(0, |cost| {
+                            (1 << (8 + n)) | (u32::from(!cost.is_zero()) << (16 + n))
+                        })
+                })
+                .fold(0, |rows, row| rows | row)
+        } else {
+            0
+        };
         Self(
             Self::KNOWN
                 | if flat { Self::FLAT } else { 0 }
                 | if empty { Self::EMPTY } else { 0 }
-                | if facts.overlay.overlay_id.is_some() {
-                    Self::OVERLAY
+                | if wall_or_crate {
+                    Self::WALL_OR_CRATE
                 } else {
                     0
                 }
@@ -528,8 +641,8 @@ impl PlainCell {
         self.0 & Self::EMPTY != 0
     }
 
-    pub(super) fn overlay(self) -> bool {
-        self.0 & Self::OVERLAY != 0
+    pub(super) fn wall_or_crate(self) -> bool {
+        self.0 & Self::WALL_OR_CRATE != 0
     }
 
     pub(super) fn level(self) -> i8 {
@@ -560,19 +673,21 @@ impl PlainCell {
 /// Dummy).
 #[derive(Clone, Copy)]
 pub(super) enum Blocker<'a> {
-    Kept(BlockerFacts),
+    Kept(BlockerFactsRef<'a>),
     Live(&'a GameEntity, crate::sim::world::MoverFacts, bool, u32),
 }
 
 impl Blocker<'_> {
+    #[inline]
     pub(super) fn category(&self) -> EntityCategory {
-        match *self {
-            Self::Kept(facts) => facts.crush.category,
+        match self {
+            Self::Kept(facts) => facts.get().crush.category,
             Self::Live(b, _, _, _) => b.category(),
         }
     }
 
     /// Iron Curtain or Force Shield at that frame.
+    #[inline]
     pub(super) fn invulnerable(&self) -> bool {
         self.crush().iron_curtained
     }
@@ -609,12 +724,11 @@ macro_rules! blocker_facts {
 
         impl Blocker<'_> {
             $(
-                // A read may leave the frame unused, and a fact only the
-                // copy's comparison reads (its type) has no live asker.
+                #[inline]
                 #[allow(dead_code, unused_variables)]
                 pub(super) fn $fact(&self) -> $ty {
                     match *self {
-                        Self::Kept(facts) => facts.$fact,
+                        Self::Kept(ref facts) => facts.get().$fact,
                         Self::Live($b, $mover_facts, $foot_occupation, $frame) => $read,
                     }
                 }
@@ -790,21 +904,25 @@ mod tests {
         assert_eq!(facts.cell_ref(0, || cell_facts(5)).get().level, 5);
         assert_eq!(facts.blocker(0, || blocker(1, 7)), blocker(1, 7));
         assert_eq!(
-            facts.blocker_or_init(0, || Some(blocker(1, 8))),
+            facts.blocker_ref(0, || Some(blocker(1, 8))).map(|r| *r.get()),
             Some(blocker(1, 8))
         );
         assert!(facts.cells[0].get().is_none());
         assert!(facts.blockers[0].get().is_none());
 
-        // `blocker_or_init` with `None` does not claim or populate the slot.
+        // `blocker_ref` with `None` does not claim or populate the slot.
         facts.reset(1, 2);
-        assert_eq!(facts.blocker_or_init(1, || None), None);
+        assert!(facts.blocker_ref(1, || None).is_none());
         assert!(facts.blockers[1].get().is_none());
         assert_eq!(
-            facts.blocker_or_init(1, || Some(blocker(2, 11))),
+            facts.blocker_ref(1, || Some(blocker(2, 11))).map(|r| *r.get()),
             Some(blocker(2, 11))
         );
         assert_eq!(facts.blockers[1].get(), Some(&blocker(2, 11)));
+        assert!(matches!(
+            facts.blocker_ref(1, || Some(blocker(2, 11))),
+            Some(BlockerFactsRef::Ref(stored)) if *stored == blocker(2, 11)
+        ));
         // `cell_ref` caches on first ask and borrows on subsequent asks.
         assert_eq!(facts.cell_ref(0, || cell_facts(9)).get().level, 9);
         assert!(matches!(
