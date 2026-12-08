@@ -29,11 +29,10 @@ and never change your original game installation.
 The fastest way to start is **New Mod** inside the game. It copies the original game's core
 INI files into a fresh mod folder for you, so you don't need any extra tools.
 
-1. Start VERA20k and open **Options → Mods → New Mod** (see [Start a new mod](#start-a-new-mod)).
-   On desktop, this creates `Mods/New Mod` and offers **Open Folder**. On Android, you enter
-   a folder name first.
-2. Rename the folder if you like (for example `Mods/MyMod`), then open its `rulesmd.ini` in
-   a plain text editor. Find `[E1]` (the GI) and change a couple of keys:
+1. Start VERA20k and open **Options → Mods → New Mod** (see [Start a new mod](#start-a-new-mod)
+   for details on what it creates).
+2. Open the new mod's folder, rename it if you like (for example `Mods/MyMod`), and open its
+   `rulesmd.ini` in a plain text editor. Find `[E1]` (the GI) and change a couple of keys:
 
    ```ini
    [E1]
@@ -78,7 +77,9 @@ INI files into a fresh mod folder for you, so you don't need any extra tools.
   map extras (`RMGMD.INI [Extras]`).
 - Use built-in extension keys from **Ares**, **NPatch**, **Kratos**, and the ported subset of
   **Phobos** in every official download, without compiling VERA20k yourself.
-- Play your mod over LAN or online, as long as everyone has compatible files.
+- Play your mod over LAN (which shares the host's gameplay INIs automatically), in direct
+  `-SPAWN` launcher matches, or in online rooms (note that VERA Online rooms pin the official
+  base gameplay INIs; see [Playing with others](#playing-with-others)).
 
 **Only partly:**
 
@@ -101,7 +102,7 @@ INI files into a fresh mod folder for you, so you don't need any extra tools.
 
 - Load DLLs, Syringe, or a patched `gamemd.exe`.
 - Run native scripts or plugins outside sandboxed [Wasm modules](wasm-modules/guide.md)
-  (which have no filesystem or network access, and simulation modules have no wall clock).
+  (which have no filesystem, network, or wall-clock access).
 - Play without your own copy of the original game files.
 
 ### Engine and rules limits
@@ -144,9 +145,11 @@ never modified.
 | `musics/` | Custom background music (`music.ini` + `.wav`, `.aud`, or `.opus`). See [Opus sounds and music](opus-audio.md#custom-music). |
 | Widescreen PNGs beside `VERA.INI` | Personal widescreen menu/loading/score PNGs (not inside a `widescreen/` subfolder) so you can keep **No mod** for Quick Match and unmodded rooms. See [widescreen pictures](widescreen.md#playing-with-others). |
 
+In packaged builds (Windows installer, macOS `.app`, Linux AppImage, and Android),
 `config.toml` lives here too (saving your `ra2_dir` and selected `mod`; the Mods menu updates
-it for you). VERA20k manages everything else itself, including `VERA.INI` (options and hotkeys),
-`saves/`, `replays/`, and `logs/ra2.log`.
+it for you). Portable ZIP or from-source launches instead read `config.toml` from the current
+working directory or beside the executable. VERA20k manages everything else itself, including
+`VERA.INI` (options and hotkeys), `saves/`, `replays/`, and `logs/ra2.log`.
 
 > **Don't share your VERA20k folder with anyone** — it contains `Account.json`, your online
 > sign-in. Also note that `rulesmd.ini`, art, and sounds do nothing if placed directly in the
@@ -179,9 +182,11 @@ folder — so any mod made to drop into a YR install works from its own folder h
 **Unmodded baseline (No mod) and safety notes:**
 
 - With **No mod** selected, an `ares.mix` already sitting in your game folder is ignored when
-  Ares is on **Auto** (it loads only if Ares is **On**, never if **Off**). The optional
-  `langrule.ini` override is also skipped with **No mod** (whether loose or archived), while
-  translated `.csf` tables still load. Selected mods keep both layers.
+  Ares is on **Auto** (it loads only if Ares is **On**, never if **Off**). Selecting any mod
+  with Ares on **Auto** inherits that game-folder `ares.mix` (activating Ares mode) unless
+  the mod provides its own `ares.mix`, which takes precedence. The optional `langrule.ini`
+  override is also skipped with **No mod** (whether loose or archived), while translated
+  `.csf` tables still load; selected mods keep `langrule.ini`.
 - A mod is a data package (plus optional sandboxed Wasm). VERA20k **never** runs a mod's
   `.exe`, `.dll`, or launcher; a manifest only selects resources and supported engine features.
 - A mod's own license and terms still apply. Some authors prohibit running their mod in other
@@ -247,12 +252,13 @@ Until you edit those copies, the new mod plays identically to the original game.
     ```sh
     cargo run --bin asset -- --help
     ```
-    `asset` prints JSON, accepts `--mod-dir <path>` to inspect your mod overlaid on retail
-    files, and supports:
+    `asset` prints JSON. Archive, INI, and art inspection verbs accept `--mod-dir <path>` to
+    inspect your mod overlaid on retail files (standalone verbs `audio-export`, `mix-rebuild`,
+    `wasm-*`, and `campaign-check` take direct file paths or `--ra2-dir` instead):
     - *Browse & extract:* `find`, `ls`, `archives`, `info`, `extract`, `art-for`, `render`,
       `csf-get`, `csf-grep`, `sound`, `bag-ls`, `compare`
     - *Inspect resolved INIs:* `ini-roots`, `ini-get`, `ini-type`, `ini-expand`
-    - *Export retail art to modern formats:* `export-picture` (SHP → APNG + mask),
+    - *Export retail art to modern formats:* `export-picture` (SHP/TMP → APNG + mask),
       `export-model` (VXL/HVA → `.glb` + mask), `audio-export` (bag/WAV → PCM WAV)
     - *Repack unencrypted MIX archives:* `mix-rebuild`
     - *Validate campaigns & Wasm:* `campaign-check`, `wasm-check`, `wasm-embed`, `wasm-extract`
@@ -289,11 +295,11 @@ Key things VERA20k adds for rules and AI modders:
   - Per-building superweapons: `SuperWeaponPerBuilding=yes` ([superweapon-limit.md](superweapon-limit.md#rules-keys))
   - Jumpjet landing & facing: `[JumpjetControls] LandNearby=` ([jumpjet-land-nearby.md](jumpjet-land-nearby.md)) and `SmoothFacing=yes` ([jumpjet-smooth-facing.md](jumpjet-smooth-facing.md))
   - Terrain deformation keys (`[CombatDamage] TerrainDeformation=yes`, warhead `Deform*`) ([terrain-deformation.md](terrain-deformation.md))
-  - 32-frame SHP building turrets (`TurretAnim=`) ([ini-shp-turret-anims.md](ini-shp-turret-anims.md))
   - Random map extras (`RMGMD.INI [Extras]`: farms, landmarks, fair tech, derelicts, fences, lighting moods) ([random-map-extras.md](random-map-extras.md#for-modders))
 - **Dormant stock & Tiberian Sun mechanics** (off in stock YR; opt-in per mod or map):
   - Dormant `gamemd` keys such as garrison-clearing `Assaulter=yes`, `CanDetonateTimeBomb=`,
     and visceroid types ([dormant-stock-rules.md](dormant-stock-rules.md))
+  - 32-frame SHP building turrets (`TurretAnim=`) ([ini-shp-turret-anims.md](ini-shp-turret-anims.md))
   - Breakable ice and custom snow theaters ([ts-ice.md](ts-ice.md))
   - Ion Cannon superweapon (`Type=IonCannon`) ([ts-ion-cannon.md](ts-ion-cannon.md))
   - Limpet mines & drones ([ts-limpets.md](ts-limpets.md))
@@ -312,9 +318,10 @@ You can replace any asset in its original format, or use VERA20k's modern format
   and `asset export-model` to export starter files from retail SHP/VXL art. Start with the
   [picture and model tutorial](picture-model-tutorial.md), or read the full
   [reference](picture-model-art.md).
-- **Client-only HD art packs (`hd_art/pack/`):** Ship 2x/4x upscaled battlefield sprites,
-  voxels, terrain, overlays, and 4x sidebar art as PNG or WebP, toggled in-game with
-  **Page Up**. Purely visual — players don't need matching packs online ([HD art](hd-art.md)).
+- **Client-only HD art packs (`hd_art/pack/`):** Ship 2x upscaled battlefield sprites,
+  terrain, and overlays, plus 4x voxel pictures and sidebar art, as PNG or WebP (toggled
+  in-game with **Page Up**). Purely visual — players don't need matching packs online
+  ([HD art](hd-art.md)).
 - **Opus audio & custom music:** Drop `<name>.opus` in your mod folder or archive to replace
   any sound effect, voice, EVA line, taunt (`Taunts\*.opus`), or music track — even without
   `audio.bag` or `THEME.MIX` ([Opus sounds and music](opus-audio.md)). Players can also add
@@ -453,7 +460,7 @@ has an **Auto / On / Off** switch under the main menu's **Options → Extensions
 | --- | --- | --- | --- |
 | **Ares** | Yes (ported features) | `mod.ini` `[Extensions] Ares=yes`, selected mod's `ares.mix`, CnCNet `ares.dll` + `ares.dll.inj`, `[General] Ares=yes`, or Ares-only keys | [ares.md](ares.md) |
 | **Phobos** | Yes (ported subset; unported parts not compiled) | `[General] Phobos=yes` or supported Phobos keys *(note: `Phobos.dll` is ignored)* | [phobos.md](phobos.md) |
-| **NPatch** | Yes (ported features + NPExt bug fixes) | `[General] NPatch=yes` or NPatch keys / superweapon actions | [npatch.md](npatch.md) |
+| **NPatch** | Yes (ported features + NPExt bug fixes) | Individual NPatch keys / superweapon actions activate their own features; `[General] NPatch=yes` (or **On**) also enables the NPExt bug fixes | [npatch.md](npatch.md) |
 | **Kratos** | Yes (5 features: `*CrawlingFLH`, `ShowMeTheMoney`, `AAOnly`, `NoMoneyNoTalk`/`DontNeedMoney`, `Wreck`) | `mod.ini` `[Extensions] Kratos=yes`, `[General] Kratos=yes`, or Kratos keys | [kratos.md](kratos.md) |
 | **RA2 Mode** | Yes (desktop & Android) | Main-menu edition toggle (desktop), **Options → Experimental → RA2 Mode** (Android), or `-ra2` CLI flag; classic RA2 mods also auto-detect their INI family | [ra2-mode.md](ra2-mode.md) |
 | **VeraX** | Not enabled in builds | — | [verax.md](verax.md) |
@@ -469,8 +476,8 @@ When INI keys aren't enough, a mod or map can include deterministic WebAssembly 
   and `[VeraStatus]` templates).
 - **Languages:** First-class SDKs and step-by-step tutorials exist for both **Rust** and
   **TypeScript** (`@vera20k/sdk` via AssemblyScript).
-- **Sandbox:** No filesystem or network access, and `rules.wasm` has no wall clock; works
-  across desktop, Android, and browser.
+- **Sandbox:** No filesystem, network, or wall-clock access; deterministic across desktop,
+  Android, and browser.
 
 Start with the [Wasm modules guide](wasm-modules/guide.md) or browse the full
 [Wasm docs index](wasm-modules/README.md) (including [Rust](wasm-modules/rust-tutorial.md)
@@ -502,8 +509,10 @@ Needs=0.4.8
 - `Name` and `Version` label the mod in the Mods menu and main menu (defaults to the folder
   name if omitted).
 - `Author`, `About`, and `Terms` appear in the Mods menu when the mod is highlighted.
-- `Needs` sets the minimum VERA20k version required to play the mod. An older build explains
-  this and starts unmodded. Leave it out unless your mod depends on a newer engine feature.
+- `Needs` sets the minimum VERA20k version required to play the mod. An older build shows the
+  required version in the Mods menu (disabling **Use This Mod**), and if already configured in
+  `config.toml`, explains why and starts unmodded. Leave it out unless your mod depends on a
+  newer engine feature.
 
 To use custom INI/catalog filenames, archive prefixes, or startup extension requirements, add
 loading sections (these fictional names show the format; your mod must supply the named files):
@@ -622,7 +631,8 @@ without merging them by hand — either as ZIPs (`Mods/My Mod/01 Base.zip`,
 - Top-level `mod.ini`, `veraui.ini`, `strings.ini`, `strings.<tag>.ini`, and `mod-files.txt`
   beside the parts override copies inside the parts.
 - Limits: up to 32 parts, 50,000 entries, and 8 GiB total. Folder-only packages (with no ZIPs)
-  must contain **at least 2** part subfolders and no loose game files at top level.
+  must contain **at least 2** part subfolders (at least one holding game files), with no loose
+  game files or standard asset folders (such as `ini/` or `maps/`) at top level.
 
 ### Porting a classic RA2 mod or CnCNet client folder
 
@@ -656,51 +666,70 @@ without merging them by hand — either as ZIPs (`Mods/My Mod/01 Base.zip`,
 
 Multiplayer matches check compatibility before starting so every player stays in sync.
 
+**How gameplay INIs work across match types:**
+
+- **Custom LAN rooms:** The host automatically sends a snapshot of its Rules, Art, match AI,
+  mode, and applicable `langrule.ini` (plus resolved `#include`s) to guests for that match,
+  and local INIs are restored when leaving. Non-INI mod assets (art, sounds, archives, Wasm)
+  still need to be installed locally on every machine.
+- **VERA Online rooms:** Online rooms load a maintainer-published official gameplay INI release
+  in memory for everyone (including the host), overriding local `rulesmd.ini`, `artmd.ini`,
+  `aimd.ini`, and stock mode INIs. Map rule overrides and non-INI mod assets/Wasm still apply
+  on top, and every player's mod files must match. To play a full `rulesmd.ini` / `artmd.ini`
+  mod with friends, use a **LAN** room or a direct **`-SPAWN`** launcher session (which uses
+  each player's local mod INIs).
+- **Authored LAN campaigns & `-SPAWN` sessions:** Keep each player's local INI selection, so
+  everyone must hold matching gameplay INIs.
+
 | Category | What it covers |
 | --- | --- |
-| **Must match** | VERA20k version & build, map, Rules/Art/AI & mode INIs, active extensions (**Ares**, **Phobos**, **NPatch**, **Kratos**, **RA2 Mode**), `mod.ini` loading declarations, theater INIs & terrain tiles (when using a mod), and every mod file not listed as client-only below (including `.mix` archives, `.wav`/`.aud`/`.opus` audio, `.pal` palettes, `.glb` models, `rules.wasm`). |
+| **Must match** | VERA20k version & build, map, effective gameplay INIs (shared by the host on LAN, pinned to the official release in VERA Online rooms, or matched locally in `-SPAWN`/campaigns), active extensions (**Ares**, **Phobos**, **NPatch**, **Kratos**, **RA2 Mode**), `mod.ini` loading declarations, theater INIs & terrain tiles (when using a mod), and every mod file not listed as client-only below (including `.mix` archives, `.wav`/`.aud`/`.opus` audio, `.pal` palettes, `.glb` models, `rules.wasm`, and `ui.wasm`). |
 | **Host decides** *(need not match locally)* | **Terrain Deformation**, **Superweapon Limit**, **Building Production Queue**, **No Harvester Auto-Attack**, **Upgrade Crate Limit**, **Extra Upgrade Crates**, `WasmBudget`, and Wasm client automation. *(**Original AI** is offline-only and never affects network matches; direct `-SPAWN` launches always play without the Building Production Queue.)* |
-| **Client-only** *(ignored in mod comparison)* | Top-level `mod.ini` (display metadata only — keep loading declarations identical!), `veraui.ini`, `mod-files.txt`, `strings.ini`, `strings.<language>.ini`, `hd_art/` folder, OS junk files (`.hidden`, `Thumbs.db`, `desktop.ini`, `__MACOSX`), and ASCII-named presentation/doc files anywhere in the mod: text (`.csf`), fonts (`.fnt`), movies (`.bik`, `.webm`, `.vqa`), screen pictures (`.pcx`, `.png`, `.webp`, `.jpg`, `.jpeg`, `.bmp`, `.gif`, `.ico`, `mouse.sha`), and docs (`.txt`, `.md`, `.pdf`, `.rtf`, `.htm`, `.html`, `.url`, `.log`). |
+| **Client-only** *(ignored in mod comparison)* | Top-level `mod.ini` (display metadata only — keep loading declarations identical!), `veraui.ini`, `mod-files.txt`, `strings.ini`, `strings.<language>.ini`, top-level `hd_art/` folder, OS junk files (`.hidden`, `Thumbs.db`, `desktop.ini`, `__MACOSX`), and ASCII-named presentation/doc files anywhere in the mod: text (`.csf`), fonts (`.fnt`), movies (`.bik`, `.webm`, `.vqa`), screen pictures (`.pcx`, `.png`, `.webp`, `.jpg`, `.jpeg`, `.bmp`, `.gif`, `.ico`, `mouse.sha`), and docs (`.txt`, `.md`, `.pdf`, `.rtf`, `.htm`, `.html`, `.url`, `.log`). |
 
 Important multiplayer details:
 
 - **Mod folder names & translations:** The mod's folder name does not need to match between
   players, and a translated `.csf` or `strings.ini` plays alongside the original. Filenames
   containing non-ASCII characters are hashed by content regardless of extension.
-- **Why sounds, palettes, and `.mix` archives are still compared:** Audio/theme/palette presence
-  can affect map triggers and building death animations, and a `.mix` archive can contain
-  gameplay files. Meanwhile, VERA20k's `Picture=`/`Model=` drawing keys in `artmd.ini` are
-  excluded from the rules digest while simulation facts (frame counts, rubble, bounds) are
-  certified at match start.
+- **Why mod-folder sounds, palettes, and `.mix` archives are still compared:** Inside a mod
+  folder, audio/theme/palette presence can affect map triggers and building death animations,
+  and a `.mix` archive can contain gameplay files. Loose pictures and sounds placed directly
+  in the **game folder** are not compared online. Meanwhile, VERA20k's `Picture=`/`Model=`
+  drawing keys in `artmd.ini` are excluded from the rules digest while simulation facts (frame
+  counts, rubble, bounds) are certified at match start.
 - **Any selected mod is separate from No mod:** Even a picture-only mod counts as a modded
   game; to play unmodded rooms or Quick Match with custom widescreen art, pick **No mod** and
   place the PNGs next to `VERA.INI` instead ([widescreen pictures](widescreen.md#playing-with-others)).
-- **Maps & LAN host INIs:** Guests in an online room who lack the host's map are asked whether
-  to download it; LAN rooms transfer maps (and, in non-campaign rooms, the host's gameplay
-  INIs) automatically.
-- **Unmodded terrain & human-only rooms:** Without a mod, terrain files in your game folder
+- **Maps:** Guests in an online room who lack the host's map are asked whether to download it;
+  LAN rooms transfer maps automatically.
+- **Unmodded terrain & LAN human-only rooms:** Without a mod, terrain files in your game folder
   (such as `clear01.sno`, `isosnomd.mix`, or a tile pack in `expandmd06.mix`) are bypassed on
   maps that only use retail tiles, so everyone loads original terrain; maps naming custom tiles
-  require matching terrain files at match start. Similarly, an unmodded network match with no
-  computer players uses the shipped `aimd.ini`, so a loose `aimd.ini` in the game folder won't
-  block human-only games.
+  require matching terrain files at match start. In an unmodded **LAN** match with no computer
+  players, the host's snapshot uses the shipped `aimd.ini`, so a loose `aimd.ini` in the game
+  folder won't block human-only games (online rooms always use the official release's `aimd.ini`,
+  with or without AI).
 - **Mismatch errors & Patch 1.001:** When files differ, each player's game reports what changed
   from stock (their mod, loose files, missing Yuri's Revenge patch 1.001, or an edited
-  `expandmd01.mix` / `ra2md.mix`). Patching to 1.001 or repairing the game fixes original-file
-  mismatches.
+  `expandmd01.mix` / `ra2md.mix`). An unpatched or edited install also shows a warning when
+  entering the online lobby and can only play with peers whose files match; patching to 1.001
+  or repairing/reinstalling the game fixes it.
 
 ### Quick Match
 
 Quick Match pairs you with anyone on the same VERA20k version using the unmodded original game
-and all extra match options turned off. It loads the lobby's published official gameplay INIs
-(which override loose `rulesmd.ini`, `artmd.ini`, `aimd.ini`, and stock mode INIs in the game
-folder), so before queueing you only need:
+and all extra match options turned off. Like other VERA Online rooms, it loads the lobby's
+published official gameplay INIs (which override loose `rulesmd.ini`, `artmd.ini`, `aimd.ini`,
+and stock mode INIs in the game folder), so before queueing you only need:
 
-- **No mod** selected in **Options → Mods**, Yuri's Revenge mode (not RA2 Mode), stock INI
-  profile, and default extension settings (**Auto** Ares; no Kratos or Phobos forced on).
-- No extra rule archives in the game folder (such as an `expandmd99.mix` left behind by an old
-  mod) and an intact, patched 1.001 retail install. Terrain files in the game folder do not
-  interfere because Quick Match reads original terrain.
+- **No mod** selected in **Options → Mods**, Yuri's Revenge mode (not RA2 Mode), no custom
+  `[ini]` mode/catalog/theater overrides, and default extension settings (**Auto** Ares; no
+  Kratos, Phobos, or NPatch forced on).
+- No extra rule archives or non-replaced loose INIs in the game folder (such as an
+  `expandmd99.mix` left behind by an old mod or a loose `MPModesMD.ini`), and an intact,
+  patched 1.001 retail install. Terrain files in the game folder do not interfere because
+  Quick Match reads original terrain.
 
 ---
 
@@ -716,9 +745,9 @@ list still include presentation files). Also keep `mod.ini` loading declarations
 
 - **For mod authors:** Press **Make File List** before publishing, and **Update File List**
   after changes. This writes `mod-files.txt` (`VERA20K mod files 1`, followed by one
-  `<sha256> <bytes> <path>` line per file). `mod.ini`, `veraui.ini`, `strings.ini`,
-  `strings.<language>.ini`, `mod-files.txt`, `hd_art/`, and OS junk files are omitted. Don't
-  edit it by hand.
+  `<sha256> <bytes> <path>` line per file). Top-level `mod.ini`, `veraui.ini`, `strings.ini`,
+  `strings.<language>.ini`, `mod-files.txt`, top-level `hd_art/`, and OS junk files are
+  omitted. Don't edit it by hand.
 - **For players:** When `mod-files.txt` is present, **Check Files** reports whether your copy
   matches the author's release and how many files are changed, missing, or extra; `logs/ra2.log`
   names each one.
