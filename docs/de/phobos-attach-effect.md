@@ -188,6 +188,8 @@ OccupyDamageMultiplier=              ; die Besatzungsstufe eines belegbaren Geb�
 BunkerDamageMultiplier=              ; die Stufe des Panzerbunkers
 ```
 
+`OccupyDamageMultiplier` und `BunkerDamageMultiplier` sind `BuildingTypeExt`-Schlüssel: VERA20K liest sie nur aus einem `[BuildingTypes]`-Abschnitt, daher übernimmt ein Vehicle-/Infantry-/Aircraft-Abschnitt mit demselben Schlüssel weder den Wert noch schaltet er Phobos ein.
+
 ## Wo VERA20K es besitzt
 
 - `rules/attach_effect.rs`: der `[AttachEffectTypes]`-Katalog (`AttachEffectTypeClass`, ein `Enumerable`, dessen Einträge bei jedem erreichten Regeldurchlauf ihren eigenen Abschnitt neu lesen und dabei den vorherigen Wert für einen fehlenden Schlüssel beibehalten).
@@ -205,5 +207,5 @@ BunkerDamageMultiplier=              ; die Stufe des Panzerbunkers
 - `LaserTrail.Type` wird als Rohschlüsseltext beibehalten: VERA20K hat noch keinen LaserTrail-Katalog oder Trail-Besitzer, daher wird kein Trail gezeichnet.
 - `AllowTransfer` wird beibehalten (`Nullable<bool>`, `AllowTransfer.Convert` daneben), aber noch keine Übertragungsstelle verbraucht es.
 - `Duration.ApplyFirepowerMult` und `Duration.ApplyArmorMultOnTarget` falten die aktuelle Feuerkraft des Aufrufers und die aktuelle Panzerung des Ziels in `RefreshDuration`, auch bei einer Override-Dauer. Eine aktualisierte Animation folgt `Animation.ResetOnReapply`; ein temporal eingefrorenes Ziel wendet `Animation.TemporalAction` in seinem Temporal-Durchlauf an; und eine kumulative Liste mit `CumulativeAnimations.RestartOnChange=no` ändert den Typ der vorhandenen AnimClass an Ort und Stelle und behält den Prozentwert durch `End`. `DiscardOn.OwnerChange.IgnoreRevertOnExit` liest das Transport-Exit-Revert-Latch, aber VERA20K setzt `Passengers.SyncOwner_RevertOnExit` derzeit nirgends, sodass dieser Zweig bis zum Producer ruht.
-- Der Dauer-Panzerungsfaktor faltet jetzt die Einheitenpanzerung, die Kategorie-Panzerung des Besitzerlandes, das unbedingte AttachEffect-Produkt und die STRONGER-Rangstufe. Der bedingte AttachEffect-Panzerungszweig, dessen Chance pro Effekt mit Sprengkopf und Quellhaus gezogen wird, fehlt noch. Der Feuerkraftfaktor faltet jetzt die Besatzungs-, Bunker- und typbezogenen Open-Topped-/Transport-Stufen über ihren Globals.
+- Der Dauer-Panzerungsfaktor faltet jetzt die Einheitenpanzerung, die Kategorie-Panzerung des Besitzerlandes, das unbedingte AttachEffect-Produkt und die STRONGER-Rangstufe; bei der Konstruktion multipliziert zusätzlich der eigene unbedingte `ArmorMultiplier` des neuen Typs in diesen Divisor, und ein erneutes Anhängen wendet seinen eigenen `DurationOverrides`-Wert an. Der bedingte AttachEffect-Panzerungszweig, dessen Chance pro Effekt mit Sprengkopf und Quellhaus gezogen wird, fehlt noch. Der Feuerkraftfaktor faltet jetzt die Besatzungs-, Bunker- und typbezogenen Open-Topped-/Transport-Stufen über ihren Globals.
 - Der Pro-Ziel-Pass läuft nur im normalen Schadensarm der Kugeldetonation und `DamageArea`; ein Sprengkopf an einem Spezialarm (Ivan-Bombe, Gedankenkontrolle, Zeit-, Bewegungs-, ...) überspringt seine zielbezogenen Effekte und Präfixzüge.

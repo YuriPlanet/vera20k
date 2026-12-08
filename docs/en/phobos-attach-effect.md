@@ -189,6 +189,11 @@ OccupyDamageMultiplier=              ; an occupiable building's garrison stage
 BunkerDamageMultiplier=              ; the tank bunker's stage
 ```
 
+`OccupyDamageMultiplier` and `BunkerDamageMultiplier` are `BuildingTypeExt`
+keys: VERA20K reads them only from a `[BuildingTypes]` section, so a
+Vehicle/Infantry/Aircraft section with the same key neither inherits the value
+nor turns Phobos on.
+
 ## Where VERA20K owns it
 
 - `rules/attach_effect.rs`: the `[AttachEffectTypes]` catalog
@@ -240,10 +245,12 @@ BunkerDamageMultiplier=              ; the tank bunker's stage
   so that arm stays dormant until the producer lands.
 - The duration armor factor now folds the unit armor, the owner country's
   category armor, the unconditional AttachEffect product and the STRONGER rank
-  stage. The restricted-attachment armor arm, whose chance is drawn per
-  applicable effect with a warhead and source house, is still not modeled.
-  The duration firepower factor now folds the occupied-building, bunker and
-  per-type open-topped/transport stages over their globals.
+  stage; construction also multiplies the new type's own unrestricted
+  `ArmorMultiplier` into that divisor, and a reapply applies its own
+  `DurationOverrides` value. The restricted-attachment armor arm, whose chance
+  is drawn per applicable effect with a warhead and source house, is still not
+  modeled. The duration firepower factor now folds the occupied-building,
+  bunker and per-type open-topped/transport stages over their globals.
 - The per-target pass runs only in the ordinary-damage arm of bullet
   detonation and `DamageArea`; a warhead on a special arm (Ivan bomb, mind
   control, temporal, locomotor, ...) skips its per-target effects and

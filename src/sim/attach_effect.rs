@@ -183,7 +183,21 @@ impl AttachEffectInstance {
             armor_multiplier_timer: crate::sim::timer::CdTimer::default(),
             reflect_damage_timer: crate::sim::timer::CdTimer::default(),
         };
-        instance.refresh(effect, factors);
+        let factors = if effect.duration_apply_armor_mult_on_target
+            && !effect.restricted_armor_multiplier()
+        {
+            // `AttachEffectClass`'s constructor counts the new type's own
+            // unrestricted `ArmorMultiplier`; `RefreshDuration` on an existing
+            // instance does not, because the target's AE product already holds
+            // it then (`AttachEffectClass.cpp:73..86, 542`).
+            AttachEffectDurationFactors {
+                armor: factors.armor * effect.armor_multiplier,
+                ..factors
+            }
+        } else {
+            factors
+        };
+        instance.refresh(effect, factors, params.duration_override);
         instance
     }
 
@@ -246,11 +260,19 @@ impl AttachEffectInstance {
         true
     }
 
-    /// `RefreshDuration` (`AttachEffectClass.cpp:528..555`): the override wins
-    /// over the type's `Duration`; a positive duration then takes the
-    /// invoker's firepower and the target's armor factors.
-    fn refresh(&mut self, effect: &AttachEffectType, factors: AttachEffectDurationFactors) {
-        let mut duration = if self.duration_override != 0 {
+    /// `RefreshDuration` (`AttachEffectClass.cpp:528..555`): a nonzero
+    /// `duration_override` from the reapply wins over the instance's stored
+    /// override, which wins over the type's `Duration`; a positive duration
+    /// then takes the invoker's firepower and the target's armor factors.
+    fn refresh(
+        &mut self,
+        effect: &AttachEffectType,
+        factors: AttachEffectDurationFactors,
+        duration_override: i32,
+    ) {
+        let mut duration = if duration_override != 0 {
+            duration_override
+        } else if self.duration_override != 0 {
             self.duration_override
         } else {
             effect.duration
@@ -371,7 +393,7 @@ impl AttachEffectInstance {
         }
         if self.should_refresh {
             if !discarded {
-                self.refresh(effect, factors);
+                self.refresh(effect, factors, 0);
                 self.should_refresh = false;
             }
             return !discarded;
@@ -395,7 +417,7 @@ impl AttachEffectInstance {
             }
             false
         } else {
-            self.refresh(effect, factors);
+            self.refresh(effect, factors, 0);
             true
         }
     }
@@ -650,8 +672,11 @@ impl AttachEffectList {
             if !effect.cumulative {
                 let mut refreshed = Vec::new();
                 if policy.replace_longer_duration || duration >= instance.remaining {
-                    self.instances[index]
-                        .refresh(effect, factors.get(index).copied().unwrap_or_default());
+                    self.instances[index].refresh(
+                        effect,
+                        factors.get(index).copied().unwrap_or_default(),
+                        params.duration_override,
+                    );
                     refreshed.push(index);
                 }
                 return AttachOutcome::Refreshed { indices: refreshed };
@@ -682,16 +707,22 @@ impl AttachEffectList {
                 let mut refreshed = Vec::new();
                 if policy.cumulative_refresh_all {
                     for index in matches.clone() {
-                        self.instances[index]
-                            .refresh(effect, factors.get(index).copied().unwrap_or_default());
+                        self.instances[index].refresh(
+                            effect,
+                            factors.get(index).copied().unwrap_or_default(),
+                            params.duration_override,
+                        );
                         refreshed.push(index);
                     }
                 } else if let Some(index) = shortest
                     && (policy.replace_longer_duration
                         || duration >= self.instances[index].remaining)
                 {
-                    self.instances[index]
-                        .refresh(effect, factors.get(index).copied().unwrap_or_default());
+                    self.instances[index].refresh(
+                        effect,
+                        factors.get(index).copied().unwrap_or_default(),
+                        params.duration_override,
+                    );
                     refreshed.push(index);
                 }
                 return AttachOutcome::Refreshed { indices: refreshed };
@@ -699,8 +730,11 @@ impl AttachEffectList {
                 // `CumulativeRefreshAll.OnAttach` refreshes under the cap and
                 // still appends the new instance.
                 for &index in &matches {
-                    self.instances[index]
-                        .refresh(effect, factors.get(index).copied().unwrap_or_default());
+                    self.instances[index].refresh(
+                        effect,
+                        factors.get(index).copied().unwrap_or_default(),
+                        params.duration_override,
+                    );
                     refreshed_on_attach.push(index);
                 }
             }

@@ -676,6 +676,25 @@ fn master_switch_off_keeps_the_phobos_firepower_stages_out() {
     assert_eq!(firepower, 1.0, "the master switch keeps the 4.0 stage out");
 }
 
+/// `OccupyDamageMultiplier` and `BunkerDamageMultiplier` belong to
+/// `BuildingTypeExt`; a VehicleType's same-named keys must not become Phobos
+/// keys or leave a building-only value behind.
+#[test]
+fn building_only_damage_keys_on_a_vehicle_do_not_open_phobos() {
+    let (_, rules) = arena_scene(
+        "[VehicleTypes]\n0=TARGET\n\
+         [TARGET]\nStrength=100\nArmor=none\nSpeed=6\n\
+         OccupyDamageMultiplier=2.0\nBunkerDamageMultiplier=3.0\n",
+        0x51_AA_1D,
+    );
+    assert!(!rules.phobos(), "the building-only keys stay out");
+    let target = rules
+        .object_in_category(crate::rules::object_type::ObjectCategory::Vehicle, "TARGET")
+        .expect("vehicle type");
+    assert_eq!(target.occupy_damage_multiplier(), None);
+    assert_eq!(target.bunker_damage_multiplier(), None);
+}
+
 /// `[CombatDamage] OpenTransport.DamageMultiplier` is a Phobos key and enters
 /// the simulation digest.
 #[test]
@@ -1328,6 +1347,43 @@ fn duration_multipliers_apply_only_to_positive_durations() {
         list.instances()[0].remaining(),
         0,
         "a zero duration is not scaled"
+    );
+}
+
+/// `AttachEffectClass`'s constructor counts the new type's own unrestricted
+/// `ArmorMultiplier`; a later `RefreshDuration` does not count it again,
+/// because the target's AE product already has it. The reapply's own
+/// `DurationOverrides` value selects 200 for that refresh.
+#[test]
+fn construction_folds_the_new_armor_multiplier_once() {
+    let mut armored = effect(100);
+    armored.duration_apply_armor_mult_on_target = true;
+    armored.armor_multiplier = 0.5;
+
+    let mut list = AttachEffectList::default();
+    attach_with(&mut list, &armored, 0);
+    assert_eq!(list.instances()[0].remaining(), 200, "100 / 0.5");
+
+    list.attach(
+        0,
+        AttachEffectParams {
+            duration_override: 200,
+            delay: -1,
+            ..AttachEffectParams::default()
+        },
+        &armored,
+        AttachPolicy::default(),
+        None,
+        &[AttachEffectDurationFactors {
+            firepower: 1.0,
+            armor: 0.5,
+        }],
+        AttachEffectDurationFactors::default(),
+    );
+    assert_eq!(
+        list.instances()[0].remaining(),
+        400,
+        "the target's product has the own 0.5 once"
     );
 }
 

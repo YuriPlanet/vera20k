@@ -285,16 +285,27 @@ impl ObjectType {
                         .read_phobos_nullable_bool("OpenTopped.CheckTransportDisableWeapons", None)
                 },
             ),
-            occupy_damage_multiplier: crate::rules::phobos_switch::phobos_read(|| {
-                section
-                    .read_phobos_nullable_double("OccupyDamageMultiplier", None)
-                    .map(|value| value as f32)
-            }),
-            bunker_damage_multiplier: crate::rules::phobos_switch::phobos_read(|| {
-                section
-                    .read_phobos_nullable_double("BunkerDamageMultiplier", None)
-                    .map(|value| value as f32)
-            }),
+            // `BuildingTypeExt` keys: a Vehicle, Infantry or Aircraft section
+            // with the same name is not a Phobos key and must not leave a
+            // value for the building-only firepower stages.
+            occupy_damage_multiplier: if category == ObjectCategory::Building {
+                phobos_read(|| {
+                    section
+                        .read_phobos_nullable_double("OccupyDamageMultiplier", None)
+                        .map(|value| value as f32)
+                })
+            } else {
+                None
+            },
+            bunker_damage_multiplier: if category == ObjectCategory::Building {
+                phobos_read(|| {
+                    section
+                        .read_phobos_nullable_double("BunkerDamageMultiplier", None)
+                        .map(|value| value as f32)
+                })
+            } else {
+                None
+            },
             open_topped_damage_multiplier: crate::rules::phobos_switch::phobos_read(|| {
                 section
                     .read_phobos_nullable_double("OpenTopped.DamageMultiplier", None)
