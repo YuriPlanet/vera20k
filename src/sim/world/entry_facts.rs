@@ -933,7 +933,7 @@ impl BlockerFacts {
         if foot_occupation_enabled {
             flags |= Self::FLAG_FOOT_OCCUPATION;
         }
-        if crush.category == EntityCategory::Unit
+        if crush.category != EntityCategory::Structure
             && crate::sim::movement::drive_track::occupant_slot_a4_answers_true(b)
         {
             flags |= Self::FLAG_OCCUPANT_SLOT_A4;
@@ -1529,5 +1529,54 @@ mod tests {
             });
             assert_eq!(kept, blocker(1, 5));
         });
+    }
+
+    #[test]
+    fn non_unit_drive_blocker_preserves_occupant_slot_a4_parity() {
+        use crate::rules::locomotor_type::LocomotorKind;
+        use crate::sim::components::TrackProgress;
+        use crate::sim::movement::drive_track::{
+            occupant_can_use_track, occupant_slot_a4_answers_true, raw_track_meta, turn_track_at,
+        };
+        use crate::sim::movement::locomotor::LocomotorState;
+        use crate::sim::movement::track_process::TrackFamily;
+
+        let (turn_index, cursor, head) = (0..64)
+            .find_map(|ti| {
+                let turn = turn_track_at(ti)?;
+                let cursor = i32::from(raw_track_meta(turn.normal_track)?.chain_index);
+                (0u8..8).find_map(|h| {
+                    let progress = TrackProgress::for_test(ti as i32, cursor, false, 0);
+                    occupant_can_use_track(&progress, Some(h)).then_some((ti as i32, cursor, h))
+                })
+            })
+            .expect("retail drive track table must have a chainable turn");
+
+        let mut inf = GameEntity::test_default_of_category(
+            77,
+            "E1",
+            "Americans",
+            4,
+            4,
+            EntityCategory::Infantry,
+        );
+        let mut loco = LocomotorState::for_test_kind(LocomotorKind::Drive);
+        assert!(loco.ensure_installed_track_state());
+        assert!(loco.store_track_progress(
+            TrackFamily::Drive,
+            TrackProgress::for_test(turn_index, cursor, false, 0),
+        ));
+        inf.locomotor = Some(loco);
+        inf.navigation
+            .path_replay_mut()
+            .install_directions(&[i32::from(head)], false);
+
+        let live_a4 = occupant_slot_a4_answers_true(&inf);
+        assert!(live_a4, "fixture must exercise positive occupant_slot_a4");
+        let kept = BlockerFacts::of(&inf, crate::sim::world::MoverFacts::default(), false, 10);
+        assert_eq!(
+            Blocker::Kept(BlockerFactsRef::Owned(kept)).occupant_slot_a4(),
+            live_a4
+        );
     }
 }

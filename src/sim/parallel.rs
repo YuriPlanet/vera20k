@@ -1042,5 +1042,48 @@ mod tests {
                 "on_pool={on_pool}: all out_a items must drop on pick panic"
             );
         }
+
+        // 4. `map_indices_with_worker_init` supports `!Send` per-worker state,
+        // empty inputs, exact index order, and panic drop safety.
+        assert!(super::map_indices_with_worker_init(0, || std::rc::Rc::new(0usize), |_, i| i).is_empty());
+        let ordered = super::map_indices_with_worker_init(
+            128,
+            || std::rc::Rc::new(7usize),
+            |rc, i| i * 3 + **rc,
+        );
+        assert!(ordered.into_iter().eq((0..128).map(|i| i * 3 + 7)));
+
+        for on_pool in [false, true] {
+            let created = Arc::new(AtomicUsize::new(0));
+            let dropped = Arc::new(AtomicUsize::new(0));
+            let created_c = Arc::clone(&created);
+            let dropped_c = Arc::clone(&dropped);
+            let run = move || {
+                let _ = super::map_indices_with_worker_init(
+                    64,
+                    || std::rc::Rc::new(1usize),
+                    |_, i| {
+                        assert_ne!(i, 19, "worker_init boom");
+                        created_c.fetch_add(1, Ordering::SeqCst);
+                        ZstDrop(Arc::clone(&dropped_c))
+                    },
+                );
+            };
+            let res = if on_pool {
+                let pool = rayon::ThreadPoolBuilder::new()
+                    .num_threads(2)
+                    .build()
+                    .expect("pool");
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| pool.install(run)))
+            } else {
+                std::panic::catch_unwind(run)
+            };
+            assert!(res.is_err());
+            assert_eq!(
+                created.load(Ordering::SeqCst),
+                dropped.load(Ordering::SeqCst),
+                "on_pool={on_pool}: all initialized items must drop on panic"
+            );
+        }
     }
 }

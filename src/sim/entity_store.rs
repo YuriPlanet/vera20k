@@ -462,24 +462,31 @@ impl SteadySummary {
         } else if let Some(z) = entity.position.exact_z_leptons() {
             if let Some(t) = terrain {
                 let xy = crate::sim::movement::ground_pose::position_world_xy(&entity.position);
-                let real_cell = xy[0] >= 0
-                    && xy[1] >= 0
-                    && t.native_fixed_cell_index((xy[0] >> 8) as i16, (xy[1] >> 8) as i16)
-                        .is_some();
-                if !real_cell {
-                    true
-                } else if (0..crate::util::lepton::HIGH_FLIGHT_THRESHOLD_LEPTONS as i32)
-                    .contains(&z)
+                // Match `is_high_flying` (`NativeCellQuery::find_world`) without
+                // ever touching or stamping `SharedCellDummy`.
+                let Some(real_index) =
+                    crate::map::resolved_terrain::NativeCellQuery::canonical(t)
+                        .find_world(xy[0], xy[1])
+                else {
+                    return true;
+                };
+                if (0..crate::util::lepton::HIGH_FLIGHT_THRESHOLD_LEPTONS as i32).contains(&z)
                     && t.level_span_min() >= 0
                 {
                     false
-                } else if let Some(surface) =
-                    crate::sim::movement::ground_pose::ground_surface_z_at(xy, false, Some(t), None)
-                {
-                    z.wrapping_sub(surface)
-                        >= crate::util::lepton::HIGH_FLIGHT_THRESHOLD_LEPTONS as i32
                 } else {
-                    true
+                    let (level, slope_type) = t.native_cell_ground_fields(
+                        crate::map::cell_index::NativeCellIdentity::Real(real_index),
+                    );
+                    match crate::util::lepton::ground_height_leptons(
+                        level, slope_type, xy[0], xy[1],
+                    ) {
+                        Ok(surface) => {
+                            z.wrapping_sub(surface)
+                                >= crate::util::lepton::HIGH_FLIGHT_THRESHOLD_LEPTONS as i32
+                        }
+                        Err(_) => true,
+                    }
                 }
             } else {
                 crate::sim::movement::ground_pose::height_at_z(z, 0, false)
@@ -3041,6 +3048,8 @@ impl EntityStore {
             (
                 entity.position.rx(),
                 entity.position.ry(),
+                entity.position.sub_x(),
+                entity.position.sub_y(),
                 entity.position.exact_z_leptons(),
                 entity.on_bridge(),
             )
@@ -3058,6 +3067,8 @@ impl EntityStore {
             let after = (
                 entity.position.rx(),
                 entity.position.ry(),
+                entity.position.sub_x(),
+                entity.position.sub_y(),
                 entity.position.exact_z_leptons(),
                 entity.on_bridge(),
             );

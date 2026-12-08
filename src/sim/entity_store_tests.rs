@@ -1112,4 +1112,52 @@ fn steady_summary_survives_steady_preserving_updates_and_clears_on_wake() {
     store.wake_all();
     assert!(!store.is_steady_at(slot));
     assert!(!store.steady_summary_at(slot).is_valid());
+
+    // Extreme wrapping coordinates (65536 cells = wraps to 0i16 if truncated)
+    // must report `may_be_high_or_offmap == true` and NEVER stamp the Dummy.
+    let terrain = crate::map::resolved_terrain::test_grid(
+        8,
+        8,
+        crate::map::resolved_terrain::test_flat_cell,
+    );
+    terrain.stamp_dummy_cell_requested_coord(-9, -9);
+    let mut offmap = GameEntity::test_default(20, "MTNK", "Americans", 0, 0);
+    offmap.lifecycle.set_cell_marked_for_test(true);
+    offmap
+        .position
+        .put_location(crate::sim::components::DriveCoord {
+            x: 65536 * 256 + 128,
+            y: 128,
+            z: 0,
+        });
+    let offmap_summary = SteadySummary::of(&offmap, obj, Some(&terrain));
+    assert!(offmap_summary.may_be_high_or_offmap());
+    assert_eq!(terrain.dummy_cell_requested_coord(), (-9, -9));
+}
+
+#[test]
+fn entity_store_round_trips_seldom_door_and_boxed_rocking_and_low_bridge_tube() {
+    use crate::map::tube_facts::TubeId;
+    use crate::sim::components::DriveCoord;
+    use crate::sim::movement::tube_movement::LowBridgeTubeMovementState;
+
+    let mut store = EntityStore::new();
+    let mut entity = GameEntity::test_default(42, "MTNK", "Americans", 3, 4);
+    entity.open_door(10, 50);
+    entity.rocking_mut().set_angles_native_for_test([0.25, -0.5]);
+    entity.low_bridge_tube_state = Some(Box::new(LowBridgeTubeMovementState::for_test(
+        TubeId(2),
+        3,
+        DriveCoord::cell(5, 6, 0),
+    )));
+    store.insert(entity);
+
+    let bytes = save(&store);
+    let restored: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
+    let orig = store.get(42).unwrap();
+    let got = restored.get(42).unwrap();
+    assert_eq!(got.door_timer_fields(), orig.door_timer_fields());
+    assert_eq!(got.rocking, orig.rocking);
+    assert_eq!(got.low_bridge_tube_state, orig.low_bridge_tube_state);
+    assert_eq!(save(&restored), bytes);
 }

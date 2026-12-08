@@ -131,41 +131,15 @@ pub struct DetachedRun {
     _thread: std::marker::PhantomData<*const ()>,
 }
 
-impl DetachedRun {
-    /// Run `work` as one isolated item inside an already-open [`DetachedRun`],
-    /// avoiding per-item TLS push/pop and atomic loads when `work` does not
-    /// stamp the Dummy. Resets the detached word only if `work` touched it.
-    #[inline]
-    pub fn scope_detached<R>(&self, work: impl FnOnce() -> R) -> R {
-        self.scope_touches(work).0
-    }
+struct ScopeResetGuard {
+    address: usize,
+    initial_word: u64,
+}
 
-    /// Run `work` as one isolated item inside an already-open [`DetachedRun`],
-    /// returning `(result, changed)` as [`SharedCellDummy::detached_stamps`]
-    /// does, while resetting the detached word only if `work` touched it.
+impl Drop for ScopeResetGuard {
     #[inline]
-    pub fn scope_stamps<R>(&self, work: impl FnOnce() -> R) -> (R, bool) {
-        let (result, changed, _) = self.scope_touches(work);
-        (result, changed)
-    }
-
-    /// Run `work` as one isolated item inside an already-open [`DetachedRun`],
-    /// returning `(result, changed, touched)` as
-    /// [`SharedCellDummy::detached_touches`] does, while resetting the
-    /// detached word only if `work` touched it.
-    #[inline]
-    pub fn scope_touches<R>(&self, work: impl FnOnce() -> R) -> (R, bool, bool) {
-        debug_assert!(DETACHED_CELL.get().is_some_and(|w| {
-            w.address == self.address
-                && w.word == self.initial_word
-                && !w.changed
-                && !w.touched
-        }));
-        let result = work();
-        let run = DETACHED_CELL.get();
-        let changed = run.is_some_and(|w| w.changed);
-        let touched = run.is_some_and(|w| w.touched);
-        if touched {
+    fn drop(&mut self) {
+        if DETACHED_CELL.get().is_some_and(|w| w.touched) {
             DETACHED_CELL.set(Some(DetachedWord {
                 address: self.address,
                 word: self.initial_word,
@@ -173,6 +147,48 @@ impl DetachedRun {
                 touched: false,
             }));
         }
+    }
+}
+
+impl DetachedRun {
+    /// Run `work` as one isolated item inside an already-open [`DetachedRun`],
+    /// avoiding per-item TLS push/pop and atomic loads when `work` does not
+    /// stamp the Dummy. Resets the detached word only if `work` touched it.
+    #[inline]
+    pub fn scope_detached<R>(&mut self, work: impl FnOnce() -> R) -> R {
+        self.scope_touches(work).0
+    }
+
+    /// Run `work` as one isolated item inside an already-open [`DetachedRun`],
+    /// returning `(result, changed)` as [`SharedCellDummy::detached_stamps`]
+    /// does, while resetting the detached word only if `work` touched it.
+    #[inline]
+    pub fn scope_stamps<R>(&mut self, work: impl FnOnce() -> R) -> (R, bool) {
+        let (result, changed, _) = self.scope_touches(work);
+        (result, changed)
+    }
+
+    /// Run `work` as one isolated item inside an already-open [`DetachedRun`],
+    /// returning `(result, changed, touched)` as
+    /// [`SharedCellDummy::detached_touches`] does, while resetting the
+    /// detached word only if `work` touched it (including on unwind).
+    #[inline]
+    pub fn scope_touches<R>(&mut self, work: impl FnOnce() -> R) -> (R, bool, bool) {
+        debug_assert!(DETACHED_CELL.get().is_some_and(|w| {
+            w.address == self.address
+                && w.word == self.initial_word
+                && !w.changed
+                && !w.touched
+        }));
+        let guard = ScopeResetGuard {
+            address: self.address,
+            initial_word: self.initial_word,
+        };
+        let result = work();
+        let run = DETACHED_CELL.get();
+        let changed = run.is_some_and(|w| w.changed);
+        let touched = run.is_some_and(|w| w.touched);
+        drop(guard);
         (result, changed, touched)
     }
 }
@@ -1633,7 +1649,7 @@ mod tests {
         let dummy = SharedCellDummy::default();
         dummy.stamp_coord(1, 2);
         {
-            let run = dummy.detach();
+            let mut run = dummy.detach();
 
             // Untouched scope reads baseline and leaves touched/changed false.
             let (coord, changed, touched) = run.scope_touches(|| dummy.snapshot().coord);
@@ -1667,6 +1683,19 @@ mod tests {
                 dummy.stamp_coord(1, 2);
             });
             assert!(changed);
+
+            // A panic after stamping still resets the detached word on unwind.
+            let panicking = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let _ = run.scope_touches(|| {
+                    dummy.stamp_coord(77, 88);
+                    panic!("scope boom");
+                });
+            }));
+            assert!(panicking.is_err());
+            let (after_panic, changed, touched) = run.scope_touches(|| dummy.snapshot().coord);
+            assert_eq!(after_panic, (1, 2));
+            assert!(!changed);
+            assert!(!touched);
         }
         assert_eq!(dummy.snapshot().coord, (1, 2));
     }

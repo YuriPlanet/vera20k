@@ -490,7 +490,7 @@ pub(crate) fn evaluate_post_move_resolved(
     entities: &EntityStore,
     interner: &StringInterner,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
-    detached: &DetachedRun,
+    detached: &mut DetachedRun,
     binary_frame: u32,
     rules: &RuleSet,
     speed_rules: SpeedRules<'_>,
@@ -2696,7 +2696,6 @@ fn install_batched_route(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_arguments)]
 fn apply_pure_one(
     entities: &mut EntityStore,
