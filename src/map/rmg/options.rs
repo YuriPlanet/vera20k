@@ -787,4 +787,11 @@ mod tests {
         assert_eq!(options.seed, -1);
         assert_eq!(options.seed_u16(), 0, "-1 must not wrap to 0xFFFF");
     }
+
+    #[test]
+    fn share_version_tracks_the_root_game_version() {
+        let version = ShareVersion::this_build();
+        assert_eq!(version.to_string(), crate::util::version::GAME_VERSION);
+        assert_ne!(version.0, [0, 1, 0]);
+    }
 }

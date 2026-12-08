@@ -178,7 +178,7 @@ fn fill_water(ctx: &mut BlobCtx<'_>, rect: [i32; 4], region: i32) {
 /// crossing, and any water the first fill painted simply belongs to the river's
 /// region from then on. That mirrors the original, which does not roll a
 /// failed placement back either.
-pub fn build(ctx: &mut BlobCtx<'_>, args: &BridgeArgs) -> bool {
+pub(crate) fn build(ctx: &mut BlobCtx<'_>, args: &BridgeArgs) -> bool {
     let layout = layout(args, ctx.grid.whole_extent());
 
     // Clearance: any in-bounds cell ahead that is owned or not bare ground

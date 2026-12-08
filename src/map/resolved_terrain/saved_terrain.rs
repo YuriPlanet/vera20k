@@ -404,7 +404,7 @@ impl ResolvedTerrainGrid {
 
     /// Derived asset/catalog binding shared by fresh construction and saved
     /// loading. It never materializes cells or enters the variant selector.
-    pub fn bind_asset_catalogs(
+    pub(super) fn bind_asset_catalogs(
         &mut self,
         theater: Option<&TheaterData>,
         assets: Option<&AssetManager>,

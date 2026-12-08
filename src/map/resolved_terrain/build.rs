@@ -204,7 +204,7 @@ impl ResolvedTerrainGrid {
         ))
     }
 
-    pub fn build_inner(
+    pub(super) fn build_inner(
         map: &MapFile,
         theater_data: Option<&TheaterData>,
         asset_manager: Option<&crate::assets::asset_manager::AssetManager>,
@@ -1720,6 +1720,42 @@ pub fn map_tiles_exist(
         .map(|cell| cell.tile_index)
         .filter(|&tile| tile != crate::map::theater::NO_TILE && tile != i32::from(u16::MAX))
         .all(|tile| !seen.insert(tile) || lookup.filename(tile).is_some_and(&mut exists))
+}
+
+#[cfg(any(test, feature = "test-support"))]
+#[expect(clippy::too_many_arguments)]
+pub fn build_inner_for_test(
+    map: &MapFile,
+    theater_data: Option<&TheaterData>,
+    asset_manager: Option<&crate::assets::asset_manager::AssetManager>,
+    terrain_rules: Option<&TerrainRules>,
+    overlay_registry: Option<&OverlayTypeRegistry>,
+    terrain_object_types: Option<&HashMap<String, TerrainObjectType>>,
+    lat_enabled: bool,
+    cliff_back_impassability: u8,
+    overlay_load_source: OverlayLoadSource,
+    projection: TerrainBuildProjection,
+    scenario_fill_ranged: Option<&mut dyn FnMut(u32, u32) -> u32>,
+    variant_selector: Option<&mut TileVariantSelectionContext<'_, '_>>,
+    shared_cell_dummy: Option<SharedCellDummy>,
+    pixel_conversion_bounds: PixelConversionBounds,
+) -> ResolvedTerrainGrid {
+    ResolvedTerrainGrid::build_inner(
+        map,
+        theater_data,
+        asset_manager,
+        terrain_rules,
+        overlay_registry,
+        terrain_object_types,
+        lat_enabled,
+        cliff_back_impassability,
+        overlay_load_source,
+        projection,
+        scenario_fill_ranged,
+        variant_selector,
+        shared_cell_dummy,
+        pixel_conversion_bounds,
+    )
 }
 
 pub fn materialize_map_load_cells(

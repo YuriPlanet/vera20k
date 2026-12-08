@@ -152,7 +152,7 @@ fn gsi_04_12_generated_materialized_overlays_never_replay_fixed_map_mark() {
         Vec::new(),
     );
 
-    let authored = ResolvedTerrainGrid::build_inner(
+    let authored = crate::map::resolved_terrain::build::build_inner_for_test(
         &map,
         None,
         None,
@@ -168,7 +168,7 @@ fn gsi_04_12_generated_materialized_overlays_never_replay_fixed_map_mark() {
         None,
         PixelConversionBounds::default(),
     );
-    let generated = ResolvedTerrainGrid::build_inner(
+    let generated = crate::map::resolved_terrain::build::build_inner_for_test(
         &map,
         None,
         None,

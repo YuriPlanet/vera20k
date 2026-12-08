@@ -25,10 +25,8 @@ fn pavement_resident_pristine_gate_matches_all_native_unsigned_subtiles() {
     let mut grid = ResolvedTerrainGrid::from_cells(0, 0, Vec::new());
     grid.insert_native_tmp_draw_height_for_test(
         100,
-        PristineTmpHeader {
-            subtiles: TmpFile::pristine_header_fields_from_bytes(&bytes).unwrap(),
-            total_file_count: 2,
-        },
+        TmpFile::pristine_header_fields_from_bytes(&bytes).unwrap(),
+        2,
     );
     for sub in 0..=u8::MAX {
         assert_eq!(

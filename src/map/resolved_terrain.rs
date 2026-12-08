@@ -52,7 +52,10 @@ use std::sync::{
 
 mod allocated_order;
 mod bridge_flags;
+#[cfg(any(test, feature = "test-support"))]
 pub mod build;
+#[cfg(not(any(test, feature = "test-support")))]
+mod build;
 mod cell_recalc;
 mod cliffs;
 mod deformation;
@@ -729,9 +732,9 @@ impl DynamicTerrainCells {
 }
 
 #[derive(Debug, Clone)]
-pub struct PristineTmpHeader {
-    pub subtiles: Vec<(i32, bool)>,
-    pub total_file_count: usize,
+struct PristineTmpHeader {
+    subtiles: Vec<(i32, bool)>,
+    total_file_count: usize,
 }
 
 impl PristineTmpHeader {
@@ -1007,8 +1010,19 @@ pub struct ResolvedTerrainGrid {
 #[cfg(any(test, feature = "test-support"))]
 impl ResolvedTerrainGrid {
     /// Install one pristine TMP header, as the theater load records it.
-    pub fn insert_native_tmp_draw_height_for_test(&mut self, tile: u16, header: PristineTmpHeader) {
-        self.native_tmp_draw_heights.insert(tile, header);
+    pub fn insert_native_tmp_draw_height_for_test(
+        &mut self,
+        tile: u16,
+        subtiles: Vec<(i32, bool)>,
+        total_file_count: usize,
+    ) {
+        self.native_tmp_draw_heights.insert(
+            tile,
+            PristineTmpHeader {
+                subtiles,
+                total_file_count,
+            },
+        );
     }
 }
 
