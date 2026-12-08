@@ -930,7 +930,9 @@ impl MatchInputState {
     }
 
     /// HousePlace4FB328..4FB33F clears both current and saved building
-    /// placement after successful Unlimbo and BuildingSlam.
+    /// placement after successful Unlimbo and BuildingSlam. The lost-race
+    /// refusal runs no such tail, so the local input owner calls this too to
+    /// drop the pending foundation.
     pub(crate) fn finish_building_placement(&mut self) {
         self.clear_building_placement();
         self.saved_building_placement = None;

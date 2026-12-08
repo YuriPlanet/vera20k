@@ -393,9 +393,12 @@ pub(crate) fn place_production_with_overlays<'k>(
         .view(owner_id, category)
         .and_then(|factory| factory.complete_object())
     else {
-        // The ready product is already gone (a same-team player placed it in
-        // this frame). No Unlimbo tail runs, so the pending foundation needs
-        // its own resolution or its cells stay marked on the terrain.
+        // HouseClass::Place_Production4FB0E0 returns here when the slot holds
+        // no completed object, before the clear4FB328..4FB33F and retry
+        // 4FB395..4FB49A tails run. The ready product is already gone (a
+        // same-team player placed it in this frame), so no Unlimbo tail runs
+        // either and the pending foundation needs its own resolution or its
+        // cells stay marked on the terrain.
         sim.lifecycle_outputs
             .emit(crate::sim::world::LifecycleOutput::BuildingPlacementRefused {
                 owner: owner_id,
@@ -592,8 +595,9 @@ pub(crate) fn place_production_with_overlays<'k>(
         category,
         type_interned,
     ) else {
-        // Same resolution as the missing completed product above: nothing is
-        // held to retry, so the pending foundation must drop its cells.
+        // Same resolution as the missing completed product above:
+        // Place_Production4FB0E0 holds nothing to retry, so the pending
+        // foundation must drop its cells.
         sim.lifecycle_outputs
             .emit(crate::sim::world::LifecycleOutput::BuildingPlacementRefused {
                 owner: owner_id,
