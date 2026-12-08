@@ -3638,6 +3638,16 @@ fn transition_house_map(
         Some(&[owner]),
         false,
     );
+    if transition == vision::MapTransition::Reveal {
+        // Reveal577D90 leaves the whole map visible for `owner`, so every
+        // picture its fog froze has to go, and so does every Cell140 object
+        // stamp: `CleanFog` never runs here because the bulk store above
+        // dispatches no occupied-object callbacks. Left in place, the freeze
+        // keeps `IsFogged` refusing ProcessClickCoords (a neutral oil derrick
+        // cannot be captured) and keeps the frozen picture in place of the
+        // live one, which drops its animation slots.
+        fog.thaw_all_fogged_objects(owner);
+    }
     if reset {
         //577B8B/577D72 clear240 AFTER post-admission and nested Tags.
         fog.invalidate_whole_map_reveal_for_owner(owner);

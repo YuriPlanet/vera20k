@@ -304,6 +304,20 @@ fn packed_edge_input(ground: u8, cache: MapCellEdgeCache) -> u16 {
 const EDGE_FRAME_BITS: [u8; 8] = [0x40, 0x80, 0x01, 0x20, 0x02, 0x10, 0x08, 0x04];
 
 impl OwnerVisibility {
+    /// VERA: drop every Cell140 bit400000 stamp on this plane, the real grid
+    /// and the shared Dummy record alike. The bulk map stores write Cell12C
+    /// bits18 and Cell140 bits3 only (native 577D90's loop,
+    /// [`Self::store_bulk_map_cell`]), and `CellClass::CleanFog`'s
+    /// `and 0xFFBFFFFF` (0x486C25) is the only native cleaner, so a whole-map
+    /// reveal leaves the stamp behind and `IsAllFogged` (0x00457A10) still
+    /// reads true for every building the reveal thawed.
+    pub(super) fn clear_objects_fogged(&mut self) {
+        for cache in &mut self.map_cell_edge_cache {
+            cache.objects_fogged = false;
+        }
+        self.dummy_visibility.cache.objects_fogged = false;
+    }
+
     /// Store `index`'s ground bits, listing the cell for the next shroud-edge
     /// refresh when they change.
     pub(super) fn set_ground_bits(&mut self, index: usize, bits: u8) {
